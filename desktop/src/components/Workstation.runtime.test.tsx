@@ -656,7 +656,15 @@ describe('Workstation provider runtime changes', () => {
         expect(wsSpies.switchConversation).not.toHaveBeenCalled();
         if (outcome === 'refresh-fails') {
           expect(await screen.findByText('刷新失败')).toBeInTheDocument();
-          expect(screen.getByText('会话已删除，但列表刷新失败。')).toBeInTheDocument();
+          const refreshMsg = screen.getByText('会话已删除，但列表刷新失败。');
+          expect(refreshMsg).toBeInTheDocument();
+          const refreshToast = refreshMsg.closest('.audio-error-toast')!;
+          const refreshBody = refreshToast.querySelector(':scope > .ws2-toast-body')!;
+          const refreshClose = refreshToast.querySelector(':scope > button.ws2-toast-close')!;
+          expect(refreshBody).not.toBeNull();
+          expect(refreshClose).not.toBeNull();
+          expect(refreshBody.contains(within(refreshToast as HTMLElement).getByRole('button', { name: '重试刷新' }))).toBe(true);
+          expect(refreshBody.contains(refreshClose)).toBe(false);
           fireEvent.click(screen.getAllByRole('button', { name: '收起会话列表' })[0]);
           expect(screen.getByText('会话已删除，但列表刷新失败。')).toBeInTheDocument();
         }
@@ -1592,6 +1600,27 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
       expect(queryByTestId('asset-pack-toast')).toBeNull();
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('P1 B07: error toasts keep copy/code/action inside .ws2-toast-body and pin .ws2-toast-close as a right-side sibling', async () => {
+    const { getByTestId, getParams } = mountWithReadyCallbacks();
+    await waitFor(() => expect(getParams().onAudioDegraded).toBeTypeOf('function'));
+
+    act(() => {
+      getParams().onAudioDegraded?.('service_error');
+      getParams().onConversationSwitchError?.({ conversationId: 'c1', code: 'conversation_not_found' });
+    });
+
+    for (const testId of ['audio-error-toast', 'session-error-toast'] as const) {
+      const toast = getByTestId(testId);
+      const body = toast.querySelector(':scope > .ws2-toast-body');
+      const closeBtn = toast.querySelector(':scope > button.ws2-toast-close');
+      expect(body).not.toBeNull();
+      expect(closeBtn).not.toBeNull();
+      expect(body!.querySelector('.audio-error-msg')).not.toBeNull();
+      expect(body!.querySelector('.ws2-toast-code')).not.toBeNull();
+      expect(body!.contains(closeBtn)).toBe(false);
     }
   });
 });

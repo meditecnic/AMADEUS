@@ -399,4 +399,31 @@ describe('PresenceModal / PresencePopover / PresenceToast', () => {
     expect(reopenedTextarea.value).toBe('原句内容');
     expect(document.activeElement).toBe(reopenedTextarea);
   });
+
+  it('rework 2 CSS contracts: pinned toast close slot and unified non-shifting opacity-only waiting indicators', () => {
+    const motionCss = fs.readFileSync(path.resolve(__dirname, 'motion.css'), 'utf8');
+    const workstationCss = fs.readFileSync(path.resolve(__dirname, '../workstation/workstation.css'), 'utf8');
+    const appCss = fs.readFileSync(path.resolve(__dirname, '../App.css'), 'utf8');
+    const gateCss = fs.readFileSync(path.resolve(__dirname, '../LocalBackendGate.css'), 'utf8');
+
+    // P1: Toast outer row never wraps so the fixed right close button never drops to the bottom-left.
+    expect(workstationCss).toMatch(/\.ws2 \.ws2-toasts \.audio-error-toast\s*\{[^}]*flex-wrap:\s*nowrap/);
+    expect(workstationCss).toMatch(/\.ws2 \.ws2-toasts \.ws2-toast-body\s*\{[^}]*flex-wrap:\s*wrap/);
+    expect(workstationCss).toMatch(/\.ws2 \.ws2-toasts \.audio-error-toast button\.ws2-toast-close\s*\{[^}]*flex:\s*none[^}]*margin-left:\s*auto/);
+
+    // P2 T01/T02: Shared pure-opacity breathing keyframe without scale or bare ease-in-out.
+    const breatheBlock = motionCss.match(/@keyframes amadeus-wait-breathe\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(breatheBlock).toContain('opacity:');
+    expect(breatheBlock).not.toMatch(/scale|transform/);
+
+    expect(appCss).toMatch(/\.app-probe-dot\s*\{[^}]*animation:\s*amadeus-wait-breathe\s+[\d.]+s\s+var\(--ease-move\)\s+infinite/);
+    expect(appCss).toMatch(/\.app-probe-copy\s*\{[^}]*position:\s*absolute[^}]*animation:\s*amadeus-fade-in/);
+    expect(appCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.app-probe-dot\s*\{[^}]*animation:\s*none/);
+
+    expect(gateCss).toMatch(/\.ws2-gate-dot\s*\{[^}]*animation:\s*amadeus-wait-breathe\s+[\d.]+s\s+var\(--ease-move\)\s+infinite/);
+    expect(gateCss).toMatch(/\.ws2-gate-copy\s*\{[^}]*position:\s*absolute[^}]*animation:\s*amadeus-fade-in/);
+    expect(gateCss).not.toContain('ws2-gate-pulse');
+    expect(gateCss).not.toContain('ease-in-out');
+    expect(gateCss).not.toMatch(/scale\(/);
+  });
 });

@@ -82,12 +82,11 @@
 }
 
 .app-probe-indicator {
-  display: inline-flex;
+  position: relative;
+  display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 13px;
-  letter-spacing: .08em;
-  color: var(--color-text-dim);
+  justify-content: center;
+  width: 100%;
   animation: amadeus-fade-in var(--dur-base) var(--ease-enter) backwards;
 }
 
@@ -96,7 +95,28 @@
   height: 7px;
   border-radius: 50%;
   background: var(--accent-primary);
-  opacity: .75;
+  animation: amadeus-wait-breathe 1.6s var(--ease-move) infinite;
+}
+
+.app-probe-copy {
+  position: absolute;
+  top: calc(100% + 14px);
+  left: 0;
+  right: 0;
+  text-align: center;
+  white-space: nowrap;
+  font-size: 13px;
+  letter-spacing: .08em;
+  color: var(--color-text-dim);
+  animation: amadeus-fade-in var(--dur-base) var(--ease-enter) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-probe-dot {
+    animation: none;
+    opacity: .78;
+    transform: none;
+  }
 }
 
 @keyframes blink-dot-anim {

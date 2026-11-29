@@ -409,42 +409,26 @@ export function LocalBackendGate({ children }: { children: ReactNode }) {
     };
   }, [attempt]);
 
-  const renderPendingContent = (stage: 'indicator' | 'copy', leaving = false) => {
-    if (stage === 'indicator') {
-      return (
-        <div
-          className="ws2-gate-indicator-wrap"
-          data-testid={leaving ? undefined : 'gate-pending-indicator'}
-          data-reduced-fade={leaving ? undefined : 'in'}
-        >
-          <span className="ws2-gate-indicator">
-            <span className="ws2-gate-dot" aria-hidden="true" />
-          </span>
-        </div>
-      );
-    }
-    return (
-      <>
-        <Atmosphere worldline="steins_gate" still />
-        <div className="ws2-recovery-scroll">
-          <section
-            className="ws2-recovery-sheet ws2-gate-sheet is-pending"
+  const renderPendingContent = (stage: 'indicator' | 'copy', leaving = false) => (
+    <div
+      className="ws2-gate-indicator-wrap"
+      data-testid={leaving ? undefined : 'gate-pending-indicator'}
+      data-reduced-fade={leaving ? undefined : 'in'}
+    >
+      <div className="ws2-gate-indicator">
+        <span className="ws2-gate-dot" aria-hidden="true" />
+        {stage === 'copy' ? (
+          <p
+            className="ws2-gate-copy"
+            role={leaving ? undefined : 'status'}
             data-reduced-fade={leaving ? undefined : 'in'}
           >
-            <Stamp sub="自检中">INIT</Stamp>
-            <header>
-              <span className="fig">STARTUP GATE / LOCAL BACKEND</span>
-              <h1>本地服务初始化</h1>
-            </header>
-            <div className="ws2-gate-pending-body">
-              <span className="ws2-gate-dot" aria-hidden="true" />
-              <p role={leaving ? undefined : 'status'}>正在连接本地服务…</p>
-            </div>
-          </section>
-        </div>
-      </>
-    );
-  };
+            正在连接本地服务…
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
 
   if (status === 'ready') {
     return (
@@ -452,7 +436,7 @@ export function LocalBackendGate({ children }: { children: ReactNode }) {
         {children}
         {pendingOverlay.shown && pendingOverlay.leaving ? (
           <div
-            className="ws2 ws2-recovery ws2-gate ws2-gate-overlay leaving"
+            className="ws2 ws2-recovery ws2-gate ws2-gate-silent ws2-gate-overlay leaving"
             data-wl="sg"
             data-presence="leaving"
             data-reduced-fade="out"
@@ -484,7 +468,7 @@ export function LocalBackendGate({ children }: { children: ReactNode }) {
     }
     return (
       <div
-        className="ws2 ws2-recovery ws2-gate"
+        className="ws2 ws2-recovery ws2-gate ws2-gate-silent"
         data-wl="sg"
         data-loading-stage={pendingLoading.stage}
       >

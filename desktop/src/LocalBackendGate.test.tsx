@@ -333,7 +333,7 @@ it('ignores invalid diagnostic shapes carrying token fields and expands collapse
   expect(await screen.findByRole('status')).toHaveTextContent('自动复制不可用');
 });
 
-it('T01: stays silent under 300ms, shows quiet indicator at 300–499ms, shows copy at 500ms, and cross-fades out on ready', async () => {
+it('T01: stays silent under 300ms, shows quiet dot at 300–499ms, fades in short copy at 500ms without switching to diagnostic sheet/INIT, and cross-fades out on ready', async () => {
   vi.useFakeTimers();
   vi.resetModules();
   let resolveBootstrap!: (res: unknown) => void;
@@ -345,29 +345,39 @@ it('T01: stays silent under 300ms, shows quiet indicator at 300–499ms, shows c
 
   const { container } = render(<LocalBackendGate><p>业务已启动</p></LocalBackendGate>);
 
-  // < 300ms: unified dark surface only, no card or loading text.
+  // < 300ms: unified dark surface only, no dot, no copy, no diagnostic sheet.
   expect(screen.getByTestId('gate-pending-silent')).toBeInTheDocument();
   expect(screen.queryByTestId('gate-pending-indicator')).toBeNull();
   expect(screen.queryByText('本地服务初始化')).toBeNull();
   expect(screen.queryByText('正在连接本地服务…')).toBeNull();
+  expect(container.querySelector('.ws2-recovery-sheet')).toBeNull();
 
   act(() => { vi.advanceTimersByTime(299); });
   expect(screen.getByTestId('gate-pending-silent')).toBeInTheDocument();
-  expect(screen.queryByText('本地服务初始化')).toBeNull();
-
-  // 300–499ms: silent indicator only, still no copy text.
-  act(() => { vi.advanceTimersByTime(1); });
-  expect(screen.getByTestId('gate-pending-indicator')).toBeInTheDocument();
-  expect(screen.queryByText('本地服务初始化')).toBeNull();
   expect(screen.queryByText('正在连接本地服务…')).toBeNull();
 
-  act(() => { vi.advanceTimersByTime(199); });
-  expect(screen.queryByText('本地服务初始化')).toBeNull();
-
-  // >= 500ms: full pending card with copy text.
+  // 300–499ms: centered quiet dot only, still no copy text.
   act(() => { vi.advanceTimersByTime(1); });
-  expect(screen.getByText('本地服务初始化')).toBeInTheDocument();
-  expect(screen.getByText('正在连接本地服务…')).toBeInTheDocument();
+  const indicatorWrap = screen.getByTestId('gate-pending-indicator');
+  const dotAt300 = indicatorWrap.querySelector('.ws2-gate-dot');
+  expect(dotAt300).not.toBeNull();
+  expect(screen.queryByText('正在连接本地服务…')).toBeNull();
+  expect(container.querySelector('.ws2-recovery-sheet')).toBeNull();
+
+  act(() => { vi.advanceTimersByTime(199); });
+  expect(screen.queryByText('正在连接本地服务…')).toBeNull();
+
+  // >= 500ms: keeps the same centered dot in place and fades in short copy — NO diagnostic sheet or INIT stamp.
+  act(() => { vi.advanceTimersByTime(1); });
+  expect(screen.getByTestId('gate-pending-indicator')).toBe(indicatorWrap);
+  expect(indicatorWrap.querySelector('.ws2-gate-dot')).toBe(dotAt300);
+  const copy = screen.getByText('正在连接本地服务…');
+  expect(copy).toHaveClass('ws2-gate-copy');
+  expect(copy).toHaveAttribute('role', 'status');
+  expect(copy).toHaveAttribute('data-reduced-fade', 'in');
+  expect(container.querySelector('.ws2-recovery-sheet')).toBeNull();
+  expect(screen.queryByText('INIT')).toBeNull();
+  expect(screen.queryByText('本地服务初始化')).toBeNull();
 
   // Ready after >= 500ms: children mount immediately while leaving overlay fades out cleanly.
   await act(async () => {
@@ -383,6 +393,7 @@ it('T01: stays silent under 300ms, shows quiet indicator at 300–499ms, shows c
   expect(overlay).toHaveAttribute('data-presence', 'leaving');
   expect(overlay).toHaveAttribute('inert');
   expect(overlay).toHaveAttribute('aria-hidden', 'true');
+  expect(overlay!.querySelector('.ws2-recovery-sheet')).toBeNull();
 
   act(() => {
     for (const type of ['animationend', 'webkitAnimationEnd']) {

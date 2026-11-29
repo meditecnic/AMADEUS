@@ -258,7 +258,9 @@ function App() {
           {probeLoading.showIndicator ? (
             <div className="app-probe-indicator" data-reduced-fade="in">
               <span className="app-probe-dot" aria-hidden="true" />
-              {probeLoading.showCopy ? <span role="status">正在读取本地状态…</span> : null}
+              {probeLoading.showCopy ? (
+                <span className="app-probe-copy" role="status" data-reduced-fade="in">正在读取本地状态…</span>
+              ) : null}
             </div>
           ) : null}
         </div>

@@ -3144,8 +3144,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
         >
           {() => (
             <>
-              <span className="audio-error-msg">会话已删除，但列表刷新失败。</span>
-              <button type="button" onClick={() => { void loadConversations().catch(() => undefined); }}>重试刷新</button>
+              <div className="ws2-toast-body">
+                <span className="audio-error-msg">会话已删除，但列表刷新失败。</span>
+                <button type="button" onClick={() => { void loadConversations().catch(() => undefined); }}>重试刷新</button>
+              </div>
               <button
                 type="button"
                 className="ws2-toast-close"
@@ -3166,8 +3168,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
         >
           {(err) => (err.kind === 'session' ? (
             <>
-              <span className="audio-error-msg">会话同步失败</span>
-              <code className="ws2-toast-code">{err.code}</code>
+              <div className="ws2-toast-body">
+                <span className="audio-error-msg">会话同步失败</span>
+                <code className="ws2-toast-code">{err.code}</code>
+              </div>
               <button
                 type="button"
                 className="ws2-toast-close"
@@ -3179,10 +3183,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
             </>
           ) : (
             <>
-              <span className="audio-error-msg">
-                世界线切换失败，已留在原来的世界线。{WORLDLINE_ERROR_HINTS[err.code] ?? '请稍后再试。'}
-              </span>
-              <button type="button" onClick={() => setSessionError(null)}>知道了</button>
+              <div className="ws2-toast-body">
+                <span className="audio-error-msg">
+                  世界线切换失败，已留在原来的世界线。{WORLDLINE_ERROR_HINTS[err.code] ?? '请稍后再试。'}
+                </span>
+              </div>
+              <button type="button" className="ws2-toast-dismiss" onClick={() => setSessionError(null)}>知道了</button>
             </>
           ))}
         </PresenceToast>
@@ -3195,8 +3201,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
         >
           {(code) => (
             <>
-              <span className="audio-error-msg">没能打开这段对话，请稍后重试。</span>
-              <code className="ws2-toast-code">{code}</code>
+              <div className="ws2-toast-body">
+                <span className="audio-error-msg">没能打开这段对话，请稍后重试。</span>
+                <code className="ws2-toast-code">{code}</code>
+              </div>
               <button
                 type="button"
                 className="ws2-toast-close"
@@ -3216,7 +3224,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
         >
           {(message) => (
             <>
-              <span className="audio-error-msg">{message}</span>
+              <div className="ws2-toast-body">
+                <span className="audio-error-msg">{message}</span>
+              </div>
               <button
                 type="button"
                 className="ws2-toast-close"
@@ -3237,12 +3247,14 @@ export const Workstation: React.FC<WorkstationProps> = ({
         >
           {(err) => (
             <>
-              <span className="audio-error-msg">
-                {(err === 'service_error' || err === 'service_unavailable') && '语音服务暂时不可用，这一轮只显示文字。'}
-                {err === 'unknown' && '语音出了点问题，这一轮只显示文字。'}
-                {!['service_error', 'service_unavailable', 'unknown'].includes(err) && '语音未能播放，这一轮只显示文字。'}
-              </span>
-              <code className="ws2-toast-code">TTS · {err}</code>
+              <div className="ws2-toast-body">
+                <span className="audio-error-msg">
+                  {(err === 'service_error' || err === 'service_unavailable') && '语音服务暂时不可用，这一轮只显示文字。'}
+                  {err === 'unknown' && '语音出了点问题，这一轮只显示文字。'}
+                  {!['service_error', 'service_unavailable', 'unknown'].includes(err) && '语音未能播放，这一轮只显示文字。'}
+                </span>
+                <code className="ws2-toast-code">TTS · {err}</code>
+              </div>
               <button
                 type="button"
                 className="ws2-toast-close"
@@ -3262,10 +3274,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
           role="status"
         >
           {(info) => (
-            <span className="audio-error-msg">
-              {info.code === 'action_only' && '这句是动作描写，不朗读。'}
-              {info.code === 'tts_absent' && '未检测到语音服务，自动朗读已关闭，只显示文字。可在「声音」里重新打开。'}
-            </span>
+            <div className="ws2-toast-body">
+              <span className="audio-error-msg">
+                {info.code === 'action_only' && '这句是动作描写，不朗读。'}
+                {info.code === 'tts_absent' && '未检测到语音服务，自动朗读已关闭，只显示文字。可在「声音」里重新打开。'}
+              </span>
+            </div>
           )}
         </PresenceToast>
 
@@ -3277,7 +3291,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
         >
           {(text) => (
             <>
-              <span className="audio-error-msg">{text}</span>
+              <div className="ws2-toast-body">
+                <span className="audio-error-msg">{text}</span>
+              </div>
               <button
                 type="button"
                 className="ws2-toast-close"
@@ -3296,7 +3312,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
           testId={assetPackError ? 'asset-pack-info-toast' : 'asset-pack-toast'}
           role="status"
         >
-          {(info) => <span className="audio-error-msg">{info.text}</span>}
+          {(info) => (
+            <div className="ws2-toast-body">
+              <span className="audio-error-msg">{info.text}</span>
+            </div>
+          )}
         </PresenceToast>
 
         <PresenceToast
@@ -3307,7 +3327,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
         >
           {(text) => (
             <>
-              <span className="audio-error-msg">{text}</span>
+              <div className="ws2-toast-body">
+                <span className="audio-error-msg">{text}</span>
+              </div>
               <button
                 type="button"
                 className="ws2-toast-close"
@@ -3326,7 +3348,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
           testId={messageError ? 'message-action-info-toast' : 'message-action-toast'}
           role="status"
         >
-          {(info) => <span className="audio-error-msg">{info.text}</span>}
+          {(info) => (
+            <div className="ws2-toast-body">
+              <span className="audio-error-msg">{info.text}</span>
+            </div>
+          )}
         </PresenceToast>
       </div>
 

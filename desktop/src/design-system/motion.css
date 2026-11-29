@@ -135,6 +135,12 @@
   to { opacity: 0; }
 }
 
+/* Restrained opacity-only breathing shared by startup waiting indicators (T01 / T02). */
+@keyframes amadeus-wait-breathe {
+  0%, 100% { opacity: .38; }
+  50% { opacity: .92; }
+}
+
 @keyframes amadeus-pop-in-down {
   from { opacity: 0; transform: translateY(-4px); }
   to { opacity: 1; transform: translateY(0); }
