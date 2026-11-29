@@ -406,10 +406,14 @@ describe('PresenceModal / PresencePopover / PresenceToast', () => {
     const appCss = fs.readFileSync(path.resolve(__dirname, '../App.css'), 'utf8');
     const gateCss = fs.readFileSync(path.resolve(__dirname, '../LocalBackendGate.css'), 'utf8');
 
-    // P1: Toast outer row never wraps so the fixed right close button never drops to the bottom-left.
-    expect(workstationCss).toMatch(/\.ws2 \.ws2-toasts \.audio-error-toast\s*\{[^}]*flex-wrap:\s*nowrap/);
+    // P1 & P2 [404]: Toast outer row never wraps and caps at 100%, close slot stays right, and long error codes wrap inside body.
+    expect(workstationCss).toMatch(/\.ws2 \.ws2-toasts \.audio-error-toast\s*\{[^}]*flex-wrap:\s*nowrap[^}]*max-width:\s*min\(520px,\s*100%\)/);
     expect(workstationCss).toMatch(/\.ws2 \.ws2-toasts \.ws2-toast-body\s*\{[^}]*flex-wrap:\s*wrap/);
     expect(workstationCss).toMatch(/\.ws2 \.ws2-toasts \.audio-error-toast button\.ws2-toast-close\s*\{[^}]*flex:\s*none[^}]*margin-left:\s*auto/);
+    const codeRule = workstationCss.match(/\.ws2-toast-code\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(codeRule).not.toContain('nowrap');
+    expect(codeRule).toMatch(/white-space:\s*normal/);
+    expect(codeRule).toMatch(/overflow-wrap:\s*anywhere/);
 
     // P2 T01/T02: Shared pure-opacity breathing keyframe without scale or bare ease-in-out.
     const breatheBlock = motionCss.match(/@keyframes amadeus-wait-breathe\s*\{[\s\S]*?\n\}/)?.[0] ?? '';

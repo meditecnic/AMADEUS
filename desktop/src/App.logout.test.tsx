@@ -51,6 +51,7 @@ class FakeWebSocket {
   readyState = FakeWebSocket.OPEN;
   url: string;
   events: string[] = [];
+  sentPayloads: Array<Record<string, unknown>> = [];
   onopen: ((ev: Event) => void) | null = null;
   onmessage: ((ev: MessageEvent) => void) | null = null;
   onclose: ((ev: CloseEvent) => void) | null = null;
@@ -63,8 +64,9 @@ class FakeWebSocket {
 
   send(raw: string) {
     try {
-      const parsed = JSON.parse(raw) as { type?: string };
-      this.events.push(parsed.type ?? raw);
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      this.sentPayloads.push(parsed);
+      this.events.push(typeof parsed.type === 'string' ? parsed.type : raw);
     } catch {
       this.events.push(raw);
     }
@@ -156,7 +158,7 @@ describe('App + Workstation real logout teardown (P2)', () => {
     act(() => {
       socket.onopen?.(new Event('open'));
       socket.onmessage?.(new MessageEvent('message', {
-        data: JSON.stringify({ type: 'session_ready', conversation_mode: 'draft', worldline: 'steins_gate' }),
+        data: JSON.stringify({ type: 'session.ready', conversation_mode: 'draft', worldline: 'steins_gate' }),
       }));
     });
     expect(socket.events).toEqual(['auth']);
@@ -190,5 +192,292 @@ describe('App + Workstation real logout teardown (P2)', () => {
       await Promise.resolve();
     });
     expect(container.textContent).not.toContain('迟到的会话标题');
+  });
+
+  it('P1: late model-switch PATCH resolving after logout cannot open a new WebSocket on the login page', async () => {
+    vi.useFakeTimers();
+    localStorage.setItem('amadeus_pc_history_collapsed', 'false');
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    );
+
+    const conv1 = {
+      id: 'conv-1',
+      title: '实验记录',
+      worldline: 'steins_gate',
+      provider_id: 'deepseek',
+      model_id: 'deepseek-flash',
+      identity_mode: 'okabe',
+      is_selected: false,
+      created_at: '2026-11-29T00:00:00Z',
+      updated_at: '2026-11-29T00:00:00Z',
+    };
+    const modelCatalog = [
+      { id: 'deepseek-flash', display_name: 'DeepSeek Flash', callable: true, capability_source: 'catalog' },
+      { id: 'deepseek-pro', display_name: 'DeepSeek Pro', callable: true, capability_source: 'catalog' },
+    ];
+    const providers = [
+      {
+        id: 'deepseek',
+        display_name: 'DeepSeek',
+        default_model: 'deepseek-flash',
+        configured: true,
+        credential_required: true,
+        catalog: modelCatalog,
+      },
+    ];
+
+    let resolvePatch!: (response: Response) => void;
+    let patchCalled = false;
+
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/api/data/status')) {
+        return Promise.resolve(jsonResponse({ status: 'ok', available: true, detail: '', backups: [] }));
+      }
+      if (url.includes('/api/providers/deepseek/models')) {
+        return Promise.resolve(jsonResponse({
+          provider_id: 'deepseek',
+          models: modelCatalog,
+          status: 'ok',
+        }));
+      }
+      if (url.includes('/api/providers')) {
+        return Promise.resolve(jsonResponse(providers));
+      }
+      if (url.includes('/api/conversations/conv-1/messages')) {
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (url.includes('/api/conversations/conv-1') && init?.method === 'PATCH') {
+        patchCalled = true;
+        return new Promise<Response>((resolve) => {
+          resolvePatch = resolve;
+        });
+      }
+      if (url.includes('/api/conversations')) {
+        return Promise.resolve(jsonResponse([conv1]));
+      }
+      if (url.includes('/api/search/settings')) {
+        return Promise.resolve(jsonResponse({ active_provider: 'tavily', configured: false, providers: {} }));
+      }
+      return Promise.resolve(jsonResponse({}));
+    }));
+
+    render(<App />);
+    await act(async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
+    fireEvent.click(screen.getByRole('button', { name: 'enter-workstation' }));
+    await act(async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); });
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    const socket = FakeWebSocket.instances[0];
+    act(() => {
+      socket.onopen?.(new Event('open'));
+      socket.onmessage?.(new MessageEvent('message', {
+        data: JSON.stringify({ type: 'session.ready', conversation_mode: 'draft', worldline: 'steins_gate' }),
+      }));
+    });
+
+    // Open sidebar (jsdom defaults to 1024px rail) and open conv-1 so model switching goes through PATCH -> reconnect().
+    const expandBtns = screen.queryAllByRole('button', { name: '展开会话列表' });
+    if (expandBtns.length > 0) fireEvent.click(expandBtns[0]);
+    fireEvent.click(screen.getByText('实验记录').closest('button')!);
+    await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    const switchPayload = socket.sentPayloads.find((p) => p.type === 'conversation.switch');
+    expect(switchPayload).toBeDefined();
+    act(() => {
+      socket.onmessage?.(new MessageEvent('message', {
+        data: JSON.stringify({
+          type: 'conversation.switched',
+          request_id: switchPayload!.request_id,
+          conversation_id: 'conv-1',
+          worldline: 'steins_gate',
+        }),
+      }));
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+
+    // Switch model -> starts pending PATCH; confirm logout before PATCH resolves.
+    const modelBtn = screen.getByRole('button', { name: '模型' });
+    fireEvent.click(modelBtn);
+    const proOption = screen.getByRole('option', { name: /DeepSeek Pro/i });
+    fireEvent.click(proOption);
+    await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    expect(patchCalled).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: '断开连接' }));
+    const dialog = screen.getByRole('alertdialog', { name: '断开连接？' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '断开' }));
+    expect(screen.getByTestId('salieri-login')).toBeInTheDocument();
+    expect(socket.readyState).toBe(FakeWebSocket.CLOSED);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    // Late PATCH resolves after logout -> MUST NOT open a second socket or emit auth/ping.
+    await act(async () => {
+      resolvePatch(jsonResponse({ ...conv1, model_id: 'deepseek-pro' }));
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+    act(() => { vi.advanceTimersByTime(35_000); });
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it('P1: late legacy credential-migration loadProviders resolving after logout cannot open a new WebSocket', async () => {
+    vi.useFakeTimers();
+    localStorage.setItem('amadeus_pc_api_key', 'legacy-sk-test');
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    );
+
+    let resolveProviders!: (response: Response) => void;
+    let providersRequestedAfterCred = false;
+    let credPosted = false;
+
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/api/data/status')) {
+        return Promise.resolve(jsonResponse({ status: 'ok', available: true, detail: '', backups: [] }));
+      }
+      if (url.includes('/api/providers/deepseek/credentials') && init?.method === 'POST') {
+        credPosted = true;
+        return Promise.resolve(jsonResponse({ configured: true }));
+      }
+      if (url === '/api/providers' || url.endsWith('/api/providers')) {
+        if (credPosted) {
+          providersRequestedAfterCred = true;
+          return new Promise<Response>((resolve) => {
+            resolveProviders = resolve;
+          });
+        }
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (url.includes('/api/conversations')) {
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (url.includes('/api/search/settings')) {
+        return Promise.resolve(jsonResponse({ active_provider: 'tavily', configured: false, providers: {} }));
+      }
+      return Promise.resolve(jsonResponse({}));
+    }));
+
+    render(<App />);
+    await act(async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
+    fireEvent.click(screen.getByRole('button', { name: 'enter-workstation' }));
+    await act(async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); });
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(credPosted).toBe(true);
+    expect(providersRequestedAfterCred).toBe(true);
+
+    // Confirm logout while post-migration loadProviders() is still in flight.
+    fireEvent.click(screen.getByRole('button', { name: '断开连接' }));
+    const dialog = screen.getByRole('alertdialog', { name: '断开连接？' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '断开' }));
+    expect(screen.getByTestId('salieri-login')).toBeInTheDocument();
+    expect(FakeWebSocket.instances[0].readyState).toBe(FakeWebSocket.CLOSED);
+
+    // Late loadProviders resolves -> line 1103 reconnect() MUST be blocked after unmount.
+    await act(async () => {
+      resolveProviders(jsonResponse([
+        { id: 'deepseek', display_name: 'DeepSeek', default_model: 'deepseek-flash', configured: true, credential_required: true },
+      ]));
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+    act(() => { vi.advanceTimersByTime(35_000); });
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
+  it('P2: queued 250ms conversation-list refresh after turn.started is cancelled on logout', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    );
+
+    let conversationListGets = 0;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/api/data/status')) {
+        return Promise.resolve(jsonResponse({ status: 'ok', available: true, detail: '', backups: [] }));
+      }
+      if (url.includes('/api/providers')) {
+        return Promise.resolve(jsonResponse([
+          { id: 'deepseek', display_name: 'DeepSeek', default_model: 'deepseek-flash', configured: true, credential_required: true },
+        ]));
+      }
+      if (url.includes('/api/conversations') && (!init?.method || init.method === 'GET')) {
+        conversationListGets += 1;
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (url.includes('/api/search/settings')) {
+        return Promise.resolve(jsonResponse({ active_provider: 'tavily', configured: false, providers: {} }));
+      }
+      return Promise.resolve(jsonResponse({}));
+    }));
+
+    render(<App />);
+    await act(async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
+    fireEvent.click(screen.getByRole('button', { name: 'enter-workstation' }));
+    await act(async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); });
+
+    const socket = FakeWebSocket.instances[0];
+    act(() => {
+      socket.onopen?.(new Event('open'));
+      socket.onmessage?.(new MessageEvent('message', {
+        data: JSON.stringify({ type: 'session.ready', conversation_mode: 'draft', worldline: 'steins_gate' }),
+      }));
+    });
+    const getsBeforeTurn = conversationListGets;
+
+    // Server signals turn.started -> Workstation schedules a 250ms conversation-list refresh.
+    act(() => {
+      socket.onmessage?.(new MessageEvent('message', {
+        data: JSON.stringify({ type: 'turn.started', conversation_id: 'conv-fresh', turn_id: 't1' }),
+      }));
+    });
+
+    // Confirm logout immediately before the 250ms timer fires.
+    fireEvent.click(screen.getByRole('button', { name: '断开连接' }));
+    const dialog = screen.getByRole('alertdialog', { name: '断开连接？' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '断开' }));
+    expect(socket.events).toEqual(['auth', 'turn.cancel', 'close']);
+    expect(screen.getByTestId('salieri-login')).toBeInTheDocument();
+
+    // Advance well past 250ms -> queued refresh MUST NOT fire any extra GET /api/conversations.
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+    });
+    expect(conversationListGets).toBe(getsBeforeTurn);
   });
 });

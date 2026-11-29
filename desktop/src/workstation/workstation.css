@@ -858,7 +858,7 @@
   right: calc(var(--ws-stage) + 24px); max-width: calc(100vw - var(--ws-side) - var(--ws-stage) - 300px);
 }
 .ws2 .ws2-toasts .audio-error-toast {
-  position: relative; transform: none; margin: 0; pointer-events: auto; display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 10px; max-width: 520px; min-height: 34px;
+  position: relative; transform: none; margin: 0; pointer-events: auto; display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 10px; max-width: min(520px, 100%); box-sizing: border-box; min-height: 34px;
   padding: 6px 10px 6px 28px; border-radius: 0; border: 0; background: var(--ws-bg); line-height: 1.5;
   box-shadow: inset 0 0 0 1px var(--ws-rule), 0 10px 30px color-mix(in srgb, var(--shadow-tone) 35%, transparent);
   font-family: var(--ws-sans); font-size: 12.5px; letter-spacing: .02em; color: var(--ws-ink);
@@ -897,7 +897,10 @@
 .ws2 .ws2-toasts .audio-error-toast button.ws2-toast-close:focus-visible {
   color: var(--ws-ink); box-shadow: inset 0 0 0 1px var(--ws-line-2);
 }
-.ws2-toast-code { font-family: var(--ws-mono); font-size: 10px; letter-spacing: .08em; color: var(--ws-ink-3); white-space: nowrap; }
+.ws2-toast-code {
+  font-family: var(--ws-mono); font-size: 10px; letter-spacing: .08em; color: var(--ws-ink-3);
+  min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; word-break: break-word;
+}
 
 /* ==========================================================================
    System menu — the conversation steps aside, she stays as the status preview

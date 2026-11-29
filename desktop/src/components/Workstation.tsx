@@ -672,6 +672,27 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
   }, [sessionId, worldline]);
 
+  const workstationMountedRef = useRef(true);
+  const conversationRefreshTimersRef = useRef<Set<number>>(new Set());
+  useEffect(() => {
+    workstationMountedRef.current = true;
+    const timers = conversationRefreshTimersRef.current;
+    return () => {
+      workstationMountedRef.current = false;
+      timers.forEach((id) => window.clearTimeout(id));
+      timers.clear();
+    };
+  }, []);
+  const scheduleConversationRefresh = useCallback(() => {
+    if (!workstationMountedRef.current) return;
+    const id = window.setTimeout(() => {
+      conversationRefreshTimersRef.current.delete(id);
+      if (!workstationMountedRef.current) return;
+      void loadConversations().catch(() => undefined);
+    }, 250);
+    conversationRefreshTimersRef.current.add(id);
+  }, [loadConversations]);
+
   const providersRequestEpochRef = useRef(0);
   const loadProviders = useCallback(async () => {
     const requestEpoch = ++providersRequestEpochRef.current;
@@ -888,7 +909,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           is_selected: row.id === conversationId,
         })));
         pendingConversationModelRef.current = null;
-        window.setTimeout(() => { void loadConversations().catch(() => undefined); }, 250);
+        scheduleConversationRefresh();
       }
     },
     onSessionReady: ({ conversationId, conversationMode, worldline: readyWorldline, requestEpoch }) => {
@@ -982,7 +1003,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       setLocalSend(null);
       const conversationId = activeConversationIdRef.current;
       if (conversationId) refreshMessageIds(conversationId, reconcileHistory);
-      window.setTimeout(() => { void loadConversations().catch(() => undefined); }, 250);
+      scheduleConversationRefresh();
     },
     onTurnHistorySaved: refreshMessageIds,
     onBackgroundHistorySaved: (conversationId) => {
@@ -1697,7 +1718,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       }
       const created = await response.json() as ConversationSummary;
       const entered = enterConversation(created, [], epoch, options);
-      window.setTimeout(() => { void loadConversations().catch(() => undefined); }, 250);
+      scheduleConversationRefresh();
       return { status: 'created', conversation: created, requestEpoch: epoch, entered };
     } catch (error) {
       console.warn('Conversation creation failed:', error);
@@ -2438,7 +2459,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       applyTruncate?.(verified.fromMessageId);
       setTruncateTarget(null);
       setTruncateError(null);
-      window.setTimeout(() => { void loadConversations().catch(() => undefined); }, 250);
+      scheduleConversationRefresh();
 
       if (target.mode === 'edit' && editedText) {
         const restoreEditDraft = () => preserveEditDraft(

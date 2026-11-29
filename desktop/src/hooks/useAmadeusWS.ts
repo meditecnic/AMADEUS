@@ -296,6 +296,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const watchdogTimerRef = useRef<number | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const reconnectCountRef = useRef(0);
+  // True only while mounted and enabled; blocks late async callbacks (e.g. post-logout PATCH or
+  // credential migration) from opening an orphan WebSocket after teardown.
+  const canConnectRef = useRef(false);
   const [retry, setRetry] = useState<ReconnectState | null>(null);
   const [reconnectStopReason, setReconnectStopReason] = useState<ReconnectStopReason | null>(null);
   const voiceStoppedRef = useRef(false);
@@ -432,6 +435,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   }, []);
 
   const connect = useCallback(() => {
+    if (!canConnectRef.current) return;
     disconnect();
     setStatus('CONNECTING');
     // A scheduled attempt keeps showing which attempt this is; a fresh connect() has a count of 0.
@@ -1195,6 +1199,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
   /** A deliberate reconnect (user action or a conversation change) starts a fresh set of attempts. */
   const reconnect = useCallback(() => {
+    if (!canConnectRef.current) return;
     reconnectCountRef.current = 0;
     connect();
   }, [connect]);
@@ -1484,9 +1489,14 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   // stays disconnected until the login unlocks it.
   const enabled = params.enabled !== false;
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled) {
+      canConnectRef.current = false;
+      return undefined;
+    }
+    canConnectRef.current = true;
     connect();
     return () => {
+      canConnectRef.current = false;
       disconnect();
     };
   }, [enabled, connect, disconnect]);
