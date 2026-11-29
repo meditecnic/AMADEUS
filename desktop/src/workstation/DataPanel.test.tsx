@@ -95,9 +95,16 @@ const mount = () => render(<div className="ws2"><DataPanel /></div>);
 
 describe('DataPanel', () => {
   it('asks for a new passcode twice, sends nothing on a mismatch, and says when it is set', async () => {
-    mount();
-    fireEvent.click(await screen.findByRole('button', { name: '设口令' }));
+    const { container } = mount();
+    // C30: when unset, shows 未启用 and hides the forgot-passcode reset note.
+    expect(await screen.findByText('未启用')).toBeInTheDocument();
+    expect(screen.queryByText(/auth\\passcode\.json/)).toBeNull();
+    expect(screen.queryByRole('form', { name: '设口令' })).toBeNull();
+
+    // T33: passcode form uses bidirectional .ws2-fold.
+    fireEvent.click(screen.getByRole('button', { name: '设口令' }));
     const form = screen.getByRole('form', { name: '设口令' });
+    expect(form.closest('.ws2-fold')).toHaveClass('is-open');
     fireEvent.change(within(form).getByLabelText('新口令'), { target: { value: 'lab-member' } });
     fireEvent.change(within(form).getByLabelText('再输一次'), { target: { value: 'lab-membr' } });
     fireEvent.click(within(form).getByRole('button', { name: '保存口令' }));
@@ -109,6 +116,12 @@ describe('DataPanel', () => {
     expect(await screen.findByText('口令已设好，下次打开时会问。')).toBeInTheDocument();
     expect(calls.find((call) => call.url === '/api/auth/passcode')?.body).toEqual({ current: null, new: 'lab-member' });
     expect(screen.getByRole('button', { name: '改口令' })).toBeInTheDocument();
+    // C30: once passcode is set, reset note is revealed; T33: fold stays mounted without .is-open.
+    expect(screen.getByText(/auth\\passcode\.json/)).toBeInTheDocument();
+    const closedFold = container.querySelector('.ws2-fold');
+    expect(closedFold).not.toBeNull();
+    expect(closedFold).not.toHaveClass('is-open');
+    expect(closedFold).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('translates broken backup validation details into plain Chinese in the list and helper', async () => {
@@ -183,7 +196,16 @@ describe('DataPanel', () => {
     };
 
     mount();
-    const form = await screen.findByTestId('location-relocation-form');
+    // T33 / C32: migration form starts folded; clicking 更改位置 expands .ws2-fold.
+    const toggleBtn = await screen.findByRole('button', { name: '更改位置' });
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+    const form = screen.getByTestId('location-relocation-form');
+    expect(form.closest('.ws2-fold')).not.toHaveClass('is-open');
+    expect(form.closest('.ws2-fold')).toHaveAttribute('aria-hidden', 'true');
+
+    fireEvent.click(toggleBtn);
+    expect(screen.getByRole('button', { name: '收起' })).toHaveAttribute('aria-expanded', 'true');
+    expect(form.closest('.ws2-fold')).toHaveClass('is-open');
     expect(within(form).queryByRole('button', { name: '选择目录' })).toBeNull();
     const input = within(form).getByLabelText('目标数据目录');
     const checkBtn = within(form).getByRole('button', { name: '检查目标目录' });
@@ -259,7 +281,8 @@ describe('DataPanel', () => {
     };
 
     mount();
-    const form = await screen.findByTestId('location-relocation-form');
+    fireEvent.click(await screen.findByRole('button', { name: '更改位置' }));
+    const form = screen.getByTestId('location-relocation-form');
     fireEvent.change(within(form).getByLabelText('目标数据目录'), { target: { value: '/mnt/OneDrive/amadeus' } });
     fireEvent.click(within(form).getByRole('button', { name: '检查目标目录' }));
 
@@ -322,7 +345,10 @@ describe('DataPanel', () => {
     };
 
     mount();
-    const form = await screen.findByTestId('location-relocation-form');
+    // C32: in shell, shows 打开目录 alongside 更改位置 before expanding.
+    expect(await screen.findByRole('button', { name: '打开目录' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '更改位置' }));
+    const form = screen.getByTestId('location-relocation-form');
     fireEvent.click(within(form).getByRole('button', { name: '选择目录' }));
     expect(shellMock.pickPath).toHaveBeenCalledWith('directory');
     await waitFor(() => expect(within(form).getByLabelText('目标数据目录')).toHaveValue('/Volumes/LabSSD/amadeus-data'));
@@ -375,7 +401,8 @@ describe('DataPanel', () => {
     };
 
     mount();
-    const form = await screen.findByTestId('location-relocation-form');
+    fireEvent.click(await screen.findByRole('button', { name: '更改位置' }));
+    const form = screen.getByTestId('location-relocation-form');
     fireEvent.change(within(form).getByLabelText('目标数据目录'), { target: { value: '/mnt/amadeus-next' } });
     fireEvent.click(within(form).getByRole('button', { name: '检查目标目录' }));
     const moveBtn = within(form).getByRole('button', { name: '开始迁移并重启' });
@@ -573,11 +600,18 @@ describe('DataPanel', () => {
     expect(within(exportSec).getByText('导出为一个 zip 文件，对话按世界线归档。')).toBeInTheDocument();
   });
 
-  it('gives the native save dialog a worldline and second when the filename header is unavailable', async () => {
+  it('gives the native save dialog a worldline and local-time second when the filename header is unavailable', async () => {
     exportDisposition = null;
     shellMock.inShell = true;
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-11-29T07:35:08Z'));
+    vi.setSystemTime(new Date('2026-11-29T09:35:08Z'));
+    // Force local time components (EST 04:35:08) to differ from UTC (09:35:08Z) even on UTC CI runners.
+    vi.spyOn(Date.prototype, 'getFullYear').mockReturnValue(2026);
+    vi.spyOn(Date.prototype, 'getMonth').mockReturnValue(10);
+    vi.spyOn(Date.prototype, 'getDate').mockReturnValue(29);
+    vi.spyOn(Date.prototype, 'getHours').mockReturnValue(4);
+    vi.spyOn(Date.prototype, 'getMinutes').mockReturnValue(35);
+    const secSpy = vi.spyOn(Date.prototype, 'getSeconds').mockReturnValue(8);
 
     mount();
     const exportSec = within(screen.getByRole('region', { name: '导出' }));
@@ -591,10 +625,11 @@ describe('DataPanel', () => {
         filename,
       );
     };
-    await download('SG 线', 'amadeus-sg-conversations-20261129-073508Z.zip');
-    await download('β 线', 'amadeus-beta-conversations-20261129-073508Z.zip');
-    vi.setSystemTime(new Date('2026-11-29T07:35:09Z'));
-    await download('SG 线', 'amadeus-sg-conversations-20261129-073509Z.zip');
+    await download('SG 线', 'amadeus-sg-conversations-20261129-043508.zip');
+    await download('β 线', 'amadeus-beta-conversations-20261129-043508.zip');
+    secSpy.mockReturnValue(9);
+    await download('SG 线', 'amadeus-sg-conversations-20261129-043509.zip');
+    vi.restoreAllMocks();
   });
 
   it('falls back to saveBlob download outside desktop shell without rendering revealInFolder', async () => {

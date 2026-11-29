@@ -731,7 +731,31 @@ describe('self name helpers (Slice B)', () => {
       expect(isReservedOkabeName(name), name).toBe(true);
       expect(validateSelfName(name)).toEqual({ ok: false, error: RESERVED_OKABE_NAME_HINT });
     }
-    expect(RESERVED_OKABE_NAME_HINT).toBe('如需使用冈部身份，请选择 okabe 模式。');
+    expect(RESERVED_OKABE_NAME_HINT).toBe('如需使用冈部身份，请切换到「冈部」模式。');
+  });
+
+  it('uses cleaned Chinese copy for C26, C27 and shows TTS setup guidance with README link (368-01)', () => {
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    render(<SettingsModal {...baseProps} variant="embedded" tab="basic" onSaveSettings={vi.fn()} />);
+    expect(screen.getByLabelText('「自己」模式下的称呼')).toBeInTheDocument();
+    expect(screen.queryByText('self 模式称呼')).toBeNull();
+    expect(screen.getByTestId('identity-memory-scope-hint')).toHaveTextContent(
+      '两种身份的记忆相互独立，更改仅对新建会话生效。',
+    );
+
+    cleanup();
+    render(<SettingsModal {...baseProps} variant="embedded" tab="voice" onSaveSettings={vi.fn()} />);
+    const ttsHint = screen.getByTestId('tts-setup-hint');
+    expect(ttsHint).toHaveTextContent('GPT-SoVITS');
+    expect(ttsHint).toHaveTextContent('模型权重');
+    expect(ttsHint).toHaveTextContent('参考录音');
+    fireEvent.click(within(ttsHint).getByRole('button', { name: /README 语音（可选）说明/ }));
+    expect(openSpy).toHaveBeenCalledWith(
+      'https://github.com/meditecnic/AMADEUS#%E8%AF%AD%E9%9F%B3%E5%8F%AF%E9%80%89',
+      '_blank',
+      'noopener,noreferrer',
+    );
+    openSpy.mockRestore();
   });
 
   it('does not flag normal names as reserved', () => {
@@ -790,7 +814,7 @@ describe('SettingsModal self name field (Slice B)', () => {
     fireEvent.click(screen.getByText('保存基本设置'));
 
     await waitFor(() => {
-      expect(screen.getByRole('alert')).toHaveTextContent('如需使用冈部身份，请选择 okabe 模式。');
+      expect(screen.getByRole('alert')).toHaveTextContent(RESERVED_OKABE_NAME_HINT);
     });
     expect(onSaveSettings).not.toHaveBeenCalled();
   });
@@ -872,12 +896,7 @@ describe('SettingsModal UX contracts', () => {
     const container = screen.getByTestId('identity-settings');
     const hint = within(container).getByTestId('identity-memory-scope-hint');
     expect(hint).toHaveClass('setting-field-hint');
-    expect(hint).toHaveTextContent('冈部');
-    expect(hint).toHaveTextContent('自己');
-    expect(hint).toHaveTextContent('完全隔离、互不合并');
-    expect(hint).toHaveTextContent('切换回原身份模式时会恢复该身份原有记忆');
-    expect(hint).toHaveTextContent('之后新建的对话生效');
-    expect(hint).toHaveTextContent('不影响当前或已有历史对话');
+    expect(hint).toHaveTextContent('两种身份的记忆相互独立，更改仅对新建会话生效。');
     expect(screen.queryByLabelText(/当前会话身份/)).toBeNull();
   });
 

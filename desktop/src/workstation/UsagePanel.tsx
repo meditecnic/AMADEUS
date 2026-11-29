@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Choice } from './Choice';
 import { errorText } from './DataPanel';
 import { usageReport, type UsageReport } from './dataApi';
+import { useSystemMenuRefreshKey } from './SystemMenu';
 
 /*
  * 06 用量: calls and tokens per model over a month, this conversation or all time, and what they would cost at the
@@ -31,6 +32,10 @@ export function UsagePanel({
   const [report, setReport] = useState<UsageReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(!relocating);
+  const refreshKey = useSystemMenuRefreshKey('usage');
+  const lastScopeRef = useRef<{ range: Range; conversationId: string | null } | null>(null);
+  const hasReportRef = useRef(false);
+  hasReportRef.current = report !== null;
 
   useEffect(() => {
     if (relocating) {
@@ -38,15 +43,19 @@ export function UsagePanel({
       setError(null);
       return;
     }
+    const scopeChanged = !lastScopeRef.current
+      || lastScopeRef.current.range !== range
+      || lastScopeRef.current.conversationId !== conversationId;
+    lastScopeRef.current = { range, conversationId };
     let live = true;
-    setLoading(true);
+    if (scopeChanged || !hasReportRef.current) setLoading(true);
     setError(null);
     usageReport(range, conversationId ?? undefined).then(
       (value) => { if (live) { setReport(value); setLoading(false); } },
       (failure) => { if (live) { setError(errorText(failure, '读不到用量。')); setLoading(false); } },
     );
     return () => { live = false; };
-  }, [range, conversationId, relocating]);
+  }, [range, conversationId, relocating, refreshKey]);
 
   const totals = report ? Object.entries(report.totals_by_currency) : [];
   const calls = report?.groups.reduce((sum, group) => sum + group.calls, 0) ?? 0;
@@ -71,7 +80,7 @@ export function UsagePanel({
         </span>
         <span className="calls">{report ? `${calls} 次调用` : ''}</span>
       </div>
-      <p className="ws2-m-note ws2-usage-terms">估算，以服务商账单为准。按模型目录里的价格计算，不同币种分开合计，不换算汇率。</p>
+      <p className="ws2-m-note ws2-usage-terms">按模型参考价估算，以服务商账单为准。</p>
 
       {relocating ? (
         <p className="ws2-m-note is-bad" role="status" data-testid="usage-relocating-note">数据已迁移至新位置，重启后才能查看用量。</p>

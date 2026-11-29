@@ -622,7 +622,7 @@ describe('ConnectionsPanel inline credential rekey (Fix #5)', () => {
     const nav = screen.getByRole('navigation', { name: '系统菜单' });
     fireEvent.click(within(nav).getByRole('button', { name: /连接/ }));
 
-    expect(await screen.findByText('密钥只保存在这台电脑上，界面不回显，仅在验证或对话时发往你所选的服务商接口。')).toBeInTheDocument();
+    expect(await screen.findByText('密钥仅存本机，只在请求对应服务商时发送。')).toBeInTheDocument();
 
     const rowToggle = screen.getAllByRole('button', { name: /DeepSeek/ }).find((el) => el.hasAttribute('aria-expanded'))!;
     if (rowToggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(rowToggle);
@@ -809,7 +809,8 @@ describe('Workstation data relocation restart lock across panels (Fix #6)', () =
     const nav = screen.getByRole('navigation', { name: '系统菜单' });
     fireEvent.click(within(nav).getByRole('button', { name: /数据/ }));
 
-    const targetInput = await screen.findByLabelText('目标数据目录');
+    fireEvent.click(await screen.findByRole('button', { name: '更改位置' }));
+    const targetInput = screen.getByLabelText('目标数据目录');
     fireEvent.change(targetInput, { target: { value: '/mnt/amadeus-next' } });
     fireEvent.click(screen.getByRole('button', { name: '检查目标目录' }));
     await screen.findByTestId('location-check-result');
@@ -1252,5 +1253,60 @@ describe('Workstation first-run key save reconnection ([358])', () => {
     expect(screen.getByText(/Invalid API Key/)).toBeInTheDocument();
     expect(screen.queryByText(/请打开设置保存供应商凭据后重新连接/)).toBeNull();
     expect(screen.queryByText(/请打开设置并配置您的 API Key/)).toBeNull();
+  });
+
+  it('T28: switching system menu sections keeps DataPanel and UsagePanel mounted without refetching', async () => {
+    const baseFetch = globalThis.fetch;
+    let dataStatusFetches = 0;
+    let usageFetches = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/auth/state') return json(200, { passcode_set: false });
+      if (url === '/api/data/status') {
+        dataStatusFetches += 1;
+        return json(200, { status: 'ok', detail: null, backups: [] });
+      }
+      if (url === '/api/data/location' || url === '/api/data/disk') return json(404, { detail: 'Not Found' });
+      if (url.startsWith('/api/data/usage?')) {
+        usageFetches += 1;
+        return json(200, {
+          estimate: true,
+          range: 'month',
+          tz: -300,
+          groups: [],
+          totals_by_currency: { CNY: 1.25 },
+          unreported_calls: 0,
+          unpriced_models: [],
+        });
+      }
+      return baseFetch(input, init);
+    }));
+
+    const { container } = render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: '系统设置' }));
+    const nav = screen.getByRole('navigation', { name: '系统菜单' });
+
+    fireEvent.click(within(nav).getByRole('button', { name: /数据/ }));
+    expect(await screen.findByText('未启用')).toBeInTheDocument();
+    const fetchesAfterFirstDataVisit = dataStatusFetches;
+    expect(fetchesAfterFirstDataVisit).toBeGreaterThanOrEqual(1);
+    const dataNode = container.querySelector('.ws2-data');
+    expect(dataNode).not.toBeNull();
+
+    fireEvent.click(within(nav).getByRole('button', { name: /用量/ }));
+    expect(await screen.findByText('¥1.25')).toBeInTheDocument();
+    expect(usageFetches).toBe(1);
+    const usageNode = container.querySelector('.ws2-usage');
+    expect(usageNode).not.toBeNull();
+
+    // Switch back and forth: same DOM instances stay mounted, zero extra fetches.
+    fireEvent.click(within(nav).getByRole('button', { name: /数据/ }));
+    expect(container.querySelector('.ws2-data')).toBe(dataNode);
+    expect(dataStatusFetches).toBe(fetchesAfterFirstDataVisit);
+
+    fireEvent.click(within(nav).getByRole('button', { name: /用量/ }));
+    expect(container.querySelector('.ws2-usage')).toBe(usageNode);
+    expect(usageFetches).toBe(1);
+    expect(screen.getByText('¥1.25')).toBeInTheDocument();
   });
 });
