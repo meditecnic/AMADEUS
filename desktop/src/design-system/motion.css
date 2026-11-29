@@ -1,8 +1,11 @@
 /*
- * Motion constitution. Tunable starting points: library/motion-playbook.md §2.
- * New motion uses the semantic ladder + --ease-main; β derives from SG × 1.3.
- * High-frequency paths animate transform/opacity (small, measured filter effects
- * only). Exit is faster than enter. Instruments may use discrete steps.
+ * Motion constitution (v0.1.1 §2.2–§2.3).
+ * Five duration tiers (β derives from SG × 1.3) and five semantic role easings
+ * (--ease-enter / --ease-exit / --ease-move / --ease-press / --ease-instrument).
+ * Legacy --ease-main / --ease-sg / --ease-beta / --ease-compat* / --dur-compat*
+ * aliases remain intact so untouched surfaces do not shift unexpectedly until
+ * later packages migrate them.
+ * High-frequency paths animate transform/opacity only. Exit is 40% shorter than enter.
  */
 :root {
   --dur-sg-instant: 60ms;
@@ -12,16 +15,30 @@
   --dur-sg-page: 480ms;
   --dur-zero: 0ms;
   --dur-reduced: 0.01ms;
-  --dur-reduced-fade: var(--dur-sg-quick);
+  /* Fixed 120ms opacity-only cross-fade retained under prefers-reduced-motion. */
+  --dur-reduced-fade: 120ms;
 
+  /* Role curves: SG vs β pairs (v0.1.1 audit §2.2). */
+  --ease-sg-enter: cubic-bezier(.16, 1, .3, 1);
+  --ease-sg-exit: cubic-bezier(.4, 0, 1, 1);
+  --ease-sg-move: cubic-bezier(.2, 0, 0, 1);
+  --ease-sg-press: cubic-bezier(.2, 0, 0, 1);
+
+  --ease-beta-enter: cubic-bezier(.22, 1, .36, 1.06);
+  --ease-beta-exit: cubic-bezier(.45, 0, 1, 1);
+  --ease-beta-move: cubic-bezier(.38, 0, .18, 1.08);
+  --ease-beta-press: cubic-bezier(.3, 0, .2, 1);
+
+  --ease-instrument: steps(1);
+  --ease-instrument-two: steps(2, end);
+  --ease-instrument-two-start: steps(2, start);
+
+  /* Legacy easing aliases kept so untouched pages stay visually equal. */
   --ease-sg: cubic-bezier(.2, 0, 0, 1);
   --ease-beta: cubic-bezier(.5, 0, .15, 1.12);
   --ease-ref-out: cubic-bezier(.165, .84, .44, 1);
   --ease-ref-snap: cubic-bezier(.32, .72, 0, 1);
   --ease-ref-overshoot: cubic-bezier(.34, 1.3, .64, 1);
-  --ease-instrument: steps(1);
-  --ease-instrument-two: steps(2, end);
-  --ease-instrument-two-start: steps(2, start);
 
   /* Exact legacy timing aliases keep this foundation migration visually equal.
    * They deliberately do not inherit β scaling; migrate each surface to the
@@ -74,6 +91,11 @@
   --dur-base: var(--dur-sg-base);
   --dur-panel: var(--dur-sg-panel);
   --dur-page: var(--dur-sg-page);
+
+  --ease-enter: var(--ease-sg-enter);
+  --ease-exit: var(--ease-sg-exit);
+  --ease-move: var(--ease-sg-move);
+  --ease-press: var(--ease-sg-press);
   --ease-main: var(--ease-sg);
 }
 
@@ -84,6 +106,11 @@
   --dur-base: calc(var(--dur-sg-base) * 1.3);
   --dur-panel: calc(var(--dur-sg-panel) * 1.3);
   --dur-page: calc(var(--dur-sg-page) * 1.3);
+
+  --ease-enter: var(--ease-beta-enter);
+  --ease-exit: var(--ease-beta-exit);
+  --ease-move: var(--ease-beta-move);
+  --ease-press: var(--ease-beta-press);
   --ease-main: var(--ease-beta);
 }
 
@@ -96,8 +123,81 @@
   --ws-ease: var(--ease-main);
 }
 
-/* Static is the global fallback; components may explicitly opt into an
- * opacity-only --dur-reduced-fade. Never add wildcard transitions.
+/* ---------- canonical presence & cross-fade keyframes ---------- */
+
+@keyframes amadeus-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes amadeus-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes amadeus-pop-in-down {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes amadeus-pop-out-down {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-4px); }
+}
+
+@keyframes amadeus-pop-in-up {
+  from { opacity: 0; transform: translateY(6px) scale(.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes amadeus-pop-out-up {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(4px) scale(.985); }
+}
+
+@keyframes amadeus-toast-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes amadeus-toast-out {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(-4px); }
+}
+
+/* Shared popover presence (PresencePopover: SalieriSelect, ReferencedMarks, downward/upward menus). */
+.am-popover {
+  transform-origin: top center;
+  animation: amadeus-pop-in-down var(--dur-base) var(--ease-enter) backwards;
+}
+
+.am-popover[data-popover-side='top'] {
+  transform-origin: bottom center;
+  animation-name: amadeus-pop-in-up;
+}
+
+.am-popover.leaving {
+  pointer-events: none;
+  animation: amadeus-pop-out-down var(--dur-quick) var(--ease-exit) forwards;
+}
+
+.am-popover[data-popover-side='top'].leaving {
+  animation-name: amadeus-pop-out-up;
+}
+
+/* Shared toast presence (PresenceToast). */
+.am-toast {
+  animation: amadeus-toast-in var(--dur-base) var(--ease-enter) both;
+}
+
+.am-toast.leaving {
+  pointer-events: none;
+  animation: amadeus-toast-out var(--dur-quick) var(--ease-exit) forwards;
+}
+
+/* Reduced motion (v0.1.1 §2.3): zero out all translate, scale, rotate and blink
+ * animations; explicitly opted-in surfaces ([data-reduced-fade]) keep only a
+ * 120ms pure opacity fade so state transitions never hard-flash.
  */
 @media (prefers-reduced-motion: reduce) {
   :root,
@@ -110,13 +210,36 @@
     --dur-base: var(--dur-zero);
     --dur-panel: var(--dur-zero);
     --dur-page: var(--dur-zero);
+    --dur-reduced-fade: 120ms;
   }
 
-  *,
+  *:not([data-reduced-fade]),
   *::before,
   *::after {
     animation-duration: var(--dur-reduced) !important;
     animation-delay: var(--dur-zero) !important;
     animation-iteration-count: 1 !important;
+  }
+
+  [data-reduced-fade='in'],
+  .ws2 [data-reduced-fade='in'] {
+    transform: none !important;
+    animation-name: amadeus-fade-in !important;
+    animation-duration: var(--dur-reduced-fade) !important;
+    animation-timing-function: ease-out !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    animation-fill-mode: backwards !important;
+  }
+
+  [data-reduced-fade='out'],
+  .ws2 [data-reduced-fade='out'] {
+    transform: none !important;
+    animation-name: amadeus-fade-out !important;
+    animation-duration: var(--dur-reduced-fade) !important;
+    animation-timing-function: ease-out !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    animation-fill-mode: forwards !important;
   }
 }
