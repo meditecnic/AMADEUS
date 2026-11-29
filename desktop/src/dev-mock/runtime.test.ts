@@ -51,6 +51,23 @@ describe('dev mock REST contracts', () => {
     expect(mock.rest(url('/api/unimplemented'), 'GET').status).toBe(404);
   });
 
+  it.each([
+    ['glm', ['glm-5.2']],
+    ['openai', ['gpt-5.6-luna']],
+    ['gemini', ['gemini-3.6-flash', 'gemini-3.5-flash']],
+  ] as const)('uses the built-in %s default and models from the backend catalog', (provider, models) => {
+    const mock = createMockRuntime();
+    expect(mock.rest(url('/api/providers'), 'GET').body).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: provider, default_model: models[0] }),
+    ]));
+    const connected = mock.rest(url('/api/providers/connect'), 'POST', {
+      provider_id: provider, api_key: 'mock-key',
+    });
+    expect(connected.status).toBe(200);
+    expect(connected.body).toMatchObject({ model_id: models[0], models });
+    expect(mock.rest(url(`/api/providers/${provider}/models`), 'GET').body).toMatchObject({ models });
+  });
+
   it('keeps conversation mutations isolated by client, session, worldline and scenario', () => {
     const mock = createMockRuntime();
     const created = mock.rest(url('/api/conversations'), 'POST', {

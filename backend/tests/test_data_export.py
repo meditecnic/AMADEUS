@@ -1,5 +1,5 @@
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import io
 import json
 import sqlite3
@@ -182,6 +182,41 @@ def test_export_and_usage_api_auth_validation_no_network_and_active_turn(app_cli
         assert cross_origin.status_code == 200
         assert 'access-control-allow-origin' not in cross_origin.headers
         assert app_client.get(path, headers={'authorization': 'Bearer synthetic-test-token'}).status_code == 200
+
+
+def test_cross_origin_export_exposes_download_filename(app_client):
+    origin = 'http://localhost:1420'
+    response = app_client.get('http://127.0.0.1/api/data/export?kind=conversations&worldline=sg',
+                              headers={'Origin': origin, 'Host': '127.0.0.1'})
+    assert response.status_code == 200
+    assert response.headers['access-control-allow-origin'] == origin
+    assert 'content-disposition' in {
+        header.strip().lower()
+        for header in response.headers.get('access-control-expose-headers', '').split(',')
+    }
+
+
+def test_export_filename_identifies_worldline_and_second(app_client, monkeypatch):
+    from app.services import data_export
+
+    now = datetime(2026, 11, 29, 7, 35, 8, tzinfo=timezone.utc)
+
+    class ExportClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(data_export, 'datetime', ExportClock)
+
+    def disposition(worldline):
+        response = app_client.get('/api/data/export', params={'kind': 'conversations', 'worldline': worldline})
+        assert response.status_code == 200
+        return response.headers['content-disposition']
+
+    assert disposition('sg') == 'attachment; filename="amadeus-sg-conversations-20261129-073508Z.zip"'
+    assert disposition('beta') == 'attachment; filename="amadeus-beta-conversations-20261129-073508Z.zip"'
+    now += timedelta(seconds=1)
+    assert disposition('sg') == 'attachment; filename="amadeus-sg-conversations-20261129-073509Z.zip"'
 
 
 def test_memory_both_identities_expired_history_and_no_old_versions(export_store):

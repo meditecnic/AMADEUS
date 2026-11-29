@@ -57,16 +57,21 @@ def _build_emotion_ref_map():
         ("sad", config.REF_AUDIO_SAD, "あんたが死んだら、まゆりも助けられなくなると思いなさい。"),
     ]
     ref_map = {}
+    missing = []
     for emotion, path, prompt_text in entries:
         if not Path(path).exists():
-            print(f"[WARN] TTS reference audio not found for '{emotion}'")
-            print(f"[WARN] Set AMADEUS_REF_{emotion.upper()} env var to a valid WAV file path")
+            missing.append(f"AMADEUS_REF_{emotion.upper()}")
             ref_map[emotion] = None
         else:
             ref_map[emotion] = {
                 "ref_audio_path": path,
                 "prompt_text": prompt_text,
             }
+    if missing:
+        print(
+            "[WARN] TTS reference audio not found. Set these variables to valid WAV file paths: "
+            + ", ".join(missing)
+        )
     return ref_map
 
 EMOTION_REF_MAP = _build_emotion_ref_map()
