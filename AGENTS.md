@@ -16,8 +16,6 @@ python -m pytest -q -rfEsx
 ruff check
 ```
 
-To run the backend suite in parallel, use `python -m pytest -q -rfEsx -n 4 --dist loadfile`.
-
 Run frontend commands from `desktop/`:
 
 ```sh

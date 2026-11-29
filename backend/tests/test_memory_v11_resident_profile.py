@@ -9,6 +9,7 @@ import builtins
 import hashlib
 import json
 import sys
+from functools import cache
 from types import ModuleType, SimpleNamespace
 from uuid import uuid4
 
@@ -597,12 +598,13 @@ def test_global_budget_drops_lowest_ranked_resident_not_last_rendered():
     assert profile.complete
     full = full_compiler.compile(_inputs(profile))
     assert _fact_lines(full)[0].startswith("LO ")  # lowest rank renders first
-    total = full_compiler.token_counter(full)
+    count_tokens = cache(full_compiler.token_counter)
+    total = count_tokens(full)
 
     rank_order = ["hi", "mid", "lo"]
     seen_sizes = set()
     for budget in range(total, 50, -1):
-        compiler = PromptCompiler(input_budget=budget)
+        compiler = PromptCompiler(token_counter=count_tokens, input_budget=budget)
         report = compiler.compile_with_report(_inputs(profile))
         prompt = report.text
         assert "【わたしについて】" in prompt
@@ -636,10 +638,11 @@ def test_global_budget_drops_supplement_before_episodic():
     compiler = PromptCompiler()
     profile = compiler.select_resident_profile([_row("f1", "猫を飼っている")], tool_capable=True)
     full = compiler.compile_with_report(_inputs(profile, supplement=supplement, episodic=episodes))
-    total = compiler.token_counter(full.text) + compiler.token_counter(full.supplement_text)
+    count_tokens = cache(compiler.token_counter)
+    total = count_tokens(full.text) + count_tokens(full.supplement_text)
     seen_states = []
     for budget in range(total, 100, -4):
-        report = PromptCompiler(input_budget=budget).compile_with_report(
+        report = PromptCompiler(token_counter=count_tokens, input_budget=budget).compile_with_report(
             _inputs(profile, supplement=supplement, episodic=episodes)
         )
         state = (
