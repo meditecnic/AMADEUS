@@ -172,6 +172,12 @@ class SessionState:
         self.provider_id = provider_id
         self.api_key = api_key
 
+    def _set_reasoning_effort(self, effort: str | None) -> None:
+        self.reasoning_effort = effort
+        for turn in self.turn_queue.turns(self.worldline):
+            if turn.task is None and turn.conversation_id == self.conversation_id:
+                turn.reasoning_effort = effort
+
     async def load_from_db(self):
         await init_db()
         from app.db import normalize_identity_mode
@@ -3021,10 +3027,7 @@ async def _set_session_runtime(session: SessionState, data: dict) -> dict:
 
     session._set_provider_credentials(provider.provider_id, api_key or "")
     session.model = provider.model_id
-    session.reasoning_effort = effective_effort
-    for turn in session.turn_queue.turns(session.worldline):
-        if turn.task is None and turn.conversation_id == session.conversation_id:
-            turn.reasoning_effort = effective_effort
+    session._set_reasoning_effort(effective_effort)
     return {
         "type": "session.runtime_updated",
         "request_id": data["request_id"],
@@ -3344,7 +3347,7 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                 async with session.runtime_lock, session_admission(session):
                     if turn_queue.owner != connection_id:
                         break
-                    # A committed runtime must also reach the session if the socket closes.
+                    # Defer AnyIO cancellation until the database and session updates finish.
                     with CancelScope(shield=True):
                         response = await _set_session_runtime(session, data)
                     send_queue.put_nowait((None, response))
@@ -3651,12 +3654,13 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                         )
                     except KeyError:
                         current_provider = None
-                    session.reasoning_effort = model_catalog.normalize_control(
+                    effective_effort = model_catalog.normalize_control(
                         session.provider_id,
                         session.model,
                         data.get("reasoning_effort"),
                         getattr(getattr(current_provider, "adapter", None), "base_url", None),
                     )
+                    session._set_reasoning_effort(effective_effort)
                     # Echo the effective tier so clients can reconcile saved aliases.
                     await send_queue.put((session.current_epoch, {
                         "type": "config_applied",

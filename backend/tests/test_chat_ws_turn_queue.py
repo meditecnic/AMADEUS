@@ -227,6 +227,65 @@ def test_runtime_errors_preserve_history_and_socket_state(chat):
         assert client.get(url, params=params(owner)).json() == original_row
 
 
+def test_replacement_auth_keeps_its_runtime_during_old_socket_write(chat, monkeypatch):
+    client, owner, *_ = chat
+    original, replacement = [conv(client, owner, model_id="deepseek-flash") for _ in range(2)]
+    write_started = Event()
+    auth_progress = Event()
+    finish_write = asyncio.Event()
+    update = conversation_service.update
+    acquire_lease = chat_ws.session_coordinator.acquire_lease
+
+    async def pause_runtime_write(*args, **kwargs):
+        write_started.set()
+        await finish_write.wait()
+        return await update(*args, **kwargs)
+
+    async def observe_auth_lease(*args, **kwargs):
+        auth_progress.set()
+        return await acquire_lease(*args, **kwargs)
+
+    url = f"/ws/chat?session_id={owner}"
+    with ExitStack() as sockets:
+        old_socket = sockets.enter_context(ExitStack())
+        old = auth(old_socket.enter_context(client.websocket_connect(url)), original)
+        new = sockets.enter_context(client.websocket_connect(url))
+        sockets.callback(client.portal.call, finish_write.set)
+        lock = chat_ws.sessions[owner].runtime_lock
+        acquire = lock.acquire
+
+        async def observe_lock_wait():
+            if lock.locked():
+                auth_progress.set()
+            return await acquire()
+
+        monkeypatch.setattr(lock, "acquire", observe_lock_wait)
+        monkeypatch.setattr(conversation_service, "update", pause_runtime_write)
+        monkeypatch.setattr(chat_ws.session_coordinator, "acquire_lease", observe_auth_lease)
+        old.send_json({
+            "type": "session.set_runtime", "request_id": "old-update",
+            "model": "deepseek-v4-pro", "reasoning_effort": "max",
+        })
+        assert write_started.wait(7)
+        new.send_json({
+            "type": "auth", "protocol_version": 2, "client": "desktop",
+            "conversation_id": replacement, "reasoning_effort": "low", "enable_tts": False,
+        })
+        # The replacement either waits on the lock or already applied its runtime at lease acquisition.
+        assert auth_progress.wait(7)
+        client.portal.call(finish_write.set)
+        receive(new, "session.ready", conversation_id=replacement)
+        old_socket.close()
+
+        current = set_runtime(new)
+        assert (current["model"], current["reasoning_effort"]) == ("deepseek-flash", "low")
+        original_row = client.get(f"/api/conversations/{original}", params=params(owner)).json()
+        replacement_row = client.get(f"/api/conversations/{replacement}", params=params(owner)).json()
+        assert (original_row["model_id"], replacement_row["model_id"]) == (
+            "deepseek-v4-pro", "deepseek-flash"
+        )
+
+
 @pytest.mark.parametrize("leave_conversation", [False, True], ids=["visible", "background"])
 def test_runtime_during_reply_rejects_provider_and_applies_model_to_next_turn(
     chat, isolated_provider_credentials, leave_conversation
@@ -265,6 +324,29 @@ def test_runtime_during_reply_rejects_provider_and_applies_model_to_next_turn(
     assert (first.model, first.key, first.reasoning_effort) == ("deepseek-flash", "old-stub", "low")
     assert (second.model, second.key, second.reasoning_effort) == ("deepseek-v4-pro", "new-stub", "high")
     assert provider.translator.await_args_list[0].args[1] == "old-stub"
+
+
+def test_config_update_effort_reaches_queued_turn_in_background(chat):
+    client, owner, provider, *_ = chat
+    original, other = [conv(client, owner, model_id="deepseek-v4-pro") for _ in range(2)]
+    first, second = map(provider.gate, ("実行中の質問", "待機中の質問"))
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, original, reasoning_effort="low")
+        submit(ws, "実行中の質問")
+        assert first.started.wait(5)
+        submit(ws, "待機中の質問", queued=True)
+        ws.send_json({"type": "config_update", "reasoning_effort": "max"})
+        receive(ws, "config_applied", reasoning_effort="max")
+        select(ws, other)
+
+        first.finish.set()
+        receive(ws, "turn.history_saved", conversation_id=original)
+        assert second.started.wait(5)
+        second.finish.set()
+        receive(ws, "turn.history_saved", conversation_id=original)
+
+    assert first.reasoning_effort == "low"
+    assert second.reasoning_effort == "max"
 
 
 def test_draft_runtime_is_materialized_on_first_send(chat):
