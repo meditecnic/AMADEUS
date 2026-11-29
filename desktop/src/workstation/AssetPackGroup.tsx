@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import * as assetPackMod from '../assetPack';
+import { PresenceModal } from '../design-system/PresenceModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Stamp } from './Stamp';
 import { ApiError, formatBytes, formatVersion } from './dataApi';
@@ -602,26 +603,30 @@ export function AssetPackGroup({
         </div>
       )}
 
-      {confirmUninstall && (
-        <OnSheet anchor={anchor}>
-          <ConfirmDialog
-            title="卸载原版素材包"
-            stamp={<Stamp>UNINSTALL</Stamp>}
-            confirmLabel={uninstalling ? '卸载中…' : '确认卸载'}
-            danger
-            busy={uninstalling}
-            error={uninstallError}
-            onConfirm={() => { void handleConfirmUninstall(); }}
-            onCancel={() => {
-              if (!uninstalling) setConfirmUninstall(false);
-            }}
-          >
-            <p>
-              卸载后会移除已复制到本地数据目录的原版立绘与原声音乐，舞台与音频会立即恢复为无素材包状态。之后可随时重新导入。
-            </p>
-          </ConfirmDialog>
-        </OnSheet>
-      )}
+      <PresenceModal open={confirmUninstall}>
+        {({ leaving, done }) => (
+          <OnSheet anchor={anchor}>
+            <ConfirmDialog
+              title="卸载原版素材包"
+              stamp={<Stamp>UNINSTALL</Stamp>}
+              confirmLabel={uninstalling ? '卸载中…' : '确认卸载'}
+              danger
+              leaving={leaving}
+              onExited={done}
+              busy={uninstalling}
+              error={uninstallError}
+              onConfirm={() => { void handleConfirmUninstall(); }}
+              onCancel={() => {
+                if (!uninstalling) setConfirmUninstall(false);
+              }}
+            >
+              <p>
+                卸载后会移除已复制到本地数据目录的原版立绘与原声音乐，舞台与音频会立即恢复为无素材包状态。之后可随时重新导入。
+              </p>
+            </ConfirmDialog>
+          </OnSheet>
+        )}
+      </PresenceModal>
     </section>
   );
 }

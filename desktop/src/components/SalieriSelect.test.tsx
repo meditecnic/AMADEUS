@@ -1,8 +1,11 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SalieriSelect } from './SalieriSelect';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const options = [
   { value: 'deepseek', label: 'DeepSeek' },
@@ -186,5 +189,41 @@ describe('SalieriSelect', () => {
     expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent(
       '推理强度 · MAX',
     );
+  });
+
+  it('T17: keeps an inert leaving menu ghost until exit animation ends instead of 0ms hard cut', () => {
+    const onChange = vi.fn();
+    render(
+      <SalieriSelect
+        aria-label="模型供应商"
+        value="deepseek"
+        options={options}
+        onChange={onChange}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '模型供应商' }));
+    const listbox = screen.getByRole('listbox', { name: '模型供应商' });
+    expect(listbox).toHaveAttribute('data-presence', 'open');
+    expect(listbox).toHaveAttribute('data-popover-side', 'bottom');
+    expect(listbox).toHaveAttribute('data-reduced-fade', 'in');
+
+    fireEvent.click(screen.getByRole('option', { name: 'OpenAI' }));
+    expect(onChange).toHaveBeenCalledWith('openai');
+    expect(screen.queryByRole('listbox')).toBeNull();
+
+    const ghost = document.querySelector('.salieri-select-menu.am-popover.leaving');
+    expect(ghost).not.toBeNull();
+    expect(ghost).toHaveAttribute('data-presence', 'leaving');
+    expect(ghost).toHaveAttribute('data-reduced-fade', 'out');
+    expect(ghost).toHaveAttribute('inert');
+    expect(ghost).toHaveAttribute('aria-hidden', 'true');
+
+    act(() => {
+      for (const type of ['animationend', 'webkitAnimationEnd']) {
+        ghost!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'amadeus-pop-out-down' }));
+      }
+    });
+    expect(document.querySelector('.salieri-select-menu')).toBeNull();
   });
 });

@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { PresencePopover } from '../design-system/PresencePopover';
 import { Tip } from '../workstation/Tip';
 
 export interface SalieriSelectOption {
@@ -98,7 +99,7 @@ export const SalieriSelect: React.FC<SalieriSelectProps> = ({
     setActiveIndex(-1);
     setGeometry(null);
     if (restoreFocus) {
-      window.requestAnimationFrame(() => triggerRef.current?.focus());
+      window.requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }));
     }
   }, []);
 
@@ -187,6 +188,7 @@ export const SalieriSelect: React.FC<SalieriSelectProps> = ({
       }
     } else if (event.key === 'Escape' && open) {
       event.preventDefault();
+      event.stopPropagation();
       close(true);
     }
   };
@@ -194,6 +196,7 @@ export const SalieriSelect: React.FC<SalieriSelectProps> = ({
   const onListKeyDown = (event: React.KeyboardEvent<HTMLUListElement>) => {
     if (event.key === 'Escape') {
       event.preventDefault();
+      event.stopPropagation();
       close(true);
       return;
     }
@@ -231,73 +234,83 @@ export const SalieriSelect: React.FC<SalieriSelectProps> = ({
     }
   };
 
-  const menu = open && geometry && typeof document !== 'undefined'
-    ? createPortal(
-      <ul
-        ref={listRef}
-        id={listboxId}
-        role="listbox"
-        tabIndex={-1}
-        aria-label={ariaLabel}
-        aria-activedescendant={activeDescendantId}
-        className={`salieri-select-menu salieri-select-menu--portal ${listClassName}`.trim()}
-        data-salieri-portal="true"
-        style={{
-          position: 'fixed',
-          top: geometry.openUp ? undefined : geometry.top,
-          bottom: geometry.openUp
-            ? window.innerHeight - geometry.top
-            : undefined,
-          left: geometry.left,
-          width: geometry.width,
-          maxHeight: geometry.maxHeight,
-          zIndex: 4000,
-        }}
-        onKeyDown={onListKeyDown}
+  const menu = typeof document !== 'undefined'
+    ? (
+      <PresencePopover
+        value={open && geometry ? geometry : null}
+        side={(shownGeometry) => (shownGeometry.openUp ? 'top' : 'bottom')}
       >
-        {options.map((option, index) => {
-          const selected = option.value === value;
-          const active = index === activeIndex;
-          return (
-            <Tip key={option.value} label={option.title} side="right" align="start">
-            <li
-              id={optionDomId(index)}
-              role="option"
-              data-salieri-option-index={index}
-              aria-selected={selected}
-              aria-disabled={option.disabled || undefined}
-              aria-description={option.title}
-              className={[
-                'salieri-select-option',
-                selected ? 'is-selected' : '',
-                active ? 'is-active' : '',
-                option.disabled ? 'is-disabled' : '',
-              ].filter(Boolean).join(' ')}
-              onMouseEnter={() => {
-                if (!option.disabled) setActiveIndex(index);
-              }}
-              onMouseDown={(event) => {
-                // Prevent trigger blur before click commits.
-                event.preventDefault();
-              }}
-              onClick={() => commit(index)}
-            >
-              {option.icon}
-              <span className="salieri-select-option-label">{option.label}</span>
-              {selected ? <span className="salieri-select-check" aria-hidden>▸</span> : null}
-            </li>
-            </Tip>
-          );
-        })}
-      </ul>,
-      // Inside the workstation the menu mounts on its root so it inherits the worldline palette; fixed positioning keeps it unclipped.
-      rootRef.current?.closest<HTMLElement>('.ws2') ?? document.body,
+        {(shownGeometry, { leaving, presenceProps }) => createPortal(
+          <ul
+            {...presenceProps}
+            ref={leaving ? undefined : listRef}
+            id={leaving ? undefined : listboxId}
+            role={leaving ? undefined : 'listbox'}
+            tabIndex={leaving ? undefined : -1}
+            aria-label={leaving ? undefined : ariaLabel}
+            aria-activedescendant={leaving ? undefined : activeDescendantId}
+            className={`salieri-select-menu salieri-select-menu--portal ${presenceProps.className} ${listClassName}`.trim()}
+            data-salieri-portal="true"
+            style={{
+              position: 'fixed',
+              top: shownGeometry.openUp ? undefined : shownGeometry.top,
+              bottom: shownGeometry.openUp
+                ? window.innerHeight - shownGeometry.top
+                : undefined,
+              left: shownGeometry.left,
+              width: shownGeometry.width,
+              maxHeight: shownGeometry.maxHeight,
+              zIndex: 4000,
+            }}
+            onKeyDown={leaving ? undefined : onListKeyDown}
+          >
+            {options.map((option, index) => {
+              const selected = option.value === value;
+              const active = index === activeIndex;
+              return (
+                <Tip key={option.value} label={leaving ? undefined : option.title} side="right" align="start">
+                <li
+                  id={leaving ? undefined : optionDomId(index)}
+                  role={leaving ? undefined : 'option'}
+                  data-salieri-option-index={index}
+                  aria-selected={leaving ? undefined : selected}
+                  aria-disabled={leaving ? undefined : (option.disabled || undefined)}
+                  aria-description={leaving ? undefined : option.title}
+                  className={[
+                    'salieri-select-option',
+                    selected ? 'is-selected' : '',
+                    active ? 'is-active' : '',
+                    option.disabled ? 'is-disabled' : '',
+                  ].filter(Boolean).join(' ')}
+                  onMouseEnter={() => {
+                    if (!leaving && !option.disabled) setActiveIndex(index);
+                  }}
+                  onMouseDown={(event) => {
+                    // Prevent trigger blur before click commits.
+                    event.preventDefault();
+                  }}
+                  onClick={() => {
+                    if (!leaving) commit(index);
+                  }}
+                >
+                  {option.icon}
+                  <span className="salieri-select-option-label">{option.label}</span>
+                  {selected ? <span className="salieri-select-check" aria-hidden>▸</span> : null}
+                </li>
+                </Tip>
+              );
+            })}
+          </ul>,
+          // Inside the workstation the menu mounts on its root so it inherits the worldline palette; fixed positioning keeps it unclipped.
+          rootRef.current?.closest<HTMLElement>('.ws2') ?? document.body,
+        )}
+      </PresencePopover>
     )
     : null;
 
   useEffect(() => {
     if (open) {
-      window.requestAnimationFrame(() => listRef.current?.focus());
+      window.requestAnimationFrame(() => listRef.current?.focus({ preventScroll: true }));
     }
   }, [open]);
 

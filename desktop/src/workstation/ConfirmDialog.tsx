@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { focusableTarget } from './focusHandoff';
 
 export function ConfirmDialog({
@@ -23,6 +23,7 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -85,16 +86,34 @@ export function ConfirmDialog({
   return (
     <div
       className={`ws2-dialog-scrim${leaving ? ' leaving' : ''}`}
+      data-presence={leaving ? 'leaving' : 'open'}
+      data-reduced-fade={leaving ? 'out' : 'in'}
       inert={leaving}
       aria-hidden={leaving || undefined}
       onMouseDown={(e) => { if (e.target === e.currentTarget && !busy && !leaving) onCancel(); }}
-      onAnimationEnd={(e) => { if (leaving && e.animationName === 'ws2-dialog-out') onExited?.(); }}
+      onAnimationEnd={(e) => {
+        if (!leaving) return;
+        if (
+          e.animationName === 'ws2-dialog-out'
+          || (e.target === e.currentTarget && e.animationName === 'amadeus-fade-out')
+        ) {
+          onExited?.();
+        }
+      }}
     >
-      <div className="ws2-dialog" ref={dialogRef} tabIndex={-1} role="alertdialog" aria-modal="true" aria-labelledby="ws2-dialog-title" aria-busy={busy || undefined}>
+      <div
+        className="ws2-dialog"
+        ref={dialogRef}
+        tabIndex={-1}
+        role={leaving ? undefined : 'alertdialog'}
+        aria-modal={leaving ? undefined : 'true'}
+        aria-labelledby={leaving ? undefined : titleId}
+        aria-busy={busy || undefined}
+      >
         {stamp}
-        <h3 id="ws2-dialog-title">{title}</h3>
+        <h3 id={leaving ? undefined : titleId}>{title}</h3>
         <div className="ws2-dialog-body" ref={bodyRef}>{children}</div>
-        {error && <p className="ws2-dialog-error" role="alert">{error}</p>}
+        {error && <p className="ws2-dialog-error" role={leaving ? undefined : 'alert'}>{error}</p>}
         <div className="ws2-dialog-actions">
           <button type="button" ref={cancelRef} className="ws2-dialog-cancel" onClick={onCancel} disabled={busy}>取消</button>
           <button type="button" className={`ws2-dialog-confirm${danger ? ' danger' : ''}`} onClick={onConfirm} disabled={busy}>

@@ -9,6 +9,8 @@ interface ForgetConversationModalProps {
   no?: string;
   busy: boolean;
   error?: string | null;
+  leaving?: boolean;
+  onExited?: () => void;
   onClose: () => void;
   onConfirm: (forgetLongTerm: boolean) => void;
 }
@@ -18,6 +20,8 @@ export const ForgetConversationModal: React.FC<ForgetConversationModalProps> = (
   no,
   busy,
   error,
+  leaving = false,
+  onExited,
   onClose,
   onConfirm,
 }) => {
@@ -29,6 +33,8 @@ export const ForgetConversationModal: React.FC<ForgetConversationModalProps> = (
       confirmLabel="清空会话内容"
       danger
       stamp={<Stamp sub={no}>不可撤回</Stamp>}
+      leaving={leaving}
+      onExited={onExited}
       busy={busy}
       error={error}
       onCancel={onClose}
@@ -48,7 +54,7 @@ export const ForgetConversationModal: React.FC<ForgetConversationModalProps> = (
           <small>你手动确认、修改或置顶的记忆，以及其他对话也提过的事会保留。</small>
         </span>
       </label>
-      <p className="ws2-dialog-hint" data-testid="forget-diary-note">
+      <p className="ws2-dialog-hint" data-testid={leaving ? undefined : 'forget-diary-note'}>
         {forgetLongTerm
           ? '这段对话对应的手记也会一并删除，无法恢复。'
           : '她已写下的手记会保留；若勾选上方选项，这段对话的手记也会一并删除。'}

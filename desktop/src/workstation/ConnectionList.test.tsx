@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderMetadata } from '../components/ProviderControls';
 import { ConnectionList } from './ConnectionList';
@@ -183,5 +183,78 @@ describe('ConnectionsPanel custom service onboarding', () => {
     expect(within(sfDialog).getByRole('button', { name: '下一步' })).toBeDisabled();
     fireEvent.change(within(sfDialog).getByLabelText(/^API 密钥/), { target: { value: 'sk-sf-456' } });
     expect(within(sfDialog).getByRole('button', { name: '下一步' })).toBeEnabled();
+  });
+
+  it('B03: uses SalieriSelect instead of native <select> in KeySheet pick step and lets Escape close dropdown before sheet', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/providers/connect' && init?.method === 'POST') {
+        return json(200, {
+          provider_id: 'custom:gw',
+          models: ['model-alpha', 'model-beta'],
+          model_id: 'model-alpha',
+          check: { ok: false, code: 'model_selection_required' },
+          configuration_version: 'v1',
+        });
+      }
+      return json(404, {});
+    }));
+
+    const { container } = render(<div className="ws2"><ConnectionsPanel {...makePanelProps()} /></div>);
+    fireEvent.click(screen.getByRole('button', { name: '其他 OpenAI 兼容服务' }));
+
+    const dialog = screen.getByRole('dialog', { name: '接入 OpenAI 兼容服务' });
+    fireEvent.change(within(dialog).getByLabelText(/^服务地址/), { target: { value: 'https://gateway.local/v1' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '下一步' }));
+
+    const modelTrigger = await within(dialog).findByRole('button', { name: '模型' });
+    expect(dialog.querySelector('select')).toBeNull();
+    expect(modelTrigger).toHaveTextContent('model-alpha');
+
+    // Open SalieriSelect dropdown; Escape closes dropdown first without closing KeySheet.
+    fireEvent.click(modelTrigger);
+    const listbox = screen.getByRole('listbox', { name: '模型' });
+    expect(listbox).toBeInTheDocument();
+    fireEvent.keyDown(listbox, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(screen.getByRole('dialog', { name: '接入 OpenAI 兼容服务' })).toBeInTheDocument();
+
+    // Reopen and pick second model.
+    fireEvent.click(modelTrigger);
+    fireEvent.click(screen.getByRole('option', { name: 'model-beta' }));
+    expect(modelTrigger).toHaveTextContent('model-beta');
+    expect(container.querySelector('.salieri-select-menu.am-popover.leaving')).not.toBeNull();
+  });
+
+  it('T31: plays exit presence when cancelling remove-connection ConfirmDialog', () => {
+    const existingCustom = row('custom:gw', 'Local Gateway', {
+      source: 'user_config',
+      base_url: 'https://old.local/v1',
+      credential_required: false,
+      configured: false,
+    });
+    const { container } = render(
+      <div className="ws2">
+        <ConnectionsPanel {...makePanelProps({ providers: [existingCustom], activeProviderId: 'deepseek' })} />
+      </div>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Local Gateway/ }));
+    fireEvent.click(screen.getByRole('button', { name: '移除这个接入' }));
+    const alertDialog = screen.getByRole('alertdialog', { name: '移除「Local Gateway」？' });
+    fireEvent.click(within(alertDialog).getByRole('button', { name: '取消' }));
+
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    const scrim = container.querySelector('.ws2-dialog-scrim.leaving');
+    expect(scrim).not.toBeNull();
+    expect(scrim).toHaveAttribute('data-presence', 'leaving');
+    expect(scrim).toHaveAttribute('inert');
+
+    act(() => {
+      for (const type of ['animationend', 'webkitAnimationEnd']) {
+        scrim!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'ws2-dialog-out' }));
+      }
+    });
+    expect(container.querySelector('.ws2-dialog-scrim')).toBeNull();
   });
 });

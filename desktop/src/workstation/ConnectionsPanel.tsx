@@ -1,7 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { ProviderMetadata } from '../components/ProviderControls';
+import { SalieriSelect } from '../components/SalieriSelect';
 import type { WebSearchProviderId, WebSearchProviderInfo } from '../components/SettingsModal';
+import { PresenceModal } from '../design-system/PresenceModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { chatCheckMessage, type ChatCheckState } from './ConnectionCheck';
 import { connectionLamp, type ConnectionLamp } from './ConnectionList';
@@ -383,23 +385,27 @@ function ConnectedRow({
           </div>
         </div>
       ) : null}
-      {asking ? (
-        <OnSheet anchor={anchor}>
-          <ConfirmDialog
-            title={asking === 'remove' ? `移除「${row.display_name}」？` : `清除 ${row.display_name} 的密钥？`}
-            confirmLabel={asking === 'remove' ? '移除' : '清除密钥'}
-            danger
-            busy={busy}
-            onConfirm={() => {
-              void act(() => (asking === 'remove' ? removeProfile(row.id) : clearKey(row.id))).then(() => setAsking(null));
-            }}
-            onCancel={() => setAsking(null)}
-          >
-            <p>{asking === 'remove' ? '它会从列表和模型菜单里消失；用过它的对话还在，换个服务就能接着聊。' : '密钥从这台电脑上删掉。之后要用它，需要重新粘贴密钥。'}</p>
-            {active ? <p className="ws2-dialog-hint">它正在用；之后发消息前要先换一个服务。</p> : null}
-          </ConfirmDialog>
-        </OnSheet>
-      ) : null}
+      <PresenceModal value={asking}>
+        {(kind, { leaving, done }) => (
+          <OnSheet anchor={anchor}>
+            <ConfirmDialog
+              title={kind === 'remove' ? `移除「${row.display_name}」？` : `清除 ${row.display_name} 的密钥？`}
+              confirmLabel={kind === 'remove' ? '移除' : '清除密钥'}
+              danger
+              leaving={leaving}
+              onExited={done}
+              busy={busy}
+              onConfirm={() => {
+                void act(() => (kind === 'remove' ? removeProfile(row.id) : clearKey(row.id))).then(() => setAsking(null));
+              }}
+              onCancel={() => setAsking(null)}
+            >
+              <p>{kind === 'remove' ? '它会从列表和模型菜单里消失；用过它的对话还在，换个服务就能接着聊。' : '密钥从这台电脑上删掉。之后要用它，需要重新粘贴密钥。'}</p>
+              {active ? <p className="ws2-dialog-hint">它正在用；之后发消息前要先换一个服务。</p> : null}
+            </ConfirmDialog>
+          </OnSheet>
+        )}
+      </PresenceModal>
     </li>
   );
 }
@@ -727,16 +733,29 @@ function KeySheet({ anchor, entry, existing, providers, onClose, onCheck, onAdmi
 
         {phase === 'pick' || (phase === 'working' && models !== null) || steps.check.state !== 'idle' ? (
           phase === 'done' ? null : (
-            <label className="ws2-cx-labelled"><span>模型</span>
-              {models?.length ? (
-                <select className="ws2-cx-field" value={model} onChange={(e) => setModel(e.target.value)} disabled={busy}>
-                  {models.map((id) => <option key={id} value={id}>{id}{id === suggestModel(entry, models) ? '（推荐）' : ''}</option>)}
-                </select>
-              ) : (
+            models?.length ? (
+              <div className="ws2-cx-labelled">
+                <span>模型</span>
+                <SalieriSelect
+                  aria-label="模型"
+                  className="ws2-cx-select"
+                  triggerClassName="ws2-cx-select-trigger"
+                  value={model}
+                  disabled={busy}
+                  options={models.map((id) => ({
+                    value: id,
+                    label: `${id}${id === suggestModel(entry, models) ? '（推荐）' : ''}`,
+                  }))}
+                  onChange={setModel}
+                />
+                <small>之后可以在对话的模型菜单里随时换。</small>
+              </div>
+            ) : (
+              <label className="ws2-cx-labelled"><span>模型</span>
                 <input className="ws2-cx-field ws2-path" value={model} onChange={(e) => setModel(e.target.value)} placeholder="模型名，比如 deepseek-chat" disabled={busy} data-autofocus />
-              )}
-              <small>之后可以在对话的模型菜单里随时换。</small>
-            </label>
+                <small>之后可以在对话的模型菜单里随时换。</small>
+              </label>
+            )
           )
         ) : null}
 
@@ -861,6 +880,7 @@ function Sheet({ anchor, title, sub, mark, wide, onClose, children }: {
     (first ?? ref.current)?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing) return;
+      if (document.querySelector('[data-salieri-portal="true"][data-presence="open"]')) return;
       event.preventDefault();
       event.stopPropagation();
       close.current?.();
