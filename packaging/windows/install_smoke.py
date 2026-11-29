@@ -350,10 +350,12 @@ def _is_allowed_desktop_updater_row(row: dict, *, allow_desktop_updater: bool) -
     if not allow_desktop_updater:
         return False
     app_name = Path(str(row.get("Application", "")).replace("\\", "/")).name.casefold()
+    # The updater uses HTTPS. Windows can fetch a certificate revocation list
+    # over HTTP while validating the update server's TLS certificate.
     return (
         row.get("Direction") == "%%14593"
         and app_name == "desktop.exe"
-        and str(row.get("DestPort", "")) == "443"
+        and str(row.get("DestPort", "")) in {"80", "443"}
     )
 
 
