@@ -1478,6 +1478,122 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
     });
     expect(container.querySelector('.ws2-dialog-scrim')).toBeNull();
   });
+
+  it('P2 B07: info notices never overwrite or start an auto-dismiss timer on persistent error toasts (audio & asset-pack)', async () => {
+    let deleteCount = 0;
+    let packInstalledState = true;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/providers') {
+        return new Response(JSON.stringify([{ id: 'deepseek', display_name: 'DeepSeek', default_model: 'deepseek-flash', configured: true, credential_required: true }]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.startsWith('/api/conversations') && (!init?.method || init.method === 'GET')) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url === '/api/search/settings') {
+        return new Response(JSON.stringify({ active_provider: 'tavily', configured: false, providers: {} }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/data/asset-pack') && init?.method === 'DELETE') {
+        deleteCount += 1;
+        if (deleteCount === 1) {
+          return new Response(JSON.stringify({ detail: { code: 'uninstall_failed', message: '卸载素材包失败。' } }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        packInstalledState = false;
+        return new Response(JSON.stringify({
+          installed: false,
+          complete: false,
+          movable: true,
+          path: '/tmp/pack',
+          source: 'data_dir',
+          name: null,
+          version: null,
+          size_bytes: 0,
+          required_count: 34,
+          present_count: 0,
+          missing_files: ['assets/images/kurisu_normal1.png'],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/data/asset-pack')) {
+        return new Response(JSON.stringify({
+          installed: packInstalledState,
+          complete: packInstalledState,
+          movable: true,
+          path: '/tmp/pack',
+          source: 'data_dir',
+          name: packInstalledState ? 'Optional Pack' : null,
+          version: packInstalledState ? '1.0.0' : null,
+          size_bytes: packInstalledState ? 1024 : 0,
+          required_count: 34,
+          present_count: packInstalledState ? 34 : 0,
+          missing_files: packInstalledState ? [] : ['assets/images/kurisu_normal1.png'],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { getByTestId, queryByTestId, getParams } = mountWithReadyCallbacks();
+    await waitFor(() => expect(getParams().onAudioDegraded).toBeTypeOf('function'));
+
+    // 1. Asset-pack channel: trigger persistent uninstall error, then ephemeral uninstall-success info.
+    fireEvent.click(screen.getByRole('button', { name: /系统设置/ }));
+    fireEvent.click(screen.getByRole('button', { name: /角色与对话/ }));
+    const removeBtn = await screen.findByRole('button', { name: '卸载素材包' });
+    fireEvent.click(removeBtn);
+    const confirmDialog = screen.getByRole('alertdialog', { name: '卸载原版素材包' });
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: '确认卸载' }));
+    await waitFor(() => expect(getByTestId('asset-pack-toast')).toBeInTheDocument());
+    const assetErrorText = getByTestId('asset-pack-toast').textContent ?? '';
+
+    // Retry confirm succeeds under fake timers so the 4s auto-dismiss timer is captured cleanly.
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(within(confirmDialog).getByRole('button', { name: '确认卸载' }));
+      await act(async () => {
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      });
+      expect(getByTestId('asset-pack-info-toast')).toHaveTextContent('原版素材包已卸载。');
+      expect(getByTestId('asset-pack-toast').textContent).toBe(assetErrorText);
+
+      // 2. Audio channel: trigger persistent service_error, then ephemeral action_only info.
+      act(() => {
+        getParams().onAudioDegraded?.('service_error');
+      });
+      expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务暂时不可用');
+      expect(getByTestId('audio-error-toast')).toHaveTextContent('TTS · service_error');
+
+      act(() => {
+        getParams().onAudioDegraded?.('action_only');
+      });
+      // Persistent error stays untouched while info renders in its own ephemeral slot.
+      expect(getByTestId('audio-error-toast')).toHaveTextContent('TTS · service_error');
+      expect(getByTestId('audio-info-toast')).toHaveTextContent('这句是动作描写，不朗读。');
+
+      // Advance past 4s: both info toasts auto-dismiss, both persistent error toasts remain!
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(queryByTestId('audio-info-toast')).toBeNull();
+      expect(queryByTestId('asset-pack-info-toast')).toBeNull();
+      expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务暂时不可用');
+      expect(getByTestId('audio-error-toast')).toHaveTextContent('TTS · service_error');
+      expect(getByTestId('asset-pack-toast').textContent).toBe(assetErrorText);
+
+      // Manual close dismisses both persistent error toasts.
+      fireEvent.click(within(getByTestId('audio-error-toast')).getByRole('button', { name: '关闭提示' }));
+      fireEvent.click(within(getByTestId('asset-pack-toast')).getByRole('button', { name: '关闭提示' }));
+      expect(queryByTestId('audio-error-toast')).toBeNull();
+      expect(queryByTestId('asset-pack-toast')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 

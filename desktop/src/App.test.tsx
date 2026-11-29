@@ -1,8 +1,10 @@
+import { useEffect } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DataStatus } from './workstation/dataApi';
 
 const dataStatusMock = vi.hoisted(() => vi.fn<() => Promise<DataStatus>>());
+const workstationCleanupMock = vi.hoisted(() => vi.fn());
 
 vi.mock('./assetPack', () => ({ loadAssetPack: vi.fn(async () => false) }));
 vi.mock('./components/SalieriLogin', () => ({
@@ -13,11 +15,15 @@ vi.mock('./components/SalieriLogin', () => ({
   ),
 }));
 vi.mock('./components/Workstation', () => ({
-  Workstation: ({ onLogout }: { onLogout?: () => void }) => (
-    <div data-testid="workstation">
-      <button type="button" onClick={() => onLogout?.()}>mock-logout</button>
-    </div>
-  ),
+  Workstation: ({ onLogout }: { onLogout?: () => void }) => {
+    useEffect(() => () => { workstationCleanupMock(); }, []);
+    return (
+      <div data-testid="workstation">
+        <span className="ws-frame-marker">frozen-frame</span>
+        <button type="button" onClick={() => onLogout?.()}>mock-logout</button>
+      </div>
+    );
+  },
 }));
 vi.mock('./workstation/dataApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./workstation/dataApi')>();
@@ -34,6 +40,7 @@ afterEach(() => {
   vi.useRealTimers();
   localStorage.clear();
   dataStatusMock.mockReset();
+  workstationCleanupMock.mockReset();
 });
 
 describe('App data availability routing', () => {
@@ -112,7 +119,7 @@ describe('App data availability routing', () => {
     expect(loginLayer).toHaveAttribute('data-reduced-fade', 'in');
   });
 
-  it('T04: logout fades out workstation before unmounting it and fading login back in', async () => {
+  it('T04: logout unmounts Workstation immediately on confirm while fading out an inert frozen snapshot before login fades in', async () => {
     dataStatusMock.mockResolvedValue({
       status: 'ok',
       available: true,
@@ -123,24 +130,31 @@ describe('App data availability routing', () => {
     const { container } = render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'mock-login' }));
     expect(screen.getByTestId('workstation')).toBeInTheDocument();
+    expect(workstationCleanupMock).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'mock-logout' }));
 
+    // Live Workstation unmounts immediately when logout is confirmed so side effects stop at once.
+    expect(workstationCleanupMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('workstation')).toBeNull();
+
+    // An inert leaving layer keeps the frozen visual snapshot during the exit fade.
     const wsLayer = container.querySelector('.app-workstation-layer.is-leaving');
     expect(wsLayer).not.toBeNull();
     expect(wsLayer).toHaveAttribute('data-presence', 'leaving');
     expect(wsLayer).toHaveAttribute('data-reduced-fade', 'out');
     expect(wsLayer).toHaveAttribute('inert');
     expect(wsLayer).toHaveAttribute('aria-hidden', 'true');
+    expect(wsLayer?.textContent).toContain('frozen-frame');
 
-    // Finish logout animation -> workstation unmounts and login fades in.
+    // Finish logout animation -> snapshot clears and login fades in.
     act(() => {
       for (const type of ['animationend', 'webkitAnimationEnd']) {
         wsLayer!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'app-logout-out' }));
       }
     });
 
-    expect(screen.queryByTestId('workstation')).toBeNull();
+    expect(container.querySelector('.app-workstation-layer.is-leaving')).toBeNull();
     expect(screen.getByTestId('salieri-login')).toBeInTheDocument();
     expect(container.querySelector('.app-login-layer')).toHaveClass('app-view-enter');
   });

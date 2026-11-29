@@ -1,4 +1,4 @@
-import { startTransition, useCallback, useEffect, useState } from 'react';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { SalieriLogin, type EntranceCue } from './components/SalieriLogin';
 import { Workstation, type EntrancePhase } from './components/Workstation';
 import { loadAssetPack } from './assetPack';
@@ -17,6 +17,71 @@ const AHEAD_AFTER_MS = 3600;
 const AHEAD_AFTER_REDUCED_MS = 400;
 /** ...and not while a key went down this recently. */
 const TYPING_PAUSE_MS = 500;
+
+interface LogoutSnapshot {
+  root: HTMLDivElement;
+  scrolls: Array<{ el: HTMLElement; top: number; left: number }>;
+}
+
+/**
+ * Freeze the visual frame of the workstation right as logout is confirmed so the live
+ * Workstation tree (WS, heartbeats, timers, audio, pending fetches) unmounts immediately
+ * while only an inert static frame fades out (T04).
+ */
+function captureLogoutSnapshot(source: HTMLElement): LogoutSnapshot {
+  const root = document.createElement('div');
+  root.className = 'app-logout-snapshot';
+  const scrolls: Array<{ el: HTMLElement; top: number; left: number }> = [];
+
+  for (const child of Array.from(source.children)) {
+    if (!(child instanceof HTMLElement)) continue;
+    const clone = child.cloneNode(true) as HTMLElement;
+
+    const srcCanvases = child.querySelectorAll('canvas');
+    const dstCanvases = clone.querySelectorAll('canvas');
+    srcCanvases.forEach((src, i) => {
+      const dst = dstCanvases[i];
+      if (!dst || src.width <= 0 || src.height <= 0) return;
+      try {
+        const ctx = dst.getContext('2d');
+        if (ctx) ctx.drawImage(src, 0, 0);
+      } catch {
+        // Headless / jsdom canvas has no 2D context.
+      }
+    });
+
+    const srcFields = child.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea');
+    const dstFields = clone.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea');
+    srcFields.forEach((src, i) => {
+      const dst = dstFields[i];
+      if (!dst) return;
+      dst.value = src.value;
+      if (src instanceof HTMLInputElement && dst instanceof HTMLInputElement) {
+        dst.checked = src.checked;
+      }
+    });
+
+    const srcEls = [child, ...Array.from(child.querySelectorAll<HTMLElement>('*'))];
+    const dstEls = [clone, ...Array.from(clone.querySelectorAll<HTMLElement>('*'))];
+    for (let i = 0; i < srcEls.length && i < dstEls.length; i += 1) {
+      if (srcEls[i].scrollTop > 0 || srcEls[i].scrollLeft > 0) {
+        scrolls.push({ el: dstEls[i], top: srcEls[i].scrollTop, left: srcEls[i].scrollLeft });
+      }
+    }
+
+    clone.querySelectorAll('.ws2-dialog-scrim, [data-salieri-portal="true"], audio, video').forEach((node) => node.remove());
+    clone.removeAttribute('id');
+    clone.removeAttribute('data-testid');
+    clone.querySelectorAll('[id], [data-testid]').forEach((node) => {
+      node.removeAttribute('id');
+      node.removeAttribute('data-testid');
+    });
+
+    root.appendChild(clone);
+  }
+
+  return { root, scrolls };
+}
 
 function App() {
   const [step, setStep] = useState<AppStep>('probe');
@@ -47,6 +112,9 @@ function App() {
   const reducedMotion = useReducedMotion();
   const probeLoading = useDelayedLoading(step === 'probe');
   const [loggingOut, setLoggingOut] = useState(false);
+  const workstationLayerRef = useRef<HTMLDivElement>(null);
+  const logoutHostRef = useRef<HTMLDivElement>(null);
+  const logoutSnapshotRef = useRef<LogoutSnapshot | null>(null);
   // The login terminal stays mounted over the workstation while the entrance plays, then lets go.
   const [loginOverlay, setLoginOverlay] = useState(false);
   const [entrance, setEntrance] = useState<EntrancePhase>('none');
@@ -130,18 +198,25 @@ function App() {
   }, [entering]);
 
   const finishLogout = useCallback(() => {
+    logoutSnapshotRef.current = null;
     setLoggingOut(false);
-    setLoginOverlay(false);
-    setEntrance('none');
-    // The last visit's "drawn" must not reach the next login: it would sweep before this visit's workstation exists,
-    // and the workstation would then play its entrance a second time over itself (U 11-10).
-    setStageReady(false);
-    // This visit's workstation goes with what it held; the next one is drawn ahead under the login again.
-    setAheadMounted(false);
-    setPrepared(false);
-    setAhead((n) => n + 1);
     setStep('login');
   }, []);
+
+  useLayoutEffect(() => {
+    if (!loggingOut) return undefined;
+    const host = logoutHostRef.current;
+    const snapshot = logoutSnapshotRef.current;
+    if (!host || !snapshot) return undefined;
+    host.replaceChildren(snapshot.root);
+    for (const { el, top, left } of snapshot.scrolls) {
+      el.scrollTop = top;
+      el.scrollLeft = left;
+    }
+    return () => {
+      host.replaceChildren();
+    };
+  }, [loggingOut]);
 
   useEffect(() => {
     if (!loggingOut) return undefined;
@@ -153,8 +228,22 @@ function App() {
   }, [loggingOut, reducedMotion, finishLogout]);
 
   const handleLogout = useCallback(() => {
+    if (loggingOut) return;
+    logoutSnapshotRef.current = workstationLayerRef.current
+      ? captureLogoutSnapshot(workstationLayerRef.current)
+      : null;
+    setLoginOverlay(false);
+    setEntrance('none');
+    // The last visit's "drawn" must not reach the next login: it would sweep before this visit's workstation exists,
+    // and the workstation would then play its entrance a second time over itself (U 11-10).
+    setStageReady(false);
+    // Unmount this visit's workstation immediately so WS, timers, audio and pending fetch callbacks stop at once;
+    // the next workstation is drawn ahead under the login again once the fade finishes.
+    setAheadMounted(false);
+    setPrepared(false);
+    setAhead((n) => n + 1);
     setLoggingOut(true);
-  }, []);
+  }, [loggingOut]);
 
   const wl = worldline === 'beta' ? 'beta' : 'sg';
 
@@ -185,22 +274,11 @@ function App() {
         </div>
       )}
 
-      {(step === 'workstation' || (step === 'login' && aheadMounted)) && (
+      {!loggingOut && (step === 'workstation' || (step === 'login' && aheadMounted)) && (
         <div
-          className={`app-workstation-layer${loggingOut ? ' is-leaving' : ''}`}
-          data-presence={loggingOut ? 'leaving' : 'open'}
-          data-reduced-fade={loggingOut ? 'out' : undefined}
-          inert={loggingOut}
-          aria-hidden={loggingOut || undefined}
-          onAnimationEnd={(event) => {
-            if (
-              loggingOut
-              && event.target === event.currentTarget
-              && (event.animationName === 'app-logout-out' || event.animationName === 'amadeus-fade-out')
-            ) {
-              finishLogout();
-            }
-          }}
+          ref={workstationLayerRef}
+          className="app-workstation-layer"
+          data-presence="open"
         >
           <Workstation
             key={ahead}
@@ -214,6 +292,25 @@ function App() {
             easterEgg={easterEgg}
           />
         </div>
+      )}
+
+      {loggingOut && (
+        <div
+          ref={logoutHostRef}
+          className="app-workstation-layer is-leaving"
+          data-presence="leaving"
+          data-reduced-fade="out"
+          inert
+          aria-hidden="true"
+          onAnimationEnd={(event) => {
+            if (
+              event.target === event.currentTarget
+              && (event.animationName === 'app-logout-out' || event.animationName === 'amadeus-fade-out')
+            ) {
+              finishLogout();
+            }
+          }}
+        />
       )}
 
       {(step === 'login' || loginOverlay) && (

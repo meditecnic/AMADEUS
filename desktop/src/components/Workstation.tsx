@@ -106,6 +106,7 @@ const WORLDLINE_ERROR_HINTS: Record<string, string> = {
   connection_closed: '跃迁途中和本地服务断开了，请等连接恢复后再试。',
   session_rejected: '当前对话还没有连上模型，请先在「连接」里检查后再试。',
 };
+const AUDIO_INFO_REASONS = new Set(['action_only', 'tts_absent']);
 
 interface WorkstationProps {
   worldline: 'steins_gate' | 'beta';
@@ -262,7 +263,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
       ? assetPackMod.hasAssetPack()
       : Boolean(assetPackMod.packAsset?.('assets/images/kurisu_normal1.png'))
   ) && assetPackRevision >= 0;
-  const [assetPackNotice, setAssetPackNotice] = useState<{ text: string; kind: 'info' | 'error' } | null>(null);
+  const [assetPackError, setAssetPackError] = useState<string | null>(null);
+  const [assetPackInfo, setAssetPackInfo] = useState<{ text: string } | null>(null);
   const [sessionId] = useState(getOrCreateAmadeusSessionId);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [conversationListFailed, setConversationListFailed] = useState(false);
@@ -277,7 +279,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [truncateTarget, setTruncateTarget] = useState<TruncateTarget | null>(null);
   const [truncateBusy, setTruncateBusy] = useState(false);
   const [truncateError, setTruncateError] = useState<string | null>(null);
-  const [messageNotice, setMessageNotice] = useState<{ text: string; kind: 'info' | 'error' } | null>(null);
+  const [messageError, setMessageError] = useState<string | null>(null);
+  const [messageInfo, setMessageInfo] = useState<{ text: string } | null>(null);
+  const pushMessageNotice = useCallback((notice: { text: string; kind: 'info' | 'error' }) => {
+    if (notice.kind === 'error') setMessageError(notice.text);
+    else setMessageInfo({ text: notice.text });
+  }, []);
   const hydrateMessageIdsRef = useRef<((rows: ReadonlyArray<HistoryMessageRow>, reconcile?: boolean) => void) | undefined>(undefined);
   const messageHistoryReadRef = useRef(0);
   const messageIdRefreshRef = useRef<{ convId: string; epoch: number; promise: Promise<HistoryMessageRow[] | null> } | null>(null);
@@ -369,6 +376,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     try { return localStorage.getItem(`amadeus_pc_reasoning_effort_${draftProviderId}_${model}`); } catch { return null; }
   });
   const [audioError, setAudioError] = useState<string | null>(null);
+  const [audioInfo, setAudioInfo] = useState<{ code: string } | null>(null);
   const [conversationCreateError, setConversationCreateError] = useState<string | null>(null);
   /** Why opening a history conversation failed: "HTTP <status>" or "network". */
   const [conversationOpenError, setConversationOpenError] = useState<string | null>(null);
@@ -604,27 +612,25 @@ export const Workstation: React.FC<WorkstationProps> = ({
     };
   }, [locked, worldline, enableBgm, assetPackRevision]);
 
-  // B07: only info/success toasts auto-dismiss (4s); error toasts stay visible until manually closed.
+  // B07: info/success toasts live in their own ephemeral slots (4s auto-dismiss); persistent error
+  // toasts stay untouched until manually closed and are never overwritten by info notices.
   useEffect(() => {
-    if (audioError && ['action_only', 'tts_absent'].includes(audioError)) {
-      const timer = window.setTimeout(() => setAudioError(null), 4000);
-      return () => window.clearTimeout(timer);
-    }
-  }, [audioError]);
+    if (!audioInfo) return;
+    const timer = window.setTimeout(() => setAudioInfo(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [audioInfo]);
 
   useEffect(() => {
-    if (assetPackNotice && assetPackNotice.kind === 'info') {
-      const timer = window.setTimeout(() => setAssetPackNotice(null), 4000);
-      return () => window.clearTimeout(timer);
-    }
-  }, [assetPackNotice]);
+    if (!assetPackInfo) return;
+    const timer = window.setTimeout(() => setAssetPackInfo(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [assetPackInfo]);
 
   useEffect(() => {
-    if (messageNotice && messageNotice.kind === 'info') {
-      const timer = window.setTimeout(() => setMessageNotice(null), 4000);
-      return () => window.clearTimeout(timer);
-    }
-  }, [messageNotice]);
+    if (!messageInfo) return;
+    const timer = window.setTimeout(() => setMessageInfo(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [messageInfo]);
 
   const stopReplay = useCallback((stopPlayer = true) => {
     replayRunIdRef.current += 1;
@@ -865,7 +871,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     onAudioDegraded: (reason: string) => {
       // Read-aloud being off is a known state, not a per-reply event.
       if (reason === 'user_disabled') return;
-      setAudioError(reason);
+      if (AUDIO_INFO_REASONS.has(reason)) setAudioInfo({ code: reason });
+      else setAudioError(reason);
     },
     onTurnStarted: (conversationId) => {
       stopReplay(false);
@@ -1952,15 +1959,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
   const handleCopyMessage = useCallback((text: string, label: string) => {
     void copyText(text).then((ok) => {
-      setMessageNotice(ok ? { text: label, kind: 'info' } : { text: '复制失败，请手动选中复制。', kind: 'error' });
+      pushMessageNotice(ok ? { text: label, kind: 'info' } : { text: '复制失败，请手动选中复制。', kind: 'error' });
     });
-  }, []);
+  }, [pushMessageNotice]);
 
   const handleReplayMessage = useCallback(async (message: Message) => {
     const convId = activeConversationIdRef.current;
     if (!convId || !message.dbId || relocating) return;
     if (turnActive || isSynthesizing || (!replayPlayingRef.current && (isPlaying || audioPlayer.hasPendingPlayback()))) {
-      setMessageNotice({ text: '她正在回复这一轮，等这轮结束后再重播。', kind: 'info' });
+      pushMessageNotice({ text: '她正在回复这一轮，等这轮结束后再重播。', kind: 'info' });
       return;
     }
     stopReplay();
@@ -1978,16 +1985,16 @@ export const Workstation: React.FC<WorkstationProps> = ({
         await flagIfRelocating(response);
         const code = (await response.json().catch(() => null))?.detail?.code as string | undefined;
         setReplayStatus(null);
-        setMessageNotice(formatReplayError(code));
+        pushMessageNotice(formatReplayError(code));
         return;
       }
       const data = await response.json() as { source?: 'original' | 'synthesized'; segments?: string[] };
       if (replayRunIdRef.current !== runId) return;
       const segments = Array.isArray(data.segments) ? data.segments.filter((s): s is string => typeof s === 'string' && s.length > 0) : [];
-      if (!segments.length) { setReplayStatus(null); setMessageNotice({ text: '这条回复没有可播放的语音。', kind: 'info' }); return; }
+      if (!segments.length) { setReplayStatus(null); pushMessageNotice({ text: '这条回复没有可播放的语音。', kind: 'info' }); return; }
       if (audioPlayer.hasPendingPlayback()) {
         stopReplay();
-        setMessageNotice({ text: '她正在回复这一轮，等这轮结束后再重播。', kind: 'info' });
+        pushMessageNotice({ text: '她正在回复这一轮，等这轮结束后再重播。', kind: 'info' });
         return;
       }
       replayPlayingRef.current = true;
@@ -2005,11 +2012,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
     } catch (error) {
       if ((error as { name?: string })?.name === 'AbortError' || replayRunIdRef.current !== runId) return;
       setReplayStatus(null);
-      setMessageNotice({ text: '连不上语音服务，暂时无法重播。', kind: 'error' });
+      pushMessageNotice({ text: '连不上语音服务，暂时无法重播。', kind: 'error' });
     } finally {
       if (replayAbortRef.current === controller) replayAbortRef.current = null;
     }
-  }, [flagIfRelocating, isPlaying, isSynthesizing, relocating, sessionId, stopReplay, turnActive, worldline]);
+  }, [flagIfRelocating, isPlaying, isSynthesizing, pushMessageNotice, relocating, sessionId, stopReplay, turnActive, worldline]);
 
   const handleSaveSettings = async (newSettings: {
     worldline: 'steins_gate' | 'beta';
@@ -2335,7 +2342,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       return current.trim() === editedText.trim() ? current : `${editedText}\n\n${current}`;
     });
     window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 0);
-    if (noticeText) setMessageNotice({ text: noticeText, kind: 'error' });
+    if (noticeText) pushMessageNotice({ text: noticeText, kind: 'error' });
   };
 
   const handleConfirmTruncate = async (editedText?: string) => {
@@ -2364,9 +2371,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
       setTruncateTarget(null);
       if (target.mode === 'edit' && editedText) {
         preserveEditDraft(editedText);
-        setMessageNotice({ text: '对话内容刚刚有更新，改好的话已留在输入框里，请重新选择消息后再确认。', kind: 'info' });
+        pushMessageNotice({ text: '对话内容刚刚有更新，改好的话已留在输入框里，请重新选择消息后再确认。', kind: 'info' });
       } else {
-        setMessageNotice({ text: '对话内容刚刚有更新，请重新选择消息后再确认。', kind: 'info' });
+        pushMessageNotice({ text: '对话内容刚刚有更新，请重新选择消息后再确认。', kind: 'info' });
       }
       const currentConv = conversations.find((row) => row.id === convId);
       if (currentConv) void selectConversation(currentConv, true);
@@ -3224,80 +3231,102 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
         <PresenceToast
           value={audioError}
-          className={(err) => `audio-error-toast${['action_only', 'tts_absent'].includes(err) ? ' info' : ''}`}
+          className="audio-error-toast"
           testId="audio-error-toast"
+          role="alert"
         >
-          {(err) => {
-            const isInfo = ['action_only', 'tts_absent'].includes(err);
-            return (
-              <>
-                <span className="audio-error-msg">
-                  {err === 'action_only' && '这句是动作描写，不朗读。'}
-                  {err === 'tts_absent' && '未检测到语音服务，自动朗读已关闭，只显示文字。可在「声音」里重新打开。'}
-                  {(err === 'service_error' || err === 'service_unavailable') && '语音服务暂时不可用，这一轮只显示文字。'}
-                  {err === 'unknown' && '语音出了点问题，这一轮只显示文字。'}
-                  {!['action_only', 'tts_absent', 'service_error', 'service_unavailable', 'unknown'].includes(err) && '语音未能播放，这一轮只显示文字。'}
-                </span>
-                {!isInfo && <code className="ws2-toast-code">TTS · {err}</code>}
-                {!isInfo && (
-                  <button
-                    type="button"
-                    className="ws2-toast-close"
-                    aria-label="关闭提示"
-                    onClick={() => setAudioError(null)}
-                  >
-                    ×
-                  </button>
-                )}
-              </>
-            );
-          }}
+          {(err) => (
+            <>
+              <span className="audio-error-msg">
+                {(err === 'service_error' || err === 'service_unavailable') && '语音服务暂时不可用，这一轮只显示文字。'}
+                {err === 'unknown' && '语音出了点问题，这一轮只显示文字。'}
+                {!['service_error', 'service_unavailable', 'unknown'].includes(err) && '语音未能播放，这一轮只显示文字。'}
+              </span>
+              <code className="ws2-toast-code">TTS · {err}</code>
+              <button
+                type="button"
+                className="ws2-toast-close"
+                aria-label="关闭提示"
+                onClick={() => setAudioError(null)}
+              >
+                ×
+              </button>
+            </>
+          )}
         </PresenceToast>
 
         <PresenceToast
-          value={assetPackNotice}
-          className={(notice) => `audio-error-toast${notice.kind === 'info' ? ' info' : ''}`}
+          value={audioInfo}
+          className="audio-error-toast info"
+          testId={audioError ? 'audio-info-toast' : 'audio-error-toast'}
+          role="status"
+        >
+          {(info) => (
+            <span className="audio-error-msg">
+              {info.code === 'action_only' && '这句是动作描写，不朗读。'}
+              {info.code === 'tts_absent' && '未检测到语音服务，自动朗读已关闭，只显示文字。可在「声音」里重新打开。'}
+            </span>
+          )}
+        </PresenceToast>
+
+        <PresenceToast
+          value={assetPackError}
+          className="audio-error-toast"
           testId="asset-pack-toast"
-          role="status"
+          role="alert"
         >
-          {(notice) => (
+          {(text) => (
             <>
-              <span className="audio-error-msg">{notice.text}</span>
-              {notice.kind !== 'info' && (
-                <button
-                  type="button"
-                  className="ws2-toast-close"
-                  aria-label="关闭提示"
-                  onClick={() => setAssetPackNotice(null)}
-                >
-                  ×
-                </button>
-              )}
+              <span className="audio-error-msg">{text}</span>
+              <button
+                type="button"
+                className="ws2-toast-close"
+                aria-label="关闭提示"
+                onClick={() => setAssetPackError(null)}
+              >
+                ×
+              </button>
             </>
           )}
         </PresenceToast>
 
         <PresenceToast
-          value={messageNotice}
-          className={(notice) => `audio-error-toast${notice.kind === 'info' ? ' info' : ''}`}
-          testId="message-action-toast"
+          value={assetPackInfo}
+          className="audio-error-toast info"
+          testId={assetPackError ? 'asset-pack-info-toast' : 'asset-pack-toast'}
           role="status"
         >
-          {(notice) => (
+          {(info) => <span className="audio-error-msg">{info.text}</span>}
+        </PresenceToast>
+
+        <PresenceToast
+          value={messageError}
+          className="audio-error-toast"
+          testId="message-action-toast"
+          role="alert"
+        >
+          {(text) => (
             <>
-              <span className="audio-error-msg">{notice.text}</span>
-              {notice.kind !== 'info' && (
-                <button
-                  type="button"
-                  className="ws2-toast-close"
-                  aria-label="关闭提示"
-                  onClick={() => setMessageNotice(null)}
-                >
-                  ×
-                </button>
-              )}
+              <span className="audio-error-msg">{text}</span>
+              <button
+                type="button"
+                className="ws2-toast-close"
+                aria-label="关闭提示"
+                onClick={() => setMessageError(null)}
+              >
+                ×
+              </button>
             </>
           )}
+        </PresenceToast>
+
+        <PresenceToast
+          value={messageInfo}
+          className="audio-error-toast info"
+          testId={messageError ? 'message-action-info-toast' : 'message-action-toast'}
+          role="status"
+        >
+          {(info) => <span className="audio-error-msg">{info.text}</span>}
         </PresenceToast>
       </div>
 
@@ -3501,7 +3530,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
         {menuSection === 'character' && (
           <AssetPackGroup
             relocating={relocating}
-            onNotice={(text, kind = 'info') => setAssetPackNotice({ text, kind })}
+            onNotice={(text, kind = 'info') => {
+              if (kind === 'error') setAssetPackError(text);
+              else setAssetPackInfo({ text });
+            }}
           />
         )}
         </div>
@@ -3551,7 +3583,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         )}
       </PresenceModal>
 
-      <PresenceModal value={shiftConfirm}>
+      <PresenceModal value={shiftConfirm} resetKey={shiftConfirm ?? undefined}>
         {(to, { leaving, done }) => (
           <ConfirmDialog
             title="跃迁到另一条世界线？"
@@ -3569,7 +3601,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         )}
       </PresenceModal>
 
-      <PresenceModal value={deleteTarget}>
+      <PresenceModal value={deleteTarget} resetKey={deleteTarget?.id}>
         {(target, { leaving, done }) => (
           <ConfirmDialog
             title="删除这段对话？"
@@ -3604,7 +3636,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         )}
       </PresenceModal>
 
-      <PresenceModal value={forgetTarget}>
+      <PresenceModal value={forgetTarget} resetKey={forgetTarget?.id}>
         {(target, { leaving, done }) => (
           <ForgetConversationModal
             title={target.title}
@@ -3619,7 +3651,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
         )}
       </PresenceModal>
 
-      <PresenceModal value={truncateTarget}>
+      <PresenceModal
+        value={truncateTarget}
+        resetKey={truncateTarget ? `${truncateTarget.mode}:${truncateTarget.message.id}` : undefined}
+      >
         {(target, { leaving, done }) => (
           <TruncateConfirmDialog
             target={target}

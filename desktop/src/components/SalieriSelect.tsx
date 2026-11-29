@@ -158,6 +158,23 @@ export const SalieriSelect: React.FC<SalieriSelectProps> = ({
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, [open, close]);
 
+  // Capture Escape globally while open so the dropdown always dismisses first — even when
+  // focus moved to another control inside a sheet or system menu — without closing layers underneath.
+  useEffect(() => {
+    if (!open) return;
+    const onWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+      const blockingModal = document.querySelector('.ws2-dialog-scrim[data-presence="open"] [role="alertdialog"]');
+      if (blockingModal && !blockingModal.contains(rootRef.current)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      close(true);
+    };
+    window.addEventListener('keydown', onWindowKeyDown, true);
+    return () => window.removeEventListener('keydown', onWindowKeyDown, true);
+  }, [open, close]);
+
   useEffect(() => {
     if (!open || activeIndex < 0) return;
     const item = listRef.current?.querySelector<HTMLElement>(
@@ -187,6 +204,7 @@ export const SalieriSelect: React.FC<SalieriSelectProps> = ({
         if (activeIndex >= 0) commit(activeIndex);
       }
     } else if (event.key === 'Escape' && open) {
+      if (event.defaultPrevented) return;
       event.preventDefault();
       event.stopPropagation();
       close(true);
@@ -195,6 +213,7 @@ export const SalieriSelect: React.FC<SalieriSelectProps> = ({
 
   const onListKeyDown = (event: React.KeyboardEvent<HTMLUListElement>) => {
     if (event.key === 'Escape') {
+      if (event.defaultPrevented) return;
       event.preventDefault();
       event.stopPropagation();
       close(true);

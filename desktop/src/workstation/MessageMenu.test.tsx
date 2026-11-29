@@ -270,6 +270,35 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     expect(screen.getByLabelText('输入消息')).not.toBeDisabled();
   });
 
+  it('P2 B07: info notice on message channel never overwrites or auto-dismisses a persistent replay error', async () => {
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: vi.fn(async () => undefined) },
+    });
+    replayStatus = 503; replayBody = { detail: { code: 'tts_unavailable', reason: 'service_unavailable' } };
+    await mountSelected();
+    openAction('a1', '重播');
+    await waitFor(() => expect(screen.getByTestId('message-action-toast')).toHaveTextContent('语音服务未启动或不可用，暂时无法重播。'));
+
+    // Trigger an ephemeral info notice (copy) while the error toast is still open.
+    vi.useFakeTimers();
+    try {
+      openAction('u2', '复制');
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(screen.getByTestId('message-action-toast')).toHaveTextContent('语音服务未启动或不可用，暂时无法重播。');
+      expect(screen.getByTestId('message-action-info-toast')).toHaveTextContent('已复制');
+
+      // Advance past 4s: info auto-dismisses while persistent error remains untouched.
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(screen.queryByTestId('message-action-info-toast')).toBeNull();
+      expect(screen.getByTestId('message-action-toast')).toHaveTextContent('语音服务未启动或不可用，暂时无法重播。');
+    } finally {
+      vi.useRealTimers();
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: originalClipboard });
+    }
+  });
+
   function openAction(messageId: string, name: string) {
     const trigger = screen.getByTestId('message-menu-trigger-' + messageId);
     trigger.focus();

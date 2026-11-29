@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { useState } from 'react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -16,6 +17,8 @@ import {
 import { PresenceModal } from './PresenceModal';
 import { PresencePopover } from './PresencePopover';
 import { PresenceToast } from './PresenceToast';
+import { ForgetConversationModal } from '../components/ForgetConversationModal';
+import { TruncateConfirmDialog } from '../workstation/MessageMenu';
 
 function stubReducedMotion(matches: boolean) {
   vi.stubGlobal(
@@ -274,5 +277,126 @@ describe('PresenceModal / PresencePopover / PresenceToast', () => {
 
     act(() => { vi.advanceTimersByTime(EXIT_FALLBACK_MS); });
     expect(container.querySelector('.am-toast')).toBeNull();
+  });
+
+  it('P1: reopening PresenceModal during exit remounts fresh ForgetConversationModal state and restores focus handoff', () => {
+    stubReducedMotion(false);
+    const onConfirm = vi.fn();
+    function Harness() {
+      const [target, setTarget] = useState<{ id: string; title: string } | null>(null);
+      return (
+        <div>
+          <button type="button" onClick={() => setTarget({ id: 'c1', title: '会话一' })}>open-a</button>
+          <button type="button" onClick={() => setTarget({ id: 'c2', title: '会话二' })}>open-b</button>
+          <PresenceModal value={target} resetKey={target?.id}>
+            {(item, { leaving, done }) => (
+              <ForgetConversationModal
+                title={item.title}
+                busy={false}
+                leaving={leaving}
+                onExited={done}
+                onClose={() => setTarget(null)}
+                onConfirm={(forgetLongTerm) => {
+                  onConfirm(item.id, forgetLongTerm);
+                  setTarget(null);
+                }}
+              />
+            )}
+          </PresenceModal>
+        </div>
+      );
+    }
+
+    const { container } = render(<Harness />);
+    const openA = screen.getByRole('button', { name: 'open-a' });
+    const openB = screen.getByRole('button', { name: 'open-b' });
+
+    // Open A, check the destructive long-term memory checkbox, then cancel.
+    openA.focus();
+    fireEvent.click(openA);
+    const firstDialog = screen.getByRole('alertdialog', { name: '清空聊天记录？' });
+    expect(document.activeElement).toBe(within(firstDialog).getByRole('button', { name: '取消' }));
+    const firstBox = within(firstDialog).getByRole('checkbox');
+    fireEvent.click(firstBox);
+    expect(firstBox).toBeChecked();
+    fireEvent.click(within(firstDialog).getByRole('button', { name: '取消' }));
+
+    // Leaving ghost is active and focus returned to open-a.
+    expect(container.querySelectorAll('.ws2-dialog-scrim.leaving')).toHaveLength(1);
+    expect(document.activeElement).toBe(openA);
+
+    // Reopen B BEFORE the exit animation finishes.
+    openB.focus();
+    fireEvent.click(openB);
+
+    // Exactly one scrim, fresh unchecked checkbox, and focus moved into the reopened dialog.
+    expect(container.querySelectorAll('.ws2-dialog-scrim')).toHaveLength(1);
+    const secondDialog = screen.getByRole('alertdialog', { name: '清空聊天记录？' });
+    expect(secondDialog).toHaveTextContent('会话二');
+    const secondCancel = within(secondDialog).getByRole('button', { name: '取消' });
+    expect(document.activeElement).toBe(secondCancel);
+    expect(within(secondDialog).getByRole('checkbox')).not.toBeChecked();
+
+    // Closing the reopened dialog must still hand focus back to open-b.
+    fireEvent.click(secondCancel);
+    expect(document.activeElement).toBe(openB);
+
+    // Reopen B once more during exit and confirm directly -> forgetLongTerm MUST be false.
+    openB.focus();
+    fireEvent.click(openB);
+    const thirdDialog = screen.getByRole('alertdialog', { name: '清空聊天记录？' });
+    expect(within(thirdDialog).getByRole('checkbox')).not.toBeChecked();
+    fireEvent.click(within(thirdDialog).getByRole('button', { name: '清空会话内容' }));
+    expect(onConfirm).toHaveBeenCalledWith('c2', false);
+  });
+
+  it('P1: reopening TruncateConfirmDialog for the same message during exit discards cancelled draft and focuses textarea', () => {
+    stubReducedMotion(false);
+    const sampleTarget = {
+      mode: 'edit' as const,
+      message: { id: 'm1', role: 'user' as const, content: '原句内容' },
+      deletedTurns: 1,
+    };
+    function Harness() {
+      const [target, setTarget] = useState<typeof sampleTarget | null>(null);
+      return (
+        <div>
+          <button type="button" onClick={() => setTarget(sampleTarget)}>edit-m1</button>
+          <PresenceModal value={target} resetKey={target ? `${target.mode}:${target.message.id}` : undefined}>
+            {(item, { leaving, done }) => (
+              <TruncateConfirmDialog
+                target={item}
+                busy={false}
+                error={null}
+                leaving={leaving}
+                onExited={done}
+                onConfirm={() => setTarget(null)}
+                onCancel={() => setTarget(null)}
+              />
+            )}
+          </PresenceModal>
+        </div>
+      );
+    }
+
+    const { container } = render(<Harness />);
+    const editBtn = screen.getByRole('button', { name: 'edit-m1' });
+    editBtn.focus();
+    fireEvent.click(editBtn);
+
+    const firstTextarea = screen.getByTestId('truncate-edit-textarea') as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(firstTextarea);
+    fireEvent.change(firstTextarea, { target: { value: '放弃的旧草稿' } });
+    expect(firstTextarea.value).toBe('放弃的旧草稿');
+
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(container.querySelector('.ws2-dialog-scrim.leaving')).not.toBeNull();
+    expect(document.activeElement).toBe(editBtn);
+
+    // Reopen the exact same message before exit completes.
+    fireEvent.click(editBtn);
+    const reopenedTextarea = screen.getByTestId('truncate-edit-textarea') as HTMLTextAreaElement;
+    expect(reopenedTextarea.value).toBe('原句内容');
+    expect(document.activeElement).toBe(reopenedTextarea);
   });
 });
