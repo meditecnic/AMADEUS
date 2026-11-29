@@ -93,7 +93,7 @@ afterEach(() => {
 });
 
 describe('App + Workstation real logout teardown (P2)', () => {
-  it('closes WebSocket immediately on logout confirm with zero heartbeat ping and ignores late fetch updates during fade-out', async () => {
+  it('closes WebSocket immediately on logout confirm with zero heartbeat ping, ignores late fetch updates, and fades login in', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
     vi.stubGlobal(
@@ -131,7 +131,7 @@ describe('App + Workstation real logout teardown (P2)', () => {
       }
       if (url.includes('/api/conversations')) {
         conversationCalls += 1;
-        // Keep the conversation list fetch pending until after logout starts fading out.
+        // Keep the conversation list fetch pending until after logout completes.
         return new Promise<Response>((resolve) => {
           resolveLateConversations = resolve;
         });
@@ -171,23 +171,17 @@ describe('App + Workstation real logout teardown (P2)', () => {
     const dialog = screen.getByRole('alertdialog', { name: '断开连接？' });
     fireEvent.click(within(dialog).getByRole('button', { name: '断开' }));
 
-    // Socket MUST send voice.stop and close immediately on confirm — not wait for fade-out end.
+    // Socket MUST send voice.stop and close immediately on confirm, Workstation unmounts, and login fades in.
     expect(socket.events).toEqual(['auth', 'voice.stop', 'close']);
     expect(socket.readyState).toBe(FakeWebSocket.CLOSED);
+    expect(screen.getByTestId('salieri-login')).toBeInTheDocument();
+    expect(container.querySelector('.app-login-layer')).toHaveClass('app-view-enter');
 
-    // Leaving snapshot layer is active while fade-out plays.
-    const leavingLayer = container.querySelector('.app-workstation-layer.is-leaving');
-    expect(leavingLayer).not.toBeNull();
-    expect(leavingLayer).toHaveAttribute('data-presence', 'leaving');
-    expect(leavingLayer).toHaveAttribute('inert');
-    // Confirm dialog scrim is stripped from the frozen logout snapshot.
-    expect(leavingLayer!.querySelector('.ws2-dialog-scrim')).toBeNull();
-
-    // Advance past the 30s heartbeat boundary (still inside fade-out) -> ZERO ping frames sent.
+    // Advance past the 30s heartbeat boundary -> ZERO ping frames sent.
     act(() => { vi.advanceTimersByTime(50); });
     expect(socket.events).toEqual(['auth', 'voice.stop', 'close']);
 
-    // Resolve the pending /api/conversations fetch mid-fade -> must NOT update the frozen snapshot.
+    // Resolve the pending /api/conversations fetch -> unmounted Workstation cannot mutate the UI.
     await act(async () => {
       resolveLateConversations(jsonResponse([
         { id: 'late-conv', title: '迟到的会话标题', worldline: 'steins_gate', is_selected: false },
@@ -195,15 +189,6 @@ describe('App + Workstation real logout teardown (P2)', () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(leavingLayer!.textContent).not.toContain('迟到的会话标题');
-
-    // Finish logout fade-out -> returns cleanly to login screen.
-    act(() => {
-      for (const type of ['animationend', 'webkitAnimationEnd']) {
-        leavingLayer!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'app-logout-out' }));
-      }
-    });
-    expect(container.querySelector('.app-workstation-layer.is-leaving')).toBeNull();
-    expect(screen.getByTestId('salieri-login')).toBeInTheDocument();
+    expect(container.textContent).not.toContain('迟到的会话标题');
   });
 });

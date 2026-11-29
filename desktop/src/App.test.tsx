@@ -19,7 +19,6 @@ vi.mock('./components/Workstation', () => ({
     useEffect(() => () => { workstationCleanupMock(); }, []);
     return (
       <div data-testid="workstation">
-        <span className="ws-frame-marker">frozen-frame</span>
         <button type="button" onClick={() => onLogout?.()}>mock-logout</button>
       </div>
     );
@@ -155,7 +154,7 @@ describe('App data availability routing', () => {
     expect(screen.getByTestId('salieri-login')).toBeInTheDocument();
   });
 
-  it('T04: logout unmounts Workstation immediately on confirm while fading out an inert frozen snapshot before login fades in', async () => {
+  it('T04: logout unmounts Workstation immediately on confirm and fades login back in directly', async () => {
     dataStatusMock.mockResolvedValue({
       status: 'ok',
       available: true,
@@ -170,28 +169,13 @@ describe('App data availability routing', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'mock-logout' }));
 
-    // Live Workstation unmounts immediately when logout is confirmed so side effects stop at once.
+    // Live Workstation unmounts immediately when logout is confirmed so side effects stop at once,
+    // and login fades straight back in without cloning a DOM snapshot.
     expect(workstationCleanupMock).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('workstation')).toBeNull();
-
-    // An inert leaving layer keeps the frozen visual snapshot during the exit fade.
-    const wsLayer = container.querySelector('.app-workstation-layer.is-leaving');
-    expect(wsLayer).not.toBeNull();
-    expect(wsLayer).toHaveAttribute('data-presence', 'leaving');
-    expect(wsLayer).toHaveAttribute('data-reduced-fade', 'out');
-    expect(wsLayer).toHaveAttribute('inert');
-    expect(wsLayer).toHaveAttribute('aria-hidden', 'true');
-    expect(wsLayer?.textContent).toContain('frozen-frame');
-
-    // Finish logout animation -> snapshot clears and login fades in.
-    act(() => {
-      for (const type of ['animationend', 'webkitAnimationEnd']) {
-        wsLayer!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'app-logout-out' }));
-      }
-    });
-
-    expect(container.querySelector('.app-workstation-layer.is-leaving')).toBeNull();
     expect(screen.getByTestId('salieri-login')).toBeInTheDocument();
-    expect(container.querySelector('.app-login-layer')).toHaveClass('app-view-enter');
+    const loginLayer = container.querySelector('.app-login-layer');
+    expect(loginLayer).toHaveClass('app-view-enter');
+    expect(loginLayer).toHaveAttribute('data-reduced-fade', 'in');
   });
 });
