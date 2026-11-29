@@ -506,4 +506,104 @@ describe('dev mock protocol v2', () => {
     })).toEqual({ status: 409, body: { detail: { code: 'conversation_busy' } } });
     socket.close();
   });
+
+  it('supports C1 session.set_runtime success, failure, and mid-reply semantics plus switch reasoning_effort', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const q = `${scope}&scenario=workstation-long`;
+    const createdCustom = mock.rest(url(`/api/providers/custom-profiles${q}`), 'POST', {
+      display_name: 'Local Mock',
+      base_url: 'http://127.0.0.1:11434/v1',
+      default_model: 'qwen3:8b',
+    });
+    expect(createdCustom.status).toBe(200);
+    const customId = (createdCustom.body as { provider_id: string }).provider_id;
+
+    const frames: Record<string, unknown>[] = [];
+    const socket = mock.connect(url('/ws/chat?session_id=test-session&scenario=workstation-long'), frame => frames.push(frame));
+
+    // Before auth: unauthenticated error, socket stays open for subsequent auth.
+    socket.receive({ type: 'session.set_runtime', request_id: 'r0', model: 'mock-research-01' });
+    expect(frames.at(-1)).toMatchObject({
+      type: 'session.runtime_error',
+      request_id: 'r0',
+      code: 'unauthenticated',
+    });
+
+    socket.receive({ type: 'auth', worldline: 'steins_gate', provider_id: 'deepseek', model: 'deepseek-chat' });
+    expect(frames.at(-1)?.type).toBe('session.ready');
+
+    // Immediate model update on draft.
+    socket.receive({ type: 'session.set_runtime', request_id: 'r1', model: 'mock-research-01', reasoning_effort: null });
+    expect(frames.at(-1)).toMatchObject({
+      type: 'session.runtime_updated',
+      request_id: 'r1',
+      provider_id: 'deepseek',
+      model: 'mock-research-01',
+      reasoning_effort: null,
+      effective: 'immediate',
+    });
+
+    // Failure cases leave runtime intact.
+    socket.receive({ type: 'session.set_runtime', request_id: '', model: 'mock-research-01' });
+    expect(frames.at(-1)).toMatchObject({ type: 'session.runtime_error', code: 'invalid_request' });
+    socket.receive({ type: 'session.set_runtime', request_id: 'r-bad-prov', provider_id: 'nonexistent' });
+    expect(frames.at(-1)).toMatchObject({ type: 'session.runtime_error', request_id: 'r-bad-prov', code: 'unknown_provider' });
+    socket.receive({ type: 'session.set_runtime', request_id: 'r-key', provider_id: 'openai' });
+    expect(frames.at(-1)).toMatchObject({ type: 'session.runtime_error', request_id: 'r-key', code: 'missing_credential' });
+    socket.receive({ type: 'session.set_runtime', request_id: 'r-bad-model', model: 'does-not-exist' });
+    expect(frames.at(-1)).toMatchObject({ type: 'session.runtime_error', request_id: 'r-bad-model', code: 'model_unavailable' });
+
+    // Provider switch omitting model adopts new provider default.
+    socket.receive({ type: 'session.set_runtime', request_id: 'r2', provider_id: customId });
+    expect(frames.at(-1)).toMatchObject({
+      type: 'session.runtime_updated',
+      request_id: 'r2',
+      provider_id: customId,
+      model: 'qwen3:8b',
+      reasoning_effort: null,
+      effective: 'immediate',
+    });
+
+    // Switch back to deepseek, then start a turn to exercise mid-reply behavior.
+    socket.receive({ type: 'session.set_runtime', request_id: 'r3', provider_id: 'deepseek', model: 'deepseek-chat' });
+    expect(frames.at(-1)).toMatchObject({ type: 'session.runtime_updated', request_id: 'r3', effective: 'immediate' });
+
+    socket.receive({ type: 'chat.send', content: 'start active reply' });
+    // Provider change mid-reply is rejected with provider_busy.
+    socket.receive({ type: 'session.set_runtime', request_id: 'r4', provider_id: customId });
+    expect(frames.at(-1)).toMatchObject({ type: 'session.runtime_error', request_id: 'r4', code: 'provider_busy' });
+
+    // Model and thinking changes mid-reply succeed with effective: 'next_turn'.
+    socket.receive({ type: 'session.set_runtime', request_id: 'r5', model: 'mock-research-01', reasoning_effort: null });
+    expect(frames.at(-1)).toMatchObject({
+      type: 'session.runtime_updated',
+      request_id: 'r5',
+      provider_id: 'deepseek',
+      model: 'mock-research-01',
+      reasoning_effort: null,
+      effective: 'next_turn',
+    });
+
+    vi.runAllTimers();
+    const list = mock.rest(url(`/api/conversations${q}`), 'GET').body as Array<{ id: string; provider_id: string; model_id: string }>;
+    expect(list[0]).toMatchObject({ provider_id: 'deepseek', model_id: 'mock-research-01' });
+
+    // conversation.switch and worldline.switch return reasoning_effort.
+    socket.receive({ type: 'conversation.switch', request_id: 'cs1', conversation_id: list[0].id, reasoning_effort: null });
+    expect(frames.at(-1)).toMatchObject({
+      type: 'conversation.switched',
+      request_id: 'cs1',
+      reasoning_effort: null,
+    });
+    socket.receive({ type: 'worldline.switch', request_id: 'ws1', target_worldline: 'beta', reasoning_effort: null });
+    vi.runAllTimers();
+    expect(frames.at(-1)).toMatchObject({
+      type: 'worldline.switched',
+      request_id: 'ws1',
+      worldline: 'beta',
+      reasoning_effort: null,
+    });
+    socket.close();
+  });
 });

@@ -245,15 +245,18 @@ describe('Workstation provider runtime changes', () => {
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />,
     );
 
-    const providerTrigger = await waitFor(() => {
-      const trigger = screen.getByRole('button', { name: '模型供应商' });
+    expect(screen.queryByRole('button', { name: '模型供应商' })).toBeNull();
+    const modelTrigger = await waitFor(() => {
+      const trigger = screen.getByRole('button', { name: '模型' });
       expect(trigger).not.toBeDisabled();
       return trigger;
     });
-    fireEvent.click(providerTrigger);
-    fireEvent.click(screen.getByRole('option', { name: 'OpenAI-compatible' }));
+    // Wait for initial empty-storage default-model sync (if any), then verify switching does not reconnect.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    wsSpies.reconnect.mockClear();
+    fireEvent.click(modelTrigger);
+    fireEvent.click(await screen.findByRole('button', { name: /OpenAI-compatible/ }));
 
-    await waitFor(() => expect(wsSpies.reconnect).toHaveBeenCalled());
     await waitFor(() => {
       const calls = wsSpies.useAmadeusWS.mock.calls;
       const latest = calls[calls.length - 1]?.[0] as {
@@ -263,6 +266,7 @@ describe('Workstation provider runtime changes', () => {
       expect(latest.providerId).toBe('custom');
       expect(latest.model).toBe('local-model');
     });
+    expect(wsSpies.reconnect).not.toHaveBeenCalled();
     expect(wsSpies.switchConversation).not.toHaveBeenCalled();
   });
 
@@ -438,10 +442,10 @@ describe('Workstation provider runtime changes', () => {
 
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />,
     );
-    const providerTrigger = await waitFor(() => screen.getByRole('button', { name: '模型供应商' }));
-    await waitFor(() => expect(providerTrigger).toBeEnabled());
-    fireEvent.click(providerTrigger);
-    fireEvent.click(screen.getByRole('option', { name: 'OpenAI-compatible' }));
+    const modelTrigger = await waitFor(() => screen.getByRole('button', { name: '模型' }));
+    await waitFor(() => expect(modelTrigger).toBeEnabled());
+    fireEvent.click(modelTrigger);
+    fireEvent.click(await screen.findByRole('button', { name: /OpenAI-compatible/ }));
 
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     expect(await screen.findByRole('option', { name: 'custom-model' })).toBeInTheDocument();
@@ -526,13 +530,12 @@ describe('Workstation provider runtime changes', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: '模型供应商' })).toHaveTextContent(
-        'Keep Me（已停用/不可用）',
-      );
+      expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('local-keep');
     });
     // Must not auto-switch draft provider to DeepSeek.
     expect(localStorage.getItem('amadeus_pc_provider')).toBe('custom:keep-me');
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    expect(document.querySelector('.ws2-picker-group')).toHaveTextContent('Keep Me（已停用/不可用）');
     expect(screen.getByRole('option', { name: 'local-keep（不可用）' })).toHaveAttribute(
       'aria-disabled',
       'true',
@@ -993,17 +996,18 @@ describe('Workstation Q14 activity operation labels', () => {
     expect(queryByTestId('activity-operation-label')).toBeNull();
   });
 
-  it('keeps the composer locked and 停止本轮 available while sentences stream with TTS off', async () => {
+  it('keeps typing open, blocks send, and turns SendKey into Stop while sentences stream with TTS off', async () => {
     const { cancelTurn } = mockStreamingAssistant({ isThinking: false, isTurnActive: true, isSynthesizing: false });
     const { container } = render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     const input = await waitFor(() => {
-      const element = container.querySelector<HTMLInputElement>('.chat-input-field');
+      const element = container.querySelector<HTMLTextAreaElement>('.chat-input-field');
       expect(element).not.toBeNull();
-      return element as HTMLInputElement;
+      return element as HTMLTextAreaElement;
     });
-    expect(input.disabled).toBe(true);
+    expect(input.disabled).toBe(false);
     expect(screen.queryByTestId('activity-operation-label')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '停止本轮' }));
+    expect(screen.queryByRole('button', { name: '停止本轮' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '停止回复（Esc）' }));
     expect(cancelTurn).toHaveBeenCalledTimes(1);
   });
 
@@ -1193,34 +1197,42 @@ describe('Workstation UX-PLAYBACK-SEND-01 send while voice plays', () => {
     expect(sendChat).not.toHaveBeenCalled();
   });
 
-  it('keeps send disabled while thinking even if voice is not playing', async () => {
+  it('allows drafting while thinking but blocks submission and turns SendKey into Stop', async () => {
     audioSpies.isPlaying = false;
-    mockReadyChat({ isThinking: true });
+    const { sendChat } = mockReadyChat({ isThinking: true });
     const { container } = render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />,
     );
     const input = await waitFor(() => {
-      const element = container.querySelector<HTMLInputElement>('.chat-input-field');
+      const element = container.querySelector<HTMLTextAreaElement>('.chat-input-field');
       expect(element).not.toBeNull();
-      return element as HTMLInputElement;
+      return element as HTMLTextAreaElement;
     });
-    expect(input.disabled).toBe(true);
+    expect(input.disabled).toBe(false);
     fireEvent.change(input, { target: { value: '被挡住' } });
-    expect(container.querySelector<HTMLButtonElement>('button[aria-label="发送"]')?.disabled).toBe(true);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.submit(input.closest('form') as HTMLFormElement);
+    expect(sendChat).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '停止回复（Esc）' })).toBeEnabled();
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="发送"]')).toBeNull();
   });
 
-  it('keeps send disabled while synthesizing', async () => {
+  it('allows drafting while synthesizing but blocks submission and turns SendKey into Stop', async () => {
     audioSpies.isPlaying = false;
-    mockReadyChat({ isSynthesizing: true });
+    const { sendChat } = mockReadyChat({ isSynthesizing: true });
     const { container } = render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />,
     );
     const input = await waitFor(() => {
-      const element = container.querySelector<HTMLInputElement>('.chat-input-field');
+      const element = container.querySelector<HTMLTextAreaElement>('.chat-input-field');
       expect(element).not.toBeNull();
-      return element as HTMLInputElement;
+      return element as HTMLTextAreaElement;
     });
-    expect(input.disabled).toBe(true);
+    expect(input.disabled).toBe(false);
     fireEvent.change(input, { target: { value: '合成中' } });
-    expect(container.querySelector<HTMLButtonElement>('button[aria-label="发送"]')?.disabled).toBe(true);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.submit(input.closest('form') as HTMLFormElement);
+    expect(sendChat).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '停止回复（Esc）' })).toBeEnabled();
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="发送"]')).toBeNull();
   });
 
   it('sends normally without stop when nothing is playing', async () => {

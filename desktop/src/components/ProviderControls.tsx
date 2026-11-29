@@ -246,31 +246,14 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
     thinkingValue,
     thinkingValue,
   );
-  const statusLabel = discoveryStatusLabel(
-    loadingModels ? 'loading' : discoveryStatus,
-  );
+  const statusLabel = loadingModels ? null : discoveryStatusLabel(discoveryStatus);
+  const activeSourceLabel = activeProvider?.display_name || activeProviderId;
+  const activeSourceName = activeProvider?.enabled === false
+    ? `${activeSourceLabel}（已停用/不可用）`
+    : activeSourceLabel;
 
   return (
     <div className="provider-controls" aria-label="对话模型配置">
-      <SalieriSelect
-        aria-label="模型供应商"
-        className="provider-select-root"
-        triggerClassName="provider-select"
-        value={activeProviderId}
-        disabled={disabled || lockProvider || providers.length === 0}
-        options={providers.map((provider) => {
-          const disabledProvider = provider.enabled === false;
-          return {
-            value: provider.id,
-            label: disabledProvider
-              ? `${provider.display_name}（已停用/不可用）`
-              : provider.display_name,
-            disabled: disabledProvider,
-            icon: <ProviderMark provider={provider} />,
-          };
-        })}
-        onChange={onProviderChange}
-      />
       {providersFailed && !providersLoaded ? (
         <div className={searchable ? 'ws2-picker' : 'provider-model-select-root'}>
           <Tip label="接入列表加载失败" side="top" align="start">
@@ -286,7 +269,7 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
             </button>
           </Tip>
         </div>
-      ) : searchable ? (
+      ) : (
         <ModelPicker
           value={activeModelId}
           disabled={disabled || modelOptions.length === 0}
@@ -299,35 +282,20 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
           }))}
           title={activeModel ? modelOptionTitle(activeModel) : undefined}
           onChange={onModelChange}
-          sourceName={activeProvider?.display_name || activeProviderId}
+          sourceName={activeSourceName}
           sourceMark={activeProvider ? <ProviderMark provider={activeProvider} /> : undefined}
-          otherSources={lockProvider ? [] : providers
+          otherSources={providers
             .filter((provider) => provider.id !== activeProviderId && provider.enabled !== false)
             .map((provider) => ({
               id: provider.id,
-              name: provider.display_name,
+              name: provider.display_name || provider.id,
               model: provider.default_model_capability?.display_name || provider.default_model,
               mark: <ProviderMark provider={provider} />,
               needsKey: provider.credential_required && !provider.configured,
+              locked: lockProvider,
             }))}
           onSource={onProviderChange}
           onManage={onManageConnections}
-        />
-      ) : (
-        <SalieriSelect
-          aria-label="模型"
-          className="provider-model-select-root"
-          triggerClassName="provider-model-select"
-          value={activeModelId}
-          disabled={disabled || modelOptions.length === 0}
-          options={modelOptions.map((model) => ({
-            value: model.id,
-            label: modelOptionLabel(model),
-            disabled: !model.callable,
-            title: modelOptionTitle(model),
-          }))}
-          title={activeModel ? modelOptionTitle(activeModel) : undefined}
-          onChange={onModelChange}
         />
       )}
       {providersFailed && (
@@ -348,16 +316,16 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
       )}
       {statusLabel ? (
         <Tip label={statusLabel} side="top" truncated>
-          <span className="provider-discovery-status" data-status={loadingModels ? 'loading' : discoveryStatus}>
+          <span className="provider-discovery-status" data-status={discoveryStatus}>
             {statusLabel}
           </span>
         </Tip>
       ) : null}
       {activeProvider?.model_discovery && (
-        <Tip label="刷新模型列表" side="top">
+        <Tip label={loadingModels ? '正在刷新模型列表' : '刷新模型列表'} side="top">
         <button
           type="button"
-          className="provider-action-btn"
+          className={`provider-action-btn${loadingModels ? ' is-loading' : ''}`}
           aria-label="刷新模型列表"
           disabled={
             disabled
@@ -366,7 +334,7 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
           }
           onClick={onRefreshModels}
         >
-          {loadingModels ? '…' : '↻'}
+          <span className="provider-action-glyph" aria-hidden="true">↻</span>
         </button>
         </Tip>
       )}
@@ -386,7 +354,7 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
           className="reasoning-compact"
           triggerClassName="reasoning-compact-trigger"
           value={selectedThinking}
-          disabled={disabled || lockProvider || !activeModel?.callable}
+          disabled={disabled || !activeModel?.callable}
           triggerPrefix={`${thinkingControl.label} · `}
           title={
             thinkingControl.native

@@ -57,6 +57,7 @@ export interface UseAmadeusWSParams {
     worldline?: 'steins_gate' | 'beta';
     generation?: number;
     requestEpoch?: number;
+    reasoningEffort?: string | null;
   }) => boolean | void;
   onConversationSwitchError?: (details: {
     conversationId: string;
@@ -70,6 +71,7 @@ export interface UseAmadeusWSParams {
     worldline: 'steins_gate' | 'beta';
     requestId?: string;
     generation?: number;
+    reasoningEffort?: string | null;
   }) => void;
   onWorldlineSwitchError?: (details: {
     worldline: 'steins_gate' | 'beta';
@@ -136,6 +138,28 @@ export interface ReconnectState {
   exhausted: boolean;
 }
 
+export interface SetRuntimeRequest {
+  providerId?: string;
+  model?: string;
+  reasoningEffort?: string | null;
+}
+
+export type SetRuntimeResult =
+  | {
+      ok: true;
+      requestId: string;
+      providerId: string;
+      model: string;
+      reasoningEffort: string | null;
+      effective: 'immediate' | 'next_turn';
+    }
+  | {
+      ok: false;
+      requestId: string;
+      code: string;
+      message?: string;
+    };
+
 export interface UseAmadeusWSReturn {
   status: WSStatus;
   /** Optional so existing test doubles keep compiling; undefined is treated as usable. */
@@ -158,6 +182,8 @@ export interface UseAmadeusWSReturn {
   cancelTurn: () => void;
   sendDebugTts: (emotion: string, text: string) => void;
   updateConfig: (patch: Partial<Omit<UseAmadeusWSParams, 'onAudioChunk'>>) => void;
+  /** C1 in-place runtime switch (provider/model/reasoning_effort) without socket reconnect. */
+  setRuntime?: (patch: SetRuntimeRequest) => Promise<SetRuntimeResult>;
   reconnect: () => void;
   /** Automatic reconnection after an unexpected close: attempt n of max while it is still trying,
    *  exhausted once every attempt has failed (only reconnect() starts over). null while connected or idle.
@@ -173,9 +199,27 @@ export interface UseAmadeusWSReturn {
   hydrateMessageIds?: (rows: ReadonlyArray<HistoryMessageRow>, reconcile?: boolean) => void;
   /** Drop messages from the truncated point onward and restore emotion from the last retained assistant line. */
   applyTruncate?: (fromDbId: number) => void;
-  switchConversation: (conversationId: string, history: Message[], requestEpoch?: number) => boolean;
-  switchWorldline: (worldline: 'steins_gate' | 'beta', requestId?: string) => boolean;
+  switchConversation: (
+    conversationId: string,
+    history: Message[],
+    requestEpoch?: number,
+    reasoningEffort?: string | null,
+  ) => boolean;
+  switchWorldline: (
+    worldline: 'steins_gate' | 'beta',
+    requestId?: string,
+    reasoningEffort?: string | null,
+  ) => boolean;
   wsRef: React.MutableRefObject<WebSocket | null>;
+}
+
+function readStoredReasoningEffort(providerId: string | undefined, modelId: string | undefined): string | null {
+  if (!providerId || !modelId) return null;
+  try {
+    return localStorage.getItem(`amadeus_pc_reasoning_effort_${providerId}_${modelId}`) || null;
+  } catch {
+    return null;
+  }
 }
 
 function createRequestId(prefix: string): string {
@@ -261,6 +305,15 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     transcriptSnapshot: Message[];
     emotionSnapshot: AmadeusEmotion;
   } | null>(null);
+  const pendingRuntimeRequestsRef = useRef<Map<string, (result: SetRuntimeResult) => void>>(new Map());
+  const rejectPendingRuntimeRequests = useCallback((code: string) => {
+    if (pendingRuntimeRequestsRef.current.size === 0) return;
+    const pending = Array.from(pendingRuntimeRequestsRef.current.entries());
+    pendingRuntimeRequestsRef.current.clear();
+    for (const [requestId, resolve] of pending) {
+      resolve({ ok: false, requestId, code });
+    }
+  }, []);
   /** Discard late config_applied after provider/conversation/model switch. */
   const configAppliedEpochRef = useRef(0);
   const pendingConfigAppliedRef = useRef<{
@@ -427,12 +480,13 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     }
     pendingConversationSwitchRef.current = null;
     pendingWorldlineSwitchRef.current = null;
+    rejectPendingRuntimeRequests('connection_closed');
     setActiveTool(null);
     setActiveNotice(null);
     setMessages((prev) => prev.map((message) =>
       message.streaming ? { ...message, streaming: false } : message
     ));
-  }, []);
+  }, [rejectPendingRuntimeRequests]);
 
   const connect = useCallback(() => {
     if (!canConnectRef.current) return;
@@ -570,6 +624,14 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               worldline: msg.worldline,
               generation: msg.generation,
               ...(pending.requestEpoch === undefined ? {} : { requestEpoch: pending.requestEpoch }),
+              ...('reasoning_effort' in msg
+                ? {
+                    reasoningEffort:
+                      msg.reasoning_effort === null || typeof msg.reasoning_effort === 'string'
+                        ? msg.reasoning_effort
+                        : null,
+                  }
+                : {}),
             });
             if (accepted === false) break;
             pendingConversationSwitchRef.current = null;
@@ -623,6 +685,47 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               worldline: pending.worldline,
               requestId: pending.requestId,
               generation: msg.generation,
+              ...('reasoning_effort' in msg
+                ? {
+                    reasoningEffort:
+                      msg.reasoning_effort === null || typeof msg.reasoning_effort === 'string'
+                        ? msg.reasoning_effort
+                        : null,
+                  }
+                : {}),
+            });
+            break;
+          }
+
+          case 'session.runtime_updated': {
+            const requestId = typeof msg.request_id === 'string' ? msg.request_id : '';
+            const resolve = pendingRuntimeRequestsRef.current.get(requestId);
+            if (!resolve) break;
+            pendingRuntimeRequestsRef.current.delete(requestId);
+            resolve({
+              ok: true,
+              requestId,
+              providerId: typeof msg.provider_id === 'string' ? msg.provider_id : '',
+              model: typeof msg.model === 'string' ? msg.model : '',
+              reasoningEffort:
+                msg.reasoning_effort === null || typeof msg.reasoning_effort === 'string'
+                  ? msg.reasoning_effort
+                  : null,
+              effective: msg.effective === 'next_turn' ? 'next_turn' : 'immediate',
+            });
+            break;
+          }
+
+          case 'session.runtime_error': {
+            const requestId = typeof msg.request_id === 'string' ? msg.request_id : '';
+            const resolve = pendingRuntimeRequestsRef.current.get(requestId);
+            if (!resolve) break;
+            pendingRuntimeRequestsRef.current.delete(requestId);
+            resolve({
+              ok: false,
+              requestId,
+              code: typeof msg.code === 'string' ? msg.code : 'runtime_update_failed',
+              message: typeof msg.message === 'string' ? msg.message : undefined,
             });
             break;
           }
@@ -1135,6 +1238,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
         });
         pendingConversationSwitchRef.current = null;
       }
+      rejectPendingRuntimeRequests('connection_closed');
       if (pendingWorldlineSwitchRef.current) {
         const pending = pendingWorldlineSwitchRef.current;
         pendingWorldlineSwitchRef.current = null;
@@ -1195,7 +1299,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       // The close that always follows decides the state: retrying, or ERROR once retries are exhausted.
       errored = true;
     };
-  }, [disconnect]);
+  }, [disconnect, rejectPendingRuntimeRequests]);
 
   /** A deliberate reconnect (user action or a conversation change) starts a fresh set of attempts. */
   const reconnect = useCallback(() => {
@@ -1295,6 +1399,30 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     wsRef.current.send(JSON.stringify(configUpdateFrame));
   }, []);
 
+  const setRuntime = useCallback((patch: SetRuntimeRequest): Promise<SetRuntimeResult> => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      return Promise.resolve({ ok: false, requestId: '', code: 'socket_not_ready' });
+    }
+    const requestId = createRequestId('runtime');
+    const frame: Record<string, unknown> = {
+      type: 'session.set_runtime',
+      request_id: requestId,
+    };
+    if (patch.providerId !== undefined) frame.provider_id = patch.providerId;
+    if (patch.model !== undefined) frame.model = patch.model;
+    if (patch.reasoningEffort !== undefined) frame.reasoning_effort = patch.reasoningEffort;
+    return new Promise<SetRuntimeResult>((resolve) => {
+      pendingRuntimeRequestsRef.current.set(requestId, resolve);
+      try {
+        ws.send(JSON.stringify(frame));
+      } catch {
+        pendingRuntimeRequestsRef.current.delete(requestId);
+        resolve({ ok: false, requestId, code: 'connection_closed' });
+      }
+    });
+  }, []);
+
   const sendDebugTts = useCallback((emotion: string, text: string) => {
     if (!text.trim() || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
     wsRef.current.send(JSON.stringify({ type: 'tts_debug', emotion, content: text.trim() }));
@@ -1391,7 +1519,12 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     });
   }, []);
 
-  const switchConversation = useCallback((conversationId: string, history: Message[], requestEpoch?: number) => {
+  const switchConversation = useCallback((
+    conversationId: string,
+    history: Message[],
+    requestEpoch?: number,
+    reasoningEffort?: string | null,
+  ) => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
       paramsRef.current.onConversationSwitchError?.({
         conversationId,
@@ -1415,15 +1548,29 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setIsThinking(false);
     setIsTurnActive(false);
     setIsSynthesizing(false);
+    const pendingTarget = paramsRef.current.pendingConversation?.conversationId === conversationId
+      ? paramsRef.current.pendingConversation
+      : null;
+    const effort = reasoningEffort !== undefined
+      ? reasoningEffort
+      : readStoredReasoningEffort(
+        pendingTarget?.providerId || paramsRef.current.providerId || 'deepseek',
+        pendingTarget?.model || paramsRef.current.model,
+      );
     wsRef.current.send(JSON.stringify({
       type: 'conversation.switch',
       request_id: requestId,
       conversation_id: conversationId,
+      reasoning_effort: effort,
     }));
     return true;
   }, []);
 
-  const switchWorldline = useCallback((worldline: 'steins_gate' | 'beta', hostRequestId?: string) => {
+  const switchWorldline = useCallback((
+    worldline: 'steins_gate' | 'beta',
+    hostRequestId?: string,
+    reasoningEffort?: string | null,
+  ) => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
       paramsRef.current.onWorldlineSwitchError?.({
         worldline,
@@ -1476,11 +1623,18 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     pendingWorldlineSwitchRef.current = { requestId, worldline, transcriptSnapshot, emotionSnapshot };
     setMessages([]);
     messagesRef.current = [];
+    const effort = reasoningEffort !== undefined
+      ? reasoningEffort
+      : readStoredReasoningEffort(
+        paramsRef.current.providerId || 'deepseek',
+        paramsRef.current.model,
+      );
     wsRef.current.send(JSON.stringify({
       type: 'worldline.switch',
       request_id: requestId,
       target_worldline: worldline,
       conversation_mode: 'draft',
+      reasoning_effort: effort,
     }));
     return true;
   }, []);
@@ -1518,6 +1672,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     cancelTurn,
     sendDebugTts,
     updateConfig,
+    setRuntime,
     reconnect,
     retry,
     reconnectStopReason,
