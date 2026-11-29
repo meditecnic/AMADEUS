@@ -30,7 +30,7 @@
 .ws2 :is(.ws2-menu-item, .ws2-picker-list li, .ws2-picker-sources button, .ws2-picker-manage, .salieri-select-option)::before {
   content: ''; position: absolute; left: 6px; top: 50%; width: 13px; height: 11px; margin-top: -5.5px; pointer-events: none;
   background: var(--log-pencil); -webkit-mask: var(--pencil-arrow) center / contain no-repeat; mask: var(--pencil-arrow) center / contain no-repeat;
-  opacity: 0; transform: translateX(-3px); transition: opacity .12s ease, transform .16s cubic-bezier(.2, .8, .2, 1);
+  opacity: 0; transform: translateX(-3px); transition: opacity var(--dur-quick) var(--ease-press), transform var(--dur-quick) var(--ease-enter);
 }
 /* pointed at, by the mouse or the keys: the pencil arrow in the margin, the word in full ink */
 .ws2 :is(.ws2-menu-item[data-highlighted], .ws2-picker-list li.active, .ws2-picker-sources button:is(:hover, :focus-visible),
@@ -48,13 +48,19 @@
 .ws2 .ws2-menu {
   z-index: 85; min-width: 176px; padding: 0; outline: none;
   border: 1px solid var(--slip-edge); border-radius: 0; background: var(--slip-bg); backdrop-filter: blur(8px); box-shadow: var(--slip-shadow);
-  animation: ws2-slip-down .16s cubic-bezier(.2, .7, .2, 1);
+  animation: ws2-slip-down var(--dur-base) var(--ease-enter) backwards;
 }
 .ws2 .ws2-menu[data-side='top'] { animation-name: ws2-slip-up; }
 .ws2 .ws2-menu[data-side='right'] { animation-name: ws2-slip-right; }
+.ws2 .ws2-menu[data-state='closed'] { animation: ws2-slip-down-out var(--dur-quick) var(--ease-exit) forwards; pointer-events: none; }
+.ws2 .ws2-menu[data-side='top'][data-state='closed'] { animation-name: ws2-slip-up-out; }
+.ws2 .ws2-menu[data-side='right'][data-state='closed'] { animation-name: ws2-slip-right-out; }
 @keyframes ws2-slip-down { from { opacity: 0; transform: translateY(-4px); } }
 @keyframes ws2-slip-up { from { opacity: 0; transform: translateY(4px); } }
 @keyframes ws2-slip-right { from { opacity: 0; transform: translateX(-4px); } }
+@keyframes ws2-slip-down-out { to { opacity: 0; transform: translateY(-4px); } }
+@keyframes ws2-slip-up-out { to { opacity: 0; transform: translateY(4px); } }
+@keyframes ws2-slip-right-out { to { opacity: 0; transform: translateX(-4px); } }
 /* a slip opened from a row hangs off it on a leader line */
 .ws2 .ws2-menu-leader { display: block; overflow: visible; }
 .ws2 .ws2-menu-leader path { fill: none; stroke: var(--ws-ink-3); stroke-width: 1; }
@@ -147,22 +153,22 @@
 .ws2-dialog-scrim {
   /* one track the size of the scrim, so a sheet's height in % is of the scrim and a tall one stays centred */
   position: absolute; inset: 0; z-index: 70; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center;
-  background: color-mix(in srgb, var(--ws-bg) 64%, transparent); animation: ws2-scrim-in var(--dur-quick) var(--ease-sg) backwards;
+  background: color-mix(in srgb, var(--ws-bg) 64%, transparent); animation: ws2-scrim-in var(--dur-base) var(--ease-enter) backwards;
 }
 .ws2-dialog {
   position: relative; width: min(430px, calc(100% - 48px)); padding: 0; border: 1px solid var(--slip-edge); border-radius: 0; outline: none;
-  background: var(--slip-bg); box-shadow: var(--slip-shadow); animation: ws2-dialog-in .26s cubic-bezier(.2, .7, .2, 1) backwards;
+  background: var(--slip-bg); box-shadow: var(--slip-shadow); animation: ws2-dialog-in var(--dur-base) var(--ease-enter) backwards;
 }
-@keyframes ws2-dialog-in { from { opacity: 0; transform: translateY(8px) rotate(-.4deg); } }
+@keyframes ws2-dialog-in { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: scale(1); } }
 /* An act that cannot be undone is stamped across the slip's top edge once it has landed. */
-.ws2-dialog > .ws2-stamp { --stamp-word: 19px; right: 18px; top: -18px; z-index: 1; animation-delay: .18s; }
-/* Exit (≈0.6× enter) plays only on the committed, inert ghost. */
-.ws2-dialog-scrim.leaving { pointer-events: none; animation: ws2-fade-out var(--dur-quick) var(--ease-sg) forwards; }
-.ws2-dialog-scrim.leaving .ws2-dialog { animation: ws2-dialog-out var(--dur-quick) var(--ease-sg) forwards; }
-@keyframes ws2-dialog-out { to { opacity: 0; transform: translateY(4px); } }
-@keyframes ws2-fade-out { to { opacity: 0; } }
+.ws2-dialog > .ws2-stamp { --stamp-word: 19px; right: 18px; top: -18px; z-index: 1; animation-delay: calc(var(--dur-base) * .9); }
+/* Exit (0.6× enter = --dur-quick) plays only on the committed, inert ghost. */
+.ws2-dialog-scrim.leaving { pointer-events: none; animation: ws2-scrim-out var(--dur-quick) var(--ease-exit) forwards; }
+.ws2-dialog-scrim.leaving .ws2-dialog { animation: ws2-dialog-out var(--dur-quick) var(--ease-exit) forwards; }
+@keyframes ws2-dialog-out { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(.97); } }
+@keyframes ws2-scrim-out { from { opacity: 1; } to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .ws2-dialog, .ws2-dialog-scrim.leaving .ws2-dialog, .ws2-dialog > .ws2-stamp { animation: none; }
+  .ws2-dialog, .ws2-dialog-scrim.leaving .ws2-dialog, .ws2-dialog > .ws2-stamp { animation: none; transform: none; }
 }
 .ws2-dialog h3 { margin: 0; padding: 22px 24px 0; font-family: var(--ws-serif-cjk); font-size: 19px; font-weight: 500; line-height: 1.4; letter-spacing: .1em; color: var(--ws-ink); }
 .ws2-dialog:has(> .ws2-stamp) h3 { padding-right: 150px; }
@@ -183,7 +189,7 @@
   font-family: var(--ws-sans); font-size: 12.5px; letter-spacing: .14em; color: var(--ws-ink-2);
   box-shadow: inset 0 0 0 1px var(--edge); clip-path: polygon(7px 0, 100% 0, 100% 100%, 0 100%, 0 7px);
   background: linear-gradient(135deg, transparent 42.8%, var(--edge) 42.8% 52.8%, transparent 52.8%) 0 0 / 8px 8px no-repeat;
-  transition: color .15s ease, background-color .15s ease;
+  transition: color var(--dur-quick) var(--ease-press), background-color var(--dur-quick) var(--ease-press);
 }
 .ws2 .ws2-dialog-confirm { --edge: var(--ws-ink-3); color: var(--ws-ink); }
 .ws2 .ws2-dialog-confirm.danger { --edge: color-mix(in srgb, var(--ws-danger-ink) 70%, transparent); color: var(--ws-danger-ink); }
@@ -198,7 +204,7 @@
 .ws2 .ws2-dialog-check { display: flex; gap: 11px; align-items: flex-start; margin: 14px 0 0; padding: 0; border: 0; font-size: 13px; line-height: 1.6; color: var(--ws-ink); cursor: pointer; }
 .ws2 .ws2-dialog-check input {
   appearance: none; -webkit-appearance: none; flex: none; width: 14px; height: 14px; margin: 3px 0 0; border: 1px solid var(--ws-ink-3); border-radius: 0;
-  background: none; cursor: pointer; transition: box-shadow .15s ease, border-color .15s ease;
+  background: none; cursor: pointer; transition: box-shadow var(--dur-instant) var(--ease-press), border-color var(--dur-instant) var(--ease-press);
 }
 .ws2 .ws2-dialog-check input:checked { border-color: var(--ws-danger-ink); box-shadow: inset 0 0 0 2px var(--ws-bg), inset 0 0 0 7px var(--ws-danger-ink); }
 .ws2 .ws2-dialog-check input:focus-visible { outline: 1px dashed var(--ws-ink-2); outline-offset: 2px; }

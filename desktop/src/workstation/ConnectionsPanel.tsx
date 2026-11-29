@@ -1,7 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { ProviderMetadata } from '../components/ProviderControls';
+import { SalieriSelect } from '../components/SalieriSelect';
 import type { WebSearchProviderId, WebSearchProviderInfo } from '../components/SettingsModal';
+import { PresenceModal } from '../design-system/PresenceModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { chatCheckMessage, type ChatCheckState } from './ConnectionCheck';
 import { connectionLamp, type ConnectionLamp } from './ConnectionList';
@@ -80,6 +82,15 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
   // The whole list, opened on one group (套餐 from its own link) or on all of them.
   const [catalogOpen, setCatalogOpen] = useState<CatalogGroup | 'all' | null>(null);
   const [connecting, setConnecting] = useState<CatalogEntry | null>(null);
+  // Confirm dialog state lives at the panel level so removing a non-active row (which unmounts its
+  // ConnectedRow during onReload) still lets PresenceModal play its exit animation instead of hard-unmounting.
+  const [confirmTarget, setConfirmTarget] = useState<{
+    kind: 'remove' | 'clear';
+    row: ProviderMetadata;
+    active: boolean;
+    run: () => Promise<boolean>;
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
   const rows = providers
     .filter((row) => connected(row, activeProviderId))
@@ -100,7 +111,7 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
                 {...props}
                 open={open === row.id}
                 onToggle={() => setOpen((current) => (current === row.id ? null : row.id))}
-                anchor={anchor}
+                onRequestConfirm={setConfirmTarget}
               />
             ))}
           </ul>
@@ -154,15 +165,57 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
           onClose={() => setConnecting(null)}
         />
       ) : null}
+      <PresenceModal
+        value={confirmTarget}
+        resetKey={confirmTarget ? `${confirmTarget.kind}:${confirmTarget.row.id}` : undefined}
+      >
+        {(target, { leaving, done }) => (
+          <OnSheet anchor={anchor}>
+            <ConfirmDialog
+              title={target.kind === 'remove' ? `移除「${target.row.display_name}」？` : `清除 ${target.row.display_name} 的密钥？`}
+              confirmLabel={target.kind === 'remove' ? '移除' : '清除密钥'}
+              danger
+              leaving={leaving}
+              onExited={done}
+              busy={confirmBusy}
+              returnFocus={() => [anchor.current?.querySelector<HTMLElement>('.ws2-cx-row .main, .ws2-cx-entry')]}
+              onConfirm={() => {
+                if (confirmBusy) return;
+                setConfirmBusy(true);
+                void target.run().finally(() => {
+                  setConfirmBusy(false);
+                  setConfirmTarget(null);
+                });
+              }}
+              onCancel={() => { if (!confirmBusy) setConfirmTarget(null); }}
+            >
+              <p>{target.kind === 'remove' ? '它会从列表和模型菜单里消失；用过它的对话还在，换个服务就能接着聊。' : '密钥从这台电脑上删掉。之后要用它，需要重新粘贴密钥。'}</p>
+              {target.active ? <p className="ws2-dialog-hint">它正在用；之后发消息前要先换一个服务。</p> : null}
+            </ConfirmDialog>
+          </OnSheet>
+        )}
+      </PresenceModal>
     </div>
   );
 }
 
 /* ---------- a connected service ---------- */
 
+type ConnectionConfirmRequest = {
+  kind: 'remove' | 'clear';
+  row: ProviderMetadata;
+  active: boolean;
+  run: () => Promise<boolean>;
+};
+
 function ConnectedRow({
-  row, open, onToggle, anchor, activeProviderId, activeModelId, locked, relocating, onRelocating, checkFor, onCheck, onUse, onAdmit, onReload, onConfigChanged,
-}: ConnectionsPanelProps & { row: ProviderMetadata; open: boolean; onToggle: () => void; anchor: React.RefObject<HTMLDivElement | null> }) {
+  row, open, onToggle, onRequestConfirm, activeProviderId, activeModelId, locked, relocating, onRelocating, checkFor, onCheck, onUse, onAdmit, onReload, onConfigChanged,
+}: ConnectionsPanelProps & {
+  row: ProviderMetadata;
+  open: boolean;
+  onToggle: () => void;
+  onRequestConfirm: (request: ConnectionConfirmRequest) => void;
+}) {
   const active = row.id === activeProviderId;
   const model = active ? activeModelId : row.default_model;
   const check = checkFor(row.id, model);
@@ -176,7 +229,6 @@ function ConnectedRow({
   const [urlEdit, setUrlEdit] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ bad?: boolean; text: string } | null>(null);
-  const [asking, setAsking] = useState<'remove' | 'clear' | null>(null);
   const shelf = useModelShelf();
 
   useEffect(() => {
@@ -276,7 +328,21 @@ function ConnectedRow({
               {keyEdit === null ? (
                 <span className="ws2-m-acts">
                   {entry?.keyUrl ? <button type="button" className="ws2-m-link" onClick={() => { void openExternal(entry.keyUrl!).catch(() => undefined); }}>去获取 ↗</button> : null}
-                  {row.configured && !custom ? <button type="button" className="ws2-m-link is-danger" disabled={relocating} onClick={() => setAsking('clear')}>清除</button> : null}
+                  {row.configured && !custom ? (
+                    <button
+                      type="button"
+                      className="ws2-m-link is-danger"
+                      disabled={relocating}
+                      onClick={() => onRequestConfirm({
+                        kind: 'clear',
+                        row,
+                        active,
+                        run: () => act(() => clearKey(row.id)),
+                      })}
+                    >
+                      清除
+                    </button>
+                  ) : null}
                   <button type="button" className="ws2-m-btn" disabled={relocating} onClick={() => setKeyEdit('')}>{row.configured ? '更换' : '填写'}</button>
                 </span>
               ) : (
@@ -377,28 +443,23 @@ function ConnectedRow({
             {note ? <p className={`ws2-m-note${note.bad ? ' is-bad' : ''}`} role={note.bad ? 'alert' : 'status'}>{note.text}</p> : <span />}
             {custom && row.id !== 'custom' ? (
               <span className="ws2-m-acts">
-                <button type="button" className="ws2-m-link is-danger" onClick={() => setAsking('remove')} disabled={relocating || (active && locked)}>移除这个接入</button>
+                <button
+                  type="button"
+                  className="ws2-m-link is-danger"
+                  onClick={() => onRequestConfirm({
+                    kind: 'remove',
+                    row,
+                    active,
+                    run: () => act(() => removeProfile(row.id)),
+                  })}
+                  disabled={relocating || (active && locked)}
+                >
+                  移除这个接入
+                </button>
               </span>
             ) : null}
           </div>
         </div>
-      ) : null}
-      {asking ? (
-        <OnSheet anchor={anchor}>
-          <ConfirmDialog
-            title={asking === 'remove' ? `移除「${row.display_name}」？` : `清除 ${row.display_name} 的密钥？`}
-            confirmLabel={asking === 'remove' ? '移除' : '清除密钥'}
-            danger
-            busy={busy}
-            onConfirm={() => {
-              void act(() => (asking === 'remove' ? removeProfile(row.id) : clearKey(row.id))).then(() => setAsking(null));
-            }}
-            onCancel={() => setAsking(null)}
-          >
-            <p>{asking === 'remove' ? '它会从列表和模型菜单里消失；用过它的对话还在，换个服务就能接着聊。' : '密钥从这台电脑上删掉。之后要用它，需要重新粘贴密钥。'}</p>
-            {active ? <p className="ws2-dialog-hint">它正在用；之后发消息前要先换一个服务。</p> : null}
-          </ConfirmDialog>
-        </OnSheet>
       ) : null}
     </li>
   );
@@ -727,16 +788,29 @@ function KeySheet({ anchor, entry, existing, providers, onClose, onCheck, onAdmi
 
         {phase === 'pick' || (phase === 'working' && models !== null) || steps.check.state !== 'idle' ? (
           phase === 'done' ? null : (
-            <label className="ws2-cx-labelled"><span>模型</span>
-              {models?.length ? (
-                <select className="ws2-cx-field" value={model} onChange={(e) => setModel(e.target.value)} disabled={busy}>
-                  {models.map((id) => <option key={id} value={id}>{id}{id === suggestModel(entry, models) ? '（推荐）' : ''}</option>)}
-                </select>
-              ) : (
+            models?.length ? (
+              <div className="ws2-cx-labelled">
+                <span>模型</span>
+                <SalieriSelect
+                  aria-label="模型"
+                  className="ws2-cx-select"
+                  triggerClassName="ws2-cx-select-trigger"
+                  value={model}
+                  disabled={busy}
+                  options={models.map((id) => ({
+                    value: id,
+                    label: `${id}${id === suggestModel(entry, models) ? '（推荐）' : ''}`,
+                  }))}
+                  onChange={setModel}
+                />
+                <small>之后可以在对话的模型菜单里随时换。</small>
+              </div>
+            ) : (
+              <label className="ws2-cx-labelled"><span>模型</span>
                 <input className="ws2-cx-field ws2-path" value={model} onChange={(e) => setModel(e.target.value)} placeholder="模型名，比如 deepseek-chat" disabled={busy} data-autofocus />
-              )}
-              <small>之后可以在对话的模型菜单里随时换。</small>
-            </label>
+                <small>之后可以在对话的模型菜单里随时换。</small>
+              </label>
+            )
           )
         ) : null}
 
@@ -861,6 +935,7 @@ function Sheet({ anchor, title, sub, mark, wide, onClose, children }: {
     (first ?? ref.current)?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing) return;
+      if (document.querySelector('[data-salieri-portal="true"][data-presence="open"], .salieri-select-root[data-open="true"]')) return;
       event.preventDefault();
       event.stopPropagation();
       close.current?.();

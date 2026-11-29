@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const shellMock = vi.hoisted(() => ({
@@ -332,5 +332,28 @@ describe('AssetPackGroup', () => {
     expect((screen.getByRole('button', { name: '选择 ZIP 包' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: '选择目录' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: '检查素材' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('T31: plays exit presence when cancelling uninstall asset pack dialog', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, INSTALLED_STATUS)));
+    const { container } = render(<div className="ws2"><AssetPackGroup /></div>);
+
+    expect(await screen.findByText(/已完整安装/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '卸载素材包' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    const scrim = container.querySelector('.ws2-dialog-scrim.leaving');
+    expect(scrim).not.toBeNull();
+    expect(scrim).toHaveAttribute('data-presence', 'leaving');
+    expect(scrim).toHaveAttribute('inert');
+
+    act(() => {
+      for (const type of ['animationend', 'webkitAnimationEnd']) {
+        scrim!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'ws2-dialog-out' }));
+      }
+    });
+    expect(container.querySelector('.ws2-dialog-scrim')).toBeNull();
   });
 });

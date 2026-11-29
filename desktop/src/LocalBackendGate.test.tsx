@@ -1,11 +1,12 @@
 import { StrictMode, useEffect } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 const initialDev = import.meta.env.DEV;
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -330,4 +331,74 @@ it('ignores invalid diagnostic shapes carrying token fields and expands collapse
   fireEvent.click(screen.getByRole('button', { name: '复制诊断信息' }));
   expect(await screen.findByLabelText('脱敏诊断日志预览')).toBeInTheDocument();
   expect(await screen.findByRole('status')).toHaveTextContent('自动复制不可用');
+});
+
+it('T01: stays silent under 300ms, shows quiet dot at 300–499ms, fades in short copy at 500ms without switching to diagnostic sheet/INIT, and cross-fades out on ready', async () => {
+  vi.useFakeTimers();
+  vi.resetModules();
+  let resolveBootstrap!: (res: unknown) => void;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => new Promise((resolve) => { resolveBootstrap = resolve; })),
+  );
+  const { LocalBackendGate } = await import('./LocalBackendGate');
+
+  const { container } = render(<LocalBackendGate><p>业务已启动</p></LocalBackendGate>);
+
+  // < 300ms: unified dark surface only, no dot, no copy, no diagnostic sheet.
+  expect(screen.getByTestId('gate-pending-silent')).toBeInTheDocument();
+  expect(screen.queryByTestId('gate-pending-indicator')).toBeNull();
+  expect(screen.queryByText('本地服务初始化')).toBeNull();
+  expect(screen.queryByText('正在连接本地服务…')).toBeNull();
+  expect(container.querySelector('.ws2-recovery-sheet')).toBeNull();
+
+  act(() => { vi.advanceTimersByTime(299); });
+  expect(screen.getByTestId('gate-pending-silent')).toBeInTheDocument();
+  expect(screen.queryByText('正在连接本地服务…')).toBeNull();
+
+  // 300–499ms: centered quiet dot only, still no copy text.
+  act(() => { vi.advanceTimersByTime(1); });
+  const indicatorWrap = screen.getByTestId('gate-pending-indicator');
+  const dotAt300 = indicatorWrap.querySelector('.ws2-gate-dot');
+  expect(dotAt300).not.toBeNull();
+  expect(screen.queryByText('正在连接本地服务…')).toBeNull();
+  expect(container.querySelector('.ws2-recovery-sheet')).toBeNull();
+
+  act(() => { vi.advanceTimersByTime(199); });
+  expect(screen.queryByText('正在连接本地服务…')).toBeNull();
+
+  // >= 500ms: keeps the same centered dot in place and fades in short copy — NO diagnostic sheet or INIT stamp.
+  act(() => { vi.advanceTimersByTime(1); });
+  expect(screen.getByTestId('gate-pending-indicator')).toBe(indicatorWrap);
+  expect(indicatorWrap.querySelector('.ws2-gate-dot')).toBe(dotAt300);
+  const copy = screen.getByText('正在连接本地服务…');
+  expect(copy).toHaveClass('ws2-gate-copy');
+  expect(copy).toHaveAttribute('role', 'status');
+  expect(copy).toHaveAttribute('data-reduced-fade', 'in');
+  expect(container.querySelector('.ws2-recovery-sheet')).toBeNull();
+  expect(screen.queryByText('INIT')).toBeNull();
+  expect(screen.queryByText('本地服务初始化')).toBeNull();
+
+  // Ready after >= 500ms: children mount immediately while leaving overlay fades out cleanly.
+  await act(async () => {
+    resolveBootstrap({
+      ok: true,
+      json: async () => ({ version: 1, http_origin: '', ws_origin: '', token: 'synthetic-gate-token' }),
+    });
+    await Promise.resolve();
+  });
+  expect(screen.getByText('业务已启动')).toBeInTheDocument();
+  const overlay = container.querySelector('.ws2-gate-overlay.leaving');
+  expect(overlay).not.toBeNull();
+  expect(overlay).toHaveAttribute('data-presence', 'leaving');
+  expect(overlay).toHaveAttribute('inert');
+  expect(overlay).toHaveAttribute('aria-hidden', 'true');
+  expect(overlay!.querySelector('.ws2-recovery-sheet')).toBeNull();
+
+  act(() => {
+    for (const type of ['animationend', 'webkitAnimationEnd']) {
+      overlay!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'amadeus-fade-out' }));
+    }
+  });
+  expect(container.querySelector('.ws2-gate-overlay')).toBeNull();
 });

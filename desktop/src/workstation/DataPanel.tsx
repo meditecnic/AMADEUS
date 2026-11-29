@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { PresenceModal } from '../design-system/PresenceModal';
+import { PresenceToast } from '../design-system/PresenceToast';
 import { Choice } from './Choice';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Stamp } from './Stamp';
@@ -468,38 +470,44 @@ function BackupGroup({ anchor, relocated, onRelocating }: { anchor: React.RefObj
         </ol>
       ) : null}
       <p className="ws2-m-note">每周自动备份一次，升级前、恢复前也各备一份；自动的各留最近三份。</p>
-      {asking ? (
-        <OnSheet anchor={anchor}>
-          {asking.kind === 'restore' ? (
-            <ConfirmDialog
-              title="恢复到这份备份？"
-              confirmLabel="安排恢复"
-              busy={busy}
-              error={askError}
-              onConfirm={() => { void answer(); }}
-              onCancel={() => setAsking(null)}
-            >
-              <p>{formatStamp(asking.backup.time)} · {REASON[asking.backup.reason] ?? asking.backup.reason} · {formatBytes(asking.backup.size)}</p>
-              <p>下次打开 AMADEUS 时，数据会换成这份备份，之后的对话和记忆不再保留。</p>
-              <p className="ws2-dialog-hint">换之前会把现在的数据另备一份（恢复前），需要时可以再恢复回来。</p>
-            </ConfirmDialog>
-          ) : (
-            <ConfirmDialog
-              title="删除这份备份？"
-              confirmLabel="删除"
-              danger
-              stamp={<Stamp sub={formatStamp(asking.backup.time ?? idTime(asking.backup.id)).slice(5, 10)}>不可撤回</Stamp>}
-              busy={busy}
-              error={askError}
-              onConfirm={() => { void answer(); }}
-              onCancel={() => setAsking(null)}
-            >
-              <p>{formatStamp(asking.backup.time ?? idTime(asking.backup.id))} · {REASON[asking.backup.reason] ?? asking.backup.reason}{asking.backup.can_restore ? ` · ${formatBytes(asking.backup.size)}` : ' · 不完整'}</p>
-              <p>{asking.backup.can_restore ? '删除后，就不能再恢复到这一刻。' : '这份备份本来就不能用来恢复，删掉只是腾出地方。'}</p>
-            </ConfirmDialog>
-          )}
-        </OnSheet>
-      ) : null}
+      <PresenceModal value={asking}>
+        {(current, { leaving, done }) => (
+          <OnSheet anchor={anchor}>
+            {current.kind === 'restore' ? (
+              <ConfirmDialog
+                title="恢复到这份备份？"
+                confirmLabel="安排恢复"
+                leaving={leaving}
+                onExited={done}
+                busy={busy}
+                error={askError}
+                onConfirm={() => { void answer(); }}
+                onCancel={() => setAsking(null)}
+              >
+                <p>{formatStamp(current.backup.time)} · {REASON[current.backup.reason] ?? current.backup.reason} · {formatBytes(current.backup.size)}</p>
+                <p>下次打开 AMADEUS 时，数据会换成这份备份，之后的对话和记忆不再保留。</p>
+                <p className="ws2-dialog-hint">换之前会把现在的数据另备一份（恢复前），需要时可以再恢复回来。</p>
+              </ConfirmDialog>
+            ) : (
+              <ConfirmDialog
+                title="删除这份备份？"
+                confirmLabel="删除"
+                danger
+                stamp={<Stamp sub={formatStamp(current.backup.time ?? idTime(current.backup.id)).slice(5, 10)}>不可撤回</Stamp>}
+                leaving={leaving}
+                onExited={done}
+                busy={busy}
+                error={askError}
+                onConfirm={() => { void answer(); }}
+                onCancel={() => setAsking(null)}
+              >
+                <p>{formatStamp(current.backup.time ?? idTime(current.backup.id))} · {REASON[current.backup.reason] ?? current.backup.reason}{current.backup.can_restore ? ` · ${formatBytes(current.backup.size)}` : ' · 不完整'}</p>
+                <p>{current.backup.can_restore ? '删除后，就不能再恢复到这一刻。' : '这份备份本来就不能用来恢复，删掉只是腾出地方。'}</p>
+              </ConfirmDialog>
+            )}
+          </OnSheet>
+        )}
+      </PresenceModal>
     </section>
   );
 }
@@ -1118,35 +1126,42 @@ function LocationGroup({
         </div>
       ) : null}
 
-      {cleanupToast ? (
-        <div
-          className={`ws2-loc-toast ${cleanupToast.bad ? 'is-bad' : 'is-done'}`}
-          role="status"
-          data-testid="location-cleanup-toast"
-        >
-          <span>{cleanupToast.text}</span>
-          <button type="button" className="ws2-m-link" onClick={() => setCleanupToast(null)}>知道了</button>
-        </div>
-      ) : null}
+      <PresenceToast
+        value={cleanupToast}
+        className={(toast) => `ws2-loc-toast ${toast.bad ? 'is-bad' : 'is-done'}`}
+        role="status"
+        testId="location-cleanup-toast"
+      >
+        {(toast) => (
+          <>
+            <span>{toast.text}</span>
+            <button type="button" className="ws2-m-link" onClick={() => setCleanupToast(null)}>知道了</button>
+          </>
+        )}
+      </PresenceToast>
 
-      {confirmingDeletePrevious && location.previous_path ? (
-        <OnSheet anchor={anchor}>
-          <ConfirmDialog
-            title="删除旧数据目录？"
-            confirmLabel="删除旧目录"
-            danger
-            stamp={<Stamp sub="PERMANENT">不可撤回</Stamp>}
-            busy={deletingPrevious}
-            error={deleteError}
-            onConfirm={() => { void handleDeletePrevious(); }}
-            onCancel={() => { if (!deletingPrevious) setConfirmingDeletePrevious(false); }}
-          >
-            <p>将永久删除以下旧数据目录及其中的全部文件：</p>
-            <p><code className="ws2-path">{location.previous_path}</code></p>
-            <p className="ws2-dialog-hint">当前正在使用的数据目录（{location.path}）不受影响；删除后无法恢复。</p>
-          </ConfirmDialog>
-        </OnSheet>
-      ) : null}
+      <PresenceModal value={confirmingDeletePrevious && location.previous_path ? location.previous_path : null}>
+        {(previousPath, { leaving, done }) => (
+          <OnSheet anchor={anchor}>
+            <ConfirmDialog
+              title="删除旧数据目录？"
+              confirmLabel="删除旧目录"
+              danger
+              stamp={<Stamp sub="PERMANENT">不可撤回</Stamp>}
+              leaving={leaving}
+              onExited={done}
+              busy={deletingPrevious}
+              error={deleteError}
+              onConfirm={() => { void handleDeletePrevious(); }}
+              onCancel={() => { if (!deletingPrevious) setConfirmingDeletePrevious(false); }}
+            >
+              <p>将永久删除以下旧数据目录及其中的全部文件：</p>
+              <p><code className="ws2-path">{previousPath}</code></p>
+              <p className="ws2-dialog-hint">当前正在使用的数据目录（{location.path}）不受影响；删除后无法恢复。</p>
+            </ConfirmDialog>
+          </OnSheet>
+        )}
+      </PresenceModal>
 
       {disk ? (
         <>

@@ -2,43 +2,68 @@
   color: var(--ws-ink, #ecebe7);
 }
 
-.ws2-gate-sheet {
-  max-width: 760px;
+.ws2-gate-silent {
+  background: var(--surface-0, #0a0b0d);
 }
 
-.ws2-gate-sheet.is-pending {
-  max-width: 520px;
+.ws2-gate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+}
+
+.ws2-gate-overlay.leaving {
+  pointer-events: none;
+  animation: amadeus-fade-out var(--dur-quick) var(--ease-exit) forwards;
+}
+
+.ws2-gate-indicator-wrap {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  animation: amadeus-fade-in var(--dur-base) var(--ease-enter) backwards;
+}
+
+.ws2-gate-indicator {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+
+.ws2-gate-sheet {
+  max-width: 760px;
 }
 
 .ws2-gate-sheet h2.ws2-m-group {
   font-weight: 400;
 }
 
-.ws2-gate-pending-body {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 18px 0 8px;
-  font-size: 14px;
-  color: var(--ws-ink-2, #b8b2a8);
-}
-
-.ws2-gate-pending-body p {
-  margin: 0;
-}
-
 .ws2-gate-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   flex-shrink: 0;
   background: var(--ws-accent, #7cd9d0);
-  animation: ws2-gate-pulse 1.4s ease-in-out infinite;
+  animation: amadeus-wait-breathe 1.6s var(--ease-move) infinite;
 }
 
-@keyframes ws2-gate-pulse {
-  0%, 100% { opacity: 0.35; transform: scale(0.9); }
-  50% { opacity: 1; transform: scale(1.1); }
+.ws2-gate-copy {
+  position: absolute;
+  top: calc(100% + 14px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  text-align: center;
+  white-space: nowrap;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  color: var(--ws-ink-2, #b8b2a8);
+  animation: amadeus-fade-in var(--dur-base) var(--ease-enter) backwards;
 }
 
 .ws2-gate-cat {
@@ -160,7 +185,7 @@
 @media (prefers-reduced-motion: reduce) {
   .ws2-gate-dot {
     animation: none;
-    opacity: 0.75;
+    opacity: 0.78;
     transform: none;
   }
 }

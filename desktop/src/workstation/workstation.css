@@ -858,23 +858,49 @@
   right: calc(var(--ws-stage) + 24px); max-width: calc(100vw - var(--ws-side) - var(--ws-stage) - 300px);
 }
 .ws2 .ws2-toasts .audio-error-toast {
-  position: relative; transform: none; margin: 0; pointer-events: auto; display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 0; max-width: 520px; min-height: 34px;
-  padding: 6px 14px 6px 28px; border-radius: 0; border: 0; background: var(--ws-bg); line-height: 1.5;
+  position: relative; transform: none; margin: 0; pointer-events: auto; display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 10px; max-width: min(520px, 100%); box-sizing: border-box; min-height: 34px;
+  padding: 6px 10px 6px 28px; border-radius: 0; border: 0; background: var(--ws-bg); line-height: 1.5;
   box-shadow: inset 0 0 0 1px var(--ws-rule), 0 10px 30px color-mix(in srgb, var(--shadow-tone) 35%, transparent);
   font-family: var(--ws-sans); font-size: 12.5px; letter-spacing: .02em; color: var(--ws-ink);
-  animation: ws2-toast-in .3s cubic-bezier(.2, .7, .2, 1) both;
+  animation: amadeus-toast-in var(--dur-base) var(--ease-enter) both;
+}
+.ws2 .ws2-toasts .audio-error-toast.leaving {
+  pointer-events: none;
+  animation: amadeus-toast-out var(--dur-quick) var(--ease-exit) forwards;
 }
 /* the same cut square the log's notices carry: amber for a warning, red for a failure, grey for a note */
 .ws2 .ws2-toasts .audio-error-toast::before {
-  content: ''; position: absolute; left: 11px; top: 50%; width: 8px; height: 8px; margin-top: -4px; background: var(--ws-warn);
+  content: ''; position: absolute; left: 11px; top: 13px; width: 8px; height: 8px; background: var(--ws-warn);
   clip-path: polygon(3px 0, 100% 0, 100% 100%, 0 100%, 0 3px);
 }
 .ws2 .ws2-toasts .audio-error-toast.info::before { background: var(--ws-ink-3); }
 .ws2 .ws2-toasts .session-error-toast::before { background: var(--ws-bad); }
-.ws2 .ws2-toasts .audio-error-toast button { height: 24px; padding: 0 10px; font-size: 12px; letter-spacing: .08em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2); }
+.ws2 .ws2-toasts .ws2-toast-body {
+  flex: 1 1 auto; min-width: 0; min-height: 22px;
+  display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 4px;
+}
+.ws2 .ws2-toasts .audio-error-msg { min-width: 0; overflow-wrap: anywhere; }
+.ws2 .ws2-toasts .audio-error-toast button {
+  height: 24px; padding: 0 10px; font-size: 12px; letter-spacing: .08em; color: var(--ws-ink-2);
+  box-shadow: inset 0 0 0 1px var(--ws-line-2);
+  transition: color var(--dur-quick) var(--ease-press), box-shadow var(--dur-quick) var(--ease-press);
+}
 .ws2 .ws2-toasts .audio-error-toast button:hover { color: var(--ws-ink); box-shadow: inset 0 0 0 1px var(--ws-ink-3); }
-.ws2-toast-code { font-family: var(--ws-mono); font-size: 10px; letter-spacing: .08em; color: var(--ws-ink-3); white-space: nowrap; }
-@keyframes ws2-toast-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.ws2 .ws2-toasts .audio-error-toast button.ws2-toast-dismiss {
+  flex: none; margin-left: auto; white-space: nowrap;
+}
+.ws2 .ws2-toasts .audio-error-toast button.ws2-toast-close {
+  flex: none; width: 22px; height: 22px; padding: 0; margin-left: auto; display: inline-grid; place-items: center;
+  font-size: 15px; line-height: 1; letter-spacing: 0; color: var(--ws-ink-3); box-shadow: none;
+}
+.ws2 .ws2-toasts .audio-error-toast button.ws2-toast-close:hover,
+.ws2 .ws2-toasts .audio-error-toast button.ws2-toast-close:focus-visible {
+  color: var(--ws-ink); box-shadow: inset 0 0 0 1px var(--ws-line-2);
+}
+.ws2-toast-code {
+  font-family: var(--ws-mono); font-size: 10px; letter-spacing: .08em; color: var(--ws-ink-3);
+  min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; word-break: break-word;
+}
 
 /* ==========================================================================
    System menu — the conversation steps aside, she stays as the status preview
@@ -914,7 +940,7 @@
 .ws2-empty-action.is-quiet { color: var(--ws-ink-2); box-shadow: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .ws2 *, .ws2 *::before, .ws2 *::after { animation: none !important; transition: none !important; }
+  .ws2 *:not([data-reduced-fade]), .ws2 *::before, .ws2 *::after { animation: none !important; transition: none !important; }
   .ws2 .ws2-wlc .fig [pathLength] { stroke-dashoffset: 0; }
 }
 

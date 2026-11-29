@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const shellMock = vi.hoisted(() => ({
@@ -459,6 +459,39 @@ describe('DataPanel', () => {
     expect(toast).toHaveAttribute('role', 'status');
     expect(toast).toHaveTextContent('已删除旧数据目录（/Users/okabe/.amadeus-old）。');
     await waitFor(() => expect(screen.queryByTestId('location-previous-dir')).toBeNull());
+
+    // Dismiss cleanup toast -> plays exit presence (T32).
+    fireEvent.click(within(toast).getByRole('button', { name: '知道了' }));
+    expect(screen.queryByTestId('location-cleanup-toast')).toBeNull();
+    const leavingToast = document.querySelector('.ws2-loc-toast.am-toast.leaving');
+    expect(leavingToast).not.toBeNull();
+    act(() => {
+      for (const type of ['animationend', 'webkitAnimationEnd']) {
+        leavingToast!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'amadeus-toast-out' }));
+      }
+    });
+    expect(document.querySelector('.ws2-loc-toast')).toBeNull();
+  });
+
+  it('T31: plays exit presence when cancelling delete-backup ConfirmDialog', async () => {
+    const { container } = mount();
+    const deleteBtns = await screen.findAllByRole('button', { name: /删除 .* 的备份/ });
+    fireEvent.click(deleteBtns[0]);
+    const dialog = screen.getByRole('alertdialog', { name: '删除这份备份？' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    const scrim = container.querySelector('.ws2-dialog-scrim.leaving');
+    expect(scrim).not.toBeNull();
+    expect(scrim).toHaveAttribute('data-presence', 'leaving');
+    expect(scrim).toHaveAttribute('inert');
+
+    act(() => {
+      for (const type of ['animationend', 'webkitAnimationEnd']) {
+        scrim!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'ws2-dialog-out' }));
+      }
+    });
+    expect(container.querySelector('.ws2-dialog-scrim')).toBeNull();
   });
 
   it('keeps ConfirmDialog open and shows error feedback when previous directory deletion fails', async () => {

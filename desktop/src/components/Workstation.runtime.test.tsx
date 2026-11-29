@@ -656,7 +656,15 @@ describe('Workstation provider runtime changes', () => {
         expect(wsSpies.switchConversation).not.toHaveBeenCalled();
         if (outcome === 'refresh-fails') {
           expect(await screen.findByText('刷新失败')).toBeInTheDocument();
-          expect(screen.getByText('会话已删除，但列表刷新失败。')).toBeInTheDocument();
+          const refreshMsg = screen.getByText('会话已删除，但列表刷新失败。');
+          expect(refreshMsg).toBeInTheDocument();
+          const refreshToast = refreshMsg.closest('.audio-error-toast')!;
+          const refreshBody = refreshToast.querySelector(':scope > .ws2-toast-body')!;
+          const refreshClose = refreshToast.querySelector(':scope > button.ws2-toast-close')!;
+          expect(refreshBody).not.toBeNull();
+          expect(refreshClose).not.toBeNull();
+          expect(refreshBody.contains(within(refreshToast as HTMLElement).getByRole('button', { name: '重试刷新' }))).toBe(true);
+          expect(refreshBody.contains(refreshClose)).toBe(false);
           fireEvent.click(screen.getAllByRole('button', { name: '收起会话列表' })[0]);
           expect(screen.getByText('会话已删除，但列表刷新失败。')).toBeInTheDocument();
         }
@@ -1397,6 +1405,223 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
     // Real TTS error remains; switch error did not replace it.
     expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务暂时不可用');
     expect(queryByTestId('session-error-toast')).not.toBeNull();
+  });
+
+  it('B07 & T32: error toasts stay until manually closed and play exit presence, while info toasts auto-dismiss at 4s with exit presence', async () => {
+    const { container, getByTestId, queryByTestId, getParams } = mountWithReadyCallbacks();
+    await waitFor(() => expect(getParams().onAudioDegraded).toBeTypeOf('function'));
+    vi.useFakeTimers();
+    try {
+      // Trigger both a session error toast and a TTS error toast.
+      act(() => {
+        getParams().onConversationSwitchError?.({ conversationId: 'c1', code: 'conversation_not_found' });
+        getParams().onAudioDegraded?.('service_error');
+      });
+      expect(getByTestId('session-error-toast')).toBeInTheDocument();
+      expect(getByTestId('audio-error-toast')).toBeInTheDocument();
+
+      // Advance well past old 5s timeout: both error toasts MUST remain visible (B07).
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(queryByTestId('session-error-toast')).not.toBeNull();
+      expect(queryByTestId('audio-error-toast')).not.toBeNull();
+
+      // Manually close session error toast -> enters inert leaving presence (T32).
+      fireEvent.click(within(getByTestId('session-error-toast')).getByRole('button', { name: '关闭提示' }));
+      expect(queryByTestId('session-error-toast')).toBeNull();
+      const leavingToast = container.querySelector('.ws2-toasts .am-toast.leaving');
+      expect(leavingToast).not.toBeNull();
+      expect(leavingToast).toHaveAttribute('data-presence', 'leaving');
+      expect(leavingToast).toHaveAttribute('inert');
+      act(() => {
+        for (const type of ['animationend', 'webkitAnimationEnd']) {
+          leavingToast!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'amadeus-toast-out' }));
+        }
+      });
+      expect(container.querySelector('.ws2-toasts .am-toast.leaving')).toBeNull();
+
+      // Manually close TTS error toast as well.
+      fireEvent.click(within(getByTestId('audio-error-toast')).getByRole('button', { name: '关闭提示' }));
+      expect(queryByTestId('audio-error-toast')).toBeNull();
+      act(() => { vi.advanceTimersByTime(500); });
+
+      // Info toast auto-dismisses after 4000ms and plays exit presence.
+      act(() => { getParams().onAudioDegraded?.('action_only'); });
+      const infoToast = getByTestId('audio-error-toast');
+      expect(infoToast).toHaveClass('info');
+      act(() => { vi.advanceTimersByTime(3999); });
+      expect(queryByTestId('audio-error-toast')).not.toBeNull();
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(queryByTestId('audio-error-toast')).toBeNull();
+      const leavingInfo = container.querySelector('.ws2-toasts .audio-error-toast.info.leaving');
+      expect(leavingInfo).not.toBeNull();
+      expect(leavingInfo).toHaveAttribute('data-presence', 'leaving');
+      act(() => {
+        for (const type of ['animationend', 'webkitAnimationEnd']) {
+          leavingInfo!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'amadeus-toast-out' }));
+        }
+      });
+      expect(container.querySelector('.ws2-toasts .audio-error-toast.info.leaving')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('T31: cancelling unplug ConfirmDialog keeps inert leaving dialog until ws2-dialog-out ends', async () => {
+    const { container } = mountWithReadyCallbacks();
+    const unplugBtn = await screen.findByRole('button', { name: '断开连接' });
+    fireEvent.click(unplugBtn);
+    const dialog = screen.getByRole('alertdialog', { name: '断开连接？' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    const scrim = container.querySelector('.ws2-dialog-scrim.leaving');
+    expect(scrim).not.toBeNull();
+    expect(scrim).toHaveAttribute('data-presence', 'leaving');
+    expect(scrim).toHaveAttribute('inert');
+
+    act(() => {
+      for (const type of ['animationend', 'webkitAnimationEnd']) {
+        scrim!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'ws2-dialog-out' }));
+      }
+    });
+    expect(container.querySelector('.ws2-dialog-scrim')).toBeNull();
+  });
+
+  it('P2 B07: info notices never overwrite or start an auto-dismiss timer on persistent error toasts (audio & asset-pack)', async () => {
+    let deleteCount = 0;
+    let packInstalledState = true;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/providers') {
+        return new Response(JSON.stringify([{ id: 'deepseek', display_name: 'DeepSeek', default_model: 'deepseek-flash', configured: true, credential_required: true }]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.startsWith('/api/conversations') && (!init?.method || init.method === 'GET')) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url === '/api/search/settings') {
+        return new Response(JSON.stringify({ active_provider: 'tavily', configured: false, providers: {} }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/data/asset-pack') && init?.method === 'DELETE') {
+        deleteCount += 1;
+        if (deleteCount === 1) {
+          return new Response(JSON.stringify({ detail: { code: 'uninstall_failed', message: '卸载素材包失败。' } }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        packInstalledState = false;
+        return new Response(JSON.stringify({
+          installed: false,
+          complete: false,
+          movable: true,
+          path: '/tmp/pack',
+          source: 'data_dir',
+          name: null,
+          version: null,
+          size_bytes: 0,
+          required_count: 34,
+          present_count: 0,
+          missing_files: ['assets/images/kurisu_normal1.png'],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/data/asset-pack')) {
+        return new Response(JSON.stringify({
+          installed: packInstalledState,
+          complete: packInstalledState,
+          movable: true,
+          path: '/tmp/pack',
+          source: 'data_dir',
+          name: packInstalledState ? 'Optional Pack' : null,
+          version: packInstalledState ? '1.0.0' : null,
+          size_bytes: packInstalledState ? 1024 : 0,
+          required_count: 34,
+          present_count: packInstalledState ? 34 : 0,
+          missing_files: packInstalledState ? [] : ['assets/images/kurisu_normal1.png'],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const { getByTestId, queryByTestId, getParams } = mountWithReadyCallbacks();
+    await waitFor(() => expect(getParams().onAudioDegraded).toBeTypeOf('function'));
+
+    // 1. Asset-pack channel: trigger persistent uninstall error, then ephemeral uninstall-success info.
+    fireEvent.click(screen.getByRole('button', { name: /系统设置/ }));
+    fireEvent.click(screen.getByRole('button', { name: /角色与对话/ }));
+    const removeBtn = await screen.findByRole('button', { name: '卸载素材包' });
+    fireEvent.click(removeBtn);
+    const confirmDialog = screen.getByRole('alertdialog', { name: '卸载原版素材包' });
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: '确认卸载' }));
+    await waitFor(() => expect(getByTestId('asset-pack-toast')).toBeInTheDocument());
+    const assetErrorText = getByTestId('asset-pack-toast').textContent ?? '';
+
+    // Retry confirm succeeds under fake timers so the 4s auto-dismiss timer is captured cleanly.
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(within(confirmDialog).getByRole('button', { name: '确认卸载' }));
+      await act(async () => {
+        for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      });
+      expect(getByTestId('asset-pack-info-toast')).toHaveTextContent('原版素材包已卸载。');
+      expect(getByTestId('asset-pack-toast').textContent).toBe(assetErrorText);
+
+      // 2. Audio channel: trigger persistent service_error, then ephemeral action_only info.
+      act(() => {
+        getParams().onAudioDegraded?.('service_error');
+      });
+      expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务暂时不可用');
+      expect(getByTestId('audio-error-toast')).toHaveTextContent('TTS · service_error');
+
+      act(() => {
+        getParams().onAudioDegraded?.('action_only');
+      });
+      // Persistent error stays untouched while info renders in its own ephemeral slot.
+      expect(getByTestId('audio-error-toast')).toHaveTextContent('TTS · service_error');
+      expect(getByTestId('audio-info-toast')).toHaveTextContent('这句是动作描写，不朗读。');
+
+      // Advance past 4s: both info toasts auto-dismiss, both persistent error toasts remain!
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(queryByTestId('audio-info-toast')).toBeNull();
+      expect(queryByTestId('asset-pack-info-toast')).toBeNull();
+      expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务暂时不可用');
+      expect(getByTestId('audio-error-toast')).toHaveTextContent('TTS · service_error');
+      expect(getByTestId('asset-pack-toast').textContent).toBe(assetErrorText);
+
+      // Manual close dismisses both persistent error toasts.
+      fireEvent.click(within(getByTestId('audio-error-toast')).getByRole('button', { name: '关闭提示' }));
+      fireEvent.click(within(getByTestId('asset-pack-toast')).getByRole('button', { name: '关闭提示' }));
+      expect(queryByTestId('audio-error-toast')).toBeNull();
+      expect(queryByTestId('asset-pack-toast')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('P1 B07: error toasts keep copy/code/action inside .ws2-toast-body and pin .ws2-toast-close as a right-side sibling', async () => {
+    const { getByTestId, getParams } = mountWithReadyCallbacks();
+    await waitFor(() => expect(getParams().onAudioDegraded).toBeTypeOf('function'));
+
+    act(() => {
+      getParams().onAudioDegraded?.('service_error');
+      getParams().onConversationSwitchError?.({ conversationId: 'c1', code: 'conversation_not_found' });
+    });
+
+    for (const testId of ['audio-error-toast', 'session-error-toast'] as const) {
+      const toast = getByTestId(testId);
+      const body = toast.querySelector(':scope > .ws2-toast-body');
+      const closeBtn = toast.querySelector(':scope > button.ws2-toast-close');
+      expect(body).not.toBeNull();
+      expect(closeBtn).not.toBeNull();
+      expect(body!.querySelector('.audio-error-msg')).not.toBeNull();
+      expect(body!.querySelector('.ws2-toast-code')).not.toBeNull();
+      expect(body!.contains(closeBtn)).toBe(false);
+    }
   });
 });
 
