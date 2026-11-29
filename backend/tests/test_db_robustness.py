@@ -294,14 +294,14 @@ async def test_interrupted_writes_consistency(setup_test_db):
     Verify that interrupting active writes or server crashes do not corrupt the database
     and that it recovers correctly.
     """
-    db_file = setup_test_db
     session_id = "interrupted-session"
     from app.services.conversations import conversation_service
 
     conversation = await conversation_service.get_or_create_default(session_id, "steins_gate")
     conversation_id = conversation["id"]
-    
-    # Define a write that starts a transaction, inserts rows, sleeps, and commits
+    first_insert_done = asyncio.get_running_loop().create_future()
+    resume_transaction = asyncio.Event()
+
     async def interrupted_write():
         db = await get_db()
         try:
@@ -311,8 +311,8 @@ async def test_interrupted_writes_consistency(setup_test_db):
                    VALUES(?,?,?,?)""",
                 (session_id, conversation_id, "user", "msg A")
             )
-            # Sleep to allow cancellation in the middle
-            await asyncio.sleep(2.0)
+            first_insert_done.set_result(None)
+            await resume_transaction.wait()
             await db.execute(
                 """INSERT INTO messages(session_id, conversation_id, role, content)
                    VALUES(?,?,?,?)""",
@@ -321,17 +321,13 @@ async def test_interrupted_writes_consistency(setup_test_db):
             await db.commit()
         finally:
             await db.close()
-            
-    # Spawn and cancel write task mid-flight
+
     write_task = asyncio.create_task(interrupted_write())
-    await asyncio.sleep(0.1) # Wait until it executes the first INSERT
-    
+    await asyncio.wait((write_task, first_insert_done), return_when=asyncio.FIRST_COMPLETED)
     write_task.cancel()
-    try:
+    with pytest.raises(asyncio.CancelledError):
         await write_task
-    except asyncio.CancelledError:
-        pass
-        
+
     # Check that database recovered correctly and did not corrupt
     db = await get_db()
     try:

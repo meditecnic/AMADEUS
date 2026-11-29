@@ -124,17 +124,10 @@ jobs:
       - name: Create pytest temporary parent directory
         run: New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP '测试 临时') -Force | Out-Null
       - id: tests
-        run: python -m pytest -q -rfEsx --durations=30 --basetemp "$env:RUNNER_TEMP\测试 临时\run" --junitxml "$env:RUNNER_TEMP\junit-backend.xml"
+        run: python -m pytest -q -rfEsx -n 4 --dist loadfile --durations=30 --basetemp "$env:RUNNER_TEMP\测试 临时\run" --junitxml "$env:RUNNER_TEMP\junit-backend.xml"
       - name: Summarize test results
         if: ${{ !cancelled() }}
         run: python ../.github/scripts/test_summary.py --label backend --junit "$env:RUNNER_TEMP\junit-backend.xml" --outcome "${{ steps.tests.outcome }}"
-      - name: Upload backend timings
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: timings-backend
-          path: ${{ runner.temp }}/junit-backend.xml
-          retention-days: 1
 
   backend-py313:
     runs-on: windows-latest
@@ -167,14 +160,7 @@ jobs:
       - name: Create pytest temporary parent directory
         run: New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP '测试 临时') -Force | Out-Null
       - id: tests
-        run: python -m pytest -q -rfEsx --durations=30 --basetemp "$env:RUNNER_TEMP\测试 临时\run" --junitxml "$env:RUNNER_TEMP\junit-backend.xml"
+        run: python -m pytest -q -rfEsx -n 4 --dist loadfile --durations=30 --basetemp "$env:RUNNER_TEMP\测试 临时\run" --junitxml "$env:RUNNER_TEMP\junit-backend.xml"
       - name: Summarize test results
         if: ${{ !cancelled() }}
         run: python ../.github/scripts/test_summary.py --label backend-py313 --junit "$env:RUNNER_TEMP\junit-backend.xml" --level warning --outcome "${{ steps.tests.outcome }}"
-      - name: Upload backend timings
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: timings-backend-py313
-          path: ${{ runner.temp }}/junit-backend.xml
-          retention-days: 1
