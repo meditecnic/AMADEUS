@@ -5,6 +5,7 @@ import pytest
 from app import db
 from app.routers import providers
 from app.services.credentials import InMemoryCredentialStore
+from app.services.model_catalog import model_catalog
 from app.services.provider_adapters import OpenAICompatibleAdapter, ProviderRequestError
 
 
@@ -16,7 +17,8 @@ def connect(app_client, monkeypatch):
     async def stream(*args, **kwargs):
         yield {"content": "OK"}
     monkeypatch.setattr(OpenAICompatibleAdapter, "get_chat_stream", stream)
-    return app_client, store
+    yield app_client, store
+    model_catalog.clear_discovery()
 
 
 def submit(client, **kwargs):
