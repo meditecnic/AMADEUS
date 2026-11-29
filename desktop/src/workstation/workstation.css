@@ -862,7 +862,11 @@
   padding: 6px 14px 6px 28px; border-radius: 0; border: 0; background: var(--ws-bg); line-height: 1.5;
   box-shadow: inset 0 0 0 1px var(--ws-rule), 0 10px 30px color-mix(in srgb, var(--shadow-tone) 35%, transparent);
   font-family: var(--ws-sans); font-size: 12.5px; letter-spacing: .02em; color: var(--ws-ink);
-  animation: ws2-toast-in .3s cubic-bezier(.2, .7, .2, 1) both;
+  animation: amadeus-toast-in var(--dur-base) var(--ease-enter) both;
+}
+.ws2 .ws2-toasts .audio-error-toast.leaving {
+  pointer-events: none;
+  animation: amadeus-toast-out var(--dur-quick) var(--ease-exit) forwards;
 }
 /* the same cut square the log's notices carry: amber for a warning, red for a failure, grey for a note */
 .ws2 .ws2-toasts .audio-error-toast::before {
@@ -871,10 +875,21 @@
 }
 .ws2 .ws2-toasts .audio-error-toast.info::before { background: var(--ws-ink-3); }
 .ws2 .ws2-toasts .session-error-toast::before { background: var(--ws-bad); }
-.ws2 .ws2-toasts .audio-error-toast button { height: 24px; padding: 0 10px; font-size: 12px; letter-spacing: .08em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2); }
+.ws2 .ws2-toasts .audio-error-toast button {
+  height: 24px; padding: 0 10px; font-size: 12px; letter-spacing: .08em; color: var(--ws-ink-2);
+  box-shadow: inset 0 0 0 1px var(--ws-line-2);
+  transition: color var(--dur-quick) var(--ease-press), box-shadow var(--dur-quick) var(--ease-press);
+}
 .ws2 .ws2-toasts .audio-error-toast button:hover { color: var(--ws-ink); box-shadow: inset 0 0 0 1px var(--ws-ink-3); }
+.ws2 .ws2-toasts .audio-error-toast button.ws2-toast-close {
+  width: 22px; height: 22px; padding: 0; margin-left: 2px; display: inline-grid; place-items: center;
+  font-size: 15px; line-height: 1; letter-spacing: 0; color: var(--ws-ink-3); box-shadow: none;
+}
+.ws2 .ws2-toasts .audio-error-toast button.ws2-toast-close:hover,
+.ws2 .ws2-toasts .audio-error-toast button.ws2-toast-close:focus-visible {
+  color: var(--ws-ink); box-shadow: inset 0 0 0 1px var(--ws-line-2);
+}
 .ws2-toast-code { font-family: var(--ws-mono); font-size: 10px; letter-spacing: .08em; color: var(--ws-ink-3); white-space: nowrap; }
-@keyframes ws2-toast-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 
 /* ==========================================================================
    System menu — the conversation steps aside, she stays as the status preview
@@ -914,7 +929,7 @@
 .ws2-empty-action.is-quiet { color: var(--ws-ink-2); box-shadow: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .ws2 *, .ws2 *::before, .ws2 *::after { animation: none !important; transition: none !important; }
+  .ws2 *:not([data-reduced-fade]), .ws2 *::before, .ws2 *::after { animation: none !important; transition: none !important; }
   .ws2 .ws2-wlc .fig [pathLength] { stroke-dashoffset: 0; }
 }
 

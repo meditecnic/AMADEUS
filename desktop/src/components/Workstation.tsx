@@ -45,7 +45,8 @@ import { rememberWorkstationFonts } from '../workstation/fontWarmup';
 import { ShiftTransaction } from '../workstation/shiftTransaction';
 import { ConfirmDialog } from '../workstation/ConfirmDialog';
 import { sessionDialogFallback } from '../workstation/focusHandoff';
-import { useExitPresence } from '../workstation/useExitPresence';
+import { PresenceModal } from '../design-system/PresenceModal';
+import { PresenceToast } from '../design-system/PresenceToast';
 import { chatCheckMessage, requestChatCheck, type ChatCheckState } from '../workstation/ConnectionCheck';
 import { DataPanel, RelocationRestartBanner, type DataRelocationState } from '../workstation/DataPanel';
 import { AssetPackGroup } from '../workstation/AssetPackGroup';
@@ -298,8 +299,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [deleteForgetLongTerm, setDeleteForgetLongTerm] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deletedRefreshWorldline, setDeletedRefreshWorldline] = useState<string | null>(null);
-  // Session dialogs commit first; these only keep a closing dialog on screen for its shorter exit.
-  const deleteDialog = useExitPresence(deleteTarget, reducedMotion);
   const transcriptViewportRef = useRef<HTMLDivElement>(null);
   const previousWorldlineRef = useRef(worldline);
   const committedWorldlineRef = useRef(worldline);
@@ -605,24 +604,24 @@ export const Workstation: React.FC<WorkstationProps> = ({
     };
   }, [locked, worldline, enableBgm, assetPackRevision]);
 
-  // Auto-clear audio / session surface errors after 5s (independent channels).
+  // B07: only info/success toasts auto-dismiss (4s); error toasts stay visible until manually closed.
   useEffect(() => {
-    if (audioError) {
-      const timer = window.setTimeout(() => setAudioError(null), 5000);
+    if (audioError && ['action_only', 'tts_absent'].includes(audioError)) {
+      const timer = window.setTimeout(() => setAudioError(null), 4000);
       return () => window.clearTimeout(timer);
     }
   }, [audioError]);
 
   useEffect(() => {
-    if (assetPackNotice) {
-      const timer = window.setTimeout(() => setAssetPackNotice(null), 5000);
+    if (assetPackNotice && assetPackNotice.kind === 'info') {
+      const timer = window.setTimeout(() => setAssetPackNotice(null), 4000);
       return () => window.clearTimeout(timer);
     }
   }, [assetPackNotice]);
 
   useEffect(() => {
-    if (messageNotice) {
-      const timer = window.setTimeout(() => setMessageNotice(null), 5000);
+    if (messageNotice && messageNotice.kind === 'info') {
+      const timer = window.setTimeout(() => setMessageNotice(null), 4000);
       return () => window.clearTimeout(timer);
     }
   }, [messageNotice]);
@@ -637,14 +636,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   }, []);
 
   useEffect(() => () => { stopReplay(); }, [stopReplay]);
-
-  useEffect(() => {
-    // A failed worldline jump stays until dismissed or the next jump; it is easy to miss behind the shift overlay.
-    if (sessionError && sessionError.kind !== 'worldline') {
-      const timer = window.setTimeout(() => setSessionError(null), 5000);
-      return () => window.clearTimeout(timer);
-    }
-  }, [sessionError]);
 
   latestWorldlineRef.current = worldline;
 
@@ -3139,66 +3130,175 @@ export const Workstation: React.FC<WorkstationProps> = ({
       </section>
 
       <div className="ws2-toasts">
-        {deletedRefreshWorldline === worldline && conversationListFailed && (
-          <div className="audio-error-toast session-error-toast" role="status">
-            <span className="audio-error-msg">会话已删除，但列表刷新失败。</span>
-            <button type="button" onClick={() => { void loadConversations().catch(() => undefined); }}>重试刷新</button>
-          </div>
-        )}
-        {sessionError && (sessionError.kind === 'session' ? (
-          <div className="audio-error-toast session-error-toast" data-testid="session-error-toast" role="status">
-            <span className="audio-error-msg">会话同步失败</span>
-            <code className="ws2-toast-code">{sessionError.code}</code>
-          </div>
-        ) : (
-          <div className="audio-error-toast session-error-toast" data-testid="session-error-toast" role="status">
-            <span className="audio-error-msg">
-              世界线切换失败，已留在原来的世界线。{WORLDLINE_ERROR_HINTS[sessionError.code] ?? '请稍后再试。'}
-            </span>
-            <button type="button" onClick={() => setSessionError(null)}>知道了</button>
-          </div>
-        ))}
-        {conversationOpenError && (
-          <div className="audio-error-toast session-error-toast" data-testid="conversation-open-error-toast" role="status">
-            <span className="audio-error-msg">没能打开这段对话，请稍后重试。</span>
-            <code className="ws2-toast-code">{conversationOpenError}</code>
-          </div>
-        )}
-        {conversationCreateError && (
-          <div className="audio-error-toast session-error-toast" role="alert">
-            <span className="audio-error-msg">{conversationCreateError}</span>
-          </div>
-        )}
-        {audioError && (
-          <div className={`audio-error-toast${['action_only', 'tts_absent'].includes(audioError) ? ' info' : ''}`} data-testid="audio-error-toast">
-            <span className="audio-error-msg">
-              {audioError === 'action_only' && '这句是动作描写，不朗读。'}
-              {audioError === 'tts_absent' && '未检测到语音服务，自动朗读已关闭，只显示文字。可在「声音」里重新打开。'}
-              {(audioError === 'service_error' || audioError === 'service_unavailable') && '语音服务暂时不可用，这一轮只显示文字。'}
-              {audioError === 'unknown' && '语音出了点问题，这一轮只显示文字。'}
-              {!['action_only', 'tts_absent', 'service_error', 'service_unavailable', 'unknown'].includes(audioError) && '语音未能播放，这一轮只显示文字。'}
-            </span>
-            {!['action_only', 'tts_absent'].includes(audioError) && <code className="ws2-toast-code">TTS · {audioError}</code>}
-          </div>
-        )}
-        {assetPackNotice && (
-          <div
-            className={`audio-error-toast${assetPackNotice.kind === 'info' ? ' info' : ''}`}
-            data-testid="asset-pack-toast"
-            role="status"
-          >
-            <span className="audio-error-msg">{assetPackNotice.text}</span>
-          </div>
-        )}
-        {messageNotice && (
-          <div
-            className={`audio-error-toast${messageNotice.kind === 'info' ? ' info' : ''}`}
-            data-testid="message-action-toast"
-            role="status"
-          >
-            <span className="audio-error-msg">{messageNotice.text}</span>
-          </div>
-        )}
+        <PresenceToast
+          open={deletedRefreshWorldline === worldline && conversationListFailed}
+          className="audio-error-toast session-error-toast"
+          role="status"
+        >
+          {() => (
+            <>
+              <span className="audio-error-msg">会话已删除，但列表刷新失败。</span>
+              <button type="button" onClick={() => { void loadConversations().catch(() => undefined); }}>重试刷新</button>
+              <button
+                type="button"
+                className="ws2-toast-close"
+                aria-label="关闭提示"
+                onClick={() => setDeletedRefreshWorldline(null)}
+              >
+                ×
+              </button>
+            </>
+          )}
+        </PresenceToast>
+
+        <PresenceToast
+          value={sessionError}
+          className="audio-error-toast session-error-toast"
+          testId="session-error-toast"
+          role="status"
+        >
+          {(err) => (err.kind === 'session' ? (
+            <>
+              <span className="audio-error-msg">会话同步失败</span>
+              <code className="ws2-toast-code">{err.code}</code>
+              <button
+                type="button"
+                className="ws2-toast-close"
+                aria-label="关闭提示"
+                onClick={() => setSessionError(null)}
+              >
+                ×
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="audio-error-msg">
+                世界线切换失败，已留在原来的世界线。{WORLDLINE_ERROR_HINTS[err.code] ?? '请稍后再试。'}
+              </span>
+              <button type="button" onClick={() => setSessionError(null)}>知道了</button>
+            </>
+          ))}
+        </PresenceToast>
+
+        <PresenceToast
+          value={conversationOpenError}
+          className="audio-error-toast session-error-toast"
+          testId="conversation-open-error-toast"
+          role="status"
+        >
+          {(code) => (
+            <>
+              <span className="audio-error-msg">没能打开这段对话，请稍后重试。</span>
+              <code className="ws2-toast-code">{code}</code>
+              <button
+                type="button"
+                className="ws2-toast-close"
+                aria-label="关闭提示"
+                onClick={() => setConversationOpenError(null)}
+              >
+                ×
+              </button>
+            </>
+          )}
+        </PresenceToast>
+
+        <PresenceToast
+          value={conversationCreateError}
+          className="audio-error-toast session-error-toast"
+          role="alert"
+        >
+          {(message) => (
+            <>
+              <span className="audio-error-msg">{message}</span>
+              <button
+                type="button"
+                className="ws2-toast-close"
+                aria-label="关闭提示"
+                onClick={() => setConversationCreateError(null)}
+              >
+                ×
+              </button>
+            </>
+          )}
+        </PresenceToast>
+
+        <PresenceToast
+          value={audioError}
+          className={(err) => `audio-error-toast${['action_only', 'tts_absent'].includes(err) ? ' info' : ''}`}
+          testId="audio-error-toast"
+        >
+          {(err) => {
+            const isInfo = ['action_only', 'tts_absent'].includes(err);
+            return (
+              <>
+                <span className="audio-error-msg">
+                  {err === 'action_only' && '这句是动作描写，不朗读。'}
+                  {err === 'tts_absent' && '未检测到语音服务，自动朗读已关闭，只显示文字。可在「声音」里重新打开。'}
+                  {(err === 'service_error' || err === 'service_unavailable') && '语音服务暂时不可用，这一轮只显示文字。'}
+                  {err === 'unknown' && '语音出了点问题，这一轮只显示文字。'}
+                  {!['action_only', 'tts_absent', 'service_error', 'service_unavailable', 'unknown'].includes(err) && '语音未能播放，这一轮只显示文字。'}
+                </span>
+                {!isInfo && <code className="ws2-toast-code">TTS · {err}</code>}
+                {!isInfo && (
+                  <button
+                    type="button"
+                    className="ws2-toast-close"
+                    aria-label="关闭提示"
+                    onClick={() => setAudioError(null)}
+                  >
+                    ×
+                  </button>
+                )}
+              </>
+            );
+          }}
+        </PresenceToast>
+
+        <PresenceToast
+          value={assetPackNotice}
+          className={(notice) => `audio-error-toast${notice.kind === 'info' ? ' info' : ''}`}
+          testId="asset-pack-toast"
+          role="status"
+        >
+          {(notice) => (
+            <>
+              <span className="audio-error-msg">{notice.text}</span>
+              {notice.kind !== 'info' && (
+                <button
+                  type="button"
+                  className="ws2-toast-close"
+                  aria-label="关闭提示"
+                  onClick={() => setAssetPackNotice(null)}
+                >
+                  ×
+                </button>
+              )}
+            </>
+          )}
+        </PresenceToast>
+
+        <PresenceToast
+          value={messageNotice}
+          className={(notice) => `audio-error-toast${notice.kind === 'info' ? ' info' : ''}`}
+          testId="message-action-toast"
+          role="status"
+        >
+          {(notice) => (
+            <>
+              <span className="audio-error-msg">{notice.text}</span>
+              {notice.kind !== 'info' && (
+                <button
+                  type="button"
+                  className="ws2-toast-close"
+                  aria-label="关闭提示"
+                  onClick={() => setMessageNotice(null)}
+                >
+                  ×
+                </button>
+              )}
+            </>
+          )}
+        </PresenceToast>
       </div>
 
       {isMemoryOpen ? (
@@ -3428,101 +3528,118 @@ export const Workstation: React.FC<WorkstationProps> = ({
         />
       )}
 
-      {unplugAsk && (
-        <ConfirmDialog
-          title="断开连接？"
-          confirmLabel="断开"
-          onConfirm={() => {
-            setUnplugAsk(false);
-            if (turnActive || isSynthesizing) handleCancelTurn();
-            else handleStopVoice();
-            onLogout();
-          }}
-          onCancel={() => setUnplugAsk(false)}
-        >
-          <p>回到登录页。对话都已存好，再次进入就能接着聊。</p>
-          {turnActive || isSynthesizing || isPlaying
-            ? <p className="ws2-dialog-hint">她还在回复，断开会停下这一轮。</p>
-            : null}
-        </ConfirmDialog>
-      )}
+      <PresenceModal open={unplugAsk}>
+        {({ leaving, done }) => (
+          <ConfirmDialog
+            title="断开连接？"
+            confirmLabel="断开"
+            leaving={leaving}
+            onExited={done}
+            onConfirm={() => {
+              setUnplugAsk(false);
+              if (turnActive || isSynthesizing) handleCancelTurn();
+              else handleStopVoice();
+              onLogout();
+            }}
+            onCancel={() => setUnplugAsk(false)}
+          >
+            <p>回到登录页。对话都已存好，再次进入就能接着聊。</p>
+            {turnActive || isSynthesizing || isPlaying
+              ? <p className="ws2-dialog-hint">她还在回复，断开会停下这一轮。</p>
+              : null}
+          </ConfirmDialog>
+        )}
+      </PresenceModal>
 
-      {shiftConfirm && (
-        <ConfirmDialog
-          title="跃迁到另一条世界线？"
-          confirmLabel="跃迁"
-          onConfirm={() => {
-            const to = shiftConfirm;
-            setShiftConfirm(null);
-            startShift(to);
-          }}
-          onCancel={() => setShiftConfirm(null)}
-        >
-          <p>她会在原世界线继续回复。</p>
-        </ConfirmDialog>
-      )}
+      <PresenceModal value={shiftConfirm}>
+        {(to, { leaving, done }) => (
+          <ConfirmDialog
+            title="跃迁到另一条世界线？"
+            confirmLabel="跃迁"
+            leaving={leaving}
+            onExited={done}
+            onConfirm={() => {
+              setShiftConfirm(null);
+              startShift(to);
+            }}
+            onCancel={() => setShiftConfirm(null)}
+          >
+            <p>她会在原世界线继续回复。</p>
+          </ConfirmDialog>
+        )}
+      </PresenceModal>
 
-      {deleteDialog.shown && (
-        <ConfirmDialog
-          title="删除这段对话？"
-          confirmLabel="删除会话"
-          danger
-          stamp={<Stamp sub={numberOf(deleteDialog.shown.id)}>不可撤回</Stamp>}
-          leaving={deleteDialog.leaving}
-          onExited={deleteDialog.done}
-          returnFocus={() => sessionDialogFallback(wsRootRef.current, deleteDialog.shown?.id ?? '', activeConversationId === null)}
-          busy={deleteBusy}
-          error={deleteError}
-          onConfirm={() => { void confirmDeleteConversation(); }}
-          onCancel={() => { setDeleteTarget(null); setDeleteError(null); }}
-        >
-          <p>「{deleteDialog.shown.title}」的聊天记录以及这段对话对应的手记都将被永久删除。</p>
-          <label className="ws2-dialog-check">
-            <input
-              type="checkbox"
-              checked={deleteForgetLongTerm}
-              disabled={deleteBusy}
-              onChange={(event) => setDeleteForgetLongTerm(event.target.checked)}
-            />
-            <span>
-              同时忘掉只在这段对话里提过的事
-              <small>你手动确认、修改或置顶的记忆，以及其他对话也提过的事会保留。</small>
-            </span>
-          </label>
-          <p className="ws2-dialog-hint" data-testid="delete-diary-note">
-            无论是否勾选，这段对话对应的手记都会随会话一并删除，无法恢复。
-          </p>
-        </ConfirmDialog>
-      )}
+      <PresenceModal value={deleteTarget}>
+        {(target, { leaving, done }) => (
+          <ConfirmDialog
+            title="删除这段对话？"
+            confirmLabel="删除会话"
+            danger
+            stamp={<Stamp sub={numberOf(target.id)}>不可撤回</Stamp>}
+            leaving={leaving}
+            onExited={done}
+            returnFocus={() => sessionDialogFallback(wsRootRef.current, target.id, activeConversationId === null)}
+            busy={deleteBusy}
+            error={deleteError}
+            onConfirm={() => { void confirmDeleteConversation(); }}
+            onCancel={() => { setDeleteTarget(null); setDeleteError(null); }}
+          >
+            <p>「{target.title}」的聊天记录以及这段对话对应的手记都将被永久删除。</p>
+            <label className="ws2-dialog-check">
+              <input
+                type="checkbox"
+                checked={deleteForgetLongTerm}
+                disabled={deleteBusy}
+                onChange={(event) => setDeleteForgetLongTerm(event.target.checked)}
+              />
+              <span>
+                同时忘掉只在这段对话里提过的事
+                <small>你手动确认、修改或置顶的记忆，以及其他对话也提过的事会保留。</small>
+              </span>
+            </label>
+            <p className="ws2-dialog-hint" data-testid={leaving ? undefined : 'delete-diary-note'}>
+              无论是否勾选，这段对话对应的手记都会随会话一并删除，无法恢复。
+            </p>
+          </ConfirmDialog>
+        )}
+      </PresenceModal>
 
-      {forgetTarget && (
-        <ForgetConversationModal
-          title={forgetTarget.title}
-          no={numberOf(forgetTarget.id)}
-          busy={conversationBusy}
-          error={forgetError}
-          onClose={() => { if (!conversationBusy) { setForgetTarget(null); setForgetError(null); } }}
-          onConfirm={(forgetLongTerm) => { void forgetConversation(forgetLongTerm); }}
-        />
-      )}
+      <PresenceModal value={forgetTarget}>
+        {(target, { leaving, done }) => (
+          <ForgetConversationModal
+            title={target.title}
+            no={numberOf(target.id)}
+            leaving={leaving}
+            onExited={done}
+            busy={conversationBusy}
+            error={forgetError}
+            onClose={() => { if (!conversationBusy) { setForgetTarget(null); setForgetError(null); } }}
+            onConfirm={(forgetLongTerm) => { void forgetConversation(forgetLongTerm); }}
+          />
+        )}
+      </PresenceModal>
 
-      {truncateTarget && (
-        <TruncateConfirmDialog
-          target={truncateTarget}
-          busy={truncateBusy}
-          error={truncateError}
-          onConfirm={(editedText) => { void handleConfirmTruncate(editedText); }}
-          onCancel={() => {
-            if (!truncateBusy) {
-              const failedEdit = failedEditDraftRef.current;
-              failedEditDraftRef.current = null;
-              setTruncateTarget(null);
-              setTruncateError(null);
-              if (failedEdit) preserveEditDraft(failedEdit);
-            }
-          }}
-        />
-      )}
+      <PresenceModal value={truncateTarget}>
+        {(target, { leaving, done }) => (
+          <TruncateConfirmDialog
+            target={target}
+            leaving={leaving}
+            onExited={done}
+            busy={truncateBusy}
+            error={truncateError}
+            onConfirm={(editedText) => { void handleConfirmTruncate(editedText); }}
+            onCancel={() => {
+              if (!truncateBusy) {
+                const failedEdit = failedEditDraftRef.current;
+                failedEditDraftRef.current = null;
+                setTruncateTarget(null);
+                setTruncateError(null);
+                if (failedEdit) preserveEditDraft(failedEdit);
+              }
+            }}
+          />
+        )}
+      </PresenceModal>
 
       {TTS_DEBUG_ENABLED && (
         <TtsDebugPanel

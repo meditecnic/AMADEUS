@@ -1398,6 +1398,86 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
     expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务暂时不可用');
     expect(queryByTestId('session-error-toast')).not.toBeNull();
   });
+
+  it('B07 & T32: error toasts stay until manually closed and play exit presence, while info toasts auto-dismiss at 4s with exit presence', async () => {
+    const { container, getByTestId, queryByTestId, getParams } = mountWithReadyCallbacks();
+    await waitFor(() => expect(getParams().onAudioDegraded).toBeTypeOf('function'));
+    vi.useFakeTimers();
+    try {
+      // Trigger both a session error toast and a TTS error toast.
+      act(() => {
+        getParams().onConversationSwitchError?.({ conversationId: 'c1', code: 'conversation_not_found' });
+        getParams().onAudioDegraded?.('service_error');
+      });
+      expect(getByTestId('session-error-toast')).toBeInTheDocument();
+      expect(getByTestId('audio-error-toast')).toBeInTheDocument();
+
+      // Advance well past old 5s timeout: both error toasts MUST remain visible (B07).
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(queryByTestId('session-error-toast')).not.toBeNull();
+      expect(queryByTestId('audio-error-toast')).not.toBeNull();
+
+      // Manually close session error toast -> enters inert leaving presence (T32).
+      fireEvent.click(within(getByTestId('session-error-toast')).getByRole('button', { name: '关闭提示' }));
+      expect(queryByTestId('session-error-toast')).toBeNull();
+      const leavingToast = container.querySelector('.ws2-toasts .am-toast.leaving');
+      expect(leavingToast).not.toBeNull();
+      expect(leavingToast).toHaveAttribute('data-presence', 'leaving');
+      expect(leavingToast).toHaveAttribute('inert');
+      act(() => {
+        for (const type of ['animationend', 'webkitAnimationEnd']) {
+          leavingToast!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'amadeus-toast-out' }));
+        }
+      });
+      expect(container.querySelector('.ws2-toasts .am-toast.leaving')).toBeNull();
+
+      // Manually close TTS error toast as well.
+      fireEvent.click(within(getByTestId('audio-error-toast')).getByRole('button', { name: '关闭提示' }));
+      expect(queryByTestId('audio-error-toast')).toBeNull();
+      act(() => { vi.advanceTimersByTime(500); });
+
+      // Info toast auto-dismisses after 4000ms and plays exit presence.
+      act(() => { getParams().onAudioDegraded?.('action_only'); });
+      const infoToast = getByTestId('audio-error-toast');
+      expect(infoToast).toHaveClass('info');
+      act(() => { vi.advanceTimersByTime(3999); });
+      expect(queryByTestId('audio-error-toast')).not.toBeNull();
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(queryByTestId('audio-error-toast')).toBeNull();
+      const leavingInfo = container.querySelector('.ws2-toasts .audio-error-toast.info.leaving');
+      expect(leavingInfo).not.toBeNull();
+      expect(leavingInfo).toHaveAttribute('data-presence', 'leaving');
+      act(() => {
+        for (const type of ['animationend', 'webkitAnimationEnd']) {
+          leavingInfo!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'amadeus-toast-out' }));
+        }
+      });
+      expect(container.querySelector('.ws2-toasts .audio-error-toast.info.leaving')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('T31: cancelling unplug ConfirmDialog keeps inert leaving dialog until ws2-dialog-out ends', async () => {
+    const { container } = mountWithReadyCallbacks();
+    const unplugBtn = await screen.findByRole('button', { name: '断开连接' });
+    fireEvent.click(unplugBtn);
+    const dialog = screen.getByRole('alertdialog', { name: '断开连接？' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    const scrim = container.querySelector('.ws2-dialog-scrim.leaving');
+    expect(scrim).not.toBeNull();
+    expect(scrim).toHaveAttribute('data-presence', 'leaving');
+    expect(scrim).toHaveAttribute('inert');
+
+    act(() => {
+      for (const type of ['animationend', 'webkitAnimationEnd']) {
+        scrim!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'ws2-dialog-out' }));
+      }
+    });
+    expect(container.querySelector('.ws2-dialog-scrim')).toBeNull();
+  });
 });
 
 
