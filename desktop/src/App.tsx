@@ -4,6 +4,8 @@ import { Workstation, type EntrancePhase } from './components/Workstation';
 import { loadAssetPack } from './assetPack';
 import { DataRecovery } from './workstation/DataRecovery';
 import { dataStatus, type DataStatus } from './workstation/dataApi';
+import { useDelayedLoading } from './design-system/useDelayedLoading';
+import { EXIT_FALLBACK_MS, REDUCED_EXIT_FALLBACK_MS } from './design-system/useExitPresence';
 import { useReducedMotion } from './design-system/useReducedMotion';
 /* App.css is imported once from main.tsx (tokens.css → App.css) — sole cascade owner. */
 
@@ -43,6 +45,8 @@ function App() {
     }
   });
   const reducedMotion = useReducedMotion();
+  const probeLoading = useDelayedLoading(step === 'probe');
+  const [loggingOut, setLoggingOut] = useState(false);
   // The login terminal stays mounted over the workstation while the entrance plays, then lets go.
   const [loginOverlay, setLoginOverlay] = useState(false);
   const [entrance, setEntrance] = useState<EntrancePhase>('none');
@@ -125,7 +129,8 @@ function App() {
     return () => window.clearTimeout(id);
   }, [entering]);
 
-  const handleLogout = () => {
+  const finishLogout = useCallback(() => {
+    setLoggingOut(false);
     setLoginOverlay(false);
     setEntrance('none');
     // The last visit's "drawn" must not reach the next login: it would sweep before this visit's workstation exists,
@@ -136,34 +141,95 @@ function App() {
     setPrepared(false);
     setAhead((n) => n + 1);
     setStep('login');
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!loggingOut) return undefined;
+    const timer = window.setTimeout(
+      finishLogout,
+      reducedMotion ? REDUCED_EXIT_FALLBACK_MS : EXIT_FALLBACK_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [loggingOut, reducedMotion, finishLogout]);
+
+  const handleLogout = useCallback(() => {
+    setLoggingOut(true);
+  }, []);
+
+  const wl = worldline === 'beta' ? 'beta' : 'sg';
 
   return (
-    <main className="app-main-container">
-      {step === 'recovery' && fault && <DataRecovery status={fault} worldline={worldline} />}
+    <main className="app-main-container" data-wl={wl}>
+      {step === 'probe' && (
+        <div
+          className="app-probe-layer"
+          data-loading-stage={probeLoading.stage}
+          data-testid="app-probe-layer"
+        >
+          {probeLoading.showIndicator ? (
+            <div className="app-probe-indicator" data-reduced-fade="in">
+              <span className="app-probe-dot" aria-hidden="true" />
+              {probeLoading.showCopy ? <span role="status">正在读取本地状态…</span> : null}
+            </div>
+          ) : null}
+        </div>
+      )}
+
+      {step === 'recovery' && fault && (
+        <div
+          className="app-recovery-layer app-view-enter"
+          data-motion-surface="app-ready"
+          data-reduced-fade="in"
+        >
+          <DataRecovery status={fault} worldline={worldline} />
+        </div>
+      )}
 
       {(step === 'workstation' || (step === 'login' && aheadMounted)) && (
-        <Workstation
-          key={ahead}
-          worldline={worldline}
-          onWorldlineChange={setWorldline}
-          onLogout={handleLogout}
-          entrance={step === 'workstation' ? entrance : 'locked'}
-          onEntranceSettled={handleEntranceSettled}
-          onStageReady={handleStageReady}
-          onPrepared={handlePrepared}
-          easterEgg={easterEgg}
-        />
+        <div
+          className={`app-workstation-layer${loggingOut ? ' is-leaving' : ''}`}
+          data-presence={loggingOut ? 'leaving' : 'open'}
+          data-reduced-fade={loggingOut ? 'out' : undefined}
+          inert={loggingOut}
+          aria-hidden={loggingOut || undefined}
+          onAnimationEnd={(event) => {
+            if (
+              loggingOut
+              && event.target === event.currentTarget
+              && (event.animationName === 'app-logout-out' || event.animationName === 'amadeus-fade-out')
+            ) {
+              finishLogout();
+            }
+          }}
+        >
+          <Workstation
+            key={ahead}
+            worldline={worldline}
+            onWorldlineChange={setWorldline}
+            onLogout={handleLogout}
+            entrance={step === 'workstation' ? entrance : 'locked'}
+            onEntranceSettled={handleEntranceSettled}
+            onStageReady={handleStageReady}
+            onPrepared={handlePrepared}
+            easterEgg={easterEgg}
+          />
+        </div>
       )}
 
       {(step === 'login' || loginOverlay) && (
-        <SalieriLogin
-          worldline={worldline}
-          onLoginSuccess={handleLoginSuccess}
-          onEntranceCue={handleEntranceCue}
-          stageReady={stageReady}
-          stagePrepared={prepared && aheadMounted}
-        />
+        <div
+          className={`app-login-layer${loginOverlay ? '' : ' app-view-enter'}${loginOverlay && reducedMotion ? ' is-passthrough' : ''}`}
+          data-motion-surface={loginOverlay ? undefined : 'app-ready'}
+          data-reduced-fade={loginOverlay ? undefined : 'in'}
+        >
+          <SalieriLogin
+            worldline={worldline}
+            onLoginSuccess={handleLoginSuccess}
+            onEntranceCue={handleEntranceCue}
+            stageReady={stageReady}
+            stagePrepared={prepared && aheadMounted}
+          />
+        </div>
       )}
     </main>
   );

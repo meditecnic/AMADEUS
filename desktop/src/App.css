@@ -16,10 +16,75 @@
  */
 
 .app-main-container {
+  position: relative;
   width: 100vw;
   height: 100vh;
   background-color: var(--color-bg-deep);
   color: var(--color-text);
+}
+
+/* T02 ready fade-in & T04 logout fade-out → login fade-in.
+ * Opacity-only animations with backwards fill so no lingering stacking context
+ * interferes with SalieriLogin's T03 pen sweep.
+ */
+.app-view-enter {
+  animation: amadeus-fade-in var(--dur-base) var(--ease-enter) backwards;
+}
+
+.app-recovery-layer {
+  width: 100%;
+  height: 100%;
+}
+
+.app-login-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+}
+
+.app-login-layer.is-passthrough {
+  pointer-events: none;
+}
+
+.app-workstation-layer {
+  width: 100%;
+  height: 100%;
+}
+
+.app-workstation-layer.is-leaving {
+  pointer-events: none;
+  animation: app-logout-out var(--dur-quick) var(--ease-exit) forwards;
+}
+
+@keyframes app-logout-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+.app-probe-layer {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background-color: var(--color-bg-deep);
+}
+
+.app-probe-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  letter-spacing: .08em;
+  color: var(--color-text-dim);
+  animation: amadeus-fade-in var(--dur-base) var(--ease-enter) backwards;
+}
+
+.app-probe-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-primary);
+  opacity: .75;
 }
 
 @keyframes blink-dot-anim {
@@ -1493,7 +1558,7 @@
   .ctrl-btn::before {
     transition: none;
   }
-  *, *::before, *::after {
+  *:not([data-reduced-fade]), *::before, *::after {
     animation-duration: var(--dur-reduced) !important;
     animation-iteration-count: 1 !important;
   }

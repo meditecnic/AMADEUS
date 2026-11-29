@@ -2,12 +2,45 @@
   color: var(--ws-ink, #ecebe7);
 }
 
+.ws2-gate-silent {
+  background: var(--surface-0, #0a0b0d);
+}
+
+.ws2-gate-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+}
+
+.ws2-gate-overlay.leaving {
+  pointer-events: none;
+  animation: amadeus-fade-out var(--dur-quick) var(--ease-exit) forwards;
+}
+
+.ws2-gate-indicator-wrap {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  animation: amadeus-fade-in var(--dur-base) var(--ease-enter) backwards;
+}
+
+.ws2-gate-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+}
+
 .ws2-gate-sheet {
   max-width: 760px;
 }
 
 .ws2-gate-sheet.is-pending {
   max-width: 520px;
+  animation: amadeus-fade-in var(--dur-base) var(--ease-enter) backwards;
 }
 
 .ws2-gate-sheet h2.ws2-m-group {

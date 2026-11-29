@@ -1,11 +1,12 @@
 import { StrictMode, useEffect } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 const initialDev = import.meta.env.DEV;
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -330,4 +331,63 @@ it('ignores invalid diagnostic shapes carrying token fields and expands collapse
   fireEvent.click(screen.getByRole('button', { name: '复制诊断信息' }));
   expect(await screen.findByLabelText('脱敏诊断日志预览')).toBeInTheDocument();
   expect(await screen.findByRole('status')).toHaveTextContent('自动复制不可用');
+});
+
+it('T01: stays silent under 300ms, shows quiet indicator at 300–499ms, shows copy at 500ms, and cross-fades out on ready', async () => {
+  vi.useFakeTimers();
+  vi.resetModules();
+  let resolveBootstrap!: (res: unknown) => void;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => new Promise((resolve) => { resolveBootstrap = resolve; })),
+  );
+  const { LocalBackendGate } = await import('./LocalBackendGate');
+
+  const { container } = render(<LocalBackendGate><p>业务已启动</p></LocalBackendGate>);
+
+  // < 300ms: unified dark surface only, no card or loading text.
+  expect(screen.getByTestId('gate-pending-silent')).toBeInTheDocument();
+  expect(screen.queryByTestId('gate-pending-indicator')).toBeNull();
+  expect(screen.queryByText('本地服务初始化')).toBeNull();
+  expect(screen.queryByText('正在连接本地服务…')).toBeNull();
+
+  act(() => { vi.advanceTimersByTime(299); });
+  expect(screen.getByTestId('gate-pending-silent')).toBeInTheDocument();
+  expect(screen.queryByText('本地服务初始化')).toBeNull();
+
+  // 300–499ms: silent indicator only, still no copy text.
+  act(() => { vi.advanceTimersByTime(1); });
+  expect(screen.getByTestId('gate-pending-indicator')).toBeInTheDocument();
+  expect(screen.queryByText('本地服务初始化')).toBeNull();
+  expect(screen.queryByText('正在连接本地服务…')).toBeNull();
+
+  act(() => { vi.advanceTimersByTime(199); });
+  expect(screen.queryByText('本地服务初始化')).toBeNull();
+
+  // >= 500ms: full pending card with copy text.
+  act(() => { vi.advanceTimersByTime(1); });
+  expect(screen.getByText('本地服务初始化')).toBeInTheDocument();
+  expect(screen.getByText('正在连接本地服务…')).toBeInTheDocument();
+
+  // Ready after >= 500ms: children mount immediately while leaving overlay fades out cleanly.
+  await act(async () => {
+    resolveBootstrap({
+      ok: true,
+      json: async () => ({ version: 1, http_origin: '', ws_origin: '', token: 'synthetic-gate-token' }),
+    });
+    await Promise.resolve();
+  });
+  expect(screen.getByText('业务已启动')).toBeInTheDocument();
+  const overlay = container.querySelector('.ws2-gate-overlay.leaving');
+  expect(overlay).not.toBeNull();
+  expect(overlay).toHaveAttribute('data-presence', 'leaving');
+  expect(overlay).toHaveAttribute('inert');
+  expect(overlay).toHaveAttribute('aria-hidden', 'true');
+
+  act(() => {
+    for (const type of ['animationend', 'webkitAnimationEnd']) {
+      overlay!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'amadeus-fade-out' }));
+    }
+  });
+  expect(container.querySelector('.ws2-gate-overlay')).toBeNull();
 });
