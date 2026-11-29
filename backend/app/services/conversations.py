@@ -281,14 +281,21 @@ class ConversationService:
         values.extend([conversation_id, session_id])
         db = await get_db(wl, "history")
         try:
-            await db.execute(
-                f"UPDATE conversations SET {', '.join(assignments)} WHERE id=? AND session_id=?",
+            async with db.execute(
+                f"UPDATE conversations SET {', '.join(assignments)} "
+                "WHERE id=? AND session_id=? RETURNING *",
                 values,
-            )
+            ) as cursor:
+                row = await cursor.fetchone()
+            if row is None:
+                raise ConversationNotFound(
+                    f"conversation {conversation_id!r} is not owned by session {session_id!r} in {wl}"
+                )
+            updated = _record(row, wl)
             await db.commit()
+            return updated
         finally:
             await db.close()
-        return await self.require_owned(conversation_id, session_id, wl)
 
     async def set_auto_title(
         self,

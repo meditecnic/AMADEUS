@@ -31,6 +31,7 @@ class ReplyGate:
     history: list = field(default_factory=list)
     model: str = ""
     key: str = ""
+    reasoning_effort: str | None = None
     system_prompt: str = ""
     prefix: str = ""
 
@@ -50,6 +51,7 @@ class Provider:
         gate = self.replies[user_text]
         gate.history = active_history
         gate.model, gate.key = model, api_key
+        gate.reasoning_effort = kwargs.get("reasoning_effort")
         gate.system_prompt = kwargs.get("system_prompt", "")
         gate.started.set()
         async with usage_call("deepseek", model) as usage:
@@ -121,7 +123,7 @@ def receive(ws, kind, **fields):
     return ws.portal.call(read)
 
 
-def auth(ws, cid, *, tts=False):
+def auth(ws, cid, *, tts=False, worldline=SG, reasoning_effort=None):
     ws.send_json(
         {
             "type": "auth",
@@ -130,7 +132,8 @@ def auth(ws, cid, *, tts=False):
             "conversation_id": cid,
             "conversation_mode": "history",
             "enable_tts": tts,
-            "worldline": SG,
+            "worldline": worldline,
+            "reasoning_effort": reasoning_effort,
         }
     )
     receive(ws, "session.ready", conversation_id=cid)
@@ -154,6 +157,250 @@ def submit(ws, text, *, queued=False):
     if queued:
         return receive(ws, "turn.accepted", queued=True)[-1]
     return receive(ws, "turn.started")[-1]
+
+
+def set_runtime(ws, *, reply="session.runtime_updated", **fields):
+    request_id = str(uuid4())
+    ws.send_json({"type": "session.set_runtime", "request_id": request_id, **fields})
+    return receive(ws, reply, request_id=request_id)[-1]
+
+
+@pytest.mark.parametrize("worldline", [SG, BETA], ids=["SG", "beta"])
+def test_runtime_provider_switch_keeps_other_conversations_running_and_queued(
+    chat, worldline
+):
+    client, owner, provider, *_ = chat
+    running, queued, selected = [conv(client, owner, worldline) for _ in range(3)]
+    first, second = map(provider.gate, ("進行中の質問", "待機中の質問"))
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, running, worldline=worldline)
+        submit(ws, "進行中の質問")
+        assert first.started.wait(5)
+        select(ws, queued)
+        submit(ws, "待機中の質問", queued=True)
+        select(ws, selected)
+
+        applied = set_runtime(ws, provider_id=" custom ")
+        assert (applied["provider_id"], applied["model"], applied["reasoning_effort"]) == (
+            "custom", "local-model", None
+        )
+        assert applied["effective"] == "immediate"
+        row = client.get(f"/api/conversations/{selected}", params=params(owner, worldline)).json()
+        assert (row["provider_id"], row["model_id"]) == ("custom", "local-model")
+
+        assert not first.cancelled.is_set() and not second.started.is_set()
+        first.finish.set()
+        receive(ws, "turn.history_saved", conversation_id=running)
+        assert second.started.wait(5)
+        second.finish.set()
+        receive(ws, "turn.history_saved", conversation_id=queued)
+        for cid in (running, queued):
+            assert history(client, owner, cid, worldline)[-1]["content"].endswith(REPLY)
+
+
+def test_runtime_errors_preserve_history_and_socket_state(chat):
+    client, owner, _, *_ = chat
+    cid = conv(client, owner, model_id="deepseek-flash")
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, cid, reasoning_effort="low")
+        session = chat_ws.sessions[owner]
+        url = f"/api/conversations/{cid}"
+        original_row = client.get(url, params=params(owner)).json()
+        original = (session.provider_id, session.model, session.reasoning_effort, session.api_key)
+        with closing(sqlite3.connect(db._resolve_path(SG, "history"))) as database:
+            database.execute("""
+                CREATE TRIGGER reject_runtime BEFORE UPDATE OF model_id ON conversations
+                BEGIN SELECT RAISE(ABORT, 'test write failure'); END
+            """)
+        for fields, code in (
+            ({"provider_id": "openai", "reasoning_effort": "max"}, "missing_credential"),
+            ({"model": "unknown-model", "reasoning_effort": "max"}, "model_unavailable"),
+            ({"provider_id": 1, "model": "deepseek-v4-pro"}, "invalid_request"),
+            ({"model": "deepseek-v4-pro", "reasoning_effort": "max"}, "runtime_update_failed"),
+        ):
+            assert set_runtime(ws, reply="session.runtime_error", **fields)["code"] == code
+            assert client.get(url, params=params(owner)).json() == original_row
+            assert (session.provider_id, session.model, session.reasoning_effort, session.api_key) == original
+
+        applied = set_runtime(ws, reasoning_effort="disabled")
+        assert applied["reasoning_effort"] == session.reasoning_effort == "disabled"
+        assert client.get(url, params=params(owner)).json() == original_row
+
+
+def test_replacement_auth_keeps_its_runtime_during_old_socket_write(chat, monkeypatch):
+    client, owner, *_ = chat
+    original, replacement = [conv(client, owner, model_id="deepseek-flash") for _ in range(2)]
+    write_started = Event()
+    auth_progress = Event()
+    finish_write = asyncio.Event()
+    update = conversation_service.update
+    acquire_lease = chat_ws.session_coordinator.acquire_lease
+
+    async def pause_runtime_write(*args, **kwargs):
+        write_started.set()
+        await finish_write.wait()
+        return await update(*args, **kwargs)
+
+    async def observe_auth_lease(*args, **kwargs):
+        auth_progress.set()
+        return await acquire_lease(*args, **kwargs)
+
+    url = f"/ws/chat?session_id={owner}"
+    with ExitStack() as sockets:
+        old_socket = sockets.enter_context(ExitStack())
+        old = auth(old_socket.enter_context(client.websocket_connect(url)), original)
+        new = sockets.enter_context(client.websocket_connect(url))
+        sockets.callback(client.portal.call, finish_write.set)
+        lock = chat_ws.sessions[owner].runtime_lock
+        acquire = lock.acquire
+
+        async def observe_lock_wait():
+            if lock.locked():
+                auth_progress.set()
+            return await acquire()
+
+        monkeypatch.setattr(lock, "acquire", observe_lock_wait)
+        monkeypatch.setattr(conversation_service, "update", pause_runtime_write)
+        monkeypatch.setattr(chat_ws.session_coordinator, "acquire_lease", observe_auth_lease)
+        old.send_json({
+            "type": "session.set_runtime", "request_id": "old-update",
+            "model": "deepseek-v4-pro", "reasoning_effort": "max",
+        })
+        assert write_started.wait(7)
+        new.send_json({
+            "type": "auth", "protocol_version": 2, "client": "desktop",
+            "conversation_id": replacement, "reasoning_effort": "low", "enable_tts": False,
+        })
+        # The replacement either waits on the lock or already applied its runtime at lease acquisition.
+        assert auth_progress.wait(7)
+        client.portal.call(finish_write.set)
+        receive(new, "session.ready", conversation_id=replacement)
+        old_socket.close()
+
+        current = set_runtime(new)
+        assert (current["model"], current["reasoning_effort"]) == ("deepseek-flash", "low")
+        original_row = client.get(f"/api/conversations/{original}", params=params(owner)).json()
+        replacement_row = client.get(f"/api/conversations/{replacement}", params=params(owner)).json()
+        assert (original_row["model_id"], replacement_row["model_id"]) == (
+            "deepseek-v4-pro", "deepseek-flash"
+        )
+
+
+@pytest.mark.parametrize("leave_conversation", [False, True], ids=["visible", "background"])
+def test_runtime_during_reply_rejects_provider_and_applies_model_to_next_turn(
+    chat, isolated_provider_credentials, leave_conversation
+):
+    client, owner, provider, *_ = chat
+    cid = conv(client, owner, model_id="deepseek-flash")
+    other = conv(client, owner, model_id="deepseek-flash")
+    first, second = map(provider.gate, ("変更前の質問", "変更後の質問"))
+    isolated_provider_credentials.set("deepseek", "old-stub")
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, cid, reasoning_effort="low")
+        submit(ws, "変更前の質問")
+        assert first.started.wait(5)
+        submit(ws, "変更後の質問", queued=True)
+        error = set_runtime(ws, reply="session.runtime_error", provider_id="custom")
+        assert error["code"] == "provider_busy"
+        assert chat_ws.sessions[owner].provider_id == "deepseek"
+        assert client.get(f"/api/conversations/{cid}", params=params(owner)).json()["provider_id"] == "deepseek"
+
+        isolated_provider_credentials.set("deepseek", "new-stub")
+        applied = set_runtime(ws, model="deepseek-v4-pro", reasoning_effort="xhigh")
+        assert (applied["model"], applied["reasoning_effort"], applied["effective"]) == (
+            "deepseek-v4-pro", "high", "next_turn"
+        )
+        if leave_conversation:
+            ws.send_json({"type": "conversation.switch", "conversation_id": other, "reasoning_effort": "low"})
+            receive(ws, "conversation.switched", conversation_id=other)
+        assert not second.started.is_set()
+        first.finish.set()
+        if leave_conversation:
+            receive(ws, "turn.history_saved", conversation_id=cid)
+        assert second.started.wait(5)
+        second.finish.set()
+        receive(ws, "turn.history_saved" if leave_conversation else "turn.completed", conversation_id=cid)
+
+    assert (first.model, first.key, first.reasoning_effort) == ("deepseek-flash", "old-stub", "low")
+    assert (second.model, second.key, second.reasoning_effort) == ("deepseek-v4-pro", "new-stub", "high")
+    assert provider.translator.await_args_list[0].args[1] == "old-stub"
+
+
+def test_config_update_effort_reaches_queued_turn_in_background(chat):
+    client, owner, provider, *_ = chat
+    original, other = [conv(client, owner, model_id="deepseek-v4-pro") for _ in range(2)]
+    first, second = map(provider.gate, ("実行中の質問", "待機中の質問"))
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, original, reasoning_effort="low")
+        submit(ws, "実行中の質問")
+        assert first.started.wait(5)
+        submit(ws, "待機中の質問", queued=True)
+        ws.send_json({"type": "config_update", "reasoning_effort": "max"})
+        receive(ws, "config_applied", reasoning_effort="max")
+        select(ws, other)
+
+        first.finish.set()
+        receive(ws, "turn.history_saved", conversation_id=original)
+        assert second.started.wait(5)
+        second.finish.set()
+        receive(ws, "turn.history_saved", conversation_id=original)
+
+    assert first.reasoning_effort == "low"
+    assert second.reasoning_effort == "max"
+
+
+def test_draft_runtime_is_materialized_on_first_send(chat):
+    client, owner, provider, *_ = chat
+    cid = conv(client, owner, model_id="deepseek-flash")
+    first = provider.gate("草稿の初回送信")
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, cid)
+        shift(ws, SG)
+        applied = set_runtime(ws, model="deepseek-v4-pro", reasoning_effort="xhigh")
+        assert (applied["model"], applied["reasoning_effort"], applied["effective"]) == (
+            "deepseek-v4-pro", "high", "immediate"
+        )
+        assert chat_ws.sessions[owner].conversation_id is None
+        assert client.get(f"/api/conversations/{cid}", params=params(owner)).json()["model_id"] == "deepseek-flash"
+
+        materialized = submit(ws, "草稿の初回送信")["conversation_id"]
+        assert materialized != cid
+        assert first.started.wait(5)
+        first.finish.set()
+        receive(ws, "turn.completed", conversation_id=materialized)
+        row = client.get(f"/api/conversations/{materialized}", params=params(owner)).json()
+        assert (row["provider_id"], row["model_id"]) == ("deepseek", "deepseek-v4-pro")
+        assert (first.model, first.reasoning_effort) == ("deepseek-v4-pro", "high")
+
+
+def test_switch_normalizes_reasoning_for_each_target_model(chat):
+    client, owner, *_ = chat
+    pro = conv(client, owner, model_id="deepseek-v4-pro")
+    flash = conv(client, owner, model_id="deepseek-flash")
+    beta_pro = conv(client, owner, BETA, model_id="deepseek-v4-pro")
+    client.portal.call(conversation_service.select, owner, BETA, beta_pro)
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, pro, reasoning_effort="max")
+        ws.send_json({"type": "conversation.switch", "conversation_id": flash, "reasoning_effort": "xhigh"})
+        applied = receive(ws, "conversation.switched", conversation_id=flash)[-1]
+        assert applied["reasoning_effort"] == chat_ws.sessions[owner].reasoning_effort == "high"
+
+        ws.send_json({
+            "type": "worldline.switch", "target_worldline": BETA,
+            "conversation_mode": "history", "reasoning_effort": None,
+        })
+        applied = receive(ws, "worldline.switched", conversation_id=beta_pro)[-1]
+        assert applied["reasoning_effort"] == chat_ws.sessions[owner].reasoning_effort == "low"
+
+
+def test_unauthenticated_ping_is_silent_and_runtime_error_is_correlated(chat):
+    client, owner, *_ = chat
+    cid = conv(client, owner)
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as ws:
+        ws.send_json({"type": "ping"})
+        error = set_runtime(ws, reply="session.runtime_error", model="deepseek-v4-pro")
+        assert error["code"] == "unauthenticated"
+        auth(ws, cid)
 
 
 def test_background_saves_reply_and_followups_without_audio(chat):
