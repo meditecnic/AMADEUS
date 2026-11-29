@@ -53,7 +53,7 @@ describe('dev mock data routes', () => {
     const mock = createMockRuntime();
     const reply = mock.rest(url('/api/data/export?kind=conversations&format=md&worldline=sg'), 'GET');
     expect(reply.headers).toMatchObject({ 'Content-Type': 'application/zip' });
-    expect(reply.headers?.['Content-Disposition']).toMatch(/^attachment; filename="amadeus-\d{8}T\d{6}Z-conversations-sg\.zip"$/);
+    expect(reply.headers?.['Content-Disposition']).toMatch(/^attachment; filename="amadeus-sg-conversations-\d{8}-\d{6}Z\.zip"$/);
     expect(Array.from(reply.raw!.slice(0, 4))).toEqual([0x50, 0x4b, 0x03, 0x04]);
     expect(mock.rest(url('/api/data/export?kind=memory&format=md'), 'GET').status).toBe(422);
   });

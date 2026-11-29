@@ -126,12 +126,14 @@ def test_existing_index_rows_reindexed_other_tables_unchanged_and_idempotent(leg
     assert snapshot(legacy_db) == after
 
 
-def test_model_failure_rolls_back_everything_then_next_start_completes(legacy_db, monkeypatch, caplog):
-    before = snapshot(legacy_db)
+def test_model_failure_preserves_index_then_next_start_completes(legacy_db, monkeypatch, caplog):
+    before = snapshot(legacy_db, exclude=('schema_meta',))
     original_keys = embedding_keys(legacy_db)
     fake_embedder(monkeypatch, fail_at=3)
     assert not storage._initialize_sync(str(legacy_db), storage.MEMORY_SCHEMA, 'memory')
-    assert snapshot(legacy_db) == before
+    assert snapshot(legacy_db, exclude=('schema_meta',)) == before
+    with connect(legacy_db) as db:
+        assert storage._embedding_metadata(db) == ('intfloat/multilingual-e5-small', '384')
     warning = next(record for record in caplog.records if record.name == 'app.db')
     assert warning.exc_info is None
     assert 'RuntimeError' in warning.getMessage()
@@ -142,10 +144,13 @@ def test_model_failure_rolls_back_everything_then_next_start_completes(legacy_db
 
 
 @pytest.mark.parametrize("embedder_available", [False, True])
-def test_old_vector_index_cannot_skip_v17_columns(legacy_db, monkeypatch, embedder_available):
+def test_old_vector_index_cannot_skip_schema_upgrades(legacy_db, monkeypatch, embedder_available):
     with connect(legacy_db) as db:
         for table, column in storage.MEMORY_V17_COLUMNS.items():
             db.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        db.execute("ALTER TABLE memory_topics DROP COLUMN user_retained")
+        db.execute("DROP TABLE memory_diaries")
+        db.execute("DROP TABLE conversation_erasure_requests")
 
     if embedder_available:
         texts = fake_embedder(monkeypatch)
@@ -165,7 +170,9 @@ def test_old_vector_index_cannot_skip_v17_columns(legacy_db, monkeypatch, embedd
         assert not storage._initialize_sync(str(legacy_db), storage.MEMORY_SCHEMA, "memory")
 
     with connect(legacy_db) as db:
-        assert storage._read_schema_version(db) == (17 if embedder_available else 11)
+        assert storage._read_schema_version(db) == storage.SCHEMA_VERSION
+        assert db.execute("SELECT user_retained FROM memory_topics").fetchall() == [(0,)]
+        assert db.execute("SELECT COUNT(*) FROM memory_diaries").fetchone() == (0,)
         for table, column in storage.MEMORY_V17_COLUMNS.items():
             columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
             assert column in columns

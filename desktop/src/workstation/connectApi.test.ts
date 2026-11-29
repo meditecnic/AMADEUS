@@ -15,10 +15,10 @@ describe('connecting a built-in in the development backend', () => {
     }, store, [])!;
 
     expect(connect('first')).toMatchObject({
-      status: 200, body: { model_id: 'glm-4.6', check: { ok: true, code: 'ok' } },
+      status: 200, body: { model_id: 'glm-5.2', check: { ok: true, code: 'ok' } },
     });
     expect(connect('replacement')).toMatchObject({
-      status: 200, body: { model_id: 'glm-4.6', check: { ok: false, code: 'not_checked' } },
+      status: 200, body: { model_id: 'glm-5.2', check: { ok: false, code: 'not_checked' } },
     });
   });
 });

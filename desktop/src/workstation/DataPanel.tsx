@@ -598,7 +598,7 @@ function ExportGroup({ relocated, onRelocating }: { relocated: boolean; onReloca
       <div className="ws2-m-foot">
         {note ? <p className={`ws2-m-note ${note.bad ? 'is-bad' : 'is-done'}`} role="status">{note.text}</p>
           : relocated ? <p className="ws2-m-note is-bad" role="status">数据已迁移，重启 AMADEUS 后才能导出。</p>
-            : <p className="ws2-m-note">{kind === 'memory' ? '导出为一个 zip 文件，里面是记忆的 JSON。' : '导出为一个 zip 文件，每个会话一份。'}</p>}
+            : <p className="ws2-m-note">{kind === 'memory' ? '导出为一个 zip 文件，里面是记忆的 JSON。' : '导出为一个 zip 文件，对话按世界线归档。'}</p>}
         <button type="button" className="ws2-m-btn" onClick={() => { void run(); }} disabled={busy || relocated}>{busy ? '导出中…' : '导出'}</button>
       </div>
     </section>

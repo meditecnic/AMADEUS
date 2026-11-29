@@ -144,8 +144,9 @@ class PreparedExport:
         self.conversation_id = conversation_id
         self.worldlines = ('sg', 'beta') if worldline == 'all' else (worldline,)
         self.created_at = datetime.now(timezone.utc)
-        scope = worldline + ('-conversation' if conversation_id else '')
-        self.filename = f'amadeus-{self.created_at.strftime("%Y%m%dT%H%M%SZ")}-{kind}-{scope}.zip'
+        scope = '-conversation' if conversation_id else ''
+        stamp = self.created_at.strftime('%Y%m%d-%H%M%SZ')
+        self.filename = f'amadeus-{worldline}-{kind}{scope}-{stamp}.zip'
         self.temp = tempfile.TemporaryDirectory(prefix='amadeus-export-')
         self.root = Path(self.temp.name)
 

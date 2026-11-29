@@ -38,10 +38,12 @@ type CallRecord = { url: string; method: string; body?: any; hasBody: boolean };
 
 let calls: CallRecord[];
 let locationHandler: ((url: string, method: string, body: any) => Promise<Response> | Response) | null;
+let exportDisposition: string | null;
 
 beforeEach(() => {
   calls = [];
   locationHandler = null;
+  exportDisposition = 'attachment; filename="amadeus-20261118-conversations-all.zip"';
   shellMock.inShell = false;
   shellMock.pickPath.mockReset().mockResolvedValue(null);
   shellMock.restartApp.mockReset().mockResolvedValue(undefined);
@@ -65,7 +67,7 @@ beforeEach(() => {
         status: 200,
         headers: {
           'Content-Type': 'application/zip',
-          'Content-Disposition': 'attachment; filename="amadeus-20261118-conversations-all.zip"',
+          ...(exportDisposition ? { 'Content-Disposition': exportDisposition } : {}),
         },
       });
     }
@@ -86,6 +88,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const mount = () => render(<div className="ws2"><DataPanel /></div>);
@@ -534,7 +537,31 @@ describe('DataPanel', () => {
     expect(within(exportSec).queryByRole('button', { name: '在文件夹中显示' })).toBeNull();
     expect(within(exportSec).queryByRole('alert')).toBeNull();
     expect(within(exportSec).queryByText(/没有导出来|已导出/)).toBeNull();
-    expect(within(exportSec).getByText('导出为一个 zip 文件，每个会话一份。')).toBeInTheDocument();
+    expect(within(exportSec).getByText('导出为一个 zip 文件，对话按世界线归档。')).toBeInTheDocument();
+  });
+
+  it('gives the native save dialog a worldline and second when the filename header is unavailable', async () => {
+    exportDisposition = null;
+    shellMock.inShell = true;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-29T07:35:08Z'));
+
+    mount();
+    const exportSec = within(screen.getByRole('region', { name: '导出' }));
+    const save = exportSec.getByRole('button', { name: '导出' });
+    const download = async (worldline: string, filename: string) => {
+      fireEvent.click(exportSec.getByRole('radio', { name: worldline }));
+      fireEvent.click(save);
+      await waitFor(() => expect(save).toBeEnabled());
+      expect(shellMock.saveFile).toHaveBeenLastCalledWith(
+        expect.objectContaining({ size: 4, type: 'application/zip' }),
+        filename,
+      );
+    };
+    await download('SG 线', 'amadeus-sg-conversations-20261129-073508Z.zip');
+    await download('β 线', 'amadeus-beta-conversations-20261129-073508Z.zip');
+    vi.setSystemTime(new Date('2026-11-29T07:35:09Z'));
+    await download('SG 线', 'amadeus-sg-conversations-20261129-073509Z.zip');
   });
 
   it('falls back to saveBlob download outside desktop shell without rendering revealInFolder', async () => {

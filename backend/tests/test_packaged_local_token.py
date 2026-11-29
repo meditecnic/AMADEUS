@@ -27,7 +27,7 @@ def entry(monkeypatch):
 
 
 @pytest.mark.parametrize('self_check', [False, True])
-@pytest.mark.parametrize('token', [None, ''])
+@pytest.mark.parametrize('token', [None, '', ' \t\r\n'])
 def test_packaged_entry_requires_token_before_configuration_or_app_import(entry, monkeypatch, capsys, token, self_check):
     if self_check:
         monkeypatch.setattr(entry.sys, 'argv', [str(ENTRY_PATH), '--self-check'])

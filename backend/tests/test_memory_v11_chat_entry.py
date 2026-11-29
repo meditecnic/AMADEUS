@@ -1040,7 +1040,7 @@ async def test_jina_upgrade_unavailable_keeps_chat_and_lexical_recall(tmp_path, 
     reset_initialization_cache()
     path = Path(storage._resolve_path(SG, "memory"))
     seed_legacy_embedding_db(path)
-    before = snapshot(path)
+    before = snapshot(path, exclude=("schema_meta",))
     adapter = EmbeddingAdapter()
 
     def broken_load(self):
@@ -1051,7 +1051,7 @@ async def test_jina_upgrade_unavailable_keeps_chat_and_lexical_recall(tmp_path, 
     monkeypatch.setattr(EmbeddingAdapter, "_load", broken_load)
     monkeypatch.setattr(memory_service, "embedder", adapter)
     await init_db()
-    assert snapshot(path) == before
+    assert snapshot(path, exclude=("schema_meta",)) == before
     assert (await storage.validate_schema())["ok"], "pending embedding upgrade must not gate chat readiness"
     result = await recall_stable_facts(
         scope=MemoryScope(session_id="session", worldline=SG, identity_mode="self"),

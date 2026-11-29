@@ -204,8 +204,8 @@ export function handleData(url: URL, method: string, body: Frame, store: DataSto
     const format = url.searchParams.get('format') ?? 'json';
     const worldline = url.searchParams.get('worldline') ?? 'all';
     if ((kind !== 'conversations' && kind !== 'memory') || (kind === 'memory' && format !== 'json')) return fail(422, 'invalid_export_scope');
-    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
-    const filename = `amadeus-${stamp}-${kind}-${worldline}.zip`;
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-');
+    const filename = `amadeus-${worldline}-${kind}-${stamp}Z.zip`;
     const note = `AMADEUS dev mock: a sample ${kind} export (${format}, ${worldline}). The real backend writes your data here.\n`;
     return {
       status: 200, body: null, delayMs: 700, raw: zip([{ name: `README.${format === 'md' ? 'md' : 'txt'}`, text: note }]),

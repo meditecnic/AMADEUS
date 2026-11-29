@@ -1451,12 +1451,14 @@ def _migrate_v16_to_v17(connection: sqlite3.Connection, kind: DatabaseKind) -> N
 
 
 def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str = "steins_gate") -> bool:
+    """Upgrade the database schema and report whether the embedding index is ready."""
     db_path = Path(path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=30.0)
     try:
         connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA foreign_keys=ON")
+        embeddings_ready = True
         current = _read_schema_version(connection)
         if current is not None and current > SCHEMA_VERSION:
             raise RuntimeError(f"unsupported {kind} schema version at {path}: {current}")
@@ -1501,13 +1503,8 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
             table = connection.execute(
                 "SELECT sql FROM sqlite_master WHERE name='stable_fact_version_embeddings'"
             ).fetchone()
-            if legacy or (current == 11 and table and "dimensions=384" in table[0]):
-                if not _migrate_v11_embeddings(connection):
-                    # Lexical retrieval still opens the archive while reindexing is deferred.
-                    with connection:
-                        connection.execute("BEGIN IMMEDIATE")
-                        _add_memory_v17_columns(connection)
-                    return False
+            if legacy or (table and "dimensions=384" in table[0]):
+                embeddings_ready = _migrate_v11_embeddings(connection)
         if current == 11:
             current = 12
         if current == 12:
@@ -1557,7 +1554,7 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
             "INSERT OR REPLACE INTO schema_meta(key,value) VALUES('schema_version',?)",
             (str(SCHEMA_VERSION),),
         )
-        if kind == "memory":
+        if kind == "memory" and embeddings_ready:
             model = connection.execute("SELECT value FROM schema_meta WHERE key='embedding_model'").fetchone()
             dimension = connection.execute("SELECT value FROM schema_meta WHERE key='embedding_dimension'").fetchone()
             if model and model[0] != EMBEDDING_MODEL:
@@ -1571,7 +1568,7 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
         connection.close()
     if kind == "memory":
         _initialize_vec0(path)
-    return True
+    return embeddings_ready
 
 
 def _run_migration_locked() -> None:
@@ -1901,7 +1898,7 @@ async def validate_schema() -> dict[str, object]:
                 if kind == "memory":
                     cur = await db.execute("SELECT value FROM schema_meta WHERE key='embedding_dimension'")
                     dim = await cur.fetchone()
-                    if row and int(row[0]) == 11 and dim and dim[0] == "384":
+                    if ok and dim and dim[0] == _LEGACY_EMBEDDING[1]:
                         cur = await db.execute("SELECT value FROM schema_meta WHERE key='embedding_model'")
                         model = await cur.fetchone()
                         ok = bool(model and model[0] == _LEGACY_EMBEDDING[0])

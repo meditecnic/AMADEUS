@@ -25,9 +25,9 @@ export function createProviderStore(): ProviderStore {
   return {
     rows: [
       ...structuredClone(fixtureProviders).map((row) => ({ ...row, source: 'builtin', configuration_version: null }) as Row),
-      builtin('glm', 'GLM', 'glm-4.6'),
-      builtin('openai', 'OpenAI', 'gpt-5.1'),
-      builtin('gemini', 'Gemini', 'gemini-3-pro'),
+      builtin('glm', 'GLM', 'glm-5.2'),
+      builtin('openai', 'OpenAI', 'gpt-5.6-luna'),
+      builtin('gemini', 'Gemini', 'gemini-3.6-flash'),
     ],
     refused: new Set(),
     versions: 0,
@@ -37,9 +37,8 @@ export function createProviderStore(): ProviderStore {
 /** A plausible list for the address, so the suggestion and the shelf have something to work with. */
 function modelsFor(row: Row): string[] {
   const url = String(row.base_url ?? '');
-  if (row.id === 'glm') return ['glm-4.6', 'glm-4.5-air', 'glm-4.5-flash', 'embedding-3'];
-  if (row.id === 'openai') return ['gpt-5.1', 'gpt-5.1-mini', 'gpt-4.1', 'text-embedding-3-large', 'whisper-1', 'tts-1'];
-  if (row.id === 'gemini') return ['gemini-3-pro', 'gemini-2.5-flash', 'text-embedding-004'];
+  if (row.id === 'glm' || row.id === 'openai') return [row.default_model];
+  if (row.id === 'gemini') return [row.default_model, 'gemini-3.5-flash'];
   if (/moonshot/.test(url)) return ['kimi-k2-turbo-preview', 'kimi-k2-0905-preview', 'kimi-latest', 'moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k'];
   if (/dashscope/.test(url)) return ['qwen-plus', 'qwen-max', 'qwen-turbo', 'qwen3-coder-plus', 'text-embedding-v4'];
   if (/siliconflow/.test(url)) return ['deepseek-ai/DeepSeek-V3.2', 'Qwen/Qwen3-235B-A22B', 'zai-org/GLM-4.6', 'moonshotai/Kimi-K2-Instruct', 'BAAI/bge-m3'];
