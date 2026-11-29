@@ -304,7 +304,7 @@ _register_compatible(
     provider_id="glm",
     display_name="GLM",
     base_url="https://open.bigmodel.cn/api/paas/v4",
-    default_model="glm-5.2",
+    default_model="glm-5.3",
     reasoning=True,
 )
 ensure_default_custom_singleton()
