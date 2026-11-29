@@ -553,7 +553,10 @@ describe('DataPanel', () => {
       fireEvent.click(exportSec.getByRole('radio', { name: worldline }));
       fireEvent.click(save);
       await waitFor(() => expect(save).toBeEnabled());
-      expect(shellMock.saveFile).toHaveBeenLastCalledWith(expect.any(Blob), filename);
+      expect(shellMock.saveFile).toHaveBeenLastCalledWith(
+        expect.objectContaining({ size: 4, type: 'application/zip' }),
+        filename,
+      );
     };
     await download('SG 线', 'amadeus-sg-conversations-20261129-073508Z.zip');
     await download('β 线', 'amadeus-beta-conversations-20261129-073508Z.zip');
