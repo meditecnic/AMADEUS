@@ -167,7 +167,7 @@ def test_export_and_usage_api_auth_validation_no_network_and_active_turn(app_cli
         response = app_client.get('/api/data/export', params=dict(kind='conversations', worldline='sg', conversation_id=cid))
     assert response.status_code == 200 and response.headers['content-type'] == 'application/zip'
     filename = response.headers['content-disposition']
-    assert datetime.now(timezone.utc).strftime('%Y%m%d') in filename and 'sg' in filename and 'unsafe' not in filename
+    assert datetime.now().strftime('%Y%m%d') in filename and 'sg' in filename and 'unsafe' not in filename
     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
         assert archive.namelist() == ['sg/conversations.json']
     assert app_client.get('/api/data/export?kind=memory&format=md').json() == {'detail': {'code': 'invalid_export_scope'}}
@@ -199,24 +199,42 @@ def test_cross_origin_export_exposes_download_filename(app_client):
 def test_export_filename_identifies_worldline_and_second(app_client, monkeypatch):
     from app.services import data_export
 
+    local_tz = timezone(timedelta(hours=-5))
     now = datetime(2026, 11, 29, 7, 35, 8, tzinfo=timezone.utc)
 
     class ExportClock(datetime):
         @classmethod
         def now(cls, tz=None):
-            return now.astimezone(tz)
+            target = now.astimezone(tz or local_tz)
+            return cls(
+                target.year,
+                target.month,
+                target.day,
+                target.hour,
+                target.minute,
+                target.second,
+                target.microsecond,
+                target.tzinfo,
+            )
+
+        def astimezone(self, tz=None):
+            return super().astimezone(tz or local_tz)
 
     monkeypatch.setattr(data_export, 'datetime', ExportClock)
 
-    def disposition(worldline):
+    def fetch(worldline):
         response = app_client.get('/api/data/export', params={'kind': 'conversations', 'worldline': worldline})
         assert response.status_code == 200
-        return response.headers['content-disposition']
+        return response
 
-    assert disposition('sg') == 'attachment; filename="amadeus-sg-conversations-20261129-073508Z.zip"'
-    assert disposition('beta') == 'attachment; filename="amadeus-beta-conversations-20261129-073508Z.zip"'
+    sg_response = fetch('sg')
+    assert sg_response.headers['content-disposition'] == 'attachment; filename="amadeus-sg-conversations-20261129-023508.zip"'
+    with zipfile.ZipFile(io.BytesIO(sg_response.content)) as archive:
+        payload = json.loads(archive.read('sg/conversations.json').decode('utf-8'))
+        assert payload['exported_at'] == '2026-11-29T07:35:08+00:00'
+    assert fetch('beta').headers['content-disposition'] == 'attachment; filename="amadeus-beta-conversations-20261129-023508.zip"'
     now += timedelta(seconds=1)
-    assert disposition('sg') == 'attachment; filename="amadeus-sg-conversations-20261129-073509Z.zip"'
+    assert fetch('sg').headers['content-disposition'] == 'attachment; filename="amadeus-sg-conversations-20261129-023509.zip"'
 
 
 def test_memory_both_identities_expired_history_and_no_old_versions(export_store):
