@@ -1105,8 +1105,16 @@ describe('Workstation data relocation restart lock across panels (Fix #6)', () =
       expect(onWorldlineChange).toHaveBeenCalledWith('beta');
       rerender(<Workstation worldline="beta" onWorldlineChange={onWorldlineChange} onLogout={vi.fn()} />);
 
-      // Reopen 06 用量 on β: SG conversation table must be gone, range must fall back to 本月, and zero 422 requests were sent.
-      fireEvent.click(within(nav).getByRole('button', { name: /用量/ }));
+      // Reopen 06 用量 on β after WorldlineShift's onCovered closes the menu:
+      // SG conversation table must be gone, range must fall back to 本月, and zero 422 requests were sent.
+      await waitFor(
+        () => expect(container.querySelector('.ws2-sysmenu')).toHaveAttribute('aria-hidden', 'true'),
+        { timeout: 3000 },
+      );
+      fireEvent.click(screen.getByRole('button', { name: '系统设置' }));
+      const reopenedNav = await screen.findByRole('navigation', { name: '系统菜单' });
+      expect(container.querySelector('.ws2-sysmenu')).toHaveClass('open');
+      fireEvent.click(within(reopenedNav).getByRole('button', { name: /用量/ }));
       await waitFor(() => expect(screen.getByText('all-month-model')).toBeInTheDocument());
       expect(screen.queryByText('sg-conv-model')).toBeNull();
       expect(container.querySelector('.ws2-usage-sum .amt')).toHaveTextContent('¥0.55');
