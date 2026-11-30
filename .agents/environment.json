@@ -1,0 +1,3 @@
+{
+  "install": "if [ ! -x backend/.venv/bin/python ]; then if command -v uv >/dev/null 2>&1; then uv venv --seed --python 3.11 backend/.venv; else python3.11 -m venv backend/.venv; fi; fi && backend/.venv/bin/python -m pip install --no-input --require-hashes -r backend/requirements-dev.lock && backend/.venv/bin/python -m pip install --no-input ruff==0.17.2 && npm --prefix desktop ci --no-audit --no-fund"
+}
