@@ -440,7 +440,7 @@ async def test_retry_after_first_candidate_send_does_not_reuse_stale_block(isola
 
 
 @pytest.mark.asyncio
-async def test_hundred_thousand_char_payload_is_explicit_not_untrimmed():
+async def test_oversized_current_turn_keeps_history_and_web_evidence_without_memory():
     from app.services.llm_interface import build_stream_messages
     from app.services.turn_tool_orchestrator import prepare_second_round_payload
 

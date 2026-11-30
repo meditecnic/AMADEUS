@@ -48,7 +48,7 @@ REQUIRED_CHECK_NODES = {
     "revalidate_during_recall_await": "test_await_boundary_snapshot_change_voids_second_round_adapter",
     "revalidate_retry_after_first_send": "test_second_round_retry_adapter_requests_drop_stale_block",
     "total_input_budget_envelope": "test_adapter_envelope_counts_persona_history_experience_web_memory",
-    "total_input_budget_100k": "test_hundred_thousand_chars_rejected_before_adapter_send",
+    "total_input_budget_100k": "test_adapter_sends_oversized_turn_once_with_web_evidence_and_without_memory",
     "web_data_boundary_adapter_payload": "test_web_injection_is_json_string_in_adapter_payload",
     "stats_capacity_omit": "test_apply_batch_capacity_stats_12_generated_8_sent",
     "stats_token_budget_omit": "test_apply_batch_token_budget_omit_is_independent",
@@ -586,7 +586,7 @@ async def test_adapter_envelope_counts_persona_history_experience_web_memory():
 
 
 @pytest.mark.asyncio
-async def test_hundred_thousand_chars_rejected_before_adapter_send():
+async def test_adapter_sends_oversized_turn_once_with_web_evidence_and_without_memory():
     result = RecallResult(
         status="ok",
         records={"m1": "猫"},
