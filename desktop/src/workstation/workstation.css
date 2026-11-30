@@ -640,19 +640,25 @@
 .ws2 .ws2-model { min-width: 0; margin: 0; padding: 0; border: 0; background: none; }
 .ws2 .ws2-model .provider-controls { display: flex; align-items: center; gap: 2px; min-width: 0; flex-wrap: nowrap; background: none; border: 0; padding: 0; }
 .ws2 .ws2-model .salieri-select-trigger {
-  height: 28px; max-width: 180px; padding: 0 9px; border-radius: 0; border: 0 !important; background: none !important; box-shadow: none !important;
-  font-family: var(--ws-sans); font-size: 12.5px; color: var(--ws-ink-2); gap: 6px;
+  height: 28px; width: 100%; max-width: none; padding: 0 9px; border-radius: 0; border: 0 !important; background: none !important; box-shadow: none !important;
+  font-family: var(--ws-sans); font-size: 12.5px; color: var(--ws-ink-2); gap: 6px; justify-content: space-between; overflow: hidden;
 }
 .ws2 .ws2-model .salieri-select-trigger:hover:not(:disabled) { color: var(--ws-ink); background: rgba(255, 255, 255, .05) !important; }
-.ws2 .ws2-model .salieri-select-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws2 .ws2-model .provider-discovery-status, .ws2 .ws2-model .reasoning-unavailable { font-size: 11px; color: var(--ws-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 140px; }
-/* The composer row is narrow: a non-actionable "no thinking control" note yields its space to the model name. */
-.ws2 .ws2-model .reasoning-unavailable { display: none; }
-.ws2 .ws2-model .provider-discovery-status { max-width: 84px; flex: 0 1 auto; }
-.ws2 .ws2-model .ws2-picker { flex: 0 1 auto; min-width: 0; }
-.ws2 .ws2-model .ws2-picker-trigger { width: 100%; max-width: 240px; min-width: 0; overflow: hidden; font-family: var(--ws-sans); font-size: 12.5px; font-weight: 400; background: none; border: 0; box-shadow: none; }
-.ws2 .ws2-model .ws2-picker-trigger .name { min-width: 0; font-weight: 400; color: var(--ws-ink); }
-.ws2 .ws2-model .provider-discovery-status { flex-shrink: 0; }
+.ws2 .ws2-model .salieri-select-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws2 .ws2-model .provider-discovery-status { font-size: 11px; color: var(--ws-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 84px; flex: 0 0 auto; }
+/* Reserve fixed slots for both the model trigger and the thinking control so switching between short/long model names
+ * or thinking/non-thinking models never shifts adjacent controls horizontally. */
+.ws2 .ws2-model .reasoning-compact { flex: none; width: 140px; min-width: 140px; }
+.ws2 .ws2-model .reasoning-unavailable {
+  display: inline-block; flex: none; width: 140px; min-width: 140px; height: 28px; box-sizing: border-box;
+  overflow: hidden; white-space: nowrap; visibility: hidden; pointer-events: none;
+}
+.ws2 .ws2-model .ws2-picker { flex: 0 1 196px; width: 196px; min-width: 80px; }
+.ws2 .ws2-model .ws2-picker-trigger {
+  width: 100%; max-width: 100%; min-width: 0; justify-content: space-between; overflow: hidden;
+  font-family: var(--ws-sans); font-size: 12.5px; font-weight: 400; background: none; border: 0; box-shadow: none;
+}
+.ws2 .ws2-model .ws2-picker-trigger .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--ws-ink); }
 /* In the composer only exceptions speak: healthy catalog and loading states stay quiet (no layout shift). */
 .ws2 .ws2-model .provider-discovery-status:is([data-status='loading'], [data-status='live'], [data-status='cache'], [data-status='id_only']) { display: none; }
 .ws2 .ws2-model .provider-discovery-status[data-status^='failed'] { color: var(--ws-bad); }
@@ -664,25 +670,19 @@
 .ws2 .ws2-model .provider-credential-btn { padding: 0 6px; font-size: 11.5px; letter-spacing: .08em; color: var(--ws-danger-ink); box-shadow: none;
   text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--ws-danger-ink) 45%, transparent); text-underline-offset: 4px; }
 .ws2 .ws2-model .provider-credential-btn:is(:hover, :focus-visible) { outline: none; text-decoration-color: var(--ws-danger-ink); }
-/* Composer row: every control shows its full label on one line — no wrapping, no ellipses.
- * The "缺少凭据" note is dropped because the 「需要凭据」 action already says it. */
-.ws2 .ws2-model .provider-controls > * { flex: none; white-space: nowrap; }
-.ws2 .ws2-model .salieri-select-trigger { max-width: none; }
-.ws2 .ws2-model .salieri-select-value { overflow: visible; text-overflow: clip; }
-.ws2 .ws2-model .ws2-picker, .ws2 .ws2-model .ws2-picker-trigger { max-width: none; width: auto; overflow: visible; }
+/* The "缺少凭据" note is dropped because the 「填写密钥」 action already says it. */
+.ws2 .ws2-model .provider-controls > * { white-space: nowrap; }
 .ws2 .ws2-model .provider-discovery-status[data-status='credential_missing'] { display: none; }
 .ws2 .ws2-model .provider-credential-btn, .ws2 .ws2-model .provider-action-btn { white-space: nowrap; flex: none; }
-.ws2 .ws2-model .provider-list-error { display: inline-flex; align-items: center; gap: 6px; color: var(--ws-ink-3); font-size: 12px; }
+.ws2 .ws2-model .provider-list-error { display: inline-flex; align-items: center; gap: 6px; color: var(--ws-ink-3); font-size: 12px; flex: none; }
 .ws2 .ws2-model .provider-list-retry { height: 26px; padding: 0 6px; border: 1px solid var(--ws-line); background: none; color: var(--ws-ink-2); font: inherit; white-space: nowrap; }
 .ws2 .ws2-model .provider-list-retry:focus-visible { outline: 1px solid var(--ws-accent); outline-offset: 2px; }
-.ws2 .ws2-model .provider-controls:has(.provider-list-error) .ws2-picker { flex: 0 1 auto; }
-.ws2 .ws2-model .provider-controls:has(.provider-list-error) .ws2-picker-trigger { width: 100%; overflow: hidden; }
-.ws2 .ws2-model .provider-controls:has(.provider-list-error) .ws2-picker-trigger .name { overflow: hidden; text-overflow: ellipsis; }
 @container (max-width: 640px) {
   .ws2 .ws2-model .provider-list-error-label { display: none; }
 }
 @container (max-width: 500px) {
   .ws2 .ws2-model .provider-action-btn { display: none; }
+  .ws2 .ws2-model .reasoning-compact, .ws2 .ws2-model .reasoning-unavailable { width: 120px; min-width: 120px; }
 }
 
 /* ---------- stage ---------- */
@@ -932,7 +932,7 @@
 .ws2 .ws2-picker-group .ws2-pmark svg { width: 10px; height: 10px; }
 .ws2 .ws2-picker-sources button { align-items: center; }
 .ws2 .ws2-picker-sources .needs-key small { font-family: var(--ws-sans); color: var(--ws-bad); }
-.ws2 .ws2-picker-sources .is-locked { opacity: .68; }
+.ws2 .ws2-picker-sources .is-locked { opacity: .68; cursor: default; }
 .ws2 .ws2-picker-sources .is-locked small { font-family: var(--ws-sans); color: var(--ws-ink-3); }
 
 

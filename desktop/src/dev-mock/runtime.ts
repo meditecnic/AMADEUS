@@ -72,6 +72,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
   const clients = new Map<string, {
     memory: ReturnType<typeof createMemoryStore>;
     conversations: Map<string, Conversation[]>;
+    selectedConversations: Map<string, string>;
     search: typeof searchSettings;
     data: ReturnType<typeof createDataStore>;
     providers: ReturnType<typeof createProviderStore>;
@@ -89,6 +90,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       current = {
         memory: createMemoryStore(scenarios[name].memory),
         conversations: new Map(),
+        selectedConversations: new Map(),
         search: structuredClone(searchSettings),
         providers: createProviderStore(),
         assetPack: createAssetPackStore(options.assetPackMovable ?? true),
@@ -338,6 +340,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       lanes.clear();
     };
     const currentRows = () => conversations(name, client, session, worldline);
+    const selectionKey = (wl: string) => JSON.stringify([session, wl]);
     const providerRowFor = (providerId: string) => state(name, client).providers.rows.find(row => row.id === providerId);
     const catalogEntryFor = (providerId: string, modelId: string) => {
       if (providerId === 'deepseek') {
@@ -382,10 +385,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     const scope = (turn: MockTurn) => ({
       conversation_id: turn.conversation.id, turn_id: turn.id, generation: turn.generation,
     });
-    const active = () => {
-      const turn = lanes.get(worldline)?.[0];
-      return turn?.generation !== undefined && turn.conversation.id === conversationId ? turn : undefined;
-    };
+    const active = () => (lanes.get(worldline) ?? []).find(
+      turn => turn.generation !== undefined && turn.conversation.id === conversationId,
+    );
     const hide = () => {
       const turn = active();
       if (turn && !turn.hidden) {
@@ -489,6 +491,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           emit({ type: 'error', message: '会话不存在。', recoverable: false });
           return;
         }
+        if (conversationId) state(name, client).selectedConversations.set(selectionKey(worldline), conversationId);
         authPending = true;
         const ready = () => {
           authPending = false;
@@ -599,6 +602,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         } else {
           hide();
           conversationId = target.id;
+          state(name, client).selectedConversations.set(selectionKey(worldline), target.id);
           selectedProviderId = target.provider_id;
           selectedModel = target.model_id;
           const requestedEffort = 'reasoning_effort' in frame
@@ -628,6 +632,14 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
             hide();
             worldline = target;
             conversationId = null;
+            const targetSelectedId = state(name, client).selectedConversations.get(selectionKey(worldline));
+            const targetSelected = targetSelectedId
+              ? currentRows().find(row => row.id === targetSelectedId)
+              : undefined;
+            if (targetSelected) {
+              selectedProviderId = targetSelected.provider_id;
+              selectedModel = targetSelected.model_id;
+            }
             const effectiveEffort = normalizeReasoningEffort(selectedProviderId, selectedModel, requestedEffort);
             if (hasExplicitEffort) selectedReasoningEffort = effectiveEffort;
             emit({
@@ -635,6 +647,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
               request_id: frame.request_id,
               worldline,
               generation: ++generation,
+              provider_id: selectedProviderId,
+              model: selectedModel,
               reasoning_effort: effectiveEffort,
             });
           }

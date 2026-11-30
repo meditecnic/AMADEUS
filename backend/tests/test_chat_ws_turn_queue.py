@@ -391,6 +391,31 @@ def test_switch_normalizes_reasoning_for_each_target_model(chat):
         })
         applied = receive(ws, "worldline.switched", conversation_id=beta_pro)[-1]
         assert applied["reasoning_effort"] == chat_ws.sessions[owner].reasoning_effort == "low"
+        assert (applied["provider_id"], applied["model"]) == ("deepseek", "deepseek-v4-pro")
+
+
+def test_worldline_switch_draft_reports_target_selected_runtime(chat):
+    client, owner, *_ = chat
+    sg_flash = conv(client, owner, SG, provider_id="deepseek", model_id="deepseek-flash")
+    beta_custom = conv(client, owner, BETA, provider_id="custom", model_id="local-beta-model")
+    client.portal.call(conversation_service.select, owner, BETA, beta_custom)
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, sg_flash, reasoning_effort="low")
+        ws.send_json({
+            "type": "worldline.switch",
+            "request_id": "wl-draft-1",
+            "target_worldline": BETA,
+            "conversation_mode": "draft",
+            "reasoning_effort": None,
+        })
+        applied = receive(ws, "worldline.switched", request_id="wl-draft-1")[-1]
+        assert applied["worldline"] == BETA
+        assert applied["conversation_mode"] == "draft"
+        assert applied["conversation_id"] is None
+        assert (applied["provider_id"], applied["model"]) == ("custom", "local-beta-model")
+        assert (chat_ws.sessions[owner].provider_id, chat_ws.sessions[owner].model) == (
+            "custom", "local-beta-model"
+        )
 
 
 def test_unauthenticated_ping_is_silent_and_runtime_error_is_correlated(chat):

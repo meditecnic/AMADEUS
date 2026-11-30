@@ -570,9 +570,29 @@ describe('dev mock protocol v2', () => {
     expect(frames.at(-1)).toMatchObject({ type: 'session.runtime_updated', request_id: 'r3', effective: 'immediate' });
 
     socket.receive({ type: 'chat.send', content: 'start active reply' });
-    // Provider change mid-reply is rejected with provider_busy.
+    // Provider change mid-reply is rejected with provider_busy for the active conversation...
     socket.receive({ type: 'session.set_runtime', request_id: 'r4', provider_id: customId });
     expect(frames.at(-1)).toMatchObject({ type: 'session.runtime_error', request_id: 'r4', code: 'provider_busy' });
+
+    // ...but switching to a second conversation on the same socket allows immediate provider switching there.
+    const listDuringTurn = mock.rest(url(`/api/conversations${q}`), 'GET').body as Array<{ id: string }>;
+    const runningConvId = listDuringTurn[0].id;
+    const otherConvId = listDuringTurn[1].id;
+    socket.receive({ type: 'conversation.switch', request_id: 'cs-other', conversation_id: otherConvId, reasoning_effort: null });
+    expect(frames.at(-1)).toMatchObject({ type: 'conversation.switched', request_id: 'cs-other', conversation_id: otherConvId });
+    socket.receive({ type: 'session.set_runtime', request_id: 'r4-other', provider_id: customId });
+    expect(frames.at(-1)).toMatchObject({
+      type: 'session.runtime_updated',
+      request_id: 'r4-other',
+      provider_id: customId,
+      model: 'qwen3:8b',
+      effective: 'immediate',
+    });
+    // Returning to the running conversation restores the per-conversation provider lock.
+    socket.receive({ type: 'conversation.switch', request_id: 'cs-back', conversation_id: runningConvId, reasoning_effort: null });
+    expect(frames.at(-1)).toMatchObject({ type: 'conversation.switched', request_id: 'cs-back', conversation_id: runningConvId });
+    socket.receive({ type: 'session.set_runtime', request_id: 'r4-back', provider_id: customId });
+    expect(frames.at(-1)).toMatchObject({ type: 'session.runtime_error', request_id: 'r4-back', code: 'provider_busy' });
 
     // Model and thinking changes mid-reply succeed with effective: 'next_turn'.
     socket.receive({ type: 'session.set_runtime', request_id: 'r5', model: 'mock-research-01', reasoning_effort: null });
@@ -589,7 +609,20 @@ describe('dev mock protocol v2', () => {
     const list = mock.rest(url(`/api/conversations${q}`), 'GET').body as Array<{ id: string; provider_id: string; model_id: string }>;
     expect(list[0]).toMatchObject({ provider_id: 'deepseek', model_id: 'mock-research-01' });
 
-    // conversation.switch and worldline.switch return reasoning_effort.
+    // Prepare a beta conversation on customId, select it, switch back to SG, then shift to beta:
+    // worldline.switched must report beta's selected runtime (customId / qwen3:8b), not SG's.
+    const betaCreated = mock.rest(url('/api/conversations?scenario=workstation-long'), 'POST', {
+      session_id: 'test-session',
+      worldline: 'beta',
+      provider_id: customId,
+      model_id: 'qwen3:8b',
+    });
+    const betaConvId = (betaCreated.body as { id: string }).id;
+    socket.receive({ type: 'worldline.switch', request_id: 'ws-setup-beta', target_worldline: 'beta', reasoning_effort: null });
+    vi.runAllTimers();
+    socket.receive({ type: 'conversation.switch', request_id: 'cs-beta', conversation_id: betaConvId, reasoning_effort: null });
+    socket.receive({ type: 'worldline.switch', request_id: 'ws-setup-sg', target_worldline: 'steins_gate', reasoning_effort: null });
+    vi.runAllTimers();
     socket.receive({ type: 'conversation.switch', request_id: 'cs1', conversation_id: list[0].id, reasoning_effort: null });
     expect(frames.at(-1)).toMatchObject({
       type: 'conversation.switched',
@@ -602,6 +635,8 @@ describe('dev mock protocol v2', () => {
       type: 'worldline.switched',
       request_id: 'ws1',
       worldline: 'beta',
+      provider_id: customId,
+      model: 'qwen3:8b',
       reasoning_effort: null,
     });
     socket.close();

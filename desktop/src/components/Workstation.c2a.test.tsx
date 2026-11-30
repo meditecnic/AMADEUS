@@ -142,6 +142,7 @@ class FakeWebSocket {
   static autoRuntime = true;
   static runtimeHandler: ((ws: FakeWebSocket, frame: Frame) => void) | null = null;
   static switchReasoningEffort: string | null | undefined = undefined;
+  static worldlineSwitchTarget: { providerId: string; model: string; reasoningEffort?: string | null } | null = null;
   readyState = 0;
   sent: Frame[] = [];
   conversationId: string | null = null;
@@ -222,14 +223,24 @@ class FakeWebSocket {
     if (frame.type === 'worldline.switch') {
       this.worldline = frame.target_worldline;
       this.conversationId = null;
-      const ackEffort = FakeWebSocket.switchReasoningEffort !== undefined
-        ? FakeWebSocket.switchReasoningEffort
-        : (frame.reasoning_effort ?? 'high');
+      const target = FakeWebSocket.worldlineSwitchTarget;
+      if (target) {
+        this.providerId = target.providerId;
+        this.model = target.model;
+      }
+      const ackEffort = target && 'reasoningEffort' in target
+        ? target.reasoningEffort
+        : FakeWebSocket.switchReasoningEffort !== undefined
+          ? FakeWebSocket.switchReasoningEffort
+          : (frame.reasoning_effort ?? (this.providerId === 'local' ? 'medium' : 'high'));
+      this.reasoningEffort = ackEffort ?? null;
       queueMicrotask(() => this.emit({
         type: 'worldline.switched',
         request_id: frame.request_id,
         worldline: frame.target_worldline,
         generation: 3,
+        provider_id: this.providerId,
+        model: this.model,
         reasoning_effort: ackEffort,
       }));
       return;
@@ -289,6 +300,7 @@ class FakeWebSocket {
 let rows: ConvRow[];
 let fetchLog: Array<{ method: string; url: string; body?: Record<string, unknown> }>;
 let patchFail: boolean;
+let patchHandler: ((id: string, body: Record<string, unknown> | undefined) => Promise<Response> | Response) | null;
 let postCount: number;
 
 const makeRow = (id: string, title: string, extra: Partial<ConvRow> = {}): ConvRow => ({
@@ -333,6 +345,7 @@ beforeEach(() => {
   FakeWebSocket.autoRuntime = true;
   FakeWebSocket.runtimeHandler = null;
   FakeWebSocket.switchReasoningEffort = undefined;
+  FakeWebSocket.worldlineSwitchTarget = null;
 
   rows = [
     makeRow('conv-a', '会话 A', { model_id: 'deepseek-flash' }),
@@ -340,6 +353,7 @@ beforeEach(() => {
   ];
   fetchLog = [];
   patchFail = false;
+  patchHandler = null;
   postCount = 0;
 
   vi.stubGlobal('WebSocket', FakeWebSocket);
@@ -435,9 +449,18 @@ beforeEach(() => {
       return json([]);
     }
     if (url.startsWith('/api/conversations/') && method === 'PATCH') {
-      if (patchFail) return json({ detail: 'boom' }, 500);
       const id = url.split('/')[3].split('?')[0];
-      rows = rows.map((r) => (r.id === id ? { ...r, ...(body as Partial<ConvRow>) } : r));
+      if (patchHandler) return patchHandler(id, body);
+      if (patchFail) return json({ detail: 'boom' }, 500);
+      const patch = { ...(body as Partial<ConvRow>) };
+      if (patch.provider_id && !patch.model_id) {
+        patch.model_id = patch.provider_id === 'local'
+          ? 'local-default'
+          : patch.provider_id === 'openai'
+            ? 'gpt-5.6'
+            : 'deepseek-flash';
+      }
+      rows = rows.map((r) => (r.id === id ? { ...r, ...patch } : r));
       return json(rows.find((r) => r.id === id));
     }
     if (url === '/api/search/settings') {
@@ -534,7 +557,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('推理强度 · MEDIUM');
   });
 
-  it('item 2: mid-reply rejects provider switch with provider_busy while model and thinking switch succeed for next_turn', async () => {
+  it('item 2: mid-reply disables other providers in picker, handles racing provider_busy, and keeps accurate next_turn notice across double switch', async () => {
     await mountReady();
     await openHistory('conv-a');
     const socket = latest();
@@ -545,12 +568,18 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     });
     await flush(20);
 
-    // Mid-reply provider switch -> provider_busy error, original provider kept.
+    // Mid-reply provider buttons in ModelPicker are directly disabled (no doomed set_runtime sent).
+    const sentBeforeLockedClick = socket.sent.length;
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    fireEvent.click(screen.getByRole('button', { name: /Local/ }));
+    const localBtn = screen.getByRole('button', { name: /Local/ });
+    expect(localBtn).toBeDisabled();
+    expect(localBtn).toHaveTextContent('回复中暂不可切换');
+    fireEvent.click(localBtn);
     await flush(50);
-    expect(screen.getByRole('alert')).toHaveTextContent('当前正在回复，暂时不能切换服务商');
+    expect(socket.sent.slice(sentBeforeLockedClick).filter((f) => f.type === 'session.set_runtime')).toHaveLength(0);
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Flash');
+    // Close picker before switching thinking effort.
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
 
     // Mid-reply thinking switch -> next_turn notice.
     fireEvent.click(screen.getByRole('button', { name: '推理强度' }));
@@ -559,11 +588,17 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     expect(screen.getByText(/下一轮生效：思考档 LOW/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('推理强度 · LOW');
 
-    // Mid-reply model switch -> next_turn notice referencing original & new model.
+    // Mid-reply double model switch Flash -> Pro -> Flash: notice never falsely claims "本轮仍用 DeepSeek Pro".
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     fireEvent.click(screen.getByRole('option', { name: 'DeepSeek Pro' }));
     await flush(50);
-    expect(screen.getByText(/下一轮生效：DeepSeek Pro（本轮仍用 DeepSeek Flash）/)).toBeInTheDocument();
+    expect(screen.getByText('下一轮生效：DeepSeek Pro（本轮仍用原配置）')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek Flash' }));
+    await flush(50);
+    expect(screen.getByText('下一轮生效：DeepSeek Flash（本轮仍用原配置）')).toBeInTheDocument();
+    expect(screen.queryByText(/本轮仍用 DeepSeek Pro/)).toBeNull();
 
     // Completing the turn clears the next_turn notice.
     act(() => {
@@ -572,9 +607,25 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     });
     await flush(50);
     expect(screen.queryByText(/下一轮生效/)).toBeNull();
+
+    // Racing provider_busy from backend (clicked right as a turn started on server) still surfaces busy notice and keeps provider.
+    FakeWebSocket.runtimeHandler = (ws, frame) => {
+      queueMicrotask(() => ws.emit({
+        type: 'session.runtime_error',
+        request_id: frame.request_id,
+        code: 'provider_busy',
+        message: '请等当前回复结束后再切换供应商。',
+      }));
+    };
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('button', { name: /Local/ }));
+    await flush(50);
+    expect(screen.getByRole('alert')).toHaveTextContent('当前正在回复，暂时不能切换服务商');
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Flash');
   });
 
-  it('item 2: treats pending session.set_runtime on socket close (4409) as failed, preserves selection, and resyncs from server truth on reconnect', async () => {
+  it('item 2 (A1): treats pending session.set_runtime on socket close (4409) as failed, preserves selection, and reconnect auth carries server model and reasoning_effort', async () => {
+    localStorage.setItem('amadeus_pc_reasoning_effort_local_local-default', 'low');
     await mountReady();
     await openHistory('conv-a');
     const firstSocket = latest();
@@ -585,7 +636,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     await flush(20);
     expect(firstSocket.sent.at(-1)).toMatchObject({ type: 'session.set_runtime', model: 'deepseek-pro' });
 
-    // Server already committed deepseek-pro before dropping/replacing the socket with 4409 (no ACK reached client).
+    // Server already committed deepseek-pro before closing socket with 4409 (no ACK reached client).
     rows = rows.map((r) => (r.id === 'conv-a' ? { ...r, model_id: 'deepseek-pro' } : r));
     act(() => {
       firstSocket.close(4409);
@@ -596,14 +647,50 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Flash');
     expect(screen.getByRole('alert')).toHaveTextContent('切换途中连接断开，已保留原配置');
 
-    // User clicks reconnect -> on session.ready, Workstation fetches /api/conversations and aligns to server truth (DeepSeek Pro).
+    // User clicks reconnect -> syncs from server truth first so the new socket's auth frame itself carries deepseek-pro & null effort.
     fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
-    await flush(20);
+    await flush(50);
+    const secondSocket = latest();
+    expect(secondSocket).not.toBe(firstSocket);
     await act(async () => {
-      latest().open();
+      secondSocket.open();
     });
     await flush(50);
+    expect(secondSocket.sent.find((f) => f.type === 'auth')).toMatchObject({
+      type: 'auth',
+      conversation_id: 'conv-a',
+      provider_id: 'deepseek',
+      model: 'deepseek-pro',
+      reasoning_effort: null,
+    });
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Pro');
+
+    // Repeat 4409 on a thinking-capable target (Local Default, stored effort 'low'): new auth carries provider, model, AND stored effort.
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('button', { name: /Local/ }));
+    await flush(20);
+    rows = rows.map((r) => (r.id === 'conv-a' ? { ...r, provider_id: 'local', model_id: 'local-default' } : r));
+    act(() => {
+      secondSocket.close(4409);
+    });
+    await flush(50);
+    fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
+    await flush(50);
+    const thirdSocket = latest();
+    expect(thirdSocket).not.toBe(secondSocket);
+    await act(async () => {
+      thirdSocket.open();
+    });
+    await flush(50);
+    expect(thirdSocket.sent.find((f) => f.type === 'auth')).toMatchObject({
+      type: 'auth',
+      conversation_id: 'conv-a',
+      provider_id: 'local',
+      model: 'local-default',
+      reasoning_effort: 'low',
+    });
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('Local Default');
+    expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('推理强度 · LOW');
   });
 
   it('item 2: uses PATCH+reconnect when sessionState is rejected, and PATCH without reconnect when socket is closed', async () => {
@@ -624,13 +711,22 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     expect(FakeWebSocket.instances).toHaveLength(countAfterFirst);
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Pro');
 
-    // 2. Rejected session (unauthenticated auth error) -> fallback PATCH + reconnect().
-    FakeWebSocket.autoReady = false;
+    // 2. Rejected session (OPEN socket receiving error before session.ready) -> fallback PATCH + reconnect().
     await openHistory('conv-b');
+    const convBSocket = latest();
+    await act(async () => {
+      convBSocket.open();
+    });
+    await flush(50);
+
+    FakeWebSocket.autoReady = false;
+    act(() => {
+      convBSocket.close(1006);
+    });
+    await flush(1_100);
     const authSocket = latest();
     act(() => {
-      authSocket.readyState = FakeWebSocket.OPEN;
-      authSocket.onopen?.();
+      authSocket.open();
       authSocket.emit({ type: 'error', code: 'model_unavailable', recoverable: false, message: '模型不可用' });
     });
     await flush(50);
@@ -641,6 +737,18 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     await flush(50);
     expect(fetchLog.filter((f) => f.method === 'PATCH')).toHaveLength(1);
     expect(FakeWebSocket.instances).toHaveLength(countBeforeRejected + 1);
+    const recoveredSocket = latest();
+    await act(async () => {
+      recoveredSocket.open();
+    });
+    await flush(20);
+    expect(recoveredSocket.sent.find((f) => f.type === 'auth')).toMatchObject({
+      type: 'auth',
+      conversation_id: 'conv-b',
+      provider_id: 'deepseek',
+      model: 'deepseek-flash',
+      reasoning_effort: 'high',
+    });
   });
 
   it('item 2: conversation.switch sends stored reasoning_effort and syncs UI to ACK reasoning_effort', async () => {
@@ -887,5 +995,372 @@ describe('[400] v0.1.1 C2a: per-conversation drafts (B04) and pin rollback (B06)
     await flush(50);
     expect(within(rowA()).getByLabelText('已置顶')).toBeInTheDocument();
     expect(screen.getByTestId('message-action-toast')).toHaveTextContent('取消置顶「会话 A」失败，已恢复原状态');
+  });
+});
+
+describe('[411] rework 1: runtime/connection alignment, worldline effort, pin serialization, and SendKey guards', () => {
+  it('A1 (1006 auto-reconnect): aligns live socket via session.set_runtime when server committed before drop and reconnect auth sent old model', async () => {
+    localStorage.setItem('amadeus_pc_reasoning_effort_local_local-default', 'low');
+    await mountReady();
+    await openHistory('conv-a');
+    const firstSocket = latest();
+    FakeWebSocket.autoRuntime = false;
+
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('button', { name: /Local/ }));
+    await flush(20);
+    rows = rows.map((r) => (r.id === 'conv-a' ? { ...r, provider_id: 'local', model_id: 'local-default' } : r));
+
+    // Unexpected 1006 drop triggers automatic reconnect after 1000ms.
+    act(() => {
+      firstSocket.close(1006);
+    });
+    await flush(1_100);
+    const secondSocket = latest();
+    expect(secondSocket).not.toBe(firstSocket);
+
+    FakeWebSocket.autoRuntime = true;
+    await act(async () => {
+      secondSocket.open();
+    });
+    await flush(50);
+
+    // Even though auto-reconnect auth went out with the old model, onSessionReady reconciles the live socket via session.set_runtime.
+    const reconcileFrame = secondSocket.sent.find((f) => f.type === 'session.set_runtime');
+    expect(reconcileFrame).toMatchObject({
+      type: 'session.set_runtime',
+      provider_id: 'local',
+      model: 'local-default',
+      reasoning_effort: 'low',
+    });
+    expect(secondSocket.providerId).toBe('local');
+    expect(secondSocket.model).toBe('local-default');
+    expect(secondSocket.reasoningEffort).toBe('low');
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('Local Default');
+    expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('推理强度 · LOW');
+  });
+
+  it('A2: model switch while socket is OPEN with auth in flight (unknown) flushes session.set_runtime on session.ready and aligns both UI and socket', async () => {
+    FakeWebSocket.autoReady = false;
+    render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    await flush(50);
+    const socket = latest();
+    await act(async () => {
+      socket.open();
+    });
+    await flush(20);
+    expect(socket.sent.find((f) => f.type === 'auth')).toMatchObject({ model: 'deepseek-flash' });
+
+    // Switch model while sessionState is still 'unknown' (before session.ready arrives).
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek Pro' }));
+    await flush(20);
+    expect(socket.sent.filter((f) => f.type === 'session.set_runtime')).toHaveLength(0);
+
+    // Release session.ready -> queued session.set_runtime fires immediately on the same socket.
+    act(() => {
+      socket.ready();
+    });
+    await flush(50);
+    expect(socket.sent.find((f) => f.type === 'session.set_runtime')).toMatchObject({
+      type: 'session.set_runtime',
+      model: 'deepseek-pro',
+      reasoning_effort: null,
+    });
+    expect(socket.model).toBe('deepseek-pro');
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Pro');
+  });
+
+  it('A3: authenticated OPEN socket after a non-recoverable error (status ERROR) still uses session.set_runtime instead of PATCH', async () => {
+    await mountReady();
+    await openHistory('conv-a');
+    const socket = latest();
+
+    act(() => {
+      socket.emit({ type: 'error', message: 'Server error' });
+    });
+    await flush(20);
+
+    fetchLog = [];
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek Pro' }));
+    await flush(50);
+
+    expect(fetchLog.filter((f) => f.method === 'PATCH')).toHaveLength(0);
+    expect(socket.sent.at(-1)).toMatchObject({
+      type: 'session.set_runtime',
+      model: 'deepseek-pro',
+      reasoning_effort: null,
+    });
+    expect(socket.model).toBe('deepseek-pro');
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Pro');
+  });
+
+  it('A4: offline PATCH and rejected-session PATCH both send the updated model and reasoning_effort in the next socket auth frame', async () => {
+    localStorage.setItem('amadeus_pc_reasoning_effort_local_local-default', 'low');
+    await mountReady();
+    await openHistory('conv-b'); // starts on deepseek / deepseek-pro
+
+    // Put session into 'rejected' (error before session.ready) and switch to Local Default (stored effort 'low').
+    FakeWebSocket.autoReady = false;
+    act(() => {
+      latest().close(1006);
+    });
+    await flush(1_100);
+    const rejectedSocket = latest();
+    act(() => {
+      rejectedSocket.open();
+      rejectedSocket.emit({ type: 'error', code: 'model_unavailable', recoverable: false, message: '模型不可用' });
+    });
+    await flush(50);
+
+    const beforeSwitchCount = FakeWebSocket.instances.length;
+    fetchLog = [];
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('button', { name: /Local/ }));
+    await flush(50);
+
+    expect(fetchLog.filter((f) => f.method === 'PATCH')).toHaveLength(1);
+    expect(FakeWebSocket.instances).toHaveLength(beforeSwitchCount + 1);
+    const nextSocket = latest();
+    await act(async () => {
+      nextSocket.open();
+    });
+    await flush(20);
+    expect(nextSocket.sent.find((f) => f.type === 'auth')).toMatchObject({
+      type: 'auth',
+      conversation_id: 'conv-b',
+      provider_id: 'local',
+      model: 'local-default',
+      reasoning_effort: 'low',
+    });
+  });
+
+  it('B: worldline.switch does not leak source reasoning_effort, adopts target runtime from ACK, and applies target stored reasoning_effort via session.set_runtime', async () => {
+    localStorage.setItem('amadeus_pc_reasoning_effort_deepseek_deepseek-flash', 'low');
+    localStorage.setItem('amadeus_pc_reasoning_effort_local_local-default', 'high');
+    FakeWebSocket.worldlineSwitchTarget = {
+      providerId: 'local',
+      model: 'local-default',
+      reasoningEffort: 'medium',
+    };
+
+    const { view } = await mountReady('steins_gate');
+    await openHistory('conv-a');
+    expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('推理强度 · LOW');
+    const socket = latest();
+
+    // Trigger worldline switch to beta via prop change (or shift).
+    view.rerender(<Workstation worldline="beta" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    await flush(50);
+
+    const wlFrame = socket.sent.find((f) => f.type === 'worldline.switch');
+    expect(wlFrame).toMatchObject({
+      type: 'worldline.switch',
+      target_worldline: 'beta',
+      reasoning_effort: null,
+    });
+    // Follow-up session.set_runtime applies beta target model's stored effort ('high') instead of source's ('low').
+    const followUp = socket.sent.find((f) => f.type === 'session.set_runtime');
+    expect(followUp).toMatchObject({
+      type: 'session.set_runtime',
+      reasoning_effort: 'high',
+    });
+    expect(socket.providerId).toBe('local');
+    expect(socket.model).toBe('local-default');
+    expect(socket.reasoningEffort).toBe('high');
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('Local Default');
+    expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('推理强度 · HIGH');
+  });
+
+  it('C: outdated successful session.set_runtime in draft still updates UI when a subsequent switch fails', async () => {
+    await mountReady();
+    const socket = latest();
+    const pending: Array<{ ws: FakeWebSocket; frame: Frame }> = [];
+    FakeWebSocket.runtimeHandler = (ws, frame) => {
+      pending.push({ ws, frame });
+    };
+
+    // Rapidly switch draft deepseek -> local (req1), then before ACK -> openai (req2).
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('button', { name: /Local/ }));
+    await flush(10);
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('button', { name: /OpenAI/ }));
+    await flush(10);
+    expect(pending).toHaveLength(2);
+
+    // req1 succeeds (socket is now local/local-default), req2 fails (missing_credential).
+    act(() => {
+      pending[0].ws.emit({
+        type: 'session.runtime_updated',
+        request_id: pending[0].frame.request_id,
+        provider_id: 'local',
+        model: 'local-default',
+        reasoning_effort: 'medium',
+        effective: 'immediate',
+      });
+      pending[1].ws.emit({
+        type: 'session.runtime_error',
+        request_id: pending[1].frame.request_id,
+        code: 'missing_credential',
+        message: '缺失 OpenAI API Key。',
+      });
+    });
+    await flush(50);
+
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('Local Default');
+    expect(localStorage.getItem('amadeus_pc_provider')).toBe('local');
+    expect(localStorage.getItem('amadeus_pc_model')).toBe('local-default');
+    expect(socket.sent.filter((f) => f.type === 'session.set_runtime')).toHaveLength(2);
+  });
+
+  it('D: serializes rapid pin/unpin failures back to committed state and ignores stale model snapshot on late pin response', async () => {
+    await mountReady();
+    await openHistory('conv-a');
+    const rowA = () => document.querySelector<HTMLElement>('[data-conversation-id="conv-a"]')!;
+    expect(within(rowA()).queryByLabelText('已置顶')).toBeNull();
+
+    // 1. Rapid pin -> unpin where BOTH PATCHes fail 500: must serialize and roll back to false (not optimistic true).
+    const patchResolvers: Array<(res: Response) => void> = [];
+    let inflightPatches = 0;
+    let maxConcurrentPatches = 0;
+    patchHandler = () => {
+      inflightPatches += 1;
+      maxConcurrentPatches = Math.max(maxConcurrentPatches, inflightPatches);
+      return new Promise<Response>((resolve) => {
+        patchResolvers.push((res) => {
+          inflightPatches -= 1;
+          resolve(res);
+        });
+      });
+    };
+
+    fireEvent.keyDown(screen.getByRole('button', { name: '会话操作 会话 A' }), { key: 'Enter' });
+    fireEvent.click(screen.getByRole('menuitem', { name: '置顶 会话 A' }));
+    await flush(10);
+    expect(within(rowA()).getByLabelText('已置顶')).toBeInTheDocument();
+
+    fireEvent.keyDown(screen.getByRole('button', { name: '会话操作 会话 A' }), { key: 'Enter' });
+    fireEvent.click(screen.getByRole('menuitem', { name: '取消置顶 会话 A' }));
+    await flush(10);
+    // Serialized: second PATCH has NOT started while first is still pending.
+    expect(patchResolvers).toHaveLength(1);
+    expect(maxConcurrentPatches).toBe(1);
+
+    await act(async () => {
+      patchResolvers[0](json({ detail: 'boom1' }, 500));
+    });
+    await flush(20);
+    expect(patchResolvers).toHaveLength(2);
+    await act(async () => {
+      patchResolvers[1](json({ detail: 'boom2' }, 500));
+    });
+    await flush(50);
+    expect(within(rowA()).queryByLabelText('已置顶')).toBeNull();
+
+    // 2. Late pin response carrying old model_id ('deepseek-flash') must NOT overwrite newly switched 'deepseek-pro'.
+    patchResolvers.length = 0;
+    fireEvent.keyDown(screen.getByRole('button', { name: '会话操作 会话 A' }), { key: 'Enter' });
+    fireEvent.click(screen.getByRole('menuitem', { name: '置顶 会话 A' }));
+    await flush(10);
+    expect(patchResolvers).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek Pro' }));
+    await flush(50);
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Pro');
+
+    // Release stale pin response with old model_id: 'deepseek-flash'.
+    await act(async () => {
+      patchResolvers[0](json(makeRow('conv-a', '会话 A', { is_pinned: true, model_id: 'deepseek-flash' })));
+    });
+    await flush(50);
+    expect(within(rowA()).getByLabelText('已置顶')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Pro');
+  });
+
+  it('F: clicking the Send button returns focus to the composer textarea instead of leaving it on the Stop button', async () => {
+    await mountReady();
+    await openHistory('conv-a');
+    const socket = latest();
+    const input = screen.getByLabelText('输入消息') as HTMLTextAreaElement;
+
+    fireEvent.change(input, { target: { value: '鼠标点发送测试' } });
+    const sendBtn = screen.getByRole('button', { name: '发送' });
+    sendBtn.focus();
+    expect(document.activeElement).toBe(sendBtn);
+    fireEvent.click(sendBtn);
+    await flush(20);
+
+    act(() => {
+      socket.emit({ type: 'turn.started', conversation_id: 'conv-a', turn_id: 't-focus', generation: 2 });
+    });
+    await flush(20);
+
+    expect(screen.getByRole('button', { name: '停止回复（Esc）' })).toBeInTheDocument();
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('G: pressing on the Stop button and releasing after turn.completed flips it to Send does not accidentally submit the draft', async () => {
+    await mountReady();
+    await openHistory('conv-a');
+    const socket = latest();
+    const input = screen.getByLabelText('输入消息') as HTMLTextAreaElement;
+
+    act(() => {
+      socket.emit({ type: 'turn.started', conversation_id: 'conv-a', turn_id: 't-race', generation: 2 });
+    });
+    await flush(20);
+    fireEvent.change(input, { target: { value: '还没写完的半句' } });
+
+    const btn = screen.getByRole('button', { name: '停止回复（Esc）' });
+    const sentBefore = socket.sent.length;
+    fireEvent.mouseDown(btn);
+
+    // Reply completes before the user releases the mouse button -> button flips to type="submit" (发送).
+    act(() => {
+      socket.emit({ type: 'turn.completed', conversation_id: 'conv-a', turn_id: 't-race', generation: 2 });
+    });
+    await flush(20);
+    expect(btn).toHaveAttribute('type', 'submit');
+    expect(btn).toHaveAccessibleName('发送');
+
+    fireEvent.mouseUp(btn);
+    fireEvent.click(btn);
+    await flush(30);
+
+    // Neither chat.send nor turn.cancel may fire; draft stays intact.
+    expect(socket.sent.slice(sentBefore).filter((f) => f.type === 'chat.send')).toHaveLength(0);
+    expect(socket.sent.slice(sentBefore).filter((f) => f.type === 'turn.cancel')).toHaveLength(0);
+    expect(input.value).toBe('还没写完的半句');
+
+    // A fresh deliberate click in send mode still submits normally.
+    fireEvent.mouseDown(btn);
+    fireEvent.mouseUp(btn);
+    fireEvent.click(btn);
+    await flush(30);
+    expect(socket.sent.slice(sentBefore).filter((f) => f.type === 'chat.send')).toHaveLength(1);
+    expect(input.value).toBe('');
+  });
+
+  it('I: displays backend runtime_error Chinese message directly for non-special codes', async () => {
+    await mountReady();
+    await openHistory('conv-a');
+    FakeWebSocket.runtimeHandler = (ws, frame) => {
+      queueMicrotask(() => ws.emit({
+        type: 'session.runtime_error',
+        request_id: frame.request_id,
+        code: 'model_unavailable',
+        message: '后端提示：该模型暂时下线维护。',
+      }));
+    };
+
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek Pro' }));
+    await flush(50);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('后端提示：该模型暂时下线维护。');
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Flash');
   });
 });

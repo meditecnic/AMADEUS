@@ -3556,6 +3556,8 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                     "conversation_id": session.conversation_id,
                     "generation": session.current_epoch,
                     "emotion": session.last_assistant_emotion,
+                    "provider_id": session.provider_id,
+                    "model": session.model,
                     "reasoning_effort": _switch_reasoning_effort(session, data),
                 }))
                 continue

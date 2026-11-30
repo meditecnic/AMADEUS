@@ -144,8 +144,9 @@ export function ModelPicker({
                   <button
                     key={source.id}
                     type="button"
+                    disabled={source.locked}
                     className={source.locked ? 'is-locked' : source.needsKey ? 'needs-key' : undefined}
-                    onClick={() => { close(false); onSource(source.id); }}
+                    onClick={() => { if (source.locked) return; close(false); onSource(source.id); }}
                   >
                     {source.mark}
                     <span>{source.name}</span>
