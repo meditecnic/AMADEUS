@@ -251,6 +251,18 @@ class FakeWebSocket {
         return;
       }
       if (!FakeWebSocket.autoRuntime) return;
+      if (
+        ('worldline' in frame && frame.worldline !== this.worldline)
+        || ('conversation_id' in frame && frame.conversation_id !== this.conversationId)
+      ) {
+        queueMicrotask(() => this.emit({
+          type: 'session.runtime_error',
+          request_id: frame.request_id,
+          code: 'runtime_scope_mismatch',
+          message: '当前会话或世界线已切换，本次模型设置未生效。',
+        }));
+        return;
+      }
       const nextProvider = frame.provider_id ?? this.providerId;
       const providerChanged = nextProvider !== this.providerId;
       if (this.turnRunning && providerChanged) {
@@ -301,6 +313,7 @@ let rows: ConvRow[];
 let fetchLog: Array<{ method: string; url: string; body?: Record<string, unknown> }>;
 let patchFail: boolean;
 let patchHandler: ((id: string, body: Record<string, unknown> | undefined) => Promise<Response> | Response) | null;
+let listHandler: ((url: string) => Promise<Response> | Response) | null;
 let postCount: number;
 
 const makeRow = (id: string, title: string, extra: Partial<ConvRow> = {}): ConvRow => ({
@@ -354,6 +367,7 @@ beforeEach(() => {
   fetchLog = [];
   patchFail = false;
   patchHandler = null;
+  listHandler = null;
   postCount = 0;
 
   vi.stubGlobal('WebSocket', FakeWebSocket);
@@ -433,6 +447,7 @@ beforeEach(() => {
       return json({}, 409);
     }
     if (url.startsWith('/api/conversations?')) {
+      if (listHandler) return listHandler(url);
       return json(rows.map((r) => ({ ...r })));
     }
     if (url === '/api/conversations' && method === 'POST') {
@@ -999,7 +1014,7 @@ describe('[400] v0.1.1 C2a: per-conversation drafts (B04) and pin rollback (B06)
 });
 
 describe('[411] rework 1: runtime/connection alignment, worldline effort, pin serialization, and SendKey guards', () => {
-  it('A1 (1006 auto-reconnect): aligns live socket via session.set_runtime when server committed before drop and reconnect auth sent old model', async () => {
+  it('A1 (1006 auto-reconnect): syncs from server truth before auth so reconnect auth directly carries committed runtime with 0 follow-up set_runtime', async () => {
     localStorage.setItem('amadeus_pc_reasoning_effort_local_local-default', 'low');
     await mountReady();
     await openHistory('conv-a');
@@ -1011,7 +1026,7 @@ describe('[411] rework 1: runtime/connection alignment, worldline effort, pin se
     await flush(20);
     rows = rows.map((r) => (r.id === 'conv-a' ? { ...r, provider_id: 'local', model_id: 'local-default' } : r));
 
-    // Unexpected 1006 drop triggers automatic reconnect after 1000ms.
+    // Unexpected 1006 drop triggers automatic reconnect after 1000ms; prepareConnect pulls DB truth before opening socket 2.
     act(() => {
       firstSocket.close(1006);
     });
@@ -1025,14 +1040,14 @@ describe('[411] rework 1: runtime/connection alignment, worldline effort, pin se
     });
     await flush(50);
 
-    // Even though auto-reconnect auth went out with the old model, onSessionReady reconciles the live socket via session.set_runtime.
-    const reconcileFrame = secondSocket.sent.find((f) => f.type === 'session.set_runtime');
-    expect(reconcileFrame).toMatchObject({
-      type: 'session.set_runtime',
+    expect(secondSocket.sent.find((f) => f.type === 'auth')).toMatchObject({
+      type: 'auth',
+      conversation_id: 'conv-a',
       provider_id: 'local',
       model: 'local-default',
       reasoning_effort: 'low',
     });
+    expect(secondSocket.sent.filter((f) => f.type === 'session.set_runtime')).toHaveLength(0);
     expect(secondSocket.providerId).toBe('local');
     expect(secondSocket.model).toBe('local-default');
     expect(secondSocket.reasoningEffort).toBe('low');
@@ -1318,12 +1333,12 @@ describe('[411] rework 1: runtime/connection alignment, worldline effort, pin se
     const sentBefore = socket.sent.length;
     fireEvent.mouseDown(btn);
 
-    // Reply completes before the user releases the mouse button -> button flips to type="submit" (发送).
+    // Reply completes before the user releases the mouse button -> button flips to Send while staying type="button".
     act(() => {
       socket.emit({ type: 'turn.completed', conversation_id: 'conv-a', turn_id: 't-race', generation: 2 });
     });
     await flush(20);
-    expect(btn).toHaveAttribute('type', 'submit');
+    expect(btn).toHaveAttribute('type', 'button');
     expect(btn).toHaveAccessibleName('发送');
 
     fireEvent.mouseUp(btn);
@@ -1362,5 +1377,387 @@ describe('[411] rework 1: runtime/connection alignment, worldline effort, pin se
 
     expect(screen.getByRole('alert')).toHaveTextContent('后端提示：该模型暂时下线维护。');
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Flash');
+  });
+});
+
+describe('[420] rework 2: stop-key never submits draft; reconnect & offline PATCH stay scope- and socket-aligned', () => {
+  it('G (direct Stop): mouse click, Enter (including autorepeat), Space, and touch tap on Stop with a draft send turn.cancel and never submit the draft', async () => {
+    await mountReady();
+    await openHistory('conv-a');
+    const socket = latest();
+    const input = screen.getByLabelText('输入消息') as HTMLTextAreaElement;
+
+    const triggerReply = async (turnId: string) => {
+      act(() => {
+        socket.emit({ type: 'turn.started', conversation_id: 'conv-a', turn_id: turnId, generation: 2 });
+      });
+      await flush(20);
+    };
+
+    // 1. Mouse click directly on Stop with half-typed draft.
+    await triggerReply('t-mouse');
+    fireEvent.change(input, { target: { value: '鼠标点停止时的半句草稿' } });
+    const stopBtn = screen.getByRole('button', { name: '停止回复（Esc）' });
+    expect(stopBtn).toHaveAttribute('type', 'button');
+    const beforeMouse = socket.sent.length;
+    fireEvent.pointerDown(stopBtn, { pointerType: 'mouse' });
+    fireEvent.mouseDown(stopBtn);
+    fireEvent.pointerUp(stopBtn, { pointerType: 'mouse' });
+    fireEvent.mouseUp(stopBtn);
+    fireEvent.click(stopBtn);
+    await flush(30);
+    expect(socket.sent.slice(beforeMouse).filter((f) => f.type === 'turn.cancel')).toHaveLength(1);
+    expect(socket.sent.slice(beforeMouse).filter((f) => f.type === 'chat.send')).toHaveLength(0);
+    expect(input.value).toBe('鼠标点停止时的半句草稿');
+    expect(stopBtn).toHaveAttribute('type', 'button');
+
+    // 2. Focused Stop button + Enter (and held autorepeat) -> cancels once, never submits draft.
+    await triggerReply('t-enter');
+    stopBtn.focus();
+    const beforeEnter = socket.sent.length;
+    fireEvent.keyDown(stopBtn, { key: 'Enter', repeat: false });
+    fireEvent.click(stopBtn);
+    // Held Enter autorepeat arriving after Stop flipped to Send must be prevented and not submit.
+    const repeatEnter = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
+    stopBtn.dispatchEvent(repeatEnter);
+    expect(repeatEnter.defaultPrevented).toBe(true);
+    await flush(30);
+    expect(socket.sent.slice(beforeEnter).filter((f) => f.type === 'turn.cancel')).toHaveLength(1);
+    expect(socket.sent.slice(beforeEnter).filter((f) => f.type === 'chat.send')).toHaveLength(0);
+    expect(input.value).toBe('鼠标点停止时的半句草稿');
+    expect(stopBtn).toHaveAttribute('type', 'button');
+
+    // 3. Focused Stop button + Space -> cancels once, never submits draft.
+    await triggerReply('t-space');
+    stopBtn.focus();
+    const beforeSpace = socket.sent.length;
+    fireEvent.keyDown(stopBtn, { key: ' ', repeat: false });
+    fireEvent.keyUp(stopBtn, { key: ' ' });
+    fireEvent.click(stopBtn);
+    await flush(30);
+    expect(socket.sent.slice(beforeSpace).filter((f) => f.type === 'turn.cancel')).toHaveLength(1);
+    expect(socket.sent.slice(beforeSpace).filter((f) => f.type === 'chat.send')).toHaveLength(0);
+    expect(input.value).toBe('鼠标点停止时的半句草稿');
+
+    // 4. Touch tap directly on Stop -> cancels once, never submits draft.
+    await triggerReply('t-touch');
+    const beforeTouch = socket.sent.length;
+    fireEvent.pointerDown(stopBtn, { pointerType: 'touch' });
+    fireEvent.pointerUp(stopBtn, { pointerType: 'touch' });
+    fireEvent.mouseDown(stopBtn);
+    fireEvent.mouseUp(stopBtn);
+    fireEvent.click(stopBtn);
+    await flush(30);
+    expect(socket.sent.slice(beforeTouch).filter((f) => f.type === 'turn.cancel')).toHaveLength(1);
+    expect(socket.sent.slice(beforeTouch).filter((f) => f.type === 'chat.send')).toHaveLength(0);
+    expect(input.value).toBe('鼠标点停止时的半句草稿');
+  });
+
+  it('G (touch & Space cross-state): late compat mousedown after touch pointerdown or Space key-repeat across turn.completed never submits draft', async () => {
+    await mountReady();
+    await openHistory('conv-a');
+    const socket = latest();
+    const input = screen.getByLabelText('输入消息') as HTMLTextAreaElement;
+
+    // 1. Touch cross-state: pointerdown(touch) in Stop -> turn.completed flips to Send -> pointerup -> compat mousedown(Send!) -> mouseup -> click.
+    act(() => {
+      socket.emit({ type: 'turn.started', conversation_id: 'conv-a', turn_id: 't-touch-race', generation: 2 });
+    });
+    await flush(20);
+    fireEvent.change(input, { target: { value: '触屏还没写完' } });
+    const btn = screen.getByRole('button', { name: '停止回复（Esc）' });
+    const beforeTouchRace = socket.sent.length;
+    fireEvent.pointerDown(btn, { pointerType: 'touch' });
+
+    act(() => {
+      socket.emit({ type: 'turn.completed', conversation_id: 'conv-a', turn_id: 't-touch-race', generation: 2 });
+    });
+    await flush(20);
+    expect(btn).toHaveAccessibleName('发送');
+
+    fireEvent.pointerUp(btn, { pointerType: 'touch' });
+    // Chromium emits compatibility mousedown AFTER turn.completed flipped the button to Send.
+    fireEvent.mouseDown(btn);
+    fireEvent.mouseUp(btn);
+    fireEvent.click(btn);
+    await flush(30);
+    expect(socket.sent.slice(beforeTouchRace).filter((f) => f.type === 'chat.send')).toHaveLength(0);
+    expect(socket.sent.slice(beforeTouchRace).filter((f) => f.type === 'turn.cancel')).toHaveLength(0);
+    expect(input.value).toBe('触屏还没写完');
+
+    // 2. Space hold cross-state with autorepeat: keydown(' ') in Stop -> turn.completed -> repeat keydown(' ') -> keyup -> click.
+    act(() => {
+      socket.emit({ type: 'turn.started', conversation_id: 'conv-a', turn_id: 't-space-race', generation: 2 });
+    });
+    await flush(20);
+    btn.focus();
+    const beforeSpaceRace = socket.sent.length;
+    fireEvent.keyDown(btn, { key: ' ', repeat: false });
+    act(() => {
+      socket.emit({ type: 'turn.completed', conversation_id: 'conv-a', turn_id: 't-space-race', generation: 2 });
+    });
+    await flush(20);
+    fireEvent.keyDown(btn, { key: ' ', repeat: true });
+    fireEvent.keyUp(btn, { key: ' ' });
+    fireEvent.click(btn);
+    await flush(30);
+    expect(socket.sent.slice(beforeSpaceRace).filter((f) => f.type === 'chat.send')).toHaveLength(0);
+    expect(socket.sent.slice(beforeSpaceRace).filter((f) => f.type === 'turn.cancel')).toHaveLength(0);
+    expect(input.value).toBe('触屏还没写完');
+
+    // 3. Fresh deliberate touch tap in Send mode submits normally and returns focus to composer.
+    const beforeDeliberate = socket.sent.length;
+    fireEvent.pointerDown(btn, { pointerType: 'touch' });
+    fireEvent.pointerUp(btn, { pointerType: 'touch' });
+    fireEvent.mouseDown(btn);
+    fireEvent.mouseUp(btn);
+    fireEvent.click(btn);
+    await flush(30);
+    expect(socket.sent.slice(beforeDeliberate).filter((f) => f.type === 'chat.send')).toHaveLength(1);
+    expect(input.value).toBe('');
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('P1 #1 (1006 recovery vs switch): switching to conv B while 1006 pre-connect list GET is held never writes conv A model into conv B', async () => {
+    rows = [
+      makeRow('conv-a', '会话 A', { model_id: 'deepseek-flash' }),
+      makeRow('conv-b', '会话 B', { model_id: 'deepseek-flash' }),
+    ];
+    await mountReady();
+    await openHistory('conv-a');
+    const firstSocket = latest();
+    FakeWebSocket.autoRuntime = false;
+
+    // Select Pro on conv-a -> backend commits Pro in DB, then 1006 drops before ACK.
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek Pro' }));
+    await flush(20);
+    rows = rows.map((r) => (r.id === 'conv-a' ? { ...r, model_id: 'deepseek-pro' } : r));
+
+    let resolveSyncList!: (res: Response) => void;
+    let heldSyncList = false;
+    listHandler = () => {
+      if (!heldSyncList) {
+        heldSyncList = true;
+        return new Promise<Response>((resolve) => {
+          resolveSyncList = resolve;
+        });
+      }
+      return json(rows.map((r) => ({ ...r })));
+    };
+
+    act(() => {
+      firstSocket.close(1006);
+    });
+    await flush(1_100);
+    expect(heldSyncList).toBe(true);
+    // Socket 2 is NOT opened yet while pre-connect sync GET is pending.
+    expect(latest()).toBe(firstSocket);
+
+    // User switches to conv-b while conv-a's recovery GET is still pending.
+    FakeWebSocket.autoRuntime = true;
+    fireEvent.click(document.querySelector<HTMLButtonElement>('[data-conversation-id="conv-b"] .conversation-select')!);
+    await flush(50);
+    const convBSocket = latest();
+    expect(convBSocket).not.toBe(firstSocket);
+    await act(async () => {
+      convBSocket.open();
+    });
+    await flush(50);
+    expect(convBSocket.sent.find((f) => f.type === 'auth')).toMatchObject({
+      type: 'auth',
+      conversation_id: 'conv-b',
+      model: 'deepseek-flash',
+    });
+
+    // Release conv-a's stale recovery GET -> must be ignored completely.
+    await act(async () => {
+      resolveSyncList(json(rows.map((r) => ({ ...r }))));
+    });
+    await flush(50);
+
+    expect(convBSocket.sent.filter((f) => f.type === 'session.set_runtime')).toHaveLength(0);
+    expect(convBSocket.conversationId).toBe('conv-b');
+    expect(convBSocket.model).toBe('deepseek-flash');
+    expect(rows.find((r) => r.id === 'conv-b')?.model_id).toBe('deepseek-flash');
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Flash');
+    expect(localStorage.getItem('amadeus_pc_model')).toBe('deepseek-flash');
+    expect(localStorage.getItem('amadeus_pc_provider')).toBe('deepseek');
+  });
+
+  it('P1 #2 (trigger 1): stale 1006 recovery GET returning after a newer user switch must not show Pro when the user switch fails while live socket stays Flash', async () => {
+    await mountReady();
+    await openHistory('conv-a');
+    const firstSocket = latest();
+    FakeWebSocket.autoRuntime = false;
+
+    // Conv-a switches to Pro -> DB commits Pro -> 1006 drops before ACK.
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek Pro' }));
+    await flush(20);
+    rows = rows.map((r) => (r.id === 'conv-a' ? { ...r, model_id: 'deepseek-pro' } : r));
+
+    let resolveSyncList!: (res: Response) => void;
+    let syncListCalled = false;
+    listHandler = () => {
+      if (!syncListCalled) {
+        syncListCalled = true;
+        return new Promise<Response>((resolve) => {
+          resolveSyncList = resolve;
+        });
+      }
+      return json(rows.map((r) => ({ ...r })));
+    };
+
+    let resolveUserPatch!: (res: Response) => void;
+    let userPatchCalled = false;
+    patchHandler = () => {
+      userPatchCalled = true;
+      return new Promise<Response>((resolve) => {
+        resolveUserPatch = resolve;
+      });
+    };
+
+    act(() => {
+      firstSocket.close(1006);
+    });
+    await flush(1_100);
+    expect(syncListCalled).toBe(true);
+
+    // While pre-connect recovery GET is held, user selects Pro again (runs offline PATCH, bumping reqSeq).
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek Pro' }));
+    await flush(20);
+    expect(userPatchCalled).toBe(true);
+
+    // Release recovery GET (carries DB deepseek-pro) -> MUST NOT overwrite UI/localStorage because user switch superseded it.
+    await act(async () => {
+      resolveSyncList(json(rows.map((r) => ({ ...r }))));
+    });
+    await flush(50);
+    const secondSocket = latest();
+    expect(secondSocket).not.toBe(firstSocket);
+    await act(async () => {
+      secondSocket.open();
+    });
+    await flush(50);
+    expect(secondSocket.model).toBe('deepseek-flash');
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Flash');
+
+    // Now fail the user's PATCH (500) -> UI and live socket both stay aligned on Flash.
+    await act(async () => {
+      resolveUserPatch(json({ detail: 'boom' }, 500));
+    });
+    await flush(50);
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Flash');
+    expect(secondSocket.model).toBe('deepseek-flash');
+    expect(localStorage.getItem('amadeus_pc_model')).toBe('deepseek-flash');
+  });
+
+  it('P1 #2 (trigger 2): offline PATCH returning after auto-reconnect authenticated Flash reconciles the live socket via scoped session.set_runtime, and aborts if user started switching to conv B', async () => {
+    rows = [
+      makeRow('conv-a', '会话 A', { model_id: 'deepseek-flash' }),
+      makeRow('conv-b', '会话 B', { model_id: 'deepseek-flash' }),
+    ];
+    await mountReady();
+    await openHistory('conv-a');
+    const firstSocket = latest();
+
+    let resolvePatch!: (res: Response) => void;
+    patchHandler = (id, body) => new Promise<Response>((resolve) => {
+      resolvePatch = () => {
+        rows = rows.map((r) => (r.id === id ? { ...r, ...(body as Partial<ConvRow>) } : r));
+        resolve(json(rows.find((r) => r.id === id)));
+      };
+    });
+
+    // Drop socket (1006) -> while offline, select DeepSeek Pro -> PATCH is in flight.
+    act(() => {
+      firstSocket.close(1006);
+    });
+    await flush(50);
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek Pro' }));
+    await flush(20);
+    expect(resolvePatch).toBeTypeOf('function');
+
+    // Auto-reconnect fires and finishes auth with Flash BEFORE PATCH resolves.
+    await flush(1_050);
+    const secondSocket = latest();
+    expect(secondSocket).not.toBe(firstSocket);
+    await act(async () => {
+      secondSocket.open();
+    });
+    await flush(50);
+    expect(secondSocket.model).toBe('deepseek-flash');
+
+    // Release PATCH -> reconciles the now-live socket via scoped session.set_runtime so UI and live socket both reach Pro.
+    await act(async () => {
+      resolvePatch(json(rows[0]));
+    });
+    await flush(50);
+    expect(secondSocket.sent.find((f) => f.type === 'session.set_runtime')).toMatchObject({
+      type: 'session.set_runtime',
+      worldline: 'steins_gate',
+      conversation_id: 'conv-a',
+      provider_id: 'deepseek',
+      model: 'deepseek-pro',
+      reasoning_effort: null,
+    });
+    expect(secondSocket.model).toBe('deepseek-pro');
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Pro');
+
+    // Second half: repeat offline PATCH for conv-a, let socket reconnect on A, start switching to conv-b (hold ACK), then release PATCH -> 0 set_runtime sent, conv-b stays Flash.
+    let resolvePatch2!: (res: Response) => void;
+    patchHandler = (id, body) => new Promise<Response>((resolve) => {
+      resolvePatch2 = () => {
+        rows = rows.map((r) => (r.id === id ? { ...r, ...(body as Partial<ConvRow>) } : r));
+        resolve(json(rows.find((r) => r.id === id)));
+      };
+    });
+    act(() => {
+      secondSocket.close(1006);
+    });
+    await flush(50);
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek Flash' }));
+    await flush(20);
+
+    await flush(1_050);
+    const thirdSocket = latest();
+    await act(async () => {
+      thirdSocket.open();
+    });
+    await flush(50);
+
+    // Start switching to conv-b with conversation.switched ACK held.
+    FakeWebSocket.autoSwitch = false;
+    fireEvent.click(document.querySelector<HTMLButtonElement>('[data-conversation-id="conv-b"] .conversation-select')!);
+    await flush(50);
+    const switchFrame = thirdSocket.sent.find((f) => f.type === 'conversation.switch' && f.conversation_id === 'conv-b');
+    expect(switchFrame).toBeDefined();
+
+    // Release conv-a's late offline PATCH while switch to conv-b is in flight -> MUST NOT send session.set_runtime.
+    await act(async () => {
+      resolvePatch2(json(rows[0]));
+    });
+    await flush(50);
+    expect(thirdSocket.sent.filter((f) => f.type === 'session.set_runtime')).toHaveLength(0);
+
+    // Deliver conv-b switch ACK -> conv-b stays Flash.
+    act(() => {
+      thirdSocket.emit({
+        type: 'conversation.switched',
+        request_id: switchFrame!.request_id,
+        conversation_id: 'conv-b',
+        worldline: 'steins_gate',
+        generation: 4,
+        reasoning_effort: 'high',
+      });
+    });
+    await flush(50);
+    expect(thirdSocket.conversationId).toBe('conv-b');
+    expect(thirdSocket.model).toBe('deepseek-flash');
+    expect(rows.find((r) => r.id === 'conv-b')?.model_id).toBe('deepseek-flash');
   });
 });

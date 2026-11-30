@@ -527,6 +527,28 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
             return;
           }
         }
+        if ('worldline' in frame) {
+          if (frame.worldline !== 'steins_gate' && frame.worldline !== 'beta') {
+            runtimeError(frame.request_id, 'invalid_request', 'worldline 必须是有效的世界线。');
+            return;
+          }
+          if (frame.worldline !== worldline) {
+            runtimeError(frame.request_id, 'runtime_scope_mismatch', '当前会话或世界线已切换，本次模型设置未生效。');
+            return;
+          }
+        }
+        if ('conversation_id' in frame) {
+          const expectedConversationId = frame.conversation_id;
+          if (expectedConversationId !== null && (typeof expectedConversationId !== 'string' || !expectedConversationId.trim())) {
+            runtimeError(frame.request_id, 'invalid_request', 'conversation_id 必须是非空字符串或 null。');
+            return;
+          }
+          const normalizedExpected = expectedConversationId === null ? null : expectedConversationId.trim();
+          if (normalizedExpected !== conversationId) {
+            runtimeError(frame.request_id, 'runtime_scope_mismatch', '当前会话或世界线已切换，本次模型设置未生效。');
+            return;
+          }
+        }
         const requestId = String(frame.request_id).trim();
         const nextProviderId = typeof frame.provider_id === 'string' ? frame.provider_id.trim() : selectedProviderId;
         const providerChanged = nextProviderId !== selectedProviderId;

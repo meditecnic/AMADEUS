@@ -1387,4 +1387,93 @@ describe('useAmadeusWS v2', () => {
     }));
     unmount();
   });
+
+  it('forwards optional scope fields on session.set_runtime, rejects mismatched queued requests on session.ready, and cancels in-flight prepareConnect on unmount/reconnect', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    let resolvePrep!: () => void;
+    let liveRuntime = { providerId: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' as string | null };
+    let useAsyncPrep = false;
+    const { result, unmount } = renderHook(() => useAmadeusWS({
+      ...params,
+      conversationId: 'conv-a',
+      prepareConnect: () => {
+        if (!useAsyncPrep) return undefined;
+        return new Promise<void>((resolve) => {
+          resolvePrep = resolve;
+        });
+      },
+      getAuthRuntime: () => liveRuntime,
+    }));
+
+    // Initial connect was synchronous (no async prep).
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    const ws1 = FakeWebSocket.instances[0];
+    act(() => { ws1.onopen?.(); });
+
+    // Queued setRuntime carrying conv-a is rejected with runtime_scope_mismatch if session.ready lands on conv-b.
+    const mismatched = result.current.setRuntime!({
+      worldline: 'steins_gate',
+      conversationId: 'conv-a',
+      model: 'deepseek-v4-pro',
+    });
+    const matched = result.current.setRuntime!({
+      worldline: 'steins_gate',
+      conversationId: 'conv-b',
+      model: 'deepseek-v4-pro',
+      reasoningEffort: null,
+    });
+    act(() => {
+      ws1.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'conv-b', worldline: 'steins_gate', generation: 1 });
+    });
+    await expect(mismatched).resolves.toMatchObject({ ok: false, code: 'runtime_scope_mismatch' });
+    const sentRuntime = ws1.sent.map((raw) => JSON.parse(raw)).filter((f) => f.type === 'session.set_runtime');
+    expect(sentRuntime).toHaveLength(1);
+    expect(sentRuntime[0]).toMatchObject({
+      type: 'session.set_runtime',
+      worldline: 'steins_gate',
+      conversation_id: 'conv-b',
+      model: 'deepseek-v4-pro',
+      reasoning_effort: null,
+    });
+    act(() => {
+      ws1.emit({
+        type: 'session.runtime_updated',
+        request_id: sentRuntime[0].request_id,
+        provider_id: 'deepseek',
+        model: 'deepseek-v4-pro',
+        reasoning_effort: null,
+        effective: 'immediate',
+      });
+    });
+    await expect(matched).resolves.toMatchObject({ ok: true, model: 'deepseek-v4-pro' });
+
+    // Async prepareConnect updates liveRuntime before opening ws2 so auth carries fresh values synchronously.
+    useAsyncPrep = true;
+    act(() => { result.current.reconnect(); });
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    liveRuntime = { providerId: 'local', model: 'local-default', reasoningEffort: 'low' };
+    await act(async () => {
+      resolvePrep();
+      await Promise.resolve();
+    });
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    const ws2 = FakeWebSocket.instances[1];
+    act(() => { ws2.onopen?.(); });
+    expect(JSON.parse(ws2.sent[0])).toMatchObject({
+      type: 'auth',
+      provider_id: 'local',
+      model: 'local-default',
+      reasoning_effort: 'low',
+    });
+
+    // Unmounting while prepareConnect is pending prevents an orphan WebSocket from opening.
+    act(() => { result.current.reconnect(); });
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    unmount();
+    await act(async () => {
+      resolvePrep();
+      await Promise.resolve();
+    });
+    expect(FakeWebSocket.instances).toHaveLength(2);
+  });
 });

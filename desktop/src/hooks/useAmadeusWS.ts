@@ -91,6 +91,16 @@ export interface UseAmadeusWSParams {
   onConfigApplied?: (details: {
     reasoningEffort?: string | null;
   }) => void;
+  /** Optional synchronous notification when in-flight session.set_runtime requests lose their socket. */
+  onRuntimeConnectionClosed?: (patches: ReadonlyArray<SetRuntimeRequest>) => void;
+  /** Optional pre-connect sync hook (e.g. pulling server runtime truth before reconnect auth). */
+  prepareConnect?: () => Promise<void> | void;
+  /** Optional live runtime getter read in ws.onopen when no pendingConversation target overrides it. */
+  getAuthRuntime?: () => {
+    providerId: string;
+    model: string;
+    reasoningEffort: string | null;
+  };
 }
 
 export type WSStatus = 'CONNECTING' | 'READY' | 'ERROR' | 'CLOSED';
@@ -141,6 +151,8 @@ export interface ReconnectState {
 }
 
 export interface SetRuntimeRequest {
+  worldline?: 'steins_gate' | 'beta';
+  conversationId?: string | null;
   providerId?: string;
   model?: string;
   reasoningEffort?: string | null;
@@ -298,7 +310,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     transcriptSnapshot: Message[];
     emotionSnapshot: AmadeusEmotion;
   } | null>(null);
-  const pendingRuntimeRequestsRef = useRef<Map<string, (result: SetRuntimeResult) => void>>(new Map());
+  const pendingRuntimeRequestsRef = useRef<Map<string, {
+    patch: SetRuntimeRequest;
+    resolve: (result: SetRuntimeResult) => void;
+  }>>(new Map());
   const queuedRuntimeRequestsRef = useRef<Array<{
     ws: WebSocket;
     patch: SetRuntimeRequest;
@@ -314,10 +329,12 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       type: 'session.set_runtime',
       request_id: requestId,
     };
+    if (patch.worldline !== undefined) frame.worldline = patch.worldline;
+    if (patch.conversationId !== undefined) frame.conversation_id = patch.conversationId;
     if (patch.providerId !== undefined) frame.provider_id = patch.providerId;
     if (patch.model !== undefined) frame.model = patch.model;
     if (patch.reasoningEffort !== undefined) frame.reasoning_effort = patch.reasoningEffort;
-    pendingRuntimeRequestsRef.current.set(requestId, resolve);
+    pendingRuntimeRequestsRef.current.set(requestId, { patch, resolve });
     try {
       ws.send(JSON.stringify(frame));
     } catch {
@@ -329,8 +346,11 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     if (pendingRuntimeRequestsRef.current.size === 0) return;
     const pending = Array.from(pendingRuntimeRequestsRef.current.entries());
     pendingRuntimeRequestsRef.current.clear();
-    for (const [requestId, resolve] of pending) {
-      resolve({ ok: false, requestId, code });
+    if (code === 'connection_closed') {
+      paramsRef.current.onRuntimeConnectionClosed?.(pending.map(([, entry]) => entry.patch));
+    }
+    for (const [requestId, entry] of pending) {
+      entry.resolve({ ok: false, requestId, code });
     }
   }, []);
   const rejectQueuedRuntimeRequests = useCallback((code: string) => {
@@ -375,6 +395,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const watchdogTimerRef = useRef<number | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const reconnectCountRef = useRef(0);
+  const connectAttemptRef = useRef(0);
   // True only while mounted and enabled; blocks late async callbacks (e.g. post-logout PATCH or
   // credential migration) from opening an orphan WebSocket after teardown.
   const canConnectRef = useRef(false);
@@ -464,6 +485,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   };
 
   const disconnect = useCallback(() => {
+    connectAttemptRef.current += 1;
     stopHeartbeat();
     clearWatchdog();
     if (reconnectTimerRef.current) {
@@ -507,7 +529,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     pendingConversationSwitchRef.current = null;
     pendingWorldlineSwitchRef.current = null;
     rejectPendingRuntimeRequests('connection_closed');
-    rejectQueuedRuntimeRequests('connection_closed');
+    rejectQueuedRuntimeRequests('socket_not_ready');
     setActiveTool(null);
     setActiveNotice(null);
     setMessages((prev) => prev.map((message) =>
@@ -518,125 +540,138 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const connect = useCallback(() => {
     if (!canConnectRef.current) return;
     disconnect();
-    setStatus('CONNECTING');
+    const attemptId = ++connectAttemptRef.current;
     // A scheduled attempt keeps showing which attempt this is; a fresh connect() has a count of 0.
     if (reconnectCountRef.current > 0) {
       setRetry({ attempt: reconnectCountRef.current, max: RECONNECT_ATTEMPTS, exhausted: false });
     }
-    let errored = false;
-    let rejectedAt: number | null = null;
+    const openSocket = () => {
+      if (!canConnectRef.current || connectAttemptRef.current !== attemptId) return;
+      setStatus('CONNECTING');
+      let errored = false;
+      let rejectedAt: number | null = null;
 
-    const sessionId = paramsRef.current.sessionId || getOrCreateAmadeusSessionId();
+      const sessionId = paramsRef.current.sessionId || getOrCreateAmadeusSessionId();
 
-    const ws = new WebSocket(wsUrl(`/ws/chat?session_id=${sessionId}`), wsProtocols());
-    wsRef.current = ws;
-    // Bind confirmations to this socket's auth, even when the same ID is selected again.
-    let authTarget: PendingConversationTarget | null = null;
+      const ws = new WebSocket(wsUrl(`/ws/chat?session_id=${sessionId}`), wsProtocols());
+      wsRef.current = ws;
+      // Bind confirmations to this socket's auth, even when the same ID is selected again.
+      let authTarget: PendingConversationTarget | null = null;
 
-    ws.onopen = () => {
-      if (wsRef.current !== ws) return;
-      setSessionReady(false);
-      setStatus('READY');
+      ws.onopen = () => {
+        if (wsRef.current !== ws) return;
+        setSessionReady(false);
+        setStatus('READY');
 
-      // Send auth frame immediately as first frame
-      authTarget = paramsRef.current.pendingConversation?.worldline === paramsRef.current.worldline
-        ? paramsRef.current.pendingConversation : null;
-      const conversationId = authTarget?.conversationId || paramsRef.current.conversationId || null;
-      const providerId = authTarget?.providerId || paramsRef.current.providerId || 'deepseek';
-      const model = authTarget?.model || paramsRef.current.model;
-      let storedReasoningEffort: string | null = null;
-      if (providerId && model) {
-        try {
-          storedReasoningEffort = localStorage.getItem(`amadeus_pc_reasoning_effort_${providerId}_${model}`) || null;
-        } catch {}
-      }
-      const sameModel = !authTarget || (
-        authTarget.providerId === (paramsRef.current.providerId || 'deepseek')
-        && authTarget.model === paramsRef.current.model
-      );
-      const authFrame = {
-        type: 'auth',
-        ...(conversationId
-          ? { conversation_id: conversationId, conversation_mode: 'history' as const }
-          : { conversation_mode: 'draft' as const }),
-        sovits_url: paramsRef.current.sovitsUrl,
-        provider_id: providerId,
-        model,
-        system_prompt: paramsRef.current.systemPrompt,
-        enable_tts: paramsRef.current.enableTts,
-        worldline: paramsRef.current.worldline,
-        reasoning_effort: sameModel ? (paramsRef.current.reasoningEffort ?? storedReasoningEffort) : storedReasoningEffort,
-        default_identity_mode: paramsRef.current.identityMode || 'okabe',
-        self_name: paramsRef.current.selfName ?? '',
-        client: 'desktop',
-        protocol_version: 2,
+        // Send auth frame immediately as first frame
+        authTarget = paramsRef.current.pendingConversation?.worldline === paramsRef.current.worldline
+          ? paramsRef.current.pendingConversation : null;
+        const conversationId = authTarget?.conversationId || paramsRef.current.conversationId || null;
+        const liveRuntime = !authTarget ? paramsRef.current.getAuthRuntime?.() : undefined;
+        const providerId = authTarget?.providerId || liveRuntime?.providerId || paramsRef.current.providerId || 'deepseek';
+        const model = authTarget?.model || liveRuntime?.model || paramsRef.current.model;
+        let storedReasoningEffort: string | null = null;
+        if (providerId && model) {
+          try {
+            storedReasoningEffort = localStorage.getItem(`amadeus_pc_reasoning_effort_${providerId}_${model}`) || null;
+          } catch {}
+        }
+        const sameModel = !authTarget || (
+          authTarget.providerId === (paramsRef.current.providerId || 'deepseek')
+          && authTarget.model === paramsRef.current.model
+        );
+        const reasoningEffort = liveRuntime
+          ? liveRuntime.reasoningEffort
+          : (sameModel ? (paramsRef.current.reasoningEffort ?? storedReasoningEffort) : storedReasoningEffort);
+        const authFrame = {
+          type: 'auth',
+          ...(conversationId
+            ? { conversation_id: conversationId, conversation_mode: 'history' as const }
+            : { conversation_mode: 'draft' as const }),
+          sovits_url: paramsRef.current.sovitsUrl,
+          provider_id: providerId,
+          model,
+          system_prompt: paramsRef.current.systemPrompt,
+          enable_tts: paramsRef.current.enableTts,
+          worldline: paramsRef.current.worldline,
+          reasoning_effort: reasoningEffort,
+          default_identity_mode: paramsRef.current.identityMode || 'okabe',
+          self_name: paramsRef.current.selfName ?? '',
+          client: 'desktop',
+          protocol_version: 2,
+        };
+        ws.send(JSON.stringify(authFrame));
+        startHeartbeat();
       };
-      ws.send(JSON.stringify(authFrame));
-      startHeartbeat();
-    };
 
-    let activeAssistantMessageId = '';
-    let activeTurnNeedsHistory = false;
+      let activeAssistantMessageId = '';
+      let activeTurnNeedsHistory = false;
 
-    ws.onmessage = (event) => {
-      if (wsRef.current !== ws) return;
-      try {
-        const msg = JSON.parse(event.data);
+      ws.onmessage = (event) => {
+        if (wsRef.current !== ws) return;
+        try {
+          const msg = JSON.parse(event.data);
 
-        
-        switch (msg.type) {
-          case 'session.ready': {
-            const pending = paramsRef.current.pendingConversation;
-            if (pending && (
-              !authTarget || authTarget.requestEpoch !== pending.requestEpoch
-              || authTarget.conversationId !== pending.conversationId
-              || authTarget.worldline !== pending.worldline
-              || msg.conversation_mode !== 'history'
-              || msg.conversation_id !== pending.conversationId
-              || msg.worldline !== pending.worldline
-            )) break;
-            if (authTarget && !pending) break;
-            // The owner can reject a ready arriving between a new user action and its commit.
-            const accepted = paramsRef.current.onSessionReady?.({
-              conversationMode: msg.conversation_mode,
-              conversationId: msg.conversation_id || null,
-              worldline: msg.worldline,
-              generation: msg.generation,
-              requestEpoch: authTarget?.requestEpoch,
-            });
-            if (accepted === false) break;
-            if (pending) {
-              confirmedConversationEpochRef.current = pending.requestEpoch;
-              pendingConversationSwitchRef.current = null;
-              messagesRef.current = pending.history;
-              setMessages(pending.history);
-              setEmotion(resolveConversationEmotion(msg.emotion, pending.history));
-            } else if (msg.conversation_mode === 'draft') {
-              setEmotion('neutral');
-            } else if (typeof msg.emotion === 'string' && ALLOWED_EMOTIONS.has(msg.emotion)) {
-              setEmotion(msg.emotion as AmadeusEmotion);
-            }
-            rejectedAt = null;
-            reconnectCountRef.current = 0;
-            setRetry(null);
-            setSessionReady(true);
-            if (msg.conversation_mode === 'draft') {
-              activeConversationIdRef.current = null;
-            } else if (msg.conversation_id) {
-              activeConversationIdRef.current = msg.conversation_id;
-            }
-            if (queuedRuntimeRequestsRef.current.length > 0) {
-              const queued = queuedRuntimeRequestsRef.current.splice(0);
-              for (const item of queued) {
-                if (wsRef.current === ws && item.ws === ws && ws.readyState === WebSocket.OPEN) {
-                  sendRuntimeFrame(ws, item.patch, item.resolve);
-                } else {
-                  item.resolve({ ok: false, requestId: '', code: 'socket_not_ready' });
+          switch (msg.type) {
+            case 'session.ready': {
+              const pending = paramsRef.current.pendingConversation;
+              if (pending && (
+                !authTarget || authTarget.requestEpoch !== pending.requestEpoch
+                || authTarget.conversationId !== pending.conversationId
+                || authTarget.worldline !== pending.worldline
+                || msg.conversation_mode !== 'history'
+                || msg.conversation_id !== pending.conversationId
+                || msg.worldline !== pending.worldline
+              )) break;
+              if (authTarget && !pending) break;
+              // The owner can reject a ready arriving between a new user action and its commit.
+              const accepted = paramsRef.current.onSessionReady?.({
+                conversationMode: msg.conversation_mode,
+                conversationId: msg.conversation_id || null,
+                worldline: msg.worldline,
+                generation: msg.generation,
+                requestEpoch: authTarget?.requestEpoch,
+              });
+              if (accepted === false) break;
+              if (pending) {
+                confirmedConversationEpochRef.current = pending.requestEpoch;
+                pendingConversationSwitchRef.current = null;
+                messagesRef.current = pending.history;
+                setMessages(pending.history);
+                setEmotion(resolveConversationEmotion(msg.emotion, pending.history));
+              } else if (msg.conversation_mode === 'draft') {
+                setEmotion('neutral');
+              } else if (typeof msg.emotion === 'string' && ALLOWED_EMOTIONS.has(msg.emotion)) {
+                setEmotion(msg.emotion as AmadeusEmotion);
+              }
+              rejectedAt = null;
+              reconnectCountRef.current = 0;
+              setRetry(null);
+              setSessionReady(true);
+              if (msg.conversation_mode === 'draft') {
+                activeConversationIdRef.current = null;
+              } else if (msg.conversation_id) {
+                activeConversationIdRef.current = msg.conversation_id;
+              }
+              if (queuedRuntimeRequestsRef.current.length > 0) {
+                const queued = queuedRuntimeRequestsRef.current.splice(0);
+                const readyConvId = msg.conversation_mode === 'draft' ? null : (msg.conversation_id || null);
+                const readyWorldline = msg.worldline;
+                for (const item of queued) {
+                  if (wsRef.current !== ws || item.ws !== ws || ws.readyState !== WebSocket.OPEN) {
+                    item.resolve({ ok: false, requestId: '', code: 'socket_not_ready' });
+                  } else if (
+                    (item.patch.worldline !== undefined && readyWorldline !== undefined && item.patch.worldline !== readyWorldline)
+                    || (item.patch.conversationId !== undefined && item.patch.conversationId !== readyConvId)
+                  ) {
+                    item.resolve({ ok: false, requestId: '', code: 'runtime_scope_mismatch' });
+                  } else {
+                    sendRuntimeFrame(ws, item.patch, item.resolve);
+                  }
                 }
               }
+              break;
             }
-            break;
-          }
 
           case 'conversation.switched': {
             const pending = pendingConversationSwitchRef.current;
@@ -738,10 +773,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
           case 'session.runtime_updated': {
             const requestId = typeof msg.request_id === 'string' ? msg.request_id : '';
-            const resolve = pendingRuntimeRequestsRef.current.get(requestId);
-            if (!resolve) break;
+            const entry = pendingRuntimeRequestsRef.current.get(requestId);
+            if (!entry) break;
             pendingRuntimeRequestsRef.current.delete(requestId);
-            resolve({
+            entry.resolve({
               ok: true,
               requestId,
               providerId: typeof msg.provider_id === 'string' ? msg.provider_id : '',
@@ -757,10 +792,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
           case 'session.runtime_error': {
             const requestId = typeof msg.request_id === 'string' ? msg.request_id : '';
-            const resolve = pendingRuntimeRequestsRef.current.get(requestId);
-            if (!resolve) break;
+            const entry = pendingRuntimeRequestsRef.current.get(requestId);
+            if (!entry) break;
             pendingRuntimeRequestsRef.current.delete(requestId);
-            resolve({
+            entry.resolve({
               ok: false,
               requestId,
               code: typeof msg.code === 'string' ? msg.code : 'runtime_update_failed',
@@ -1341,6 +1376,14 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       // The close that always follows decides the state: retrying, or ERROR once retries are exhausted.
       errored = true;
     };
+    };
+
+    const prep = paramsRef.current.prepareConnect?.();
+    if (prep && typeof (prep as Promise<void>).then === 'function') {
+      void (prep as Promise<void>).then(openSocket, openSocket);
+    } else {
+      openSocket();
+    }
   }, [disconnect, rejectPendingRuntimeRequests, rejectQueuedRuntimeRequests, sendRuntimeFrame]);
 
   /** A deliberate reconnect (user action or a conversation change) starts a fresh set of attempts. */

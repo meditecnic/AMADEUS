@@ -497,7 +497,12 @@ describe('Workstation connection admission and next-turn model', () => {
     fireEvent.click(screen.getByRole('option', { name: 'deepseek-v4-pro' }));
 
     expect(await screen.findByText(/没能切换到 deepseek-v4-pro/)).toBeInTheDocument();
-    expect(setRuntime).toHaveBeenCalledWith({ model: 'deepseek-v4-pro', reasoningEffort: null });
+    expect(setRuntime).toHaveBeenCalledWith({
+      worldline: 'steins_gate',
+      conversationId: 'conversation-one',
+      model: 'deepseek-v4-pro',
+      reasoningEffort: null,
+    });
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('deepseek-v4-flash');
   });
 });

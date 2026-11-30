@@ -533,8 +533,15 @@ describe('dev mock protocol v2', () => {
     socket.receive({ type: 'auth', worldline: 'steins_gate', provider_id: 'deepseek', model: 'deepseek-chat' });
     expect(frames.at(-1)?.type).toBe('session.ready');
 
-    // Immediate model update on draft.
-    socket.receive({ type: 'session.set_runtime', request_id: 'r1', model: 'mock-research-01', reasoning_effort: null });
+    // Immediate model update on draft (with matching optional scope fields).
+    socket.receive({
+      type: 'session.set_runtime',
+      request_id: 'r1',
+      worldline: 'steins_gate',
+      conversation_id: null,
+      model: 'mock-research-01',
+      reasoning_effort: null,
+    });
     expect(frames.at(-1)).toMatchObject({
       type: 'session.runtime_updated',
       request_id: 'r1',
@@ -543,6 +550,31 @@ describe('dev mock protocol v2', () => {
       reasoning_effort: null,
       effective: 'immediate',
     });
+
+    // Optional scope mismatch or invalid scope fields are rejected without mutating runtime.
+    socket.receive({
+      type: 'session.set_runtime',
+      request_id: 'r-wl-mismatch',
+      worldline: 'beta',
+      conversation_id: null,
+      model: 'deepseek-chat',
+    });
+    expect(frames.at(-1)).toMatchObject({ type: 'session.runtime_error', request_id: 'r-wl-mismatch', code: 'runtime_scope_mismatch' });
+    socket.receive({
+      type: 'session.set_runtime',
+      request_id: 'r-conv-mismatch',
+      worldline: 'steins_gate',
+      conversation_id: 'other-conv',
+      model: 'deepseek-chat',
+    });
+    expect(frames.at(-1)).toMatchObject({ type: 'session.runtime_error', request_id: 'r-conv-mismatch', code: 'runtime_scope_mismatch' });
+    socket.receive({
+      type: 'session.set_runtime',
+      request_id: 'r-bad-wl',
+      worldline: 'alpha',
+      model: 'deepseek-chat',
+    });
+    expect(frames.at(-1)).toMatchObject({ type: 'session.runtime_error', request_id: 'r-bad-wl', code: 'invalid_request' });
 
     // Failure cases leave runtime intact.
     socket.receive({ type: 'session.set_runtime', request_id: '', model: 'mock-research-01' });

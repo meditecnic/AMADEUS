@@ -2989,6 +2989,28 @@ async def _set_session_runtime(session: SessionState, data: dict) -> dict:
         if not isinstance(value, str) or not value.strip():
             return _runtime_error(data, "invalid_request", f"{field} 必须是非空字符串。")
 
+    if "worldline" in data:
+        expected_worldline = data.get("worldline")
+        if expected_worldline not in {"steins_gate", "beta"}:
+            return _runtime_error(data, "invalid_request", "worldline 必须是有效的世界线。")
+        if expected_worldline != session.worldline:
+            return _runtime_error(
+                data, "runtime_scope_mismatch", "当前会话或世界线已切换，本次模型设置未生效。",
+            )
+
+    if "conversation_id" in data:
+        expected_conversation_id = data.get("conversation_id")
+        if expected_conversation_id is not None:
+            if not isinstance(expected_conversation_id, str) or not expected_conversation_id.strip():
+                return _runtime_error(
+                    data, "invalid_request", "conversation_id 必须是非空字符串或 null。",
+                )
+            expected_conversation_id = expected_conversation_id.strip()
+        if expected_conversation_id != session.conversation_id:
+            return _runtime_error(
+                data, "runtime_scope_mismatch", "当前会话或世界线已切换，本次模型设置未生效。",
+            )
+
     provider_id = data.get("provider_id", session.provider_id).strip()
     provider_changed = provider_id != session.provider_id
     running = session.turn_queue.active() is not None
