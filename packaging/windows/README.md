@@ -1,6 +1,6 @@
 # Windows 冻结后端与安装包
 
-构建目标为 Windows x64、CPython 3.11、PyInstaller onedir。默认生成
+构建目标为 Windows x64、官方 CPython 3.14.10、PyInstaller onedir。默认生成
 `desktop/src-tauri/resources/backend/amadeus-backend.exe`，供 Tauri resources 使用。
 所有命令从仓库根执行。构建目录应放在空间充足的磁盘上，产物不提交。
 
@@ -33,7 +33,7 @@ hf download jinaai/jina-embeddings-v5-text-nano-retrieval onnx/model.onnx onnx/m
 PowerShell 构建示例（将路径替换为本机路径）：
 
 ```powershell
-$buildPython = 'X:/Python311/python.exe'
+$buildPython = 'X:/Python314/python.exe'
 $buildWork = 'X:/build-artifacts/backend-build'
 $embeddingSnapshot = 'X:/models/models--jinaai--jina-embeddings-v5-text-nano-retrieval/snapshots/ac5d898c8d382b17167c33e5c8af644a3519b47d'
 $vcRedist = 'X:/BuildTools/VC/Redist/MSVC/14.51.36231/x64'
@@ -41,7 +41,7 @@ $vcRedist = 'X:/BuildTools/VC/Redist/MSVC/14.51.36231/x64'
 ```
 
 `--python` 只用于建立专用 venv，默认是调用脚本的 Python。
-`--venv` 默认为 `WORK_DIR/venv`，必须位于工作目录内；不使用系统 site-packages。
+`--venv` 默认为 `WORK_DIR/venv-3.14.10`，必须位于工作目录内；不使用系统 site-packages。
 `--output` 可覆盖默认输出目录，目标必须不存在，且不能与工作目录互相包含。
 `--prepare-only` 只准备依赖，便于提前下载。`--clean` 清除 PyInstaller 分析缓存。
 venv、pip 缓存、临时目录、
@@ -56,8 +56,8 @@ Windows System32 和 Windows 目录；实际 PATH 写入 `build-config.json`。
 - `backend/requirements.txt` 定义后端运行时需求。
 - `backend/requirements-dev.lock` 提供版本、平台条件和哈希。构建器生成
   `WORK_DIR/requirements-runtime.lock`，保留这些信息，排除 `pytest`、
-  `pytest-asyncio`、`pytest-timeout`、`ruff`、`iniconfig`、`pluggy`。
-  `rich` 依赖的 `pygments` 仍是运行时依赖。升级仓库依赖时应复核此排除表。
+  `pytest-asyncio`、`pytest-timeout`、`ruff`、`iniconfig`、`pluggy`、`pygments`。
+  升级仓库依赖时应复核此排除表。
 - `requirements-build.txt` 固定构建工具和 Windows wheel 的 SHA-256。
 
 安装全部使用 `--only-binary=:all: --require-hashes`，并运行 `pip check`。
@@ -126,7 +126,9 @@ $env:AMADEUS_LOCAL_API_TOKEN = 'self-check-only'
 & desktop/src-tauri/resources/backend/amadeus-backend.exe --self-check
 ```
 
-自检导入 app，先导入 sherpa 原生扩展，再用 ONNX Runtime 离线加载 jina 并编码中文句子，
+自检输出 Python 和 OpenSSL 版本以及进程实际加载的 DLL 路径。它要求 OpenSSL 3.5.x，
+并确认 libssl 与 libcrypto 均来自冻结包。发布流水线把这些记录写进运行摘要。
+自检导入 app，先导入 sherpa 原生扩展，再用 ONNX Runtime 和 tokenizers 离线加载 jina 并编码中文句子，
 检查 768 维、有限数值和单位范数，还会实际加载 sqlite_vec 扩展。失败返回非零退出码。
 两套运行库的双向导入测试在 `backend/tests/test_onnx_runtime_import_order.py`，不需要模型。
 不下载或运行 ASR 模型。
@@ -136,7 +138,7 @@ $env:AMADEUS_LOCAL_API_TOKEN = 'self-check-only'
 新建的临时目录，清除 Python、HF 缓存、真实凭据和 sidecar 配置的继承影响。
 
 ```powershell
-& "$buildWork/venv/Scripts/python.exe" packaging/windows/smoke_frozen.py --exe desktop/src-tauri/resources/backend/amadeus-backend.exe --work-dir 'X:/build-artifacts/backend-smoke'
+& "$buildWork/venv-3.14.10/Scripts/python.exe" packaging/windows/smoke_frozen.py --exe desktop/src-tauri/resources/backend/amadeus-backend.exe --work-dir 'X:/build-artifacts/backend-smoke'
 ```
 
 验收自带 loopback 假 OpenAI 兼容服务，禁用 TTS，从后端 READY 行读取系统分配的端口；
@@ -192,11 +194,11 @@ TOC 的来源路径；`bundle-inventory.json` 保存版本、体积、最大文�
 
 先安装 VS 2026 Build Tools 的「使用 C++ 的桌面开发」工作负载。构建器通过
 `vswhere` 要求唯一的完整 VS 2026 实例，选择其最高版本的 Redist，核对文件版本
-至少为 14.51。`--vc-redist` 必须指向这个 x64 目录。Node、Rust 和 Python 3.11 x64
+至少为 14.51。`--vc-redist` 必须指向这个 x64 目录。Node、Rust 和 官方 CPython 3.14.10 x64
 需已可用；工具版本随产物保存。
 
 ```powershell
-py -3.11 packaging/windows/build_installer.py --work-dir 'X:/build-artifacts/installer' --embedding-source $embeddingSnapshot --vc-redist $vcRedist --config packaging/windows/p3-test.conf.json
+py -3.14 packaging/windows/build_installer.py --work-dir 'X:/build-artifacts/installer' --embedding-source $embeddingSnapshot --vc-redist $vcRedist --config packaging/windows/p3-test.conf.json
 ```
 
 一条命令依次冻结后端、生成统一许可目录、执行完整 `npm ci`、运行 `tauri build`。
@@ -250,7 +252,7 @@ libquadmath 未在二进制中找到符号或字符串，LGPL 原文作为预防
 缺失或多余文件均拒绝；直接核对构建许可目录可调用 `verify(root, license_dir)`：
 
 ```powershell
-& 'X:/build-artifacts/installer/backend-build/venv/Scripts/python.exe' packaging/windows/license_bundle.py --verify 'X:/安装 测试'
+& 'X:/build-artifacts/installer/backend-build/venv-3.14.10/Scripts/python.exe' packaging/windows/license_bundle.py --verify 'X:/安装 测试'
 ```
 
 eSpeak NG、piper-phonemize 的归档地址和预期 SHA-256 从 sherpa v1.13.8 的固定 CMake
@@ -263,7 +265,7 @@ Sherpa v1.13.8 归档固定 SHA-256 为
 可独立运行以下命令生成源码包；发布者将它与对应版本的安装包一起发布：
 
 ```powershell
-py -3.11 packaging/windows/source_materials.py --work-dir 'X:/build-artifacts/installer/materials'
+py -3.14 packaging/windows/source_materials.py --work-dir 'X:/build-artifacts/installer/materials'
 ```
 
 统一许可目录和源码包均为生成物，不提交。源码目录默认资源占位为

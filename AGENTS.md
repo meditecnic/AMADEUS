@@ -5,7 +5,7 @@ AMADEUS is a Windows-first desktop companion app. The frontend is in `desktop/`
 
 ## Install and check
 
-Use Python 3.11 in an activated virtual environment and Node.js 22 (22.13+).
+Use Python 3.14 in an activated virtual environment and Node.js 22 (22.13+).
 The commands below follow `.github/workflows/ci.yml`; `desktop/package.json`
 defines the frontend scripts. Run backend commands from `backend/`:
 
