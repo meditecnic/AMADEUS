@@ -650,6 +650,67 @@ describe('DataPanel', () => {
     expect(within(exportSec).queryByTestId('export-saved-path')).toBeNull();
     expect(within(exportSec).queryByRole('button', { name: '在文件夹中显示' })).toBeNull();
   });
+
+  it('hides source-directory backups and disk usage after relocation and opens the displayed target path', async () => {
+    shellMock.inShell = true;
+    shellMock.revealInFolder.mockResolvedValue(true);
+    shellMock.restartApp.mockRejectedValueOnce(new Error('manual restart'));
+
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (url === '/api/data/location' && method === 'GET') {
+        return json(200, {
+          path: '/Users/okabe/.amadeus',
+          default_path: '/Users/okabe/.amadeus',
+          source: 'default',
+          movable: true,
+          previous_path: null,
+          previous_exists: false,
+        });
+      }
+      if (url === '/api/data/disk' && method === 'GET') {
+        return json(200, { categories: { conversations_memory: 2048 }, total_bytes: 2048 });
+      }
+      if (url === '/api/data/location/check' && method === 'POST') {
+        return json(200, { ok: true, errors: [], warnings: [], needed_bytes: 2048, free_bytes: 10_000_000 });
+      }
+      if (url === '/api/data/location/move' && method === 'POST') {
+        return json(200, { restart_required: true, path: '/mnt/amadeus-next' });
+      }
+      return baseFetch(input, init);
+    }));
+
+    mount();
+    const backupsSec = screen.getByRole('region', { name: '备份' });
+    const locationSec = await screen.findByRole('region', { name: '数据位置' });
+
+    // Source directory data is loaded first.
+    await waitFor(() => expect(within(backupsSec).getByRole('list', { name: '备份' })).toBeInTheDocument());
+    expect(within(locationSec).getByRole('list', { name: '占用' })).toBeInTheDocument();
+    expect(within(locationSec).getByText('/Users/okabe/.amadeus')).toBeInTheDocument();
+
+    // Relocate to a new directory.
+    fireEvent.click(within(locationSec).getByRole('button', { name: '更改位置' }));
+    fireEvent.change(within(locationSec).getByLabelText('目标数据目录'), { target: { value: '/mnt/amadeus-next' } });
+    fireEvent.click(within(locationSec).getByRole('button', { name: '检查目标目录' }));
+    await within(locationSec).findByTestId('location-check-result');
+    fireEvent.click(within(locationSec).getByRole('button', { name: '开始迁移并重启' }));
+
+    await waitFor(() => expect(within(locationSec).getByTestId('location-restart-required')).toBeInTheDocument());
+    expect(within(locationSec.querySelector('.ws2-m-path') as HTMLElement).getByText('/mnt/amadeus-next')).toBeInTheDocument();
+
+    // Source directory backups and disk breakdown must no longer be rendered alongside the new path.
+    expect(within(backupsSec).queryByRole('list', { name: '备份' })).toBeNull();
+    expect(within(backupsSec).getByText('数据已迁移，重启 AMADEUS 后可查看与操作备份。')).toBeInTheDocument();
+    expect(within(locationSec).queryByRole('list', { name: '占用' })).toBeNull();
+    expect(within(locationSec).getByText('重启 AMADEUS 后再统计新位置占用。')).toBeInTheDocument();
+
+    // The desktop "打开目录" action next to the displayed new path must open the new path, not the old one.
+    fireEvent.click(within(locationSec).getByRole('button', { name: '打开目录' }));
+    await waitFor(() => expect(shellMock.revealInFolder).toHaveBeenCalledWith('/mnt/amadeus-next'));
+  });
 });
 
 describe('DataPanel controlled relocation & AboutPanel lock', () => {

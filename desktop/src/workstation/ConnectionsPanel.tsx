@@ -17,6 +17,7 @@ import {
 import { ProviderMark } from './ProviderMark';
 import { openExternal } from './shell';
 import { focusableTarget } from './focusHandoff';
+import { useSystemMenuSectionActive } from './SystemMenu';
 
 
 /*
@@ -91,6 +92,13 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
     run: () => Promise<boolean>;
   } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const sectionActive = useSystemMenuSectionActive('connections');
+
+  if (!sectionActive && (catalogOpen !== null || connecting !== null || (confirmTarget !== null && !confirmBusy))) {
+    if (catalogOpen !== null) setCatalogOpen(null);
+    if (connecting !== null) setConnecting(null);
+    if (confirmTarget !== null && !confirmBusy) setConfirmTarget(null);
+  }
 
   const rows = providers
     .filter((row) => connected(row, activeProviderId))
@@ -145,69 +153,73 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
 
       <SearchGroup {...props.search} relocating={props.relocating} onRelocating={props.onRelocating} />
 
-      <PresenceModal value={catalogOpen} resetKey={catalogOpen ?? undefined}>
-        {(group, { leaving, done }) => (
-          <Sheet
-            anchor={anchor}
-            title="全部服务商"
-            sub="选一家，下一步粘贴密钥。按月订阅的套餐在「套餐」里。"
-            onClose={() => setCatalogOpen(null)}
-            leaving={leaving}
-            onExited={done}
-            wide
+      {sectionActive ? (
+        <>
+          <PresenceModal value={catalogOpen} resetKey={catalogOpen ?? undefined}>
+            {(group, { leaving, done }) => (
+              <Sheet
+                anchor={anchor}
+                title="全部服务商"
+                sub="选一家，下一步粘贴密钥。按月订阅的套餐在「套餐」里。"
+                onClose={() => setCatalogOpen(null)}
+                leaving={leaving}
+                onExited={done}
+                wide
+              >
+                <CatalogList
+                  taken={taken}
+                  initial={group}
+                  onPick={(entry) => { setCatalogOpen(null); setConnecting(entry); }}
+                />
+              </Sheet>
+            )}
+          </PresenceModal>
+          <PresenceModal value={connecting} resetKey={connecting?.id}>
+            {(entry, { leaving, done }) => (
+              <ConnectSheet
+                anchor={anchor}
+                entry={entry}
+                onSwitch={setConnecting}
+                existing={entry.builtin ? providers.find((row) => row.id === entry.builtin) : undefined}
+                {...props}
+                leaving={leaving}
+                onExited={done}
+                onClose={() => setConnecting(null)}
+              />
+            )}
+          </PresenceModal>
+          <PresenceModal
+            value={confirmTarget}
+            resetKey={confirmTarget ? `${confirmTarget.kind}:${confirmTarget.row.id}` : undefined}
           >
-            <CatalogList
-              taken={taken}
-              initial={group}
-              onPick={(entry) => { setCatalogOpen(null); setConnecting(entry); }}
-            />
-          </Sheet>
-        )}
-      </PresenceModal>
-      <PresenceModal value={connecting} resetKey={connecting?.id}>
-        {(entry, { leaving, done }) => (
-          <ConnectSheet
-            anchor={anchor}
-            entry={entry}
-            onSwitch={setConnecting}
-            existing={entry.builtin ? providers.find((row) => row.id === entry.builtin) : undefined}
-            {...props}
-            leaving={leaving}
-            onExited={done}
-            onClose={() => setConnecting(null)}
-          />
-        )}
-      </PresenceModal>
-      <PresenceModal
-        value={confirmTarget}
-        resetKey={confirmTarget ? `${confirmTarget.kind}:${confirmTarget.row.id}` : undefined}
-      >
-        {(target, { leaving, done }) => (
-          <OnSheet anchor={anchor}>
-            <ConfirmDialog
-              title={target.kind === 'remove' ? `移除「${target.row.display_name}」？` : `清除 ${target.row.display_name} 的密钥？`}
-              confirmLabel={target.kind === 'remove' ? '移除' : '清除密钥'}
-              danger
-              leaving={leaving}
-              onExited={done}
-              busy={confirmBusy}
-              returnFocus={() => [anchor.current?.querySelector<HTMLElement>('.ws2-cx-row .main, .ws2-cx-entry')]}
-              onConfirm={() => {
-                if (confirmBusy) return;
-                setConfirmBusy(true);
-                void target.run().finally(() => {
-                  setConfirmBusy(false);
-                  setConfirmTarget(null);
-                });
-              }}
-              onCancel={() => { if (!confirmBusy) setConfirmTarget(null); }}
-            >
-              <p>{target.kind === 'remove' ? '它会从列表和模型菜单里消失；用过它的对话还在，换个服务就能接着聊。' : '密钥从这台电脑上删掉。之后要用它，需要重新粘贴密钥。'}</p>
-              {target.active ? <p className="ws2-dialog-hint">它正在用；之后发消息前要先换一个服务。</p> : null}
-            </ConfirmDialog>
-          </OnSheet>
-        )}
-      </PresenceModal>
+            {(target, { leaving, done }) => (
+              <OnSheet anchor={anchor}>
+                <ConfirmDialog
+                  title={target.kind === 'remove' ? `移除「${target.row.display_name}」？` : `清除 ${target.row.display_name} 的密钥？`}
+                  confirmLabel={target.kind === 'remove' ? '移除' : '清除密钥'}
+                  danger
+                  leaving={leaving}
+                  onExited={done}
+                  busy={confirmBusy}
+                  returnFocus={() => [anchor.current?.querySelector<HTMLElement>('.ws2-cx-row .main, .ws2-cx-entry')]}
+                  onConfirm={() => {
+                    if (confirmBusy) return;
+                    setConfirmBusy(true);
+                    void target.run().finally(() => {
+                      setConfirmBusy(false);
+                      setConfirmTarget(null);
+                    });
+                  }}
+                  onCancel={() => { if (!confirmBusy) setConfirmTarget(null); }}
+                >
+                  <p>{target.kind === 'remove' ? '它会从列表和模型菜单里消失；用过它的对话还在，换个服务就能接着聊。' : '密钥从这台电脑上删掉。之后要用它，需要重新粘贴密钥。'}</p>
+                  {target.active ? <p className="ws2-dialog-hint">它正在用；之后发消息前要先换一个服务。</p> : null}
+                </ConfirmDialog>
+              </OnSheet>
+            )}
+          </PresenceModal>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -309,7 +321,7 @@ function ConnectedRow({
             title={locked ? '这一轮回复结束后才能换' : undefined} onClick={() => onUse(row.id)}>使用</button>
         )}
       </div>
-      <div className={`ws2-fold${open ? ' is-open' : ''}`} id={detailId} aria-hidden={!open} inert={!open}>
+      <div className={`ws2-fold${open ? ' is-open' : ''}`} id={detailId} data-reduced-fade="transition" aria-hidden={!open} inert={!open}>
         <div className="ws2-fold-inner">
         <div className="detail">
           {lamp === 'pending' ? (
@@ -970,7 +982,14 @@ function Sheet({ anchor, title, sub, mark, wide, leaving = false, onExited, onCl
   const handBack = () => {
     if (handedBack.current) return;
     handedBack.current = true;
-    if (opener?.isConnected && !ref.current?.contains(opener)) {
+    const active = document.activeElement;
+    const focusStillInsideOrBody = !active || active === document.body || ref.current?.contains(active);
+    if (
+      focusStillInsideOrBody
+      && opener?.isConnected
+      && !ref.current?.contains(opener)
+      && !opener.closest('[hidden], [inert]')
+    ) {
       opener.focus({ preventScroll: true });
     }
   };

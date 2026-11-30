@@ -219,7 +219,12 @@ function PasscodeGroup({ relocated, refreshKey, onRelocating }: { relocated: boo
   const formId = useId();
 
   useEffect(() => {
-    if (relocated) return;
+    if (relocated) {
+      setMode('view');
+      setError(null);
+      setDone(null);
+      return;
+    }
     let live = true;
     authState().then(
       (state) => { if (live) { setAuth(state); setLoadError(null); } },
@@ -243,7 +248,7 @@ function PasscodeGroup({ relocated, refreshKey, onRelocating }: { relocated: boo
     setDone(null);
   };
   const set = Boolean(auth?.passcode_set);
-  const formOpen = mode !== 'view';
+  const formOpen = !relocated && mode !== 'view';
   const displayMode = mode !== 'view' ? mode : lastFormMode;
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -286,7 +291,7 @@ function PasscodeGroup({ relocated, refreshKey, onRelocating }: { relocated: boo
           </span>
         ) : null}
       </div>
-      <div className={`ws2-fold${formOpen ? ' is-open' : ''}`} id={formId} aria-hidden={!formOpen} inert={!formOpen}>
+      <div className={`ws2-fold${formOpen ? ' is-open' : ''}`} id={formId} data-reduced-fade="transition" aria-hidden={!formOpen} inert={!formOpen}>
         <div className="ws2-fold-inner">
           <form className="ws2-m-form" onSubmit={submit} aria-label={displayMode === 'off' ? '关掉口令' : displayMode === 'change' ? '改口令' : '设口令'}>
             {set ? (
@@ -317,7 +322,7 @@ function PasscodeGroup({ relocated, refreshKey, onRelocating }: { relocated: boo
           </form>
         </div>
       </div>
-      {set ? (
+      {set && !relocated ? (
         <p className="ws2-m-note">口令只在打开 AMADEUS 时问一次，不加密数据。忘了口令：关掉 AMADEUS，删掉数据目录里的 auth\passcode.json 即可。</p>
       ) : null}
     </section>
@@ -338,7 +343,15 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
   const [askError, setAskError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (relocated) return;
+    if (relocated) {
+      setBackups(null);
+      setScheduled(null);
+      setRestoreFailed(null);
+      setLoadError(null);
+      setNote(null);
+      setAsking(null);
+      return;
+    }
     let live = true;
     dataStatus().then((status) => {
       if (!live) return;
@@ -416,43 +429,49 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
     setRestoreFailed(null);
   };
 
-  const total = backups?.reduce((sum, row) => sum + row.size, 0) ?? 0;
+  const visibleBackups = relocated ? null : backups;
+  const visibleScheduled = relocated ? null : scheduled;
+  const visibleRestoreFailed = relocated ? null : restoreFailed;
+  const visibleLoadError = relocated ? null : loadError;
+  const visibleNote = relocated ? null : note;
+  const visibleAsking = relocated ? null : asking;
+  const total = visibleBackups?.reduce((sum, row) => sum + row.size, 0) ?? 0;
   return (
     <section className="ws2-m-sec" aria-labelledby="ws2-data-backups">
       <div className="ws2-m-group" id="ws2-data-backups">
         备份
-        {backups?.length ? <span className="aside">{backups.length} 份 · {formatBytes(total)}</span> : null}
+        {visibleBackups?.length ? <span className="aside">{visibleBackups.length} 份 · {formatBytes(total)}</span> : null}
       </div>
-      {restoreFailed !== null ? (
+      {visibleRestoreFailed !== null ? (
         <p className="ws2-m-flag is-bad" role="status">
           上次的恢复没有做完，数据还是恢复前的样子。
-          {restoreFailed ? <code>{restoreFailed}</code> : null}
+          {visibleRestoreFailed ? <code>{visibleRestoreFailed}</code> : null}
           <button type="button" className="ws2-m-link" onClick={readFailure}>知道了</button>
         </p>
       ) : null}
-      {scheduled ? (
+      {visibleScheduled ? (
         <p className="ws2-m-flag" role="status">
-          已安排：下次打开 AMADEUS 时，数据换成 {formatStamp(scheduled.time)} 的备份。现在关掉再打开即可。
+          已安排：下次打开 AMADEUS 时，数据换成 {formatStamp(visibleScheduled.time)} 的备份。现在关掉再打开即可。
           <button type="button" className="ws2-m-link" onClick={() => { void callOff(); }} disabled={calling || relocated}>{calling ? '取消中…' : '取消恢复'}</button>
         </p>
       ) : null}
       <div className="ws2-m-row">
         <div className="ws2-m-label">
           <b>现在备份一份</b>
-          {note ? <small className={note.bad ? 'is-bad' : 'is-done'} role="status">{note.text}</small>
+          {visibleNote ? <small className={visibleNote.bad ? 'is-bad' : 'is-done'} role="status">{visibleNote.text}</small>
             : <small>手动的备份不会被自动删除</small>}
         </div>
         <span className="ws2-m-acts">
-          <button type="button" className="ws2-m-btn" onClick={() => { void make(); }} disabled={making || !backups || relocated}>{making ? '备份中…' : '立即备份'}</button>
+          <button type="button" className="ws2-m-btn" onClick={() => { void make(); }} disabled={making || !visibleBackups || relocated}>{making ? '备份中…' : '立即备份'}</button>
         </span>
       </div>
-      {loadError ? <p className="ws2-m-note is-bad">{loadError}</p> : null}
-      {!backups && relocated && !loadError ? <p className="ws2-m-note">数据已迁移，重启 AMADEUS 后可查看与操作备份。</p> : null}
-      {backups && backups.length === 0 ? <p className="ws2-m-note">还没有备份。</p> : null}
-      {backups && backups.length > 0 ? (
+      {visibleLoadError ? <p className="ws2-m-note is-bad">{visibleLoadError}</p> : null}
+      {!visibleBackups && relocated && !visibleLoadError ? <p className="ws2-m-note">数据已迁移，重启 AMADEUS 后可查看与操作备份。</p> : null}
+      {visibleBackups && visibleBackups.length === 0 ? <p className="ws2-m-note">还没有备份。</p> : null}
+      {visibleBackups && visibleBackups.length > 0 ? (
         <ol className="ws2-backups" aria-label="备份">
-          {backups.map((row) => {
-            const pending = scheduled?.id === row.id;
+          {visibleBackups.map((row) => {
+            const pending = visibleScheduled?.id === row.id;
             return (
               <li key={row.id} className={`${row.can_restore ? '' : 'is-broken'}${pending ? ' is-pending' : ''}`}>
                 <span className="meta">
@@ -491,7 +510,7 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
         </ol>
       ) : null}
       <p className="ws2-m-note">每周自动备份一次，升级前、恢复前也各备一份；自动的各留最近三份。</p>
-      <PresenceModal value={asking}>
+      <PresenceModal value={visibleAsking}>
         {(current, { leaving, done }) => (
           <OnSheet anchor={anchor}>
             {current.kind === 'restore' ? (
@@ -625,7 +644,7 @@ function ExportGroup({ relocated, onRelocating }: { relocated: boolean; onReloca
         </div>
       ) : null}
       <div className="ws2-m-foot">
-        {note ? <p className={`ws2-m-note ${note.bad ? 'is-bad' : 'is-done'}`} role="status">{note.text}</p>
+        {!relocated && note ? <p className={`ws2-m-note ${note.bad ? 'is-bad' : 'is-done'}`} role="status">{note.text}</p>
           : relocated ? <p className="ws2-m-note is-bad" role="status">数据已迁移，重启 AMADEUS 后才能导出。</p>
             : <p className="ws2-m-note">{kind === 'memory' ? '导出为一个 zip 文件，里面是记忆的 JSON。' : '导出为一个 zip 文件，对话按世界线归档。'}</p>}
         <button type="button" className="ws2-m-btn" onClick={() => { void run(); }} disabled={busy || relocated}>{busy ? '导出中…' : '导出'}</button>
@@ -751,7 +770,11 @@ function LocationGroup({
   const relocated = Boolean(relocation);
 
   useEffect(() => {
-    if (relocated) return;
+    if (relocated) {
+      setDisk(null);
+      setConfirmingDeletePrevious(false);
+      return;
+    }
     let live = true;
     // A backend without these routes (before report 212) simply leaves the group out.
     dataLocation().then(
@@ -977,7 +1000,9 @@ function LocationGroup({
     }
   };
 
-  const rows = disk ? DISK.map((row) => ({ ...row, bytes: disk.categories[row.key] ?? 0 })).filter((row) => row.bytes > 0) : [];
+  const displayedPath = relocation?.path || location.path;
+  const visibleDisk = relocated ? null : disk;
+  const rows = visibleDisk ? DISK.map((row) => ({ ...row, bytes: visibleDisk.categories[row.key] ?? 0 })).filter((row) => row.bytes > 0) : [];
   const most = Math.max(1, ...rows.map((row) => row.bytes));
   const showMoveForm = moveOpen || moving || relocated;
   return (
@@ -985,7 +1010,7 @@ function LocationGroup({
       <div className="ws2-m-group" id="ws2-data-location">数据位置</div>
       <div className="ws2-m-row ws2-m-path">
         <div className="ws2-m-label">
-          <b><span className="ws2-path">{relocation?.path || location.path}</span></b>
+          <b><span className="ws2-path">{displayedPath}</span></b>
           <small className={revealError ? 'is-bad' : undefined}>
             {relocated ? '已迁移至此位置（重启 AMADEUS 后生效）' : (revealError ?? SOURCE[location.source] ?? location.source)}
           </small>
@@ -995,7 +1020,7 @@ function LocationGroup({
             {inShell ? (
               <button type="button" className={location.movable ? 'ws2-m-link' : 'ws2-m-btn'} onClick={() => {
                 setRevealError(null);
-                revealInFolder(location.path).catch(() => setRevealError('没能打开这个文件夹。'));
+                revealInFolder(displayedPath).catch(() => setRevealError('没能打开这个文件夹。'));
               }}>打开目录</button>
             ) : null}
             {location.movable ? (
@@ -1015,7 +1040,7 @@ function LocationGroup({
       </div>
 
       {location.movable ? (
-        <div className={`ws2-fold${showMoveForm ? ' is-open' : ''}`} id={moveFormId} aria-hidden={!showMoveForm} inert={!showMoveForm}>
+        <div className={`ws2-fold${showMoveForm ? ' is-open' : ''}`} id={moveFormId} data-reduced-fade="transition" aria-hidden={!showMoveForm} inert={!showMoveForm}>
           <div className="ws2-fold-inner">
             <div className="ws2-loc-move" data-testid="location-relocation-form">
               <div className="ws2-loc-move-head">
@@ -1209,7 +1234,7 @@ function LocationGroup({
         )}
       </PresenceModal>
 
-      {disk ? (
+      {visibleDisk ? (
         <>
           <ul className="ws2-disk" aria-label="占用">
             {rows.map((row) => (
@@ -1219,7 +1244,7 @@ function LocationGroup({
                 <span className="size">{formatBytes(row.bytes)}</span>
               </li>
             ))}
-            <li className="total"><span className="name">合计</span><span className="dim" /><span className="size">{formatBytes(disk.total_bytes)}</span></li>
+            <li className="total"><span className="name">合计</span><span className="dim" /><span className="size">{formatBytes(visibleDisk.total_bytes)}</span></li>
           </ul>
           <p className="ws2-m-note">记忆用的嵌入模型装在程序目录里，不算在这里。</p>
         </>

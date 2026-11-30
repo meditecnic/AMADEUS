@@ -43,6 +43,13 @@ export function useSystemMenuRefreshKey(section: MenuSection): number {
   return state.refreshKey;
 }
 
+/** Whether `section` is currently visible inside an open SystemMenu. Defaults to `true` when rendered standalone. */
+export function useSystemMenuSectionActive(section: MenuSection): boolean {
+  const ctx = useContext(SystemMenuContext);
+  if (!ctx) return true;
+  return ctx.open && ctx.section === section;
+}
+
 /** Lazily mounts a system menu section on first visit and keeps it mounted across section switches. */
 function SystemMenuPane({ section, children }: { section: MenuSection; children: ReactNode }) {
   const ctx = useContext(SystemMenuContext);
@@ -125,13 +132,20 @@ function SystemMenuBase({
     <SystemMenuContext.Provider
       value={{ open, section, openSeq: navState.openSeq, visited: navState.visited }}
     >
-      <div className={`ws2-sysmenu${open ? ' open' : ''}`} aria-hidden={!open} inert={!open} style={{ '--cur': cur } as CSSProperties}>
+      <div
+        className={`ws2-sysmenu${open ? ' open' : ''}`}
+        data-reduced-fade="transition"
+        aria-hidden={!open}
+        inert={!open}
+        style={{ '--cur': cur } as CSSProperties}
+      >
         <nav className="ws2-sys-index" aria-label="系统菜单">
           {MENU_SECTIONS.map((s, i) => (
             <button
               key={s.key}
               type="button"
               className={`ws2-sys-item${i === cur ? ' on' : ''}`}
+              data-reduced-fade="transition"
               style={{ '--i': i } as CSSProperties}
               aria-current={i === cur ? 'page' : undefined}
               onClick={() => onSection(s.key)}
@@ -154,6 +168,7 @@ function SystemMenuBase({
           <button
             type="button"
             className="ws2-sys-item back"
+            data-reduced-fade="transition"
             style={{ '--i': MENU_SECTIONS.length } as CSSProperties}
             onClick={() => { onClose(); returnFocusRef?.current?.focus(); }}
           >
@@ -161,7 +176,7 @@ function SystemMenuBase({
             <span className="lbl"><span className="zh">返回对话</span><span className="en">ESC</span></span>
           </button>
         </nav>
-        <section className="ws2-sys-body" ref={bodyRef}>
+        <section className="ws2-sys-body" ref={bodyRef} data-reduced-fade="transition">
           <header>
             <span className="no">{String(cur + 1).padStart(2, '0')}</span>
             <h2>

@@ -29,33 +29,60 @@ export function UsagePanel({
   relocating?: boolean;
 }) {
   const [range, setRange] = useState<Range>('month');
-  const [report, setReport] = useState<UsageReport | null>(null);
+  const [scopedReport, setScopedReport] = useState<{
+    range: Range;
+    conversationId: string | null;
+    report: UsageReport;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(!relocating);
   const refreshKey = useSystemMenuRefreshKey('usage');
   const lastScopeRef = useRef<{ range: Range; conversationId: string | null } | null>(null);
-  const hasReportRef = useRef(false);
-  hasReportRef.current = report !== null;
+  const hasCurrentReportRef = useRef(false);
+
+  // Fall back to an available range immediately when the active conversation disappears (e.g. worldline shift).
+  const activeRange: Range = range === 'conversation' && !conversationId ? 'month' : range;
+  if (activeRange !== range) {
+    setRange(activeRange);
+  }
+  const scopeConversationId = activeRange === 'conversation' ? conversationId : null;
+  const report = !relocating
+    && scopedReport
+    && scopedReport.range === activeRange
+    && scopedReport.conversationId === scopeConversationId
+    ? scopedReport.report
+    : null;
+  hasCurrentReportRef.current = report !== null;
 
   useEffect(() => {
     if (relocating) {
+      setScopedReport(null);
       setLoading(false);
       setError(null);
       return;
     }
+    if (activeRange === 'conversation' && !scopeConversationId) {
+      setLoading(false);
+      return;
+    }
     const scopeChanged = !lastScopeRef.current
-      || lastScopeRef.current.range !== range
-      || lastScopeRef.current.conversationId !== conversationId;
-    lastScopeRef.current = { range, conversationId };
+      || lastScopeRef.current.range !== activeRange
+      || lastScopeRef.current.conversationId !== scopeConversationId;
+    lastScopeRef.current = { range: activeRange, conversationId: scopeConversationId };
     let live = true;
-    if (scopeChanged || !hasReportRef.current) setLoading(true);
+    if (scopeChanged || !hasCurrentReportRef.current) setLoading(true);
     setError(null);
-    usageReport(range, conversationId ?? undefined).then(
-      (value) => { if (live) { setReport(value); setLoading(false); } },
+    usageReport(activeRange, scopeConversationId ?? undefined).then(
+      (value) => {
+        if (live) {
+          setScopedReport({ range: activeRange, conversationId: scopeConversationId, report: value });
+          setLoading(false);
+        }
+      },
       (failure) => { if (live) { setError(errorText(failure, '读不到用量。')); setLoading(false); } },
     );
     return () => { live = false; };
-  }, [range, conversationId, relocating, refreshKey]);
+  }, [activeRange, scopeConversationId, relocating, refreshKey]);
 
   const totals = report ? Object.entries(report.totals_by_currency) : [];
   const calls = report?.groups.reduce((sum, group) => sum + group.calls, 0) ?? 0;
@@ -63,7 +90,7 @@ export function UsagePanel({
     <div className={`ws2-usage${loading ? ' is-loading' : ''}`} aria-busy={loading || undefined}>
       <div className="ws2-m-row is-choice">
         <div className="ws2-m-label"><b>范围</b></div>
-        <Choice label="用量范围" value={range} onChange={setRange} disabled={relocating} options={[
+        <Choice label="用量范围" value={activeRange} onChange={setRange} disabled={relocating} options={[
           { value: 'month', label: '本月' },
           { value: 'conversation', label: '这个会话', disabled: !conversationId },
           { value: 'all', label: '全部' },
@@ -85,7 +112,7 @@ export function UsagePanel({
       {relocating ? (
         <p className="ws2-m-note is-bad" role="status" data-testid="usage-relocating-note">数据已迁移至新位置，重启后才能查看用量。</p>
       ) : error ? <p className="ws2-m-note is-bad" role="alert">{error}</p> : null}
-      {report && report.groups.length === 0 ? <p className="ws2-m-note">{range === 'conversation' ? '这个会话还没有调用。' : '这段时间没有调用。'}</p> : null}
+      {report && report.groups.length === 0 ? <p className="ws2-m-note">{activeRange === 'conversation' ? '这个会话还没有调用。' : '这段时间没有调用。'}</p> : null}
       {report && report.groups.length > 0 ? (
         <table className="ws2-usage-table">
           <thead>

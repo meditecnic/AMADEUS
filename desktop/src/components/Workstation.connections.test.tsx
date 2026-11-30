@@ -868,6 +868,263 @@ describe('Workstation data relocation restart lock across panels (Fix #6)', () =
     expect(screen.getByRole('button', { name: '模型供应商' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'MEMORY' })).toBeDisabled();
   });
+
+  it('rework 1 #2: clears already-loaded usage report, backups, and disk breakdown when relocating from 05 after visiting 06', async () => {
+    let moveDone = false;
+    const postMoveUrls: string[] = [];
+    const baseFetch = globalThis.fetch;
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (moveDone && (
+        url === '/api/auth/state'
+        || url === '/api/data/status'
+        || url === '/api/data/location'
+        || url === '/api/data/disk'
+        || url.startsWith('/api/data/usage')
+      )) {
+        postMoveUrls.push(url);
+      }
+      if (url === '/api/auth/state') return json(200, { passcode_set: false });
+      if (url === '/api/data/status') {
+        return json(200, {
+          status: 'ok',
+          detail: null,
+          backups: [
+            {
+              id: '20261129T040000000000Z-manual',
+              time: '2026-11-29T04:00:00+00:00',
+              reason: 'manual',
+              size: 4_096,
+              app_version: '0.1.1',
+              can_restore: true,
+            },
+          ],
+        });
+      }
+      if (url === '/api/data/location' && method === 'GET') {
+        return json(200, {
+          path: '/Users/okabe/.amadeus',
+          default_path: '/Users/okabe/.amadeus',
+          source: 'default',
+          movable: true,
+          previous_path: null,
+          previous_exists: false,
+        });
+      }
+      if (url === '/api/data/disk' && method === 'GET') {
+        return json(200, { categories: { conversations_memory: 2048 }, total_bytes: 2048 });
+      }
+      if (url === '/api/data/location/check' && method === 'POST') {
+        return json(200, { ok: true, errors: [], warnings: [], needed_bytes: 2048, free_bytes: 10_000_000 });
+      }
+      if (url === '/api/data/location/move' && method === 'POST') {
+        moveDone = true;
+        return json(200, { restart_required: true, path: '/mnt/amadeus-next' });
+      }
+      if (url.startsWith('/api/data/usage?')) {
+        return json(200, {
+          estimate: true,
+          range: 'month',
+          tz: -300,
+          groups: [
+            {
+              provider_id: 'deepseek',
+              model_id: 'pre-move-model',
+              calls: 5,
+              input_tokens: 500,
+              output_tokens: 250,
+              cached_tokens: 0,
+              unreported_calls: 0,
+              unestimated_calls: 0,
+              pricing: { currency: 'CNY', input: 2, output: 8, cached_input: 0.5 },
+              estimated_cost: 3.88,
+            },
+          ],
+          totals_by_currency: { CNY: 3.88 },
+          unreported_calls: 0,
+          unpriced_models: [],
+        });
+      }
+      return baseFetch(input, init);
+    }));
+
+    const { container } = render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '模型供应商' })).not.toBeDisabled());
+
+    fireEvent.click(screen.getByRole('button', { name: '系统设置' }));
+    const nav = screen.getByRole('navigation', { name: '系统菜单' });
+
+    // 1. Load 06 用量 first so its report is populated and kept alive.
+    fireEvent.click(within(nav).getByRole('button', { name: /用量/ }));
+    expect(await screen.findByText('pre-move-model')).toBeInTheDocument();
+    expect(container.querySelector('.ws2-usage-sum .amt')).toHaveTextContent('¥3.88');
+
+    // 2. Switch to 05 数据, verify source backups & disk are loaded, then relocate.
+    fireEvent.click(within(nav).getByRole('button', { name: /数据/ }));
+    const backupsSec = screen.getByRole('region', { name: '备份' });
+    const locationSec = await screen.findByRole('region', { name: '数据位置' });
+    await waitFor(() => expect(within(backupsSec).getByRole('list', { name: '备份' })).toBeInTheDocument());
+    expect(within(locationSec).getByRole('list', { name: '占用' })).toBeInTheDocument();
+
+    fireEvent.click(within(locationSec).getByRole('button', { name: '更改位置' }));
+    fireEvent.change(within(locationSec).getByLabelText('目标数据目录'), { target: { value: '/mnt/amadeus-next' } });
+    fireEvent.click(within(locationSec).getByRole('button', { name: '检查目标目录' }));
+    await within(locationSec).findByTestId('location-check-result');
+    fireEvent.click(within(locationSec).getByRole('button', { name: '开始迁移并重启' }));
+
+    await waitFor(() => expect(within(locationSec).getByText('/mnt/amadeus-next')).toBeInTheDocument());
+    expect(within(backupsSec).queryByRole('list', { name: '备份' })).toBeNull();
+    expect(within(backupsSec).getByText('数据已迁移，重启 AMADEUS 后可查看与操作备份。')).toBeInTheDocument();
+    expect(within(locationSec).queryByRole('list', { name: '占用' })).toBeNull();
+    expect(within(locationSec).getByText('重启 AMADEUS 后再统计新位置占用。')).toBeInTheDocument();
+
+    // 3. Return to 06 用量: restart notice appears without the pre-relocation table or totals, and zero post-move fetches occur.
+    fireEvent.click(within(nav).getByRole('button', { name: /用量/ }));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(postMoveUrls).toEqual([]);
+    expect(screen.getByTestId('usage-relocating-note')).toHaveTextContent('数据已迁移至新位置，重启后才能查看用量。');
+    expect(screen.queryByText('pre-move-model')).toBeNull();
+    expect(container.querySelector('.ws2-usage-table')).toBeNull();
+    expect(container.querySelector('.ws2-usage-sum .amt')).toHaveTextContent('—');
+  });
+
+  it('rework 1 #1: visiting 06 usage in conversation scope then shifting to β drops SG table and falls back to month without 422', async () => {
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: vi.fn() });
+    const switchWorldline = vi.fn(() => true);
+    hoisted.useAmadeusWS.mockImplementation(() => wsState({ switchWorldline }));
+
+    const usageRequests: string[] = [];
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/worldlines/summary')) {
+        return json(200, { worldlines: [] });
+      }
+      if (url.startsWith('/api/conversations?worldline=beta')) {
+        return json(200, []);
+      }
+      if (url.startsWith('/api/data/usage?')) {
+        usageRequests.push(url);
+        const parsed = new URL(url, 'http://localhost');
+        const range = parsed.searchParams.get('range');
+        const convId = parsed.searchParams.get('conversation_id');
+        if (range === 'conversation' && !convId) {
+          return json(422, { detail: { code: 'conversation_id_required' } });
+        }
+        if (range === 'conversation') {
+          return json(200, {
+            estimate: true,
+            range: 'conversation',
+            tz: -300,
+            groups: [
+              {
+                provider_id: 'deepseek',
+                model_id: 'sg-conv-model',
+                calls: 4,
+                input_tokens: 400,
+                output_tokens: 200,
+                cached_tokens: 0,
+                unreported_calls: 0,
+                unestimated_calls: 0,
+                pricing: { currency: 'CNY', input: 2, output: 8, cached_input: 0.5 },
+                estimated_cost: 6.66,
+              },
+            ],
+            totals_by_currency: { CNY: 6.66 },
+            unreported_calls: 0,
+            unpriced_models: [],
+          });
+        }
+        return json(200, {
+          estimate: true,
+          range: 'month',
+          tz: -300,
+          groups: [
+            {
+              provider_id: 'deepseek',
+              model_id: 'all-month-model',
+              calls: 1,
+              input_tokens: 100,
+              output_tokens: 50,
+              cached_tokens: 0,
+              unreported_calls: 0,
+              unestimated_calls: 0,
+              pricing: { currency: 'CNY', input: 2, output: 8, cached_input: 0.5 },
+              estimated_cost: 0.55,
+            },
+          ],
+          totals_by_currency: { CNY: 0.55 },
+          unreported_calls: 0,
+          unpriced_models: [],
+        });
+      }
+      return baseFetch(input, init);
+    }));
+
+    try {
+      const onWorldlineChange = vi.fn();
+      const { container, rerender } = render(
+        <Workstation worldline="steins_gate" onWorldlineChange={onWorldlineChange} onLogout={vi.fn()} />,
+      );
+
+      // Activate the SG conversation so activeConversationId is set.
+      await waitFor(() => expect(hoisted.useAmadeusWS.mock.lastCall).toBeTruthy());
+      const wsParams = hoisted.useAmadeusWS.mock.lastCall![0] as {
+        onConversationSwitched: (payload: { conversationId: string; worldline: string }) => void;
+        onWorldlineSwitched: (payload: { worldline: string; requestId: string }) => void;
+      };
+      await act(async () => {
+        wsParams.onConversationSwitched({ conversationId: 'conversation-one', worldline: 'steins_gate' });
+      });
+
+      // Open 06 用量 and switch scope to "这个会话".
+      fireEvent.click(screen.getByRole('button', { name: '系统设置' }));
+      const nav = screen.getByRole('navigation', { name: '系统菜单' });
+      fireEvent.click(within(nav).getByRole('button', { name: /用量/ }));
+      await waitFor(() => expect(screen.getByText('all-month-model')).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByRole('radio', { name: '这个会话' })).toBeEnabled());
+
+      fireEvent.click(screen.getByRole('radio', { name: '这个会话' }));
+      expect(await screen.findByText('sg-conv-model')).toBeInTheDocument();
+
+      // Switch to 01 世界线 and shift to β.
+      fireEvent.click(within(nav).getByRole('button', { name: /世界线/ }));
+      fireEvent.click(screen.getByRole('button', { name: '跃迁至 β' }));
+      expect(switchWorldline).toHaveBeenCalledTimes(1);
+      const [, requestId] = switchWorldline.mock.calls[0] as unknown as [string, string];
+      const latestWsParams = hoisted.useAmadeusWS.mock.lastCall![0] as {
+        onWorldlineSwitched: (payload: { worldline: string; requestId: string }) => void;
+      };
+      await act(async () => {
+        latestWsParams.onWorldlineSwitched({ worldline: 'beta', requestId });
+      });
+      expect(onWorldlineChange).toHaveBeenCalledWith('beta');
+      rerender(<Workstation worldline="beta" onWorldlineChange={onWorldlineChange} onLogout={vi.fn()} />);
+
+      // Reopen 06 用量 on β: SG conversation table must be gone, range must fall back to 本月, and zero 422 requests were sent.
+      fireEvent.click(within(nav).getByRole('button', { name: /用量/ }));
+      await waitFor(() => expect(screen.getByText('all-month-model')).toBeInTheDocument());
+      expect(screen.queryByText('sg-conv-model')).toBeNull();
+      expect(container.querySelector('.ws2-usage-sum .amt')).toHaveTextContent('¥0.55');
+      expect(screen.getByRole('radio', { name: '本月' })).toHaveAttribute('aria-checked', 'true');
+      const convRadio = screen.getByRole('radio', { name: '这个会话' });
+      expect(convRadio).toBeDisabled();
+      expect(convRadio).toHaveAttribute('aria-checked', 'false');
+
+      const badConvRequests = usageRequests.filter((u) => {
+        const parsed = new URL(u, 'http://localhost');
+        return parsed.searchParams.get('range') === 'conversation' && !parsed.searchParams.get('conversation_id');
+      });
+      expect(badConvRequests).toEqual([]);
+    } finally {
+      context.mockRestore();
+      Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+    }
+  });
 });
 
 describe('Workstation embedded settings', () => {

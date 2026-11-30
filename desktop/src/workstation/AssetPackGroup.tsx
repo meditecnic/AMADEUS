@@ -518,6 +518,7 @@ export function AssetPackGroup({
         <div
           className={`ws2-fold${manualPathOpen ? ' is-open' : ''}`}
           id={manualPathId}
+          data-reduced-fade="transition"
           aria-hidden={!manualPathOpen}
           inert={!manualPathOpen}
         >
