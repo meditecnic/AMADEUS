@@ -10,6 +10,15 @@ import sys
 from pathlib import Path
 
 _COLLECTED_RE = re.compile(r"(\d+)\s+tests?\s+collected\b")
+_APP_STARTUP_MARKERS = ("app_client", "isolated_client", "TestClient(", "lifespan(")
+
+
+def _uses_app_startup(file_path: str) -> bool:
+    path = Path(file_path)
+    if not path.is_file():
+        return False
+    source = path.read_text(encoding="utf-8")
+    return any(marker in source for marker in _APP_STARTUP_MARKERS)
 
 
 def _escape(value: str, *, property_value: bool = False) -> str:
@@ -80,9 +89,10 @@ def partition_files(full_nodes: list[str], total: int) -> tuple[list[list[str]],
     """Partition collected files into `total` balanced shards without hardcoding filenames.
 
     Uses deterministic longest-processing-time (LPT) bin packing by collected test count
-    per file (tie-breaking by POSIX path). Every file stays intact so module-scoped
-    fixtures run only once, and any newly added or renamed test file is automatically
-    assigned to exactly one shard.
+    per file (tie-breaking by POSIX path), balancing full-app startup files separately
+    from lightweight unit files so heavy TestClient/lifespan load is split evenly. Every
+    file stays intact so module-scoped fixtures run only once, and any newly added or
+    renamed test file is automatically assigned to exactly one shard.
     """
     if total < 1:
         raise ValueError(f"total shards must be >= 1, got {total}")
@@ -92,12 +102,19 @@ def partition_files(full_nodes: list[str], total: int) -> tuple[list[list[str]],
         file_path = node_id.split("::", 1)[0]
         by_file.setdefault(file_path, []).append(node_id)
 
+    app_files = [fp for fp in by_file if _uses_app_startup(fp)]
+    unit_files = [fp for fp in by_file if not _uses_app_startup(fp)]
+
     shard_files: list[list[str]] = [[] for _ in range(total)]
-    shard_loads: list[int] = [0] * total
-    for file_path, file_nodes in sorted(by_file.items(), key=lambda item: (-len(item[1]), item[0])):
-        target = min(range(total), key=lambda idx: (shard_loads[idx], idx))
-        shard_files[target].append(file_path)
-        shard_loads[target] += len(file_nodes)
+    total_loads: list[int] = [0] * total
+    for group in (app_files, unit_files):
+        group_loads = [0] * total
+        for file_path in sorted(group, key=lambda fp: (-len(by_file[fp]), fp)):
+            target = min(range(total), key=lambda idx: (group_loads[idx], total_loads[idx], idx))
+            shard_files[target].append(file_path)
+            count = len(by_file[file_path])
+            group_loads[target] += count
+            total_loads[target] += count
 
     expected_nodes: list[list[str]] = []
     for files in shard_files:
