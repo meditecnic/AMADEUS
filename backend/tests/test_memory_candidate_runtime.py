@@ -1031,7 +1031,7 @@ def test_d30_assertion_fails_when_target_job_is_still_pending():
 
 
 @pytest.mark.asyncio
-async def test_d30_wait_continues_while_only_unrelated_job_is_pending(candidate_runtime):
+async def test_d30_wait_continues_while_only_unrelated_job_is_pending(candidate_runtime, monkeypatch):
     session = _make_session(OWNER, identity_mode="self")
     await _prepare_conversation(session, identity_mode="self")
     conv_id = str(session.conversation_id)
@@ -1047,6 +1047,16 @@ async def test_d30_wait_continues_while_only_unrelated_job_is_pending(candidate_
     assert int(ordinary["source_message_id"]) == ordinary_mid
 
     target_mid = 424242
+    lookup_missed = asyncio.Event()
+    find_job = _find_job_for_source
+
+    async def observe_lookup(**kwargs):
+        row = await find_job(**kwargs)
+        if row is None:
+            lookup_missed.set()
+        return row
+
+    monkeypatch.setattr(f"{__name__}._find_job_for_source", observe_lookup)
     wait_task = asyncio.create_task(
         _wait_job_for_source(
             session_id=OWNER,
@@ -1056,22 +1066,26 @@ async def test_d30_wait_continues_while_only_unrelated_job_is_pending(candidate_
             timeout=5.0,
         )
     )
-    done, _pending = await asyncio.wait({wait_task}, timeout=0.35)
-    assert wait_task not in done, (
-        "wait returned before the target source was enqueued; "
-        "an unrelated pending job must not satisfy the D30 wait"
-    )
-
-    await jobs_mod.enqueue_memory_job(
-        session_id=OWNER,
-        worldline=SG,
-        conversation_id=conv_id,
-        identity_mode="self",
-        source_message_id=target_mid,
-        provider_id="deepseek",
-        model_id="deepseek-chat",
-    )
-    found = await asyncio.wait_for(wait_task, timeout=5.0)
+    wait_task.add_done_callback(lambda _: lookup_missed.set())
+    try:
+        await asyncio.wait_for(lookup_missed.wait(), timeout=5.0)
+        assert not wait_task.done(), (
+            "wait returned before the target source was enqueued; "
+            "an unrelated pending job must not satisfy the D30 wait"
+        )
+        await jobs_mod.enqueue_memory_job(
+            session_id=OWNER,
+            worldline=SG,
+            conversation_id=conv_id,
+            identity_mode="self",
+            source_message_id=target_mid,
+            provider_id="deepseek",
+            model_id="deepseek-chat",
+        )
+        found = await asyncio.wait_for(wait_task, timeout=5.0)
+    finally:
+        wait_task.cancel()
+        await asyncio.gather(wait_task, return_exceptions=True)
     assert int(found["source_message_id"]) == target_mid
     assert str(found["job_id"])
     print(

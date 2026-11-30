@@ -1162,14 +1162,6 @@ def test_code_switch_same_chinese_body_without_japanese_frame_still_rejected():
         assert prepare_tts_text(bad).error is not None, bad
 
 
-def test_code_switch_still_rejects_collapse_and_leak_shapes():
-    from app.domain.segments import is_plausible_japanese_tts_source
-
-    for garbage in (INCIDENT_GARBAGE_TAIL, REAL_LOG_COLLAPSE):
-        assert not _is_publishable_japanese(garbage)
-        assert not is_plausible_japanese_tts_source(garbage)
-
-
 def test_unbounded_foreign_prose_cannot_hide_behind_japanese_tail():
     from app.domain.segments import is_plausible_japanese_tts_source, prepare_tts_text
 

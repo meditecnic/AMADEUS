@@ -55,7 +55,6 @@ from app.services.memory_v11.repository import create_stable_fact
 from app.services.provider_runtime import deepseek_service
 from tests.legacy_memory_rows import insert_legacy_core_fact
 
-BACKEND_ROOT = Path(__file__).resolve().parents[1]
 SG = "steins_gate"
 BETA = "beta"
 REPLY_JA = "そうですね、それは良いですね。"
@@ -73,12 +72,6 @@ async def isolated_store(tmp_path, monkeypatch):
     reset_initialization_cache()
     await init_db()
     return tmp_path
-
-
-def test_app_module_resolves_to_this_worktree():
-    import app
-
-    assert Path(app.__file__).resolve() == BACKEND_ROOT / "app" / "__init__.py"
 
 
 class _ProviderCapture:
