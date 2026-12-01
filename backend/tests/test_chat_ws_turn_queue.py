@@ -428,6 +428,81 @@ def test_unauthenticated_ping_is_silent_and_runtime_error_is_correlated(chat):
         auth(ws, cid)
 
 
+def test_reconnect_ready_and_next_turn_follow_persisted_runtime_after_lost_ack(chat):
+    client, owner, provider, *_ = chat
+    cid = conv(client, owner, model_id="deepseek-flash")
+    url = f"/ws/chat?session_id={owner}"
+    address = f"/api/conversations/{cid}"
+    old_auth = {
+        "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": SG,
+        "conversation_mode": "history", "conversation_id": cid, "enable_tts": False,
+        "provider_id": "deepseek", "model": "deepseek-flash", "reasoning_effort": "max",
+    }
+    with client.websocket_connect(url) as first:
+        first.send_json(old_auth)
+        receive(first, "session.ready", model="deepseek-flash")
+        first.send_json({
+            "type": "session.set_runtime", "request_id": "lost-ack", "worldline": SG,
+            "conversation_id": cid, "model": "deepseek-v4-pro",
+        })
+
+        async def wait_for_persisted_model():
+            async with asyncio.timeout(5):
+                while True:
+                    row = await conversation_service.require_owned(cid, owner, SG)
+                    if row["model_id"] == "deepseek-v4-pro":
+                        return
+                    await asyncio.sleep(0.005)
+
+        client.portal.call(wait_for_persisted_model)
+
+    gate = provider.gate("再接続したモデルは？")
+    with client.websocket_connect(url) as replacement:
+        replacement.send_json(old_auth)
+        ready = receive(replacement, "session.ready")[-1]
+        assert (ready["provider_id"], ready["model"], ready["reasoning_effort"]) == (
+            "deepseek", "deepseek-v4-pro", "low",
+        )
+        submit(replacement, "再接続したモデルは？")
+        try:
+            assert gate.started.wait(5)
+            assert (gate.model, gate.reasoning_effort) == (ready["model"], ready["reasoning_effort"])
+            assert client.get(address, params=params(owner)).json()["model_id"] == ready["model"]
+        finally:
+            gate.finish.set()
+        receive(replacement, "turn.completed", conversation_id=cid)
+
+
+def test_rejected_runtime_recovery_persists_on_auth_and_cannot_replay_after_new_owner(chat):
+    client, owner, *_ = chat
+    cid = conv(client, owner, provider_id="openai", model_id="gpt-5.6-luna")
+    url = f"/ws/chat?session_id={owner}"
+    address = f"/api/conversations/{cid}"
+    initial = {
+        "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": SG,
+        "conversation_mode": "history", "conversation_id": cid,
+    }
+    request = {
+        "request_id": "recovery", "worldline": SG, "conversation_id": cid,
+        "provider_id": "deepseek", "model": "deepseek-v4-pro", "reasoning_effort": "max",
+    }
+    with client.websocket_connect(url) as stale, client.websocket_connect(url) as recovery:
+        for ws in (stale, recovery):
+            ws.send_json(initial)
+            assert "API Key" in ws.receive_json()["message"]
+
+        recovery.send_json({**initial, "runtime_update": request})
+        ready = receive(recovery, "session.ready")[-1]
+        assert (ready["provider_id"], ready["model"], ready["reasoning_effort"]) == (
+            "deepseek", "deepseek-v4-pro", "max",
+        )
+        set_runtime(recovery, worldline=SG, conversation_id=cid, model="deepseek-flash")
+        stale.send_json({**initial, "runtime_update": request})
+        assert stale.receive_json()["code"] == "runtime_scope_mismatch"
+        assert client.get(address, params=params(owner)).json()["model_id"] == "deepseek-flash"
+        assert chat_ws.sessions[owner].model == "deepseek-flash"
+
+
 def test_runtime_scope_guard_rejects_mismatched_conversation_and_worldline(chat):
     client, owner, *_ = chat
     conv_a = conv(client, owner, SG, model_id="deepseek-flash")
@@ -450,6 +525,7 @@ def test_runtime_scope_guard_rejects_mismatched_conversation_and_worldline(chat)
         # Invalid optional scope fields are rejected without mutating session/DB.
         for bad_fields in (
             {"worldline": "alpha", "model": "deepseek-flash"},
+            {"worldline": [], "model": "deepseek-flash"},
             {"conversation_id": "", "model": "deepseek-flash"},
             {"conversation_id": 123, "model": "deepseek-flash"},
         ):
@@ -469,6 +545,14 @@ def test_runtime_scope_guard_rejects_mismatched_conversation_and_worldline(chat)
         assert session.conversation_id == conv_b
         assert session.model == "deepseek-flash"
         assert client.get(f"/api/conversations/{conv_b}", params=params(owner)).json()["model_id"] == "deepseek-flash"
+
+        snapshot = set_runtime(ws, worldline=SG, conversation_id=conv_b, read_only=True)
+        assert (snapshot["provider_id"], snapshot["model"], snapshot["reasoning_effort"]) == (
+            session.provider_id, session.model, session.reasoning_effort,
+        )
+        assert set_runtime(
+            ws, reply="session.runtime_error", worldline=SG, conversation_id=conv_a, read_only=True,
+        )["code"] == "runtime_scope_mismatch"
 
         # Draft conversation_id=None must also fail while on history conv_b.
         draft_mismatch = set_runtime(

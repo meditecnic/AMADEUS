@@ -101,6 +101,7 @@ interface ProviderControlsProps {
   onRetryProviders?: () => void;
   discoveryStatus?: ModelDiscoveryStatus;
   thinkingValue: string | null;
+  thinkingConfirmed?: boolean;
   onProviderChange: (providerId: string) => void;
   onModelChange: (modelId: string) => void;
   onThinkingChange: (value: string) => void;
@@ -228,6 +229,7 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
   onRetryProviders,
   discoveryStatus,
   thinkingValue,
+  thinkingConfirmed,
   onProviderChange,
   onModelChange,
   onThinkingChange,
@@ -241,11 +243,13 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
     && activeModel.thinking_base_url !== activeProvider?.base_url
     ? null
     : activeModel?.thinking_control ?? null;
-  const selectedThinking = resolveThinkingValue(
-    thinkingControl,
-    thinkingValue,
-    thinkingValue,
-  );
+  const selectedThinking = thinkingConfirmed
+    ? thinkingValue : resolveThinkingValue(thinkingControl, thinkingValue, thinkingValue);
+  const thinkingOptions = thinkingControl?.options ?? [];
+  const thinkingLabel = thinkingControl?.label ?? '思考档';
+  const visibleThinkingOptions = selectedThinking && !thinkingOptions.some(option => option.value === selectedThinking)
+    ? [...thinkingOptions, { value: selectedThinking, label: selectedThinking }]
+    : thinkingOptions;
   const statusLabel = loadingModels ? null : discoveryStatusLabel(discoveryStatus);
   const activeSourceLabel = activeProvider?.display_name || activeProviderId;
   const activeSourceName = activeProvider?.enabled === false
@@ -348,23 +352,20 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
           填写密钥
         </button>
       )}
-      {thinkingControl && selectedThinking ? (
+      {selectedThinking ? (
         <SalieriSelect
-          aria-label={thinkingControl.label}
+          aria-label={thinkingLabel}
           className="reasoning-compact"
           triggerClassName="reasoning-compact-trigger"
           value={selectedThinking}
-          disabled={disabled || !activeModel?.callable}
-          triggerPrefix={`${thinkingControl.label} · `}
+          disabled={disabled || !activeModel?.callable || !thinkingOptions.length}
+          triggerPrefix={`${thinkingLabel} · `}
           title={
-            thinkingControl.native
+            thinkingControl?.native
               ? '供应商原生模型控制。'
               : '提示词引导，不是供应商原生推理参数。'
           }
-          options={thinkingControl.options.map((option) => ({
-            value: option.value,
-            label: option.label,
-          }))}
+          options={visibleThinkingOptions}
           onChange={onThinkingChange}
         />
       ) : (

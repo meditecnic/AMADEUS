@@ -1215,11 +1215,7 @@ describe('useAmadeusWS v2', () => {
     });
     await expect(replaced).resolves.toMatchObject({ ok: false, code: 'connection_closed' });
 
-    // Socket not open -> socket_not_ready without throwing.
-    await expect(result.current.setRuntime({ model: 'deepseek-v4-pro' })).resolves.toMatchObject({
-      ok: false,
-      code: 'socket_not_ready',
-    });
+    const waiting = result.current.setRuntime!({ model: 'deepseek-v4-pro' });
 
     // Reconnect replaces socket while another setRuntime is in flight.
     act(() => { result.current.reconnect(); });
@@ -1228,8 +1224,11 @@ describe('useAmadeusWS v2', () => {
       second.onopen?.();
       second.emit({ type: 'session.ready', conversation_id: 'c', worldline: 'steins_gate', generation: 1 });
     });
+    expect(second.sent.map(raw => JSON.parse(raw)).filter(frame => frame.type === 'session.set_runtime'))
+      .toEqual([expect.objectContaining({ model: 'deepseek-v4-pro' })]);
     const interrupted = result.current.setRuntime({ providerId: 'openai' });
     act(() => { result.current.reconnect(); });
+    await expect(waiting).resolves.toMatchObject({ ok: false, code: 'connection_closed' });
     await expect(interrupted).resolves.toMatchObject({ ok: false, code: 'connection_closed' });
     unmount();
   });
@@ -1388,24 +1387,15 @@ describe('useAmadeusWS v2', () => {
     unmount();
   });
 
-  it('forwards optional scope fields on session.set_runtime, rejects mismatched queued requests on session.ready, and cancels in-flight prepareConnect on unmount/reconnect', async () => {
+  it('forwards optional scope fields on session.set_runtime, rejects mismatched queued requests on session.ready, and reads the latest runtime when the new socket opens', async () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
-    let resolvePrep!: () => void;
     let liveRuntime = { providerId: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' as string | null };
-    let useAsyncPrep = false;
     const { result, unmount } = renderHook(() => useAmadeusWS({
       ...params,
       conversationId: 'conv-a',
-      prepareConnect: () => {
-        if (!useAsyncPrep) return undefined;
-        return new Promise<void>((resolve) => {
-          resolvePrep = resolve;
-        });
-      },
       getAuthRuntime: () => liveRuntime,
     }));
 
-    // Initial connect was synchronous (no async prep).
     expect(FakeWebSocket.instances).toHaveLength(1);
     const ws1 = FakeWebSocket.instances[0];
     act(() => { ws1.onopen?.(); });
@@ -1447,15 +1437,8 @@ describe('useAmadeusWS v2', () => {
     });
     await expect(matched).resolves.toMatchObject({ ok: true, model: 'deepseek-v4-pro' });
 
-    // Async prepareConnect updates liveRuntime before opening ws2 so auth carries fresh values synchronously.
-    useAsyncPrep = true;
     act(() => { result.current.reconnect(); });
-    expect(FakeWebSocket.instances).toHaveLength(1);
     liveRuntime = { providerId: 'local', model: 'local-default', reasoningEffort: 'low' };
-    await act(async () => {
-      resolvePrep();
-      await Promise.resolve();
-    });
     expect(FakeWebSocket.instances).toHaveLength(2);
     const ws2 = FakeWebSocket.instances[1];
     act(() => { ws2.onopen?.(); });
@@ -1466,14 +1449,6 @@ describe('useAmadeusWS v2', () => {
       reasoning_effort: 'low',
     });
 
-    // Unmounting while prepareConnect is pending prevents an orphan WebSocket from opening.
-    act(() => { result.current.reconnect(); });
-    expect(FakeWebSocket.instances).toHaveLength(2);
     unmount();
-    await act(async () => {
-      resolvePrep();
-      await Promise.resolve();
-    });
-    expect(FakeWebSocket.instances).toHaveLength(2);
   });
 });

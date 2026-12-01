@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Workstation } from './Workstation';
+import type { SetRuntimeResult } from '../hooks/useAmadeusWS';
 
 /* Failure modes guarded here (slice 3):
  * 1. A newly created connection whose first chat-check fails must stay out of the chat selector
@@ -55,13 +56,18 @@ const provider = (id: string, name: string, model: string, extra: Record<string,
 
 let providers: ReturnType<typeof provider>[];
 let chatCheck: () => Response;
-let patchResponse: () => Response;
+let runtimeResponse: () => SetRuntimeResult;
+const runtimeFailure = { ok: false, requestId: 'test-runtime', code: 'runtime_update_failed' } as const;
+const runtimeApplied = (providerId: string, model: string): SetRuntimeResult => ({
+  ok: true, requestId: 'test-runtime', providerId, model, reasoningEffort: null, effective: 'immediate',
+});
 const json = (status: number, body: unknown) => ({ ok: status < 400, status, json: async () => body } as Response);
 
 function wsState(overrides: Record<string, unknown> = {}) {
   return {
     status: 'READY', messages: [], isThinking: false, isSynthesizing: false, emotion: 'neutral',
     sendChat: vi.fn(), stopVoice: vi.fn(), cancelTurn: vi.fn(), sendDebugTts: vi.fn(), updateConfig: vi.fn(),
+    setRuntime: vi.fn(async () => runtimeResponse()),
     reconnect: hoisted.reconnect, switchConversation: vi.fn(() => true), switchWorldline: vi.fn(() => true),
     wsRef: { current: null }, ...overrides,
   };
@@ -76,7 +82,7 @@ beforeEach(() => {
   hoisted.useAmadeusWS.mockImplementation(() => wsState());
   providers = [provider('deepseek', 'DeepSeek', 'deepseek-v4-flash', { credential_required: true })];
   chatCheck = () => json(200, { ok: true, provider_id: 'custom:new', model_id: 'm1' });
-  patchResponse = () => json(500, {});
+  runtimeResponse = () => runtimeFailure;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === '/api/providers') return json(200, providers);
@@ -107,7 +113,6 @@ beforeEach(() => {
         provider_id: 'deepseek', model_id: 'deepseek-v4-flash', last_active_at: '2026-09-28T00:00:00Z',
       }]);
     }
-    if (url.startsWith('/api/conversations/conversation-one') && init?.method === 'PATCH') return patchResponse();
     if (url.startsWith('/api/conversations/conversation-one/messages')) return json(200, []);
     if (url === '/api/search/settings') return json(200, { provider: 'tavily', configured: false });
     throw new Error(`unexpected fetch: ${url}`);
@@ -344,10 +349,7 @@ describe('Workstation connection admission and next-turn model', () => {
       provider('deepseek', 'DeepSeek', 'deepseek-v4-flash'),
       provider('local', 'Local', 'l1'),
     ];
-    patchResponse = () => json(200, {
-      id: 'conversation-one', title: 'One', title_source: 'auto', is_default: false, is_pinned: false,
-      provider_id: 'local', model_id: 'l1', last_active_at: '2026-09-28T00:00:00Z',
-    });
+    runtimeResponse = () => runtimeApplied('local', 'l1');
     let params: { onTurnStarted?: (id: string) => void } = {};
     hoisted.useAmadeusWS.mockImplementation((p: typeof params) => { params = p; return wsState(); });
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
@@ -400,11 +402,14 @@ describe('Workstation connection admission and next-turn model', () => {
       id: 'conversation-one', title: 'One', title_source: 'auto', is_default: false, is_pinned: false, is_selected: true,
       provider_id: providerId, model_id: modelId, last_active_at: '2026-09-28T00:00:00Z',
     });
-    patchResponse = () => json(200, row('local', 'l1'));
     const baseFetch = globalThis.fetch;
     let releaseList: (() => void) | null = null;
     let holdList = false;
-    let patched = false;
+    let applied = false;
+    runtimeResponse = () => {
+      applied = true;
+      return runtimeApplied('local', 'l1');
+    };
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (holdList && url.startsWith('/api/conversations?')) {
@@ -412,8 +417,7 @@ describe('Workstation connection admission and next-turn model', () => {
         return new Promise<Response>((resolve) => { releaseList = () => resolve(json(200, [row('deepseek', 'deepseek-v4-flash')])); });
       }
       // Lists requested after the write see the stored change, as the backend would.
-      if (patched && url.startsWith('/api/conversations?')) return Promise.resolve(json(200, [row('local', 'l1')]));
-      if (init?.method === 'PATCH') patched = true;
+      if (applied && url.startsWith('/api/conversations?')) return Promise.resolve(json(200, [row('local', 'l1')]));
       return baseFetch(input, init);
     }));
     let params: { onTurnStarted?: (id: string) => void; onTurnCompleted?: () => void } = {};
@@ -440,18 +444,15 @@ describe('Workstation connection admission and next-turn model', () => {
   });
 
   it('does not refetch /api/providers or /models after a same-provider model switch', async () => {
-    let patched = false;
+    let applied = false;
     let providersRefetched = 0;
-    patchResponse = () => {
-      patched = true;
-      return json(200, {
-        id: 'conversation-one', title: 'One', title_source: 'auto', is_default: false, is_pinned: false,
-        provider_id: 'deepseek', model_id: 'deepseek-v4-pro', last_active_at: '2026-09-28T00:00:00Z',
-      });
+    runtimeResponse = () => {
+      applied = true;
+      return runtimeApplied('deepseek', 'deepseek-v4-pro');
     };
     const baseFetch = globalThis.fetch;
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/api/providers' && patched) providersRefetched += 1;
+      if (String(input) === '/api/providers' && applied) providersRefetched += 1;
       return baseFetch(input, init);
     }));
     let params: { onConversationSwitched?: (payload: { conversationId: string }) => void } = {};
@@ -500,6 +501,7 @@ describe('Workstation connection admission and next-turn model', () => {
     expect(setRuntime).toHaveBeenCalledWith({
       worldline: 'steins_gate',
       conversationId: 'conversation-one',
+      providerId: 'deepseek',
       model: 'deepseek-v4-pro',
       reasoningEffort: null,
     });
@@ -508,9 +510,9 @@ describe('Workstation connection admission and next-turn model', () => {
 });
 
 describe('PR #16 follow-ups (dispatch 61)', () => {
-  const row = (id: string, providerId = 'deepseek', modelId = 'deepseek-v4-flash') => ({
+  const row = (id: string) => ({
     id, title: id, title_source: 'auto', is_default: false, is_pinned: false, is_selected: true,
-    provider_id: providerId, model_id: modelId, last_active_at: '2026-09-28T00:00:00Z',
+    provider_id: 'deepseek', model_id: 'deepseek-v4-flash', last_active_at: '2026-09-28T00:00:00Z',
   });
   type Params = { onTurnStarted?: (id: string) => void };
 
@@ -531,7 +533,7 @@ describe('PR #16 follow-ups (dispatch 61)', () => {
 
   it('3b: a failed connection change says so in the apply-error slot, with display names, and can be dismissed', async () => {
     await openConversationOne();
-    patchResponse = () => json(500, {});
+    runtimeResponse = () => runtimeFailure;
     await chooseProvider('Local');
     const note = await screen.findByText('没能切换到 Local，这段对话仍在使用 DeepSeek。');
     expect(note.closest('.ws2-apply-error')).toHaveAttribute('role', 'alert');
@@ -542,7 +544,7 @@ describe('PR #16 follow-ups (dispatch 61)', () => {
 
   it('3b: model and connection failures share one slot; the later one replaces the earlier', async () => {
     await openConversationOne();
-    patchResponse = () => json(500, {});
+    runtimeResponse = () => runtimeFailure;
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     fireEvent.click(await screen.findByRole('option', { name: 'deepseek-v4-pro' }));
     await screen.findByText('没能切换到 deepseek-v4-pro，这段对话仍在使用 deepseek-v4-flash。');
@@ -560,33 +562,32 @@ describe('PR #16 follow-ups (dispatch 61)', () => {
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).not.toBeDisabled());
     await act(async () => { params.onTurnStarted?.('conversation-one'); });
-    patchResponse = () => json(500, {});
+    runtimeResponse = () => runtimeFailure;
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     fireEvent.click(await screen.findByRole('button', { name: /local/ }));
     await screen.findByText('没能切换到 local，这段对话仍在使用 DeepSeek。');
   });
 
   it.each(['connection', 'model'] as const)(
-    '4: a successful %s change on a rejected session removes only the rejected-entry notice before reconnecting', async kind => {
+    '4: clears the rejected-entry notice once the %s change is confirmed', async kind => {
       const clear = vi.fn();
       await openConversationOne({ sessionState: 'rejected', clearConversationEntryErrors: clear });
-      patchResponse = () => json(200, kind === 'connection' ? row('conversation-one', 'local', 'l1')
-        : row('conversation-one', 'deepseek', 'deepseek-v4-pro'));
+      runtimeResponse = () => kind === 'connection' ? runtimeApplied('local', 'l1')
+        : runtimeApplied('deepseek', 'deepseek-v4-pro');
       if (kind === 'connection') await chooseProvider('Local');
       else {
         fireEvent.click(screen.getByRole('button', { name: '模型' }));
         fireEvent.click(await screen.findByRole('option', { name: 'deepseek-v4-pro' }));
       }
-      await waitFor(() => expect(hoisted.reconnect).toHaveBeenCalled());
-      expect(clear).toHaveBeenCalledTimes(1);
-      expect(clear.mock.invocationCallOrder[0]).toBeLessThan(hoisted.reconnect.mock.invocationCallOrder[0]);
+      await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
+      expect(hoisted.reconnect).not.toHaveBeenCalled();
     },
   );
 
   it('4: a failed change keeps the notice (nothing is cleared, nothing reconnects)', async () => {
     const clear = vi.fn();
     await openConversationOne({ clearConversationEntryErrors: clear });
-    patchResponse = () => json(500, {});
+    runtimeResponse = () => runtimeFailure;
     await chooseProvider('Local');
     await screen.findByText(/没能切换到 Local/);
     expect(clear).not.toHaveBeenCalled();
@@ -909,10 +910,11 @@ describe('Workstation embedded settings', () => {
       .map(([url, init]) => `${init!.method} ${String(url)}`);
     expect(writes).toEqual([]);
     expect(updateConfig).toHaveBeenLastCalledWith(expect.objectContaining({
-      identityMode: 'self', enableTts: false, reasoningEffort: hoisted.settingsProps.current!.reasoningEffort,
+      identityMode: 'self', enableTts: false,
     }));
     expect(updateConfig.mock.lastCall?.[0]).not.toHaveProperty('systemPrompt');
     expect(updateConfig.mock.lastCall?.[0]).not.toHaveProperty('temperature');
+    expect(updateConfig.mock.lastCall?.[0]).not.toHaveProperty('reasoningEffort');
   });
 });
 

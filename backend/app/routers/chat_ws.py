@@ -2991,7 +2991,7 @@ async def _set_session_runtime(session: SessionState, data: dict) -> dict:
 
     if "worldline" in data:
         expected_worldline = data.get("worldline")
-        if expected_worldline not in {"steins_gate", "beta"}:
+        if expected_worldline not in ("steins_gate", "beta"):
             return _runtime_error(data, "invalid_request", "worldline 必须是有效的世界线。")
         if expected_worldline != session.worldline:
             return _runtime_error(
@@ -3010,6 +3010,16 @@ async def _set_session_runtime(session: SessionState, data: dict) -> dict:
             return _runtime_error(
                 data, "runtime_scope_mismatch", "当前会话或世界线已切换，本次模型设置未生效。",
             )
+
+    if data.get("read_only") is True:
+        return {
+            "type": "session.runtime_updated",
+            "request_id": data["request_id"],
+            "provider_id": session.provider_id,
+            "model": session.model,
+            "reasoning_effort": session.reasoning_effort,
+            "effective": "immediate",
+        }
 
     provider_id = data.get("provider_id", session.provider_id).strip()
     provider_changed = provider_id != session.provider_id
@@ -3106,6 +3116,7 @@ async def websocket_chat_endpoint(websocket: WebSocket):
     writer_task = asyncio.create_task(writer_loop(send_queue, session, websocket))
     
     authenticated = False
+    rejected_runtime_scope = None
     memory_unsubscribe = None
 
     def subscribe_memory():
@@ -3177,18 +3188,33 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                     ))
                     continue
                 async with session.runtime_lock:
-                    if "worldline" in data:
-                        wl = data["worldline"]
-                        if wl in ("steins_gate", "beta"):
-                            session.worldline = wl
+                    runtime_update = data.get("runtime_update")
+                    requested_worldline = data.get("worldline", session.worldline)
+                    worldline = requested_worldline if requested_worldline in ("steins_gate", "beta") else session.worldline
                     requested_protocol = data.get("protocol_version", data.get("protocol", 1))
-                    session.protocol_version = 2 if requested_protocol in (2, "2", "v2") else 1
+                    protocol = 2 if requested_protocol in (2, "2", "v2") else 1
                     requested_mode = str(data.get("conversation_mode") or "history").strip()
-                    if session.protocol_version < 2 or requested_mode not in {"draft", "history"}:
+                    if protocol < 2 or requested_mode not in {"draft", "history"}:
                         requested_mode = "history"
-                    requested_conversation_id = str(
-                        data.get("conversation_id") or ""
-                    ).strip()
+                    requested_conversation_id = str(data.get("conversation_id") or "").strip()
+                    if runtime_update is not None and (
+                        not isinstance(runtime_update, dict)
+                        or rejected_runtime_scope != (
+                            turn_queue.owner, session.revision, worldline, requested_conversation_id or None,
+                        )
+                        or (requested_mode == "draft") != (not requested_conversation_id)
+                        or runtime_update.get("worldline") != worldline
+                        or runtime_update.get("conversation_id") != (requested_conversation_id or None)
+                        or runtime_update.get("read_only") is True
+                    ):
+                        send_queue.put_nowait((None, {
+                            "type": "error",
+                            "code": "runtime_scope_mismatch",
+                            "message": "当前会话或世界线已切换，本次模型设置未生效。",
+                        }))
+                        continue
+                    session.worldline = worldline
+                    session.protocol_version = protocol
                     if requested_mode == "history" and requested_conversation_id:
                         from app.services.conversations import (
                             ConversationNotFound,
@@ -3226,44 +3252,51 @@ async def websocket_chat_endpoint(websocket: WebSocket):
 
                     if requested_mode == "draft":
                         await session.enter_draft()
-                        requested_provider_id = str(
-                            data.get("provider_id") or session.provider_id
-                        ).strip()
-                        requested_model = str(data.get("model") or "").strip() or None
-                        try:
-                            draft_provider = provider_registry.snapshot(
-                                requested_provider_id,
-                                requested_model,
-                            )
-                        except (KeyError, ModelUnavailableError):
-                            await send_queue.put((
-                                session.current_epoch,
-                                {
-                                    "type": "error",
-                                    "code": "model_unavailable",
-                                    "recoverable": True,
-                                    "message": "请求的模型供应商不可用。",
-                                },
-                            ))
-                            continue
-                        session._set_provider_credentials(
-                            draft_provider.provider_id,
-                            credential_store.get(draft_provider.provider_id),
+                        rejected_runtime_scope = (
+                            turn_queue.owner, session.revision, session.worldline, None,
                         )
-                        session.model = draft_provider.model_id
+                        if runtime_update is None:
+                            requested_provider_id = str(
+                                data.get("provider_id") or session.provider_id
+                            ).strip()
+                            requested_model = str(data.get("model") or "").strip() or None
+                            try:
+                                draft_provider = provider_registry.snapshot(
+                                    requested_provider_id,
+                                    requested_model,
+                                )
+                            except (KeyError, ModelUnavailableError):
+                                await send_queue.put((
+                                    session.current_epoch,
+                                    {
+                                        "type": "error",
+                                        "code": "model_unavailable",
+                                        "recoverable": True,
+                                        "message": "请求的模型供应商不可用。",
+                                    },
+                                ))
+                                continue
+                            session._set_provider_credentials(
+                                draft_provider.provider_id,
+                                credential_store.get(draft_provider.provider_id),
+                            )
+                            session.model = draft_provider.model_id
                     else:
                         await session.load_from_db()
-                        if "model" in data and session.provider_id == "deepseek":
-                            requested_model = str(data.get("model") or "").strip()
-                            if requested_model:
-                                try:
-                                    model_catalog.ensure_callable(
-                                        session.provider_id,
-                                        requested_model,
-                                    )
-                                    session.model = requested_model
-                                except ModelUnavailableError:
-                                    pass
+                    if runtime_update is not None:
+                        async with session_admission(session):
+                            with CancelScope(shield=True):
+                                runtime_result = await _set_session_runtime(session, runtime_update)
+                        if runtime_result["type"] == "session.runtime_error":
+                            send_queue.put_nowait((None, {
+                                "type": "error",
+                                "code": runtime_result["code"],
+                                "message": runtime_result["message"],
+                            }))
+                            continue
+                    rejected_runtime_scope = (
+                        turn_queue.owner, session.revision, session.worldline, session.conversation_id,
+                    )
                     api_key = credential_store.get(session.provider_id)
                     try:
                         provider_snapshot = provider_registry.snapshot(
@@ -3317,12 +3350,25 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                             pass
                     if "enable_tts" in data:
                         session.enable_tts = bool(data["enable_tts"])
-                    session.reasoning_effort = model_catalog.normalize_control(
-                        session.provider_id,
-                        session.model,
-                        data.get("reasoning_effort"),
-                        getattr(provider_snapshot.adapter, "base_url", None),
-                    )
+                    if runtime_update is None:
+                        effort = data.get("reasoning_effort")
+                        if (
+                            session.conversation_id is not None
+                            and (
+                                data.get("provider_id", session.provider_id) != session.provider_id
+                                or data.get("model", session.model) != session.model
+                            )
+                        ):
+                            effort = None
+                        session.reasoning_effort = model_catalog.normalize_control(
+                            session.provider_id, session.model, effort,
+                            getattr(provider_snapshot.adapter, "base_url", None),
+                        )
+                    ready_runtime = {
+                        "provider_id": session.provider_id,
+                        "model": session.model,
+                        "reasoning_effort": session.reasoning_effort,
+                    }
 
                     previous_owners = {turn.owner for turn in turn_queue.turns()}
                     turn_queue.owner = connection_id
@@ -3343,8 +3389,11 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                 ):
                     if await cancel_inflight(session):
                         await session.reload_history()
+                if turn_queue.owner != connection_id:
+                    break
                 await send_queue.put((session.current_epoch, {
                     "type": "session.ready",
+                    **ready_runtime,
                     "conversation_mode": session.conversation_mode,
                     "conversation_id": session.conversation_id,
                     "worldline": session.worldline,

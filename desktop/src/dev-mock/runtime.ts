@@ -479,13 +479,11 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           || (typeof frame.provider_id === 'string' && frame.provider_id.trim() ? frame.provider_id.trim() : 'deepseek');
         selectedModel = existingConv?.model_id
           || (typeof frame.model === 'string' && frame.model.trim() ? frame.model.trim() : model.id);
-        if (existingConv && selectedProviderId === 'deepseek' && typeof frame.model === 'string' && frame.model.trim()) {
-          selectedModel = frame.model.trim();
-        }
         selectedReasoningEffort = normalizeReasoningEffort(
           selectedProviderId,
           selectedModel,
-          typeof frame.reasoning_effort === 'string' && frame.reasoning_effort.trim() ? frame.reasoning_effort.trim() : null,
+          (!existingConv || ((!frame.provider_id || frame.provider_id === selectedProviderId) && (!frame.model || frame.model === selectedModel)))
+            && typeof frame.reasoning_effort === 'string' ? frame.reasoning_effort.trim() || null : null,
         );
         if (conversationId && !existingConv) {
           emit({ type: 'error', message: '会话不存在。', recoverable: false });
@@ -499,6 +497,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           emit({
             type: 'session.ready', conversation_mode: conversationId ? 'history' : 'draft',
             conversation_id: conversationId, worldline, generation: ++generation,
+            provider_id: selectedProviderId, model: selectedModel, reasoning_effort: selectedReasoningEffort,
           });
           if (scenario.transport.closeAfterReadyMs !== null) schedule(scenario.transport.closeAfterReadyMs, () => {
             close();
@@ -548,6 +547,14 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
             runtimeError(frame.request_id, 'runtime_scope_mismatch', '当前会话或世界线已切换，本次模型设置未生效。');
             return;
           }
+        }
+        if (frame.read_only === true) {
+          emit({
+            type: 'session.runtime_updated', request_id: frame.request_id,
+            provider_id: selectedProviderId, model: selectedModel, reasoning_effort: selectedReasoningEffort,
+            effective: 'immediate',
+          });
+          return;
         }
         const requestId = String(frame.request_id).trim();
         const nextProviderId = typeof frame.provider_id === 'string' ? frame.provider_id.trim() : selectedProviderId;

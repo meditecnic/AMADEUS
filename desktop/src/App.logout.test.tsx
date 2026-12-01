@@ -343,7 +343,7 @@ describe('App + Workstation real logout teardown (P2)', () => {
     expect(patchCalls).toBe(0);
   });
 
-  it('P1 (fallback): late rejected-session PATCH resolving after logout cannot open a new WebSocket on the login page', async () => {
+  it('P1 recovery: late ready after logout cannot reopen the socket or change the stored runtime', async () => {
     vi.useFakeTimers();
     localStorage.setItem('amadeus_pc_history_collapsed', 'false');
     vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
@@ -387,8 +387,7 @@ describe('App + Workstation real logout teardown (P2)', () => {
       },
     ];
 
-    let resolvePatch!: (response: Response) => void;
-    let patchCalled = false;
+    let patchCalls = 0;
 
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -409,10 +408,8 @@ describe('App + Workstation real logout teardown (P2)', () => {
         return Promise.resolve(jsonResponse([]));
       }
       if (url.includes('/api/conversations/conv-1') && init?.method === 'PATCH') {
-        patchCalled = true;
-        return new Promise<Response>((resolve) => {
-          resolvePatch = resolve;
-        });
+        patchCalls += 1;
+        return Promise.resolve(jsonResponse(conv1));
       }
       if (url.includes('/api/conversations')) {
         return Promise.resolve(jsonResponse([conv1]));
@@ -471,11 +468,15 @@ describe('App + Workstation real logout teardown (P2)', () => {
     });
     await act(async () => { await vi.advanceTimersByTimeAsync(20); });
 
-    // Switch model on rejected session -> goes through PATCH + reconnect(); logout while PATCH is pending.
+    // Select a model while rejected, then hold the ready for the scoped auth.
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     fireEvent.click(screen.getByRole('option', { name: /DeepSeek Pro/i }));
     await act(async () => { await vi.advanceTimersByTimeAsync(20); });
-    expect(patchCalled).toBe(true);
+    expect(patchCalls).toBe(0);
+    expect(socket2.sentPayloads.at(-1)).toMatchObject({
+      type: 'auth', runtime_update: { conversation_id: 'conv-1', model: 'deepseek-pro' },
+    });
+    const lateReady = socket2.onmessage;
 
     fireEvent.click(screen.getByRole('button', { name: '断开连接' }));
     const dialog = screen.getByRole('alertdialog', { name: '断开连接？' });
@@ -484,13 +485,17 @@ describe('App + Workstation real logout teardown (P2)', () => {
     expect(socket2.readyState).toBe(FakeWebSocket.CLOSED);
     expect(FakeWebSocket.instances).toHaveLength(2);
 
-    // Late PATCH resolves after logout -> canConnectRef guard MUST prevent opening socket #3.
     await act(async () => {
-      resolvePatch(jsonResponse({ ...conv1, model_id: 'deepseek-pro' }));
-      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+      lateReady?.(new MessageEvent('message', {
+        data: JSON.stringify({
+          type: 'session.ready', conversation_mode: 'history', worldline: 'steins_gate',
+          conversation_id: 'conv-1', provider_id: 'deepseek', model: 'deepseek-pro', reasoning_effort: null,
+        }),
+      }));
     });
     act(() => { vi.advanceTimersByTime(35_000); });
     expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(localStorage.getItem('amadeus_pc_model')).toBe('deepseek-flash');
   });
 
   it('P1: late legacy credential-migration loadProviders resolving after logout cannot open a new WebSocket', async () => {

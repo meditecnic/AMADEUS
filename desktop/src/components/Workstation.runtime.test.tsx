@@ -20,26 +20,28 @@ const audioSpies = vi.hoisted(() => ({
   stopAll: vi.fn(),
 }));
 
+const providerRuntimeSocket = {
+  status: 'ERROR',
+  messages: [],
+  isThinking: false,
+  isSynthesizing: false,
+  emotion: 'neutral',
+  sendChat: vi.fn(),
+  stopVoice: vi.fn(),
+  cancelTurn: vi.fn(),
+  sendDebugTts: vi.fn(),
+  updateConfig: vi.fn(),
+  reconnect: wsSpies.reconnect,
+  switchConversation: wsSpies.switchConversation,
+  switchWorldline: wsSpies.switchWorldline,
+  wsRef: { current: null },
+};
+
 vi.mock('../hooks/useAmadeusWS', () => ({
   getOrCreateAmadeusSessionId: () => 'session-one',
   useAmadeusWS: (params: unknown) => {
     const override = wsSpies.useAmadeusWS(params);
-    return override || {
-      status: 'ERROR',
-      messages: [],
-      isThinking: false,
-      isSynthesizing: false,
-      emotion: 'neutral',
-      sendChat: vi.fn(),
-      stopVoice: vi.fn(),
-      cancelTurn: vi.fn(),
-      sendDebugTts: vi.fn(),
-      updateConfig: vi.fn(),
-      reconnect: wsSpies.reconnect,
-      switchConversation: wsSpies.switchConversation,
-      switchWorldline: wsSpies.switchWorldline,
-      wsRef: { current: null },
-    };
+    return override || providerRuntimeSocket;
   },
 }));
 
@@ -242,6 +244,12 @@ describe('Workstation provider runtime changes', () => {
   });
 
   it('keeps a real provider/model selection while the workstation is still a draft', async () => {
+    wsSpies.useAmadeusWS.mockReturnValue({
+      ...providerRuntimeSocket,
+      setRuntime: async () => ({
+        ok: true, providerId: 'custom', model: 'local-model', reasoningEffort: null, effective: 'immediate',
+      }),
+    });
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />,
     );
 
@@ -440,6 +448,12 @@ describe('Workstation provider runtime changes', () => {
       throw new Error(`unexpected fetch: ${url}`);
     }));
 
+    wsSpies.useAmadeusWS.mockReturnValue({
+      ...providerRuntimeSocket,
+      setRuntime: async () => ({
+        ok: true, providerId: 'custom', model: 'custom-model', reasoningEffort: null, effective: 'immediate',
+      }),
+    });
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />,
     );
     const modelTrigger = await waitFor(() => screen.getByRole('button', { name: '模型' }));
@@ -447,6 +461,7 @@ describe('Workstation provider runtime changes', () => {
     fireEvent.click(modelTrigger);
     fireEvent.click(await screen.findByRole('button', { name: /OpenAI-compatible/ }));
 
+    await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('custom-model'));
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     expect(await screen.findByRole('option', { name: 'custom-model' })).toBeInTheDocument();
     // Close menu so a later open re-reads options.
