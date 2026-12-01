@@ -295,6 +295,40 @@ def test_inspect_and_install_from_zip_path_and_raw_binary_upload(app_client, tmp
     assert after_tmp <= before_tmp
 
 
+_LOGO = "assets/images/logo.png"
+
+
+@pytest.mark.parametrize("source", ["directory", "zip"])
+def test_optional_logo_is_installed_and_listed_and_packs_without_it_still_install(app_client, tmp_path, source):
+    listed_manifest = {"format": 1, "name": "pack", "version": "1.0", "files": [*installer.REQUIRED_FILES, _LOGO]}
+    if source == "directory":
+        with_logo = str(_build_pack_dir(tmp_path / "with-logo", files=[*installer.REQUIRED_FILES, _LOGO], manifest=listed_manifest))
+        without_logo = str(_build_pack_dir(tmp_path / "without-logo", manifest={"format": 1, "name": "pack", "version": "2.0"}))
+    else:
+        (tmp_path / "with-logo.zip").write_bytes(_build_zip_bytes(files=[*installer.REQUIRED_FILES, _LOGO], manifest=listed_manifest))
+        (tmp_path / "without-logo.zip").write_bytes(_build_zip_bytes(manifest={"format": 1, "name": "pack", "version": "2.0"}))
+        with_logo, without_logo = str(tmp_path / "with-logo.zip"), str(tmp_path / "without-logo.zip")
+    pack_dir = Path(app_client.get("/api/data/asset-pack").json()["path"])
+
+    inspected = app_client.post("/api/data/asset-pack/inspect", json={"source_path": with_logo}).json()
+    assert inspected["valid"] is True
+    assert inspected["warnings"] == []
+    installed = app_client.post("/api/data/asset-pack/install", json={"source_path": with_logo})
+    assert installed.status_code == 200
+    assert installed.json()["complete"] is True
+    assert (pack_dir / _LOGO).read_bytes() == _sample_bytes(_LOGO)
+    assert app_client.get("/api/asset-pack/manifest.json").json()["files"] == sorted([*installer.REQUIRED_FILES, _LOGO])
+    assert app_client.get(f"/api/asset-pack/{_LOGO}").content == _sample_bytes(_LOGO)
+
+    # Replacing it with a pack that has no logo leaves none behind, and the pack is still complete.
+    replaced = app_client.post("/api/data/asset-pack/install", json={"source_path": without_logo})
+    assert replaced.status_code == 200
+    assert replaced.json()["complete"] is True
+    assert not (pack_dir / _LOGO).exists()
+    assert app_client.get("/api/asset-pack/manifest.json").json()["files"] == sorted(installer.REQUIRED_FILES)
+    assert app_client.get(f"/api/asset-pack/{_LOGO}").status_code == 404
+
+
 def test_incomplete_and_invalid_magic_pack_rejected_without_installing(app_client, tmp_path):
     partial_files = [f for f in installer.REQUIRED_FILES if f != "audio/bgm/Amadeus.ogg"]
     partial_dir = _build_pack_dir(tmp_path / "partial", files=partial_files)

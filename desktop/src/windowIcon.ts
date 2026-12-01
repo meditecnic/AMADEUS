@@ -30,7 +30,7 @@ async function squareRgba(blob: Blob): Promise<Uint8Array> {
   }
 }
 
-/** Shows the pack logo at this URL on the window, or the app's own icon for null. The latest call wins. */
+/** Shows the pack logo at this URL on the window, or the app's own icon for null or an unusable logo. The latest call wins. */
 export async function syncWindowIcon(logo: string | null): Promise<void> {
   if (!inShell || logo === wanted) return;
   wanted = logo;
@@ -39,24 +39,27 @@ export async function syncWindowIcon(logo: string | null): Promise<void> {
     const [{ getCurrentWindow }, { Image }, { defaultWindowIcon }] = await Promise.all([
       import('@tauri-apps/api/window'), import('@tauri-apps/api/image'), import('@tauri-apps/api/app'),
     ]);
-    let icon;
+    // A logo that cannot be fetched or decoded counts as none: the window must not keep the previous pack's.
+    let rgba: Uint8Array | null = null;
     if (logo) {
-      const response = await fetch(logo, { cache: 'no-store' });
-      if (!response.ok) throw new Error('logo_unavailable');
-      const rgba = await squareRgba(await response.blob());
+      try {
+        const response = await fetch(logo, { cache: 'no-store' });
+        if (!response.ok) throw new Error('logo_unavailable');
+        rgba = await squareRgba(await response.blob());
+      } catch {
+        // Unusable: the app's own icon below.
+      }
       if (mine !== seq) return;
-      icon = await Image.new(rgba, SIZE, SIZE);
-    } else {
-      icon = await defaultWindowIcon();
-      if (!icon) throw new Error('no_default_icon');
     }
+    const icon = rgba ? await Image.new(rgba, SIZE, SIZE) : await defaultWindowIcon();
+    if (!icon) throw new Error('no_default_icon');
     try {
       if (mine === seq) await getCurrentWindow().setIcon(icon);
     } finally {
       await icon.close();
     }
   } catch {
-    // The window keeps the icon it has; the next pack change tries again.
+    // The icon could not be set and the window keeps the one it has; the next pack change tries again.
     if (mine === seq) wanted = undefined;
   }
 }

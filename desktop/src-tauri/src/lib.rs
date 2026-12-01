@@ -325,9 +325,17 @@ async fn restart_app(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Res
 /// open without a backend, and the page asks this to tell the user to reopen it.
 static BACKEND_STOPPED_FOR_UPDATE: AtomicBool = AtomicBool::new(false);
 
+/// After a failed install: whether the update hook had stopped the backend. If it had, its cleanup also hid the
+/// window (on Windows), so this shows it again for the page's reopen notice.
 #[tauri::command]
-fn backend_stopped_for_update() -> bool {
-    BACKEND_STOPPED_FOR_UPDATE.load(Ordering::SeqCst)
+fn backend_stopped_for_update(window: tauri::WebviewWindow) -> bool {
+    if window.label() != "main" || !BACKEND_STOPPED_FOR_UPDATE.load(Ordering::SeqCst) {
+        return false;
+    }
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    true
 }
 
 #[tauri::command]

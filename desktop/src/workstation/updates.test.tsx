@@ -128,9 +128,17 @@ const offer = {
 describe('updates store (installer launch failure)', () => {
   it('tells the user to reopen the app when the installer did not start after the backend was stopped', async () => {
     updaterCheck.mockResolvedValueOnce(offer);
-    // What the shell reports when the hook has stopped the backend and launching the installer then failed.
-    updaterInstall.mockRejectedValueOnce(new Error('ShellExecuteW failed with code 2'));
-    backendStopped.mockResolvedValueOnce(true);
+    // What the shell does on Windows: the hook stops the backend and its cleanup hides the window, then launching the
+    // installer fails. Asked afterwards, the shell shows the window again and reports the stopped backend.
+    const shell = { stopped: false, hidden: false };
+    updaterInstall.mockImplementationOnce(async () => {
+      Object.assign(shell, { stopped: true, hidden: true });
+      throw new Error('ShellExecuteW failed with code 5');
+    });
+    backendStopped.mockImplementation(async () => {
+      if (shell.stopped) shell.hidden = false;
+      return shell.stopped;
+    });
     const { checkForUpdate, updateWaiting, useUpdates } = await import('./updates');
     const { AboutPanel } = await import('./AboutPanel');
 
@@ -145,6 +153,7 @@ describe('updates store (installer launch failure)', () => {
     fireEvent.click(await screen.findByRole('button', { name: '下载并安装' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('安装程序没能启动，AMADEUS 的本地服务已经停了。请重开 AMADEUS');
+    expect(shell.hidden).toBe(false);
     expect(latest).toMatchObject({ phase: 'failed', step: 'launch' });
     expect(updateWaiting(latest)).toBe(true);
     expect(screen.queryByText('下载没有完成。可以再试一次。')).toBeNull();

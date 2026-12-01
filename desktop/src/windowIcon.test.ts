@@ -128,6 +128,29 @@ describe('window icon from the asset pack', () => {
     await settle();
   });
 
+  it('goes back to the app icon when the next pack\'s logo is broken or missing', async () => {
+    manifest = pack([LOGO]);
+    const assetPack = await import('./assetPack');
+    await assetPack.loadAssetPack();
+    await vi.waitFor(() => expect(setIcons()).toEqual([100]));
+
+    // Listed, but the picture does not decode.
+    vi.mocked(createImageBitmap).mockRejectedValueOnce(new DOMException('bad image', 'InvalidStateError'));
+    await assetPack.reloadAssetPack();
+    await vi.waitFor(() => expect(setIcons()).toEqual([100, DEFAULT_ICON_RID]));
+
+    manifest = pack([LOGO, 'assets/images/portrait.png']);
+    await assetPack.reloadAssetPack();
+    await vi.waitFor(() => expect(setIcons()).toEqual([100, DEFAULT_ICON_RID, 101]));
+
+    // Listed, but the file is not there.
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await assetPack.reloadAssetPack();
+    await vi.waitFor(() => expect(setIcons()).toEqual([100, DEFAULT_ICON_RID, 101, DEFAULT_ICON_RID]));
+    expect(newImages()).toHaveLength(2);
+    await settle();
+  });
+
   it('lets the latest pack win when an earlier logo is still loading', async () => {
     manifest = pack([LOGO]);
     const assetPack = await import('./assetPack');
