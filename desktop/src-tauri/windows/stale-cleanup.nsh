@@ -47,6 +47,7 @@
 ; copies the new files. Only for the directory Amadeus itself recorded as its install location.
 !macro AMADEUS_REMOVE_STALE_RESOURCES
   !insertmacro AMADEUS_INSTDIR_IS_PLAIN
+  StrCpy $0 "0" ; [432] deliberate break: cleanup disabled, the install smoke probe must fail
   ReadRegStr $1 SHCTX "${MANUPRODUCTKEY}" ""
   ${If} $0 == "1"
   ${AndIf} $1 == "$INSTDIR"
@@ -73,6 +74,7 @@
 ; Uninstall: runs in NSIS_HOOK_POSTUNINSTALL, after Tauri's running-app check and file list.
 !macro AMADEUS_REMOVE_INSTALLED_RESOURCES
   !insertmacro AMADEUS_INSTDIR_IS_PLAIN
+  StrCpy $0 "0" ; [432] deliberate break: cleanup disabled, the install smoke probe must fail
   ${If} $0 == "1"
     !insertmacro AMADEUS_REMOVE_DIR "backend"
     !insertmacro AMADEUS_REMOVE_DIR "backend.old"
