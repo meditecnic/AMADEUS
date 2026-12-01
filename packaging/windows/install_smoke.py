@@ -393,6 +393,49 @@ def backend_pids() -> set[int]:
     return {pid for pid, (_, name) in process_snapshot().items() if name.lower() == "amadeus-backend.exe"}
 
 
+# Files only an older release would have: the new installer must remove them on upgrade and
+# the new uninstaller must remove them too, although neither knows their names.
+STALE_PROGRAM_FILES = (
+    "backend/_internal/python3_stale_probe.dll",
+    "backend/_internal/stale_probe/_wrapper.cp311-win_amd64.pyd",
+    "backend/THIRD_PARTY_LICENSES/stale-probe.txt",
+    "licenses/stale-probe/LICENSE.txt",
+)
+
+
+def plant_stale_program_files(install: Path) -> list[Path]:
+    planted = [install / name for name in STALE_PROGRAM_FILES]
+    for path in planted:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"left behind by an older Amadeus\n")
+    return planted
+
+
+def program_file_sizes(install: Path) -> dict[str, int]:
+    return {p.relative_to(install).as_posix(): p.stat().st_size for p in install.rglob("*") if p.is_file()}
+
+
+def upgrade_over_stale_files(installer: Path, install: Path, root: Path, env: dict,
+                             custom_data: Path | None = None) -> dict:
+    """Reinstall into the recorded directory as an upgrade does, first while an old file is open."""
+    planted = plant_stale_program_files(install)
+    before = program_file_sizes(install)
+    command = installer_command(installer, custom_data)
+    with planted[0].open("rb"), (root / "upgrade-while-open.log").open("wb") as log:
+        held = subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=300)
+    require(held.returncode != 0, "Upgrade went ahead while an old backend file was still open")
+    require(program_file_sizes(install) == before, "Aborted upgrade changed the old installation")
+    print("INSTALL_STEP upgrade with an old backend file open changed nothing", flush=True)
+    step = command_step(command, "upgrade", root, env)
+    left = [p.relative_to(install).as_posix() for p in planted if p.exists()]
+    require(not left, f"Upgrade left old program files: {left}")
+    require(not (install / "backend.old").exists(), "Upgrade left backend.old")
+    require((install / "backend/amadeus-backend.exe").is_file() and any((install / "licenses").iterdir()),
+            "Upgrade removed new backend or licence files")
+    print("INSTALL_STEP upgrade removed old-only program files", flush=True)
+    return {"aborted_while_open_exit_code": held.returncode, "upgrade": step, "removed": len(planted)}
+
+
 def exercise(
     installer: Path,
     root: Path,
@@ -431,6 +474,7 @@ def exercise(
     require(install.is_dir() and exe.is_file() and links, "Missing installation directory, desktop.exe or Start Menu shortcut")
     result["installation"] = {"directory": str(install), "shortcuts": [str(p) for p in links]}
     print("INSTALL_STEP HKCU registration, installation and Start Menu shortcut present", flush=True)
+    result["stale_cleanup"] = upgrade_over_stale_files(installer, install, root, env, custom_data)
     with socket.socket() as reserve:
         reserve.bind(("127.0.0.1", 0))
         port = reserve.getsockname()[1]
@@ -615,6 +659,7 @@ def exercise(
     result["desktop_logs_outside_data"] = True
     retained = {p.relative_to(data).as_posix(): digest(p) for p in data.rglob("*") if p.is_file()}
     require(retained, "Default data directory was empty before uninstall")
+    plant_stale_program_files(install)  # Uninstall must remove these too; checked by install.exists().
     result["uninstall"] = command_step([str(install / "uninstall.exe"), "/S"], "uninstall", root, env)
     wait_until(lambda: not install.exists() and registration() is None and not any(p.exists() for p in links),
                30, "Uninstall left installation directory, registry entry or shortcut")

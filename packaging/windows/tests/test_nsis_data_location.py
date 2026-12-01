@@ -43,7 +43,8 @@ class NsisHookConfigAndSmokeCliTests(unittest.TestCase):
 
         hooks_entry = REPO / "desktop/src-tauri" / nsis["installerHooks"]
         hooks_impl = REPO / "desktop/src-tauri/windows/data-location.nsh"
-        for script in (hooks_entry, hooks_impl):
+        cleanup_impl = REPO / "desktop/src-tauri/windows/stale-cleanup.nsh"
+        for script in (hooks_entry, hooks_impl, cleanup_impl):
             self.assertTrue(script.is_file(), f"missing NSIS script: {script}")
             raw = script.read_bytes()
             self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), f"unexpected UTF-8 BOM in {script}")
@@ -51,8 +52,15 @@ class NsisHookConfigAndSmokeCliTests(unittest.TestCase):
 
         impl_text = hooks_impl.read_text(encoding="utf-8")
         self.assertIn("数据储存位置", impl_text)
-        self.assertIn("!macro NSIS_HOOK_PREINSTALL", impl_text)
-        self.assertIn("!macro NSIS_HOOK_POSTINSTALL", impl_text)
+        self.assertIn("!macro AMADEUS_DATA_LOCATION_PREINSTALL", impl_text)
+        self.assertIn("!macro AMADEUS_DATA_LOCATION_POSTINSTALL", impl_text)
+        # Data-location checks may abort, so they must run before old program files are removed.
+        entry_text = hooks_entry.read_text(encoding="utf-8")
+        preinstall = entry_text.split("!macro NSIS_HOOK_PREINSTALL", 1)[1].split("!macroend", 1)[0].split()
+        self.assertEqual(preinstall, ["!insertmacro", "AMADEUS_DATA_LOCATION_PREINSTALL",
+                                      "!insertmacro", "AMADEUS_REMOVE_STALE_RESOURCES"])
+        self.assertIn("!macro NSIS_HOOK_POSTINSTALL", entry_text)
+        self.assertIn("!macro NSIS_HOOK_POSTUNINSTALL", entry_text)
         self.assertIn("Page custom AmadeusDataDirPageCreate AmadeusDataDirPageLeave", impl_text)
 
     def test_install_smoke_default_and_custom_datadir_cli_contracts(self):
@@ -131,6 +139,11 @@ ${{StrLoc}}
 
 !define PRODUCTNAME "Amadeus Test"
 !define BUNDLEID "com.amadeus.nsis.test"
+; Tauri template names used by stale-cleanup.nsh. The key is never written, so no cleanup runs.
+!define MAINBINARYNAME "desktop"
+!define MANUPRODUCTKEY "Software\\AmadeusNsisHarness\\${{PRODUCTNAME}}"
+!macro CheckIfAppIsRunning executablePath productName
+!macroend
 
 Var PassiveMode
 Var UpdateMode

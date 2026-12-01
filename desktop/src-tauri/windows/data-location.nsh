@@ -1268,7 +1268,7 @@ Var AmadeusDataPageHintLabel
   !endif
 !macroend
 
-!macro NSIS_HOOK_PREINSTALL
+!macro AMADEUS_DATA_LOCATION_PREINSTALL
   Call AmadeusInitDataDirState
   ${If} $AmadeusHadLocationFile == "1"
   ${AndIf} $AmadeusSelectedDataDir == $AmadeusExistingDataDir
@@ -1289,7 +1289,7 @@ Var AmadeusDataPageHintLabel
   ${EndIf}
 !macroend
 
-!macro NSIS_HOOK_POSTINSTALL
+!macro AMADEUS_DATA_LOCATION_POSTINSTALL
   Call AmadeusApplyDataLocation
 !macroend
 
