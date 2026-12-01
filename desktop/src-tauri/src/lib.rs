@@ -321,6 +321,15 @@ async fn restart_app(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Res
     app.restart();
 }
 
+/// Set once the update hook has stopped the backend. If the installer then fails to launch, the app is still
+/// open without a backend, and the page asks this to tell the user to reopen it.
+static BACKEND_STOPPED_FOR_UPDATE: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+fn backend_stopped_for_update() -> bool {
+    BACKEND_STOPPED_FOR_UPDATE.load(Ordering::SeqCst)
+}
+
 #[tauri::command]
 async fn check_update(webview: tauri::Webview) -> Result<Option<serde_json::Value>, String> {
     if webview.label() != "main" {
@@ -331,6 +340,7 @@ async fn check_update(webview: tauri::Webview) -> Result<Option<serde_json::Valu
     let updater = webview
         .updater_builder()
         .on_before_exit(move || {
+            BACKEND_STOPPED_FOR_UPDATE.store(true, Ordering::SeqCst);
             stop_backend_and_release_lock(&app);
             app.cleanup_before_exit();
         })
@@ -2153,6 +2163,7 @@ pub fn run() {
             get_local_backend,
             restart_app,
             check_update,
+            backend_stopped_for_update,
             get_startup_diagnostics,
             open_startup_log_dir,
             pick_path,
