@@ -270,6 +270,29 @@ py -3.11 packaging/windows/source_materials.py --work-dir 'X:/build-artifacts/in
 `desktop/src-tauri/resources/licenses/`；构建器通过 JSON Merge Patch 将后端和许可
 资源映射到工作目录中的实际生成物。
 
+## 发版前演练
+
+本版更新说明写在 `.github/release-notes/<版本>.md`（见该目录 README）。它进入
+`latest.json` 的 `notes` 和 Release 页面；标签构建缺这个文件或文件为空时，
+`release_artifacts.py check` 在构建前失败。
+
+候选安装包出自一次 Windows release 运行后，在 Actions 手动运行
+「Windows release rehearsal」（`.github/workflows/release-rehearsal.yml`），输入该运行 ID。
+该运行须是本仓库构建的成功 `release.yml` 运行（标签、手动、本仓分支的 PR 均可；fork 的 PR
+构建会被 `release_candidate.py` 拒绝，候选安装包要在 runner 上以管理员权限安装）。
+两个 job 各用一台干净的 GitHub Windows runner：
+
+- `rc-checklist`：`rc_checklist.py` 安装候选包，按 RC 清单 11 项走一遍，外网由防火墙挡住，
+  模型服务是本机假服务。
+- `upgrade`：`upgrade_rehearsal.py` 安装 GitHub Releases 上最新正式版（核对 SHA-256），
+  登录、聊天、生成记忆、搬数据目录，再由旧版「关于 → 检查更新」走真实的应用内更新升到
+  候选版。runner 的 hosts 把更新地址的主机指向本机，并临时信任一张一小时有效的根证书，
+  本机原样提供候选运行的 `latest.json` 和安装包；结束后恢复 hosts、删除根证书。候选必须带
+  更新签名（标签或手动运行），版本须高于旧版，更新说明不能为空，且「关于」显示的说明须与
+  `latest.json` 一致。升级后检查数据、目录指针、SQLite 完整性和旧进程退出。
+
+Python 版本取自 `release.yml`，不另写。
+
 ## 交付边界
 
 - 冻结验收须覆盖本机产物、离线 jina、sherpa 导入、假服务聊天和退出。安装包需要另外完成

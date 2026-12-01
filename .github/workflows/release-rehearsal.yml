@@ -1,0 +1,151 @@
+name: Windows release rehearsal
+
+# Before a release: run the RC checklist and a real in-app upgrade from the latest published
+# release against one Windows release run's installer, each on its own clean GitHub runner.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Windows release run whose installer is the candidate (signed tag or manual run for the upgrade)'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.source.outputs.revision }}
+      previous: ${{ steps.source.outputs.previous }}
+      python: ${{ steps.source.outputs.python }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: source
+        name: Resolve candidate, previous release and Python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.run_id }}
+        run: |
+          if [[ ! $SOURCE_RUN =~ ^[1-9][0-9]*$ ]]; then
+            echo 'run_id must be a positive numeric workflow run ID' >&2
+            exit 1
+          fi
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN")
+          # A successful release.yml run built from this repository, never a fork's pull request.
+          python3 packaging/windows/release_candidate.py <<<"$run"
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          # Same interpreter as the release build; release.yml is the one place it is written.
+          python=$(sed -n "s/^ *python-version: '\([^']*\)'\r\?$/\1/p" .github/workflows/release.yml | sort -u)
+          if [[ -z $python || $python == *$'\n'* ]]; then
+            echo "release.yml must name exactly one Python version, found: $python" >&2
+            exit 1
+          fi
+          {
+            echo "revision=$(jq -r .head_sha <<<"$run")"
+            echo "previous=$previous"
+            echo "python=$python"
+          } >> "$GITHUB_OUTPUT"
+          jq -r --arg previous "$previous" --arg python "$python" \
+            '"Candidate run \(.id): \(.event) on \(.head_branch) at \(.head_sha). Previous release \($previous). Python \($python)."' \
+            <<<"$run" >> "$GITHUB_STEP_SUMMARY"
+
+  rc-checklist:
+    needs: source
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      SOURCE_RUN: ${{ inputs.run_id }}
+      SOURCE_REVISION: ${{ needs.source.outputs.revision }}
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.source.outputs.revision }}
+          path: installer-source
+          sparse-checkout: desktop/src-tauri/icons
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ needs.source.outputs.python }}
+          architecture: x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: amadeus-windows-x64-*
+          path: ${{ runner.temp }}/rc-installer
+          merge-multiple: true
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+      - name: Install checklist dependencies
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r packaging/windows/requirements-verify.lock
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pip install websocket-client==1.9.0 pywin32==311 pillow==12.1.1 pefile==2024.8.26
+      - name: Run the 11-item checklist on the installed desktop
+        run: |
+          python packaging/windows/rc_checklist.py --artifact "$env:RUNNER_TEMP/rc-installer" --evidence "$env:RUNNER_TEMP/rc-evidence" --icon installer-source/desktop/src-tauri/icons/icon.ico
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: windows-rc-checklist-${{ env.SOURCE_RUN }}
+          path: ${{ runner.temp }}/rc-evidence/*
+          if-no-files-found: warn
+
+  upgrade:
+    needs: source
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      SOURCE_RUN: ${{ inputs.run_id }}
+      PREVIOUS_RELEASE: ${{ needs.source.outputs.previous }}
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ needs.source.outputs.python }}
+          architecture: x64
+      - name: Download the previous release installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download $env:PREVIOUS_RELEASE --repo $env:GITHUB_REPOSITORY --pattern 'Amadeus_*_x64-setup.exe' --pattern SHA256SUMS.txt --dir "$env:RUNNER_TEMP/upgrade-old"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: amadeus-windows-x64-*
+          path: ${{ runner.temp }}/upgrade-target
+          merge-multiple: true
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+      - name: Install rehearsal dependencies
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r packaging/windows/requirements-verify.lock
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pip install websocket-client==1.9.0
+      - name: Upgrade the previous release through the in-app updater
+        run: |
+          python packaging/windows/upgrade_rehearsal.py --old "$env:RUNNER_TEMP/upgrade-old" --target "$env:RUNNER_TEMP/upgrade-target" --evidence "$env:RUNNER_TEMP/upgrade-evidence" 2>&1 | Tee-Object "$env:RUNNER_TEMP/upgrade-console.log"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: windows-upgrade-rehearsal-${{ env.SOURCE_RUN }}
+          path: |
+            ${{ runner.temp }}/upgrade-evidence/**
+            ${{ runner.temp }}/upgrade-console.log
+          if-no-files-found: warn
