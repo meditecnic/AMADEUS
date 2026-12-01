@@ -374,14 +374,15 @@ export function MemoryPlate(props: MemoryPlateProps) {
   };
   const starEl = (id: string) => svgRef.current?.querySelector<SVGGElement>(`[data-hit="star"][data-id="${CSS.escape(id)}"]`) ?? null;
   useEffect(() => { if (selectedStar) setActiveId(selectedStar.id); }, [selectedStar]);
-  // When the reading of a star closes and focus was lost with it, it returns to that star.
+  // When the reading of a star closes and focus was lost with it (or left in the drawer, which is inert while it
+  // plays its way out), it returns to that star.
   const lastStarRef = useRef<string | null>(null);
   useEffect(() => {
     const previous = lastStarRef.current;
     lastStarRef.current = selectedStar?.id ?? null;
     if (!previous || previous === selectedStar?.id) return;
     const active = document.activeElement;
-    if (!active || active === document.body || !active.isConnected) starEl(previous)?.focus({ preventScroll: true });
+    if (!active || active === document.body || !active.isConnected || active.closest('[inert]')) starEl(previous)?.focus({ preventScroll: true });
   });
   const onSelectRef = useRef(props.onSelect);
   onSelectRef.current = props.onSelect;
@@ -401,7 +402,7 @@ export function MemoryPlate(props: MemoryPlateProps) {
         width={width}
         height={height}
         role="group"
-        aria-label="记忆星图"
+        aria-label="记忆图谱"
         data-view-scale={view.s.toFixed(3)}
         onDoubleClick={(event) => { if (!(event.target as Element).closest('[data-hit]')) props.onOverview(); }}
       >
@@ -555,11 +556,9 @@ export function MemoryPlate(props: MemoryPlateProps) {
             <span><i className="lg-dot" />认知</span>
             <span><i className="lg-exp" />片段（会淡去）</span>
             <span><i className="lg-inf" />未归组</span>
-            {collapsed ? <span><i className="lg-tick" />收起的记忆，一根线一条</span> : null}
-          </div>
-          <div className="lrow">
-            <span><i className="lg-line" />同一主题，按记下的先后相连</span>
-            <span><i className="lg-new" />上次来过以后新记下的</span>
+            <span><i className="lg-line" />同主题按先后相连</span>
+            <span><i className="lg-new" />上次以来新记的</span>
+            {collapsed ? <span><i className="lg-tick" />一根线 = 收起的一条</span> : null}
           </div>
           <p className="fig">FIG. 1 — 自 {ymd(model.origin!)} 起 · {collapsed ? '每圈一个月，一年以前每圈一季' : '每圈一个月'} · 越往外越近</p>
           {props.footnote ? <p className="note" data-testid="plate-footnote">{props.footnote}</p> : null}

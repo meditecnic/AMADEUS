@@ -53,7 +53,7 @@ describe('MemorySpace sheet', () => {
     expect(titleValue('PLATE')).toBe('MEMORY · SG');
     expect(titleValue('SCOPE')).toBe('OKABE · SG');
     expect(titleValue('SINCE')).toBe(ymd(Date.parse('2026-08-20T12:00:00+08:00')));
-    expect(titleValue('STARS')).toBe('21 + 4');
+    expect(titleValue('RECORDS')).toBe('21 + 4');
     expect(document.querySelectorAll('.p-star')).toHaveLength(25);
     expect(screen.queryByRole('button', { name: '查找' })).toBeNull();
     expect(screen.queryByTestId('memory-space-veil')).toBeNull();
@@ -110,7 +110,9 @@ describe('MemorySpace sheet', () => {
     fireEvent.keyDown(window, { key: '/' });
     expect(await screen.findByTestId('archive-view')).toBeInTheDocument();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('archive-query')));
-    expect(screen.queryByTestId('memory-titleblock')).toBeNull();
+    // the chart is kept behind the archive, out of sight and out of reach
+    expect(screen.getByTestId('memory-pane-chart')).toHaveAttribute('data-shown', 'false');
+    expect(screen.getByTestId('memory-pane-chart')).toHaveAttribute('inert');
   });
 
   it('opens a topic in the archive filtered to it, and a record in the archive focused on it', async () => {
@@ -196,7 +198,7 @@ describe('MemorySpace states', () => {
     expect(screen.getByTestId('plate-soul')).toHaveAttribute('data-state', 'loading');
     expect(screen.queryByRole('button', { name: 'SOUL' })).toBeNull();
     expect(titleValue('SINCE')).toBe('--');
-    expect(titleValue('STARS')).toBe('--');
+    expect(titleValue('RECORDS')).toBe('--');
     expect(document.querySelectorAll('.p-star, .p-ring')).toHaveLength(0);
   });
 
@@ -227,12 +229,12 @@ describe('MemorySpace states', () => {
   it('empty and new-user charts say so plainly', async () => {
     serve(undefined);
     mount();
-    expect(await screen.findByTestId('memory-empty')).toHaveTextContent('这里还没有长期记忆；可以返回对话，或稍后再来查看。');
-    expect(titleValue('STARS')).toBe('0 + 0');
+    expect(await screen.findByTestId('memory-empty')).toHaveTextContent('还没有长期记忆，聊过之后会记在这里。');
+    expect(titleValue('RECORDS')).toBe('0 + 0');
     cleanup();
     serve('new');
     mount();
-    expect(await screen.findByTestId('memory-new')).toHaveTextContent('已经记下 3 件事。记得多了以后，会连成主题。');
+    expect(await screen.findByTestId('memory-new')).toHaveTextContent('已记下 3 条，积累多了会自动归为主题。');
     expect(document.querySelectorAll('.p-young')).toHaveLength(3);
   });
 
@@ -243,7 +245,7 @@ describe('MemorySpace states', () => {
       return new Response(JSON.stringify({ ...body, facts: body.facts.slice(0, 15), truncated: true }), { status: 200 });
     });
     mount();
-    expect(await screen.findByTestId('plate-footnote')).toHaveTextContent('星图只画了其中 19 / 25 条；完整的在档案里。');
+    expect(await screen.findByTestId('plate-footnote')).toHaveTextContent('图谱只画了其中 19 / 25 条；完整记录在档案里。');
   });
 });
 
@@ -260,7 +262,8 @@ describe('MemorySpace with the archive', () => {
     expect(await screen.findByTestId('archive-discard-confirm')).toBeInTheDocument();
     expect(screen.getByTestId('archive-view')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('archive-discard-confirm-button'));
-    await waitFor(() => expect(screen.queryByTestId('archive-view')).toBeNull());
+    await waitFor(() => expect(screen.getByTestId('memory-pane-archive')).toHaveAttribute('data-shown', 'false'));
+    expect(screen.getByTestId('memory-pane-archive')).toHaveAttribute('inert');
     expect(screen.getByTestId('memory-tab-chart')).toHaveAttribute('aria-selected', 'true');
   });
 

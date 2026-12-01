@@ -17,11 +17,11 @@ export type NoticeText = {
 };
 
 export const NOTICES: Record<FallbackReason | 'create-fail-again', NoticeText> = {
-  'create-fail': { text: '这台电脑现在打不开立体星图，先用图版。', action: '再试一次' },
+  'create-fail': { text: '当前无法开启立体视图，已改用图版。', action: '再试一次' },
   'create-fail-again': { text: '还是打不开，继续用图版。', action: null },
-  'context-loss': { text: '这台电脑现在打不开立体星图，先用图版。', action: '再试一次' },
+  'context-loss': { text: '当前无法开启立体视图，已改用图版。', action: '再试一次' },
   software: { text: '这台电脑现在没有显卡加速，先用图版。', action: '仍然用立体' },
-  slow: { text: '这台电脑跑立体星图偏慢，已换成图版。', action: '切回立体' },
+  slow: { text: '当前立体视图较慢，已切回图版。', action: '切回立体' },
   'reduced-motion': { text: '系统开了「减少动态」，先用图版。', action: '切到立体' },
 };
 

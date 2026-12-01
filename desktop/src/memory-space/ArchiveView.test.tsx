@@ -355,14 +355,10 @@ describe('ArchiveView forbidden controls and disclosure', () => {
     expect(screen.queryByTestId('archive-create-record')).toBeNull();
   });
 
-  it('discloses remote processing truthfully without a per-record consent ceremony', async () => {
+  it('keeps the remote-processing note out of the archive floor (it lives in the system menu, 05 数据)', async () => {
     await renderArchive();
-    const disclosure = screen.getByTestId('archive-disclosure');
-    expect(disclosure.textContent).toContain('模型服务商');
-    expect(disclosure.textContent).toContain('保存在本机不代表对话时不外发');
-    // Never promises local-only processing.
-    expect(disclosure.textContent).not.toContain('从不发送');
-    expect(disclosure.textContent).not.toContain('仅在本地处理');
+    expect(screen.queryByTestId('archive-disclosure')).toBeNull();
+    expect(screen.getByTestId('archive-view').textContent).not.toContain('模型服务商');
   });
 });
 
@@ -469,17 +465,28 @@ describe('ArchiveView secondary 待处理 region', () => {
     expect(pending.textContent).not.toContain('没有待处理项');
   });
 
-  it('defaults pending to expanded with guidance when items exist and allows collapsing, and collapses empty by default', async () => {
+  it('keeps pending to one folded line with a small subtitle, unfolds on request, and leaves no section when nothing is pending', async () => {
     await renderArchive();
     await waitFor(() => {
-      expect(screen.getByTestId('archive-pending-toggle')).toHaveAttribute('aria-expanded', 'true');
+      expect(screen.getByTestId('archive-pending-count').textContent).toContain('3');
     });
-    expect(screen.getByTestId('archive-pending-count').textContent).toContain('3');
-    expect(screen.getByTestId('archive-pending').textContent).toContain('确认后会记入「认知」，忽略则不再保留。');
+    const pending = screen.getByTestId('archive-pending');
+    const toggle = screen.getByTestId('archive-pending-toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveTextContent('展开');
+    expect(pending).toHaveAttribute('data-open', 'false');
+    expect(pending.querySelector('.archive-pending-fold')).toHaveAttribute('inert');
+    expect(pending.querySelector('.archive-pending-hint')).toHaveTextContent('确认后记入「认知」，忽略则不再保留');
+    // no repeated per-row prefix
+    expect(pending.textContent).not.toContain('候选观察：');
 
-    fireEvent.click(screen.getByTestId('archive-pending-toggle'));
-    expect(screen.getByTestId('archive-pending-toggle')).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByTestId('archive-ignore-o1')).toBeNull();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(pending).toHaveAttribute('data-open', 'true');
+    expect(pending.querySelector('.archive-pending-fold')).not.toHaveAttribute('inert');
+    expect(screen.getByTestId('archive-ignore-o1')).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
 
     cleanup();
     stubFetch((url) => {
@@ -513,14 +520,9 @@ describe('ArchiveView secondary 待处理 region', () => {
       render(<ArchiveView module={emptyModule} />);
     });
     await waitFor(() => {
-      expect(screen.getByTestId('archive-pending-count').textContent).toContain('0');
+      expect(screen.getByTestId('archive-facts-total')).toBeInTheDocument();
     });
-    const toggle = screen.getByTestId('archive-pending-toggle');
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getByTestId('archive-pending').textContent).not.toContain('当前范围内没有待处理项');
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByTestId('archive-pending').textContent).toContain('当前范围内没有待处理项。');
+    expect(screen.queryByTestId('archive-pending')).toBeNull();
   });
 
   it('uses plain Chinese copy for empty provenance excerpts', async () => {
@@ -675,8 +677,8 @@ describe('ArchiveView diaries and topic management', () => {
     act(() => { module.dispatch({ type: 'set-topic', topicId: 't-new' }); });
     expect(screen.getByTestId('archive-topic-select')).toHaveTextContent('临时灵感（0）');
 
-    // Create a duplicate topic name -> clarifies reuse of existing topic.
-    fireEvent.click(screen.getByTestId('archive-topic-create'));
+    // Create a duplicate topic name -> clarifies reuse of existing topic. The closed form fades out first.
+    fireEvent.click(await screen.findByTestId('archive-topic-create'));
     fireEvent.change(screen.getByTestId('archive-topic-create-input'), { target: { value: '咖啡' } });
     fireEvent.click(screen.getByTestId('archive-topic-create-save'));
     await waitFor(() => {
@@ -685,7 +687,7 @@ describe('ArchiveView diaries and topic management', () => {
 
     // Select non-empty topic and try to delete -> human-readable refusal.
     act(() => { module.dispatch({ type: 'set-topic', topicId: 't1' }); });
-    fireEvent.click(screen.getByTestId('archive-topic-delete'));
+    fireEvent.click(await screen.findByTestId('archive-topic-delete'));
     await waitFor(() => {
       expect(screen.getByTestId('archive-topic-notice')).toHaveTextContent('「咖啡」里还有认知，不能直接删除');
     });

@@ -30,7 +30,7 @@ describe('which surface (DIRECTION 16.1)', () => {
   it('2. falls back to the plate when WebGL2 cannot be made, and offers another try', () => {
     const d = decideSurface(input({ probe: { webgl2: false, renderer: null } }));
     expect(d).toMatchObject({ surface: 'plate', reason: 'create-fail' });
-    expect(d.notice).toMatchObject({ text: '这台电脑现在打不开立体星图，先用图版。', action: '再试一次' });
+    expect(d.notice).toMatchObject({ text: '当前无法开启立体视图，已改用图版。', action: '再试一次' });
   });
 
   it('3. follows "reduce motion" with the plate', () => {
@@ -60,7 +60,7 @@ describe('which surface (DIRECTION 16.1)', () => {
   it('5. goes straight to the plate for a machine found slow within the week, and not after it', () => {
     const d = decideSurface(input({ slowUntil: 1_000_001 }));
     expect(d).toMatchObject({ surface: 'plate', reason: 'slow' });
-    expect(d.notice).toMatchObject({ text: '这台电脑跑立体星图偏慢，已换成图版。', action: '切回立体' });
+    expect(d.notice).toMatchObject({ text: '当前立体视图较慢，已切回图版。', action: '切回立体' });
     expect(decideSurface(input({ slowUntil: 1_000_000 })).surface).toBe('3d');
     expect(decideSurface(input({ slowUntil: 999_999 })).surface).toBe('3d');
   });

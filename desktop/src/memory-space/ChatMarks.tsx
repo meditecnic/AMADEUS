@@ -31,7 +31,7 @@ export function RecordedMarks({ messageId, changes, onOpen }: { messageId: strin
         className="ws2-mm ws2-mm-recorded"
         data-testid={`memory-mark-${part}`}
         data-memory-mark={markKey(messageId, part)}
-        aria-label={`这句话${verb}了 ${rows.length} 条记忆，在星图中看`}
+        aria-label={`这句话${verb}了 ${rows.length} 条记忆，在图谱中看`}
         onClick={() => onOpen({ origin: markKey(messageId, part), select: ids, mark: ids.slice(1), hintAt: null })}
       >
         <i aria-hidden="true" />
@@ -105,7 +105,7 @@ export function ReferencedMarks({ messageId, refs, onOpen }: { messageId: string
                 }
               }}
             >
-              在星图中看这一轮参照的记忆 ↗
+              在图谱中看这一轮参照的记忆 ↗
             </button>
           </div>
         )}

@@ -30,7 +30,7 @@ describe('RecordedMarks', () => {
     ]} onOpen={vi.fn()} />);
     expect(screen.getByTestId('memory-mark-created')).toHaveTextContent('记下了 2 条 ↗');
     expect(screen.getByTestId('memory-mark-updated')).toHaveTextContent('更新了 2 条 ↗');
-    expect(screen.getByRole('button', { name: '这句话记下了 2 条记忆，在星图中看' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '这句话记下了 2 条记忆，在图谱中看' })).toBeInTheDocument();
   });
 
   it('opens the group: first id is selected, the rest are marked, no hint', () => {
@@ -68,7 +68,7 @@ describe('ReferencedMarks', () => {
     expect(rows[0]).toHaveTextContent(/\d\d\/\d\d$/);
     expect(rows[1]).toHaveTextContent('片段');
     expect(rows[1]).toHaveTextContent('上周去了海边');
-    expect(screen.getByTestId('memory-refs-open')).toHaveTextContent('在星图中看这一轮参照的记忆 ↗');
+    expect(screen.getByTestId('memory-refs-open')).toHaveTextContent('在图谱中看这一轮参照的记忆 ↗');
     fireEvent.click(toggle);
     expect(screen.queryByTestId('memory-refs-list')).toBeNull();
   });
