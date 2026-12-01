@@ -244,10 +244,5 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
           RELEASE_VERSION: ${{ needs.windows.outputs.version }}
         run: |
-          python - <<'PY'
-          import os
-          from pathlib import Path
-          text = Path('.github/release-template.md').read_text(encoding='utf-8')
-          Path('release-notes.md').write_text(text.replace('<版本>', os.environ['RELEASE_VERSION']), encoding='utf-8')
-          PY
+          python packaging/windows/release_artifacts.py body --tag "$RELEASE_TAG" --output release-notes.md
           gh release create "$RELEASE_TAG" release-files/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Amadeus $RELEASE_VERSION" --notes-file release-notes.md
