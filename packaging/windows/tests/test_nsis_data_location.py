@@ -56,11 +56,18 @@ class NsisHookConfigAndSmokeCliTests(unittest.TestCase):
         self.assertIn("!macro AMADEUS_DATA_LOCATION_POSTINSTALL", impl_text)
         # Data-location checks may abort, so they must run before old program files are removed.
         entry_text = hooks_entry.read_text(encoding="utf-8")
-        preinstall = entry_text.split("!macro NSIS_HOOK_PREINSTALL", 1)[1].split("!macroend", 1)[0].split()
-        self.assertEqual(preinstall, ["!insertmacro", "AMADEUS_DATA_LOCATION_PREINSTALL",
-                                      "!insertmacro", "AMADEUS_REMOVE_STALE_RESOURCES"])
-        self.assertIn("!macro NSIS_HOOK_POSTINSTALL", entry_text)
-        self.assertIn("!macro NSIS_HOOK_POSTUNINSTALL", entry_text)
+        def hook(name: str) -> list[str]:
+            return entry_text.split(f"!macro {name}\n", 1)[1].split("!macroend", 1)[0].split()
+
+        self.assertEqual(hook("NSIS_HOOK_PREINSTALL"), ["!insertmacro", "AMADEUS_DATA_LOCATION_PREINSTALL",
+                                                        "!insertmacro", "AMADEUS_MOVE_OLD_RESOURCES_ASIDE"])
+        # Old files are deleted once every new file is in place and before the data-location step,
+        # which may abort: a rollback after that point would pair the new desktop.exe with an old backend.
+        self.assertEqual(hook("NSIS_HOOK_POSTINSTALL"), ["!insertmacro", "AMADEUS_REMOVE_OLD_RESOURCES",
+                                                         "!insertmacro", "AMADEUS_DATA_LOCATION_POSTINSTALL"])
+        self.assertEqual(hook("NSIS_HOOK_PREUNINSTALL"), ["!insertmacro", "AMADEUS_REMOVE_INSTALLED_RESOURCES"])
+        # NSIS 3.13's RMDir /r follows junctions; the cleanup must use its own link-aware delete.
+        self.assertNotRegex(cleanup_impl.read_text(encoding="utf-8"), r"(?im)^\s*RMDir\s+/r\b")
         self.assertIn("Page custom AmadeusDataDirPageCreate AmadeusDataDirPageLeave", impl_text)
 
     def test_install_smoke_default_and_custom_datadir_cli_contracts(self):

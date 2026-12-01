@@ -171,29 +171,39 @@ def command_step(command: list[str], label: str, root: Path, env: dict) -> dict:
     return result
 
 
-def close_windows(pid: int) -> int:
+def visible_windows(pid: int) -> list[tuple[int, bool]]:
+    """Visible top-level windows of one process, each with whether it has an owner window."""
     user = ctypes.WinDLL("user32", use_last_error=True)
     callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user.EnumWindows.argtypes = [callback, wintypes.LPARAM]
     user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     user.IsWindowVisible.argtypes = [wintypes.HWND]
-    user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-    count = 0
-    failed = False
+    user.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    user.GetWindow.restype = wintypes.HWND
+    found = []
 
     @callback
     def visit(window, _):
-        nonlocal count, failed
         owner = wintypes.DWORD()
         user.GetWindowThreadProcessId(window, ctypes.byref(owner))
         if owner.value == pid and user.IsWindowVisible(window):
-            failed |= not bool(user.PostMessageW(window, 0x0010, 0, 0))
-            count += 1
+            found.append((window, bool(user.GetWindow(window, 4))))  # GW_OWNER
         return True
 
     user.EnumWindows(visit, 0)
-    require(not failed, "WM_CLOSE could not be posted")
-    return count
+    return found
+
+
+def post_message(window: int, message: int, wparam: int = 0) -> bool:
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    return bool(user.PostMessageW(window, message, wparam, 0))
+
+
+def close_windows(pid: int) -> int:
+    windows = visible_windows(pid)
+    require(all([post_message(window, 0x0010) for window, _ in windows]), "WM_CLOSE could not be posted")
+    return len(windows)
 
 
 def wait_until(check, timeout: float, message: str, tick=None):
@@ -401,24 +411,90 @@ STALE_PROGRAM_FILES = (
     "backend/THIRD_PARTY_LICENSES/stale-probe.txt",
     "licenses/stale-probe/LICENSE.txt",
 )
+# Junctions below the removed directories, pointing at a directory outside the installation.
+# Removing the installation may remove the junctions but never the target's files.
+STALE_LINKS = ("backend/_internal/stale_probe_link", "licenses/stale-probe/link")
+SENTINEL = b"outside the installation; must survive upgrade and uninstall\n"
 
 
-def plant_stale_program_files(install: Path) -> list[Path]:
+def make_junction(link: Path, target: Path) -> None:
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:  # Portable logic tests only.
+        link.symlink_to(target, target_is_directory=True)
+
+
+def plant_stale_program_files(install: Path, outside: Path) -> list[Path]:
     planted = [install / name for name in STALE_PROGRAM_FILES]
     for path in planted:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"left behind by an older Amadeus\n")
+    outside.mkdir(parents=True, exist_ok=True)
+    (outside / "sentinel.txt").write_bytes(SENTINEL)
+    for name in STALE_LINKS:
+        (install / name).parent.mkdir(parents=True, exist_ok=True)
+        make_junction(install / name, outside)
     return planted
+
+
+def require_outside_intact(outside: Path, stage: str) -> None:
+    sentinel = outside / "sentinel.txt"
+    require(sentinel.is_file() and sentinel.read_bytes() == SENTINEL,
+            f"{stage} deleted a file outside the installation through a junction")
 
 
 def program_file_sizes(install: Path) -> dict[str, int]:
     return {p.relative_to(install).as_posix(): p.stat().st_size for p in install.rglob("*") if p.is_file()}
 
 
+@contextlib.contextmanager
+def unwritable(path: Path):
+    """Deny writing one file, as security software can, without any process holding it open."""
+    everyone = "*S-1-1-0"
+    subprocess.run(["icacls.exe", str(path), "/deny", f"{everyone}:(WD)"], check=True, stdout=subprocess.DEVNULL)
+    try:
+        yield
+    finally:
+        subprocess.run(["icacls.exe", str(path), "/remove:d", everyone], check=True, stdout=subprocess.DEVNULL)
+
+
+def abort_on_copy_error(process: subprocess.Popen, timeout: float = 120) -> int:
+    """Choose Abort on the installer's file-write error, then Cancel on its failed page."""
+    answered = False
+    deadline = time.monotonic() + timeout
+    while process.poll() is None:
+        require(time.monotonic() < deadline, "Installer did not finish after the file-write error")
+        for window, owned in visible_windows(process.pid):
+            if owned:  # The Abort/Retry/Ignore box is owned by the installer window.
+                answered |= post_message(window, 0x0111, 3)  # WM_COMMAND, IDABORT
+            elif answered:
+                post_message(window, 0x0111, 2)  # IDCANCEL; NSIS then runs .onInstFailed
+        time.sleep(0.5)
+    require(answered, "Installer showed no file-write error")
+    return process.returncode
+
+
+def upgrade_with_copy_error(installer: Path, install: Path, root: Path, env: dict,
+                            custom_data: Path | None = None) -> int:
+    """Run the in-app update's passive /P /UPDATE install while desktop.exe cannot be written."""
+    command = installer_command(installer, custom_data)
+    command = [command[0], "/P", "/UPDATE", *command[2:]]
+    with unwritable(install / "desktop.exe"), (root / "upgrade-copy-error.log").open("wb") as log:
+        process = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            return abort_on_copy_error(process)
+        finally:
+            if process.poll() is None:
+                process.kill()
+
+
 def upgrade_over_stale_files(installer: Path, install: Path, root: Path, env: dict,
                              custom_data: Path | None = None) -> dict:
-    """Reinstall into the recorded directory as an upgrade does, first while an old file is open."""
-    planted = plant_stale_program_files(install)
+    """Reinstall into the recorded directory as an upgrade does, after two upgrades that fail."""
+    outside = root / "outside-install"
+    planted = plant_stale_program_files(install, outside)
     before = program_file_sizes(install)
     command = installer_command(installer, custom_data)
     with planted[0].open("rb"), (root / "upgrade-while-open.log").open("wb") as log:
@@ -426,14 +502,70 @@ def upgrade_over_stale_files(installer: Path, install: Path, root: Path, env: di
     require(held.returncode != 0, "Upgrade went ahead while an old backend file was still open")
     require(program_file_sizes(install) == before, "Aborted upgrade changed the old installation")
     print("INSTALL_STEP upgrade with an old backend file open changed nothing", flush=True)
+    failed = upgrade_with_copy_error(installer, install, root, env, custom_data)
+    require(failed != 0, "Upgrade reported success although desktop.exe could not be written")
+    require(program_file_sizes(install) == before and not (install / "backend.old").exists()
+            and not (install / "licenses.old").exists(), "Failed upgrade did not restore the old installation")
+    print("INSTALL_STEP upgrade that could not write desktop.exe restored the old installation", flush=True)
     step = command_step(command, "upgrade", root, env)
-    left = [p.relative_to(install).as_posix() for p in planted if p.exists()]
+    require_outside_intact(outside, "Upgrade")
+    left = [name for name in (*STALE_PROGRAM_FILES, *STALE_LINKS) if os.path.lexists(install / name)]
     require(not left, f"Upgrade left old program files: {left}")
-    require(not (install / "backend.old").exists(), "Upgrade left backend.old")
+    require(not (install / "backend.old").exists() and not (install / "licenses.old").exists(),
+            "Upgrade left backend.old or licenses.old")
     require((install / "backend/amadeus-backend.exe").is_file() and any((install / "licenses").iterdir()),
             "Upgrade removed new backend or licence files")
-    print("INSTALL_STEP upgrade removed old-only program files", flush=True)
-    return {"aborted_while_open_exit_code": held.returncode, "upgrade": step, "removed": len(planted)}
+    print("INSTALL_STEP upgrade removed old-only program files and kept junction targets", flush=True)
+    return {"aborted_while_open_exit_code": held.returncode, "copy_error_exit_code": failed,
+            "upgrade": step, "removed": len(planted)}
+
+
+def uninstall_over_stale_files(install: Path, root: Path, env: dict) -> dict:
+    """Uninstall stops while a file it must remove is open, then removes everything."""
+    outside = root / "outside-install"
+    planted = plant_stale_program_files(install, outside)
+    uninstaller = install / "uninstall.exe"
+    # _?= keeps the uninstaller in place and returns its own exit code.
+    with planted[0].open("rb"), (root / "uninstall-while-open.log").open("wb") as log:
+        held = subprocess.run([str(uninstaller), "/S", f"_?={install}"], env=env, stdout=log,
+                              stderr=subprocess.STDOUT, timeout=300)
+    require(held.returncode != 0, "Uninstall reported success although an open file could not be removed")
+    require(registration() is not None and uninstaller.is_file() and (install / "desktop.exe").is_file(),
+            "Failed uninstall did not leave the uninstaller and registration for another attempt")
+    require_outside_intact(outside, "Failed uninstall")
+    print("INSTALL_STEP uninstall with a program file open stopped and stayed registered", flush=True)
+    step = command_step([str(uninstaller), "/S"], "uninstall", root, env)
+    return {"held_exit_code": held.returncode, "uninstall": step, "outside": outside}
+
+
+def recorded_install_location() -> str | None:
+    """Tauri's MANUPRODUCTKEY: kept by an ordinary uninstall and used as the next default path."""
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\amadeus\Amadeus") as key:
+            return winreg.QueryValueEx(key, "")[0]
+    except OSError:
+        return None
+
+
+def reinstall_over_foreign_directory(installer: Path, install: Path, root: Path, env: dict,
+                                     custom_data: Path | None = None) -> dict:
+    """The recorded install path now holds someone else's backend/ and licenses/: keep them."""
+    require(recorded_install_location() == str(install),
+            "Uninstall dropped the recorded install location, so this case would not be exercised")
+    foreign = {install / "backend/notes.txt": b"not an Amadeus file\n",
+               install / "licenses/notes/LICENSE.txt": b"not an Amadeus licence\n"}
+    for path, content in foreign.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    step = command_step(installer_command(installer, custom_data), "install-over-foreign", root, env)
+    entry = registration()
+    require(entry is not None and Path(entry["location"]) == install, "Reinstall did not reuse the recorded directory")
+    require(all(path.is_file() and path.read_bytes() == content for path, content in foreign.items()),
+            "Install removed files that were not Amadeus program files")
+    print("INSTALL_STEP install into a recorded directory holding foreign files kept them", flush=True)
+    return {"install": step, "kept": len(foreign)}
 
 
 def exercise(
@@ -659,10 +791,12 @@ def exercise(
     result["desktop_logs_outside_data"] = True
     retained = {p.relative_to(data).as_posix(): digest(p) for p in data.rglob("*") if p.is_file()}
     require(retained, "Default data directory was empty before uninstall")
-    plant_stale_program_files(install)  # Uninstall must remove these too; checked by install.exists().
-    result["uninstall"] = command_step([str(install / "uninstall.exe"), "/S"], "uninstall", root, env)
+    uninstalled = uninstall_over_stale_files(install, root, env)  # Removal checked by install.exists().
+    result["uninstall"] = uninstalled["uninstall"]
+    result["uninstall_while_open_exit_code"] = uninstalled["held_exit_code"]
     wait_until(lambda: not install.exists() and registration() is None and not any(p.exists() for p in links),
                30, "Uninstall left installation directory, registry entry or shortcut")
+    require_outside_intact(uninstalled["outside"], "Uninstall")
     require(not backend_pids() and not ((tracked | {p.pid for p in launches}) & process_snapshot().keys()),
             "Residual installed process after uninstall")
     require(data.is_dir(), "Uninstall removed default user data")
@@ -671,6 +805,9 @@ def exercise(
     result["data_retained"] = True
     result["data_files_retained"] = len(retained)
     print("INSTALL_STEP uninstall removed application and retained default data", flush=True)
+    result["foreign_directory"] = reinstall_over_foreign_directory(installer, install, root, env, custom_data)
+    command_step([str(install / "uninstall.exe"), "/S"], "uninstall-over-foreign", root, env)
+    wait_until(lambda: registration() is None, 30, "Second uninstall left the registry entry")
 
 
 def arguments(argv=None):
