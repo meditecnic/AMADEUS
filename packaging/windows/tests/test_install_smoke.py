@@ -135,6 +135,10 @@ class InstallSmokeLogicTests(unittest.TestCase):
                         for path in (install / link).iterdir():
                             path.unlink()
                 if cleans:
+                    # Remove the links themselves first: on Windows, rglob walks into a junction
+                    # (it is not is_symlink() there) and would delete the outside sentinel.
+                    for link in smoke.STALE_LINKS:
+                        (install / link).rmdir() if os.name == "nt" else (install / link).unlink()
                     for name in ("backend", "licenses"):
                         for path in sorted((install / name).rglob("*"), reverse=True):
                             path.unlink() if path.is_file() or path.is_symlink() else path.rmdir()
