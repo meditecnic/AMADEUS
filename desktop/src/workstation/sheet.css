@@ -212,7 +212,8 @@
 
 /* ---------- the memory space: the back of this sheet ---------- */
 /* The memory space is the sheet turned over (audit #1): its own quiet ground in the cone's paper tone (set by
-   MemorySpace from coneTheme's SHEET_PAPER), its own fine grid and vignette, and no wallpaper showing through.
+   MemorySpace from coneTheme's SHEET_PAPER), its own fine grid, vignette and drawing (MemoryBackdrop), and no
+   wallpaper showing through.
    The sheet's border and zone numbers carry on, so the memory frame stays out (one border). The columns step out from
    under it and the sheet's figure fades right back; closing brings them back as the layer goes. */
 .ws2-memory-layer .memory-space .m-frame { display: none; }

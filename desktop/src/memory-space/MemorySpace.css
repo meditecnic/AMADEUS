@@ -38,6 +38,40 @@
   radial-gradient(circle, rgba(var(--m-acc-rgb), .045) 1.1px, transparent 1.5px) 0 0 / 20px 20px; }
 .m-vignette { inset: 0; z-index: 1; background: radial-gradient(ellipse 70% 72% at 38% 50%, transparent 45%, rgba(0, 0, 0, .55) 100%); }
 .m-frame { inset: 14px; z-index: 2; border: 1px solid var(--m-line); }
+/* The back of the sheet (MemoryBackdrop.tsx), in the front's line tiers (sheet.css .ds-plate): SG cold grey, β copper.
+   It sits over the vignette and under both panes; with the archive up it steps back to the margins' faintest. */
+.m-backdrop { position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; fill: none;
+  stroke: rgba(226, 232, 235, .17); stroke-width: 1; transition: opacity var(--m-xfade) var(--ease-move); }
+.m-backdrop * { vector-effect: non-scaling-stroke; }
+.m-backdrop text { stroke: none; }
+.m-backdrop .ln.strong { stroke: rgba(226, 232, 235, .3); }
+.m-backdrop .dash { stroke: rgba(226, 232, 235, .11); stroke-dasharray: 2 7; }
+.m-backdrop .cl { stroke: rgba(226, 232, 235, .07); stroke-dasharray: 34 7 5 7; }
+.m-backdrop .tk { stroke: rgba(226, 232, 235, .22); }
+.m-backdrop .tk.fine { stroke: rgba(226, 232, 235, .1); }
+.m-backdrop .curve { stroke: rgba(226, 232, 235, .14); }
+.m-backdrop .curve.faint { stroke: rgba(226, 232, 235, .08); }
+.m-backdrop .wl { stroke: rgba(226, 232, 235, .34); stroke-width: 1.2; }
+.m-backdrop .ev { fill: rgba(226, 232, 235, .5); stroke: none; }
+.m-backdrop .num { fill: rgba(226, 232, 235, .3); font-family: 'EB Garamond', Georgia, serif; font-size: 22px; letter-spacing: .04em; }
+.m-backdrop .num.small { font-size: 15px; }
+.m-backdrop .ax { fill: rgba(226, 232, 235, .34); font-family: 'EB Garamond', Georgia, serif; font-style: italic; font-size: 24px; }
+.m-backdrop .ax.small { font-size: 17px; }
+.m-backdrop .cap { fill: rgba(226, 232, 235, .3); font-family: var(--font-mono); font-size: 11.5px; letter-spacing: .24em; }
+.m-backdrop .cap.sub { fill: rgba(226, 232, 235, .22); font-size: 10.5px; letter-spacing: .26em; }
+.m-backdrop[data-worldline="beta"] { stroke: rgba(233, 150, 80, .16); }
+.m-backdrop[data-worldline="beta"] .ln.strong { stroke: rgba(233, 150, 80, .28); }
+.m-backdrop[data-worldline="beta"] :is(.dash, .tk.fine) { stroke: rgba(233, 150, 80, .1); }
+.m-backdrop[data-worldline="beta"] .cl { stroke: rgba(233, 150, 80, .08); }
+.m-backdrop[data-worldline="beta"] .tk { stroke: rgba(233, 150, 80, .2); }
+.m-backdrop[data-worldline="beta"] .curve { stroke: rgba(233, 150, 80, .2); stroke-dasharray: 1 5; }
+.m-backdrop[data-worldline="beta"] .curve.faint { stroke: rgba(233, 150, 80, .12); }
+.m-backdrop[data-worldline="beta"] .wl { stroke: rgba(240, 160, 90, .38); stroke-dasharray: 7 4 1 4; }
+.m-backdrop[data-worldline="beta"] .ev { fill: rgba(233, 150, 80, .6); }
+.m-backdrop[data-worldline="beta"] :is(.num, .ax) { fill: rgba(240, 170, 110, .32); }
+.m-backdrop[data-worldline="beta"] .cap { fill: rgba(240, 170, 110, .34); }
+.m-backdrop[data-worldline="beta"] .cap.sub { fill: rgba(240, 170, 110, .24); }
+.memory-space[data-mode="archive"] .m-backdrop { opacity: .38; }
 .m-zones { position: absolute; display: flex; font: 10px/1 var(--font-mono); letter-spacing: .1em; color: var(--m-ink3); }
 .m-zones.top, .m-zones.bottom { left: 0; right: 0; height: 14px; }
 .m-zones.top { top: 0; }

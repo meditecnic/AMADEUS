@@ -10,6 +10,7 @@ import { createArchiveModule, type ArchiveModule } from './archiveState';
 import { buildChartModel, plateGeometry, platePoint } from './chartCoordinates';
 import { hm, recordNo, ymd } from './chartFormat';
 import { memorySpaceShortcut } from './chrome';
+import { MemoryBackdrop } from './MemoryBackdrop';
 import { MemoryCone, type ConeControls } from './cone/MemoryCone';
 import { SHEET_PAPER } from './cone/coneTheme';
 import { clearSlow, machineKey, readChoice, readSlowUntil, writeChoice, writeSlow } from './displayPrefs';
@@ -510,6 +511,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     >
       <div className="m-grid" aria-hidden="true" />
       <div className="m-vignette" aria-hidden="true" />
+      <MemoryBackdrop width={size.width} height={size.height} worldline={worldline} />
       <div className="m-frame" aria-hidden="true">
         {(['top', 'bottom'] as const).map((side) => (
           <div key={side} className={`m-zones ${side}`}>{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <span key={n}>{n}</span>)}</div>
