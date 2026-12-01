@@ -57,6 +57,18 @@ class ReleaseArtifactsTests(unittest.TestCase):
             (notes / "1.2.3.md").write_text("\n- 修好了导出\n- 窗口图标更清楚\n", encoding="utf-8")
             self.assertEqual(update_notes("1.2.3", notes, required=True), "- 修好了导出\n- 窗口图标更清楚")
 
+    def test_bom_alone_is_not_update_notes_and_never_reaches_the_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            notes = Path(directory)
+            (notes / "1.2.3.md").write_bytes("﻿ \r\n\r\n".encode("utf-8"))
+            with self.assertRaisesRegex(ValueError, "update notes"):
+                update_notes("1.2.3", notes, required=True)
+            with self.assertRaisesRegex(ValueError, "update notes"):
+                release_body("1.2.3", notes, "安装须知")
+            (notes / "1.2.3.md").write_bytes("﻿- 修好了导出\r\n- 窗口图标更清楚\r\n".encode("utf-8"))
+            self.assertEqual(update_notes("1.2.3", notes, required=True), "- 修好了导出\n- 窗口图标更清楚")
+            self.assertNotIn("﻿", release_body("1.2.3", notes, "安装须知"))
+
     def test_release_body_puts_update_notes_before_install_notice(self):
         with tempfile.TemporaryDirectory() as directory:
             notes = Path(directory)

@@ -36,7 +36,8 @@ def check_signing(config: dict, tag: str, has_private_key: bool) -> None:
 def update_notes(version: str, notes_dir: Path, required: bool) -> str:
     """Return the user-facing notes for this version; a tag build must have them."""
     path = notes_dir / f"{version}.md"
-    notes = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+    # utf-8-sig drops a leading BOM, which strip() keeps and which would pass as text.
+    notes = path.read_text(encoding="utf-8-sig").strip() if path.is_file() else ""
     if required and not notes:
         raise ValueError(f"Tag build requires update notes in .github/release-notes/{version}.md")
     return notes

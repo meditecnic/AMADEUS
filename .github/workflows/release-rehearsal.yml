@@ -36,10 +36,8 @@ jobs:
             exit 1
           fi
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN")
-          if ! jq -e '.path == ".github/workflows/release.yml" and .conclusion == "success"' <<<"$run" >/dev/null; then
-            echo "Run $SOURCE_RUN is not a successful Windows release run" >&2
-            exit 1
-          fi
+          # A successful release.yml run built from this repository, never a fork's pull request.
+          python3 packaging/windows/release_candidate.py <<<"$run"
           previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
           # Same interpreter as the release build; release.yml is the one place it is written.
           python=$(sed -n "s/^ *python-version: '\([^']*\)'\r\?$/\1/p" .github/workflows/release.yml | sort -u)

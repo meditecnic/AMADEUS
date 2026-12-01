@@ -278,6 +278,8 @@ py -3.11 packaging/windows/source_materials.py --work-dir 'X:/build-artifacts/in
 
 候选安装包出自一次 Windows release 运行后，在 Actions 手动运行
 「Windows release rehearsal」（`.github/workflows/release-rehearsal.yml`），输入该运行 ID。
+该运行须是本仓库构建的成功 `release.yml` 运行（标签、手动、本仓分支的 PR 均可；fork 的 PR
+构建会被 `release_candidate.py` 拒绝，候选安装包要在 runner 上以管理员权限安装）。
 两个 job 各用一台干净的 GitHub Windows runner：
 
 - `rc-checklist`：`rc_checklist.py` 安装候选包，按 RC 清单 11 项走一遍，外网由防火墙挡住，
