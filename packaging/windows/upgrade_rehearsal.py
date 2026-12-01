@@ -93,7 +93,8 @@ def prepare_feed(target, old_version):
     manifest = json.loads(latest.read_text(encoding="utf-8"))
     version = manifest["version"]
     require(installer_version(installer) == version, "Candidate installer name and latest.json version differ")
-    require(release_number(version) > release_number(old_version),
+    # TEMPORARY [425] feed probe: no signed candidate newer than the previous release exists yet.
+    require(release_number(version) >= release_number(old_version),
             f"Candidate {version} is not newer than previous release {old_version}; the updater would not offer it")
     require(manifest["notes"].strip(), "Candidate latest.json has no update notes")
     endpoint = urlsplit(json.loads(CONFIG.read_text(encoding="utf-8"))["plugins"]["updater"]["endpoints"][0])
@@ -480,6 +481,17 @@ def exercise(args, evidence, result, traffic):
                 start = len(traffic)
                 enabled["manifest"] = True
                 click(cdp, check_selector, "检查更新")
+                # TEMPORARY [425] feed probe: same version, so the redirected TLS feed must answer "current".
+                wait_until(lambda: cdp.evaluate("[...document.querySelectorAll('.ws2-m-row[role=status] b')]"
+                                                ".some(e => e.textContent === '已是最新版本')"),
+                           30, "Redirected feed did not answer the manual check")
+                require({"get": "manifest", "available": True} in traffic[start:],
+                        "Manual check missed the redirected release feed")
+                cdp.screenshot(evidence / "probe-current.png")
+                record(result, "PROBE_FEED_OK", {"old": old_version, "served": version,
+                                                 "requests": traffic[start:]})
+                close_app(cdp, old_pids)
+                return
                 offer = json.dumps("新版本 " + version)
                 wait_until(lambda: cdp.evaluate(f"document.querySelector('.ws2-update-head b')?.textContent === {offer}"),
                            30, "About did not offer the signed update")
