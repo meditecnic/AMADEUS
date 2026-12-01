@@ -31,6 +31,8 @@ export type ArchiveViewProps = {
   scope?: ArchiveScope;
   width?: number;
   reducedMotion?: boolean;
+  /** The pane is out of view (the memory space shows its chart): it is inert, and nothing of it stays open outside it. */
+  hidden?: boolean;
 };
 
 const NARROW_WIDTH = 900;
@@ -168,7 +170,7 @@ function DiaryReading({ row, sourceLabel }: { row: DiaryBrowseRow; sourceLabel: 
   );
 }
 
-export function ArchiveView({ module, scope, width, reducedMotion: motionPreference }: ArchiveViewProps) {
+export function ArchiveView({ module, scope, width, reducedMotion: motionPreference, hidden = false }: ArchiveViewProps) {
   const systemReducedMotion = useReducedMotion();
   const reducedMotion = Boolean(motionPreference ?? systemReducedMotion);
   const state = useArchiveState(module);
@@ -307,8 +309,10 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
               />
             </label>
             <div className="archive-topic-filter" data-testid="archive-topic-select">
+              {/* Its menu is portalled out of the pane, past the inert: hiding the pane or folding the filters closes it. */}
               <SalieriSelect
                 aria-label="主题筛选"
+                disabled={hidden || diary}
                 value={state.filters.topicId ?? ''}
                 options={[
                   { value: '', label: '全部主题' },

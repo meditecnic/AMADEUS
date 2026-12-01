@@ -20,6 +20,32 @@ import type { Worldline } from './types';
 type Props = { width: number; height: number; worldline: Worldline };
 
 const U = 44;
+/** Half the length of the construction's axes (its arrows' tips), in units before scaling. */
+const L = 5.6 * U;
+/** The construction's reach above its origin (the ct label) and below it (FIG. 0 under the axes), before scaling. */
+const REACH_UP = L + 16;
+const REACH_DOWN = L + 37;
+/** The catalogue card: its size, and its place off the sheet's lower right corner. */
+const CARD = { w: 260, h: 170, right: 70, bottom: 36 };
+/** The sheet's frame (MemorySpace.css .m-frame): nothing is drawn across it or in the margin outside. */
+const FRAME = 15;
+/** Inside the frame the drawing keeps the panes' margins: the title block above, 44px to the right edge. */
+const TOP = 190;
+const EDGE = 58;
+/** Clear paper between FIG. 0 and the card. */
+const GAP = 32;
+
+/**
+ * Where the construction goes and how large: sized to the height between the title block and the card (never above
+ * its drawn size), its axes' tips and FIG. 0 inside the frame, FIG. 0 clear of the card.
+ */
+export function backdropLayout(width: number, height: number) {
+  const card = { x: width - CARD.right - CARD.w, y: height - CARD.bottom - CARD.h, w: CARD.w, h: CARD.h };
+  const room = card.y - GAP - TOP;
+  const s = Math.min(1, Math.floor((room / (REACH_UP + REACH_DOWN)) * 1000) / 1000);
+  const fig = { x: width - EDGE - L * s, y: TOP + (room - (REACH_UP + REACH_DOWN) * s) / 2 + REACH_UP * s };
+  return { s, fig, card, axisEnd: fig.x + L * s, captionBottom: fig.y + REACH_DOWN * s };
+}
 
 function hyperbola(a: number, span: number, timelike: boolean): string {
   // t² − x² = a² (timelike, future branch, t up the page) or x² − t² = a² (spacelike, right branch)
@@ -53,7 +79,6 @@ function Construction() {
     axisTicks.push(<path key={`t${k}`} className={major ? 'tk' : 'tk fine'} d={`M${major ? -7 : -4} ${-k * U}H${major ? 7 : 4}`} />);
     axisTicks.push(<path key={`x${k}`} className={major ? 'tk' : 'tk fine'} d={`M${k * U} ${major ? -7 : -4}V${major ? 7 : 4}`} />);
   }
-  const L = 5.6 * U;
   return (
     <g>
       {/* axes, light lines and their continuation */}
@@ -110,7 +135,7 @@ function Card() {
   const rows = [0, 1, 2, 3, 4];
   return (
     <g>
-      <path className="ln" d="M0 0H260V170H0Z" />
+      <path className="ln" d={`M0 0H${CARD.w}V${CARD.h}H0Z`} />
       <path className="tk" d="M0 30H260" />
       <path className="dash" d="M38 0V170" />
       {rows.map((r) => <path key={r} className="tk fine" d={`M44 ${54 + r * 20}H248`} />)}
@@ -133,8 +158,7 @@ function Registration({ x, y }: { x: number; y: number }) {
 export const MemoryBackdrop = memo(function MemoryBackdrop({ width, height, worldline }: Props) {
   const id = useId().replace(/:/g, '');
   const { cx, cy, radius: R } = plateGeometry(width, height);
-  const s = Math.max(0.72, Math.min(1, height / 1000));
-  const fig = { x: width - 230 * s, y: height * 0.5 };
+  const { s, fig, card } = backdropLayout(width, height);
   return (
     <svg className="m-backdrop" data-testid="memory-backdrop" data-worldline={worldline} aria-hidden="true"
       width={width} height={height} viewBox={`0 0 ${width} ${height}`} data-reduced-fade="transition">
@@ -145,7 +169,7 @@ export const MemoryBackdrop = memo(function MemoryBackdrop({ width, height, worl
           <feGaussianBlur stdDeviation={f1(R * 0.12)} />
         </filter>
         <mask id={`${id}-clear`} maskUnits="userSpaceOnUse" x={0} y={0} width={width} height={height}>
-          <rect width={width} height={height} fill="#fff" />
+          <rect x={FRAME} y={FRAME} width={Math.max(0, width - 2 * FRAME)} height={Math.max(0, height - 2 * FRAME)} fill="#fff" />
           <g fill="#000" filter={`url(#${id}-feather)`}>
             <ellipse data-zone="disc" cx={cx} cy={f1(cy - 0.53 * R)} rx={f1(1.5 * R)} ry={f1(0.72 * R)} />
             <circle data-zone="body" cx={cx} cy={f1(cy + 0.1 * R)} r={f1(1.2 * R)} />
@@ -153,9 +177,9 @@ export const MemoryBackdrop = memo(function MemoryBackdrop({ width, height, worl
         </mask>
       </defs>
       <g mask={`url(#${id}-clear)`}>
-        <g transform={`translate(${f1(fig.x)} ${f1(fig.y)}) scale(${f1(s * 100) / 100})`}><Construction /></g>
+        <g transform={`translate(${f1(fig.x)} ${f1(fig.y)}) scale(${s})`}><Construction /></g>
         <g transform={`translate(64 0)`}><TimeScale top={200} bottom={height - 190} /></g>
-        <g transform={`translate(${f1(width - 330)} ${f1(height - 206)})`}><Card /></g>
+        <g transform={`translate(${f1(card.x)} ${f1(card.y)})`}><Card /></g>
         <Registration x={width - 56} y={f1(height * 0.24)} />
         <Registration x={44} y={height - 150} />
       </g>

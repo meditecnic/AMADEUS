@@ -115,6 +115,32 @@ describe('MemorySpace sheet', () => {
     expect(screen.getByTestId('memory-pane-chart')).toHaveAttribute('inert');
   });
 
+  it('the archive\'s topic menu goes with its pane: back on the chart it is closed, unreachable, and Esc is the chart\'s again', async () => {
+    serve('normal');
+    const { onClose } = mount();
+    await plateReady();
+    fireEvent.click(screen.getByTestId('memory-tab-archive'));
+    const trigger = await screen.findByRole('button', { name: '主题筛选' });
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    expect(screen.getByRole('listbox', { name: '主题筛选' })).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: /作息与咖啡/ })).toBeInTheDocument();
+    // Shift+Tab back to the tabs and Enter on 图谱: the archive pane hides and goes inert, and its menu with it
+    fireEvent.click(screen.getByTestId('memory-tab-chart'));
+    expect(screen.getByTestId('memory-pane-archive')).toHaveAttribute('inert');
+    expect(screen.queryByRole('listbox', { name: '主题筛选' })).toBeNull();
+    expect(screen.queryByRole('option', { name: /作息与咖啡/ })).toBeNull();
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    // the menu's Escape no longer takes the key: on the chart's overview it leaves for the conversation
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // back in the archive the filter is as it was, and the select works again
+    fireEvent.click(screen.getByTestId('memory-tab-archive'));
+    expect(trigger).toHaveTextContent('全部主题');
+    expect(trigger).toBeEnabled();
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+    expect(screen.getByRole('listbox', { name: '主题筛选' })).toBeInTheDocument();
+  });
+
   it('opens a topic in the archive filtered to it, and a record in the archive focused on it', async () => {
     serve('normal');
     mount();
@@ -165,6 +191,31 @@ describe('MemorySpace sheet', () => {
     await waitFor(() => expect(screen.queryByTestId('reading-dom')).toBeNull());
     expect(document.activeElement).toBe(star);
   });
+
+  it('a loaded reading plays its exit on the text it had: closing does not blank it first', async () => {
+    serve('normal');
+    mount();
+    await plateReady();
+    const star = document.querySelector<SVGElement>('[data-id="e1"]')!;
+    act(() => star.focus());
+    fireEvent.keyDown(star, { key: 'Enter' });
+    const her = (await screen.findByTestId('reading-her')).textContent;
+    expect(her).toBeTruthy();
+    const kick = screen.getByTestId('reading-kick').textContent;
+    fireEvent.click(screen.getByRole('button', { name: '关闭阅读' }));
+    // The drawer is on its way out (inert, no longer the live reading) and still shows what it showed.
+    expect(screen.queryByTestId('reading-dom')).toBeNull();
+    const ghost = document.querySelector('aside.m-reading.leaving')!;
+    expect(ghost).toHaveAttribute('inert');
+    expect(ghost.querySelector('[data-testid="reading-her"]')?.textContent).toBe(her);
+    expect(ghost.querySelector('[data-testid="reading-kick"]')?.textContent).toBe(kick);
+    expect(ghost.querySelector('[data-testid="reading-evidence-loading"]')).toBeNull();
+    expect(document.activeElement).toBe(star);
+    // and goes once its exit has played
+    fireEvent.animationEnd(ghost);
+    await waitFor(() => expect(document.querySelector('aside.m-reading')).toBeNull());
+  });
+
   it('browses another scope from the SCOPE row without touching the conversation', async () => {
     serve('normal');
     mount();

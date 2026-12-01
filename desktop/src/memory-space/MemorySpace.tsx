@@ -270,9 +270,9 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     // detailsKey carries scope, kind and record id.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detailsKey]);
-  const shownDetails: DetailsOutcome = details.type !== 'idle' && detailsKey
+  const shownDetails: DetailsOutcome = useMemo(() => (details.type !== 'idle' && detailsKey
     && `${chartScopeKey(details.request.scope)}|${details.request.kind}|${details.request.recordId}` === detailsKey
-    ? details : { type: 'idle' };
+    ? details : { type: 'idle' }), [details, detailsKey]);
   const retryDetails = () => {
     if (details.type !== 'backend-failure' && details.type !== 'transport-error') return;
     setDetails(detailsControllerRef.current.activate(details.request, setDetails, { force: true }));
@@ -484,10 +484,13 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   const clearMarks = () => { setMarks([]); setHintAt(null); };
   const onChart = mode === 'chart';
 
-  // The reading drawer slides in and, once closed, plays its way out on the last thing it showed.
-  const reading = useExitPresence(model && chart && selection ? selection : null, reducedMotion, { keepOnReduced: true });
-  const readingDetailsRef = useRef(shownDetails);
-  if (!reading.leaving) readingDetailsRef.current = shownDetails;
+  // The reading drawer slides in and, once closed, plays its way out on the last thing it showed: the selection and
+  // its details travel together, so the exit keeps the text it had when it closed.
+  const readingOpen = useMemo(
+    () => (model && chart && selection ? { selection, details: shownDetails } : null),
+    [model, chart, selection, shownDetails],
+  );
+  const reading = useExitPresence(readingOpen, reducedMotion, { keepOnReduced: true });
 
   return (
     <section
@@ -671,12 +674,12 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
             ) : null}
             {reading.shown && model && chart ? (
               <MemoryReading
-                selection={reading.shown}
+                selection={reading.shown.selection}
                 leaving={reading.leaving}
                 onExited={reading.done}
                 model={model}
                 chart={chart}
-                details={readingDetailsRef.current}
+                details={reading.shown.details}
                 width={size.width}
                 height={size.height}
                 surface={surface}
@@ -692,7 +695,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
       </div>
       {archiveSeen ? (
         <div className="m-pane m-xfade" data-reduced-fade="transition" data-testid="memory-pane-archive" data-shown={!onChart} inert={onChart}>
-          <ArchiveView module={archive} scope={scope} width={size.width} reducedMotion={reducedMotion} />
+          <ArchiveView module={archive} scope={scope} width={size.width} reducedMotion={reducedMotion} hidden={onChart} />
         </div>
       ) : null}
     </section>

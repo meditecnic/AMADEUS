@@ -71,7 +71,7 @@
 .m-backdrop[data-worldline="beta"] :is(.num, .ax) { fill: rgba(240, 170, 110, .32); }
 .m-backdrop[data-worldline="beta"] .cap { fill: rgba(240, 170, 110, .34); }
 .m-backdrop[data-worldline="beta"] .cap.sub { fill: rgba(240, 170, 110, .24); }
-.memory-space[data-mode="archive"] .m-backdrop { opacity: .38; }
+.memory-space[data-mode="archive"] .m-backdrop { opacity: .18; }
 .m-zones { position: absolute; display: flex; font: 10px/1 var(--font-mono); letter-spacing: .1em; color: var(--m-ink3); }
 .m-zones.top, .m-zones.bottom { left: 0; right: 0; height: 14px; }
 .m-zones.top { top: 0; }
