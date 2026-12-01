@@ -9,6 +9,9 @@ on:
         description: 'Windows release run whose installer is the candidate (signed tag or manual run for the upgrade)'
         type: string
         required: true
+  # TEMPORARY [425] validation before the workflow exists on main; removed before review.
+  push:
+    branches: [claude/425-v011-f1-release-engineering]
 
 permissions:
   contents: read
@@ -29,7 +32,7 @@ jobs:
         name: Resolve candidate, previous release and Python
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_RUN: ${{ inputs.run_id }}
+          SOURCE_RUN: ${{ inputs.run_id || '45611724072' }}
         run: |
           if [[ ! $SOURCE_RUN =~ ^[1-9][0-9]*$ ]]; then
             echo 'run_id must be a positive numeric workflow run ID' >&2
@@ -64,7 +67,7 @@ jobs:
       run:
         shell: pwsh
     env:
-      SOURCE_RUN: ${{ inputs.run_id }}
+      SOURCE_RUN: ${{ inputs.run_id || '45611724072' }}
       SOURCE_REVISION: ${{ needs.source.outputs.revision }}
       PYTHONUTF8: '1'
     steps:
@@ -111,7 +114,7 @@ jobs:
       run:
         shell: pwsh
     env:
-      SOURCE_RUN: ${{ inputs.run_id }}
+      SOURCE_RUN: ${{ inputs.run_id || '45611724072' }}
       PREVIOUS_RELEASE: ${{ needs.source.outputs.previous }}
       PYTHONUTF8: '1'
     steps:
