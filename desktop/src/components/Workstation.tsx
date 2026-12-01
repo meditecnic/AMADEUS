@@ -3408,7 +3408,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           </div>
         )}
         <div className="ws2-conn-detail">
-        {menuSection === 'worldline' && (
+        <SystemMenu.Pane section="worldline">
           <WorldlinePanel
             worldline={worldline}
             busy={Boolean(shift) || relocating}
@@ -3419,8 +3419,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
               else startShift(to);
             }}
           />
-        )}
-        {menuSection === 'connections' && (
+        </SystemMenu.Pane>
+        <SystemMenu.Pane section="connections">
           <ConnectionsPanel
             providers={providers}
             activeProviderId={activeProviderId}
@@ -3447,8 +3447,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
               onClear: handleClearWebSearchCredential,
             }}
           />
-        )}
-        {menuSection === 'sound' && (
+        </SystemMenu.Pane>
+        <SystemMenu.Pane section="sound">
           <div className="ws2-sound-panel">
             <SoundChannel
               name="角色语音"
@@ -3462,20 +3462,20 @@ export const Workstation: React.FC<WorkstationProps> = ({
             <SoundChannel name="界面音效" hint="送信 · 菜单 · 提示" volume={sfxVolume} onVolume={setSfxVolume} enabled={enableSfx} onEnabled={setEnableSfx} />
             <div className="ws2-m-group">语音合成</div>
           </div>
-        )}
-        {menuSection === 'data' && (
+        </SystemMenu.Pane>
+        <SystemMenu.Pane section="data">
           <DataPanel relocation={dataRelocation} onRelocationChange={setDataRelocation} />
-        )}
-        {menuSection === 'usage' && (
+        </SystemMenu.Pane>
+        <SystemMenu.Pane section="usage">
           <UsagePanel
             conversationId={activeConversationId}
             providerName={(id) => providers.find((row) => row.id === id)?.display_name ?? id}
             relocating={relocating}
           />
-        )}
-        {menuSection === 'about' && (
+        </SystemMenu.Pane>
+        <SystemMenu.Pane section="about">
           <AboutPanel relocating={relocating} onRelocating={() => markDataRelocating()} />
-        )}
+        </SystemMenu.Pane>
         <div className="ws2-settings-host" hidden={menuSection !== 'sound' && menuSection !== 'character'}>
       <SettingsModal
         variant="embedded"
@@ -3574,7 +3574,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         onClearWebSearchCredential={handleClearWebSearchCredential}
       />
         </div>
-        {menuSection === 'character' && (
+        <SystemMenu.Pane section="character">
           <AssetPackGroup
             relocating={relocating}
             onNotice={(text, kind = 'info') => {
@@ -3582,7 +3582,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
               else setAssetPackInfo({ text });
             }}
           />
-        )}
+        </SystemMenu.Pane>
         </div>
         </div>
         )}

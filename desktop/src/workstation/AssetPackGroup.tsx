@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   type ChangeEvent,
@@ -14,7 +15,7 @@ import { PresenceModal } from '../design-system/PresenceModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Stamp } from './Stamp';
 import { ApiError, formatBytes, formatVersion } from './dataApi';
-import { inShell, pickPath } from './shell';
+import { inShell, pickPath, revealInFolder } from './shell';
 import {
   assetPackStatus,
   inspectAssetPack,
@@ -31,15 +32,15 @@ import {
  */
 
 const EMOTION_LABELS: Record<string, string> = {
-  neutral: '平静 neutral',
-  tsundere: '别扭 tsundere',
-  embarrassed: '害羞 embarrassed',
-  intellectual: '思考 intellectual',
-  happy: '开心 happy',
-  surprised: '惊讶 surprised',
-  annoyed: '微恼 annoyed',
-  disappointed: '失落 disappointed',
-  sad: '难过 sad',
+  neutral: '平静',
+  tsundere: '别扭',
+  embarrassed: '害羞',
+  intellectual: '思考',
+  happy: '开心',
+  surprised: '惊讶',
+  annoyed: '微恼',
+  disappointed: '失落',
+  sad: '难过',
 };
 
 const ERRORS: Record<string, string> = {
@@ -116,8 +117,11 @@ export function AssetPackGroup({
   const [status, setStatus] = useState<AssetPackStatus | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [sourcePath, setSourcePath] = useState('');
+  const [manualPathOpen, setManualPathOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [revealError, setRevealError] = useState<string | null>(null);
+  const manualPathId = useId();
 
   const [picking, setPicking] = useState(false);
   const [inspecting, setInspecting] = useState(false);
@@ -341,11 +345,24 @@ export function AssetPackGroup({
           <div className="ws2-m-row">
             <div className="ws2-m-label">
               <b>当前状态</b>
-              <small className="ws2-pack-badge-wrap">
-                <span className={`ws2-pack-badge ${statusTone}`}>{statusLabel}</span>
+              <small className={revealError ? 'is-bad' : 'ws2-pack-badge-wrap'}>
+                {revealError ?? <span className={`ws2-pack-badge ${statusTone}`}>{statusLabel}</span>}
               </small>
             </div>
             <div className="ws2-m-acts">
+              {status?.installed && inShell && status.path ? (
+                <button
+                  type="button"
+                  className="ws2-m-link"
+                  disabled={busy || relocating}
+                  onClick={() => {
+                    setRevealError(null);
+                    revealInFolder(status.path!).catch(() => setRevealError('没能打开素材目录。'));
+                  }}
+                >
+                  打开目录
+                </button>
+              ) : null}
               {status?.installed && (
                 <button
                   type="button"
@@ -362,19 +379,17 @@ export function AssetPackGroup({
             </div>
           </div>
 
-          {status && (
+          {status?.installed && (
             <dl className="ws2-pack-meta">
               <div>
                 <dt>名称 / 版本</dt>
                 <dd>
-                  {status.installed
-                    ? `${status.name || '未命名素材包'}${status.version ? ` · ${formatVersion(status.version)}` : ''}`
-                    : '—'}
+                  {`${status.name || '未命名素材包'}${status.version ? ` · ${formatVersion(status.version)}` : ''}`}
                 </dd>
               </div>
               <div>
                 <dt>占用体积</dt>
-                <dd>{status.installed ? formatBytes(status.size_bytes) : '—'}</dd>
+                <dd>{formatBytes(status.size_bytes)}</dd>
               </div>
               <div>
                 <dt>目录路径</dt>
@@ -414,11 +429,11 @@ export function AssetPackGroup({
           onDrop={handleDrop}
         >
           <div className="ws2-pack-drop-copy">
-            <strong>拖入 .zip 压缩包，或选择本地目录 / 文件</strong>
-            <small>支持浏览器直接上传 .zip，或填写本机素材目录绝对路径</small>
+            <strong>拖入 .zip 压缩包，或选择素材来源</strong>
+            <small>选择已解压的素材文件夹，或导入 .zip 压缩包</small>
           </div>
           <div className="ws2-m-acts">
-            {inShell && (
+            {inShell ? (
               <>
                 <button
                   type="button"
@@ -427,7 +442,7 @@ export function AssetPackGroup({
                   aria-busy={picking || undefined}
                   onClick={() => { void choosePickedPath('directory'); }}
                 >
-                  选择目录
+                  选择素材文件夹
                 </button>
                 <button
                   type="button"
@@ -436,28 +451,31 @@ export function AssetPackGroup({
                   aria-busy={picking || undefined}
                   onClick={() => { void choosePickedPath('zip'); }}
                 >
-                  选择 ZIP 包
+                  导入 ZIP 包
                 </button>
               </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="ws2-m-btn"
+                  disabled={busy || !movable || relocating}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  导入 ZIP 包
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".zip,application/zip"
+                  className="ws2-pack-file-input"
+                  aria-label="选择本地 .zip 素材包"
+                  data-testid="asset-pack-file-input"
+                  disabled={busy || !movable || relocating}
+                  onChange={handleFileChange}
+                />
+              </>
             )}
-            <button
-              type="button"
-              className="ws2-m-btn"
-              disabled={busy || !movable || relocating}
-              onClick={() => fileInputRef.current?.click()}
-            >
-              上传 ZIP 文件
-            </button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".zip,application/zip"
-              className="ws2-pack-file-input"
-              aria-label="选择本地 .zip 素材包"
-              data-testid="asset-pack-file-input"
-              disabled={busy || !movable || relocating}
-              onChange={handleFileChange}
-            />
           </div>
         </div>
 
@@ -480,24 +498,64 @@ export function AssetPackGroup({
           </div>
         )}
 
-        <div className="ws2-pack-input-row">
-          <label className="ws2-pack-input-wrap">
-            <span>或填写素材目录 / .zip 绝对路径</span>
-            <input
-              type="text"
-              className="ws2-pack-input"
-              value={sourcePath}
-              disabled={busy || !movable || relocating}
-              placeholder="/path/to/amadeus-asset-pack 或 .zip 文件路径"
-              onChange={(e) => {
-                setSelectedFile(null);
-                setSourcePath(e.target.value);
+        {!selectedFile && sourcePath.trim() && !manualPathOpen && (
+          <div className="ws2-pack-file-pill" data-testid="asset-pack-selected-path">
+            <span>待检查路径：{sourcePath.trim()}</span>
+            <button
+              type="button"
+              className="ws2-m-link"
+              disabled={busy || relocating}
+              onClick={() => {
+                setSourcePath('');
                 setInspectState(null);
-                setError(null);
-                setDone(null);
               }}
-            />
-          </label>
+            >
+              清除路径
+            </button>
+          </div>
+        )}
+
+        <div
+          className={`ws2-fold${manualPathOpen ? ' is-open' : ''}`}
+          id={manualPathId}
+          data-reduced-fade="transition"
+          aria-hidden={!manualPathOpen}
+          inert={!manualPathOpen}
+        >
+          <div className="ws2-fold-inner">
+            <div className="ws2-pack-input-row">
+              <label className="ws2-pack-input-wrap">
+                <span>素材目录或 .zip 绝对路径</span>
+                <input
+                  type="text"
+                  className="ws2-pack-input"
+                  value={sourcePath}
+                  disabled={busy || !movable || relocating}
+                  placeholder="例如 D:\amadeus-asset-pack 或 .zip 文件路径"
+                  onChange={(e) => {
+                    setSelectedFile(null);
+                    setSourcePath(e.target.value);
+                    setInspectState(null);
+                    setError(null);
+                    setDone(null);
+                  }}
+                />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div className="ws2-pack-form-foot">
+          <button
+            type="button"
+            className="ws2-m-link"
+            aria-expanded={manualPathOpen}
+            aria-controls={manualPathId}
+            disabled={busy || !movable || relocating}
+            onClick={() => setManualPathOpen((open) => !open)}
+          >
+            {manualPathOpen ? '收起路径输入' : '手动输入路径'}
+          </button>
           <button
             type="submit"
             className="ws2-m-btn"

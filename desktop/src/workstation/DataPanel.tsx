@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { PresenceModal } from '../design-system/PresenceModal';
 import { PresenceToast } from '../design-system/PresenceToast';
 import { Choice } from './Choice';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Stamp } from './Stamp';
+import { useSystemMenuRefreshKey } from './SystemMenu';
 import {
   ApiError, authState, checkDataLocation, createBackup, dataLocation, dataStatus, deleteBackup, deletePreviousDataLocation,
   diskUsage, exportArchive, formatBytes, formatStamp, formatVersion, moveDataLocation,
@@ -182,14 +183,16 @@ export function DataPanel({
     });
   };
   const relocated = Boolean(activeRelocation);
+  const refreshKey = useSystemMenuRefreshKey('data');
   return (
     <div className="ws2-data" ref={anchor}>
-      <PasscodeGroup relocated={relocated} onRelocating={() => flagRelocating()} />
-      <BackupGroup anchor={anchor} relocated={relocated} onRelocating={() => flagRelocating()} />
+      <PasscodeGroup relocated={relocated} refreshKey={refreshKey} onRelocating={() => flagRelocating()} />
+      <BackupGroup anchor={anchor} relocated={relocated} refreshKey={refreshKey} onRelocating={() => flagRelocating()} />
       <ExportGroup relocated={relocated} onRelocating={() => flagRelocating()} />
       <LocationGroup
         anchor={anchor}
         relocation={activeRelocation}
+        refreshKey={refreshKey}
         onRelocate={reportRelocation}
         renderBannerInline={!controlled}
       />
@@ -201,10 +204,11 @@ export function DataPanel({
 
 type PasscodeMode = 'view' | 'set' | 'change' | 'off';
 
-function PasscodeGroup({ relocated, onRelocating }: { relocated: boolean; onRelocating: () => void }) {
+function PasscodeGroup({ relocated, refreshKey, onRelocating }: { relocated: boolean; refreshKey: number; onRelocating: () => void }) {
   const [auth, setAuth] = useState<AuthState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mode, setMode] = useState<PasscodeMode>('view');
+  const [lastFormMode, setLastFormMode] = useState<'set' | 'change' | 'off'>('set');
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [again, setAgain] = useState('');
@@ -212,12 +216,18 @@ function PasscodeGroup({ relocated, onRelocating }: { relocated: boolean; onRelo
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const firstField = useRef<HTMLInputElement>(null);
+  const formId = useId();
 
   useEffect(() => {
-    if (relocated) return;
+    if (relocated) {
+      setMode('view');
+      setError(null);
+      setDone(null);
+      return;
+    }
     let live = true;
     authState().then(
-      (state) => { if (live) setAuth(state); },
+      (state) => { if (live) { setAuth(state); setLoadError(null); } },
       (failure) => {
         if (!live) return;
         if (isDataRelocatingFailure(failure)) { onRelocating(); return; }
@@ -225,11 +235,21 @@ function PasscodeGroup({ relocated, onRelocating }: { relocated: boolean; onRelo
       },
     );
     return () => { live = false; };
-  }, [relocated]);
+  }, [relocated, refreshKey]);
   useEffect(() => { if (mode !== 'view') firstField.current?.focus({ preventScroll: true }); }, [mode]);
 
-  const open = (to: PasscodeMode) => { setMode(to); setCurrent(''); setNext(''); setAgain(''); setError(null); setDone(null); };
+  const open = (to: 'set' | 'change' | 'off') => {
+    setLastFormMode(to);
+    setMode(to);
+    setCurrent('');
+    setNext('');
+    setAgain('');
+    setError(null);
+    setDone(null);
+  };
   const set = Boolean(auth?.passcode_set);
+  const formOpen = !relocated && mode !== 'view';
+  const displayMode = mode !== 'view' ? mode : lastFormMode;
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy || relocated) return;
@@ -258,55 +278,60 @@ function PasscodeGroup({ relocated, onRelocating }: { relocated: boolean; onRelo
       <div className="ws2-m-row">
         <div className="ws2-m-label">
           <b>打开时先问口令</b>
-          {loadError ? <small className="is-bad">{loadError}</small>
-            : auth?.passcode_error ? <small className="is-bad">口令文件读不出来，现在打开时不会问口令；重新设一个即可。</small>
-              : done ? <small className="is-done">{done}</small>
-                : <small>{auth ? (set ? '已设口令' : '没有口令，打开即进') : relocated ? '数据已迁移，重启 AMADEUS 后可查看或修改。' : '读取中…'}</small>}
+          {relocated ? <small>数据已迁移，重启 AMADEUS 后可查看或修改。</small>
+            : loadError ? <small className="is-bad">{loadError}</small>
+              : auth?.passcode_error ? <small className="is-bad">口令文件读不出来，现在打开时不会问口令；重新设一个即可。</small>
+                : done ? <small className="is-done">{done}</small>
+                  : <small>{auth ? (set ? '已设口令' : '未启用') : '读取中…'}</small>}
         </div>
-        {auth && mode === 'view' ? (
+        {auth && !relocated && mode === 'view' ? (
           <span className="ws2-m-acts">
-            {set ? <button type="button" className="ws2-m-link" onClick={() => open('off')} disabled={relocated}>关掉口令</button> : null}
-            <button type="button" className="ws2-m-btn" onClick={() => open(set ? 'change' : 'set')} disabled={relocated}>{set ? '改口令' : '设口令'}</button>
+            {set ? <button type="button" className="ws2-m-link" aria-expanded={false} aria-controls={formId} onClick={() => open('off')} disabled={relocated}>关掉口令</button> : null}
+            <button type="button" className="ws2-m-btn" aria-expanded={false} aria-controls={formId} onClick={() => open(set ? 'change' : 'set')} disabled={relocated}>{set ? '改口令' : '设口令'}</button>
           </span>
         ) : null}
       </div>
-      {mode !== 'view' ? (
-        <form className="ws2-m-form" onSubmit={submit} aria-label={mode === 'off' ? '关掉口令' : mode === 'change' ? '改口令' : '设口令'}>
-          {set ? (
-            <label className="ws2-m-field">
-              <span>现在的口令</span>
-              <input ref={firstField} type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} disabled={busy || relocated} />
-            </label>
-          ) : null}
-          {mode !== 'off' ? (
-            <>
+      <div className={`ws2-fold${formOpen ? ' is-open' : ''}`} id={formId} data-reduced-fade="transition" aria-hidden={!formOpen} inert={!formOpen}>
+        <div className="ws2-fold-inner">
+          <form className="ws2-m-form" onSubmit={submit} aria-label={displayMode === 'off' ? '关掉口令' : displayMode === 'change' ? '改口令' : '设口令'}>
+            {set ? (
               <label className="ws2-m-field">
-                <span>新口令</span>
-                <input ref={set ? undefined : firstField} type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} disabled={busy || relocated} />
+                <span>现在的口令</span>
+                <input ref={firstField} type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} disabled={busy || relocated} />
               </label>
-              <label className="ws2-m-field">
-                <span>再输一次</span>
-                <input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} disabled={busy || relocated} />
-              </label>
-            </>
-          ) : null}
-          <div className="ws2-m-form-foot">
-            {error ? <p className="ws2-m-error" role="alert">{error}</p> : <span />}
-            <span className="ws2-m-acts">
-              <button type="button" className="ws2-m-link" onClick={() => setMode('view')} disabled={busy}>取消</button>
-              <button type="submit" className="ws2-m-btn" disabled={busy || relocated}>{busy ? '保存中…' : mode === 'off' ? '关掉口令' : '保存口令'}</button>
-            </span>
-          </div>
-        </form>
+            ) : null}
+            {displayMode !== 'off' ? (
+              <>
+                <label className="ws2-m-field">
+                  <span>新口令</span>
+                  <input ref={set ? undefined : firstField} type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} disabled={busy || relocated} />
+                </label>
+                <label className="ws2-m-field">
+                  <span>再输一次</span>
+                  <input type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} disabled={busy || relocated} />
+                </label>
+              </>
+            ) : null}
+            <div className="ws2-m-form-foot">
+              {error ? <p className="ws2-m-error" role="alert">{error}</p> : <span />}
+              <span className="ws2-m-acts">
+                <button type="button" className="ws2-m-link" onClick={() => setMode('view')} disabled={busy}>取消</button>
+                <button type="submit" className="ws2-m-btn" disabled={busy || relocated}>{busy ? '保存中…' : displayMode === 'off' ? '关掉口令' : '保存口令'}</button>
+              </span>
+            </div>
+          </form>
+        </div>
+      </div>
+      {set && !relocated ? (
+        <p className="ws2-m-note">口令只在打开 AMADEUS 时问一次，不加密数据。忘了口令：关掉 AMADEUS，删掉数据目录里的 auth\passcode.json 即可。</p>
       ) : null}
-      <p className="ws2-m-note">口令只在打开 AMADEUS 时问一次，不加密数据。忘了口令：关掉 AMADEUS，删掉数据目录里的 auth\passcode.json 即可。</p>
     </section>
   );
 }
 
 /* ---------- backups ---------- */
 
-function BackupGroup({ anchor, relocated, onRelocating }: { anchor: React.RefObject<HTMLElement | null>; relocated: boolean; onRelocating: () => void }) {
+function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: React.RefObject<HTMLElement | null>; relocated: boolean; refreshKey: number; onRelocating: () => void }) {
   const [backups, setBackups] = useState<Backup[] | null>(null);
   const [restoreFailed, setRestoreFailed] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -318,11 +343,20 @@ function BackupGroup({ anchor, relocated, onRelocating }: { anchor: React.RefObj
   const [askError, setAskError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (relocated) return;
+    if (relocated) {
+      setBackups(null);
+      setScheduled(null);
+      setRestoreFailed(null);
+      setLoadError(null);
+      setNote(null);
+      setAsking(null);
+      return;
+    }
     let live = true;
     dataStatus().then((status) => {
       if (!live) return;
       setBackups(status.backups);
+      setLoadError(null);
       if (status.status === 'restore_failed') setRestoreFailed(status.detail ?? '');
       // A restore scheduled earlier (before this page was opened, or before a reload) is still waiting.
       setScheduled(status.backups.find((row) => row.id === status.restore_pending) ?? null);
@@ -332,7 +366,7 @@ function BackupGroup({ anchor, relocated, onRelocating }: { anchor: React.RefObj
       setLoadError(errorText(failure, '读不到备份。'));
     });
     return () => { live = false; };
-  }, [relocated]);
+  }, [relocated, refreshKey]);
 
   const make = async () => {
     if (making || relocated) return;
@@ -395,43 +429,49 @@ function BackupGroup({ anchor, relocated, onRelocating }: { anchor: React.RefObj
     setRestoreFailed(null);
   };
 
-  const total = backups?.reduce((sum, row) => sum + row.size, 0) ?? 0;
+  const visibleBackups = relocated ? null : backups;
+  const visibleScheduled = relocated ? null : scheduled;
+  const visibleRestoreFailed = relocated ? null : restoreFailed;
+  const visibleLoadError = relocated ? null : loadError;
+  const visibleNote = relocated ? null : note;
+  const visibleAsking = relocated ? null : asking;
+  const total = visibleBackups?.reduce((sum, row) => sum + row.size, 0) ?? 0;
   return (
     <section className="ws2-m-sec" aria-labelledby="ws2-data-backups">
       <div className="ws2-m-group" id="ws2-data-backups">
         备份
-        {backups?.length ? <span className="aside">{backups.length} 份 · {formatBytes(total)}</span> : null}
+        {visibleBackups?.length ? <span className="aside">{visibleBackups.length} 份 · {formatBytes(total)}</span> : null}
       </div>
-      {restoreFailed !== null ? (
+      {visibleRestoreFailed !== null ? (
         <p className="ws2-m-flag is-bad" role="status">
           上次的恢复没有做完，数据还是恢复前的样子。
-          {restoreFailed ? <code>{restoreFailed}</code> : null}
+          {visibleRestoreFailed ? <code>{visibleRestoreFailed}</code> : null}
           <button type="button" className="ws2-m-link" onClick={readFailure}>知道了</button>
         </p>
       ) : null}
-      {scheduled ? (
+      {visibleScheduled ? (
         <p className="ws2-m-flag" role="status">
-          已安排：下次打开 AMADEUS 时，数据换成 {formatStamp(scheduled.time)} 的备份。现在关掉再打开即可。
+          已安排：下次打开 AMADEUS 时，数据换成 {formatStamp(visibleScheduled.time)} 的备份。现在关掉再打开即可。
           <button type="button" className="ws2-m-link" onClick={() => { void callOff(); }} disabled={calling || relocated}>{calling ? '取消中…' : '取消恢复'}</button>
         </p>
       ) : null}
       <div className="ws2-m-row">
         <div className="ws2-m-label">
           <b>现在备份一份</b>
-          {note ? <small className={note.bad ? 'is-bad' : 'is-done'} role="status">{note.text}</small>
+          {visibleNote ? <small className={visibleNote.bad ? 'is-bad' : 'is-done'} role="status">{visibleNote.text}</small>
             : <small>手动的备份不会被自动删除</small>}
         </div>
         <span className="ws2-m-acts">
-          <button type="button" className="ws2-m-btn" onClick={() => { void make(); }} disabled={making || !backups || relocated}>{making ? '备份中…' : '立即备份'}</button>
+          <button type="button" className="ws2-m-btn" onClick={() => { void make(); }} disabled={making || !visibleBackups || relocated}>{making ? '备份中…' : '立即备份'}</button>
         </span>
       </div>
-      {loadError ? <p className="ws2-m-note is-bad">{loadError}</p> : null}
-      {!backups && relocated && !loadError ? <p className="ws2-m-note">数据已迁移，重启 AMADEUS 后可查看与操作备份。</p> : null}
-      {backups && backups.length === 0 ? <p className="ws2-m-note">还没有备份。</p> : null}
-      {backups && backups.length > 0 ? (
+      {visibleLoadError ? <p className="ws2-m-note is-bad">{visibleLoadError}</p> : null}
+      {!visibleBackups && relocated && !visibleLoadError ? <p className="ws2-m-note">数据已迁移，重启 AMADEUS 后可查看与操作备份。</p> : null}
+      {visibleBackups && visibleBackups.length === 0 ? <p className="ws2-m-note">还没有备份。</p> : null}
+      {visibleBackups && visibleBackups.length > 0 ? (
         <ol className="ws2-backups" aria-label="备份">
-          {backups.map((row) => {
-            const pending = scheduled?.id === row.id;
+          {visibleBackups.map((row) => {
+            const pending = visibleScheduled?.id === row.id;
             return (
               <li key={row.id} className={`${row.can_restore ? '' : 'is-broken'}${pending ? ' is-pending' : ''}`}>
                 <span className="meta">
@@ -470,7 +510,7 @@ function BackupGroup({ anchor, relocated, onRelocating }: { anchor: React.RefObj
         </ol>
       ) : null}
       <p className="ws2-m-note">每周自动备份一次，升级前、恢复前也各备一份；自动的各留最近三份。</p>
-      <PresenceModal value={asking}>
+      <PresenceModal value={visibleAsking}>
         {(current, { leaving, done }) => (
           <OnSheet anchor={anchor}>
             {current.kind === 'restore' ? (
@@ -604,7 +644,7 @@ function ExportGroup({ relocated, onRelocating }: { relocated: boolean; onReloca
         </div>
       ) : null}
       <div className="ws2-m-foot">
-        {note ? <p className={`ws2-m-note ${note.bad ? 'is-bad' : 'is-done'}`} role="status">{note.text}</p>
+        {!relocated && note ? <p className={`ws2-m-note ${note.bad ? 'is-bad' : 'is-done'}`} role="status">{note.text}</p>
           : relocated ? <p className="ws2-m-note is-bad" role="status">数据已迁移，重启 AMADEUS 后才能导出。</p>
             : <p className="ws2-m-note">{kind === 'memory' ? '导出为一个 zip 文件，里面是记忆的 JSON。' : '导出为一个 zip 文件，对话按世界线归档。'}</p>}
         <button type="button" className="ws2-m-btn" onClick={() => { void run(); }} disabled={busy || relocated}>{busy ? '导出中…' : '导出'}</button>
@@ -698,11 +738,13 @@ const toCheckResult = (detail: Record<string, unknown>): DataLocationCheckResult
 function LocationGroup({
   anchor,
   relocation,
+  refreshKey,
   onRelocate,
   renderBannerInline,
 }: {
   anchor: React.RefObject<HTMLElement | null>;
   relocation: DataRelocationState | null;
+  refreshKey: number;
   onRelocate: (next: DataRelocationState) => void;
   renderBannerInline: boolean;
 }) {
@@ -710,6 +752,7 @@ function LocationGroup({
   const [disk, setDisk] = useState<DiskUsage | null>(null);
   const [revealError, setRevealError] = useState<string | null>(null);
   const [previousRevealError, setPreviousRevealError] = useState<string | null>(null);
+  const [moveOpen, setMoveOpen] = useState(false);
   const [targetPath, setTargetPath] = useState('');
   const [picking, setPicking] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -722,11 +765,16 @@ function LocationGroup({
   const [deletingPrevious, setDeletingPrevious] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [cleanupToast, setCleanupToast] = useState<{ text: string; bad?: boolean } | null>(null);
+  const moveFormId = useId();
 
   const relocated = Boolean(relocation);
 
   useEffect(() => {
-    if (relocated) return;
+    if (relocated) {
+      setDisk(null);
+      setConfirmingDeletePrevious(false);
+      return;
+    }
     let live = true;
     // A backend without these routes (before report 212) simply leaves the group out.
     dataLocation().then(
@@ -755,7 +803,7 @@ function LocationGroup({
       },
     );
     return () => { live = false; };
-  }, [relocated]);
+  }, [relocated, refreshKey]);
 
   if ((location === 'absent' || location === null) && !relocated) return null;
 
@@ -952,125 +1000,148 @@ function LocationGroup({
     }
   };
 
-  const rows = disk ? DISK.map((row) => ({ ...row, bytes: disk.categories[row.key] ?? 0 })).filter((row) => row.bytes > 0) : [];
+  const displayedPath = relocation?.path || location.path;
+  const visibleDisk = relocated ? null : disk;
+  const rows = visibleDisk ? DISK.map((row) => ({ ...row, bytes: visibleDisk.categories[row.key] ?? 0 })).filter((row) => row.bytes > 0) : [];
   const most = Math.max(1, ...rows.map((row) => row.bytes));
+  const showMoveForm = moveOpen || moving || relocated;
   return (
     <section className="ws2-m-sec" aria-labelledby="ws2-data-location">
       <div className="ws2-m-group" id="ws2-data-location">数据位置</div>
       <div className="ws2-m-row ws2-m-path">
         <div className="ws2-m-label">
-          <b><span className="ws2-path">{location.path}</span></b>
-          <small className={revealError ? 'is-bad' : undefined}>{revealError ?? SOURCE[location.source] ?? location.source}</small>
+          <b><span className="ws2-path">{displayedPath}</span></b>
+          <small className={revealError ? 'is-bad' : undefined}>
+            {relocated ? '已迁移至此位置（重启 AMADEUS 后生效）' : (revealError ?? SOURCE[location.source] ?? location.source)}
+          </small>
         </div>
-        {inShell ? (
+        {inShell || location.movable ? (
           <span className="ws2-m-acts">
-            <button type="button" className="ws2-m-btn" onClick={() => {
-              setRevealError(null);
-              revealInFolder(location.path).catch(() => setRevealError('没能打开这个文件夹。'));
-            }}>打开文件夹</button>
+            {inShell ? (
+              <button type="button" className={location.movable ? 'ws2-m-link' : 'ws2-m-btn'} onClick={() => {
+                setRevealError(null);
+                revealInFolder(displayedPath).catch(() => setRevealError('没能打开这个文件夹。'));
+              }}>打开目录</button>
+            ) : null}
+            {location.movable ? (
+              <button
+                type="button"
+                className="ws2-m-btn"
+                aria-expanded={showMoveForm}
+                aria-controls={moveFormId}
+                disabled={moveLocked}
+                onClick={() => setMoveOpen((open) => !open)}
+              >
+                {showMoveForm ? '收起' : '更改位置'}
+              </button>
+            ) : null}
           </span>
         ) : null}
       </div>
 
       {location.movable ? (
-        <div className="ws2-loc-move" data-testid="location-relocation-form">
-          <div className="ws2-loc-move-head">
-            <b>迁移数据位置</b>
-            <small>
-              {inShell
-                ? '选择或输入新的空目录绝对路径；先检查目录，迁移完成后需重启 AMADEUS。'
-                : '浏览器模式下请直接输入新的空目录绝对路径；先检查目录，迁移完成后需重启生效。'}
-            </small>
-          </div>
-          <div className="ws2-loc-input-row">
-            <input
-              type="text"
-              className="ws2-loc-input ws2-path"
-              aria-label="目标数据目录"
-              placeholder={inShell ? '例如 D:\\AmadeusData，或点右侧选择目录' : '例如 D:\\AmadeusData'}
-              value={targetPath}
-              onChange={(e) => handlePathChange(e.target.value)}
-              disabled={checking || moveLocked}
-            />
-            {inShell ? (
-              <button
-                type="button"
-                className="ws2-m-link"
-                onClick={() => { void handlePickDirectory(); }}
-                disabled={picking || checking || moveLocked}
-              >
-                {picking ? '选择中…' : '选择目录'}
-              </button>
-            ) : null}
-            <button
-              type="button"
-              className="ws2-m-btn"
-              onClick={() => { void handleCheck(); }}
-              disabled={checking || moveLocked || !trimmedPath}
-            >
-              {checking ? '检查中…' : '检查目标目录'}
-            </button>
-          </div>
-
-          {currentCheck ? (
-            <div className="ws2-loc-check" data-testid="location-check-result">
-              <div className="ws2-loc-space" data-testid="location-space-summary">
-                <span>预计需要空间：<b>{formatBytes(currentCheck.needed_bytes)}</b></span>
-                <span>目标可用空间：<b>{formatBytes(currentCheck.free_bytes)}</b></span>
+        <div className={`ws2-fold${showMoveForm ? ' is-open' : ''}`} id={moveFormId} data-reduced-fade="transition" aria-hidden={!showMoveForm} inert={!showMoveForm}>
+          <div className="ws2-fold-inner">
+            <div className="ws2-loc-move" data-testid="location-relocation-form">
+              <div className="ws2-loc-move-head">
+                <b>迁移数据位置</b>
+                <small>
+                  {inShell
+                    ? '选择或输入新的空目录绝对路径；先检查目录，迁移完成后需重启 AMADEUS。'
+                    : '浏览器模式下请直接输入新的空目录绝对路径；先检查目录，迁移完成后需重启生效。'}
+                </small>
               </div>
-              {currentCheck.errors.length > 0 ? (
-                <ul className="ws2-loc-issues is-bad" role="alert" aria-label="目标目录错误">
-                  {currentCheck.errors.map((issue, index) => (
-                    <li key={`${issue.code}-${index}`}>{issueText(issue)}</li>
-                  ))}
-                </ul>
-              ) : null}
-              {currentCheck.warnings.length > 0 ? (
-                <div className="ws2-loc-warnings">
-                  <ul className="ws2-loc-issues is-warn" role="status" aria-label="目标目录风险提示">
-                    {currentCheck.warnings.map((issue, index) => (
-                      <li key={`${issue.code}-${index}`}>{issueText(issue)}</li>
-                    ))}
-                  </ul>
-                  <label className="ws2-loc-ack">
-                    <input
-                      type="checkbox"
-                      checked={ackWarnings}
-                      disabled={checking || moveLocked}
-                      onChange={(e) => setAckWarnings(e.target.checked)}
-                    />
-                    <span>我已了解以上提示，仍要继续迁移</span>
-                  </label>
+              <div className="ws2-loc-input-row">
+                <input
+                  type="text"
+                  className="ws2-loc-input ws2-path"
+                  aria-label="目标数据目录"
+                  placeholder={inShell ? '例如 D:\\AmadeusData，或点右侧选择目录' : '例如 D:\\AmadeusData'}
+                  value={targetPath}
+                  onChange={(e) => handlePathChange(e.target.value)}
+                  disabled={checking || moveLocked}
+                />
+                {inShell ? (
+                  <button
+                    type="button"
+                    className="ws2-m-link"
+                    onClick={() => { void handlePickDirectory(); }}
+                    disabled={picking || checking || moveLocked}
+                  >
+                    {picking ? '选择中…' : '选择目录'}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="ws2-m-btn"
+                  onClick={() => { void handleCheck(); }}
+                  disabled={checking || moveLocked || !trimmedPath}
+                >
+                  {checking ? '检查中…' : '检查目标目录'}
+                </button>
+              </div>
+
+              {currentCheck ? (
+                <div className="ws2-loc-check" data-testid="location-check-result">
+                  <div className="ws2-loc-space" data-testid="location-space-summary">
+                    <span>预计需要空间：<b>{formatBytes(currentCheck.needed_bytes)}</b></span>
+                    <span>目标可用空间：<b>{formatBytes(currentCheck.free_bytes)}</b></span>
+                  </div>
+                  {currentCheck.errors.length > 0 ? (
+                    <ul className="ws2-loc-issues is-bad" role="alert" aria-label="目标目录错误">
+                      {currentCheck.errors.map((issue, index) => (
+                        <li key={`${issue.code}-${index}`}>{issueText(issue)}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {currentCheck.warnings.length > 0 ? (
+                    <div className="ws2-loc-warnings">
+                      <ul className="ws2-loc-issues is-warn" role="status" aria-label="目标目录风险提示">
+                        {currentCheck.warnings.map((issue, index) => (
+                          <li key={`${issue.code}-${index}`}>{issueText(issue)}</li>
+                        ))}
+                      </ul>
+                      <label className="ws2-loc-ack">
+                        <input
+                          type="checkbox"
+                          checked={ackWarnings}
+                          disabled={checking || moveLocked}
+                          onChange={(e) => setAckWarnings(e.target.checked)}
+                        />
+                        <span>我已了解以上提示，仍要继续迁移</span>
+                      </label>
+                    </div>
+                  ) : null}
+                  {currentCheck.ok && currentCheck.errors.length === 0 && currentCheck.warnings.length === 0 ? (
+                    <p className="ws2-m-note is-done" role="status">目标目录检查通过，可以开始迁移。</p>
+                  ) : null}
                 </div>
               ) : null}
-              {currentCheck.ok && currentCheck.errors.length === 0 && currentCheck.warnings.length === 0 ? (
-                <p className="ws2-m-note is-done" role="status">目标目录检查通过，可以开始迁移。</p>
+
+              {moveError ? <p className="ws2-m-error" role="alert">{moveError}</p> : null}
+
+              {moving ? (
+                <p className="ws2-m-flag" role="status" data-testid="location-moving-notice">
+                  正在复制并校验数据，期间已锁定数据操作，请勿关闭 AMADEUS…
+                </p>
               ) : null}
+
+              {renderBannerInline && relocation ? (
+                <RelocationRestartBanner state={relocation} onUpdate={onRelocate} />
+              ) : null}
+
+              <div className="ws2-loc-actions">
+                <p className="ws2-m-note">迁移前会复制并校验全部数据库与文件，原目录会保留直至你手动删除。</p>
+                <button
+                  type="button"
+                  className="ws2-m-btn"
+                  onClick={() => { void handleMove(); }}
+                  disabled={!canStartMove}
+                >
+                  {moving ? '迁移中…' : '开始迁移并重启'}
+                </button>
+              </div>
             </div>
-          ) : null}
-
-          {moveError ? <p className="ws2-m-error" role="alert">{moveError}</p> : null}
-
-          {moving ? (
-            <p className="ws2-m-flag" role="status" data-testid="location-moving-notice">
-              正在复制并校验数据，期间已锁定数据操作，请勿关闭 AMADEUS…
-            </p>
-          ) : null}
-
-          {renderBannerInline && relocation ? (
-            <RelocationRestartBanner state={relocation} onUpdate={onRelocate} />
-          ) : null}
-
-          <div className="ws2-loc-actions">
-            <p className="ws2-m-note">迁移前会复制并校验全部数据库与文件，原目录会保留直至你手动删除。</p>
-            <button
-              type="button"
-              className="ws2-m-btn"
-              onClick={() => { void handleMove(); }}
-              disabled={!canStartMove}
-            >
-              {moving ? '迁移中…' : '开始迁移并重启'}
-            </button>
           </div>
         </div>
       ) : (
@@ -1163,7 +1234,7 @@ function LocationGroup({
         )}
       </PresenceModal>
 
-      {disk ? (
+      {visibleDisk ? (
         <>
           <ul className="ws2-disk" aria-label="占用">
             {rows.map((row) => (
@@ -1173,7 +1244,7 @@ function LocationGroup({
                 <span className="size">{formatBytes(row.bytes)}</span>
               </li>
             ))}
-            <li className="total"><span className="name">合计</span><span className="dim" /><span className="size">{formatBytes(disk.total_bytes)}</span></li>
+            <li className="total"><span className="name">合计</span><span className="dim" /><span className="size">{formatBytes(visibleDisk.total_bytes)}</span></li>
           </ul>
           <p className="ws2-m-note">记忆用的嵌入模型装在程序目录里，不算在这里。</p>
         </>

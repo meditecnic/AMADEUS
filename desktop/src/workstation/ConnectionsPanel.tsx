@@ -17,6 +17,7 @@ import {
 import { ProviderMark } from './ProviderMark';
 import { openExternal } from './shell';
 import { focusableTarget } from './focusHandoff';
+import { useSystemMenuSectionActive } from './SystemMenu';
 
 
 /*
@@ -91,6 +92,13 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
     run: () => Promise<boolean>;
   } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const sectionActive = useSystemMenuSectionActive('connections');
+
+  if (!sectionActive && (catalogOpen !== null || connecting !== null || (confirmTarget !== null && !confirmBusy))) {
+    if (catalogOpen !== null) setCatalogOpen(null);
+    if (connecting !== null) setConnecting(null);
+    if (confirmTarget !== null && !confirmBusy) setConfirmTarget(null);
+  }
 
   const rows = providers
     .filter((row) => connected(row, activeProviderId))
@@ -134,7 +142,7 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
           ))}
         </ul>
         <div className="ws2-m-foot">
-          <p className="ws2-m-note">密钥只保存在这台电脑上，界面不回显，仅在验证或对话时发往你所选的服务商接口。</p>
+          <p className="ws2-m-note">密钥仅存本机，只在请求对应服务商时发送。</p>
           <span className="ws2-m-acts">
             <button type="button" className="ws2-m-link" disabled={props.relocating} onClick={() => setConnecting(CUSTOM_ENTRY)}>其他 OpenAI 兼容服务</button>
             <button type="button" className="ws2-m-link" disabled={props.relocating} onClick={() => setCatalogOpen('plan')}>用订阅套餐</button>
@@ -145,56 +153,73 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
 
       <SearchGroup {...props.search} relocating={props.relocating} onRelocating={props.onRelocating} />
 
-      {catalogOpen ? (
-        <Sheet anchor={anchor} title="全部服务商" sub="选一家，下一步粘贴密钥。按月订阅的套餐在「套餐」里。" onClose={() => setCatalogOpen(null)} wide>
-          <CatalogList
-            taken={taken}
-            initial={catalogOpen}
-            onPick={(entry) => { setCatalogOpen(null); setConnecting(entry); }}
-          />
-        </Sheet>
+      {sectionActive ? (
+        <>
+          <PresenceModal value={catalogOpen} resetKey={catalogOpen ?? undefined}>
+            {(group, { leaving, done }) => (
+              <Sheet
+                anchor={anchor}
+                title="全部服务商"
+                sub="选一家，下一步粘贴密钥。按月订阅的套餐在「套餐」里。"
+                onClose={() => setCatalogOpen(null)}
+                leaving={leaving}
+                onExited={done}
+                wide
+              >
+                <CatalogList
+                  taken={taken}
+                  initial={group}
+                  onPick={(entry) => { setCatalogOpen(null); setConnecting(entry); }}
+                />
+              </Sheet>
+            )}
+          </PresenceModal>
+          <PresenceModal value={connecting} resetKey={connecting?.id}>
+            {(entry, { leaving, done }) => (
+              <ConnectSheet
+                anchor={anchor}
+                entry={entry}
+                onSwitch={setConnecting}
+                existing={entry.builtin ? providers.find((row) => row.id === entry.builtin) : undefined}
+                {...props}
+                leaving={leaving}
+                onExited={done}
+                onClose={() => setConnecting(null)}
+              />
+            )}
+          </PresenceModal>
+          <PresenceModal
+            value={confirmTarget}
+            resetKey={confirmTarget ? `${confirmTarget.kind}:${confirmTarget.row.id}` : undefined}
+          >
+            {(target, { leaving, done }) => (
+              <OnSheet anchor={anchor}>
+                <ConfirmDialog
+                  title={target.kind === 'remove' ? `移除「${target.row.display_name}」？` : `清除 ${target.row.display_name} 的密钥？`}
+                  confirmLabel={target.kind === 'remove' ? '移除' : '清除密钥'}
+                  danger
+                  leaving={leaving}
+                  onExited={done}
+                  busy={confirmBusy}
+                  returnFocus={() => [anchor.current?.querySelector<HTMLElement>('.ws2-cx-row .main, .ws2-cx-entry')]}
+                  onConfirm={() => {
+                    if (confirmBusy) return;
+                    setConfirmBusy(true);
+                    void target.run().finally(() => {
+                      setConfirmBusy(false);
+                      setConfirmTarget(null);
+                    });
+                  }}
+                  onCancel={() => { if (!confirmBusy) setConfirmTarget(null); }}
+                >
+                  <p>{target.kind === 'remove' ? '它会从列表和模型菜单里消失；用过它的对话还在，换个服务就能接着聊。' : '密钥从这台电脑上删掉。之后要用它，需要重新粘贴密钥。'}</p>
+                  {target.active ? <p className="ws2-dialog-hint">它正在用；之后发消息前要先换一个服务。</p> : null}
+                </ConfirmDialog>
+              </OnSheet>
+            )}
+          </PresenceModal>
+        </>
       ) : null}
-      {connecting ? (
-        <ConnectSheet
-          key={connecting.id}
-          anchor={anchor}
-          entry={connecting}
-          onSwitch={setConnecting}
-          existing={connecting.builtin ? providers.find((row) => row.id === connecting.builtin) : undefined}
-          {...props}
-          onClose={() => setConnecting(null)}
-        />
-      ) : null}
-      <PresenceModal
-        value={confirmTarget}
-        resetKey={confirmTarget ? `${confirmTarget.kind}:${confirmTarget.row.id}` : undefined}
-      >
-        {(target, { leaving, done }) => (
-          <OnSheet anchor={anchor}>
-            <ConfirmDialog
-              title={target.kind === 'remove' ? `移除「${target.row.display_name}」？` : `清除 ${target.row.display_name} 的密钥？`}
-              confirmLabel={target.kind === 'remove' ? '移除' : '清除密钥'}
-              danger
-              leaving={leaving}
-              onExited={done}
-              busy={confirmBusy}
-              returnFocus={() => [anchor.current?.querySelector<HTMLElement>('.ws2-cx-row .main, .ws2-cx-entry')]}
-              onConfirm={() => {
-                if (confirmBusy) return;
-                setConfirmBusy(true);
-                void target.run().finally(() => {
-                  setConfirmBusy(false);
-                  setConfirmTarget(null);
-                });
-              }}
-              onCancel={() => { if (!confirmBusy) setConfirmTarget(null); }}
-            >
-              <p>{target.kind === 'remove' ? '它会从列表和模型菜单里消失；用过它的对话还在，换个服务就能接着聊。' : '密钥从这台电脑上删掉。之后要用它，需要重新粘贴密钥。'}</p>
-              {target.active ? <p className="ws2-dialog-hint">它正在用；之后发消息前要先换一个服务。</p> : null}
-            </ConfirmDialog>
-          </OnSheet>
-        )}
-      </PresenceModal>
     </div>
   );
 }
@@ -296,8 +321,9 @@ function ConnectedRow({
             title={locked ? '这一轮回复结束后才能换' : undefined} onClick={() => onUse(row.id)}>使用</button>
         )}
       </div>
-      {open ? (
-        <div className="detail" id={detailId}>
+      <div className={`ws2-fold${open ? ' is-open' : ''}`} id={detailId} data-reduced-fade="transition" aria-hidden={!open} inert={!open}>
+        <div className="ws2-fold-inner">
+        <div className="detail">
           {lamp === 'pending' ? (
             <p className="ws2-m-flag">这个接入还没通过测试，暂时不出现在对话的模型菜单里。测一下，通过后自动启用。</p>
           ) : null}
@@ -460,7 +486,8 @@ function ConnectedRow({
             ) : null}
           </div>
         </div>
-      ) : null}
+        </div>
+      </div>
     </li>
   );
 }
@@ -557,15 +584,17 @@ const STEPS = [
 type StepKey = typeof STEPS[number]['key'];
 
 /** For an entry that cannot take a key yet: why, and what to use instead. */
-function ClosedSheet({ anchor, entry, onClose, onSwitch }: {
+function ClosedSheet({ anchor, entry, onClose, onSwitch, leaving = false, onExited }: {
   anchor: React.RefObject<HTMLDivElement | null>;
   entry: CatalogEntry;
   onClose: () => void;
   onSwitch: (entry: CatalogEntry) => void;
+  leaving?: boolean;
+  onExited?: () => void;
 }) {
   const instead = catalogEntry(entry.instead);
   return (
-    <Sheet anchor={anchor} title={entry.name} sub={entry.blurb} onClose={onClose}
+    <Sheet anchor={anchor} title={entry.name} sub={entry.blurb} onClose={onClose} leaving={leaving} onExited={onExited}
       mark={<ProviderMark provider={{ id: entry.id, display_name: entry.name, base_url: baseUrlOf(entry) }} />}>
       <div className="ws2-cx-connect">
         <div className="ws2-m-flag is-bad" role="note">
@@ -594,17 +623,32 @@ function ConnectSheet(props: ConnectionsPanelProps & {
   anchor: React.RefObject<HTMLDivElement | null>;
   entry: CatalogEntry;
   existing?: ProviderMetadata;
+  leaving?: boolean;
+  onExited?: () => void;
   onClose: () => void;
   onSwitch: (entry: CatalogEntry) => void;
 }) {
-  if (!canConnect(props.entry)) return <ClosedSheet anchor={props.anchor} entry={props.entry} onClose={props.onClose} onSwitch={props.onSwitch} />;
+  if (!canConnect(props.entry)) {
+    return (
+      <ClosedSheet
+        anchor={props.anchor}
+        entry={props.entry}
+        onClose={props.onClose}
+        onSwitch={props.onSwitch}
+        leaving={props.leaving}
+        onExited={props.onExited}
+      />
+    );
+  }
   return <KeySheet {...props} />;
 }
 
-function KeySheet({ anchor, entry, existing, providers, onClose, onCheck, onAdmit, onReload, onConfigChanged, onUse, locked }: ConnectionsPanelProps & {
+function KeySheet({ anchor, entry, existing, providers, leaving = false, onExited, onClose, onCheck, onAdmit, onReload, onConfigChanged, onUse, locked }: ConnectionsPanelProps & {
   anchor: React.RefObject<HTMLDivElement | null>;
   entry: CatalogEntry;
   existing?: ProviderMetadata;
+  leaving?: boolean;
+  onExited?: () => void;
   onClose: () => void;
 }) {
   const custom = !entry.builtin;
@@ -720,6 +764,7 @@ function KeySheet({ anchor, entry, existing, providers, onClose, onCheck, onAdmi
   const busy = phase === 'working';
   return (
     <Sheet anchor={anchor} title={entry.id === 'custom' ? '接入 OpenAI 兼容服务' : `接入 ${entry.name}`} sub={entry.blurb} onClose={busy ? undefined : close}
+      leaving={leaving} onExited={onExited}
       mark={<ProviderMark provider={{ id: entry.builtin ?? entry.id, display_name: entry.name || '+', base_url: baseUrlOf(entry) }} />}>
       <form className="ws2-cx-connect" onSubmit={(e) => { e.preventDefault(); if (phase === 'form') void start(); else if (phase === 'pick') void finish(); }}>
         {phase === 'done' ? null : (
@@ -869,7 +914,7 @@ function SearchGroup({ active, providers, onSelect, onSaveKey, onClear, relocati
   return (
     <section className="ws2-m-sec" aria-labelledby="ws2-cx-search">
       <div className="ws2-m-group" id="ws2-cx-search">联网搜索</div>
-      <p className="ws2-m-note">她需要查资料时用这里的搜索服务。不配也能聊天，只是不会上网查。</p>
+      <p className="ws2-m-note">可选，供她查资料时使用。</p>
       <div className="ws2-m-row">
         <div className="ws2-m-label"><b>搜索服务</b><small>{info?.configured ? '密钥已保存' : '还没有密钥'}</small></div>
         <span className="ws2-cx-regions" role="radiogroup" aria-label="搜索服务">
@@ -915,45 +960,92 @@ function OnSheet({ anchor, children }: { anchor: React.RefObject<HTMLElement | n
   return root ? createPortal(children, root) : <>{children}</>;
 }
 
-function Sheet({ anchor, title, sub, mark, wide, onClose, children }: {
+function Sheet({ anchor, title, sub, mark, wide, leaving = false, onExited, onClose, children }: {
   anchor: React.RefObject<HTMLElement | null>;
   title: string;
   sub?: string;
   mark?: ReactNode;
   wide?: boolean;
+  leaving?: boolean;
+  onExited?: () => void;
   /** Absent while it is busy: Esc and the scrim do nothing. */
   onClose?: () => void;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  const close = useRef(onClose);
-  close.current = onClose;
+  const handedBack = useRef(false);
+  const latest = useRef({ onClose, leaving });
+  latest.current = { onClose, leaving };
   const opener = useMemo(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null), []);
+
+  const handBack = () => {
+    if (handedBack.current) return;
+    handedBack.current = true;
+    const active = document.activeElement;
+    const focusStillInsideOrBody = !active || active === document.body || ref.current?.contains(active);
+    if (
+      focusStillInsideOrBody
+      && opener?.isConnected
+      && !ref.current?.contains(opener)
+      && !opener.closest('[hidden], [inert]')
+    ) {
+      opener.focus({ preventScroll: true });
+    }
+  };
+
   useLayoutEffect(() => {
+    handedBack.current = false;
     const first = ref.current?.querySelector<HTMLElement>('[data-autofocus]') ?? focusableTarget([ref.current?.querySelector<HTMLElement>('input, select, button')]);
     (first ?? ref.current)?.focus({ preventScroll: true });
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing) return;
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || latest.current.leaving) return;
       if (document.querySelector('[data-salieri-portal="true"][data-presence="open"], .salieri-select-root[data-open="true"]')) return;
       event.preventDefault();
       event.stopPropagation();
-      close.current?.();
+      latest.current.onClose?.();
     };
     window.addEventListener('keydown', onKey, true);
     return () => {
       window.removeEventListener('keydown', onKey, true);
-      if (opener?.isConnected) opener.focus({ preventScroll: true });
+      handBack();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opener]);
+
+  useLayoutEffect(() => { if (leaving) handBack(); });
+
   return (
     <OnSheet anchor={anchor}>
-      <div className="ws2-dialog-scrim" onMouseDown={(e) => { if (e.target === e.currentTarget) close.current?.(); }}>
-        <div className={`ws2-dialog ws2-sheet${wide ? ' is-wide' : ''}`} ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div
+        className={`ws2-dialog-scrim${leaving ? ' leaving' : ''}`}
+        data-presence={leaving ? 'leaving' : 'open'}
+        data-reduced-fade={leaving ? 'out' : 'in'}
+        inert={leaving}
+        aria-hidden={leaving || undefined}
+        onMouseDown={(e) => { if (e.target === e.currentTarget && !leaving) latest.current.onClose?.(); }}
+        onAnimationEnd={(e) => {
+          if (!leaving) return;
+          if (
+            e.animationName === 'ws2-dialog-out'
+            || (e.target === e.currentTarget && e.animationName === 'amadeus-fade-out')
+          ) {
+            onExited?.();
+          }
+        }}
+      >
+        <div
+          className={`ws2-dialog ws2-sheet${wide ? ' is-wide' : ''}`}
+          ref={ref}
+          tabIndex={-1}
+          role={leaving ? undefined : 'dialog'}
+          aria-modal={leaving ? undefined : 'true'}
+          aria-labelledby={leaving ? undefined : titleId}
+        >
           <header className="ws2-sheet-head">
             {mark}
-            <span className="txt"><h3 id={titleId}>{title}</h3>{sub ? <small>{sub}</small> : null}</span>
-            {onClose ? <button type="button" className="ws2-sheet-x" aria-label="关闭" onClick={onClose}>×</button> : null}
+            <span className="txt"><h3 id={leaving ? undefined : titleId}>{title}</h3>{sub ? <small>{sub}</small> : null}</span>
+            {onClose ? <button type="button" className="ws2-sheet-x" aria-label="关闭" onClick={() => { if (!leaving) onClose(); }}>×</button> : null}
           </header>
           <div className="ws2-sheet-body">{children}</div>
         </div>

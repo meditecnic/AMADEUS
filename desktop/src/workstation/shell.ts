@@ -10,6 +10,7 @@ export const inShell = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in
 
 export const ISSUES_URL = 'https://github.com/meditecnic/AMADEUS/issues/new/choose';
 export const NOTICES_URL = 'https://github.com/meditecnic/AMADEUS/blob/main/THIRD_PARTY_NOTICES.md';
+export const VOICE_GUIDE_URL = 'https://github.com/meditecnic/AMADEUS#%E8%AF%AD%E9%9F%B3%E5%8F%AF%E9%80%89';
 export const JINA_MODEL_URL = 'https://huggingface.co/jinaai/jina-embeddings-v5-text-nano-retrieval';
 export const CC_BY_NC_URL = 'https://creativecommons.org/licenses/by-nc/4.0/';
 
