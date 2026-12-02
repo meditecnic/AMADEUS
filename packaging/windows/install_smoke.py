@@ -404,7 +404,7 @@ USER_FILES = {
 }
 USER_LINKS = ("backend/_internal/user_link", "licenses/user_link")  # Junctions to a directory outside.
 SENTINEL = b"outside the installation; must survive upgrade and uninstall\n"
-UNINSTALLER_PROCESSES = {"uninstall.exe", "au_.exe", "un_a.exe"}
+UNINSTALL_TIMEOUT = 60  # uninstall.exe returns at once; its copy in %TEMP% does the work.
 
 
 def make_junction(link: Path, target: Path) -> None:
@@ -424,8 +424,15 @@ def tree(root: Path) -> dict[str, str]:
     """Relative path -> "file", "dir" or "link" for everything below root; links are not entered."""
     found, pending = {}, [root]
     while pending:
-        for path in pending.pop().iterdir():
-            kind = "link" if is_link(path) else "dir" if path.is_dir() else "file"
+        try:  # The uninstaller may still be deleting.
+            children = list(pending.pop().iterdir())
+        except FileNotFoundError:
+            continue
+        for path in children:
+            try:
+                kind = "link" if is_link(path) else "dir" if path.is_dir() else "file"
+            except FileNotFoundError:
+                continue
             found[path.relative_to(root).as_posix()] = kind
             if kind == "dir":
                 pending.append(path)
@@ -487,21 +494,20 @@ def upgrade_over_old_files(installer: Path, install: Path, root: Path, env: dict
     return result
 
 
-def wait_uninstalled(install: Path) -> None:
-    wait_until(lambda: registration() is None and not (install / "uninstall.exe").exists()
-               and not UNINSTALLER_PROCESSES & {name.lower() for _, name in process_snapshot().values()},
-               60, "Uninstaller did not finish")
-
-
 def uninstall_over_old_files(install: Path, root: Path, env: dict, outside: Path) -> dict:
     """Only the user files, junctions and their directories may stay; then the probe removes them."""
     planted = plant_old_files(install)
     step = {**command_step([str(install / "uninstall.exe"), "/S"], "uninstall", root, env), "old_paths": len(planted)}
-    wait_uninstalled(install)
     names = [*USER_FILES, *USER_LINKS]
     directories = {str(parent) for name in names for parent in PurePosixPath(name).parents if str(parent) != "."}
-    left = sorted(set(tree(install)) - set(names) - directories)
-    require(not left, f"Uninstall left program files: {left[:20]}")
+
+    def left() -> list[str]:
+        return sorted(set(tree(install)) - set(names) - directories)
+
+    try:  # The uninstaller deletes the release lists' files last, after it has unregistered.
+        wait_until(lambda: registration() is None and not left(), UNINSTALL_TIMEOUT, "")
+    except RuntimeError:
+        raise RuntimeError(f"Uninstall left program files: {left()[:20]}") from None
     require_user_files_kept(install, outside, "Uninstall")
     for name in USER_LINKS:
         os.rmdir(install / name) if os.name == "nt" else (install / name).unlink()
@@ -509,7 +515,8 @@ def uninstall_over_old_files(install: Path, root: Path, env: dict, outside: Path
         (install / name).unlink()
     for name in sorted(directories, key=lambda name: -name.count("/")):
         (install / name).rmdir()
-    install.rmdir()
+    with contextlib.suppress(FileNotFoundError):  # The uninstaller's last RMDir may get there first.
+        install.rmdir()
     print("INSTALL_STEP uninstall deleted every program file and kept user files and junction targets", flush=True)
     return step
 
@@ -522,8 +529,7 @@ def reinstall_and_uninstall(installer: Path, install: Path, root: Path, env: dic
     require(entry is not None and Path(entry["location"]) == install, "Reinstall did not use the same directory")
     planted = plant_old_files(install)
     removed = command_step([str(install / "uninstall.exe"), "/S"], "uninstall-again", root, env)
-    wait_uninstalled(install)
-    wait_until(lambda: not install.exists(), 30, "Uninstall left the installation directory")
+    wait_until(lambda: not install.exists(), UNINSTALL_TIMEOUT, "Uninstall left the installation directory")
     print("INSTALL_STEP second uninstall removed the installation directory", flush=True)
     return {"reinstall": step, "uninstall": removed, "old_paths": len(planted)}
 

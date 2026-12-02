@@ -165,7 +165,7 @@ class InstallSmokeLogicTests(unittest.TestCase):
                 with patch.object(smoke, "released_files", return_value=released), \
                         patch.object(smoke, "command_step", side_effect=installer(install, behaviour)), \
                         patch.object(smoke, "registration", return_value=None), \
-                        patch.object(smoke, "process_snapshot", return_value={}), \
+                        patch.object(smoke, "UNINSTALL_TIMEOUT", 0.2), \
                         contextlib.redirect_stdout(io.StringIO()):
                     upgrade = (lambda: smoke.upgrade_over_old_files(Path("setup.exe"), install, root, {}, outside))
                     if failure and failure.startswith("upgrade"):
