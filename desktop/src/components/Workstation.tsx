@@ -48,6 +48,7 @@ import { rememberWorkstationFonts } from '../workstation/fontWarmup';
 import { ShiftTransaction } from '../workstation/shiftTransaction';
 import { ConfirmDialog } from '../workstation/ConfirmDialog';
 import { sessionDialogFallback } from '../workstation/focusHandoff';
+import { SideGrip, SIDE_WIDTH_KEY, loadSideWidth } from '../workstation/SideGrip';
 import { PresenceModal } from '../design-system/PresenceModal';
 import { PresenceToast } from '../design-system/PresenceToast';
 import { chatCheckMessage, requestChatCheck, type ChatCheckState } from '../workstation/ConnectionCheck';
@@ -652,6 +653,27 @@ export const Workstation: React.FC<WorkstationProps> = ({
   useEffect(() => {
     try { localStorage.setItem('amadeus_pc_history_collapsed', String(isHistoryCollapsed)); } catch {}
   }, [isHistoryCollapsed]);
+  // The open list's own width, remembered on this machine; folding into the rail leaves it as it was.
+  const [sideWidth, setSideWidth] = useState(loadSideWidth);
+  const [sideResizing, setSideResizing] = useState(false);
+  // A width the grip settles on (double-click, release, keys) eases there; cleared when the column has arrived.
+  const [sideEasing, setSideEasing] = useState(false);
+  const settleSideWidth = useCallback((width: number) => {
+    setSideWidth(width);
+    setSideEasing(true);
+    try { localStorage.setItem(SIDE_WIDTH_KEY, String(width)); } catch {}
+  }, []);
+  // Ctrl+\ folds and reopens the list from anywhere on the conversation page.
+  useEffect(() => {
+    if (locked || isSettingsOpen || isMemoryOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.code !== 'Backslash' || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+      event.preventDefault();
+      setIsHistoryCollapsed((v) => !v);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [locked, isSettingsOpen, isMemoryOpen]);
 
   const TTS_DEBUG_ENABLED = (() => {
     try { return localStorage.getItem('amadeus_pc_debug_tts') === 'true'; } catch { return false; }
@@ -2804,6 +2826,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
     <div
       ref={setWsRoot}
       className={`ws2${isHistoryCollapsed ? ' rail' : ''}${isSettingsOpen ? ' menu-open' : ''}${isMemoryOpen && !memoryClosing ? ' memory-space-open' : ''}`}
+      style={{ '--ws-side-w': `${sideWidth}px` } as React.CSSProperties}
+      data-resizing={sideResizing || undefined}
+      data-side-easing={sideEasing || undefined}
+      onTransitionEnd={(e) => { if (e.target === e.currentTarget && e.propertyName === 'grid-template-columns') setSideEasing(false); }}
       data-wl={worldline === 'beta' ? 'beta' : 'sg'}
       data-link={linkState}
       // Held under the terminal the room is drawn as it will finally look (data-hold), so every picture, filter and
@@ -2965,7 +2991,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         </div>
       </header>
 
-      <nav className="ws2-side" aria-label="会话" inert={isSettingsOpen || isMemoryOpen}>
+      <nav className="ws2-side" id="ws2-side" aria-label="会话" inert={isSettingsOpen || isMemoryOpen}>
         <MotionConfig transition={wsTransition(worldline, 'base')} reducedMotion="user">
         <HistorySidebar
           conversationTurns={listedTurns}
@@ -3002,6 +3028,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
         />
         </MotionConfig>
       </nav>
+      <SideGrip
+        root={overlayRoot}
+        width={sideWidth}
+        collapsed={isHistoryCollapsed}
+        inert={isSettingsOpen || isMemoryOpen}
+        onWidth={settleSideWidth}
+        onCollapsed={setIsHistoryCollapsed}
+        onResizing={setSideResizing}
+      />
 
       <section className="ws2-talk" inert={isSettingsOpen || isMemoryOpen}>
         <div className="ws2-transcript-wrap">

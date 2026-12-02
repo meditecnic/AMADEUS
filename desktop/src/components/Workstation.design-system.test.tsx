@@ -564,3 +564,87 @@ describe('Workstation S4-DS dark-only chrome', () => {
     expect(resolve('beta', '--ws-accent-2')).toBe('#c9a063');
   });
 });
+
+describe('Workstation session list width (audit #6)', () => {
+  const css = fs.readFileSync(path.resolve(__dirname, '../workstation/workstation.css'), 'utf8');
+
+  beforeEach(() => {
+    localStorage.clear();
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(defaultFetch);
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('innerWidth', 1920);
+    wsSpies.useAmadeusWS.mockReset();
+    HTMLElement.prototype.setPointerCapture = vi.fn();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  const root = () => document.querySelector('.ws2') as HTMLElement;
+  const grip = () => screen.getByRole('separator', { name: '调整会话栏宽度' });
+
+  it('opens at the remembered width and stays at the default 256px without one', async () => {
+    renderWorkstation();
+    await waitFor(() => expect(screen.getByText('AMADEUS')).toBeInTheDocument());
+    expect(root().style.getPropertyValue('--ws-side-w')).toBe('256px');
+    expect(localStorage.getItem('amadeus_pc_sidebar_width')).toBeNull();
+    cleanup();
+    localStorage.setItem('amadeus_pc_sidebar_width', '344');
+    renderWorkstation();
+    await waitFor(() => expect(screen.getByText('AMADEUS')).toBeInTheDocument());
+    expect(root().style.getPropertyValue('--ws-side-w')).toBe('344px');
+    expect(grip()).toHaveAttribute('aria-controls', 'ws2-side');
+    expect(document.getElementById('ws2-side')).toHaveAttribute('aria-label', '会话');
+  });
+
+  it('Ctrl+\\ folds and reopens the list without touching the remembered width', async () => {
+    localStorage.setItem('amadeus_pc_sidebar_width', '344');
+    renderWorkstation();
+    await waitFor(() => expect(screen.getByText('AMADEUS')).toBeInTheDocument());
+    const toggle = screen.getByRole('button', { name: '收起会话列表' });
+    expect(root()).not.toHaveClass('rail');
+    act(() => { fireEvent.keyDown(window, { key: '\\', code: 'Backslash', ctrlKey: true }); });
+    expect(root()).toHaveClass('rail');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    act(() => { fireEvent.keyDown(window, { key: '\\', code: 'Backslash' }); });
+    expect(root()).toHaveClass('rail');
+    act(() => { fireEvent.keyDown(window, { key: '\\', code: 'Backslash', ctrlKey: true }); });
+    expect(root()).not.toHaveClass('rail');
+    expect(root().style.getPropertyValue('--ws-side-w')).toBe('344px');
+    expect(localStorage.getItem('amadeus_pc_sidebar_width')).toBe('344');
+  });
+
+  it('turns the column transition off while dragging and eases a settled width, then remembers it', async () => {
+    renderWorkstation();
+    await waitFor(() => expect(screen.getByText('AMADEUS')).toBeInTheDocument());
+    fireEvent.pointerDown(grip(), { button: 0, pointerId: 1, clientX: 256 });
+    expect(root()).toHaveAttribute('data-resizing');
+    fireEvent.pointerMove(grip(), { pointerId: 1, clientX: 333 });
+    expect(root().style.getPropertyValue('--ws-side-w')).toBe('333px');
+    fireEvent.pointerUp(grip(), { pointerId: 1, clientX: 333 });
+    expect(root()).not.toHaveAttribute('data-resizing');
+    expect(localStorage.getItem('amadeus_pc_sidebar_width')).toBe('333');
+    fireEvent.doubleClick(grip());
+    expect(root().style.getPropertyValue('--ws-side-w')).toBe('256px');
+    expect(root()).toHaveAttribute('data-side-easing');
+    fireEvent.transitionEnd(root(), { propertyName: 'grid-template-columns' });
+    expect(root()).not.toHaveAttribute('data-side-easing');
+    expect(localStorage.getItem('amadeus_pc_sidebar_width')).toBe('256');
+  });
+
+  it('keeps the default frame, the stage and the header fixed in CSS', () => {
+    const block = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.[\]()]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
+    const base = block('.ws2');
+    expect(base).toContain('--ws-side-w: 256px;');
+    expect(base).toContain('--ws-side: min(var(--ws-side-w), max(256px, 100vw - var(--ws-stage) - 480px));');
+    expect(base).toContain('grid-template-columns: var(--ws-side) minmax(440px, 1fr) var(--ws-stage);');
+    expect(block('.ws2[data-resizing]')).not.toContain('grid-template-columns');
+    expect(block('.ws2[data-side-easing]:not([data-resizing])')).toContain('grid-template-columns var(--dur-base) var(--ease-move)');
+    expect(block('.ws2-side-grip')).toMatch(/width: 8px;.*cursor: col-resize;/);
+    expect(css).toMatch(/@media \(max-width: 1239px\) \{[^@]*\.ws2-side-grip \{ display: none; \}/);
+    // The header never reads the list's width.
+    expect(css).not.toMatch(/\.ws2-(top|wordmark|date)[^{]*\{[^}]*--ws-side/);
+  });
+});
