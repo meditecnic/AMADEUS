@@ -278,6 +278,11 @@ py -3.14 packaging/windows/source_materials.py --work-dir 'X:/build-artifacts/in
 `latest.json` 的 `notes` 和 Release 页面；标签构建缺这个文件或文件为空时，
 `release_artifacts.py check` 在构建前失败。
 
+正式版发布后，把该次标签构建的 `amadeus-installed-files-<版本>` 产物（安装目录里的完整文件
+清单）提交为 `packaging/windows/installed-files/v<版本>.txt`。之后各版本的安装和卸载按这些
+清单删除旧版装过、新版不再装的文件（`stale_files.py`、`desktop/src-tauri/windows/stale-cleanup.nsh`）。
+最新正式版的清单不在仓里时，下一个标签构建在 `release.yml` 里失败，其他构建只给警告。
+
 候选安装包出自一次 Windows release 运行后，在 Actions 手动运行
 「Windows release rehearsal」（`.github/workflows/release-rehearsal.yml`），输入该运行 ID。
 该运行须是本仓库构建的成功 `release.yml` 运行（标签、手动、本仓分支的 PR 均可；fork 的 PR

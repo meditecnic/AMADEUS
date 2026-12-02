@@ -52,6 +52,20 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
         run: python packaging/windows/release_artifacts.py check >> $env:GITHUB_OUTPUT
+      - name: Installed files of the latest release are archived
+        # A tag build fails without them: the new installer could not delete what that release
+        # installed and this one drops. Other builds only warn.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $previous = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -or -not $previous) { throw 'Could not read the latest published release' }
+          if ($previous -eq $env:RELEASE_TAG) { exit 0 }
+          python packaging/windows/stale_files.py --require-list $previous
+          if ($LASTEXITCODE -eq 0) { exit 0 }
+          if ($env:RELEASE_TAG) { exit 1 }
+          "::warning::Archive packaging/windows/installed-files/$previous.txt before tagging the next release"
+          exit 0
       - name: Prepare build tools
         run: |
           "BUILD_WORK=$env:RUNNER_TEMP/amadeus-build" >> $env:GITHUB_ENV
@@ -114,6 +128,18 @@ jobs:
         with:
           name: amadeus-windows-x64-${{ steps.version.outputs.version }}
           path: ${{ env.RELEASE_DIR }}/*
+          if-no-files-found: error
+      - name: Installed files of this installer
+        run: |
+          $list = @(Get-ChildItem "$env:BUILD_WORK/cargo-target" -Recurse -Filter installed-files.txt)
+          if ($list.Count -ne 1) { throw "Expected one installed-files.txt from the NSIS build, found $($list.Count)" }
+          New-Item -ItemType Directory "$env:RUNNER_TEMP/installed-files" -Force | Out-Null
+          Copy-Item $list[0].FullName "$env:RUNNER_TEMP/installed-files/v${{ steps.version.outputs.version }}.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          # After publishing, commit this file as packaging/windows/installed-files/v<version>.txt.
+          name: amadeus-installed-files-${{ steps.version.outputs.version }}
+          path: ${{ runner.temp }}/installed-files/*
           if-no-files-found: error
       - name: Summarize DLL exclusion and license download retries
         if: always()
