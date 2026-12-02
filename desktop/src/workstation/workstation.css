@@ -633,7 +633,18 @@
 .ws2 .ws2-model { min-width: 0; margin: 0; padding: 0; border: 0; background: none; }
 /* The model head, right-anchored after the leader: thinking (only when the model has it), then the model slot. */
 .ws2 .ws2-model .provider-controls { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; flex-wrap: nowrap; background: none; border: 0; padding: 0; }
-.ws2 .ws2-model .reasoning-compact { flex: none; margin: 0; }
+/* The thinking slot, only for a model that has thinking: one width for every level name (思考：中 … 思考：很高), so a
+ * new level moves neither the control nor anything beside it. The key hugs its words at the slot's left end; the
+ * dotted leader takes what a short level leaves, as in the model slot. */
+.ws2 .ws2-model .reasoning-compact {
+  --think-slot: 96px;
+  flex: none; display: flex; align-items: center; width: var(--think-slot); margin: 0;
+}
+.ws2 .ws2-model .reasoning-compact > .salieri-select-trigger { flex: 0 1 auto; min-width: 0; }
+.ws2 .ws2-model .reasoning-compact::after {
+  content: ''; flex: 1 1 0; min-width: 0; height: 1px; margin-left: 2px;
+  background: repeating-linear-gradient(90deg, var(--ws-line-2) 0 1px, transparent 1px 4px);
+}
 .ws2 .ws2-model .salieri-select-trigger {
   height: 28px; width: auto; max-width: none; padding: 0 8px; border-radius: 0; border: 0 !important; background: none !important; box-shadow: none !important;
   font-family: var(--ws-sans); font-size: 12.5px; color: var(--ws-ink-2); gap: 5px; justify-content: flex-start; white-space: nowrap;

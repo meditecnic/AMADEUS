@@ -90,7 +90,7 @@
 .ws2 .ws2-line-user .ws2-who[data-blank] { letter-spacing: 0; }
 .ws2-user-text { margin: 0; font-family: var(--ws-read); font-size: 15.5px; line-height: 1.8; color: var(--ws-ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* A failed turn: SYSTEM ERROR stands where a name would, in red; the reason runs on in the reading ink. */
+/* A failed turn: 出错 stands where a name would, in red; what happened and what to do run on in the reading ink. */
 .ws2-line-error .system-error-content { margin: 0; padding: 0; font-family: var(--ws-read); font-size: 14px; line-height: 1.8; color: var(--ws-ink-2); }
 .ws2 .ws2-err-tag {
   position: absolute; top: calc(var(--first) / 2 - 7px); right: calc(100% + 28px); width: calc(var(--log-names) - 11px); text-align: right;

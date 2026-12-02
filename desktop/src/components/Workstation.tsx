@@ -57,7 +57,7 @@ import { UsagePanel } from '../workstation/UsagePanel';
 import { AboutPanel } from '../workstation/AboutPanel';
 import { RestoreNotice, useRestoreFailure } from '../workstation/RestoreNotice';
 import { NoticeSlot } from '../workstation/NoticeSlot';
-import { openErrorText, runtimeErrorText, sessionErrorText } from '../workstation/errorCopy';
+import { createErrorText, openErrorText, runtimeErrorText, sessionErrorText } from '../workstation/errorCopy';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
 import { PresenceIndicator, ThinkingMark, PRESENCE_LABELS } from '../workstation/PresenceIndicator';
 import { ErrorText } from '../workstation/logParts';
@@ -597,15 +597,22 @@ export const Workstation: React.FC<WorkstationProps> = ({
     };
     window.setTimeout(attempt, 100);
   }, [openMenu]);
-  /** Lands on 02 连接 with one connection unfolded: focus on its key action (「填写」/「更换」) or on the row itself. */
+  /** Lands on 02 连接 at one connection, found by its provider ID (two connections can share a name): a
+   *  connected one unfolds with focus on its key action (「填写」/「更换」) or on the row itself; a built-in service
+   *  without its key is listed under 添加, so its entry opens the connect window at the key field. */
   const openConnectionRow = useCallback((providerId: string, focus: 'key' | 'row') => {
-    const name = providersRef.current.find((row) => row.id === providerId)?.display_name ?? providerId;
     openMenu('connections');
+    const byId = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector))
+      .find((el) => el.dataset.providerId === providerId);
     let tries = 0;
     const attempt = () => {
-      const row = Array.from(document.querySelectorAll<HTMLElement>('.ws2-cx-row'))
-        .find((el) => el.querySelector('.main b')?.textContent === name);
+      const row = byId('.ws2-cx-row');
       const main = row?.querySelector<HTMLButtonElement>('.main');
+      const entry = row ? undefined : byId('.ws2-cx-entry');
+      if (entry instanceof HTMLButtonElement) {
+        entry.click();
+        return;
+      }
       if (!row || !main) {
         if (++tries < 20) window.setTimeout(attempt, 100);
         return;
@@ -1902,6 +1909,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     if (conversationBusy && !pendingConversationRef.current) return { status: 'failed' };
     const epoch = beginConversationEntry();
     setConversationCreateError(null);
+    // What the toast says when the server answered with a failure; anything else (no answer at all) is the general line.
+    let failure: string | undefined;
     try {
       const active = conversations.find((row) => row.id === activeConversationId);
       const mode = normalizeIdentityMode(identityMode);
@@ -1921,9 +1930,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
         await flagIfRelocating(response);
         const body = await response.json().catch(() => null);
         const code = body?.detail?.code;
-        throw new Error(code === 'model_unavailable'
-          ? '新建对话失败：当前模型不可用，请重新选择模型。'
-          : `新建对话失败（HTTP ${response.status}），请重试。`);
+        // The status and code go to the log; the toast says it in words.
+        console.warn(`Conversation creation failed: HTTP ${response.status}${code ? ` ${code}` : ''}`);
+        failure = createErrorText(code);
+        throw new Error(failure);
       }
       const created = await response.json() as ConversationSummary;
       const entered = enterConversation(created, [], epoch, options);
@@ -1932,7 +1942,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     } catch (error) {
       console.warn('Conversation creation failed:', error);
       if (epoch === conversationEpochRef.current) {
-        setConversationCreateError(error instanceof Error ? error.message : '新建对话失败，请重试。');
+        setConversationCreateError(failure ?? createErrorText());
         setConversationBusy(false);
       }
       return { status: 'failed' };
@@ -2624,14 +2634,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
   // The shift animation ends on its own clock; until the server confirms the target line we say so.
   const awaitingWorldline = conversationBusy && committedWorldlineRef.current !== worldline;
   const online = status === 'READY' && !needsApiKey && !sessionRejected && !sessionPending && !awaitingWorldline;
-  const connectionLabel = reconnectStopped ? 'OFFLINE · 自动重连已停止'
-    : awaitingWorldline ? 'SYNC · 等待目标世界线确认'
+  // C11: a working link keeps its one word, ONLINE; every other state is said plainly.
+  const connectionLabel = reconnectStopped ? '未连接 · 已停止重连'
+    : awaitingWorldline ? '等待世界线确认…'
     : online ? 'ONLINE'
-    : reconnecting ? `OFFLINE · 重连 ${retryCount}`
-    : linkLost ? 'OFFLINE · 重连失败'
-    : showSetupStatus ? 'OFFLINE · 待配置'
-    : sessionRejected ? 'OFFLINE · 会话被拒绝'
-    : status === 'CONNECTING' || sessionPending ? 'OFFLINE · 连接中' : 'OFFLINE';
+    : reconnecting ? `重连中… ${retryCount}`
+    : linkLost ? '未连接 · 重连失败'
+    : showSetupStatus ? '未连接 · 待配置'
+    : sessionRejected ? '未连接 · 会话被拒绝'
+    : status === 'CONNECTING' || sessionPending ? '连接中…' : '未连接';
   const presence = isThinking ? 'thinking' : isPlaying ? 'speaking' : isSynthesizing ? 'voicing' : online ? 'listening' : sessionConnecting || reconnecting ? 'connecting' : 'offline';
   const presenceLabel = PRESENCE_LABELS[presence];
   /** The sheet's own reading of the link: down (nothing is coming back) stamps the sheet and stops its clock. */
@@ -3577,8 +3588,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
           {(err) => (err.kind === 'session' ? (
             <>
               <div className="ws2-toast-body">
-                <span className="audio-error-msg">{sessionErrorText(err.code).text}</span>
-                {!sessionErrorText(err.code).known && <code className="ws2-toast-code">{err.code}</code>}
+                <Tip label={sessionErrorText(err.code).known ? undefined : err.code} side="top" align="start">
+                  <span className="audio-error-msg" data-code={err.code}>{sessionErrorText(err.code).text}</span>
+                </Tip>
               </div>
               <button
                 type="button"
@@ -3610,8 +3622,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
           {(code) => (
             <>
               <div className="ws2-toast-body" data-code={code}>
-                <span className="audio-error-msg">{openErrorText(code).text}</span>
-                {!openErrorText(code).known && <code className="ws2-toast-code">{code}</code>}
+                <Tip label={openErrorText(code).known ? undefined : code} side="top" align="start">
+                  <span className="audio-error-msg">{openErrorText(code).text}</span>
+                </Tip>
               </div>
               <button
                 type="button"
@@ -3656,12 +3669,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
           {(err) => (
             <>
               <div className="ws2-toast-body">
-                <span className="audio-error-msg">
-                  {(err === 'service_error' || err === 'service_unavailable') && '语音服务暂时不可用，这一轮只显示文字。'}
-                  {err === 'unknown' && '语音出了点问题，这一轮只显示文字。'}
-                  {!['service_error', 'service_unavailable', 'unknown'].includes(err) && '语音未能播放，这一轮只显示文字。'}
-                </span>
-                <code className="ws2-toast-code">TTS · {err}</code>
+                <Tip label={`TTS · ${err}`} side="top" align="start">
+                  <span className="audio-error-msg" data-code={err}>
+                    {(err === 'service_error' || err === 'service_unavailable') && '语音服务暂时不可用，这一轮只显示文字。'}
+                    {err === 'unknown' && '语音出了点问题，这一轮只显示文字。'}
+                    {!['service_error', 'service_unavailable', 'unknown'].includes(err) && '语音未能播放，这一轮只显示文字。'}
+                  </span>
+                </Tip>
               </div>
               <button
                 type="button"

@@ -31,7 +31,7 @@ const thinking: ModelCatalogEntry = {
   id: 'gpt-5.6-luna', display_name: 'GPT-5.6 Luna', lifecycle: 'stable', callable: true, source: 'manifest',
   thinking_control: {
     kind: 'effort', label: '推理强度', native: true, default: 'medium', request_mode: 'reasoning_effort',
-    options: [{ value: 'low', label: 'LOW' }, { value: 'medium', label: 'MEDIUM' }, { value: 'high', label: 'HIGH' }],
+    options: ['low', 'medium', 'high', 'xhigh'].map((value) => ({ value, label: value.toUpperCase() })),
   },
 };
 const plain: ModelCatalogEntry = { ...thinking, id: 'deepseek-flash', display_name: 'DeepSeek Flash', thinking_control: null };
@@ -40,7 +40,7 @@ const provider = (model: ModelCatalogEntry): ProviderMetadata => ({
   catalog_version: 1, catalog_verified_at: '2026-12-01', default_model_capability: model, catalog: [thinking, plain],
 });
 
-function head(model: ModelCatalogEntry) {
+function head(model: ModelCatalogEntry, level = 'medium') {
   return render(
     <div className="ws2" data-wl="sg">
       <section className="ws2-talk">
@@ -54,7 +54,7 @@ function head(model: ModelCatalogEntry) {
                 models={[thinking, plain]}
                 disabled={false}
                 loadingModels={false}
-                thinkingValue={model.thinking_control ? 'medium' : null}
+                thinkingValue={model.thinking_control ? level : null}
                 onProviderChange={vi.fn()}
                 onModelChange={vi.fn()}
                 onThinkingChange={vi.fn()}
@@ -122,5 +122,43 @@ describe('[427] composer model head (designer [418] must-fixes)', () => {
     expect(slot.getPropertyValue('--model-slot').trim()).toMatch(/^clamp\(\d+px, ?\d+cqi, ?\d+px\)$/);
     expect(getComputedStyle(controls).justifyContent).toBe('flex-end');
     expect(getComputedStyle(controls.children[0]).flexShrink).toBe('0');
+  });
+
+  it('keeps C2a for thinking: a longer level name leaves the thinking control where it was', () => {
+    // 思考：高 and 思考：很高 differ by one character; the control's place must not ([427] rework, Sol P1-1). jsdom has
+    // no layout, so the place is what fixes it: the row is right-anchored, so the control's left edge stands
+    // (model slot + gap + thinking slot) from the row's right end, and the key starts at the thinking slot's left end.
+    const placeAt = (level: string) => {
+      const { container, unmount } = head(thinking, level);
+      const controls = container.querySelector<HTMLElement>('.ws2-model .provider-controls')!;
+      const think = container.querySelector<HTMLElement>('.ws2-model .reasoning-compact')!;
+      const key = think.querySelector<HTMLElement>('.salieri-select-trigger')!;
+      const thinkCss = getComputedStyle(think);
+      const slotCss = getComputedStyle(container.querySelector('.ws2-model-slot')!);
+      const result = {
+        text: key.querySelector('.salieri-select-value')!.textContent,
+        place: {
+          thinkWidth: thinkCss.width,
+          thinkSlot: thinkCss.getPropertyValue('--think-slot').trim(),
+          thinkFlex: [thinkCss.flexGrow, thinkCss.flexShrink],
+          gap: getComputedStyle(controls).getPropertyValue('gap'),
+          slotWidth: slotCss.width,
+          modelSlot: slotCss.getPropertyValue('--model-slot').trim(),
+          keyStart: [thinkCss.justifyContent, getComputedStyle(key).marginLeft],
+        },
+      };
+      unmount();
+      return result;
+    };
+    const high = placeAt('high');
+    const xhigh = placeAt('xhigh');
+    expect([high.text, xhigh.text]).toEqual(['思考：高', '思考：很高']);
+    expect(xhigh.place).toEqual(high.place);
+    // None of it follows the words: the thinking slot is a length of its own, never the key's natural width.
+    expect(high.place.thinkWidth).toBe('var(--think-slot)');
+    expect(high.place.thinkSlot).toMatch(/^\d+px$/);
+    expect(high.place.thinkFlex).toEqual(['0', '0']);
+    expect(['', 'normal', 'flex-start', 'start']).toContain(high.place.keyStart[0]);
+    expect(high.place.keyStart[1]).not.toBe('auto');
   });
 });

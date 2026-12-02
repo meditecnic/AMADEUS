@@ -52,19 +52,20 @@ export function runtimeErrorText(code: string, ctx: RuntimeErrorContext, message
 }
 
 const SESSION_ERRORS: Record<string, string> = {
-  conversation_not_found: '这段对话已经不在了，可能已在别处删除；列表已重新读取。',
+  conversation_not_found: '这段对话已经不在了，可能已在别处删除。',
   conversation_switch_failed: '没能切换到这段对话，请稍后再试。',
   switch_failed: '没能切换到这段对话，请稍后再试。',
   socket_not_ready: '和本地服务的连接断开了，连上后会自动回到这段对话。',
   connection_closed: '和本地服务的连接断开了，连上后会自动回到这段对话。',
   unauthenticated: '本地服务还没认出这个窗口，请重新连接后再试。',
   invalid_worldline: '这段对话不在当前世界线上，请从会话列表重新打开。',
-  model_unavailable: '这段对话用的模型现在用不了，请在下方换一个模型。',
-  missing_credential: '这段对话用的连接还没有密钥，请先在「系统 → 02 连接」里填写。',
+  // These two leave you in the conversation you came from: say so, and point at what opens the other one.
+  model_unavailable: '这段对话用的模型现在用不了，没能打开它，仍停在原来的对话。先到「系统 → 02 连接」测一下它的连接，再回来打开。',
+  missing_credential: '这段对话用的连接还没有密钥，没能打开它，仍停在原来的对话。先到「系统 → 02 连接」填写密钥，再回来打开。',
 };
 
-/** A conversation that could not be opened or kept in sync. `known` is false for a code without its own sentence,
- *  which then keeps the code beside the general sentence for a bug report. */
+/** A conversation that could not be opened or kept in sync. `known` is false for a code without its own sentence;
+ *  the code then goes to the sentence's hover tip for a bug report, never onto the screen. */
 export function sessionErrorText(code: string): { text: string; known: boolean } {
   const text = SESSION_ERRORS[code];
   return text ? { text, known: true } : { text: '会话同步失败，请稍后再试。', known: false };
@@ -75,4 +76,35 @@ export function openErrorText(code: string): { text: string; known: boolean } {
   if (code === 'HTTP 404') return { text: '这段对话已经不在了，可能已在别处删除。', known: true };
   if (code === 'network') return { text: '连不上本地服务，没能打开这段对话。连接恢复后再点一次。', known: true };
   return { text: '没能打开这段对话，请稍后重试。', known: false };
+}
+
+/** A new conversation that could not be made: what the server said (`model_unavailable`), or nothing it said. */
+export function createErrorText(code?: string): string {
+  return code === 'model_unavailable'
+    ? '没能新建对话：当前模型用不了，请先在下方换一个模型。'
+    : '没能新建对话，请稍后再试。';
+}
+
+/**
+ * A failed turn's line in the log; the socket hook writes it as `SYSTEM ERROR: <the backend's message>`. The backend's
+ * own Chinese sentences already say what to do and stand as they are. A technical one (an upstream status, `Server
+ * error`, a protocol slip) is said in words, and the original is returned as `detail` for the line's hover tip.
+ */
+export function turnErrorText(message: string): { text: string; detail?: string } {
+  const upstream = /request failed with status (\d{3})/.exec(message);
+  if (upstream) {
+    const status = Number(upstream[1]);
+    const text = status === 401 || status === 403
+      ? '服务商没有接受这个密钥，这一轮没有回复。请到「系统 → 02 连接」检查或更换密钥。'
+      : status === 404
+        ? '服务商那边找不到这个模型，这一轮没有回复。请在下方换一个模型。'
+        : status === 429
+          ? '服务商那边请求太多或额度用完了，这一轮没有回复。稍等一会再发，或换一个模型。'
+          : status >= 500
+            ? '服务商那边暂时出错了，这一轮没有回复。请再发一次；一直这样的话，换一个模型试试。'
+            : '服务商没有接受这次请求，这一轮没有回复。请再发一次；一直这样的话，到「系统 → 02 连接」测一下这个连接。';
+    return { text, detail: message };
+  }
+  if (/[\u3400-\u9fff]/.test(message) && !/^(server error|http\b)/i.test(message)) return { text: message };
+  return { text: '这一轮没有完成，请再发一次。一直这样的话，到「系统 → 02 连接」测一下当前连接。', detail: message };
 }

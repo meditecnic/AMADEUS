@@ -506,7 +506,7 @@ it('abandons a 404 auth target and reauthenticates the source without replacing 
   await act(async () => latest().ready());
   expect(active()).toBe('old');
   expect(screen.getByText('旧对话内容')).toBeInTheDocument();
-  expect(screen.getByTestId('session-error-toast')).toHaveTextContent('这段对话已经不在了，可能已在别处删除；列表已重新读取。');
+  expect(screen.getByTestId('session-error-toast')).toHaveTextContent('这段对话已经不在了，可能已在别处删除。');
 });
 
 it('deleting the pending target restores the still-open source', async () => {
@@ -616,7 +616,7 @@ it.each(['conversation_switch_failed', 'conversation_not_found', 'socket_not_rea
     // B05: the code is said in words (and not shown) once it has a sentence of its own.
     expect(screen.getByTestId('session-error-toast')).toHaveTextContent({
       conversation_switch_failed: '没能切换到这段对话，请稍后再试。',
-      conversation_not_found: '这段对话已经不在了，可能已在别处删除；列表已重新读取。',
+      conversation_not_found: '这段对话已经不在了，可能已在别处删除。',
       socket_not_ready: '和本地服务的连接断开了，连上后会自动回到这段对话。',
     }[code]!);
     expect(screen.getByTestId('session-error-toast')).not.toHaveTextContent(code);
@@ -658,7 +658,7 @@ it.each([
   { name: 'missing_key_without_code', message: '缺失 deepseek API Key。' },
   { name: 'missing_key_other_source', message: '缺失 deepseek API Key。', source: 'local' },
   { name: 'nonmatching_not_found_text', message: '请求的会话不存在或不属于当前世界线。 ' },
-])('REWORK M2b: rejected pending auth $name restores source and preserves SYSTEM ERROR', async failure => {
+])('REWORK M2b: rejected pending auth $name restores source and keeps the failed-turn line', async failure => {
   rows = [newRow, { ...oldRow, ...(failure.source === 'local' ? { provider_id: 'local', model_id: 'local-model' } : {}) }];
   await startOld(); FakeWebSocket.autoReady = false;
   await clickHistory('new'); await recover();
@@ -669,7 +669,8 @@ it.each([
   expect.soft(latest().sent[0]).toMatchObject({ conversation_id: 'old' });
   expect.soft(active()).toBe('old');
   expect(screen.getByText('旧对话内容')).toBeInTheDocument();
-  expect.soft(document.querySelector('.system-error-content')?.textContent).toBe(`SYSTEM ERROR: ${failure.message}`);
+  // The backend's own sentence stands, behind the 出错 plate (B05: no SYSTEM ERROR on the screen).
+  expect.soft(document.querySelector('.system-error-content')?.textContent).toBe(`出错：${failure.message}`);
   expect.soft(screen.getByLabelText('输入消息')).toBeEnabled();
   sendLine('认证失败后仍在原对话');
   expect.soft(latest().chats).toEqual([{ content: '认证失败后仍在原对话', conversationId: 'old' }]);
@@ -920,15 +921,15 @@ it.each([
   expect(active()).toBe('old');
   const toast = screen.getByTestId('conversation-open-error-toast');
   expect(toast).toHaveClass('audio-error-toast', 'session-error-toast');
-  // B05: a missing conversation and a lost connection are said in words; only an unexplained status keeps its code.
+  // B05: every failure is said in words; the code stays off the screen (an unexplained status keeps it in the hover tip).
   expect(toast).toHaveTextContent({
     'HTTP 404': '这段对话已经不在了，可能已在别处删除。',
     'HTTP 500': '没能打开这段对话，请稍后重试。',
     network: '连不上本地服务，没能打开这段对话。连接恢复后再点一次。',
   }[code]);
   expect(toast.querySelector('[data-code]')).toHaveAttribute('data-code', code);
-  if (code === 'HTTP 500') expect(toast.querySelector('code.ws2-toast-code')).toHaveTextContent(code);
-  else expect(toast.querySelector('code.ws2-toast-code')).toBeNull();
+  expect(toast.querySelector('code')).toBeNull();
+  expect(toast).not.toHaveTextContent(code);
   // The next entry starts clean.
   missingHistory.clear(); statusHistory.clear(); failedHistory.clear();
   await clickHistory('new');
