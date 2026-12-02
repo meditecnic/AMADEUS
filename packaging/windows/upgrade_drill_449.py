@@ -27,19 +27,19 @@ import websocket
 from bundle_support import digest, sanitized_build_environment, write_json
 from install_smoke import (
     IDENTIFIER,
-    USER_FILES,
-    USER_LINKS,
+    SENTINEL,
+    USER_FILES as SMOKE_USER_FILES,
     backend_pids,
     check_clean,
     close_windows,
     command_step,
     connect_cdp,
     installer_command,
-    plant_user_files,
+    is_link,
+    make_junction,
     powershell,
     registration,
     require,
-    require_user_files_kept,
     save_backend_logs,
     settled,
     tree,
@@ -57,6 +57,27 @@ USER_TEXT = "我每天早上都喝黑咖啡。"
 REPLY = "毎朝ブラックコーヒーを飲むのね。"
 FACT = "每天早上喝黑咖啡"
 OPENER = build_opener(ProxyHandler({}))
+# backend/ only: licenses/ must hold exactly the bundle for license_bundle.py --verify. The install
+# smoke probe covers licenses/ as well.
+USER_FILES = {name: content for name, content in SMOKE_USER_FILES.items() if name.startswith("backend/")}
+USER_LINKS = ("backend/_internal/user_link",)
+
+
+def plant_user_files(install: Path, outside: Path) -> None:
+    for name, content in USER_FILES.items():
+        (install / name).parent.mkdir(parents=True, exist_ok=True)
+        (install / name).write_bytes(content)
+    outside.mkdir(parents=True, exist_ok=True)
+    (outside / "sentinel.txt").write_bytes(SENTINEL)
+    for name in USER_LINKS:
+        make_junction(install / name, outside)
+
+
+def require_user_files_kept(install: Path, outside: Path, stage: str) -> None:
+    require(all((install / name).is_file() and (install / name).read_bytes() == content
+                for name, content in USER_FILES.items()), f"{stage} changed or removed user files")
+    require(all(is_link(install / name) for name in USER_LINKS), f"{stage} removed a user junction")
+    require((outside / "sentinel.txt").read_bytes() == SENTINEL, f"{stage} deleted the sentinel through a junction")
 
 
 def record(result: dict, key: str, value: object) -> None:
@@ -354,15 +375,16 @@ def quick_check(data: Path) -> list[str]:
 
 
 def wait_uninstall_done(install: Path) -> None:
+    """uninstall.exe returns at once; wait until only user files (if any) are left, or 90 s."""
     def done() -> bool:
-        if registration() is not None:
-            return False
-        if (install / "desktop.exe").exists() or (install / "uninstall.exe").exists():
-            return False
-        names = {name.lower() for _, name in process_snapshot().values()}
-        return not ({"uninstall.exe", "au_.exe", "un_a.exe"} & names)
+        if registration() is not None or not install.exists():
+            return registration() is None
+        return all(name in USER_FILES for name, kind in tree(install).items() if kind == "file")
 
-    wait_until(done, 45, "Uninstaller did not finish cleanly")
+    try:
+        wait_until(done, 90, "")
+    except RuntimeError:
+        pass  # The residual analysis below reports what is left.
     time.sleep(2.0)
 
 
