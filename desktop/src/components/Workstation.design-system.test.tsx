@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -625,6 +625,8 @@ describe('Workstation session list width (audit #6)', () => {
     expect(root().style.getPropertyValue('--ws-side-w')).toBe('333px');
     fireEvent.pointerUp(grip(), { pointerId: 1, clientX: 333 });
     expect(root()).not.toHaveAttribute('data-resizing');
+    // The column is already where it was let go, so there is no move to wait for.
+    expect(root()).not.toHaveAttribute('data-side-easing');
     expect(localStorage.getItem('amadeus_pc_sidebar_width')).toBe('333');
     fireEvent.doubleClick(grip());
     expect(root().style.getPropertyValue('--ws-side-w')).toBe('256px');
@@ -632,6 +634,38 @@ describe('Workstation session list width (audit #6)', () => {
     fireEvent.transitionEnd(root(), { propertyName: 'grid-template-columns' });
     expect(root()).not.toHaveAttribute('data-side-easing');
     expect(localStorage.getItem('amadeus_pc_sidebar_width')).toBe('256');
+    fireEvent.keyDown(grip(), { key: 'End' });
+    expect(root()).toHaveAttribute('data-side-easing');
+    // No fireEvent helper for transitioncancel; the property is set on the native event the handler reads.
+    const cancelled = createEvent('transitioncancel', root(), { bubbles: true });
+    Object.defineProperty(cancelled, 'propertyName', { value: 'grid-template-columns' });
+    fireEvent(root(), cancelled);
+    expect(root()).not.toHaveAttribute('data-side-easing');
+  });
+
+  it('Ctrl+\\ stays out of composing, repeats, handled keys and anything open over the page', async () => {
+    renderWorkstation();
+    await waitFor(() => expect(screen.getByText('AMADEUS')).toBeInTheDocument());
+    const press = (init: KeyboardEventInit & { keyCode?: number }) => {
+      act(() => { fireEvent.keyDown(window, { key: '\\', code: 'Backslash', ctrlKey: true, ...init }); });
+    };
+    press({ isComposing: true });
+    press({ keyCode: 229 });
+    press({ repeat: true });
+    const handled = new KeyboardEvent('keydown', { key: '\\', code: 'Backslash', ctrlKey: true, cancelable: true });
+    handled.preventDefault();
+    act(() => { window.dispatchEvent(handled); });
+    expect(root()).not.toHaveClass('rail');
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    document.body.appendChild(menu);
+    press({});
+    expect(root()).not.toHaveClass('rail');
+    menu.remove();
+    fireEvent.click(screen.getByRole('button', { name: '断开连接' }));
+    await waitFor(() => expect(screen.getByRole('alertdialog')).toBeInTheDocument());
+    press({});
+    expect(root()).not.toHaveClass('rail');
   });
 
   it('keeps the default frame, the stage and the header fixed in CSS', () => {
@@ -641,7 +675,7 @@ describe('Workstation session list width (audit #6)', () => {
     expect(base).toContain('--ws-side: min(var(--ws-side-w), max(256px, 100vw - var(--ws-stage) - 480px));');
     expect(base).toContain('grid-template-columns: var(--ws-side) minmax(440px, 1fr) var(--ws-stage);');
     expect(block('.ws2[data-resizing]')).not.toContain('grid-template-columns');
-    expect(block('.ws2[data-side-easing]:not([data-resizing])')).toContain('grid-template-columns var(--dur-base) var(--ease-move)');
+    expect(block('.ws2[data-side-easing]:not([data-resizing])')).toContain('grid-template-columns max(var(--dur-base), 1ms) var(--ease-move)');
     expect(block('.ws2-side-grip')).toMatch(/width: 8px;.*cursor: col-resize;/);
     expect(css).toMatch(/@media \(max-width: 1239px\) \{[^@]*\.ws2-side-grip \{ display: none; \}/);
     // The header never reads the list's width.

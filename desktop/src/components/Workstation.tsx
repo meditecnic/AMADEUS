@@ -656,24 +656,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
   // The open list's own width, remembered on this machine; folding into the rail leaves it as it was.
   const [sideWidth, setSideWidth] = useState(loadSideWidth);
   const [sideResizing, setSideResizing] = useState(false);
-  // A width the grip settles on (double-click, release, keys) eases there; cleared when the column has arrived.
+  // A width the grip settles on (double-click, release, keys) eases there; cleared when the column's move ends.
   const [sideEasing, setSideEasing] = useState(false);
-  const settleSideWidth = useCallback((width: number) => {
+  const settleSideWidth = useCallback((width: number, ease: boolean) => {
     setSideWidth(width);
-    setSideEasing(true);
+    if (ease) setSideEasing(true);
     try { localStorage.setItem(SIDE_WIDTH_KEY, String(width)); } catch {}
   }, []);
-  // Ctrl+\ folds and reopens the list from anywhere on the conversation page.
-  useEffect(() => {
-    if (locked || isSettingsOpen || isMemoryOpen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.code !== 'Backslash' || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
-      event.preventDefault();
-      setIsHistoryCollapsed((v) => !v);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [locked, isSettingsOpen, isMemoryOpen]);
 
   const TTS_DEBUG_ENABLED = (() => {
     try { return localStorage.getItem('amadeus_pc_debug_tts') === 'true'; } catch { return false; }
@@ -2681,6 +2670,47 @@ export const Workstation: React.FC<WorkstationProps> = ({
     truncateTarget,
   ]);
 
+  // Ctrl+\ folds and reopens the session list, under the same scope as the composer's Esc: not while composing, while
+  // another page, dialog or menu is up, or while the room is entering or relocating.
+  useEffect(() => {
+    if (locked) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== 'Backslash' || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+      if (event.repeat || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (
+        relocating
+        || entering
+        || isSettingsOpen
+        || isMemoryOpen
+        || Boolean(shift)
+        || unplugAsk
+        || Boolean(shiftConfirm)
+        || Boolean(deleteTarget)
+        || Boolean(forgetTarget)
+        || Boolean(truncateTarget)
+      ) return;
+      if (document.querySelector(
+        '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .ws2-picker.open, .conversation-rename-input',
+      )) return;
+      event.preventDefault();
+      setIsHistoryCollapsed((v) => !v);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    locked,
+    relocating,
+    entering,
+    isSettingsOpen,
+    isMemoryOpen,
+    shift,
+    unplugAsk,
+    shiftConfirm,
+    deleteTarget,
+    forgetTarget,
+    truncateTarget,
+  ]);
+
   const preserveEditDraft = (editedText: string, noticeText?: string) => {
     setInputText((current) => {
       if (!current.trim()) return editedText;
@@ -2830,6 +2860,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
       data-resizing={sideResizing || undefined}
       data-side-easing={sideEasing || undefined}
       onTransitionEnd={(e) => { if (e.target === e.currentTarget && e.propertyName === 'grid-template-columns') setSideEasing(false); }}
+      // React hands transitioncancel over as a plain event, so the property is read from the native one.
+      onTransitionCancel={(e) => { if (e.target === e.currentTarget && (e.nativeEvent as TransitionEvent).propertyName === 'grid-template-columns') setSideEasing(false); }}
       data-wl={worldline === 'beta' ? 'beta' : 'sg'}
       data-link={linkState}
       // Held under the terminal the room is drawn as it will finally look (data-hold), so every picture, filter and

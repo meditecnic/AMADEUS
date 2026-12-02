@@ -60,7 +60,8 @@
 /* While the edge is dragged the column follows the pointer 1:1, so its width does not ease; a width the grip settles on
  * (double-click, release, keys) moves there on the move curve. */
 .ws2[data-resizing] { transition: background .6s ease, color .6s ease; user-select: none; cursor: col-resize; }
-.ws2[data-side-easing]:not([data-resizing]) { transition: grid-template-columns var(--dur-base) var(--ease-move), background .6s ease, color .6s ease; }
+/* Never quite 0s (reduced motion zeroes --dur-base), so the move always ends and clears data-side-easing. */
+.ws2[data-side-easing]:not([data-resizing]) { transition: grid-template-columns max(var(--dur-base), 1ms) var(--ease-move), background .6s ease, color .6s ease; }
 /* The grip is an 8px hit zone centred on the list's 1px right rule; the rule lights while pointed at (after 80ms, so a
  * passing pointer doesn't flash it), focused or held. */
 .ws2-side-grip { grid-column: 1; grid-row: 2; justify-self: end; position: relative; z-index: 3; width: 8px; margin-right: -3px; cursor: col-resize; touch-action: none; outline: none; }

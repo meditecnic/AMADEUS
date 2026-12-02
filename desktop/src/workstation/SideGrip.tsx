@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react';
 
 /* The session list's width (v0.1.1 audit #6): dragged on its right rule, remembered on this machine. Below 1240px the
  * list is the fixed 256px drawer and the grip is hidden (workstation.css). */
@@ -35,26 +35,43 @@ type Props = {
   width: number;
   collapsed: boolean;
   inert?: boolean;
-  /** A settled width from the grip (release, double-click, keys); the column eases to it. */
-  onWidth: (width: number) => void;
+  /** A width the grip settles on (release, double-click, keys), and whether the column has to move there. */
+  onWidth: (width: number, ease: boolean) => void;
   onCollapsed: (collapsed: boolean) => void;
   onResizing: (resizing: boolean) => void;
 };
 
+type Drag = { id: number; x: number; from: number; max: number; live: number | null; fold: boolean };
+
 export function SideGrip({ root, width, collapsed, inert, onWidth, onCollapsed, onResizing }: Props) {
-  const drag = useRef<{ x: number; from: number; max: number; live: number | null; fold: boolean } | null>(null);
-  const shown = root ? Math.min(width, sideMax(root)) : width;
+  const drag = useRef<Drag | null>(null);
+  // Measured when used: the window may have narrowed since the last render, and a bound width is not a new choice.
+  const shownNow = () => (root ? Math.min(width, sideMax(root)) : width);
+  const shown = shownNow();
   const setLive = (px: number) => root?.style.setProperty('--ws-side-w', `${px}px`);
+  const ours = (event: PointerEvent<HTMLDivElement>) => (drag.current?.id === event.pointerId ? drag.current : null);
+
+  /** Leaves the drag without settling anything: the preview goes and the column is back at the width it had. */
+  const cancel = () => {
+    if (!drag.current) return;
+    drag.current = null;
+    setLive(width);
+    onResizing(false);
+  };
+  // The list folding or opening from elsewhere (Ctrl+\, the header, a narrowed window) or the page being covered ends a
+  // drag. The grip's own fold and pull-out clear the drag before they change anything, so they never land here.
+  useEffect(cancel, [collapsed, inert]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || !root) return;
+    if (event.button !== 0 || !root || drag.current) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { x: event.clientX, from: collapsed ? SIDE_RAIL : shown, max: sideMax(root), live: null, fold: false };
+    const from = collapsed ? SIDE_RAIL : shownNow();
+    drag.current = { id: event.pointerId, x: event.clientX, from, max: sideMax(root), live: null, fold: false };
     onResizing(true);
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const d = drag.current;
+    const d = ours(event);
     if (!d) return;
     const raw = d.from + event.clientX - d.x;
     if (collapsed) {
@@ -70,35 +87,40 @@ export function SideGrip({ root, width, collapsed, inert, onWidth, onCollapsed, 
     d.live = d.fold ? SIDE_RAIL : Math.min(d.max, Math.round(raw));
     setLive(d.live);
   };
-  const onPointerEnd = () => {
-    const d = drag.current;
+  // Only letting go settles a width; a lost capture or a cancelled pointer leaves things as they were.
+  const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    const d = ours(event);
     if (!d) return;
     drag.current = null;
     onResizing(false);
-    if (d.fold) {
-      // Folding keeps the remembered width for the next time the list opens.
-      setLive(width);
-      onCollapsed(true);
-    } else if (d.live !== null) {
-      // Let go between the fold line and the minimum, the edge springs back to the minimum.
-      setLive(Math.max(SIDE_MIN, d.live));
-      onWidth(Math.max(SIDE_MIN, d.live));
-    }
+    // Let go between the fold line and the minimum, the edge springs back to the minimum.
+    const next = d.live === null || d.fold ? d.from : Math.max(SIDE_MIN, d.live);
+    // Folding, or ending where it started, keeps the remembered width.
+    setLive(next === d.from ? width : next);
+    if (d.fold) onCollapsed(true);
+    else if (next !== d.from) onWidth(next, next !== d.live);
   };
+  const onPointerLost = (event: PointerEvent<HTMLDivElement>) => { if (ours(event)) cancel(); };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!root) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      onWidth(SIDE_DEFAULT, collapsed || shownNow() !== SIDE_DEFAULT);
+      if (collapsed) onCollapsed(false);
+      return;
+    }
+    if (collapsed) return;
+    const from = shownNow();
     const step = event.shiftKey ? 48 : 16;
     let next: number;
-    if (event.key === 'Enter') next = SIDE_DEFAULT;
-    else if (collapsed) return;
-    else if (event.key === 'ArrowLeft') next = shown - step;
-    else if (event.key === 'ArrowRight') next = shown + step;
+    if (event.key === 'ArrowLeft') next = from - step;
+    else if (event.key === 'ArrowRight') next = from + step;
     else if (event.key === 'Home') next = SIDE_MIN;
     else if (event.key === 'End') next = SIDE_MAX;
     else return;
     event.preventDefault();
-    onWidth(Math.min(sideMax(root), Math.max(SIDE_MIN, next)));
-    if (collapsed) onCollapsed(false);
+    next = Math.min(sideMax(root), Math.max(SIDE_MIN, next));
+    if (next !== from) onWidth(next, true);
   };
 
   return (
@@ -116,9 +138,13 @@ export function SideGrip({ root, width, collapsed, inert, onWidth, onCollapsed, 
       inert={inert}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
-      onPointerUp={onPointerEnd}
-      onPointerCancel={onPointerEnd}
-      onDoubleClick={() => { onWidth(SIDE_DEFAULT); if (collapsed) onCollapsed(false); }}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerLost}
+      onLostPointerCapture={onPointerLost}
+      onDoubleClick={() => {
+        onWidth(SIDE_DEFAULT, collapsed || shownNow() !== SIDE_DEFAULT);
+        if (collapsed) onCollapsed(false);
+      }}
       onKeyDown={onKeyDown}
     />
   );
