@@ -85,11 +85,11 @@ def main() -> None:
         with log_path.open("w", encoding="utf-8") as log:
             done = subprocess.run(
                 [str(makensis), "-INPUTCHARSET", "UTF8", "-OUTPUTCHARSET", "UTF8", "-V2",
-                 "-XSetCompressor /FINAL zlib", copy.name],
+                 "-XSetCompressor /FINAL zlib", "-XSetCompress off", copy.name],
                 cwd=nsi.parent,
                 stdout=log,
                 stderr=subprocess.STDOUT,
-                timeout=300,
+                timeout=600,
             )
         shutil.rmtree(mirror)
         print(f"VARIANT {name} makensis exit {done.returncode}", flush=True)
