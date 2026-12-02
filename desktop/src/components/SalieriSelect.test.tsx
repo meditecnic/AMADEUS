@@ -153,6 +153,33 @@ describe('SalieriSelect', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 
+  it('drops an open menu when it is disabled (its region hidden): no options, no Escape capture, focus left alone', () => {
+    const onChange = vi.fn();
+    const onEscape = vi.fn();
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onEscape(); };
+    window.addEventListener('keydown', onKey);
+    const view = (disabled: boolean) => (
+      <div>
+        <button type="button">elsewhere</button>
+        <SalieriSelect aria-label="主题筛选" value="deepseek" options={options} onChange={onChange} disabled={disabled} />
+      </div>
+    );
+    const { rerender } = render(view(false));
+    fireEvent.keyDown(screen.getByRole('button', { name: '主题筛选' }), { key: 'Enter' });
+    expect(screen.getByRole('listbox', { name: '主题筛选' })).toBeTruthy();
+    const elsewhere = screen.getByRole('button', { name: 'elsewhere' });
+    act(() => elsewhere.focus());
+    rerender(view(true));
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(screen.queryByRole('option', { name: 'OpenAI' })).toBeNull();
+    expect(screen.getByRole('button', { name: '主题筛选' })).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onEscape).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(elsewhere);
+    expect(onChange).not.toHaveBeenCalled();
+    window.removeEventListener('keydown', onKey);
+  });
+
   it('closes on outside mousedown without committing', () => {
     const onChange = vi.fn();
     render(

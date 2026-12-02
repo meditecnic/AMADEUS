@@ -130,6 +130,10 @@ export const SalieriSelect: React.FC<SalieriSelectProps> = ({
     setOpen(true);
   }, [disabled, options, selectedIndex]);
 
+  // A select that is disabled while its menu is open (its region hidden or folded away) drops the menu, and with it the
+  // menu's keys; focus is left where it went.
+  if (open && disabled) close(false);
+
   useLayoutEffect(() => {
     if (!open) return;
     measure();

@@ -196,6 +196,7 @@ export function DataPanel({
         onRelocate={reportRelocation}
         renderBannerInline={!controlled}
       />
+      <p className="ws2-m-note" data-testid="data-memory-disclosure">记忆保存在本机；对话时，已记住的内容会发给当前所选的模型服务商。</p>
     </div>
   );
 }

@@ -314,6 +314,7 @@
 .ws2-wl-dim.is-aimed::before, .ws2-wl-dim.is-aimed::after { background: rgba(var(--tgt-rgb), .7); }
 .ws2-wl-dim.is-aimed .d { color: var(--tgt); }
 .ws2-wl .ws2-m-note { margin: 16px 0 0; }
+.ws2-data > .ws2-m-note { margin: 28px 0 0; }
 
 @container (max-width: 330px) {
   .ws2-wl-pair { grid-template-columns: minmax(0, 1fr); row-gap: 34px; }

@@ -5,7 +5,7 @@
 type Row = { kind: 'fact' | 'experience'; id: string; label: string; created_at: string };
 type Rows = { supplement: Row; episodic: Row; recall: Row; created: [Row, Row]; superseded: Row };
 
-const GONE: Row = { kind: 'fact', id: 'mock-gone-1', label: '你提过的一件已经不在星图上的事。', created_at: '2026-07-01T00:00:00+00:00' };
+const GONE: Row = { kind: 'fact', id: 'mock-gone-1', label: '你提过的一件已经不在图谱里的事。', created_at: '2026-07-01T00:00:00+00:00' };
 
 const SG: Rows = {
   supplement: { kind: 'fact', id: 'f12', label: '你养了一只叫小黑的猫。', created_at: '2026-09-15T11:20:00+00:00' },
