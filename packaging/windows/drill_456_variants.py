@@ -1,9 +1,7 @@
-"""[449] One-off drill: recompile Tauri's generated installer.nsi with deliberately broken hooks.
+"""[456] Independent recheck B: recompile Tauri's installer.nsi with control and post-uninstall break variants.
 
-Each variant copies the hooks and stale_files.py into a mirror of the repository layout (the
-hooks find stale_files.py three directories up), changes one place and recompiles with the NSIS
-that Tauri used for the real build. "control" recompiles without a change, to show that
-recompiling alone does not change the result.
+Recompiles sequentially with the exact NSIS Tauri used (zlib compression) so concurrent stale_files.py
+writes to installed-files.txt cannot race.
 """
 from __future__ import annotations
 
@@ -17,12 +15,30 @@ import subprocess
 REPO = Path(__file__).resolve().parents[2]
 SOURCES = ("desktop/src-tauri/windows", "packaging/windows/installed-files")
 FILES = ("packaging/windows/stale_files.py",)
+
+POSTUNINSTALL_FULL = (
+    "!macro NSIS_HOOK_POSTUNINSTALL\n"
+    "  !insertmacro AMADEUS_STALE_FILES\n"
+    '  RMDir "$INSTDIR"\n'
+    "!macroend"
+)
+
 VARIANTS = {
     "control": [],
-    # Requirement 1/3: no deletion by the release lists on upgrade or uninstall.
-    "break-manifest": [("desktop/src-tauri/windows/hooks.nsh", "  !insertmacro AMADEUS_STALE_FILES\n", "", 2)],
-    # Requirement 4: remove the old files' directories recursively instead of only when empty.
-    "break-recursive": [("packaging/windows/stale_files.py", "lines += [f'  RMDir \"$INSTDIR", "lines += [f'  RMDir /r \"$INSTDIR", 1)],
+    # Requirement 3: leave NSIS_HOOK_POSTINSTALL intact, drop AMADEUS_STALE_FILES only from POSTUNINSTALL.
+    "break-postuninstall": [(
+        "desktop/src-tauri/windows/hooks.nsh",
+        POSTUNINSTALL_FULL,
+        '!macro NSIS_HOOK_POSTUNINSTALL\n  RMDir "$INSTDIR"\n!macroend',
+        1,
+    )],
+    # Requirement 3/4: keep AMADEUS_STALE_FILES in both hooks, drop only final RMDir "$INSTDIR" in POSTUNINSTALL.
+    "break-postuninstall-rmdir": [(
+        "desktop/src-tauri/windows/hooks.nsh",
+        POSTUNINSTALL_FULL,
+        "!macro NSIS_HOOK_POSTUNINSTALL\n  !insertmacro AMADEUS_STALE_FILES\n!macroend",
+        1,
+    )],
 }
 
 
@@ -40,7 +56,7 @@ def main() -> None:
     outfile = re.compile(r'!define OUTFILE "[^"\r\n]*"')
     if len(hooks_include.findall(script)) != 1 or len(outfile.findall(script)) != 1:
         raise RuntimeError("installer.nsi does not have exactly one hooks include and OUTFILE")
-    running = {}
+    failed = []
     for name, patches in VARIANTS.items():
         variant = (args.output / name).resolve()
         variant.mkdir(parents=True)
@@ -58,23 +74,27 @@ def main() -> None:
         hooks = mirror / "desktop/src-tauri/windows"
         target = variant / args.installer_name
         copy = nsi.with_name(f"installer-{name}.nsi")
-        copy.write_text(outfile.sub(lambda _: f'!define OUTFILE "{target}"',
-                                    hooks_include.sub(lambda _: f'!include "{hooks / "hooks.nsh"}"', script)),
-                        encoding="utf-8")
-        # Solid LZMA over the whole payload takes about 15 minutes per variant; zlib changes only
-        # the compression of the installer, not its script.
-        log = (variant.parent / f"{name}.log").open("w", encoding="utf-8")
-        running[name] = (subprocess.Popen([str(makensis), "-INPUTCHARSET", "UTF8", "-OUTPUTCHARSET", "UTF8", "-V2",
-                                           "-XSetCompressor /FINAL zlib", copy.name], cwd=nsi.parent,
-                                          stdout=log, stderr=subprocess.STDOUT), log, target, hooks)
-    failed = []
-    for name, (process, log, target, hooks) in running.items():
-        code = process.wait()
-        log.close()
-        shutil.rmtree(args.output / name / "src")
-        print(f"VARIANT {name} makensis exit {code}", flush=True)
-        print((args.output / f"{name}.log").read_text(encoding="utf-8", errors="replace")[-2000:], flush=True)
-        if code or not target.is_file():
+        copy.write_text(
+            outfile.sub(
+                lambda _: f'!define OUTFILE "{target}"',
+                hooks_include.sub(lambda _: f'!include "{hooks / "hooks.nsh"}"', script),
+            ),
+            encoding="utf-8",
+        )
+        log_path = variant.parent / f"{name}.log"
+        with log_path.open("w", encoding="utf-8") as log:
+            done = subprocess.run(
+                [str(makensis), "-INPUTCHARSET", "UTF8", "-OUTPUTCHARSET", "UTF8", "-V2",
+                 "-XSetCompressor /FINAL zlib", copy.name],
+                cwd=nsi.parent,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=300,
+            )
+        shutil.rmtree(mirror)
+        print(f"VARIANT {name} makensis exit {done.returncode}", flush=True)
+        print(log_path.read_text(encoding="utf-8", errors="replace")[-2000:], flush=True)
+        if done.returncode or not target.is_file():
             failed.append(name)
     if failed:
         raise RuntimeError(f"makensis failed for {failed}")

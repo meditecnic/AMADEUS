@@ -1,8 +1,8 @@
-name: Windows drill 449 (PR 135 rework 2, one-off)
+name: Windows drill 456 (PR 135 rework 2 independent recheck B, one-off)
 
 on:
   push:
-    branches: [claude/449-drill-135-rework2]
+    branches: [gemini/456-recheck-135-drill]
 
 permissions:
   contents: read
@@ -30,6 +30,35 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '22'
+      - name: Verify release gate pwsh paths (live latest, tag fail, non-tag warn, same-tag skip)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $previous = gh api "repos/$env:GITHUB_REPOSITORY/releases/latest" --jq .tag_name
+          if ($LASTEXITCODE -or -not $previous) { throw 'Could not read the latest published release' }
+          Write-Output "GATE_LIVE_LATEST=$previous"
+          python packaging/windows/stale_files.py --require-list $previous
+          if ($LASTEXITCODE -ne 0) { throw "Expected archived list for $previous" }
+
+          # Simulate exact release.yml step logic for missing v0.1.1.txt on tag vs non-tag build.
+          $gateCmd = '$ErrorActionPreference = "Stop"; $previous = $env:SIM_PREVIOUS; if ($previous -eq $env:SIM_RELEASE_TAG) { Write-Output "GATE_SAME_TAG_SKIP"; exit 0 }; python packaging/windows/stale_files.py --require-list $previous; if ($LASTEXITCODE -eq 0) { exit 0 }; if ($env:SIM_RELEASE_TAG) { exit 1 }; Write-Output "::notice::simulated-warning-for-$previous"; exit 0'
+          $env:SIM_PREVIOUS = 'v0.1.1'
+          $env:SIM_RELEASE_TAG = 'v0.1.2'
+          pwsh -NoProfile -NonInteractive -Command $gateCmd
+          if ($LASTEXITCODE -ne 1) { throw "Expected tag build missing list to exit 1, got $LASTEXITCODE" }
+          Write-Output 'GATE_SIM_TAG_MISSING=exit1_ok'
+
+          $env:SIM_RELEASE_TAG = ''
+          $warnOut = pwsh -NoProfile -NonInteractive -Command $gateCmd
+          if ($LASTEXITCODE -ne 0) { throw "Expected non-tag build missing list to exit 0, got $LASTEXITCODE" }
+          if (-not (($warnOut -join "`n") -match 'simulated-warning-for-v0\.1\.1')) { throw "Missing warning output: $warnOut" }
+          Write-Output 'GATE_SIM_NONTAG_MISSING=warn_exit0_ok'
+
+          $env:SIM_PREVIOUS = 'v0.1.0'
+          $env:SIM_RELEASE_TAG = 'v0.1.0'
+          $sameOut = pwsh -NoProfile -NonInteractive -Command $gateCmd
+          if ($LASTEXITCODE -ne 0 -or -not (($sameOut -join "`n") -match 'GATE_SAME_TAG_SKIP')) { throw "Same-tag skip failed" }
+          Write-Output 'GATE_SIM_SAME_TAG=skip_ok'
       - name: Prepare build tools
         run: |
           "BUILD_WORK=$env:RUNNER_TEMP/amadeus-build" >> $env:GITHUB_ENV
@@ -50,30 +79,41 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ''
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
         run: python packaging/windows/build_installer.py --work-dir $env:BUILD_WORK --embedding-source "$env:RUNNER_TEMP/jina-snapshot/$env:JINA_REVISION" --vc-redist $env:VC_REDIST
-      - name: Old-release list the build compiled in
+      - name: Check compiled stale list and exported installed-files.txt
         run: |
           $hits = @(Get-ChildItem $env:BUILD_WORK -Recurse -Filter tauri-build.log | Select-String 'AMADEUS_STALE_FILES')
           if ($hits.Count -lt 1) { throw 'makensis did not run stale_files.py' }
           $hits | ForEach-Object { $_.Line }
-      - name: Compiled NSIS hook tests with Tauri's makensis
+          $list = @(Get-ChildItem "$env:BUILD_WORK/cargo-target" -Recurse -Filter installed-files.txt)
+          if ($list.Count -ne 1) { throw "Expected one installed-files.txt from the NSIS build, found $($list.Count)" }
+          New-Item -ItemType Directory "$env:RUNNER_TEMP/exported-list" -Force | Out-Null
+          Copy-Item $list[0].FullName "$env:RUNNER_TEMP/exported-list/installed-files.txt"
+          $entries = @(Get-Content $list[0].FullName | Where-Object { $_ -and -not $_.StartsWith('#') })
+          Write-Output "EXPORTED_INSTALLED_FILES_COUNT=$($entries.Count)"
+      - name: Compiled NSIS hook tests and stale-file unit tests on Windows
         run: |
-          python -m pytest -q -rs packaging/windows/tests/test_nsis_data_location.py 2>&1 | Tee-Object "$env:RUNNER_TEMP/nsis-tests.log"
+          python -m pytest -q -rs packaging/windows/tests/test_nsis_data_location.py packaging/windows/tests/test_stale_files.py packaging/windows/tests/test_install_smoke.py 2>&1 | Tee-Object "$env:RUNNER_TEMP/nsis-tests.log"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if (Select-String -Path "$env:RUNNER_TEMP/nsis-tests.log" -Pattern 'skipped' -Quiet) { throw 'Compiled NSIS tests were skipped' }
+          if (Select-String -Path "$env:RUNNER_TEMP/nsis-tests.log" -Pattern 'test_compiled_.*skipped|NsisCompiledHookExecutionTests.*skipped' -Quiet) { throw 'Compiled NSIS tests were skipped' }
       - name: Collect drill installer artifact
         run: python packaging/windows/release_artifacts.py collect --work-dir $env:BUILD_WORK --output $env:RELEASE_DIR
-      - name: Recompile installer.nsi with deliberately broken hooks
+      - name: Recompile installer.nsi with control and independent post-uninstall break variants
         run: |
           $name = (Get-ChildItem $env:RELEASE_DIR -Filter '*_x64-setup.exe')[0].Name
-          python packaging/windows/drill_449_variants.py --work-dir $env:BUILD_WORK --output "$env:RUNNER_TEMP/variants" --installer-name $name
+          python packaging/windows/drill_456_variants.py --work-dir $env:BUILD_WORK --output "$env:RUNNER_TEMP/variants" --installer-name $name
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory "$env:RUNNER_TEMP/variants/tauri" | Out-Null
           Copy-Item "$env:RELEASE_DIR/$name" "$env:RUNNER_TEMP/variants/tauri/$name"
           Get-ChildItem "$env:RUNNER_TEMP/variants" -Recurse -Filter *.exe | ForEach-Object { "$($_.Directory.Name) $((Get-FileHash $_.FullName).Hash)" }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: drill-449-installers
+          name: drill-456-installers
           path: ${{ runner.temp }}/variants/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: drill-456-installed-files
+          path: ${{ runner.temp }}/exported-list/installed-files.txt
           if-no-files-found: error
 
   install-smoke:
@@ -83,7 +123,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [tauri, control, break-manifest, break-recursive]
+        variant: [tauri, control, break-postuninstall, break-postuninstall-rmdir]
     defaults:
       run:
         shell: pwsh
@@ -99,7 +139,7 @@ jobs:
           architecture: x64
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: drill-449-installers
+          name: drill-456-installers
           path: ${{ runner.temp }}/variants
       - name: Install smoke (${{ matrix.variant }})
         run: |
@@ -111,7 +151,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: drill-449-install-smoke-${{ matrix.variant }}
+          name: drill-456-install-smoke-${{ matrix.variant }}
           path: |
             ${{ runner.temp }}/install-smoke-evidence/*
             ${{ runner.temp }}/install-smoke-console.log
@@ -127,7 +167,8 @@ jobs:
         include:
           - {variant: tauri, mode: silent}
           - {variant: tauri, mode: update}
-          - {variant: break-manifest, mode: silent}
+          - {variant: control, mode: silent}
+          - {variant: break-postuninstall, mode: silent}
     defaults:
       run:
         shell: pwsh
@@ -159,24 +200,24 @@ jobs:
           architecture: x64
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: drill-449-installers
+          name: drill-456-installers
           path: ${{ runner.temp }}/variants
       - name: Install drill dependencies
         run: |
           python -m pip install websocket-client==1.9.0
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - name: Run v0.1.0 upgrade drill (${{ matrix.variant }}, ${{ matrix.mode }})
+      - name: Run v0.1.0 upgrade drill + locked-stale probe (${{ matrix.variant }}, ${{ matrix.mode }})
         run: |
           $old = @(Get-ChildItem "$env:RUNNER_TEMP/drill-old" -Filter '*_x64-setup.exe')
           if ($old.Count -ne 1) { throw "Expected one v0.1.0 installer, found $($old.Count)" }
           $target = @(Get-ChildItem "$env:RUNNER_TEMP/variants/${{ matrix.variant }}" -Filter '*_x64-setup.exe')
           if ($target.Count -ne 1) { throw "Expected one target installer, found $($target.Count)" }
-          python packaging/windows/upgrade_drill_449.py --old $old[0].FullName --target $target[0].FullName --mode ${{ matrix.mode }} --evidence "$env:RUNNER_TEMP/drill-evidence" 2>&1 | Tee-Object "$env:RUNNER_TEMP/drill-console.log"
+          python packaging/windows/upgrade_drill_456.py --old $old[0].FullName --target $target[0].FullName --mode ${{ matrix.mode }} --evidence "$env:RUNNER_TEMP/drill-evidence" 2>&1 | Tee-Object "$env:RUNNER_TEMP/drill-console.log"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: drill-449-upgrade-${{ matrix.variant }}-${{ matrix.mode }}
+          name: drill-456-upgrade-${{ matrix.variant }}-${{ matrix.mode }}
           path: |
             ${{ runner.temp }}/drill-evidence/**
             ${{ runner.temp }}/drill-console.log

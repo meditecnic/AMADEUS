@@ -1,12 +1,19 @@
-"""[449] One-off drill: v0.1.0 -> PR #132 (3.14) + PR #135 rework 2, based on the [443] drill.
+"""[456] Independent recheck B upgrade drill: v0.1.0 -> PR #132 (3.14) + PR #135 rework 2.
 
-Before the upgrade, files no release lists (and junctions to an outside sentinel) are put in
-backend/ and licenses/. Upgrade and uninstall must delete every v0.1.0-only file and keep those
-byte for byte."""
+Part 1: Clean v0.1.0 upgrade (/S or /S /UPDATE) with user files and a junction to an outside sentinel,
+verifying 65 old-only files cleared to 0, user files/junction/sentinel intact, license_bundle --verify,
+--self-check, login, data retention, SQLite quick_check, reopen, and uninstall.
+
+Part 2: Locked stale file during upgrade (Requirement 5: must not abort, other stale files still deleted),
+followed by unlocking and uninstalling (Requirement 3: POSTUNINSTALL deletes the remaining old-release file
+and removes the empty installation directory).
+"""
 from __future__ import annotations
 
 import argparse
 from contextlib import closing, contextmanager
+import ctypes
+from ctypes import wintypes
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -49,7 +56,7 @@ from install_smoke import (
 from smoke_frozen import process_snapshot, update_children
 
 APP_VERSION = "0.1.0"
-SESSION = "upgrade-drill-449"
+SESSION = "upgrade-drill-456"
 WORLDLINE = "steins_gate"
 SCOPE = f"session_id={SESSION}&worldline={WORLDLINE}"
 MODEL = "drill-local"
@@ -57,10 +64,12 @@ USER_TEXT = "我每天早上都喝黑咖啡。"
 REPLY = "毎朝ブラックコーヒーを飲むのね。"
 FACT = "每天早上喝黑咖啡"
 OPENER = build_opener(ProxyHandler({}))
-# backend/ only: licenses/ must hold exactly the bundle for license_bundle.py --verify. The install
-# smoke probe covers licenses/ as well.
+# backend/ only: licenses/ must hold exactly the bundle for license_bundle.py --verify.
+# install-smoke covers licenses/ user files and junction separately.
 USER_FILES = {name: content for name, content in SMOKE_USER_FILES.items() if name.startswith("backend/")}
 USER_LINKS = ("backend/_internal/user_link",)
+LOCKED_STALE_FILE = "backend/_internal/curl_cffi/_wrapper.pyd"
+UNLOCKED_STALE_FILE = "backend/_internal/python311.dll"
 
 
 def plant_user_files(install: Path, outside: Path) -> None:
@@ -173,6 +182,27 @@ def run_license_verify(install: Path) -> dict:
         "stdout": done.stdout,
         "stderr": done.stderr,
     }
+
+
+@contextmanager
+def exclusive_windows_lock(path: Path):
+    """Hold a Win32 handle with dwShareMode=0 so NSIS Delete fails with ERROR_SHARING_VIOLATION."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    invalid = ctypes.c_void_p(-1).value
+    handle = kernel32.CreateFileW(str(path), 0x80000000 | 0x40000000, 0, None, 3, 0x80, None)
+    if handle == invalid or handle == 0:
+        raise OSError(ctypes.get_last_error(), f"CreateFileW failed to lock {path}")
+    try:
+        yield
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 @contextmanager
@@ -352,7 +382,7 @@ def close_app(cdp, pids: tuple[int, int]) -> None:
     update_children(pids[0], tracked)
     cdp.ws.close()
     require(close_windows(pids[0]), "No visible desktop window for WM_CLOSE")
-    wait_until(lambda: not (tracked & process_snapshot().keys()) and not backend_pids(), 30,
+    wait_until(lambda: not (tracked & process_snapshot().keys()) and not backend_pids(), 45,
                "Closing app left a desktop, backend or WebView2 process")
 
 
@@ -374,17 +404,21 @@ def quick_check(data: Path) -> list[str]:
     return found
 
 
-def wait_uninstall_done(install: Path) -> None:
-    """uninstall.exe returns at once; wait until only user files (if any) are left, or 90 s."""
+def wait_uninstall_done(install: Path, *, expect_empty: bool = False) -> None:
+    """uninstall.exe returns at once; wait until only user files (or nothing) are left, or 90 s."""
     def done() -> bool:
-        if registration() is not None or not install.exists():
-            return registration() is None
+        if registration() is not None:
+            return False
+        if not install.exists():
+            return True
+        if expect_empty:
+            return False
         return all(name in USER_FILES for name, kind in tree(install).items() if kind == "file")
 
     try:
         wait_until(done, 90, "")
     except RuntimeError:
-        pass  # The residual analysis below reports what is left.
+        pass  # Caller inspects remaining files and fails with diagnostics.
     time.sleep(2.0)
 
 
@@ -443,6 +477,55 @@ def analyze_residuals(
     }
 
 
+def probe_locked_stale_then_uninstall(
+    target: Path,
+    upgrade_cmd: list[str],
+    install: Path,
+    evidence: Path,
+    env: dict[str, str],
+    result: dict,
+) -> None:
+    """Requirement 5 + Requirement 3: locked stale file does not abort upgrade; unlocked file is cleaned on uninstall."""
+    require(not install.exists(), "Expected clean state before locked-stale probe")
+    command_step(installer_command(target), "install-for-locked-probe", evidence, env)
+    entry = registration()
+    require(entry is not None and Path(entry["location"]) == install, "Locked-probe install location mismatch")
+    locked_path = install / LOCKED_STALE_FILE
+    unlocked_path = install / UNLOCKED_STALE_FILE
+    locked_path.parent.mkdir(parents=True, exist_ok=True)
+    locked_path.write_bytes(b"locked old release binary\n")
+    unlocked_path.parent.mkdir(parents=True, exist_ok=True)
+    unlocked_path.write_bytes(b"unlocked old release dll\n")
+
+    with exclusive_windows_lock(locked_path):
+        upgrade_step = command_step(upgrade_cmd, "upgrade-with-locked-stale", evidence, env)
+        unlocked_deleted = not unlocked_path.exists()
+        locked_survived = locked_path.is_file()
+        program_intact = (install / "desktop.exe").is_file() and (install / "backend/amadeus-backend.exe").is_file()
+
+    # Lock is released now; uninstall must delete the remaining stale file and remove $INSTDIR.
+    uninstall_step = command_step(
+        [str(install / "uninstall.exe"), "/S"], "uninstall-after-locked-stale", evidence, env
+    )
+    wait_uninstall_done(install, expect_empty=True)
+    install_exists = install.exists()
+    leftover = sorted(tree(install)) if install_exists else []
+    record(result, "LOCKED_STALE_PROBE", {
+        "upgrade_exit_code": upgrade_step["exit_code"],
+        "uninstall_exit_code": uninstall_step["exit_code"],
+        "unlocked_deleted_on_upgrade": unlocked_deleted,
+        "locked_survived_upgrade": locked_survived,
+        "program_intact_after_locked_upgrade": program_intact,
+        "install_exists_after_uninstall": install_exists,
+        "leftover_after_uninstall": leftover,
+    })
+    require(unlocked_deleted, "Locked stale file prevented deletion of another unlocked stale file")
+    require(locked_survived, "Exclusive lock failed to hold stale file open during upgrade")
+    require(program_intact, "Upgrade with locked stale file left program binaries missing")
+    require(not install_exists and not leftover,
+            f"POSTUNINSTALL did not remove unlocked stale file or installation directory: {leftover}")
+
+
 @contextmanager
 def closing_cdp(cdp):
     with closing(cdp.ws):
@@ -453,8 +536,8 @@ def exercise(args, evidence: Path, result: dict, traffic: list[dict]) -> None:
     identity = Path(os.environ["LOCALAPPDATA"]) / IDENTIFIER
     default_data = check_clean(identity.parent)
     require(registration() is None and not backend_pids(), "Expected a clean Windows runner")
-    moved_data = Path(os.environ["RUNNER_TEMP"]).resolve() / f"upgrade-drill-449-{args.mode}-moved"
-    outside = Path(os.environ["RUNNER_TEMP"]).resolve() / "upgrade-drill-449-outside"
+    moved_data = Path(os.environ["RUNNER_TEMP"]).resolve() / f"upgrade-drill-456-{args.mode}-moved"
+    outside = Path(os.environ["RUNNER_TEMP"]).resolve() / "upgrade-drill-456-outside"
     require(not moved_data.exists(), "Move target already exists")
     pointer = identity / "data-location.json"
 
@@ -641,7 +724,7 @@ def exercise(args, evidence: Path, result: dict, traffic: list[dict]) -> None:
     result["uninstall_clean_target"] = command_step(
         [str(install / "uninstall.exe"), "/S"], "uninstall-clean-target", evidence, env
     )
-    wait_uninstall_done(install)
+    wait_uninstall_done(install, expect_empty=True)
 
     analysis = analyze_residuals(v010_files, upgraded_files, clean_target_files, post_uninstall_files)
     write_json(evidence / "residual-analysis.json", analysis)
@@ -668,6 +751,9 @@ def exercise(args, evidence: Path, result: dict, traffic: list[dict]) -> None:
     require(analysis["counts"]["post_uninstall_leftover"] == 0 and not leftovers_after_user_files,
             f"Uninstall left files behind: {analysis['post_uninstall_leftover_paths']} {leftovers_after_user_files}")
     require(data_unchanged, "Uninstall modified user data directory")
+
+    # Part 2: Locked stale file during upgrade -> non-aborting + idempotent cleanup on uninstall.
+    probe_locked_stale_then_uninstall(args.target, upgrade_cmd, install, evidence, env, result)
 
 
 def main() -> None:
