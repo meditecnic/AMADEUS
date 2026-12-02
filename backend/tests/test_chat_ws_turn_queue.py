@@ -79,8 +79,8 @@ def chat(app_client, monkeypatch):
     extraction = AsyncMock()
     monkeypatch.setattr(chat_ws, "deepseek_service", provider)
     monkeypatch.setattr(chat_ws, "compile_for_session", AsyncMock(return_value=""))
-    monkeypatch.setattr(chat_ws.tts_manager, "synthesize_async", voice)
-    monkeypatch.setattr(conversation_service, "schedule_auto_title", title)
+    monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_async", voice)
+    monkeypatch.setattr(type(conversation_service), "schedule_auto_title", title)
     monkeypatch.setattr(jobs, "enqueue_memory_job", extraction)
     owner = f"queue-{uuid4()}"
     yield app_client, owner, provider, voice, title, extraction
@@ -853,30 +853,32 @@ def test_cancel_before_start_does_not_write_the_user_line(chat, monkeypatch):
     client, owner, provider, *_ = chat
     a = conv(client, owner)
     gate = provider.gate("開始前に止める文")
-    entered, release = Event(), Event()
+    entered, release = Event(), asyncio.Event()
     original = chat_ws.ChatTurnQueue.snapshot
 
     async def pause_snapshot(queue, turn, record):
         entered.set()
-        while not release.is_set():
-            await asyncio.sleep(0.005)
+        await release.wait()
         return await original(queue, turn, record)
+
+    async def resume_snapshot():
+        release.set()
+        runner = chat_ws.sessions[owner].turn_queue.runners.get(SG)
+        if runner is not None:
+            await runner
 
     monkeypatch.setattr(chat_ws.ChatTurnQueue, "snapshot", pause_snapshot)
     with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
         ws = auth(socket, a)
         ws.send_json({"type": "chat.send", "content": "開始前に止める文"})
-        assert entered.wait(5)
-        ws.send_json({"type": "turn.cancel"})
-        receive(ws, "turn.cancelled", conversation_id=a)
-        receive(ws, "status", state="cancelled")
-        runner = chat_ws.sessions[owner].turn_queue.runners[SG]
-        release.set()
-
-        async def finish():
-            await runner
-
-        client.portal.call(finish)
+        try:
+            assert entered.wait(5)
+            ws.send_json({"type": "turn.cancel"})
+            receive(ws, "turn.cancelled", conversation_id=a)
+            receive(ws, "status", state="cancelled")
+        finally:
+            gate.finish.set()
+            client.portal.call(resume_snapshot)
         assert not gate.started.is_set()
         assert history(client, owner, a) == []
 
@@ -926,16 +928,16 @@ def test_erasing_visible_conversation_keeps_other_queued_turn(chat, monkeypatch,
     visible = conv(client, owner)
     first, queued = conv(client, owner, worldline), conv(client, owner, worldline)
     earlier, later = provider.gate("先の観測"), provider.gate("残す観測")
-    erasing, release = Event(), Event()
-    original = getattr(conversation_service, operation)
+    erasing, release = Event(), asyncio.Event()
+    service_type = type(conversation_service)
+    original = getattr(service_type, operation)
 
-    async def hold_erasure(*args, **kwargs):
+    async def hold_erasure(service, *args, **kwargs):
         erasing.set()
-        while not release.is_set():
-            await asyncio.sleep(0.005)
-        return await original(*args, **kwargs)
+        await release.wait()
+        return await original(service, *args, **kwargs)
 
-    monkeypatch.setattr(conversation_service, operation, hold_erasure)
+    monkeypatch.setattr(service_type, operation, hold_erasure)
     with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
         ws = auth(socket, visible)
         if worldline == BETA:
@@ -963,7 +965,9 @@ def test_erasing_visible_conversation_keeps_other_queued_turn(chat, monkeypatch,
             later.finish.set()
             receive(ws, "turn.history_saved", conversation_id=queued)
         finally:
-            release.set()
+            earlier.finish.set()
+            later.finish.set()
+            client.portal.call(release.set)
             erasure.result(timeout=7)
         assert [row["role"] for row in history(client, owner, queued, worldline)] == ["user", "assistant"]
 
@@ -973,15 +977,15 @@ def test_queued_head_can_be_stopped_during_snapshot(chat, monkeypatch, action):
     client, owner, provider, *_ = chat
     a, b = conv(client, owner), conv(client, owner)
     active, later = provider.gate("先に答える"), provider.gate("待機中に止める")
-    entered, release, withdrawing = Event(), Event(), Event()
+    entered, withdrawing = Event(), Event()
+    release = asyncio.Event()
     original_snapshot = chat_ws.ChatTurnQueue.snapshot
     original_withdraw = chat_ws.ChatTurnQueue.withdraw
 
     async def pause_snapshot(queue, turn, record):
         if turn.conversation_id == b:
             entered.set()
-            while not release.is_set():
-                await asyncio.sleep(0.005)
+            await release.wait()
         return await original_snapshot(queue, turn, record)
 
     async def observe_withdraw(*args):
@@ -996,6 +1000,11 @@ def test_queued_head_can_be_stopped_during_snapshot(chat, monkeypatch, action):
         assert active.started.wait(5)
         select(ws, b)
         queued = submit(ws, "待機中に止める", queued=True)
+        runner = chat_ws.sessions[owner].turn_queue.runners[SG]
+        async def resume_snapshot():
+            release.set()
+            await runner
+
         active.finish.set()
         try:
             assert entered.wait(5)
@@ -1007,7 +1016,7 @@ def test_queued_head_can_be_stopped_during_snapshot(chat, monkeypatch, action):
                 assert withdrawing.wait(5)
         finally:
             later.finish.set()
-            release.set()
+            client.portal.call(resume_snapshot)
         receive(ws, "conversation.turn_state", conversation_id=b, running=False, queued=[])
         assert not later.started.is_set()
         assert history(client, owner, b) == []

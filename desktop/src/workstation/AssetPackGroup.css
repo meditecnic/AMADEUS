@@ -171,6 +171,14 @@
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 12px;
+  padding-top: 2px;
+}
+
+.ws2-pack-form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .ws2-pack-input-wrap {

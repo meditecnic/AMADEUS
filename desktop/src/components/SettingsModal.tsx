@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 
 import { type ModelCatalogEntry } from './ProviderControls';
 import { SalieriSelect } from './SalieriSelect';
+import { openExternal, VOICE_GUIDE_URL } from '../workstation/shell';
 
 export type CredentialStatus = 'checking' | 'configured' | 'not_configured' | 'saving' | 'error';
 
@@ -54,7 +55,7 @@ export function persistIdentityMode(mode: IdentityMode): void {
 
 export const SELF_NAME_MAX_CODEPOINTS = 40;
 export const SELF_NAME_STORAGE_KEY = 'amadeus_pc_self_name';
-export const RESERVED_OKABE_NAME_HINT = '如需使用冈部身份，请选择 okabe 模式。';
+export const RESERVED_OKABE_NAME_HINT = '如需使用冈部身份，请切换到「冈部」模式。';
 export const SELF_NAME_TOO_LONG_HINT = `称呼最多 ${SELF_NAME_MAX_CODEPOINTS} 个字符。`;
 export const SELF_NAME_INVALID_CHARS_HINT =
   "称呼只能包含字母、数字、空格及 - ' · ・ . 分隔符。";
@@ -577,11 +578,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </label>
                 </div>
                 <p className="setting-field-hint" data-testid="identity-memory-scope-hint">
-                  「冈部」与「自己」的对话记录、长期记忆与关系状态完全隔离、互不合并；切换回原身份模式时会恢复该身份原有记忆。更改仅对之后新建的对话生效，不影响当前或已有历史对话。
+                  两种身份的记忆相互独立，更改仅对新建会话生效。
                 </p>
               </div>
               <div className="setting-field field-full" data-testid="self-name-settings">
-                <label htmlFor="self-name-input">self 模式称呼</label>
+                <label htmlFor="self-name-input">「自己」模式下的称呼</label>
                 <input
                   id="self-name-input"
                   data-testid="self-name-input"
@@ -1068,6 +1069,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="salieri-input"
                   placeholder="http://127.0.0.1:9880"
                 />
+                <p className="setting-field-hint" data-testid="tts-setup-hint">
+                  语音合成需另行准备本机 GPT-SoVITS 服务、模型权重与参考录音。
+                  <br />
+                  未配置时照常显示文字与字幕；准备步骤见{' '}
+                  <button
+                    type="button"
+                    className="ws2-m-link"
+                    onClick={() => { void openExternal(VOICE_GUIDE_URL).catch(() => undefined); }}
+                  >
+                    README 语音（可选）说明 ↗
+                  </button>
+                </p>
               </div>
             </section>
             )}

@@ -205,7 +205,7 @@ export function WorldlinePanel({ worldline, busy, onShift, ledger = {} }: {
       </div>
       {/* how far apart the two readings are, dimensioned between the cards as a drawing gives a size */}
       <div className={`ws2-wl-dim${aiming ? ' is-aimed' : ''}`} aria-hidden="true"><span className="d">Δ {delta}</span></div>
-      <p className="ws2-m-note">两条世界线各自保存会话、草稿与记忆，互不相通。目标线就绪后才算切换完成。</p>
+      <p className="ws2-m-note">两条世界线的会话与记忆各自独立。</p>
     </div>
   );
 }

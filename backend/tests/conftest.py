@@ -4,6 +4,7 @@ import math
 import os
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -269,6 +270,50 @@ def forbid_external_http():
         mp.setattr(httpx.AsyncHTTPTransport, "handle_async_request", guard_async)
         mp.setattr(httpx.HTTPTransport, "handle_request", guard_sync)
         mp.setattr(http.client.HTTPConnection, "connect", guard_connect)
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def reuse_default_httpx_ssl_context():
+    """Reuse httpx's default certifi SSLContext across the test session.
+
+    On Windows Python 3.11.9 (OpenSSL 3.0.13), parsing certifi's CA bundle
+    takes ~160-200 ms per httpx transport, and app.main.lifespan builds two
+    AsyncClients on every TestClient startup. Only the default verify=True,
+    cert=None path (without SSL_CERT_FILE/SSL_CERT_DIR overrides) is cached;
+    custom SSL arguments still delegate to httpx's original create_ssl_context.
+    """
+    import httpx._config as httpx_config
+    import httpx._transports.default as httpx_default_transport
+
+    original = httpx_config.create_ssl_context
+    lock = threading.Lock()
+    cached_default = None
+
+    def cached_create_ssl_context(verify=True, cert=None, trust_env=True):
+        nonlocal cached_default
+        if (
+            verify is True
+            and cert is None
+            and (
+                not trust_env
+                or (
+                    not os.environ.get("SSL_CERT_FILE")
+                    and not os.environ.get("SSL_CERT_DIR")
+                )
+            )
+        ):
+            if cached_default is None:
+                with lock:
+                    if cached_default is None:
+                        cached_default = original(verify=True, cert=None, trust_env=False)
+            return cached_default
+        return original(verify=verify, cert=cert, trust_env=trust_env)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(httpx, "create_ssl_context", cached_create_ssl_context)
+        mp.setattr(httpx_config, "create_ssl_context", cached_create_ssl_context)
+        mp.setattr(httpx_default_transport, "create_ssl_context", cached_create_ssl_context)
         yield
 
 

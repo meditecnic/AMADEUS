@@ -2642,13 +2642,14 @@ mod tests {
         )
         .unwrap();
 
+        let app_version = env!("CARGO_PKG_VERSION");
         let diag = collect_startup_diagnostics(
             &root,
-            "0.1.0",
+            app_version,
             Some("stdout EOF before READY"),
             &[live_token],
         );
-        assert_eq!(diag.app_version, "0.1.0");
+        assert_eq!(diag.app_version, app_version);
         assert_eq!(
             diag.log_dir,
             redact_sensitive(&logs.to_string_lossy(), &[live_token])
@@ -2670,7 +2671,7 @@ mod tests {
 
         let home_diag = collect_startup_diagnostics(
             Path::new("/home/alice_ci/amadeus-nonexistent"),
-            "0.1.0",
+            app_version,
             None,
             &[],
         );
