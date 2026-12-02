@@ -93,10 +93,10 @@
     "file": "OpenSSL-LICENSE.txt",
     "category": "cpython-native",
     "name": "OpenSSL",
-    "version": "3.0.13",
+    "version": "3.5.9",
     "license": "Apache-2.0",
-    "url": "https://raw.githubusercontent.com/openssl/openssl/openssl-3.0.13/LICENSE.txt",
-    "ref": "openssl-3.0.13",
+    "url": "https://raw.githubusercontent.com/openssl/openssl/openssl-3.5.9/LICENSE.txt",
+    "ref": "openssl-3.5.9",
     "sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a"
   },
   {
@@ -110,24 +110,44 @@
     "sha256": "bcb02973ef6e87ea73d331b3a80df7748407f17efdb784b61b47e0e610d3bb5c"
   },
   {
-    "file": "zlib-LICENSE",
+    "file": "zlib-ng-LICENSE.md",
     "category": "cpython-native",
-    "name": "zlib",
-    "version": "1.3.1",
+    "name": "zlib-ng",
+    "version": "2.2.4",
     "license": "Zlib",
-    "url": "https://raw.githubusercontent.com/madler/zlib/v1.3.1/LICENSE",
-    "ref": "v1.3.1",
-    "sha256": "845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243"
+    "url": "https://raw.githubusercontent.com/zlib-ng/zlib-ng/2.2.4/LICENSE.md",
+    "ref": "2.2.4",
+    "sha256": "6c9f0d975b41afaa34d22f55bb8986ce69e5cb7ad327cb2b28820cd425edf5ee"
   },
   {
     "file": "SQLite-LICENSE.md",
     "category": "cpython-native",
     "name": "SQLite",
-    "version": "3.45.1",
+    "version": "3.50.4",
     "license": "Public domain",
-    "url": "https://raw.githubusercontent.com/sqlite/sqlite/version-3.45.1/LICENSE.md",
-    "ref": "version-3.45.1",
-    "sha256": "9c6479123f32a1ed50d9a0af203dfe8972e65035b0cdeef436b5f8d0924517fe"
+    "url": "https://raw.githubusercontent.com/sqlite/sqlite/version-3.50.4/LICENSE.md",
+    "ref": "version-3.50.4",
+    "sha256": "a7a58d6022c090c528e3167026167b3141d682efc6a3c188b473ba59f1788fc7"
+  },
+  {
+    "file": "mpdecimal-COPYRIGHT.txt",
+    "category": "cpython-native",
+    "name": "mpdecimal",
+    "version": "4.0.0",
+    "license": "BSD-2-Clause",
+    "url": "https://raw.githubusercontent.com/python/cpython-source-deps/mpdecimal-4.0.0/COPYRIGHT.txt",
+    "ref": "mpdecimal-4.0.0",
+    "sha256": "2713324211652ce4a60e6e21e54f9dc3004299e591b0933a352f1a89c5fb53c2"
+  },
+  {
+    "file": "zstd-LICENSE",
+    "category": "cpython-native",
+    "name": "Zstandard",
+    "version": "1.5.7",
+    "license": "BSD-3-Clause",
+    "url": "https://raw.githubusercontent.com/facebook/zstd/v1.5.7/LICENSE",
+    "ref": "v1.5.7",
+    "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8"
   },
   {
     "file": "alloc-stdlib-LICENSE",

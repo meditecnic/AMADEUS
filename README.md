@@ -102,18 +102,18 @@ mock 只在开发服务器里生效，打生产包的时候会被剔除。登录
 
 ### 2. 接模型真聊（真实后端）
 
-想真聊的话，还需要 **Python 3.11** 和一个大模型服务的 API 密钥。开始之前先把上面那个 mock 开发服务器停掉。
+想真聊的话，还需要 **Python 3.14** 和一个大模型服务的 API 密钥。开始之前先把上面那个 mock 开发服务器停掉。
 
 Windows 上先把这两样装好：
 
 1. **Visual C++ 2015–2022 运行库 (x64)**（[`vc_redist.x64.exe`](https://aka.ms/vs/17/release/vc_redist.x64.exe)）。这东西很坑：缺了它的时候装依赖、起后端都不会报错，偏偏等到第一次写记忆加载 `torch` 才抛 `WinError 1114`，特别难查。
-2. **Python 3.11**（[3.11.9](https://www.python.org/downloads/release/python-3119/)，python.org 上最后一个带 Windows 安装包的 3.11 版本）。
+2. **Python 3.14**（[3.14.10](https://www.python.org/downloads/release/python-31410/) 的官方 Windows x64 安装包）。
 
 建虚拟环境、装依赖（只用做这一次）：
 
 ```powershell
 cd backend
-py -3.11 -m venv .venv
+py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 cd ..
 ```
@@ -261,16 +261,16 @@ Open http://localhost:1420/?scenario=streaming and wait for USER ID to finish ty
 
 #### Real backend
 
-You also need **Python 3.11** and an API key for a model provider. Stop the mock dev server first. On Windows, install first:
+You also need **Python 3.14** and an API key for a model provider. Stop the mock dev server first. On Windows, install first:
 
 1. **Visual C++ 2015–2022 Redistributable (x64)** ([`vc_redist.x64.exe`](https://aka.ms/vs/17/release/vc_redist.x64.exe)). Without it, installs and startup succeed, but the first memory write fails with `WinError 1114` when `torch` loads.
-2. **Python 3.11** ([3.11.9](https://www.python.org/downloads/release/python-3119/), the last 3.11 release with Windows installers on python.org).
+2. **Python 3.14** (the official [3.14.10 Windows x64 installer](https://www.python.org/downloads/release/python-31410/)).
 
 Create the virtual environment once:
 
 ```powershell
 cd backend
-py -3.11 -m venv .venv
+py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 cd ..
 ```
