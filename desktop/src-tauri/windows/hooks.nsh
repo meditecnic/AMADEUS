@@ -4,19 +4,15 @@
 !include /CHARSET=UTF8 "${__FILEDIR__}\data-location.nsh"
 !include /CHARSET=UTF8 "${__FILEDIR__}\stale-cleanup.nsh"
 
-; Data-location checks may abort, so they run before the old program files are moved aside.
-!macro NSIS_HOOK_PREINSTALL
-  !insertmacro AMADEUS_DATA_LOCATION_PREINSTALL
-  !insertmacro AMADEUS_MOVE_OLD_RESOURCES_ASIDE
-!macroend
-
-; Every new file is in place here. The old files are deleted before the data-location step,
-; which may abort: from this point a failed install must keep the new files, not roll back.
+; Last step of the install: every new file is in place and the data-location step is done. An
+; install that fails, is cancelled or stops before here leaves old files as Tauri alone would.
 !macro NSIS_HOOK_POSTINSTALL
-  !insertmacro AMADEUS_REMOVE_OLD_RESOURCES
   !insertmacro AMADEUS_DATA_LOCATION_POSTINSTALL
+  !insertmacro AMADEUS_STALE_FILES
 !macroend
 
-!macro NSIS_HOOK_PREUNINSTALL
-  !insertmacro AMADEUS_REMOVE_INSTALLED_RESOURCES
+; Tauri has deleted its own files and tried to remove its directories by now.
+!macro NSIS_HOOK_POSTUNINSTALL
+  !insertmacro AMADEUS_STALE_FILES
+  RMDir "$INSTDIR"
 !macroend

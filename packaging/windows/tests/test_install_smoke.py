@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path, PureWindowsPath
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -122,110 +123,83 @@ class InstallSmokeLogicTests(unittest.TestCase):
                 self.assertEqual(result["exit_code"], 0)
                 self.assertGreaterEqual(result["seconds"], 0)
 
-    def test_stale_file_upgrade_probe_needs_abort_restore_cleanup_and_no_link_following(self):
-        def fake_installer(install: Path, cleans: bool, aborts_while_open: bool, follows_links: bool):
-            calls = []
+    def test_old_release_file_probes_need_listed_deletion_and_nothing_else(self):
+        released = {name.casefold(): name for name in (
+            "desktop.exe", "uninstall.exe", "backend/amadeus-backend.exe", "licenses/LICENSE",
+            "backend/_internal/python311.dll", "backend/_internal/curl_cffi/_wrapper.pyd", "licenses/old/LICENSE.txt")}
+        program = ("desktop.exe", "uninstall.exe", "backend/amadeus-backend.exe", "licenses/LICENSE")
 
-            def run(command, **_):
-                calls.append(command)
-                if len(calls) == 1:  # The probe holds an old file open during the first run.
-                    return subprocess.CompletedProcess(command, 2 if aborts_while_open else 0)
-                if follows_links:
-                    for link in smoke.STALE_LINKS:
-                        for path in (install / link).iterdir():
-                            path.unlink()
-                if cleans:
-                    # Remove the links themselves first: on Windows, rglob walks into a junction
-                    # (it is not is_symlink() there) and would delete the outside sentinel.
-                    for link in smoke.STALE_LINKS:
-                        (install / link).rmdir() if os.name == "nt" else (install / link).unlink()
-                    for name in ("backend", "licenses"):
-                        for path in sorted((install / name).rglob("*"), reverse=True):
-                            path.unlink() if path.is_file() or path.is_symlink() else path.rmdir()
-                (install / "backend").mkdir(exist_ok=True)
-                (install / "backend/amadeus-backend.exe").write_bytes(b"new")
-                (install / "licenses").mkdir(exist_ok=True)
-                (install / "licenses/LICENSE").write_bytes(b"new")
-                return subprocess.CompletedProcess(command, 0)
+        def remove_listed(install: Path, names) -> None:
+            """As the installer does: delete listed files, then empty directories, never recursively."""
+            for name in names:
+                if (install / name).is_file():
+                    (install / name).unlink()
+            for name, kind in sorted(smoke.tree(install).items(), key=lambda row: -row[0].count("/")):
+                if kind == "dir" and not any((install / name).iterdir()):
+                    (install / name).rmdir()
 
-            return run
-
-        def copy_error(install: Path, exit_code: int, restores: bool):
-            def run(*_):
-                if not restores:
-                    (install / "backend/amadeus-backend.exe").unlink()
-                return exit_code
+        def installer(install: Path, behaviour: str):
+            def run(command, label, *_):
+                if label.startswith("upgrade") and behaviour in ("clean", "recursive"):
+                    remove_listed(install, [name for name in released.values() if name not in program])
+                    if behaviour == "recursive":  # As if a directory holding old files were deleted whole.
+                        shutil.rmtree(install / "backend/_internal")
+                elif label == "uninstall":
+                    keep = {"backend/amadeus-backend.exe"} if behaviour == "keeps-program" else set()
+                    remove_listed(install, set(released.values()) - keep)
+                return {"exit_code": 0}
 
             return run
 
-        good = dict(cleans=True, aborts=True, follows=False, copy_exit=2, restores=True)
-        cases = (
-            (good, None),
-            ({**good, "cleans": False}, "left old program files"),
-            ({**good, "aborts": False}, "went ahead while an old backend file was still open"),
-            ({**good, "follows": True}, "deleted a file outside the installation through a junction"),
-            ({**good, "copy_exit": 0}, "reported success although desktop.exe could not be written"),
-            ({**good, "restores": False}, "did not restore the old installation"),
-        )
-        for case, failure in cases:
-            with self.subTest(**case), tempfile.TemporaryDirectory() as temp:
+        cases = (("clean", None), ("none", "upgrade left files of earlier releases"),
+                 ("recursive", "upgrade changed or removed files no release installs"),
+                 ("keeps-program", "Uninstall left program files"))
+        for behaviour, failure in cases:
+            with self.subTest(behaviour=behaviour), tempfile.TemporaryDirectory() as temp:
                 install, root = Path(temp) / "Amadeus", Path(temp) / "evidence"
-                (install / "backend").mkdir(parents=True)
-                (install / "backend/amadeus-backend.exe").write_bytes(b"old")
+                outside = root / "outside-install"
+                for name in program:
+                    (install / name).parent.mkdir(parents=True, exist_ok=True)
+                    (install / name).write_bytes(b"new")
                 root.mkdir()
-                installer = fake_installer(install, case["cleans"], case["aborts"], case["follows"])
-                with patch.object(smoke.subprocess, "run", side_effect=installer), \
-                        patch.object(smoke, "upgrade_with_copy_error",
-                                     copy_error(install, case["copy_exit"], case["restores"])), \
+                with patch.object(smoke, "released_files", return_value=released), \
+                        patch.object(smoke, "command_step", side_effect=installer(install, behaviour)), \
+                        patch.object(smoke, "registration", return_value=None), \
+                        patch.object(smoke, "process_snapshot", return_value={}), \
                         contextlib.redirect_stdout(io.StringIO()):
+                    upgrade = (lambda: smoke.upgrade_over_old_files(Path("setup.exe"), install, root, {}, outside))
+                    if failure and failure.startswith("upgrade"):
+                        with self.assertRaisesRegex(RuntimeError, failure):
+                            upgrade()
+                        continue
+                    if behaviour == "keeps-program":
+                        smoke.plant_user_files(install, outside)
+                    else:
+                        result = upgrade()
+                        self.assertEqual(result["upgrade-update"]["old_paths"], 5)  # Three files, two directories.
                     if failure:
                         with self.assertRaisesRegex(RuntimeError, failure):
-                            smoke.upgrade_over_stale_files(Path("setup.exe"), install, root, {})
-                    else:
-                        result = smoke.upgrade_over_stale_files(Path("setup.exe"), install, root, {})
-                        self.assertEqual(result["removed"], len(smoke.STALE_PROGRAM_FILES))
-                        self.assertEqual(result["aborted_while_open_exit_code"], 2)
-                        self.assertEqual(result["copy_error_exit_code"], 2)
-                        self.assertEqual((root / "outside-install/sentinel.txt").read_bytes(), smoke.SENTINEL)
+                            smoke.uninstall_over_old_files(install, root, {}, outside)
+                        continue
+                    smoke.uninstall_over_old_files(install, root, {}, outside)
+                    self.assertFalse(install.exists())
+                    self.assertEqual((outside / "sentinel.txt").read_bytes(), smoke.SENTINEL)
 
-    def test_uninstall_probe_needs_stop_while_open_and_foreign_files_kept(self):
-        for held_exit, failure in ((2, None), (0, "reported success although an open file")):
-            with self.subTest(held_exit=held_exit), tempfile.TemporaryDirectory() as temp:
-                install, root = Path(temp) / "Amadeus", Path(temp) / "evidence"
-                install.mkdir()
-                root.mkdir()
-                for name in ("desktop.exe", "uninstall.exe"):
-                    (install / name).write_bytes(b"app")
-                done = subprocess.CompletedProcess([], held_exit)
-                with patch.object(smoke.subprocess, "run", return_value=done), \
-                        patch.object(smoke, "registration", return_value={"location": str(install)}), \
-                        patch.object(smoke, "command_step", return_value={"exit_code": 0}), \
-                        contextlib.redirect_stdout(io.StringIO()):
-                    if failure:
-                        with self.assertRaisesRegex(RuntimeError, failure):
-                            smoke.uninstall_over_stale_files(install, root, {})
-                    else:
-                        self.assertEqual(smoke.uninstall_over_stale_files(install, root, {})["held_exit_code"], 2)
+    def test_tree_lists_links_without_entering_them(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root, outside = Path(temp) / "root", Path(temp) / "outside"
+            (root / "a").mkdir(parents=True)
+            outside.mkdir()
+            (outside / "secret.txt").write_bytes(b"x")
+            (root / "a/file.txt").write_bytes(b"x")
+            smoke.make_junction(root / "a/link", outside)
+            self.assertEqual(smoke.tree(root), {"a": "dir", "a/file.txt": "file", "a/link": "link"})
 
-        for removes, failure in ((False, None), (True, "removed files that were not Amadeus program files")):
-            with self.subTest(removes=removes), tempfile.TemporaryDirectory() as temp:
-                install = Path(temp) / "Amadeus"
-
-                def install_step(*_):
-                    if removes:
-                        (install / "backend/notes.txt").unlink()
-                    return {"exit_code": 0}
-
-                with patch.object(smoke, "recorded_install_location", return_value=str(install)), \
-                        patch.object(smoke, "registration", return_value={"location": str(install)}), \
-                        patch.object(smoke, "command_step", side_effect=install_step), \
-                        contextlib.redirect_stdout(io.StringIO()):
-                    if failure:
-                        with self.assertRaisesRegex(RuntimeError, failure):
-                            smoke.reinstall_over_foreign_directory(Path("setup.exe"), install, Path(temp), {})
-                    else:
-                        result = smoke.reinstall_over_foreign_directory(Path("setup.exe"), install, Path(temp), {})
-                        self.assertEqual(result["kept"], 2)
+    def test_probe_names_are_in_no_release_list(self):
+        listed = smoke.released_files()
+        self.assertIn("backend/_internal/python311.dll", listed)
+        for name in (*smoke.USER_FILES, *smoke.USER_LINKS):
+            self.assertNotIn(name.casefold(), listed)
 
     def test_timeout_has_stage_specific_diagnostic(self):
         ticks = Mock()
