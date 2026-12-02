@@ -1,0 +1,183 @@
+name: Windows drill 449 (PR 135 rework 2, one-off)
+
+on:
+  push:
+    branches: [claude/449-drill-135-rework2]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build-installer:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      RELEASE_TAG: ''
+      JINA_REVISION: ac5d898c8d382b17167c33e5c8af644a3519b47d
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14.10'
+          architecture: x64
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+      - name: Prepare build tools
+        run: |
+          "BUILD_WORK=$env:RUNNER_TEMP/amadeus-build" >> $env:GITHUB_ENV
+          "RELEASE_DIR=$env:RUNNER_TEMP/amadeus-release" >> $env:GITHUB_ENV
+          python -m pip install huggingface_hub==2.4.0 pytest==9.2.0 ruff==0.17.2 pefile==2024.8.26 websocket-client==1.9.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup show active-toolchain
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -c "import sys; sys.path.insert(0, 'packaging/windows'); from build_installer import visual_studio; from bundle_support import sanitized_build_environment; print(visual_studio(sanitized_build_environment())['redist'])" | Select-Object -Last 1 | ForEach-Object { "VC_REDIST=$_" >> $env:GITHUB_ENV }
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/jina-snapshot/${{ env.JINA_REVISION }}
+          key: jina-${{ runner.os }}-${{ env.JINA_REVISION }}
+      - name: Download pinned Jina snapshot
+        run: hf download jinaai/jina-embeddings-v5-text-nano-retrieval onnx/model.onnx onnx/model.onnx_data tokenizer.json README.md --revision $env:JINA_REVISION --local-dir "$env:RUNNER_TEMP/jina-snapshot/$env:JINA_REVISION"
+      - name: Build combined Python 3.14 + PR 135 rework 2 installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ''
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: python packaging/windows/build_installer.py --work-dir $env:BUILD_WORK --embedding-source "$env:RUNNER_TEMP/jina-snapshot/$env:JINA_REVISION" --vc-redist $env:VC_REDIST
+      - name: Old-release list the build compiled in
+        run: |
+          $hits = @(Get-ChildItem $env:BUILD_WORK -Recurse -Filter tauri-build.log | Select-String 'AMADEUS_STALE_FILES')
+          if ($hits.Count -lt 1) { throw 'makensis did not run stale_files.py' }
+          $hits | ForEach-Object { $_.Line }
+      - name: Compiled NSIS hook tests with Tauri's makensis
+        run: |
+          python -m pytest -q -rs packaging/windows/tests/test_nsis_data_location.py 2>&1 | Tee-Object "$env:RUNNER_TEMP/nsis-tests.log"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (Select-String -Path "$env:RUNNER_TEMP/nsis-tests.log" -Pattern 'skipped' -Quiet) { throw 'Compiled NSIS tests were skipped' }
+      - name: Collect drill installer artifact
+        run: python packaging/windows/release_artifacts.py collect --work-dir $env:BUILD_WORK --output $env:RELEASE_DIR
+      - name: Recompile installer.nsi with deliberately broken hooks
+        run: |
+          $name = (Get-ChildItem $env:RELEASE_DIR -Filter '*_x64-setup.exe')[0].Name
+          python packaging/windows/drill_449_variants.py --work-dir $env:BUILD_WORK --output "$env:RUNNER_TEMP/variants" --installer-name $name
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory "$env:RUNNER_TEMP/variants/tauri" | Out-Null
+          Copy-Item "$env:RELEASE_DIR/$name" "$env:RUNNER_TEMP/variants/tauri/$name"
+          Get-ChildItem "$env:RUNNER_TEMP/variants" -Recurse -Filter *.exe | ForEach-Object { "$($_.Directory.Name) $((Get-FileHash $_.FullName).Hash)" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: drill-449-installers
+          path: ${{ runner.temp }}/variants/
+          if-no-files-found: error
+
+  install-smoke:
+    needs: build-installer
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [tauri, control, break-manifest, break-recursive]
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14.10'
+          architecture: x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: drill-449-installers
+          path: ${{ runner.temp }}/variants
+      - name: Install smoke (${{ matrix.variant }})
+        run: |
+          python -m pip install websocket-client==1.9.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $installer = @(Get-ChildItem "$env:RUNNER_TEMP/variants/${{ matrix.variant }}" -Filter '*_x64-setup.exe')[0]
+          python packaging/windows/install_smoke.py --installer $installer.FullName --evidence-dir "$env:RUNNER_TEMP/install-smoke-evidence" 2>&1 | Tee-Object "$env:RUNNER_TEMP/install-smoke-console.log"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: drill-449-install-smoke-${{ matrix.variant }}
+          path: |
+            ${{ runner.temp }}/install-smoke-evidence/*
+            ${{ runner.temp }}/install-smoke-console.log
+          if-no-files-found: warn
+
+  upgrade-drill:
+    needs: build-installer
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {variant: tauri, mode: silent}
+          - {variant: tauri, mode: update}
+          - {variant: break-manifest, mode: silent}
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      OLD_RELEASE_TAG: v0.1.0
+      OLD_INSTALLER_NAME: Amadeus_0.1.0_x64-setup.exe
+      OLD_INSTALLER_SHA256: '718503cb05ba4ffe720104b161fd1a08dcbfa8597ddc9837cb018135e4655419'
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Download and verify v0.1.0 release installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/drill-old" -Force | Out-Null
+          gh release download $env:OLD_RELEASE_TAG -R $env:GITHUB_REPOSITORY -p $env:OLD_INSTALLER_NAME -D "$env:RUNNER_TEMP/drill-old"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $oldPath = Join-Path "$env:RUNNER_TEMP/drill-old" $env:OLD_INSTALLER_NAME
+          $actualHash = (Get-FileHash -Algorithm SHA256 -Path $oldPath).Hash.ToLowerInvariant()
+          if ($actualHash -ne $env:OLD_INSTALLER_SHA256) {
+            throw "v0.1.0 installer SHA-256 mismatch: expected $env:OLD_INSTALLER_SHA256, got $actualHash"
+          }
+          Write-Output "OLD_SOURCE tag=$env:OLD_RELEASE_TAG sha256=$actualHash"
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14.10'
+          architecture: x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: drill-449-installers
+          path: ${{ runner.temp }}/variants
+      - name: Install drill dependencies
+        run: |
+          python -m pip install websocket-client==1.9.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Run v0.1.0 upgrade drill (${{ matrix.variant }}, ${{ matrix.mode }})
+        run: |
+          $old = @(Get-ChildItem "$env:RUNNER_TEMP/drill-old" -Filter '*_x64-setup.exe')
+          if ($old.Count -ne 1) { throw "Expected one v0.1.0 installer, found $($old.Count)" }
+          $target = @(Get-ChildItem "$env:RUNNER_TEMP/variants/${{ matrix.variant }}" -Filter '*_x64-setup.exe')
+          if ($target.Count -ne 1) { throw "Expected one target installer, found $($target.Count)" }
+          python packaging/windows/upgrade_drill_449.py --old $old[0].FullName --target $target[0].FullName --mode ${{ matrix.mode }} --evidence "$env:RUNNER_TEMP/drill-evidence" 2>&1 | Tee-Object "$env:RUNNER_TEMP/drill-console.log"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: drill-449-upgrade-${{ matrix.variant }}-${{ matrix.mode }}
+          path: |
+            ${{ runner.temp }}/drill-evidence/**
+            ${{ runner.temp }}/drill-console.log
+          if-no-files-found: warn
