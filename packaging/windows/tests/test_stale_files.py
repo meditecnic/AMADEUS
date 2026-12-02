@@ -52,6 +52,8 @@ class StaleFilesTests(unittest.TestCase):
             "licenses/a$b.txt"})
         with self.assertRaisesRegex(ValueError, "MAINBINARYNAME"):
             stale_files.installed_files(NSI.replace("!define MAINBINARYNAME", "; "))
+        with self.assertRaisesRegex(ValueError, "no File /a /oname resources"):
+            stale_files.installed_files(NSI.replace("File /a", "File"))
 
     def test_only_files_this_installer_does_not_install_are_listed(self):
         with tempfile.TemporaryDirectory() as temp:

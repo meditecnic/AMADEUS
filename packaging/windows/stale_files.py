@@ -37,6 +37,8 @@ def installed_files(nsi: str) -> set[str]:
         raise ValueError("installer.nsi does not define MAINBINARYNAME once")
     # Tauri escapes $ and ` for NSIS in the /oname value.
     names = [name.replace("$\\`", "`").replace("$$", "$").replace("\\", "/") for name in RESOURCE.findall(nsi)]
+    if not names:  # Otherwise every listed file, including the ones just installed, would be deleted.
+        raise ValueError("installer.nsi installs no File /a /oname resources; has Tauri's template changed?")
     return {name.casefold() for name in (*names, main[0] + ".exe", "uninstall.exe")}
 
 
