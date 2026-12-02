@@ -185,6 +185,10 @@ export type MemoryReadingProps = {
   onOpenArchiveTopic: (topicId: string) => void;
   /** A month or a cell: the archive shows only these records, named `label` in its filter bar. */
   onOpenArchiveWithin: (ids: readonly string[], label: string, topicId: string | null) => void;
+  /** Closed already: this is the drawer on its way out, showing what it last showed, and it takes no input. */
+  leaving?: boolean;
+  /** The way out has played. */
+  onExited?: () => void;
 };
 
 export function MemoryReading(props: MemoryReadingProps) {
@@ -279,7 +283,10 @@ export function MemoryReading(props: MemoryReadingProps) {
   }
 
   return (
-    <aside className="m-reading" data-testid="reading-dom" aria-label="阅读面" aria-live="polite">
+    <aside className={`m-reading${props.leaving ? ' leaving' : ''}`} data-testid={props.leaving ? undefined : 'reading-dom'}
+      aria-label={props.leaving ? undefined : '阅读面'} aria-live={props.leaving ? undefined : 'polite'} aria-hidden={props.leaving || undefined}
+      inert={props.leaving} data-reduced-fade={props.leaving ? 'out' : 'in'}
+      onAnimationEnd={(event) => { if (props.leaving && event.target === event.currentTarget) props.onExited?.(); }}>
       <button type="button" className="r-x" aria-label="关闭阅读" onClick={props.onClose}>×</button>
       <div className="r-body" key={key} ref={bodyRef}>{content}</div>
     </aside>

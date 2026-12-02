@@ -113,7 +113,7 @@ describe('MemoryCone', () => {
     const { rerender } = render(<MemoryCone {...p} />);
     const star = model.stars[3];
     rerender(<MemoryCone {...p} selection={{ kind: 'star', id: star.id }} focusTopic="t1" marks={[star.id]} />);
-    expect(latest().handle.setView).toHaveBeenLastCalledWith({ selection: { kind: 'star', id: star.id }, focusTopic: 't1', marks: [star.id], reducedMotion: false });
+    expect(latest().handle.setView).toHaveBeenLastCalledWith({ selection: { kind: 'star', id: star.id }, focusTopic: 't1', marks: [star.id], reducedMotion: false, hidden: false });
   });
 
   it('forwards the renderer\'s clicks and lost contexts', () => {
@@ -161,7 +161,7 @@ describe('MemoryCone', () => {
     expect(screen.getByTestId('cone-fig')).toHaveTextContent(`FIG. 1 — 自 ${ymd(model.origin!)} 起 · 圆盘是今天 · 往下每圈早一个月`);
     cleanup();
     render(<MemoryCone {...props({ model: modelOf(2000) })} />);
-    expect(screen.getByTestId('cone-legend')).toHaveTextContent('一根刻线 = 一条收起来的记忆，横跨它那个月');
+    expect(screen.getByTestId('cone-legend')).toHaveTextContent('一根刻线 = 收起的一条');
   });
 
   it('lowers the pixel ratio after one slow window and gives way to the plate after the second', () => {

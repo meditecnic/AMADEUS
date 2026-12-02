@@ -32,16 +32,46 @@
 
 .m-grid, .m-vignette, .m-frame { position: absolute; pointer-events: none; }
 .m-grid { inset: 0; background:
-  linear-gradient(90deg, rgba(var(--m-ink-rgb), .05) 1px, transparent 1px) 0 0 / 80px 80px,
-  linear-gradient(rgba(var(--m-ink-rgb), .05) 1px, transparent 1px) 0 0 / 80px 80px,
-  linear-gradient(90deg, rgba(var(--m-ink-rgb), .022) 1px, transparent 1px) 0 0 / 16px 16px,
-  linear-gradient(rgba(var(--m-ink-rgb), .022) 1px, transparent 1px) 0 0 / 16px 16px; }
+  linear-gradient(90deg, rgba(200, 206, 210, .04) 1px, transparent 1px) 0 0 / 40px 40px,
+  linear-gradient(rgba(200, 206, 210, .04) 1px, transparent 1px) 0 0 / 40px 40px; }
 .memory-space[data-worldline="beta"] .m-grid { background:
-  radial-gradient(circle, rgba(var(--m-ink-rgb), .12) 1px, transparent 1.4px) 0 0 / 16px 16px,
-  linear-gradient(90deg, rgba(var(--m-ink-rgb), .035) 1px, transparent 1px) 0 0 / 80px 80px,
-  linear-gradient(rgba(var(--m-ink-rgb), .035) 1px, transparent 1px) 0 0 / 80px 80px; }
+  radial-gradient(circle, rgba(var(--m-acc-rgb), .045) 1.1px, transparent 1.5px) 0 0 / 20px 20px; }
 .m-vignette { inset: 0; z-index: 1; background: radial-gradient(ellipse 70% 72% at 38% 50%, transparent 45%, rgba(0, 0, 0, .55) 100%); }
 .m-frame { inset: 14px; z-index: 2; border: 1px solid var(--m-line); }
+/* The back of the sheet (MemoryBackdrop.tsx), in the front's line tiers (sheet.css .ds-plate): SG cold grey, β copper.
+   It sits over the vignette and under both panes; with the archive up it steps back to the margins' faintest. */
+.m-backdrop { position: absolute; inset: 0; z-index: 1; pointer-events: none; overflow: hidden; fill: none;
+  stroke: rgba(226, 232, 235, .17); stroke-width: 1; transition: opacity var(--m-xfade) var(--ease-move); }
+.m-backdrop * { vector-effect: non-scaling-stroke; }
+.m-backdrop text { stroke: none; }
+.m-backdrop .ln.strong { stroke: rgba(226, 232, 235, .3); }
+.m-backdrop .dash { stroke: rgba(226, 232, 235, .11); stroke-dasharray: 2 7; }
+.m-backdrop .cl { stroke: rgba(226, 232, 235, .07); stroke-dasharray: 34 7 5 7; }
+.m-backdrop .tk { stroke: rgba(226, 232, 235, .22); }
+.m-backdrop .tk.fine { stroke: rgba(226, 232, 235, .1); }
+.m-backdrop .curve { stroke: rgba(226, 232, 235, .14); }
+.m-backdrop .curve.faint { stroke: rgba(226, 232, 235, .08); }
+.m-backdrop .wl { stroke: rgba(226, 232, 235, .34); stroke-width: 1.2; }
+.m-backdrop .ev { fill: rgba(226, 232, 235, .5); stroke: none; }
+.m-backdrop .num { fill: rgba(226, 232, 235, .3); font-family: 'EB Garamond', Georgia, serif; font-size: 22px; letter-spacing: .04em; }
+.m-backdrop .num.small { font-size: 15px; }
+.m-backdrop .ax { fill: rgba(226, 232, 235, .34); font-family: 'EB Garamond', Georgia, serif; font-style: italic; font-size: 24px; }
+.m-backdrop .ax.small { font-size: 17px; }
+.m-backdrop .cap { fill: rgba(226, 232, 235, .3); font-family: var(--font-mono); font-size: 11.5px; letter-spacing: .24em; }
+.m-backdrop .cap.sub { fill: rgba(226, 232, 235, .22); font-size: 10.5px; letter-spacing: .26em; }
+.m-backdrop[data-worldline="beta"] { stroke: rgba(233, 150, 80, .16); }
+.m-backdrop[data-worldline="beta"] .ln.strong { stroke: rgba(233, 150, 80, .28); }
+.m-backdrop[data-worldline="beta"] :is(.dash, .tk.fine) { stroke: rgba(233, 150, 80, .1); }
+.m-backdrop[data-worldline="beta"] .cl { stroke: rgba(233, 150, 80, .08); }
+.m-backdrop[data-worldline="beta"] .tk { stroke: rgba(233, 150, 80, .2); }
+.m-backdrop[data-worldline="beta"] .curve { stroke: rgba(233, 150, 80, .2); stroke-dasharray: 1 5; }
+.m-backdrop[data-worldline="beta"] .curve.faint { stroke: rgba(233, 150, 80, .12); }
+.m-backdrop[data-worldline="beta"] .wl { stroke: rgba(240, 160, 90, .38); stroke-dasharray: 7 4 1 4; }
+.m-backdrop[data-worldline="beta"] .ev { fill: rgba(233, 150, 80, .6); }
+.m-backdrop[data-worldline="beta"] :is(.num, .ax) { fill: rgba(240, 170, 110, .32); }
+.m-backdrop[data-worldline="beta"] .cap { fill: rgba(240, 170, 110, .34); }
+.m-backdrop[data-worldline="beta"] .cap.sub { fill: rgba(240, 170, 110, .24); }
+.memory-space[data-mode="archive"] .m-backdrop { opacity: .18; }
 .m-zones { position: absolute; display: flex; font: 10px/1 var(--font-mono); letter-spacing: .1em; color: var(--m-ink3); }
 .m-zones.top, .m-zones.bottom { left: 0; right: 0; height: 14px; }
 .m-zones.top { top: 0; }
@@ -89,8 +119,20 @@
 .m-scope-menu li:hover, .m-scope-menu li:focus-visible { color: var(--m-ink); background: rgba(var(--m-ink-rgb), .06); outline: none; }
 .m-scope-menu li[aria-selected="true"] { color: var(--m-acc); }
 .m-scope-menu p { margin: 6px 14px 0; font-size: 11.5px; color: var(--m-ink3); }
+.m-scope-menu.am-popover { transform-origin: top right; animation-duration: calc(var(--dur-base) * .8); }
+.m-scope-menu.am-popover.leaving { animation-duration: calc(var(--dur-base) * .55); }
 
 .m-chart { position: absolute; inset: 0; }
+
+/* Chart and archive are both kept for the whole visit (the cone keeps its context) and cross-fade (audit T20). A pane
+   is always its own layer above the grid and vignette, so nothing in it changes stacking while it fades. */
+.memory-space { --m-xfade: var(--dur-base); }
+.m-pane { position: absolute; inset: 0; z-index: 1; }
+.m-xfade { transition: opacity var(--m-xfade) var(--ease-move), visibility 0s linear 0s; }
+.m-xfade[data-shown="false"] { opacity: 0; visibility: hidden; pointer-events: none;
+  transition: opacity var(--m-xfade) var(--ease-move), visibility 0s linear var(--m-xfade); }
+/* the archive's first showing fades in too */
+@starting-style { .m-pane[data-shown="true"] { opacity: 0; } }
 .m-ref-hint { position: absolute; top: 82px; left: 44px; z-index: 4; display: flex; align-items: center; gap: 14px; margin: 0; padding: 7px 12px; border: 1px solid var(--m-acc); background: rgba(var(--m-ink-rgb), .04); font-size: 12.5px; color: var(--m-ink); }
 .m-ref-hint button { padding: 0; border: 0; background: none; font-size: 12.5px; color: var(--m-acc); cursor: pointer; }
 .m-ref-hint button:hover { color: var(--m-ink); }
@@ -154,16 +196,11 @@
 .archive-topic-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -6px 0 0; padding: 8px 12px; border: 1px solid var(--memory-line); border-left: 2px solid var(--memory-accent); background: rgba(var(--memory-ink), .04); color: var(--memory-text); font-size: 12.5px; line-height: 1.55; }
 .archive-topic-notice.is-error { border-left-color: var(--m-err); color: var(--memory-danger, var(--m-err)); }
 .archive-topic-notice button { flex: 0 0 auto; min-height: 24px; padding: 2px 8px; font-size: 11px; color: var(--memory-muted); }
-.archive-diary-list-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
-.archive-diary-list-head h3 { margin: 0; }
-.archive-diary-whisper { margin: 0; color: var(--memory-faint); font-size: 11.5px; }
 .archive-row-kind.is-diary { color: var(--m-her); }
 .archive-lists button[data-testid="archive-row"][data-kind="diary"][data-selected="true"] { box-shadow: inset 2px 0 var(--m-her); }
-.archive-diaries-empty { margin: 14px 0 0; color: var(--memory-muted); font-size: 13px; line-height: 1.75; }
 .archive-diary-total { margin: 12px 0 0; color: var(--memory-faint); font-size: 11px; }
 .archive-detail[data-reading-kind="diary"] { padding: 20px 28px; border-top-color: var(--m-her); }
 .archive-detail-kind.is-diary { margin-bottom: 6px; color: var(--m-her); }
-.archive-diary-aside { margin: 0 0 4px; color: var(--memory-faint); font-size: 12px; letter-spacing: .04em; }
 .archive-diary-meta { margin: 0 0 12px; color: var(--memory-muted); font-size: 12px; }
 .archive-diary-sheet { display: flex; flex-direction: column; gap: 12px; margin: 2px 0 8px; padding: 2px 0 2px 16px; border-left: 1px solid color-mix(in srgb, var(--m-her) 48%, transparent); }
 .archive-diary-ja { margin: 0; color: var(--m-ink); font-family: 'Noto Serif JP', 'Noto Serif SC', serif; font-size: 16px; line-height: 1.82; letter-spacing: .03em; white-space: pre-wrap; }
@@ -171,11 +208,8 @@
 .archive-diary-zh-label { display: block; margin-bottom: 4px; color: var(--memory-faint); font-size: 10.5px; letter-spacing: .12em; }
 .archive-diary-zh { margin: 0; color: rgba(var(--m-ink-rgb), .86); font-family: var(--m-f-body); font-size: 14px; line-height: 1.78; white-space: pre-wrap; }
 .archive-reading-page.is-diary .archive-governance { margin-top: 14px; padding-top: 12px; }
-.archive-toolbar > label:not(.archive-search) { display: inline-flex; align-items: center; gap: 6px; }
-.archive-detail-empty.is-diary::before { border-color: color-mix(in srgb, var(--m-her) 55%, transparent); }
 .archive-toolbar { padding-bottom: 12px; border-bottom: 1px solid var(--memory-line); }
 .archive-toolbar > :not(.archive-kind-tabs) { min-width: 0; }
-.archive-search input { width: min(220px, 35vw); }
 .archive-toolbar label { color: var(--memory-muted); font-size: 12px; }
 .archive-kind-tabs button[aria-selected="true"] { border-color: var(--memory-line-strong); background: var(--memory-accent-wash); color: var(--memory-text); }
 .archive-body { display: grid; grid-template-columns: minmax(250px, .92fr) minmax(340px, 1.28fr); gap: 18px; align-items: start; min-height: 0; }
@@ -209,21 +243,18 @@
 .archive-delete-confirm p, .archive-discard-confirm p { margin: 0 0 8px; color: var(--memory-muted); }
 .archive-discard-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .archive-discard-confirm p { flex-basis: 100%; }
-.archive-pending { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--memory-line); display: flex; flex-direction: column; min-height: 0; }
-.archive-pending.is-open { max-height: min(28vh, 196px); }
+.archive-pending { margin-top: auto; padding-top: 10px; border-top: 1px solid var(--memory-line); display: flex; flex-direction: column; min-height: 0; max-height: min(28vh, 196px); }
 .archive-pending-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .archive-pending-head h3 { margin: 0; }
 .archive-pending-count { color: var(--memory-accent); font-weight: 400; }
 .archive-pending-toggle { min-height: 24px; padding: 2px 9px; font-size: 11px; }
-.archive-pending-body { margin-top: 8px; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding-right: 4px; }
-.archive-pending-hint { margin: 0 0 6px; color: var(--memory-faint); font-size: 11px; line-height: 1.5; }
+.archive-pending-body { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 6px 4px 0 0; }
 .archive-pending li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 7px 0; color: var(--memory-muted); }
-.archive-disclosure { margin: 0; color: var(--memory-faint); font-size: 11px; line-height: 1.55; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .archive-view { border-radius: 0; backdrop-filter: none; box-shadow: none; }
 .archive-sources li { padding: 3px 0 3px 12px; border-left: 2px solid var(--memory-line-strong); background: none; }
 .archive-sources blockquote { font-size: 15px; line-height: 1.8; }
-.archive-view { inset: 74px 16px 16px; padding: 24px 26px 14px; gap: 18px; overflow: hidden; border: 1px solid var(--memory-line); border-top: 2px solid var(--memory-accent); background: #101719; animation: memory-terminal-open 180ms ease-out both; }
+.archive-view { inset: 74px 16px 16px; padding: 24px 26px 14px; gap: 18px; overflow: hidden; border: 1px solid var(--memory-line); border-top: 2px solid var(--memory-accent); background: #101719; }
 .memory-space[data-worldline="beta"] .archive-view { background: #17130d; }
 .archive-view > :not(.archive-body) { flex-shrink: 0; }
 .archive-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -232,7 +263,7 @@
 .archive-toolbar { gap: 12px; padding: 12px 0 14px; border-top: 1px solid var(--memory-line); }
 .archive-kind-tabs { gap: 0; border-bottom: 1px solid var(--memory-line); }
 .archive-kind-tabs button { border: 0; padding-inline: 12px; font-size: 13px; }
-.archive-kind-tabs button[aria-selected="true"] { color: var(--memory-accent); background: none; box-shadow: inset 0 -2px var(--memory-accent); }
+.archive-kind-tabs button[aria-selected="true"] { color: var(--memory-accent); background: none; }
 .archive-body { grid-template-columns: minmax(240px, .72fr) minmax(340px, 1.28fr); gap: 28px; flex: 1; overflow: auto; scrollbar-gutter: stable; }
 .archive-lists button[data-testid="archive-row"] { padding: 12px 8px; min-height: 62px; border: 0; border-bottom: 1px solid var(--memory-line); border-radius: 0; background: none; }
 .archive-lists button[data-testid="archive-row"][data-selected="true"] { border-color: var(--memory-line); background: rgba(var(--memory-ink), .09); box-shadow: inset 2px 0 var(--memory-accent); }
@@ -250,13 +281,8 @@
 .archive-sources { margin-block: 17px; }
 .archive-sources li > p { margin: 0 0 5px; }
 .archive-reading details > summary { padding: 9px 0; font-size: 12px; }
-.archive-reading-page { animation: memory-record-read 180ms ease-out both; }
 .archive-governance { gap: 10px; padding-top: 15px; margin-top: 24px; }
 .archive-detail :where(input, select, textarea) { background: rgba(var(--memory-ink), .07); color: var(--memory-text); }
-.archive-disclosure { font-size: 10px; }
-@keyframes memory-record-read { from { opacity: .35; clip-path: inset(0 0 5% 0); } to { opacity: 1; clip-path: inset(0); } }
-.memory-space[data-reduced-motion="true"] :is(.archive-view, .archive-reading-page) { animation: none; }
-.archive-reading-page, .archive-view { animation: none; }
 .memory-space[data-worldline="beta"] :is(.archive-view) { background: radial-gradient(ellipse at 0 0, var(--memory-glow), transparent 55%), var(--memory-surface); }
 .archive-sources li { background: rgba(var(--memory-ink),.035); padding: 12px 14px; border-left-color: rgba(var(--memory-ink),.45); }
 .archive-view { background: radial-gradient(ellipse at 55% 0,rgba(var(--memory-ink),.055),transparent 60%),var(--memory-surface); }
@@ -306,8 +332,55 @@
 
 /* Archive keeps its own surface for now; it sits inside the frame on the same paper. */
 .memory-space .archive-view, .memory-space[data-worldline="beta"] .archive-view {
-  inset: 92px 44px 34px; z-index: 3; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; backdrop-filter: none; animation: none;
+  inset: 92px 44px 34px; z-index: 3; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; backdrop-filter: none;
 }
+
+/* ---------- archive: toolbar, kind tabs and small parts (audit T22–T26, B02, S12) ---------- */
+/* One ink line slides under the chosen kind (T24). */
+.archive-kind-tabs { position: relative; }
+.archive-kind-tabs > button { position: relative; }
+.archive-kind-ink { position: absolute; left: 0; bottom: -1px; width: 1px; height: 2px; background: var(--memory-accent);
+  transform-origin: 0 0; pointer-events: none; transition: transform var(--dur-base) var(--ease-move); }
+.archive-kind-tabs > button::after { content: none; }
+/* A new list rises 4px into place (T24). */
+.archive-list-panel { animation: archive-list-in calc(var(--dur-base) * .9) var(--ease-enter) backwards; }
+@keyframes archive-list-in { from { opacity: 0; transform: translateY(4px); } }
+/* Filters fold away for diaries instead of vanishing (T24). */
+.archive-filters { display: grid; grid-template-rows: 1fr; flex: 1 1 auto; min-width: 0; opacity: 1;
+  transition: grid-template-rows var(--dur-base) var(--ease-move), opacity var(--dur-base) var(--ease-move); }
+.archive-filters[data-open="false"] { grid-template-rows: 0fr; opacity: 0; }
+.archive-filters-inner { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 0; overflow: hidden; margin: -3px; padding: 3px; }
+.archive-filters-inner > label:not(.archive-search) { display: inline-flex; align-items: center; gap: 7px; }
+/* Fields as everywhere else in the app: dark, square, a hairline floor with end ticks (B02). */
+.memory-space .archive-view .archive-toolbar :is(input:not([type="checkbox"]), .salieri-select-trigger) {
+  height: 32px; min-height: 32px; padding: 0 4px; border: 0; border-bottom: 1px solid var(--memory-line-strong); border-radius: 0; box-shadow: none;
+  background: linear-gradient(var(--memory-line-strong), var(--memory-line-strong)) 0 100% / 1px 6px no-repeat,
+    linear-gradient(var(--memory-line-strong), var(--memory-line-strong)) 100% 100% / 1px 6px no-repeat, rgba(0, 0, 0, .18);
+  color: var(--memory-text); font: 13px/1 var(--m-f-body); }
+.memory-space .archive-view .archive-toolbar :is(input:not([type="checkbox"]), .salieri-select-trigger):is(:focus-visible, :hover) {
+  outline: none; border-bottom-color: var(--memory-accent); }
+.memory-space .archive-view .archive-toolbar input::placeholder { color: var(--memory-faint); }
+.memory-space .archive-search input { width: min(240px, 30vw); }
+.memory-space .archive-topic-filter .salieri-select-root { min-width: 168px; }
+.memory-space .archive-topic-filter .salieri-select-caret { color: var(--memory-faint); }
+.memory-space .archive-view .archive-toolbar input[type="checkbox"] { appearance: none; width: 13px; height: 13px; min-height: 0; margin: 0; padding: 0;
+  border: 1px solid var(--memory-line-strong); border-radius: 0; background: none; cursor: pointer; }
+.memory-space .archive-view .archive-toolbar input[type="checkbox"]:checked { box-shadow: inset 0 0 0 2px var(--m-paper), inset 0 0 0 7px var(--memory-accent); }
+.memory-space .archive-view .archive-toolbar button { border-radius: 0; }
+/* Inline forms and confirmations drop in (160ms) and fade out (120ms) (T26). */
+.archive-inline { animation: amadeus-pop-in-down calc(var(--dur-base) * .8) var(--ease-enter) backwards; }
+.archive-inline.leaving { pointer-events: none; animation: amadeus-fade-out var(--dur-quick) var(--ease-exit) forwards; }
+/* Pending: one line until opened, the body unfolding on a grid row (T25, S12, C22). */
+.archive-pending-head { justify-content: flex-start; align-items: baseline; gap: 12px; }
+.archive-pending-hint { margin-right: auto; color: var(--memory-faint); font-size: 11px; }
+.archive-pending-fold { display: grid; grid-template-rows: 0fr; min-height: 0; opacity: 0;
+  transition: grid-template-rows var(--dur-base) var(--ease-move), opacity var(--dur-base) var(--ease-move); }
+.archive-pending[data-open="true"] .archive-pending-fold { grid-template-rows: 1fr; opacity: 1; }
+/* An empty reading pane is one quiet line (C18, C19). */
+.archive-detail-empty, .archive-detail-empty.is-diary { min-height: 120px; width: auto; margin: 0 auto; padding: 0; align-items: center; text-align: center; }
+.archive-detail-empty::before, .archive-detail-empty::after { content: none; }
+.archive-detail-empty p { margin: 0; max-width: none; color: var(--memory-faint); font-size: 13.5px; line-height: 1.6; }
+.archive-detail-empty > span { max-width: 30em; margin-top: 6px; }
 
 @media (min-width: 901px) {
   .archive-body:not(.is-narrow) {
@@ -363,6 +436,15 @@
 }
 .memory-space[data-reduced-motion="true"] .plate * { animation: none !important; }
 @media (prefers-reduced-motion: reduce) {
-  .memory-space *, .memory-space *::before, .memory-space *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+  .memory-space { --m-xfade: var(--dur-reduced-fade); }
+  /* everything stops, except what opted into the 120ms opacity-only fade: [data-reduced-fade] (motion.css; "transition"
+     marks the cross-fades and folds, as in the system menu) */
+  .memory-space *:not([data-reduced-fade]), .memory-space *::before, .memory-space *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
   .memory-space .m-reading .r-body { animation-duration: 120ms !important; }
+  .memory-space .m-xfade { transition-duration: var(--dur-reduced-fade), 0s !important; }
+  .memory-space :is(.archive-filters, .archive-pending-fold) { transition: opacity var(--dur-reduced-fade) ease-out !important; }
+  .memory-space .archive-kind-ink { display: none; }
+  .memory-space .archive-kind-tabs > button::after { content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--memory-accent);
+    opacity: 0; transition: opacity var(--dur-reduced-fade) ease-out !important; }
+  .memory-space .archive-kind-tabs > button[aria-selected="true"]::after { opacity: 1; }
 }

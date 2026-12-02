@@ -3,7 +3,7 @@ import { createAssetPackStore, handleAssetPack, type AssetPackRequestMeta } from
 import { createDataStore, dataUnavailable, handleData, type Reply } from './data';
 import { fixedTime, model, searchSettings } from './fixtures';
 import { createMemoryStore, handleMemory } from './memory';
-import { createProviderStore, handleProviders } from './providers';
+import { createProviderStore, handleProviders, modelsFor } from './providers';
 import { scenarios, selectScenario, type Scenario } from './scenarios';
 
 export type Frame = Record<string, unknown>;
@@ -72,6 +72,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
   const clients = new Map<string, {
     memory: ReturnType<typeof createMemoryStore>;
     conversations: Map<string, Conversation[]>;
+    selectedConversations: Map<string, string>;
     search: typeof searchSettings;
     data: ReturnType<typeof createDataStore>;
     providers: ReturnType<typeof createProviderStore>;
@@ -89,6 +90,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       current = {
         memory: createMemoryStore(scenarios[name].memory),
         conversations: new Map(),
+        selectedConversations: new Map(),
         search: structuredClone(searchSettings),
         providers: createProviderStore(),
         assetPack: createAssetPackStore(options.assetPackMovable ?? true),
@@ -312,7 +314,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     let identityMode = 'okabe';
     let authenticated = false;
     let authPending = false;
+    let selectedProviderId = 'deepseek';
     let selectedModel = model.id;
+    let selectedReasoningEffort: string | null = null;
     let closed = false;
     let generation = 0;
     const lanes = new Map<MockTurn['worldline'], MockTurn[]>();
@@ -336,13 +340,54 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       lanes.clear();
     };
     const currentRows = () => conversations(name, client, session, worldline);
+    const selectionKey = (wl: string) => JSON.stringify([session, wl]);
+    const providerRowFor = (providerId: string) => state(name, client).providers.rows.find(row => row.id === providerId);
+    const catalogEntryFor = (providerId: string, modelId: string) => {
+      if (providerId === 'deepseek') {
+        return scenario.models.find(entry => entry.id === modelId) ?? null;
+      }
+      const row = providerRowFor(providerId);
+      const catalog = Array.isArray(row?.catalog) ? row.catalog as Array<Record<string, unknown>> : [];
+      const fromCatalog = catalog.find(entry => entry.id === modelId);
+      if (fromCatalog) return fromCatalog;
+      const def = row?.default_model_capability as Record<string, unknown> | undefined;
+      if (def && def.id === modelId) return def;
+      return null;
+    };
+    const normalizeReasoningEffort = (providerId: string, modelId: string, requested: string | null): string | null => {
+      const entry = catalogEntryFor(providerId, modelId) as {
+        thinking_control?: {
+          default?: string;
+          options?: Array<{ value: string }>;
+          aliases?: Record<string, string>;
+        } | null;
+      } | null;
+      const control = entry?.thinking_control;
+      if (!control || !Array.isArray(control.options) || control.options.length === 0) return null;
+      const values = new Set(control.options.map(option => option.value));
+      if (requested !== null) {
+        if (values.has(requested)) return requested;
+        const aliased = control.aliases?.[requested];
+        if (aliased && values.has(aliased)) return aliased;
+      }
+      return typeof control.default === 'string' && values.has(control.default)
+        ? control.default
+        : control.options[0].value;
+    };
+    const runtimeError = (requestId: unknown, code: string, message: string) => {
+      emit({
+        type: 'session.runtime_error',
+        request_id: typeof requestId === 'string' ? requestId : '',
+        code,
+        message,
+      });
+    };
     const scope = (turn: MockTurn) => ({
       conversation_id: turn.conversation.id, turn_id: turn.id, generation: turn.generation,
     });
-    const active = () => {
-      const turn = lanes.get(worldline)?.[0];
-      return turn?.generation !== undefined && turn.conversation.id === conversationId ? turn : undefined;
-    };
+    const active = () => (lanes.get(worldline) ?? []).find(
+      turn => turn.generation !== undefined && turn.conversation.id === conversationId,
+    );
     const hide = () => {
       const turn = active();
       if (turn && !turn.hidden) {
@@ -429,11 +474,22 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         worldline = worldlineOf(frame.worldline);
         identityMode = frame.default_identity_mode === 'self' ? 'self' : 'okabe';
         conversationId = typeof frame.conversation_id === 'string' ? frame.conversation_id : null;
-        selectedModel = typeof frame.model === 'string' ? frame.model : model.id;
-        if (conversationId && !currentRows().some(row => row.id === conversationId)) {
+        const existingConv = conversationId ? currentRows().find(row => row.id === conversationId) : undefined;
+        selectedProviderId = existingConv?.provider_id
+          || (typeof frame.provider_id === 'string' && frame.provider_id.trim() ? frame.provider_id.trim() : 'deepseek');
+        selectedModel = existingConv?.model_id
+          || (typeof frame.model === 'string' && frame.model.trim() ? frame.model.trim() : model.id);
+        selectedReasoningEffort = normalizeReasoningEffort(
+          selectedProviderId,
+          selectedModel,
+          (!existingConv || ((!frame.provider_id || frame.provider_id === selectedProviderId) && (!frame.model || frame.model === selectedModel)))
+            && typeof frame.reasoning_effort === 'string' ? frame.reasoning_effort.trim() || null : null,
+        );
+        if (conversationId && !existingConv) {
           emit({ type: 'error', message: '会话不存在。', recoverable: false });
           return;
         }
+        if (conversationId) state(name, client).selectedConversations.set(selectionKey(worldline), conversationId);
         authPending = true;
         const ready = () => {
           authPending = false;
@@ -441,6 +497,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           emit({
             type: 'session.ready', conversation_mode: conversationId ? 'history' : 'draft',
             conversation_id: conversationId, worldline, generation: ++generation,
+            provider_id: selectedProviderId, model: selectedModel, reasoning_effort: selectedReasoningEffort,
           });
           if (scenario.transport.closeAfterReadyMs !== null) schedule(scenario.transport.closeAfterReadyMs, () => {
             close();
@@ -451,8 +508,120 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         else ready();
         return;
       }
-      if (!authenticated) { emit({ type: 'error', message: '请先发送 auth。', recoverable: false }); return; }
-      if (frame.type === 'config_update') {
+      if (!authenticated) {
+        if (frame.type === 'session.set_runtime') {
+          runtimeError(frame.request_id, 'unauthenticated', '请先完成连接认证。');
+          return;
+        }
+        emit({ type: 'error', message: '请先发送 auth。', recoverable: false });
+        return;
+      }
+      if (frame.type === 'session.set_runtime') {
+        for (const field of ['request_id', 'provider_id', 'model', 'reasoning_effort'] as const) {
+          if (field !== 'request_id' && !(field in frame)) continue;
+          const value = frame[field];
+          if (field === 'reasoning_effort' && value === null) continue;
+          if (typeof value !== 'string' || !value.trim()) {
+            runtimeError(frame.request_id, 'invalid_request', `${field} 必须是非空字符串。`);
+            return;
+          }
+        }
+        if ('worldline' in frame) {
+          if (frame.worldline !== 'steins_gate' && frame.worldline !== 'beta') {
+            runtimeError(frame.request_id, 'invalid_request', 'worldline 必须是有效的世界线。');
+            return;
+          }
+          if (frame.worldline !== worldline) {
+            runtimeError(frame.request_id, 'runtime_scope_mismatch', '当前会话或世界线已切换，本次模型设置未生效。');
+            return;
+          }
+        }
+        if ('conversation_id' in frame) {
+          const expectedConversationId = frame.conversation_id;
+          if (expectedConversationId !== null && (typeof expectedConversationId !== 'string' || !expectedConversationId.trim())) {
+            runtimeError(frame.request_id, 'invalid_request', 'conversation_id 必须是非空字符串或 null。');
+            return;
+          }
+          const normalizedExpected = expectedConversationId === null ? null : expectedConversationId.trim();
+          if (normalizedExpected !== conversationId) {
+            runtimeError(frame.request_id, 'runtime_scope_mismatch', '当前会话或世界线已切换，本次模型设置未生效。');
+            return;
+          }
+        }
+        if (frame.read_only === true) {
+          emit({
+            type: 'session.runtime_updated', request_id: frame.request_id,
+            provider_id: selectedProviderId, model: selectedModel, reasoning_effort: selectedReasoningEffort,
+            effective: 'immediate',
+          });
+          return;
+        }
+        const requestId = String(frame.request_id).trim();
+        const nextProviderId = typeof frame.provider_id === 'string' ? frame.provider_id.trim() : selectedProviderId;
+        const providerChanged = nextProviderId !== selectedProviderId;
+        const running = Boolean(active());
+        if (running && providerChanged) {
+          runtimeError(requestId, 'provider_busy', '请等当前回复结束后再切换供应商。');
+          return;
+        }
+        const clientState = state(name, client);
+        const providerRow = providerRowFor(nextProviderId);
+        if (!providerRow || providerRow.enabled === false) {
+          runtimeError(requestId, 'unknown_provider', '请求的模型供应商不存在。');
+          return;
+        }
+        const nextModelId = typeof frame.model === 'string'
+          ? frame.model.trim()
+          : (providerChanged ? providerRow.default_model : selectedModel);
+        if (providerRow.id === 'deepseek') {
+          const entry = scenario.models.find(item => item.id === nextModelId);
+          if (!entry || entry.callable === false) {
+            runtimeError(requestId, 'model_unavailable', '请求的模型当前不可用。');
+            return;
+          }
+        } else if (providerRow.source === 'builtin') {
+          const known = new Set([providerRow.default_model, ...modelsFor(providerRow)]);
+          if (!known.has(nextModelId)) {
+            runtimeError(requestId, 'model_unavailable', '请求的模型当前不可用。');
+            return;
+          }
+        } else if (nextModelId === 'unavailable') {
+          runtimeError(requestId, 'model_unavailable', '请求的模型当前不可用。');
+          return;
+        }
+        if (providerRow.credential_required && !providerRow.configured) {
+          runtimeError(requestId, 'missing_credential', '请先在设置中保存供应商凭据。');
+          return;
+        }
+        if (clientState.providers.refused.has(providerRow.id)) {
+          runtimeError(requestId, 'runtime_update_failed', '无法更新会话设置，请稍后再试。');
+          return;
+        }
+        const requestedEffort = 'reasoning_effort' in frame
+          ? (typeof frame.reasoning_effort === 'string' ? frame.reasoning_effort.trim() : null)
+          : selectedReasoningEffort;
+        const effectiveEffort = normalizeReasoningEffort(providerRow.id, nextModelId, requestedEffort);
+        if (conversationId !== null && ('provider_id' in frame || 'model' in frame)) {
+          const targetConv = currentRows().find(row => row.id === conversationId);
+          if (!targetConv) {
+            runtimeError(requestId, 'runtime_update_failed', '无法更新会话设置，请稍后再试。');
+            return;
+          }
+          targetConv.provider_id = providerRow.id;
+          targetConv.model_id = nextModelId;
+        }
+        selectedProviderId = providerRow.id;
+        selectedModel = nextModelId;
+        selectedReasoningEffort = effectiveEffort;
+        emit({
+          type: 'session.runtime_updated',
+          request_id: requestId,
+          provider_id: providerRow.id,
+          model: nextModelId,
+          reasoning_effort: effectiveEffort,
+          effective: running ? 'next_turn' : 'immediate',
+        });
+      } else if (frame.type === 'config_update') {
         if (frame.default_identity_mode === 'self' || frame.default_identity_mode === 'okabe') identityMode = frame.default_identity_mode;
         emit({ type: 'config_applied', reasoning_effort: frame.reasoning_effort ?? null });
       } else if (frame.type === 'conversation.switch') {
@@ -462,10 +631,29 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         } else {
           hide();
           conversationId = target.id;
-          emit({ type: 'conversation.switched', request_id: frame.request_id, conversation_id: conversationId, worldline, generation: ++generation });
+          state(name, client).selectedConversations.set(selectionKey(worldline), target.id);
+          selectedProviderId = target.provider_id;
+          selectedModel = target.model_id;
+          const requestedEffort = 'reasoning_effort' in frame
+            ? (typeof frame.reasoning_effort === 'string' && frame.reasoning_effort.trim() ? frame.reasoning_effort.trim() : null)
+            : selectedReasoningEffort;
+          const effectiveEffort = normalizeReasoningEffort(selectedProviderId, selectedModel, requestedEffort);
+          if ('reasoning_effort' in frame) selectedReasoningEffort = effectiveEffort;
+          emit({
+            type: 'conversation.switched',
+            request_id: frame.request_id,
+            conversation_id: conversationId,
+            worldline,
+            generation: ++generation,
+            reasoning_effort: effectiveEffort,
+          });
         }
       } else if (frame.type === 'worldline.switch') {
         const target = worldlineOf(frame.target_worldline);
+        const requestedEffort = 'reasoning_effort' in frame
+          ? (typeof frame.reasoning_effort === 'string' && frame.reasoning_effort.trim() ? frame.reasoning_effort.trim() : null)
+          : selectedReasoningEffort;
+        const hasExplicitEffort = 'reasoning_effort' in frame;
         schedule(scenario.shift.delayMs, () => {
           if (scenario.shift.fail) {
             emit({ type: 'worldline.switch_error', request_id: frame.request_id, worldline: target, code: scenario.shift.code, message: scenario.shift.message });
@@ -473,7 +661,25 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
             hide();
             worldline = target;
             conversationId = null;
-            emit({ type: 'worldline.switched', request_id: frame.request_id, worldline, generation: ++generation });
+            const targetSelectedId = state(name, client).selectedConversations.get(selectionKey(worldline));
+            const targetSelected = targetSelectedId
+              ? currentRows().find(row => row.id === targetSelectedId)
+              : undefined;
+            if (targetSelected) {
+              selectedProviderId = targetSelected.provider_id;
+              selectedModel = targetSelected.model_id;
+            }
+            const effectiveEffort = normalizeReasoningEffort(selectedProviderId, selectedModel, requestedEffort);
+            if (hasExplicitEffort) selectedReasoningEffort = effectiveEffort;
+            emit({
+              type: 'worldline.switched',
+              request_id: frame.request_id,
+              worldline,
+              generation: ++generation,
+              provider_id: selectedProviderId,
+              model: selectedModel,
+              reasoning_effort: effectiveEffort,
+            });
           }
         });
       } else if (frame.type === 'turn.cancel') {
@@ -502,6 +708,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         let conversation = currentRows().find(row => row.id === conversationId);
         if (!conversation) {
           conversation = makeConversation(identityMode);
+          conversation.provider_id = selectedProviderId;
           conversation.model_id = selectedModel;
           currentRows().unshift(conversation);
           conversationId = conversation.id;

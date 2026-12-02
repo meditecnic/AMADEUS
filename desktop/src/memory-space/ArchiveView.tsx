@@ -1,6 +1,10 @@
-import { MemorySelect } from './MemorySelect';
 import { motion, useReducedMotion } from 'motion/react';
-import { useState, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type AnimationEvent } from 'react';
+
+import { SalieriSelect } from '../components/SalieriSelect';
+import { useExitPresence, type ExitPresence } from '../design-system/useExitPresence';
+import { wsTransition } from '../workstation/motionTokens';
+import { MemorySelect } from './MemorySelect';
 
 import type { ArchiveScope, DiaryBrowseRow } from './archiveApi';
 import {
@@ -27,12 +31,24 @@ export type ArchiveViewProps = {
   scope?: ArchiveScope;
   width?: number;
   reducedMotion?: boolean;
+  /** The pane is out of view (the memory space shows its chart): it is inert, and nothing of it stays open outside it. */
+  hidden?: boolean;
 };
 
 const NARROW_WIDTH = 900;
 
-const PROVIDER_DISCLOSURE =
-  '已记住的内容会在对话时发给当前所选的模型服务商；保存在本机不代表对话时不外发。';
+/** An inline form or confirmation that drops in and, once closed, fades out on what it last showed (inert meanwhile). */
+function inlinePresence(presence: ExitPresence<unknown>, className: string) {
+  return {
+    className: `${className} archive-inline${presence.leaving ? ' leaving' : ''}`,
+    'data-reduced-fade': presence.leaving ? 'out' as const : 'in' as const,
+    inert: presence.leaving,
+    'aria-hidden': presence.leaving || undefined,
+    onAnimationEnd: (event: AnimationEvent<HTMLElement>) => {
+      if (presence.leaving && event.target === event.currentTarget) presence.done();
+    },
+  };
+}
 
 function useArchiveState(module: ArchiveModule): ArchiveState {
   return useSyncExternalStore(module.subscribe, module.snapshot);
@@ -82,7 +98,7 @@ function FactReading({ model }: { model: FactReadingModel }) {
           </ol>
         </details>
       ) : null}
-      <details data-testid="archive-diagnostics">
+      {import.meta.env.DEV ? (<details data-testid="archive-diagnostics">
         <summary>诊断</summary>
         <dl>
           <div><dt>fact_id</dt><dd>{model.diagnostics.factId}</dd></div>
@@ -90,7 +106,7 @@ function FactReading({ model }: { model: FactReadingModel }) {
             <div><dt>topic_id</dt><dd>{model.diagnostics.topicIdRaw}</dd></div>
           ) : null}
         </dl>
-      </details>
+      </details>) : null}
     </div>
   );
 }
@@ -109,13 +125,13 @@ function ExperienceReading({ model }: { model: ExperienceReadingModel }) {
         )
       ) : null}
       <SourceLines lines={model.sources} />
-      <details data-testid="archive-diagnostics">
+      {import.meta.env.DEV ? (<details data-testid="archive-diagnostics">
         <summary>诊断</summary>
         <dl>
           <div><dt>experience_id</dt><dd>{model.diagnostics.experienceId}</dd></div>
           <div><dt>observation_id</dt><dd>{model.diagnostics.observationId}</dd></div>
         </dl>
-      </details>
+      </details>) : null}
     </div>
   );
 }
@@ -129,7 +145,6 @@ function DiaryReading({ row, sourceLabel }: { row: DiaryBrowseRow; sourceLabel: 
   const writtenHuman = formatTimeHuman(row.writtenAt);
   return (
     <div className="archive-reading archive-diary-reading">
-      <p className="archive-diary-aside">她在对话之后写下并留在记忆档案里，知道你也看得到；这里可以阅读或删除，不能修改。</p>
       <p className="archive-diary-meta" data-testid="archive-diary-meta">
         {[writtenHuman, sourceLabel].filter(Boolean).join(' · ')}
       </p>
@@ -144,20 +159,20 @@ function DiaryReading({ row, sourceLabel }: { row: DiaryBrowseRow; sourceLabel: 
           </p>
         </div>
       </div>
-      <details data-testid="archive-diagnostics">
+      {import.meta.env.DEV ? (<details data-testid="archive-diagnostics">
         <summary>诊断</summary>
         <dl>
           <div><dt>diary_id</dt><dd>{row.diaryId}</dd></div>
           <div><dt>conversation_id</dt><dd>{row.conversationId}</dd></div>
         </dl>
-      </details>
+      </details>) : null}
     </div>
   );
 }
 
-export function ArchiveView({ module, scope, width, reducedMotion: motionPreference }: ArchiveViewProps) {
+export function ArchiveView({ module, scope, width, reducedMotion: motionPreference, hidden = false }: ArchiveViewProps) {
   const systemReducedMotion = useReducedMotion();
-  const reducedMotion = motionPreference ?? systemReducedMotion;
+  const reducedMotion = Boolean(motionPreference ?? systemReducedMotion);
   const state = useArchiveState(module);
   const viewWidth = width ?? (typeof window === 'undefined' ? 1280 : window.innerWidth);
   const narrow = viewWidth < NARROW_WIDTH;
@@ -202,12 +217,37 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
   const pendingCount = candidateObservations.length + state.pending.failedJobs.length;
   const pendingHasAlert = state.pending.observationsFailed || state.pending.statusFailed;
   const pendingHasContent = pendingCount > 0 || pendingHasAlert;
-  const pendingOpen = pendingOverride ?? pendingHasContent;
+  // Collapsed to one line until asked for; nothing pending, no section at all.
+  const pendingOpen = pendingOverride ?? false;
+  const diary = state.activeKind === 'diary';
+  const pageIn = reducedMotion
+    ? { initial: { opacity: 0 }, transition: { duration: 0.12, ease: 'easeOut' as const } }
+    : { initial: { opacity: 0, y: 6 }, transition: wsTransition(effectiveScope?.worldline === 'beta' ? 'beta' : 'steins_gate', 'base') };
+
+  const createForm = useExitPresence(state.topicCreate, reducedMotion, { keepOnReduced: true });
+  const editor = useExitPresence(state.editor, reducedMotion, { keepOnReduced: true });
+  const deleteFlow = useExitPresence(state.deleteFlow, reducedMotion, { keepOnReduced: true });
+
+  // One ink line under the kind tabs, slid to the chosen one.
+  const tabsRef = useRef<HTMLDivElement | null>(null);
+  const [ink, setInk] = useState<{ x: number; w: number } | null>(null);
+  useLayoutEffect(() => {
+    const list = tabsRef.current;
+    if (!list) return undefined;
+    const measure = () => {
+      const tab = list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+      if (!tab) return;
+      const next = { x: tab.offsetLeft, w: tab.offsetWidth };
+      setInk((current) => (current && current.x === next.x && current.w === next.w ? current : next));
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(list);
+    return () => observer?.disconnect();
+  }, [state.activeKind, state.facts.total, state.experiences.total, state.diaries.rows.length]);
 
   return (
-    <motion.section className="archive-view" data-testid="archive-view" aria-label="记忆档案"
-      initial={reducedMotion ? false : { opacity: 0, y: 10, scale: 0.985 }} animate={{ opacity: 1, y: 0, scale: 1 }}
-      transition={{ type: 'spring', stiffness: 240, damping: 28 }}>
+    <section className="archive-view" data-testid="archive-view" aria-label="记忆档案">
       <div className="sr-only" role="status" aria-live="polite" data-testid="archive-announce">
         {state.announcement}
       </div>
@@ -217,7 +257,7 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
         {effectiveScope ? <span className="archive-scope-mark">{scopeLabel(effectiveScope)}</span> : null}
       </header>
       <div className="archive-toolbar">
-        <div className="archive-kind-tabs" role="tablist" aria-label="记录种类">
+        <div className="archive-kind-tabs" role="tablist" aria-label="记录种类" ref={tabsRef}>
           <button
             type="button"
             role="tab"
@@ -251,9 +291,13 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
           >
             手记（{state.diaries.rows.length}）
           </button>
+          {ink ? (
+            <span className="archive-kind-ink" aria-hidden="true" style={{ transform: `translateX(${ink.x}px) scaleX(${ink.w})` }} />
+          ) : null}
         </div>
-        {state.activeKind !== 'diary' ? (
-          <>
+        {/* Diaries have nothing to search or file: the filters fold away rather than vanish. */}
+        <div className="archive-filters" data-open={!diary} inert={diary} data-reduced-fade="transition">
+          <div className="archive-filters-inner">
             <label className="archive-search">
               <span className="sr-only">搜索档案</span>
               <input
@@ -264,29 +308,27 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                 onChange={(event) => module.dispatch({ type: 'set-query', query: event.target.value })}
               />
             </label>
-            <MemorySelect
-              aria-label="主题筛选"
-              data-testid="archive-topic-select"
-              value={state.filters.topicId ?? ''}
-              onValueChange={(value) =>
-                module.dispatch({ type: 'set-topic', topicId: value || null })
-              }
-            >
-              <option value="">全部主题</option>
-              {state.topics.items.map((topic) => (
-                <option key={topic.topicId} value={topic.topicId}>
-                  {topic.displayLabel}（{topic.activeFactCount}）
-                </option>
-              ))}
-            </MemorySelect>
-            {state.topicCreate ? (
-              <span className="archive-topic-create" data-testid="archive-topic-create-form">
+            <div className="archive-topic-filter" data-testid="archive-topic-select">
+              {/* Its menu is portalled out of the pane, past the inert: hiding the pane or folding the filters closes it. */}
+              <SalieriSelect
+                aria-label="主题筛选"
+                disabled={hidden || diary}
+                value={state.filters.topicId ?? ''}
+                options={[
+                  { value: '', label: '全部主题' },
+                  ...state.topics.items.map((topic) => ({ value: topic.topicId, label: `${topic.displayLabel}（${topic.activeFactCount}）` })),
+                ]}
+                onChange={(value) => module.dispatch({ type: 'set-topic', topicId: value || null })}
+              />
+            </div>
+            {createForm.shown ? (
+              <span {...inlinePresence(createForm, 'archive-topic-create')} data-testid={createForm.leaving ? undefined : 'archive-topic-create-form'}>
                 <input
                   aria-label="新主题名称"
-                  data-testid="archive-topic-create-input"
+                  data-testid={createForm.leaving ? undefined : 'archive-topic-create-input'}
                   placeholder="输入主题名称"
-                  value={state.topicCreate.draft}
-                  disabled={state.topicCreate.saving}
+                  value={createForm.shown.draft}
+                  disabled={createForm.shown.saving}
                   onChange={(event) =>
                     module.dispatch({ type: 'create-topic-input', text: event.target.value })
                   }
@@ -302,15 +344,15 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                 />
                 <button
                   type="button"
-                  data-testid="archive-topic-create-save"
-                  disabled={state.topicCreate.saving}
+                  data-testid={createForm.leaving ? undefined : 'archive-topic-create-save'}
+                  disabled={createForm.shown.saving}
                   onClick={() => module.dispatch({ type: 'create-topic-save' })}
                 >
                   创建
                 </button>
                 <button
                   type="button"
-                  data-testid="archive-topic-create-cancel"
+                  data-testid={createForm.leaving ? undefined : 'archive-topic-create-cancel'}
                   onClick={() => module.dispatch({ type: 'create-topic-cancel' })}
                 >
                   取消
@@ -388,8 +430,8 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
               />
               仅置顶
             </label>
-          </>
-        ) : null}
+          </div>
+        </div>
       </div>
 
       {state.topicNotice ? (
@@ -452,13 +494,14 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
           <div className="archive-lists">
             {state.activeKind === 'fact' ? (
             <section
+              className="archive-list-panel"
+              data-reduced-fade="in"
               role="tabpanel"
               id="archive-panel-fact"
               aria-labelledby="archive-tab-fact"
               aria-label="认知档案"
               data-testid="archive-facts-section"
             >
-              <h3>认知</h3>
               {state.facts.status === 'loading' ? <p>正在读取认知…</p> : null}
               {state.facts.status === 'failed' ? (
                 <p role="alert">认知列表暂时不可用。</p>
@@ -526,13 +569,14 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
 
             {state.activeKind === 'experience' ? (
             <section
+              className="archive-list-panel"
+              data-reduced-fade="in"
               role="tabpanel"
               id="archive-panel-experience"
               aria-labelledby="archive-tab-experience"
               aria-label="片段档案"
               data-testid="archive-experiences-section"
             >
-              <h3>片段</h3>
               {state.experiences.status === 'loading' ? <p>正在读取片段…</p> : null}
               {state.experiences.status === 'failed' ? (
                 <p role="alert">片段列表暂时不可用。</p>
@@ -603,16 +647,14 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
 
             {state.activeKind === 'diary' ? (
             <section
+              className="archive-list-panel"
+              data-reduced-fade="in"
               role="tabpanel"
               id="archive-panel-diary"
               aria-labelledby="archive-tab-diary"
               aria-label="手记档案"
               data-testid="archive-diaries-section"
             >
-              <div className="archive-diary-list-head">
-                <h3>手记</h3>
-                <p className="archive-diary-whisper">她在对话之后留在记忆档案里的手记，知道你也看得到。</p>
-              </div>
               {state.diaries.status === 'loading' ? <p>正在读取手记…</p> : null}
               {state.diaries.status === 'failed' ? (
                 <p role="alert">手记列表暂时不可用。</p>
@@ -646,11 +688,6 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                   );
                 })}
               </ul>
-              {state.diaries.status === 'ready' && !state.diaries.rows.length ? (
-                <p className="archive-diaries-empty" data-testid="archive-diaries-empty">
-                  她还没有写下手记。同一段对话聊够几轮，或停下来过一会儿后，她会在后台记下一小段放在这里。
-                </p>
-              ) : null}
               <p className="archive-diary-total" data-testid="archive-diaries-total">
                 共 {state.diaries.rows.length} 篇
               </p>
@@ -674,8 +711,8 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
             ) : null}
             {!state.selection && state.details.status === 'idle' ? (
               state.activeKind === 'diary' ? (
-                <div className="archive-detail-empty is-diary">
-                  <span className="archive-empty-caption" aria-hidden="true">记忆档案 / 手记</span>
+                <div className="archive-detail-empty is-diary"
+                  data-testid={state.diaries.status === 'ready' && state.diaries.rows.length === 0 ? 'archive-diaries-empty' : undefined}>
                   <p>
                     {state.diaries.status === 'loading'
                       ? '正在读取手记'
@@ -683,21 +720,18 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                         ? '手记暂时不可用'
                         : state.diaries.rows.length === 0
                           ? '这里还没有她的手记'
-                          : '翻开一条她的手记'}
+                          : '选择一条手记阅读'}
                   </p>
-                  <span>
-                    {state.diaries.status === 'failed'
-                      ? '目录读取失败，请稍后重试。'
-                      : state.diaries.rows.length === 0
-                        ? '同一段对话聊够几轮，或停下来过一会儿后，她会在后台写下一小段留在这里。'
-                        : '她在对话之后写下、留给你们共看的手记；你可以阅读或删除，不能修改。'}
-                  </span>
+                  {state.diaries.status === 'failed' ? <span>目录读取失败，请稍后重试。</span>
+                    : state.diaries.status === 'ready' && state.diaries.rows.length === 0
+                      ? <span>同一段对话聊够几轮，或停下来过一会儿后，她会在后台写下一小段留在这里。</span> : null}
                 </div>
               ) : (
                 <div className="archive-detail-empty">
-                  <span className="archive-empty-caption" aria-hidden="true">记忆 / 读取区</span>
-                  <p>{activeList.status === 'loading' ? '正在读取记忆' : activeList.status === 'failed' ? '记忆暂时不可用' : activeList.total === 0 ? (state.activeKind === 'fact' && topicOnlyFilter ? '这个主题里还没有认知' : filtered ? '没有符合条件的记忆' : '这里还没有记忆') : '选择一条记忆，展开它的来处'}</p>
-                  <span>{activeList.status === 'failed' ? '目录读取失败，请稍后重试。' : state.activeKind === 'fact' && topicOnlyFilter && activeList.total === 0 ? '可以把已有认知归到这里，或直接删除这个空主题。' : filtered ? '可以调整搜索内容或筛选范围。' : '认知、片段与来源，会在这里连成线索。'}</span>
+                  <p>{activeList.status === 'loading' ? '正在读取记忆' : activeList.status === 'failed' ? '记忆暂时不可用' : activeList.total === 0 ? (state.activeKind === 'fact' && topicOnlyFilter ? '这个主题里还没有认知' : filtered ? '没有符合条件的记忆' : '这里还没有记忆') : '选择左侧条目查看详情'}</p>
+                  {activeList.status === 'failed' ? <span>目录读取失败，请稍后重试。</span>
+                    : state.activeKind === 'fact' && topicOnlyFilter && activeList.total === 0 ? <span>可以把已有认知归到这里，或直接删除这个空主题。</span>
+                      : filtered && activeList.total === 0 ? <span>可以调整搜索内容或筛选范围。</span> : null}
                 </div>
               )
             ) : null}
@@ -706,9 +740,9 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                 <motion.div
                   className="archive-reading-page is-diary"
                   key={`diary:${selectedDiaryRow.diaryId}`}
-                  initial={reducedMotion ? false : { opacity: 0, y: 12 }}
+                  initial={pageIn.initial}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: reducedMotion ? 0 : 0.3 }}
+                  transition={pageIn.transition}
                 >
                   <p className="archive-detail-kind is-diary">
                     她的手记{effectiveScope ? ` · ${scopeLabel(effectiveScope)}` : ''}
@@ -742,8 +776,7 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
             ) : null}
             {state.selection?.kind !== 'diary' && state.details.status === 'ready' && readingModel ? (
               <motion.div className="archive-reading-page" key={`${state.selection?.kind}:${state.selection?.recordId}`}
-                initial={reducedMotion ? false : { opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: reducedMotion ? 0 : 0.3 }}>
+                initial={pageIn.initial} animate={{ opacity: 1, y: 0 }} transition={pageIn.transition}>
                 <p className="archive-detail-kind">
                   {readingModel.kind === 'fact' ? '认知' : '片段'}
                   {effectiveScope ? ` · ${scopeLabel(effectiveScope)}` : ''}
@@ -821,22 +854,22 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
               </motion.div>
             ) : null}
 
-            {state.editor ? (
-              <div className="archive-editor" data-testid="archive-editor">
+            {editor.shown ? (
+              <div {...inlinePresence(editor, 'archive-editor')} data-testid={editor.leaving ? undefined : 'archive-editor'}>
                 <label className="sr-only" htmlFor="archive-editor-input">纠正后的文本</label>
                 <textarea
                   id="archive-editor-input"
-                  data-testid="archive-editor-input"
-                  value={state.editor.draft}
-                  disabled={state.editor.status !== 'editing'}
+                  data-testid={editor.leaving ? undefined : 'archive-editor-input'}
+                  value={editor.shown.draft}
+                  disabled={editor.shown.status !== 'editing'}
                   onChange={(event) =>
                     module.dispatch({ type: 'edit-input', text: event.target.value })
                   }
                 />
-                {state.editor.status === 'conflict' && state.editor.conflict ? (
+                {editor.shown.status === 'conflict' && editor.shown.conflict ? (
                   <div className="archive-conflict" role="alert" data-testid="archive-conflict">
-                    <p>后端已有新版本（v{state.editor.conflict.serverVersion}）：</p>
-                    <blockquote>{state.editor.conflict.serverText}</blockquote>
+                    <p>后端已有新版本（v{editor.shown.conflict.serverVersion}）：</p>
+                    <blockquote>{editor.shown.conflict.serverText}</blockquote>
                     <p>你的草稿仍保留在本地。只能放弃草稿，或在查看新版本后重新应用。</p>
                     <button
                       type="button"
@@ -848,7 +881,7 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                   </div>
                 ) : null}
                 <div className="archive-editor-actions">
-                  {state.editor.status === 'editing' ? (
+                  {editor.shown.status === 'editing' ? (
                     <button
                       type="button"
                       data-testid="archive-save-edit"
@@ -857,7 +890,7 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                       保存修订
                     </button>
                   ) : null}
-                  {state.editor.status === 'saving' ? <span>正在保存…</span> : null}
+                  {editor.shown.status === 'saving' ? <span>正在保存…</span> : null}
                   <button
                     type="button"
                     data-testid="archive-discard-edit"
@@ -869,49 +902,49 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
               </div>
             ) : null}
 
-            {state.deleteFlow ? (
+            {deleteFlow.shown ? (
               <div
-                ref={(node) => { node?.scrollIntoView?.({ block: 'nearest' }); }}
-                className="archive-delete-confirm"
-                role="alertdialog"
-                aria-label="删除确认"
-                data-testid="archive-delete-confirm"
+                ref={(node) => { if (!deleteFlow.leaving) node?.scrollIntoView?.({ block: 'nearest' }); }}
+                {...inlinePresence(deleteFlow, 'archive-delete-confirm')}
+                role={deleteFlow.leaving ? undefined : 'alertdialog'}
+                aria-label={deleteFlow.leaving ? undefined : '删除确认'}
+                data-testid={deleteFlow.leaving ? undefined : 'archive-delete-confirm'}
               >
-                {state.deleteFlow.status === 'confirming' ? (
+                {deleteFlow.shown.status === 'confirming' ? (
                   <>
                     <p>
-                      确认删除这条{state.deleteFlow.kind === 'fact' ? '认知' : state.deleteFlow.kind === 'experience' ? '片段' : '手记'}？
+                      确认删除这条{deleteFlow.shown.kind === 'fact' ? '认知' : deleteFlow.shown.kind === 'experience' ? '片段' : '手记'}？
                     </p>
-                    <p>「{state.deleteFlow.summary}」</p>
-                    <p>范围：{state.deleteFlow.scopeLabel}</p>
+                    <p>「{deleteFlow.shown.summary}」</p>
+                    <p>范围：{deleteFlow.shown.scopeLabel}</p>
                     <p>
-                      {state.deleteFlow.kind === 'diary'
+                      {deleteFlow.shown.kind === 'diary'
                         ? '正文会永久删除，无法撤销；她从下一轮起不会再想起这件事，也不会为这段对话重新写一篇。'
                         : '删除由后端执行内容清除，没有撤销。'}
                     </p>
                     <button
                       type="button"
-                      data-testid="archive-delete-confirm-button"
+                      data-testid={deleteFlow.leaving ? undefined : 'archive-delete-confirm-button'}
                       onClick={() => module.dispatch({ type: 'confirm-delete' })}
                     >
                       确认删除
                     </button>
                     <button
                       type="button"
-                      data-testid="archive-delete-cancel"
+                      data-testid={deleteFlow.leaving ? undefined : 'archive-delete-cancel'}
                       onClick={() => module.dispatch({ type: 'cancel-delete' })}
                     >
                       取消
                     </button>
                   </>
                 ) : null}
-                {state.deleteFlow.status === 'deleting' ? <p>正在删除…</p> : null}
-                {state.deleteFlow.status === 'failed' ? (
+                {deleteFlow.shown.status === 'deleting' ? <p>正在删除…</p> : null}
+                {deleteFlow.shown.status === 'failed' ? (
                   <p role="alert">
                     删除失败，记录未变更。
                     <button
                       type="button"
-                      data-testid="archive-delete-cancel"
+                      data-testid={deleteFlow.leaving ? undefined : 'archive-delete-cancel'}
                       onClick={() => module.dispatch({ type: 'cancel-delete' })}
                     >
                       关闭
@@ -924,93 +957,84 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
         ) : null}
       </div>
 
-      <section
-        className={`archive-pending${pendingOpen ? ' is-open' : ' is-collapsed'}`}
-        data-testid="archive-pending"
-        aria-label="待处理"
-      >
-        <div className="archive-pending-head">
-          <h3>
-            待处理
-            <span className="archive-pending-count" data-testid="archive-pending-count">（{pendingCount}）</span>
-          </h3>
-          <button
-            type="button"
-            className="archive-pending-toggle"
-            data-testid="archive-pending-toggle"
-            aria-expanded={pendingOpen}
-            aria-controls="archive-pending-body"
-            onClick={() => setPendingOverride((prev) => !(prev ?? pendingHasContent))}
-          >
-            {pendingOpen ? '收起' : '展开'}
-          </button>
-        </div>
-        {pendingOpen ? (
-          <div className="archive-pending-body" id="archive-pending-body">
-            <p className="archive-pending-hint">确认后会记入「认知」，忽略则不再保留。</p>
-            {pendingHasAlert ? (
-              <p role="alert" data-testid="archive-pending-partial">
-                部分内容暂时不可用。
-              </p>
-            ) : null}
-            {candidateObservations.length ? (
-              <ul>
-                {candidateObservations.map((item) => (
-                  <li key={item.observationId}>
-                    <span>候选观察：{item.displayText ?? '（内容不可显示）'}</span>
-                    <button
-                      type="button"
-                      data-testid={`archive-confirm-${item.observationId}`}
-                      onClick={() =>
-                        module.dispatch({ type: 'confirm-observation', observationId: item.observationId })
-                      }
-                    >
-                      确认
-                    </button>
-                    <button
-                      type="button"
-                      data-testid={`archive-ignore-${item.observationId}`}
-                      onClick={() =>
-                        module.dispatch({ type: 'ignore-observation', observationId: item.observationId })
-                      }
-                    >
-                      忽略
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            {state.pending.failedJobs.length ? (
-              <ul>
-                {state.pending.failedJobs.map((job) => (
-                  <li key={job.jobId}>
-                    <span>
-                      失败任务（尝试 {job.attemptCount} 次）
-                      {job.retryable ? '' : ' · 不可重试'}
-                    </span>
-                    {job.retryable ? (
+      {pendingHasContent ? (
+        <section className="archive-pending" data-open={pendingOpen} data-testid="archive-pending" aria-label="待处理">
+          <div className="archive-pending-head">
+            <h3>
+              待处理
+              <span className="archive-pending-count" data-testid="archive-pending-count">（{pendingCount}）</span>
+            </h3>
+            <span className="archive-pending-hint">确认后记入「认知」，忽略则不再保留</span>
+            <button
+              type="button"
+              className="archive-pending-toggle"
+              data-testid="archive-pending-toggle"
+              aria-expanded={pendingOpen}
+              aria-controls="archive-pending-body"
+              onClick={() => setPendingOverride(!pendingOpen)}
+            >
+              {pendingOpen ? '收起' : '展开'}
+            </button>
+          </div>
+          <div className="archive-pending-fold" inert={!pendingOpen} data-reduced-fade="transition">
+            <div className="archive-pending-body" id="archive-pending-body">
+              {pendingHasAlert ? (
+                <p role="alert" data-testid="archive-pending-partial">
+                  部分内容暂时不可用。
+                </p>
+              ) : null}
+              {candidateObservations.length ? (
+                <ul>
+                  {candidateObservations.map((item) => (
+                    <li key={item.observationId}>
+                      <span>{item.displayText ?? '（内容不可显示）'}</span>
                       <button
                         type="button"
-                        data-testid={`archive-retry-${job.jobId}`}
-                        onClick={() => module.dispatch({ type: 'retry-job', jobId: job.jobId })}
+                        data-testid={`archive-confirm-${item.observationId}`}
+                        onClick={() =>
+                          module.dispatch({ type: 'confirm-observation', observationId: item.observationId })
+                        }
                       >
-                        重试
+                        确认
                       </button>
-                    ) : null}
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-            {!pendingHasAlert && !candidateObservations.length && !state.pending.failedJobs.length ? (
-              <p>当前范围内没有待处理项。</p>
-            ) : null}
+                      <button
+                        type="button"
+                        data-testid={`archive-ignore-${item.observationId}`}
+                        onClick={() =>
+                          module.dispatch({ type: 'ignore-observation', observationId: item.observationId })
+                        }
+                      >
+                        忽略
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {state.pending.failedJobs.length ? (
+                <ul>
+                  {state.pending.failedJobs.map((job) => (
+                    <li key={job.jobId}>
+                      <span>
+                        失败任务（尝试 {job.attemptCount} 次）
+                        {job.retryable ? '' : ' · 不可重试'}
+                      </span>
+                      {job.retryable ? (
+                        <button
+                          type="button"
+                          data-testid={`archive-retry-${job.jobId}`}
+                          onClick={() => module.dispatch({ type: 'retry-job', jobId: job.jobId })}
+                        >
+                          重试
+                        </button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
           </div>
-        ) : null}
-      </section>
-
-      <p className="archive-disclosure" data-testid="archive-disclosure">
-        {PROVIDER_DISCLOSURE}
-      </p>
-    </motion.section>
+        </section>
+      ) : null}
+    </section>
   );
 }

@@ -33,7 +33,7 @@ light cone; `renderCapability.ts` stays as the base for the fallback rules.
 > the earlier; the apex is the day of your first conversation. Seen from straight
 > above, it is the plate.
 
-- **Chart (星图)** answers "she remembers me" and "how she remembers". Every star
+- **Chart (图谱)** answers "she remembers me" and "how she remembers". Every star
   opens its source first (your own words and the date), then what she wrote down.
 - **Archive (档案)** is where you see, find and change things. Every star links to
   its Archive row; every row links back to its place on the chart.
@@ -57,7 +57,7 @@ meaning except look-back (回看), which only the cone has.
   below, small `ESC` beside it). The three-column area is replaced by a sheet under
   the header; the Workstation stays mounted so the conversation is untouched.
 - Sheet: frame with zone numbers on all four edges (1–8 / A–F, same as login);
-  top left 回到对话 / 回退, tabs 星图 CHART｜档案 INDEX, breadcrumbs (总览 / 主题 /
+  top left 回到对话 / 回退, tabs 图谱 CHART｜档案 INDEX, breadcrumbs (总览 / 主题 /
   No.xxx); top right title block `PLATE`, `SCOPE`, `SINCE`, `STARS` (认知 + 片段),
   `DATE`, all from real readings. SCOPE switches what you are browsing, never the
   conversation.

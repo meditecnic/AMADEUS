@@ -71,6 +71,21 @@ class FakeWebSocket {
     if (frame.type === 'worldline.switch') queueMicrotask(() => this.emit({
       type: 'worldline.switched', request_id: frame.request_id, worldline: frame.target_worldline, generation: 3,
     }));
+    if (frame.type === 'session.set_runtime') {
+      const nextProvider = frame.provider_id ?? (this.conversationId ? rows.find(r => r.id === this.conversationId)?.provider_id : null) ?? 'deepseek';
+      const nextModel = frame.model ?? (nextProvider === 'local' ? 'local-model' : model);
+      if (this.conversationId) {
+        rows = rows.map(r => r.id === this.conversationId ? { ...r, provider_id: nextProvider, model_id: nextModel } : r);
+      }
+      queueMicrotask(() => this.emit({
+        type: 'session.runtime_updated',
+        request_id: frame.request_id,
+        provider_id: nextProvider,
+        model: nextModel,
+        reasoning_effort: frame.reasoning_effort ?? null,
+        effective: 'immediate',
+      }));
+    }
     if (frame.type === 'chat.send') {
       this.chats.push({ content: frame.content, conversationId: this.conversationId });
     }
@@ -288,8 +303,14 @@ it('withdraws a queued message by task ID and keeps it out of the transcript', a
   expect(screen.getByText('撤回这句')).toBeInTheDocument();
   expect(document.querySelector('.ws2-lines')).not.toHaveTextContent('撤回这句');
   expect(screen.queryByText('这个会话还是空的。')).not.toBeInTheDocument();
-  expect(screen.getByLabelText('输入消息')).toBeDisabled();
-  fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '已有草稿' } });
+  // C2a: composer stays editable while a turn is queued, while Enter / submit stay blocked.
+  const input = screen.getByLabelText('输入消息');
+  expect(input).toBeEnabled();
+  fireEvent.change(input, { target: { value: '已有草稿' } });
+  expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
+  const chatsBeforeEnter = latest().chats.length;
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(latest().chats.length).toBe(chatsBeforeEnter);
   fireEvent.click(screen.getByRole('button', { name: '撤回排队' }));
   expect(latest().sent.at(-1)).toEqual({ type: 'turn.withdraw', task_id: 'queued-id' });
   act(() => latest().emit({ type: 'conversation.turn_state', conversation_id: 'new', running: false, queued: [] }));
@@ -609,22 +630,20 @@ it.each(['removed', 'unavailable-model', 'missing-key'])(
     expect.soft(authCount()).toBe(auths);
     expect.soft(active()).toBe('new');
     expect.soft(screen.queryByText('历史 new')).toBeInTheDocument();
+    expect.soft(screen.queryByRole('button', { name: '模型供应商' })).toBeNull();
     expect.soft(screen.getByRole('button', { name: '模型' })).toHaveTextContent(targetModel);
-    expect.soft(screen.getByRole('button', { name: '模型供应商' })).toBeEnabled();
-    // Acknowledge the regression without turning its disabled controls into a test timeout.
-    if (screen.getByRole('button', { name: '模型供应商' }).hasAttribute('disabled')) return;
+    expect.soft(screen.getByRole('button', { name: '模型' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
     if (kind !== 'missing-key') {
-      if (kind === 'removed') expect(screen.getByRole('button', { name: '模型供应商' })).toHaveTextContent('已停用/不可用');
-      fireEvent.click(screen.getByRole('button', { name: '模型' }));
+      if (kind === 'removed') expect(document.querySelector('.ws2-picker-group')).toHaveTextContent('已停用/不可用');
       expect(screen.getByRole('option', { name: /gone-model.*不可用/ })).toHaveAttribute('aria-disabled', 'true');
-      fireEvent.keyDown(screen.getByRole('listbox', { name: '模型' }), { key: 'Escape' });
     }
-    fireEvent.click(screen.getByRole('button', { name: '模型供应商' }));
-    fireEvent.click(screen.getByRole('option', { name: 'Local' })); await flush(100);
-    expect(patchCount).toBe(1);
-    expect(latest()).not.toBe(socket); // Runtime PATCH still deliberately reconnects.
-    await act(async () => latest().open());
-    expect(latest().sent[0]).toMatchObject({ conversation_id: 'new', provider_id: 'local', model: 'local-model' });
+    fireEvent.click(screen.getByRole('button', { name: /Local/ })); await flush(100);
+    // C2a: live authenticated socket updates runtime in-place via session.set_runtime without PATCH or reconnect.
+    expect(patchCount).toBe(0);
+    expect(latest()).toBe(socket);
+    expect(socket.sent.at(-1)).toMatchObject({ type: 'session.set_runtime', provider_id: 'local' });
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('local-model');
   },
 );
 

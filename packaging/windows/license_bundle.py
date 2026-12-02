@@ -13,7 +13,7 @@ import sqlite3
 import sys
 import zipfile
 
-from build_backend import embedding_model_card
+from build_backend import PYTHON_VERSION, embedding_model_card
 from bundle_support import digest, write_json
 from source_materials import application_version, notices
 
@@ -118,15 +118,18 @@ def cpython_notices(bundle: Bundle, config: dict, pins: list[dict]) -> None:
         path = bundle.backend / "_internal" / destination
         if path.is_file() and not re.match(r"(?:vcruntime|msvcp|vcomp)", path.name, re.I):
             binaries.append({"path": "backend/_internal/" + Path(destination).as_posix(), "sha256": digest(path)})
-    bundle.add("cpython", "CPython", sys.version.split()[0], "https://www.python.org/downloads/release/python-3119/",
+    release = PYTHON_VERSION.replace(".", "")
+    bundle.add("cpython", "CPython", sys.version.split()[0], f"https://www.python.org/downloads/release/python-{release}/",
                "PSF-2.0 and bundled component licenses", [row["path"] for row in binaries], [notice], native_binaries=binaries)
     native = [
-        ("OpenSSL", ssl.OPENSSL_VERSION.split()[1], "Apache-2.0", ("libcrypto", "libssl", "_ssl"), "openssl", "OpenSSL-LICENSE.txt"),
+        ("OpenSSL", ssl.OPENSSL_VERSION.split()[1], "Apache-2.0", ("libcrypto", "libssl", "_ssl", "_hashlib"), "openssl", "OpenSSL-LICENSE.txt"),
         ("libffi", "3.4.4", "MIT", ("libffi", "_ctypes"), "libffi", None),
         ("SQLite", sqlite3.sqlite_version, "Public domain", ("sqlite3", "_sqlite3"), "sqlite", "SQLite-LICENSE.md"),
         ("bzip2", "1.0.8", "bzip2-1.0.8", ("_bz2",), "bzip2", None),
         ("XZ Utils / liblzma", "5.2.5", "Public-domain and component licenses", ("_lzma",), "lzma", "xz-COPYING"),
-        ("zlib", "1.3.1", "Zlib", ("python311",), "zlib", "zlib-LICENSE"),
+        ("zlib-ng", "2.2.4", "Zlib", ("python314",), "zlib-ng", "zlib-ng-LICENSE.md"),
+        ("mpdecimal", "4.0.0", "BSD-2-Clause", ("_decimal",), "stefan krah", "mpdecimal-COPYRIGHT.txt"),
+        ("Zstandard", "1.5.7", "BSD-3-Clause", ("_zstd",), "zstandard", "zstd-LICENSE"),
     ]
     for name, version, license, prefixes, marker, supplement in native:
         paths = [row["path"] for row in binaries if Path(row["path"]).name.lower().startswith(prefixes)]
@@ -142,7 +145,7 @@ def cpython_notices(bundle: Bundle, config: dict, pins: list[dict]) -> None:
             if version != pin["version"]:
                 bundle.mismatches.append({"name": name, "installed_version": version, "notice_version": pin["version"]})
         bundle.add("cpython-native", name, version,
-                   "https://github.com/python/cpython/blob/v3.11.9/PCbuild/get_externals.bat", license, paths, files,
+                   f"https://github.com/python/cpython/blob/v{PYTHON_VERSION}/PCbuild/get_externals.bat", license, paths, files,
                    present_in_cpython_license=marker in text)
 
 
@@ -257,7 +260,7 @@ def native_notices(bundle: Bundle, config: dict, pins: list[dict], python: dict,
         "binary_files_containing_espeak_ng": binaries,
         "sherpa_source": "https://github.com/k2-fsa/sherpa-onnx/tree/v1.13.8", "dependencies": source_rows,
         "source_package": f"amadeus-{version}-speech-sources.zip",
-        "download_command": f"py -3.11 packaging/windows/source_materials.py --work-dir <artifact-directory> --version {version}",
+        "download_command": f"py -3.14 packaging/windows/source_materials.py --work-dir <artifact-directory> --version {version}",
     }, indent=2))
     description = "# Speech component source\n\neSpeak NG revision: `" + speech["version"] + "`.\n\nContained in:\n"
     description += "".join(f"- `{path}`\n" for path in binaries)

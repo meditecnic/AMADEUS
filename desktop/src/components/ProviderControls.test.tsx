@@ -118,8 +118,9 @@ describe('ProviderControls', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '模型供应商' }));
-    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek' }));
+    expect(screen.queryByRole('button', { name: '模型供应商' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('button', { name: /^OpenAI\b(?!-compatible)/ }));
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     fireEvent.click(screen.getByRole('option', { name: 'DeepSeek-V4-Pro' }));
     fireEvent.click(screen.getByRole('button', { name: '刷新模型列表' }));
@@ -141,14 +142,14 @@ describe('ProviderControls', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: '配置 OpenAI 密钥' }));
 
-    expect(onProviderChange).toHaveBeenCalledWith('deepseek');
+    expect(onProviderChange).toHaveBeenCalledWith('openai');
     expect(onModelChange).toHaveBeenCalledWith('deepseek-v4-pro');
     expect(onRefreshModels).toHaveBeenCalledTimes(1);
     expect(onConfigureCredential).toHaveBeenCalledTimes(1);
     expect(screen.getByText('填写密钥')).toBeInTheDocument();
   });
 
-  it('locks provider and model changes while a turn is active', () => {
+  it('locks model and thinking controls when disabled and omits duplicate provider select', () => {
     render(
       <ProviderControls
         providers={providers}
@@ -166,8 +167,9 @@ describe('ProviderControls', () => {
       />
     );
 
-    expect(screen.getByRole('button', { name: '模型供应商' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '模型供应商' })).toBeNull();
     expect(screen.getByRole('button', { name: '模型' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '推理强度' })).toBeDisabled();
   });
 
   it('allows local custom model discovery without forcing a credential', () => {
@@ -365,11 +367,42 @@ describe('ProviderControls', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: '模型供应商' }));
-    expect(screen.getByRole('option', { name: 'Dead Link（已停用/不可用）' })).toHaveAttribute(
-      'aria-disabled',
-      'true',
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    // Disabled other providers are excluded from「其他连接」so they cannot be switched to.
+    expect(screen.queryByRole('button', { name: /Dead Link/ })).toBeNull();
+  });
+
+  it('does not insert 刷新中 text while loadingModels is true and keeps thinking enabled during lockProvider', () => {
+    const onThinkingChange = vi.fn();
+    render(
+      <ProviderControls
+        providers={providers}
+        activeProviderId="deepseek"
+        activeModelId="deepseek-v4-flash"
+        models={[flashModel]}
+        disabled={false}
+        lockProvider
+        loadingModels
+        discoveryStatus="loading"
+        thinkingValue="high"
+        onProviderChange={vi.fn()}
+        onModelChange={vi.fn()}
+        onThinkingChange={onThinkingChange}
+        onRefreshModels={vi.fn()}
+        onConfigureCredential={vi.fn()}
+      />,
     );
+
+    expect(screen.queryByText('刷新中')).toBeNull();
+    expect(screen.getByRole('button', { name: '刷新模型列表' })).toHaveClass('is-loading');
+    const thinkingBtn = screen.getByRole('button', { name: '推理强度' });
+    expect(thinkingBtn).toBeEnabled();
+    fireEvent.click(thinkingBtn);
+    fireEvent.click(screen.getByRole('option', { name: 'LOW' }));
+    expect(onThinkingChange).toHaveBeenCalledWith('low');
+
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    expect(screen.getAllByText('回复中暂不可切换').length).toBeGreaterThan(0);
   });
 
   it('fails closed when the active model is absent from the backend catalog', () => {

@@ -94,6 +94,13 @@ afterEach(() => {
 const mount = () => render(<div className="ws2"><DataPanel /></div>);
 
 describe('DataPanel', () => {
+  it('says in one line that remembered content goes to the chosen model provider (moved here from the archive floor)', async () => {
+    mount();
+    const note = await screen.findByTestId('data-memory-disclosure');
+    expect(note).toHaveTextContent('记忆保存在本机；对话时，已记住的内容会发给当前所选的模型服务商。');
+    expect(note.textContent).not.toMatch(/从不发送|仅在本地处理/);
+  });
+
   it('asks for a new passcode twice, sends nothing on a mismatch, and says when it is set', async () => {
     const { container } = mount();
     // C30: when unset, shows 未启用 and hides the forgot-passcode reset note.

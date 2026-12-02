@@ -13,7 +13,7 @@
 | ![SG worldline chat](assets/screenshots/sg-chat.png) | ![β worldline chat](assets/screenshots/beta-chat.png) |
 | ![Worldline shift transition](assets/screenshots/worldline-shift.png) | ![Memory star map](assets/screenshots/memory-star-map.png) |
 
-*截图是没放原作素材包时截的，所以舞台上是自制的占位画面，记忆星图里填的也是测试数据。*
+*截图是没放原作素材包时截的，所以舞台上是自制的占位画面，记忆图谱里填的也是测试数据。*
 
 ## 现在做到哪了
 
@@ -22,7 +22,7 @@
 目前能用的功能：
 
 - 日语对话配中文字幕——回复一句一句流出来，每句日语配一句中文。翻译慢一点没关系，不会卡住正文，漏翻了也会直接标出来。
-- 长期记忆全存在你自己电脑上。她记了什么，进档案页都能看、能改、能删，想直观一点也可以去记忆星图里逛一逛。清空某段对话的时候，可以把只属于那段对话的记忆一并抹掉。
+- 长期记忆全存在你自己电脑上。她记了什么，进档案页都能看、能改、能删，想直观一点也可以去记忆图谱里逛一逛。清空某段对话的时候，可以把只属于那段对话的记忆一并抹掉。
 - **STEINS;GATE** 和 **β** 两条世界线各有各的人格、会话、记忆和界面风格，对话和记忆分开存（模型连接设置两边共用）。在右上角「**系统 → 世界线**」就能切，两边聊着的会话和没发出去的草稿都会留着。跃迁动画看腻了，点一下或者按 Esc 就能跳过。
 - 模型自己选着接就行：DeepSeek、智谱 GLM，或者任何兼容 OpenAI 接口的服务（本地跑的也行）。想联网搜索的话，可以配 Tavily 或 Firecrawl。
 - 想听她开口说话也行，接上本机的 GPT-SoVITS 就能念出来，配法写在后面的「[语音](#语音可选)」。
@@ -102,18 +102,18 @@ mock 只在开发服务器里生效，打生产包的时候会被剔除。登录
 
 ### 2. 接模型真聊（真实后端）
 
-想真聊的话，还需要 **Python 3.11** 和一个大模型服务的 API 密钥。开始之前先把上面那个 mock 开发服务器停掉。
+想真聊的话，还需要 **Python 3.14** 和一个大模型服务的 API 密钥。开始之前先把上面那个 mock 开发服务器停掉。
 
 Windows 上先把这两样装好：
 
 1. **Visual C++ 2015–2022 运行库 (x64)**（[`vc_redist.x64.exe`](https://aka.ms/vs/17/release/vc_redist.x64.exe)）。这东西很坑：缺了它的时候装依赖、起后端都不会报错，偏偏等到第一次写记忆加载 `torch` 才抛 `WinError 1114`，特别难查。
-2. **Python 3.11**（[3.11.9](https://www.python.org/downloads/release/python-3119/)，python.org 上最后一个带 Windows 安装包的 3.11 版本）。
+2. **Python 3.14**（[3.14.10](https://www.python.org/downloads/release/python-31410/) 的官方 Windows x64 安装包）。
 
 建虚拟环境、装依赖（只用做这一次）：
 
 ```powershell
 cd backend
-py -3.11 -m venv .venv
+py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 cd ..
 ```
@@ -261,16 +261,16 @@ Open http://localhost:1420/?scenario=streaming and wait for USER ID to finish ty
 
 #### Real backend
 
-You also need **Python 3.11** and an API key for a model provider. Stop the mock dev server first. On Windows, install first:
+You also need **Python 3.14** and an API key for a model provider. Stop the mock dev server first. On Windows, install first:
 
 1. **Visual C++ 2015–2022 Redistributable (x64)** ([`vc_redist.x64.exe`](https://aka.ms/vs/17/release/vc_redist.x64.exe)). Without it, installs and startup succeed, but the first memory write fails with `WinError 1114` when `torch` loads.
-2. **Python 3.11** ([3.11.9](https://www.python.org/downloads/release/python-3119/), the last 3.11 release with Windows installers on python.org).
+2. **Python 3.14** (the official [3.14.10 Windows x64 installer](https://www.python.org/downloads/release/python-31410/)).
 
 Create the virtual environment once:
 
 ```powershell
 cd backend
-py -3.11 -m venv .venv
+py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 cd ..
 ```

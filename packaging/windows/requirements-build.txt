@@ -1,4 +1,4 @@
-# Windows x64 / CPython 3.11 wheels from PyPI; install with --require-hashes.
+# Windows x64 / CPython 3.14.10 wheels from PyPI; install with --require-hashes.
 PyInstaller==6.22.3 \
     --hash=sha256:500bd58c7bf7e584a8435adccbd763a0b918d5c12b08d74ff50fd79b2915458b
 pyinstaller-hooks-contrib==2026.7 \

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 
+from build_backend import VENV_NAME
 from bundle_support import digest, sanitized_build_environment, verify_frontend_assets, write_json
 from vc_runtime import redist_inventory, VC_NAME
 
@@ -121,7 +122,7 @@ def main() -> int:
     for path in build_work.glob("*.json"):
         shutil.copyfile(path, evidence / path.name)
     shutil.copytree(build_work / "logs", evidence / "logs")
-    python = build_work / "venv/Scripts/python.exe"
+    python = build_work / VENV_NAME / "Scripts/python.exe"
     npm = shutil.which("npm.cmd")
     if not npm:
         raise RuntimeError("npm.cmd is not on PATH")

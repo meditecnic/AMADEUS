@@ -27,6 +27,8 @@ export type ConeView = {
   focusTopic: string | null;
   marks: readonly string[];
   reducedMotion: boolean;
+  /** Kept alive behind the archive: no idle turn, so nothing is drawn until it is back. */
+  hidden?: boolean;
 };
 
 export type ConeHover =
@@ -800,7 +802,7 @@ class ConeScene implements ConeHandle {
         this.dirty = true;
       }
       const resting = !this.drag && !this.view.selection && !this.view.focusTopic;
-      if (resting && !this.view.reducedMotion && this.mode_ === '3d' && now - this.lastInput > IDLE_MS && !document.hidden) {
+      if (resting && !this.view.reducedMotion && !this.view.hidden && this.mode_ === '3d' && now - this.lastInput > IDLE_MS && !document.hidden) {
         this.sp.yaw.snap(this.sp.yaw.v + dt * IDLE_TURN);
         this.dirty = true;
       }
@@ -898,7 +900,7 @@ export function createConeRenderer(host: HTMLElement, callbacks: ConeCallbacks):
   wrap.appendChild(canvas);
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', 'c3-labels');
-  svg.setAttribute('aria-label', '立体星图的文字');
+  svg.setAttribute('aria-label', '记忆光锥的文字');
   wrap.appendChild(svg);
   let renderer: WebGLRenderer;
   try {

@@ -82,7 +82,7 @@ describe('MemorySpace opened from a chat mark', () => {
     serve();
     mount({ select: [], mark: ['gone-1', 'gone-2'], hintAt: Date.now() });
     await plateReady();
-    expect(await screen.findByTestId('memory-ref-hint')).toHaveTextContent('这一轮参照的记忆已不在星图上');
+    expect(await screen.findByTestId('memory-ref-hint')).toHaveTextContent('这一轮参照的记忆已不在图谱里');
     expect(refIds()).toEqual([]);
     fireEvent.click(screen.getByTestId('memory-ref-clear'));
     expect(screen.queryByTestId('memory-ref-hint')).toBeNull();

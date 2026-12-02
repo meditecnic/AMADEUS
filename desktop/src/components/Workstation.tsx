@@ -8,6 +8,9 @@ import {
   type HistoryMessageRow,
   type Message,
   type PendingConversationTarget,
+  type SessionRuntime,
+  type SetRuntimeRequest,
+  type SetRuntimeResult,
 } from '../hooks/useAmadeusWS';
 import {
   loadStoredIdentityMode,
@@ -148,6 +151,37 @@ function activityOperationLabel(activeTool: string | null | undefined): string |
   return null;
 }
 
+function readStoredThinking(providerId: string, modelId: string): string | null {
+  if (!providerId || !modelId) return null;
+  try {
+    return localStorage.getItem(`amadeus_pc_reasoning_effort_${providerId}_${modelId}`);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredThinking(providerId: string, modelId: string, value: string | null): void {
+  if (!providerId || !modelId) return;
+  try {
+    const key = `amadeus_pc_reasoning_effort_${providerId}_${modelId}`;
+    if (value) {
+      localStorage.setItem('amadeus_pc_reasoning_effort', value);
+      localStorage.setItem(key, value);
+    } else {
+      localStorage.removeItem('amadeus_pc_reasoning_effort');
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // LocalStorage may be blocked; session state still tracks the applied value.
+  }
+}
+
+function buildProviderFallbackModels(provider: ProviderMetadata | undefined): ModelCatalogEntry[] {
+  if (provider?.catalog?.length) return [...provider.catalog];
+  if (provider?.default_model_capability) return [provider.default_model_capability];
+  return [];
+}
+
 export const Workstation: React.FC<WorkstationProps> = ({
   worldline,
   onWorldlineChange,
@@ -223,18 +257,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
     window.setTimeout(done, 150);
   };
   const [inputText, setInputText] = useState('');
+  const inputTextRef = useRef(inputText);
+  inputTextRef.current = inputText;
   const messageTooLong = isUserMessageTooLong(inputText);
-  // Publish the matching draft before the target theme can paint.
-  const draftsByWorldlineRef = useRef<Partial<Record<string, string>>>({});
-  const draftWorldlineRef = useRef(worldline);
-  useLayoutEffect(() => {
-    const previous = draftWorldlineRef.current;
-    if (previous === worldline) return;
-    draftsByWorldlineRef.current[previous] = inputText;
-    setInputText(draftsByWorldlineRef.current[worldline] ?? '');
-    draftWorldlineRef.current = worldline;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [worldline]);
   const [apiKey, setApiKey] = useState('');
   const [webSearchApiKey, setWebSearchApiKey] = useState('');
   const [webSearchConfigured, setWebSearchConfigured] = useState(false);
@@ -247,9 +272,14 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [credentialChecked, setCredentialChecked] = useState(false);
   const [credentialStatus, setCredentialStatus] = useState<CredentialStatus>('checking');
   const [providers, setProviders] = useState<ProviderMetadata[]>([]);
+  const providersRef = useRef(providers);
+  providersRef.current = providers;
   const [providerListFailed, setProviderListFailed] = useState(false);
   const [providerListLoaded, setProviderListLoaded] = useState(false);
-  const [availableModels, setAvailableModels] = useState<ModelCatalogEntry[]>([]);
+  const [availableModelsState, setAvailableModelsState] = useState<{
+    providerId: string;
+    models: ModelCatalogEntry[];
+  }>({ providerId: '', models: [] });
   const modelShelf = useModelShelf();
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsDiscoveryStatus, setModelsDiscoveryStatus] = useState<ModelDiscoveryStatus>('idle');
@@ -267,11 +297,42 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [assetPackInfo, setAssetPackInfo] = useState<{ text: string } | null>(null);
   const [sessionId] = useState(getOrCreateAmadeusSessionId);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const conversationsRef = useRef(conversations);
+  conversationsRef.current = conversations;
   const [conversationListFailed, setConversationListFailed] = useState(false);
   const [conversationListWorldline, setConversationListWorldline] = useState<typeof worldline | null>(null);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const activeConversationIdRef = useRef<string | null>(null);
   activeConversationIdRef.current = activeConversationId;
+  // B04: keep each conversation's unsent draft isolated (including the blank draft per worldline),
+  // publishing the matching draft before paint.
+  const draftScopeKey = `${worldline}:${activeConversationId ?? 'draft'}`;
+  const draftsByScopeRef = useRef<Map<string, string>>(new Map());
+  const draftScopeRef = useRef(draftScopeKey);
+  const materializeDraftFromRef = useRef<string | null>(null);
+  const deletedDraftScopeRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const previous = draftScopeRef.current;
+    if (previous === draftScopeKey) return;
+    draftScopeRef.current = draftScopeKey;
+    if (materializeDraftFromRef.current === previous) {
+      materializeDraftFromRef.current = null;
+      draftsByScopeRef.current.delete(previous);
+      const currentText = inputTextRef.current;
+      if (currentText) draftsByScopeRef.current.set(draftScopeKey, currentText);
+      else draftsByScopeRef.current.delete(draftScopeKey);
+      return;
+    }
+    if (deletedDraftScopeRef.current === previous) {
+      deletedDraftScopeRef.current = null;
+      draftsByScopeRef.current.delete(previous);
+    } else {
+      const previousText = inputTextRef.current;
+      if (previousText) draftsByScopeRef.current.set(previous, previousText);
+      else draftsByScopeRef.current.delete(previous);
+    }
+    setInputText(draftsByScopeRef.current.get(draftScopeKey) ?? '');
+  }, [draftScopeKey]);
   const [replayStatus, setReplayStatus] = useState<ReplayStatus | null>(null);
   const replayAbortRef = useRef<AbortController | null>(null);
   const replayRunIdRef = useRef(0);
@@ -313,7 +374,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const suppressedWorldlineEffectRef = useRef<'steins_gate' | 'beta' | null>(null);
   const latestWorldlineRef = useRef(worldline);
   const conversationRequestRef = useRef(0);
-  const pendingConversationModelRef = useRef<{ model: string; provider: string | null } | null>(null);
   const [pendingConversation, setPendingConversation] = useState<ConversationEntry | null>(null);
   const pendingConversationRef = useRef<ConversationEntry | null>(null);
   const conversationEpochRef = useRef(0);
@@ -329,7 +389,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     pendingConversationRef.current = null;
     setPendingConversation(null);
     setConversationReconnectEpoch(null);
-    pendingConversationModelRef.current = null;
     setConversationBusy(false);
     if (hadTarget && reconnectToSource) setConversationReconnectEpoch(epoch);
     return epoch;
@@ -369,12 +428,18 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [selfName, setSelfName] = useState<string>(() => loadStoredSelfName());
   const [model, setModel] = useState<string>(() =>
     localStorage.getItem('amadeus_pc_model') || 'deepseek-flash');
+  const modelRef = useRef(model);
+  modelRef.current = model;
   const [draftProviderId, setDraftProviderId] = useState<string>(() => {
     try { return localStorage.getItem('amadeus_pc_provider') || 'deepseek'; } catch { return 'deepseek'; }
   });
-  const [reasoningEffort, setReasoningEffort] = useState<string | null>(() => {
-    try { return localStorage.getItem(`amadeus_pc_reasoning_effort_${draftProviderId}_${model}`); } catch { return null; }
-  });
+  const draftProviderIdRef = useRef(draftProviderId);
+  draftProviderIdRef.current = draftProviderId;
+  const [confirmedRuntime, setConfirmedRuntime] = useState<(SessionRuntime & { scope: string }) | null>(null);
+  const confirmedRuntimeRef = useRef(confirmedRuntime);
+  const runtimeRequestSeqRef = useRef(0);
+  const setRuntimeRef = useRef<((patch: SetRuntimeRequest) => Promise<SetRuntimeResult>) | undefined>(undefined);
+  const pinOpsRef = useRef<Map<string, { chain: Promise<void>; committed: boolean; seq: number }>>(new Map());
   const [audioError, setAudioError] = useState<string | null>(null);
   const [audioInfo, setAudioInfo] = useState<{ code: string } | null>(null);
   const [conversationCreateError, setConversationCreateError] = useState<string | null>(null);
@@ -408,7 +473,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [shiftConfirm, setShiftConfirm] = useState<'steins_gate' | 'beta' | null>(null);
   // The plug at the end of the header is reached for out of curiosity too: it asks before it lets go.
   const [unplugAsk, setUnplugAsk] = useState(false);
-  const [pendingModel, setPendingModel] = useState<string | null>(null);
+  const [nextTurnNotice, setNextTurnNotice] = useState<string | null>(null);
   const wsRootRef = useRef<HTMLDivElement>(null);
   // Tips and menus portal into the root so they carry the worldline palette (state, so portals re-render once it exists).
   const [overlayRoot, setOverlayRoot] = useState<HTMLDivElement | null>(null);
@@ -417,6 +482,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     setOverlayRoot(el);
   }, []);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const sendKeyPressRef = useRef<{ mode: 'send' | 'stop'; source: 'pointer' | 'mouse' | 'key' } | null>(null);
   /** Where the sent text sat in the composer, so the new line can rise from there into the transcript. */
   const sendOriginRef = useRef<{ x: number; y: number } | null>(null);
   const speakingQueueRef = useRef<number[]>([]);
@@ -656,7 +722,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
       if (!response.ok) throw new Error(`conversation query failed: ${response.status}`);
       const rows = await response.json() as ConversationSummary[];
       if (
-        requestId !== conversationRequestRef.current
+        !workstationMountedRef.current
+        || requestId !== conversationRequestRef.current
         || requestedWorldline !== latestWorldlineRef.current
       ) return [];
       setConversations(rows);
@@ -665,7 +732,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
       setDeletedRefreshWorldline(null);
       return rows;
     } catch (error) {
-      if (requestId === conversationRequestRef.current && requestedWorldline === latestWorldlineRef.current) {
+      if (
+        workstationMountedRef.current
+        && requestId === conversationRequestRef.current
+        && requestedWorldline === latestWorldlineRef.current
+      ) {
         setConversationListFailed(true);
       }
       throw error;
@@ -804,6 +875,112 @@ export const Workstation: React.FC<WorkstationProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, draftProviderId, providers]);
 
+  const activeConversation = conversations.find((row) => row.id === activeConversationId);
+  const activeConversationRef = useRef(activeConversation);
+  activeConversationRef.current = activeConversation;
+  const conversationNos = useMemo(() => conversationNumbers(conversations), [conversations]);
+  const activeConversationNo = activeConversation ? conversationNos.get(activeConversation.id) : undefined;
+  const numberOf = (id: string) => { const n = conversationNos.get(id); return n ? conversationNo(n) : undefined; };
+  const runtimeScope = `${worldline}:${activeConversationId ?? 'draft'}`;
+  const liveRuntime = confirmedRuntime?.scope === runtimeScope ? confirmedRuntime : null;
+  const activeProviderId = liveRuntime?.providerId || activeConversation?.provider_id || draftProviderId;
+  const activeProviderIdRef = useRef(activeProviderId);
+  activeProviderIdRef.current = activeProviderId;
+  const activeProvider = providers.find((provider) => provider.id === activeProviderId);
+  const activeModelId = liveRuntime?.model || activeConversation?.model_id || model;
+  const activeModelIdRef = useRef(activeModelId);
+  activeModelIdRef.current = activeModelId;
+  /** Q21: HUD label follows the active conversation's immutable mode; drafts inherit the
+   *  settings default (the mode a materialized draft receives). Unknown/missing → okabe. */
+  const activeIdentityMode = normalizeIdentityMode(
+    activeConversation ? activeConversation.identity_mode : defaultIdentityMode,
+  );
+  /** S4-DS speaker contract: OKABE or configured self name only — never USER ID / user. */
+  const userHudLabel = activeIdentityMode === 'self'
+    ? (selfName.trim() ? selfName.trim() : '——')
+    : 'OKABE';
+  const credentialConfigured = Boolean(
+    activeProvider && (!activeProvider.credential_required || activeProvider.configured)
+  );
+  const availableModels = useMemo(() => {
+    const base = activeProvider?.model_discovery && availableModelsState.providerId === activeProviderId
+      ? availableModelsState.models
+      : buildProviderFallbackModels(activeProvider);
+    if (!activeModelId || base.some((row) => row.id === activeModelId)) return base;
+    const fromDiscovery = Boolean(activeProvider?.model_discovery)
+      && availableModelsState.providerId === activeProviderId
+      && modelsDiscoveryStatus !== 'idle'
+      && modelsDiscoveryStatus !== 'credential_missing'
+      && modelsDiscoveryStatus !== 'failed';
+    const userCustom = activeProviderId === 'custom' || activeProviderId.startsWith('custom:');
+    const providerEnabled = activeProvider?.enabled !== false;
+    const allowUnverified = !fromDiscovery && userCustom && providerEnabled;
+    return [
+      ...base,
+      {
+        id: activeModelId,
+        ...(fromDiscovery ? { request_id: activeModelId } : {}),
+        display_name: activeModelId,
+        lifecycle: allowUnverified ? ('unverified' as const) : ('unavailable' as const),
+        // Disabled custom connections must never appear selectable.
+        callable: allowUnverified,
+        source: 'dynamic' as const,
+        thinking_control: null,
+      },
+    ];
+  }, [
+    availableModelsState,
+    activeProviderId,
+    activeProvider,
+    activeModelId,
+    modelsDiscoveryStatus,
+  ]);
+  const activeModelCapability = availableModels.find(
+    (row) => row.id === activeModelId,
+  ) || (
+    activeProvider?.default_model_capability?.id === activeModelId
+      ? activeProvider.default_model_capability
+      : null
+  );
+  const storedReasoningEffort = readStoredThinking(activeProviderId, activeModelId);
+  const reasoningEffort = liveRuntime
+    ? liveRuntime.reasoningEffort
+    : resolveThinkingValue(activeModelCapability?.thinking_control, storedReasoningEffort, storedReasoningEffort);
+
+  const getAuthRuntime = useCallback(() => {
+    const providerId = activeProviderIdRef.current;
+    const modelId = activeModelIdRef.current;
+    const scope = `${latestWorldlineRef.current}:${activeConversationIdRef.current ?? 'draft'}`;
+    const runtime = confirmedRuntimeRef.current;
+    const reasoningEffort = runtime?.scope === scope && runtime.model === modelId && runtime.providerId === providerId
+      ? runtime.reasoningEffort : readStoredThinking(providerId, modelId);
+    return { providerId, model: modelId, reasoningEffort };
+  }, []);
+
+  const commitRuntime = (runtime: SessionRuntime, scopeWorldline: typeof worldline, conversationId: string | null) => {
+    const { providerId, model, reasoningEffort } = runtime;
+    modelWasStoredRef.current = true;
+    storedPairCheckedRef.current = true;
+    const confirmed = { providerId, model, reasoningEffort, scope: `${scopeWorldline}:${conversationId ?? 'draft'}` };
+    confirmedRuntimeRef.current = confirmed;
+    setConfirmedRuntime(confirmed);
+    draftProviderIdRef.current = providerId;
+    modelRef.current = model;
+    activeProviderIdRef.current = providerId;
+    activeModelIdRef.current = model;
+    setDraftProviderId(providerId);
+    setModel(model);
+    try {
+      localStorage.setItem('amadeus_pc_model', model);
+      localStorage.setItem('amadeus_pc_provider', providerId);
+    } catch {}
+    if (conversationId) {
+      conversationRequestRef.current += 1;
+      setConversations(current => current.map(row => row.id === conversationId
+        ? { ...row, provider_id: providerId, model_id: model } : row));
+    }
+  };
+
   const acceptConversationEntry = ({ conversationId, worldline: confirmedWorldline, requestEpoch }: {
     conversationId?: string | null; worldline?: 'steins_gate' | 'beta'; requestEpoch?: number;
   }) => {
@@ -812,6 +989,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     if (target.requestEpoch !== requestEpoch || conversationEpochRef.current !== requestEpoch
       || target.conversationId !== conversationId || target.worldline !== latestWorldlineRef.current
       || (confirmedWorldline !== undefined && target.worldline !== confirmedWorldline)) return false;
+    runtimeRequestSeqRef.current += 1;
+    setNextTurnNotice(null);
     activeConversationIdRef.current = target.conversationId;
     setActiveConversationId(target.conversationId);
     setConversations(current => {
@@ -819,12 +998,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
         ? current : [target.conversation, ...current];
       return rows.map(row => ({ ...row, is_selected: row.id === target.conversationId }));
     });
-    setModel(target.model);
-    setDraftProviderId(target.providerId);
-    try {
-      localStorage.setItem('amadeus_pc_model', target.model);
-      localStorage.setItem('amadeus_pc_provider', target.providerId);
-    } catch {}
     pendingConversationRef.current = null;
     setPendingConversation(null);
     setConversationReconnectEpoch(null);
@@ -853,6 +1026,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     cancelTurn,
     sendDebugTts,
     updateConfig,
+    setRuntime,
     reconnect,
     retry,
     reconnectStopReason,
@@ -873,13 +1047,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
     selfName,
     enableTts,
     sovitsUrl,
-    providerId: (
-      activeConversationId
-        ? conversations.find((row) => row.id === activeConversationId)?.provider_id
-        : null
-    ) || draftProviderId,
-    model,
+    providerId: activeProviderId,
+    model: activeModelId,
     reasoningEffort,
+    getAuthRuntime,
     onAudioChunk: (sentenceId, base64Data) => {
       // Chunks play in arrival order; the head of this queue is the sentence being heard.
       speakingQueueRef.current.push(sentenceId);
@@ -899,6 +1070,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
       stopReplay(false);
       audioPlayer.stopAll();
       if (conversationId) {
+        if (!activeConversationIdRef.current) {
+          materializeDraftFromRef.current = `${latestWorldlineRef.current}:draft`;
+          const runtime = confirmedRuntimeRef.current;
+          if (runtime?.scope === materializeDraftFromRef.current) {
+            commitRuntime(runtime, latestWorldlineRef.current, conversationId);
+          }
+        }
         activeConversationIdRef.current = conversationId;
         // Materializing this draft continues the same local send, unlike a history switch.
         setLocalSend(current => current?.scope === presentationScope
@@ -908,37 +1086,47 @@ export const Workstation: React.FC<WorkstationProps> = ({
           ...row,
           is_selected: row.id === conversationId,
         })));
-        pendingConversationModelRef.current = null;
         scheduleConversationRefresh();
       }
     },
-    onSessionReady: ({ conversationId, conversationMode, worldline: readyWorldline, requestEpoch }) => {
+    onSessionReady: ({ conversationId, conversationMode, worldline: readyWorldline, requestEpoch, runtime }) => {
       const target = pendingConversationRef.current;
       if (target && (target.worldline !== readyWorldline || conversationMode !== 'history')) return false;
-      return acceptConversationEntry({ conversationId, worldline: readyWorldline, requestEpoch });
+      if (!acceptConversationEntry({ conversationId, worldline: readyWorldline, requestEpoch })) return false;
+      if (target && !runtime) {
+        runtime = { providerId: target.providerId, model: target.model,
+          reasoningEffort: readStoredThinking(target.providerId, target.model) };
+      }
+      if (runtime) {
+        const wl = readyWorldline ?? latestWorldlineRef.current;
+        const id = conversationId === undefined ? activeConversationIdRef.current : conversationId;
+        activeConversationIdRef.current = id;
+        setActiveConversationId(id);
+        commitRuntime(runtime, wl, id);
+      }
+      return true;
     },
-    onConversationSwitched: ({ conversationId, worldline: switchedWorldline, requestEpoch }) => {
+    onConversationSwitched: ({
+      conversationId,
+      worldline: switchedWorldline,
+      requestEpoch,
+      reasoningEffort: switchedEffort,
+      runtime,
+    }) => {
       const target = pendingConversationRef.current;
-      if (target) return acceptConversationEntry({ conversationId, worldline: switchedWorldline, requestEpoch });
-      if (requestEpoch !== undefined) return false;
-      setConversationBusy(false);
+      if (!acceptConversationEntry({ conversationId, worldline: switchedWorldline, requestEpoch })) return false;
       activeConversationIdRef.current = conversationId;
       setActiveConversationId(conversationId);
-      setConversations((current) => current.map((row) => ({
-        ...row,
-        is_selected: row.id === conversationId,
-      })));
-      const pending = pendingConversationModelRef.current;
-      if (pending) {
-        setModel(pending.model);
-        try { localStorage.setItem('amadeus_pc_model', pending.model); } catch {}
-        // Stored model and provider must move together, or the next draft pairs this model with another provider.
-        if (pending.provider) {
-          setDraftProviderId(pending.provider);
-          try { localStorage.setItem('amadeus_pc_provider', pending.provider); } catch {}
-        }
-      }
-      pendingConversationModelRef.current = null;
+      setConversationBusy(false);
+      setNextTurnNotice(null);
+      const row = conversationsRef.current.find((row) => row.id === conversationId);
+      const providerId = target?.providerId || row?.provider_id || draftProviderIdRef.current;
+      const model = target?.model || row?.model_id || modelRef.current;
+      commitRuntime(runtime ?? {
+        providerId, model,
+        reasoningEffort: switchedEffort === undefined ? readStoredThinking(providerId, model) : switchedEffort,
+      }, switchedWorldline ?? latestWorldlineRef.current, conversationId);
+      return true;
     },
     onConversationSwitchError: ({ code, requestEpoch, conversationId, phase }) => {
       const target = pendingConversationRef.current;
@@ -961,26 +1149,77 @@ export const Workstation: React.FC<WorkstationProps> = ({
         return true;
       }
       if (requestEpoch !== undefined) return false;
-      pendingConversationModelRef.current = null;
       setConversationBusy(false);
       // Do not use the TTS toast channel for session lifecycle failures.
       setSessionError({ kind: 'session', code });
     },
-    onWorldlineSwitched: ({ worldline: switchedWorldline, requestId }) => {
+    onWorldlineSwitched: ({
+      worldline: switchedWorldline,
+      requestId,
+      providerId: switchedProviderId,
+      model: switchedModel,
+      reasoningEffort: switchedEffort,
+    }) => {
+      runtimeRequestSeqRef.current += 1;
+      const targetProvider = switchedProviderId || draftProviderIdRef.current;
+      const targetModel = switchedModel || modelRef.current;
+      commitRuntime({
+        providerId: targetProvider, model: targetModel,
+        reasoningEffort: switchedEffort === undefined ? readStoredThinking(targetProvider, targetModel) : switchedEffort,
+      }, switchedWorldline, null);
       const run = shiftRef.current;
-      if (run) {
-        if (requestId) run.accept(requestId, switchedWorldline, 'success');
-        return;
+      if (!run) {
+        setNextTurnNotice(null);
+        committedWorldlineRef.current = switchedWorldline;
+        pendingWorldlineRollbackRef.current = null;
+        setConversationBusy(false);
+        activeConversationIdRef.current = null;
+        activeProviderIdRef.current = targetProvider;
+        activeModelIdRef.current = targetModel;
+        setActiveConversationId(null);
+        setConversations((current) => current.map((row) => ({
+          ...row,
+          is_selected: false,
+        })));
       }
-      committedWorldlineRef.current = switchedWorldline;
-      pendingWorldlineRollbackRef.current = null;
-      setConversationBusy(false);
-      setActiveConversationId(null);
-      pendingConversationModelRef.current = null;
-      setConversations((current) => current.map((row) => ({
-        ...row,
-        is_selected: false,
-      })));
+      const storedTargetEffort = readStoredThinking(targetProvider, targetModel);
+      if (storedTargetEffort !== null && switchedEffort !== undefined) {
+        const targetProviderRow = providersRef.current.find((row) => row.id === targetProvider);
+        const targetCap = targetProviderRow?.catalog?.find((row) => row.id === targetModel)
+          ?? (targetProviderRow?.default_model_capability?.id === targetModel
+            ? targetProviderRow.default_model_capability
+            : null);
+        const desiredEffort = targetCap
+          ? resolveThinkingValue(targetCap.thinking_control, storedTargetEffort, storedTargetEffort)
+          : storedTargetEffort;
+        if (desiredEffort !== switchedEffort) {
+          void setRuntimeRef.current?.({
+            worldline: switchedWorldline,
+            conversationId: null,
+            reasoningEffort: desiredEffort,
+          }).then((res) => {
+            if (
+              !res?.ok
+              || !workstationMountedRef.current
+              || pendingConversationRef.current !== null
+              || res.providerId !== targetProvider
+              || res.model !== targetModel
+            ) return;
+            const activeShift = shiftRef.current;
+            const sameTargetDraft = activeShift
+              ? activeShift.to === switchedWorldline
+              : (
+                  activeConversationIdRef.current === null
+                  && latestWorldlineRef.current === switchedWorldline
+                  && committedWorldlineRef.current === switchedWorldline
+                );
+            if (!sameTargetDraft) return;
+            commitRuntime(res, switchedWorldline, null);
+            writeStoredThinking(res.providerId, res.model, res.reasoningEffort);
+          });
+        }
+      }
+      if (run && requestId) run.accept(requestId, switchedWorldline, 'success');
     },
     onWorldlineSwitchError: ({ worldline: targetWorldline, requestId, code }) => {
       const run = shiftRef.current;
@@ -1011,42 +1250,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
       void loadConversations().catch(() => undefined);
     },
     onLocalSend: (id) => setLocalSend({ id, scope: presentationScope }),
-    onConfigApplied: ({ reasoningEffort: appliedEffort }) => {
-      if (appliedEffort === undefined) return;
-      setReasoningEffort(appliedEffort);
-      // Resolve provider/model from the same sources as the hook params (these
-      // locals are declared after this call site).
-      const scopedProviderId = (
-        activeConversationId
-          ? conversations.find((row) => row.id === activeConversationId)?.provider_id
-          : null
-      ) || draftProviderId;
-      const scopedModelId = (
-        activeConversationId
-          ? conversations.find((row) => row.id === activeConversationId)?.model_id
-          : null
-      ) || model;
-      try {
-        if (appliedEffort) {
-          localStorage.setItem('amadeus_pc_reasoning_effort', appliedEffort);
-          localStorage.setItem(
-            `amadeus_pc_reasoning_effort_${scopedProviderId}_${scopedModelId}`,
-            appliedEffort,
-          );
-        } else {
-          localStorage.removeItem('amadeus_pc_reasoning_effort');
-          localStorage.removeItem(
-            `amadeus_pc_reasoning_effort_${scopedProviderId}_${scopedModelId}`,
-          );
-        }
-      } catch {
-        // LocalStorage may be blocked; session state still tracks the applied value.
-      }
-    },
   });
   // isThinking drops at the first sentence; the turn itself (and its lock) lasts until it ends.
   // Test doubles that only report isThinking still lock through it.
   hydrateMessageIdsRef.current = hydrateMessageIds;
+  setRuntimeRef.current = setRuntime;
   const turnActive = Boolean(isTurnActive || isThinking);
 
   // Check the service when read-aloud is enabled without changing the user's saved choice.
@@ -1092,7 +1300,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     audioPlayer.stopAll();
     setConversationBusy(true);
     setActiveConversationId(null);
-    pendingConversationModelRef.current = null;
     if (!switchWorldline(worldline) && pendingWorldlineRollbackRef.current !== null) {
       pendingWorldlineRollbackRef.current = null;
       suppressedWorldlineEffectRef.current = rollbackWorldline;
@@ -1173,30 +1380,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     return () => { cancelled = true; };
   }, [locked, applyWebSearchSettings]);
 
-  const activeConversation = conversations.find((row) => row.id === activeConversationId);
-  const conversationNos = useMemo(() => conversationNumbers(conversations), [conversations]);
-  const activeConversationNo = activeConversation ? conversationNos.get(activeConversation.id) : undefined;
-  const numberOf = (id: string) => { const n = conversationNos.get(id); return n ? conversationNo(n) : undefined; };
-  const activeProviderId = activeConversation?.provider_id || draftProviderId;
-  const activeProviderIdRef = useRef(activeProviderId);
-  activeProviderIdRef.current = activeProviderId;
-  const activeProvider = providers.find((provider) => provider.id === activeProviderId);
-  const activeModelId = activeConversation?.model_id || model;
-  /** Q21: HUD label follows the active conversation's immutable mode; drafts inherit the
-   *  settings default (the mode a materialized draft receives). Unknown/missing → okabe. */
-  const activeIdentityMode = normalizeIdentityMode(
-    activeConversation ? activeConversation.identity_mode : defaultIdentityMode,
-  );
-  /** S4-DS speaker contract: OKABE or configured self name only — never USER ID / user. */
-  const userHudLabel = activeIdentityMode === 'self'
-    ? (selfName.trim() ? selfName.trim() : '——')
-    : 'OKABE';
-
-
-  const credentialConfigured = Boolean(
-    activeProvider && (!activeProvider.credential_required || activeProvider.configured)
-  );
-
   useEffect(() => {
     if (!credentialChecked || !activeProvider || credentialStatus === 'saving') return;
     setCredentialStatus(
@@ -1205,65 +1388,20 @@ export const Workstation: React.FC<WorkstationProps> = ({
         : 'configured',
     );
   }, [activeProvider, credentialChecked, credentialStatus]);
-  const activeModelCapability = availableModels.find(
-    (row) => row.id === activeModelId,
-  ) || (
-    activeProvider?.default_model_capability?.id === activeModelId
-      ? activeProvider.default_model_capability
-      : null
-  );
-
-  useEffect(() => {
-    const key = `amadeus_pc_reasoning_effort_${activeProviderId}_${activeModelId}`;
-    let scoped: string | null = null;
-    try {
-      scoped = localStorage.getItem(key);
-    } catch {
-      // Fall through to the model-catalog default.
-    }
-    setReasoningEffort(resolveThinkingValue(
-      activeModelCapability?.thinking_control,
-      scoped,
-      reasoningEffort,
-    ));
-  }, [
-    activeModelCapability,
-    activeModelId,
-    activeProviderId,
-  ]);
 
   const loadProviderModels = useCallback(async (
     providerId: string,
     refresh = false,
   ) => {
     const requestEpoch = ++providerModelsRequestEpochRef.current;
-    const provider = providers.find((row) => row.id === providerId);
-    const fallback: ModelCatalogEntry[] = [];
-    if (provider?.catalog?.length) {
-      fallback.push(...provider.catalog);
-    } else if (provider?.default_model_capability) {
-      fallback.push(provider.default_model_capability);
-    }
-    const selectedModel = activeConversation?.model_id || model;
-    if (selectedModel && !fallback.some((row) => row.id === selectedModel)) {
-      const userCustom = providerId === 'custom' || providerId.startsWith('custom:');
-      const providerEnabled = provider?.enabled !== false;
-      fallback.push({
-        id: selectedModel,
-        display_name: selectedModel,
-        lifecycle: userCustom && providerEnabled ? 'unverified' : 'unavailable',
-        // Disabled custom connections must never appear selectable.
-        callable: Boolean(userCustom && providerEnabled),
-        source: 'dynamic',
-        thinking_control: null,
-      });
-    }
+    const provider = providersRef.current.find((row) => row.id === providerId);
+    const fallback = buildProviderFallbackModels(provider);
     if (
       !provider?.model_discovery ||
       (provider.credential_required && !provider.configured)
     ) {
       if (providerModelsRequestEpochRef.current === requestEpoch) {
-        setAvailableModels(fallback);
+        setAvailableModelsState({ providerId, models: fallback });
         setModelsLoading(false);
         setModelsDiscoveryStatus(
           provider?.credential_required && !provider.configured
@@ -1280,7 +1418,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       );
       if (providerModelsRequestEpochRef.current !== requestEpoch) return;
       if (response.status === 409) {
-        setAvailableModels(fallback);
+        setAvailableModelsState({ providerId, models: fallback });
         setModelsDiscoveryStatus('credential_missing');
         return;
       }
@@ -1290,29 +1428,19 @@ export const Workstation: React.FC<WorkstationProps> = ({
         discovery_status?: ModelDiscoveryStatus;
         id_only?: boolean;
       };
+      if (providerModelsRequestEpochRef.current !== requestEpoch) return;
       const catalog = payload.catalog?.length ? [...payload.catalog] : fallback;
-      if (
-        payload.catalog
-        && selectedModel
-        && !catalog.some((row) => row.id === selectedModel)
-      ) {
-        catalog.push({
-          id: selectedModel,
-          request_id: selectedModel,
-          display_name: selectedModel,
-          lifecycle: 'unavailable',
-          callable: false,
-          source: 'dynamic',
-          thinking_control: null,
-        });
-      }
-      setAvailableModels(catalog);
+      setAvailableModelsState({ providerId, models: catalog });
       setModelsDiscoveryStatus(
         payload.id_only ? 'id_only' : (payload.discovery_status || 'live'),
       );
     } catch (error) {
       if (providerModelsRequestEpochRef.current === requestEpoch) {
-        setAvailableModels((current) => (current.length ? current : fallback));
+        setAvailableModelsState((current) => (
+          current.providerId === providerId && current.models.length
+            ? current
+            : { providerId, models: fallback }
+        ));
         setModelsDiscoveryStatus('failed');
         console.warn('Provider model discovery failed:', error);
       }
@@ -1321,11 +1449,23 @@ export const Workstation: React.FC<WorkstationProps> = ({
         setModelsLoading(false);
       }
     }
-  }, [activeConversation?.model_id, model, providers]);
+  }, []);
+
+  // Scalar signature avoids refetches on same-provider model switches or unrelated providers array refreshes (C2a #1/#2).
+  const providerDiscoverySignature = activeProvider
+    ? [
+        activeProvider.id,
+        activeProvider.model_discovery ? '1' : '0',
+        activeProvider.credential_required ? '1' : '0',
+        activeProvider.configured ? '1' : '0',
+        activeProvider.enabled === false ? '0' : '1',
+        activeProvider.configuration_version ?? '',
+      ].join('|')
+    : `${activeProviderId}|missing`;
 
   useEffect(() => {
     if (!locked && !relocating) void loadProviderModels(activeProviderId);
-  }, [locked, relocating, activeProviderId, loadProviderModels]);
+  }, [locked, relocating, activeProviderId, providerDiscoverySignature, loadProviderModels]);
 
   const { isPlaying } = useAudioPlayer();
   // stopAll() drops queued chunks without their onEnded; after a quiet moment the speaking queue is stale.
@@ -1527,22 +1667,33 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
   }, [status, credentialConfigured, sfxVolume]);
 
+  const replyRunningRef = useRef(false);
+  const queuedTurnsLengthRef = useRef(0);
+  const relocatingRef = useRef(relocating);
+  relocatingRef.current = relocating;
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputText.trim() || messageTooLong || conversationBusy || conversationReconnectEpoch !== null
-      || sessionState === 'rejected' || sessionState === 'unknown' || providerGone || relocating) return;
+    if (!inputText.trim() || messageTooLong || submitBlocked) return;
     // Draft materialize (no conversation_id) always stamps okabe on the backend.
     // When the settings default is self, pre-create via API so mode is correct.
     // Okabe default keeps the existing draft path (zero regression for most sessions).
     if (!activeConversationId && normalizeIdentityMode(defaultIdentityMode) === 'self') {
+      materializeDraftFromRef.current = `${worldline}:draft`;
       const created = await createConversation('self', { deferPlaybackStop: true });
       if (created.status !== 'created' || !(await created.entered)
-        || created.requestEpoch !== conversationEpochRef.current) return;
+        || created.requestEpoch !== conversationEpochRef.current) {
+        materializeDraftFromRef.current = null;
+        return;
+      }
+      if (replyRunningRef.current || queuedTurnsLengthRef.current > 0 || relocatingRef.current) return;
     }
+    const textToSend = inputTextRef.current.trim();
+    if (!textToSend) return;
     // Only a send that is certain to go out may stop voice or play the cue. voice.stop must
     // still precede chat.send, so the gate is checked first and sendChat runs last.
-    if (canSendChat && !canSendChat(inputText)) return;
-    // Turn text still gates send via turnActive/isSynthesizing. When only leftover
+    if (canSendChat && !canSendChat(textToSend)) return;
+    // Turn text still gates send via submitBlocked (turnActive/isSynthesizing/queued). When only leftover
     // voice is playing, stop the existing playback path then start the new Turn.
     if (isPlaying) {
       audioPlayer.stopAll();
@@ -1558,12 +1709,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
         y: box.top + (parseFloat(cs.paddingTop) || 0) - composer.scrollTop,
       };
     }
-    if (!sendChat(inputText.trim())) return;
+    if (!sendChat(textToSend)) return;
+    draftsByScopeRef.current.delete(`${latestWorldlineRef.current}:${activeConversationIdRef.current ?? 'draft'}`);
     scrollTranscriptToLatest();
     setInputText('');
-    // The composer is disabled while she answers. Hand the keyboard back when she is done, unless focus has been
-    // put somewhere else in the meantime (handComposerFocus gives up then).
     composerHandoffUntil.current = Number.POSITIVE_INFINITY;
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== composerRef.current) {
+      document.activeElement.blur();
+    }
+    composerRef.current?.focus({ preventScroll: true });
   };
 
   const beginConversationEntry = () => {
@@ -1595,7 +1749,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
     setPendingConversation(target);
     // Self first-send preparation leaves playback to handleSend, after confirmation and its send gate.
     if (!options.deferPlaybackStop) audioPlayer.stopAll();
-    target.switchDispatched = switchConversation(conversation.id, history, requestEpoch);
+    target.switchDispatched = switchConversation(
+      conversation.id,
+      history,
+      requestEpoch,
+      readStoredThinking(target.providerId, target.model),
+    );
     if (!target.switchDispatched) setConversationReconnectEpoch(requestEpoch);
     return entered;
   };
@@ -1747,90 +1906,118 @@ export const Workstation: React.FC<WorkstationProps> = ({
       throw new Error(`conversation update failed: ${response.status}`);
     }
     const updated = await response.json() as ConversationSummary;
-    // A list query sent before this write would land afterwards with the old provider/model.
-    conversationRequestRef.current += 1;
-    setConversations((current) => current.map((row) => (
-      row.id === updated.id ? { ...row, ...updated } : row
-    )));
+    if (latestWorldlineRef.current === worldline) conversationRequestRef.current += 1;
     return updated;
   };
 
-  const patchActiveConversationRuntime = async (patch: Record<string, unknown>) => {
-    if (!activeConversation || conversationBusy || turnActive || isSynthesizing) return;
-    setConversationBusy(true);
-    try {
-      const updated = await patchConversation(activeConversation, patch);
-      if (!updated) return;
-      setActiveConversationId(updated.id);
-      if (updated.model_id) {
-        setModel(updated.model_id);
-        try { localStorage.setItem('amadeus_pc_model', updated.model_id); } catch {}
+  const applyRuntimeChange = async (
+    kind: 'provider' | 'model' | 'thinking',
+    target: { providerId?: string; model?: string; reasoningEffort?: string | null },
+  ) => {
+    if (relocating || conversationBusy || !setRuntime) return;
+    const originConversationId = activeConversationIdRef.current;
+    const originConversationEpoch = conversationEpochRef.current;
+    const originWorldline = worldline;
+    const originProviderId = activeProviderId;
+    const originModelId = activeModelId;
+    if (kind === 'provider' && (!target.providerId || target.providerId === originProviderId)) return;
+    if (kind === 'model' && (!target.model || target.model === originModelId)) return;
+    if (kind === 'thinking' && (target.reasoningEffort === undefined || target.reasoningEffort === reasoningEffort)) return;
+
+    const providerName = (id: string) => providersRef.current.find((row) => row.id === id)?.display_name || id;
+    const modelName = (providerId: string, modelId: string) => {
+      if (providerId === activeProviderIdRef.current) {
+        const hit = availableModels.find((row) => row.id === modelId);
+        if (hit) return hit.display_name;
       }
-      // The remembered model and provider must move together, or the next draft pairs a model with the wrong provider.
-      if (updated.provider_id) {
-        setDraftProviderId(updated.provider_id);
-        try { localStorage.setItem('amadeus_pc_provider', updated.provider_id); } catch {}
+      const provider = providersRef.current.find((row) => row.id === providerId);
+      return provider?.catalog?.find((row) => row.id === modelId)?.display_name
+        || (provider?.default_model_capability?.id === modelId ? provider.default_model_capability.display_name : modelId);
+    };
+    const fallbackErrorText = () => (
+      kind === 'provider'
+        ? `没能切换到 ${providerName(target.providerId!)}，这段对话仍在使用 ${providerName(activeProviderIdRef.current)}。`
+        : kind === 'model'
+          ? `没能切换到 ${target.model!}，这段对话仍在使用 ${activeModelIdRef.current}。`
+          : '没能切换思考档，已保留原配置。'
+    );
+    const sameScope = () => (
+      (originConversationId === null || activeConversationIdRef.current === originConversationId)
+      && conversationEpochRef.current === originConversationEpoch
+      && latestWorldlineRef.current === originWorldline
+      && pendingConversationRef.current === null
+      && shiftRef.current === null
+    );
+    const applyNextTurnNotice = (res: Extract<SetRuntimeResult, { ok: true }>) => {
+      if (res.effective === 'next_turn') {
+        if (kind === 'model') {
+          setNextTurnNotice(`下一轮生效：${modelName(res.providerId, res.model)}（本轮仍用原配置）`);
+        } else if (kind === 'thinking') {
+          const thinkingLabel = activeModelCapability?.thinking_control?.options.find(
+            (opt) => opt.value === res.reasoningEffort,
+          )?.label ?? res.reasoningEffort ?? '默认';
+          setNextTurnNotice(`下一轮生效：思考档 ${thinkingLabel}（本轮仍用原配置）`);
+        } else {
+          setNextTurnNotice(`下一轮生效：${providerName(res.providerId)} · ${modelName(res.providerId, res.model)}（本轮仍用原配置）`);
+        }
+      } else {
+        setNextTurnNotice(null);
       }
-      // Provider/model are authenticated and snapshotted when the socket opens.
-      // Reusing a socket that previously failed authentication leaves it in the
-      // server's unauthenticated state, so reload the durable conversation on a
-      // fresh connection after either runtime setting changes.
-      // The rejected-entry notice described the old settings and no longer applies.
+    };
+    const surfaceRuntimeError = (code: string, message?: string) => {
+      if (code === 'runtime_scope_mismatch') return;
+      if (code === 'connection_closed') {
+        setModelApplyError('切换途中连接断开，已保留原配置；重连后将以服务端为准。');
+      } else if (code === 'provider_busy') {
+        setModelApplyError(`当前正在回复，暂时不能切换服务商，这段对话仍在使用 ${providerName(activeProviderIdRef.current)}。`);
+      } else if (code === 'missing_credential') {
+        const targetName = kind === 'provider' ? providerName(target.providerId!) : providerName(activeProviderIdRef.current);
+        setModelApplyError(`「${targetName}」还没有配置密钥，已保留原配置。`);
+        openConnectionsAt('key');
+      } else {
+        setModelApplyError(message || fallbackErrorText());
+      }
+    };
+    const reqSeq = ++runtimeRequestSeqRef.current;
+    setModelApplyError(null);
+    const nextProvider = providersRef.current.find((row) => row.id === target.providerId);
+    const expectedModel = target.model ?? nextProvider?.default_model ?? originModelId;
+    const result = await setRuntime({
+      worldline: originWorldline,
+      conversationId: originConversationId,
+      providerId: target.providerId ?? originProviderId,
+      ...(kind !== 'provider' || target.model ? { model: target.model ?? originModelId } : {}),
+      reasoningEffort: target.reasoningEffort !== undefined
+        ? target.reasoningEffort : readStoredThinking(target.providerId ?? originProviderId, expectedModel),
+    });
+    if (!workstationMountedRef.current || !sameScope()) return;
+
+    if (result.ok) {
+      commitRuntime(result, originWorldline, activeConversationIdRef.current);
+      if (kind === 'thinking' || target.reasoningEffort !== undefined || readStoredThinking(result.providerId, result.model) !== null) {
+        writeStoredThinking(result.providerId, result.model, result.reasoningEffort);
+      }
+    }
+    if (runtimeRequestSeqRef.current !== reqSeq) return;
+    if (result.ok) {
       clearConversationEntryErrors?.();
-      reconnect();
-      const refreshed = await loadProviders().catch(() => null);
-      const provider = (refreshed ?? providers).find((row) => row.id === updated.provider_id);
-      // Keyless connections (local endpoints) are never "configured"; only a missing required key needs the menu.
-      if (provider?.credential_required && !provider.configured) openConnectionsAt('key');
-    } finally {
-      setConversationBusy(false);
+      setModelApplyError(null);
+      applyNextTurnNotice(result);
+    } else {
+      surfaceRuntimeError(result.code, result.message);
     }
   };
 
   const changeProvider = (providerId: string) => {
-    if (!activeConversation) {
-      if (!providerId || providerId === draftProviderId) return;
-      const provider = providers.find((row) => row.id === providerId);
-      const nextModel = provider?.default_model || model;
-      setDraftProviderId(providerId);
-      setModel(nextModel);
-      try {
-        localStorage.setItem('amadeus_pc_provider', providerId);
-        localStorage.setItem('amadeus_pc_model', nextModel);
-      } catch {}
-      window.setTimeout(reconnect, 0);
-      if (provider?.credential_required && !provider.configured) openConnectionsAt('key');
-      return;
-    }
-    const providerName = (id: string) => providers.find((row) => row.id === id)?.display_name || id;
-    const previous = activeConversation.provider_id || draftProviderId;
-    setModelApplyError(null);
-    void patchActiveConversationRuntime({ provider_id: providerId }).catch((error) => {
-      console.warn('Conversation provider update failed:', error);
-      setModelApplyError(`没能切换到 ${providerName(providerId)}，这段对话仍在使用 ${providerName(previous)}。`);
-    });
+    void applyRuntimeChange('provider', { providerId });
   };
 
   const changeModel = (modelId: string) => {
-    if (turnActive || isSynthesizing) {
-      // The running turn keeps the model it started with; the choice applies from the next turn.
-      setPendingModel(modelId === (activeConversation?.model_id || model) ? null : modelId);
-      return;
-    }
-    if (!modelId || modelId === activeConversation?.model_id) return;
-    if (!activeConversation) {
-      if (modelId === model) return;
-      setModel(modelId);
-      try { localStorage.setItem('amadeus_pc_model', modelId); } catch {}
-      window.setTimeout(reconnect, 0);
-      return;
-    }
-    const previous = activeConversation.model_id || model;
-    setModelApplyError(null);
-    void patchActiveConversationRuntime({ model_id: modelId }).catch((error) => {
-      console.warn('Conversation model update failed:', error);
-      setModelApplyError(`没能切换到 ${modelId}，这段对话仍在使用 ${previous}。`);
-    });
+    void applyRuntimeChange('model', { model: modelId });
+  };
+
+  const changeThinking = (value: string) => {
+    void applyRuntimeChange('thinking', { reasoningEffort: value });
   };
 
   /** Put a connection into the chat selector and select it for the draft, as creation used to do unconditionally. */
@@ -1842,6 +2029,16 @@ export const Workstation: React.FC<WorkstationProps> = ({
   ) => {
     // `version` is the one the check started from, so a late pass never admits an edited connection.
     if (!(await writeAdmission(providerId, admission, version))) return;
+    if (!workstationMountedRef.current) return;
+    runtimeRequestSeqRef.current += 1;
+    draftProviderIdRef.current = providerId;
+    modelRef.current = modelId;
+    if (activeConversationIdRef.current === null) {
+      activeProviderIdRef.current = providerId;
+      activeModelIdRef.current = modelId;
+      confirmedRuntimeRef.current = null;
+      setConfirmedRuntime(null);
+    }
     setDraftProviderId(providerId);
     setModel(modelId);
     try {
@@ -1852,29 +2049,71 @@ export const Workstation: React.FC<WorkstationProps> = ({
     reconnect();
   };
 
-  // Apply a model chosen mid-turn once the turn has fully finished.
+  // A next-turn runtime notice belongs to the conversation and worldline it was set in.
+  const nextTurnScopeRef = useRef<{ conversation: string | null; worldline: string }>({ conversation: activeConversationId, worldline });
   useEffect(() => {
-    if (!pendingModel || turnActive || isSynthesizing || conversationBusy) return;
-    const next = pendingModel;
-    setPendingModel(null);
-    changeModel(next);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingModel, turnActive, isSynthesizing, conversationBusy]);
-
-  // A pending choice belongs to the conversation it was made in; never carry it across conversations or worldlines.
-  const pendingScopeRef = useRef<{ conversation: string | null; worldline: string }>({ conversation: activeConversationId, worldline });
-  useEffect(() => {
-    const previous = pendingScopeRef.current;
+    const previous = nextTurnScopeRef.current;
     const movedConversation = previous.conversation !== null && previous.conversation !== activeConversationId;
-    if (movedConversation || previous.worldline !== worldline) setPendingModel(null);
-    pendingScopeRef.current = { conversation: activeConversationId, worldline };
+    if (movedConversation || previous.worldline !== worldline) {
+      runtimeRequestSeqRef.current += 1;
+      setNextTurnNotice(null);
+    }
+    nextTurnScopeRef.current = { conversation: activeConversationId, worldline };
   }, [activeConversationId, worldline]);
 
   const toggleConversationPin = (conversation: ConversationSummary) => {
     if (relocating) return;
-    void patchConversation(conversation, { is_pinned: !conversation.is_pinned }).catch((error) => {
-      console.warn('Conversation pin update failed:', error);
+    const id = conversation.id;
+    const targetWorldline = worldline;
+    const currentRow = conversationsRef.current.find((row) => row.id === id) ?? conversation;
+    const nextPinned = !Boolean(currentRow.is_pinned);
+    let entry = pinOpsRef.current.get(id);
+    if (!entry) {
+      entry = { chain: Promise.resolve(), committed: Boolean(currentRow.is_pinned), seq: 0 };
+      pinOpsRef.current.set(id, entry);
+    }
+    const seq = ++entry.seq;
+    const currentEntry = entry;
+
+    setConversations((current) => current.map((row) => (
+      row.id === id ? { ...row, is_pinned: nextPinned } : row
+    )));
+
+    const run = currentEntry.chain.then(async () => {
+      if (!workstationMountedRef.current || latestWorldlineRef.current !== targetWorldline) return;
+      try {
+        const updated = await patchConversation(conversation, { is_pinned: nextPinned });
+        currentEntry.committed = Boolean(updated.is_pinned);
+        if (
+          workstationMountedRef.current
+          && latestWorldlineRef.current === targetWorldline
+          && currentEntry.seq === seq
+        ) {
+          setConversations((current) => current.map((row) => (
+            row.id === id ? { ...row, is_pinned: currentEntry.committed } : row
+          )));
+        }
+      } catch (error) {
+        console.warn('Conversation pin update failed:', error);
+        if (!workstationMountedRef.current || latestWorldlineRef.current !== targetWorldline) return;
+        if (currentEntry.seq === seq) {
+          setConversations((current) => current.map((row) => (
+            row.id === id ? { ...row, is_pinned: currentEntry.committed } : row
+          )));
+          pushMessageNotice({
+            text: nextPinned
+              ? `置顶「${conversation.title}」失败，已恢复原状态，请稍后重试。`
+              : `取消置顶「${conversation.title}」失败，已恢复原状态，请稍后重试。`,
+            kind: 'error',
+          });
+        }
+      }
+    }).finally(() => {
+      if (pinOpsRef.current.get(id) === currentEntry && currentEntry.seq === seq) {
+        pinOpsRef.current.delete(id);
+      }
     });
+    currentEntry.chain = run;
   };
 
   const deleteConversation = (conversation: ConversationSummary) => {
@@ -1900,6 +2139,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
       }
       if (presentationScopeRef.current !== presentationScope) return;
       // Commit the acknowledged deletion before optional list reconciliation.
+      const deletedScope = `${worldline}:${conversation.id}`;
+      draftsByScopeRef.current.delete(deletedScope);
+      if (wasActive) deletedDraftScopeRef.current = deletedScope;
       conversationRequestRef.current += 1;
       setConversations(current => current.filter(row => row.id !== conversation.id));
       setDeleteTarget(null);
@@ -1952,7 +2194,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
       }
       if (forgetTarget.id === activeConversationId) {
         audioPlayer.stopAll();
-        waitingForSwitchAck = switchConversation(forgetTarget.id, []);
+        waitingForSwitchAck = switchConversation(
+          forgetTarget.id,
+          [],
+          undefined,
+          readStoredThinking(forgetTarget.provider_id || draftProviderId, forgetTarget.model_id || model),
+        );
       }
       setForgetTarget(null);
       await loadConversations();
@@ -2057,6 +2304,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     model: string;
     reasoningEffort: string | null;
   }) => {
+    const savedRuntimeScope = presentationScope;
     setCredentialStatus('saving');
     try {
     // 1. Sync React parent state if worldline changed
@@ -2158,17 +2406,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
     setDefaultIdentityMode(nextIdentityMode);
     // Slice B: already validated by SettingsModal (reserved/overlong never arrive here).
     setSelfName(newSettings.selfName);
-    setReasoningEffort(newSettings.reasoningEffort);
 
-    if (
-      newSettings.worldline === worldline &&
-      newSettings.model &&
-      newSettings.model !== activeConversation?.model_id
-    ) {
-      if (activeConversation) {
-        await patchActiveConversationRuntime({ model_id: newSettings.model });
-      } else {
-        setModel(newSettings.model);
+    if (newSettings.worldline === latestWorldlineRef.current && savedRuntimeScope === presentationScopeRef.current) {
+      const changedEffort = newSettings.reasoningEffort !== reasoningEffort;
+      if (newSettings.model && newSettings.model !== activeModelId) {
+        await applyRuntimeChange('model', { model: newSettings.model, reasoningEffort: newSettings.reasoningEffort });
+      } else if (changedEffort) {
+        await applyRuntimeChange('thinking', { reasoningEffort: newSettings.reasoningEffort });
       }
     }
 
@@ -2179,7 +2423,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
       localStorage.setItem('amadeus_pc_sfx_volume', String(newSettings.sfxVolume));
       persistIdentityMode(nextIdentityMode);
       persistSelfName(newSettings.selfName);
-      if (newSettings.model) localStorage.setItem('amadeus_pc_model', newSettings.model);
       if (newSettings.reasoningEffort) {
         localStorage.setItem('amadeus_pc_reasoning_effort', newSettings.reasoningEffort);
       } else {
@@ -2197,7 +2440,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
       const configPatch: Parameters<typeof updateConfig>[0] = {
         enableTts: newSettings.enableTts,
         sovitsUrl: newSettings.sovitsUrl,
-        reasoningEffort: newSettings.reasoningEffort,
         identityMode: nextIdentityMode,
         selfName: newSettings.selfName,
       };
@@ -2298,7 +2540,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
       // A slow target list fetch must never expose source rows in the new theme.
       setConversations([]);
       setConversationListWorldline(null);
-      pendingConversationModelRef.current = null;
       setConversationBusy(false);
       onWorldlineChange(to);
     });
@@ -2308,7 +2549,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
     setConversationOpenError(null);
     setConversationBusy(true);
     setShift(run);
-    run.start(switchWorldline);
+    run.start((toLine, requestId) => (
+      switchWorldline(toLine, requestId, null)
+    ));
+  };
+
+  const handleReconnect = () => {
+    reconnect();
   };
 
   // The header meter keeps the source reading while the shift covers it, then tunes in view.
@@ -2350,12 +2597,67 @@ export const Workstation: React.FC<WorkstationProps> = ({
     ? { ...conversationTurns, [activeConversationId]: { running: true, queued: queuedTurns } }
     : conversationTurns;
   const showRunningNotice = activeConversationTurns?.running && !messages.some((message) => message.streaming);
-  const sendBlocked = status !== 'READY' || sessionState === 'rejected' || sessionState === 'unknown'
-    || turnActive || isSynthesizing || queuedTurns.length > 0 || conversationBusy
-    || conversationReconnectEpoch !== null || providerGone || relocating;
+  const replyRunning = turnActive || isSynthesizing || Boolean(activeConversationTurns?.running);
+  const typingBlocked = status !== 'READY' || sessionState === 'rejected' || sessionState === 'unknown'
+    || conversationBusy || conversationReconnectEpoch !== null || providerGone || relocating;
+  const submitBlocked = typingBlocked || replyRunning || queuedTurns.length > 0;
+  const stopMode = Boolean(turnActive || isSynthesizing || showRunningNotice);
+  const sendKeyDisabled = stopMode ? relocating : (submitBlocked || !inputText.trim());
+  replyRunningRef.current = replyRunning;
+  queuedTurnsLengthRef.current = queuedTurns.length;
+  const handleCancelTurnRef = useRef(handleCancelTurn);
+  handleCancelTurnRef.current = handleCancelTurn;
+
+  useEffect(() => {
+    if (sendKeyDisabled) sendKeyPressRef.current = null;
+  }, [sendKeyDisabled]);
+
+  useEffect(() => {
+    if (!replyRunning && nextTurnNotice) setNextTurnNotice(null);
+  }, [replyRunning, nextTurnNotice]);
+
   useEffect(() => {
     if (!entering) handComposerFocus();
-  }, [entering, sendBlocked, handComposerFocus]);
+  }, [entering, typingBlocked, handComposerFocus]);
+
+  useEffect(() => {
+    if (!stopMode) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (
+        relocating
+        || entering
+        || isSettingsOpen
+        || isMemoryOpen
+        || Boolean(shift)
+        || unplugAsk
+        || Boolean(shiftConfirm)
+        || Boolean(deleteTarget)
+        || Boolean(forgetTarget)
+        || Boolean(truncateTarget)
+      ) return;
+      if (document.querySelector(
+        '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .ws2-picker.open, .conversation-rename-input',
+      )) return;
+      event.preventDefault();
+      handleCancelTurnRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    stopMode,
+    relocating,
+    entering,
+    isSettingsOpen,
+    isMemoryOpen,
+    shift,
+    unplugAsk,
+    shiftConfirm,
+    deleteTarget,
+    forgetTarget,
+    truncateTarget,
+  ]);
 
   const preserveEditDraft = (editedText: string, noticeText?: string) => {
     setInputText((current) => {
@@ -2683,7 +2985,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
             void selectConversation(conversation);
           }}
           onNew={() => { if (!relocating) void createConversation(defaultIdentityMode); }}
-          onRename={async (conversation, title) => { if (!relocating) await patchConversation(conversation, { title }); }}
+          onRename={async (conversation, title) => {
+            if (relocating) return;
+            const updated = await patchConversation(conversation, { title });
+            if (!workstationMountedRef.current || latestWorldlineRef.current !== worldline) return;
+            setConversations(current => current.map(row => row.id === updated.id
+              ? { ...row, title: updated.title } : row));
+          }}
           onTogglePin={toggleConversationPin}
           onDelete={(conversation) => { void deleteConversation(conversation); }}
           onForget={(conversation) => { if (relocating) return; setForgetError(null); setForgetTarget(conversation); }}
@@ -2738,7 +3046,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
                   )}
                   {(reconnectStopped || linkLost) && (
                     <div className="ws2-empty-actions">
-                      <button type="button" className="ws2-empty-action" onClick={reconnect}>重新连接</button>
+                      <button type="button" className="ws2-empty-action" onClick={handleReconnect}>重新连接</button>
                     </div>
                   )}
                   <div className="ws2-empty-rule" aria-hidden="true">
@@ -2826,10 +3134,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
                         <div className="ws2-voicing">正在合成语音…</div>
                       )}
                       {msg.id === lastAssistantId && !showRunningNotice
-                        && (turnActive || isSynthesizing || (isPlaying && replayStatus?.phase !== 'playing')) && (
+                        && (isSynthesizing || (isPlaying && replayStatus?.phase !== 'playing')) && (
                         <div className="ws2-actions is-latest" role="group" aria-label="Current response controls">
-                          <button type="button" onClick={handleStopVoice} disabled={!isSynthesizing && !(isPlaying && replayStatus?.phase !== 'playing')}>停止本句</button>
-                          <button type="button" onClick={handleCancelTurn}>停止本轮</button>
+                          <button type="button" onClick={handleStopVoice}>停止本句</button>
                         </div>
                       )}
                     </article>
@@ -2858,7 +3165,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
             {showRunningNotice && (
               <div className="ws2-replay-bar ws2-turn-notice">
                 <span role="status">她还在回复。</span>
-                <button type="button" onClick={handleCancelTurn}>停止本轮</button>
               </div>
             )}
           </div>
@@ -2874,7 +3180,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           <div className={`ws2-link-state${linkLost || reconnectStopped ? ' is-lost' : ''}`} role="status">
             <span>{reconnectStopMessage ?? (linkLost ? '自动重连没有成功。' : `连接中断，正在自动重连（${retryCount}）。`)}</span>
             {(linkLost || reconnectStopped) && (
-              <span className="ws2-notice-ways"><button type="button" onClick={reconnect}>重新连接</button></span>
+              <span className="ws2-notice-ways"><button type="button" onClick={handleReconnect}>重新连接</button></span>
             )}
           </div>
         )}
@@ -2919,10 +3225,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
                   (row.enabled !== false && !pendingProviders.includes(row.id)) || row.id === activeProviderId
                 ))}
                 activeProviderId={activeProviderId}
-                activeModelId={activeConversation?.model_id || model}
-                models={shelved(modelShelf, activeProviderId, availableModels, activeConversation?.model_id || model)}
+                activeModelId={activeModelId}
+                models={shelved(modelShelf, activeProviderId, availableModels, activeModelId)}
                 disabled={conversationBusy || relocating}
-                lockProvider={turnActive || isSynthesizing}
+                lockProvider={replyRunning}
                 searchable
                 onManageConnections={() => openMenu('connections')}
                 loadingModels={modelsLoading}
@@ -2931,19 +3237,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
                 onRetryProviders={() => { void loadProviders().catch(() => undefined); }}
                 discoveryStatus={modelsDiscoveryStatus}
                 thinkingValue={reasoningEffort}
+                thinkingConfirmed={Boolean(liveRuntime)}
                 onProviderChange={changeProvider}
                 onModelChange={changeModel}
-                onThinkingChange={(value) => {
-                  setReasoningEffort(value);
-                  try {
-                    localStorage.setItem('amadeus_pc_reasoning_effort', value);
-                    localStorage.setItem(
-                      `amadeus_pc_reasoning_effort_${activeProviderId}_${activeModelId}`,
-                      value,
-                    );
-                  } catch {}
-                  updateConfig({ reasoningEffort: value });
-                }}
+                onThinkingChange={changeThinking}
                 onRefreshModels={() => { void loadProviderModels(activeProviderId, true); }}
                 onConfigureCredential={() => openMenu('connections')}
               />
@@ -2976,7 +3273,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
             ref={composerRef}
             rows={2}
             value={inputText}
-            onChange={(e) => { windRef.current += 1; setInputText(e.target.value); hearKeystroke(); }}
+            onChange={(e) => { if (!stopMode) windRef.current += 1; setInputText(e.target.value); hearKeystroke(); }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) {
                 if (e.key === 'Enter' || e.key === 'Escape') e.stopPropagation();
@@ -2984,38 +3281,75 @@ export const Workstation: React.FC<WorkstationProps> = ({
               }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                e.currentTarget.form?.requestSubmit();
+                if (!submitBlocked) e.currentTarget.form?.requestSubmit();
               }
             }}
             className="chat-input-field"
             placeholder="对红莉栖说点什么……"
             aria-label="输入消息"
-            disabled={sendBlocked}
+            disabled={typingBlocked}
           />
           </TextFieldMenu>
           <i className="ws2-ul" aria-hidden="true" />
           </div>
           <button
-            type="submit"
-            className="ws2-send"
-            disabled={sendBlocked || !inputText.trim()}
-            aria-label="发送"
+            type="button"
+            className={`ws2-send${stopMode ? ' is-stop' : ''}`}
+            disabled={sendKeyDisabled}
+            aria-label={stopMode ? '停止回复（Esc）' : '发送'}
+            onPointerDown={() => {
+              sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'pointer' };
+            }}
+            onMouseDown={() => {
+              if (sendKeyPressRef.current?.source === 'pointer') return;
+              sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'mouse' };
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                if (e.repeat) {
+                  e.preventDefault();
+                  return;
+                }
+                sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'key' };
+              }
+            }}
+            onPointerCancel={() => { sendKeyPressRef.current = null; }}
+            onBlur={() => { sendKeyPressRef.current = null; }}
+            onClick={(e) => {
+              const pressedMode = sendKeyPressRef.current?.mode ?? null;
+              sendKeyPressRef.current = null;
+              const currentMode = stopMode ? 'stop' : 'send';
+              if (pressedMode !== null && pressedMode !== currentMode) {
+                e.preventDefault();
+                return;
+              }
+              if (currentMode === 'stop') {
+                handleCancelTurn();
+              } else {
+                e.currentTarget.form?.requestSubmit();
+              }
+            }}
           >
-            <SendKey worldline={worldline} wound={windRef.current} length={[...inputText].length} />
+            <SendKey
+              worldline={worldline}
+              wound={windRef.current}
+              length={[...inputText].length}
+              mode={stopMode ? 'stop' : 'send'}
+            />
           </button>
           </div>
           {/* The operation guide the originals print under every screen: only keys that really work here. */}
           <div className="ws2-guide" aria-hidden="true">
             <span><kbd>Enter</kbd>发送</span><span><kbd>Shift</kbd><b>+</b><kbd>Enter</kbd>换行</span>
           </div>
-          {(messageTooLong || pendingModel || modelApplyError) && (
+          {(messageTooLong || nextTurnNotice || modelApplyError) && (
             <div className="ws2-composer-notes">
               {messageTooLong && (
                 <span className="ws2-apply-error" role="alert">消息太长了，请分几次发（上限 8000 字）。</span>
               )}
-              {pendingModel && (
-                <Tip label="本轮仍使用发起时的模型">
-                  <span className="ws2-pending" role="status">下一轮：{pendingModel}</span>
+              {nextTurnNotice && (
+                <Tip label="本轮仍使用发起时的配置">
+                  <span className="ws2-pending" role="status">{nextTurnNotice}</span>
                 </Tip>
               )}
               {modelApplyError && (

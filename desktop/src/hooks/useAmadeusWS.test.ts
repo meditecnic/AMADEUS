@@ -1107,4 +1107,348 @@ describe('useAmadeusWS v2', () => {
     expect(result.current.messages.find((message) => message.role === 'assistant' && message.turnId === 't')?.streaming).toBe(false);
     unmount();
   });
+
+  it('sends session.set_runtime and resolves immediate and next_turn acknowledgements', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const { result, unmount } = renderHook(() => useAmadeusWS(params));
+    const socket = FakeWebSocket.instances[0];
+    act(() => {
+      socket.onopen?.();
+      socket.emit({ type: 'session.ready', conversation_id: 'c', worldline: 'steins_gate', generation: 1 });
+    });
+
+    const p1 = result.current.setRuntime({ model: 'deepseek-v4-pro', reasoningEffort: 'high' });
+    const req1 = JSON.parse(socket.sent.at(-1) || '{}');
+    expect(req1).toMatchObject({
+      type: 'session.set_runtime',
+      model: 'deepseek-v4-pro',
+      reasoning_effort: 'high',
+    });
+    expect(req1).not.toHaveProperty('provider_id');
+    expect(typeof req1.request_id).toBe('string');
+
+    act(() => {
+      socket.emit({
+        type: 'session.runtime_updated',
+        request_id: req1.request_id,
+        provider_id: 'deepseek',
+        model: 'deepseek-v4-pro',
+        reasoning_effort: 'high',
+        effective: 'immediate',
+      });
+    });
+    await expect(p1).resolves.toEqual({
+      ok: true,
+      requestId: req1.request_id,
+      providerId: 'deepseek',
+      model: 'deepseek-v4-pro',
+      reasoningEffort: 'high',
+      effective: 'immediate',
+    });
+
+    const p2 = result.current.setRuntime({ reasoningEffort: 'low' });
+    const req2 = JSON.parse(socket.sent.at(-1) || '{}');
+    act(() => {
+      socket.emit({
+        type: 'session.runtime_updated',
+        request_id: req2.request_id,
+        provider_id: 'deepseek',
+        model: 'deepseek-v4-pro',
+        reasoning_effort: 'low',
+        effective: 'next_turn',
+      });
+    });
+    await expect(p2).resolves.toEqual({
+      ok: true,
+      requestId: req2.request_id,
+      providerId: 'deepseek',
+      model: 'deepseek-v4-pro',
+      reasoningEffort: 'low',
+      effective: 'next_turn',
+    });
+    unmount();
+  });
+
+  it('resolves session.runtime_error without dropping the ready socket', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const { result, unmount } = renderHook(() => useAmadeusWS(params));
+    const socket = FakeWebSocket.instances[0];
+    act(() => {
+      socket.onopen?.();
+      socket.emit({ type: 'session.ready', conversation_id: 'c', worldline: 'steins_gate', generation: 1 });
+    });
+
+    const pending = result.current.setRuntime({ providerId: 'openai' });
+    const req = JSON.parse(socket.sent.at(-1) || '{}');
+    act(() => {
+      socket.emit({
+        type: 'session.runtime_error',
+        request_id: req.request_id,
+        code: 'provider_busy',
+        message: '回复进行中暂时不能切换服务商。',
+      });
+    });
+    await expect(pending).resolves.toEqual({
+      ok: false,
+      requestId: req.request_id,
+      code: 'provider_busy',
+      message: '回复进行中暂时不能切换服务商。',
+    });
+    expect(result.current.status).toBe('READY');
+    expect(result.current.sessionState).toBe('ready');
+    unmount();
+  });
+
+  it('rejects pending session.set_runtime requests as connection_closed on close (4409) or socket replacement', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const { result, unmount } = renderHook(() => useAmadeusWS(params));
+    const socket = FakeWebSocket.instances[0];
+    act(() => {
+      socket.onopen?.();
+      socket.emit({ type: 'session.ready', conversation_id: 'c', worldline: 'steins_gate', generation: 1 });
+    });
+
+    const replaced = result.current.setRuntime({ model: 'deepseek-v4-pro' });
+    act(() => {
+      socket.readyState = 3;
+      socket.onclose?.({ code: 4409 });
+    });
+    await expect(replaced).resolves.toMatchObject({ ok: false, code: 'connection_closed' });
+
+    const waiting = result.current.setRuntime!({ model: 'deepseek-v4-pro' });
+
+    // Reconnect replaces socket while another setRuntime is in flight.
+    act(() => { result.current.reconnect(); });
+    const second = FakeWebSocket.instances[1];
+    act(() => {
+      second.onopen?.();
+      second.emit({ type: 'session.ready', conversation_id: 'c', worldline: 'steins_gate', generation: 1 });
+    });
+    expect(second.sent.map(raw => JSON.parse(raw)).filter(frame => frame.type === 'session.set_runtime'))
+      .toEqual([expect.objectContaining({ model: 'deepseek-v4-pro' })]);
+    const interrupted = result.current.setRuntime({ providerId: 'openai' });
+    act(() => { result.current.reconnect(); });
+    await expect(waiting).resolves.toMatchObject({ ok: false, code: 'connection_closed' });
+    await expect(interrupted).resolves.toMatchObject({ ok: false, code: 'connection_closed' });
+    unmount();
+  });
+
+  it('queues setRuntime while auth is in flight, sends on session.ready, and still sends when ready socket has ERROR status', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const { result, unmount } = renderHook(() => useAmadeusWS(params));
+    const socket = FakeWebSocket.instances[0];
+    act(() => {
+      socket.onopen?.();
+    });
+    expect(result.current.sessionState).toBe('unknown');
+
+    // Called while auth is in flight -> queued, not sent before session.ready.
+    const pendingInFlight = result.current.setRuntime({ model: 'deepseek-v4-pro', reasoningEffort: null });
+    expect(socket.sent.filter((raw) => JSON.parse(raw).type === 'session.set_runtime')).toHaveLength(0);
+
+    // session.ready flushes the queued runtime update onto the live socket.
+    act(() => {
+      socket.emit({ type: 'session.ready', conversation_id: 'c', worldline: 'steins_gate', generation: 1 });
+    });
+    const flushedReq = JSON.parse(socket.sent.at(-1) || '{}');
+    expect(flushedReq).toMatchObject({
+      type: 'session.set_runtime',
+      model: 'deepseek-v4-pro',
+      reasoning_effort: null,
+    });
+    act(() => {
+      socket.emit({
+        type: 'session.runtime_updated',
+        request_id: flushedReq.request_id,
+        provider_id: 'deepseek',
+        model: 'deepseek-v4-pro',
+        reasoning_effort: null,
+        effective: 'immediate',
+      });
+    });
+    await expect(pendingInFlight).resolves.toMatchObject({ ok: true, model: 'deepseek-v4-pro' });
+
+    // Non-recoverable post-auth error moves status to ERROR while socket stays OPEN and sessionState stays ready.
+    act(() => {
+      socket.emit({ type: 'error', message: 'Server error' });
+    });
+    expect(result.current.status).toBe('ERROR');
+    expect(result.current.sessionState).toBe('ready');
+
+    const afterError = result.current.setRuntime({ model: 'deepseek-flash', reasoningEffort: 'high' });
+    const reqAfterError = JSON.parse(socket.sent.at(-1) || '{}');
+    expect(reqAfterError).toMatchObject({
+      type: 'session.set_runtime',
+      model: 'deepseek-flash',
+      reasoning_effort: 'high',
+    });
+    act(() => {
+      socket.emit({
+        type: 'session.runtime_updated',
+        request_id: reqAfterError.request_id,
+        provider_id: 'deepseek',
+        model: 'deepseek-flash',
+        reasoning_effort: 'high',
+        effective: 'immediate',
+      });
+    });
+    await expect(afterError).resolves.toMatchObject({ ok: true, model: 'deepseek-flash' });
+
+    // Auth rejection while queued resolves unauthenticated so caller can PATCH + reconnect.
+    act(() => { result.current.reconnect(); });
+    const second = FakeWebSocket.instances[1];
+    act(() => { second.onopen?.(); });
+    const queuedBeforeReject = result.current.setRuntime({ model: 'deepseek-v4-pro', reasoningEffort: null });
+    act(() => {
+      second.emit({ type: 'error', message: '模型不可用', recoverable: false });
+    });
+    await expect(queuedBeforeReject).resolves.toMatchObject({ ok: false, code: 'unauthenticated' });
+    unmount();
+  });
+
+  it('sends caller-supplied reasoning_effort on conversation.switch and worldline.switch and forwards ACK runtime fields', () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    localStorage.setItem(`amadeus_pc_reasoning_effort_${params.providerId}_${params.model}`, 'low');
+    const onConversationSwitched = vi.fn();
+    const onWorldlineSwitched = vi.fn();
+    const { result, unmount } = renderHook(() => useAmadeusWS({
+      ...params,
+      onConversationSwitched,
+      onWorldlineSwitched,
+    }));
+    const socket = FakeWebSocket.instances[0];
+    act(() => {
+      socket.onopen?.();
+      socket.emit({ type: 'session.ready', conversation_id: 'c', worldline: 'steins_gate', generation: 1 });
+    });
+
+    act(() => {
+      result.current.switchConversation('conv-2', [], 1, 'max');
+    });
+    const convFrame = JSON.parse(socket.sent.at(-1) || '{}');
+    expect(convFrame).toMatchObject({
+      type: 'conversation.switch',
+      conversation_id: 'conv-2',
+      reasoning_effort: 'max',
+    });
+    act(() => {
+      socket.emit({
+        type: 'conversation.switched',
+        request_id: convFrame.request_id,
+        conversation_id: 'conv-2',
+        worldline: 'steins_gate',
+        generation: 2,
+        reasoning_effort: 'high',
+      });
+    });
+    expect(onConversationSwitched).toHaveBeenCalledWith(expect.objectContaining({
+      conversationId: 'conv-2',
+      reasoningEffort: 'high',
+    }));
+
+    // Omitting reasoningEffort does NOT read localStorage inside the hook (defaults to null).
+    act(() => {
+      result.current.switchWorldline('beta', 'wl-req-1');
+    });
+    const wlFrameOmitted = JSON.parse(socket.sent.at(-1) || '{}');
+    expect(wlFrameOmitted).toMatchObject({
+      type: 'worldline.switch',
+      target_worldline: 'beta',
+      reasoning_effort: null,
+    });
+
+    act(() => {
+      result.current.switchWorldline('beta', 'wl-req-2', null);
+    });
+    const wlFrame = JSON.parse(socket.sent.at(-1) || '{}');
+    expect(wlFrame).toMatchObject({
+      type: 'worldline.switch',
+      target_worldline: 'beta',
+      reasoning_effort: null,
+    });
+    act(() => {
+      socket.emit({
+        type: 'worldline.switched',
+        request_id: 'wl-req-2',
+        worldline: 'beta',
+        generation: 3,
+        provider_id: 'local',
+        model: 'local-default',
+        reasoning_effort: 'medium',
+      });
+    });
+    expect(onWorldlineSwitched).toHaveBeenCalledWith(expect.objectContaining({
+      worldline: 'beta',
+      requestId: 'wl-req-2',
+      providerId: 'local',
+      model: 'local-default',
+      reasoningEffort: 'medium',
+    }));
+    unmount();
+  });
+
+  it('forwards optional scope fields on session.set_runtime, rejects mismatched queued requests on session.ready, and reads the latest runtime when the new socket opens', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    let liveRuntime = { providerId: 'deepseek', model: 'deepseek-flash', reasoningEffort: 'high' as string | null };
+    const { result, unmount } = renderHook(() => useAmadeusWS({
+      ...params,
+      conversationId: 'conv-a',
+      getAuthRuntime: () => liveRuntime,
+    }));
+
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    const ws1 = FakeWebSocket.instances[0];
+    act(() => { ws1.onopen?.(); });
+
+    // Queued setRuntime carrying conv-a is rejected with runtime_scope_mismatch if session.ready lands on conv-b.
+    const mismatched = result.current.setRuntime!({
+      worldline: 'steins_gate',
+      conversationId: 'conv-a',
+      model: 'deepseek-v4-pro',
+    });
+    const matched = result.current.setRuntime!({
+      worldline: 'steins_gate',
+      conversationId: 'conv-b',
+      model: 'deepseek-v4-pro',
+      reasoningEffort: null,
+    });
+    act(() => {
+      ws1.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'conv-b', worldline: 'steins_gate', generation: 1 });
+    });
+    await expect(mismatched).resolves.toMatchObject({ ok: false, code: 'runtime_scope_mismatch' });
+    const sentRuntime = ws1.sent.map((raw) => JSON.parse(raw)).filter((f) => f.type === 'session.set_runtime');
+    expect(sentRuntime).toHaveLength(1);
+    expect(sentRuntime[0]).toMatchObject({
+      type: 'session.set_runtime',
+      worldline: 'steins_gate',
+      conversation_id: 'conv-b',
+      model: 'deepseek-v4-pro',
+      reasoning_effort: null,
+    });
+    act(() => {
+      ws1.emit({
+        type: 'session.runtime_updated',
+        request_id: sentRuntime[0].request_id,
+        provider_id: 'deepseek',
+        model: 'deepseek-v4-pro',
+        reasoning_effort: null,
+        effective: 'immediate',
+      });
+    });
+    await expect(matched).resolves.toMatchObject({ ok: true, model: 'deepseek-v4-pro' });
+
+    act(() => { result.current.reconnect(); });
+    liveRuntime = { providerId: 'local', model: 'local-default', reasoningEffort: 'low' };
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    const ws2 = FakeWebSocket.instances[1];
+    act(() => { ws2.onopen?.(); });
+    expect(JSON.parse(ws2.sent[0])).toMatchObject({
+      type: 'auth',
+      provider_id: 'local',
+      model: 'local-default',
+      reasoning_effort: 'low',
+    });
+
+    unmount();
+  });
 });

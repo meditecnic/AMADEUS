@@ -33,11 +33,11 @@
   opacity: 0; transform: translateX(-3px); transition: opacity var(--dur-quick) var(--ease-press), transform var(--dur-quick) var(--ease-enter);
 }
 /* pointed at, by the mouse or the keys: the pencil arrow in the margin, the word in full ink */
-.ws2 :is(.ws2-menu-item[data-highlighted], .ws2-picker-list li.active, .ws2-picker-sources button:is(:hover, :focus-visible),
+.ws2 :is(.ws2-menu-item[data-highlighted], .ws2-picker-list li.active, .ws2-picker-sources button:not(:disabled):is(:hover, :focus-visible),
   .ws2-picker-manage:is(:hover, :focus-visible), .salieri-select-option.is-active) {
   color: var(--ws-ink); background-color: rgba(255, 255, 255, .04); outline: none;
 }
-.ws2 :is(.ws2-menu-item[data-highlighted], .ws2-picker-list li.active, .ws2-picker-sources button:is(:hover, :focus-visible),
+.ws2 :is(.ws2-menu-item[data-highlighted], .ws2-picker-list li.active, .ws2-picker-sources button:not(:disabled):is(:hover, :focus-visible),
   .ws2-picker-manage:is(:hover, :focus-visible), .salieri-select-option.is-active)::before { opacity: 1; transform: none; }
 @media (prefers-reduced-motion: reduce) {
   .ws2 :is(.ws2-menu-item, .ws2-picker-list li, .ws2-picker-sources button, .ws2-picker-manage, .salieri-select-option)::before { transition: none; }
