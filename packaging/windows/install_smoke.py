@@ -485,21 +485,28 @@ def exercise(
             cdp.evaluate("document.querySelector('#salieri-pwd').focus()")
             cdp.call("Input.insertText", {"text": "Gott w\u00fcrfelt nicht"})
             cdp.evaluate("document.querySelector('.salieri-login-form button[type=submit]').click()")
-            wait_until(lambda: cdp.evaluate("!document.querySelector('.salieri-login-form') && "
-                       "document.querySelector('button[aria-label=\"模型供应商\"]')?.disabled === false"),
-                       timeout, "Login did not reveal the workstation provider selector", tick)
-            cdp.evaluate("document.querySelector('button[aria-label=\"模型供应商\"]').click()")
-            # Match the label span: options also render a provider mark ("O" initial) and a selected check.
-            labels = ("[...document.querySelectorAll('[role=option] .salieri-select-option-label')]"
-                      ".map(e => e.textContent.trim())")
-            option = ("[...document.querySelectorAll('[role=option]')].find(e => "
-                      "e.querySelector('.salieri-select-option-label')?.textContent.trim() === 'OpenAI-compatible')")
+            # The composer's model key opens the picker: the current connection heads the list, every other ready
+            # connection is a group whose button is named "<connection> · <model>" ([427] C2b).
+            picker = "document.querySelector('button[aria-label=\"模型\"]')"
+            wait_until(lambda: cdp.evaluate(f"!document.querySelector('.salieri-login-form') && {picker}?.disabled === false"),
+                       timeout, "Login did not reveal the workstation model picker", tick)
+            cdp.evaluate(f"{picker}.click()")
+            # Group names exclude the provider mark ("O" initial).
+            current = ("[...(document.querySelector('.ws2-picker-pop .ws2-picker-group')?.childNodes ?? [])]"
+                       ".filter(n => !n.classList?.contains('ws2-pmark')).map(n => n.textContent).join('').trim()")
+            labels = ("[...document.querySelectorAll('.ws2-picker-pop .ws2-picker-sources button')]"
+                      ".map(e => e.getAttribute('aria-label') || (e.querySelector('.name')?.textContent.trim() + ' · needs key'))")
+            option = ("[...document.querySelectorAll('.ws2-picker-pop .ws2-picker-sources button')].find(e => "
+                      "(e.getAttribute('aria-label') || '').startsWith('OpenAI-compatible · '))")
             try:
-                wait_until(lambda: cdp.evaluate(f"Boolean({option})"), 10, "Local keyless provider option missing", tick)
+                wait_until(lambda: cdp.evaluate(f"Boolean({option}) || ({current}) === 'OpenAI-compatible'"), 10,
+                           "Local keyless provider option missing", tick)
             except RuntimeError:
-                print("PROVIDER_OPTIONS " + json.dumps(cdp.evaluate(labels), ensure_ascii=True), flush=True)
+                print("PROVIDER_OPTIONS " + json.dumps({"current": cdp.evaluate(current), "others": cdp.evaluate(labels)},
+                                                       ensure_ascii=True), flush=True)
                 raise
-            cdp.evaluate(f"({option}).click()")
+            # Already on it: close the picker; otherwise switch to it.
+            cdp.evaluate(f"({option} ?? {picker}).click()")
             try:
                 wait_until(lambda: cdp.evaluate("document.querySelector('.ws2-online')?.textContent.trim() === 'ONLINE' && "
                            "!document.querySelector('.salieri-login-form')"), timeout,
