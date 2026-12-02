@@ -391,6 +391,31 @@ def test_switch_normalizes_reasoning_for_each_target_model(chat):
         })
         applied = receive(ws, "worldline.switched", conversation_id=beta_pro)[-1]
         assert applied["reasoning_effort"] == chat_ws.sessions[owner].reasoning_effort == "low"
+        assert (applied["provider_id"], applied["model"]) == ("deepseek", "deepseek-v4-pro")
+
+
+def test_worldline_switch_draft_reports_target_selected_runtime(chat):
+    client, owner, *_ = chat
+    sg_flash = conv(client, owner, SG, provider_id="deepseek", model_id="deepseek-flash")
+    beta_custom = conv(client, owner, BETA, provider_id="custom", model_id="local-beta-model")
+    client.portal.call(conversation_service.select, owner, BETA, beta_custom)
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, sg_flash, reasoning_effort="low")
+        ws.send_json({
+            "type": "worldline.switch",
+            "request_id": "wl-draft-1",
+            "target_worldline": BETA,
+            "conversation_mode": "draft",
+            "reasoning_effort": None,
+        })
+        applied = receive(ws, "worldline.switched", request_id="wl-draft-1")[-1]
+        assert applied["worldline"] == BETA
+        assert applied["conversation_mode"] == "draft"
+        assert applied["conversation_id"] is None
+        assert (applied["provider_id"], applied["model"]) == ("custom", "local-beta-model")
+        assert (chat_ws.sessions[owner].provider_id, chat_ws.sessions[owner].model) == (
+            "custom", "local-beta-model"
+        )
 
 
 def test_unauthenticated_ping_is_silent_and_runtime_error_is_correlated(chat):
@@ -401,6 +426,170 @@ def test_unauthenticated_ping_is_silent_and_runtime_error_is_correlated(chat):
         error = set_runtime(ws, reply="session.runtime_error", model="deepseek-v4-pro")
         assert error["code"] == "unauthenticated"
         auth(ws, cid)
+
+
+def test_reconnect_ready_and_next_turn_follow_persisted_runtime_after_lost_ack(chat):
+    client, owner, provider, *_ = chat
+    cid = conv(client, owner, model_id="deepseek-flash")
+    url = f"/ws/chat?session_id={owner}"
+    address = f"/api/conversations/{cid}"
+    old_auth = {
+        "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": SG,
+        "conversation_mode": "history", "conversation_id": cid, "enable_tts": False,
+        "provider_id": "deepseek", "model": "deepseek-flash", "reasoning_effort": "max",
+    }
+    with client.websocket_connect(url) as first:
+        first.send_json(old_auth)
+        receive(first, "session.ready", model="deepseek-flash")
+        first.send_json({
+            "type": "session.set_runtime", "request_id": "lost-ack", "worldline": SG,
+            "conversation_id": cid, "model": "deepseek-v4-pro",
+        })
+
+        async def wait_for_persisted_model():
+            async with asyncio.timeout(5):
+                while True:
+                    row = await conversation_service.require_owned(cid, owner, SG)
+                    if row["model_id"] == "deepseek-v4-pro":
+                        return
+                    await asyncio.sleep(0.005)
+
+        client.portal.call(wait_for_persisted_model)
+
+    gate = provider.gate("再接続したモデルは？")
+    with client.websocket_connect(url) as replacement:
+        replacement.send_json(old_auth)
+        ready = receive(replacement, "session.ready")[-1]
+        assert (ready["provider_id"], ready["model"], ready["reasoning_effort"]) == (
+            "deepseek", "deepseek-v4-pro", "low",
+        )
+        submit(replacement, "再接続したモデルは？")
+        try:
+            assert gate.started.wait(5)
+            assert (gate.model, gate.reasoning_effort) == (ready["model"], ready["reasoning_effort"])
+            assert client.get(address, params=params(owner)).json()["model_id"] == ready["model"]
+        finally:
+            gate.finish.set()
+        receive(replacement, "turn.completed", conversation_id=cid)
+
+
+def test_rejected_runtime_recovery_persists_on_auth_and_cannot_replay_after_new_owner(chat):
+    client, owner, *_ = chat
+    cid = conv(client, owner, provider_id="openai", model_id="gpt-5.6-luna")
+    url = f"/ws/chat?session_id={owner}"
+    address = f"/api/conversations/{cid}"
+    initial = {
+        "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": SG,
+        "conversation_mode": "history", "conversation_id": cid,
+    }
+    request = {
+        "request_id": "recovery", "worldline": SG, "conversation_id": cid,
+        "provider_id": "deepseek", "model": "deepseek-v4-pro", "reasoning_effort": "max",
+    }
+    with client.websocket_connect(url) as stale, client.websocket_connect(url) as recovery:
+        for ws in (stale, recovery):
+            ws.send_json(initial)
+            assert "API Key" in ws.receive_json()["message"]
+
+        recovery.send_json({**initial, "runtime_update": request})
+        ready = receive(recovery, "session.ready")[-1]
+        assert (ready["provider_id"], ready["model"], ready["reasoning_effort"]) == (
+            "deepseek", "deepseek-v4-pro", "max",
+        )
+        set_runtime(recovery, worldline=SG, conversation_id=cid, model="deepseek-flash")
+        stale.send_json({**initial, "runtime_update": request})
+        assert stale.receive_json()["code"] == "runtime_scope_mismatch"
+        assert client.get(address, params=params(owner)).json()["model_id"] == "deepseek-flash"
+        assert chat_ws.sessions[owner].model == "deepseek-flash"
+
+
+def test_runtime_scope_guard_rejects_mismatched_conversation_and_worldline(chat):
+    client, owner, *_ = chat
+    conv_a = conv(client, owner, SG, model_id="deepseek-flash")
+    conv_b = conv(client, owner, SG, model_id="deepseek-flash")
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, conv_a, reasoning_effort="low")
+        session = chat_ws.sessions[owner]
+
+        # Matching scope updates conv_a normally.
+        applied = set_runtime(
+            ws,
+            worldline=SG,
+            conversation_id=conv_a,
+            model="deepseek-v4-pro",
+            reasoning_effort="high",
+        )
+        assert (applied["model"], applied["reasoning_effort"]) == ("deepseek-v4-pro", "high")
+        assert client.get(f"/api/conversations/{conv_a}", params=params(owner)).json()["model_id"] == "deepseek-v4-pro"
+
+        # Invalid optional scope fields are rejected without mutating session/DB.
+        for bad_fields in (
+            {"worldline": "alpha", "model": "deepseek-flash"},
+            {"worldline": [], "model": "deepseek-flash"},
+            {"conversation_id": "", "model": "deepseek-flash"},
+            {"conversation_id": 123, "model": "deepseek-flash"},
+        ):
+            assert set_runtime(ws, reply="session.runtime_error", **bad_fields)["code"] == "invalid_request"
+        assert session.model == "deepseek-v4-pro"
+
+        # Switch to conv_b, then send stale conv_a set_runtime -> rejected, conv_b stays deepseek-flash.
+        select(ws, conv_b)
+        mismatch = set_runtime(
+            ws,
+            reply="session.runtime_error",
+            worldline=SG,
+            conversation_id=conv_a,
+            model="deepseek-v4-pro",
+        )
+        assert mismatch["code"] == "runtime_scope_mismatch"
+        assert session.conversation_id == conv_b
+        assert session.model == "deepseek-flash"
+        assert client.get(f"/api/conversations/{conv_b}", params=params(owner)).json()["model_id"] == "deepseek-flash"
+
+        snapshot = set_runtime(ws, worldline=SG, conversation_id=conv_b, read_only=True)
+        assert (snapshot["provider_id"], snapshot["model"], snapshot["reasoning_effort"]) == (
+            session.provider_id, session.model, session.reasoning_effort,
+        )
+        assert set_runtime(
+            ws, reply="session.runtime_error", worldline=SG, conversation_id=conv_a, read_only=True,
+        )["code"] == "runtime_scope_mismatch"
+
+        # Draft conversation_id=None must also fail while on history conv_b.
+        draft_mismatch = set_runtime(
+            ws,
+            reply="session.runtime_error",
+            worldline=SG,
+            conversation_id=None,
+            model="deepseek-v4-pro",
+        )
+        assert draft_mismatch["code"] == "runtime_scope_mismatch"
+        assert session.model == "deepseek-flash"
+
+        # Shift to beta draft, then send stale SG / conv_a / conv_b set_runtime -> rejected.
+        shift(ws, BETA)
+        beta_model_before = session.model
+        for stale_scope in (
+            {"worldline": SG, "conversation_id": conv_a},
+            {"worldline": BETA, "conversation_id": conv_a},
+            {"worldline": SG, "conversation_id": None},
+        ):
+            err = set_runtime(
+                ws,
+                reply="session.runtime_error",
+                model="deepseek-v4-pro",
+                **stale_scope,
+            )
+            assert err["code"] == "runtime_scope_mismatch"
+        assert (session.worldline, session.conversation_id, session.model) == (BETA, None, beta_model_before)
+
+        # Matching beta draft scope (conversation_id=None) succeeds.
+        ok_draft = set_runtime(
+            ws,
+            worldline=BETA,
+            conversation_id=None,
+            model="deepseek-v4-pro",
+        )
+        assert (ok_draft["model"], session.worldline, session.conversation_id) == ("deepseek-v4-pro", BETA, None)
 
 
 def test_background_saves_reply_and_followups_without_audio(chat):

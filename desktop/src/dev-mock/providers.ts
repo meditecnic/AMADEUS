@@ -35,7 +35,7 @@ export function createProviderStore(): ProviderStore {
 }
 
 /** A plausible list for the address, so the suggestion and the shelf have something to work with. */
-function modelsFor(row: Row): string[] {
+export function modelsFor(row: Row): string[] {
   const url = String(row.base_url ?? '');
   if (row.id === 'glm' || row.id === 'openai') return [row.default_model];
   if (row.id === 'gemini') return [row.default_model, 'gemini-3.5-flash'];

@@ -7,7 +7,7 @@ import { Tip } from './Tip';
 export const PICKER_CASCADE_CAP = 8;
 
 export interface PickerOption { value: string; label: string; triggerLabel?: string; disabled?: boolean; title?: string }
-export interface PickerSource { id: string; name: string; model?: string; mark?: ReactNode; needsKey?: boolean }
+export interface PickerSource { id: string; name: string; model?: string; mark?: ReactNode; needsKey?: boolean; locked?: boolean }
 
 /** Searchable model picker for the composer. Keeps the accessible contract of the old select
  *  (button「模型」→ listbox「模型」→ options named by label) and adds search, the model's source,
@@ -141,10 +141,20 @@ export function ModelPicker({
               <div className="ws2-picker-group">其他连接</div>
               <div className="ws2-picker-sources">
                 {sources.map((source) => (
-                  <button key={source.id} type="button" className={source.needsKey ? 'needs-key' : undefined} onClick={() => { close(false); onSource(source.id); }}>
+                  <button
+                    key={source.id}
+                    type="button"
+                    disabled={source.locked}
+                    className={source.locked ? 'is-locked' : source.needsKey ? 'needs-key' : undefined}
+                    onClick={() => { if (source.locked) return; close(false); onSource(source.id); }}
+                  >
                     {source.mark}
                     <span>{source.name}</span>
-                    {source.needsKey ? <small>缺密钥 · 去配置</small> : source.model && <small>{source.model}</small>}
+                    {source.locked
+                      ? <small>回复中暂不可切换</small>
+                      : source.needsKey
+                        ? <small>缺密钥 · 去配置</small>
+                        : source.model && <small>{source.model}</small>}
                   </button>
                 ))}
               </div>
