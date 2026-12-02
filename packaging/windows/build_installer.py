@@ -90,6 +90,8 @@ def main() -> int:
         if separator and key.upper() in {"PATH", "LIB", "INCLUDE", "LIBPATH", "VSINSTALLDIR", "VCTOOLSINSTALLDIR", "WINDOWSSDKDIR", "WINDOWSSDKVERSION"}:
             env[key.upper()] = value
     env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"] = toolchain["linker"]
+    # makensis runs stale_files.py as "python" (desktop/src-tauri/windows/stale-cleanup.nsh): use this one.
+    env["PATH"] = str(args.python.resolve().parent) + os.pathsep + env["PATH"]
     stages = []
     def execute(name: str, command: list[str], cwd: Path = REPO, output: Path | None = None,
                 environment: dict[str, str] | None = None) -> None:
