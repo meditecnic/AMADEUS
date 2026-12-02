@@ -492,6 +492,7 @@ def _finalize_inspection(
     present_files: set[str],
     invalid_files: list[dict[str, str]],
     skipped_files: list[str],
+    warnings: list[str],
     total_bytes: int,
     preview_bytes: dict[str, bytes],
 ) -> dict[str, Any]:
@@ -499,7 +500,6 @@ def _finalize_inspection(
     found_count = len(REQUIRED_FILES) - len(missing_files)
 
     errors: list[str] = []
-    warnings: list[str] = []
 
     if manifest_error is not None:
         invalid_files.append({"path": "manifest.json", "reason": manifest_error})
@@ -698,6 +698,7 @@ def _inspect_zip_internal(zip_path: Path) -> tuple[dict[str, Any], list[tuple[zi
             present_files: set[str] = set()
             invalid_files: list[dict[str, str]] = []
             skipped_files: list[str] = []
+            warnings: list[str] = []
             preview_bytes: dict[str, bytes] = {}
             manifest_data: dict[str, Any] | None = None
             manifest_error: str | None = None
@@ -759,7 +760,10 @@ def _inspect_zip_internal(zip_path: Path) -> tuple[dict[str, Any], list[tuple[zi
 
                 reason = _validate_magic(rel, bytes(prefix))
                 if reason is not None:
-                    invalid_files.append({"path": rel, "reason": reason})
+                    if rel in OPTIONAL_FILES:
+                        warnings.append(f"Skipped invalid optional file: {rel} ({reason})")
+                    else:
+                        invalid_files.append({"path": rel, "reason": reason})
                     continue
 
                 if is_preview and len(captured) == entry_bytes:
@@ -775,6 +779,7 @@ def _inspect_zip_internal(zip_path: Path) -> tuple[dict[str, Any], list[tuple[zi
                 present_files=present_files,
                 invalid_files=invalid_files,
                 skipped_files=skipped_files,
+                warnings=warnings,
                 total_bytes=total_eligible_bytes,
                 preview_bytes=preview_bytes,
             )
@@ -856,6 +861,7 @@ def _inspect_directory_internal(source_dir: Path) -> tuple[dict[str, Any], list[
     present_files: set[str] = set()
     invalid_files: list[dict[str, str]] = []
     skipped_files: list[str] = []
+    warnings: list[str] = []
     preview_bytes: dict[str, bytes] = {}
     manifest_data: dict[str, Any] | None = None
     manifest_error: str | None = None
@@ -888,7 +894,10 @@ def _inspect_directory_internal(source_dir: Path) -> tuple[dict[str, Any], list[
 
         reason = _validate_magic(rel, prefix)
         if reason is not None:
-            invalid_files.append({"path": rel, "reason": reason})
+            if rel in OPTIONAL_FILES:
+                warnings.append(f"Skipped invalid optional file: {rel} ({reason})")
+            else:
+                invalid_files.append({"path": rel, "reason": reason})
             continue
 
         if rel in PREVIEW_PATH_TO_EMOTION and size <= MAX_PREVIEW_BYTES:
@@ -908,6 +917,7 @@ def _inspect_directory_internal(source_dir: Path) -> tuple[dict[str, Any], list[
         present_files=present_files,
         invalid_files=invalid_files,
         skipped_files=skipped_files,
+        warnings=warnings,
         total_bytes=total_eligible_bytes,
         preview_bytes=preview_bytes,
     )

@@ -329,6 +329,36 @@ def test_optional_logo_is_installed_and_listed_and_packs_without_it_still_instal
     assert app_client.get(f"/api/asset-pack/{_LOGO}").status_code == 404
 
 
+@pytest.mark.parametrize("source", ["directory", "zip", "upload"])
+def test_invalid_optional_logo_warns_and_is_skipped(app_client, tmp_path, source):
+    pack_args = {
+        "manifest": {"format": 1, "files": [*installer.REQUIRED_FILES, _LOGO]},
+        "extra_files": {_LOGO: b"GIF89a-not-png"},
+    }
+    if source == "directory":
+        directory = _build_pack_dir(tmp_path / "pack", **pack_args)
+        request = {"json": {"source_path": str(directory)}}
+    else:
+        zip_bytes = _build_zip_bytes(**pack_args)
+        if source == "zip":
+            zip_path = tmp_path / "pack.zip"
+            zip_path.write_bytes(zip_bytes)
+            request = {"json": {"source_path": str(zip_path)}}
+        else:
+            request = {"content": zip_bytes, "headers": {"Content-Type": "application/zip"}}
+
+    installed = app_client.post("/api/data/asset-pack/install", **request)
+    assert installed.status_code == 200, installed.text
+    assert installed.json()["complete"] is True
+    assert app_client.get("/api/asset-pack/manifest.json").json()["files"] == sorted(installer.REQUIRED_FILES)
+    assert app_client.get(f"/api/asset-pack/{_LOGO}").status_code == 404
+
+    inspected = app_client.post("/api/data/asset-pack/inspect", **request)
+    assert inspected.status_code == 200
+    assert inspected.json()["valid"] is True
+    assert inspected.json()["warnings"] == [f"Skipped invalid optional file: {_LOGO} (Invalid PNG signature)"]
+
+
 def test_incomplete_and_invalid_magic_pack_rejected_without_installing(app_client, tmp_path):
     partial_files = [f for f in installer.REQUIRED_FILES if f != "audio/bgm/Amadeus.ogg"]
     partial_dir = _build_pack_dir(tmp_path / "partial", files=partial_files)
