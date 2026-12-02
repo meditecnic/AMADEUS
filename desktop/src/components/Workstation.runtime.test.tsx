@@ -597,11 +597,14 @@ describe('Workstation provider runtime changes', () => {
     wsSpies.useAmadeusWS.mockImplementation(() => state);
     const h = render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     expect(screen.getByText('正在接通')).toBeInTheDocument();
-    expect(screen.queryByText(/这个会话还是空的/)).toBeNull();
+    expect(screen.queryByText('要聊点什么？')).toBeNull();
     expect(screen.getByLabelText('输入消息')).toBeDisabled();
     state.sessionState = 'ready';
     h.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    expect(screen.getByText(/这个会话还是空的/)).toBeInTheDocument();
+    // Once the line is up the card invites you to start; no NO DATA, no「这个会话还是空的」.
+    expect(screen.getByRole('heading', { name: '要聊点什么？' })).toBeInTheDocument();
+    expect(screen.getByText('随时开口就行。')).toBeInTheDocument();
+    expect(screen.queryByText(/NO DATA|这个会话还是空的/)).toBeNull();
   });
 
   it('handles local send lifecycle without rendering removed SendSignal particles', () => {
@@ -1147,7 +1150,8 @@ describe('Workstation UX-PLAYBACK-SEND-01 send while voice plays', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('消息太长了，请分几次发（上限 8000 字）。');
     const text = character.repeat(8000);
     fireEvent.change(input, { target: { value: `  ${text}\n ` } });
-    expect(screen.queryByText('消息太长了，请分几次发（上限 8000 字）。')).not.toBeInTheDocument();
+    // The warning leaves the slot at once for assistive tech; its short fade may still be on screen.
+    expect(screen.queryByRole('alert')).toBeNull();
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
     expect(sendChat).toHaveBeenCalledExactlyOnceWith(text);
     expect(input).toHaveValue('');
@@ -1351,8 +1355,9 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
     });
 
     await waitFor(() => {
-      expect(getByTestId('session-error-toast')).toHaveTextContent('会话同步失败');
-      expect(getByTestId('session-error-toast')).toHaveTextContent('conversation_not_found');
+      // B05: said in words, without the code.
+      expect(getByTestId('session-error-toast')).toHaveTextContent('这段对话已经不在了，可能已在别处删除；列表已重新读取。');
+      expect(getByTestId('session-error-toast')).not.toHaveTextContent('conversation_not_found');
     });
     expect(queryByText(/TTS ·/)).toBeNull();
     expect(queryByText(/> TTS /)).toBeNull();
@@ -1427,7 +1432,7 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
     });
 
     await waitFor(() => {
-      expect(getByTestId('session-error-toast')).toHaveTextContent('conversation_not_found');
+      expect(getByTestId('session-error-toast')).toHaveTextContent('这段对话已经不在了');
     });
     // Real TTS error remains; switch error did not replace it.
     expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务暂时不可用');
@@ -1636,7 +1641,8 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
 
     act(() => {
       getParams().onAudioDegraded?.('service_error');
-      getParams().onConversationSwitchError?.({ conversationId: 'c1', code: 'conversation_not_found' });
+      // A code without a sentence of its own keeps the code beside the general sentence.
+      getParams().onConversationSwitchError?.({ conversationId: 'c1', code: 'history_store_locked' });
     });
 
     for (const testId of ['audio-error-toast', 'session-error-toast'] as const) {

@@ -18,14 +18,3 @@ export function ErrorText({ content }: { content: string }) {
     </>
   );
 }
-
-/**
- * The connection check under the composer, short enough to stay on the line. Each is a part of the full label the
- * button is named by (所选模型尚未测试 / 正在测试连接… / 连接测试已通过 / 连接测试未通过：…).
- */
-export function checkShortLabel(status: string | undefined): string {
-  if (!status) return '尚未测试';
-  if (status === 'checking') return '正在测试';
-  if (status === 'ok') return '测试已通过';
-  return '测试未通过';
-}

@@ -84,6 +84,14 @@ export interface ProviderMetadata {
   visible_models?: string[];
 }
 
+/** The one exception the model key may carry beside it: no key yet, or the last connection test failed. */
+export interface ModelAlert {
+  label: '填写密钥' | '连接异常';
+  /** Read out with the button and shown as its tip: what is wrong and where the button goes. */
+  description: string;
+  onClick: () => void;
+}
+
 interface ProviderControlsProps {
   providers: ProviderMetadata[];
   activeProviderId: string;
@@ -92,8 +100,6 @@ interface ProviderControlsProps {
   disabled: boolean;
   /** A running turn keeps its provider and thinking level; the model can still be chosen for the next turn. */
   lockProvider?: boolean;
-  /** Composer variant: searchable model picker with other connections and「管理连接」. */
-  searchable?: boolean;
   onManageConnections?: () => void;
   loadingModels: boolean;
   providersFailed?: boolean;
@@ -102,11 +108,13 @@ interface ProviderControlsProps {
   discoveryStatus?: ModelDiscoveryStatus;
   thinkingValue: string | null;
   thinkingConfirmed?: boolean;
+  alert?: ModelAlert | null;
   onProviderChange: (providerId: string) => void;
   onModelChange: (modelId: string) => void;
   onThinkingChange: (value: string) => void;
   onRefreshModels: () => void;
-  onConfigureCredential: () => void;
+  /** A connection without a key, chosen from「其他连接」: go to where its key is filled in. */
+  onConfigureCredential: (providerId: string) => void;
 }
 
 export function resolveThinkingValue(
@@ -124,6 +132,15 @@ export function resolveThinkingValue(
   return control.default;
 }
 
+/** The catalog names thinking levels by their request values (LOW / HIGH ...); the composer says them in words. */
+const THINKING_WORDS: Record<string, string> = {
+  disabled: '关', none: '关', off: '关', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高',
+};
+
+export function thinkingOptionLabel(option: ModelThinkingOption): string {
+  return THINKING_WORDS[option.value] ?? option.label;
+}
+
 function fallbackModel(modelId: string): ModelCatalogEntry {
   return {
     id: modelId,
@@ -135,56 +152,36 @@ function fallbackModel(modelId: string): ModelCatalogEntry {
   };
 }
 
+/** Only what changes whether you can or should use the model is said; catalog bookkeeping (persona evaluation,
+ *  compatibility aliases) stays out of the menu. */
 export function modelLifecycleSuffix(lifecycle: ModelLifecycle): string {
   return {
     stable: '',
     preview: '（预览）',
-    deprecated: '（已弃用）',
-    retired: '（已退役）',
+    deprecated: '（即将停用）',
+    retired: '（已停用）',
     unavailable: '（不可用）',
-    // Catalog persona evaluation, not the connection chat-check.
-    unverified: '（人格未评估）',
+    unverified: '',
   }[lifecycle];
 }
 
 export function modelOptionLabel(model: ModelCatalogEntry): string {
-  const life = modelLifecycleSuffix(model.lifecycle);
-  if (model.compatibility_of) {
-    const availability = model.lifecycle === 'deprecated' ? '' : life;
-    return `${model.display_name}（兼容 ID）${availability}`;
-  }
-  return `${model.display_name}${life}`;
+  return `${model.display_name}${modelLifecycleSuffix(model.lifecycle)}`;
 }
 
-export function modelOptionTitle(model: ModelCatalogEntry): string {
+/** The ID requests are made with, when it is not already the name: a weak second line or a tip, never a label. */
+export function modelRequestHint(model: ModelCatalogEntry): string | undefined {
   const requestId = model.request_id || model.id;
-  const parts = [`请求 ID：${requestId}`];
-  if (model.disclosed_version) {
-    parts.push(
-      `目录披露：${model.disclosed_version}（有证据来源；GET /models 返回的 ID 不能证明底层版本）`,
-    );
-  } else {
-    parts.push('未披露底层版本');
-  }
-  return parts.join('\n');
+  return requestId && requestId !== model.display_name ? requestId : undefined;
 }
 
-export function discoveryStatusLabel(status: ModelDiscoveryStatus | undefined): string | null {
+/** Discovery problems worth a word inside the picker; healthy and in-progress states stay quiet. */
+export function discoveryFailureLabel(status: ModelDiscoveryStatus | undefined): string | null {
   switch (status) {
-    case 'loading':
-      return '刷新中';
-    case 'live':
-      return '已刷新';
-    case 'cache':
-      return '已缓存';
     case 'failed':
-      return '刷新失败';
+      return '模型列表刷新失败';
     case 'failed_using_cache':
-      return '刷新失败，使用缓存';
-    case 'credential_missing':
-      return '缺少凭据';
-    case 'id_only':
-      return '仅有请求 ID';
+      return '模型列表刷新失败，先用上次的';
     default:
       return null;
   }
@@ -214,6 +211,13 @@ function mergeModels(
   return Array.from(byId.values());
 }
 
+/**
+ * The composer's model head, right-anchored after the dotted leader: the thinking level (when the model has one),
+ * then a fixed slot holding the provider's mark, the model's name and ▾ hugging each other at its right end. The
+ * slot never changes width, so changing the model, the connection or the thinking level moves nothing else on the
+ * row; a short name leaves the leader running up to it, and no model leaves a reserved gap. The only exception the
+ * row speaks (「填写密钥」/「连接异常」) also stands inside the slot, left of the mark.
+ */
 export const ProviderControls: React.FC<ProviderControlsProps> = ({
   providers,
   activeProviderId,
@@ -221,7 +225,6 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
   models,
   disabled,
   lockProvider = false,
-  searchable = false,
   onManageConnections,
   loadingModels,
   providersFailed = false,
@@ -230,6 +233,7 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
   discoveryStatus,
   thinkingValue,
   thinkingConfirmed,
+  alert,
   onProviderChange,
   onModelChange,
   onThinkingChange,
@@ -237,7 +241,9 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
   onConfigureCredential,
 }) => {
   const activeProvider = providers.find((provider) => provider.id === activeProviderId);
-  const modelOptions = mergeModels(activeModelId, activeProvider, models);
+  const modelOptions = mergeModels(activeModelId, activeProvider, models)
+    // The menu lists what can be called now; the model in use stays listed whatever its state.
+    .filter((model) => model.callable || model.id === activeModelId);
   const activeModel = modelOptions.find((row) => row.id === activeModelId);
   const thinkingControl = activeModel?.thinking_base_url
     && activeModel.thinking_base_url !== activeProvider?.base_url
@@ -245,134 +251,107 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
     : activeModel?.thinking_control ?? null;
   const selectedThinking = thinkingConfirmed
     ? thinkingValue : resolveThinkingValue(thinkingControl, thinkingValue, thinkingValue);
-  const thinkingOptions = thinkingControl?.options ?? [];
-  const thinkingLabel = thinkingControl?.label ?? '思考档';
+  const thinkingOptions = (thinkingControl?.options ?? []).map((option) => ({ value: option.value, label: thinkingOptionLabel(option) }));
   const visibleThinkingOptions = selectedThinking && !thinkingOptions.some(option => option.value === selectedThinking)
-    ? [...thinkingOptions, { value: selectedThinking, label: selectedThinking }]
+    ? [...thinkingOptions, { value: selectedThinking, label: THINKING_WORDS[selectedThinking] ?? selectedThinking }]
     : thinkingOptions;
-  const statusLabel = loadingModels ? null : discoveryStatusLabel(discoveryStatus);
   const activeSourceLabel = activeProvider?.display_name || activeProviderId;
   const activeSourceName = activeProvider?.enabled === false
     ? `${activeSourceLabel}（已停用/不可用）`
     : activeSourceLabel;
+  const activeHint = activeModel ? modelRequestHint(activeModel) : undefined;
+  const triggerTitle = activeModel ? [activeModel.display_name, activeHint].filter(Boolean).join('\n') : undefined;
 
   return (
     <div className="provider-controls" aria-label="对话模型配置">
-      {providersFailed && !providersLoaded ? (
-        <div className={searchable ? 'ws2-picker' : 'provider-model-select-root'}>
-          <Tip label="接入列表加载失败" side="top" align="start">
-            <button
-              type="button"
-              className={searchable ? 'ws2-picker-trigger' : 'provider-model-select'}
-              aria-label="模型"
-              aria-description="接入列表加载失败"
-              disabled
-            >
-              <span className="name">模型列表未加载</span>
-              <span className="caret" aria-hidden="true">▾</span>
-            </button>
-          </Tip>
-        </div>
-      ) : (
-        <ModelPicker
-          value={activeModelId}
-          disabled={disabled || modelOptions.length === 0}
-          options={modelOptions.map((model) => ({
-            value: model.id,
-            label: modelOptionLabel(model),
-            triggerLabel: model.display_name,
-            disabled: !model.callable,
-            title: modelOptionTitle(model),
-          }))}
-          title={activeModel ? modelOptionTitle(activeModel) : undefined}
-          onChange={onModelChange}
-          sourceName={activeSourceName}
-          sourceMark={activeProvider ? <ProviderMark provider={activeProvider} /> : undefined}
-          otherSources={providers
-            .filter((provider) => provider.id !== activeProviderId && provider.enabled !== false)
-            .map((provider) => ({
-              id: provider.id,
-              name: provider.display_name || provider.id,
-              model: provider.default_model_capability?.display_name || provider.default_model,
-              mark: <ProviderMark provider={provider} />,
-              needsKey: provider.credential_required && !provider.configured,
-              locked: lockProvider,
-            }))}
-          onSource={onProviderChange}
-          onManage={onManageConnections}
+      {selectedThinking && thinkingControl ? (
+        <SalieriSelect
+          aria-label="思考"
+          className="reasoning-compact"
+          triggerClassName="reasoning-compact-trigger"
+          value={selectedThinking}
+          disabled={disabled || !activeModel?.callable || !thinkingOptions.length}
+          triggerPrefix="思考："
+          title={
+            thinkingControl.native
+              ? '回答前想多久：档位越高越仔细，也越慢。'
+              : '回答前想多久。这个模型没有原生档位，用提示词引导，效果因模型而异。'
+          }
+          options={visibleThinkingOptions}
+          onChange={onThinkingChange}
         />
-      )}
-      {providersFailed && (
-        <div className="provider-list-error" role="status">
-          {providersLoaded && <span className="provider-list-error-label">刷新失败</span>}
-          <Tip label={providersLoaded ? '接入列表刷新失败' : '接入列表加载失败'} side="top">
+      ) : null}
+      <div className="ws2-model-slot">
+        {providersFailed && (
+          <Tip label={providersLoaded ? '连接列表刷新失败，点一下重试' : '连接列表加载失败，点一下重试'} side="top">
             <button
               type="button"
-              className="provider-list-retry"
-              aria-label={providersLoaded ? '接入列表刷新失败，重试' : '接入列表加载失败，重试'}
+              className="ws2-model-alert"
+              aria-label={providersLoaded ? '连接列表刷新失败，重试' : '连接列表加载失败，重试'}
               onClick={onRetryProviders}
               disabled={disabled}
             >
               重试
             </button>
           </Tip>
-        </div>
-      )}
-      {statusLabel ? (
-        <Tip label={statusLabel} side="top" truncated>
-          <span className="provider-discovery-status" data-status={discoveryStatus}>
-            {statusLabel}
-          </span>
-        </Tip>
-      ) : null}
-      {activeProvider?.model_discovery && (
-        <Tip label={loadingModels ? '正在刷新模型列表' : '刷新模型列表'} side="top">
-        <button
-          type="button"
-          className={`provider-action-btn${loadingModels ? ' is-loading' : ''}`}
-          aria-label="刷新模型列表"
-          disabled={
-            disabled
-            || loadingModels
-            || (activeProvider.credential_required && !activeProvider.configured)
-          }
-          onClick={onRefreshModels}
-        >
-          <span className="provider-action-glyph" aria-hidden="true">↻</span>
-        </button>
-        </Tip>
-      )}
-      {activeProvider && activeProvider.credential_required && !activeProvider.configured && (
-        <button
-          type="button"
-          className="provider-credential-btn"
-          aria-label={`配置 ${activeProvider.display_name} 密钥`}
-          onClick={onConfigureCredential}
-        >
-          填写密钥
-        </button>
-      )}
-      {selectedThinking ? (
-        <SalieriSelect
-          aria-label={thinkingLabel}
-          className="reasoning-compact"
-          triggerClassName="reasoning-compact-trigger"
-          value={selectedThinking}
-          disabled={disabled || !activeModel?.callable || !thinkingOptions.length}
-          triggerPrefix={`${thinkingLabel} · `}
-          title={
-            thinkingControl?.native
-              ? '供应商原生模型控制。'
-              : '提示词引导，不是供应商原生推理参数。'
-          }
-          options={visibleThinkingOptions}
-          onChange={onThinkingChange}
-        />
-      ) : (
-        <Tip label="后端模型目录未声明可用的思考控制，因此不会发送猜测参数。" side="top">
-          <span className="reasoning-unavailable">当前模型未声明思考控制</span>
-        </Tip>
-      )}
+        )}
+        {!providersFailed && alert && (
+          <Tip label={alert.description} side="top">
+            <button
+              type="button"
+              className="ws2-model-alert"
+              aria-label={`${alert.label}（${activeSourceLabel}）`}
+              aria-description={alert.description}
+              onClick={alert.onClick}
+            >
+              {alert.label}
+            </button>
+          </Tip>
+        )}
+        {providersFailed && !providersLoaded ? (
+          <div className="ws2-picker">
+            <button type="button" className="ws2-picker-trigger" aria-label="模型" aria-description="连接列表加载失败" disabled>
+              <span className="name">模型列表未加载</span>
+              <span className="caret" aria-hidden="true">▾</span>
+            </button>
+          </div>
+        ) : (
+          <ModelPicker
+            value={activeModelId}
+            disabled={disabled || modelOptions.length === 0}
+            options={modelOptions.map((model) => ({
+              value: model.id,
+              label: modelOptionLabel(model),
+              triggerLabel: model.display_name,
+              disabled: !model.callable,
+              hint: modelRequestHint(model),
+            }))}
+            title={triggerTitle}
+            onChange={onModelChange}
+            sourceName={activeSourceName}
+            sourceMark={activeProvider ? <ProviderMark provider={activeProvider} /> : undefined}
+            otherSources={providers
+              .filter((provider) => provider.id !== activeProviderId && provider.enabled !== false)
+              .map((provider) => ({
+                id: provider.id,
+                name: provider.display_name || provider.id,
+                model: provider.default_model_capability?.display_name || provider.default_model,
+                mark: <ProviderMark provider={provider} />,
+                needsKey: provider.credential_required && !provider.configured,
+                locked: lockProvider,
+              }))}
+            onSource={onProviderChange}
+            onNeedsKey={onConfigureCredential}
+            onManage={onManageConnections}
+            refresh={activeProvider?.model_discovery ? {
+              onRefresh: onRefreshModels,
+              loading: loadingModels,
+              disabled: disabled || (activeProvider.credential_required && !activeProvider.configured),
+              failure: loadingModels ? null : discoveryFailureLabel(discoveryStatus),
+            } : undefined}
+          />
+        )}
+      </div>
     </div>
   );
 };

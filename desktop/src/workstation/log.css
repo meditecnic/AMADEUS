@@ -20,7 +20,7 @@
 /* ---------- plates (buttons only; who speaks is set as type) ---------- */
 
 /* Outline plate: a 1px edge with the corner cut; the cut is drawn by a gradient so the edge stays closed. */
-.ws2 :is(.ws2-actions button, .ws2-key-missing button, .ws2-link-state button, .history-retry) {
+.ws2 :is(.ws2-actions button, .ws2-notice-slot .ws2-notice-ways button, .history-retry) {
   --edge: var(--ws-line-2);
   height: 24px; padding: 0 10px 0 12px; border: 0; border-radius: 0;
   font-size: 11.5px; letter-spacing: .1em; color: var(--ws-ink-2);
@@ -29,7 +29,7 @@
   background: linear-gradient(135deg, transparent 42.8%, var(--edge) 42.8% 52.8%, transparent 52.8%) 0 0 / 7px 7px no-repeat;
   transition: color .15s ease, background-color .15s ease;
 }
-.ws2 :is(.ws2-actions button, .ws2-key-missing button, .ws2-link-state button, .history-retry):is(:hover, :focus-visible):not(:disabled) {
+.ws2 :is(.ws2-actions button, .ws2-notice-slot .ws2-notice-ways button, .history-retry):is(:hover, :focus-visible):not(:disabled) {
   --edge: var(--ws-ink-3); color: var(--ws-ink); background-color: rgba(255, 255, 255, .05); outline: none;
 }
 .ws2 .ws2-actions button:disabled { opacity: .4; }
@@ -196,20 +196,28 @@
 @keyframes ws2-latest-in { from { opacity: 0; transform: translateY(3px); } }
 @media (prefers-reduced-motion: reduce) { .ws2 .ws2-to-latest { animation: none; } }
 
-/* Notices between the log and the composer: a line of text behind a cut square, as the login prints its messages. */
-.ws2 :is(.ws2-key-missing, .ws2-link-state, .ws2-provider-gone) {
-  position: relative; flex: none; padding: 2px 0 2px 21px; border: 0; background: none; font-size: 12.5px; line-height: 1.7; color: var(--ws-ink-2);
+/* The notice slot between the log and the composer (NoticeSlot.tsx): one line at a time, behind a cut square, as the
+   login prints its messages; amber for a warning, red for a failure, grey for a note. It rises in on the enter tier
+   and leaves on the shorter exit tier; reduced motion keeps only the 120ms fade (motion.css, data-reduced-fade). */
+.ws2 .ws2-notice-slot { flex: none; animation: ws2-notice-in var(--dur-base) var(--ease-enter) backwards; }
+.ws2 .ws2-notice-slot.leaving { pointer-events: none; animation: ws2-notice-out var(--dur-quick) var(--ease-exit) forwards; }
+@keyframes ws2-notice-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes ws2-notice-out { to { opacity: 0; transform: translateY(4px); } }
+.ws2 .ws2-notice-slot > :is(.ws2-key-missing, .ws2-link-state, .ws2-provider-gone, .ws2-apply-error, .ws2-pending) {
+  position: relative; padding: 2px 0 2px 21px; border: 0; background: none; font-size: 12.5px; line-height: 1.7; color: var(--ws-ink-2);
   text-wrap: pretty;
 }
 /* the ways out follow the line as one group, and drop under it together when they cannot fit beside it */
-.ws2 :is(.ws2-key-missing, .ws2-link-state) { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 16px; }
-.ws2 :is(.ws2-key-missing, .ws2-link-state) > span:first-child { flex: 0 1 auto; min-width: 0; }
+.ws2 .ws2-notice-slot > :is(.ws2-key-missing, .ws2-link-state, .ws2-apply-error, .ws2-pending) { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 16px; }
+.ws2 .ws2-notice-slot > * > span:first-child { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .ws2 .ws2-notice-ways { display: flex; flex: none; gap: 8px; }
-.ws2 :is(.ws2-key-missing, .ws2-link-state, .ws2-provider-gone)::before {
+.ws2 .ws2-notice-slot > :is(.ws2-key-missing, .ws2-link-state, .ws2-provider-gone, .ws2-apply-error, .ws2-pending)::before {
   content: ''; position: absolute; left: 4px; top: 9px; width: 8px; height: 8px; background: var(--ws-warn);
   clip-path: polygon(3px 0, 100% 0, 100% 100%, 0 100%, 0 3px);
 }
-.ws2 :is(.ws2-key-missing, .ws2-link-state.is-lost)::before { background: var(--ws-bad); }
+.ws2 .ws2-notice-slot > :is(.ws2-key-missing, .ws2-link-state.is-lost, .ws2-apply-error)::before { background: var(--ws-bad); }
+.ws2 .ws2-notice-slot > .ws2-apply-error { color: var(--ws-ink); }
+.ws2 .ws2-notice-slot > .ws2-pending::before { background: var(--ws-ink-3); }
 
 /* Pointing at a sentence lights the pair (her Chinese and the Japanese it translates): a pencil line under each, no box. */
 .ws2 .bilingual-message .s.hot {
@@ -228,10 +236,11 @@
   position: relative; flex: none; padding: 0 0 0 var(--log-gutter); border: 0; border-radius: 0; background: none; box-shadow: none;
 }
 
-/* What she is running on and whether it has been checked, over the slot at its far end. */
+/* Two quiet slots over the field: back to the latest entry at the left (only while you are scrolled away), what she
+   is running on at the right; the dotted leader between them takes up whatever the two leave. */
 .ws2 .ws2-entry-head { display: flex; align-items: center; gap: 4px; min-width: 0; height: 28px; margin-bottom: 4px; }
 .ws2 .ws2-entry-head::before {
-  content: ''; flex: 1 1 24px; min-width: 16px; height: 1px; margin: 0 8px 0 2px;
+  content: ''; flex: 1 1 24px; min-width: 12px; height: 1px; margin: 0 2px;
   background: repeating-linear-gradient(90deg, var(--ws-line-2) 0 1px, transparent 1px 4px);
 }
 .ws2 .ws2-entry-head > .ws2-model { flex: 0 1 auto; min-width: 0; margin: 0; }
@@ -350,45 +359,21 @@
 .ws2 .ws2-send.is-stop:not(:disabled):hover .ws2-key.is-tube :is(.stop-ring.glow, .stop-square.glow) { opacity: .78; }
 
 @media (prefers-reduced-motion: reduce) {
-  .ws2 .ws2-key :is(.bezel, .filament) { transition: none !important; animation: none !important; }
-  .ws2 .ws2-key :is(.hand, .stop-square, .stop-ring) {
+  .ws2 .ws2-key .bezel { transition: none !important; animation: none !important; }
+  /* β's filament and its stop ring trade places on the same 120ms opacity fade, as SG's hand and square do ([408]). */
+  .ws2 .ws2-key :is(.filament, .hand, .stop-square, .stop-ring) {
     transform: none !important;
     transition: opacity var(--dur-reduced-fade) ease-out !important;
     animation: none !important;
   }
 }
 
-.ws2 .ws2-probe { display: inline-flex; align-items: center; gap: 7px; flex: none; height: 24px; padding: 0 6px; font-size: 11.5px; letter-spacing: .06em; color: var(--ws-ink-3); }
-/* Reserve the widest 5-character label so 尚未测试 ↔ 测试已通过 never shifts controls to its left (C2a #5). */
-.ws2 .ws2-probe > span { display: inline-block; min-width: 5.6em; text-align: left; }
-.ws2 .ws2-probe:hover { color: var(--ws-ink-2); }
-.ws2 .ws2-probe-dot { width: 6px; height: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1.2px var(--ws-ink-3); }
-.ws2 .ws2-probe.ok { color: var(--ws-ink-2); }
-.ws2 .ws2-probe.ok .ws2-probe-dot { background: var(--ws-ok); box-shadow: 0 0 6px var(--ws-ok); }
-.ws2 .ws2-probe.failed { color: var(--ws-bad); }
-.ws2 .ws2-probe.failed .ws2-probe-dot { background: var(--ws-bad); box-shadow: 0 0 6px var(--ws-bad); }
-.ws2 .ws2-probe.checking .ws2-probe-dot { background: var(--ws-accent); animation: ws2-pulse 1s ease-in-out infinite; }
-/* The operation guide, under the floor at its far end. */
-.ws2 .ws2-guide {
-  display: flex; justify-content: flex-end; align-items: center; gap: 14px; height: 18px; margin: 8px var(--log-right) 0 0; pointer-events: none;
-  font-family: var(--ws-sans); font-size: 11.5px; letter-spacing: .08em; color: var(--ws-ink-3);
-}
-.ws2 .ws2-guide > span { display: inline-flex; align-items: center; gap: 6px; }
-.ws2 .ws2-guide kbd {
-  display: inline-grid; place-items: center; min-width: 22px; height: 18px; padding: 0 6px; border-radius: 9px;
-  font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .06em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2);
-}
-.ws2 .ws2-guide b { font-weight: 400; opacity: .6; }
-/* Model-state notes stand just above the composer's head, at its far end. */
-.ws2 .ws2-composer-notes { bottom: calc(100% + 6px); right: var(--log-right); }
-
 /* ---------- narrow columns ---------- */
 
-/* The keys step aside first, then the margins give up their names: they go back over the lines, the rules stay. */
-@container (max-width: 400px) {
-  .ws2 .ws2-guide > span:last-child { display: none; }
-}
+/* The margins give up their names: they go back over the lines, the rules stay. The empty card's invitation keeps
+   to one line too (SG's 40px heading needs ~264px; the card leaves it ~250px here). */
 @container (max-width: 440px) {
+  .ws2 .ws2-empty .ws2-empty-card .ws2-empty-head { font-size: 34px; }
   .ws2 :is(.ws2-lines, .ws2-composer, .ws2-turn-notice) { --log-names: 28px; --log-right: 22px; }
   .ws2-line { --first: 14px; }
   .ws2-line-error { --first: 25px; }

@@ -34,7 +34,7 @@ it('keeps packaged login disabled until the local backend health check succeeds'
   const { SalieriLogin } = await import('./SalieriLogin');
   render(<SalieriLogin onLoginSuccess={vi.fn()} />);
 
-  const button = screen.getByRole('button', { name: 'Decrypt and Connect' });
+  const button = screen.getByRole('button', { name: '连接并进入' });
   expect(button).toBeDisabled();
   expect(screen.getByRole('status')).toHaveTextContent('正在启动本地服务…');
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
@@ -77,7 +77,7 @@ it('sends a Unicode password unchanged and hands over to the entrance on success
   }));
   // Accepted: the key shows its tick and the form folds into it (handover); the workstation is mounted behind the
   // terminal just after the tick is drawn.
-  expect(screen.getByRole('button', { name: 'Decrypt and Connect' })).toHaveClass('is-ok');
+  expect(screen.getByRole('button', { name: '连接并进入' })).toHaveClass('is-ok');
   expect(container.querySelector('.sl-root')).toHaveClass('handover');
   expect(screen.getByRole('status')).toHaveTextContent('已连接，正在打开工作台');
   expect(onLoginSuccess).not.toHaveBeenCalled();
@@ -146,7 +146,7 @@ it('rejects a wrong password with an alert, keeps the user on the terminal and c
   expect(pwd).toHaveAttribute('aria-invalid', 'true');
   expect(onLoginSuccess).not.toHaveBeenCalled();
   expect(container.querySelector('.sl-root')).not.toHaveClass('exiting');
-  expect(screen.getByRole('button', { name: 'Decrypt and Connect' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '连接并进入' })).toBeEnabled();
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(screen.getByText('忘了口令？完全退出 AMADEUS 后，删除数据目录里的 auth\\passcode.json 再重新打开即可。')).toBeInTheDocument();
@@ -201,13 +201,26 @@ it('without a startup passcode, Enter on an empty field signs in with no passcod
   vi.stubGlobal('fetch', fetchMock);
   const { onLoginSuccess } = await renderLogin();
 
-  expect(screen.getByText('没有设口令，直接按 Enter 进入')).toBeInTheDocument();
+  // No passcode is the normal case: nothing is said about it, and the key reads in Chinese.
+  expect(screen.queryByText(/没有设口令|直接按 Enter/)).toBeNull();
+  expect(screen.queryByText('口令文件读取异常，本次跳过验证')).toBeNull();
+  expect(screen.getByRole('button', { name: '连接并进入' })).toHaveAttribute('title', '连接并进入');
   await act(async () => { fireEvent.submit(screen.getByLabelText('PASSWORD').closest('form')!); });
   expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/auth/login'), expect.objectContaining({
     method: 'POST', body: JSON.stringify({ passcode: null }),
   }));
   await act(async () => { await vi.advanceTimersByTimeAsync(380); });
   expect(onLoginSuccess).toHaveBeenCalledTimes(1);
+});
+
+it('says only that an unreadable passcode file is skipped this time', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => (String(url).includes('/api/auth/state')
+    ? { ok: true, status: 200, json: async () => ({ passcode_set: false, passcode_error: 'passcode file unreadable (JSONDecodeError)' }) }
+    : { ok: true, status: 200, json: async () => ({ status: 'success', easter_egg: false }) })));
+  await renderLogin();
+  expect(screen.getByText('口令文件读取异常，本次跳过验证')).toBeInTheDocument();
+  expect(screen.queryByText(/没有设口令|直接按 Enter/)).toBeNull();
 });
 
 it('asks to wait when the server is backing off retries', async () => {

@@ -208,8 +208,10 @@ describe('Workstation stopped reconnection', () => {
     });
     view.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     expect(screen.getByText('OFFLINE · 会话被拒绝')).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: /正在自动重连/ })).toBeNull();
+    // The notice leaves the slot with a short fade.
+    await waitFor(() => expect(view.container.querySelector('.ws2-link-state')).toBeNull());
     expect(screen.queryByText(/正在自动重连/)).toBeNull();
-    expect(view.container.querySelector('.ws2-link-state')).toBeNull();
   });
 
   it('keeps the missing-key action available in stopped empty and populated conversations', async () => {
@@ -226,8 +228,44 @@ describe('Workstation stopped reconnection', () => {
     });
     view.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     expect(screen.getByText('已发送的消息')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '填写密钥' })).toBeEnabled();
+    // The notice slot says the stopped link (it stands higher); the key stays one click away beside the model.
+    expect(screen.getByRole('button', { name: '填写密钥（DeepSeek）' })).toBeEnabled();
     expect(screen.getByRole('button', { name: '重新连接' })).toBeEnabled();
+  });
+});
+
+describe('[427] one notice slot over the composer', () => {
+  it('says only the highest notice: the link, then the missing key, then a too-long message', async () => {
+    providers = [provider('deepseek', 'DeepSeek', 'deepseek-v4-flash', { credential_required: true, configured: false })];
+    const messages = [{ id: 'user-one', role: 'user', content: '已发送的消息' }];
+    let state = wsState({ status: 'CLOSED', sessionState: 'unknown', retry: { attempt: 2, max: 5, exhausted: false }, messages });
+    hoisted.useAmadeusWS.mockImplementation(() => state);
+    const view = render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    await screen.findByRole('button', { name: '填写密钥（DeepSeek）' });
+    fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '字'.repeat(8001) } });
+    const slots = () => view.container.querySelectorAll('.ws2-notice-slot:not(.leaving)');
+    // Three candidates at once (reconnecting, no key, too long): one line, the link.
+    expect(slots()).toHaveLength(1);
+    expect(slots()[0]).toHaveAttribute('data-notice', 'link');
+    expect(screen.getByText('连接中断，正在自动重连（2/5）。')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // The link is back: the missing key stands highest; the key also stays beside the model.
+    state = wsState({ status: 'CLOSED', sessionState: 'unknown', retry: null, messages });
+    view.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    expect(slots()).toHaveLength(1);
+    expect(slots()[0]).toHaveAttribute('data-notice', 'key-missing');
+    expect(screen.getByText('「DeepSeek」还没有密钥，她现在听不到你。')).toBeInTheDocument();
+
+    // With a key the too-long message is said.
+    providers = [provider('deepseek', 'DeepSeek', 'deepseek-v4-flash', { credential_required: true, configured: true })];
+    state = wsState({ status: 'READY', sessionState: 'ready', retry: null, messages });
+    view.unmount();
+    const next = render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^填写密钥/ })).toBeNull());
+    fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '字'.repeat(8001) } });
+    expect(next.container.querySelectorAll('.ws2-notice-slot:not(.leaving)')).toHaveLength(1);
+    expect(screen.getByRole('alert')).toHaveTextContent('消息太长了，请分几次发（上限 8000 字）。');
   });
 });
 
@@ -245,7 +283,7 @@ describe('Workstation missing-key reconnection', () => {
     });
     hoisted.useAmadeusWS.mockImplementation(() => state);
     const view = render(<Workstation worldline={worldline} onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    await screen.findByRole('button', { name: '填写密钥' });
+    await screen.findByRole('button', { name: '填写密钥（DeepSeek）' });
     expect(screen.getByText('OFFLINE · 重连 2/5')).toBeInTheDocument();
     expect(view.container.querySelector('.ws2-online')).toHaveAttribute('data-status', 'CLOSED');
     expect(screen.getByText('连接中断，正在自动重连（2/5）。')).toBeInTheDocument();
@@ -269,7 +307,7 @@ describe('Workstation missing-key reconnection', () => {
     if (!populated) expect(screen.getByRole('heading', { name: '暂时无法接通' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
     expect(hoisted.reconnect).toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: '填写密钥' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '填写密钥（DeepSeek）' })).toBeEnabled();
 
     state = wsState({ status: 'CONNECTING', sessionState: 'unknown', retry: null, messages });
     view.rerender(<Workstation worldline={worldline} onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
@@ -497,7 +535,7 @@ describe('Workstation connection admission and next-turn model', () => {
     expect(await screen.findByRole('option', { name: 'deepseek-v4-pro' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('option', { name: 'deepseek-v4-pro' }));
 
-    expect(await screen.findByText(/没能切换到 deepseek-v4-pro/)).toBeInTheDocument();
+    expect(await screen.findByText('没能切换到 deepseek-v4-pro，这段对话仍在使用 deepseek-v4-flash。请稍后再试。')).toBeInTheDocument();
     expect(setRuntime).toHaveBeenCalledWith({
       worldline: 'steins_gate',
       conversationId: 'conversation-one',
@@ -535,11 +573,12 @@ describe('PR #16 follow-ups (dispatch 61)', () => {
     await openConversationOne();
     runtimeResponse = () => runtimeFailure;
     await chooseProvider('Local');
-    const note = await screen.findByText('没能切换到 Local，这段对话仍在使用 DeepSeek。');
+    const note = await screen.findByText('没能切换到 Local，这段对话仍在使用 DeepSeek。请稍后再试。');
     expect(note.closest('.ws2-apply-error')).toHaveAttribute('role', 'alert');
     expect(hoisted.reconnect).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '关闭提示' }));
-    expect(screen.queryByText(/没能切换到/)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(screen.queryByText(/没能切换到/)).toBeNull());
   });
 
   it('3b: model and connection failures share one slot; the later one replaces the earlier', async () => {
@@ -547,9 +586,9 @@ describe('PR #16 follow-ups (dispatch 61)', () => {
     runtimeResponse = () => runtimeFailure;
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     fireEvent.click(await screen.findByRole('option', { name: 'deepseek-v4-pro' }));
-    await screen.findByText('没能切换到 deepseek-v4-pro，这段对话仍在使用 deepseek-v4-flash。');
+    await screen.findByText('没能切换到 deepseek-v4-pro，这段对话仍在使用 deepseek-v4-flash。请稍后再试。');
     await chooseProvider('Local');
-    await screen.findByText('没能切换到 Local，这段对话仍在使用 DeepSeek。');
+    await screen.findByText('没能切换到 Local，这段对话仍在使用 DeepSeek。请稍后再试。');
     // The later failure replaced the earlier one instead of stacking a second notice.
     expect(document.querySelectorAll('.ws2-apply-error')).toHaveLength(1);
     expect(screen.queryByText(/deepseek-v4-pro，这段对话/)).toBeNull();
@@ -565,7 +604,7 @@ describe('PR #16 follow-ups (dispatch 61)', () => {
     runtimeResponse = () => runtimeFailure;
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     fireEvent.click(await screen.findByRole('button', { name: /local/ }));
-    await screen.findByText('没能切换到 local，这段对话仍在使用 DeepSeek。');
+    await screen.findByText('没能切换到 local，这段对话仍在使用 DeepSeek。请稍后再试。');
   });
 
   it.each(['connection', 'model'] as const)(
@@ -610,9 +649,11 @@ describe('PR #16 follow-ups (dispatch 61)', () => {
     const onSelect = hoisted.sidebarProps.current!.onSelect as (conversation: unknown) => void;
     // Both clicks reach the workstation in one tick, so the second replaces the first before it answers.
     await act(async () => { onSelect(row('slow')); onSelect(row('fast')); });
-    expect(await screen.findByTestId('conversation-open-error-toast')).toHaveTextContent('HTTP 404');
+    const failure = () => screen.getByTestId('conversation-open-error-toast').querySelector('[data-code]');
+    expect(await screen.findByTestId('conversation-open-error-toast')).toHaveTextContent('这段对话已经不在了，可能已在别处删除。');
+    expect(failure()).toHaveAttribute('data-code', 'HTTP 404');
     await act(async () => { releaseSlow(); });
-    expect(screen.getByTestId('conversation-open-error-toast')).toHaveTextContent('HTTP 404');
+    expect(failure()).toHaveAttribute('data-code', 'HTTP 404');
     expect(screen.getByTestId('conversation-open-error-toast')).not.toHaveTextContent('HTTP 500');
   });
 });
@@ -1250,7 +1291,8 @@ describe('Workstation first-run key save reconnection ([358])', () => {
     expect(view.container.querySelector('.ws2-online')).toHaveAttribute('data-status', 'READY');
     expect(screen.getByLabelText('输入消息')).toBeEnabled();
     expect(screen.queryByText(/SYSTEM ERROR/)).toBeNull();
-    expect(screen.getByRole('heading', { name: 'NO DATA' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '要聊点什么？' })).toBeInTheDocument();
+    expect(screen.getByText('随时开口就行。')).toBeInTheDocument();
   });
 
   it('does not reconnect when editing an inactive provider or while a reply turn is active', async () => {
