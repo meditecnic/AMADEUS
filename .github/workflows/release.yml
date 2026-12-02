@@ -42,7 +42,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: '3.11'
+          python-version: '3.14.10'
           architecture: x64
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -93,9 +93,21 @@ jobs:
           $env:AMADEUS_CREDENTIAL_BACKEND = 'memory'
           $env:PYTHON_DOTENV_DISABLED = '1'
           $env:AMADEUS_LOCAL_API_TOKEN = 'ci-self-check-only'
-          & "$($result.backend)/amadeus-backend.exe" --self-check
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & "$env:BUILD_WORK/backend-build/venv/Scripts/python.exe" packaging/windows/smoke_frozen.py --exe "$($result.backend)/amadeus-backend.exe" --work-dir "$env:RUNNER_TEMP/release-smoke"
+          $checkOutput = & "$($result.backend)/amadeus-backend.exe" --self-check
+          $checkExitCode = $LASTEXITCODE
+          $checkOutput | Write-Output
+          $runtimeLine = $checkOutput | Where-Object { $_ -clike 'SELF_CHECK_RUNTIME *' } | Select-Object -Last 1
+          if ($runtimeLine) {
+            $runtime = $runtimeLine.Substring('SELF_CHECK_RUNTIME '.Length) | ConvertFrom-Json
+            '### Frozen backend runtime' >> $env:GITHUB_STEP_SUMMARY
+            "- Python: $($runtime.python)" >> $env:GITHUB_STEP_SUMMARY
+            "- OpenSSL: $($runtime.openssl)" >> $env:GITHUB_STEP_SUMMARY
+            $runtime.openssl_dlls | ForEach-Object { "- Loaded: $_" >> $env:GITHUB_STEP_SUMMARY }
+          }
+          if ($checkExitCode) { exit $checkExitCode }
+          if (-not $runtimeLine) { throw 'Frozen self-check did not report the runtime' }
+          $build = Get-Content "$env:BUILD_WORK/backend-build/build-config.json" -Raw | ConvertFrom-Json
+          & "$($build.venv)/Scripts/python.exe" packaging/windows/smoke_frozen.py --exe "$($result.backend)/amadeus-backend.exe" --work-dir "$env:RUNNER_TEMP/release-smoke"
       - name: Collect release files and checksums
         run: python packaging/windows/release_artifacts.py collect --work-dir $env:BUILD_WORK --output $env:RELEASE_DIR
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -150,7 +162,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: '3.11'
+          python-version: '3.14.10'
           architecture: x64
       - name: Validate optional source run
         env:
@@ -213,7 +225,7 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         if: github.event_name != 'pull_request'
         with:
-          python-version: '3.11'
+          python-version: '3.14.10'
       - name: Install locked update signature verifier
         if: github.event_name != 'pull_request'
         run: >-
