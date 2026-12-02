@@ -969,7 +969,7 @@ describe('Workstation data relocation restart lock across panels (Fix #6)', () =
     }));
 
     const { container } = render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '模型供应商' })).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).not.toBeDisabled());
 
     fireEvent.click(screen.getByRole('button', { name: '系统设置' }));
     const nav = screen.getByRole('navigation', { name: '系统菜单' });
