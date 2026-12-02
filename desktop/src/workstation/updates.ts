@@ -17,7 +17,8 @@ export type UpdateState =
   | { phase: 'available'; update: UpdateInfo }
   | { phase: 'downloading'; update: UpdateInfo; received: number; total: number | null }
   | { phase: 'installing'; update: UpdateInfo }
-  | { phase: 'failed'; step: 'check' | 'download'; silent: boolean; update?: UpdateInfo }
+  // 'launch': the installer did not start after the backend had been stopped for it; only reopening the app helps.
+  | { phase: 'failed'; step: 'check' | 'download' | 'launch'; silent: boolean; update?: UpdateInfo }
   | { phase: 'unsupported' };
 
 type Source = {
@@ -27,6 +28,7 @@ type Source = {
 };
 
 class Unsupported extends Error {}
+class BackendStopped extends Error {}
 const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
 function shellSource(): Source {
@@ -43,10 +45,16 @@ function shellSource(): Source {
       let received = 0;
       let total: number | null = null;
       // On Windows the installer takes over and the app exits; this may never return.
-      await pending.downloadAndInstall((event) => {
-        if (event.event === 'Started') { total = event.data.contentLength ?? null; progress(0, total); }
-        else if (event.event === 'Progress') { received += event.data.chunkLength; progress(received, total); }
-      });
+      try {
+        await pending.downloadAndInstall((event) => {
+          if (event.event === 'Started') { total = event.data.contentLength ?? null; progress(0, total); }
+          else if (event.event === 'Progress') { received += event.data.chunkLength; progress(received, total); }
+        });
+      } catch (error) {
+        // The shell stops the backend just before it launches the installer; if the launch then failed, it is gone.
+        if (await invoke<boolean>('backend_stopped_for_update').catch(() => false)) throw new BackendStopped();
+        throw error;
+      }
     },
     version: shellVersion,
   };
@@ -141,8 +149,8 @@ export async function installUpdate(): Promise<void> {
   try {
     await from.install((received, total) => set({ phase: 'downloading', update, received, total }));
     set({ phase: 'installing', update });
-  } catch {
-    set({ phase: 'failed', step: 'download', silent: false, update });
+  } catch (error) {
+    set({ phase: 'failed', step: error instanceof BackendStopped ? 'launch' : 'download', silent: false, update });
   }
 }
 
@@ -154,4 +162,4 @@ export function appVersion(): Promise<string | null> {
 
 /** For the header: a new version waits (or is on its way in). */
 export const updateWaiting = (s: UpdateState) => s.phase === 'available' || s.phase === 'downloading' || s.phase === 'installing'
-  || (s.phase === 'failed' && s.step === 'download');
+  || (s.phase === 'failed' && s.step !== 'check');

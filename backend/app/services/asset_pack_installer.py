@@ -96,6 +96,9 @@ BGM_FILES: tuple[str, ...] = (
 
 REQUIRED_FILES: tuple[str, ...] = (*PORTRAIT_FILES, *BGM_FILES)
 REQUIRED_FILE_SET = frozenset(REQUIRED_FILES)
+# Copied and listed when present; a pack without them is still complete. The desktop window shows the logo as its icon.
+OPTIONAL_FILES: tuple[str, ...] = ("assets/images/logo.png",)
+INSTALLABLE_FILE_SET = REQUIRED_FILE_SET | frozenset(OPTIONAL_FILES)
 PREVIEW_PATH_TO_EMOTION = {path: emotion for emotion, path in EMOTION_PREVIEWS}
 
 _install_lock = threading.Lock()
@@ -489,6 +492,7 @@ def _finalize_inspection(
     present_files: set[str],
     invalid_files: list[dict[str, str]],
     skipped_files: list[str],
+    warnings: list[str],
     total_bytes: int,
     preview_bytes: dict[str, bytes],
 ) -> dict[str, Any]:
@@ -496,7 +500,6 @@ def _finalize_inspection(
     found_count = len(REQUIRED_FILES) - len(missing_files)
 
     errors: list[str] = []
-    warnings: list[str] = []
 
     if manifest_error is not None:
         invalid_files.append({"path": "manifest.json", "reason": manifest_error})
@@ -517,7 +520,7 @@ def _finalize_inspection(
             missing_listed = [
                 f for f in listed
                 if isinstance(f, str)
-                and f.replace("\\", "/").lstrip("/") in REQUIRED_FILE_SET
+                and f.replace("\\", "/").lstrip("/") in INSTALLABLE_FILE_SET
                 and f.replace("\\", "/").lstrip("/") not in present_files
             ]
             if missing_listed:
@@ -695,13 +698,14 @@ def _inspect_zip_internal(zip_path: Path) -> tuple[dict[str, Any], list[tuple[zi
             present_files: set[str] = set()
             invalid_files: list[dict[str, str]] = []
             skipped_files: list[str] = []
+            warnings: list[str] = []
             preview_bytes: dict[str, bytes] = {}
             manifest_data: dict[str, Any] | None = None
             manifest_error: str | None = None
             install_entries: list[tuple[zipfile.ZipInfo, str]] = []
 
             for info, rel in non_junk_mapped:
-                is_whitelisted = rel in REQUIRED_FILE_SET
+                is_whitelisted = rel in INSTALLABLE_FILE_SET
                 is_preview = rel in PREVIEW_PATH_TO_EMOTION
                 is_manifest = rel.lower() == "manifest.json"
                 capture_bytes = is_manifest or is_preview
@@ -756,7 +760,10 @@ def _inspect_zip_internal(zip_path: Path) -> tuple[dict[str, Any], list[tuple[zi
 
                 reason = _validate_magic(rel, bytes(prefix))
                 if reason is not None:
-                    invalid_files.append({"path": rel, "reason": reason})
+                    if rel in OPTIONAL_FILES:
+                        warnings.append(f"Skipped invalid optional file: {rel} ({reason})")
+                    else:
+                        invalid_files.append({"path": rel, "reason": reason})
                     continue
 
                 if is_preview and len(captured) == entry_bytes:
@@ -772,6 +779,7 @@ def _inspect_zip_internal(zip_path: Path) -> tuple[dict[str, Any], list[tuple[zi
                 present_files=present_files,
                 invalid_files=invalid_files,
                 skipped_files=skipped_files,
+                warnings=warnings,
                 total_bytes=total_eligible_bytes,
                 preview_bytes=preview_bytes,
             )
@@ -853,6 +861,7 @@ def _inspect_directory_internal(source_dir: Path) -> tuple[dict[str, Any], list[
     present_files: set[str] = set()
     invalid_files: list[dict[str, str]] = []
     skipped_files: list[str] = []
+    warnings: list[str] = []
     preview_bytes: dict[str, bytes] = {}
     manifest_data: dict[str, Any] | None = None
     manifest_error: str | None = None
@@ -869,7 +878,7 @@ def _inspect_directory_internal(source_dir: Path) -> tuple[dict[str, Any], list[
                     manifest_error = f"Cannot read manifest.json: {exc}"
             continue
 
-        if rel not in REQUIRED_FILE_SET:
+        if rel not in INSTALLABLE_FILE_SET:
             skipped_files.append(rel)
             continue
 
@@ -885,7 +894,10 @@ def _inspect_directory_internal(source_dir: Path) -> tuple[dict[str, Any], list[
 
         reason = _validate_magic(rel, prefix)
         if reason is not None:
-            invalid_files.append({"path": rel, "reason": reason})
+            if rel in OPTIONAL_FILES:
+                warnings.append(f"Skipped invalid optional file: {rel} ({reason})")
+            else:
+                invalid_files.append({"path": rel, "reason": reason})
             continue
 
         if rel in PREVIEW_PATH_TO_EMOTION and size <= MAX_PREVIEW_BYTES:
@@ -905,6 +917,7 @@ def _inspect_directory_internal(source_dir: Path) -> tuple[dict[str, Any], list[
         present_files=present_files,
         invalid_files=invalid_files,
         skipped_files=skipped_files,
+        warnings=warnings,
         total_bytes=total_eligible_bytes,
         preview_bytes=preview_bytes,
     )
@@ -959,15 +972,16 @@ def _verify_staged_dir(staging_dir: Path, expected_files: list[str]) -> None:
     except (OSError, ValueError, UnicodeDecodeError) as exc:
         raise AssetPackError("asset_pack_install_failed", f"Staged manifest.json invalid: {exc}", 500) from exc
 
-    required_sorted = sorted(REQUIRED_FILES)
+    expected_sorted = sorted(expected_files)
     if (
-        sorted(expected_files) != required_sorted
+        not REQUIRED_FILE_SET <= set(expected_sorted) <= INSTALLABLE_FILE_SET
+        or len(set(expected_sorted)) != len(expected_sorted)
         or manifest.get("format") != 1
-        or manifest.get("files") != required_sorted
+        or manifest.get("files") != expected_sorted
     ):
         raise AssetPackError("asset_pack_install_failed", "Staged manifest contents mismatch", 500)
 
-    for rel in REQUIRED_FILES:
+    for rel in expected_sorted:
         staged = staging_dir / rel
         if not staged.is_file() or _is_link(staged):
             raise AssetPackError("asset_pack_install_failed", f"Staged file missing: {rel}", 500)
@@ -977,7 +991,7 @@ def _verify_staged_dir(staging_dir: Path, expected_files: list[str]) -> None:
         if reason is not None:
             raise AssetPackError("asset_pack_install_failed", f"Staged file invalid ({rel}): {reason}", 500)
 
-    allowed_staged_files = REQUIRED_FILE_SET | {"manifest.json"}
+    allowed_staged_files = set(expected_sorted) | {"manifest.json"}
     stack = [staging_dir]
     actual_staged_files: set[str] = set()
     while stack:
@@ -1099,7 +1113,7 @@ def install_from_path(raw_path: str) -> dict[str, Any]:
                 copied: list[str] = []
                 staging_resolved = staging_dir.resolve()
                 for disk_path, rel in entries:
-                    if rel not in REQUIRED_FILE_SET:
+                    if rel not in INSTALLABLE_FILE_SET:
                         continue
                     if _is_link(disk_path):
                         raise AssetPackError("unsafe_source_path", f"Linked source file rejected: {rel}", 422)
@@ -1145,7 +1159,7 @@ def _install_zip_locked(zip_path: Path) -> dict[str, Any]:
         actual_total = 0
         with zipfile.ZipFile(zip_path, "r") as zf:
             for info, rel in entries:
-                if rel not in REQUIRED_FILE_SET:
+                if rel not in INSTALLABLE_FILE_SET:
                     continue
                 dest = (staging_dir / rel).resolve()
                 if not dest.is_relative_to(staging_resolved):
