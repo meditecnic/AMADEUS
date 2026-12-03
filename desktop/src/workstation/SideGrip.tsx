@@ -73,6 +73,8 @@ export function SideGrip({ root, width, collapsed, inert, onWidth, onCollapsed, 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const d = ours(event);
     if (!d) return;
+    // Below the breakpoint the grip is hidden and the list is a drawer: a drag still held there is spent.
+    if (window.innerWidth < 1240) return cancel();
     const raw = d.from + event.clientX - d.x;
     if (collapsed) {
       if (raw <= SIDE_PULL) return;
@@ -101,8 +103,9 @@ export function SideGrip({ root, width, collapsed, inert, onWidth, onCollapsed, 
     else if (next !== d.from) onWidth(next, next !== d.live);
   };
   const onPointerLost = (event: PointerEvent<HTMLDivElement>) => { if (ours(event)) cancel(); };
+  // Keys and double-clicks wait for a drag to end: the drag owns the column until then.
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!root) return;
+    if (!root || drag.current) return;
     if (event.key === 'Enter') {
       event.preventDefault();
       onWidth(SIDE_DEFAULT, collapsed || shownNow() !== SIDE_DEFAULT);
@@ -142,6 +145,7 @@ export function SideGrip({ root, width, collapsed, inert, onWidth, onCollapsed, 
       onPointerCancel={onPointerLost}
       onLostPointerCapture={onPointerLost}
       onDoubleClick={() => {
+        if (drag.current) return;
         onWidth(SIDE_DEFAULT, collapsed || shownNow() !== SIDE_DEFAULT);
         if (collapsed) onCollapsed(false);
       }}

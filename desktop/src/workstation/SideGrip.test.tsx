@@ -270,4 +270,30 @@ describe('SideGrip (audit #6)', () => {
     lift(covered.grip, 120);
     expect(covered.onCollapsed).not.toHaveBeenCalled();
   });
+
+  it('drops a drag from the rail once the window narrows past the breakpoint, without opening the drawer', () => {
+    const { grip, live, onWidth, onCollapsed, onResizing } = setup({ width: 330, collapsed: true });
+    press(grip, 60);
+    vi.stubGlobal('innerWidth', 1180);
+    move(grip, 270);
+    expect(onResizing).toHaveBeenLastCalledWith(false);
+    expect(live()).toBe('330px');
+    move(grip, 300);
+    lift(grip, 300);
+    expect(onCollapsed).not.toHaveBeenCalled();
+    expect(onWidth).not.toHaveBeenCalled();
+  });
+
+  it('ignores the keys and a double-click while a drag holds the column', () => {
+    const { grip, onWidth, onCollapsed } = setup({ width: 200 });
+    press(grip, 200);
+    fireEvent.keyDown(grip, { key: 'ArrowRight' });
+    fireEvent.keyDown(grip, { key: 'Enter' });
+    fireEvent.doubleClick(grip);
+    lift(grip, 200);
+    expect(onWidth).not.toHaveBeenCalled();
+    expect(onCollapsed).not.toHaveBeenCalled();
+    fireEvent.keyDown(grip, { key: 'ArrowRight' });
+    expect(onWidth).toHaveBeenCalledWith(216, true);
+  });
 });
