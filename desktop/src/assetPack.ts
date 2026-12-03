@@ -1,5 +1,4 @@
 import { apiFetch, apiUrl } from './apiBase';
-import { PACK_LOGO, syncWindowIcon } from './windowIcon';
 /** Original Steins;Gate material (portraits and BGM) is not shipped with
  *  the app. It is an optional pack that the user installs into the data directory; the backend serves
  *  it under /api/asset-pack/. Without it every caller falls back to self-made defaults. */
@@ -63,7 +62,6 @@ async function fetchManifest(isReload: boolean): Promise<boolean> {
   listed = nextAvailable ? nextListed : null;
   if (isReload) revision += 1;
   applyDocumentPackState();
-  void syncWindowIcon(packAsset(PACK_LOGO));
   if (isReload) notifyListeners();
   return available;
 }
