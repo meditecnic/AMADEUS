@@ -50,7 +50,7 @@ import { rememberWorkstationFonts } from '../workstation/fontWarmup';
 import { ShiftTransaction } from '../workstation/shiftTransaction';
 import { ConfirmDialog } from '../workstation/ConfirmDialog';
 import { sessionDialogFallback } from '../workstation/focusHandoff';
-import { SideGrip, SIDE_WIDTH_KEY, loadSideWidth } from '../workstation/SideGrip';
+import { SideColumn, SideGrip, SIDE_WIDTH_KEY, loadSideWidth } from '../workstation/SideGrip';
 import { PresenceModal } from '../design-system/PresenceModal';
 import { PresenceToast } from '../design-system/PresenceToast';
 import { chatCheckMessage, requestChatCheck, type ChatCheckState } from '../workstation/ConnectionCheck';
@@ -3088,11 +3088,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
         </div>
       </header>
 
-      <nav className="ws2-side" id="ws2-side" aria-label="会话" inert={isSettingsOpen || isMemoryOpen}>
+      {/* Folding and opening the list is one short move, whatever starts it (#467). */}
+      <SideColumn collapsed={isHistoryCollapsed} reduced={reducedMotion} inert={isSettingsOpen || isMemoryOpen} list={(rail) => (
         <MotionConfig transition={wsTransition(worldline, 'base')} reducedMotion="user">
         <HistorySidebar
           conversationTurns={listedTurns}
-          isCollapsed={isHistoryCollapsed}
+          isCollapsed={rail}
           onToggle={() => setIsHistoryCollapsed((v) => !v)}
           conversations={conversations}
           activeId={pendingConversation?.conversationId ?? activeConversationId}
@@ -3124,7 +3125,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           onRetry={() => { void loadConversations().catch(() => undefined); }}
         />
         </MotionConfig>
-      </nav>
+      )} />
       <SideGrip
         root={overlayRoot}
         width={sideWidth}
