@@ -396,8 +396,8 @@ def close_app(cdp, pids, log, process=None, released=False):
     except RuntimeError:
         describe_close(started, tracked | backend_pids(), pids[0],
                        [log, *sorted((Path(os.environ["LOCALAPPDATA"]) / IDENTIFIER / "logs").glob("backend-*.log"))], process)
-        # The released app's known close defect, fixed in the candidate ([463]): with its backend and WebView2 gone,
-        # desktop.exe stays idle with no window. Only that, and only for the released app, is ended here.
+        # v0.1.0's known close defect, fixed in the candidate ([463]): with its backend and WebView2 gone,
+        # desktop.exe stays idle with no window. Only that, and only for v0.1.0, is ended here.
         left = tracked & process_snapshot().keys()
         if not (released and left == {pids[0]} and not backend_pids() and not top_windows(pids[0])):
             raise
@@ -481,7 +481,7 @@ def exercise(args, evidence, result, traffic):
                         "Data move wrote the wrong pointer")
                 initial_pids = wait_until(running_app, 15, "Initial app did not have a single backend")
                 require(initial_pids[0] == initial.pid, "Initial WebView2 session attached to the wrong launch")
-                closed = close_app(cdp, initial_pids, evidence / "desktop.log", initial, released=True)
+                closed = close_app(cdp, initial_pids, evidence / "desktop.log", initial, released=(old_version == "0.1.0"))
             require(initial.wait(timeout=15) == 0 or not closed, "Old app did not close cleanly after data move")
 
             old = launch()
