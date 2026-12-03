@@ -175,9 +175,7 @@ hf download jinaai/jina-embeddings-v5-text-nano-retrieval --revision ac5d898c8d3
 
 仓库里**没有**放原作的图像、音频和视频文件。不装素材包也照样能用，界面会显示我自制的占位画面。（版权问题，目前的解法就只能是素材包了）
 
-手里有素材包的话，现在可以直接在「**系统 → 角色与对话**」里选 `.zip` 或文件夹导入，装上立刻生效，不用重启，不想要了也在同一个地方卸载。喜欢手动放也没问题：丢进数据目录下的 `asset-pack/amadeus-original/`（根目录要有 `manifest.json`），重启应用就行。素材包是单独分发的，里面只有原作素材；应用自己生成的底纹和插画随仓库发布，来源都登记在 [assets/PROVENANCE.md](assets/PROVENANCE.md)。
-
-素材包想换窗口图标的话，把 PNG 格式的 Logo 放在包里的 `assets/images/logo.png`。`manifest.json` 里有 `files` 清单的话，也得把这条路径列进去。Logo 坏了就跳过，用默认图标，包里其他东西照常导入。
+手里有素材包的话，现在可以直接在「**系统 → 角色与对话**」里选 `.zip` 或文件夹导入，装上立刻生效，不用重启，不想要了也在同一个地方卸载。喜欢手动放也没问题：丢进数据目录下的 `asset-pack/amadeus-original/`（根目录要有 `manifest.json`），重启应用就行。素材包是单独分发的，里面只有原作的人物立绘和 BGM；应用自己生成的底纹和插画随仓库发布，来源都登记在 [assets/PROVENANCE.md](assets/PROVENANCE.md)。
 
 ## 语音（可选）
 
@@ -341,9 +339,7 @@ Without voice, her lines appear as text and subtitles.
 
 ### Original asset pack
 
-This repository contains **no** image, audio or video files from the original game. The app runs without them and shows its own placeholder art. If you have the separately distributed asset pack, import it as a `.zip` or a folder in **系统 → 角色与对话** (System → Character); it takes effect immediately, without a restart, and can be removed from the same place. You can still put it in `asset-pack/amadeus-original/` under the data directory (with `manifest.json` at its root) by hand and restart the app. The pack holds only material from the original work; the app's own generated textures and illustrations ship in this repository and are listed in [assets/PROVENANCE.md](assets/PROVENANCE.md).
-
-To use a pack Logo as the window icon, put a PNG at `assets/images/logo.png` in the pack. If `manifest.json` has a `files` list, include this path. If the Logo is invalid, the app skips it and uses the default icon. The rest of the pack still imports.
+This repository contains **no** image, audio or video files from the original game. The app runs without them and shows its own placeholder art. If you have the separately distributed asset pack, import it as a `.zip` or a folder in **系统 → 角色与对话** (System → Character); it takes effect immediately, without a restart, and can be removed from the same place. You can still put it in `asset-pack/amadeus-original/` under the data directory (with `manifest.json` at its root) by hand and restart the app. The pack holds only character sprites and background music from the original game; the app's own generated textures and illustrations ship in this repository and are listed in [assets/PROVENANCE.md](assets/PROVENANCE.md).
 
 ### License
 
@@ -388,8 +384,6 @@ STEINS;GATE, STEINS;GATE 0 and their characters, names and original assets belon
 **実際のバックエンドを使う場合**は [Real backend](#real-backend) に従って Python サーバーを起動し、フロントエンド側の PowerShell で `$env:AMADEUS_DEV_MOCK = "0"` を設定してから Vite を起動する。標準では起動パスコードがないので、USER ID の入力が終わったら Enter を押すだけでいい。「系统 → 数据」でパスコードを設定した場合は、そのパスコードを入力する。パスコード未設定のときに合言葉 `Gott würfelt nicht`――神はサイコロを振らない――を打つと、ちょっとした仕掛けがある。ログイン後、右上の「系统 → 连接」で自分のモデル接続を設定する。初回の記憶書き込み時に記憶用の埋め込みモデルがダウンロードされる。音声は任意。
 
 インストール版のデータは `%LOCALAPPDATA%\com.amadeus.desktop\data` に保存され、アンインストール時は標準で保持される（アプリデータ削除を選ぶとこのディレクトリも削除される）。保存先は「系统 → 数据」で新しい空のフォルダーを選んで移行し、再起動すれば変更できる。ユーザー環境変数 `AMADEUS_DATA_DIR` を設定してアプリを再起動する方法も引き続き使える（この変数を設定している間はアプリ内での移行は無効）。ソース実行とバックエンド実行ファイルの単独起動ではこの変数が空または未設定なら起動を拒否する。別途配布の原作素材パックは「系统 → 角色与对话」で `.zip` かフォルダーを選べば導入・削除でき、再起動なしですぐに反映される（データディレクトリの `asset-pack/amadeus-original/` に手動で置いて再起動する方法も使える）。
-
-ウィンドウアイコンに使うロゴは、パック内の `assets/images/logo.png` に PNG 形式で置く。`manifest.json` に `files` の一覧があれば、このパスも追加する。ロゴが壊れていれば読み飛ばして既定のアイコンを使い、パックの残りはそのまま取り込める。
 
 非公式・非営利のファン作品。リポジトリに原作の画像・音声・映像ファイルは含まれていない。ログイン画面の右下にある英文6行は原作のタイトル画面からの引用で、世界線遷移のアニメーションは原作のカットを参考にプログラムで作り直した。STEINS;GATE の権利は MAGES. Inc. および各権利者に帰属する。
 
