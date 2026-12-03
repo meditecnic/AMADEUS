@@ -608,6 +608,14 @@ describe('Workstation session list width (audit #6)', () => {
     act(() => { fireEvent.keyDown(window, { key: '\\', code: 'Backslash', ctrlKey: true }); });
     expect(root()).toHaveClass('rail');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    // The same short fold as the header's: the list stays in the closing column, out of reach, until its fade ends.
+    const side = document.getElementById('ws2-side')!;
+    expect(side).toHaveAttribute('data-side-motion', 'fold');
+    expect(side.querySelector('.ws2-side-pane')).toHaveAttribute('inert');
+    const done = new Event('webkitAnimationEnd', { bubbles: true });
+    Object.defineProperty(done, 'animationName', { value: 'ws2-pane-out' });
+    act(() => { fireEvent(side.querySelector('.ws2-side-pane')!, done); });
+    expect(side).toHaveAttribute('data-side-motion', 'rail');
     act(() => { fireEvent.keyDown(window, { key: '\\', code: 'Backslash' }); });
     expect(root()).toHaveClass('rail');
     act(() => { fireEvent.keyDown(window, { key: '\\', code: 'Backslash', ctrlKey: true }); });
@@ -672,8 +680,15 @@ describe('Workstation session list width (audit #6)', () => {
     const block = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.[\]()]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
     const base = block('.ws2');
     expect(base).toContain('--ws-side-w: 256px;');
-    expect(base).toContain('--ws-side: min(var(--ws-side-w), max(256px, 100vw - var(--ws-stage) - 480px));');
+    expect(base).toContain('--ws-side-open: min(var(--ws-side-w), max(256px, 100vw - var(--ws-stage) - 480px));');
+    expect(base).toContain('--ws-side: var(--ws-side-open);');
     expect(base).toContain('grid-template-columns: var(--ws-side) minmax(440px, 1fr) var(--ws-stage);');
+    // The column moves only in the list's own short fold and unfold (#467), never on a resized window.
+    expect(base).not.toMatch(/transition:[^;]*grid-template-columns/);
+    expect(base).toContain('--ws-side-in: calc(var(--dur-base) * .8);');
+    expect(base).toContain('--ws-side-out: var(--dur-quick);');
+    expect(block(".ws2:has(> .ws2-side[data-side-motion='open']):not([data-resizing])")).toContain('grid-template-columns var(--ws-side-in) var(--ease-move)');
+    expect(block(".ws2:has(> .ws2-side[data-side-motion='fold']):not([data-resizing])")).toContain('grid-template-columns var(--ws-side-out) var(--ease-move)');
     expect(block('.ws2[data-resizing]')).not.toContain('grid-template-columns');
     expect(block('.ws2[data-side-easing]:not([data-resizing])')).toContain('grid-template-columns max(var(--dur-base), 1ms) var(--ease-move)');
     expect(block('.ws2-side-grip')).toMatch(/width: 8px;.*cursor: col-resize;/);
