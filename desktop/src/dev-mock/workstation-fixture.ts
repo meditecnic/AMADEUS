@@ -4,7 +4,16 @@ const models = [model, ...Array.from({ length: 11 }, (_, index) => {
   const id = index === 10
     ? 'mock-research-bilingual-context-extended-reasoning-preview-2026-10'
     : `mock-research-${String(index + 1).padStart(2, '0')}`;
-  return { ...model, id, request_id: id, display_name: `本地观测模型 ${index + 1} · 双语推理与长上下文预览`, source: 'dynamic' };
+  // Three of them (05–07) declare a thinking level, so the composer's thinking control and its absence can both be seen.
+  const thinks = index >= 4 && index < 7;
+  const thinking = thinks ? {
+    thinking_control: {
+      kind: 'effort', label: '推理强度', native: true, default: 'medium', request_mode: 'openai_reasoning_effort',
+      options: ['low', 'medium', 'high'].map((value) => ({ value, label: value.toUpperCase() })),
+    },
+  } : {};
+  const name = thinks ? `观测模型 ${index + 1}` : `本地观测模型 ${index + 1} · 双语推理与长上下文预览`;
+  return { ...model, id, request_id: id, display_name: name, source: 'dynamic', ...thinking };
 })];
 
 const history = (line: string, session: number, turns: number) => Array.from({ length: turns }, (_, turn) => [

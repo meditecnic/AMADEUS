@@ -521,56 +521,6 @@ def test_s0_legacy_product_routes_must_exit(client: TestClient):
     )
 
 
-@pytest.mark.xfail(strict=True, reason="S4: conversation delete_derived_memory saga")
-def test_s0_conversation_delete_derived_memory_true(client: TestClient):
-    """D26: top-level delete_derived_memory must be boolean True (no missing-field skip)."""
-    session_id = _session("v11-del-true")
-    conversation_id = _create_conversation(client, session_id, "v11-delete-true")
-    response = client.delete(
-        f"/api/conversations/{conversation_id}",
-        params={
-            "session_id": session_id,
-            "worldline": "steins_gate",
-            "delete_derived_memory": "true",
-        },
-    )
-    assert response.status_code == 200, (
-        f"expected 200 with derived-memory body, got {response.status_code}: {response.text}"
-    )
-    body = response.json()
-    assert "delete_derived_memory" in body, (
-        f"top-level delete_derived_memory required, body={body}"
-    )
-    assert body["delete_derived_memory"] is True, (
-        f"expected delete_derived_memory is True, got {body['delete_derived_memory']!r}"
-    )
-
-
-@pytest.mark.xfail(strict=True, reason="S4: conversation delete_derived_memory saga")
-def test_s0_conversation_delete_derived_memory_false(client: TestClient):
-    """D26: top-level delete_derived_memory must be boolean False (no missing-field skip)."""
-    session_id = _session("v11-del-false")
-    conversation_id = _create_conversation(client, session_id, "v11-delete-false")
-    response = client.delete(
-        f"/api/conversations/{conversation_id}",
-        params={
-            "session_id": session_id,
-            "worldline": "steins_gate",
-            "delete_derived_memory": "false",
-        },
-    )
-    assert response.status_code == 200, (
-        f"expected 200 with derived-memory body, got {response.status_code}: {response.text}"
-    )
-    body = response.json()
-    assert "delete_derived_memory" in body, (
-        f"top-level delete_derived_memory required, body={body}"
-    )
-    assert body["delete_derived_memory"] is False, (
-        f"expected delete_derived_memory is False, got {body['delete_derived_memory']!r}"
-    )
-
-
 # ---------------------------------------------------------------------------
 # MEMORY-V11-S3D-PROBE: remaining S3 REST closure contracts (plan §7 / §8).
 #

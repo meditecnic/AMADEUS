@@ -1,12 +1,18 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from 'react';
+import {
+  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject,
+} from 'react';
 
+import { PresencePopover } from '../design-system/PresencePopover';
+import { useExitPresence } from '../design-system/useExitPresence';
 import { useReducedMotion } from '../design-system/useReducedMotion';
 import { ArchiveView } from './ArchiveView';
 import { createArchiveModule, type ArchiveModule } from './archiveState';
 import { buildChartModel, plateGeometry, platePoint } from './chartCoordinates';
 import { hm, recordNo, ymd } from './chartFormat';
 import { memorySpaceShortcut } from './chrome';
+import { MemoryBackdrop } from './MemoryBackdrop';
 import { MemoryCone, type ConeControls } from './cone/MemoryCone';
+import { SHEET_PAPER } from './cone/coneTheme';
 import { clearSlow, machineKey, readChoice, readSlowUntil, writeChoice, writeSlow } from './displayPrefs';
 import { chartScopeKey, createChartController, type ChartError, type ChartScope } from './fetchChart';
 import { MemoryPlate, type ChartSelection } from './MemoryPlate';
@@ -35,6 +41,8 @@ export type MemorySpaceProps = {
   /** Lets the header's memory key leave through the same unsaved-draft guard as Esc. */
   controlRef?: RefObject<MemorySpaceControl | null>;
   link?: MemoryLink | null;
+  /** This session's space was already opened in this run: the chart fades in instead of drawing itself again. */
+  revisit?: boolean;
 };
 
 export type MemorySpaceControl = { requestClose: () => void };
@@ -80,7 +88,7 @@ function ScopeName({ worldline, identityMode }: { worldline: Worldline; identity
 
 const noopSubscribe = () => () => undefined;
 
-export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClose, controlRef, link }: MemorySpaceProps) {
+export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClose, controlRef, link, revisit = false }: MemorySpaceProps) {
   const reducedMotion = useReducedMotion();
   const [worldline, setWorldline] = useState<Worldline>(chatWorldline);
   const [identityMode, setIdentityMode] = useState<IdentityMode>(chatIdentityMode);
@@ -95,6 +103,9 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   const [hintAt, setHintAt] = useState<number | null>(() => link?.hintAt ?? null);
 
   const [mode, setMode] = useState<MemorySpaceMode>('chart');
+  // Both views stay mounted for the whole visit once seen (the cone keeps its context); the switch is a cross-fade.
+  const [archiveSeen, setArchiveSeen] = useState(false);
+  if (mode === 'archive' && !archiveSeen) setArchiveSeen(true);
   const [load, setLoad] = useState<ChartLoad>({ status: 'loading', scopeKey });
   const [refreshTick, setRefreshTick] = useState(0);
   // Records Archive just erased stay off the plate until the refreshed chart lands.
@@ -103,6 +114,10 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   const [focusTopic, setFocusTopic] = useState<string | null>(null);
   const [framedTopic, setFramedTopic] = useState<string | null>(null);
   const [entering, setEntering] = useState(true);
+  // v0.1.1 §3.2: the ground rises first and the chart joins 140 ms in (β 182 ms); reduced motion does not wait.
+  const [chartDue, setChartDue] = useState(reducedMotion);
+  // A chat mark's targets (its record's reticle, the turn's references) converge once, until they have or the reader moves on.
+  const [pulse, setPulse] = useState(Boolean(link));
   // 3D cone or SVG plate (DIRECTION 16.1): decided once per visit, then only the user, a lost context or the frame timer change it.
   const [capability, setCapability] = useState<CapabilityState>(() => {
     const probe = probeWebGL();
@@ -168,6 +183,14 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
 
   // Opening moves focus off the header onto the sheet; closing hands it back to the memory key.
   useEffect(() => { sheetRef.current?.focus({ preventScroll: true }); }, []);
+
+  useEffect(() => {
+    if (chartDue) return undefined;
+    const timer = window.setTimeout(() => setChartDue(true), chatWorldline === 'beta' ? 182 : 140);
+    return () => window.clearTimeout(timer);
+    // Once per visit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useLayoutEffect(() => {
     const measure = () => {
@@ -236,7 +259,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     if (!model || !pendingSelectRef.current.length || scopeKey !== linkScopeRef.current) return;
     const id = pendingSelectRef.current.find((candidate) => model.byId.has(candidate));
     pendingSelectRef.current = [];
-    if (id) select({ kind: 'star', id });
+    if (id) { select({ kind: 'star', id }); setPulse(true); }
     // select only reads state through setters and the model.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, scopeKey]);
@@ -261,9 +284,9 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     // detailsKey carries scope, kind and record id.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detailsKey]);
-  const shownDetails: DetailsOutcome = details.type !== 'idle' && detailsKey
+  const shownDetails: DetailsOutcome = useMemo(() => (details.type !== 'idle' && detailsKey
     && `${chartScopeKey(details.request.scope)}|${details.request.kind}|${details.request.recordId}` === detailsKey
-    ? details : { type: 'idle' };
+    ? details : { type: 'idle' }), [details, detailsKey]);
   const retryDetails = () => {
     if (details.type !== 'backend-failure' && details.type !== 'transport-error') return;
     setDetails(detailsControllerRef.current.activate(details.request, setDetails, { force: true }));
@@ -310,16 +333,6 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, [surface, reducedMotion]);
 
-  // The chart subtree is gone while the archive is open, and a switch under way dies with it (its callbacks never come).
-  // Settle on the surface that was asked for, so coming back shows it without the rest of the animation.
-  useEffect(() => {
-    if (mode === 'chart') return;
-    setPlateOpaque(true);
-    setConeFlat(false);
-    setPlateMounted(surface === 'plate');
-    setConeMounted(surface === '3d');
-  }, [mode, surface]);
-
   useEffect(() => {
     if (!rising || surface !== '3d') return;
     const cone = coneRef.current;
@@ -360,6 +373,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   const overview = () => { setSelection(null); setFocusTopic(null); setFramedTopic(null); };
   const select = (next: ChartSelection) => {
     setScopeMenu(false);
+    setPulse(false);
     if (!next) { overview(); return; }
     if (next.kind === 'topic') { setFocusTopic(next.id); setFramedTopic(next.id); }
     else if (next.kind === 'cell') {
@@ -472,17 +486,27 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   // On the cone the disc is drawn in perspective, so these notes sit low in the sheet instead of under a plate ring.
   const lowNote = size.height - 150;
   const message = status === 'loading' ? { text: '正在读取记忆…', top: surface === '3d' ? lowNote : g.cy + 52 }
-    : status === 'empty' && model ? { text: '这里还没有长期记忆；可以返回对话，或稍后再来查看。', top: surface === '3d' ? lowNote : g.cy + ringY(model.thetaToday) + 26 }
-      : status === 'new' && model ? { text: `已经记下 ${model.stars.length} 件事。记得多了以后，会连成主题。`, top: surface === '3d' ? lowNote : g.cy + ringY(model.thetaToday) + 30 }
+    : status === 'empty' && model ? { text: '还没有长期记忆，聊过之后会记在这里。', top: surface === '3d' ? lowNote : g.cy + ringY(model.thetaToday) + 26 }
+      : status === 'new' && model ? { text: `已记下 ${model.stars.length} 条，积累多了会自动归为主题。`, top: surface === '3d' ? lowNote : g.cy + ringY(model.thetaToday) + 30 }
         : null;
   const shownRecords = chart ? chart.facts.length + chart.experiences.length : 0;
   const totalRecords = chart ? chart.counts.facts + chart.counts.experiences : 0;
-  const footnote = chart?.truncated || shownRecords < totalRecords ? `星图只画了其中 ${shownRecords} / ${totalRecords} 条；完整的在档案里。` : null;
+  const footnote = chart?.truncated || shownRecords < totalRecords ? `图谱只画了其中 ${shownRecords} / ${totalRecords} 条；完整记录在档案里。` : null;
   const today = ready?.today ?? Date.now();
   const linked = scopeKey === linkScopeRef.current;
   const markedOnPlate = useMemo(() => (linked && model ? marks.filter((id) => model.byId.has(id)) : []), [linked, model, marks]);
   const showHint = hintAt !== null && linked && mode === 'chart' && Boolean(model);
   const clearMarks = () => { setMarks([]); setHintAt(null); };
+  const onChart = mode === 'chart';
+  const chartModel = chartDue ? model : null;
+
+  // The reading drawer slides in and, once closed, plays its way out on the last thing it showed: the selection and
+  // its details travel together, so the exit keeps the text it had when it closed.
+  const readingOpen = useMemo(
+    () => (model && chart && selection ? { selection, details: shownDetails } : null),
+    [model, chart, selection, shownDetails],
+  );
+  const reading = useExitPresence(readingOpen, reducedMotion, { keepOnReduced: true });
 
   return (
     <section
@@ -493,6 +517,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
       data-mode={mode}
       data-state={status}
       data-reduced-motion={String(reducedMotion)}
+      style={{ '--m-paper': SHEET_PAPER[worldline] } as CSSProperties}
       aria-label="Memory Space"
       tabIndex={-1}
       onContextMenu={(event) => {
@@ -505,6 +530,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     >
       <div className="m-grid" aria-hidden="true" />
       <div className="m-vignette" aria-hidden="true" />
+      <MemoryBackdrop width={size.width} height={size.height} worldline={worldline} />
       <div className="m-frame" aria-hidden="true">
         {(['top', 'bottom'] as const).map((side) => (
           <div key={side} className={`m-zones ${side}`}>{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <span key={n}>{n}</span>)}</div>
@@ -520,15 +546,14 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
           <span>{deeper ? '回退' : '回到对话'}</span>
         </button>
         <div className="m-tabs" role="tablist" aria-label="记忆空间视图">
-          <button type="button" role="tab" aria-selected={mode === 'chart'} data-testid="memory-tab-chart" onClick={showChart}>星图 <small>CHART</small></button>
+          <button type="button" role="tab" aria-selected={mode === 'chart'} data-testid="memory-tab-chart" onClick={showChart}>图谱 <small>CHART</small></button>
           <button type="button" role="tab" aria-selected={mode === 'archive'} data-testid="memory-tab-archive" onClick={() => { setScopeMenu(false); setMode('archive'); }}>档案 <small>INDEX</small></button>
         </div>
-        {mode === 'chart' ? (
-          <div className="m-display" role="group" aria-label="星图的显示方式" data-testid="memory-display">
-            <button type="button" aria-pressed={surface === '3d'} data-testid="memory-display-3d" onClick={() => choose('3d')}>立体</button>
-            <button type="button" aria-pressed={surface === 'plate'} data-testid="memory-display-plate" onClick={() => choose('plate')}>图版</button>
-          </div>
-        ) : null}
+        <div className="m-display m-xfade" data-reduced-fade="transition" role="group" aria-label="记忆图谱显示方式" data-testid="memory-display"
+          data-shown={onChart} inert={!onChart}>
+          <button type="button" aria-pressed={surface === '3d'} data-testid="memory-display-3d" onClick={() => choose('3d')}>光锥</button>
+          <button type="button" aria-pressed={surface === 'plate'} data-testid="memory-display-plate" onClick={() => choose('plate')}>图版</button>
+        </div>
         {crumbs.length ? (
           <div className="m-crumbs" data-testid="memory-crumbs">
             <button type="button" onClick={overview}>总览</button>
@@ -542,8 +567,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
         ) : null}
       </nav>
 
-      {mode === 'chart' ? (
-        <>
+      <div className="m-pane m-xfade" data-reduced-fade="transition" data-testid="memory-pane-chart" data-shown={onChart} inert={!onChart}>
           <div className="m-tblock" data-testid="memory-titleblock">
             <span className="k">PLATE</span><span className="v">MEMORY · {wlShort(worldline)}</span>
             <span className="k">SCOPE</span>
@@ -555,47 +579,52 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
             </span>
             <span className="k">SINCE</span>
             <span className="v" data-testid="memory-since">{model ? (model.origin !== null ? ymd(model.origin) : '----.--.--') : '--'}</span>
-            <span className="k">STARS</span>
+            <span className="k">RECORDS</span>
             <span className="v" data-testid="memory-stars">{chart ? `${chart.counts.facts} + ${chart.counts.experiences}` : '--'}</span>
             <span className="k">DATE</span><span className="v">{ymd(today)}</span>
           </div>
-          {scopeMenu ? (
-            <div className="m-scope-menu" data-testid="memory-scope-menu">
-              <ul role="listbox" aria-label="浏览范围">
-                {SCOPES.map((option) => {
-                  const on = option.worldline === worldline && option.identityMode === identityMode;
-                  return (
-                    <li key={`${option.identityMode}-${option.worldline}`} role="option" aria-selected={on} tabIndex={0}
-                      onClick={() => { setWorldline(option.worldline); setIdentityMode(option.identityMode); setScopeMenu(false); }}
-                      onKeyDown={(event) => {
-                        if (event.key !== 'Enter' && event.key !== ' ') return;
-                        event.preventDefault();
-                        setWorldline(option.worldline); setIdentityMode(option.identityMode); setScopeMenu(false);
-                      }}>
-                      <ScopeName {...option} />
-                    </li>
-                  );
-                })}
-              </ul>
-              <p>只是浏览，对话不变</p>
-            </div>
-          ) : null}
+          <PresencePopover open={scopeMenu}>
+            {({ presenceProps, leaving }) => (
+              <div {...presenceProps} className={`m-scope-menu ${presenceProps.className}`} data-testid={leaving ? undefined : 'memory-scope-menu'}>
+                <ul role="listbox" aria-label="浏览范围">
+                  {SCOPES.map((option) => {
+                    const on = option.worldline === worldline && option.identityMode === identityMode;
+                    const pick = () => { setWorldline(option.worldline); setIdentityMode(option.identityMode); setScopeMenu(false); };
+                    return (
+                      <li key={`${option.identityMode}-${option.worldline}`} role="option" aria-selected={on} tabIndex={leaving ? -1 : 0}
+                        onClick={leaving ? undefined : pick}
+                        onKeyDown={(event) => {
+                          if (leaving || (event.key !== 'Enter' && event.key !== ' ')) return;
+                          event.preventDefault();
+                          pick();
+                        }}>
+                        <ScopeName {...option} />
+                      </li>
+                    );
+                  })}
+                </ul>
+                <p>只是浏览，对话不变</p>
+              </div>
+            )}
+          </PresencePopover>
 
           <div className="m-chart" data-testid="memory-graph">
             {coneMounted ? (
               <MemoryCone
                 key={coneKey}
                 ref={coneRef}
-                model={model}
+                model={chartModel}
                 width={size.width}
                 height={size.height}
                 selection={selection}
                 focusTopic={focusTopic}
                 reducedMotion={reducedMotion}
                 entering={entering}
+                revisit={revisit}
                 startFlat={coneFlat}
                 timed={capability.reason === 'healthy'}
                 worldline={worldline}
+                hidden={!onChart}
                 footnote={footnote}
                 marks={markedOnPlate}
                 onEntered={() => setEntering(false)}
@@ -609,7 +638,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
             {plateMounted ? (
               <div className={`m-layer${plateOpaque ? '' : ' is-hidden'}`} data-surface-layer="plate">
                 <MemoryPlate
-                  model={model}
+                  model={chartModel}
                   soul={status === 'loading' ? 'loading' : status === 'unavailable' || status === 'error' ? 'muted' : 'ready'}
                   width={size.width}
                   height={size.height}
@@ -618,6 +647,9 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
                   framedTopic={framedTopic}
                   reducedMotion={reducedMotion}
                   entering={entering}
+                  revisit={revisit}
+                  pulse={pulse}
+                  onPulsed={() => setPulse(false)}
                   worldline={worldline}
                   footnote={footnote}
                   marks={markedOnPlate}
@@ -637,7 +669,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
             ) : null}
             {showHint && hintAt !== null ? (
               <p className="m-ref-hint" data-testid="memory-ref-hint">
-                <span>{markedOnPlate.length ? `这一轮参照了 ${markedOnPlate.length} 条 · ${hm(hintAt)}` : '这一轮参照的记忆已不在星图上'}</span>
+                <span>{markedOnPlate.length ? `这一轮参照了 ${markedOnPlate.length} 条 · ${hm(hintAt)}` : '这一轮参照的记忆已不在图谱里'}</span>
                 <button type="button" data-testid="memory-ref-clear" onClick={clearMarks}>清除</button>
               </p>
             ) : null}
@@ -660,12 +692,14 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
                 <div className="acts"><button type="button" className="m-btn solid" data-testid="memory-retry" onClick={retry}>重试</button></div>
               </section>
             ) : null}
-            {model && chart && selection ? (
+            {reading.shown && model && chart ? (
               <MemoryReading
-                selection={selection}
+                selection={reading.shown.selection}
+                leaving={reading.leaving}
+                onExited={reading.done}
                 model={model}
                 chart={chart}
-                details={shownDetails}
+                details={reading.shown.details}
                 width={size.width}
                 height={size.height}
                 surface={surface}
@@ -678,10 +712,12 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
               />
             ) : null}
           </div>
-        </>
-      ) : (
-        <ArchiveView module={archive} scope={scope} width={size.width} reducedMotion={reducedMotion} />
-      )}
+      </div>
+      {archiveSeen ? (
+        <div className="m-pane m-xfade" data-reduced-fade="transition" data-testid="memory-pane-archive" data-shown={!onChart} inert={onChart}>
+          <ArchiveView module={archive} scope={scope} width={size.width} reducedMotion={reducedMotion} hidden={onChart} />
+        </div>
+      ) : null}
     </section>
   );
 }

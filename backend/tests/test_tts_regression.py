@@ -249,6 +249,20 @@ def test_emotion_ref_map_built_9_emotions():
     assert set(EMOTION_REF_MAP) == expected
 
 
+def test_missing_reference_audio_reports_one_warning(tmp_path, monkeypatch, capsys):
+    from app import config
+    from app.services.tts_queue import _build_emotion_ref_map
+
+    for emotion in EMOTION_REF_MAP:
+        monkeypatch.setattr(config, f"REF_AUDIO_{emotion.upper()}", str(tmp_path / f"{emotion}.wav"))
+
+    assert _build_emotion_ref_map() == dict.fromkeys(EMOTION_REF_MAP)
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1
+    assert "TTS reference audio not found" in lines[0]
+    assert "AMADEUS_REF_NEUTRAL" in lines[0]
+
+
 def test_embarrassed_reference_prompt_matches_supplied_recording(tmp_path, monkeypatch):
     # EMOTION_REF_MAP is built at import from files under the user's data
     # root, which tests never see. Build the map again against a placeholder

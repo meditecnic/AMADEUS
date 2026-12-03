@@ -71,6 +71,21 @@ class FakeWebSocket {
     if (frame.type === 'worldline.switch') queueMicrotask(() => this.emit({
       type: 'worldline.switched', request_id: frame.request_id, worldline: frame.target_worldline, generation: 3,
     }));
+    if (frame.type === 'session.set_runtime') {
+      const nextProvider = frame.provider_id ?? (this.conversationId ? rows.find(r => r.id === this.conversationId)?.provider_id : null) ?? 'deepseek';
+      const nextModel = frame.model ?? (nextProvider === 'local' ? 'local-model' : model);
+      if (this.conversationId) {
+        rows = rows.map(r => r.id === this.conversationId ? { ...r, provider_id: nextProvider, model_id: nextModel } : r);
+      }
+      queueMicrotask(() => this.emit({
+        type: 'session.runtime_updated',
+        request_id: frame.request_id,
+        provider_id: nextProvider,
+        model: nextModel,
+        reasoning_effort: frame.reasoning_effort ?? null,
+        effective: 'immediate',
+      }));
+    }
     if (frame.type === 'chat.send') {
       this.chats.push({ content: frame.content, conversationId: this.conversationId });
     }
@@ -288,8 +303,14 @@ it('withdraws a queued message by task ID and keeps it out of the transcript', a
   expect(screen.getByText('撤回这句')).toBeInTheDocument();
   expect(document.querySelector('.ws2-lines')).not.toHaveTextContent('撤回这句');
   expect(screen.queryByText('这个会话还是空的。')).not.toBeInTheDocument();
-  expect(screen.getByLabelText('输入消息')).toBeDisabled();
-  fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '已有草稿' } });
+  // C2a: composer stays editable while a turn is queued, while Enter / submit stay blocked.
+  const input = screen.getByLabelText('输入消息');
+  expect(input).toBeEnabled();
+  fireEvent.change(input, { target: { value: '已有草稿' } });
+  expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
+  const chatsBeforeEnter = latest().chats.length;
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(latest().chats.length).toBe(chatsBeforeEnter);
   fireEvent.click(screen.getByRole('button', { name: '撤回排队' }));
   expect(latest().sent.at(-1)).toEqual({ type: 'turn.withdraw', task_id: 'queued-id' });
   act(() => latest().emit({ type: 'conversation.turn_state', conversation_id: 'new', running: false, queued: [] }));
@@ -485,7 +506,7 @@ it('abandons a 404 auth target and reauthenticates the source without replacing 
   await act(async () => latest().ready());
   expect(active()).toBe('old');
   expect(screen.getByText('旧对话内容')).toBeInTheDocument();
-  expect(screen.getByTestId('session-error-toast')).toHaveTextContent('会话同步失败');
+  expect(screen.getByTestId('session-error-toast')).toHaveTextContent('这段对话已经不在了，可能已在别处删除。');
 });
 
 it('deleting the pending target restores the still-open source', async () => {
@@ -592,7 +613,13 @@ it.each(['conversation_switch_failed', 'conversation_not_found', 'socket_not_rea
     expect.soft(screen.getByLabelText('输入消息')).toBeEnabled();
     expect.soft(document.querySelector('.ws2-online')).toHaveTextContent('ONLINE');
     expect.soft(document.querySelector('.ws2-presence')).not.toHaveAttribute('data-presence', 'connecting');
-    expect(screen.getByTestId('session-error-toast')).toHaveTextContent(code);
+    // B05: the code is said in words (and not shown) once it has a sentence of its own.
+    expect(screen.getByTestId('session-error-toast')).toHaveTextContent({
+      conversation_switch_failed: '没能切换到这段对话，请稍后再试。',
+      conversation_not_found: '这段对话已经不在了，可能已在别处删除。',
+      socket_not_ready: '和本地服务的连接断开了，连上后会自动回到这段对话。',
+    }[code]!);
+    expect(screen.getByTestId('session-error-toast')).not.toHaveTextContent(code);
     expect(listQueryCount).toBe(queries + (code === 'conversation_not_found' ? 1 : 0));
     sendLine('失败后留在原对话');
     expect.soft(socket.chats).toEqual([{ content: '失败后留在原对话', conversationId: 'old' }]);
@@ -609,22 +636,20 @@ it.each(['removed', 'unavailable-model', 'missing-key'])(
     expect.soft(authCount()).toBe(auths);
     expect.soft(active()).toBe('new');
     expect.soft(screen.queryByText('历史 new')).toBeInTheDocument();
+    expect.soft(screen.queryByRole('button', { name: '模型供应商' })).toBeNull();
     expect.soft(screen.getByRole('button', { name: '模型' })).toHaveTextContent(targetModel);
-    expect.soft(screen.getByRole('button', { name: '模型供应商' })).toBeEnabled();
-    // Acknowledge the regression without turning its disabled controls into a test timeout.
-    if (screen.getByRole('button', { name: '模型供应商' }).hasAttribute('disabled')) return;
+    expect.soft(screen.getByRole('button', { name: '模型' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
     if (kind !== 'missing-key') {
-      if (kind === 'removed') expect(screen.getByRole('button', { name: '模型供应商' })).toHaveTextContent('已停用/不可用');
-      fireEvent.click(screen.getByRole('button', { name: '模型' }));
+      if (kind === 'removed') expect(document.querySelector('.ws2-picker-group')).toHaveTextContent('已停用/不可用');
       expect(screen.getByRole('option', { name: /gone-model.*不可用/ })).toHaveAttribute('aria-disabled', 'true');
-      fireEvent.keyDown(screen.getByRole('listbox', { name: '模型' }), { key: 'Escape' });
     }
-    fireEvent.click(screen.getByRole('button', { name: '模型供应商' }));
-    fireEvent.click(screen.getByRole('option', { name: 'Local' })); await flush(100);
-    expect(patchCount).toBe(1);
-    expect(latest()).not.toBe(socket); // Runtime PATCH still deliberately reconnects.
-    await act(async () => latest().open());
-    expect(latest().sent[0]).toMatchObject({ conversation_id: 'new', provider_id: 'local', model: 'local-model' });
+    fireEvent.click(screen.getByRole('button', { name: /Local/ })); await flush(100);
+    // C2a: live authenticated socket updates runtime in-place via session.set_runtime without PATCH or reconnect.
+    expect(patchCount).toBe(0);
+    expect(latest()).toBe(socket);
+    expect(socket.sent.at(-1)).toMatchObject({ type: 'session.set_runtime', provider_id: 'local' });
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('local-model');
   },
 );
 
@@ -633,7 +658,7 @@ it.each([
   { name: 'missing_key_without_code', message: '缺失 deepseek API Key。' },
   { name: 'missing_key_other_source', message: '缺失 deepseek API Key。', source: 'local' },
   { name: 'nonmatching_not_found_text', message: '请求的会话不存在或不属于当前世界线。 ' },
-])('REWORK M2b: rejected pending auth $name restores source and preserves SYSTEM ERROR', async failure => {
+])('REWORK M2b: rejected pending auth $name restores source and keeps the failed-turn line', async failure => {
   rows = [newRow, { ...oldRow, ...(failure.source === 'local' ? { provider_id: 'local', model_id: 'local-model' } : {}) }];
   await startOld(); FakeWebSocket.autoReady = false;
   await clickHistory('new'); await recover();
@@ -644,7 +669,8 @@ it.each([
   expect.soft(latest().sent[0]).toMatchObject({ conversation_id: 'old' });
   expect.soft(active()).toBe('old');
   expect(screen.getByText('旧对话内容')).toBeInTheDocument();
-  expect.soft(document.querySelector('.system-error-content')?.textContent).toBe(`SYSTEM ERROR: ${failure.message}`);
+  // The backend's own sentence stands, behind the 出错 plate (B05: no SYSTEM ERROR on the screen).
+  expect.soft(document.querySelector('.system-error-content')?.textContent).toBe(`出错：${failure.message}`);
   expect.soft(screen.getByLabelText('输入消息')).toBeEnabled();
   sendLine('认证失败后仍在原对话');
   expect.soft(latest().chats).toEqual([{ content: '认证失败后仍在原对话', conversationId: 'old' }]);
@@ -895,8 +921,15 @@ it.each([
   expect(active()).toBe('old');
   const toast = screen.getByTestId('conversation-open-error-toast');
   expect(toast).toHaveClass('audio-error-toast', 'session-error-toast');
-  expect(toast).toHaveTextContent('没能打开这段对话，请稍后重试。');
-  expect(toast.querySelector('code.ws2-toast-code')).toHaveTextContent(code);
+  // B05: every failure is said in words; the code stays off the screen (an unexplained status keeps it in the hover tip).
+  expect(toast).toHaveTextContent({
+    'HTTP 404': '这段对话已经不在了，可能已在别处删除。',
+    'HTTP 500': '没能打开这段对话，请稍后重试。',
+    network: '连不上本地服务，没能打开这段对话。连接恢复后再点一次。',
+  }[code]);
+  expect(toast.querySelector('[data-code]')).toHaveAttribute('data-code', code);
+  expect(toast.querySelector('code')).toBeNull();
+  expect(toast).not.toHaveTextContent(code);
   // The next entry starts clean.
   missingHistory.clear(); statusHistory.clear(); failedHistory.clear();
   await clickHistory('new');
@@ -1179,7 +1212,7 @@ it('dispatch337 rework 1: sends saved Flash low tier on auth even when model man
   await act(async () => { releaseProviders(); });
   await flush();
 
-  expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('推理强度 · LOW');
+  expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
   const effortFrames = FakeWebSocket.instances
     .flatMap(socket => socket.sent)
     .filter(frame => frame.type === 'auth' || (frame.type === 'config_update' && 'reasoning_effort' in frame));
@@ -1203,7 +1236,7 @@ it('dispatch337 rework 1: leaves unsaved Flash auth tier null so backend uses hi
   await act(async () => { releaseProviders(); });
   await flush();
 
-  expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('推理强度 · HIGH');
+  expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：高');
   const effortFrames = FakeWebSocket.instances
     .flatMap(socket => socket.sent)
     .filter(frame => frame.type === 'auth' || (frame.type === 'config_update' && 'reasoning_effort' in frame));

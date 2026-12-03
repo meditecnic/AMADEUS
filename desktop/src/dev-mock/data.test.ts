@@ -1,7 +1,12 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createDataStore, dataUnavailable, handleData } from './data';
 import { createMockRuntime } from './runtime';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 const url = (path: string) => new URL(path, 'http://localhost:1420');
 
@@ -49,11 +54,19 @@ describe('dev mock data routes', () => {
     expect(list().some(row => row.id === broken.id)).toBe(false);
   });
 
-  it('serves the export as a zip under the name the backend gives it, and memory only as JSON', () => {
+  it('serves the export as a zip under a local-time filename matching the backend, and memory only as JSON', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-29T09:35:08Z'));
+    vi.spyOn(Date.prototype, 'getFullYear').mockReturnValue(2026);
+    vi.spyOn(Date.prototype, 'getMonth').mockReturnValue(10);
+    vi.spyOn(Date.prototype, 'getDate').mockReturnValue(29);
+    vi.spyOn(Date.prototype, 'getHours').mockReturnValue(4);
+    vi.spyOn(Date.prototype, 'getMinutes').mockReturnValue(35);
+    vi.spyOn(Date.prototype, 'getSeconds').mockReturnValue(8);
     const mock = createMockRuntime();
     const reply = mock.rest(url('/api/data/export?kind=conversations&format=md&worldline=sg'), 'GET');
     expect(reply.headers).toMatchObject({ 'Content-Type': 'application/zip' });
-    expect(reply.headers?.['Content-Disposition']).toMatch(/^attachment; filename="amadeus-\d{8}T\d{6}Z-conversations-sg\.zip"$/);
+    expect(reply.headers?.['Content-Disposition']).toBe('attachment; filename="amadeus-sg-conversations-20261129-043508.zip"');
     expect(Array.from(reply.raw!.slice(0, 4))).toEqual([0x50, 0x4b, 0x03, 0x04]);
     expect(mock.rest(url('/api/data/export?kind=memory&format=md'), 'GET').status).toBe(422);
   });

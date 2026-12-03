@@ -27,7 +27,7 @@ vi.mock('./cone/coneRenderer', () => ({
     const pending: Array<() => void> = [];
     const handle = {
       element: wrap, mode: '3d', pending,
-      setModel: vi.fn(), setWorldline: vi.fn(), setView: vi.fn(), resize: vi.fn(), setTier: vi.fn(), entrance: vi.fn(),
+      setModel: vi.fn(), setWorldline: vi.fn(), setView: vi.fn(), resize: vi.fn(), setTier: vi.fn(), entrance: vi.fn(), revisit: vi.fn(),
       holdPlate: vi.fn(), setSlow: vi.fn(), kick: vi.fn(), project: vi.fn(), stats: vi.fn(), frames: vi.fn(),
       toPlate: vi.fn((done: () => void) => { pending.push(done); }),
       fromPlate: vi.fn((done: () => void) => { pending.push(done); }),
@@ -67,14 +67,14 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('MemorySpace: cone and plate', () => {
-  it('draws the cone on a machine with a real GPU, with the switch showing 立体', async () => {
+  it('draws the cone on a machine with a real GPU, with the switch showing 光锥', async () => {
     serve('memory');
     mount();
     expect(await screen.findByTestId('memory-cone')).toBeInTheDocument();
     expect(document.querySelector('.memory-plate')).toBeNull();
     expect(screen.getByTestId('memory-display-3d')).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByTestId('memory-display-plate')).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByRole('group', { name: '星图的显示方式' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: '记忆图谱显示方式' })).toBeInTheDocument();
     expect(screen.queryByTestId('memory-fallback')).toBeNull();
     await coneReady();
     expect(lastCone().handle.entrance).toHaveBeenCalledTimes(1);
@@ -152,24 +152,78 @@ describe('MemorySpace: cone and plate', () => {
     expect(view()).toMatchObject({ selection: { kind: 'star', id: star.id }, focusTopic: group.id });
   });
 
-  it('leaving for the archive in the middle of cone -> plate comes back to the plate, with no cone left over', async () => {
+  it('keeps one cone, one WebGL context, across chart ↔ archive, and lets it go when the memory space closes', async () => {
+    serve('memory');
+    const view = mount();
+    await coneReady();
+    const cone = screen.getByTestId('memory-cone');
+    const { handle } = lastCone();
+    const hidden = () => handle.setView.mock.calls.at(-1)![0].hidden;
+    expect(hidden()).toBe(false);
+    for (let round = 0; round < 3; round += 1) {
+      fireEvent.click(screen.getByTestId('memory-tab-archive'));
+      expect(await screen.findByTestId('archive-view')).toBeInTheDocument();
+      // out of sight and out of reach, but the same cone: it stops its idle turn and keeps its context
+      expect(screen.getByTestId('memory-pane-chart')).toHaveAttribute('data-shown', 'false');
+      expect(screen.getByTestId('memory-pane-chart')).toHaveAttribute('inert');
+      expect(screen.getByTestId('memory-display')).toHaveAttribute('data-shown', 'false');
+      expect(screen.getByTestId('memory-cone')).toBe(cone);
+      expect(hidden()).toBe(true);
+      fireEvent.click(screen.getByTestId('memory-tab-chart'));
+      expect(screen.getByTestId('memory-pane-chart')).toHaveAttribute('data-shown', 'true');
+      expect(screen.getByTestId('memory-pane-chart')).not.toHaveAttribute('inert');
+      expect(screen.getByTestId('memory-pane-archive')).toHaveAttribute('data-shown', 'false');
+      expect(screen.getByTestId('memory-cone')).toBe(cone);
+      expect(hidden()).toBe(false);
+    }
+    expect(h.created).toHaveLength(1);
+    expect(handle.entrance).toHaveBeenCalledTimes(1);
+    expect(handle.dispose).not.toHaveBeenCalled();
+    view.unmount();
+    expect(handle.dispose).toHaveBeenCalledTimes(1);
+  });
+
+  it('a return visit settles the cone and fades it in instead of replaying the 2.6 s drawing (v0.1.1 §3.2)', async () => {
+    serve('memory');
+    render(<MemorySpace sessionId="s" chatWorldline="steins_gate" chatIdentityMode="okabe" onClose={vi.fn()} revisit />);
+    await coneReady();
+    const { handle } = lastCone();
+    expect(handle.revisit).toHaveBeenCalledTimes(1);
+    expect(handle.entrance).not.toHaveBeenCalled();
+    expect(document.querySelector('.c3-host')).toHaveClass('is-returning');
+  });
+
+  it('the chart joins after the ground has started to rise: no model reaches the cone in the first 140 ms', async () => {
+    serve('memory');
+    const opened = performance.now();
+    mount();
+    await coneReady();
+    expect(performance.now() - opened).toBeGreaterThanOrEqual(135);
+  });
+
+  it('leaving for the archive in the middle of cone -> plate lets the switch finish behind it', async () => {
     serve('memory');
     mount();
     await coneReady();
     fireEvent.click(screen.getByTestId('memory-display-plate'));
-    expect(lastCone().handle.toPlate).toHaveBeenCalledTimes(1);
-    // the flattening is still under way: its callback is never called
+    const { handle } = lastCone();
+    expect(handle.toPlate).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByTestId('memory-tab-archive'));
-    await waitFor(() => expect(screen.queryByTestId('memory-cone')).toBeNull());
-    fireEvent.click(screen.getByTestId('memory-tab-chart'));
-    await waitFor(() => expect(document.querySelector('.memory-plate')).not.toBeNull());
+    await screen.findByTestId('archive-view');
+    // the cone is still there, so the flattening reports back and the switch completes out of sight
+    finish(handle);
     expect(document.querySelector('[data-surface-layer="plate"]')).not.toHaveClass('is-hidden');
-    expect(screen.queryByTestId('memory-cone')).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId('memory-cone')).toBeNull());
+    // The cone leaves the DOM in the commit; its renderer is released in the passive-effect cleanup that React may
+    // flush a moment later, so wait for that too rather than racing it.
+    await waitFor(() => expect(handle.dispose).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId('memory-tab-chart'));
+    expect(document.querySelector('.memory-plate')).not.toBeNull();
     expect(screen.getByTestId('memory-display-plate')).toHaveAttribute('aria-pressed', 'true');
     expect(h.created).toHaveLength(1);
   });
 
-  it('leaving for the archive in the middle of plate -> cone comes back to a cone that is not held flat', async () => {
+  it('leaving for the archive in the middle of plate -> cone comes back to the risen cone, not a new one', async () => {
     localStorage.setItem(CHOICE_KEY, 'plate');
     serve('memory');
     mount();
@@ -177,18 +231,14 @@ describe('MemorySpace: cone and plate', () => {
     fireEvent.click(screen.getByTestId('memory-display-3d'));
     await screen.findByTestId('memory-cone');
     await waitFor(() => expect(lastCone().handle.fromPlate).toHaveBeenCalledTimes(1));
-    // the rise is still under way: its callback is never called
     fireEvent.click(screen.getByTestId('memory-tab-archive'));
-    await waitFor(() => expect(screen.queryByTestId('memory-cone')).toBeNull());
-    const before = h.created.length;
+    await screen.findByTestId('archive-view');
+    finish(lastCone().handle);
+    await waitFor(() => expect(document.querySelector('.memory-plate')).toBeNull());
     fireEvent.click(screen.getByTestId('memory-tab-chart'));
-    await screen.findByTestId('memory-cone');
-    await waitFor(() => expect(h.created.length).toBe(before + 1));
-    const { handle } = lastCone();
-    await waitFor(() => expect(handle.setModel).toHaveBeenCalled());
-    expect(handle.holdPlate).not.toHaveBeenCalled();
-    expect(handle.fromPlate).not.toHaveBeenCalled();
-    expect(document.querySelector('.memory-plate')).toBeNull();
+    expect(screen.getByTestId('memory-cone')).toBeInTheDocument();
+    expect(h.created).toHaveLength(1);
+    expect(lastCone().handle.dispose).not.toHaveBeenCalled();
     expect(screen.getByTestId('memory-display-3d')).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -246,7 +296,7 @@ describe('MemorySpace: when the plate is used instead (DIRECTION 16.1, COPY-TABL
     serve('memory');
     mount();
     const notice = await screen.findByTestId('memory-fallback');
-    expect(notice).toHaveTextContent('这台电脑现在打不开立体星图，先用图版。');
+    expect(notice).toHaveTextContent('当前无法开启立体视图，已改用图版。');
     await waitFor(() => expect(document.querySelector('.memory-plate')).not.toBeNull());
     fireEvent.click(screen.getByRole('button', { name: '再试一次' }));
     await waitFor(() => expect(screen.getByTestId('memory-fallback')).toHaveTextContent('还是打不开，继续用图版。'));
@@ -263,7 +313,7 @@ describe('MemorySpace: when the plate is used instead (DIRECTION 16.1, COPY-TABL
     await waitFor(() => expect(h.created).toHaveLength(2));
     expect(screen.queryByTestId('memory-fallback')).toBeNull();
     act(() => h.created[1].cb.onContextLost());
-    expect(await screen.findByTestId('memory-fallback')).toHaveTextContent('这台电脑现在打不开立体星图，先用图版。');
+    expect(await screen.findByTestId('memory-fallback')).toHaveTextContent('当前无法开启立体视图，已改用图版。');
     await waitFor(() => expect(document.querySelector('.memory-plate')).not.toBeNull());
   });
 
@@ -277,7 +327,7 @@ describe('MemorySpace: when the plate is used instead (DIRECTION 16.1, COPY-TABL
     const props = created.cb as unknown as { onDrawn: (s: { at: number; ms: number }) => void };
     let at = performance.now() + 1600;
     for (let i = 0; i < 2 * 200; i += 1) { at += 40; props.onDrawn({ at, ms: 40 }); }
-    await waitFor(() => expect(screen.getByTestId('memory-fallback')).toHaveTextContent('这台电脑跑立体星图偏慢，已换成图版。'));
+    await waitFor(() => expect(screen.getByTestId('memory-fallback')).toHaveTextContent('当前立体视图较慢，已切回图版。'));
     expect(created.handle.setTier).toHaveBeenCalledWith(1);
     expect(Object.keys(JSON.parse(localStorage.getItem(SLOW_KEY)!))).toHaveLength(1);
     expect(screen.getByTestId('reading-dom')).toBeInTheDocument();
@@ -295,7 +345,7 @@ describe('MemorySpace: when the plate is used instead (DIRECTION 16.1, COPY-TABL
     cleanup();
     localStorage.setItem(SLOW_KEY, JSON.stringify({ [machineKey(h.probe.renderer)]: Date.now() + 1000 }));
     mount();
-    expect(await screen.findByTestId('memory-fallback')).toHaveTextContent('这台电脑跑立体星图偏慢，已换成图版。');
+    expect(await screen.findByTestId('memory-fallback')).toHaveTextContent('当前立体视图较慢，已切回图版。');
     expect(h.created).toHaveLength(1);
   });
 });

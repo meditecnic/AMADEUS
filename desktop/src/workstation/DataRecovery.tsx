@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { PresenceModal } from '../design-system/PresenceModal';
 import { Atmosphere } from './Atmosphere';
 import { ConfirmDialog } from './ConfirmDialog';
 import { errorText } from './DataPanel';
@@ -143,20 +144,24 @@ export function DataRecovery({ status, worldline }: { status: DataStatus; worldl
           ) : null}
         </article>
       </div>
-      {asking ? (
-        <ConfirmDialog
-          title="恢复到这份备份？"
-          confirmLabel="安排恢复"
-          busy={busy}
-          error={error}
-          onConfirm={() => { void restore(); }}
-          onCancel={() => setAsking(null)}
-        >
-          <p>{formatStamp(asking.time)} · {REASON[asking.reason] ?? asking.reason} · {formatBytes(asking.size)}</p>
-          <p>关掉 AMADEUS 再打开时，数据会换成这份备份。</p>
-          <p className="ws2-dialog-hint">换之前会把现在还读得出的数据另备一份（恢复前）。</p>
-        </ConfirmDialog>
-      ) : null}
+      <PresenceModal value={asking}>
+        {(backup, { leaving, done }) => (
+          <ConfirmDialog
+            title="恢复到这份备份？"
+            confirmLabel="安排恢复"
+            leaving={leaving}
+            onExited={done}
+            busy={busy}
+            error={error}
+            onConfirm={() => { void restore(); }}
+            onCancel={() => setAsking(null)}
+          >
+            <p>{formatStamp(backup.time)} · {REASON[backup.reason] ?? backup.reason} · {formatBytes(backup.size)}</p>
+            <p>关掉 AMADEUS 再打开时，数据会换成这份备份。</p>
+            <p className="ws2-dialog-hint">换之前会把现在还读得出的数据另备一份（恢复前）。</p>
+          </ConfirmDialog>
+        )}
+      </PresenceModal>
     </div>
   );
 }

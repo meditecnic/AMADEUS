@@ -119,6 +119,35 @@ describe('MemoryPlate', () => {
     expect(still.props.onEntered).toHaveBeenCalledTimes(1);
   });
 
+  it('a return visit fades the plate in instead of drawing it again, and has entered at once (v0.1.1 §3.2)', () => {
+    const { container, props } = plate({ reducedMotion: false, entering: true, revisit: true });
+    expect(container.querySelector('.plate')).toHaveClass('is-returning');
+    expect(container.querySelector('.plate')).not.toHaveClass('is-entering');
+    expect(props.onEntered).toHaveBeenCalledTimes(1);
+  });
+
+  it("converges a chat mark's reticle and reference rings once the drawing is over, and says when that has played", () => {
+    vi.useFakeTimers();
+    const [linked, ref] = [normal.stars[4], normal.stars[5]];
+    const { container, rerender, props } = plate({ reducedMotion: false, entering: true, selection: { kind: 'star', id: linked.id },
+      marks: [ref.id], pulse: true, onPulsed: vi.fn() });
+    expect(screen.getByTestId('plate-reticle')).not.toHaveClass('is-linked');
+    expect(screen.getByTestId('plate-ref')).not.toHaveClass('is-linked');
+    act(() => { vi.advanceTimersByTime(8000); });
+    expect(props.onEntered).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('plate-reticle')).toHaveClass('is-linked');
+    expect(screen.getByTestId('plate-ref')).toHaveClass('is-linked');
+    vi.useRealTimers();
+    // Another animation ending inside the plate is not the convergence.
+    fireEvent(container.querySelector('.p-star')!, Object.assign(new Event('webkitAnimationEnd', { bubbles: true }), { animationName: 'm-ink' }));
+    expect(props.onPulsed).not.toHaveBeenCalled();
+    fireEvent(container.querySelector('.p-reticle .r-in')!, Object.assign(new Event('webkitAnimationEnd', { bubbles: true }), { animationName: 'p-converge' }));
+    expect(props.onPulsed).toHaveBeenCalledTimes(1);
+    rerender(<MemoryPlate {...props} pulse={false} />);
+    expect(screen.getByTestId('plate-reticle')).not.toHaveClass('is-linked');
+    expect(screen.getByTestId('plate-ref')).not.toHaveClass('is-linked');
+  });
+
   it('keeps topic names and month labels of a 300-record library apart', () => {
     const large = buildChartModel(chartFor('large'), { today: TODAY, lastOpen: null });
     const { topics, months, today } = layoutLabels(large, 1440, 832);

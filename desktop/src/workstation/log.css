@@ -20,7 +20,7 @@
 /* ---------- plates (buttons only; who speaks is set as type) ---------- */
 
 /* Outline plate: a 1px edge with the corner cut; the cut is drawn by a gradient so the edge stays closed. */
-.ws2 :is(.ws2-actions button, .ws2-key-missing button, .ws2-link-state button, .history-retry) {
+.ws2 :is(.ws2-actions button, .ws2-notice-slot .ws2-notice-ways button, .history-retry) {
   --edge: var(--ws-line-2);
   height: 24px; padding: 0 10px 0 12px; border: 0; border-radius: 0;
   font-size: 11.5px; letter-spacing: .1em; color: var(--ws-ink-2);
@@ -29,7 +29,7 @@
   background: linear-gradient(135deg, transparent 42.8%, var(--edge) 42.8% 52.8%, transparent 52.8%) 0 0 / 7px 7px no-repeat;
   transition: color .15s ease, background-color .15s ease;
 }
-.ws2 :is(.ws2-actions button, .ws2-key-missing button, .ws2-link-state button, .history-retry):is(:hover, :focus-visible):not(:disabled) {
+.ws2 :is(.ws2-actions button, .ws2-notice-slot .ws2-notice-ways button, .history-retry):is(:hover, :focus-visible):not(:disabled) {
   --edge: var(--ws-ink-3); color: var(--ws-ink); background-color: rgba(255, 255, 255, .05); outline: none;
 }
 .ws2 .ws2-actions button:disabled { opacity: .4; }
@@ -90,7 +90,7 @@
 .ws2 .ws2-line-user .ws2-who[data-blank] { letter-spacing: 0; }
 .ws2-user-text { margin: 0; font-family: var(--ws-read); font-size: 15.5px; line-height: 1.8; color: var(--ws-ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* A failed turn: SYSTEM ERROR stands where a name would, in red; the reason runs on in the reading ink. */
+/* A failed turn: 出错 stands where a name would, in red; what happened and what to do run on in the reading ink. */
 .ws2-line-error .system-error-content { margin: 0; padding: 0; font-family: var(--ws-read); font-size: 14px; line-height: 1.8; color: var(--ws-ink-2); }
 .ws2 .ws2-err-tag {
   position: absolute; top: calc(var(--first) / 2 - 7px); right: calc(100% + 28px); width: calc(var(--log-names) - 11px); text-align: right;
@@ -196,20 +196,28 @@
 @keyframes ws2-latest-in { from { opacity: 0; transform: translateY(3px); } }
 @media (prefers-reduced-motion: reduce) { .ws2 .ws2-to-latest { animation: none; } }
 
-/* Notices between the log and the composer: a line of text behind a cut square, as the login prints its messages. */
-.ws2 :is(.ws2-key-missing, .ws2-link-state, .ws2-provider-gone) {
-  position: relative; flex: none; padding: 2px 0 2px 21px; border: 0; background: none; font-size: 12.5px; line-height: 1.7; color: var(--ws-ink-2);
+/* The notice slot between the log and the composer (NoticeSlot.tsx): one line at a time, behind a cut square, as the
+   login prints its messages; amber for a warning, red for a failure, grey for a note. It rises in on the enter tier
+   and leaves on the shorter exit tier; reduced motion keeps only the 120ms fade (motion.css, data-reduced-fade). */
+.ws2 .ws2-notice-slot { flex: none; animation: ws2-notice-in var(--dur-base) var(--ease-enter) backwards; }
+.ws2 .ws2-notice-slot.leaving { pointer-events: none; animation: ws2-notice-out var(--dur-quick) var(--ease-exit) forwards; }
+@keyframes ws2-notice-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes ws2-notice-out { to { opacity: 0; transform: translateY(4px); } }
+.ws2 .ws2-notice-slot > :is(.ws2-key-missing, .ws2-link-state, .ws2-provider-gone, .ws2-apply-error, .ws2-pending) {
+  position: relative; padding: 2px 0 2px 21px; border: 0; background: none; font-size: 12.5px; line-height: 1.7; color: var(--ws-ink-2);
   text-wrap: pretty;
 }
 /* the ways out follow the line as one group, and drop under it together when they cannot fit beside it */
-.ws2 :is(.ws2-key-missing, .ws2-link-state) { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 16px; }
-.ws2 :is(.ws2-key-missing, .ws2-link-state) > span:first-child { flex: 0 1 auto; min-width: 0; }
+.ws2 .ws2-notice-slot > :is(.ws2-key-missing, .ws2-link-state, .ws2-apply-error, .ws2-pending) { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 16px; }
+.ws2 .ws2-notice-slot > * > span:first-child { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .ws2 .ws2-notice-ways { display: flex; flex: none; gap: 8px; }
-.ws2 :is(.ws2-key-missing, .ws2-link-state, .ws2-provider-gone)::before {
+.ws2 .ws2-notice-slot > :is(.ws2-key-missing, .ws2-link-state, .ws2-provider-gone, .ws2-apply-error, .ws2-pending)::before {
   content: ''; position: absolute; left: 4px; top: 9px; width: 8px; height: 8px; background: var(--ws-warn);
   clip-path: polygon(3px 0, 100% 0, 100% 100%, 0 100%, 0 3px);
 }
-.ws2 :is(.ws2-key-missing, .ws2-link-state.is-lost)::before { background: var(--ws-bad); }
+.ws2 .ws2-notice-slot > :is(.ws2-key-missing, .ws2-link-state.is-lost, .ws2-apply-error)::before { background: var(--ws-bad); }
+.ws2 .ws2-notice-slot > .ws2-apply-error { color: var(--ws-ink); }
+.ws2 .ws2-notice-slot > .ws2-pending::before { background: var(--ws-ink-3); }
 
 /* Pointing at a sentence lights the pair (her Chinese and the Japanese it translates): a pencil line under each, no box. */
 .ws2 .bilingual-message .s.hot {
@@ -228,10 +236,11 @@
   position: relative; flex: none; padding: 0 0 0 var(--log-gutter); border: 0; border-radius: 0; background: none; box-shadow: none;
 }
 
-/* What she is running on and whether it has been checked, over the slot at its far end. */
+/* Two quiet slots over the field: back to the latest entry at the left (only while you are scrolled away), what she
+   is running on at the right; the dotted leader between them takes up whatever the two leave. */
 .ws2 .ws2-entry-head { display: flex; align-items: center; gap: 4px; min-width: 0; height: 28px; margin-bottom: 4px; }
 .ws2 .ws2-entry-head::before {
-  content: ''; flex: 1 1 24px; min-width: 16px; height: 1px; margin: 0 8px 0 2px;
+  content: ''; flex: 1 1 24px; min-width: 12px; height: 1px; margin: 0 2px;
   background: repeating-linear-gradient(90deg, var(--ws-line-2) 0 1px, transparent 1px 4px);
 }
 .ws2 .ws2-entry-head > .ws2-model { flex: 0 1 auto; min-width: 0; margin: 0; }
@@ -282,71 +291,89 @@
 /* SG: a clock hand on a toothed bezel; the bezel winds on a tooth for every key pressed in the slot. */
 .ws2 .ws2-key.is-clock .halo { fill: none; stroke: transparent; stroke-width: 1; }
 .ws2 .ws2-key.is-clock .bezel { transform: rotate(var(--wind, 0deg)); transition: transform .28s cubic-bezier(.3, 1.5, .5, 1); }
-.ws2 .ws2-key.is-clock .bezel path { fill: none; stroke: var(--ws-ink-3); stroke-width: 1; transition: stroke .2s ease; }
-.ws2 .ws2-key.is-clock .face { fill: rgba(8, 12, 14, .42); stroke: var(--ws-line-2); stroke-width: 1; transition: fill .2s ease, stroke .2s ease; }
-.ws2 .ws2-key.is-clock .ticks { fill: none; stroke: var(--ws-ink-3); stroke-width: 1.2; }
-.ws2 .ws2-key.is-clock .hand { transition: transform .3s cubic-bezier(.3, 1.6, .5, 1); }
+.ws2 .ws2-key.is-clock .bezel path { fill: none; stroke: var(--ws-ink-3); stroke-width: 1; transition: stroke var(--dur-quick) var(--ease-press), opacity var(--dur-quick) var(--ease-press); }
+.ws2 .ws2-key.is-clock .face { fill: rgba(8, 12, 14, .42); stroke: var(--ws-line-2); stroke-width: 1; transition: fill var(--dur-quick) var(--ease-press), stroke var(--dur-quick) var(--ease-press); }
+.ws2 .ws2-key.is-clock .ticks { fill: none; stroke: var(--ws-ink-3); stroke-width: 1.2; transition: stroke var(--dur-quick) var(--ease-press), opacity var(--dur-quick) var(--ease-press); }
+.ws2 .ws2-key.is-clock .hand { transform-origin: 32px 32px; opacity: 1; transition: transform var(--dur-quick) var(--ease-press), opacity var(--dur-quick) var(--ease-press); }
 .ws2 .ws2-key.is-clock .hand path { fill: var(--ws-ink-3); transition: fill .2s ease; }
 .ws2 .ws2-key.is-clock .hand .pivot { fill: var(--ws-bg); stroke: var(--ws-ink-3); stroke-width: 1.2; transition: stroke .2s ease; }
+.ws2 .ws2-key.is-clock .stop-square {
+  fill: var(--ws-ink); transform-origin: 32px 32px; opacity: 0; transform: scale(.55);
+  transition: transform var(--dur-quick) var(--ease-press), opacity var(--dur-quick) var(--ease-press), fill var(--dur-quick) var(--ease-press);
+}
 .ws2 .ws2-send:not(:disabled) .ws2-key.is-clock .bezel path { stroke: var(--ws-ink-2); }
 .ws2 .ws2-send:not(:disabled) .ws2-key.is-clock .face { stroke: var(--ws-ink-3); }
 .ws2 .ws2-send:not(:disabled) .ws2-key.is-clock .hand path { fill: var(--ws-ink); }
 .ws2 .ws2-send:not(:disabled) .ws2-key.is-clock .hand .pivot { stroke: var(--ws-ink); }
-.ws2 .ws2-send:not(:disabled):hover .ws2-key.is-clock .hand { transform: translateX(2px); }
+.ws2 .ws2-send:not(:disabled):hover .ws2-key.is-clock:not([data-mode='stop']) .hand { transform: translateX(2px); }
 .ws2 .ws2-send:not(:disabled):hover .ws2-key.is-clock .face { fill: rgba(241, 240, 235, .07); }
 .ws2 .ws2-send:not(:disabled) .ws2-key.is-clock .ticks { stroke: var(--ws-ink-2); }
-.ws2 .ws2-send:not(:disabled):active .ws2-key.is-clock .hand { transform: translateX(4px); transition-duration: .08s; }
+.ws2 .ws2-send:not(:disabled):active .ws2-key.is-clock:not([data-mode='stop']) .hand { transform: translateX(4px); transition-duration: .08s; }
 .ws2 .ws2-send:focus-visible .ws2-key.is-clock .halo { stroke: var(--ws-ink); stroke-dasharray: 3 3; }
 
+/* SG stop mode: bezel holds still, ticks quiet, hand converges into solid square. */
+.ws2 .ws2-send.is-stop .ws2-key.is-clock .bezel path { stroke: var(--ws-line-2); opacity: .72; }
+.ws2 .ws2-send.is-stop .ws2-key.is-clock .ticks { opacity: .42; }
+.ws2 .ws2-send.is-stop .ws2-key.is-clock .face { fill: rgba(8, 12, 14, .6); stroke: var(--ws-ink-2); }
+.ws2 .ws2-send.is-stop .ws2-key.is-clock .hand { opacity: 0; transform: scale(.45); }
+.ws2 .ws2-send.is-stop .ws2-key.is-clock .stop-square { opacity: 1; transform: scale(1); }
+.ws2 .ws2-send.is-stop:not(:disabled):hover .ws2-key.is-clock .face { fill: rgba(241, 240, 235, .1); stroke: var(--ws-ink); }
+
 /* β: a Nixie tube end on; the filament warms with the line (--warm) and flickers when pressed. */
-.ws2 .ws2-key.is-tube .glass { fill: rgba(12, 18, 18, .55); stroke: rgba(240, 170, 110, .3); stroke-width: 1; transition: stroke .2s ease; }
+.ws2 .ws2-key.is-tube .glass { fill: rgba(12, 18, 18, .55); stroke: rgba(240, 170, 110, .3); stroke-width: 1; transition: stroke var(--dur-quick) var(--ease-press); }
 .ws2 .ws2-key.is-tube .glass.inner { fill: none; stroke: rgba(240, 170, 110, .12); }
 .ws2 .ws2-key.is-tube .mesh path { fill: none; stroke: rgba(240, 170, 110, .16); stroke-width: .6; }
-.ws2 .ws2-key.is-tube .filament { fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.ws2 .ws2-key.is-tube .filament { fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; transition: opacity var(--dur-quick) var(--ease-press); }
 .ws2 .ws2-key.is-tube .filament.cold { stroke: rgba(150, 96, 60, .55); }
 .ws2 .ws2-key.is-tube .filament.glow { stroke: #ff9a4a; stroke-width: 4.5; opacity: calc(var(--warm, 0) * .55); filter: blur(2.2px); transition: opacity .35s ease; }
 .ws2 .ws2-key.is-tube .filament.hot { stroke: #ffc58a; opacity: var(--warm, 0); transition: opacity .35s ease; }
+.ws2 .ws2-key.is-tube .stop-ring {
+  fill: none; opacity: 0;
+  transition: opacity var(--dur-quick) var(--ease-press);
+}
+.ws2 .ws2-key.is-tube .stop-ring.glow { stroke: #ff9a4a; stroke-width: 3.5; filter: blur(2px); }
+.ws2 .ws2-key.is-tube .stop-ring.hot { stroke: #ffc58a; stroke-width: 1.4; }
+.ws2 .ws2-key.is-tube .stop-square {
+  transform-origin: 32px 32px; opacity: 0; transform: scale(.6);
+  transition: opacity var(--dur-quick) var(--ease-press), transform var(--dur-quick) var(--ease-press);
+}
+.ws2 .ws2-key.is-tube .stop-square.glow { fill: #ff9a4a; filter: blur(2.4px); }
+.ws2 .ws2-key.is-tube .stop-square.hot { fill: #ffc58a; }
 .ws2 .ws2-key.is-tube .shine { fill: none; stroke: rgba(255, 236, 214, .22); stroke-width: 1.4; stroke-linecap: round; }
 .ws2 .ws2-key.is-tube .pins { fill: none; stroke: rgba(240, 170, 110, .25); stroke-width: 1; }
 .ws2 .ws2-send:not(:disabled):hover .ws2-key.is-tube .glass { stroke: rgba(240, 170, 110, .55); }
-.ws2 .ws2-send:not(:disabled):hover .ws2-key.is-tube .filament.glow { opacity: .75; }
-.ws2 .ws2-send:not(:disabled):hover .ws2-key.is-tube .filament.hot { opacity: 1; }
-.ws2 .ws2-send:not(:disabled):active .ws2-key.is-tube :is(.filament.glow, .filament.hot) { animation: ws2-flicker .18s steps(3) 1; }
+.ws2 .ws2-send:not(:disabled):hover .ws2-key.is-tube:not([data-mode='stop']) .filament.glow { opacity: .75; }
+.ws2 .ws2-send:not(:disabled):hover .ws2-key.is-tube:not([data-mode='stop']) .filament.hot { opacity: 1; }
+.ws2 .ws2-send:not(:disabled):active .ws2-key.is-tube:not([data-mode='stop']) :is(.filament.glow, .filament.hot) { animation: ws2-flicker .18s steps(3) 1; }
 @keyframes ws2-flicker { 33% { opacity: .2; } 66% { opacity: 1; } }
 .ws2 .ws2-send:focus-visible .ws2-key.is-tube .glass { stroke: #ffc58a; stroke-dasharray: 3 3; }
-@media (prefers-reduced-motion: reduce) {
-  .ws2 .ws2-key :is(.bezel, .hand, .filament) { transition: none !important; animation: none !important; }
-}
 
-.ws2 .ws2-probe { display: inline-flex; align-items: center; gap: 7px; flex: none; height: 24px; padding: 0 6px; font-size: 11.5px; letter-spacing: .06em; color: var(--ws-ink-3); }
-.ws2 .ws2-probe:hover { color: var(--ws-ink-2); }
-.ws2 .ws2-probe-dot { width: 6px; height: 6px; border-radius: 50%; box-shadow: inset 0 0 0 1.2px var(--ws-ink-3); }
-.ws2 .ws2-probe.ok { color: var(--ws-ink-2); }
-.ws2 .ws2-probe.ok .ws2-probe-dot { background: var(--ws-ok); box-shadow: 0 0 6px var(--ws-ok); }
-.ws2 .ws2-probe.failed { color: var(--ws-bad); }
-.ws2 .ws2-probe.failed .ws2-probe-dot { background: var(--ws-bad); box-shadow: 0 0 6px var(--ws-bad); }
-.ws2 .ws2-probe.checking .ws2-probe-dot { background: var(--ws-accent); animation: ws2-pulse 1s ease-in-out infinite; }
-/* The operation guide, under the floor at its far end. */
-.ws2 .ws2-guide {
-  display: flex; justify-content: flex-end; align-items: center; gap: 14px; height: 18px; margin: 8px var(--log-right) 0 0; pointer-events: none;
-  font-family: var(--ws-sans); font-size: 11.5px; letter-spacing: .08em; color: var(--ws-ink-3);
+/* β stop mode: arrow filament dims out, steady amber ring + solid square glow behind the mesh. */
+.ws2 .ws2-send.is-stop .ws2-key.is-tube .glass { stroke: rgba(240, 170, 110, .62); }
+.ws2 .ws2-send.is-stop .ws2-key.is-tube .filament { opacity: 0; transition: opacity var(--dur-quick) var(--ease-press); }
+.ws2 .ws2-send.is-stop .ws2-key.is-tube .stop-ring.glow { opacity: .5; }
+.ws2 .ws2-send.is-stop .ws2-key.is-tube .stop-ring.hot { opacity: .95; }
+.ws2 .ws2-send.is-stop .ws2-key.is-tube .stop-square.glow { opacity: .55; transform: scale(1); }
+.ws2 .ws2-send.is-stop .ws2-key.is-tube .stop-square.hot { opacity: 1; transform: scale(1); }
+.ws2 .ws2-send.is-stop:not(:disabled):hover .ws2-key.is-tube .glass { stroke: rgba(255, 197, 138, .85); }
+.ws2 .ws2-send.is-stop:not(:disabled):hover .ws2-key.is-tube :is(.stop-ring.glow, .stop-square.glow) { opacity: .78; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ws2 .ws2-key .bezel { transition: none !important; animation: none !important; }
+  /* β's filament and its stop ring trade places on the same 120ms opacity fade, as SG's hand and square do ([408]). */
+  .ws2 .ws2-key :is(.filament, .hand, .stop-square, .stop-ring) {
+    transform: none !important;
+    transition: opacity var(--dur-reduced-fade) ease-out !important;
+    animation: none !important;
+  }
 }
-.ws2 .ws2-guide > span { display: inline-flex; align-items: center; gap: 6px; }
-.ws2 .ws2-guide kbd {
-  display: inline-grid; place-items: center; min-width: 22px; height: 18px; padding: 0 6px; border-radius: 9px;
-  font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .06em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2);
-}
-.ws2 .ws2-guide b { font-weight: 400; opacity: .6; }
-/* Model-state notes stand just above the composer's head, at its far end. */
-.ws2 .ws2-composer-notes { bottom: calc(100% + 6px); right: var(--log-right); }
 
 /* ---------- narrow columns ---------- */
 
-/* The keys step aside first, then the margins give up their names: they go back over the lines, the rules stay. */
-@container (max-width: 400px) {
-  .ws2 .ws2-guide > span:last-child { display: none; }
-}
+/* The margins give up their names: they go back over the lines, the rules stay. The empty card's invitation keeps
+   to one line too (SG's 40px heading needs ~264px; the card leaves it ~250px here). */
 @container (max-width: 440px) {
+  .ws2 .ws2-empty .ws2-empty-card .ws2-empty-head { font-size: 34px; }
   .ws2 :is(.ws2-lines, .ws2-composer, .ws2-turn-notice) { --log-names: 28px; --log-right: 22px; }
   .ws2-line { --first: 14px; }
   .ws2-line-error { --first: 25px; }

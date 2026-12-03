@@ -5,7 +5,7 @@ import { md, recordNo, ymd } from '../chartFormat';
 import type { ChartSelection } from '../MemoryPlate';
 import { FramePerf, perfSampleVisible } from '../renderCapability';
 import type { Worldline } from '../types';
-import { createConeRenderer, type ConeHandle, type ConeHover } from './coneRenderer';
+import { createConeRenderer, type ConeHandle, type ConeHover, type ConeView } from './coneRenderer';
 import '../MemoryPlate.css';
 import './MemoryCone.css';
 
@@ -25,11 +25,15 @@ export type MemoryConeProps = {
   reducedMotion: boolean;
   /** The first showing of this visit: the plate draws itself and sinks into the cone. */
   entering: boolean;
+  /** A return visit: instead of the drawing, the cone fades in as the camera settles a few degrees (280 ms). */
+  revisit?: boolean;
   /** Mounted flat under the plate, waiting for `fromPlate`. */
   startFlat?: boolean;
   /** Time the frames and give way to the plate when the machine is slow (not when the user chose 3D). */
   timed: boolean;
   worldline: Worldline;
+  /** Kept alive behind the archive (out of sight, not unmounted). */
+  hidden?: boolean;
   footnote?: string | null;
   marks?: readonly string[];
   onEntered: () => void;
@@ -41,6 +45,10 @@ export type MemoryConeProps = {
   /** Two slow windows in a row. */
   onSlow: () => void;
 };
+
+function viewOf(props: MemoryConeProps): ConeView {
+  return { selection: props.selection, focusTopic: props.focusTopic, marks: props.marks ?? [], reducedMotion: props.reducedMotion, hidden: Boolean(props.hidden) };
+}
 
 /** Dev builds only: `?slowgl=34` holds every drawn frame that long, to walk the slow-machine path on a fast one. */
 function devSlowMs(): number {
@@ -59,6 +67,7 @@ export const MemoryCone = forwardRef<ConeControls, MemoryConeProps>(function Mem
   const [hover, setHover] = useState<ConeHover>(null);
   const modelRef = useRef<ChartModel | null>(null);
   const entranceStarted = useRef(false);
+  const [returning, setReturning] = useState(false);
 
   // A rise asked for while a renderer was about to be replaced (StrictMode's replay) goes on with the new one.
   const rising = useRef<(() => void) | null>(null);
@@ -117,13 +126,14 @@ export const MemoryCone = forwardRef<ConeControls, MemoryConeProps>(function Mem
     if (modelRef.current !== model) {
       modelRef.current = model;
       handle.setModel(model, size);
-      handle.setView({ selection: props.selection, focusTopic: props.focusTopic, marks: props.marks ?? [], reducedMotion: props.reducedMotion });
+      handle.setView(viewOf(props));
       if (model && props.startFlat) {
         handle.holdPlate();
         if (rising.current) handle.fromPlate(rising.current);
       } else if (model && props.entering && !entranceStarted.current) {
         entranceStarted.current = true;
         if (props.reducedMotion) props.onEntered();
+        else if (props.revisit) { handle.revisit(); setReturning(true); props.onEntered(); }
         else handle.entrance();
       }
     } else {
@@ -134,8 +144,10 @@ export const MemoryCone = forwardRef<ConeControls, MemoryConeProps>(function Mem
   }, [model, width, height, g.cx, g.cy, g.radius]);
 
   useEffect(() => {
-    handleRef.current?.setView({ selection: props.selection, focusTopic: props.focusTopic, marks: props.marks ?? [], reducedMotion: props.reducedMotion });
-  }, [props.selection, props.focusTopic, props.marks, props.reducedMotion]);
+    handleRef.current?.setView(viewOf(props));
+    // viewOf reads exactly these.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.selection, props.focusTopic, props.marks, props.reducedMotion, props.hidden]);
 
   useEffect(() => { if (!hover) return; setHover(null); }, [model]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -156,8 +168,8 @@ export const MemoryCone = forwardRef<ConeControls, MemoryConeProps>(function Mem
 
   const collapsed = Boolean(model?.collapsed);
   return (
-    <div className="memory-cone" data-testid="memory-cone" role="group" aria-label="记忆星图（立体）">
-      <div ref={hostRef} className="c3-host" />
+    <div className="memory-cone" data-testid="memory-cone" role="group" aria-label="记忆光锥">
+      <div ref={hostRef} className={`c3-host${returning ? ' is-returning' : ''}`} />
       {tip ? (
         <div className="c3-tip" data-testid={tip.testid} style={{ transform: `translate(${Math.round(tip.x + 14)}px, ${Math.round(tip.y - 46)}px)` }}>
           <p>{tip.text}</p>
@@ -170,11 +182,9 @@ export const MemoryCone = forwardRef<ConeControls, MemoryConeProps>(function Mem
             <span><i className="lg-dot" />认知</span>
             <span><i className="lg-exp" />片段（会淡去）</span>
             <span><i className="lg-inf" />未归组</span>
-            {collapsed ? <span><i className="lg-tick" />一根刻线 = 一条收起来的记忆，横跨它那个月</span> : null}
-          </div>
-          <div className="lrow">
-            <span><i className="lg-line" />同一主题，按记下的先后相连</span>
-            <span><i className="lg-new" />{collapsed ? '单独画的：她每轮都带着的、新记下的' : '上次来过以后新记下的'}</span>
+            <span><i className="lg-line" />同主题按先后相连</span>
+            <span><i className="lg-new" />{collapsed ? '单独画的：常带的与新记的' : '上次以来新记的'}</span>
+            {collapsed ? <span><i className="lg-tick" />一根刻线 = 收起的一条</span> : null}
           </div>
           <p className="fig" data-testid="cone-fig">FIG. 1 — 自 {ymd(model.origin!)} 起 · 圆盘是今天 · 往下每圈早一个月{collapsed ? '（一年以前每圈一季）' : ''}</p>
           {props.footnote ? <p className="note" data-testid="plate-footnote">{props.footnote}</p> : null}

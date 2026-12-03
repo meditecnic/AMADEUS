@@ -178,9 +178,10 @@ export function MessageMenu({
 }
 
 export function TruncateConfirmDialog({
-  target, busy, error, onConfirm, onCancel,
+  target, busy, error, leaving = false, onExited, onConfirm, onCancel,
 }: {
   target: TruncateTarget; busy: boolean; error: string | null;
+  leaving?: boolean; onExited?: () => void;
   onConfirm: (editedText?: string) => void; onCancel: () => void;
 }) {
   const isEdit = target.mode === 'edit';
@@ -194,6 +195,8 @@ export function TruncateConfirmDialog({
       confirmLabel={isEdit ? '截断并重发' : '确认回到这里'}
       danger focusCancel={!isEdit}
       stamp={<Stamp sub={`${target.deletedTurns} 轮`}>不可撤回</Stamp>}
+      leaving={leaving}
+      onExited={onExited}
       busy={busy} error={localError ?? error}
       onConfirm={() => {
         if (busy) return;
@@ -208,7 +211,7 @@ export function TruncateConfirmDialog({
         <>
           <label className="ws2-truncate-edit">
             <span>改写内容</span>
-            <textarea aria-label="修改要重发的消息" data-testid="truncate-edit-textarea" rows={3}
+            <textarea aria-label="修改要重发的消息" data-testid={leaving ? undefined : 'truncate-edit-textarea'} rows={3}
               value={draft} disabled={busy}
               onChange={(event) => { setDraft(event.target.value); if (localError) setLocalError(null); }} />
           </label>

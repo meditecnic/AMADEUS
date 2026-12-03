@@ -1,8 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderMetadata } from '../components/ProviderControls';
 import { ConnectionList } from './ConnectionList';
 import { ConnectionsPanel, normalizeCustomBaseUrl, type ConnectionsPanelProps } from './ConnectionsPanel';
+import { SystemMenu } from './SystemMenu';
 
 const row = (id: string, display_name: string, extra: Partial<ProviderMetadata> = {}) =>
   ({ id, display_name, default_model: 'm', configured: true, credential_required: true, ...extra }) as ProviderMetadata;
@@ -183,5 +185,359 @@ describe('ConnectionsPanel custom service onboarding', () => {
     expect(within(sfDialog).getByRole('button', { name: '下一步' })).toBeDisabled();
     fireEvent.change(within(sfDialog).getByLabelText(/^API 密钥/), { target: { value: 'sk-sf-456' } });
     expect(within(sfDialog).getByRole('button', { name: '下一步' })).toBeEnabled();
+  });
+
+  it('B03: uses SalieriSelect instead of native <select> in KeySheet pick step and lets Escape close dropdown before sheet', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/providers/connect' && init?.method === 'POST') {
+        return json(200, {
+          provider_id: 'custom:gw',
+          models: ['model-alpha', 'model-beta'],
+          model_id: 'model-alpha',
+          check: { ok: false, code: 'model_selection_required' },
+          configuration_version: 'v1',
+        });
+      }
+      return json(404, {});
+    }));
+
+    const { container } = render(<div className="ws2"><ConnectionsPanel {...makePanelProps()} /></div>);
+    fireEvent.click(screen.getByRole('button', { name: '其他 OpenAI 兼容服务' }));
+
+    const dialog = screen.getByRole('dialog', { name: '接入 OpenAI 兼容服务' });
+    fireEvent.change(within(dialog).getByLabelText(/^服务地址/), { target: { value: 'https://gateway.local/v1' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '下一步' }));
+
+    const modelTrigger = await within(dialog).findByRole('button', { name: '模型' });
+    expect(dialog.querySelector('select')).toBeNull();
+    expect(modelTrigger).toHaveTextContent('model-alpha');
+
+    // Open SalieriSelect dropdown; Escape closes dropdown first without closing KeySheet.
+    fireEvent.click(modelTrigger);
+    const listbox = screen.getByRole('listbox', { name: '模型' });
+    expect(listbox).toBeInTheDocument();
+    fireEvent.keyDown(listbox, { key: 'Escape' });
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(screen.getByRole('dialog', { name: '接入 OpenAI 兼容服务' })).toBeInTheDocument();
+
+    // Reopen and pick second model.
+    fireEvent.click(modelTrigger);
+    fireEvent.click(screen.getByRole('option', { name: 'model-beta' }));
+    expect(modelTrigger).toHaveTextContent('model-beta');
+    expect(container.querySelector('.salieri-select-menu.am-popover.leaving')).not.toBeNull();
+  });
+
+  it('T31: plays exit presence when cancelling remove-connection ConfirmDialog', () => {
+    const existingCustom = row('custom:gw', 'Local Gateway', {
+      source: 'user_config',
+      base_url: 'https://old.local/v1',
+      credential_required: false,
+      configured: false,
+    });
+    const { container } = render(
+      <div className="ws2">
+        <ConnectionsPanel {...makePanelProps({ providers: [existingCustom], activeProviderId: 'deepseek' })} />
+      </div>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Local Gateway/ }));
+    fireEvent.click(screen.getByRole('button', { name: '移除这个接入' }));
+    const alertDialog = screen.getByRole('alertdialog', { name: '移除「Local Gateway」？' });
+    fireEvent.click(within(alertDialog).getByRole('button', { name: '取消' }));
+
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    const scrim = container.querySelector('.ws2-dialog-scrim.leaving');
+    expect(scrim).not.toBeNull();
+    expect(scrim).toHaveAttribute('data-presence', 'leaving');
+    expect(scrim).toHaveAttribute('inert');
+
+    act(() => {
+      for (const type of ['animationend', 'webkitAnimationEnd']) {
+        scrim!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'ws2-dialog-out' }));
+      }
+    });
+    expect(container.querySelector('.ws2-dialog-scrim')).toBeNull();
+  });
+
+  it('P2: Escape closes open KeySheet SalieriSelect even when focus moved elsewhere, without closing SystemMenu or KeySheet', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/providers/connect' && init?.method === 'POST') {
+        return json(200, {
+          provider_id: 'custom:gw',
+          models: ['model-alpha', 'model-beta'],
+          model_id: 'model-alpha',
+          check: { ok: false, code: 'model_selection_required' },
+          configuration_version: 'v1',
+        });
+      }
+      return json(404, {});
+    }));
+
+    const onSystemClose = vi.fn();
+    render(
+      <div className="ws2">
+        <SystemMenu open={true} section="connections" onSection={vi.fn()} onClose={onSystemClose}>
+          <ConnectionsPanel {...makePanelProps()} />
+        </SystemMenu>
+      </div>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '其他 OpenAI 兼容服务' }));
+    const dialog = screen.getByRole('dialog', { name: '接入 OpenAI 兼容服务' });
+    fireEvent.change(within(dialog).getByLabelText(/^服务地址/), { target: { value: 'https://gateway.local/v1' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '下一步' }));
+
+    const modelTrigger = await within(dialog).findByRole('button', { name: '模型' });
+    fireEvent.click(modelTrigger);
+    expect(screen.getByRole('listbox', { name: '模型' })).toBeInTheDocument();
+
+    // Move keyboard focus outside the dropdown (onto the sheet close button), then press Escape.
+    const sheetCloseBtn = within(dialog).getByRole('button', { name: '关闭' });
+    sheetCloseBtn.focus();
+    fireEvent.keyDown(sheetCloseBtn, { key: 'Escape' });
+
+    // Only the topmost dropdown closes; KeySheet and SystemMenu both remain open.
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(screen.getByRole('dialog', { name: '接入 OpenAI 兼容服务' })).toBeInTheDocument();
+    expect(onSystemClose).not.toHaveBeenCalled();
+
+    // Second Escape closes KeySheet without closing SystemMenu.
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: '接入 OpenAI 兼容服务' })).toBeNull();
+    expect(onSystemClose).not.toHaveBeenCalled();
+
+    // Third Escape finally closes SystemMenu.
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onSystemClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('P2: successfully removing a non-active custom connection still plays ConfirmDialog exit transition after row unmounts', async () => {
+    const deepseek = row('deepseek', 'DeepSeek', { default_model: 'deepseek-flash' });
+    const existingCustom = row('custom:gw', 'Local Gateway', {
+      source: 'user_config',
+      base_url: 'https://old.local/v1',
+      credential_required: false,
+      configured: false,
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/providers/custom-profiles/custom%3Agw' && init?.method === 'DELETE') {
+        return json(200, { status: 'deleted' });
+      }
+      return json(200, { models: [] });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    function Harness() {
+      const [providers, setProviders] = useState<ProviderMetadata[]>([deepseek, existingCustom]);
+      return (
+        <div className="ws2">
+          <ConnectionsPanel
+            {...makePanelProps({
+              providers,
+              activeProviderId: 'deepseek',
+              activeModelId: 'deepseek-flash',
+              onReload: async () => {
+                setProviders([deepseek]);
+              },
+            })}
+          />
+        </div>
+      );
+    }
+
+    const { container } = render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: /Local Gateway/ }));
+    fireEvent.click(screen.getByRole('button', { name: '移除这个接入' }));
+    const alertDialog = screen.getByRole('alertdialog', { name: '移除「Local Gateway」？' });
+    fireEvent.click(within(alertDialog).getByRole('button', { name: '移除' }));
+
+    // Row disappears on reload, live alertdialog closes, yet leaving scrim remains for exit animation.
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Local Gateway/ })).toBeNull());
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    const scrim = container.querySelector('.ws2-dialog-scrim.leaving');
+    expect(scrim).not.toBeNull();
+    expect(scrim).toHaveAttribute('data-presence', 'leaving');
+    expect(scrim).toHaveAttribute('inert');
+    expect(scrim).toHaveAttribute('aria-hidden', 'true');
+
+    act(() => {
+      for (const type of ['animationend', 'webkitAnimationEnd']) {
+        scrim!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'ws2-dialog-out' }));
+      }
+    });
+    expect(container.querySelector('.ws2-dialog-scrim')).toBeNull();
+  });
+
+  it('T29 & C24: folds ConnectedRow bidirectionally with .ws2-fold and shows concise C24 copy', () => {
+    const deepseek = row('deepseek', 'DeepSeek', { default_model: 'deepseek-flash' });
+    const { container } = render(
+      <div className="ws2">
+        <ConnectionsPanel {...makePanelProps({ providers: [deepseek], activeProviderId: 'deepseek' })} />
+      </div>,
+    );
+
+    // C24 copy updates
+    expect(screen.getByText('密钥仅存本机，只在请求对应服务商时发送。')).toBeInTheDocument();
+    expect(screen.getByText('可选，供她查资料时使用。')).toBeInTheDocument();
+
+    const toggle = container.querySelector('.ws2-cx-row .main') as HTMLButtonElement;
+    const fold = container.querySelector('.ws2-cx-row .ws2-fold') as HTMLElement;
+    expect(fold).not.toBeNull();
+    expect(fold).not.toHaveClass('is-open');
+    expect(fold).toHaveAttribute('aria-hidden', 'true');
+    expect(fold).toHaveAttribute('inert');
+
+    // Expand
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(fold).toHaveClass('is-open');
+    expect(fold).toHaveAttribute('aria-hidden', 'false');
+    expect(fold).not.toHaveAttribute('inert');
+
+    // Collapse keeps the fold mounted so CSS Grid 1fr -> 0fr plays smoothly.
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(fold).not.toHaveClass('is-open');
+    expect(fold).toHaveAttribute('aria-hidden', 'true');
+    expect(fold).toHaveAttribute('inert');
+  });
+
+  it('T30 / [399] P1 #2 / [403] #1: Sheet plays PresenceModal exit (including reduced-fade), ignores Escape while leaving, and resets input on reopen', () => {
+    const onSystemClose = vi.fn();
+    const { container } = render(
+      <div className="ws2">
+        <SystemMenu open={true} section="connections" onSection={vi.fn()} onClose={onSystemClose}>
+          <ConnectionsPanel {...makePanelProps()} />
+        </SystemMenu>
+      </div>,
+    );
+
+    // 1) Catalog Sheet (全部服务商) enter & exit presence
+    fireEvent.click(screen.getByRole('button', { name: /全部服务商/ }));
+    const catalogDialog = screen.getByRole('dialog', { name: '全部服务商' });
+    const catalogScrim = catalogDialog.closest('.ws2-dialog-scrim')!;
+    expect(catalogScrim).toHaveAttribute('data-presence', 'open');
+    expect(catalogScrim).toHaveAttribute('data-reduced-fade', 'in');
+
+    fireEvent.click(within(catalogDialog).getByRole('button', { name: '关闭' }));
+    expect(screen.queryByRole('dialog', { name: '全部服务商' })).toBeNull();
+    const leavingCatalog = container.querySelector('.ws2-dialog-scrim.leaving')!;
+    expect(leavingCatalog).not.toBeNull();
+    expect(leavingCatalog).toHaveAttribute('data-presence', 'leaving');
+    expect(leavingCatalog).toHaveAttribute('data-reduced-fade', 'out');
+    expect(leavingCatalog).toHaveAttribute('inert');
+    expect(leavingCatalog).toHaveAttribute('aria-hidden', 'true');
+
+    // Reduced-motion exit completes via amadeus-fade-out on the scrim itself.
+    act(() => {
+      for (const type of ['animationend', 'webkitAnimationEnd']) {
+        leavingCatalog.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'amadeus-fade-out' }));
+      }
+    });
+    expect(container.querySelector('.ws2-dialog-scrim')).toBeNull();
+
+    // 2) Connect Sheet (接入服务商): type text, Escape to leave, second Escape passes to SystemMenu, reopen resets input
+    fireEvent.click(screen.getByRole('button', { name: '其他 OpenAI 兼容服务' }));
+    const connectDialog = screen.getByRole('dialog', { name: '接入 OpenAI 兼容服务' });
+    const nameInput = within(connectDialog).getByLabelText('名称') as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: '旧草稿名称' } });
+    expect(nameInput.value).toBe('旧草稿名称');
+
+    // First Escape closes ConnectSheet into leaving state (SystemMenu stays open).
+    fireEvent.keyDown(nameInput, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: '接入 OpenAI 兼容服务' })).toBeNull();
+    expect(container.querySelector('.ws2-dialog-scrim.leaving')).not.toBeNull();
+    expect(onSystemClose).not.toHaveBeenCalled();
+
+    // Pressing Escape again while ConnectSheet is still leaving does NOT swallow Escape — SystemMenu receives it.
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onSystemClose).toHaveBeenCalledTimes(1);
+
+    // Reopen before exit finishes: PresenceModal generation/resetKey mounts fresh KeySheet with blank input.
+    fireEvent.click(screen.getByRole('button', { name: '其他 OpenAI 兼容服务' }));
+    const reopenedDialog = screen.getByRole('dialog', { name: '接入 OpenAI 兼容服务' });
+    expect((within(reopenedDialog).getByLabelText('名称') as HTMLInputElement).value).toBe('');
+  });
+
+  it('rework 1 #3: hides connection sheets and releases Escape when switching away from 02 or closing SystemMenu', () => {
+    const onSystemClose = vi.fn();
+
+    function Harness() {
+      const [open, setOpen] = useState(true);
+      const [section, setSection] = useState<'connections' | 'sound'>('connections');
+      return (
+        <div className="ws2">
+          <button type="button" onClick={() => setOpen(false)}>force-close-menu</button>
+          <button type="button" onClick={() => setOpen(true)}>force-open-menu</button>
+          <SystemMenu
+            open={open}
+            section={section}
+            onSection={(s) => setSection(s as 'connections' | 'sound')}
+            onClose={() => { onSystemClose(); setOpen(false); }}
+          >
+            <SystemMenu.Pane section="connections">
+              <ConnectionsPanel {...makePanelProps()} />
+            </SystemMenu.Pane>
+            <SystemMenu.Pane section="sound">
+              <div data-testid="sound-section-body">声音分区</div>
+            </SystemMenu.Pane>
+          </SystemMenu>
+        </div>
+      );
+    }
+
+    const { container } = render(<Harness />);
+    const nav = screen.getByRole('navigation', { name: '系统菜单' });
+
+    // Open "全部服务商" in 02 连接.
+    fireEvent.click(screen.getByRole('button', { name: /全部服务商/ }));
+    expect(screen.getByRole('dialog', { name: '全部服务商' })).toBeInTheDocument();
+
+    // Simulate keyboard navigation: Tab to 03 声音 and activate it.
+    const soundBtn = within(nav).getByRole('button', { name: /声音/ });
+    soundBtn.focus();
+    fireEvent.click(soundBtn);
+
+    // Drawer and scrim must vanish immediately from 03 声音, focus must stay on 03 声音, and Escape closes SystemMenu directly.
+    expect(screen.queryByRole('dialog', { name: '全部服务商' })).toBeNull();
+    expect(container.querySelector('.ws2-dialog-scrim')).toBeNull();
+    expect(document.activeElement).toBe(soundBtn);
+
+    fireEvent.keyDown(soundBtn, { key: 'Escape' });
+    expect(onSystemClose).toHaveBeenCalledTimes(1);
+
+    // Reopen menu and return to 02 连接: old catalog drawer stays closed.
+    fireEvent.click(screen.getByRole('button', { name: 'force-open-menu' }));
+    fireEvent.click(within(nav).getByRole('button', { name: /连接/ }));
+    expect(screen.queryByRole('dialog', { name: '全部服务商' })).toBeNull();
+
+    // Open ConnectSheet, enter draft text, switch away to 03 声音, switch back and reopen -> draft must be reset.
+    fireEvent.click(screen.getByRole('button', { name: '其他 OpenAI 兼容服务' }));
+    const connectDialog = screen.getByRole('dialog', { name: '接入 OpenAI 兼容服务' });
+    fireEvent.change(within(connectDialog).getByLabelText('名称'), { target: { value: '切走前的草稿' } });
+    fireEvent.click(within(nav).getByRole('button', { name: /声音/ }));
+    expect(container.querySelector('.ws2-dialog-scrim')).toBeNull();
+
+    fireEvent.click(within(nav).getByRole('button', { name: /连接/ }));
+    expect(screen.queryByRole('dialog', { name: '接入 OpenAI 兼容服务' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '其他 OpenAI 兼容服务' }));
+    const reopened = screen.getByRole('dialog', { name: '接入 OpenAI 兼容服务' });
+    expect((within(reopened).getByLabelText('名称') as HTMLInputElement).value).toBe('');
+
+    // Closing SystemMenu while a sheet is open must also unmount the sheet and stop intercepting Escape.
+    fireEvent.click(screen.getByRole('button', { name: 'force-close-menu' }));
+    expect(container.querySelector('.ws2-dialog-scrim')).toBeNull();
+    const afterEscape = vi.fn();
+    window.addEventListener('keydown', afterEscape);
+    try {
+      const ev = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+      window.dispatchEvent(ev);
+      expect(ev.defaultPrevented).toBe(false);
+      expect(afterEscape).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('keydown', afterEscape);
+    }
   });
 });

@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
 
+import { PresencePopover } from '../design-system/PresencePopover';
 import { md } from './chartFormat';
 import { parseMs } from './chartTime';
 import { recordedGroups, type MemoryChange, type MemoryRefs } from './chatMarkers';
@@ -30,7 +31,7 @@ export function RecordedMarks({ messageId, changes, onOpen }: { messageId: strin
         className="ws2-mm ws2-mm-recorded"
         data-testid={`memory-mark-${part}`}
         data-memory-mark={markKey(messageId, part)}
-        aria-label={`这句话${verb}了 ${rows.length} 条记忆，在星图中看`}
+        aria-label={`这句话${verb}了 ${rows.length} 条记忆，在图谱中看`}
         onClick={() => onOpen({ origin: markKey(messageId, part), select: ids, mark: ids.slice(1), hintAt: null })}
       >
         <i aria-hidden="true" />
@@ -77,27 +78,38 @@ export function ReferencedMarks({ messageId, refs, onOpen }: { messageId: string
         <i aria-hidden="true" />
         <span>参照 {count} 条 {open ? '▴' : '▾'}</span>
       </button>
-      {open ? (
-        <div id={listId} className="ws2-mm-list" data-testid="memory-refs-list">
-          <ul>
-            {refs.items.map((item) => (
-              <li key={`${item.kind}:${item.id}`}>
-                <span className="kind">{KIND_NAME[item.kind]}</span>
-                <span className="label">{item.label}</span>
-                <span className="date">{md(parseMs(item.createdAt))}</span>
-              </li>
-            ))}
-          </ul>
-          <button
-            type="button"
-            className="ws2-mm-open"
-            data-testid="memory-refs-open"
-            onClick={() => onOpen({ origin: markKey(messageId, 'refs'), select: [], mark: refs.items.map((item) => item.id), hintAt: refs.at })}
+      <PresencePopover open={open} side="bottom">
+        {({ leaving, presenceProps }) => (
+          <div
+            {...presenceProps}
+            id={leaving ? undefined : listId}
+            className={`ws2-mm-list ${presenceProps.className}`.trim()}
+            data-testid={leaving ? undefined : 'memory-refs-list'}
           >
-            在星图中看这一轮参照的记忆 ↗
-          </button>
-        </div>
-      ) : null}
+            <ul>
+              {refs.items.map((item) => (
+                <li key={`${item.kind}:${item.id}`}>
+                  <span className="kind">{KIND_NAME[item.kind]}</span>
+                  <span className="label">{item.label}</span>
+                  <span className="date">{md(parseMs(item.createdAt))}</span>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              className="ws2-mm-open"
+              data-testid={leaving ? undefined : 'memory-refs-open'}
+              onClick={() => {
+                if (!leaving) {
+                  onOpen({ origin: markKey(messageId, 'refs'), select: [], mark: refs.items.map((item) => item.id), hintAt: refs.at });
+                }
+              }}
+            >
+              在图谱中看这一轮参照的记忆 ↗
+            </button>
+          </div>
+        )}
+      </PresencePopover>
     </div>
   );
 }

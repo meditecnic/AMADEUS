@@ -229,6 +229,9 @@ class TestBackendE2EContract:
                 "conversation_id": conversation_id,
                 "worldline": worldline,
                 "generation": sessions[session_id].current_epoch,
+                "provider_id": sessions[session_id].provider_id,
+                "model": sessions[session_id].model,
+                "reasoning_effort": sessions[session_id].reasoning_effort,
                 "emotion": "neutral",
             }
             duplicate = websocket.receive_json()

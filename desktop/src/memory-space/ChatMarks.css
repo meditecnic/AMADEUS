@@ -4,7 +4,7 @@
 .ws2-mm-refs { flex-direction: column; align-items: flex-start; gap: 6px; }
 .ws2 .ws2-mm {
   display: inline-flex; align-items: center; gap: 7px; min-height: 22px; padding: 0 2px; border: 0; border-radius: 0; background: none;
-  font-family: var(--ws-sans); font-size: 12px; letter-spacing: .06em; color: var(--ws-ink-3); cursor: pointer; transition: color .15s;
+  font-family: var(--ws-sans); font-size: 12px; letter-spacing: .06em; color: var(--ws-ink-3); cursor: pointer; transition: color var(--dur-quick) var(--ease-press);
 }
 .ws2 .ws2-mm i { width: 6px; height: 6px; flex: none; background: var(--ws-accent-2); }
 .ws2 .ws2-mm-ref i { background: var(--ws-accent); }

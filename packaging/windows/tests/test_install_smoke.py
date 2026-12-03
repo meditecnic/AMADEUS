@@ -311,29 +311,33 @@ class NetworkAuditTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "calibration"):
                     smoke.audit_finish(10, PureWindowsPath(r"C:\Apps\Amadeus"), 4567, path)
 
-    def test_post_login_audit_allows_only_desktop_https_updater(self):
+    def test_pre_login_audit_rejects_desktop_certificate_revocation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            crl_row = self.row("104.18.21.213", port="80")
+            with self.assertRaisesRegex(RuntimeError, "external network"):
+                self.inspect([crl_row], Path(temp) / "network.json")
+
+    def test_post_login_audit_allows_desktop_updater_and_certificate_revocation(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "network.json"
-            updater_row = self.row("140.82.112.3", r"\device\harddiskvolume3\Apps\Amadeus\desktop.exe", "%%14593", "443")
-            rows = self.inspect([self.row(), updater_row], path, allow_desktop_updater=True)
-            self.assertEqual(len(rows), 2)
+            https_row = self.row("140.82.112.3")
+            crl_row = self.row("104.18.21.213", port="80")
+            rows = self.inspect([self.row(), https_row, crl_row], path, allow_desktop_updater=True)
+            self.assertEqual(len(rows), 3)
 
-            bad_port = self.row("140.82.112.3", r"\device\harddiskvolume3\Apps\Amadeus\desktop.exe", "%%14593", "80")
-            with self.assertRaisesRegex(RuntimeError, "external network"):
-                self.inspect([bad_port], path, allow_desktop_updater=True)
-
-            bad_dir = self.row("140.82.112.3", r"\device\harddiskvolume3\Apps\Amadeus\desktop.exe", "%%14592", "443")
-            with self.assertRaisesRegex(RuntimeError, "external network"):
-                self.inspect([bad_dir], path, allow_desktop_updater=True)
-
-            backend_row = self.row(
-                "140.82.112.3",
-                r"\device\harddiskvolume3\Apps\Amadeus\resources\backend\amadeus-backend.exe",
-                "%%14593",
-                "443",
-            )
-            with self.assertRaisesRegex(RuntimeError, "external network"):
-                self.inspect([backend_row], path, allow_desktop_updater=True)
+    def test_post_login_audit_rejects_other_native_external_connections(self):
+        backend = r"\device\harddiskvolume3\Apps\Amadeus\resources\backend\amadeus-backend.exe"
+        blocked = [
+            self.row("140.82.112.3", port="8080"),
+            self.row("104.18.21.213", direction="%%14592", port="80"),
+            self.row("140.82.112.3", direction="%%14592"),
+            self.row("104.18.21.213", application=backend, port="80"),
+            self.row("140.82.112.3", application=backend),
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            for row in blocked:
+                with self.subTest(row=row), self.assertRaisesRegex(RuntimeError, "external network"):
+                    self.inspect([row], Path(temp) / "network.json", allow_desktop_updater=True)
 
     def test_webview2_debug_policy_is_set_for_launch_and_restored(self):
         values = {}

@@ -1,4 +1,4 @@
-"""Build a Windows x64 onedir backend in an isolated CPython 3.11 venv."""
+"""Build a Windows x64 onedir backend in an isolated CPython 3.14.10 venv."""
 from __future__ import annotations
 
 import argparse
@@ -16,7 +16,9 @@ from bundle_support import sanitized_build_environment
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-TEST_ONLY = {"pytest", "pytest-asyncio", "pytest-timeout", "ruff", "iniconfig", "pluggy"}
+PYTHON_VERSION = "3.14.10"
+VENV_NAME = f"venv-{PYTHON_VERSION}"
+TEST_ONLY = {"pytest", "pytest-asyncio", "pytest-timeout", "ruff", "iniconfig", "pluggy", "pygments"}
 EMBEDDING_CACHE_MODEL = "models--jinaai--jina-embeddings-v5-text-nano-retrieval"
 EMBEDDING_REVISION = "ac5d898c8d382b17167c33e5c8af644a3519b47d"
 EMBEDDING_FILES = {
@@ -68,7 +70,7 @@ def build_environment(work: Path, venv: Path, base_python: Path) -> dict[str, st
         "PATH": os.pathsep.join(str(path) for path in (venv / "Scripts", base_python, system / "System32", system)),
         "TEMP": str(work / "tmp"), "TMP": str(work / "tmp"),
         "PIP_CACHE_DIR": str(work / "pip-cache"), "PIP_DISABLE_PIP_VERSION_CHECK": "1",
-        "PYINSTALLER_CONFIG_DIR": str(work / "pyinstaller-cache"),
+        "PYINSTALLER_CONFIG_DIR": str(work / f"pyinstaller-cache-{PYTHON_VERSION}"),
         "PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONNOUSERSITE": "1", "PYTHON_DOTENV_DISABLED": "1",
         "HF_HOME": str(work / "unused-hf-home"), "HF_HUB_OFFLINE": "1",
@@ -169,9 +171,9 @@ def stage_embedding(source: Path, cache: Path) -> list[dict]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--python", type=Path, default=Path(sys.executable), help="CPython 3.11 x64 used to create the venv")
+    parser.add_argument("--python", type=Path, default=Path(sys.executable), help=f"CPython {PYTHON_VERSION} x64 used to create the venv")
     parser.add_argument("--work-dir", type=Path, required=True, help="venv, cache, temp, logs and build output")
-    parser.add_argument("--venv", type=Path, help="defaults to WORK_DIR/venv")
+    parser.add_argument("--venv", type=Path, help=f"defaults to WORK_DIR/{VENV_NAME}")
     parser.add_argument("--embedding-source", type=Path, required=True, help=f"read-only embedding snapshot {EMBEDDING_REVISION}")
     parser.add_argument("--vc-redist", type=Path, required=True, help="Build Tools Redist/MSVC/<version>/x64 directory")
     parser.add_argument("--output", type=Path, default=REPO / "desktop/src-tauri/resources/backend")
@@ -185,7 +187,7 @@ def main() -> int:
     started = time.monotonic()
     work = args.work_dir.resolve()
     output = args.output.resolve()
-    venv = (args.venv or work / "venv").resolve()
+    venv = (args.venv or work / VENV_NAME).resolve()
     if not venv.is_relative_to(work):
         parser.error("--venv must be inside --work-dir")
     if output.exists() and not args.prepare_only:
@@ -203,18 +205,24 @@ def main() -> int:
         if sha256(source / relative) != expected:
             raise RuntimeError(f"embedding source hash mismatch: {relative}")
     work.mkdir(parents=True, exist_ok=True)
-    for name in ("tmp", "pip-cache", "pyinstaller-cache", "logs"):
+    for name in ("tmp", "pip-cache", f"pyinstaller-cache-{PYTHON_VERSION}", "logs"):
         (work / name).mkdir(exist_ok=True)
+    check_python = (
+        "import sys, sysconfig; "
+        f"assert sys.version.split()[0] == {PYTHON_VERSION!r} "
+        "and sys.implementation.name == 'cpython' and sysconfig.get_platform() == 'win-amd64' "
+        "and not sysconfig.get_config_var('Py_GIL_DISABLED'), "
+        f"'CPython {PYTHON_VERSION} x64 with the GIL is required'"
+    )
     base_python = Path(subprocess.check_output(
-        [str(args.python), "-I", "-c", "import sys; print(sys.base_prefix)"], text=True, encoding="utf-8",
+        [str(args.python), "-I", "-c", check_python + "; print(sys.base_prefix)"], text=True, encoding="utf-8",
         env=sanitized_build_environment(),
     ).strip()).resolve(strict=True)
     env = build_environment(work, venv, base_python)
     python = venv / "Scripts/python.exe"
     if not python.exists():
         run([str(args.python), "-m", "venv", str(venv)], env, work, work / "logs/venv.log")
-    run([str(python), "-c", "import struct,sys; assert sys.version_info[:2] == (3,11) and struct.calcsize('P') == 8"],
-        env, work, work / "logs/python.log")
+    run([str(python), "-I", "-c", check_python], env, work, work / "logs/python.log")
     lock = work / "requirements-runtime.lock"
     lock.write_text(runtime_lock(REPO / "backend/requirements-dev.lock"), encoding="utf-8")
     for name, requirement in (("build", HERE / "requirements-build.txt"), ("runtime", lock)):
@@ -242,7 +250,7 @@ def main() -> int:
     write_json(config_path, config)
     env["AMADEUS_BUILD_CONFIG"] = str(config_path)
     run([str(python), "-m", "PyInstaller", "--noconfirm", *(["--clean"] if args.clean else []),
-         "--distpath", str(work / "dist"), "--workpath", str(work / "build"),
+         "--distpath", str(work / "dist"), "--workpath", str(work / f"build-{PYTHON_VERSION}"),
          str(HERE / "backend.spec")], env, work, work / "logs/pyinstaller.log")
     dist = work / "dist/amadeus-backend"
     validate_embedding_cache(dist / "_internal/hf_cache")

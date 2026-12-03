@@ -32,6 +32,7 @@ class ChatTurn:
     outbox: asyncio.Queue
     protocol: int
     queued: bool
+    reasoning_effort: str | None = None
     state: SessionState | None = None
     provider: ProviderSnapshot | None = None
     task: asyncio.Task | None = None
@@ -146,6 +147,7 @@ class ChatTurnQueue:
             outbox,
             view.protocol_version,
             queued=any(other.task is None or not other.task.done() for other in lane),
+            reasoning_effort=view.reasoning_effort,
         )
         lane.append(turn)
         if turn.queued:
@@ -239,6 +241,7 @@ class ChatTurnQueue:
         if turn.hidden:
             state.provider_id = record.get("provider_id") or state.provider_id
             state.model = record.get("model_id") or state.model
+            state.reasoning_effort = turn.reasoning_effort
             state.compression_failures = 0
             state.compression_skip_turns = 0
             state.compressing = False

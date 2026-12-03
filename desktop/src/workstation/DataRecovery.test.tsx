@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const shellMock = vi.hoisted(() => ({
@@ -103,5 +103,25 @@ describe('DataRecovery', () => {
     expect(apiMock.dataLocation).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '打开数据目录' }));
     await waitFor(() => expect(shellMock.revealInFolder).toHaveBeenCalledWith('C:\\Users\\lab\\AppData\\Roaming\\Amadeus'));
+  });
+
+  it('T31: keeps an inert leaving dialog until ws2-dialog-out ends when cancelling restore confirmation', () => {
+    const { container } = render(<DataRecovery status={SAMPLE_STATUS} worldline="steins_gate" />);
+    fireEvent.click(screen.getByRole('button', { name: '恢复' }));
+    const dialog = screen.getByRole('alertdialog', { name: '恢复到这份备份？' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    const scrim = container.querySelector('.ws2-dialog-scrim.leaving');
+    expect(scrim).not.toBeNull();
+    expect(scrim).toHaveAttribute('data-presence', 'leaving');
+    expect(scrim).toHaveAttribute('inert');
+
+    act(() => {
+      for (const type of ['animationend', 'webkitAnimationEnd']) {
+        scrim!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'ws2-dialog-out' }));
+      }
+    });
+    expect(container.querySelector('.ws2-dialog-scrim')).toBeNull();
   });
 });

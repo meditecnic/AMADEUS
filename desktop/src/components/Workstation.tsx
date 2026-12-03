@@ -1,5 +1,7 @@
 import { apiFetch } from '../apiBase';
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
+import { useExitPresence } from '../design-system/useExitPresence';
 import { useReducedMotion } from '../design-system/useReducedMotion';
 import { useScrollPinning } from '../hooks/useScrollPinning';
 import {
@@ -8,6 +10,9 @@ import {
   type HistoryMessageRow,
   type Message,
   type PendingConversationTarget,
+  type SessionRuntime,
+  type SetRuntimeRequest,
+  type SetRuntimeResult,
 } from '../hooks/useAmadeusWS';
 import {
   loadStoredIdentityMode,
@@ -45,16 +50,20 @@ import { rememberWorkstationFonts } from '../workstation/fontWarmup';
 import { ShiftTransaction } from '../workstation/shiftTransaction';
 import { ConfirmDialog } from '../workstation/ConfirmDialog';
 import { sessionDialogFallback } from '../workstation/focusHandoff';
-import { useExitPresence } from '../workstation/useExitPresence';
+import { SideGrip, SIDE_WIDTH_KEY, loadSideWidth } from '../workstation/SideGrip';
+import { PresenceModal } from '../design-system/PresenceModal';
+import { PresenceToast } from '../design-system/PresenceToast';
 import { chatCheckMessage, requestChatCheck, type ChatCheckState } from '../workstation/ConnectionCheck';
 import { DataPanel, RelocationRestartBanner, type DataRelocationState } from '../workstation/DataPanel';
 import { AssetPackGroup } from '../workstation/AssetPackGroup';
 import { UsagePanel } from '../workstation/UsagePanel';
 import { AboutPanel } from '../workstation/AboutPanel';
-import { RestoreNotice } from '../workstation/RestoreNotice';
+import { RestoreNotice, useRestoreFailure } from '../workstation/RestoreNotice';
+import { NoticeSlot } from '../workstation/NoticeSlot';
+import { createErrorText, openErrorText, runtimeErrorText, sessionErrorText } from '../workstation/errorCopy';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
 import { PresenceIndicator, ThinkingMark, PRESENCE_LABELS } from '../workstation/PresenceIndicator';
-import { ErrorText, checkShortLabel } from '../workstation/logParts';
+import { ErrorText } from '../workstation/logParts';
 import { SendKey } from '../workstation/SendKey';
 import { Engram, GearDial, OpenSwitch, PencilRing } from '../workstation/TitleStrip';
 import { Stamp } from '../workstation/Stamp';
@@ -82,6 +91,8 @@ import '../memory-space/MemorySpace.css';
 import {
   ProviderControls,
   resolveThinkingValue,
+  thinkingOptionLabel,
+  type ModelAlert,
   type ModelCatalogEntry,
   type ModelDiscoveryStatus,
   type ProviderMetadata,
@@ -105,6 +116,12 @@ const WORLDLINE_ERROR_HINTS: Record<string, string> = {
   connection_closed: '跃迁途中和本地服务断开了，请等连接恢复后再试。',
   session_rejected: '当前对话还没有连上模型，请先在「连接」里检查后再试。',
 };
+const AUDIO_INFO_REASONS = new Set(['action_only', 'tts_absent']);
+/** What an empty conversation says once the line is up (audit 4.2 #3): SG plainly, β as the line's operator would. */
+const EMPTY_INVITE = {
+  steins_gate: { head: '要聊点什么？', line: '随时开口就行。' },
+  beta: { head: '链路已接通', line: '随时可以开始。' },
+} as const;
 
 interface WorkstationProps {
   worldline: 'steins_gate' | 'beta';
@@ -145,6 +162,40 @@ function activityOperationLabel(activeTool: string | null | undefined): string |
   if (activeTool === 'web_search') return '正在搜索网页';
   return null;
 }
+
+function readStoredThinking(providerId: string, modelId: string): string | null {
+  if (!providerId || !modelId) return null;
+  try {
+    return localStorage.getItem(`amadeus_pc_reasoning_effort_${providerId}_${modelId}`);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredThinking(providerId: string, modelId: string, value: string | null): void {
+  if (!providerId || !modelId) return;
+  try {
+    const key = `amadeus_pc_reasoning_effort_${providerId}_${modelId}`;
+    if (value) {
+      localStorage.setItem('amadeus_pc_reasoning_effort', value);
+      localStorage.setItem(key, value);
+    } else {
+      localStorage.removeItem('amadeus_pc_reasoning_effort');
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // LocalStorage may be blocked; session state still tracks the applied value.
+  }
+}
+
+function buildProviderFallbackModels(provider: ProviderMetadata | undefined): ModelCatalogEntry[] {
+  if (provider?.catalog?.length) return [...provider.catalog];
+  if (provider?.default_model_capability) return [provider.default_model_capability];
+  return [];
+}
+
+// Memory sessions opened in this run of the app. Kept outside the workstation, which is mounted afresh after a re-login.
+const memorySeenThisRun = new Set<string>();
 
 export const Workstation: React.FC<WorkstationProps> = ({
   worldline,
@@ -189,50 +240,41 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [menuMounted, setMenuMounted] = useState(false);
   if (isSettingsOpen && !menuMounted) setMenuMounted(true);
   const [isMemoryOpen, setIsMemoryOpen] = useState(false);
-  const [memoryClosing, setMemoryClosing] = useState(false);
   const memoryControlRef = useRef<MemorySpaceControl | null>(null);
   const [memoryLink, setMemoryLink] = useState<MemoryLink | null>(null);
-  // The chat mark that opened the memory space gets focus back once the transcript is no longer inert.
+  // Where focus goes back once the transcript and header are live again: the chat mark that opened the memory
+  // space, or '' for the header key. null while nothing is waiting.
   const memoryOriginRef = useRef<string | null>(null);
-  const openMemoryFromMark = (request: MemoryOpenRequest) => {
-    if (relocating) return;
-    memoryOriginRef.current = request.origin;
-    setMemoryLink({ select: request.select, mark: request.mark, hintAt: request.hintAt });
+  // Each opening is its own visit; a session seen before in this run gets the short return entrance (v0.1.1 §3.2).
+  const [memoryVisit, setMemoryVisit] = useState({ n: 0, revisit: false });
+  const openMemory = (origin: string, link: MemoryLink | null) => {
+    memoryOriginRef.current = origin;
+    setMemoryLink(link);
+    const revisit = memorySeenThisRun.has(sessionId);
+    memorySeenThisRun.add(sessionId);
+    setMemoryVisit((visit) => ({ n: visit.n + 1, revisit }));
+    // One page at a time: the system page gives way to the memory page.
     setIsSettingsOpen(false);
     setIsMemoryOpen(true);
   };
+  const openMemoryFromMark = (request: MemoryOpenRequest) => {
+    if (relocating) return;
+    openMemory(request.origin, { select: request.select, mark: request.mark, hintAt: request.hintAt });
+  };
   useEffect(() => {
-    if (isMemoryOpen || !memoryOriginRef.current) return;
+    if (isMemoryOpen || memoryOriginRef.current === null) return;
     const origin = memoryOriginRef.current;
     memoryOriginRef.current = null;
-    const mark = document.querySelector<HTMLElement>(`[data-memory-mark="${CSS.escape(origin)}"]`);
+    const mark = origin ? document.querySelector<HTMLElement>(`[data-memory-mark="${CSS.escape(origin)}"]`) : null;
     (mark ?? document.querySelector<HTMLElement>('.ws2 button[aria-label="MEMORY"]'))?.focus({ preventScroll: true });
   }, [isMemoryOpen]);
-  const closeMemory = () => {
-    const done = () => {
-      setIsMemoryOpen(false);
-      setMemoryClosing(false);
-      if (!memoryOriginRef.current) {
-        document.querySelector<HTMLButtonElement>('.ws2 button[aria-label="MEMORY"]')?.focus({ preventScroll: true });
-      }
-    };
-    if (reducedMotion) { done(); return; }
-    setMemoryClosing(true);
-    window.setTimeout(done, 150);
-  };
+  // Closing hands the page back at once; the sheet plays its exit on top, inert, and unmounts when it ends.
+  const closeMemory = () => setIsMemoryOpen(false);
+  const memoryPresence = useExitPresence(isMemoryOpen ? memoryVisit : null, reducedMotion, { keepOnReduced: true });
   const [inputText, setInputText] = useState('');
+  const inputTextRef = useRef(inputText);
+  inputTextRef.current = inputText;
   const messageTooLong = isUserMessageTooLong(inputText);
-  // Publish the matching draft before the target theme can paint.
-  const draftsByWorldlineRef = useRef<Partial<Record<string, string>>>({});
-  const draftWorldlineRef = useRef(worldline);
-  useLayoutEffect(() => {
-    const previous = draftWorldlineRef.current;
-    if (previous === worldline) return;
-    draftsByWorldlineRef.current[previous] = inputText;
-    setInputText(draftsByWorldlineRef.current[worldline] ?? '');
-    draftWorldlineRef.current = worldline;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [worldline]);
   const [apiKey, setApiKey] = useState('');
   const [webSearchApiKey, setWebSearchApiKey] = useState('');
   const [webSearchConfigured, setWebSearchConfigured] = useState(false);
@@ -245,9 +287,14 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [credentialChecked, setCredentialChecked] = useState(false);
   const [credentialStatus, setCredentialStatus] = useState<CredentialStatus>('checking');
   const [providers, setProviders] = useState<ProviderMetadata[]>([]);
+  const providersRef = useRef(providers);
+  providersRef.current = providers;
   const [providerListFailed, setProviderListFailed] = useState(false);
   const [providerListLoaded, setProviderListLoaded] = useState(false);
-  const [availableModels, setAvailableModels] = useState<ModelCatalogEntry[]>([]);
+  const [availableModelsState, setAvailableModelsState] = useState<{
+    providerId: string;
+    models: ModelCatalogEntry[];
+  }>({ providerId: '', models: [] });
   const modelShelf = useModelShelf();
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsDiscoveryStatus, setModelsDiscoveryStatus] = useState<ModelDiscoveryStatus>('idle');
@@ -261,14 +308,46 @@ export const Workstation: React.FC<WorkstationProps> = ({
       ? assetPackMod.hasAssetPack()
       : Boolean(assetPackMod.packAsset?.('assets/images/kurisu_normal1.png'))
   ) && assetPackRevision >= 0;
-  const [assetPackNotice, setAssetPackNotice] = useState<{ text: string; kind: 'info' | 'error' } | null>(null);
+  const [assetPackError, setAssetPackError] = useState<string | null>(null);
+  const [assetPackInfo, setAssetPackInfo] = useState<{ text: string } | null>(null);
   const [sessionId] = useState(getOrCreateAmadeusSessionId);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const conversationsRef = useRef(conversations);
+  conversationsRef.current = conversations;
   const [conversationListFailed, setConversationListFailed] = useState(false);
   const [conversationListWorldline, setConversationListWorldline] = useState<typeof worldline | null>(null);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const activeConversationIdRef = useRef<string | null>(null);
   activeConversationIdRef.current = activeConversationId;
+  // B04: keep each conversation's unsent draft isolated (including the blank draft per worldline),
+  // publishing the matching draft before paint.
+  const draftScopeKey = `${worldline}:${activeConversationId ?? 'draft'}`;
+  const draftsByScopeRef = useRef<Map<string, string>>(new Map());
+  const draftScopeRef = useRef(draftScopeKey);
+  const materializeDraftFromRef = useRef<string | null>(null);
+  const deletedDraftScopeRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const previous = draftScopeRef.current;
+    if (previous === draftScopeKey) return;
+    draftScopeRef.current = draftScopeKey;
+    if (materializeDraftFromRef.current === previous) {
+      materializeDraftFromRef.current = null;
+      draftsByScopeRef.current.delete(previous);
+      const currentText = inputTextRef.current;
+      if (currentText) draftsByScopeRef.current.set(draftScopeKey, currentText);
+      else draftsByScopeRef.current.delete(draftScopeKey);
+      return;
+    }
+    if (deletedDraftScopeRef.current === previous) {
+      deletedDraftScopeRef.current = null;
+      draftsByScopeRef.current.delete(previous);
+    } else {
+      const previousText = inputTextRef.current;
+      if (previousText) draftsByScopeRef.current.set(previous, previousText);
+      else draftsByScopeRef.current.delete(previous);
+    }
+    setInputText(draftsByScopeRef.current.get(draftScopeKey) ?? '');
+  }, [draftScopeKey]);
   const [replayStatus, setReplayStatus] = useState<ReplayStatus | null>(null);
   const replayAbortRef = useRef<AbortController | null>(null);
   const replayRunIdRef = useRef(0);
@@ -276,7 +355,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [truncateTarget, setTruncateTarget] = useState<TruncateTarget | null>(null);
   const [truncateBusy, setTruncateBusy] = useState(false);
   const [truncateError, setTruncateError] = useState<string | null>(null);
-  const [messageNotice, setMessageNotice] = useState<{ text: string; kind: 'info' | 'error' } | null>(null);
+  const [messageError, setMessageError] = useState<string | null>(null);
+  const [messageInfo, setMessageInfo] = useState<{ text: string } | null>(null);
+  const pushMessageNotice = useCallback((notice: { text: string; kind: 'info' | 'error' }) => {
+    if (notice.kind === 'error') setMessageError(notice.text);
+    else setMessageInfo({ text: notice.text });
+  }, []);
   const hydrateMessageIdsRef = useRef<((rows: ReadonlyArray<HistoryMessageRow>, reconcile?: boolean) => void) | undefined>(undefined);
   const messageHistoryReadRef = useRef(0);
   const messageIdRefreshRef = useRef<{ convId: string; epoch: number; promise: Promise<HistoryMessageRow[] | null> } | null>(null);
@@ -298,8 +382,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [deleteForgetLongTerm, setDeleteForgetLongTerm] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deletedRefreshWorldline, setDeletedRefreshWorldline] = useState<string | null>(null);
-  // Session dialogs commit first; these only keep a closing dialog on screen for its shorter exit.
-  const deleteDialog = useExitPresence(deleteTarget, reducedMotion);
   const transcriptViewportRef = useRef<HTMLDivElement>(null);
   const previousWorldlineRef = useRef(worldline);
   const committedWorldlineRef = useRef(worldline);
@@ -307,7 +389,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const suppressedWorldlineEffectRef = useRef<'steins_gate' | 'beta' | null>(null);
   const latestWorldlineRef = useRef(worldline);
   const conversationRequestRef = useRef(0);
-  const pendingConversationModelRef = useRef<{ model: string; provider: string | null } | null>(null);
   const [pendingConversation, setPendingConversation] = useState<ConversationEntry | null>(null);
   const pendingConversationRef = useRef<ConversationEntry | null>(null);
   const conversationEpochRef = useRef(0);
@@ -323,7 +404,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     pendingConversationRef.current = null;
     setPendingConversation(null);
     setConversationReconnectEpoch(null);
-    pendingConversationModelRef.current = null;
     setConversationBusy(false);
     if (hadTarget && reconnectToSource) setConversationReconnectEpoch(epoch);
     return epoch;
@@ -363,13 +443,20 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [selfName, setSelfName] = useState<string>(() => loadStoredSelfName());
   const [model, setModel] = useState<string>(() =>
     localStorage.getItem('amadeus_pc_model') || 'deepseek-flash');
+  const modelRef = useRef(model);
+  modelRef.current = model;
   const [draftProviderId, setDraftProviderId] = useState<string>(() => {
     try { return localStorage.getItem('amadeus_pc_provider') || 'deepseek'; } catch { return 'deepseek'; }
   });
-  const [reasoningEffort, setReasoningEffort] = useState<string | null>(() => {
-    try { return localStorage.getItem(`amadeus_pc_reasoning_effort_${draftProviderId}_${model}`); } catch { return null; }
-  });
+  const draftProviderIdRef = useRef(draftProviderId);
+  draftProviderIdRef.current = draftProviderId;
+  const [confirmedRuntime, setConfirmedRuntime] = useState<(SessionRuntime & { scope: string }) | null>(null);
+  const confirmedRuntimeRef = useRef(confirmedRuntime);
+  const runtimeRequestSeqRef = useRef(0);
+  const setRuntimeRef = useRef<((patch: SetRuntimeRequest) => Promise<SetRuntimeResult>) | undefined>(undefined);
+  const pinOpsRef = useRef<Map<string, { chain: Promise<void>; committed: boolean; seq: number }>>(new Map());
   const [audioError, setAudioError] = useState<string | null>(null);
+  const [audioInfo, setAudioInfo] = useState<{ code: string } | null>(null);
   const [conversationCreateError, setConversationCreateError] = useState<string | null>(null);
   /** Why opening a history conversation failed: "HTTP <status>" or "network". */
   const [conversationOpenError, setConversationOpenError] = useState<string | null>(null);
@@ -379,6 +466,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
   } | null>(null);
   const [menuSection, setMenuSection] = useState<MenuSection>('worldline');
   const [dataRelocation, setDataRelocation] = useState<DataRelocationState | null>(null);
+  // A restore that failed at startup is read once the login has unlocked the data status, and waits out a relocation.
+  const restoreFailure = useRestoreFailure(!locked && !dataRelocation);
   const relocating = Boolean(dataRelocation);
   const markDataRelocating = useCallback((path?: string) => {
     setDataRelocation((cur) => {
@@ -401,7 +490,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [shiftConfirm, setShiftConfirm] = useState<'steins_gate' | 'beta' | null>(null);
   // The plug at the end of the header is reached for out of curiosity too: it asks before it lets go.
   const [unplugAsk, setUnplugAsk] = useState(false);
-  const [pendingModel, setPendingModel] = useState<string | null>(null);
+  const [nextTurnNotice, setNextTurnNotice] = useState<string | null>(null);
   const wsRootRef = useRef<HTMLDivElement>(null);
   // Tips and menus portal into the root so they carry the worldline palette (state, so portals re-render once it exists).
   const [overlayRoot, setOverlayRoot] = useState<HTMLDivElement | null>(null);
@@ -410,6 +499,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     setOverlayRoot(el);
   }, []);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const sendKeyPressRef = useRef<{ mode: 'send' | 'stop'; source: 'pointer' | 'mouse' | 'key' } | null>(null);
   /** Where the sent text sat in the composer, so the new line can rise from there into the transcript. */
   const sendOriginRef = useRef<{ x: number; y: number } | null>(null);
   const speakingQueueRef = useRef<number[]>([]);
@@ -513,6 +603,37 @@ export const Workstation: React.FC<WorkstationProps> = ({
     };
     window.setTimeout(attempt, 100);
   }, [openMenu]);
+  /** Lands on 02 连接 at one connection, found by its provider ID (two connections can share a name): a
+   *  connected one unfolds with focus on its key action (「填写」/「更换」) or on the row itself; a built-in service
+   *  without its key is listed under 添加, so its entry opens the connect window at the key field. */
+  const openConnectionRow = useCallback((providerId: string, focus: 'key' | 'row') => {
+    openMenu('connections');
+    const byId = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector))
+      .find((el) => el.dataset.providerId === providerId);
+    let tries = 0;
+    const attempt = () => {
+      const row = byId('.ws2-cx-row');
+      const main = row?.querySelector<HTMLButtonElement>('.main');
+      const entry = row ? undefined : byId('.ws2-cx-entry');
+      if (entry instanceof HTMLButtonElement) {
+        entry.click();
+        return;
+      }
+      if (!row || !main) {
+        if (++tries < 20) window.setTimeout(attempt, 100);
+        return;
+      }
+      // The unfolding is committed before focus moves: until then the detail is inert and the browser will not focus in.
+      if (main.getAttribute('aria-expanded') !== 'true') flushSync(() => main.click());
+      const keyAction = Array.from(row.querySelectorAll<HTMLButtonElement>('.detail button'))
+        .find((button) => button.textContent === '填写' || button.textContent === '更换');
+      const el = focus === 'key' && keyAction ? keyAction : main;
+      el.focus({ preventScroll: true });
+      const body = el.closest<HTMLElement>('.ws2-sys-body');
+      if (body) body.scrollTop += el.getBoundingClientRect().top - body.getBoundingClientRect().top - body.clientHeight / 2;
+    };
+    window.setTimeout(attempt, 100);
+  }, [openMenu]);
   // Chat verification results are local and keyed by provider + model + config version.
   const [chatChecks, setChatChecks] = useState<Record<string, ChatCheckState>>({});
   const [configVersions, setConfigVersions] = useState<Record<string, number>>({});
@@ -579,6 +700,16 @@ export const Workstation: React.FC<WorkstationProps> = ({
   useEffect(() => {
     try { localStorage.setItem('amadeus_pc_history_collapsed', String(isHistoryCollapsed)); } catch {}
   }, [isHistoryCollapsed]);
+  // The open list's own width, remembered on this machine; folding into the rail leaves it as it was.
+  const [sideWidth, setSideWidth] = useState(loadSideWidth);
+  const [sideResizing, setSideResizing] = useState(false);
+  // A width the grip settles on (double-click, release, keys) eases there; cleared when the column's move ends.
+  const [sideEasing, setSideEasing] = useState(false);
+  const settleSideWidth = useCallback((width: number, ease: boolean) => {
+    setSideWidth(width);
+    if (ease) setSideEasing(true);
+    try { localStorage.setItem(SIDE_WIDTH_KEY, String(width)); } catch {}
+  }, []);
 
   const TTS_DEBUG_ENABLED = (() => {
     try { return localStorage.getItem('amadeus_pc_debug_tts') === 'true'; } catch { return false; }
@@ -605,27 +736,25 @@ export const Workstation: React.FC<WorkstationProps> = ({
     };
   }, [locked, worldline, enableBgm, assetPackRevision]);
 
-  // Auto-clear audio / session surface errors after 5s (independent channels).
+  // B07: info/success toasts live in their own ephemeral slots (4s auto-dismiss); persistent error
+  // toasts stay untouched until manually closed and are never overwritten by info notices.
   useEffect(() => {
-    if (audioError) {
-      const timer = window.setTimeout(() => setAudioError(null), 5000);
-      return () => window.clearTimeout(timer);
-    }
-  }, [audioError]);
+    if (!audioInfo) return;
+    const timer = window.setTimeout(() => setAudioInfo(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [audioInfo]);
 
   useEffect(() => {
-    if (assetPackNotice) {
-      const timer = window.setTimeout(() => setAssetPackNotice(null), 5000);
-      return () => window.clearTimeout(timer);
-    }
-  }, [assetPackNotice]);
+    if (!assetPackInfo) return;
+    const timer = window.setTimeout(() => setAssetPackInfo(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [assetPackInfo]);
 
   useEffect(() => {
-    if (messageNotice) {
-      const timer = window.setTimeout(() => setMessageNotice(null), 5000);
-      return () => window.clearTimeout(timer);
-    }
-  }, [messageNotice]);
+    if (!messageInfo) return;
+    const timer = window.setTimeout(() => setMessageInfo(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [messageInfo]);
 
   const stopReplay = useCallback((stopPlayer = true) => {
     replayRunIdRef.current += 1;
@@ -637,14 +766,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   }, []);
 
   useEffect(() => () => { stopReplay(); }, [stopReplay]);
-
-  useEffect(() => {
-    // A failed worldline jump stays until dismissed or the next jump; it is easy to miss behind the shift overlay.
-    if (sessionError && sessionError.kind !== 'worldline') {
-      const timer = window.setTimeout(() => setSessionError(null), 5000);
-      return () => window.clearTimeout(timer);
-    }
-  }, [sessionError]);
 
   latestWorldlineRef.current = worldline;
 
@@ -659,7 +780,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
       if (!response.ok) throw new Error(`conversation query failed: ${response.status}`);
       const rows = await response.json() as ConversationSummary[];
       if (
-        requestId !== conversationRequestRef.current
+        !workstationMountedRef.current
+        || requestId !== conversationRequestRef.current
         || requestedWorldline !== latestWorldlineRef.current
       ) return [];
       setConversations(rows);
@@ -668,12 +790,37 @@ export const Workstation: React.FC<WorkstationProps> = ({
       setDeletedRefreshWorldline(null);
       return rows;
     } catch (error) {
-      if (requestId === conversationRequestRef.current && requestedWorldline === latestWorldlineRef.current) {
+      if (
+        workstationMountedRef.current
+        && requestId === conversationRequestRef.current
+        && requestedWorldline === latestWorldlineRef.current
+      ) {
         setConversationListFailed(true);
       }
       throw error;
     }
   }, [sessionId, worldline]);
+
+  const workstationMountedRef = useRef(true);
+  const conversationRefreshTimersRef = useRef<Set<number>>(new Set());
+  useEffect(() => {
+    workstationMountedRef.current = true;
+    const timers = conversationRefreshTimersRef.current;
+    return () => {
+      workstationMountedRef.current = false;
+      timers.forEach((id) => window.clearTimeout(id));
+      timers.clear();
+    };
+  }, []);
+  const scheduleConversationRefresh = useCallback(() => {
+    if (!workstationMountedRef.current) return;
+    const id = window.setTimeout(() => {
+      conversationRefreshTimersRef.current.delete(id);
+      if (!workstationMountedRef.current) return;
+      void loadConversations().catch(() => undefined);
+    }, 250);
+    conversationRefreshTimersRef.current.add(id);
+  }, [loadConversations]);
 
   const providersRequestEpochRef = useRef(0);
   const loadProviders = useCallback(async () => {
@@ -786,6 +933,112 @@ export const Workstation: React.FC<WorkstationProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, draftProviderId, providers]);
 
+  const activeConversation = conversations.find((row) => row.id === activeConversationId);
+  const activeConversationRef = useRef(activeConversation);
+  activeConversationRef.current = activeConversation;
+  const conversationNos = useMemo(() => conversationNumbers(conversations), [conversations]);
+  const activeConversationNo = activeConversation ? conversationNos.get(activeConversation.id) : undefined;
+  const numberOf = (id: string) => { const n = conversationNos.get(id); return n ? conversationNo(n) : undefined; };
+  const runtimeScope = `${worldline}:${activeConversationId ?? 'draft'}`;
+  const liveRuntime = confirmedRuntime?.scope === runtimeScope ? confirmedRuntime : null;
+  const activeProviderId = liveRuntime?.providerId || activeConversation?.provider_id || draftProviderId;
+  const activeProviderIdRef = useRef(activeProviderId);
+  activeProviderIdRef.current = activeProviderId;
+  const activeProvider = providers.find((provider) => provider.id === activeProviderId);
+  const activeModelId = liveRuntime?.model || activeConversation?.model_id || model;
+  const activeModelIdRef = useRef(activeModelId);
+  activeModelIdRef.current = activeModelId;
+  /** Q21: HUD label follows the active conversation's immutable mode; drafts inherit the
+   *  settings default (the mode a materialized draft receives). Unknown/missing → okabe. */
+  const activeIdentityMode = normalizeIdentityMode(
+    activeConversation ? activeConversation.identity_mode : defaultIdentityMode,
+  );
+  /** S4-DS speaker contract: OKABE or configured self name only — never USER ID / user. */
+  const userHudLabel = activeIdentityMode === 'self'
+    ? (selfName.trim() ? selfName.trim() : '——')
+    : 'OKABE';
+  const credentialConfigured = Boolean(
+    activeProvider && (!activeProvider.credential_required || activeProvider.configured)
+  );
+  const availableModels = useMemo(() => {
+    const base = activeProvider?.model_discovery && availableModelsState.providerId === activeProviderId
+      ? availableModelsState.models
+      : buildProviderFallbackModels(activeProvider);
+    if (!activeModelId || base.some((row) => row.id === activeModelId)) return base;
+    const fromDiscovery = Boolean(activeProvider?.model_discovery)
+      && availableModelsState.providerId === activeProviderId
+      && modelsDiscoveryStatus !== 'idle'
+      && modelsDiscoveryStatus !== 'credential_missing'
+      && modelsDiscoveryStatus !== 'failed';
+    const userCustom = activeProviderId === 'custom' || activeProviderId.startsWith('custom:');
+    const providerEnabled = activeProvider?.enabled !== false;
+    const allowUnverified = !fromDiscovery && userCustom && providerEnabled;
+    return [
+      ...base,
+      {
+        id: activeModelId,
+        ...(fromDiscovery ? { request_id: activeModelId } : {}),
+        display_name: activeModelId,
+        lifecycle: allowUnverified ? ('unverified' as const) : ('unavailable' as const),
+        // Disabled custom connections must never appear selectable.
+        callable: allowUnverified,
+        source: 'dynamic' as const,
+        thinking_control: null,
+      },
+    ];
+  }, [
+    availableModelsState,
+    activeProviderId,
+    activeProvider,
+    activeModelId,
+    modelsDiscoveryStatus,
+  ]);
+  const activeModelCapability = availableModels.find(
+    (row) => row.id === activeModelId,
+  ) || (
+    activeProvider?.default_model_capability?.id === activeModelId
+      ? activeProvider.default_model_capability
+      : null
+  );
+  const storedReasoningEffort = readStoredThinking(activeProviderId, activeModelId);
+  const reasoningEffort = liveRuntime
+    ? liveRuntime.reasoningEffort
+    : resolveThinkingValue(activeModelCapability?.thinking_control, storedReasoningEffort, storedReasoningEffort);
+
+  const getAuthRuntime = useCallback(() => {
+    const providerId = activeProviderIdRef.current;
+    const modelId = activeModelIdRef.current;
+    const scope = `${latestWorldlineRef.current}:${activeConversationIdRef.current ?? 'draft'}`;
+    const runtime = confirmedRuntimeRef.current;
+    const reasoningEffort = runtime?.scope === scope && runtime.model === modelId && runtime.providerId === providerId
+      ? runtime.reasoningEffort : readStoredThinking(providerId, modelId);
+    return { providerId, model: modelId, reasoningEffort };
+  }, []);
+
+  const commitRuntime = (runtime: SessionRuntime, scopeWorldline: typeof worldline, conversationId: string | null) => {
+    const { providerId, model, reasoningEffort } = runtime;
+    modelWasStoredRef.current = true;
+    storedPairCheckedRef.current = true;
+    const confirmed = { providerId, model, reasoningEffort, scope: `${scopeWorldline}:${conversationId ?? 'draft'}` };
+    confirmedRuntimeRef.current = confirmed;
+    setConfirmedRuntime(confirmed);
+    draftProviderIdRef.current = providerId;
+    modelRef.current = model;
+    activeProviderIdRef.current = providerId;
+    activeModelIdRef.current = model;
+    setDraftProviderId(providerId);
+    setModel(model);
+    try {
+      localStorage.setItem('amadeus_pc_model', model);
+      localStorage.setItem('amadeus_pc_provider', providerId);
+    } catch {}
+    if (conversationId) {
+      conversationRequestRef.current += 1;
+      setConversations(current => current.map(row => row.id === conversationId
+        ? { ...row, provider_id: providerId, model_id: model } : row));
+    }
+  };
+
   const acceptConversationEntry = ({ conversationId, worldline: confirmedWorldline, requestEpoch }: {
     conversationId?: string | null; worldline?: 'steins_gate' | 'beta'; requestEpoch?: number;
   }) => {
@@ -794,6 +1047,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     if (target.requestEpoch !== requestEpoch || conversationEpochRef.current !== requestEpoch
       || target.conversationId !== conversationId || target.worldline !== latestWorldlineRef.current
       || (confirmedWorldline !== undefined && target.worldline !== confirmedWorldline)) return false;
+    runtimeRequestSeqRef.current += 1;
+    setNextTurnNotice(null);
     activeConversationIdRef.current = target.conversationId;
     setActiveConversationId(target.conversationId);
     setConversations(current => {
@@ -801,12 +1056,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
         ? current : [target.conversation, ...current];
       return rows.map(row => ({ ...row, is_selected: row.id === target.conversationId }));
     });
-    setModel(target.model);
-    setDraftProviderId(target.providerId);
-    try {
-      localStorage.setItem('amadeus_pc_model', target.model);
-      localStorage.setItem('amadeus_pc_provider', target.providerId);
-    } catch {}
     pendingConversationRef.current = null;
     setPendingConversation(null);
     setConversationReconnectEpoch(null);
@@ -835,6 +1084,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     cancelTurn,
     sendDebugTts,
     updateConfig,
+    setRuntime,
     reconnect,
     retry,
     reconnectStopReason,
@@ -855,13 +1105,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
     selfName,
     enableTts,
     sovitsUrl,
-    providerId: (
-      activeConversationId
-        ? conversations.find((row) => row.id === activeConversationId)?.provider_id
-        : null
-    ) || draftProviderId,
-    model,
+    providerId: activeProviderId,
+    model: activeModelId,
     reasoningEffort,
+    getAuthRuntime,
     onAudioChunk: (sentenceId, base64Data) => {
       // Chunks play in arrival order; the head of this queue is the sentence being heard.
       speakingQueueRef.current.push(sentenceId);
@@ -874,12 +1121,20 @@ export const Workstation: React.FC<WorkstationProps> = ({
     onAudioDegraded: (reason: string) => {
       // Read-aloud being off is a known state, not a per-reply event.
       if (reason === 'user_disabled') return;
-      setAudioError(reason);
+      if (AUDIO_INFO_REASONS.has(reason)) setAudioInfo({ code: reason });
+      else setAudioError(reason);
     },
     onTurnStarted: (conversationId) => {
       stopReplay(false);
       audioPlayer.stopAll();
       if (conversationId) {
+        if (!activeConversationIdRef.current) {
+          materializeDraftFromRef.current = `${latestWorldlineRef.current}:draft`;
+          const runtime = confirmedRuntimeRef.current;
+          if (runtime?.scope === materializeDraftFromRef.current) {
+            commitRuntime(runtime, latestWorldlineRef.current, conversationId);
+          }
+        }
         activeConversationIdRef.current = conversationId;
         // Materializing this draft continues the same local send, unlike a history switch.
         setLocalSend(current => current?.scope === presentationScope
@@ -889,37 +1144,47 @@ export const Workstation: React.FC<WorkstationProps> = ({
           ...row,
           is_selected: row.id === conversationId,
         })));
-        pendingConversationModelRef.current = null;
-        window.setTimeout(() => { void loadConversations().catch(() => undefined); }, 250);
+        scheduleConversationRefresh();
       }
     },
-    onSessionReady: ({ conversationId, conversationMode, worldline: readyWorldline, requestEpoch }) => {
+    onSessionReady: ({ conversationId, conversationMode, worldline: readyWorldline, requestEpoch, runtime }) => {
       const target = pendingConversationRef.current;
       if (target && (target.worldline !== readyWorldline || conversationMode !== 'history')) return false;
-      return acceptConversationEntry({ conversationId, worldline: readyWorldline, requestEpoch });
+      if (!acceptConversationEntry({ conversationId, worldline: readyWorldline, requestEpoch })) return false;
+      if (target && !runtime) {
+        runtime = { providerId: target.providerId, model: target.model,
+          reasoningEffort: readStoredThinking(target.providerId, target.model) };
+      }
+      if (runtime) {
+        const wl = readyWorldline ?? latestWorldlineRef.current;
+        const id = conversationId === undefined ? activeConversationIdRef.current : conversationId;
+        activeConversationIdRef.current = id;
+        setActiveConversationId(id);
+        commitRuntime(runtime, wl, id);
+      }
+      return true;
     },
-    onConversationSwitched: ({ conversationId, worldline: switchedWorldline, requestEpoch }) => {
+    onConversationSwitched: ({
+      conversationId,
+      worldline: switchedWorldline,
+      requestEpoch,
+      reasoningEffort: switchedEffort,
+      runtime,
+    }) => {
       const target = pendingConversationRef.current;
-      if (target) return acceptConversationEntry({ conversationId, worldline: switchedWorldline, requestEpoch });
-      if (requestEpoch !== undefined) return false;
-      setConversationBusy(false);
+      if (!acceptConversationEntry({ conversationId, worldline: switchedWorldline, requestEpoch })) return false;
       activeConversationIdRef.current = conversationId;
       setActiveConversationId(conversationId);
-      setConversations((current) => current.map((row) => ({
-        ...row,
-        is_selected: row.id === conversationId,
-      })));
-      const pending = pendingConversationModelRef.current;
-      if (pending) {
-        setModel(pending.model);
-        try { localStorage.setItem('amadeus_pc_model', pending.model); } catch {}
-        // Stored model and provider must move together, or the next draft pairs this model with another provider.
-        if (pending.provider) {
-          setDraftProviderId(pending.provider);
-          try { localStorage.setItem('amadeus_pc_provider', pending.provider); } catch {}
-        }
-      }
-      pendingConversationModelRef.current = null;
+      setConversationBusy(false);
+      setNextTurnNotice(null);
+      const row = conversationsRef.current.find((row) => row.id === conversationId);
+      const providerId = target?.providerId || row?.provider_id || draftProviderIdRef.current;
+      const model = target?.model || row?.model_id || modelRef.current;
+      commitRuntime(runtime ?? {
+        providerId, model,
+        reasoningEffort: switchedEffort === undefined ? readStoredThinking(providerId, model) : switchedEffort,
+      }, switchedWorldline ?? latestWorldlineRef.current, conversationId);
+      return true;
     },
     onConversationSwitchError: ({ code, requestEpoch, conversationId, phase }) => {
       const target = pendingConversationRef.current;
@@ -942,26 +1207,77 @@ export const Workstation: React.FC<WorkstationProps> = ({
         return true;
       }
       if (requestEpoch !== undefined) return false;
-      pendingConversationModelRef.current = null;
       setConversationBusy(false);
       // Do not use the TTS toast channel for session lifecycle failures.
       setSessionError({ kind: 'session', code });
     },
-    onWorldlineSwitched: ({ worldline: switchedWorldline, requestId }) => {
+    onWorldlineSwitched: ({
+      worldline: switchedWorldline,
+      requestId,
+      providerId: switchedProviderId,
+      model: switchedModel,
+      reasoningEffort: switchedEffort,
+    }) => {
+      runtimeRequestSeqRef.current += 1;
+      const targetProvider = switchedProviderId || draftProviderIdRef.current;
+      const targetModel = switchedModel || modelRef.current;
+      commitRuntime({
+        providerId: targetProvider, model: targetModel,
+        reasoningEffort: switchedEffort === undefined ? readStoredThinking(targetProvider, targetModel) : switchedEffort,
+      }, switchedWorldline, null);
       const run = shiftRef.current;
-      if (run) {
-        if (requestId) run.accept(requestId, switchedWorldline, 'success');
-        return;
+      if (!run) {
+        setNextTurnNotice(null);
+        committedWorldlineRef.current = switchedWorldline;
+        pendingWorldlineRollbackRef.current = null;
+        setConversationBusy(false);
+        activeConversationIdRef.current = null;
+        activeProviderIdRef.current = targetProvider;
+        activeModelIdRef.current = targetModel;
+        setActiveConversationId(null);
+        setConversations((current) => current.map((row) => ({
+          ...row,
+          is_selected: false,
+        })));
       }
-      committedWorldlineRef.current = switchedWorldline;
-      pendingWorldlineRollbackRef.current = null;
-      setConversationBusy(false);
-      setActiveConversationId(null);
-      pendingConversationModelRef.current = null;
-      setConversations((current) => current.map((row) => ({
-        ...row,
-        is_selected: false,
-      })));
+      const storedTargetEffort = readStoredThinking(targetProvider, targetModel);
+      if (storedTargetEffort !== null && switchedEffort !== undefined) {
+        const targetProviderRow = providersRef.current.find((row) => row.id === targetProvider);
+        const targetCap = targetProviderRow?.catalog?.find((row) => row.id === targetModel)
+          ?? (targetProviderRow?.default_model_capability?.id === targetModel
+            ? targetProviderRow.default_model_capability
+            : null);
+        const desiredEffort = targetCap
+          ? resolveThinkingValue(targetCap.thinking_control, storedTargetEffort, storedTargetEffort)
+          : storedTargetEffort;
+        if (desiredEffort !== switchedEffort) {
+          void setRuntimeRef.current?.({
+            worldline: switchedWorldline,
+            conversationId: null,
+            reasoningEffort: desiredEffort,
+          }).then((res) => {
+            if (
+              !res?.ok
+              || !workstationMountedRef.current
+              || pendingConversationRef.current !== null
+              || res.providerId !== targetProvider
+              || res.model !== targetModel
+            ) return;
+            const activeShift = shiftRef.current;
+            const sameTargetDraft = activeShift
+              ? activeShift.to === switchedWorldline
+              : (
+                  activeConversationIdRef.current === null
+                  && latestWorldlineRef.current === switchedWorldline
+                  && committedWorldlineRef.current === switchedWorldline
+                );
+            if (!sameTargetDraft) return;
+            commitRuntime(res, switchedWorldline, null);
+            writeStoredThinking(res.providerId, res.model, res.reasoningEffort);
+          });
+        }
+      }
+      if (run && requestId) run.accept(requestId, switchedWorldline, 'success');
     },
     onWorldlineSwitchError: ({ worldline: targetWorldline, requestId, code }) => {
       const run = shiftRef.current;
@@ -984,7 +1300,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       setLocalSend(null);
       const conversationId = activeConversationIdRef.current;
       if (conversationId) refreshMessageIds(conversationId, reconcileHistory);
-      window.setTimeout(() => { void loadConversations().catch(() => undefined); }, 250);
+      scheduleConversationRefresh();
     },
     onTurnHistorySaved: refreshMessageIds,
     onBackgroundHistorySaved: (conversationId) => {
@@ -992,42 +1308,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
       void loadConversations().catch(() => undefined);
     },
     onLocalSend: (id) => setLocalSend({ id, scope: presentationScope }),
-    onConfigApplied: ({ reasoningEffort: appliedEffort }) => {
-      if (appliedEffort === undefined) return;
-      setReasoningEffort(appliedEffort);
-      // Resolve provider/model from the same sources as the hook params (these
-      // locals are declared after this call site).
-      const scopedProviderId = (
-        activeConversationId
-          ? conversations.find((row) => row.id === activeConversationId)?.provider_id
-          : null
-      ) || draftProviderId;
-      const scopedModelId = (
-        activeConversationId
-          ? conversations.find((row) => row.id === activeConversationId)?.model_id
-          : null
-      ) || model;
-      try {
-        if (appliedEffort) {
-          localStorage.setItem('amadeus_pc_reasoning_effort', appliedEffort);
-          localStorage.setItem(
-            `amadeus_pc_reasoning_effort_${scopedProviderId}_${scopedModelId}`,
-            appliedEffort,
-          );
-        } else {
-          localStorage.removeItem('amadeus_pc_reasoning_effort');
-          localStorage.removeItem(
-            `amadeus_pc_reasoning_effort_${scopedProviderId}_${scopedModelId}`,
-          );
-        }
-      } catch {
-        // LocalStorage may be blocked; session state still tracks the applied value.
-      }
-    },
   });
   // isThinking drops at the first sentence; the turn itself (and its lock) lasts until it ends.
   // Test doubles that only report isThinking still lock through it.
   hydrateMessageIdsRef.current = hydrateMessageIds;
+  setRuntimeRef.current = setRuntime;
   const turnActive = Boolean(isTurnActive || isThinking);
 
   // Check the service when read-aloud is enabled without changing the user's saved choice.
@@ -1073,7 +1358,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     audioPlayer.stopAll();
     setConversationBusy(true);
     setActiveConversationId(null);
-    pendingConversationModelRef.current = null;
     if (!switchWorldline(worldline) && pendingWorldlineRollbackRef.current !== null) {
       pendingWorldlineRollbackRef.current = null;
       suppressedWorldlineEffectRef.current = rollbackWorldline;
@@ -1154,30 +1438,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     return () => { cancelled = true; };
   }, [locked, applyWebSearchSettings]);
 
-  const activeConversation = conversations.find((row) => row.id === activeConversationId);
-  const conversationNos = useMemo(() => conversationNumbers(conversations), [conversations]);
-  const activeConversationNo = activeConversation ? conversationNos.get(activeConversation.id) : undefined;
-  const numberOf = (id: string) => { const n = conversationNos.get(id); return n ? conversationNo(n) : undefined; };
-  const activeProviderId = activeConversation?.provider_id || draftProviderId;
-  const activeProviderIdRef = useRef(activeProviderId);
-  activeProviderIdRef.current = activeProviderId;
-  const activeProvider = providers.find((provider) => provider.id === activeProviderId);
-  const activeModelId = activeConversation?.model_id || model;
-  /** Q21: HUD label follows the active conversation's immutable mode; drafts inherit the
-   *  settings default (the mode a materialized draft receives). Unknown/missing → okabe. */
-  const activeIdentityMode = normalizeIdentityMode(
-    activeConversation ? activeConversation.identity_mode : defaultIdentityMode,
-  );
-  /** S4-DS speaker contract: OKABE or configured self name only — never USER ID / user. */
-  const userHudLabel = activeIdentityMode === 'self'
-    ? (selfName.trim() ? selfName.trim() : '——')
-    : 'OKABE';
-
-
-  const credentialConfigured = Boolean(
-    activeProvider && (!activeProvider.credential_required || activeProvider.configured)
-  );
-
   useEffect(() => {
     if (!credentialChecked || !activeProvider || credentialStatus === 'saving') return;
     setCredentialStatus(
@@ -1186,65 +1446,20 @@ export const Workstation: React.FC<WorkstationProps> = ({
         : 'configured',
     );
   }, [activeProvider, credentialChecked, credentialStatus]);
-  const activeModelCapability = availableModels.find(
-    (row) => row.id === activeModelId,
-  ) || (
-    activeProvider?.default_model_capability?.id === activeModelId
-      ? activeProvider.default_model_capability
-      : null
-  );
-
-  useEffect(() => {
-    const key = `amadeus_pc_reasoning_effort_${activeProviderId}_${activeModelId}`;
-    let scoped: string | null = null;
-    try {
-      scoped = localStorage.getItem(key);
-    } catch {
-      // Fall through to the model-catalog default.
-    }
-    setReasoningEffort(resolveThinkingValue(
-      activeModelCapability?.thinking_control,
-      scoped,
-      reasoningEffort,
-    ));
-  }, [
-    activeModelCapability,
-    activeModelId,
-    activeProviderId,
-  ]);
 
   const loadProviderModels = useCallback(async (
     providerId: string,
     refresh = false,
   ) => {
     const requestEpoch = ++providerModelsRequestEpochRef.current;
-    const provider = providers.find((row) => row.id === providerId);
-    const fallback: ModelCatalogEntry[] = [];
-    if (provider?.catalog?.length) {
-      fallback.push(...provider.catalog);
-    } else if (provider?.default_model_capability) {
-      fallback.push(provider.default_model_capability);
-    }
-    const selectedModel = activeConversation?.model_id || model;
-    if (selectedModel && !fallback.some((row) => row.id === selectedModel)) {
-      const userCustom = providerId === 'custom' || providerId.startsWith('custom:');
-      const providerEnabled = provider?.enabled !== false;
-      fallback.push({
-        id: selectedModel,
-        display_name: selectedModel,
-        lifecycle: userCustom && providerEnabled ? 'unverified' : 'unavailable',
-        // Disabled custom connections must never appear selectable.
-        callable: Boolean(userCustom && providerEnabled),
-        source: 'dynamic',
-        thinking_control: null,
-      });
-    }
+    const provider = providersRef.current.find((row) => row.id === providerId);
+    const fallback = buildProviderFallbackModels(provider);
     if (
       !provider?.model_discovery ||
       (provider.credential_required && !provider.configured)
     ) {
       if (providerModelsRequestEpochRef.current === requestEpoch) {
-        setAvailableModels(fallback);
+        setAvailableModelsState({ providerId, models: fallback });
         setModelsLoading(false);
         setModelsDiscoveryStatus(
           provider?.credential_required && !provider.configured
@@ -1261,7 +1476,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       );
       if (providerModelsRequestEpochRef.current !== requestEpoch) return;
       if (response.status === 409) {
-        setAvailableModels(fallback);
+        setAvailableModelsState({ providerId, models: fallback });
         setModelsDiscoveryStatus('credential_missing');
         return;
       }
@@ -1271,29 +1486,19 @@ export const Workstation: React.FC<WorkstationProps> = ({
         discovery_status?: ModelDiscoveryStatus;
         id_only?: boolean;
       };
+      if (providerModelsRequestEpochRef.current !== requestEpoch) return;
       const catalog = payload.catalog?.length ? [...payload.catalog] : fallback;
-      if (
-        payload.catalog
-        && selectedModel
-        && !catalog.some((row) => row.id === selectedModel)
-      ) {
-        catalog.push({
-          id: selectedModel,
-          request_id: selectedModel,
-          display_name: selectedModel,
-          lifecycle: 'unavailable',
-          callable: false,
-          source: 'dynamic',
-          thinking_control: null,
-        });
-      }
-      setAvailableModels(catalog);
+      setAvailableModelsState({ providerId, models: catalog });
       setModelsDiscoveryStatus(
         payload.id_only ? 'id_only' : (payload.discovery_status || 'live'),
       );
     } catch (error) {
       if (providerModelsRequestEpochRef.current === requestEpoch) {
-        setAvailableModels((current) => (current.length ? current : fallback));
+        setAvailableModelsState((current) => (
+          current.providerId === providerId && current.models.length
+            ? current
+            : { providerId, models: fallback }
+        ));
         setModelsDiscoveryStatus('failed');
         console.warn('Provider model discovery failed:', error);
       }
@@ -1302,11 +1507,23 @@ export const Workstation: React.FC<WorkstationProps> = ({
         setModelsLoading(false);
       }
     }
-  }, [activeConversation?.model_id, model, providers]);
+  }, []);
+
+  // Scalar signature avoids refetches on same-provider model switches or unrelated providers array refreshes (C2a #1/#2).
+  const providerDiscoverySignature = activeProvider
+    ? [
+        activeProvider.id,
+        activeProvider.model_discovery ? '1' : '0',
+        activeProvider.credential_required ? '1' : '0',
+        activeProvider.configured ? '1' : '0',
+        activeProvider.enabled === false ? '0' : '1',
+        activeProvider.configuration_version ?? '',
+      ].join('|')
+    : `${activeProviderId}|missing`;
 
   useEffect(() => {
     if (!locked && !relocating) void loadProviderModels(activeProviderId);
-  }, [locked, relocating, activeProviderId, loadProviderModels]);
+  }, [locked, relocating, activeProviderId, providerDiscoverySignature, loadProviderModels]);
 
   const { isPlaying } = useAudioPlayer();
   // stopAll() drops queued chunks without their onEnded; after a quiet moment the speaking queue is stale.
@@ -1334,6 +1551,22 @@ export const Workstation: React.FC<WorkstationProps> = ({
   // keeping those notices out of the transcript prevents a blank workspace
   // from looking like a failed conversation.
   const needsApiKey = credentialChecked && Boolean(activeProvider) && !credentialConfigured;
+  // The composer row says nothing while things work: only a missing key or a failed last test gets a word by the model.
+  const activeCheck = chatChecks[checkKey(activeProviderId, activeModelId)];
+  const activeProviderName = activeProvider?.display_name || activeProviderId;
+  const modelAlert: ModelAlert | null = needsApiKey
+    ? {
+      label: '填写密钥',
+      description: `「${activeProviderName}」还没有密钥，点这里去「系统 → 02 连接」填写。`,
+      onClick: () => openConnectionRow(activeProviderId, 'key'),
+    }
+    : activeCheck?.status === 'failed'
+      ? {
+        label: '连接异常',
+        description: `刚才的连接测试没通过：${chatCheckMessage(activeCheck.code)}点这里去「系统 → 02 连接」查看。`,
+        onClick: () => openConnectionRow(activeProviderId, 'row'),
+      }
+      : null;
   const presentationMessages = shift && !shift.committed ? shiftSourceMessages.current : messages;
   const visibleMessages = needsApiKey
     ? presentationMessages.filter((message) => !message.systemError || message.conversationEntryError || !/(API\s*Key|未认证|缺失\s*API)/i.test(message.content))
@@ -1508,22 +1741,33 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
   }, [status, credentialConfigured, sfxVolume]);
 
+  const replyRunningRef = useRef(false);
+  const queuedTurnsLengthRef = useRef(0);
+  const relocatingRef = useRef(relocating);
+  relocatingRef.current = relocating;
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputText.trim() || messageTooLong || conversationBusy || conversationReconnectEpoch !== null
-      || sessionState === 'rejected' || sessionState === 'unknown' || providerGone || relocating) return;
+    if (!inputText.trim() || messageTooLong || submitBlocked) return;
     // Draft materialize (no conversation_id) always stamps okabe on the backend.
     // When the settings default is self, pre-create via API so mode is correct.
     // Okabe default keeps the existing draft path (zero regression for most sessions).
     if (!activeConversationId && normalizeIdentityMode(defaultIdentityMode) === 'self') {
+      materializeDraftFromRef.current = `${worldline}:draft`;
       const created = await createConversation('self', { deferPlaybackStop: true });
       if (created.status !== 'created' || !(await created.entered)
-        || created.requestEpoch !== conversationEpochRef.current) return;
+        || created.requestEpoch !== conversationEpochRef.current) {
+        materializeDraftFromRef.current = null;
+        return;
+      }
+      if (replyRunningRef.current || queuedTurnsLengthRef.current > 0 || relocatingRef.current) return;
     }
+    const textToSend = inputTextRef.current.trim();
+    if (!textToSend) return;
     // Only a send that is certain to go out may stop voice or play the cue. voice.stop must
     // still precede chat.send, so the gate is checked first and sendChat runs last.
-    if (canSendChat && !canSendChat(inputText)) return;
-    // Turn text still gates send via turnActive/isSynthesizing. When only leftover
+    if (canSendChat && !canSendChat(textToSend)) return;
+    // Turn text still gates send via submitBlocked (turnActive/isSynthesizing/queued). When only leftover
     // voice is playing, stop the existing playback path then start the new Turn.
     if (isPlaying) {
       audioPlayer.stopAll();
@@ -1539,12 +1783,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
         y: box.top + (parseFloat(cs.paddingTop) || 0) - composer.scrollTop,
       };
     }
-    if (!sendChat(inputText.trim())) return;
+    if (!sendChat(textToSend)) return;
+    draftsByScopeRef.current.delete(`${latestWorldlineRef.current}:${activeConversationIdRef.current ?? 'draft'}`);
     scrollTranscriptToLatest();
     setInputText('');
-    // The composer is disabled while she answers. Hand the keyboard back when she is done, unless focus has been
-    // put somewhere else in the meantime (handComposerFocus gives up then).
     composerHandoffUntil.current = Number.POSITIVE_INFINITY;
+    if (document.activeElement instanceof HTMLElement && document.activeElement !== composerRef.current) {
+      document.activeElement.blur();
+    }
+    composerRef.current?.focus({ preventScroll: true });
   };
 
   const beginConversationEntry = () => {
@@ -1576,7 +1823,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
     setPendingConversation(target);
     // Self first-send preparation leaves playback to handleSend, after confirmation and its send gate.
     if (!options.deferPlaybackStop) audioPlayer.stopAll();
-    target.switchDispatched = switchConversation(conversation.id, history, requestEpoch);
+    target.switchDispatched = switchConversation(
+      conversation.id,
+      history,
+      requestEpoch,
+      readStoredThinking(target.providerId, target.model),
+    );
     if (!target.switchDispatched) setConversationReconnectEpoch(requestEpoch);
     return entered;
   };
@@ -1674,6 +1926,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     if (conversationBusy && !pendingConversationRef.current) return { status: 'failed' };
     const epoch = beginConversationEntry();
     setConversationCreateError(null);
+    // What the toast says when the server answered with a failure; anything else (no answer at all) is the general line.
+    let failure: string | undefined;
     try {
       const active = conversations.find((row) => row.id === activeConversationId);
       const mode = normalizeIdentityMode(identityMode);
@@ -1693,18 +1947,19 @@ export const Workstation: React.FC<WorkstationProps> = ({
         await flagIfRelocating(response);
         const body = await response.json().catch(() => null);
         const code = body?.detail?.code;
-        throw new Error(code === 'model_unavailable'
-          ? '新建对话失败：当前模型不可用，请重新选择模型。'
-          : `新建对话失败（HTTP ${response.status}），请重试。`);
+        // The status and code go to the log; the toast says it in words.
+        console.warn(`Conversation creation failed: HTTP ${response.status}${code ? ` ${code}` : ''}`);
+        failure = createErrorText(code);
+        throw new Error(failure);
       }
       const created = await response.json() as ConversationSummary;
       const entered = enterConversation(created, [], epoch, options);
-      window.setTimeout(() => { void loadConversations().catch(() => undefined); }, 250);
+      scheduleConversationRefresh();
       return { status: 'created', conversation: created, requestEpoch: epoch, entered };
     } catch (error) {
       console.warn('Conversation creation failed:', error);
       if (epoch === conversationEpochRef.current) {
-        setConversationCreateError(error instanceof Error ? error.message : '新建对话失败，请重试。');
+        setConversationCreateError(failure ?? createErrorText());
         setConversationBusy(false);
       }
       return { status: 'failed' };
@@ -1728,90 +1983,120 @@ export const Workstation: React.FC<WorkstationProps> = ({
       throw new Error(`conversation update failed: ${response.status}`);
     }
     const updated = await response.json() as ConversationSummary;
-    // A list query sent before this write would land afterwards with the old provider/model.
-    conversationRequestRef.current += 1;
-    setConversations((current) => current.map((row) => (
-      row.id === updated.id ? { ...row, ...updated } : row
-    )));
+    if (latestWorldlineRef.current === worldline) conversationRequestRef.current += 1;
     return updated;
   };
 
-  const patchActiveConversationRuntime = async (patch: Record<string, unknown>) => {
-    if (!activeConversation || conversationBusy || turnActive || isSynthesizing) return;
-    setConversationBusy(true);
-    try {
-      const updated = await patchConversation(activeConversation, patch);
-      if (!updated) return;
-      setActiveConversationId(updated.id);
-      if (updated.model_id) {
-        setModel(updated.model_id);
-        try { localStorage.setItem('amadeus_pc_model', updated.model_id); } catch {}
+  const applyRuntimeChange = async (
+    kind: 'provider' | 'model' | 'thinking',
+    target: { providerId?: string; model?: string; reasoningEffort?: string | null },
+  ) => {
+    if (relocating || conversationBusy || !setRuntime) return;
+    const originConversationId = activeConversationIdRef.current;
+    const originConversationEpoch = conversationEpochRef.current;
+    const originWorldline = worldline;
+    const originProviderId = activeProviderId;
+    const originModelId = activeModelId;
+    if (kind === 'provider' && (!target.providerId || target.providerId === originProviderId)) return;
+    if (kind === 'model' && (!target.model || target.model === originModelId)) return;
+    if (kind === 'thinking' && (target.reasoningEffort === undefined || target.reasoningEffort === reasoningEffort)) return;
+
+    const providerName = (id: string) => providersRef.current.find((row) => row.id === id)?.display_name || id;
+    const modelName = (providerId: string, modelId: string) => {
+      if (providerId === activeProviderIdRef.current) {
+        const hit = availableModels.find((row) => row.id === modelId);
+        if (hit) return hit.display_name;
       }
-      // The remembered model and provider must move together, or the next draft pairs a model with the wrong provider.
-      if (updated.provider_id) {
-        setDraftProviderId(updated.provider_id);
-        try { localStorage.setItem('amadeus_pc_provider', updated.provider_id); } catch {}
+      const provider = providersRef.current.find((row) => row.id === providerId);
+      return provider?.catalog?.find((row) => row.id === modelId)?.display_name
+        || (provider?.default_model_capability?.id === modelId ? provider.default_model_capability.display_name : modelId);
+    };
+    const fallbackErrorText = () => (
+      kind === 'provider'
+        ? `没能切换到 ${providerName(target.providerId!)}，这段对话仍在使用 ${providerName(activeProviderIdRef.current)}。`
+        : kind === 'model'
+          ? `没能切换到 ${modelName(activeProviderIdRef.current, target.model!)}，这段对话仍在使用 ${modelName(activeProviderIdRef.current, activeModelIdRef.current)}。`
+          : '没能切换思考档，已保留原配置。'
+    );
+    const sameScope = () => (
+      (originConversationId === null || activeConversationIdRef.current === originConversationId)
+      && conversationEpochRef.current === originConversationEpoch
+      && latestWorldlineRef.current === originWorldline
+      && pendingConversationRef.current === null
+      && shiftRef.current === null
+    );
+    const applyNextTurnNotice = (res: Extract<SetRuntimeResult, { ok: true }>) => {
+      if (res.effective === 'next_turn') {
+        if (kind === 'model') {
+          setNextTurnNotice(`下一轮生效：${modelName(res.providerId, res.model)}（本轮仍用原配置）`);
+        } else if (kind === 'thinking') {
+          const thinkingOption = activeModelCapability?.thinking_control?.options.find(
+            (opt) => opt.value === res.reasoningEffort,
+          );
+          const thinkingLabel = thinkingOption ? thinkingOptionLabel(thinkingOption) : res.reasoningEffort ?? '默认';
+          setNextTurnNotice(`下一轮生效：思考 ${thinkingLabel}（本轮仍用原配置）`);
+        } else {
+          setNextTurnNotice(`下一轮生效：${providerName(res.providerId)} · ${modelName(res.providerId, res.model)}（本轮仍用原配置）`);
+        }
+      } else {
+        setNextTurnNotice(null);
       }
-      // Provider/model are authenticated and snapshotted when the socket opens.
-      // Reusing a socket that previously failed authentication leaves it in the
-      // server's unauthenticated state, so reload the durable conversation on a
-      // fresh connection after either runtime setting changes.
-      // The rejected-entry notice described the old settings and no longer applies.
+    };
+    const surfaceRuntimeError = (code: string, message?: string) => {
+      // Codes are said in words (errorCopy.ts); the backend's own message only stands in for a code without them.
+      const currentProvider = providerName(activeProviderIdRef.current);
+      const targetProvider = kind === 'provider' ? providerName(target.providerId!) : currentProvider;
+      const text = runtimeErrorText(code, {
+        kind,
+        target: kind === 'model' ? modelName(activeProviderIdRef.current, target.model!) : targetProvider,
+        targetProvider,
+        currentProvider,
+        currentModel: modelName(activeProviderIdRef.current, activeModelIdRef.current),
+      }, message);
+      if (code === 'runtime_scope_mismatch') return;
+      setModelApplyError(text || fallbackErrorText());
+      if (code === 'missing_credential') openConnectionsAt('key');
+    };
+    const reqSeq = ++runtimeRequestSeqRef.current;
+    setModelApplyError(null);
+    const nextProvider = providersRef.current.find((row) => row.id === target.providerId);
+    const expectedModel = target.model ?? nextProvider?.default_model ?? originModelId;
+    const result = await setRuntime({
+      worldline: originWorldline,
+      conversationId: originConversationId,
+      providerId: target.providerId ?? originProviderId,
+      ...(kind !== 'provider' || target.model ? { model: target.model ?? originModelId } : {}),
+      reasoningEffort: target.reasoningEffort !== undefined
+        ? target.reasoningEffort : readStoredThinking(target.providerId ?? originProviderId, expectedModel),
+    });
+    if (!workstationMountedRef.current || !sameScope()) return;
+
+    if (result.ok) {
+      commitRuntime(result, originWorldline, activeConversationIdRef.current);
+      if (kind === 'thinking' || target.reasoningEffort !== undefined || readStoredThinking(result.providerId, result.model) !== null) {
+        writeStoredThinking(result.providerId, result.model, result.reasoningEffort);
+      }
+    }
+    if (runtimeRequestSeqRef.current !== reqSeq) return;
+    if (result.ok) {
       clearConversationEntryErrors?.();
-      reconnect();
-      const refreshed = await loadProviders().catch(() => null);
-      const provider = (refreshed ?? providers).find((row) => row.id === updated.provider_id);
-      // Keyless connections (local endpoints) are never "configured"; only a missing required key needs the menu.
-      if (provider?.credential_required && !provider.configured) openConnectionsAt('key');
-    } finally {
-      setConversationBusy(false);
+      setModelApplyError(null);
+      applyNextTurnNotice(result);
+    } else {
+      surfaceRuntimeError(result.code, result.message);
     }
   };
 
   const changeProvider = (providerId: string) => {
-    if (!activeConversation) {
-      if (!providerId || providerId === draftProviderId) return;
-      const provider = providers.find((row) => row.id === providerId);
-      const nextModel = provider?.default_model || model;
-      setDraftProviderId(providerId);
-      setModel(nextModel);
-      try {
-        localStorage.setItem('amadeus_pc_provider', providerId);
-        localStorage.setItem('amadeus_pc_model', nextModel);
-      } catch {}
-      window.setTimeout(reconnect, 0);
-      if (provider?.credential_required && !provider.configured) openConnectionsAt('key');
-      return;
-    }
-    const providerName = (id: string) => providers.find((row) => row.id === id)?.display_name || id;
-    const previous = activeConversation.provider_id || draftProviderId;
-    setModelApplyError(null);
-    void patchActiveConversationRuntime({ provider_id: providerId }).catch((error) => {
-      console.warn('Conversation provider update failed:', error);
-      setModelApplyError(`没能切换到 ${providerName(providerId)}，这段对话仍在使用 ${providerName(previous)}。`);
-    });
+    void applyRuntimeChange('provider', { providerId });
   };
 
   const changeModel = (modelId: string) => {
-    if (turnActive || isSynthesizing) {
-      // The running turn keeps the model it started with; the choice applies from the next turn.
-      setPendingModel(modelId === (activeConversation?.model_id || model) ? null : modelId);
-      return;
-    }
-    if (!modelId || modelId === activeConversation?.model_id) return;
-    if (!activeConversation) {
-      if (modelId === model) return;
-      setModel(modelId);
-      try { localStorage.setItem('amadeus_pc_model', modelId); } catch {}
-      window.setTimeout(reconnect, 0);
-      return;
-    }
-    const previous = activeConversation.model_id || model;
-    setModelApplyError(null);
-    void patchActiveConversationRuntime({ model_id: modelId }).catch((error) => {
-      console.warn('Conversation model update failed:', error);
-      setModelApplyError(`没能切换到 ${modelId}，这段对话仍在使用 ${previous}。`);
-    });
+    void applyRuntimeChange('model', { model: modelId });
+  };
+
+  const changeThinking = (value: string) => {
+    void applyRuntimeChange('thinking', { reasoningEffort: value });
   };
 
   /** Put a connection into the chat selector and select it for the draft, as creation used to do unconditionally. */
@@ -1823,6 +2108,16 @@ export const Workstation: React.FC<WorkstationProps> = ({
   ) => {
     // `version` is the one the check started from, so a late pass never admits an edited connection.
     if (!(await writeAdmission(providerId, admission, version))) return;
+    if (!workstationMountedRef.current) return;
+    runtimeRequestSeqRef.current += 1;
+    draftProviderIdRef.current = providerId;
+    modelRef.current = modelId;
+    if (activeConversationIdRef.current === null) {
+      activeProviderIdRef.current = providerId;
+      activeModelIdRef.current = modelId;
+      confirmedRuntimeRef.current = null;
+      setConfirmedRuntime(null);
+    }
     setDraftProviderId(providerId);
     setModel(modelId);
     try {
@@ -1833,29 +2128,71 @@ export const Workstation: React.FC<WorkstationProps> = ({
     reconnect();
   };
 
-  // Apply a model chosen mid-turn once the turn has fully finished.
+  // A next-turn runtime notice belongs to the conversation and worldline it was set in.
+  const nextTurnScopeRef = useRef<{ conversation: string | null; worldline: string }>({ conversation: activeConversationId, worldline });
   useEffect(() => {
-    if (!pendingModel || turnActive || isSynthesizing || conversationBusy) return;
-    const next = pendingModel;
-    setPendingModel(null);
-    changeModel(next);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pendingModel, turnActive, isSynthesizing, conversationBusy]);
-
-  // A pending choice belongs to the conversation it was made in; never carry it across conversations or worldlines.
-  const pendingScopeRef = useRef<{ conversation: string | null; worldline: string }>({ conversation: activeConversationId, worldline });
-  useEffect(() => {
-    const previous = pendingScopeRef.current;
+    const previous = nextTurnScopeRef.current;
     const movedConversation = previous.conversation !== null && previous.conversation !== activeConversationId;
-    if (movedConversation || previous.worldline !== worldline) setPendingModel(null);
-    pendingScopeRef.current = { conversation: activeConversationId, worldline };
+    if (movedConversation || previous.worldline !== worldline) {
+      runtimeRequestSeqRef.current += 1;
+      setNextTurnNotice(null);
+    }
+    nextTurnScopeRef.current = { conversation: activeConversationId, worldline };
   }, [activeConversationId, worldline]);
 
   const toggleConversationPin = (conversation: ConversationSummary) => {
     if (relocating) return;
-    void patchConversation(conversation, { is_pinned: !conversation.is_pinned }).catch((error) => {
-      console.warn('Conversation pin update failed:', error);
+    const id = conversation.id;
+    const targetWorldline = worldline;
+    const currentRow = conversationsRef.current.find((row) => row.id === id) ?? conversation;
+    const nextPinned = !Boolean(currentRow.is_pinned);
+    let entry = pinOpsRef.current.get(id);
+    if (!entry) {
+      entry = { chain: Promise.resolve(), committed: Boolean(currentRow.is_pinned), seq: 0 };
+      pinOpsRef.current.set(id, entry);
+    }
+    const seq = ++entry.seq;
+    const currentEntry = entry;
+
+    setConversations((current) => current.map((row) => (
+      row.id === id ? { ...row, is_pinned: nextPinned } : row
+    )));
+
+    const run = currentEntry.chain.then(async () => {
+      if (!workstationMountedRef.current || latestWorldlineRef.current !== targetWorldline) return;
+      try {
+        const updated = await patchConversation(conversation, { is_pinned: nextPinned });
+        currentEntry.committed = Boolean(updated.is_pinned);
+        if (
+          workstationMountedRef.current
+          && latestWorldlineRef.current === targetWorldline
+          && currentEntry.seq === seq
+        ) {
+          setConversations((current) => current.map((row) => (
+            row.id === id ? { ...row, is_pinned: currentEntry.committed } : row
+          )));
+        }
+      } catch (error) {
+        console.warn('Conversation pin update failed:', error);
+        if (!workstationMountedRef.current || latestWorldlineRef.current !== targetWorldline) return;
+        if (currentEntry.seq === seq) {
+          setConversations((current) => current.map((row) => (
+            row.id === id ? { ...row, is_pinned: currentEntry.committed } : row
+          )));
+          pushMessageNotice({
+            text: nextPinned
+              ? `置顶「${conversation.title}」失败，已恢复原状态，请稍后重试。`
+              : `取消置顶「${conversation.title}」失败，已恢复原状态，请稍后重试。`,
+            kind: 'error',
+          });
+        }
+      }
+    }).finally(() => {
+      if (pinOpsRef.current.get(id) === currentEntry && currentEntry.seq === seq) {
+        pinOpsRef.current.delete(id);
+      }
     });
+    currentEntry.chain = run;
   };
 
   const deleteConversation = (conversation: ConversationSummary) => {
@@ -1881,6 +2218,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
       }
       if (presentationScopeRef.current !== presentationScope) return;
       // Commit the acknowledged deletion before optional list reconciliation.
+      const deletedScope = `${worldline}:${conversation.id}`;
+      draftsByScopeRef.current.delete(deletedScope);
+      if (wasActive) deletedDraftScopeRef.current = deletedScope;
       conversationRequestRef.current += 1;
       setConversations(current => current.filter(row => row.id !== conversation.id));
       setDeleteTarget(null);
@@ -1933,7 +2273,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
       }
       if (forgetTarget.id === activeConversationId) {
         audioPlayer.stopAll();
-        waitingForSwitchAck = switchConversation(forgetTarget.id, []);
+        waitingForSwitchAck = switchConversation(
+          forgetTarget.id,
+          [],
+          undefined,
+          readStoredThinking(forgetTarget.provider_id || draftProviderId, forgetTarget.model_id || model),
+        );
       }
       setForgetTarget(null);
       await loadConversations();
@@ -1961,15 +2306,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
   const handleCopyMessage = useCallback((text: string, label: string) => {
     void copyText(text).then((ok) => {
-      setMessageNotice(ok ? { text: label, kind: 'info' } : { text: '复制失败，请手动选中复制。', kind: 'error' });
+      pushMessageNotice(ok ? { text: label, kind: 'info' } : { text: '复制失败，请手动选中复制。', kind: 'error' });
     });
-  }, []);
+  }, [pushMessageNotice]);
 
   const handleReplayMessage = useCallback(async (message: Message) => {
     const convId = activeConversationIdRef.current;
     if (!convId || !message.dbId || relocating) return;
     if (turnActive || isSynthesizing || (!replayPlayingRef.current && (isPlaying || audioPlayer.hasPendingPlayback()))) {
-      setMessageNotice({ text: '她正在回复这一轮，等这轮结束后再重播。', kind: 'info' });
+      pushMessageNotice({ text: '她正在回复这一轮，等这轮结束后再重播。', kind: 'info' });
       return;
     }
     stopReplay();
@@ -1987,16 +2332,16 @@ export const Workstation: React.FC<WorkstationProps> = ({
         await flagIfRelocating(response);
         const code = (await response.json().catch(() => null))?.detail?.code as string | undefined;
         setReplayStatus(null);
-        setMessageNotice(formatReplayError(code));
+        pushMessageNotice(formatReplayError(code));
         return;
       }
       const data = await response.json() as { source?: 'original' | 'synthesized'; segments?: string[] };
       if (replayRunIdRef.current !== runId) return;
       const segments = Array.isArray(data.segments) ? data.segments.filter((s): s is string => typeof s === 'string' && s.length > 0) : [];
-      if (!segments.length) { setReplayStatus(null); setMessageNotice({ text: '这条回复没有可播放的语音。', kind: 'info' }); return; }
+      if (!segments.length) { setReplayStatus(null); pushMessageNotice({ text: '这条回复没有可播放的语音。', kind: 'info' }); return; }
       if (audioPlayer.hasPendingPlayback()) {
         stopReplay();
-        setMessageNotice({ text: '她正在回复这一轮，等这轮结束后再重播。', kind: 'info' });
+        pushMessageNotice({ text: '她正在回复这一轮，等这轮结束后再重播。', kind: 'info' });
         return;
       }
       replayPlayingRef.current = true;
@@ -2014,11 +2359,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
     } catch (error) {
       if ((error as { name?: string })?.name === 'AbortError' || replayRunIdRef.current !== runId) return;
       setReplayStatus(null);
-      setMessageNotice({ text: '连不上语音服务，暂时无法重播。', kind: 'error' });
+      pushMessageNotice({ text: '连不上语音服务，暂时无法重播。', kind: 'error' });
     } finally {
       if (replayAbortRef.current === controller) replayAbortRef.current = null;
     }
-  }, [flagIfRelocating, isPlaying, isSynthesizing, relocating, sessionId, stopReplay, turnActive, worldline]);
+  }, [flagIfRelocating, isPlaying, isSynthesizing, pushMessageNotice, relocating, sessionId, stopReplay, turnActive, worldline]);
 
   const handleSaveSettings = async (newSettings: {
     worldline: 'steins_gate' | 'beta';
@@ -2038,6 +2383,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     model: string;
     reasoningEffort: string | null;
   }) => {
+    const savedRuntimeScope = presentationScope;
     setCredentialStatus('saving');
     try {
     // 1. Sync React parent state if worldline changed
@@ -2139,17 +2485,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
     setDefaultIdentityMode(nextIdentityMode);
     // Slice B: already validated by SettingsModal (reserved/overlong never arrive here).
     setSelfName(newSettings.selfName);
-    setReasoningEffort(newSettings.reasoningEffort);
 
-    if (
-      newSettings.worldline === worldline &&
-      newSettings.model &&
-      newSettings.model !== activeConversation?.model_id
-    ) {
-      if (activeConversation) {
-        await patchActiveConversationRuntime({ model_id: newSettings.model });
-      } else {
-        setModel(newSettings.model);
+    if (newSettings.worldline === latestWorldlineRef.current && savedRuntimeScope === presentationScopeRef.current) {
+      const changedEffort = newSettings.reasoningEffort !== reasoningEffort;
+      if (newSettings.model && newSettings.model !== activeModelId) {
+        await applyRuntimeChange('model', { model: newSettings.model, reasoningEffort: newSettings.reasoningEffort });
+      } else if (changedEffort) {
+        await applyRuntimeChange('thinking', { reasoningEffort: newSettings.reasoningEffort });
       }
     }
 
@@ -2160,7 +2502,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
       localStorage.setItem('amadeus_pc_sfx_volume', String(newSettings.sfxVolume));
       persistIdentityMode(nextIdentityMode);
       persistSelfName(newSettings.selfName);
-      if (newSettings.model) localStorage.setItem('amadeus_pc_model', newSettings.model);
       if (newSettings.reasoningEffort) {
         localStorage.setItem('amadeus_pc_reasoning_effort', newSettings.reasoningEffort);
       } else {
@@ -2178,7 +2519,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
       const configPatch: Parameters<typeof updateConfig>[0] = {
         enableTts: newSettings.enableTts,
         sovitsUrl: newSettings.sovitsUrl,
-        reasoningEffort: newSettings.reasoningEffort,
         identityMode: nextIdentityMode,
         selfName: newSettings.selfName,
       };
@@ -2279,7 +2619,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
       // A slow target list fetch must never expose source rows in the new theme.
       setConversations([]);
       setConversationListWorldline(null);
-      pendingConversationModelRef.current = null;
       setConversationBusy(false);
       onWorldlineChange(to);
     });
@@ -2289,7 +2628,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
     setConversationOpenError(null);
     setConversationBusy(true);
     setShift(run);
-    run.start(switchWorldline);
+    run.start((toLine, requestId) => (
+      switchWorldline(toLine, requestId, null)
+    ));
+  };
+
+  const handleReconnect = () => {
+    reconnect();
   };
 
   // The header meter keeps the source reading while the shift covers it, then tunes in view.
@@ -2306,14 +2651,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
   // The shift animation ends on its own clock; until the server confirms the target line we say so.
   const awaitingWorldline = conversationBusy && committedWorldlineRef.current !== worldline;
   const online = status === 'READY' && !needsApiKey && !sessionRejected && !sessionPending && !awaitingWorldline;
-  const connectionLabel = reconnectStopped ? 'OFFLINE · 自动重连已停止'
-    : awaitingWorldline ? 'SYNC · 等待目标世界线确认'
+  // C11: a working link keeps its one word, ONLINE; every other state is said plainly.
+  const connectionLabel = reconnectStopped ? '未连接 · 已停止重连'
+    : awaitingWorldline ? '等待世界线确认…'
     : online ? 'ONLINE'
-    : reconnecting ? `OFFLINE · 重连 ${retryCount}`
-    : linkLost ? 'OFFLINE · 重连失败'
-    : showSetupStatus ? 'OFFLINE · 待配置'
-    : sessionRejected ? 'OFFLINE · 会话被拒绝'
-    : status === 'CONNECTING' || sessionPending ? 'OFFLINE · 连接中' : 'OFFLINE';
+    : reconnecting ? `重连中… ${retryCount}`
+    : linkLost ? '未连接 · 重连失败'
+    : showSetupStatus ? '未连接 · 待配置'
+    : sessionRejected ? '未连接 · 会话被拒绝'
+    : status === 'CONNECTING' || sessionPending ? '连接中…' : '未连接';
   const presence = isThinking ? 'thinking' : isPlaying ? 'speaking' : isSynthesizing ? 'voicing' : online ? 'listening' : sessionConnecting || reconnecting ? 'connecting' : 'offline';
   const presenceLabel = PRESENCE_LABELS[presence];
   /** The sheet's own reading of the link: down (nothing is coming back) stamps the sheet and stops its clock. */
@@ -2331,12 +2677,108 @@ export const Workstation: React.FC<WorkstationProps> = ({
     ? { ...conversationTurns, [activeConversationId]: { running: true, queued: queuedTurns } }
     : conversationTurns;
   const showRunningNotice = activeConversationTurns?.running && !messages.some((message) => message.streaming);
-  const sendBlocked = status !== 'READY' || sessionState === 'rejected' || sessionState === 'unknown'
-    || turnActive || isSynthesizing || queuedTurns.length > 0 || conversationBusy
-    || conversationReconnectEpoch !== null || providerGone || relocating;
+  const replyRunning = turnActive || isSynthesizing || Boolean(activeConversationTurns?.running);
+  const typingBlocked = status !== 'READY' || sessionState === 'rejected' || sessionState === 'unknown'
+    || conversationBusy || conversationReconnectEpoch !== null || providerGone || relocating;
+  const submitBlocked = typingBlocked || replyRunning || queuedTurns.length > 0;
+  const stopMode = Boolean(turnActive || isSynthesizing || showRunningNotice);
+  const sendKeyDisabled = stopMode ? relocating : (submitBlocked || !inputText.trim());
+  replyRunningRef.current = replyRunning;
+  queuedTurnsLengthRef.current = queuedTurns.length;
+  const handleCancelTurnRef = useRef(handleCancelTurn);
+  handleCancelTurnRef.current = handleCancelTurn;
+
+  useEffect(() => {
+    if (sendKeyDisabled) sendKeyPressRef.current = null;
+  }, [sendKeyDisabled]);
+
+  useEffect(() => {
+    if (!replyRunning && nextTurnNotice) setNextTurnNotice(null);
+  }, [replyRunning, nextTurnNotice]);
+
   useEffect(() => {
     if (!entering) handComposerFocus();
-  }, [entering, sendBlocked, handComposerFocus]);
+  }, [entering, typingBlocked, handComposerFocus]);
+
+  useEffect(() => {
+    if (!stopMode) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (
+        relocating
+        || entering
+        || isSettingsOpen
+        || isMemoryOpen
+        || Boolean(shift)
+        || unplugAsk
+        || Boolean(shiftConfirm)
+        || Boolean(deleteTarget)
+        || Boolean(forgetTarget)
+        || Boolean(truncateTarget)
+      ) return;
+      if (document.querySelector(
+        '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .ws2-picker.open, .conversation-rename-input',
+      )) return;
+      event.preventDefault();
+      handleCancelTurnRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    stopMode,
+    relocating,
+    entering,
+    isSettingsOpen,
+    isMemoryOpen,
+    shift,
+    unplugAsk,
+    shiftConfirm,
+    deleteTarget,
+    forgetTarget,
+    truncateTarget,
+  ]);
+
+  // Ctrl+\ folds and reopens the session list, under the same scope as the composer's Esc: not while composing, while
+  // another page, dialog or menu is up, or while the room is entering or relocating.
+  useEffect(() => {
+    if (locked) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== 'Backslash' || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+      if (event.repeat || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (
+        relocating
+        || entering
+        || isSettingsOpen
+        || isMemoryOpen
+        || Boolean(shift)
+        || unplugAsk
+        || Boolean(shiftConfirm)
+        || Boolean(deleteTarget)
+        || Boolean(forgetTarget)
+        || Boolean(truncateTarget)
+      ) return;
+      if (document.querySelector(
+        '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .ws2-picker.open, .conversation-rename-input',
+      )) return;
+      event.preventDefault();
+      setIsHistoryCollapsed((v) => !v);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    locked,
+    relocating,
+    entering,
+    isSettingsOpen,
+    isMemoryOpen,
+    shift,
+    unplugAsk,
+    shiftConfirm,
+    deleteTarget,
+    forgetTarget,
+    truncateTarget,
+  ]);
 
   const preserveEditDraft = (editedText: string, noticeText?: string) => {
     setInputText((current) => {
@@ -2344,7 +2786,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       return current.trim() === editedText.trim() ? current : `${editedText}\n\n${current}`;
     });
     window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 0);
-    if (noticeText) setMessageNotice({ text: noticeText, kind: 'error' });
+    if (noticeText) pushMessageNotice({ text: noticeText, kind: 'error' });
   };
 
   const handleConfirmTruncate = async (editedText?: string) => {
@@ -2373,9 +2815,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
       setTruncateTarget(null);
       if (target.mode === 'edit' && editedText) {
         preserveEditDraft(editedText);
-        setMessageNotice({ text: '对话内容刚刚有更新，改好的话已留在输入框里，请重新选择消息后再确认。', kind: 'info' });
+        pushMessageNotice({ text: '对话内容刚刚有更新，改好的话已留在输入框里，请重新选择消息后再确认。', kind: 'info' });
       } else {
-        setMessageNotice({ text: '对话内容刚刚有更新，请重新选择消息后再确认。', kind: 'info' });
+        pushMessageNotice({ text: '对话内容刚刚有更新，请重新选择消息后再确认。', kind: 'info' });
       }
       const currentConv = conversations.find((row) => row.id === convId);
       if (currentConv) void selectConversation(currentConv, true);
@@ -2440,7 +2882,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       applyTruncate?.(verified.fromMessageId);
       setTruncateTarget(null);
       setTruncateError(null);
-      window.setTimeout(() => { void loadConversations().catch(() => undefined); }, 250);
+      scheduleConversationRefresh();
 
       if (target.mode === 'edit' && editedText) {
         const restoreEditDraft = () => preserveEditDraft(
@@ -2482,7 +2924,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
     <TipProvider>
     <div
       ref={setWsRoot}
-      className={`ws2${isHistoryCollapsed ? ' rail' : ''}${isSettingsOpen ? ' menu-open' : ''}${isMemoryOpen && !memoryClosing ? ' memory-space-open' : ''}`}
+      className={`ws2${isHistoryCollapsed ? ' rail' : ''}${isSettingsOpen ? ' menu-open' : ''}${isMemoryOpen ? ' memory-space-open' : ''}${memoryPresence.leaving ? ' memory-space-leaving' : ''}`}
+      style={{ '--ws-side-w': `${sideWidth}px` } as React.CSSProperties}
+      data-resizing={sideResizing || undefined}
+      data-side-easing={sideEasing || undefined}
+      onTransitionEnd={(e) => { if (e.target === e.currentTarget && e.propertyName === 'grid-template-columns') setSideEasing(false); }}
+      // React hands transitioncancel over as a plain event, so the property is read from the native one.
+      onTransitionCancel={(e) => { if (e.target === e.currentTarget && (e.nativeEvent as TransitionEvent).propertyName === 'grid-template-columns') setSideEasing(false); }}
       data-wl={worldline === 'beta' ? 'beta' : 'sg'}
       data-link={linkState}
       // Held under the terminal the room is drawn as it will finally look (data-hold), so every picture, filter and
@@ -2520,7 +2968,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
       {/* The header follows the page under it (U 11-09): on the conversation it carries the session list's toggle and
           the session's title; on the system page, a way back and where you are; the memory page has the whole sheet. */}
-      <header className="ws2-top" inert={(isMemoryOpen && !memoryClosing) || undefined}>
+      <header className="ws2-top" inert={isMemoryOpen || undefined}>
         {isSettingsOpen ? (
           <Tip label="回到对话（Esc）" side="bottom" align="start">
           <button type="button" className="ws2-icon-btn ws2-back" onClick={() => { closeMenu(); systemButtonRef.current?.focus({ preventScroll: true }); }} aria-label="回到对话">
@@ -2569,15 +3017,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
             disabled={!isMemoryOpen && relocating}
             onClick={() => {
               if (isMemoryOpen) {
-                if (!memoryClosing) (memoryControlRef.current?.requestClose ?? closeMemory)();
+                (memoryControlRef.current?.requestClose ?? closeMemory)();
                 return;
               }
               if (relocating) return;
-              memoryOriginRef.current = null;
-              setMemoryLink(null);
-              // One page at a time: the system page gives way to the memory page.
-              setIsSettingsOpen(false);
-              setIsMemoryOpen(true);
+              openMemory('', null);
             }}
           >
             <span className="glyph"><Engram />{isMemoryOpen ? <PencilRing seed="memory" /> : null}</span>
@@ -2644,7 +3088,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         </div>
       </header>
 
-      <nav className="ws2-side" aria-label="会话" inert={isSettingsOpen || isMemoryOpen}>
+      <nav className="ws2-side" id="ws2-side" aria-label="会话" inert={isSettingsOpen || isMemoryOpen}>
         <MotionConfig transition={wsTransition(worldline, 'base')} reducedMotion="user">
         <HistorySidebar
           conversationTurns={listedTurns}
@@ -2664,7 +3108,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
             void selectConversation(conversation);
           }}
           onNew={() => { if (!relocating) void createConversation(defaultIdentityMode); }}
-          onRename={async (conversation, title) => { if (!relocating) await patchConversation(conversation, { title }); }}
+          onRename={async (conversation, title) => {
+            if (relocating) return;
+            const updated = await patchConversation(conversation, { title });
+            if (!workstationMountedRef.current || latestWorldlineRef.current !== worldline) return;
+            setConversations(current => current.map(row => row.id === updated.id
+              ? { ...row, title: updated.title } : row));
+          }}
           onTogglePin={toggleConversationPin}
           onDelete={(conversation) => { void deleteConversation(conversation); }}
           onForget={(conversation) => { if (relocating) return; setForgetError(null); setForgetTarget(conversation); }}
@@ -2675,6 +3125,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
         />
         </MotionConfig>
       </nav>
+      <SideGrip
+        root={overlayRoot}
+        width={sideWidth}
+        collapsed={isHistoryCollapsed}
+        inert={isSettingsOpen || isMemoryOpen}
+        onWidth={settleSideWidth}
+        onCollapsed={setIsHistoryCollapsed}
+        onResizing={setSideResizing}
+      />
 
       <section className="ws2-talk" inert={isSettingsOpen || isMemoryOpen}>
         <div className="ws2-transcript-wrap">
@@ -2694,17 +3153,17 @@ export const Workstation: React.FC<WorkstationProps> = ({
           >
             {visibleMessages.length === 0 && queuedTurns.length === 0 ? (
               // An empty conversation is a note left on the sheet (SG: a scrap of notebook paper taped down; β: a framed
-              // slip). "NO DATA" is what the original's empty save slots say.
+              // slip). When the line is up it simply invites you to start, in each worldline's own voice.
               <div className="ws2-empty">
                 <div className={`ws2-empty-card ${emptyStateKind}`}>
                   <i className="ws2-empty-tape a" aria-hidden="true" /><i className="ws2-empty-tape b" aria-hidden="true" />
                   <small className="ws2-empty-kicker">{dateLabel} ({dayLabel})</small>
                   <h2 className="ws2-empty-head">
-                    {showSetupStatus ? '尚未接通' : sessionUsable ? 'NO DATA' : sessionConnecting || reconnecting ? '正在接通' : '暂时无法接通'}
+                    {showSetupStatus ? '尚未接通' : sessionUsable ? EMPTY_INVITE[worldline].head : sessionConnecting || reconnecting ? '正在接通' : '暂时无法接通'}
                   </h2>
                   <p className={`ws2-empty-msg ${emptyStateKind}`}>
                     {sessionUsable && !needsApiKey
-                      ? '这个会话还是空的。'
+                      ? EMPTY_INVITE[worldline].line
                       : emptyStateMessage.replace(/^>\s*/, '')}
                   </p>
                   {needsApiKey && (
@@ -2719,7 +3178,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
                   )}
                   {(reconnectStopped || linkLost) && (
                     <div className="ws2-empty-actions">
-                      <button type="button" className="ws2-empty-action" onClick={reconnect}>重新连接</button>
+                      <button type="button" className="ws2-empty-action" onClick={handleReconnect}>重新连接</button>
                     </div>
                   )}
                   <div className="ws2-empty-rule" aria-hidden="true">
@@ -2807,10 +3266,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
                         <div className="ws2-voicing">正在合成语音…</div>
                       )}
                       {msg.id === lastAssistantId && !showRunningNotice
-                        && (turnActive || isSynthesizing || (isPlaying && replayStatus?.phase !== 'playing')) && (
+                        && (isSynthesizing || (isPlaying && replayStatus?.phase !== 'playing')) && (
                         <div className="ws2-actions is-latest" role="group" aria-label="Current response controls">
-                          <button type="button" onClick={handleStopVoice} disabled={!isSynthesizing && !(isPlaying && replayStatus?.phase !== 'playing')}>停止本句</button>
-                          <button type="button" onClick={handleCancelTurn}>停止本轮</button>
+                          <button type="button" onClick={handleStopVoice}>停止本句</button>
                         </div>
                       )}
                     </article>
@@ -2839,38 +3297,76 @@ export const Workstation: React.FC<WorkstationProps> = ({
             {showRunningNotice && (
               <div className="ws2-replay-bar ws2-turn-notice">
                 <span role="status">她还在回复。</span>
-                <button type="button" onClick={handleCancelTurn}>停止本轮</button>
               </div>
             )}
           </div>
           </SelectionCopyMenu>
         </div>
 
-        {providerGone && (
-          <div className="ws2-provider-gone" role="status">
-            这段对话原来使用的「{activeProvider?.display_name || '接入'}」已被移除。聊天记录仍在；请在下方重新选择模型后继续，不会自动换到其他厂商。
-          </div>
-        )}
-        {(reconnectStopped || reconnecting || linkLost) && visibleMessages.length > 0 && (
-          <div className={`ws2-link-state${linkLost || reconnectStopped ? ' is-lost' : ''}`} role="status">
-            <span>{reconnectStopMessage ?? (linkLost ? '自动重连没有成功。' : `连接中断，正在自动重连（${retryCount}）。`)}</span>
-            {(linkLost || reconnectStopped) && (
-              <span className="ws2-notice-ways"><button type="button" onClick={reconnect}>重新连接</button></span>
-            )}
-          </div>
-        )}
-        {needsApiKey && !providerGone && visibleMessages.length > 0 && (
-          <div className="ws2-key-missing" role="status">
-            <span>「{activeProvider?.display_name || activeProviderId}」还没有密钥，她现在听不到你。</span>
-            <span className="ws2-notice-ways">
-              <button type="button" onClick={() => openConnectionsAt('key')}>填写密钥</button>
-              <button type="button" onClick={() => openConnectionsAt('list')}>换一个接入</button>
-            </span>
-          </div>
-        )}
-        {/* it reads the data status: not before the login has unlocked this */}
-        {!locked && !dataRelocation && <RestoreNotice onOpen={() => openMenu('data')} />}
-        {!isSettingsOpen && dataRelocation && <RelocationRestartBanner state={dataRelocation} onUpdate={setDataRelocation} />}
+        {/* One notice line over the composer: whatever stands highest is said, the rest wait their turn. Order: data
+            moved and waiting for a restart > the conversation's connection was removed > the link to the local service >
+            no key > this message is too long > a switch that did not apply > a switch that waits for the next turn > a
+            restore that failed at startup. */}
+        <NoticeSlot notices={[
+          !isSettingsOpen && dataRelocation && {
+            key: 'relocation',
+            node: <RelocationRestartBanner state={dataRelocation} onUpdate={setDataRelocation} />,
+          },
+          providerGone && {
+            key: 'provider-gone',
+            node: (
+              <div className="ws2-provider-gone" role="status">
+                这段对话原来使用的「{activeProvider?.display_name || '接入'}」已被移除。聊天记录仍在；请在下方重新选择模型后继续，不会自动换到其他厂商。
+              </div>
+            ),
+          },
+          (reconnectStopped || reconnecting || linkLost) && visibleMessages.length > 0 && {
+            key: 'link',
+            node: (
+              <div className={`ws2-link-state${linkLost || reconnectStopped ? ' is-lost' : ''}`} role="status">
+                <span>{reconnectStopMessage ?? (linkLost ? '自动重连没有成功。' : `连接中断，正在自动重连（${retryCount}）。`)}</span>
+                {(linkLost || reconnectStopped) && (
+                  <span className="ws2-notice-ways"><button type="button" onClick={handleReconnect}>重新连接</button></span>
+                )}
+              </div>
+            ),
+          },
+          needsApiKey && !providerGone && visibleMessages.length > 0 && {
+            key: 'key-missing',
+            node: (
+              <div className="ws2-key-missing" role="status">
+                <span>「{activeProvider?.display_name || activeProviderId}」还没有密钥，她现在听不到你。</span>
+                <span className="ws2-notice-ways">
+                  <button type="button" onClick={() => openConnectionsAt('key')}>填写密钥</button>
+                  <button type="button" onClick={() => openConnectionsAt('list')}>换一个接入</button>
+                </span>
+              </div>
+            ),
+          },
+          messageTooLong && {
+            key: 'too-long',
+            node: <div className="ws2-apply-error" role="alert"><span>消息太长了，请分几次发（上限 8000 字）。</span></div>,
+          },
+          modelApplyError && {
+            key: 'apply-error',
+            node: (
+              <div className="ws2-apply-error" role="alert">
+                <span>{modelApplyError}</span>
+                <span className="ws2-notice-ways">
+                  <button type="button" aria-label="关闭提示" onClick={() => setModelApplyError(null)}>知道了</button>
+                </span>
+              </div>
+            ),
+          },
+          nextTurnNotice && {
+            key: 'next-turn',
+            node: <div className="ws2-pending" role="status"><span>{nextTurnNotice}</span></div>,
+          },
+          restoreFailure && {
+            key: 'restore',
+            node: <RestoreNotice onOpen={() => openMenu('data')} onDismiss={restoreFailure.dismiss} />,
+          },
+        ]} />
         {/* The composer under the log, in its text column: what she is running on over the slot, the slot, and the
             sheet's own send key in your margin (SG a clock hand, β a Nixie filament; workstation/SendKey.tsx). */}
         <form className="ws2-composer" onSubmit={handleSend}>
@@ -2900,11 +3396,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
                   (row.enabled !== false && !pendingProviders.includes(row.id)) || row.id === activeProviderId
                 ))}
                 activeProviderId={activeProviderId}
-                activeModelId={activeConversation?.model_id || model}
-                models={shelved(modelShelf, activeProviderId, availableModels, activeConversation?.model_id || model)}
+                activeModelId={activeModelId}
+                models={shelved(modelShelf, activeProviderId, availableModels, activeModelId)}
                 disabled={conversationBusy || relocating}
-                lockProvider={turnActive || isSynthesizing}
-                searchable
+                lockProvider={replyRunning}
                 onManageConnections={() => openMenu('connections')}
                 loadingModels={modelsLoading}
                 providersFailed={providerListFailed}
@@ -2912,42 +3407,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
                 onRetryProviders={() => { void loadProviders().catch(() => undefined); }}
                 discoveryStatus={modelsDiscoveryStatus}
                 thinkingValue={reasoningEffort}
+                thinkingConfirmed={Boolean(liveRuntime)}
+                alert={modelAlert}
                 onProviderChange={changeProvider}
                 onModelChange={changeModel}
-                onThinkingChange={(value) => {
-                  setReasoningEffort(value);
-                  try {
-                    localStorage.setItem('amadeus_pc_reasoning_effort', value);
-                    localStorage.setItem(
-                      `amadeus_pc_reasoning_effort_${activeProviderId}_${activeModelId}`,
-                      value,
-                    );
-                  } catch {}
-                  updateConfig({ reasoningEffort: value });
-                }}
+                onThinkingChange={changeThinking}
                 onRefreshModels={() => { void loadProviderModels(activeProviderId, true); }}
-                onConfigureCredential={() => openMenu('connections')}
+                onConfigureCredential={(providerId) => openConnectionRow(providerId, 'key')}
               />
             </div>
-            {(() => {
-              const state = chatChecks[checkKey(activeProviderId, activeModelId)];
-              const label = !state ? '所选模型尚未测试'
-                : state.status === 'checking' ? '正在测试连接…'
-                  : state.status === 'ok' ? '连接测试已通过' : `连接测试未通过：${chatCheckMessage(state.code)}`;
-              return (
-                <Tip label={label}>
-                  <button
-                    type="button"
-                    className={`ws2-probe ${state?.status ?? 'untested'}`}
-                    aria-label={label}
-                    onClick={() => openMenu('connections')}
-                  >
-                    <i className="ws2-probe-dot" aria-hidden="true" />
-                    <span aria-hidden="true">{checkShortLabel(state?.status)}</span>
-                  </button>
-                </Tip>
-              );
-            })()}
           </div>
           <div className="ws2-field">
           <div className="ws2-slot">
@@ -2957,7 +3425,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
             ref={composerRef}
             rows={2}
             value={inputText}
-            onChange={(e) => { windRef.current += 1; setInputText(e.target.value); hearKeystroke(); }}
+            onChange={(e) => { if (!stopMode) windRef.current += 1; setInputText(e.target.value); hearKeystroke(); }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) {
                 if (e.key === 'Enter' || e.key === 'Escape') e.stopPropagation();
@@ -2965,48 +3433,66 @@ export const Workstation: React.FC<WorkstationProps> = ({
               }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
-                e.currentTarget.form?.requestSubmit();
+                if (!submitBlocked) e.currentTarget.form?.requestSubmit();
               }
             }}
             className="chat-input-field"
             placeholder="对红莉栖说点什么……"
             aria-label="输入消息"
-            disabled={sendBlocked}
+            disabled={typingBlocked}
           />
           </TextFieldMenu>
           <i className="ws2-ul" aria-hidden="true" />
           </div>
+          {/* In stop mode the key says how to stop without it: Esc. */}
+          <Tip label={stopMode ? '停止回复（Esc）' : undefined} side="top">
           <button
-            type="submit"
-            className="ws2-send"
-            disabled={sendBlocked || !inputText.trim()}
-            aria-label="发送"
+            type="button"
+            className={`ws2-send${stopMode ? ' is-stop' : ''}`}
+            disabled={sendKeyDisabled}
+            aria-label={stopMode ? '停止回复（Esc）' : '发送'}
+            onPointerDown={() => {
+              sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'pointer' };
+            }}
+            onMouseDown={() => {
+              if (sendKeyPressRef.current?.source === 'pointer') return;
+              sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'mouse' };
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                if (e.repeat) {
+                  e.preventDefault();
+                  return;
+                }
+                sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'key' };
+              }
+            }}
+            onPointerCancel={() => { sendKeyPressRef.current = null; }}
+            onBlur={() => { sendKeyPressRef.current = null; }}
+            onClick={(e) => {
+              const pressedMode = sendKeyPressRef.current?.mode ?? null;
+              sendKeyPressRef.current = null;
+              const currentMode = stopMode ? 'stop' : 'send';
+              if (pressedMode !== null && pressedMode !== currentMode) {
+                e.preventDefault();
+                return;
+              }
+              if (currentMode === 'stop') {
+                handleCancelTurn();
+              } else {
+                e.currentTarget.form?.requestSubmit();
+              }
+            }}
           >
-            <SendKey worldline={worldline} wound={windRef.current} length={[...inputText].length} />
+            <SendKey
+              worldline={worldline}
+              wound={windRef.current}
+              length={[...inputText].length}
+              mode={stopMode ? 'stop' : 'send'}
+            />
           </button>
+          </Tip>
           </div>
-          {/* The operation guide the originals print under every screen: only keys that really work here. */}
-          <div className="ws2-guide" aria-hidden="true">
-            <span><kbd>Enter</kbd>发送</span><span><kbd>Shift</kbd><b>+</b><kbd>Enter</kbd>换行</span>
-          </div>
-          {(messageTooLong || pendingModel || modelApplyError) && (
-            <div className="ws2-composer-notes">
-              {messageTooLong && (
-                <span className="ws2-apply-error" role="alert">消息太长了，请分几次发（上限 8000 字）。</span>
-              )}
-              {pendingModel && (
-                <Tip label="本轮仍使用发起时的模型">
-                  <span className="ws2-pending" role="status">下一轮：{pendingModel}</span>
-                </Tip>
-              )}
-              {modelApplyError && (
-                <span className="ws2-apply-error" role="alert">
-                  {modelApplyError}
-                  <button type="button" aria-label="关闭提示" onClick={() => setModelApplyError(null)}>×</button>
-                </span>
-              )}
-            </div>
-          )}
         </form>
       </section>
 
@@ -3139,71 +3625,237 @@ export const Workstation: React.FC<WorkstationProps> = ({
       </section>
 
       <div className="ws2-toasts">
-        {deletedRefreshWorldline === worldline && conversationListFailed && (
-          <div className="audio-error-toast session-error-toast" role="status">
-            <span className="audio-error-msg">会话已删除，但列表刷新失败。</span>
-            <button type="button" onClick={() => { void loadConversations().catch(() => undefined); }}>重试刷新</button>
-          </div>
-        )}
-        {sessionError && (sessionError.kind === 'session' ? (
-          <div className="audio-error-toast session-error-toast" data-testid="session-error-toast" role="status">
-            <span className="audio-error-msg">会话同步失败</span>
-            <code className="ws2-toast-code">{sessionError.code}</code>
-          </div>
-        ) : (
-          <div className="audio-error-toast session-error-toast" data-testid="session-error-toast" role="status">
-            <span className="audio-error-msg">
-              世界线切换失败，已留在原来的世界线。{WORLDLINE_ERROR_HINTS[sessionError.code] ?? '请稍后再试。'}
-            </span>
-            <button type="button" onClick={() => setSessionError(null)}>知道了</button>
-          </div>
-        ))}
-        {conversationOpenError && (
-          <div className="audio-error-toast session-error-toast" data-testid="conversation-open-error-toast" role="status">
-            <span className="audio-error-msg">没能打开这段对话，请稍后重试。</span>
-            <code className="ws2-toast-code">{conversationOpenError}</code>
-          </div>
-        )}
-        {conversationCreateError && (
-          <div className="audio-error-toast session-error-toast" role="alert">
-            <span className="audio-error-msg">{conversationCreateError}</span>
-          </div>
-        )}
-        {audioError && (
-          <div className={`audio-error-toast${['action_only', 'tts_absent'].includes(audioError) ? ' info' : ''}`} data-testid="audio-error-toast">
-            <span className="audio-error-msg">
-              {audioError === 'action_only' && '这句是动作描写，不朗读。'}
-              {audioError === 'tts_absent' && '未检测到语音服务，自动朗读已关闭，只显示文字。可在「声音」里重新打开。'}
-              {(audioError === 'service_error' || audioError === 'service_unavailable') && '语音服务暂时不可用，这一轮只显示文字。'}
-              {audioError === 'unknown' && '语音出了点问题，这一轮只显示文字。'}
-              {!['action_only', 'tts_absent', 'service_error', 'service_unavailable', 'unknown'].includes(audioError) && '语音未能播放，这一轮只显示文字。'}
-            </span>
-            {!['action_only', 'tts_absent'].includes(audioError) && <code className="ws2-toast-code">TTS · {audioError}</code>}
-          </div>
-        )}
-        {assetPackNotice && (
-          <div
-            className={`audio-error-toast${assetPackNotice.kind === 'info' ? ' info' : ''}`}
-            data-testid="asset-pack-toast"
-            role="status"
-          >
-            <span className="audio-error-msg">{assetPackNotice.text}</span>
-          </div>
-        )}
-        {messageNotice && (
-          <div
-            className={`audio-error-toast${messageNotice.kind === 'info' ? ' info' : ''}`}
-            data-testid="message-action-toast"
-            role="status"
-          >
-            <span className="audio-error-msg">{messageNotice.text}</span>
-          </div>
-        )}
+        <PresenceToast
+          open={deletedRefreshWorldline === worldline && conversationListFailed}
+          className="audio-error-toast session-error-toast"
+          role="status"
+        >
+          {() => (
+            <>
+              <div className="ws2-toast-body">
+                <span className="audio-error-msg">会话已删除，但列表刷新失败。</span>
+                <button type="button" onClick={() => { void loadConversations().catch(() => undefined); }}>重试刷新</button>
+              </div>
+              <button
+                type="button"
+                className="ws2-toast-close"
+                aria-label="关闭提示"
+                onClick={() => setDeletedRefreshWorldline(null)}
+              >
+                ×
+              </button>
+            </>
+          )}
+        </PresenceToast>
+
+        <PresenceToast
+          value={sessionError}
+          className="audio-error-toast session-error-toast"
+          testId="session-error-toast"
+          role="status"
+        >
+          {(err) => (err.kind === 'session' ? (
+            <>
+              <div className="ws2-toast-body">
+                <Tip label={sessionErrorText(err.code).known ? undefined : err.code} side="top" align="start">
+                  <span className="audio-error-msg" data-code={err.code}>{sessionErrorText(err.code).text}</span>
+                </Tip>
+              </div>
+              <button
+                type="button"
+                className="ws2-toast-close"
+                aria-label="关闭提示"
+                onClick={() => setSessionError(null)}
+              >
+                ×
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="ws2-toast-body">
+                <span className="audio-error-msg">
+                  世界线切换失败，已留在原来的世界线。{WORLDLINE_ERROR_HINTS[err.code] ?? '请稍后再试。'}
+                </span>
+              </div>
+              <button type="button" className="ws2-toast-dismiss" onClick={() => setSessionError(null)}>知道了</button>
+            </>
+          ))}
+        </PresenceToast>
+
+        <PresenceToast
+          value={conversationOpenError}
+          className="audio-error-toast session-error-toast"
+          testId="conversation-open-error-toast"
+          role="status"
+        >
+          {(code) => (
+            <>
+              <div className="ws2-toast-body" data-code={code}>
+                <Tip label={openErrorText(code).known ? undefined : code} side="top" align="start">
+                  <span className="audio-error-msg">{openErrorText(code).text}</span>
+                </Tip>
+              </div>
+              <button
+                type="button"
+                className="ws2-toast-close"
+                aria-label="关闭提示"
+                onClick={() => setConversationOpenError(null)}
+              >
+                ×
+              </button>
+            </>
+          )}
+        </PresenceToast>
+
+        <PresenceToast
+          value={conversationCreateError}
+          className="audio-error-toast session-error-toast"
+          role="alert"
+        >
+          {(message) => (
+            <>
+              <div className="ws2-toast-body">
+                <span className="audio-error-msg">{message}</span>
+              </div>
+              <button
+                type="button"
+                className="ws2-toast-close"
+                aria-label="关闭提示"
+                onClick={() => setConversationCreateError(null)}
+              >
+                ×
+              </button>
+            </>
+          )}
+        </PresenceToast>
+
+        <PresenceToast
+          value={audioError}
+          className="audio-error-toast"
+          testId="audio-error-toast"
+          role="alert"
+        >
+          {(err) => (
+            <>
+              <div className="ws2-toast-body">
+                <Tip label={`TTS · ${err}`} side="top" align="start">
+                  <span className="audio-error-msg" data-code={err}>
+                    {(err === 'service_error' || err === 'service_unavailable') && '语音服务暂时不可用，这一轮只显示文字。'}
+                    {err === 'unknown' && '语音出了点问题，这一轮只显示文字。'}
+                    {!['service_error', 'service_unavailable', 'unknown'].includes(err) && '语音未能播放，这一轮只显示文字。'}
+                  </span>
+                </Tip>
+              </div>
+              <button
+                type="button"
+                className="ws2-toast-close"
+                aria-label="关闭提示"
+                onClick={() => setAudioError(null)}
+              >
+                ×
+              </button>
+            </>
+          )}
+        </PresenceToast>
+
+        <PresenceToast
+          value={audioInfo}
+          className="audio-error-toast info"
+          testId={audioError ? 'audio-info-toast' : 'audio-error-toast'}
+          role="status"
+        >
+          {(info) => (
+            <div className="ws2-toast-body">
+              <span className="audio-error-msg">
+                {info.code === 'action_only' && '这句是动作描写，不朗读。'}
+                {info.code === 'tts_absent' && '未检测到语音服务，自动朗读已关闭，只显示文字。可在「声音」里重新打开。'}
+              </span>
+            </div>
+          )}
+        </PresenceToast>
+
+        <PresenceToast
+          value={assetPackError}
+          className="audio-error-toast"
+          testId="asset-pack-toast"
+          role="alert"
+        >
+          {(text) => (
+            <>
+              <div className="ws2-toast-body">
+                <span className="audio-error-msg">{text}</span>
+              </div>
+              <button
+                type="button"
+                className="ws2-toast-close"
+                aria-label="关闭提示"
+                onClick={() => setAssetPackError(null)}
+              >
+                ×
+              </button>
+            </>
+          )}
+        </PresenceToast>
+
+        <PresenceToast
+          value={assetPackInfo}
+          className="audio-error-toast info"
+          testId={assetPackError ? 'asset-pack-info-toast' : 'asset-pack-toast'}
+          role="status"
+        >
+          {(info) => (
+            <div className="ws2-toast-body">
+              <span className="audio-error-msg">{info.text}</span>
+            </div>
+          )}
+        </PresenceToast>
+
+        <PresenceToast
+          value={messageError}
+          className="audio-error-toast"
+          testId="message-action-toast"
+          role="alert"
+        >
+          {(text) => (
+            <>
+              <div className="ws2-toast-body">
+                <span className="audio-error-msg">{text}</span>
+              </div>
+              <button
+                type="button"
+                className="ws2-toast-close"
+                aria-label="关闭提示"
+                onClick={() => setMessageError(null)}
+              >
+                ×
+              </button>
+            </>
+          )}
+        </PresenceToast>
+
+        <PresenceToast
+          value={messageInfo}
+          className="audio-error-toast info"
+          testId={messageError ? 'message-action-info-toast' : 'message-action-toast'}
+          role="status"
+        >
+          {(info) => (
+            <div className="ws2-toast-body">
+              <span className="audio-error-msg">{info.text}</span>
+            </div>
+          )}
+        </PresenceToast>
       </div>
 
-      {isMemoryOpen ? (
-        // The sheet sits below the header, which stays; closing only fades the sheet.
-        <div className={`ws2-memory-layer${memoryClosing ? ' closing' : ''}`}>
+      {memoryPresence.shown ? (
+        // The sheet rises over the page as it steps back, and sinks away as the page comes forward (sheet.css).
+        <div
+          key={memoryPresence.shown.n}
+          className={`ws2-memory-layer${memoryPresence.leaving ? ' leaving' : ''}`}
+          data-reduced-fade={memoryPresence.leaving ? 'out' : 'in'}
+          inert={memoryPresence.leaving || undefined}
+          onAnimationEnd={(event) => { if (memoryPresence.leaving && event.target === event.currentTarget) memoryPresence.done(); }}
+        >
           <MemorySpace
             sessionId={sessionId}
             chatWorldline={worldline}
@@ -3211,6 +3863,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
             onClose={closeMemory}
             controlRef={memoryControlRef}
             link={memoryLink}
+            revisit={memoryPresence.shown.revisit}
           />
         </div>
       ) : null}
@@ -3232,7 +3885,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           </div>
         )}
         <div className="ws2-conn-detail">
-        {menuSection === 'worldline' && (
+        <SystemMenu.Pane section="worldline">
           <WorldlinePanel
             worldline={worldline}
             busy={Boolean(shift) || relocating}
@@ -3243,8 +3896,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
               else startShift(to);
             }}
           />
-        )}
-        {menuSection === 'connections' && (
+        </SystemMenu.Pane>
+        <SystemMenu.Pane section="connections">
           <ConnectionsPanel
             providers={providers}
             activeProviderId={activeProviderId}
@@ -3271,8 +3924,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
               onClear: handleClearWebSearchCredential,
             }}
           />
-        )}
-        {menuSection === 'sound' && (
+        </SystemMenu.Pane>
+        <SystemMenu.Pane section="sound">
           <div className="ws2-sound-panel">
             <SoundChannel
               name="角色语音"
@@ -3286,20 +3939,20 @@ export const Workstation: React.FC<WorkstationProps> = ({
             <SoundChannel name="界面音效" hint="送信 · 菜单 · 提示" volume={sfxVolume} onVolume={setSfxVolume} enabled={enableSfx} onEnabled={setEnableSfx} />
             <div className="ws2-m-group">语音合成</div>
           </div>
-        )}
-        {menuSection === 'data' && (
+        </SystemMenu.Pane>
+        <SystemMenu.Pane section="data">
           <DataPanel relocation={dataRelocation} onRelocationChange={setDataRelocation} />
-        )}
-        {menuSection === 'usage' && (
+        </SystemMenu.Pane>
+        <SystemMenu.Pane section="usage">
           <UsagePanel
             conversationId={activeConversationId}
             providerName={(id) => providers.find((row) => row.id === id)?.display_name ?? id}
             relocating={relocating}
           />
-        )}
-        {menuSection === 'about' && (
+        </SystemMenu.Pane>
+        <SystemMenu.Pane section="about">
           <AboutPanel relocating={relocating} onRelocating={() => markDataRelocating()} />
-        )}
+        </SystemMenu.Pane>
         <div className="ws2-settings-host" hidden={menuSection !== 'sound' && menuSection !== 'character'}>
       <SettingsModal
         variant="embedded"
@@ -3398,12 +4051,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
         onClearWebSearchCredential={handleClearWebSearchCredential}
       />
         </div>
-        {menuSection === 'character' && (
+        <SystemMenu.Pane section="character">
           <AssetPackGroup
             relocating={relocating}
-            onNotice={(text, kind = 'info') => setAssetPackNotice({ text, kind })}
+            onNotice={(text, kind = 'info') => {
+              if (kind === 'error') setAssetPackError(text);
+              else setAssetPackInfo({ text });
+            }}
           />
-        )}
+        </SystemMenu.Pane>
         </div>
         </div>
         )}
@@ -3428,101 +4084,121 @@ export const Workstation: React.FC<WorkstationProps> = ({
         />
       )}
 
-      {unplugAsk && (
-        <ConfirmDialog
-          title="断开连接？"
-          confirmLabel="断开"
-          onConfirm={() => {
-            setUnplugAsk(false);
-            if (turnActive || isSynthesizing) handleCancelTurn();
-            else handleStopVoice();
-            onLogout();
-          }}
-          onCancel={() => setUnplugAsk(false)}
-        >
-          <p>回到登录页。对话都已存好，再次进入就能接着聊。</p>
-          {turnActive || isSynthesizing || isPlaying
-            ? <p className="ws2-dialog-hint">她还在回复，断开会停下这一轮。</p>
-            : null}
-        </ConfirmDialog>
-      )}
+      <PresenceModal open={unplugAsk}>
+        {({ leaving, done }) => (
+          <ConfirmDialog
+            title="断开连接？"
+            confirmLabel="断开"
+            leaving={leaving}
+            onExited={done}
+            onConfirm={() => {
+              setUnplugAsk(false);
+              if (turnActive || isSynthesizing) handleCancelTurn();
+              else handleStopVoice();
+              onLogout();
+            }}
+            onCancel={() => setUnplugAsk(false)}
+          >
+            <p>回到登录页。对话都已存好，再次进入就能接着聊。</p>
+            {turnActive || isSynthesizing || isPlaying
+              ? <p className="ws2-dialog-hint">她还在回复，断开会停下这一轮。</p>
+              : null}
+          </ConfirmDialog>
+        )}
+      </PresenceModal>
 
-      {shiftConfirm && (
-        <ConfirmDialog
-          title="跃迁到另一条世界线？"
-          confirmLabel="跃迁"
-          onConfirm={() => {
-            const to = shiftConfirm;
-            setShiftConfirm(null);
-            startShift(to);
-          }}
-          onCancel={() => setShiftConfirm(null)}
-        >
-          <p>她会在原世界线继续回复。</p>
-        </ConfirmDialog>
-      )}
+      <PresenceModal value={shiftConfirm} resetKey={shiftConfirm ?? undefined}>
+        {(to, { leaving, done }) => (
+          <ConfirmDialog
+            title="跃迁到另一条世界线？"
+            confirmLabel="跃迁"
+            leaving={leaving}
+            onExited={done}
+            onConfirm={() => {
+              setShiftConfirm(null);
+              startShift(to);
+            }}
+            onCancel={() => setShiftConfirm(null)}
+          >
+            <p>她会在原世界线继续回复。</p>
+          </ConfirmDialog>
+        )}
+      </PresenceModal>
 
-      {deleteDialog.shown && (
-        <ConfirmDialog
-          title="删除这段对话？"
-          confirmLabel="删除会话"
-          danger
-          stamp={<Stamp sub={numberOf(deleteDialog.shown.id)}>不可撤回</Stamp>}
-          leaving={deleteDialog.leaving}
-          onExited={deleteDialog.done}
-          returnFocus={() => sessionDialogFallback(wsRootRef.current, deleteDialog.shown?.id ?? '', activeConversationId === null)}
-          busy={deleteBusy}
-          error={deleteError}
-          onConfirm={() => { void confirmDeleteConversation(); }}
-          onCancel={() => { setDeleteTarget(null); setDeleteError(null); }}
-        >
-          <p>「{deleteDialog.shown.title}」的聊天记录以及这段对话对应的手记都将被永久删除。</p>
-          <label className="ws2-dialog-check">
-            <input
-              type="checkbox"
-              checked={deleteForgetLongTerm}
-              disabled={deleteBusy}
-              onChange={(event) => setDeleteForgetLongTerm(event.target.checked)}
-            />
-            <span>
-              同时忘掉只在这段对话里提过的事
-              <small>你手动确认、修改或置顶的记忆，以及其他对话也提过的事会保留。</small>
-            </span>
-          </label>
-          <p className="ws2-dialog-hint" data-testid="delete-diary-note">
-            无论是否勾选，这段对话对应的手记都会随会话一并删除，无法恢复。
-          </p>
-        </ConfirmDialog>
-      )}
+      <PresenceModal value={deleteTarget} resetKey={deleteTarget?.id}>
+        {(target, { leaving, done }) => (
+          <ConfirmDialog
+            title="删除这段对话？"
+            confirmLabel="删除会话"
+            danger
+            stamp={<Stamp sub={numberOf(target.id)}>不可撤回</Stamp>}
+            leaving={leaving}
+            onExited={done}
+            returnFocus={() => sessionDialogFallback(wsRootRef.current, target.id, activeConversationId === null)}
+            busy={deleteBusy}
+            error={deleteError}
+            onConfirm={() => { void confirmDeleteConversation(); }}
+            onCancel={() => { setDeleteTarget(null); setDeleteError(null); }}
+          >
+            <p>「{target.title}」的聊天记录以及这段对话对应的手记都将被永久删除。</p>
+            <label className="ws2-dialog-check">
+              <input
+                type="checkbox"
+                checked={deleteForgetLongTerm}
+                disabled={deleteBusy}
+                onChange={(event) => setDeleteForgetLongTerm(event.target.checked)}
+              />
+              <span>
+                同时忘掉只在这段对话里提过的事
+                <small>你手动确认、修改或置顶的记忆，以及其他对话也提过的事会保留。</small>
+              </span>
+            </label>
+            <p className="ws2-dialog-hint" data-testid={leaving ? undefined : 'delete-diary-note'}>
+              无论是否勾选，这段对话对应的手记都会随会话一并删除，无法恢复。
+            </p>
+          </ConfirmDialog>
+        )}
+      </PresenceModal>
 
-      {forgetTarget && (
-        <ForgetConversationModal
-          title={forgetTarget.title}
-          no={numberOf(forgetTarget.id)}
-          busy={conversationBusy}
-          error={forgetError}
-          onClose={() => { if (!conversationBusy) { setForgetTarget(null); setForgetError(null); } }}
-          onConfirm={(forgetLongTerm) => { void forgetConversation(forgetLongTerm); }}
-        />
-      )}
+      <PresenceModal value={forgetTarget} resetKey={forgetTarget?.id}>
+        {(target, { leaving, done }) => (
+          <ForgetConversationModal
+            title={target.title}
+            no={numberOf(target.id)}
+            leaving={leaving}
+            onExited={done}
+            busy={conversationBusy}
+            error={forgetError}
+            onClose={() => { if (!conversationBusy) { setForgetTarget(null); setForgetError(null); } }}
+            onConfirm={(forgetLongTerm) => { void forgetConversation(forgetLongTerm); }}
+          />
+        )}
+      </PresenceModal>
 
-      {truncateTarget && (
-        <TruncateConfirmDialog
-          target={truncateTarget}
-          busy={truncateBusy}
-          error={truncateError}
-          onConfirm={(editedText) => { void handleConfirmTruncate(editedText); }}
-          onCancel={() => {
-            if (!truncateBusy) {
-              const failedEdit = failedEditDraftRef.current;
-              failedEditDraftRef.current = null;
-              setTruncateTarget(null);
-              setTruncateError(null);
-              if (failedEdit) preserveEditDraft(failedEdit);
-            }
-          }}
-        />
-      )}
+      <PresenceModal
+        value={truncateTarget}
+        resetKey={truncateTarget ? `${truncateTarget.mode}:${truncateTarget.message.id}` : undefined}
+      >
+        {(target, { leaving, done }) => (
+          <TruncateConfirmDialog
+            target={target}
+            leaving={leaving}
+            onExited={done}
+            busy={truncateBusy}
+            error={truncateError}
+            onConfirm={(editedText) => { void handleConfirmTruncate(editedText); }}
+            onCancel={() => {
+              if (!truncateBusy) {
+                const failedEdit = failedEditDraftRef.current;
+                failedEditDraftRef.current = null;
+                setTruncateTarget(null);
+                setTruncateError(null);
+                if (failedEdit) preserveEditDraft(failedEdit);
+              }
+            }}
+          />
+        )}
+      </PresenceModal>
 
       {TTS_DEBUG_ENABLED && (
         <TtsDebugPanel

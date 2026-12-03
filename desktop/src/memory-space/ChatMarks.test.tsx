@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { RecordedMarks, ReferencedMarks } from './ChatMarks';
@@ -30,7 +30,7 @@ describe('RecordedMarks', () => {
     ]} onOpen={vi.fn()} />);
     expect(screen.getByTestId('memory-mark-created')).toHaveTextContent('记下了 2 条 ↗');
     expect(screen.getByTestId('memory-mark-updated')).toHaveTextContent('更新了 2 条 ↗');
-    expect(screen.getByRole('button', { name: '这句话记下了 2 条记忆，在星图中看' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '这句话记下了 2 条记忆，在图谱中看' })).toBeInTheDocument();
   });
 
   it('opens the group: first id is selected, the rest are marked, no hint', () => {
@@ -68,7 +68,7 @@ describe('ReferencedMarks', () => {
     expect(rows[0]).toHaveTextContent(/\d\d\/\d\d$/);
     expect(rows[1]).toHaveTextContent('片段');
     expect(rows[1]).toHaveTextContent('上周去了海边');
-    expect(screen.getByTestId('memory-refs-open')).toHaveTextContent('在星图中看这一轮参照的记忆 ↗');
+    expect(screen.getByTestId('memory-refs-open')).toHaveTextContent('在图谱中看这一轮参照的记忆 ↗');
     fireEvent.click(toggle);
     expect(screen.queryByTestId('memory-refs-list')).toBeNull();
   });
@@ -100,5 +100,31 @@ describe('ReferencedMarks', () => {
     fireEvent.click(screen.getByTestId('memory-mark-refs'));
     fireEvent.click(screen.getByTestId('memory-refs-open'));
     expect(onOpen).toHaveBeenCalledWith({ origin: 'a1:refs', select: [], mark: ['f1', 'x1'], hintAt: refs.at });
+  });
+
+  it('keeps an inert leaving popover until pop-out animation ends on collapse', () => {
+    const { container } = render(<ReferencedMarks messageId="a1" refs={refs} onOpen={vi.fn()} />);
+    const toggle = screen.getByTestId('memory-mark-refs');
+    fireEvent.click(toggle);
+    const openMenu = screen.getByTestId('memory-refs-list');
+    expect(openMenu).toHaveClass('am-popover');
+    expect(openMenu).toHaveAttribute('data-popover-side', 'bottom');
+    expect(openMenu).toHaveAttribute('data-presence', 'open');
+
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId('memory-refs-list')).toBeNull();
+    const ghost = container.querySelector('.ws2-mm-list.am-popover.leaving');
+    expect(ghost).not.toBeNull();
+    expect(ghost).toHaveAttribute('data-presence', 'leaving');
+    expect(ghost).toHaveAttribute('data-reduced-fade', 'out');
+    expect(ghost).toHaveAttribute('inert');
+    expect(ghost).toHaveAttribute('aria-hidden', 'true');
+
+    act(() => {
+      for (const type of ['animationend', 'webkitAnimationEnd']) {
+        ghost!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'amadeus-pop-out-down' }));
+      }
+    });
+    expect(container.querySelector('.ws2-mm-list')).toBeNull();
   });
 });

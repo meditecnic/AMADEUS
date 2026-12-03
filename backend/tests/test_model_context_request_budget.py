@@ -91,7 +91,7 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
     from app.services.provider_adapters import OpenAICompatibleAdapter
     from app.services.prompt_compiler import PromptCompiler
     from test_chat_ws_background_tasks import _new_session, _suppress_auto_title
-    from test_request_budget_182 import CURRENT, SYSTEM, WEB, history, memory
+    from test_request_budget import CURRENT, SYSTEM, WEB, history, memory
 
     budget = 32000 if window is None else 6144
     limits = None if window is None else {"context_window": window, "max_output_tokens": 1024}

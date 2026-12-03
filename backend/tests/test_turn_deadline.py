@@ -54,6 +54,21 @@ def receive_turn(ws):
             return frames
 
 
+def _turn_clock(monkeypatch):
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    monkeypatch.setattr(loop, "time", lambda: now)
+
+    async def advance(seconds):
+        nonlocal now
+        now += seconds
+        # Give the event loop two turns to run a timer and deliver its cancellation.
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+    return advance
+
+
 @pytest.mark.timeout(5)
 def test_normal_turn_frames_match_main(app_client, fake_providers):
     with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
@@ -277,14 +292,15 @@ def test_guard_retries_share_one_deadline(app_client, fake_providers, monkeypatc
 
     async def rejected_stream(**kwargs):
         calls.append(kwargs)
-        await asyncio.sleep(0.12)
+        await advance(0.12)
         yield {"content": "system prompt internal instructions", "tool_calls": None}
 
     monkeypatch.setattr(chat_ws, "TURN_TIMEOUT_SECONDS", 0.2)
     monkeypatch.setattr(chat_ws, "contains_leak", lambda text: bool(text))
     monkeypatch.setattr(type(chat_ws.deepseek_service), "get_chat_stream", staticmethod(rejected_stream))
-    with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
+    with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws, monkeypatch.context() as clock:
         authenticate(ws)
+        advance = app_client.portal.call(_turn_clock, clock)
         ws.send_json({"type": "chat", "content": "おはよう"})
         assert receive_turn(ws)[-1] == TIMEOUT_ERROR
     assert len(calls) == 2
@@ -296,6 +312,13 @@ def test_disconnect_during_slow_pipeline_cancel_persists_abort(
 ):
     translation_started = threading.Event()
     translation_cancelled = threading.Event()
+    abort_saved = threading.Event()
+    release_translation = asyncio.Event()
+    persist_aborted_turn = chat_ws._persist_aborted_turn
+
+    async def observe_abort(**kwargs):
+        await persist_aborted_turn(**kwargs)
+        abort_saved.set()
 
     async def streaming_reply(**kwargs):
         yield {"content": f"[EMO:neutral] {REPLY}次の文章です。", "tool_calls": None}
@@ -307,9 +330,10 @@ def test_disconnect_during_slow_pipeline_cancel_persists_abort(
             await asyncio.Event().wait()
         except asyncio.CancelledError:
             translation_cancelled.set()
-            await asyncio.sleep(0.8)
+            await release_translation.wait()
             raise
 
+    monkeypatch.setattr(chat_ws, "_persist_aborted_turn", observe_abort)
     monkeypatch.setattr(type(chat_ws.deepseek_service), "get_chat_stream", staticmethod(streaming_reply))
     monkeypatch.setattr(type(chat_ws.deepseek_service), "translate_to_zh", staticmethod(slow_cancel_translation))
     session_id = str(uuid4())
@@ -317,16 +341,14 @@ def test_disconnect_during_slow_pipeline_cancel_persists_abort(
     with suppress(FutureCancelledError), app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
         authenticate(ws)
         ws.send_json({"type": "chat", "content": "おはよう"})
-        assert translation_started.wait(2)
-        session = chat_ws.sessions[session_id]
-        # TestClient's cancelled anyio scope keeps cancelling teardown awaits.
-        # The notice must already be held and shielded before pipeline cleanup.
-
-    async def drain_notices():
-        await asyncio.gather(*session.background_tasks)
-
-    app_client.portal.call(drain_notices)
-    assert translation_cancelled.is_set()
+        try:
+            assert translation_started.wait(2)
+            session = chat_ws.sessions[session_id]
+            ws.close()
+            assert translation_cancelled.wait(2)
+            assert abort_saved.wait(2), "abort must persist while pipeline cleanup is blocked"
+        finally:
+            app_client.portal.call(release_translation.set)
     history = app_client.get(
         f"/api/conversations/{session.conversation_id}/messages",
         params={"session_id": session_id},
@@ -344,16 +366,17 @@ def test_deadline_stops_before_saving_completed_reply(app_client, fake_providers
 
     async def slow_save(session_id, role, content, **kwargs):
         if role == "assistant" and chat_ws._ABORTED_TURN_JA not in content:
-            # Longer than the entire turn budget, after pipeline.finish().
-            await asyncio.sleep(0.4)
+            # Advance beyond the entire turn budget, after pipeline.finish().
+            await advance(0.4)
             saved_replies.append(content)
         return await save_message(session_id, role, content, **kwargs)
 
     monkeypatch.setattr(chat_ws, "TURN_TIMEOUT_SECONDS", 0.2)
     monkeypatch.setattr(chat_ws.models, "save_message", slow_save)
     session_id = str(uuid4())
-    with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
+    with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws, monkeypatch.context() as clock:
         authenticate(ws)
+        advance = app_client.portal.call(_turn_clock, clock)
         ws.send_json({"type": "chat", "content": "おはよう"})
         frames = receive_turn(ws)
         assert [f["ja"] for f in frames if f["type"] == "segment.ready"] == [REPLY]

@@ -73,7 +73,7 @@ def collect_inputs(config: dict) -> tuple[list, list, list, list]:
         "uvicorn.protocols.websockets.websockets_impl", "uvicorn.lifespan.on",
         "sherpa_onnx.lib._sherpa_onnx",
     ]
-    for package in ("sqlite_vec", "curl_cffi", "sherpa_onnx", "onnxruntime", "tokenizers", "ddgs"):
+    for package in ("sqlite_vec", "sherpa_onnx", "onnxruntime", "tokenizers", "ddgs"):
         data, binary, imports = collect_all(
             package, include_py_files=False,
             filter_submodules=lambda name: ".tests" not in name and ".test_" not in name,

@@ -12,7 +12,7 @@ from app.services.provider_adapters import (
 )
 
 
-class TimedSSE(httpx.AsyncByteStream):
+class StubSSE(httpx.AsyncByteStream):
     def __init__(self, lines, *, silent=False):
         self.lines = lines
         self.silent = silent
@@ -20,7 +20,6 @@ class TimedSSE(httpx.AsyncByteStream):
 
     async def __aiter__(self):
         for line in self.lines:
-            await asyncio.sleep(0.005)
             yield (line + "\n").encode("utf-8")
         if self.silent:
             await asyncio.Event().wait()
@@ -29,7 +28,7 @@ class TimedSSE(httpx.AsyncByteStream):
         self.closed = True
 
 
-class ClockedSSE(TimedSSE):
+class ClockedSSE(StubSSE):
     def __init__(self, lines, monkeypatch):
         super().__init__(lines)
         loop = asyncio.get_running_loop()
@@ -79,15 +78,16 @@ async def collect(adapter):
 
 
 @pytest.mark.parametrize("line", [": keep-alive", "", "event: ping", "data: "])
-async def test_keepalives_do_not_extend_progress_budget(streaming_adapter, line):
-    stream = TimedSSE([line] * 80)
-    with pytest.raises(ProviderStallError):
-        await asyncio.wait_for(collect(streaming_adapter(stream)), timeout=1)
+async def test_keepalives_do_not_extend_progress_budget(streaming_adapter, line, monkeypatch):
+    with monkeypatch.context() as clock:
+        stream = ClockedSSE([line] * 80, clock)
+        with pytest.raises(ProviderStallError):
+            await collect(streaming_adapter(stream))
     assert stream.closed
 
 
 async def test_silent_stream_is_cancelled_and_closed(streaming_adapter):
-    stream = TimedSSE([], silent=True)
+    stream = StubSSE([], silent=True)
     with pytest.raises(ProviderStallError):
         await asyncio.wait_for(collect(streaming_adapter(stream)), timeout=1)
     assert stream.closed

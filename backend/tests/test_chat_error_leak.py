@@ -171,13 +171,23 @@ async def test_malformed_frame_hides_exception_and_reader_survives(monkeypatch, 
     websocket = SimpleNamespace(
         query_params={"session_id": f"invalid-frame-{uuid4()}"},
         headers=Headers({"origin": "http://localhost:1420"}), accept=AsyncMock(), scope={"subprotocols": []},
-        receive_json=AsyncMock(side_effect=[RuntimeError(SECRET), {"type": "ping"}, WebSocketDisconnect()]),
+        receive_json=AsyncMock(side_effect=[
+            RuntimeError(SECRET),
+            {"type": "worldline.switch", "target_worldline": "beta", "request_id": "switch-after-malformed-frame"},
+            WebSocketDisconnect(),
+        ]),
     )
     monkeypatch.setattr(chat_ws.asyncio, "Queue", RecordingQueue)
     await chat_ws.websocket_chat_endpoint(websocket)
     chat_ws.sessions.pop(websocket.query_params["session_id"])
     assert queued[0] == {"type": "error", "message": "数据格式无效"}
-    assert len(queued) == 2  # the following frame reached the auth check
+    assert len(queued) == 2
+    assert queued[1] == {
+        "type": "worldline.switch_error",
+        "request_id": "switch-after-malformed-frame",
+        "code": "unauthenticated",
+        "message": "未认证。请打开设置并配置您的 API Key。",
+    }
     _assert_logged(capsys, f"[Invalid Frame] Session {websocket.query_params['session_id']}:", include_text=False)
 
 

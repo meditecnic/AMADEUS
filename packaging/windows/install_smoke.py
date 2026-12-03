@@ -196,6 +196,68 @@ def close_windows(pid: int) -> int:
     return count
 
 
+def top_windows(pid: int) -> list[dict]:
+    """Every top-level window the process owns, shown or not, with its class and title."""
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user.EnumWindows.argtypes = [callback, wintypes.LPARAM]
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.IsWindowVisible.argtypes = [wintypes.HWND]
+    user.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    found = []
+
+    @callback
+    def visit(window, _):
+        owner = wintypes.DWORD()
+        user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        if owner.value == pid:
+            name, title = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
+            user.GetClassNameW(window, name, 256)
+            user.GetWindowTextW(window, title, 256)
+            found.append({"class": name.value, "title": title.value, "visible": bool(user.IsWindowVisible(window))})
+        return True
+
+    user.EnumWindows(visit, 0)
+    return found
+
+
+def describe_close(started: float, pids: set[int], desktop: int, logs: list[Path],
+                   process: subprocess.Popen | None = None) -> None:
+    """After a WM_CLOSE that did not clear: what is left, the desktop's windows and log tails, then whether it clears
+    within 30 more seconds (a slow shutdown) or not (a stuck one)."""
+    snapshot = process_snapshot()
+    print("CLOSE_RESIDUAL " + json.dumps({
+        "processes": sorted(f"{pid}:{snapshot[pid][1]}" for pid in pids & snapshot.keys()),
+        "desktop_exit_code": process and process.poll(), "desktop_windows": top_windows(desktop),
+        "seconds": round(time.monotonic() - started, 3)}, ensure_ascii=True), flush=True)
+    for path in logs:
+        try:
+            tail = path.read_bytes()[-3000:].decode("utf-8", "replace")
+        except OSError as exc:
+            tail = f"unavailable: {type(exc).__name__}"
+        print(f"CLOSE_LOG_TAIL {path.name}\n" + safe_text(tail), flush=True)
+    late = time.monotonic() + 30
+    while time.monotonic() < late and pids & process_snapshot().keys():
+        time.sleep(0.25)
+    snapshot = process_snapshot()
+    print("CLOSE_RESIDUAL_AFTER " + json.dumps({
+        "processes": sorted(f"{pid}:{snapshot[pid][1]}" for pid in pids & snapshot.keys()),
+        "desktop_exit_code": process and process.poll(), "seconds": round(time.monotonic() - started, 3)}), flush=True)
+    if desktop in snapshot:
+        # Where the stuck desktop waits: every thread's stack, read without stopping it.
+        cdb = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Windows Kits/10/Debuggers/x64/cdb.exe"
+        if not cdb.is_file():
+            print("CLOSE_STACKS unavailable: no cdb.exe", flush=True)
+            return
+        try:
+            dump = subprocess.run([str(cdb), "-pv", "-p", str(desktop), "-c", ".symfix; .reload; ~*k 40; q"],
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300).stdout
+        except subprocess.TimeoutExpired:
+            dump = "cdb timed out"
+        print("CLOSE_STACKS\n" + safe_text(dump[-60000:]), flush=True)
+
+
 def wait_until(check, timeout: float, message: str, tick=None):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -350,10 +412,12 @@ def _is_allowed_desktop_updater_row(row: dict, *, allow_desktop_updater: bool) -
     if not allow_desktop_updater:
         return False
     app_name = Path(str(row.get("Application", "")).replace("\\", "/")).name.casefold()
+    # The updater uses HTTPS. Windows can fetch a certificate revocation list
+    # over HTTP while validating the update server's TLS certificate.
     return (
         row.get("Direction") == "%%14593"
         and app_name == "desktop.exe"
-        and str(row.get("DestPort", "")) == "443"
+        and str(row.get("DestPort", "")) in {"80", "443"}
     )
 
 
@@ -483,21 +547,28 @@ def exercise(
             cdp.evaluate("document.querySelector('#salieri-pwd').focus()")
             cdp.call("Input.insertText", {"text": "Gott w\u00fcrfelt nicht"})
             cdp.evaluate("document.querySelector('.salieri-login-form button[type=submit]').click()")
-            wait_until(lambda: cdp.evaluate("!document.querySelector('.salieri-login-form') && "
-                       "document.querySelector('button[aria-label=\"模型供应商\"]')?.disabled === false"),
-                       timeout, "Login did not reveal the workstation provider selector", tick)
-            cdp.evaluate("document.querySelector('button[aria-label=\"模型供应商\"]').click()")
-            # Match the label span: options also render a provider mark ("O" initial) and a selected check.
-            labels = ("[...document.querySelectorAll('[role=option] .salieri-select-option-label')]"
-                      ".map(e => e.textContent.trim())")
-            option = ("[...document.querySelectorAll('[role=option]')].find(e => "
-                      "e.querySelector('.salieri-select-option-label')?.textContent.trim() === 'OpenAI-compatible')")
+            # The composer's model key opens the picker: the current connection heads the list, every other ready
+            # connection is a group whose button is named "<connection> · <model>" ([427] C2b).
+            picker = "document.querySelector('button[aria-label=\"模型\"]')"
+            wait_until(lambda: cdp.evaluate(f"!document.querySelector('.salieri-login-form') && {picker}?.disabled === false"),
+                       timeout, "Login did not reveal the workstation model picker", tick)
+            cdp.evaluate(f"{picker}.click()")
+            # Group names exclude the provider mark ("O" initial).
+            current = ("[...(document.querySelector('.ws2-picker-pop .ws2-picker-group')?.childNodes ?? [])]"
+                       ".filter(n => !n.classList?.contains('ws2-pmark')).map(n => n.textContent).join('').trim()")
+            labels = ("[...document.querySelectorAll('.ws2-picker-pop .ws2-picker-sources button')]"
+                      ".map(e => e.getAttribute('aria-label') || (e.querySelector('.name')?.textContent.trim() + ' · needs key'))")
+            option = ("[...document.querySelectorAll('.ws2-picker-pop .ws2-picker-sources button')].find(e => "
+                      "(e.getAttribute('aria-label') || '').startsWith('OpenAI-compatible · '))")
             try:
-                wait_until(lambda: cdp.evaluate(f"Boolean({option})"), 10, "Local keyless provider option missing", tick)
+                wait_until(lambda: cdp.evaluate(f"Boolean({option}) || ({current}) === 'OpenAI-compatible'"), 10,
+                           "Local keyless provider option missing", tick)
             except RuntimeError:
-                print("PROVIDER_OPTIONS " + json.dumps(cdp.evaluate(labels), ensure_ascii=True), flush=True)
+                print("PROVIDER_OPTIONS " + json.dumps({"current": cdp.evaluate(current), "others": cdp.evaluate(labels)},
+                                                       ensure_ascii=True), flush=True)
                 raise
-            cdp.evaluate(f"({option}).click()")
+            # Already on it: close the picker; otherwise switch to it.
+            cdp.evaluate(f"({option} ?? {picker}).click()")
             try:
                 wait_until(lambda: cdp.evaluate("document.querySelector('.ws2-online')?.textContent.trim() === 'ONLINE' && "
                            "!document.querySelector('.salieri-login-form')"), timeout,

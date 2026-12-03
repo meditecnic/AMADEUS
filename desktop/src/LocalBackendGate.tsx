@@ -1,6 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState, type ReactNode } from 'react';
 import { initializeLocalBackend } from './apiBase';
+import { useDelayedLoading } from './design-system/useDelayedLoading';
+import { useExitPresence } from './design-system/useExitPresence';
+import { useReducedMotion } from './design-system/useReducedMotion';
 import './LocalBackendGate.css';
 import { Atmosphere } from './workstation/Atmosphere';
 import { Stamp } from './workstation/Stamp';
@@ -371,6 +374,13 @@ export function LocalBackendGate({ children }: { children: ReactNode }) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const reducedMotion = useReducedMotion();
+  const pendingLoading = useDelayedLoading(status === 'pending');
+  const visiblePendingStage =
+    status === 'pending' && pendingLoading.showIndicator ? pendingLoading.stage : null;
+  const pendingOverlay = useExitPresence(visiblePendingStage, reducedMotion, {
+    keepOnReduced: true,
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -399,27 +409,70 @@ export function LocalBackendGate({ children }: { children: ReactNode }) {
     };
   }, [attempt]);
 
+  const renderPendingContent = (stage: 'indicator' | 'copy', leaving = false) => (
+    <div
+      className="ws2-gate-indicator-wrap"
+      data-testid={leaving ? undefined : 'gate-pending-indicator'}
+      data-reduced-fade={leaving ? undefined : 'in'}
+    >
+      <div className="ws2-gate-indicator">
+        <span className="ws2-gate-dot" aria-hidden="true" />
+        {stage === 'copy' ? (
+          <p
+            className="ws2-gate-copy"
+            role={leaving ? undefined : 'status'}
+            data-reduced-fade={leaving ? undefined : 'in'}
+          >
+            正在连接本地服务…
+          </p>
+        ) : null}
+      </div>
+    </div>
+  );
+
   if (status === 'ready') {
-    return children;
+    return (
+      <>
+        {children}
+        {pendingOverlay.shown && pendingOverlay.leaving ? (
+          <div
+            className="ws2 ws2-recovery ws2-gate ws2-gate-silent ws2-gate-overlay leaving"
+            data-wl="sg"
+            data-presence="leaving"
+            data-reduced-fade="out"
+            inert
+            aria-hidden="true"
+            onAnimationEnd={(e) => {
+              if (e.target === e.currentTarget && e.animationName === 'amadeus-fade-out') {
+                pendingOverlay.done();
+              }
+            }}
+          >
+            {renderPendingContent(pendingOverlay.shown as 'indicator' | 'copy', true)}
+          </div>
+        ) : null}
+      </>
+    );
   }
 
   if (status === 'pending') {
+    if (!pendingLoading.showIndicator) {
+      return (
+        <div
+          className="ws2 ws2-recovery ws2-gate ws2-gate-silent"
+          data-wl="sg"
+          data-loading-stage={pendingLoading.stage}
+          data-testid="gate-pending-silent"
+        />
+      );
+    }
     return (
-      <div className="ws2 ws2-recovery ws2-gate" data-wl="sg">
-        <Atmosphere worldline="steins_gate" still />
-        <div className="ws2-recovery-scroll">
-          <section className="ws2-recovery-sheet ws2-gate-sheet is-pending">
-            <Stamp sub="自检中">INIT</Stamp>
-            <header>
-              <span className="fig">STARTUP GATE / LOCAL BACKEND</span>
-              <h1>本地服务初始化</h1>
-            </header>
-            <div className="ws2-gate-pending-body">
-              <span className="ws2-gate-dot" aria-hidden="true" />
-              <p role="status">正在连接本地服务…</p>
-            </div>
-          </section>
-        </div>
+      <div
+        className="ws2 ws2-recovery ws2-gate ws2-gate-silent"
+        data-wl="sg"
+        data-loading-stage={pendingLoading.stage}
+      >
+        {renderPendingContent(pendingLoading.showCopy ? 'copy' : 'indicator')}
       </div>
     );
   }

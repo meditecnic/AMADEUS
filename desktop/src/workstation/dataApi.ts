@@ -101,12 +101,21 @@ export type ExportRequest =
   | { kind: 'conversations'; format: 'md' | 'json'; worldline: 'sg' | 'beta' | 'all' }
   | { kind: 'memory'; format: 'json'; worldline: 'sg' | 'beta' | 'all' };
 
-/** The zip and the name the backend gave it. */
+/** YYYYMMDD-HHMMSS in the user's local time, matching backend data_export.py filenames. */
+export function formatLocalExportStamp(date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+}
+
+/** The zip and its proposed filename. */
 export async function exportArchive(request: ExportRequest): Promise<{ blob: Blob; filename: string }> {
   const query = new URLSearchParams({ kind: request.kind, format: request.format, worldline: request.worldline });
   const response = await call(`/api/data/export?${query}`);
   const disposition = response.headers.get('Content-Disposition') ?? '';
-  const filename = /filename="?([^";]+)"?/i.exec(disposition)?.[1] ?? `amadeus-${request.kind}.zip`;
+  let filename = /filename="?([^";]+)"?/i.exec(disposition)?.[1];
+  if (!filename) {
+    filename = `amadeus-${request.worldline}-${request.kind}-${formatLocalExportStamp()}.zip`;
+  }
   return { blob: await response.blob(), filename };
 }
 

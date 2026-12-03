@@ -27,6 +27,8 @@ export type ConeView = {
   focusTopic: string | null;
   marks: readonly string[];
   reducedMotion: boolean;
+  /** Kept alive behind the archive: no idle turn, so nothing is drawn until it is back. */
+  hidden?: boolean;
 };
 
 export type ConeHover =
@@ -66,6 +68,8 @@ export type ConeHandle = {
   resize: (size: { w: number; h: number; cx: number; cy: number; R: number }) => void;
   setTier: (tier: 1 | 2) => void;
   entrance: () => void;
+  /** A return visit: nothing is drawn again; the camera settles a few degrees down onto home. */
+  revisit: () => void;
   /** Lift the camera over the cone and flatten it onto the disc; `done` once it is the plate. */
   toPlate: (done: () => void) => void;
   /** The way back; `done` once the camera is home. */
@@ -592,6 +596,14 @@ class ConeScene implements ConeHandle {
     this.cb.onEntering(true);
   }
 
+  revisit() {
+    const frame = this.frame;
+    if (!frame) return;
+    const to = homePose(frame, rad(24));
+    this.transition = { t0: performance.now(), dur: 280 * this.theme.k, from: { ...to, el: to.el + rad(5) }, to, done: () => this.aim(false) };
+    this.dirty = true;
+  }
+
   private stepEntrance(now: number) {
     const e = this.entranceAnim!;
     const t = (now - e.t0) / e.k;
@@ -800,7 +812,7 @@ class ConeScene implements ConeHandle {
         this.dirty = true;
       }
       const resting = !this.drag && !this.view.selection && !this.view.focusTopic;
-      if (resting && !this.view.reducedMotion && this.mode_ === '3d' && now - this.lastInput > IDLE_MS && !document.hidden) {
+      if (resting && !this.view.reducedMotion && !this.view.hidden && this.mode_ === '3d' && now - this.lastInput > IDLE_MS && !document.hidden) {
         this.sp.yaw.snap(this.sp.yaw.v + dt * IDLE_TURN);
         this.dirty = true;
       }
@@ -898,7 +910,7 @@ export function createConeRenderer(host: HTMLElement, callbacks: ConeCallbacks):
   wrap.appendChild(canvas);
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', 'c3-labels');
-  svg.setAttribute('aria-label', '立体星图的文字');
+  svg.setAttribute('aria-label', '记忆光锥的文字');
   wrap.appendChild(svg);
   let renderer: WebGLRenderer;
   try {

@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const shellMock = vi.hoisted(() => ({
   inShell: false,
   pickPath: vi.fn<(kind: 'directory' | 'zip') => Promise<string | null>>(async () => null),
+  revealInFolder: vi.fn<(path: string) => Promise<boolean>>(async () => true),
 }));
 
 const packMock = vi.hoisted(() => ({
@@ -15,6 +16,7 @@ vi.mock('./shell', () => ({
     return shellMock.inShell;
   },
   pickPath: shellMock.pickPath,
+  revealInFolder: shellMock.revealInFolder,
 }));
 
 vi.mock('../assetPack', () => ({
@@ -90,6 +92,7 @@ describe('AssetPackGroup', () => {
   beforeEach(() => {
     shellMock.inShell = false;
     shellMock.pickPath.mockReset();
+    shellMock.revealInFolder.mockReset().mockResolvedValue(true);
     packMock.reloadAssetPack.mockClear();
   });
 
@@ -128,6 +131,11 @@ describe('AssetPackGroup', () => {
     const preview = await screen.findByTestId('asset-pack-inspect-preview');
     expect(within(preview).getByText(/34 \/ 34/)).toBeTruthy();
     expect(within(preview).getAllByRole('img')).toHaveLength(9);
+    // B08: Chinese-only emotion labels (no raw English keys).
+    expect(within(preview).getByText('平静')).toBeTruthy();
+    expect(within(preview).getByText('别扭')).toBeTruthy();
+    expect(preview.textContent).not.toContain('neutral');
+    expect(preview.textContent).not.toContain('tsundere');
 
     const inspectReq = requests.find((r) => r.url.endsWith('/inspect'));
     expect(inspectReq?.headers.get('Content-Type')).toBe('application/zip');
@@ -170,14 +178,23 @@ describe('AssetPackGroup', () => {
       return json(404, {});
     }));
 
-    render(<AssetPackGroup />);
+    const { container } = render(<AssetPackGroup />);
 
-    const pickDirBtn = await screen.findByRole('button', { name: '选择目录' });
-    expect(screen.getByRole('button', { name: '选择 ZIP 包' })).toBeTruthy();
+    const pickDirBtn = await screen.findByRole('button', { name: '选择素材文件夹' });
+    expect(screen.getByRole('button', { name: '导入 ZIP 包' })).toBeTruthy();
+    // C29: desktop shell has only 2 pick buttons (no redundant 上传 ZIP 文件 / browser wording).
+    expect(screen.queryByRole('button', { name: '上传 ZIP 文件' })).toBeNull();
+    expect(container.textContent).not.toContain('浏览器');
+    // C28/S14: uninstalled state hides the empty 3-column metadata table.
+    expect(container.querySelector('.ws2-pack-meta')).toBeNull();
+    // C29: manual path input starts collapsed and uses a Windows-style placeholder.
+    const manualToggle = screen.getByRole('button', { name: '手动输入路径' });
+    expect(manualToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByPlaceholderText(/amadeus-asset-pack/).getAttribute('placeholder')).not.toContain('/path/to/');
     fireEvent.click(pickDirBtn);
 
     await waitFor(() => {
-      expect((screen.getByPlaceholderText(/amadeus-asset-pack/) as HTMLInputElement).value).toBe('/Users/tester/KurisuAssets');
+      expect(screen.getByTestId('asset-pack-selected-path').textContent).toContain('/Users/tester/KurisuAssets');
     });
 
     fireEvent.click(screen.getByRole('button', { name: '检查素材' }));
@@ -222,11 +239,16 @@ describe('AssetPackGroup', () => {
     expect(onNotice).toHaveBeenCalledWith(expect.stringContaining('已卸载'), 'info');
 
     cleanup();
+    shellMock.inShell = true;
     vi.stubGlobal('fetch', vi.fn(async () => json(200, { ...INSTALLED_STATUS, movable: false, source: 'env' })));
-    render(<AssetPackGroup />);
+    const { container: installedContainer } = render(<AssetPackGroup />);
     expect(await screen.findByTestId('asset-pack-env-lock')).toBeTruthy();
+    // C28: installed state renders metadata table and 打开目录 button in shell.
+    expect(installedContainer.querySelector('.ws2-pack-meta')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '打开目录' }));
+    expect(shellMock.revealInFolder).toHaveBeenCalledWith(INSTALLED_STATUS.path);
     expect((screen.getByRole('button', { name: '卸载素材包' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: '上传 ZIP 文件' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: '导入 ZIP 包' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('accepts drag-and-drop .zip files and rejects non-zip drops without calling the backend', async () => {
@@ -301,8 +323,8 @@ describe('AssetPackGroup', () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(200, UNINSTALLED_STATUS)));
 
     render(<AssetPackGroup />);
-    const zipBtn = (await screen.findByRole('button', { name: '选择 ZIP 包' })) as HTMLButtonElement;
-    const dirBtn = screen.getByRole('button', { name: '选择目录' }) as HTMLButtonElement;
+    const zipBtn = (await screen.findByRole('button', { name: '导入 ZIP 包' })) as HTMLButtonElement;
+    const dirBtn = screen.getByRole('button', { name: '选择素材文件夹' }) as HTMLButtonElement;
 
     fireEvent.click(zipBtn);
     fireEvent.click(zipBtn);
@@ -316,7 +338,7 @@ describe('AssetPackGroup', () => {
       expect(zipBtn.disabled).toBe(false);
     });
     expect(dirBtn.disabled).toBe(false);
-    expect((screen.getByPlaceholderText(/amadeus-asset-pack/) as HTMLInputElement).value).toBe('/Users/tester/KurisuPack.zip');
+    expect(screen.getByTestId('asset-pack-selected-path').textContent).toContain('/Users/tester/KurisuPack.zip');
   });
 
   it('skips status fetches and locks controls when relocating', () => {
@@ -329,8 +351,31 @@ describe('AssetPackGroup', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.getByText('待重启后读取')).toBeTruthy();
     expect(screen.getByTestId('pack-relocating-note').textContent).toContain('数据已迁移至新位置，重启后才能管理素材包。');
-    expect((screen.getByRole('button', { name: '选择 ZIP 包' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: '选择目录' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: '导入 ZIP 包' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: '选择素材文件夹' }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole('button', { name: '检查素材' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('T31: plays exit presence when cancelling uninstall asset pack dialog', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, INSTALLED_STATUS)));
+    const { container } = render(<div className="ws2"><AssetPackGroup /></div>);
+
+    expect(await screen.findByText(/已完整安装/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '卸载素材包' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    const scrim = container.querySelector('.ws2-dialog-scrim.leaving');
+    expect(scrim).not.toBeNull();
+    expect(scrim).toHaveAttribute('data-presence', 'leaving');
+    expect(scrim).toHaveAttribute('inert');
+
+    act(() => {
+      for (const type of ['animationend', 'webkitAnimationEnd']) {
+        scrim!.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { animationName: 'ws2-dialog-out' }));
+      }
+    });
+    expect(container.querySelector('.ws2-dialog-scrim')).toBeNull();
   });
 });

@@ -625,8 +625,8 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({ onLoginSuccess, onEn
               type="submit"
               className={`decrypt-btn sl-go${busy ? ' is-busy' : ''}${admitted ? ' is-ok' : ''}`}
               disabled={isAuthenticating || backendStatus !== 'ready'}
-              title="CONNECT"
-              aria-label="Decrypt and Connect"
+              title="连接并进入"
+              aria-label="连接并进入"
             >
               <KeyGlyph />
             </button>
@@ -649,10 +649,9 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({ onLoginSuccess, onEn
                 {'忘了口令？完全退出 AMADEUS 后，删除数据目录里的 auth\\passcode.json 再重新打开即可。'}
               </p>
             )}
-            {!errorMsg && !wrongPasscode && backendStatus === 'ready' && !passcodeSet && !exiting && (
-              <p className="sl-msg is-note">
-                {passcodeUnreadable ? '口令文件读不出来，这次不问口令' : '没有设口令，直接按 Enter 进入'}
-              </p>
+            {/* No passcode is the normal case and needs no words; only a passcode file that cannot be read is said. */}
+            {!errorMsg && !wrongPasscode && backendStatus === 'ready' && !passcodeSet && passcodeUnreadable && !exiting && (
+              <p className="sl-msg is-note">口令文件读取异常，本次跳过验证</p>
             )}
           </div>
         </form>

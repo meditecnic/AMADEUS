@@ -104,6 +104,24 @@ def watch_stdin(shutdown: threading.Event) -> None:
 
 
 def self_check() -> int:
+    from ctypes.util import dllist
+    import ssl
+
+    expected_dlls = {"libssl-3.dll", "libcrypto-3.dll"}
+    openssl_dlls = sorted(path for path in map(Path, dllist()) if path.name.lower() in expected_dlls)
+    print("SELF_CHECK_RUNTIME " + json.dumps({
+        "python": sys.version,
+        "openssl": ssl.OPENSSL_VERSION,
+        "openssl_dlls": [str(path) for path in openssl_dlls],
+    }), flush=True)
+    if ssl.OPENSSL_VERSION_INFO[:2] != (3, 5):
+        raise RuntimeError(f"expected OpenSSL 3.5.x, got {ssl.OPENSSL_VERSION}")
+    bundle = Path(sys._MEIPASS).resolve()
+    if len(openssl_dlls) != len(expected_dlls) or {
+        path.name.lower() for path in openssl_dlls if path.resolve().is_relative_to(bundle)
+    } != expected_dlls:
+        raise RuntimeError("expected exactly one bundled copy of each OpenSSL DLL")
+
     from app.main import app
     from app.services.memory import EmbeddingAdapter
     import sherpa_onnx
@@ -174,7 +192,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-check", action="store_true")
     args = parser.parse_args()
-    if not os.environ.get("AMADEUS_LOCAL_API_TOKEN"):
+    if not os.environ.get("AMADEUS_LOCAL_API_TOKEN", "").strip():
         print("AMADEUS_LOCAL_API_TOKEN required for the packaged backend", file=sys.stderr, flush=True)
         return 1
     if not os.environ.get("AMADEUS_DATA_DIR", "").strip():

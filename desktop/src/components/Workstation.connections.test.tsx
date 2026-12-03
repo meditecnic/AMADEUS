@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Workstation } from './Workstation';
+import type { SetRuntimeResult } from '../hooks/useAmadeusWS';
 
 /* Failure modes guarded here (slice 3):
  * 1. A newly created connection whose first chat-check fails must stay out of the chat selector
@@ -55,13 +56,18 @@ const provider = (id: string, name: string, model: string, extra: Record<string,
 
 let providers: ReturnType<typeof provider>[];
 let chatCheck: () => Response;
-let patchResponse: () => Response;
+let runtimeResponse: () => SetRuntimeResult;
+const runtimeFailure = { ok: false, requestId: 'test-runtime', code: 'runtime_update_failed' } as const;
+const runtimeApplied = (providerId: string, model: string): SetRuntimeResult => ({
+  ok: true, requestId: 'test-runtime', providerId, model, reasoningEffort: null, effective: 'immediate',
+});
 const json = (status: number, body: unknown) => ({ ok: status < 400, status, json: async () => body } as Response);
 
 function wsState(overrides: Record<string, unknown> = {}) {
   return {
     status: 'READY', messages: [], isThinking: false, isSynthesizing: false, emotion: 'neutral',
     sendChat: vi.fn(), stopVoice: vi.fn(), cancelTurn: vi.fn(), sendDebugTts: vi.fn(), updateConfig: vi.fn(),
+    setRuntime: vi.fn(async () => runtimeResponse()),
     reconnect: hoisted.reconnect, switchConversation: vi.fn(() => true), switchWorldline: vi.fn(() => true),
     wsRef: { current: null }, ...overrides,
   };
@@ -76,7 +82,7 @@ beforeEach(() => {
   hoisted.useAmadeusWS.mockImplementation(() => wsState());
   providers = [provider('deepseek', 'DeepSeek', 'deepseek-v4-flash', { credential_required: true })];
   chatCheck = () => json(200, { ok: true, provider_id: 'custom:new', model_id: 'm1' });
-  patchResponse = () => json(500, {});
+  runtimeResponse = () => runtimeFailure;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url === '/api/providers') return json(200, providers);
@@ -107,7 +113,6 @@ beforeEach(() => {
         provider_id: 'deepseek', model_id: 'deepseek-v4-flash', last_active_at: '2026-09-28T00:00:00Z',
       }]);
     }
-    if (url.startsWith('/api/conversations/conversation-one') && init?.method === 'PATCH') return patchResponse();
     if (url.startsWith('/api/conversations/conversation-one/messages')) return json(200, []);
     if (url === '/api/search/settings') return json(200, { provider: 'tavily', configured: false });
     throw new Error(`unexpected fetch: ${url}`);
@@ -127,10 +132,18 @@ async function createConnection() {
 }
 
 function providerOptions() {
-  fireEvent.click(screen.getByRole('button', { name: '模型供应商' }));
-  const names = screen.queryAllByRole('option').map((option) => option.textContent || '');
-  fireEvent.keyDown(screen.getByRole('listbox', { name: '模型供应商' }), { key: 'Escape' });
-  return names;
+  fireEvent.click(screen.getByRole('button', { name: '模型' }));
+  const current = document.querySelector('.ws2-picker-group')?.textContent?.trim() || '';
+  const others = Array.from(document.querySelectorAll('.ws2-picker-sources button .name')).map((el) => el.textContent || '');
+  fireEvent.keyDown(screen.getByRole('listbox', { name: '模型' }), { key: 'Escape' });
+  return [current, ...others].filter(Boolean);
+}
+
+function activeProviderLabel() {
+  fireEvent.click(screen.getByRole('button', { name: '模型' }));
+  const current = document.querySelector('.ws2-picker-group')?.textContent?.trim() || '';
+  fireEvent.keyDown(screen.getByRole('listbox', { name: '模型' }), { key: 'Escape' });
+  return current;
 }
 
 describe('Workstation stopped reconnection', () => {
@@ -149,7 +162,7 @@ describe('Workstation stopped reconnection', () => {
     expect(await screen.findByRole('button', { name: '重新连接' })).toBeInTheDocument();
     if (!configured) await screen.findByRole('button', { name: '填写密钥' });
     expect(screen.getByText(message)).toBeInTheDocument();
-    expect(screen.getByText('OFFLINE · 自动重连已停止')).toBeInTheDocument();
+    expect(screen.getByText('未连接 · 已停止重连')).toBeInTheDocument();
     expect(screen.getByLabelText('输入消息')).toBeDisabled();
     const before = hoisted.reconnect.mock.calls.length;
     fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
@@ -171,7 +184,7 @@ describe('Workstation stopped reconnection', () => {
       status: 'READY', sessionState: 'unknown', retry: { attempt: 3, max: 5, exhausted: false },
     }));
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    expect(await screen.findByText('OFFLINE · 重连 3/5')).toBeInTheDocument();
+    expect(await screen.findByText('重连中… 3/5')).toBeInTheDocument();
     expect(screen.getByText('连接中断，正在自动重连（3/5）。')).toBeInTheDocument();
     expect(screen.getByLabelText('输入消息')).toBeDisabled();
     expect(screen.queryByText('ONLINE')).toBeNull();
@@ -187,16 +200,18 @@ describe('Workstation stopped reconnection', () => {
     expect(await screen.findByText('连接中断，正在自动重连（1/5）。')).toBeInTheDocument();
     state = { ...state, status: 'READY' };
     view.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    expect(screen.getByText('OFFLINE · 重连 1/5')).toBeInTheDocument();
+    expect(screen.getByText('重连中… 1/5')).toBeInTheDocument();
 
     state = wsState({
       status: 'ERROR', sessionState: 'rejected', retry: null,
       messages: [{ id: 'user-one', role: 'user', content: '已发送的消息' }],
     });
     view.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    expect(screen.getByText('OFFLINE · 会话被拒绝')).toBeInTheDocument();
+    expect(screen.getByText('未连接 · 会话被拒绝')).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: /正在自动重连/ })).toBeNull();
+    // The notice leaves the slot with a short fade.
+    await waitFor(() => expect(view.container.querySelector('.ws2-link-state')).toBeNull());
     expect(screen.queryByText(/正在自动重连/)).toBeNull();
-    expect(view.container.querySelector('.ws2-link-state')).toBeNull();
   });
 
   it('keeps the missing-key action available in stopped empty and populated conversations', async () => {
@@ -213,8 +228,114 @@ describe('Workstation stopped reconnection', () => {
     });
     view.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     expect(screen.getByText('已发送的消息')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '填写密钥' })).toBeEnabled();
+    // The notice slot says the stopped link (it stands higher); the key stays one click away beside the model.
+    expect(screen.getByRole('button', { name: '填写密钥（DeepSeek）' })).toBeEnabled();
     expect(screen.getByRole('button', { name: '重新连接' })).toBeEnabled();
+  });
+});
+
+describe('[427] one notice slot over the composer', () => {
+  it('says only the highest notice: the link, then the missing key, then a too-long message', async () => {
+    providers = [provider('deepseek', 'DeepSeek', 'deepseek-v4-flash', { credential_required: true, configured: false })];
+    const messages = [{ id: 'user-one', role: 'user', content: '已发送的消息' }];
+    let state = wsState({ status: 'CLOSED', sessionState: 'unknown', retry: { attempt: 2, max: 5, exhausted: false }, messages });
+    hoisted.useAmadeusWS.mockImplementation(() => state);
+    const view = render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    await screen.findByRole('button', { name: '填写密钥（DeepSeek）' });
+    fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '字'.repeat(8001) } });
+    const slots = () => view.container.querySelectorAll('.ws2-notice-slot:not(.leaving)');
+    // Three candidates at once (reconnecting, no key, too long): one line, the link.
+    expect(slots()).toHaveLength(1);
+    expect(slots()[0]).toHaveAttribute('data-notice', 'link');
+    expect(screen.getByText('连接中断，正在自动重连（2/5）。')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // The link is back: the missing key stands highest; the key also stays beside the model.
+    state = wsState({ status: 'CLOSED', sessionState: 'unknown', retry: null, messages });
+    view.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    expect(slots()).toHaveLength(1);
+    expect(slots()[0]).toHaveAttribute('data-notice', 'key-missing');
+    expect(screen.getByText('「DeepSeek」还没有密钥，她现在听不到你。')).toBeInTheDocument();
+
+    // With a key the too-long message is said.
+    providers = [provider('deepseek', 'DeepSeek', 'deepseek-v4-flash', { credential_required: true, configured: true })];
+    state = wsState({ status: 'READY', sessionState: 'ready', retry: null, messages });
+    view.unmount();
+    const next = render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^填写密钥/ })).toBeNull());
+    fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '字'.repeat(8001) } });
+    expect(next.container.querySelectorAll('.ws2-notice-slot:not(.leaving)')).toHaveLength(1);
+    expect(screen.getByRole('alert')).toHaveTextContent('消息太长了，请分几次发（上限 8000 字）。');
+  });
+});
+
+describe('[427] rework: a missing key lands on its own connection, found by provider ID', () => {
+  async function chooseNeedsKey(index: number) {
+    fireEvent.click(await screen.findByRole('button', { name: '模型' }));
+    const needsKey = Array.from(document.querySelectorAll<HTMLButtonElement>('.ws2-picker-sources.is-other button.needs-key'));
+    fireEvent.click(needsKey[index]);
+  }
+
+  it('a built-in service without its key, not in use, opens its connect window at the key field', async () => {
+    providers = [
+      provider('deepseek', 'DeepSeek', 'deepseek-v4-flash', { credential_required: true }),
+      provider('openai', 'OpenAI', 'gpt-5.5', { credential_required: true, configured: false }),
+    ];
+    const setRuntime = vi.fn(async () => runtimeResponse());
+    hoisted.useAmadeusWS.mockImplementation(() => wsState({ setRuntime }));
+    render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+
+    await chooseNeedsKey(0);
+    // OpenAI is listed under 添加, not 已接入: its entry opens the connect window, focus on the key.
+    const sheet = await screen.findByRole('dialog', { name: '接入 OpenAI' });
+    await waitFor(() => expect(document.activeElement).toBe(within(sheet).getByLabelText('API 密钥')));
+    expect(setRuntime).not.toHaveBeenCalled();
+  });
+
+  function twoRelaysWithOneName() {
+    const relay = (id: string, host: string) => provider(id, 'Relay', 'm1', {
+      source: 'user_config', base_url: `https://${host}/v1`, credential_required: true, configured: false,
+    });
+    providers = [
+      provider('deepseek', 'DeepSeek', 'deepseek-v4-flash', { credential_required: true }),
+      relay('custom:a', 'a.example.com'),
+      relay('custom:b', 'b.example.com'),
+    ];
+  }
+  const row = (id: string) => document.querySelector<HTMLElement>(`.ws2-cx-row[data-provider-id="${id}"]`);
+
+  it('two custom connections with one name: the second one unfolds, not the first', async () => {
+    twoRelaysWithOneName();
+    const setRuntime = vi.fn(async () => runtimeResponse());
+    hoisted.useAmadeusWS.mockImplementation(() => wsState({ setRuntime }));
+    render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+
+    await chooseNeedsKey(1);
+    await waitFor(() => expect(row('custom:b')?.querySelector('.main')).toHaveAttribute('aria-expanded', 'true'));
+    expect(row('custom:a')?.querySelector('.main')).toHaveAttribute('aria-expanded', 'false');
+    await waitFor(() => expect(document.activeElement).toBe(within(row('custom:b')!).getByRole('button', { name: '填写' })));
+    expect(setRuntime).not.toHaveBeenCalled();
+  });
+
+  it('moves focus to 填写 only after the unfolding is committed, as a browser needs', async () => {
+    // A browser will not focus inside an inert subtree (a folded detail is inert); jsdom would. Refuse it here too,
+    // so focusing before React has committed the unfolding leaves the focus where it was, as it does in Chromium.
+    const focus = HTMLElement.prototype.focus;
+    const refuseInert = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
+      if (!this.closest('[inert]')) focus.call(this, options);
+    });
+    try {
+      twoRelaysWithOneName();
+      render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+      await chooseNeedsKey(1);
+      await waitFor(() => expect(row('custom:b')?.querySelector('.main')).toHaveAttribute('aria-expanded', 'true'));
+      // One attempt only: the focus lands on the committed, no longer inert detail, or not at all.
+      expect(row('custom:b')?.querySelector('.ws2-fold')).not.toHaveAttribute('inert');
+      await waitFor(() => expect(document.activeElement).toBe(within(row('custom:b')!).getByRole('button', { name: '填写' })));
+      expect(row('custom:a')?.querySelector('.ws2-fold')).toHaveAttribute('inert');
+    } finally {
+      refuseInert.mockRestore();
+    }
   });
 });
 
@@ -232,41 +353,41 @@ describe('Workstation missing-key reconnection', () => {
     });
     hoisted.useAmadeusWS.mockImplementation(() => state);
     const view = render(<Workstation worldline={worldline} onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    await screen.findByRole('button', { name: '填写密钥' });
-    expect(screen.getByText('OFFLINE · 重连 2/5')).toBeInTheDocument();
+    await screen.findByRole('button', { name: '填写密钥（DeepSeek）' });
+    expect(screen.getByText('重连中… 2/5')).toBeInTheDocument();
     expect(view.container.querySelector('.ws2-online')).toHaveAttribute('data-status', 'CLOSED');
     expect(screen.getByText('连接中断，正在自动重连（2/5）。')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '重新连接' })).toBeNull();
-    expect(screen.queryByText('OFFLINE · 待配置')).toBeNull();
+    expect(screen.queryByText('未连接 · 待配置')).toBeNull();
     expect(screen.getByLabelText('输入消息')).toBeDisabled();
     if (!populated) expect(screen.getByRole('heading', { name: '正在接通' })).toBeInTheDocument();
 
     // A transport open without a server session is still the same retry.
     state = { ...state, status: 'READY' };
     view.rerender(<Workstation worldline={worldline} onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    expect(screen.getByText('OFFLINE · 重连 2/5')).toBeInTheDocument();
+    expect(screen.getByText('重连中… 2/5')).toBeInTheDocument();
     expect(view.container.querySelector('.ws2-online')).toHaveAttribute('data-status', 'READY');
     expect(screen.getByText('连接中断，正在自动重连（2/5）。')).toBeInTheDocument();
 
     state = wsState({ status: 'ERROR', sessionState: 'unknown', retry: { attempt: 5, max: 5, exhausted: true }, messages });
     view.rerender(<Workstation worldline={worldline} onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    expect(screen.getByText('OFFLINE · 重连失败')).toBeInTheDocument();
+    expect(screen.getByText('未连接 · 重连失败')).toBeInTheDocument();
     expect(view.container.querySelector('.ws2-online')).toHaveAttribute('data-status', 'ERROR');
     expect(screen.getByText(populated ? '自动重连没有成功。' : '自动重连 5 次都没有接通。请确认后端服务已启动，再重新连接。')).toBeInTheDocument();
     if (!populated) expect(screen.getByRole('heading', { name: '暂时无法接通' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
     expect(hoisted.reconnect).toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: '填写密钥' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '填写密钥（DeepSeek）' })).toBeEnabled();
 
     state = wsState({ status: 'CONNECTING', sessionState: 'unknown', retry: null, messages });
     view.rerender(<Workstation worldline={worldline} onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    expect(screen.getByText('OFFLINE · 连接中')).toBeInTheDocument();
+    expect(screen.getByText('连接中…')).toBeInTheDocument();
     expect(view.container.querySelector('.ws2-online')).toHaveAttribute('data-status', 'CONNECTING');
     expect(screen.queryByRole('button', { name: '重新连接' })).toBeNull();
 
     state = wsState({ status: 'CLOSED', sessionState: 'unknown', retry: null, messages });
     view.rerender(<Workstation worldline={worldline} onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    expect(screen.getByText('OFFLINE · 待配置')).toBeInTheDocument();
+    expect(screen.getByText('未连接 · 待配置')).toBeInTheDocument();
     expect(view.container.querySelector('.ws2-online')).toHaveAttribute('data-status', 'SETUP');
     if (!populated) expect(screen.getByRole('heading', { name: '尚未接通' })).toBeInTheDocument();
 
@@ -276,12 +397,12 @@ describe('Workstation missing-key reconnection', () => {
       ],
     });
     view.rerender(<Workstation worldline={worldline} onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    expect(screen.getByText('OFFLINE · 待配置')).toBeInTheDocument();
+    expect(screen.getByText('未连接 · 待配置')).toBeInTheDocument();
     expect(view.container.querySelector('.ws2-online')).toHaveAttribute('data-status', 'SETUP');
     expect(screen.queryByText(/正在自动重连|自动重连没有成功|自动重连 5 次/)).toBeNull();
     expect(view.container.querySelector('.ws2-link-state')).toBeNull();
     expect(screen.queryByRole('button', { name: '重新连接' })).toBeNull();
-    expect(screen.queryByText(/SYSTEM ERROR/)).toBeNull();
+    expect(screen.queryByText(/请打开设置/)).toBeNull();
     if (!populated) expect(screen.getByRole('heading', { name: '尚未接通' })).toBeInTheDocument();
   });
 });
@@ -290,14 +411,15 @@ describe('Workstation connection admission and next-turn model', () => {
   it('keeps a new connection out of the selector when its first chat-check fails', async () => {
     chatCheck = () => json(502, { detail: { code: 'provider_unavailable' } });
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '模型供应商' })).toHaveTextContent('DeepSeek'));
+    await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('deepseek-v4-flash'));
+    expect(screen.queryByRole('button', { name: '模型供应商' })).toBeNull();
     const reconnectsBefore = hoisted.reconnect.mock.calls.length;
 
     await createConnection();
 
     expect(localStorage.getItem('amadeus_pc_provider')).not.toBe('custom:new');
     expect(hoisted.reconnect.mock.calls.length).toBe(reconnectsBefore);
-    expect(screen.getByRole('button', { name: '模型供应商' })).toHaveTextContent('DeepSeek');
+    expect(activeProviderLabel()).toContain('DeepSeek');
     expect(providerOptions().some((name) => name.includes('New One'))).toBe(false);
     expect(providers.find((p) => p.id === 'custom:new')).toMatchObject({ selector_admission: 'pending' });
   });
@@ -309,7 +431,7 @@ describe('Workstation connection admission and next-turn model', () => {
       return json(200, { ok: true, provider_id: 'custom:new', model_id: 'm1' });
     };
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '模型供应商' })).toHaveTextContent('DeepSeek'));
+    await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('deepseek-v4-flash'));
 
     await createConnection();
 
@@ -320,7 +442,7 @@ describe('Workstation connection admission and next-turn model', () => {
 
   it('admits and selects a new connection once its chat-check passes', async () => {
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '模型供应商' })).toHaveTextContent('DeepSeek'));
+    await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('deepseek-v4-flash'));
 
     await createConnection();
 
@@ -335,18 +457,15 @@ describe('Workstation connection admission and next-turn model', () => {
       provider('deepseek', 'DeepSeek', 'deepseek-v4-flash'),
       provider('local', 'Local', 'l1'),
     ];
-    patchResponse = () => json(200, {
-      id: 'conversation-one', title: 'One', title_source: 'auto', is_default: false, is_pinned: false,
-      provider_id: 'local', model_id: 'l1', last_active_at: '2026-09-28T00:00:00Z',
-    });
+    runtimeResponse = () => runtimeApplied('local', 'l1');
     let params: { onTurnStarted?: (id: string) => void } = {};
     hoisted.useAmadeusWS.mockImplementation((p: typeof params) => { params = p; return wsState(); });
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '模型供应商' })).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).not.toBeDisabled());
     await act(async () => { params.onTurnStarted?.('conversation-one'); });
 
-    fireEvent.click(screen.getByRole('button', { name: '模型供应商' }));
-    fireEvent.click(screen.getByRole('option', { name: 'Local' }));
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Local/ }));
 
     // A restart starts from these two keys; a mismatched pair is rejected by the backend.
     await waitFor(() => expect(localStorage.getItem('amadeus_pc_model')).toBe('l1'));
@@ -391,11 +510,14 @@ describe('Workstation connection admission and next-turn model', () => {
       id: 'conversation-one', title: 'One', title_source: 'auto', is_default: false, is_pinned: false, is_selected: true,
       provider_id: providerId, model_id: modelId, last_active_at: '2026-09-28T00:00:00Z',
     });
-    patchResponse = () => json(200, row('local', 'l1'));
     const baseFetch = globalThis.fetch;
     let releaseList: (() => void) | null = null;
     let holdList = false;
-    let patched = false;
+    let applied = false;
+    runtimeResponse = () => {
+      applied = true;
+      return runtimeApplied('local', 'l1');
+    };
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (holdList && url.startsWith('/api/conversations?')) {
@@ -403,18 +525,17 @@ describe('Workstation connection admission and next-turn model', () => {
         return new Promise<Response>((resolve) => { releaseList = () => resolve(json(200, [row('deepseek', 'deepseek-v4-flash')])); });
       }
       // Lists requested after the write see the stored change, as the backend would.
-      if (patched && url.startsWith('/api/conversations?')) return Promise.resolve(json(200, [row('local', 'l1')]));
-      if (init?.method === 'PATCH') patched = true;
+      if (applied && url.startsWith('/api/conversations?')) return Promise.resolve(json(200, [row('local', 'l1')]));
       return baseFetch(input, init);
     }));
     let params: { onTurnStarted?: (id: string) => void; onTurnCompleted?: () => void } = {};
     hoisted.useAmadeusWS.mockImplementation((p: typeof params) => { params = p; return wsState(); });
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '模型供应商' })).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).not.toBeDisabled());
     const listCalls = () => vi.mocked(globalThis.fetch).mock.calls.filter(([url]) => String(url).startsWith('/api/conversations?')).length;
     const listsBeforeTurn = listCalls();
     await act(async () => { params.onTurnStarted?.('conversation-one'); });
-    await waitFor(() => expect(screen.getByRole('button', { name: '模型供应商' })).toHaveTextContent('DeepSeek'));
+    await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('deepseek-v4-flash'));
     // Wait until the delayed refresh scheduled by turn start has been issued, so it cannot take the held request below.
     await waitFor(() => expect(listCalls()).toBeGreaterThan(listsBeforeTurn));
 
@@ -422,29 +543,26 @@ describe('Workstation connection admission and next-turn model', () => {
     holdList = true;
     await act(async () => { params.onTurnCompleted?.(); });
     await waitFor(() => expect(releaseList).not.toBeNull());
-    fireEvent.click(screen.getByRole('button', { name: '模型供应商' }));
-    fireEvent.click(screen.getByRole('option', { name: 'Local' }));
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(await screen.findByRole('button', { name: /Local/ }));
     await waitFor(() => expect(localStorage.getItem('amadeus_pc_provider')).toBe('local'));
 
     await act(async () => { releaseList?.(); });
-    expect(screen.getByRole('button', { name: '模型供应商' })).toHaveTextContent('Local');
+    expect(activeProviderLabel()).toContain('Local');
   });
 
-  it('keeps a successful model switch when the provider refresh fails', async () => {
-    let patched = false;
-    patchResponse = () => {
-      patched = true;
-      return json(200, {
-        id: 'conversation-one', title: 'One', title_source: 'auto', is_default: false, is_pinned: false,
-        provider_id: 'deepseek', model_id: 'deepseek-v4-pro', last_active_at: '2026-09-28T00:00:00Z',
-      });
+  it('does not refetch /api/providers or /models after a same-provider model switch', async () => {
+    let applied = false;
+    let providersRefetched = 0;
+    runtimeResponse = () => {
+      applied = true;
+      return runtimeApplied('deepseek', 'deepseek-v4-pro');
     };
     const baseFetch = globalThis.fetch;
-    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => (
-      String(input) === '/api/providers' && patched
-        ? Promise.resolve(json(500, {}))
-        : baseFetch(input, init)
-    )));
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/providers' && applied) providersRefetched += 1;
+      return baseFetch(input, init);
+    }));
     let params: { onConversationSwitched?: (payload: { conversationId: string }) => void } = {};
     hoisted.useAmadeusWS.mockImplementation((p: typeof params) => { params = p; return wsState(); });
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
@@ -457,18 +575,28 @@ describe('Workstation connection admission and next-turn model', () => {
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     fireEvent.click(await screen.findByRole('option', { name: 'deepseek-v4-pro' }));
 
-    expect(await screen.findByText('刷新失败')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('deepseek-v4-pro'));
+    expect(providersRefetched).toBe(0);
     expect(screen.queryByText(/没能切换到/)).toBeNull();
-    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('deepseek-v4-pro');
   });
 
-  it('reports a failed next-turn model update and keeps the old model', async () => {
+  it('reports a failed mid-turn model update via session.set_runtime and keeps the old model', async () => {
     providers = [provider('deepseek', 'DeepSeek', 'deepseek-v4-flash')];
-    let thinking = true;
+    const setRuntime = vi.fn().mockResolvedValue({
+      ok: false,
+      requestId: 'runtime-1',
+      code: 'runtime_update_failed',
+    });
     let params: { onTurnStarted?: (id: string) => void } = {};
-    hoisted.useAmadeusWS.mockImplementation((p: typeof params) => { params = p; return wsState({ isThinking: thinking }); });
-    const view = render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    hoisted.useAmadeusWS.mockImplementation((p: typeof params) => {
+      params = p;
+      return wsState({
+        isThinking: true,
+        setRuntime,
+        wsRef: { current: { readyState: WebSocket.OPEN } },
+      });
+    });
+    render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).not.toBeDisabled());
     // The running turn materialises the conversation.
     await act(async () => { params.onTurnStarted?.('conversation-one'); });
@@ -476,21 +604,23 @@ describe('Workstation connection admission and next-turn model', () => {
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     expect(await screen.findByRole('option', { name: 'deepseek-v4-pro' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('option', { name: 'deepseek-v4-pro' }));
-    expect(await screen.findByText('下一轮：deepseek-v4-pro')).toBeInTheDocument();
 
-    thinking = false;
-    view.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-
-    expect(await screen.findByText(/没能切换到 deepseek-v4-pro/)).toBeInTheDocument();
-    expect(screen.queryByText('下一轮：deepseek-v4-pro')).toBeNull();
+    expect(await screen.findByText('没能切换到 deepseek-v4-pro，这段对话仍在使用 deepseek-v4-flash。请稍后再试。')).toBeInTheDocument();
+    expect(setRuntime).toHaveBeenCalledWith({
+      worldline: 'steins_gate',
+      conversationId: 'conversation-one',
+      providerId: 'deepseek',
+      model: 'deepseek-v4-pro',
+      reasoningEffort: null,
+    });
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('deepseek-v4-flash');
   });
 });
 
 describe('PR #16 follow-ups (dispatch 61)', () => {
-  const row = (id: string, providerId = 'deepseek', modelId = 'deepseek-v4-flash') => ({
+  const row = (id: string) => ({
     id, title: id, title_source: 'auto', is_default: false, is_pinned: false, is_selected: true,
-    provider_id: providerId, model_id: modelId, last_active_at: '2026-09-28T00:00:00Z',
+    provider_id: 'deepseek', model_id: 'deepseek-v4-flash', last_active_at: '2026-09-28T00:00:00Z',
   });
   type Params = { onTurnStarted?: (id: string) => void };
 
@@ -499,35 +629,36 @@ describe('PR #16 follow-ups (dispatch 61)', () => {
     let params: Params = {};
     hoisted.useAmadeusWS.mockImplementation((p: Params) => { params = p; return wsState(extra); });
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '模型供应商' })).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).not.toBeDisabled());
     // The running turn materialises the conversation as the active one.
     await act(async () => { params.onTurnStarted?.('conversation-one'); });
-    await waitFor(() => expect(screen.getByRole('button', { name: '模型供应商' })).toHaveTextContent('DeepSeek'));
+    await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('deepseek-v4-flash'));
   }
   const chooseProvider = async (name: string) => {
-    fireEvent.click(screen.getByRole('button', { name: '模型供应商' }));
-    fireEvent.click(await screen.findByRole('option', { name }));
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(name) }));
   };
 
   it('3b: a failed connection change says so in the apply-error slot, with display names, and can be dismissed', async () => {
     await openConversationOne();
-    patchResponse = () => json(500, {});
+    runtimeResponse = () => runtimeFailure;
     await chooseProvider('Local');
-    const note = await screen.findByText('没能切换到 Local，这段对话仍在使用 DeepSeek。');
+    const note = await screen.findByText('没能切换到 Local，这段对话仍在使用 DeepSeek。请稍后再试。');
     expect(note.closest('.ws2-apply-error')).toHaveAttribute('role', 'alert');
     expect(hoisted.reconnect).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '关闭提示' }));
-    expect(screen.queryByText(/没能切换到/)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => expect(screen.queryByText(/没能切换到/)).toBeNull());
   });
 
   it('3b: model and connection failures share one slot; the later one replaces the earlier', async () => {
     await openConversationOne();
-    patchResponse = () => json(500, {});
+    runtimeResponse = () => runtimeFailure;
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     fireEvent.click(await screen.findByRole('option', { name: 'deepseek-v4-pro' }));
-    await screen.findByText('没能切换到 deepseek-v4-pro，这段对话仍在使用 deepseek-v4-flash。');
+    await screen.findByText('没能切换到 deepseek-v4-pro，这段对话仍在使用 deepseek-v4-flash。请稍后再试。');
     await chooseProvider('Local');
-    await screen.findByText('没能切换到 Local，这段对话仍在使用 DeepSeek。');
+    await screen.findByText('没能切换到 Local，这段对话仍在使用 DeepSeek。请稍后再试。');
     // The later failure replaced the earlier one instead of stacking a second notice.
     expect(document.querySelectorAll('.ws2-apply-error')).toHaveLength(1);
     expect(screen.queryByText(/deepseek-v4-pro，这段对话/)).toBeNull();
@@ -538,38 +669,34 @@ describe('PR #16 follow-ups (dispatch 61)', () => {
     let params: Params = {};
     hoisted.useAmadeusWS.mockImplementation((p: Params) => { params = p; return wsState(); });
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '模型供应商' })).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).not.toBeDisabled());
     await act(async () => { params.onTurnStarted?.('conversation-one'); });
-    patchResponse = () => json(500, {});
-    fireEvent.click(screen.getByRole('button', { name: '模型供应商' }));
-    // Its option has no visible name, so pick the one that is not DeepSeek.
-    await screen.findAllByRole('option');
-    const unnamed = screen.getAllByRole('option').find((option) => !option.textContent?.includes('DeepSeek'));
-    fireEvent.click(unnamed!);
-    await screen.findByText('没能切换到 local，这段对话仍在使用 DeepSeek。');
+    runtimeResponse = () => runtimeFailure;
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(await screen.findByRole('button', { name: /local/ }));
+    await screen.findByText('没能切换到 local，这段对话仍在使用 DeepSeek。请稍后再试。');
   });
 
   it.each(['connection', 'model'] as const)(
-    '4: a successful %s change removes only the rejected-entry notice, before it reconnects', async kind => {
+    '4: clears the rejected-entry notice once the %s change is confirmed', async kind => {
       const clear = vi.fn();
-      await openConversationOne({ clearConversationEntryErrors: clear });
-      patchResponse = () => json(200, kind === 'connection' ? row('conversation-one', 'local', 'l1')
-        : row('conversation-one', 'deepseek', 'deepseek-v4-pro'));
+      await openConversationOne({ sessionState: 'rejected', clearConversationEntryErrors: clear });
+      runtimeResponse = () => kind === 'connection' ? runtimeApplied('local', 'l1')
+        : runtimeApplied('deepseek', 'deepseek-v4-pro');
       if (kind === 'connection') await chooseProvider('Local');
       else {
         fireEvent.click(screen.getByRole('button', { name: '模型' }));
         fireEvent.click(await screen.findByRole('option', { name: 'deepseek-v4-pro' }));
       }
-      await waitFor(() => expect(hoisted.reconnect).toHaveBeenCalled());
-      expect(clear).toHaveBeenCalledTimes(1);
-      expect(clear.mock.invocationCallOrder[0]).toBeLessThan(hoisted.reconnect.mock.invocationCallOrder[0]);
+      await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
+      expect(hoisted.reconnect).not.toHaveBeenCalled();
     },
   );
 
   it('4: a failed change keeps the notice (nothing is cleared, nothing reconnects)', async () => {
     const clear = vi.fn();
     await openConversationOne({ clearConversationEntryErrors: clear });
-    patchResponse = () => json(500, {});
+    runtimeResponse = () => runtimeFailure;
     await chooseProvider('Local');
     await screen.findByText(/没能切换到 Local/);
     expect(clear).not.toHaveBeenCalled();
@@ -592,9 +719,11 @@ describe('PR #16 follow-ups (dispatch 61)', () => {
     const onSelect = hoisted.sidebarProps.current!.onSelect as (conversation: unknown) => void;
     // Both clicks reach the workstation in one tick, so the second replaces the first before it answers.
     await act(async () => { onSelect(row('slow')); onSelect(row('fast')); });
-    expect(await screen.findByTestId('conversation-open-error-toast')).toHaveTextContent('HTTP 404');
+    const failure = () => screen.getByTestId('conversation-open-error-toast').querySelector('[data-code]');
+    expect(await screen.findByTestId('conversation-open-error-toast')).toHaveTextContent('这段对话已经不在了，可能已在别处删除。');
+    expect(failure()).toHaveAttribute('data-code', 'HTTP 404');
     await act(async () => { releaseSlow(); });
-    expect(screen.getByTestId('conversation-open-error-toast')).toHaveTextContent('HTTP 404');
+    expect(failure()).toHaveAttribute('data-code', 'HTTP 404');
     expect(screen.getByTestId('conversation-open-error-toast')).not.toHaveTextContent('HTTP 500');
   });
 });
@@ -622,7 +751,7 @@ describe('ConnectionsPanel inline credential rekey (Fix #5)', () => {
     const nav = screen.getByRole('navigation', { name: '系统菜单' });
     fireEvent.click(within(nav).getByRole('button', { name: /连接/ }));
 
-    expect(await screen.findByText('密钥只保存在这台电脑上，界面不回显，仅在验证或对话时发往你所选的服务商接口。')).toBeInTheDocument();
+    expect(await screen.findByText('密钥仅存本机，只在请求对应服务商时发送。')).toBeInTheDocument();
 
     const rowToggle = screen.getAllByRole('button', { name: /DeepSeek/ }).find((el) => el.hasAttribute('aria-expanded'))!;
     if (rowToggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(rowToggle);
@@ -802,14 +931,15 @@ describe('Workstation data relocation restart lock across panels (Fix #6)', () =
     }));
 
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '模型供应商' })).not.toBeDisabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).not.toBeDisabled());
     expect(screen.getByLabelText('输入消息')).not.toBeDisabled();
 
     fireEvent.click(screen.getByRole('button', { name: '系统设置' }));
     const nav = screen.getByRole('navigation', { name: '系统菜单' });
     fireEvent.click(within(nav).getByRole('button', { name: /数据/ }));
 
-    const targetInput = await screen.findByLabelText('目标数据目录');
+    fireEvent.click(await screen.findByRole('button', { name: '更改位置' }));
+    const targetInput = screen.getByLabelText('目标数据目录');
     fireEvent.change(targetInput, { target: { value: '/mnt/amadeus-next' } });
     fireEvent.click(screen.getByRole('button', { name: '检查目标目录' }));
     await screen.findByTestId('location-check-result');
@@ -864,8 +994,273 @@ describe('Workstation data relocation restart lock across panels (Fix #6)', () =
     expect(screen.getByTestId('location-restart-required')).toBeInTheDocument();
     expect(screen.getByLabelText('输入消息')).toBeDisabled();
     expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '模型供应商' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '模型' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'MEMORY' })).toBeDisabled();
+  });
+
+  it('rework 1 #2: clears already-loaded usage report, backups, and disk breakdown when relocating from 05 after visiting 06', async () => {
+    let moveDone = false;
+    const postMoveUrls: string[] = [];
+    const baseFetch = globalThis.fetch;
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      if (moveDone && (
+        url === '/api/auth/state'
+        || url === '/api/data/status'
+        || url === '/api/data/location'
+        || url === '/api/data/disk'
+        || url.startsWith('/api/data/usage')
+      )) {
+        postMoveUrls.push(url);
+      }
+      if (url === '/api/auth/state') return json(200, { passcode_set: false });
+      if (url === '/api/data/status') {
+        return json(200, {
+          status: 'ok',
+          detail: null,
+          backups: [
+            {
+              id: '20261129T040000000000Z-manual',
+              time: '2026-11-29T04:00:00+00:00',
+              reason: 'manual',
+              size: 4_096,
+              app_version: '0.1.1',
+              can_restore: true,
+            },
+          ],
+        });
+      }
+      if (url === '/api/data/location' && method === 'GET') {
+        return json(200, {
+          path: '/Users/okabe/.amadeus',
+          default_path: '/Users/okabe/.amadeus',
+          source: 'default',
+          movable: true,
+          previous_path: null,
+          previous_exists: false,
+        });
+      }
+      if (url === '/api/data/disk' && method === 'GET') {
+        return json(200, { categories: { conversations_memory: 2048 }, total_bytes: 2048 });
+      }
+      if (url === '/api/data/location/check' && method === 'POST') {
+        return json(200, { ok: true, errors: [], warnings: [], needed_bytes: 2048, free_bytes: 10_000_000 });
+      }
+      if (url === '/api/data/location/move' && method === 'POST') {
+        moveDone = true;
+        return json(200, { restart_required: true, path: '/mnt/amadeus-next' });
+      }
+      if (url.startsWith('/api/data/usage?')) {
+        return json(200, {
+          estimate: true,
+          range: 'month',
+          tz: -300,
+          groups: [
+            {
+              provider_id: 'deepseek',
+              model_id: 'pre-move-model',
+              calls: 5,
+              input_tokens: 500,
+              output_tokens: 250,
+              cached_tokens: 0,
+              unreported_calls: 0,
+              unestimated_calls: 0,
+              pricing: { currency: 'CNY', input: 2, output: 8, cached_input: 0.5 },
+              estimated_cost: 3.88,
+            },
+          ],
+          totals_by_currency: { CNY: 3.88 },
+          unreported_calls: 0,
+          unpriced_models: [],
+        });
+      }
+      return baseFetch(input, init);
+    }));
+
+    const { container } = render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).not.toBeDisabled());
+
+    fireEvent.click(screen.getByRole('button', { name: '系统设置' }));
+    const nav = screen.getByRole('navigation', { name: '系统菜单' });
+
+    // 1. Load 06 用量 first so its report is populated and kept alive.
+    fireEvent.click(within(nav).getByRole('button', { name: /用量/ }));
+    expect(await screen.findByText('pre-move-model')).toBeInTheDocument();
+    expect(container.querySelector('.ws2-usage-sum .amt')).toHaveTextContent('¥3.88');
+
+    // 2. Switch to 05 数据, verify source backups & disk are loaded, then relocate.
+    fireEvent.click(within(nav).getByRole('button', { name: /数据/ }));
+    const backupsSec = screen.getByRole('region', { name: '备份' });
+    const locationSec = await screen.findByRole('region', { name: '数据位置' });
+    await waitFor(() => expect(within(backupsSec).getByRole('list', { name: '备份' })).toBeInTheDocument());
+    expect(within(locationSec).getByRole('list', { name: '占用' })).toBeInTheDocument();
+
+    fireEvent.click(within(locationSec).getByRole('button', { name: '更改位置' }));
+    fireEvent.change(within(locationSec).getByLabelText('目标数据目录'), { target: { value: '/mnt/amadeus-next' } });
+    fireEvent.click(within(locationSec).getByRole('button', { name: '检查目标目录' }));
+    await within(locationSec).findByTestId('location-check-result');
+    fireEvent.click(within(locationSec).getByRole('button', { name: '开始迁移并重启' }));
+
+    await waitFor(() => expect(within(locationSec).getByText('/mnt/amadeus-next')).toBeInTheDocument());
+    expect(within(backupsSec).queryByRole('list', { name: '备份' })).toBeNull();
+    expect(within(backupsSec).getByText('数据已迁移，重启 AMADEUS 后可查看与操作备份。')).toBeInTheDocument();
+    expect(within(locationSec).queryByRole('list', { name: '占用' })).toBeNull();
+    expect(within(locationSec).getByText('重启 AMADEUS 后再统计新位置占用。')).toBeInTheDocument();
+
+    // 3. Return to 06 用量: restart notice appears without the pre-relocation table or totals, and zero post-move fetches occur.
+    fireEvent.click(within(nav).getByRole('button', { name: /用量/ }));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(postMoveUrls).toEqual([]);
+    expect(screen.getByTestId('usage-relocating-note')).toHaveTextContent('数据已迁移至新位置，重启后才能查看用量。');
+    expect(screen.queryByText('pre-move-model')).toBeNull();
+    expect(container.querySelector('.ws2-usage-table')).toBeNull();
+    expect(container.querySelector('.ws2-usage-sum .amt')).toHaveTextContent('—');
+  });
+
+  it('rework 1 #1: visiting 06 usage in conversation scope then shifting to β drops SG table and falls back to month without 422', async () => {
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: vi.fn() });
+    const switchWorldline = vi.fn(() => true);
+    hoisted.useAmadeusWS.mockImplementation(() => wsState({ switchWorldline }));
+
+    const usageRequests: string[] = [];
+    const baseFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.startsWith('/api/worldlines/summary')) {
+        return json(200, { worldlines: [] });
+      }
+      if (url.startsWith('/api/conversations?worldline=beta')) {
+        return json(200, []);
+      }
+      if (url.startsWith('/api/data/usage?')) {
+        usageRequests.push(url);
+        const parsed = new URL(url, 'http://localhost');
+        const range = parsed.searchParams.get('range');
+        const convId = parsed.searchParams.get('conversation_id');
+        if (range === 'conversation' && !convId) {
+          return json(422, { detail: { code: 'conversation_id_required' } });
+        }
+        if (range === 'conversation') {
+          return json(200, {
+            estimate: true,
+            range: 'conversation',
+            tz: -300,
+            groups: [
+              {
+                provider_id: 'deepseek',
+                model_id: 'sg-conv-model',
+                calls: 4,
+                input_tokens: 400,
+                output_tokens: 200,
+                cached_tokens: 0,
+                unreported_calls: 0,
+                unestimated_calls: 0,
+                pricing: { currency: 'CNY', input: 2, output: 8, cached_input: 0.5 },
+                estimated_cost: 6.66,
+              },
+            ],
+            totals_by_currency: { CNY: 6.66 },
+            unreported_calls: 0,
+            unpriced_models: [],
+          });
+        }
+        return json(200, {
+          estimate: true,
+          range: 'month',
+          tz: -300,
+          groups: [
+            {
+              provider_id: 'deepseek',
+              model_id: 'all-month-model',
+              calls: 1,
+              input_tokens: 100,
+              output_tokens: 50,
+              cached_tokens: 0,
+              unreported_calls: 0,
+              unestimated_calls: 0,
+              pricing: { currency: 'CNY', input: 2, output: 8, cached_input: 0.5 },
+              estimated_cost: 0.55,
+            },
+          ],
+          totals_by_currency: { CNY: 0.55 },
+          unreported_calls: 0,
+          unpriced_models: [],
+        });
+      }
+      return baseFetch(input, init);
+    }));
+
+    try {
+      const onWorldlineChange = vi.fn();
+      const { container, rerender } = render(
+        <Workstation worldline="steins_gate" onWorldlineChange={onWorldlineChange} onLogout={vi.fn()} />,
+      );
+
+      // Activate the SG conversation so activeConversationId is set.
+      await waitFor(() => expect(hoisted.useAmadeusWS.mock.lastCall).toBeTruthy());
+      const wsParams = hoisted.useAmadeusWS.mock.lastCall![0] as {
+        onConversationSwitched: (payload: { conversationId: string; worldline: string }) => void;
+        onWorldlineSwitched: (payload: { worldline: string; requestId: string }) => void;
+      };
+      await act(async () => {
+        wsParams.onConversationSwitched({ conversationId: 'conversation-one', worldline: 'steins_gate' });
+      });
+
+      // Open 06 用量 and switch scope to "这个会话".
+      fireEvent.click(screen.getByRole('button', { name: '系统设置' }));
+      const nav = screen.getByRole('navigation', { name: '系统菜单' });
+      fireEvent.click(within(nav).getByRole('button', { name: /用量/ }));
+      await waitFor(() => expect(screen.getByText('all-month-model')).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByRole('radio', { name: '这个会话' })).toBeEnabled());
+
+      fireEvent.click(screen.getByRole('radio', { name: '这个会话' }));
+      expect(await screen.findByText('sg-conv-model')).toBeInTheDocument();
+
+      // Switch to 01 世界线 and shift to β.
+      fireEvent.click(within(nav).getByRole('button', { name: /世界线/ }));
+      fireEvent.click(screen.getByRole('button', { name: '跃迁至 β' }));
+      expect(switchWorldline).toHaveBeenCalledTimes(1);
+      const [, requestId] = switchWorldline.mock.calls[0] as unknown as [string, string];
+      const latestWsParams = hoisted.useAmadeusWS.mock.lastCall![0] as {
+        onWorldlineSwitched: (payload: { worldline: string; requestId: string }) => void;
+      };
+      await act(async () => {
+        latestWsParams.onWorldlineSwitched({ worldline: 'beta', requestId });
+      });
+      expect(onWorldlineChange).toHaveBeenCalledWith('beta');
+      rerender(<Workstation worldline="beta" onWorldlineChange={onWorldlineChange} onLogout={vi.fn()} />);
+
+      // Reopen 06 用量 on β after WorldlineShift's onCovered closes the menu:
+      // SG conversation table must be gone, range must fall back to 本月, and zero 422 requests were sent.
+      await waitFor(
+        () => expect(container.querySelector('.ws2-sysmenu')).toHaveAttribute('aria-hidden', 'true'),
+        { timeout: 3000 },
+      );
+      fireEvent.click(screen.getByRole('button', { name: '系统设置' }));
+      const reopenedNav = await screen.findByRole('navigation', { name: '系统菜单' });
+      expect(container.querySelector('.ws2-sysmenu')).toHaveClass('open');
+      fireEvent.click(within(reopenedNav).getByRole('button', { name: /用量/ }));
+      await waitFor(() => expect(screen.getByText('all-month-model')).toBeInTheDocument());
+      expect(screen.queryByText('sg-conv-model')).toBeNull();
+      expect(container.querySelector('.ws2-usage-sum .amt')).toHaveTextContent('¥0.55');
+      expect(screen.getByRole('radio', { name: '本月' })).toHaveAttribute('aria-checked', 'true');
+      const convRadio = screen.getByRole('radio', { name: '这个会话' });
+      expect(convRadio).toBeDisabled();
+      expect(convRadio).toHaveAttribute('aria-checked', 'false');
+
+      const badConvRequests = usageRequests.filter((u) => {
+        const parsed = new URL(u, 'http://localhost');
+        return parsed.searchParams.get('range') === 'conversation' && !parsed.searchParams.get('conversation_id');
+      });
+      expect(badConvRequests).toEqual([]);
+    } finally {
+      context.mockRestore();
+      Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+    }
   });
 });
 
@@ -892,10 +1287,11 @@ describe('Workstation embedded settings', () => {
       .map(([url, init]) => `${init!.method} ${String(url)}`);
     expect(writes).toEqual([]);
     expect(updateConfig).toHaveBeenLastCalledWith(expect.objectContaining({
-      identityMode: 'self', enableTts: false, reasoningEffort: hoisted.settingsProps.current!.reasoningEffort,
+      identityMode: 'self', enableTts: false,
     }));
     expect(updateConfig.mock.lastCall?.[0]).not.toHaveProperty('systemPrompt');
     expect(updateConfig.mock.lastCall?.[0]).not.toHaveProperty('temperature');
+    expect(updateConfig.mock.lastCall?.[0]).not.toHaveProperty('reasoningEffort');
   });
 });
 
@@ -948,9 +1344,9 @@ describe('Workstation first-run key save reconnection ([358])', () => {
 
     const view = render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     expect(await screen.findByRole('heading', { name: '尚未接通' })).toBeInTheDocument();
-    expect(view.container.querySelector('.ws2-online')).toHaveTextContent('OFFLINE · 待配置');
+    expect(view.container.querySelector('.ws2-online')).toHaveTextContent('未连接 · 待配置');
     expect(screen.getByLabelText('输入消息')).toBeDisabled();
-    expect(screen.queryByText(/SYSTEM ERROR/)).toBeNull();
+    expect(screen.queryByText(/请打开设置/)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '填写密钥' }));
     const keyInput = await screen.findByLabelText('DeepSeek 的新密钥');
@@ -964,8 +1360,9 @@ describe('Workstation first-run key save reconnection ([358])', () => {
     await waitFor(() => expect(view.container.querySelector('.ws2-online')).toHaveTextContent('ONLINE'));
     expect(view.container.querySelector('.ws2-online')).toHaveAttribute('data-status', 'READY');
     expect(screen.getByLabelText('输入消息')).toBeEnabled();
-    expect(screen.queryByText(/SYSTEM ERROR/)).toBeNull();
-    expect(screen.getByRole('heading', { name: 'NO DATA' })).toBeInTheDocument();
+    expect(screen.queryByText(/请打开设置/)).toBeNull();
+    expect(screen.getByRole('heading', { name: '要聊点什么？' })).toBeInTheDocument();
+    expect(screen.getByText('随时开口就行。')).toBeInTheDocument();
   });
 
   it('does not reconnect when editing an inactive provider or while a reply turn is active', async () => {
@@ -1249,8 +1646,65 @@ describe('Workstation first-run key save reconnection ([358])', () => {
 
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     expect(await screen.findByText('刚才看到缺失 deepseek API Key。该怎么处理？')).toBeInTheDocument();
-    expect(screen.getByText(/Invalid API Key/)).toBeInTheDocument();
+    // A real upstream failure keeps its line, said in words (the original goes to the line's hover tip).
+    expect(screen.getByText('这一轮没有完成，请再发一次。一直这样的话，到「系统 → 02 连接」测一下当前连接。')).toBeInTheDocument();
+    expect(screen.queryByText(/Invalid API Key|SYSTEM ERROR/)).toBeNull();
     expect(screen.queryByText(/请打开设置保存供应商凭据后重新连接/)).toBeNull();
     expect(screen.queryByText(/请打开设置并配置您的 API Key/)).toBeNull();
+  });
+
+  it('T28: switching system menu sections keeps DataPanel and UsagePanel mounted without refetching', async () => {
+    const baseFetch = globalThis.fetch;
+    let dataStatusFetches = 0;
+    let usageFetches = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/auth/state') return json(200, { passcode_set: false });
+      if (url === '/api/data/status') {
+        dataStatusFetches += 1;
+        return json(200, { status: 'ok', detail: null, backups: [] });
+      }
+      if (url === '/api/data/location' || url === '/api/data/disk') return json(404, { detail: 'Not Found' });
+      if (url.startsWith('/api/data/usage?')) {
+        usageFetches += 1;
+        return json(200, {
+          estimate: true,
+          range: 'month',
+          tz: -300,
+          groups: [],
+          totals_by_currency: { CNY: 1.25 },
+          unreported_calls: 0,
+          unpriced_models: [],
+        });
+      }
+      return baseFetch(input, init);
+    }));
+
+    const { container } = render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: '系统设置' }));
+    const nav = screen.getByRole('navigation', { name: '系统菜单' });
+
+    fireEvent.click(within(nav).getByRole('button', { name: /数据/ }));
+    expect(await screen.findByText('未启用')).toBeInTheDocument();
+    const fetchesAfterFirstDataVisit = dataStatusFetches;
+    expect(fetchesAfterFirstDataVisit).toBeGreaterThanOrEqual(1);
+    const dataNode = container.querySelector('.ws2-data');
+    expect(dataNode).not.toBeNull();
+
+    fireEvent.click(within(nav).getByRole('button', { name: /用量/ }));
+    expect(await screen.findByText('¥1.25')).toBeInTheDocument();
+    expect(usageFetches).toBe(1);
+    const usageNode = container.querySelector('.ws2-usage');
+    expect(usageNode).not.toBeNull();
+
+    // Switch back and forth: same DOM instances stay mounted, zero extra fetches.
+    fireEvent.click(within(nav).getByRole('button', { name: /数据/ }));
+    expect(container.querySelector('.ws2-data')).toBe(dataNode);
+    expect(dataStatusFetches).toBe(fetchesAfterFirstDataVisit);
+
+    fireEvent.click(within(nav).getByRole('button', { name: /用量/ }));
+    expect(container.querySelector('.ws2-usage')).toBe(usageNode);
+    expect(usageFetches).toBe(1);
+    expect(screen.getByText('¥1.25')).toBeInTheDocument();
   });
 });

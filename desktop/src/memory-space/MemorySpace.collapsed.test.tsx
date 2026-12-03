@@ -104,7 +104,7 @@ describe('MemorySpace with a collapsed chart', () => {
     const bar = await screen.findByTestId('archive-within');
     expect(bar).toHaveTextContent(`只看：${group.label} · ${cell.band.key.replace('-', '.')} · ${cell.starIds.length} 条`);
     await waitFor(() => expect(screen.getByTestId('archive-tab-fact')).toHaveTextContent(`认知（${cell.starIds.filter((id) => chart.facts.some((f) => f.id === id)).length}）`));
-    expect(screen.getByTestId('archive-topic-select')).toHaveValue(group.id);
+    expect(screen.getByTestId('archive-topic-select')).toHaveTextContent(`${group.label}（`);
     expect(within(screen.getByTestId('archive-view')).getAllByTestId('archive-row').length).toBeLessThanOrEqual(20);
     fireEvent.click(screen.getByTestId('archive-within-clear'));
     expect(screen.queryByTestId('archive-within')).toBeNull();
@@ -146,7 +146,7 @@ describe('MemorySpace with a collapsed chart', () => {
     fireEvent.click(await screen.findByTestId('open-topic-in-archive'));
     await waitFor(() => expect(screen.getByTestId('archive-view')).toBeInTheDocument());
     expect(screen.queryByTestId('archive-within')).toBeNull();
-    expect(screen.getByTestId('archive-topic-select')).toHaveValue(other.id);
+    expect(screen.getByTestId('archive-topic-select')).toHaveTextContent(`${other.label}（`);
     await waitFor(() => expect(screen.getByTestId('archive-tab-fact')).toHaveTextContent(`认知（${other.starIds.length}）`));
   });
 

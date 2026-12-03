@@ -45,7 +45,11 @@ async def test_bad_json_reports_error_and_keeps_reading(monkeypatch):
         await asyncio.sleep(0)
         return next_frame()
 
-    incoming = iter([json.JSONDecodeError('bad', '{', 0), {'type': 'ping'}, WebSocketDisconnect()])
+    incoming = iter([
+        json.JSONDecodeError('bad', '{', 0),
+        {'type': 'worldline.switch', 'target_worldline': 'beta', 'request_id': 'switch-after-bad-json'},
+        WebSocketDisconnect(),
+    ])
 
     def next_frame():
         value = next(incoming)
@@ -66,5 +70,11 @@ async def test_bad_json_reports_error_and_keeps_reading(monkeypatch):
         assert ws.receive_json.await_count == 3
         assert frames[0] == {'type': 'error', 'message': '数据格式无效'}
         assert len(frames) == 2
+        assert frames[1] == {
+            'type': 'worldline.switch_error',
+            'request_id': 'switch-after-bad-json',
+            'code': 'unauthenticated',
+            'message': '未认证。请打开设置并配置您的 API Key。',
+        }
     finally:
         chat_ws.sessions.pop(ws.query_params['session_id'], None)

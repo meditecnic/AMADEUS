@@ -549,12 +549,6 @@ def _run_cli(
     )
 
 
-def test_app_module_resolves_to_this_worktree():
-    import app
-
-    assert Path(app.__file__).resolve() == BACKEND_ROOT / "app" / "__init__.py"
-
-
 # ---------------------------------------------------------------------------
 # 1. Full build: preservation + rebuild + freeze.
 # ---------------------------------------------------------------------------

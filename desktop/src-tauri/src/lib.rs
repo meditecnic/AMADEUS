@@ -321,6 +321,23 @@ async fn restart_app(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Res
     app.restart();
 }
 
+/// Set once the update hook has stopped the backend. If the installer then fails to launch, the app is still
+/// open without a backend, and the page asks this to tell the user to reopen it.
+static BACKEND_STOPPED_FOR_UPDATE: AtomicBool = AtomicBool::new(false);
+
+/// After a failed install: whether the update hook had stopped the backend. If it had, its cleanup also hid the
+/// window (on Windows), so this shows it again for the page's reopen notice.
+#[tauri::command]
+fn backend_stopped_for_update(window: tauri::WebviewWindow) -> bool {
+    if window.label() != "main" || !BACKEND_STOPPED_FOR_UPDATE.load(Ordering::SeqCst) {
+        return false;
+    }
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    true
+}
+
 #[tauri::command]
 async fn check_update(webview: tauri::Webview) -> Result<Option<serde_json::Value>, String> {
     if webview.label() != "main" {
@@ -331,6 +348,7 @@ async fn check_update(webview: tauri::Webview) -> Result<Option<serde_json::Valu
     let updater = webview
         .updater_builder()
         .on_before_exit(move || {
+            BACKEND_STOPPED_FOR_UPDATE.store(true, Ordering::SeqCst);
             stop_backend_and_release_lock(&app);
             app.cleanup_before_exit();
         })
@@ -2153,6 +2171,7 @@ pub fn run() {
             get_local_backend,
             restart_app,
             check_update,
+            backend_stopped_for_update,
             get_startup_diagnostics,
             open_startup_log_dir,
             pick_path,
@@ -2176,12 +2195,11 @@ pub fn run() {
                 let handle = app.handle().clone();
                 window.on_window_event(move |event| {
                     if let tauri::WindowEvent::Destroyed = event {
-                        if let Some(backend) = handle.try_state::<Arc<BackendProcess>>() {
-                            backend.stop();
-                        }
-                        if handle.webview_windows().is_empty() {
-                            handle.exit(0);
-                        }
+                        // The main window is the only window: once the user has closed it, end the process here.
+                        // An exit request left to the event loop can go unnoticed when no further message
+                        // arrives, leaving desktop.exe idle with no window and the instance lock held ([463]).
+                        stop_backend_and_release_lock(&handle);
+                        std::process::exit(0);
                     }
                 });
             }
@@ -2642,13 +2660,14 @@ mod tests {
         )
         .unwrap();
 
+        let app_version = env!("CARGO_PKG_VERSION");
         let diag = collect_startup_diagnostics(
             &root,
-            "0.1.0",
+            app_version,
             Some("stdout EOF before READY"),
             &[live_token],
         );
-        assert_eq!(diag.app_version, "0.1.0");
+        assert_eq!(diag.app_version, app_version);
         assert_eq!(
             diag.log_dir,
             redact_sensitive(&logs.to_string_lossy(), &[live_token])
@@ -2670,7 +2689,7 @@ mod tests {
 
         let home_diag = collect_startup_diagnostics(
             Path::new("/home/alice_ci/amadeus-nonexistent"),
-            "0.1.0",
+            app_version,
             None,
             &[],
         );

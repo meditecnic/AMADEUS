@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -507,14 +507,14 @@ describe('Workstation S4-DS dark-only chrome', () => {
     let state = socket('CLOSED', { attempt: 2, max: 5, exhausted: false }, lines);
     wsSpies.useAmadeusWS.mockImplementation(() => state);
     const view = renderWorkstation();
-    expect(await screen.findByText('OFFLINE · 重连 2/5')).toBeInTheDocument();
+    expect(await screen.findByText('重连中… 2/5')).toBeInTheDocument();
     expect(screen.getByText('连接中断，正在自动重连（2/5）。')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '重新连接' })).toBeNull();
 
     state = socket('ERROR', { attempt: 5, max: 5, exhausted: true }, lines);
     view.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     expect(await screen.findByText('自动重连没有成功。')).toBeInTheDocument();
-    expect(screen.getByText('OFFLINE · 重连失败')).toBeInTheDocument();
+    expect(screen.getByText('未连接 · 重连失败')).toBeInTheDocument();
     const before = wsSpies.reconnect.mock.calls.length;
     fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
     expect(wsSpies.reconnect).toHaveBeenCalledTimes(before + 1);
@@ -562,5 +562,123 @@ describe('Workstation S4-DS dark-only chrome', () => {
     }
     expect(resolve('sg', '--ws-accent-2')).toBe('#ff9cc3');
     expect(resolve('beta', '--ws-accent-2')).toBe('#c9a063');
+  });
+});
+
+describe('Workstation session list width (audit #6)', () => {
+  const css = fs.readFileSync(path.resolve(__dirname, '../workstation/workstation.css'), 'utf8');
+
+  beforeEach(() => {
+    localStorage.clear();
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(defaultFetch);
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('innerWidth', 1920);
+    wsSpies.useAmadeusWS.mockReset();
+    HTMLElement.prototype.setPointerCapture = vi.fn();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  const root = () => document.querySelector('.ws2') as HTMLElement;
+  const grip = () => screen.getByRole('separator', { name: '调整会话栏宽度' });
+
+  it('opens at the remembered width and stays at the default 256px without one', async () => {
+    renderWorkstation();
+    await waitFor(() => expect(screen.getByText('AMADEUS')).toBeInTheDocument());
+    expect(root().style.getPropertyValue('--ws-side-w')).toBe('256px');
+    expect(localStorage.getItem('amadeus_pc_sidebar_width')).toBeNull();
+    cleanup();
+    localStorage.setItem('amadeus_pc_sidebar_width', '344');
+    renderWorkstation();
+    await waitFor(() => expect(screen.getByText('AMADEUS')).toBeInTheDocument());
+    expect(root().style.getPropertyValue('--ws-side-w')).toBe('344px');
+    expect(grip()).toHaveAttribute('aria-controls', 'ws2-side');
+    expect(document.getElementById('ws2-side')).toHaveAttribute('aria-label', '会话');
+  });
+
+  it('Ctrl+\\ folds and reopens the list without touching the remembered width', async () => {
+    localStorage.setItem('amadeus_pc_sidebar_width', '344');
+    renderWorkstation();
+    await waitFor(() => expect(screen.getByText('AMADEUS')).toBeInTheDocument());
+    const toggle = screen.getByRole('button', { name: '收起会话列表' });
+    expect(root()).not.toHaveClass('rail');
+    act(() => { fireEvent.keyDown(window, { key: '\\', code: 'Backslash', ctrlKey: true }); });
+    expect(root()).toHaveClass('rail');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    act(() => { fireEvent.keyDown(window, { key: '\\', code: 'Backslash' }); });
+    expect(root()).toHaveClass('rail');
+    act(() => { fireEvent.keyDown(window, { key: '\\', code: 'Backslash', ctrlKey: true }); });
+    expect(root()).not.toHaveClass('rail');
+    expect(root().style.getPropertyValue('--ws-side-w')).toBe('344px');
+    expect(localStorage.getItem('amadeus_pc_sidebar_width')).toBe('344');
+  });
+
+  it('turns the column transition off while dragging and eases a settled width, then remembers it', async () => {
+    renderWorkstation();
+    await waitFor(() => expect(screen.getByText('AMADEUS')).toBeInTheDocument());
+    fireEvent.pointerDown(grip(), { button: 0, pointerId: 1, clientX: 256 });
+    expect(root()).toHaveAttribute('data-resizing');
+    fireEvent.pointerMove(grip(), { pointerId: 1, clientX: 333 });
+    expect(root().style.getPropertyValue('--ws-side-w')).toBe('333px');
+    fireEvent.pointerUp(grip(), { pointerId: 1, clientX: 333 });
+    expect(root()).not.toHaveAttribute('data-resizing');
+    // The column is already where it was let go, so there is no move to wait for.
+    expect(root()).not.toHaveAttribute('data-side-easing');
+    expect(localStorage.getItem('amadeus_pc_sidebar_width')).toBe('333');
+    fireEvent.doubleClick(grip());
+    expect(root().style.getPropertyValue('--ws-side-w')).toBe('256px');
+    expect(root()).toHaveAttribute('data-side-easing');
+    fireEvent.transitionEnd(root(), { propertyName: 'grid-template-columns' });
+    expect(root()).not.toHaveAttribute('data-side-easing');
+    expect(localStorage.getItem('amadeus_pc_sidebar_width')).toBe('256');
+    fireEvent.keyDown(grip(), { key: 'End' });
+    expect(root()).toHaveAttribute('data-side-easing');
+    // No fireEvent helper for transitioncancel; the property is set on the native event the handler reads.
+    const cancelled = createEvent('transitioncancel', root(), { bubbles: true });
+    Object.defineProperty(cancelled, 'propertyName', { value: 'grid-template-columns' });
+    fireEvent(root(), cancelled);
+    expect(root()).not.toHaveAttribute('data-side-easing');
+  });
+
+  it('Ctrl+\\ stays out of composing, repeats, handled keys and anything open over the page', async () => {
+    renderWorkstation();
+    await waitFor(() => expect(screen.getByText('AMADEUS')).toBeInTheDocument());
+    const press = (init: KeyboardEventInit & { keyCode?: number }) => {
+      act(() => { fireEvent.keyDown(window, { key: '\\', code: 'Backslash', ctrlKey: true, ...init }); });
+    };
+    press({ isComposing: true });
+    press({ keyCode: 229 });
+    press({ repeat: true });
+    const handled = new KeyboardEvent('keydown', { key: '\\', code: 'Backslash', ctrlKey: true, cancelable: true });
+    handled.preventDefault();
+    act(() => { window.dispatchEvent(handled); });
+    expect(root()).not.toHaveClass('rail');
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    document.body.appendChild(menu);
+    press({});
+    expect(root()).not.toHaveClass('rail');
+    menu.remove();
+    fireEvent.click(screen.getByRole('button', { name: '断开连接' }));
+    await waitFor(() => expect(screen.getByRole('alertdialog')).toBeInTheDocument());
+    press({});
+    expect(root()).not.toHaveClass('rail');
+  });
+
+  it('keeps the default frame, the stage and the header fixed in CSS', () => {
+    const block = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.[\]()]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
+    const base = block('.ws2');
+    expect(base).toContain('--ws-side-w: 256px;');
+    expect(base).toContain('--ws-side: min(var(--ws-side-w), max(256px, 100vw - var(--ws-stage) - 480px));');
+    expect(base).toContain('grid-template-columns: var(--ws-side) minmax(440px, 1fr) var(--ws-stage);');
+    expect(block('.ws2[data-resizing]')).not.toContain('grid-template-columns');
+    expect(block('.ws2[data-side-easing]:not([data-resizing])')).toContain('grid-template-columns max(var(--dur-base), 1ms) var(--ease-move)');
+    expect(block('.ws2-side-grip')).toMatch(/width: 8px;.*cursor: col-resize;/);
+    expect(css).toMatch(/@media \(max-width: 1239px\) \{[^@]*\.ws2-side-grip \{ display: none; \}/);
+    // The header never reads the list's width.
+    expect(css).not.toMatch(/\.ws2-(top|wordmark|date)[^{]*\{[^}]*--ws-side/);
   });
 });
