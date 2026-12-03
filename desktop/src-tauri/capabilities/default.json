@@ -6,8 +6,6 @@
   "permissions": [
     "core:default",
     "core:webview:allow-set-webview-zoom",
-    "core:window:allow-set-icon",
-    "core:app:allow-default-window-icon",
     "opener:default",
     "updater:allow-download-and-install"
   ]
