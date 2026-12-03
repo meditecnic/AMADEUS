@@ -292,7 +292,7 @@ describe('[427] rework: a missing key lands on its own connection, found by prov
     expect(setRuntime).not.toHaveBeenCalled();
   });
 
-  it('two custom connections with one name: the second one unfolds, not the first', async () => {
+  function twoRelaysWithOneName() {
     const relay = (id: string, host: string) => provider(id, 'Relay', 'm1', {
       source: 'user_config', base_url: `https://${host}/v1`, credential_required: true, configured: false,
     });
@@ -301,16 +301,41 @@ describe('[427] rework: a missing key lands on its own connection, found by prov
       relay('custom:a', 'a.example.com'),
       relay('custom:b', 'b.example.com'),
     ];
+  }
+  const row = (id: string) => document.querySelector<HTMLElement>(`.ws2-cx-row[data-provider-id="${id}"]`);
+
+  it('two custom connections with one name: the second one unfolds, not the first', async () => {
+    twoRelaysWithOneName();
     const setRuntime = vi.fn(async () => runtimeResponse());
     hoisted.useAmadeusWS.mockImplementation(() => wsState({ setRuntime }));
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
 
     await chooseNeedsKey(1);
-    const row = (id: string) => document.querySelector<HTMLElement>(`.ws2-cx-row[data-provider-id="${id}"]`);
     await waitFor(() => expect(row('custom:b')?.querySelector('.main')).toHaveAttribute('aria-expanded', 'true'));
     expect(row('custom:a')?.querySelector('.main')).toHaveAttribute('aria-expanded', 'false');
     await waitFor(() => expect(document.activeElement).toBe(within(row('custom:b')!).getByRole('button', { name: '填写' })));
     expect(setRuntime).not.toHaveBeenCalled();
+  });
+
+  it('moves focus to 填写 only after the unfolding is committed, as a browser needs', async () => {
+    // A browser will not focus inside an inert subtree (a folded detail is inert); jsdom would. Refuse it here too,
+    // so focusing before React has committed the unfolding leaves the focus where it was, as it does in Chromium.
+    const focus = HTMLElement.prototype.focus;
+    const refuseInert = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
+      if (!this.closest('[inert]')) focus.call(this, options);
+    });
+    try {
+      twoRelaysWithOneName();
+      render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+      await chooseNeedsKey(1);
+      await waitFor(() => expect(row('custom:b')?.querySelector('.main')).toHaveAttribute('aria-expanded', 'true'));
+      // One attempt only: the focus lands on the committed, no longer inert detail, or not at all.
+      expect(row('custom:b')?.querySelector('.ws2-fold')).not.toHaveAttribute('inert');
+      await waitFor(() => expect(document.activeElement).toBe(within(row('custom:b')!).getByRole('button', { name: '填写' })));
+      expect(row('custom:a')?.querySelector('.ws2-fold')).toHaveAttribute('inert');
+    } finally {
+      refuseInert.mockRestore();
+    }
   });
 });
 

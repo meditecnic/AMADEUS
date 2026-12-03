@@ -1,5 +1,6 @@
 import { apiFetch } from '../apiBase';
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 import { useReducedMotion } from '../design-system/useReducedMotion';
 import { useScrollPinning } from '../hooks/useScrollPinning';
 import {
@@ -617,7 +618,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
         if (++tries < 20) window.setTimeout(attempt, 100);
         return;
       }
-      if (main.getAttribute('aria-expanded') !== 'true') main.click();
+      // The unfolding is committed before focus moves: until then the detail is inert and the browser will not focus in.
+      if (main.getAttribute('aria-expanded') !== 'true') flushSync(() => main.click());
       const keyAction = Array.from(row.querySelectorAll<HTMLButtonElement>('.detail button'))
         .find((button) => button.textContent === '填写' || button.textContent === '更换');
       const el = focus === 'key' && keyAction ? keyAction : main;
