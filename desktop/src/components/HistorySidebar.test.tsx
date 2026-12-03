@@ -285,6 +285,13 @@ describe('HistorySidebar conversations', () => {
     expect(onDelete).toHaveBeenCalledWith(conversations[0]);
   });
 
+  it('says an empty history in one line ([427] C13)', () => {
+    const { container } = renderList({ conversations: [], activeId: null });
+    const tip = container.querySelector('.history-empty-tip')!;
+    expect(tip).toHaveTextContent(/^暂无历史会话$/);
+    expect(tip.querySelector('.history-empty-sub')).toBeNull();
+  });
+
   it('clears the search from its button or Esc, and says when nothing matches', () => {
     const onSearchChange = vi.fn();
     const { rerender } = renderList({ onSearchChange });
@@ -298,7 +305,7 @@ describe('HistorySidebar conversations', () => {
       />,
     );
     expect(screen.getByText(/没有匹配的会话/)).toBeInTheDocument();
-    expect(screen.queryByText(/暂无会话/)).toBeNull();
+    expect(screen.queryByText(/暂无历史会话/)).toBeNull();
     const search = screen.getByLabelText('搜索会话');
     fireEvent.keyDown(search, { key: 'Escape', isComposing: true });
     expect(onSearchChange).not.toHaveBeenCalled();

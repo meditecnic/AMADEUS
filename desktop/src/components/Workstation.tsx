@@ -1,5 +1,6 @@
 import { apiFetch } from '../apiBase';
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 import { useReducedMotion } from '../design-system/useReducedMotion';
 import { useScrollPinning } from '../hooks/useScrollPinning';
 import {
@@ -55,10 +56,12 @@ import { DataPanel, RelocationRestartBanner, type DataRelocationState } from '..
 import { AssetPackGroup } from '../workstation/AssetPackGroup';
 import { UsagePanel } from '../workstation/UsagePanel';
 import { AboutPanel } from '../workstation/AboutPanel';
-import { RestoreNotice } from '../workstation/RestoreNotice';
+import { RestoreNotice, useRestoreFailure } from '../workstation/RestoreNotice';
+import { NoticeSlot } from '../workstation/NoticeSlot';
+import { createErrorText, openErrorText, runtimeErrorText, sessionErrorText } from '../workstation/errorCopy';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
 import { PresenceIndicator, ThinkingMark, PRESENCE_LABELS } from '../workstation/PresenceIndicator';
-import { ErrorText, checkShortLabel } from '../workstation/logParts';
+import { ErrorText } from '../workstation/logParts';
 import { SendKey } from '../workstation/SendKey';
 import { Engram, GearDial, OpenSwitch, PencilRing } from '../workstation/TitleStrip';
 import { Stamp } from '../workstation/Stamp';
@@ -86,6 +89,8 @@ import '../memory-space/MemorySpace.css';
 import {
   ProviderControls,
   resolveThinkingValue,
+  thinkingOptionLabel,
+  type ModelAlert,
   type ModelCatalogEntry,
   type ModelDiscoveryStatus,
   type ProviderMetadata,
@@ -110,6 +115,11 @@ const WORLDLINE_ERROR_HINTS: Record<string, string> = {
   session_rejected: '当前对话还没有连上模型，请先在「连接」里检查后再试。',
 };
 const AUDIO_INFO_REASONS = new Set(['action_only', 'tts_absent']);
+/** What an empty conversation says once the line is up (audit 4.2 #3): SG plainly, β as the line's operator would. */
+const EMPTY_INVITE = {
+  steins_gate: { head: '要聊点什么？', line: '随时开口就行。' },
+  beta: { head: '链路已接通', line: '随时可以开始。' },
+} as const;
 
 interface WorkstationProps {
   worldline: 'steins_gate' | 'beta';
@@ -451,6 +461,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
   } | null>(null);
   const [menuSection, setMenuSection] = useState<MenuSection>('worldline');
   const [dataRelocation, setDataRelocation] = useState<DataRelocationState | null>(null);
+  // A restore that failed at startup is read once the login has unlocked the data status, and waits out a relocation.
+  const restoreFailure = useRestoreFailure(!locked && !dataRelocation);
   const relocating = Boolean(dataRelocation);
   const markDataRelocating = useCallback((path?: string) => {
     setDataRelocation((cur) => {
@@ -583,6 +595,37 @@ export const Workstation: React.FC<WorkstationProps> = ({
       } else if (++tries < 20) {
         window.setTimeout(attempt, 100);
       }
+    };
+    window.setTimeout(attempt, 100);
+  }, [openMenu]);
+  /** Lands on 02 连接 at one connection, found by its provider ID (two connections can share a name): a
+   *  connected one unfolds with focus on its key action (「填写」/「更换」) or on the row itself; a built-in service
+   *  without its key is listed under 添加, so its entry opens the connect window at the key field. */
+  const openConnectionRow = useCallback((providerId: string, focus: 'key' | 'row') => {
+    openMenu('connections');
+    const byId = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector))
+      .find((el) => el.dataset.providerId === providerId);
+    let tries = 0;
+    const attempt = () => {
+      const row = byId('.ws2-cx-row');
+      const main = row?.querySelector<HTMLButtonElement>('.main');
+      const entry = row ? undefined : byId('.ws2-cx-entry');
+      if (entry instanceof HTMLButtonElement) {
+        entry.click();
+        return;
+      }
+      if (!row || !main) {
+        if (++tries < 20) window.setTimeout(attempt, 100);
+        return;
+      }
+      // The unfolding is committed before focus moves: until then the detail is inert and the browser will not focus in.
+      if (main.getAttribute('aria-expanded') !== 'true') flushSync(() => main.click());
+      const keyAction = Array.from(row.querySelectorAll<HTMLButtonElement>('.detail button'))
+        .find((button) => button.textContent === '填写' || button.textContent === '更换');
+      const el = focus === 'key' && keyAction ? keyAction : main;
+      el.focus({ preventScroll: true });
+      const body = el.closest<HTMLElement>('.ws2-sys-body');
+      if (body) body.scrollTop += el.getBoundingClientRect().top - body.getBoundingClientRect().top - body.clientHeight / 2;
     };
     window.setTimeout(attempt, 100);
   }, [openMenu]);
@@ -1493,6 +1536,22 @@ export const Workstation: React.FC<WorkstationProps> = ({
   // keeping those notices out of the transcript prevents a blank workspace
   // from looking like a failed conversation.
   const needsApiKey = credentialChecked && Boolean(activeProvider) && !credentialConfigured;
+  // The composer row says nothing while things work: only a missing key or a failed last test gets a word by the model.
+  const activeCheck = chatChecks[checkKey(activeProviderId, activeModelId)];
+  const activeProviderName = activeProvider?.display_name || activeProviderId;
+  const modelAlert: ModelAlert | null = needsApiKey
+    ? {
+      label: '填写密钥',
+      description: `「${activeProviderName}」还没有密钥，点这里去「系统 → 02 连接」填写。`,
+      onClick: () => openConnectionRow(activeProviderId, 'key'),
+    }
+    : activeCheck?.status === 'failed'
+      ? {
+        label: '连接异常',
+        description: `刚才的连接测试没通过：${chatCheckMessage(activeCheck.code)}点这里去「系统 → 02 连接」查看。`,
+        onClick: () => openConnectionRow(activeProviderId, 'row'),
+      }
+      : null;
   const presentationMessages = shift && !shift.committed ? shiftSourceMessages.current : messages;
   const visibleMessages = needsApiKey
     ? presentationMessages.filter((message) => !message.systemError || message.conversationEntryError || !/(API\s*Key|未认证|缺失\s*API)/i.test(message.content))
@@ -1852,6 +1911,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     if (conversationBusy && !pendingConversationRef.current) return { status: 'failed' };
     const epoch = beginConversationEntry();
     setConversationCreateError(null);
+    // What the toast says when the server answered with a failure; anything else (no answer at all) is the general line.
+    let failure: string | undefined;
     try {
       const active = conversations.find((row) => row.id === activeConversationId);
       const mode = normalizeIdentityMode(identityMode);
@@ -1871,9 +1932,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
         await flagIfRelocating(response);
         const body = await response.json().catch(() => null);
         const code = body?.detail?.code;
-        throw new Error(code === 'model_unavailable'
-          ? '新建对话失败：当前模型不可用，请重新选择模型。'
-          : `新建对话失败（HTTP ${response.status}），请重试。`);
+        // The status and code go to the log; the toast says it in words.
+        console.warn(`Conversation creation failed: HTTP ${response.status}${code ? ` ${code}` : ''}`);
+        failure = createErrorText(code);
+        throw new Error(failure);
       }
       const created = await response.json() as ConversationSummary;
       const entered = enterConversation(created, [], epoch, options);
@@ -1882,7 +1944,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     } catch (error) {
       console.warn('Conversation creation failed:', error);
       if (epoch === conversationEpochRef.current) {
-        setConversationCreateError(error instanceof Error ? error.message : '新建对话失败，请重试。');
+        setConversationCreateError(failure ?? createErrorText());
         setConversationBusy(false);
       }
       return { status: 'failed' };
@@ -1938,7 +2000,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       kind === 'provider'
         ? `没能切换到 ${providerName(target.providerId!)}，这段对话仍在使用 ${providerName(activeProviderIdRef.current)}。`
         : kind === 'model'
-          ? `没能切换到 ${target.model!}，这段对话仍在使用 ${activeModelIdRef.current}。`
+          ? `没能切换到 ${modelName(activeProviderIdRef.current, target.model!)}，这段对话仍在使用 ${modelName(activeProviderIdRef.current, activeModelIdRef.current)}。`
           : '没能切换思考档，已保留原配置。'
     );
     const sameScope = () => (
@@ -1953,10 +2015,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
         if (kind === 'model') {
           setNextTurnNotice(`下一轮生效：${modelName(res.providerId, res.model)}（本轮仍用原配置）`);
         } else if (kind === 'thinking') {
-          const thinkingLabel = activeModelCapability?.thinking_control?.options.find(
+          const thinkingOption = activeModelCapability?.thinking_control?.options.find(
             (opt) => opt.value === res.reasoningEffort,
-          )?.label ?? res.reasoningEffort ?? '默认';
-          setNextTurnNotice(`下一轮生效：思考档 ${thinkingLabel}（本轮仍用原配置）`);
+          );
+          const thinkingLabel = thinkingOption ? thinkingOptionLabel(thinkingOption) : res.reasoningEffort ?? '默认';
+          setNextTurnNotice(`下一轮生效：思考 ${thinkingLabel}（本轮仍用原配置）`);
         } else {
           setNextTurnNotice(`下一轮生效：${providerName(res.providerId)} · ${modelName(res.providerId, res.model)}（本轮仍用原配置）`);
         }
@@ -1965,18 +2028,19 @@ export const Workstation: React.FC<WorkstationProps> = ({
       }
     };
     const surfaceRuntimeError = (code: string, message?: string) => {
+      // Codes are said in words (errorCopy.ts); the backend's own message only stands in for a code without them.
+      const currentProvider = providerName(activeProviderIdRef.current);
+      const targetProvider = kind === 'provider' ? providerName(target.providerId!) : currentProvider;
+      const text = runtimeErrorText(code, {
+        kind,
+        target: kind === 'model' ? modelName(activeProviderIdRef.current, target.model!) : targetProvider,
+        targetProvider,
+        currentProvider,
+        currentModel: modelName(activeProviderIdRef.current, activeModelIdRef.current),
+      }, message);
       if (code === 'runtime_scope_mismatch') return;
-      if (code === 'connection_closed') {
-        setModelApplyError('切换途中连接断开，已保留原配置；重连后将以服务端为准。');
-      } else if (code === 'provider_busy') {
-        setModelApplyError(`当前正在回复，暂时不能切换服务商，这段对话仍在使用 ${providerName(activeProviderIdRef.current)}。`);
-      } else if (code === 'missing_credential') {
-        const targetName = kind === 'provider' ? providerName(target.providerId!) : providerName(activeProviderIdRef.current);
-        setModelApplyError(`「${targetName}」还没有配置密钥，已保留原配置。`);
-        openConnectionsAt('key');
-      } else {
-        setModelApplyError(message || fallbackErrorText());
-      }
+      setModelApplyError(text || fallbackErrorText());
+      if (code === 'missing_credential') openConnectionsAt('key');
     };
     const reqSeq = ++runtimeRequestSeqRef.current;
     setModelApplyError(null);
@@ -2572,14 +2636,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
   // The shift animation ends on its own clock; until the server confirms the target line we say so.
   const awaitingWorldline = conversationBusy && committedWorldlineRef.current !== worldline;
   const online = status === 'READY' && !needsApiKey && !sessionRejected && !sessionPending && !awaitingWorldline;
-  const connectionLabel = reconnectStopped ? 'OFFLINE · 自动重连已停止'
-    : awaitingWorldline ? 'SYNC · 等待目标世界线确认'
+  // C11: a working link keeps its one word, ONLINE; every other state is said plainly.
+  const connectionLabel = reconnectStopped ? '未连接 · 已停止重连'
+    : awaitingWorldline ? '等待世界线确认…'
     : online ? 'ONLINE'
-    : reconnecting ? `OFFLINE · 重连 ${retryCount}`
-    : linkLost ? 'OFFLINE · 重连失败'
-    : showSetupStatus ? 'OFFLINE · 待配置'
-    : sessionRejected ? 'OFFLINE · 会话被拒绝'
-    : status === 'CONNECTING' || sessionPending ? 'OFFLINE · 连接中' : 'OFFLINE';
+    : reconnecting ? `重连中… ${retryCount}`
+    : linkLost ? '未连接 · 重连失败'
+    : showSetupStatus ? '未连接 · 待配置'
+    : sessionRejected ? '未连接 · 会话被拒绝'
+    : status === 'CONNECTING' || sessionPending ? '连接中…' : '未连接';
   const presence = isThinking ? 'thinking' : isPlaying ? 'speaking' : isSynthesizing ? 'voicing' : online ? 'listening' : sessionConnecting || reconnecting ? 'connecting' : 'offline';
   const presenceLabel = PRESENCE_LABELS[presence];
   /** The sheet's own reading of the link: down (nothing is coming back) stamps the sheet and stops its clock. */
@@ -3021,17 +3086,17 @@ export const Workstation: React.FC<WorkstationProps> = ({
           >
             {visibleMessages.length === 0 && queuedTurns.length === 0 ? (
               // An empty conversation is a note left on the sheet (SG: a scrap of notebook paper taped down; β: a framed
-              // slip). "NO DATA" is what the original's empty save slots say.
+              // slip). When the line is up it simply invites you to start, in each worldline's own voice.
               <div className="ws2-empty">
                 <div className={`ws2-empty-card ${emptyStateKind}`}>
                   <i className="ws2-empty-tape a" aria-hidden="true" /><i className="ws2-empty-tape b" aria-hidden="true" />
                   <small className="ws2-empty-kicker">{dateLabel} ({dayLabel})</small>
                   <h2 className="ws2-empty-head">
-                    {showSetupStatus ? '尚未接通' : sessionUsable ? 'NO DATA' : sessionConnecting || reconnecting ? '正在接通' : '暂时无法接通'}
+                    {showSetupStatus ? '尚未接通' : sessionUsable ? EMPTY_INVITE[worldline].head : sessionConnecting || reconnecting ? '正在接通' : '暂时无法接通'}
                   </h2>
                   <p className={`ws2-empty-msg ${emptyStateKind}`}>
                     {sessionUsable && !needsApiKey
-                      ? '这个会话还是空的。'
+                      ? EMPTY_INVITE[worldline].line
                       : emptyStateMessage.replace(/^>\s*/, '')}
                   </p>
                   {needsApiKey && (
@@ -3171,31 +3236,70 @@ export const Workstation: React.FC<WorkstationProps> = ({
           </SelectionCopyMenu>
         </div>
 
-        {providerGone && (
-          <div className="ws2-provider-gone" role="status">
-            这段对话原来使用的「{activeProvider?.display_name || '接入'}」已被移除。聊天记录仍在；请在下方重新选择模型后继续，不会自动换到其他厂商。
-          </div>
-        )}
-        {(reconnectStopped || reconnecting || linkLost) && visibleMessages.length > 0 && (
-          <div className={`ws2-link-state${linkLost || reconnectStopped ? ' is-lost' : ''}`} role="status">
-            <span>{reconnectStopMessage ?? (linkLost ? '自动重连没有成功。' : `连接中断，正在自动重连（${retryCount}）。`)}</span>
-            {(linkLost || reconnectStopped) && (
-              <span className="ws2-notice-ways"><button type="button" onClick={handleReconnect}>重新连接</button></span>
-            )}
-          </div>
-        )}
-        {needsApiKey && !providerGone && visibleMessages.length > 0 && (
-          <div className="ws2-key-missing" role="status">
-            <span>「{activeProvider?.display_name || activeProviderId}」还没有密钥，她现在听不到你。</span>
-            <span className="ws2-notice-ways">
-              <button type="button" onClick={() => openConnectionsAt('key')}>填写密钥</button>
-              <button type="button" onClick={() => openConnectionsAt('list')}>换一个接入</button>
-            </span>
-          </div>
-        )}
-        {/* it reads the data status: not before the login has unlocked this */}
-        {!locked && !dataRelocation && <RestoreNotice onOpen={() => openMenu('data')} />}
-        {!isSettingsOpen && dataRelocation && <RelocationRestartBanner state={dataRelocation} onUpdate={setDataRelocation} />}
+        {/* One notice line over the composer: whatever stands highest is said, the rest wait their turn. Order: data
+            moved and waiting for a restart > the conversation's connection was removed > the link to the local service >
+            no key > this message is too long > a switch that did not apply > a switch that waits for the next turn > a
+            restore that failed at startup. */}
+        <NoticeSlot notices={[
+          !isSettingsOpen && dataRelocation && {
+            key: 'relocation',
+            node: <RelocationRestartBanner state={dataRelocation} onUpdate={setDataRelocation} />,
+          },
+          providerGone && {
+            key: 'provider-gone',
+            node: (
+              <div className="ws2-provider-gone" role="status">
+                这段对话原来使用的「{activeProvider?.display_name || '接入'}」已被移除。聊天记录仍在；请在下方重新选择模型后继续，不会自动换到其他厂商。
+              </div>
+            ),
+          },
+          (reconnectStopped || reconnecting || linkLost) && visibleMessages.length > 0 && {
+            key: 'link',
+            node: (
+              <div className={`ws2-link-state${linkLost || reconnectStopped ? ' is-lost' : ''}`} role="status">
+                <span>{reconnectStopMessage ?? (linkLost ? '自动重连没有成功。' : `连接中断，正在自动重连（${retryCount}）。`)}</span>
+                {(linkLost || reconnectStopped) && (
+                  <span className="ws2-notice-ways"><button type="button" onClick={handleReconnect}>重新连接</button></span>
+                )}
+              </div>
+            ),
+          },
+          needsApiKey && !providerGone && visibleMessages.length > 0 && {
+            key: 'key-missing',
+            node: (
+              <div className="ws2-key-missing" role="status">
+                <span>「{activeProvider?.display_name || activeProviderId}」还没有密钥，她现在听不到你。</span>
+                <span className="ws2-notice-ways">
+                  <button type="button" onClick={() => openConnectionsAt('key')}>填写密钥</button>
+                  <button type="button" onClick={() => openConnectionsAt('list')}>换一个接入</button>
+                </span>
+              </div>
+            ),
+          },
+          messageTooLong && {
+            key: 'too-long',
+            node: <div className="ws2-apply-error" role="alert"><span>消息太长了，请分几次发（上限 8000 字）。</span></div>,
+          },
+          modelApplyError && {
+            key: 'apply-error',
+            node: (
+              <div className="ws2-apply-error" role="alert">
+                <span>{modelApplyError}</span>
+                <span className="ws2-notice-ways">
+                  <button type="button" aria-label="关闭提示" onClick={() => setModelApplyError(null)}>知道了</button>
+                </span>
+              </div>
+            ),
+          },
+          nextTurnNotice && {
+            key: 'next-turn',
+            node: <div className="ws2-pending" role="status"><span>{nextTurnNotice}</span></div>,
+          },
+          restoreFailure && {
+            key: 'restore',
+            node: <RestoreNotice onOpen={() => openMenu('data')} onDismiss={restoreFailure.dismiss} />,
+          },
+        ]} />
         {/* The composer under the log, in its text column: what she is running on over the slot, the slot, and the
             sheet's own send key in your margin (SG a clock hand, β a Nixie filament; workstation/SendKey.tsx). */}
         <form className="ws2-composer" onSubmit={handleSend}>
@@ -3229,7 +3333,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
                 models={shelved(modelShelf, activeProviderId, availableModels, activeModelId)}
                 disabled={conversationBusy || relocating}
                 lockProvider={replyRunning}
-                searchable
                 onManageConnections={() => openMenu('connections')}
                 loadingModels={modelsLoading}
                 providersFailed={providerListFailed}
@@ -3238,32 +3341,14 @@ export const Workstation: React.FC<WorkstationProps> = ({
                 discoveryStatus={modelsDiscoveryStatus}
                 thinkingValue={reasoningEffort}
                 thinkingConfirmed={Boolean(liveRuntime)}
+                alert={modelAlert}
                 onProviderChange={changeProvider}
                 onModelChange={changeModel}
                 onThinkingChange={changeThinking}
                 onRefreshModels={() => { void loadProviderModels(activeProviderId, true); }}
-                onConfigureCredential={() => openMenu('connections')}
+                onConfigureCredential={(providerId) => openConnectionRow(providerId, 'key')}
               />
             </div>
-            {(() => {
-              const state = chatChecks[checkKey(activeProviderId, activeModelId)];
-              const label = !state ? '所选模型尚未测试'
-                : state.status === 'checking' ? '正在测试连接…'
-                  : state.status === 'ok' ? '连接测试已通过' : `连接测试未通过：${chatCheckMessage(state.code)}`;
-              return (
-                <Tip label={label}>
-                  <button
-                    type="button"
-                    className={`ws2-probe ${state?.status ?? 'untested'}`}
-                    aria-label={label}
-                    onClick={() => openMenu('connections')}
-                  >
-                    <i className="ws2-probe-dot" aria-hidden="true" />
-                    <span aria-hidden="true">{checkShortLabel(state?.status)}</span>
-                  </button>
-                </Tip>
-              );
-            })()}
           </div>
           <div className="ws2-field">
           <div className="ws2-slot">
@@ -3292,6 +3377,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
           </TextFieldMenu>
           <i className="ws2-ul" aria-hidden="true" />
           </div>
+          {/* In stop mode the key says how to stop without it: Esc. */}
+          <Tip label={stopMode ? '停止回复（Esc）' : undefined} side="top">
           <button
             type="button"
             className={`ws2-send${stopMode ? ' is-stop' : ''}`}
@@ -3337,29 +3424,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
               mode={stopMode ? 'stop' : 'send'}
             />
           </button>
+          </Tip>
           </div>
-          {/* The operation guide the originals print under every screen: only keys that really work here. */}
-          <div className="ws2-guide" aria-hidden="true">
-            <span><kbd>Enter</kbd>发送</span><span><kbd>Shift</kbd><b>+</b><kbd>Enter</kbd>换行</span>
-          </div>
-          {(messageTooLong || nextTurnNotice || modelApplyError) && (
-            <div className="ws2-composer-notes">
-              {messageTooLong && (
-                <span className="ws2-apply-error" role="alert">消息太长了，请分几次发（上限 8000 字）。</span>
-              )}
-              {nextTurnNotice && (
-                <Tip label="本轮仍使用发起时的配置">
-                  <span className="ws2-pending" role="status">{nextTurnNotice}</span>
-                </Tip>
-              )}
-              {modelApplyError && (
-                <span className="ws2-apply-error" role="alert">
-                  {modelApplyError}
-                  <button type="button" aria-label="关闭提示" onClick={() => setModelApplyError(null)}>×</button>
-                </span>
-              )}
-            </div>
-          )}
         </form>
       </section>
 
@@ -3524,8 +3590,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
           {(err) => (err.kind === 'session' ? (
             <>
               <div className="ws2-toast-body">
-                <span className="audio-error-msg">会话同步失败</span>
-                <code className="ws2-toast-code">{err.code}</code>
+                <Tip label={sessionErrorText(err.code).known ? undefined : err.code} side="top" align="start">
+                  <span className="audio-error-msg" data-code={err.code}>{sessionErrorText(err.code).text}</span>
+                </Tip>
               </div>
               <button
                 type="button"
@@ -3556,9 +3623,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
         >
           {(code) => (
             <>
-              <div className="ws2-toast-body">
-                <span className="audio-error-msg">没能打开这段对话，请稍后重试。</span>
-                <code className="ws2-toast-code">{code}</code>
+              <div className="ws2-toast-body" data-code={code}>
+                <Tip label={openErrorText(code).known ? undefined : code} side="top" align="start">
+                  <span className="audio-error-msg">{openErrorText(code).text}</span>
+                </Tip>
               </div>
               <button
                 type="button"
@@ -3603,12 +3671,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
           {(err) => (
             <>
               <div className="ws2-toast-body">
-                <span className="audio-error-msg">
-                  {(err === 'service_error' || err === 'service_unavailable') && '语音服务暂时不可用，这一轮只显示文字。'}
-                  {err === 'unknown' && '语音出了点问题，这一轮只显示文字。'}
-                  {!['service_error', 'service_unavailable', 'unknown'].includes(err) && '语音未能播放，这一轮只显示文字。'}
-                </span>
-                <code className="ws2-toast-code">TTS · {err}</code>
+                <Tip label={`TTS · ${err}`} side="top" align="start">
+                  <span className="audio-error-msg" data-code={err}>
+                    {(err === 'service_error' || err === 'service_unavailable') && '语音服务暂时不可用，这一轮只显示文字。'}
+                    {err === 'unknown' && '语音出了点问题，这一轮只显示文字。'}
+                    {!['service_error', 'service_unavailable', 'unknown'].includes(err) && '语音未能播放，这一轮只显示文字。'}
+                  </span>
+                </Tip>
               </div>
               <button
                 type="button"
