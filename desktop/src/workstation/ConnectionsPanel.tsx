@@ -133,7 +133,7 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
         <ul className="ws2-cx-add">
           {addable.map((entry) => (
             <li key={entry.id}>
-              <button type="button" className="ws2-cx-entry" disabled={props.relocating} onClick={() => setConnecting(entry)}>
+              <button type="button" className="ws2-cx-entry" data-provider-id={entry.builtin} disabled={props.relocating} onClick={() => setConnecting(entry)}>
                 <ProviderMark provider={{ id: entry.builtin ?? entry.id, display_name: entry.name, base_url: baseUrlOf(entry) }} />
                 <span className="txt"><b>{entry.name}</b><small>{entry.blurb}</small></span>
                 <span className="go" aria-hidden="true">接入</span>
@@ -305,7 +305,7 @@ function ConnectedRow({
   };
 
   return (
-    <li className={`ws2-cx-row${active ? ' is-active' : ''}${open ? ' is-open' : ''}`}>
+    <li className={`ws2-cx-row${active ? ' is-active' : ''}${open ? ' is-open' : ''}`} data-provider-id={row.id}>
       <div className="head">
         <button type="button" className="main" aria-expanded={open} aria-controls={detailId} onClick={onToggle}>
           <ProviderMark provider={row} />

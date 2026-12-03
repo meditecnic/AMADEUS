@@ -432,14 +432,7 @@
 .ws2-check-standing { margin-left: 8px; padding: 1px 7px; border-radius: 0; border: 1px dashed var(--ws-line-2); font-family: var(--ws-sans); font-size: 10.5px; font-weight: 400; color: var(--ws-ink-2); vertical-align: 1px; }
 .ws2-check.is-pending { padding: 4px 12px 8px; border: 1px dashed var(--ws-line-2); border-radius: 0; }
 .ws2-check-btn.ghost { --edge: var(--ws-line-2); color: var(--ws-ink-2); }
-.ws2-apply-error { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 9px; border-radius: 0; border: 1px solid rgba(255, 107, 94, .45); background: var(--ws-bg); font-size: 11px; line-height: 1.5; color: var(--ws-bad); }
-.ws2-apply-error button { width: 18px; height: 18px; border-radius: 50%; font-size: 12px; line-height: 1; color: var(--ws-bad); }
 .ws2-provider-gone { flex: none; padding: 9px 14px; border-left: 2px solid var(--ws-warn); background: color-mix(in srgb, var(--ws-warn) 7%, transparent); font-size: 12.5px; line-height: 1.7; color: var(--ws-ink); }
-.ws2-pending { padding: 2px 8px; border-radius: 0; border: 1px dashed rgba(var(--ws-accent-rgb), .5); background: var(--ws-bg); font-size: 11px; line-height: 1.5; color: var(--ws-accent); overflow-wrap: anywhere; }
-/* Model-state notes hang on the composer's top edge instead of competing with the controls, so a long model id
- * reads in full; long text grows upward, never over the textarea. */
-.ws2-composer-notes { position: absolute; right: 14px; bottom: calc(100% - 10px); z-index: 2; max-width: calc(100% - 28px); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; pointer-events: none; }
-.ws2-composer-notes > * { pointer-events: auto; }
 
 
 /* ---------- entrance: off the drafting sheet ----------
@@ -638,52 +631,59 @@
 
 
 .ws2 .ws2-model { min-width: 0; margin: 0; padding: 0; border: 0; background: none; }
-.ws2 .ws2-model .provider-controls { display: flex; align-items: center; gap: 2px; min-width: 0; flex-wrap: nowrap; background: none; border: 0; padding: 0; }
+/* The model head, right-anchored after the leader: thinking (only when the model has it), then the model slot. */
+.ws2 .ws2-model .provider-controls { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; flex-wrap: nowrap; background: none; border: 0; padding: 0; }
+/* The thinking slot, only for a model that has thinking: one width for every level name (思考：中 … 思考：很高), so a
+ * new level moves neither the control nor anything beside it. The key hugs its words at the slot's left end; the
+ * dotted leader takes what a short level leaves, as in the model slot. */
+.ws2 .ws2-model .reasoning-compact {
+  --think-slot: 96px;
+  flex: none; display: flex; align-items: center; width: var(--think-slot); margin: 0;
+}
+.ws2 .ws2-model .reasoning-compact > .salieri-select-trigger { flex: 0 1 auto; min-width: 0; }
+.ws2 .ws2-model .reasoning-compact::after {
+  content: ''; flex: 1 1 0; min-width: 0; height: 1px; margin-left: 2px;
+  background: repeating-linear-gradient(90deg, var(--ws-line-2) 0 1px, transparent 1px 4px);
+}
 .ws2 .ws2-model .salieri-select-trigger {
-  height: 28px; width: 100%; max-width: none; padding: 0 9px; border-radius: 0; border: 0 !important; background: none !important; box-shadow: none !important;
-  font-family: var(--ws-sans); font-size: 12.5px; color: var(--ws-ink-2); gap: 6px; justify-content: space-between; overflow: hidden;
+  height: 28px; width: auto; max-width: none; padding: 0 8px; border-radius: 0; border: 0 !important; background: none !important; box-shadow: none !important;
+  font-family: var(--ws-sans); font-size: 12.5px; color: var(--ws-ink-2); gap: 5px; justify-content: flex-start; white-space: nowrap;
 }
 .ws2 .ws2-model .salieri-select-trigger:hover:not(:disabled) { color: var(--ws-ink); background: rgba(255, 255, 255, .05) !important; }
-.ws2 .ws2-model .salieri-select-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws2 .ws2-model .provider-discovery-status { font-size: 11px; color: var(--ws-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 84px; flex: 0 0 auto; }
-/* Reserve fixed slots for both the model trigger and the thinking control so switching between short/long model names
- * or thinking/non-thinking models never shifts adjacent controls horizontally. */
-.ws2 .ws2-model .reasoning-compact { flex: none; width: 140px; min-width: 140px; }
-.ws2 .ws2-model .reasoning-unavailable {
-  display: inline-block; flex: none; width: 140px; min-width: 140px; height: 28px; box-sizing: border-box;
-  overflow: hidden; white-space: nowrap; visibility: hidden; pointer-events: none;
+.ws2 .ws2-model .salieri-select-value { white-space: nowrap; }
+.ws2 .ws2-model .salieri-select-caret { flex: none; }
+/* The model slot holds one width for the column whatever the model, the connection or the exception in it, so
+ * nothing else on the row moves when one of them changes ([418]: no gap opens between the name and ▾, no hole is
+ * kept for a thinking level the model does not have). Its content hugs its right end; the sheet's dotted leader
+ * runs on up to the mark, so a short name leaves no gap either. */
+.ws2 .ws2-model-slot {
+  --model-slot: clamp(156px, 36cqi, 224px);
+  flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 4px; width: var(--model-slot); min-width: 0;
 }
-.ws2 .ws2-model .ws2-picker { flex: 0 1 196px; width: 196px; min-width: 80px; }
+.ws2 .ws2-model-slot::before {
+  content: ''; flex: 1 1 0; min-width: 0; height: 1px; margin: 0 2px 0 4px;
+  background: repeating-linear-gradient(90deg, var(--ws-line-2) 0 1px, transparent 1px 4px);
+}
+.ws2 .ws2-model .ws2-picker { flex: 0 1 auto; min-width: 0; }
 .ws2 .ws2-model .ws2-picker-trigger {
-  width: 100%; max-width: 100%; min-width: 0; justify-content: space-between; overflow: hidden;
+  width: auto; max-width: 100%; min-width: 0; justify-content: flex-start; gap: 6px; overflow: hidden; padding: 0 8px 0 6px;
   font-family: var(--ws-sans); font-size: 12.5px; font-weight: 400; background: none; border: 0; box-shadow: none;
 }
-.ws2 .ws2-model .ws2-picker-trigger .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--ws-ink); }
-/* In the composer only exceptions speak: healthy catalog and loading states stay quiet (no layout shift). */
-.ws2 .ws2-model .provider-discovery-status:is([data-status='loading'], [data-status='live'], [data-status='cache'], [data-status='id_only']) { display: none; }
-.ws2 .ws2-model .provider-discovery-status[data-status^='failed'] { color: var(--ws-bad); }
-.ws2 .ws2-model .provider-action-btn, .ws2 .ws2-model .provider-credential-btn { height: 26px; padding: 0 8px; border-radius: 0; font-size: 12px; color: var(--ws-ink-2); background: none; border: 0; }
-.ws2 .ws2-model .provider-action-btn { width: 26px; padding: 0; display: inline-grid; place-items: center; }
-.ws2 .ws2-model .provider-action-btn .provider-action-glyph { display: inline-block; line-height: 1; }
-.ws2 .ws2-model .provider-action-btn.is-loading .provider-action-glyph { animation: ws2-spin 1s linear infinite; }
-/* the connection has no key: said in red on the head, underlined like a way out */
-.ws2 .ws2-model .provider-credential-btn { padding: 0 6px; font-size: 11.5px; letter-spacing: .08em; color: var(--ws-danger-ink); box-shadow: none;
-  text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--ws-danger-ink) 45%, transparent); text-underline-offset: 4px; }
-.ws2 .ws2-model .provider-credential-btn:is(:hover, :focus-visible) { outline: none; text-decoration-color: var(--ws-danger-ink); }
-/* The "缺少凭据" note is dropped because the 「填写密钥」 action already says it. */
-.ws2 .ws2-model .provider-controls > * { white-space: nowrap; }
-.ws2 .ws2-model .provider-discovery-status[data-status='credential_missing'] { display: none; }
-.ws2 .ws2-model .provider-credential-btn, .ws2 .ws2-model .provider-action-btn { white-space: nowrap; flex: none; }
-.ws2 .ws2-model .provider-list-error { display: inline-flex; align-items: center; gap: 6px; color: var(--ws-ink-3); font-size: 12px; flex: none; }
-.ws2 .ws2-model .provider-list-retry { height: 26px; padding: 0 6px; border: 1px solid var(--ws-line); background: none; color: var(--ws-ink-2); font: inherit; white-space: nowrap; }
-.ws2 .ws2-model .provider-list-retry:focus-visible { outline: 1px solid var(--ws-accent); outline-offset: 2px; }
-@container (max-width: 640px) {
-  .ws2 .ws2-model .provider-list-error-label { display: none; }
+.ws2 .ws2-model .ws2-picker-trigger .ws2-pmark { width: 18px; height: 18px; }
+.ws2 .ws2-model .ws2-picker-trigger .ws2-pmark svg { width: 11px; height: 11px; }
+.ws2 .ws2-model .ws2-picker-trigger .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--ws-ink); }
+.ws2 .ws2-model .ws2-picker-trigger .caret { flex: none; }
+/* The composer's panel opens from the model key's right end, over the log. */
+.ws2 .ws2-model .ws2-picker-pop { left: auto; right: 0; transform-origin: 100% 100%; }
+/* The one exception the row speaks: a light red word by the model, a way to where it is put right. */
+.ws2 .ws2-model-alert {
+  flex: none; height: 22px; padding: 0 7px; border: 0; border-radius: 0; white-space: nowrap; cursor: pointer;
+  font-family: var(--ws-sans); font-size: 11.5px; letter-spacing: .08em; color: var(--ws-danger-ink);
+  background: color-mix(in srgb, var(--ws-danger-ink) 10%, transparent); box-shadow: none;
+  transition: background-color var(--dur-quick) var(--ease-press);
 }
-@container (max-width: 500px) {
-  .ws2 .ws2-model .provider-action-btn { display: none; }
-  .ws2 .ws2-model .reasoning-compact, .ws2 .ws2-model .reasoning-unavailable { width: 120px; min-width: 120px; }
-}
+.ws2 .ws2-model-alert:is(:hover, :focus-visible):not(:disabled) { outline: none; background-color: color-mix(in srgb, var(--ws-danger-ink) 18%, transparent); }
+.ws2 .ws2-model-alert:disabled { opacity: .5; cursor: default; }
 
 /* ---------- stage ---------- */
 
@@ -854,7 +854,13 @@
  * never the brand, date or dialogue, and stay visible while the system menu blurs the column. */
 .ws2-toasts {
   position: absolute; top: 8px; z-index: 20; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none;
-  right: calc(var(--ws-stage) + 24px); max-width: calc(100vw - var(--ws-side) - var(--ws-stage) - 300px);
+  /* The stack keeps 30px of air round its notices for their shadows (it scrolls, so it would clip them). */
+  right: calc(var(--ws-stage) - 6px); padding: 0 30px 26px;
+  /* [405] Never narrower than a sentence: at 1240 wide with the list open the space left of the stage is only ~43px,
+   * so the floor wins and the notice may cover the date for a moment, never the brand or the composer. */
+  max-width: max(min(300px, calc(100vw - 32px)), calc(100vw - var(--ws-side) - var(--ws-stage) - 300px));
+  /* [397] Up to seven channels can stand at once: the stack stops above the composer's band and scrolls past that. */
+  max-height: calc(100vh - 8px - 26px - 240px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
 }
 .ws2 .ws2-toasts .audio-error-toast {
   position: relative; transform: none; margin: 0; pointer-events: auto; display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 10px; max-width: min(520px, 100%); box-sizing: border-box; min-height: 34px;
@@ -936,7 +942,7 @@
 .ws2 .ws2-picker-sources .is-locked small { font-family: var(--ws-sans); color: var(--ws-ink-3); }
 
 
-/* The notices above the composer (missing key, reconnecting, connection removed) are styled with the log (log.css). */
+/* The notice slot above the composer (NoticeSlot.tsx) is styled with the log (log.css). */
 .ws2-empty-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .ws2-empty-action.is-quiet { color: var(--ws-ink-2); box-shadow: none; }
 

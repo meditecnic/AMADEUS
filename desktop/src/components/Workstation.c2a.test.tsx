@@ -334,6 +334,8 @@ let fetchLog: Array<{ method: string; url: string; body?: Record<string, unknown
 let patchFail: boolean;
 let patchHandler: ((id: string, body: Record<string, unknown> | undefined) => Promise<Response> | Response) | null;
 let modelHandler: (() => Promise<Response> | Response) | null;
+/** Whether the OpenAI fixture reports a saved key (a keyless connection is not switched to from the picker). */
+let openaiConfigured = false;
 let listHandler: ((url: string) => Promise<Response> | Response) | null;
 let postCount: number;
 
@@ -390,6 +392,7 @@ beforeEach(() => {
   patchHandler = null;
   listHandler = null;
   modelHandler = null;
+  openaiConfigured = false;
   postCount = 0;
 
   vi.stubGlobal('WebSocket', FakeWebSocket);
@@ -446,7 +449,7 @@ beforeEach(() => {
           id: 'openai',
           display_name: 'OpenAI',
           default_model: 'gpt-5.6',
-          configured: false,
+          configured: openaiConfigured,
           credential_required: true,
           model_discovery: true,
           catalog_version: 1,
@@ -558,7 +561,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     // No duplicate provider select at 1920px wide screen.
     expect(screen.queryByRole('button', { name: '模型供应商' })).toBeNull();
     expect(view.container.querySelector('.provider-select-root')).toBeNull();
-    expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('推理强度 · HIGH');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：高');
 
     const socketBefore = latest();
     const socketCountBefore = FakeWebSocket.instances.length;
@@ -586,7 +589,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     expect(screen.queryByText('刷新中')).toBeNull();
     expect(screen.getByLabelText('输入消息')).toBeEnabled();
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Pro');
-    expect(screen.queryByRole('button', { name: '推理强度' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '思考' })).toBeNull();
 
     // Switching provider triggers exactly 1 /models fetch (for new provider), 0 /api/providers, 0 reconnects.
     fetchLog = [];
@@ -605,7 +608,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     expect(fetchLog.filter((f) => f.url === '/api/providers')).toHaveLength(0);
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('Local Default');
     // Thinking control appears synchronously for Local Default.
-    expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('推理强度 · MEDIUM');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：中');
   });
 
   it('item 2: mid-reply disables other providers in picker, handles racing provider_busy, and keeps accurate next_turn notice across double switch', async () => {
@@ -633,11 +636,11 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
 
     // Mid-reply thinking switch -> next_turn notice.
-    fireEvent.click(screen.getByRole('button', { name: '推理强度' }));
-    fireEvent.click(screen.getByRole('option', { name: 'LOW' }));
+    fireEvent.click(screen.getByRole('button', { name: '思考' }));
+    fireEvent.click(screen.getByRole('option', { name: '低' }));
     await flush(50);
-    expect(screen.getByText(/下一轮生效：思考档 LOW/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('推理强度 · LOW');
+    expect(screen.getByText(/下一轮生效：思考 低/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
 
     // Mid-reply double model switch Flash -> Pro -> Flash: notice never falsely claims "本轮仍用 DeepSeek Pro".
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
@@ -657,6 +660,9 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
       socket.emit({ type: 'turn.completed', conversation_id: 'conv-a', turn_id: 't1', generation: 2 });
     });
     await flush(50);
+    // The notice leaves the slot at once for assistive tech and finishes its short fade on screen.
+    expect(screen.queryByRole('status', { name: /下一轮生效/ })).toBeNull();
+    await flush(300);
     expect(screen.queryByText(/下一轮生效/)).toBeNull();
 
     // Racing provider_busy from backend (clicked right as a turn started on server) still surfaces busy notice and keeps provider.
@@ -740,7 +746,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
       reasoning_effort: 'low',
     });
     // UI aligns with ACK's normalized value ('max') immediately.
-    expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('推理强度 · MAX');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：最高');
   });
 });
 
@@ -1088,7 +1094,7 @@ describe('[411] rework 1: runtime/connection alignment, worldline effort, pin se
     ]);
     expect(socket.reasoningEffort).toBe('low');
     expectModel('Local Default');
-    expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('LOW');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
     expect(fetchLog.filter(frame => frame.method === 'PATCH')).toHaveLength(0);
   });
 
@@ -1103,7 +1109,7 @@ describe('[411] rework 1: runtime/connection alignment, worldline effort, pin se
 
     const { view } = await mountReady('steins_gate');
     await openHistory('conv-a');
-    expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('推理强度 · LOW');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
     const socket = latest();
 
     // Trigger worldline switch to beta via prop change (or shift).
@@ -1126,10 +1132,12 @@ describe('[411] rework 1: runtime/connection alignment, worldline effort, pin se
     expect(socket.model).toBe('local-default');
     expect(socket.reasoningEffort).toBe('high');
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('Local Default');
-    expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('推理强度 · HIGH');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：高');
   });
 
   it('C: outdated successful session.set_runtime in draft still updates UI when a subsequent switch fails', async () => {
+    // The key is listed as saved, so the picker switches to OpenAI; the server still refuses it (missing_credential).
+    openaiConfigured = true;
     await mountReady();
     const socket = latest();
     const pending: Array<{ ws: FakeWebSocket; frame: Frame }> = [];
@@ -1300,14 +1308,15 @@ describe('[411] rework 1: runtime/connection alignment, worldline effort, pin se
     expect(input.value).toBe('');
   });
 
-  it('I: displays backend runtime_error Chinese message directly for non-special codes', async () => {
+  it('I (B05): says runtime_error codes in words and falls back to the backend message only for an unknown code', async () => {
     await mountReady();
     await openHistory('conv-a');
+    let code = 'model_unavailable';
     FakeWebSocket.runtimeHandler = (ws, frame) => {
       queueMicrotask(() => ws.emit({
         type: 'session.runtime_error',
         request_id: frame.request_id,
-        code: 'model_unavailable',
+        code,
         message: '后端提示：该模型暂时下线维护。',
       }));
     };
@@ -1316,8 +1325,15 @@ describe('[411] rework 1: runtime/connection alignment, worldline effort, pin se
     fireEvent.click(screen.getByRole('option', { name: 'DeepSeek Pro' }));
     await flush(50);
 
-    expect(screen.getByRole('alert')).toHaveTextContent('后端提示：该模型暂时下线维护。');
+    expect(screen.getByRole('alert')).toHaveTextContent('「DeepSeek Pro」现在用不了，这段对话仍在使用 DeepSeek Flash。换一个模型试试。');
+    expect(screen.getByRole('alert')).not.toHaveTextContent('后端提示');
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Flash');
+
+    code = 'quota_paused';
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(screen.getByRole('option', { name: 'DeepSeek Pro' }));
+    await flush(50);
+    expect(screen.getByRole('alert')).toHaveTextContent('后端提示：该模型暂时下线维护。');
   });
 });
 
@@ -1580,15 +1596,18 @@ describe('[420] rework 2: stop-key never submits draft; reconnect & offline PATC
     const socket = latest();
     let releaseModels!: (response: Response) => void;
     modelHandler = () => new Promise(resolve => { releaseModels = resolve; });
+    // The catalog refresh is at the end of the picker's search row.
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
     fireEvent.click(screen.getByRole('button', { name: '刷新模型列表' }));
-    fireEvent.click(screen.getByRole('button', { name: '推理强度' }));
-    fireEvent.click(screen.getByRole('option', { name: 'LOW' }));
+    fireEvent.keyDown(screen.getByRole('listbox', { name: '模型' }), { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: '思考' }));
+    fireEvent.click(screen.getByRole('option', { name: '低' }));
     await flush(20);
     await act(async () => releaseModels(json({ catalog: [{
       ...FLASH_MODEL, thinking_control: { ...DEEPSEEK_THINKING, options: [{ value: 'high', label: 'HIGH' }] },
     }, PRO_MODEL] })));
     expect(socket.reasoningEffort).toBe('low');
-    expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent(/low/i);
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
     expect(socket.sent.filter(frame => frame.type === 'session.set_runtime' && !frame.read_only)).toHaveLength(1);
   });
 
@@ -1607,7 +1626,7 @@ describe('[420] rework 2: stop-key never submits draft; reconnect & offline PATC
     expect(document.querySelector('[data-conversation-id="materialized"] .conversation-title')).toHaveTextContent('首轮');
     expect(socket.model).toBe('local-default');
     expectModel('Local Default');
-    expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('MEDIUM');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：中');
   });
 
 });

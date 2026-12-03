@@ -506,7 +506,7 @@ it('abandons a 404 auth target and reauthenticates the source without replacing 
   await act(async () => latest().ready());
   expect(active()).toBe('old');
   expect(screen.getByText('旧对话内容')).toBeInTheDocument();
-  expect(screen.getByTestId('session-error-toast')).toHaveTextContent('会话同步失败');
+  expect(screen.getByTestId('session-error-toast')).toHaveTextContent('这段对话已经不在了，可能已在别处删除。');
 });
 
 it('deleting the pending target restores the still-open source', async () => {
@@ -613,7 +613,13 @@ it.each(['conversation_switch_failed', 'conversation_not_found', 'socket_not_rea
     expect.soft(screen.getByLabelText('输入消息')).toBeEnabled();
     expect.soft(document.querySelector('.ws2-online')).toHaveTextContent('ONLINE');
     expect.soft(document.querySelector('.ws2-presence')).not.toHaveAttribute('data-presence', 'connecting');
-    expect(screen.getByTestId('session-error-toast')).toHaveTextContent(code);
+    // B05: the code is said in words (and not shown) once it has a sentence of its own.
+    expect(screen.getByTestId('session-error-toast')).toHaveTextContent({
+      conversation_switch_failed: '没能切换到这段对话，请稍后再试。',
+      conversation_not_found: '这段对话已经不在了，可能已在别处删除。',
+      socket_not_ready: '和本地服务的连接断开了，连上后会自动回到这段对话。',
+    }[code]!);
+    expect(screen.getByTestId('session-error-toast')).not.toHaveTextContent(code);
     expect(listQueryCount).toBe(queries + (code === 'conversation_not_found' ? 1 : 0));
     sendLine('失败后留在原对话');
     expect.soft(socket.chats).toEqual([{ content: '失败后留在原对话', conversationId: 'old' }]);
@@ -652,7 +658,7 @@ it.each([
   { name: 'missing_key_without_code', message: '缺失 deepseek API Key。' },
   { name: 'missing_key_other_source', message: '缺失 deepseek API Key。', source: 'local' },
   { name: 'nonmatching_not_found_text', message: '请求的会话不存在或不属于当前世界线。 ' },
-])('REWORK M2b: rejected pending auth $name restores source and preserves SYSTEM ERROR', async failure => {
+])('REWORK M2b: rejected pending auth $name restores source and keeps the failed-turn line', async failure => {
   rows = [newRow, { ...oldRow, ...(failure.source === 'local' ? { provider_id: 'local', model_id: 'local-model' } : {}) }];
   await startOld(); FakeWebSocket.autoReady = false;
   await clickHistory('new'); await recover();
@@ -663,7 +669,8 @@ it.each([
   expect.soft(latest().sent[0]).toMatchObject({ conversation_id: 'old' });
   expect.soft(active()).toBe('old');
   expect(screen.getByText('旧对话内容')).toBeInTheDocument();
-  expect.soft(document.querySelector('.system-error-content')?.textContent).toBe(`SYSTEM ERROR: ${failure.message}`);
+  // The backend's own sentence stands, behind the 出错 plate (B05: no SYSTEM ERROR on the screen).
+  expect.soft(document.querySelector('.system-error-content')?.textContent).toBe(`出错：${failure.message}`);
   expect.soft(screen.getByLabelText('输入消息')).toBeEnabled();
   sendLine('认证失败后仍在原对话');
   expect.soft(latest().chats).toEqual([{ content: '认证失败后仍在原对话', conversationId: 'old' }]);
@@ -914,8 +921,15 @@ it.each([
   expect(active()).toBe('old');
   const toast = screen.getByTestId('conversation-open-error-toast');
   expect(toast).toHaveClass('audio-error-toast', 'session-error-toast');
-  expect(toast).toHaveTextContent('没能打开这段对话，请稍后重试。');
-  expect(toast.querySelector('code.ws2-toast-code')).toHaveTextContent(code);
+  // B05: every failure is said in words; the code stays off the screen (an unexplained status keeps it in the hover tip).
+  expect(toast).toHaveTextContent({
+    'HTTP 404': '这段对话已经不在了，可能已在别处删除。',
+    'HTTP 500': '没能打开这段对话，请稍后重试。',
+    network: '连不上本地服务，没能打开这段对话。连接恢复后再点一次。',
+  }[code]);
+  expect(toast.querySelector('[data-code]')).toHaveAttribute('data-code', code);
+  expect(toast.querySelector('code')).toBeNull();
+  expect(toast).not.toHaveTextContent(code);
   // The next entry starts clean.
   missingHistory.clear(); statusHistory.clear(); failedHistory.clear();
   await clickHistory('new');
@@ -1198,7 +1212,7 @@ it('dispatch337 rework 1: sends saved Flash low tier on auth even when model man
   await act(async () => { releaseProviders(); });
   await flush();
 
-  expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('推理强度 · LOW');
+  expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
   const effortFrames = FakeWebSocket.instances
     .flatMap(socket => socket.sent)
     .filter(frame => frame.type === 'auth' || (frame.type === 'config_update' && 'reasoning_effort' in frame));
@@ -1222,7 +1236,7 @@ it('dispatch337 rework 1: leaves unsaved Flash auth tier null so backend uses hi
   await act(async () => { releaseProviders(); });
   await flush();
 
-  expect(screen.getByRole('button', { name: '推理强度' })).toHaveTextContent('推理强度 · HIGH');
+  expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：高');
   const effortFrames = FakeWebSocket.instances
     .flatMap(socket => socket.sent)
     .filter(frame => frame.type === 'auth' || (frame.type === 'config_update' && 'reasoning_effort' in frame));
