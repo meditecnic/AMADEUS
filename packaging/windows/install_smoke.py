@@ -196,6 +196,56 @@ def close_windows(pid: int) -> int:
     return count
 
 
+def top_windows(pid: int) -> list[dict]:
+    """Every top-level window the process owns, shown or not, with its class and title."""
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user.EnumWindows.argtypes = [callback, wintypes.LPARAM]
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.IsWindowVisible.argtypes = [wintypes.HWND]
+    user.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    found = []
+
+    @callback
+    def visit(window, _):
+        owner = wintypes.DWORD()
+        user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        if owner.value == pid:
+            name, title = ctypes.create_unicode_buffer(256), ctypes.create_unicode_buffer(256)
+            user.GetClassNameW(window, name, 256)
+            user.GetWindowTextW(window, title, 256)
+            found.append({"class": name.value, "title": title.value, "visible": bool(user.IsWindowVisible(window))})
+        return True
+
+    user.EnumWindows(visit, 0)
+    return found
+
+
+def describe_close(started: float, pids: set[int], desktop: int, logs: list[Path],
+                   process: subprocess.Popen | None = None) -> None:
+    """After a WM_CLOSE that did not clear: what is left, the desktop's windows and log tails, then whether it clears
+    within 30 more seconds (a slow shutdown) or not (a stuck one)."""
+    snapshot = process_snapshot()
+    print("CLOSE_RESIDUAL " + json.dumps({
+        "processes": sorted(f"{pid}:{snapshot[pid][1]}" for pid in pids & snapshot.keys()),
+        "desktop_exit_code": process and process.poll(), "desktop_windows": top_windows(desktop),
+        "seconds": round(time.monotonic() - started, 3)}, ensure_ascii=True), flush=True)
+    for path in logs:
+        try:
+            tail = path.read_bytes()[-3000:].decode("utf-8", "replace")
+        except OSError as exc:
+            tail = f"unavailable: {type(exc).__name__}"
+        print(f"CLOSE_LOG_TAIL {path.name}\n" + safe_text(tail), flush=True)
+    late = time.monotonic() + 30
+    while time.monotonic() < late and pids & process_snapshot().keys():
+        time.sleep(0.25)
+    snapshot = process_snapshot()
+    print("CLOSE_RESIDUAL_AFTER " + json.dumps({
+        "processes": sorted(f"{pid}:{snapshot[pid][1]}" for pid in pids & snapshot.keys()),
+        "desktop_exit_code": process and process.poll(), "seconds": round(time.monotonic() - started, 3)}), flush=True)
+
+
 def wait_until(check, timeout: float, message: str, tick=None):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

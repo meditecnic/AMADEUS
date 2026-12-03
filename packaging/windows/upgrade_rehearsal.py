@@ -38,6 +38,7 @@ from install_smoke import (
     backend_pids,
     check_clean,
     close_windows,
+    describe_close,
     command_step,
     connect_cdp,
     installer_command,
@@ -382,13 +383,20 @@ def running_app():
     return None
 
 
-def close_app(cdp, pids):
+def close_app(cdp, pids, log, process=None):
     tracked = set(pids)
     update_children(pids[0], tracked)
     cdp.ws.close()
+    started = time.monotonic()
     require(close_windows(pids[0]), "No visible desktop window for WM_CLOSE")
-    wait_until(lambda: not (tracked & process_snapshot().keys()) and not backend_pids(), 30,
-               "Closing app left a desktop, backend or WebView2 process")
+    try:
+        wait_until(lambda: not (tracked & process_snapshot().keys()) and not backend_pids(), 30,
+                   "Closing app left a desktop, backend or WebView2 process")
+    except RuntimeError:
+        describe_close(started, tracked | backend_pids(), pids[0],
+                       [log, *sorted((Path(os.environ["LOCALAPPDATA"]) / IDENTIFIER / "logs").glob("backend-*.log"))], process)
+        raise
+    print("CLOSE_SECONDS " + json.dumps({"tree_clear": round(time.monotonic() - started, 3)}), flush=True)
 
 
 def check_pointer(pointer, data, baseline, backend):
@@ -461,7 +469,7 @@ def exercise(args, evidence, result, traffic):
                         "Data move wrote the wrong pointer")
                 initial_pids = wait_until(running_app, 15, "Initial app did not have a single backend")
                 require(initial_pids[0] == initial.pid, "Initial WebView2 session attached to the wrong launch")
-                close_app(cdp, initial_pids)
+                close_app(cdp, initial_pids, evidence / "desktop.log", initial)
             require(initial.wait(timeout=15) == 0, "Old app did not close cleanly after data move")
 
             old = launch()
@@ -501,7 +509,7 @@ def exercise(args, evidence, result, traffic):
                 check_records(backend, ids)
                 record(result, "UPDATED_APP_OK", {"version": version, "old_pids": old_pids, "new_pids": new_pids,
                                                    "pointer_sha256": digest(pointer), **ids})
-                close_app(cdp, new_pids)
+                close_app(cdp, new_pids, evidence / "desktop.log")
             record(result, "SQLITE_QUICK_CHECK_OK", quick_check(moved_data))
             reopened = launch()
             with closing_cdp(ready_window(debug_port, evidence, "reopened", version)) as cdp:
@@ -511,7 +519,7 @@ def exercise(args, evidence, result, traffic):
                 check_pointer(pointer, moved_data, baseline, backend)
                 check_records(backend, ids)
                 record(result, "REOPEN_OK", {"version": version, "pids": reopened_pids})
-                close_app(cdp, reopened_pids)
+                close_app(cdp, reopened_pids, evidence / "desktop.log", reopened)
 
 
 @contextmanager
