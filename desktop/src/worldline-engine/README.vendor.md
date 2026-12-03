@@ -9,9 +9,10 @@ MIT, copyright (c) 2026 meditecnic. The original MIT text is retained in
 This is the published descendant of the R6-E frozen prototype (freeze
 `6f065ca`, code `68ee141`; local recording receipt also references prototype
 `371060b`). Its procedural geometry, shaders, shot timing and digit lock
-sequence are retained. The source README describes it as the standalone
-transition intended for AMADEUS, with procedural visuals and no original
-video, screenshots or audio.
+sequence are retained. The worldline transition references shots from the
+original game and recreates them procedurally in code. The AMADEUS repository
+contains no image, audio or video files from the original game. The lower-right
+corner of the login screen quotes six lines of English from its title screen.
 
 ## Retained and trimmed
 
