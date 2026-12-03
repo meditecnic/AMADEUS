@@ -67,6 +67,31 @@ describe('MemorySpace opened from a chat mark', () => {
     expect(screen.queryByTestId('reading-her')).toBeNull();
     expect(screen.getByTestId('memory-ref-hint')).toHaveTextContent(`这一轮参照了 2 条 · ${hm(hintAt)}清除`);
     expect(document.querySelector('[data-testid="plate-ref"] text')).toHaveTextContent('本轮参照');
+    // Each reference closes in on its record once, the way a "记下了" record's reticle does.
+    expect(document.querySelectorAll('[data-testid="plate-ref"].is-linked')).toHaveLength(2);
+  });
+
+  it("the link's targets converge only until something else is chosen", async () => {
+    serve();
+    mount({ select: ['f12', 'f01'], mark: ['f01'], hintAt: null });
+    await screen.findByTestId('reading-her');
+    expect(screen.getByTestId('plate-reticle')).toHaveClass('is-linked');
+    expect(screen.getByTestId('plate-ref')).toHaveClass('is-linked');
+    fireEvent.click(document.querySelector('[data-id="f01"]')!);
+    expect(screen.getByTestId('plate-reticle')).not.toHaveClass('is-linked');
+    fireEvent.click(document.querySelector('[data-id="f12"]')!);
+    expect(screen.getByTestId('plate-reticle')).not.toHaveClass('is-linked');
+    expect(screen.getByTestId('plate-ref')).not.toHaveClass('is-linked');
+  });
+
+  it('once the convergence has played it is over for this visit, so a plate drawn again does not repeat it', async () => {
+    serve();
+    mount({ select: ['f12'], mark: [], hintAt: null });
+    await screen.findByTestId('reading-her');
+    const reticle = screen.getByTestId('plate-reticle');
+    expect(reticle).toHaveClass('is-linked');
+    fireEvent(reticle.querySelector('.r-in')!, Object.assign(new Event('webkitAnimationEnd', { bubbles: true }), { animationName: 'p-converge' }));
+    expect(screen.getByTestId('plate-reticle')).not.toHaveClass('is-linked');
   });
 
   it('［清除］removes the reticles and the hint', async () => {

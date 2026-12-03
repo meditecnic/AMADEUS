@@ -68,6 +68,8 @@ export type ConeHandle = {
   resize: (size: { w: number; h: number; cx: number; cy: number; R: number }) => void;
   setTier: (tier: 1 | 2) => void;
   entrance: () => void;
+  /** A return visit: nothing is drawn again; the camera settles a few degrees down onto home. */
+  revisit: () => void;
   /** Lift the camera over the cone and flatten it onto the disc; `done` once it is the plate. */
   toPlate: (done: () => void) => void;
   /** The way back; `done` once the camera is home. */
@@ -592,6 +594,14 @@ class ConeScene implements ConeHandle {
     this.applyReveal();
     this.svg.style.opacity = '0';
     this.cb.onEntering(true);
+  }
+
+  revisit() {
+    const frame = this.frame;
+    if (!frame) return;
+    const to = homePose(frame, rad(24));
+    this.transition = { t0: performance.now(), dur: 280 * this.theme.k, from: { ...to, el: to.el + rad(5) }, to, done: () => this.aim(false) };
+    this.dirty = true;
   }
 
   private stepEntrance(now: number) {

@@ -1,6 +1,7 @@
 /* The light cone (DIRECTION 15). Colours come from the sheet's --m-* roles, as the plate's do. */
 .memory-cone { position: absolute; inset: 0; }
 .memory-cone .c3-host { position: absolute; inset: 0; }
+.memory-cone .c3-host.is-returning { animation: m-return calc(var(--dur-base) * 1.4) var(--ease-enter) backwards; }
 .c3-wrap { position: absolute; inset: 0; cursor: grab; touch-action: none; user-select: none; }
 .c3-wrap.dragging { cursor: grabbing; }
 .c3-canvas { position: absolute; left: 0; top: 0; display: block; }

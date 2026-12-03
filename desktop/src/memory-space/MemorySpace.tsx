@@ -41,6 +41,8 @@ export type MemorySpaceProps = {
   /** Lets the header's memory key leave through the same unsaved-draft guard as Esc. */
   controlRef?: RefObject<MemorySpaceControl | null>;
   link?: MemoryLink | null;
+  /** This session's space was already opened in this run: the chart fades in instead of drawing itself again. */
+  revisit?: boolean;
 };
 
 export type MemorySpaceControl = { requestClose: () => void };
@@ -86,7 +88,7 @@ function ScopeName({ worldline, identityMode }: { worldline: Worldline; identity
 
 const noopSubscribe = () => () => undefined;
 
-export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClose, controlRef, link }: MemorySpaceProps) {
+export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClose, controlRef, link, revisit = false }: MemorySpaceProps) {
   const reducedMotion = useReducedMotion();
   const [worldline, setWorldline] = useState<Worldline>(chatWorldline);
   const [identityMode, setIdentityMode] = useState<IdentityMode>(chatIdentityMode);
@@ -112,6 +114,10 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   const [focusTopic, setFocusTopic] = useState<string | null>(null);
   const [framedTopic, setFramedTopic] = useState<string | null>(null);
   const [entering, setEntering] = useState(true);
+  // v0.1.1 §3.2: the ground rises first and the chart joins 140 ms in (β 182 ms); reduced motion does not wait.
+  const [chartDue, setChartDue] = useState(reducedMotion);
+  // A chat mark's targets (its record's reticle, the turn's references) converge once, until they have or the reader moves on.
+  const [pulse, setPulse] = useState(Boolean(link));
   // 3D cone or SVG plate (DIRECTION 16.1): decided once per visit, then only the user, a lost context or the frame timer change it.
   const [capability, setCapability] = useState<CapabilityState>(() => {
     const probe = probeWebGL();
@@ -177,6 +183,14 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
 
   // Opening moves focus off the header onto the sheet; closing hands it back to the memory key.
   useEffect(() => { sheetRef.current?.focus({ preventScroll: true }); }, []);
+
+  useEffect(() => {
+    if (chartDue) return undefined;
+    const timer = window.setTimeout(() => setChartDue(true), chatWorldline === 'beta' ? 182 : 140);
+    return () => window.clearTimeout(timer);
+    // Once per visit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useLayoutEffect(() => {
     const measure = () => {
@@ -245,7 +259,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     if (!model || !pendingSelectRef.current.length || scopeKey !== linkScopeRef.current) return;
     const id = pendingSelectRef.current.find((candidate) => model.byId.has(candidate));
     pendingSelectRef.current = [];
-    if (id) select({ kind: 'star', id });
+    if (id) { select({ kind: 'star', id }); setPulse(true); }
     // select only reads state through setters and the model.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, scopeKey]);
@@ -359,6 +373,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   const overview = () => { setSelection(null); setFocusTopic(null); setFramedTopic(null); };
   const select = (next: ChartSelection) => {
     setScopeMenu(false);
+    setPulse(false);
     if (!next) { overview(); return; }
     if (next.kind === 'topic') { setFocusTopic(next.id); setFramedTopic(next.id); }
     else if (next.kind === 'cell') {
@@ -483,6 +498,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   const showHint = hintAt !== null && linked && mode === 'chart' && Boolean(model);
   const clearMarks = () => { setMarks([]); setHintAt(null); };
   const onChart = mode === 'chart';
+  const chartModel = chartDue ? model : null;
 
   // The reading drawer slides in and, once closed, plays its way out on the last thing it showed: the selection and
   // its details travel together, so the exit keeps the text it had when it closed.
@@ -597,13 +613,14 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
               <MemoryCone
                 key={coneKey}
                 ref={coneRef}
-                model={model}
+                model={chartModel}
                 width={size.width}
                 height={size.height}
                 selection={selection}
                 focusTopic={focusTopic}
                 reducedMotion={reducedMotion}
                 entering={entering}
+                revisit={revisit}
                 startFlat={coneFlat}
                 timed={capability.reason === 'healthy'}
                 worldline={worldline}
@@ -621,7 +638,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
             {plateMounted ? (
               <div className={`m-layer${plateOpaque ? '' : ' is-hidden'}`} data-surface-layer="plate">
                 <MemoryPlate
-                  model={model}
+                  model={chartModel}
                   soul={status === 'loading' ? 'loading' : status === 'unavailable' || status === 'error' ? 'muted' : 'ready'}
                   width={size.width}
                   height={size.height}
@@ -630,6 +647,9 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
                   framedTopic={framedTopic}
                   reducedMotion={reducedMotion}
                   entering={entering}
+                  revisit={revisit}
+                  pulse={pulse}
+                  onPulsed={() => setPulse(false)}
                   worldline={worldline}
                   footnote={footnote}
                   marks={markedOnPlate}

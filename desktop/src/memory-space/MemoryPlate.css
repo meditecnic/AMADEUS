@@ -81,6 +81,14 @@
 .is-entering .p-new text { animation: m-ink var(--m-d3) var(--m-ease) 300ms backwards; animation-delay: inherit; }
 @keyframes m-pen { to { stroke-dashoffset: 0; } }
 @keyframes m-ink { from { opacity: 0; } }
+/* A return visit (v0.1.1 §3.2): no drawing, a 280 ms fade (β 364); MemoryCone.css fades the cone the same way. */
+.plate.is-returning { animation: m-return calc(var(--dur-base) * 1.4) var(--ease-enter) backwards; }
+@keyframes m-return { from { opacity: 0; } }
+/* Opened from a chat mark: the reticle and the reference rings close in on their records once, after the entrance
+   (DESIGN §8: no repeats; the space drops the class when it has played). */
+:is(.p-reticle, .p-ref).is-linked .r-in { transform-box: fill-box; transform-origin: center; animation: p-converge var(--dur-panel) var(--ease-enter) backwards; }
+.plate.is-returning :is(.p-reticle, .p-ref).is-linked .r-in { animation-delay: calc(var(--dur-base) * 1.4); }
+@keyframes p-converge { from { opacity: 0; transform: scale(1.8); } }
 
 .p-legend { position: absolute; left: 44px; bottom: 40px; z-index: 2; display: flex; flex-direction: column; gap: 2px;
   font: 11px/1.7 var(--font-ui); color: var(--m-ink3); pointer-events: none; }

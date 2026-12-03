@@ -180,6 +180,12 @@ export type MemoryPlateProps = {
   framedTopic: string | null;
   reducedMotion: boolean;
   entering: boolean;
+  /** A return visit: the plate fades in (280 ms) instead of drawing itself. */
+  revisit?: boolean;
+  /** Opened from a chat mark: the selected record's reticle and the reference marks converge once, after the entrance. */
+  pulse?: boolean;
+  /** The convergence has played. */
+  onPulsed?: () => void;
   /** β eases 1.3 times slower. */
   worldline?: 'steins_gate' | 'beta';
   footnote?: string | null;
@@ -263,10 +269,12 @@ export function MemoryPlate(props: MemoryPlateProps) {
   const entranceMs = Math.max(260 + order.length * stagger + 900, 1150 + fresh.length * 520) + 300;
   useLayoutEffect(() => {
     if (!props.entering || !model) return undefined;
-    if (reducedMotion) { onEntered.current(); return undefined; }
+    if (reducedMotion || props.revisit) { onEntered.current(); return undefined; }
     setPlaying(true);
     const timer = window.setTimeout(() => { setPlaying(false); onEntered.current(); }, entranceMs);
     return () => window.clearTimeout(timer);
+    // revisit is fixed for the visit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.entering, model, reducedMotion, entranceMs]);
 
   const prevFocus = useRef<string | null>(focusTopic);
@@ -316,6 +324,7 @@ export function MemoryPlate(props: MemoryPlateProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, selectedCell, g.cx, g.cy, g.radius]);
 
+  const converge = Boolean(props.pulse) && !playing;
   const delay = (ms: number) => (playing ? { animationDelay: `${Math.round(ms)}ms` } : undefined);
   const groupOf = (s: ChartStar) => (collapsed ? s.group : s.topicId);
   const dimmed = (s: ChartStar) => Boolean(focusTopic && groupOf(s) !== focusTopic);
@@ -397,8 +406,9 @@ export function MemoryPlate(props: MemoryPlateProps) {
     <div className="memory-plate" data-testid="memory-plate">
       <svg
         ref={svgRef}
-        className={`plate${playing ? ' is-entering' : ''}${unfurl?.dir === 'out' ? ' is-unfurling' : ''}`}
+        className={`plate${playing ? ' is-entering' : ''}${props.revisit && model ? ' is-returning' : ''}${unfurl?.dir === 'out' ? ' is-unfurling' : ''}`}
         style={unfurl ? ({ '--unfurl-ms': `${Math.round(unfurl.ms)}ms` } as CSSProperties) : undefined}
+        onAnimationEnd={(event) => { if (event.animationName === 'p-converge') props.onPulsed?.(); }}
         width={width}
         height={height}
         role="group"
@@ -500,17 +510,21 @@ export function MemoryPlate(props: MemoryPlateProps) {
             const p = id === selectedStar?.id ? undefined : pos.get(id);
             if (!p) return null;
             return (
-              <g key={`ref-${id}`} className="p-ref" data-testid="plate-ref" data-ref-id={id} transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}>
-                <circle r={10} />
+              <g key={`ref-${id}`} className={`p-ref${converge ? ' is-linked' : ''}`} data-testid="plate-ref" data-ref-id={id}
+                transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}>
+                <g className="r-in"><circle r={10} /></g>
                 <text x={-16} y={3} textAnchor="end">本轮参照</text>
               </g>
             );
           })}
           {selectedStar ? (
-            <g className="p-reticle" data-testid="plate-reticle" transform={`translate(${pos.get(selectedStar.id)!.x} ${pos.get(selectedStar.id)!.y})`}>
-              <circle r={12} />
-              <circle className="r2" r={19} />
-              <path d="M0 -26v6M0 20v6M-26 0h6M20 0h6" />
+            <g className={`p-reticle${converge ? ' is-linked' : ''}`} data-testid="plate-reticle"
+              transform={`translate(${pos.get(selectedStar.id)!.x} ${pos.get(selectedStar.id)!.y})`}>
+              <g className="r-in">
+                <circle r={12} />
+                <circle className="r2" r={19} />
+                <path d="M0 -26v6M0 20v6M-26 0h6M20 0h6" />
+              </g>
             </g>
           ) : null}
           {hovered ? (() => {
