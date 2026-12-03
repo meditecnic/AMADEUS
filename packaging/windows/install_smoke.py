@@ -244,6 +244,18 @@ def describe_close(started: float, pids: set[int], desktop: int, logs: list[Path
     print("CLOSE_RESIDUAL_AFTER " + json.dumps({
         "processes": sorted(f"{pid}:{snapshot[pid][1]}" for pid in pids & snapshot.keys()),
         "desktop_exit_code": process and process.poll(), "seconds": round(time.monotonic() - started, 3)}), flush=True)
+    if desktop in snapshot:
+        # Where the stuck desktop waits: every thread's stack, read without stopping it.
+        cdb = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Windows Kits/10/Debuggers/x64/cdb.exe"
+        if not cdb.is_file():
+            print("CLOSE_STACKS unavailable: no cdb.exe", flush=True)
+            return
+        try:
+            dump = subprocess.run([str(cdb), "-pv", "-p", str(desktop), "-c", ".symfix; .reload; ~*k 40; q"],
+                                  capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300).stdout
+        except subprocess.TimeoutExpired:
+            dump = "cdb timed out"
+        print("CLOSE_STACKS\n" + safe_text(dump[-60000:]), flush=True)
 
 
 def wait_until(check, timeout: float, message: str, tick=None):
