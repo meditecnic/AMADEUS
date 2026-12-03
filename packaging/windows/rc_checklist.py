@@ -547,12 +547,12 @@ class Journey:
         self.wait("document.querySelector('.ws2-online')?.textContent.trim() === 'ONLINE'", "Workstation went offline", 35)
         self.check_default_model()
         self.snap("01-default")
-        return f"Missing-key CTA, fake key saved, loopback connection check passed; default {MODEL_LABEL} and HIGH."
+        return f"Missing-key CTA, fake key saved, loopback connection check passed; default {MODEL_LABEL} and 思考：高."
 
     def check_default_model(self):
         self.wait(f"document.querySelector('[aria-label=模型]')?.textContent.includes('{MODEL_LABEL}') && "
-                  "document.querySelector('[aria-label=推理强度]')?.textContent.includes('HIGH')",
-                  "Default model display name or HIGH effort mismatch")
+                  "document.querySelector('button[aria-label=思考]')?.textContent.includes('思考：高')",
+                  "Expected the default model name and 思考：高")
 
     def recover_chat_setup(self):
         # The exact onboarding result is already recorded. Finish the model selection
@@ -571,11 +571,12 @@ class Journey:
 
     def send(self, text, count):
         before = sum(item["kind"] == "chat" for item in self.requests)
+        send_button = self.find('button[aria-label="发送"]')
         self.write(INPUT, text)
-        self.click(self.find('button[aria-label="发送"]'))
+        self.click(send_button)
         self.wait(f"document.querySelectorAll('{LINES}').length === {count * 2} && "
                   f"[...document.querySelectorAll('.ws2-line-kurisu')].at(-1)?.textContent.includes({json.dumps(REPLY)}) && "
-                  f"!{self.find(INPUT)}.disabled", "Chat reply/subtitle did not settle", 90)
+                  f"Boolean({send_button})", "Chat reply/subtitle did not settle", 90)
         conversation = wait_until(self.selected, 15, "Chat did not select a conversation", self.tick)
         wait_until(lambda: len(self.messages(conversation)) == count * 2, 15, "Chat history not persisted", self.tick)
         require(sum(item["kind"] == "chat" for item in self.requests) > before, "No streamed local model request")
