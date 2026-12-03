@@ -32,6 +32,7 @@ from install_smoke import (
     cdp_diagnostics,
     check_clean,
     close_windows,
+    describe_close,
     command_step,
     connect_cdp,
     installed_backend_logs,
@@ -399,10 +400,21 @@ class Journey:
         self.cdp.ws.close()
         self.cdp = None
         self.tick()
+        started = time.monotonic()
         require(close_windows(self.process.pid), "No visible desktop window to close")
-        require(self.process.wait(timeout=20) == 0, "Desktop shutdown failed")
-        wait_until(lambda: not (self.tracked & process_snapshot().keys()), 25,
-                   "Desktop or WebView2 descendants survived close", self.tick)
+        try:
+            require(self.process.wait(timeout=20) == 0, "Desktop shutdown failed")
+            exited = round(time.monotonic() - started, 3)
+            wait_until(lambda: not (self.tracked & process_snapshot().keys()), 25,
+                       "Desktop or WebView2 descendants survived close", self.tick)
+        except (subprocess.TimeoutExpired, RuntimeError):
+            describe_close(started, self.tracked | {self.process.pid}, self.process.pid,
+                           [self.root / f"desktop-{len(self.launches)}.log",
+                            *sorted((Path(os.environ["LOCALAPPDATA"]) / IDENTIFIER / "logs").glob("backend-*.log"))],
+                           self.process)
+            raise
+        print("CLOSE_SECONDS " + json.dumps({"desktop_exit": exited, "tree_clear": round(time.monotonic() - started, 3)}),
+              flush=True)
 
     def save_cdp(self):
         self.cdp.evaluate("true")
