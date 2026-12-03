@@ -102,7 +102,7 @@ PARTIAL_PROFILE_TOOL_SENTENCE = "相手から尋ねられたことがここに�
 PARTIAL_PROFILE_NO_TOOL_SENTENCE = "思い出せなければ、今は思い出せないと自然に伝える。"
 FACT_USE_CONTRACT = (
     persona_bible.guidance["facts"]
-    + "\n中国語で残った記憶は、元の語句を引用せず、自然な日本語に直して話す。"
+    + "\n日本語以外で残った記憶は、元の語句を引用せず、自然な日本語に直して話す。"
 )
 
 RESIDENT_MAX_FACTS = 32
