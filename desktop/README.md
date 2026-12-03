@@ -19,4 +19,4 @@ Caption Scheme A leaves normal GPU playback visually silent while retaining scre
 
 Login warms the workstation's fonts in idle time, using a seed on first use. After the workstation settles, it records the loaded faces; refresh to let the next login preload that record. Existing audio initialization now runs on login interaction before entry, with no new audio features.
 
-Prior validation and the developer's actual Edge acceptance are recorded in the [root engineering notes](../README.md#engineering-notes). This documentation closeout did not rerun builds or tests and makes no fixed-millisecond claim for native GPU startup.
+Prior validation and the developer's actual Edge acceptance are recorded in the [M3 closeout notes](https://github.com/meditecnic/AMADEUS/blob/9314bfbd78e42a1bb76e299be6b9aa7f654ad398/README.md#engineering-notes). This documentation closeout did not rerun builds or tests and makes no fixed-millisecond claim for native GPU startup.

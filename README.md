@@ -4,7 +4,7 @@
 
 她用日语回你，屏幕上同步出中文字幕。聊过的事她会记下来，你能翻出来看，也能让她忘掉。（Amadeus 的人格设定基本上就是参考官方小说和相关资料）里面做了两条世界线：**STEINS;GATE** 和 **β**。两边各自聊各自的、记各自的，界面也完全是两套样子。（sg 线相当于是架空的，在现实中红莉栖还活着的情况下，诞生的 Amadeus；加了些设定，你在 sg 线提到真实红莉栖，Amadeus 还会争风吃醋。）
 
-这是一个非官方、非商业的粉丝作品，和官方没有任何关系，仓库里也不包含任何原作素材。 · [English](#english) · [日本語](#日本語)
+这是一个非官方、非商业的粉丝作品，和官方没有任何关系。仓库里没有原作的图像、音频和视频文件。登录页右下角那 6 行英文引自原作标题画面，跃迁动画则是我参考原作镜头用程序重做的。 · [English](#english) · [日本語](#日本語)
 
 ![Salieri login terminal](assets/screenshots/salieri-login.png)
 
@@ -17,7 +17,7 @@
 
 ## 现在做到哪了
 
-从 6 月中旬动手到现在，前前后后做了大约五个月。**Windows 安装包已经打出来了**，我拿一台干净的 Windows Server 2022 虚拟机把安装、对话、记忆、重启、卸载保留数据这套 10 项验收完整跑过了一遍。现在每次打包，CI 也会在干净的 Windows 上自动装一遍、查一遍。**v0.1.0 已经发布**，安装包在 [GitHub Releases](https://github.com/meditecnic/AMADEUS/releases/latest)。
+从 6 月中旬动手到现在，前前后后做了大约五个月。**Windows 安装包已经打出来了**，我拿一台干净的 Windows Server 2022 虚拟机把安装、对话、记忆、重启、卸载保留数据这套 10 项验收完整跑过了一遍。现在每次打包，CI 也会在干净的 Windows 上自动装一遍、查一遍。**这版是 v0.1.1**，已发布的安装包在 [GitHub Releases](https://github.com/meditecnic/AMADEUS/releases/latest)。
 
 目前能用的功能：
 
@@ -26,7 +26,7 @@
 - **STEINS;GATE** 和 **β** 两条世界线各有各的人格、会话、记忆和界面风格，对话和记忆分开存（模型连接设置两边共用）。在右上角「**系统 → 世界线**」就能切，两边聊着的会话和没发出去的草稿都会留着。跃迁动画看腻了，点一下或者按 Esc 就能跳过。
 - 模型自己选着接就行：DeepSeek、智谱 GLM，或者任何兼容 OpenAI 接口的服务（本地跑的也行）。想联网搜索的话，可以配 Tavily 或 Firecrawl。
 - 想听她开口说话也行，接上本机的 GPT-SoVITS 就能念出来，配法写在后面的「[语音](#语音可选)」。
-- 所有服务都只监听本机回环地址。聊天内容只发给你自己配的模型服务，只有在你开了联网搜索时，搜索词才会发给你选的搜索服务。
+- 所有服务都只监听本机回环地址。聊天内容只发给你自己配的模型服务，只有在你开了联网搜索时，搜索词才会发给你选的搜索服务。用安装版的话，登录后 `desktop.exe` 还会连 GitHub 检查更新。
 
 英文和日文界面后面也会补上。不过不管切到哪种界面她都说日语：英文界面配英文字幕，日文界面就干脆不显示字幕了。
 
@@ -57,13 +57,13 @@ flowchart LR
 
 记忆里的事实和经历都存在本机 SQLite，写入时用 `jina-embeddings-v5-text-nano-retrieval`（768 维）建向量索引。万一嵌入模型没加载起来，会自动退回关键词检索，聊天本身不受影响。之前接真实模型（`deepseek-flash`）跑过一轮端到端召回实测：12 道要翻旧事实的题全都调了记忆，4 道用不上的对照题一次也没误调（当然，这个数字只代表那套题和当时的环境）。
 
-打包这边是用 Tauri 外壳把 PyInstaller 打好的后端（连着嵌入模型）一起塞进 NSIS 安装程序。启动时后端跑在系统随机分配的本机端口上，同一个数据目录只允许开一个实例，关窗口的时候后端跟着一起退出。每次打包，CI（`.github/workflows/release.yml`、`packaging/windows/`）都会先自检打包好的后端，再拉一台干净的 Windows 跑 `install_smoke.py`，把静默安装、登录并连上本地模型端点、单实例、关窗后进程全退干净、没有任何对外网络连接、卸载后数据还在这些全都验一遍；发版前还会用 `verify_update_signature.py` 核对自动更新签名。安全上，WebSocket 会校验 Origin，安装版的 API 密钥存在 Windows 凭据管理器里，源码运行默认只放内存。
+打包这边是用 Tauri 外壳把 PyInstaller 打好的后端（连着嵌入模型）一起塞进 NSIS 安装程序。启动时后端跑在系统随机分配的本机端口上，同一个数据目录只允许开一个实例，关窗口的时候后端跟着一起退出。每次打包，CI（`.github/workflows/release.yml`、`packaging/windows/`）都会先自检打包好的后端，再拉一台干净的 Windows 跑 `install_smoke.py`，把静默安装、登录并连上本地模型端点、单实例、关窗后进程全退干净、登录后的更新检查以外有没有意外的外连、卸载后数据还在这些全都验一遍；发版前还会用 `verify_update_signature.py` 核对自动更新签名。安全上，WebSocket 会校验 Origin，安装版的 API 密钥存在 Windows 凭据管理器里，源码运行默认只放内存。
 
 质量把关上，合并前交另一家的模型对着规格独立审查：代码过测试，界面看实机截图，安装包拉干净 Windows 跑一遍。
 
 ## 这个项目是怎么做出来的
 
-5 个月、104 个已合 PR、后端 3,979 条加前端 1,037 条自动化测试、Windows CI 6 个 job、#82 起连续 26 个已合 PR 全部异厂审查——这些都是我一个人当 operator，带着多家厂商的 AI 编程代理分角色协作推出来的。拆包派单、写码、异厂盲审、Windows 真机实跑、带预算上限的真实模型复跑，每一步都留了记录，PR、提交和 CI 都能直接点开核对（审查报告和裁定记在私有协作仓）。具体的协作规矩、脱敏样板，以及 4 个单测和 CI 都漏掉、靠这套流程抓出来的真实 bug，看 [工程实践与案例总览](docs/engineering/README.md)。
+5 个月、134 个已合 PR、后端 4,036 条加前端 1,216 条自动化测试、Windows CI 3 个 job、#82 起连续 36 个已合 PR 全部异厂审查——这些都是我一个人当 operator，带着多家厂商的 AI 编程代理分角色协作推出来的。拆包派单、写码、异厂盲审、Windows 真机实跑、带预算上限的真实模型复跑，每一步都留了记录，PR、提交和 CI 都能直接点开核对（审查报告和裁定记在私有协作仓）。具体的协作规矩、脱敏样板，以及 4 个单测和 CI 都漏掉、靠这套流程抓出来的真实 bug，看 [工程实践与案例总览](docs/engineering/README.md)。
 
 ## 安装与常见问题
 
@@ -106,7 +106,7 @@ mock 只在开发服务器里生效，打生产包的时候会被剔除。登录
 
 Windows 上先把这两样装好：
 
-1. **Visual C++ 2015–2022 运行库 (x64)**（[`vc_redist.x64.exe`](https://aka.ms/vs/17/release/vc_redist.x64.exe)）。这东西很坑：缺了它的时候装依赖、起后端都不会报错，偏偏等到第一次写记忆加载 `torch` 才抛 `WinError 1114`，特别难查。
+1. **Visual C++ 2015–2022 运行库 (x64)**（[`vc_redist.x64.exe`](https://aka.ms/vs/17/release/vc_redist.x64.exe)）。这东西很坑：缺了它，装依赖时可能没报错，等到加载记忆用的 ONNX Runtime 才出问题，特别难查。
 2. **Python 3.14**（[3.14.10](https://www.python.org/downloads/release/python-31410/) 的官方 Windows x64 安装包）。
 
 建虚拟环境、装依赖（只用做这一次）：
@@ -173,9 +173,9 @@ hf download jinaai/jina-embeddings-v5-text-nano-retrieval --revision ac5d898c8d3
 
 ## 原作素材包
 
-仓库里**没有**放任何原作素材（立绘、CG、Logo、BGM 这些都没有）。不装素材包也照样能用，界面会显示我自制的占位画面。（版权问题，目前的解法就只能是素材包了）
+仓库里**没有**放原作的图像、音频和视频文件。不装素材包也照样能用，界面会显示我自制的占位画面。（版权问题，目前的解法就只能是素材包了）
 
-手里有素材包的话，现在可以直接在「**系统 → 角色与对话**」里选 `.zip` 或文件夹导入，装上立刻生效，不用重启，不想要了也在同一个地方卸载。喜欢手动放也没问题：丢进数据目录下的 `asset-pack/amadeus-original/`（根目录要有 `manifest.json`），重启应用就行。素材包是单独分发的，里面只有原作素材；应用自己生成的底纹和插画随仓库发布，来源都登记在 [assets/PROVENANCE.md](assets/PROVENANCE.md)。
+手里有素材包的话，现在可以直接在「**系统 → 角色与对话**」里选 `.zip` 或文件夹导入，装上立刻生效，不用重启，不想要了也在同一个地方卸载。喜欢手动放也没问题：丢进数据目录下的 `asset-pack/amadeus-original/`（根目录要有 `manifest.json`），重启应用就行。素材包是单独分发的，里面只有原作的人物立绘和 BGM；应用自己生成的底纹和插画随仓库发布，来源都登记在 [assets/PROVENANCE.md](assets/PROVENANCE.md)。
 
 ## 语音（可选）
 
@@ -188,13 +188,13 @@ hf download jinaai/jina-embeddings-v5-text-nano-retrieval --revision ac5d898c8d3
 
 ## 许可与声明
 
-代码采用 [MIT 许可](LICENSE)。连接设置页上的模型供应商图标来自 [Lobe Icons](https://github.com/lobehub/lobe-icons)（MIT），各供应商的名称与商标归各自所有者所有。安装程序内置了 CC BY-NC 4.0 许可的 Jina AI 嵌入模型，所以**安装包整体仅限非商业使用**。语音组件包含 eSpeak NG（GPLv3），对应的源码包 `amadeus-0.1.0-speech-sources.zip` 会随每个版本在 GitHub Releases 一并提供，详见 [第三方说明](THIRD_PARTY_NOTICES.md)。
+代码采用 [MIT 许可](LICENSE)。连接设置页上的模型供应商图标来自 [Lobe Icons](https://github.com/lobehub/lobe-icons)（MIT），各供应商的名称与商标归各自所有者所有。安装程序内置了 CC BY-NC 4.0 许可的 Jina AI 嵌入模型，所以**安装包整体仅限非商业使用**。语音组件包含 eSpeak NG（GPLv3），对应的源码包 `amadeus-<版本>-speech-sources.zip` 会随每个版本在 GitHub Releases 一并提供，详见 [第三方说明](THIRD_PARTY_NOTICES.md)。
 
-STEINS;GATE、STEINS;GATE 0 及其角色、名称与原作素材均归 MAGES. Inc. 及各自权利人所有。本仓库不包含这些原作素材，项目也不用于任何商业用途；权利人如有任何要求，我们会尽快配合处理。
+STEINS;GATE、STEINS;GATE 0 及其角色、名称与原作素材均归 MAGES. Inc. 及各自权利人所有。仓库里没有原作的图像、音频和视频文件。登录页右下角那 6 行英文引自原作标题画面，跃迁动画则是我参考原作镜头用程序重做的。项目不用于任何商业用途，权利人如有任何要求，我们会尽快配合处理。
 
 ## 个人的碎碎念吧
 
-因为一直是个人开发，中途的困难挫折也有很多，目前最棘手的应该就是版权问题了。之前说尽量在 1 个月左右推送首个 MVP 安装包——v0.1.0 现在放出来了。
+因为一直是个人开发，中途的困难挫折也有很多，目前最棘手的应该就是版权问题了。之前说尽量在 1 个月左右推送首个 MVP 安装包，后来首个公开版发的是 v0.1.0。
 
 okeydokey，大概就是这些，那么来句帅气的收尾吧：El Psy Kongroo.
 
@@ -204,7 +204,7 @@ okeydokey，大概就是这些，那么来句帅气的收尾吧：El Psy Kongroo
 
 **A desktop app for talking with Makise Kurisu on your own computer.** She answers in Japanese with a paired subtitle for every line, and her long-term memory stays on your machine, where you can inspect it and make her forget.
 
-*Unofficial, non-commercial fan project based on STEINS;GATE. No original game assets are included.*
+*Unofficial, non-commercial fan project based on STEINS;GATE. The repository contains no image, audio or video files from the original game. The lower-right corner of the login screen quotes six lines of English from the original title screen, and I recreated the worldline transition in code using shots from the original as reference.*
 
 ### What it does
 
@@ -213,16 +213,16 @@ okeydokey，大概就是这些，那么来句帅气的收尾吧：El Psy Kongroo
 - **Two worldlines.** *STEINS;GATE* and *β* each have their own persona, conversations, memory and look. Conversations and memories are stored separately; model connection settings are shared. Switch in **系统 → 世界线** (System → Worldline); each side keeps its conversations and unsent draft. Click or press Esc to skip the transition.
 - **Bring your own model.** DeepSeek, Zhipu GLM, or any OpenAI-compatible endpoint, including local ones. Optional web search through Tavily or Firecrawl.
 - **Optional voice.** Text-to-speech through a local GPT-SoVITS server (see [Voice](#voice-optional)).
-- **Local by design.** Services bind to loopback only. Conversation text goes only to the model provider you configure; with web search on, search queries also go to the search provider you chose.
+- **Local by design.** Services bind to loopback only. Conversation text goes only to the model provider you configure; with web search on, search queries also go to the search provider you chose. In the installed app, `desktop.exe` also connects to GitHub to check for updates after login.
 
-**Status:** v0.1.0 is out; download it from [GitHub Releases](https://github.com/meditecnic/AMADEUS/releases/latest). The installer passed a 10-item acceptance run on a clean Windows Server 2022 VM. English and Japanese UIs are planned; she always speaks Japanese, with English subtitles in English mode and none in Japanese mode.
+**Status.** This version is v0.1.1. Published installers are on [GitHub Releases](https://github.com/meditecnic/AMADEUS/releases/latest). An earlier installer passed a 10-item acceptance run on a clean Windows Server 2022 VM. English and Japanese UIs are planned; she always speaks Japanese, with English subtitles in English mode and none in Japanese mode.
 
 ### Under the hood
 
 - **One chat turn.** The UI sends your message over a WebSocket. The backend loads the active worldline's resident facts, facts that match the message, and related past experiences into the persona prompt, then streams the Japanese reply. With DeepSeek, the model can call `recall_memory` to fetch other facts, which adds a second model pass. Each sentence is sent as soon as it is complete; subtitles and speech follow on their own queues and may arrive after the turn ends.
 - **Memory.** Facts and experiences live in local SQLite, embedded on write with `jina-embeddings-v5-text-nano-retrieval` (768 dimensions). If the embedding model fails to load, retrieval falls back to keyword matching and chat keeps working.
 - **Measured recall.** In an end-to-end run against a real model (`deepseek-flash`), 12 of 12 prompts that needed a stored fact used it, and 4 of 4 control prompts did not call the tool. That result covers that question set and environment only.
-- **Installer.** The Tauri shell bundles the PyInstaller backend (with the embedding model) into an NSIS installer, starts it on a system-assigned loopback port, allows one instance per data directory and stops it on exit. Every packaging run in CI (`.github/workflows/release.yml`, `packaging/windows/`) self-checks the frozen backend, then runs `install_smoke.py` on a clean Windows runner: silent install, login and a local model endpoint going online, single instance, full process exit on close, no external network connections, and an uninstall that keeps user data. Release builds also verify the update signature with `verify_update_signature.py`.
+- **Installer.** The Tauri shell bundles the PyInstaller backend (with the embedding model) into an NSIS installer, starts it on a system-assigned loopback port, allows one instance per data directory and stops it on exit. Every packaging run in CI (`.github/workflows/release.yml`, `packaging/windows/`) self-checks the frozen backend, then runs `install_smoke.py` on a clean Windows runner: silent install, login and a local model endpoint going online, single instance, full process exit on close, a check for unexpected outbound traffic with the post-login update check allowed, and an uninstall that keeps user data. Release builds also verify the update signature with `verify_update_signature.py`.
 - **Security.** WebSocket connections are origin-checked. Installed builds keep API keys in the Windows Credential Manager; source runs keep them in memory by default.
 - **How it was built.** One developer owns the product direction, architecture and acceptance testing. Most code is written by AI coding agents in small batches, and a second agent usually reviews each batch against its specification. Code changes must pass the test suite, UI changes are checked with screenshots, and installer changes on a clean Windows machine. For the full multi-vendor agent workflow, real bug cases, and sanitized templates (in Chinese), see [docs/engineering/README.md](docs/engineering/README.md).
 
@@ -263,7 +263,7 @@ Open http://localhost:1420/?scenario=streaming and wait for USER ID to finish ty
 
 You also need **Python 3.14** and an API key for a model provider. Stop the mock dev server first. On Windows, install first:
 
-1. **Visual C++ 2015–2022 Redistributable (x64)** ([`vc_redist.x64.exe`](https://aka.ms/vs/17/release/vc_redist.x64.exe)). Without it, installs and startup succeed, but the first memory write fails with `WinError 1114` when `torch` loads.
+1. **Visual C++ 2015–2022 Redistributable (x64)** ([`vc_redist.x64.exe`](https://aka.ms/vs/17/release/vc_redist.x64.exe)). Without it, dependency installation may succeed and the problem may surface only when memory loads ONNX Runtime.
 2. **Python 3.14** (the official [3.14.10 Windows x64 installer](https://www.python.org/downloads/release/python-31410/)).
 
 Create the virtual environment once:
@@ -339,13 +339,13 @@ Without voice, her lines appear as text and subtitles.
 
 ### Original asset pack
 
-This repository contains **no** original game assets (character art, CG, logos, BGM). The app runs without them and shows its own placeholder art. If you have the separately distributed asset pack, import it as a `.zip` or a folder in **系统 → 角色与对话** (System → Character); it takes effect immediately, without a restart, and can be removed from the same place. You can still put it in `asset-pack/amadeus-original/` under the data directory (with `manifest.json` at its root) by hand and restart the app. The pack holds only material from the original work; the app's own generated textures and illustrations ship in this repository and are listed in [assets/PROVENANCE.md](assets/PROVENANCE.md).
+This repository contains **no** image, audio or video files from the original game. The app runs without them and shows its own placeholder art. If you have the separately distributed asset pack, import it as a `.zip` or a folder in **系统 → 角色与对话** (System → Character); it takes effect immediately, without a restart, and can be removed from the same place. You can still put it in `asset-pack/amadeus-original/` under the data directory (with `manifest.json` at its root) by hand and restart the app. The pack holds only character sprites and background music from the original game; the app's own generated textures and illustrations ship in this repository and are listed in [assets/PROVENANCE.md](assets/PROVENANCE.md).
 
 ### License
 
-The code is released under the [MIT License](LICENSE). Provider icons on the connections page come from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT); provider names and marks belong to their owners. The installer bundles the Jina AI embedding model under CC BY-NC 4.0, so the installer as a whole is for **non-commercial use only**. Speech components include eSpeak NG (GPLv3); the corresponding source package, `amadeus-0.1.0-speech-sources.zip`, will accompany each version on GitHub Releases. See [third-party notices](THIRD_PARTY_NOTICES.md).
+The code is released under the [MIT License](LICENSE). Provider icons on the connections page come from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT); provider names and marks belong to their owners. The installer bundles the Jina AI embedding model under CC BY-NC 4.0, so the installer as a whole is for **non-commercial use only**. Speech components include eSpeak NG (GPLv3); the corresponding source package, `amadeus-<version>-speech-sources.zip`, will accompany each version on GitHub Releases. See [third-party notices](THIRD_PARTY_NOTICES.md).
 
-STEINS;GATE, STEINS;GATE 0 and their characters, names and original assets belong to MAGES. Inc. and the respective rights holders. This repository does not include those assets and the project is not used for any commercial purpose. If a rights holder asks, we will act on it promptly.
+STEINS;GATE, STEINS;GATE 0 and their characters, names and original assets belong to MAGES. Inc. and the respective rights holders. The repository contains no image, audio or video files from the original game. The lower-right corner of the login screen quotes six lines of English from the original title screen, and I recreated the worldline transition in code using shots from the original as reference. The project is for non-commercial use. If a rights holder asks, we will act on it promptly.
 
 ---
 
@@ -361,12 +361,13 @@ STEINS;GATE, STEINS;GATE 0 and their characters, names and original assets belon
 - ローカル長期記憶：SQLite + jina-embeddings-v5-text-nano-retrieval（Jina AI、fp32・768 次元、CC BY-NC 4.0、revision `ac5d898c8d382b17167c33e5c8af644a3519b47d`。事前取得には上記の `hf download` コマンドを使用）。事実は常駐と必要時の二種類。常駐の事実は毎ターンプロンプトに入り、それ以外は必要なときだけモデルが `recall_memory` ツール（DeepSeek のみ）で思い出す。記憶アーカイブで閲覧・修正・削除できる
 - DeepSeek、Zhipu GLM、OpenAI 互換 API（ローカルモデルを含む）に対応
 - 音声合成（GPT-SoVITS）は任意
+- 会話の内容は自分で設定したモデルサービスにだけ送られる。ウェブ検索を有効にした場合だけ、検索語が選んだ検索サービスに送られる。インストール版では、ログイン後に `desktop.exe` が GitHub に接続して更新を確認する。
 
 この音声は『STEINS;GATE』の牧瀬紅莉栖の声を模倣したものです。キャラクター、原作の録音、声優の実演に関する権利は、それぞれの権利者に帰属します。モデルページの Apache-2.0 は、アップロードした本人が許諾できる範囲にのみ適用され、キャラクター、原作の録音、実演に関する権利の許諾を意味するものではありません。個人かつ非商用の用途に限って使用し、声優へのなりすましや、公式と誤認されるようなコンテンツの制作には使わないでください。権利者の方が関連内容の削除を希望される場合は、GitHub で issue を作成してください。速やかに対応します。
 
-デスクトップ版は **Windows 10/11 x64 のみ**に対応する。v0.1.0 を公開済みで、[GitHub Releases](https://github.com/meditecnic/AMADEUS/releases/latest) から最新のインストーラーを入手できる。新しいバージョンはアプリ内から更新でき、データはそのまま残る。署名がないため SmartScreen の警告が出るので、「詳細情報 → 実行」を選ぶ。WebView2 がなければインストーラーがネット経由で導入する。音声は任意。バックエンドはループバックのみで待ち受け、ポートはシステムが割り当てる。ブラウザーでの開発モードは Linux でも動く。複数ベンダーの AI エージェント協業による開発フローと実例（中国語）は [docs/engineering/README.md](docs/engineering/README.md) にまとめている。
+デスクトップ版は **Windows 10/11 x64 のみ**に対応する。このバージョンは v0.1.1。公開済みの最新インストーラーは [GitHub Releases](https://github.com/meditecnic/AMADEUS/releases/latest) から入手できる。新しいバージョンはアプリ内から更新でき、データはそのまま残る。署名がないため SmartScreen の警告が出るので、「詳細情報 → 実行」を選ぶ。WebView2 がなければインストーラーがネット経由で導入する。音声は任意。バックエンドはループバックのみで待ち受け、ポートはシステムが割り当てる。ブラウザーでの開発モードは Linux でも動く。複数ベンダーの AI エージェント協業による開発フローと実例（中国語）は [docs/engineering/README.md](docs/engineering/README.md) にまとめている。
 
-コードは MIT。インストーラーには CC BY-NC 4.0 の jina 埋め込みモデルが含まれるため、インストーラー全体は非商用利用に限る。音声コンポーネントには eSpeak NG（GPLv3）が含まれ、対応するソース `amadeus-0.1.0-speech-sources.zip` は各バージョンと一緒に Releases で公開する。詳細は [第三者ライセンス](THIRD_PARTY_NOTICES.md) を参照。
+コードは MIT。インストーラーには CC BY-NC 4.0 の jina 埋め込みモデルが含まれるため、インストーラー全体は非商用利用に限る。音声コンポーネントには eSpeak NG（GPLv3）が含まれ、対応するソース `amadeus-<バージョン>-speech-sources.zip` は各バージョンと一緒に Releases で公開する。詳細は [第三者ライセンス](THIRD_PARTY_NOTICES.md) を参照。
 
 ### よくある質問
 
@@ -384,6 +385,6 @@ STEINS;GATE, STEINS;GATE 0 and their characters, names and original assets belon
 
 インストール版のデータは `%LOCALAPPDATA%\com.amadeus.desktop\data` に保存され、アンインストール時は標準で保持される（アプリデータ削除を選ぶとこのディレクトリも削除される）。保存先は「系统 → 数据」で新しい空のフォルダーを選んで移行し、再起動すれば変更できる。ユーザー環境変数 `AMADEUS_DATA_DIR` を設定してアプリを再起動する方法も引き続き使える（この変数を設定している間はアプリ内での移行は無効）。ソース実行とバックエンド実行ファイルの単独起動ではこの変数が空または未設定なら起動を拒否する。別途配布の原作素材パックは「系统 → 角色与对话」で `.zip` かフォルダーを選べば導入・削除でき、再起動なしですぐに反映される（データディレクトリの `asset-pack/amadeus-original/` に手動で置いて再起動する方法も使える）。
 
-非公式・非営利のファン作品。原作素材は一切含まない。STEINS;GATE の権利は MAGES. Inc. および各権利者に帰属する。
+非公式・非営利のファン作品。リポジトリに原作の画像・音声・映像ファイルは含まれていない。ログイン画面の右下にある英文6行は原作のタイトル画面からの引用で、世界線遷移のアニメーションは原作のカットを参考にプログラムで作り直した。STEINS;GATE の権利は MAGES. Inc. および各権利者に帰属する。
 
 *El Psy Kongroo.*
