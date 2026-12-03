@@ -92,13 +92,31 @@
   transform-origin: 0 100%; animation: ws2-pick-in var(--dur-base) backwards;
 }
 /* the search is a line to write on, with a lens in the margin */
+/* the search row: the line to write on, and the catalog's refresh at its end */
+.ws2 .ws2-picker-searchrow { flex: none; display: flex; align-items: stretch; border-bottom: 1px solid var(--slip-edge); }
+.ws2 .ws2-picker-searchrow:focus-within { border-bottom-color: var(--ws-ink-3); }
 .ws2 .ws2-picker-search {
-  flex: none; height: 36px; margin: 0; padding: 0 12px 0 34px; border: 0; border-bottom: 1px solid var(--slip-edge); border-radius: 0; box-shadow: none; outline: none;
+  flex: 1 1 auto; min-width: 0; height: 36px; margin: 0; padding: 0 12px 0 34px; border: 0; border-radius: 0; box-shadow: none; outline: none;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Ccircle cx='6' cy='6' r='4.2' fill='none' stroke='%23f1f0eb' stroke-opacity='.5' stroke-width='1.2'/%3E%3Cpath d='M9.2 9.2L12.6 12.6' stroke='%23f1f0eb' stroke-opacity='.5' stroke-width='1.2' stroke-linecap='round'/%3E%3C/svg%3E") 6px 50% / 13px 13px no-repeat;
   font-family: var(--ws-sans); font-size: 13px; letter-spacing: .02em; color: var(--ws-ink);
 }
 .ws2 .ws2-picker-search::placeholder { color: var(--ws-ink-3); }
-.ws2 .ws2-picker-search:focus { border-bottom-color: var(--ws-ink-3); }
+.ws2 .ws2-picker-refresh {
+  flex: none; width: 36px; display: grid; place-items: center; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--slip-rule);
+  border-radius: 0; background: none; box-shadow: none; font-size: 14px; line-height: 1; color: var(--ws-ink-3); cursor: pointer;
+  transition: color var(--dur-quick) var(--ease-press), background-color var(--dur-quick) var(--ease-press);
+}
+.ws2 .ws2-picker-refresh:is(:hover, :focus-visible):not(:disabled) { outline: none; color: var(--ws-ink); background-color: rgba(255, 255, 255, .04); }
+.ws2 .ws2-picker-refresh:disabled { opacity: .45; cursor: default; }
+.ws2 .ws2-picker-refresh > span { display: inline-block; }
+.ws2 .ws2-picker-refresh.is-loading > span { animation: ws2-spin 1s linear infinite; }
+.ws2 .ws2-picker-refresh.is-failed { color: var(--ws-danger-ink); }
+.ws2 .ws2-picker-note {
+  flex: none; margin: 0; padding: 5px 12px 5px 34px; border-bottom: 1px solid var(--slip-rule); background: var(--slip-margin);
+  font-size: 11.5px; line-height: 1.5; color: var(--ws-danger-ink);
+}
+/* everything between the search and「管理连接…」scrolls as one */
+.ws2 .ws2-picker-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
 /* Focus inside a slip is shown by its own marks (the line under the search, the pencil arrow on a row), so the
    sheet's general focus ring stays off the slip and its lists. */
 .ws2 :is(.ws2-picker-search, .ws2-picker-list, .ws2-menu, .salieri-select-menu, .ws2-dialog):focus-visible { outline: none; }
@@ -108,9 +126,12 @@
   font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .2em; text-transform: uppercase; color: var(--ws-ink-3);
 }
 .ws2 .ws2-picker-group:not(:has(.ws2-pmark)) { padding-left: 34px; }
-.ws2 .ws2-picker-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; outline: none; }
+.ws2 .ws2-picker-list { flex: none; list-style: none; margin: 0; padding: 0; outline: none; }
 .ws2 .ws2-picker-list li { min-height: 32px; padding: 7px 30px 7px 34px; font-size: 13px; line-height: 18px; color: var(--ws-ink-2); cursor: pointer; }
 .ws2 .ws2-picker-list li[aria-selected='true'] { color: var(--ws-ink); }
+.ws2 .ws2-picker-list li .label { display: block; overflow-wrap: anywhere; }
+/* the ID requests go out with, when it is not the name: a weak second line */
+.ws2 .ws2-picker-list li .hint { display: block; margin-top: 1px; font-family: var(--ws-mono); font-size: 10px; line-height: 14px; letter-spacing: .04em; color: var(--ws-ink-3); overflow-wrap: anywhere; }
 .ws2 .ws2-picker-list li.disabled { opacity: .4; cursor: default; }
 /* the model in use: a dot of ink at the row's end */
 .ws2 .ws2-picker-list li .check { position: absolute; right: 13px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: var(--ws-ink); box-shadow: none; }

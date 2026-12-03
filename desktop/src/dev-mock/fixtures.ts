@@ -1,7 +1,7 @@
 export const fixedTime = '2026-10-17T12:00:00.000Z';
 export const model = {
   id: 'deepseek-chat', request_id: 'deepseek-chat', display_name: 'Mock Chat',
-  lifecycle: 'stable', callable: true, source: 'manifest', thinking_control: null,
+  lifecycle: 'stable', callable: true, source: 'manifest', thinking_control: null as null | Record<string, unknown>,
 };
 export const providers = [{
   id: 'deepseek', display_name: 'Mock DeepSeek', default_model: model.id,

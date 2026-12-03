@@ -217,7 +217,7 @@ describe('Workstation provider runtime changes', () => {
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     fireEvent.click(screen.getAllByRole('button', { name: '展开会话列表' })[0]);
     expect(await screen.findByText('会话列表加载失败')).toBeInTheDocument();
-    expect(screen.queryByText('暂无会话')).not.toBeInTheDocument();
+    expect(screen.queryByText('暂无历史会话')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '重试' }));
     expect(await screen.findByText('Default Conversation')).toBeInTheDocument();
     expect(screen.queryByText('会话列表加载失败')).not.toBeInTheDocument();
@@ -240,7 +240,30 @@ describe('Workstation provider runtime changes', () => {
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('当前模型不可用');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('没能新建对话：当前模型用不了，请先在下方换一个模型。');
+    // B05: the status stays in the log, not on the screen.
+    expect(alert).not.toHaveTextContent(/HTTP|422/);
+  });
+
+  it('says a failed new conversation in words when the server gives no reason ([427] B05)', async () => {
+    const initialFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/conversations' && init?.method === 'POST') {
+        return Promise.resolve({ ok: false, status: 502, json: async () => null } as unknown as Response);
+      }
+      return initialFetch(input, init);
+    }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('没能新建对话，请稍后再试。');
+    expect(alert).not.toHaveTextContent(/HTTP|502/);
+    expect(warn).toHaveBeenCalledWith('Conversation creation failed: HTTP 502');
+    warn.mockRestore();
   });
 
   it('keeps a real provider/model selection while the workstation is still a draft', async () => {
@@ -597,11 +620,14 @@ describe('Workstation provider runtime changes', () => {
     wsSpies.useAmadeusWS.mockImplementation(() => state);
     const h = render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     expect(screen.getByText('正在接通')).toBeInTheDocument();
-    expect(screen.queryByText(/这个会话还是空的/)).toBeNull();
+    expect(screen.queryByText('要聊点什么？')).toBeNull();
     expect(screen.getByLabelText('输入消息')).toBeDisabled();
     state.sessionState = 'ready';
     h.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    expect(screen.getByText(/这个会话还是空的/)).toBeInTheDocument();
+    // Once the line is up the card invites you to start; no NO DATA, no「这个会话还是空的」.
+    expect(screen.getByRole('heading', { name: '要聊点什么？' })).toBeInTheDocument();
+    expect(screen.getByText('随时开口就行。')).toBeInTheDocument();
+    expect(screen.queryByText(/NO DATA|这个会话还是空的/)).toBeNull();
   });
 
   it('handles local send lifecycle without rendering removed SendSignal particles', () => {
@@ -1147,7 +1173,8 @@ describe('Workstation UX-PLAYBACK-SEND-01 send while voice plays', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('消息太长了，请分几次发（上限 8000 字）。');
     const text = character.repeat(8000);
     fireEvent.change(input, { target: { value: `  ${text}\n ` } });
-    expect(screen.queryByText('消息太长了，请分几次发（上限 8000 字）。')).not.toBeInTheDocument();
+    // The warning leaves the slot at once for assistive tech; its short fade may still be on screen.
+    expect(screen.queryByRole('alert')).toBeNull();
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
     expect(sendChat).toHaveBeenCalledExactlyOnceWith(text);
     expect(input).toHaveValue('');
@@ -1351,8 +1378,9 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
     });
 
     await waitFor(() => {
-      expect(getByTestId('session-error-toast')).toHaveTextContent('会话同步失败');
-      expect(getByTestId('session-error-toast')).toHaveTextContent('conversation_not_found');
+      // B05: said in words, without the code.
+      expect(getByTestId('session-error-toast')).toHaveTextContent('这段对话已经不在了，可能已在别处删除。');
+      expect(getByTestId('session-error-toast')).not.toHaveTextContent('conversation_not_found');
     });
     expect(queryByText(/TTS ·/)).toBeNull();
     expect(queryByText(/> TTS /)).toBeNull();
@@ -1427,7 +1455,7 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
     });
 
     await waitFor(() => {
-      expect(getByTestId('session-error-toast')).toHaveTextContent('conversation_not_found');
+      expect(getByTestId('session-error-toast')).toHaveTextContent('这段对话已经不在了');
     });
     // Real TTS error remains; switch error did not replace it.
     expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务暂时不可用');
@@ -1603,13 +1631,13 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
         getParams().onAudioDegraded?.('service_error');
       });
       expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务暂时不可用');
-      expect(getByTestId('audio-error-toast')).toHaveTextContent('TTS · service_error');
+      expect(getByTestId('audio-error-toast')).not.toHaveTextContent('TTS');
 
       act(() => {
         getParams().onAudioDegraded?.('action_only');
       });
       // Persistent error stays untouched while info renders in its own ephemeral slot.
-      expect(getByTestId('audio-error-toast')).toHaveTextContent('TTS · service_error');
+      expect(getByTestId('audio-error-toast')).not.toHaveTextContent('TTS');
       expect(getByTestId('audio-info-toast')).toHaveTextContent('这句是动作描写，不朗读。');
 
       // Advance past 4s: both info toasts auto-dismiss, both persistent error toasts remain!
@@ -1617,7 +1645,7 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
       expect(queryByTestId('audio-info-toast')).toBeNull();
       expect(queryByTestId('asset-pack-info-toast')).toBeNull();
       expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务暂时不可用');
-      expect(getByTestId('audio-error-toast')).toHaveTextContent('TTS · service_error');
+      expect(getByTestId('audio-error-toast')).not.toHaveTextContent('TTS');
       expect(getByTestId('asset-pack-toast').textContent).toBe(assetErrorText);
 
       // Manual close dismisses both persistent error toasts.
@@ -1630,13 +1658,14 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
     }
   });
 
-  it('P1 B07: error toasts keep copy/code/action inside .ws2-toast-body and pin .ws2-toast-close as a right-side sibling', async () => {
+  it('P1 B07: error toasts keep their copy inside .ws2-toast-body, the code off the screen, and pin .ws2-toast-close as a right-side sibling', async () => {
     const { getByTestId, getParams } = mountWithReadyCallbacks();
     await waitFor(() => expect(getParams().onAudioDegraded).toBeTypeOf('function'));
 
     act(() => {
       getParams().onAudioDegraded?.('service_error');
-      getParams().onConversationSwitchError?.({ conversationId: 'c1', code: 'conversation_not_found' });
+      // A code without a sentence of its own is kept for a bug report in the sentence's hover tip, not on the screen.
+      getParams().onConversationSwitchError?.({ conversationId: 'c1', code: 'history_store_locked' });
     });
 
     for (const testId of ['audio-error-toast', 'session-error-toast'] as const) {
@@ -1646,7 +1675,9 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
       expect(body).not.toBeNull();
       expect(closeBtn).not.toBeNull();
       expect(body!.querySelector('.audio-error-msg')).not.toBeNull();
-      expect(body!.querySelector('.ws2-toast-code')).not.toBeNull();
+      expect(body!.querySelector('.ws2-toast-code, code')).toBeNull();
+      expect(body!.querySelector('.audio-error-msg')).toHaveAttribute('data-code', testId === 'audio-error-toast' ? 'service_error' : 'history_store_locked');
+      expect(body).not.toHaveTextContent(testId === 'audio-error-toast' ? 'service_error' : 'history_store_locked');
       expect(body!.contains(closeBtn)).toBe(false);
     }
   });

@@ -545,8 +545,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
               </div>
             ) : visible.length === 0 ? (
               <div className={`history-empty-tip${searchQuery.trim() ? ' is-search' : ''}`}>
-                <span className="history-empty-head">{searchQuery.trim() ? '没有匹配的会话' : '暂无会话'}</span>
-                {!searchQuery.trim() && <p className="history-empty-sub">下一次发言会在这条世界线开始新会话。</p>}
+                <span className="history-empty-head">{searchQuery.trim() ? '没有匹配的会话' : '暂无历史会话'}</span>
               </div>
             ) : visible.map((conversation, index) => (
                 <ConversationRow

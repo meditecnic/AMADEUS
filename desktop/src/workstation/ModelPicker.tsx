@@ -6,14 +6,20 @@ import { Tip } from './Tip';
 /** Options past this index enter together, so a long catalog finishes its cascade promptly. */
 export const PICKER_CASCADE_CAP = 8;
 
-export interface PickerOption { value: string; label: string; triggerLabel?: string; disabled?: boolean; title?: string }
+/** `hint` is the request ID when it differs from the name: a weak second line, never part of the name. */
+export interface PickerOption { value: string; label: string; triggerLabel?: string; disabled?: boolean; hint?: string }
+/** Another connection. A ready one is listed as its own group with the model it would answer with; one without a
+ *  key goes under「其他连接」and leads to the place where the key is filled in. */
 export interface PickerSource { id: string; name: string; model?: string; mark?: ReactNode; needsKey?: boolean; locked?: boolean }
+export interface PickerRefresh { onRefresh: () => void; loading: boolean; disabled: boolean; failure?: string | null }
 
-/** Searchable model picker for the composer. Keeps the accessible contract of the old select
- *  (button「模型」→ listbox「模型」→ options named by label) and adds search, the model's source,
- *  a way to jump to another admitted connection and「管理连接」. */
+/** The model key of the composer: the provider's mark, the model's name and ▾, hugging each other. It keeps the
+ *  accessible contract of the old select (button「模型」→ listbox「模型」→ options named by label); the panel holds
+ *  the search (with the catalog refresh at its end), the models of the current connection, the other connections
+ *  that can answer, those still missing a key, and「管理连接…」. */
 export function ModelPicker({
-  value, options, onChange, disabled = false, sourceName, sourceMark, otherSources = [], onSource, onManage, title,
+  value, options, onChange, disabled = false, sourceName, sourceMark, otherSources = [], onSource, onNeedsKey,
+  onManage, title, refresh,
 }: {
   value: string;
   options: PickerOption[];
@@ -23,8 +29,10 @@ export function ModelPicker({
   sourceMark?: ReactNode;
   otherSources?: PickerSource[];
   onSource?: (id: string) => void;
+  onNeedsKey?: (id: string) => void;
   onManage?: () => void;
   title?: string;
+  refresh?: PickerRefresh;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -41,7 +49,10 @@ export function ModelPicker({
   const current = options.find((option) => option.value === value);
   const q = query.trim().toLocaleLowerCase();
   const shown = useMemo(() => options.filter((option) => !q || option.label.toLocaleLowerCase().includes(q) || option.value.toLocaleLowerCase().includes(q)), [options, q]);
-  const sources = otherSources.filter((source) => !q || source.name.toLocaleLowerCase().includes(q));
+  const sources = otherSources.filter((source) => !q
+    || source.name.toLocaleLowerCase().includes(q) || (source.model ?? '').toLocaleLowerCase().includes(q));
+  const ready = onSource ? sources.filter((source) => !source.needsKey) : [];
+  const keyless = sources.filter((source) => source.needsKey && (onNeedsKey || onSource));
 
   const close = (focusTrigger = true) => {
     setOpen(false);
@@ -77,12 +88,12 @@ export function ModelPicker({
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
     else if (event.key === 'ArrowDown') { event.preventDefault(); setActive((i) => Math.min(shown.length - 1, i + 1)); }
     else if (event.key === 'ArrowUp') { event.preventDefault(); setActive((i) => Math.max(0, i - 1)); }
-    else if (event.key === 'Enter') { event.preventDefault(); choose(shown[active]); }
+    else if (event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) { event.preventDefault(); choose(shown[active]); }
   };
 
   return (
     <div className={`ws2-picker${open ? ' open' : ''}`} ref={rootRef}>
-      <Tip label={open ? undefined : title} side="top" align="start">
+      <Tip label={open ? undefined : title} side="top" align="end">
       <button
         type="button"
         ref={triggerRef}
@@ -95,6 +106,7 @@ export function ModelPicker({
         disabled={disabled}
         onClick={() => (open ? close() : openPicker())}
       >
+        {sourceMark}
         <span className="name">{current?.triggerLabel ?? current?.label ?? (value || '选择模型')}</span>
         <span className="caret" aria-hidden="true">▾</span>
       </button>
@@ -107,59 +119,85 @@ export function ModelPicker({
           aria-hidden={presence.leaving || undefined}
           onAnimationEnd={(e) => { if (presence.leaving && e.animationName === 'ws2-pick-out') presence.done(); }}
         >
-          <input
-            ref={searchRef}
-            className="ws2-picker-search"
-            aria-label="搜索模型"
-            placeholder="搜索模型或连接"
-            value={query}
-            onChange={(e) => { setQuery(e.target.value); setTyped(true); setActive(0); }}
-          />
-          <div className="ws2-picker-group">{sourceMark}{sourceName}</div>
-          <ul id={presence.leaving ? undefined : listId} role="listbox" aria-label="模型" className="ws2-picker-list" tabIndex={-1}>
-            {shown.length === 0 && <li className="ws2-picker-empty" role="presentation">没有匹配的模型</li>}
-            {shown.map((option, i) => (
-              <Tip key={option.value} label={option.title} side="right" align="start">
-              <li
-                style={{ '--i': Math.min(i, PICKER_CASCADE_CAP) } as CSSProperties}
-                role="option"
-                aria-selected={option.value === value}
-                aria-disabled={option.disabled ? 'true' : undefined}
-                aria-description={option.title}
-                className={`${i === active ? 'active' : ''}${option.disabled ? ' disabled' : ''}`}
-                onMouseEnter={() => setActive(i)}
-                onClick={() => choose(option)}
-              >
-                {option.label}
-                {option.value === value && <span className="check" aria-hidden="true" />}
-              </li>
+          <div className="ws2-picker-searchrow">
+            <input
+              ref={searchRef}
+              className="ws2-picker-search"
+              aria-label="搜索模型"
+              placeholder="搜索模型或连接"
+              value={query}
+              onChange={(e) => { setQuery(e.target.value); setTyped(true); setActive(0); }}
+            />
+            {refresh && (
+              <Tip label={refresh.loading ? '正在刷新模型列表' : refresh.failure ?? '刷新模型列表'} side="top">
+                <button
+                  type="button"
+                  className={`ws2-picker-refresh${refresh.loading ? ' is-loading' : ''}${refresh.failure ? ' is-failed' : ''}`}
+                  aria-label="刷新模型列表"
+                  disabled={refresh.disabled || refresh.loading}
+                  onClick={refresh.onRefresh}
+                >
+                  <span aria-hidden="true">↻</span>
+                </button>
               </Tip>
+            )}
+          </div>
+          {refresh?.failure && <p className="ws2-picker-note" role="status">{refresh.failure}</p>}
+          <div className="ws2-picker-body">
+            <div className="ws2-picker-group">{sourceMark}{sourceName}</div>
+            <ul id={presence.leaving ? undefined : listId} role="listbox" aria-label="模型" className="ws2-picker-list" tabIndex={-1}>
+              {shown.length === 0 && <li className="ws2-picker-empty" role="presentation">没有匹配的模型</li>}
+              {shown.map((option, i) => (
+                <li
+                  key={option.value}
+                  style={{ '--i': Math.min(i, PICKER_CASCADE_CAP) } as CSSProperties}
+                  role="option"
+                  aria-selected={option.value === value}
+                  aria-disabled={option.disabled ? 'true' : undefined}
+                  aria-description={option.hint}
+                  className={`${i === active ? 'active' : ''}${option.disabled ? ' disabled' : ''}`}
+                  onMouseEnter={() => setActive(i)}
+                  onClick={() => choose(option)}
+                >
+                  <span className="label">{option.label}</span>
+                  {option.hint && <small className="hint" aria-hidden="true">{option.hint}</small>}
+                  {option.value === value && <span className="check" aria-hidden="true" />}
+                </li>
+              ))}
+            </ul>
+            {ready.map((source) => (
+              <div key={source.id} className="ws2-picker-sources">
+                <div className="ws2-picker-group">{source.mark}{source.name}</div>
+                <button
+                  type="button"
+                  disabled={source.locked}
+                  aria-label={`${source.name} · ${source.model || '默认模型'}`}
+                  className={source.locked ? 'is-locked' : undefined}
+                  onClick={() => { if (source.locked) return; close(false); onSource?.(source.id); }}
+                >
+                  <span className="name">{source.model || '默认模型'}</span>
+                  {source.locked && <small>回复中暂不可切换</small>}
+                </button>
+              </div>
             ))}
-          </ul>
-          {sources.length > 0 && onSource && (
-            <>
-              <div className="ws2-picker-group">其他连接</div>
-              <div className="ws2-picker-sources">
-                {sources.map((source) => (
+            {keyless.length > 0 && (
+              <div className="ws2-picker-sources is-other">
+                <div className="ws2-picker-group">其他连接</div>
+                {keyless.map((source) => (
                   <button
                     key={source.id}
                     type="button"
-                    disabled={source.locked}
-                    className={source.locked ? 'is-locked' : source.needsKey ? 'needs-key' : undefined}
-                    onClick={() => { if (source.locked) return; close(false); onSource(source.id); }}
+                    className="needs-key"
+                    onClick={() => { close(false); (onNeedsKey ?? onSource)?.(source.id); }}
                   >
                     {source.mark}
-                    <span>{source.name}</span>
-                    {source.locked
-                      ? <small>回复中暂不可切换</small>
-                      : source.needsKey
-                        ? <small>缺密钥 · 去配置</small>
-                        : source.model && <small>{source.model}</small>}
+                    <span className="name">{source.name}</span>
+                    <small>缺密钥 · 去填写</small>
                   </button>
                 ))}
               </div>
-            </>
-          )}
+            )}
+          </div>
           {onManage && (
             <button type="button" className="ws2-picker-manage" onClick={() => { close(false); onManage(); }}>
               管理连接…

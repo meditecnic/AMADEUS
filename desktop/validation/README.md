@@ -92,7 +92,8 @@ milestones change the markup. Do not reuse snapshot refs across navigations.
    Capture `01-login.png`. Login is worldline-neutral: the drafting sheet looks
    the same on both lines; the saved worldline only shows once the workstation
    is revealed behind the pen. By default no startup passcode is set and the
-   note line reads `没有设口令，直接按 Enter 进入`. With
+   note line stays empty (`?scenario=login-passcode-unreadable` reads
+   `口令文件读取异常，本次跳过验证`). With
    `?scenario=login-passcode` a passcode is set: a wrong one must read
    `口令错误` in the `role="alert"` line and return focus to `#salieri-pwd`
    with its text selected.

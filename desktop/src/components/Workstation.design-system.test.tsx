@@ -507,14 +507,14 @@ describe('Workstation S4-DS dark-only chrome', () => {
     let state = socket('CLOSED', { attempt: 2, max: 5, exhausted: false }, lines);
     wsSpies.useAmadeusWS.mockImplementation(() => state);
     const view = renderWorkstation();
-    expect(await screen.findByText('OFFLINE · 重连 2/5')).toBeInTheDocument();
+    expect(await screen.findByText('重连中… 2/5')).toBeInTheDocument();
     expect(screen.getByText('连接中断，正在自动重连（2/5）。')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '重新连接' })).toBeNull();
 
     state = socket('ERROR', { attempt: 5, max: 5, exhausted: true }, lines);
     view.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     expect(await screen.findByText('自动重连没有成功。')).toBeInTheDocument();
-    expect(screen.getByText('OFFLINE · 重连失败')).toBeInTheDocument();
+    expect(screen.getByText('未连接 · 重连失败')).toBeInTheDocument();
     const before = wsSpies.reconnect.mock.calls.length;
     fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
     expect(wsSpies.reconnect).toHaveBeenCalledTimes(before + 1);
