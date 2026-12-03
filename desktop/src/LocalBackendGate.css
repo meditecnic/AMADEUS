@@ -6,7 +6,8 @@
   background: var(--surface-0, #0a0b0d);
 }
 
-.ws2-gate-overlay {
+/* .ws2 (workstation.css, loaded later) sets position: relative; the leaving sheet must still cover the window. */
+.ws2.ws2-gate-overlay {
   position: fixed;
   inset: 0;
   z-index: 9999;
@@ -17,53 +18,12 @@
   animation: amadeus-fade-out var(--dur-quick) var(--ease-exit) forwards;
 }
 
-.ws2-gate-indicator-wrap {
-  position: relative;
-  z-index: 1;
-  width: 100%;
-  height: 100%;
-  display: grid;
-  place-items: center;
-  animation: amadeus-fade-in var(--dur-base) var(--ease-enter) backwards;
-}
-
-.ws2-gate-indicator {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-}
-
 .ws2-gate-sheet {
   max-width: 760px;
 }
 
 .ws2-gate-sheet h2.ws2-m-group {
   font-weight: 400;
-}
-
-.ws2-gate-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: var(--ws-accent, #7cd9d0);
-  animation: amadeus-wait-breathe 1.6s var(--ease-move) infinite;
-}
-
-.ws2-gate-copy {
-  position: absolute;
-  top: calc(100% + 14px);
-  left: 0;
-  right: 0;
-  margin: 0;
-  text-align: center;
-  white-space: nowrap;
-  font-size: 13px;
-  letter-spacing: 0.08em;
-  color: var(--ws-ink-2, #b8b2a8);
-  animation: amadeus-fade-in var(--dur-base) var(--ease-enter) backwards;
 }
 
 .ws2-gate-cat {
@@ -182,10 +142,270 @@
   color: var(--ws-ink-3, #8f8a82);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .ws2-gate-dot {
-    animation: none;
-    opacity: 0.78;
-    transform: none;
-  }
+/* ---------- waiting for the local service ---------- */
+
+.ws2-gate-indicator-wrap {
+  position: absolute;
+  inset: 0;
+  animation: amadeus-fade-in var(--dur-base) var(--ease-enter) backwards;
+}
+
+.ws2-gate-copy {
+  margin: 0;
+  padding-left: 0.34em;
+  font-family: var(--ws-serif-cjk, 'Noto Serif SC', serif);
+  font-size: 17px;
+  line-height: 1;
+  letter-spacing: 0.34em;
+  white-space: nowrap;
+  color: rgba(241, 240, 235, 0.7);
+  animation: amadeus-fade-in var(--dur-panel) var(--ease-enter) backwards;
+}
+
+/* ===== A: the login's sheet, with an escapement ===== */
+
+.gate-a {
+  --line: rgba(241, 240, 235, 0.13);
+  --line-2: rgba(241, 240, 235, 0.3);
+  --zone: rgba(241, 240, 235, 0.38);
+  --pen: 226, 232, 235;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: rgb(10 11 12);
+}
+.gate-a.is-beta {
+  --line: rgba(233, 150, 80, 0.15);
+  --line-2: rgba(233, 150, 80, 0.3);
+  --zone: rgba(233, 150, 80, 0.34);
+  --pen: 240, 170, 110;
+  background: #0b0b0c;
+}
+/* Paper, grid, border and vignette: the login's own (SalieriLogin.css), so the login lands on the same sheet. */
+.gate-a-paper {
+  position: absolute;
+  inset: 0;
+  background-image: url('/assets/sheet/grain.webp'), url('/assets/sheet/sg-slate.webp');
+  background-size: 1024px 1024px, cover;
+  background-position: 0 0, center;
+  background-repeat: repeat, no-repeat;
+  background-blend-mode: overlay, normal;
+  opacity: 0.42;
+}
+.gate-a.is-beta .gate-a-paper {
+  background-image: url('/assets/sheet/grain.webp'), url('/assets/sheet/beta-wall.webp');
+  opacity: 0.6;
+}
+.gate-a-grid {
+  position: absolute;
+  inset: -24px;
+  background:
+    linear-gradient(90deg, rgba(241, 240, 235, 0.055) 1px, transparent 1px) 0 0 / 80px 80px,
+    linear-gradient(rgba(241, 240, 235, 0.055) 1px, transparent 1px) 0 0 / 80px 80px,
+    linear-gradient(90deg, rgba(241, 240, 235, 0.024) 1px, transparent 1px) 0 0 / 16px 16px,
+    linear-gradient(rgba(241, 240, 235, 0.024) 1px, transparent 1px) 0 0 / 16px 16px;
+}
+.gate-a.is-beta .gate-a-grid {
+  background:
+    linear-gradient(90deg, rgba(233, 150, 80, 0.045) 1px, transparent 1px) 0 0 / 80px 80px,
+    linear-gradient(rgba(233, 150, 80, 0.045) 1px, transparent 1px) 0 0 / 80px 80px,
+    linear-gradient(90deg, rgba(233, 150, 80, 0.016) 1px, transparent 1px) 0 0 / 16px 16px,
+    linear-gradient(rgba(233, 150, 80, 0.016) 1px, transparent 1px) 0 0 / 16px 16px;
+}
+.gate-a-frame {
+  position: absolute;
+  inset: 18px;
+  border: 1px solid var(--line);
+}
+.gate-a-frame .zones {
+  position: absolute;
+  display: flex;
+  font-family: var(--ws-mono, monospace);
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  color: var(--zone);
+}
+.gate-a-frame .zones.top, .gate-a-frame .zones.bottom { left: 0; right: 0; height: 14px; }
+.gate-a-frame .zones.top { top: 0; }
+.gate-a-frame .zones.bottom { bottom: 0; }
+.gate-a-frame .zones.left, .gate-a-frame .zones.right { top: 0; bottom: 0; width: 14px; flex-direction: column; }
+.gate-a-frame .zones.left { left: 0; }
+.gate-a-frame .zones.right { right: 0; }
+.gate-a-frame .zones span { flex: 1; display: grid; place-items: center; position: relative; opacity: 0.8; }
+.gate-a-frame .zones span + span::before { content: ''; position: absolute; background: var(--line-2); }
+.gate-a-frame .zones:is(.top, .bottom) span + span::before { left: 0; width: 1px; height: 7px; }
+.gate-a-frame .zones.top span + span::before { top: 0; }
+.gate-a-frame .zones.bottom span + span::before { bottom: 0; }
+.gate-a-frame .zones:is(.left, .right) span + span::before { top: 0; height: 1px; width: 7px; }
+.gate-a-frame .zones.left span + span::before { left: 0; }
+.gate-a-frame .zones.right span + span::before { right: 0; }
+.gate-a-vignette {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 75% 70% at 50% 46%, transparent 40%, rgba(0, 0, 0, 0.62) 100%);
+}
+.gate-a.is-beta .gate-a-vignette {
+  background:
+    linear-gradient(rgba(4, 8, 9, 0.38), rgba(4, 8, 9, 0.38)),
+    radial-gradient(ellipse 75% 70% at 50% 46%, transparent 40%, rgba(0, 0, 0, 0.62) 100%);
+}
+
+.gate-a-stack {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(18px, 3.4vh, 34px);
+  padding-bottom: 5vh;
+}
+.gate-a-fig {
+  position: relative;
+  height: min(58vh, 520px);
+  aspect-ratio: 640 / 440;
+}
+.gate-a-fig svg {
+  display: block;
+  overflow: visible;
+  fill: none;
+  stroke-width: 1;
+}
+.gate-a-fig svg * { vector-effect: non-scaling-stroke; }
+.gate-a-plate { position: absolute; inset: 0; width: 100%; height: 100%; }
+.gate-a-part { position: absolute; aspect-ratio: 1; }
+.gate-a-part svg { width: 100%; height: 100%; }
+.gate-a-fig .ln { stroke: rgba(var(--pen), 0.3); }
+.gate-a-fig .ln.strong { stroke: rgba(var(--pen), 0.5); }
+.gate-a-fig .cl { stroke: rgba(var(--pen), 0.1); stroke-dasharray: 34 7 5 7; }
+.gate-a-fig .dash { stroke: rgba(var(--pen), 0.14); stroke-dasharray: 2 7; }
+.gate-a-fig .dim { stroke: rgba(var(--pen), 0.24); }
+.gate-a-fig .lead { stroke: rgba(var(--pen), 0.26); }
+.gate-a-fig .lead-dot { fill: rgba(var(--pen), 0.55); stroke: none; }
+.gate-a-fig text { stroke: none; font-family: var(--ws-mono, monospace); }
+.gate-a-fig .dim-t { fill: rgba(var(--pen), 0.36); font-size: 13px; letter-spacing: 0.08em; }
+.gate-a-fig .cap { fill: rgba(var(--pen), 0.44); font-size: 14px; letter-spacing: 0.24em; }
+.gate-a-fig .cap.sub { fill: rgba(var(--pen), 0.3); font-size: 12px; letter-spacing: 0.3em; }
+
+/* Drawn in pencil once, then the movement beats: the anchor rocks and the wheel steps half a tooth each second. */
+.gate-a .ln {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: gate-draw 1.1s cubic-bezier(0.45, 0.05, 0.2, 1) calc(var(--d, 0ms) + 60ms) forwards;
+}
+.gate-a :is(.cl, .dash, .dim, .dim-t, .lead, .lead-dot, .cap) {
+  animation: amadeus-fade-in 0.9s ease 0.55s backwards;
+}
+.gate-a-part.anchor {
+  transform: rotate(-3deg);
+  animation: gate-rock 2s linear 1.3s infinite;
+}
+.gate-a-part.wheel {
+  animation: gate-step 12s linear 1.3s infinite;
+}
+.gate-a.is-leaving .ln { stroke-dasharray: none; stroke-dashoffset: 0; animation: none; }
+.gate-a.is-leaving :is(.cl, .dash, .dim, .dim-t, .lead, .lead-dot, .cap) { animation: none; }
+.gate-a.is-leaving .gate-a-stack { animation: amadeus-fade-out 260ms cubic-bezier(0.4, 0, 1, 1) forwards; }
+.ws2-gate-overlay.leaving.gate-look-a { animation-duration: 900ms; animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1); }
+
+@keyframes gate-draw { to { stroke-dashoffset: 0; } }
+@keyframes gate-rock {
+  0% { transform: rotate(-3deg); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  6% { transform: rotate(3.3deg); animation-timing-function: ease-out; }
+  10% { transform: rotate(3deg); }
+  50% { transform: rotate(3deg); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  56% { transform: rotate(-3.3deg); animation-timing-function: ease-out; }
+  60% { transform: rotate(-3deg); }
+  100% { transform: rotate(-3deg); }
+}
+/* Twelve half-tooth beats make one turn of the five spokes' 72° symmetry, so the loop is seamless. */
+@keyframes gate-step {
+  0.000% { transform: rotate(0deg); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  0.750% { transform: rotate(6.6deg); animation-timing-function: ease-out; }
+  1.400% { transform: rotate(6deg); }
+  8.333% { transform: rotate(6deg); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  9.083% { transform: rotate(12.6deg); animation-timing-function: ease-out; }
+  9.733% { transform: rotate(12deg); }
+  16.667% { transform: rotate(12deg); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  17.417% { transform: rotate(18.6deg); animation-timing-function: ease-out; }
+  18.067% { transform: rotate(18deg); }
+  25.000% { transform: rotate(18deg); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  25.750% { transform: rotate(24.6deg); animation-timing-function: ease-out; }
+  26.400% { transform: rotate(24deg); }
+  33.333% { transform: rotate(24deg); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  34.083% { transform: rotate(30.6deg); animation-timing-function: ease-out; }
+  34.733% { transform: rotate(30deg); }
+  41.667% { transform: rotate(30deg); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  42.417% { transform: rotate(36.6deg); animation-timing-function: ease-out; }
+  43.067% { transform: rotate(36deg); }
+  50.000% { transform: rotate(36deg); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  50.750% { transform: rotate(42.6deg); animation-timing-function: ease-out; }
+  51.400% { transform: rotate(42deg); }
+  58.333% { transform: rotate(42deg); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  59.083% { transform: rotate(48.6deg); animation-timing-function: ease-out; }
+  59.733% { transform: rotate(48deg); }
+  66.667% { transform: rotate(48deg); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  67.417% { transform: rotate(54.6deg); animation-timing-function: ease-out; }
+  68.067% { transform: rotate(54deg); }
+  75.000% { transform: rotate(54deg); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  75.750% { transform: rotate(60.6deg); animation-timing-function: ease-out; }
+  76.400% { transform: rotate(60deg); }
+  83.333% { transform: rotate(60deg); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  84.083% { transform: rotate(66.6deg); animation-timing-function: ease-out; }
+  84.733% { transform: rotate(66deg); }
+  91.667% { transform: rotate(66deg); animation-timing-function: cubic-bezier(0.3, 0, 0.2, 1); }
+  92.417% { transform: rotate(72.6deg); animation-timing-function: ease-out; }
+  93.067% { transform: rotate(72deg); }
+  100% { transform: rotate(72deg); }
+}
+
+/* ===== B: the divergence meter warming up in a dark room ===== */
+
+.gate-b {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--surface-0);
+}
+.gate-b-room {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 30% 20% at 50% 44%, rgba(255, 110, 20, 0.075), transparent 72%),
+    radial-gradient(ellipse 70% 60% at 50% 38%, rgba(143, 220, 255, 0.035), transparent 70%),
+    radial-gradient(ellipse 80% 75% at 50% 46%, transparent 45%, rgba(0, 0, 0, 0.6) 100%),
+    #0a0b0d;
+}
+.gate-b.is-beta .gate-b-room {
+  background:
+    radial-gradient(ellipse 30% 20% at 50% 44%, rgba(255, 110, 20, 0.1), transparent 72%),
+    radial-gradient(ellipse 70% 60% at 50% 38%, rgba(84, 100, 116, 0.08), transparent 70%),
+    radial-gradient(ellipse 80% 75% at 50% 46%, transparent 45%, rgba(0, 0, 0, 0.6) 100%),
+    #0b0b0c;
+}
+.gate-b-room::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: url('/assets/sheet/grain.webp') 0 0 / 1024px 1024px repeat;
+  mix-blend-mode: overlay;
+  opacity: 0.3;
+}
+.gate-b-stack {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(26px, 5vh, 48px);
+  padding-bottom: 4vh;
+}
+.gate-b-meter .nixie { --w: clamp(40px, 4.4vw, 62px); }
+.gate-b .ws2-gate-copy { color: rgba(241, 236, 228, 0.66); }
+/* The service answered: the reading locks, then the whole room lifts off the login. */
+.ws2-gate-overlay.leaving.gate-look-b {
+  animation-duration: 420ms;
+  animation-delay: 1100ms;
+  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }

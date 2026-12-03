@@ -5,6 +5,8 @@ import { useDelayedLoading } from './design-system/useDelayedLoading';
 import { useExitPresence } from './design-system/useExitPresence';
 import { useReducedMotion } from './design-system/useReducedMotion';
 import './LocalBackendGate.css';
+import { GateEscapement } from './GateEscapement';
+import { GateMeter } from './GateMeter';
 import { Atmosphere } from './workstation/Atmosphere';
 import { Stamp } from './workstation/Stamp';
 import { ISSUES_URL, openExternal } from './workstation/shell';
@@ -350,6 +352,20 @@ async function copyTextSafely(text: string): Promise<boolean> {
   }
 }
 
+// Exploration only: ?gate=b shows direction B.
+const GATE_LOOK = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('gate') === 'b' ? 'b' : 'a';
+/** The waiting sheet's exit runs longer than the shared presence fallback; this bounds it. */
+const GATE_EXIT_FALLBACK_MS = 1600;
+
+/** The worldline the app last opened on (App keeps it); the waiting sheet takes its colours from it. */
+function readBeta(): boolean {
+  try {
+    return localStorage.getItem('amadeus_pc_worldline') === 'beta';
+  } catch {
+    return false;
+  }
+}
+
 function hasTauriInternals(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
@@ -380,7 +396,9 @@ export function LocalBackendGate({ children }: { children: ReactNode }) {
     status === 'pending' && pendingLoading.showIndicator ? pendingLoading.stage : null;
   const pendingOverlay = useExitPresence(visiblePendingStage, reducedMotion, {
     keepOnReduced: true,
+    fallbackMs: reducedMotion ? undefined : GATE_EXIT_FALLBACK_MS,
   });
+  const [beta] = useState(readBeta);
 
   useEffect(() => {
     let cancelled = false;
@@ -409,26 +427,30 @@ export function LocalBackendGate({ children }: { children: ReactNode }) {
     };
   }, [attempt]);
 
-  const renderPendingContent = (stage: 'indicator' | 'copy', leaving = false) => (
-    <div
-      className="ws2-gate-indicator-wrap"
-      data-testid={leaving ? undefined : 'gate-pending-indicator'}
-      data-reduced-fade={leaving ? undefined : 'in'}
-    >
-      <div className="ws2-gate-indicator">
-        <span className="ws2-gate-dot" aria-hidden="true" />
-        {stage === 'copy' ? (
-          <p
-            className="ws2-gate-copy"
-            role={leaving ? undefined : 'status'}
-            data-reduced-fade={leaving ? undefined : 'in'}
-          >
-            正在连接本地服务…
-          </p>
-        ) : null}
+  const renderPendingContent = (stage: 'indicator' | 'copy', leaving = false) => {
+    const copy = stage === 'copy' ? (
+      <p
+        className="ws2-gate-copy"
+        role={leaving ? undefined : 'status'}
+        data-reduced-fade={leaving ? undefined : 'in'}
+      >
+        {leaving && GATE_LOOK === 'b' ? '已连接' : '正在连接本地服务'}
+      </p>
+    ) : null;
+    return (
+      <div
+        className="ws2-gate-indicator-wrap"
+        data-testid={leaving ? undefined : 'gate-pending-indicator'}
+        data-reduced-fade={leaving ? undefined : 'in'}
+      >
+        {GATE_LOOK === 'b' ? (
+          <GateMeter beta={beta} leaving={leaving} reduced={reducedMotion}>{copy}</GateMeter>
+        ) : (
+          <GateEscapement beta={beta} leaving={leaving}>{copy}</GateEscapement>
+        )}
       </div>
-    </div>
-  );
+    );
+  };
 
   if (status === 'ready') {
     return (
@@ -436,8 +458,8 @@ export function LocalBackendGate({ children }: { children: ReactNode }) {
         {children}
         {pendingOverlay.shown && pendingOverlay.leaving ? (
           <div
-            className="ws2 ws2-recovery ws2-gate ws2-gate-silent ws2-gate-overlay leaving"
-            data-wl="sg"
+            className={`ws2 ws2-recovery ws2-gate ws2-gate-silent ws2-gate-overlay leaving gate-look-${GATE_LOOK}`}
+            data-wl={beta ? 'beta' : 'sg'}
             data-presence="leaving"
             data-reduced-fade="out"
             inert
@@ -460,7 +482,7 @@ export function LocalBackendGate({ children }: { children: ReactNode }) {
       return (
         <div
           className="ws2 ws2-recovery ws2-gate ws2-gate-silent"
-          data-wl="sg"
+          data-wl={beta ? 'beta' : 'sg'}
           data-loading-stage={pendingLoading.stage}
           data-testid="gate-pending-silent"
         />
@@ -468,8 +490,8 @@ export function LocalBackendGate({ children }: { children: ReactNode }) {
     }
     return (
       <div
-        className="ws2 ws2-recovery ws2-gate ws2-gate-silent"
-        data-wl="sg"
+        className={`ws2 ws2-recovery ws2-gate ws2-gate-silent gate-look-${GATE_LOOK}`}
+        data-wl={beta ? 'beta' : 'sg'}
         data-loading-stage={pendingLoading.stage}
       >
         {renderPendingContent(pendingLoading.showCopy ? 'copy' : 'indicator')}
