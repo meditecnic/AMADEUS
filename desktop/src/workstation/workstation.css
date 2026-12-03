@@ -37,9 +37,10 @@
   --ws-serif-cjk: 'Noto Serif SC', 'Noto Serif JP', 'Source Han Serif SC', 'STSong', serif;
   --ws-serif-jp: 'Noto Serif JP', 'Noto Serif SC', 'Yu Mincho', serif;
   /* The open list's width (--ws-side-w, dragged and remembered: SideGrip) gives way so the reading column keeps 480px
-   * beside the stage, but never below the default 256px, so the default frame is the same in every window. */
+   * beside the stage, but never below the default 256px, so the default frame is the same in every window. It reaches
+   * no further than the header's second rule (--ws-side-max, kept by SideGrip, #469). */
   --ws-side-w: 256px;
-  --ws-side-open: min(var(--ws-side-w), max(256px, 100vw - var(--ws-stage) - 480px));
+  --ws-side-open: min(var(--ws-side-w), var(--ws-side-max, 420px), max(256px, 100vw - var(--ws-stage) - 480px));
   --ws-side: var(--ws-side-open);
   /* Folding and opening the list is one short move (#467): open 160 ms (β 208), fold 120 ms (β 156); reduced motion
    * zeroes both and keeps only the list's 120 ms fade. */
@@ -84,13 +85,14 @@
   .ws2 { --ws-side: 60px; }
   .ws2-side-grip { display: none; }
   .ws2-top-right { gap: 12px; }
-  /* The drawer stays up while it folds, rolling back into the rail it covers. */
+  /* The drawer stays up while it folds, rolling back into the rail it covers. It unrolls only when opened: a list open
+   * in a window narrowed past the breakpoint is already the drawer, and only the scrim comes in (#469). */
   .ws2:not(.rail) .ws2-side, .ws2 .ws2-side[data-side-motion='fold'] {
     position: absolute; top: 0; bottom: 0; left: 0; width: 256px; z-index: 8;
     background: var(--ws-panel); backdrop-filter: blur(16px); box-shadow: 18px 0 40px color-mix(in srgb, var(--shadow-tone) 45%, transparent);
-    animation: ws2-drawer var(--ws-side-in) var(--ease-move) both;
     border-right-color: var(--ws-line-2);
   }
+  .ws2 .ws2-side[data-side-motion='open'] { animation: ws2-drawer var(--ws-side-in) var(--ease-move) both; }
   .ws2 .ws2-side[data-side-motion='fold'] { animation: ws2-drawer-out var(--ws-side-out) var(--ease-move) both; }
   /* Dims the reading column under the drawer so the two layers don't read as one page; clicks still fall through to the outside-close handler. */
   .ws2:not(.rail)::after, .ws2:has(> .ws2-side[data-side-motion='fold'])::after {

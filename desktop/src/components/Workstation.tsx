@@ -673,18 +673,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     } catch {}
     return false;
   });
-  // Shrinking the window below the overlay breakpoint folds the list back into the rail instead of covering the reading column.
-  useEffect(() => {
-    let wide = window.innerWidth >= 1240;
-    const onResize = () => {
-      const nowWide = window.innerWidth >= 1240;
-      if (wide && !nowWide) setIsHistoryCollapsed(true);
-      wide = nowWide;
-    };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-  // Below the breakpoint the open list is a drawer over the reading column: a press outside it (or the header) folds it away.
+  // Below the breakpoint the open list is a drawer over the reading column, also when the window narrows with it open
+  // (#469): a press outside it (or the header) folds it away.
   useEffect(() => {
     if (isHistoryCollapsed) return;
     const onDown = (event: PointerEvent) => {

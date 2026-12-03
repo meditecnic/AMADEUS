@@ -8,7 +8,11 @@ import { EXIT_FALLBACK_MS } from '../design-system/useExitPresence';
  * list is the fixed 256px drawer and the grip is hidden (workstation.css). */
 export const SIDE_DEFAULT = 256;
 export const SIDE_MIN = 200;
+/** The widest a remembered width can be. The list shows at most the header's second rule (sideLines), so the widest,
+ * remembered as this, stays on that rule as the date's text moves it (#469). */
 export const SIDE_MAX = 420;
+/** A drag that comes within this of a header rule lands on it, with no ease (#469). */
+export const SIDE_SNAP = 8;
 export const SIDE_RAIL = 60;
 /** Dragged narrower, the edge stops at the minimum; the list folds only once the pointer is over the rail (#467). */
 export const SIDE_FOLD = 60;
@@ -26,13 +30,32 @@ export function loadSideWidth(): number {
   return SIDE_DEFAULT;
 }
 
-/** The widest the list may open in this window. The stage keeps its width and the reading column 480px; widths up to
- * the default always fit, so the default frame never changes. The CSS on .ws2 bounds a remembered width the same way
- * while the window is narrower, and gives it back when the window widens again. */
+/** The header's two rules as list widths (#469): the widths that put the list's right rule under the rule between the
+ * wordmark and the date (the default) and under the one after the date (the widest). The second moves with the
+ * date's text, so both are read from the page as laid out. A header that is not laid out has no rules, and the
+ * default and SIDE_MAX take their places. */
+export function sideLines(root: HTMLElement): [number, number] {
+  const x0 = root.getBoundingClientRect().left;
+  const rule = (selector: string, otherwise: number) => {
+    const cell = root.querySelector(selector);
+    if (!cell) return otherwise;
+    // The rule is the cell's 1px ::before; the list's rule is the last pixel of its width.
+    const x = cell.getBoundingClientRect().left - x0 + (parseFloat(getComputedStyle(cell, '::before').left) || 0) + 1;
+    return x > SIDE_MIN ? x : otherwise;
+  };
+  return [rule('.ws2-date', SIDE_DEFAULT), rule('.ws2-title', SIDE_MAX)];
+}
+
+/** The widest the list may open in this window: the header's second rule, as long as the stage keeps its width and the
+ * reading column 480px; widths up to the default always fit, so the default frame never changes. The CSS on .ws2
+ * bounds a remembered width the same way while the window is narrower, and gives it back when it widens again. */
 export function sideMax(root: HTMLElement): number {
   const stage = root.querySelector('.ws2-stage')?.getBoundingClientRect().width ?? 0;
-  return Math.min(SIDE_MAX, Math.max(SIDE_DEFAULT, Math.floor(window.innerWidth - stage - TALK_MIN)));
+  return Math.min(sideLines(root)[1], Math.max(SIDE_DEFAULT, Math.floor(window.innerWidth - stage - TALK_MIN)));
 }
+
+/** The width kept for one shown: on the second rule it is kept as the widest, so it stays on the rule (#469). */
+const keep = (px: number, root: HTMLElement) => (px >= sideLines(root)[1] ? SIDE_MAX : Math.round(px));
 
 type Props = {
   root: HTMLElement | null;
@@ -50,6 +73,8 @@ type Drag = {
   x: number;
   from: number;
   max: number;
+  /** The header's rules this drag lands on (sideLines), as far as the window lets the list reach. */
+  lines: number[];
   /** The width the pointer asks for, within the minimum and the window's widest. */
   want: number | null;
   /** The column is the rail for this drag: it started there, or the drag folded it. */
@@ -98,13 +123,27 @@ export function SideGrip({ root, width, collapsed, inert, onWidth, onCollapsed, 
   }, [collapsed]); // eslint-disable-line react-hooks/exhaustive-deps
   // The page being covered ends a drag.
   useEffect(cancel, [inert]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The column is never wider than the header's second rule (--ws-side-max on .ws2), which moves whenever the date's
+  // cell changes width: its fonts arriving, the day turning.
+  useLayoutEffect(() => {
+    if (!root) return undefined;
+    const publish = () => root.style.setProperty('--ws-side-max', `${sideLines(root)[1]}px`);
+    publish();
+    const date = root.querySelector('.ws2-date');
+    if (!date || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(publish);
+    observer.observe(date);
+    return () => observer.disconnect();
+  }, [root]);
 
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || !root || drag.current) return;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     const from = collapsed ? SIDE_RAIL : shownNow();
-    drag.current = { id: event.pointerId, x: event.clientX, from, max: sideMax(root), want: null, rail: collapsed, chase: null };
+    const max = sideMax(root);
+    const lines = sideLines(root).filter((line) => line <= max);
+    drag.current = { id: event.pointerId, x: event.clientX, from, max, lines, want: null, rail: collapsed, chase: null };
     onResizing(true);
   };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
@@ -113,7 +152,9 @@ export function SideGrip({ root, width, collapsed, inert, onWidth, onCollapsed, 
     // Below the breakpoint the grip is hidden and the list is a drawer: a drag still held there is spent.
     if (window.innerWidth < 1240) return cancel();
     const raw = d.from + event.clientX - d.x;
-    const want = Math.min(d.max, Math.max(SIDE_MIN, Math.round(raw)));
+    // Near a header rule the edge sits on it until the pointer leaves the rule's reach; the widest rule is also a stop.
+    const want = d.lines.find((line) => Math.abs(raw - line) <= SIDE_SNAP)
+      ?? Math.min(d.max, Math.max(SIDE_MIN, Math.round(raw)));
     if (d.rail) {
       if (raw <= SIDE_PULL) return;
       // Out of the rail: the list opens at once from where the column is, catches the pointer over the column's
@@ -166,16 +207,22 @@ export function SideGrip({ root, width, collapsed, inert, onWidth, onCollapsed, 
     const next = d.want ?? d.from;
     // Ending where it started keeps the remembered width; a list let go while still catching up eases the rest.
     setLive(next === d.from ? width : next);
-    if (next !== d.from) onWidth(next, chasing);
+    if (next !== d.from && root) onWidth(keep(next, root), chasing);
   };
   const onPointerLost = (event: PointerEvent<HTMLDivElement>) => { if (ours(event)) cancel(); };
   // Keys and double-clicks wait for a drag to end: the drag owns the column until then.
+  /** Double-click and Enter put the list back on the header's first rule, opening it from the rail. */
+  const reset = () => {
+    if (!root || drag.current) return;
+    const home = Math.round(sideLines(root)[0]);
+    onWidth(home, collapsed || shownNow() !== home);
+    if (collapsed) onCollapsed(false);
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!root || drag.current) return;
     if (event.key === 'Enter') {
       event.preventDefault();
-      onWidth(SIDE_DEFAULT, collapsed || shownNow() !== SIDE_DEFAULT);
-      if (collapsed) onCollapsed(false);
+      reset();
       return;
     }
     if (collapsed) return;
@@ -185,11 +232,12 @@ export function SideGrip({ root, width, collapsed, inert, onWidth, onCollapsed, 
     if (event.key === 'ArrowLeft') next = from - step;
     else if (event.key === 'ArrowRight') next = from + step;
     else if (event.key === 'Home') next = SIDE_MIN;
+    // The widest: the header's second rule where the window allows it.
     else if (event.key === 'End') next = SIDE_MAX;
     else return;
     event.preventDefault();
     next = Math.min(sideMax(root), Math.max(SIDE_MIN, next));
-    if (next !== from) onWidth(next, true);
+    if (next !== from) onWidth(keep(next, root), true);
   };
 
   return (
@@ -200,8 +248,8 @@ export function SideGrip({ root, width, collapsed, inert, onWidth, onCollapsed, 
       aria-label="调整会话栏宽度"
       aria-controls="ws2-side"
       aria-valuemin={SIDE_MIN}
-      aria-valuemax={root ? sideMax(root) : SIDE_MAX}
-      aria-valuenow={shown}
+      aria-valuemax={Math.round(root ? sideMax(root) : SIDE_MAX)}
+      aria-valuenow={Math.round(shown)}
       aria-valuetext={collapsed ? '已收起' : undefined}
       tabIndex={0}
       inert={inert}
@@ -210,11 +258,7 @@ export function SideGrip({ root, width, collapsed, inert, onWidth, onCollapsed, 
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerLost}
       onLostPointerCapture={onPointerLost}
-      onDoubleClick={() => {
-        if (drag.current) return;
-        onWidth(SIDE_DEFAULT, collapsed || shownNow() !== SIDE_DEFAULT);
-        if (collapsed) onCollapsed(false);
-      }}
+      onDoubleClick={reset}
       onKeyDown={onKeyDown}
     />
   );

@@ -680,7 +680,7 @@ describe('Workstation session list width (audit #6)', () => {
     const block = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.[\]()]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
     const base = block('.ws2');
     expect(base).toContain('--ws-side-w: 256px;');
-    expect(base).toContain('--ws-side-open: min(var(--ws-side-w), max(256px, 100vw - var(--ws-stage) - 480px));');
+    expect(base).toContain('--ws-side-open: min(var(--ws-side-w), var(--ws-side-max, 420px), max(256px, 100vw - var(--ws-stage) - 480px));');
     expect(base).toContain('--ws-side: var(--ws-side-open);');
     expect(base).toContain('grid-template-columns: var(--ws-side) minmax(440px, 1fr) var(--ws-stage);');
     // The column moves only in the list's own short fold and unfold (#467), never on a resized window.
