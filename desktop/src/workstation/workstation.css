@@ -36,7 +36,10 @@
   --ws-serif: 'EB Garamond', 'Garamond', Georgia, serif;
   --ws-serif-cjk: 'Noto Serif SC', 'Noto Serif JP', 'Source Han Serif SC', 'STSong', serif;
   --ws-serif-jp: 'Noto Serif JP', 'Noto Serif SC', 'Yu Mincho', serif;
-  --ws-side: 256px;
+  /* The open list's width (--ws-side-w, dragged and remembered: SideGrip) gives way so the reading column keeps 480px
+   * beside the stage, but never below the default 256px, so the default frame is the same in every window. */
+  --ws-side-w: 256px;
+  --ws-side: min(var(--ws-side-w), max(256px, 100vw - var(--ws-stage) - 480px));
   /* Her head starts below the header band (60px + air), so header instruments never sit on her hair or face. */
   --ws-head: 78px;
   --ws-stage: calc(min(100vh - var(--ws-head), 930px) * .5605 + 120px);
@@ -54,9 +57,21 @@
   transition: grid-template-columns .36s cubic-bezier(.2, .8, .2, 1), background .6s ease, color .6s ease;
 }
 .ws2.rail { --ws-side: 60px; }
+/* While the edge is dragged the column follows the pointer 1:1, so its width does not ease; a width the grip settles on
+ * (double-click, release, keys) moves there on the move curve. */
+.ws2[data-resizing] { transition: background .6s ease, color .6s ease; user-select: none; cursor: col-resize; }
+/* Never quite 0s (reduced motion zeroes --dur-base), so the move always ends and clears data-side-easing. */
+.ws2[data-side-easing]:not([data-resizing]) { transition: grid-template-columns max(var(--dur-base), 1ms) var(--ease-move), background .6s ease, color .6s ease; }
+/* The grip is an 8px hit zone centred on the list's 1px right rule; the rule lights while pointed at (after 80ms, so a
+ * passing pointer doesn't flash it), focused or held. */
+.ws2-side-grip { grid-column: 1; grid-row: 2; justify-self: end; position: relative; z-index: 3; width: 8px; margin-right: -3px; cursor: col-resize; touch-action: none; outline: none; }
+.ws2-side-grip::after { content: ''; position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: var(--ws-accent); opacity: 0; transition: opacity var(--dur-quick) ease; }
+.ws2-side-grip:hover::after { opacity: .7; transition-delay: 80ms; }
+.ws2-side-grip:focus-visible::after, .ws2[data-resizing] .ws2-side-grip::after { opacity: .7; transition-delay: 0s; }
 /* Narrow windows keep the reading column: the expanded session list floats over it instead of taking grid width. */
 @media (max-width: 1239px) {
   .ws2 { --ws-side: 60px; }
+  .ws2-side-grip { display: none; }
   .ws2-top-right { gap: 12px; }
   .ws2:not(.rail) .ws2-side {
     position: absolute; top: 0; bottom: 0; left: 0; width: 256px; z-index: 8;
@@ -287,9 +302,10 @@
  * one has its number ringed in red pencil; NEW marks a reply that landed after you last had it open. The column ends
  * on the sheet's frame. */
 .ws2-side { grid-column: 1; grid-row: 2; position: relative; z-index: 2; min-height: 0; overflow: hidden; border-right: 1px solid var(--ws-rule); }
-/* Both states keep a fixed width and the column clips them, so a width change never reflows titles or slides the rail nodes. */
-.ws2 .grid-history { display: flex; flex-direction: column; height: 100%; width: 256px; box-sizing: border-box; min-width: 0; transition: none; padding: 10px 12px calc(var(--fr-foot) + 8px) 16px; background: none; border: 0; box-shadow: none; }
-.ws2 .grid-history.collapsed { width: 60px; padding: 10px 0 calc(var(--fr-foot) + 8px); align-items: center; }
+/* The open list fills its column, so titles and leaders follow a drag; it never lays out narrower than the 200px minimum,
+ * and the column clips it while folding or springing back. The rail keeps a fixed width so its nodes never slide. */
+.ws2 .grid-history { display: flex; flex-direction: column; height: 100%; width: calc(100% + 1px); box-sizing: border-box; min-width: 200px; transition: none; padding: 10px 12px calc(var(--fr-foot) + 8px) 16px; background: none; border: 0; box-shadow: none; }
+.ws2 .grid-history.collapsed { width: 60px; min-width: 0; padding: 10px 0 calc(var(--fr-foot) + 8px); align-items: center; }
 /* Spine first, then nodes and rows in a sibling cascade capped at eight steps, so a long list lands promptly. */
 .ws2 .grid-history:not(.collapsed) > :is(.conversation-search-wrap, .history-new-btn) { animation: ws2-side-in var(--dur-panel) var(--ease-main) calc(var(--dur-instant) * .66) backwards; }
 .ws2 .grid-history:not(.collapsed) .history-session-list::before { transform-origin: top; animation: ws2-spine var(--dur-page) var(--ease-sg) backwards; }
