@@ -4,10 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workstation } from './Workstation';
 import type { MemoryLink } from '../memory-space/MemorySpace';
 
-const wsState = vi.hoisted(() => ({ messages: [] as unknown[] }));
+const wsState = vi.hoisted(() => ({ messages: [] as unknown[], session: 0 }));
 
 vi.mock('../hooks/useAmadeusWS', () => ({
-  getOrCreateAmadeusSessionId: () => 'session-one',
+  // A memory session is remembered as seen for the whole run, so each test is its own session.
+  getOrCreateAmadeusSessionId: () => `session-${wsState.session}`,
   useAmadeusWS: () => ({
     status: 'READY', sessionState: 'ready', messages: wsState.messages, isThinking: false, isSynthesizing: false, emotion: 'neutral',
     sendChat: vi.fn(), stopVoice: vi.fn(), cancelTurn: vi.fn(), sendDebugTts: vi.fn(), updateConfig: vi.fn(), reconnect: vi.fn(),
@@ -46,6 +47,7 @@ const animationEnd = (el: Element) => fireEvent(el, new Event('webkitAnimationEn
 describe('Workstation chat memory marks', () => {
   beforeEach(() => {
     localStorage.clear();
+    wsState.session += 1;
     wsState.messages = [
       { id: 'user_1', role: 'user', content: '记住我喜欢茶', memoryRecorded: [
         { kind: 'fact', id: 'f01', change: 'create', label: '你喜欢茶', createdAt: AT },
@@ -132,8 +134,8 @@ describe('Workstation chat memory marks', () => {
     expect(ws).not.toHaveClass('memory-space-leaving');
   });
 
-  it('the first opening in a run draws the chart; every later one, from the key or a mark, is a return visit', () => {
-    mount();
+  it('the first opening in a run draws the chart; every later one, from the key, a mark or after a re-login, is a return visit', () => {
+    const first = mount();
     const open = () => fireEvent.click(screen.getByRole('button', { name: 'MEMORY' }));
     const close = () => { fireEvent.click(screen.getByText('stub-close')); animationEnd(document.querySelector('.ws2-memory-layer')!); };
     open();
@@ -142,6 +144,11 @@ describe('Workstation chat memory marks', () => {
     fireEvent.click(screen.getByTestId('memory-mark-created'));
     expect(screen.getByTestId('memory-stub')).toHaveAttribute('data-revisit', 'true');
     close();
+    open();
+    expect(screen.getByTestId('memory-stub')).toHaveAttribute('data-revisit', 'true');
+    // Logging out and back in mounts a new workstation; the app has not restarted, so it is still a return visit.
+    first.unmount();
+    mount();
     open();
     expect(screen.getByTestId('memory-stub')).toHaveAttribute('data-revisit', 'true');
   });

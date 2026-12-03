@@ -116,8 +116,8 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   const [entering, setEntering] = useState(true);
   // v0.1.1 §3.2: the ground rises first and the chart joins 140 ms in (β 182 ms); reduced motion does not wait.
   const [chartDue, setChartDue] = useState(reducedMotion);
-  // The record a chat mark opened on: its reticle converges once, and any other selection ends that.
-  const [pulseId, setPulseId] = useState<string | null>(null);
+  // A chat mark's targets (its record's reticle, the turn's references) converge once, until they have or the reader moves on.
+  const [pulse, setPulse] = useState(Boolean(link));
   // 3D cone or SVG plate (DIRECTION 16.1): decided once per visit, then only the user, a lost context or the frame timer change it.
   const [capability, setCapability] = useState<CapabilityState>(() => {
     const probe = probeWebGL();
@@ -259,7 +259,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     if (!model || !pendingSelectRef.current.length || scopeKey !== linkScopeRef.current) return;
     const id = pendingSelectRef.current.find((candidate) => model.byId.has(candidate));
     pendingSelectRef.current = [];
-    if (id) { select({ kind: 'star', id }); setPulseId(id); }
+    if (id) { select({ kind: 'star', id }); setPulse(true); }
     // select only reads state through setters and the model.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [model, scopeKey]);
@@ -373,7 +373,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   const overview = () => { setSelection(null); setFocusTopic(null); setFramedTopic(null); };
   const select = (next: ChartSelection) => {
     setScopeMenu(false);
-    setPulseId(null);
+    setPulse(false);
     if (!next) { overview(); return; }
     if (next.kind === 'topic') { setFocusTopic(next.id); setFramedTopic(next.id); }
     else if (next.kind === 'cell') {
@@ -648,7 +648,8 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
                   reducedMotion={reducedMotion}
                   entering={entering}
                   revisit={revisit}
-                  pulse={pulseId}
+                  pulse={pulse}
+                  onPulsed={() => setPulse(false)}
                   worldline={worldline}
                   footnote={footnote}
                   marks={markedOnPlate}

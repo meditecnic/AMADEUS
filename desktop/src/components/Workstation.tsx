@@ -194,6 +194,9 @@ function buildProviderFallbackModels(provider: ProviderMetadata | undefined): Mo
   return [];
 }
 
+// Memory sessions opened in this run of the app. Kept outside the workstation, which is mounted afresh after a re-login.
+const memorySeenThisRun = new Set<string>();
+
 export const Workstation: React.FC<WorkstationProps> = ({
   worldline,
   onWorldlineChange,
@@ -243,13 +246,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
   // space, or '' for the header key. null while nothing is waiting.
   const memoryOriginRef = useRef<string | null>(null);
   // Each opening is its own visit; a session seen before in this run gets the short return entrance (v0.1.1 §3.2).
-  const memorySeenRef = useRef(new Set<string>());
   const [memoryVisit, setMemoryVisit] = useState({ n: 0, revisit: false });
   const openMemory = (origin: string, link: MemoryLink | null) => {
     memoryOriginRef.current = origin;
     setMemoryLink(link);
-    const revisit = memorySeenRef.current.has(sessionId);
-    memorySeenRef.current.add(sessionId);
+    const revisit = memorySeenThisRun.has(sessionId);
+    memorySeenThisRun.add(sessionId);
     setMemoryVisit((visit) => ({ n: visit.n + 1, revisit }));
     // One page at a time: the system page gives way to the memory page.
     setIsSettingsOpen(false);

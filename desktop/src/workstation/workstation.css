@@ -980,7 +980,8 @@
 .ws2-top { transition: opacity var(--ws-mem) var(--ease-enter), translate var(--ws-mem) var(--ease-enter), visibility 0s linear 0s; }
 .ws2.memory-space-open .ws2-top { opacity: 0; translate: 0 -8px; visibility: hidden; pointer-events: none;
   transition: opacity var(--ws-mem) var(--ease-exit), translate var(--ws-mem) var(--ease-exit), visibility 0s linear var(--ws-mem); }
-.ws2.memory-space-open { --fr-top: var(--fr-side); }
+/* Under reduced motion the frame stays where it is and only fades with the sheet (no 46px jump). */
+@media (prefers-reduced-motion: no-preference) { .ws2.memory-space-open { --fr-top: var(--fr-side); } }
 .ds-sheet > .ds-frame { transition: inset var(--ws-mem) var(--ease-enter); }
 .ds-zones :is(.left, .right) { transition: top var(--ws-mem) var(--ease-enter); }
 .ws2.memory-space-open .ds-sheet > .ds-frame { transition: inset var(--ws-mem) var(--ease-exit); }

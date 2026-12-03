@@ -126,17 +126,26 @@ describe('MemoryPlate', () => {
     expect(props.onEntered).toHaveBeenCalledTimes(1);
   });
 
-  it("converges a chat mark's reticle once the drawing is over, and drops it for any other record", () => {
+  it("converges a chat mark's reticle and reference rings once the drawing is over, and says when that has played", () => {
     vi.useFakeTimers();
-    const [linked, other] = [normal.stars[4], normal.stars[5]];
-    const { rerender, props } = plate({ reducedMotion: false, entering: true, selection: { kind: 'star', id: linked.id }, pulse: linked.id });
+    const [linked, ref] = [normal.stars[4], normal.stars[5]];
+    const { container, rerender, props } = plate({ reducedMotion: false, entering: true, selection: { kind: 'star', id: linked.id },
+      marks: [ref.id], pulse: true, onPulsed: vi.fn() });
     expect(screen.getByTestId('plate-reticle')).not.toHaveClass('is-linked');
+    expect(screen.getByTestId('plate-ref')).not.toHaveClass('is-linked');
     act(() => { vi.advanceTimersByTime(8000); });
     expect(props.onEntered).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('plate-reticle')).toHaveClass('is-linked');
-    rerender(<MemoryPlate {...props} selection={{ kind: 'star', id: other.id }} />);
-    expect(screen.getByTestId('plate-reticle')).not.toHaveClass('is-linked');
+    expect(screen.getByTestId('plate-ref')).toHaveClass('is-linked');
     vi.useRealTimers();
+    // Another animation ending inside the plate is not the convergence.
+    fireEvent(container.querySelector('.p-star')!, Object.assign(new Event('webkitAnimationEnd', { bubbles: true }), { animationName: 'm-ink' }));
+    expect(props.onPulsed).not.toHaveBeenCalled();
+    fireEvent(container.querySelector('.p-reticle .r-in')!, Object.assign(new Event('webkitAnimationEnd', { bubbles: true }), { animationName: 'p-converge' }));
+    expect(props.onPulsed).toHaveBeenCalledTimes(1);
+    rerender(<MemoryPlate {...props} pulse={false} />);
+    expect(screen.getByTestId('plate-reticle')).not.toHaveClass('is-linked');
+    expect(screen.getByTestId('plate-ref')).not.toHaveClass('is-linked');
   });
 
   it('keeps topic names and month labels of a 300-record library apart', () => {
