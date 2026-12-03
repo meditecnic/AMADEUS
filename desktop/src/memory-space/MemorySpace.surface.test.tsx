@@ -27,7 +27,7 @@ vi.mock('./cone/coneRenderer', () => ({
     const pending: Array<() => void> = [];
     const handle = {
       element: wrap, mode: '3d', pending,
-      setModel: vi.fn(), setWorldline: vi.fn(), setView: vi.fn(), resize: vi.fn(), setTier: vi.fn(), entrance: vi.fn(),
+      setModel: vi.fn(), setWorldline: vi.fn(), setView: vi.fn(), resize: vi.fn(), setTier: vi.fn(), entrance: vi.fn(), revisit: vi.fn(),
       holdPlate: vi.fn(), setSlow: vi.fn(), kick: vi.fn(), project: vi.fn(), stats: vi.fn(), frames: vi.fn(),
       toPlate: vi.fn((done: () => void) => { pending.push(done); }),
       fromPlate: vi.fn((done: () => void) => { pending.push(done); }),
@@ -183,6 +183,24 @@ describe('MemorySpace: cone and plate', () => {
     expect(handle.dispose).toHaveBeenCalledTimes(1);
   });
 
+  it('a return visit settles the cone and fades it in instead of replaying the 2.6 s drawing (v0.1.1 §3.2)', async () => {
+    serve('memory');
+    render(<MemorySpace sessionId="s" chatWorldline="steins_gate" chatIdentityMode="okabe" onClose={vi.fn()} revisit />);
+    await coneReady();
+    const { handle } = lastCone();
+    expect(handle.revisit).toHaveBeenCalledTimes(1);
+    expect(handle.entrance).not.toHaveBeenCalled();
+    expect(document.querySelector('.c3-host')).toHaveClass('is-returning');
+  });
+
+  it('the chart joins after the ground has started to rise: no model reaches the cone in the first 140 ms', async () => {
+    serve('memory');
+    const opened = performance.now();
+    mount();
+    await coneReady();
+    expect(performance.now() - opened).toBeGreaterThanOrEqual(135);
+  });
+
   it('leaving for the archive in the middle of cone -> plate lets the switch finish behind it', async () => {
     serve('memory');
     mount();
@@ -196,7 +214,9 @@ describe('MemorySpace: cone and plate', () => {
     finish(handle);
     expect(document.querySelector('[data-surface-layer="plate"]')).not.toHaveClass('is-hidden');
     await waitFor(() => expect(screen.queryByTestId('memory-cone')).toBeNull());
-    expect(handle.dispose).toHaveBeenCalledTimes(1);
+    // The cone leaves the DOM in the commit; its renderer is released in the passive-effect cleanup that React may
+    // flush a moment later, so wait for that too rather than racing it.
+    await waitFor(() => expect(handle.dispose).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByTestId('memory-tab-chart'));
     expect(document.querySelector('.memory-plate')).not.toBeNull();
     expect(screen.getByTestId('memory-display-plate')).toHaveAttribute('aria-pressed', 'true');

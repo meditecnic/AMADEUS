@@ -69,6 +69,17 @@ describe('MemorySpace opened from a chat mark', () => {
     expect(document.querySelector('[data-testid="plate-ref"] text')).toHaveTextContent('本轮参照');
   });
 
+  it('only the record the link opened on converges, and only until something else is chosen', async () => {
+    serve();
+    mount({ select: ['f12', 'f01'], mark: ['f01'], hintAt: null });
+    await screen.findByTestId('reading-her');
+    expect(screen.getByTestId('plate-reticle')).toHaveClass('is-linked');
+    fireEvent.click(document.querySelector('[data-id="f01"]')!);
+    expect(screen.getByTestId('plate-reticle')).not.toHaveClass('is-linked');
+    fireEvent.click(document.querySelector('[data-id="f12"]')!);
+    expect(screen.getByTestId('plate-reticle')).not.toHaveClass('is-linked');
+  });
+
   it('［清除］removes the reticles and the hint', async () => {
     serve();
     mount({ select: [], mark: ['f12'], hintAt: Date.now() });

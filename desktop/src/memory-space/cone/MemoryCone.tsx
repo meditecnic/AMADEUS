@@ -25,6 +25,8 @@ export type MemoryConeProps = {
   reducedMotion: boolean;
   /** The first showing of this visit: the plate draws itself and sinks into the cone. */
   entering: boolean;
+  /** A return visit: instead of the drawing, the cone fades in as the camera settles a few degrees (280 ms). */
+  revisit?: boolean;
   /** Mounted flat under the plate, waiting for `fromPlate`. */
   startFlat?: boolean;
   /** Time the frames and give way to the plate when the machine is slow (not when the user chose 3D). */
@@ -65,6 +67,7 @@ export const MemoryCone = forwardRef<ConeControls, MemoryConeProps>(function Mem
   const [hover, setHover] = useState<ConeHover>(null);
   const modelRef = useRef<ChartModel | null>(null);
   const entranceStarted = useRef(false);
+  const [returning, setReturning] = useState(false);
 
   // A rise asked for while a renderer was about to be replaced (StrictMode's replay) goes on with the new one.
   const rising = useRef<(() => void) | null>(null);
@@ -130,6 +133,7 @@ export const MemoryCone = forwardRef<ConeControls, MemoryConeProps>(function Mem
       } else if (model && props.entering && !entranceStarted.current) {
         entranceStarted.current = true;
         if (props.reducedMotion) props.onEntered();
+        else if (props.revisit) { handle.revisit(); setReturning(true); props.onEntered(); }
         else handle.entrance();
       }
     } else {
@@ -165,7 +169,7 @@ export const MemoryCone = forwardRef<ConeControls, MemoryConeProps>(function Mem
   const collapsed = Boolean(model?.collapsed);
   return (
     <div className="memory-cone" data-testid="memory-cone" role="group" aria-label="记忆光锥">
-      <div ref={hostRef} className="c3-host" />
+      <div ref={hostRef} className={`c3-host${returning ? ' is-returning' : ''}`} />
       {tip ? (
         <div className="c3-tip" data-testid={tip.testid} style={{ transform: `translate(${Math.round(tip.x + 14)}px, ${Math.round(tip.y - 46)}px)` }}>
           <p>{tip.text}</p>

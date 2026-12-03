@@ -119,6 +119,26 @@ describe('MemoryPlate', () => {
     expect(still.props.onEntered).toHaveBeenCalledTimes(1);
   });
 
+  it('a return visit fades the plate in instead of drawing it again, and has entered at once (v0.1.1 §3.2)', () => {
+    const { container, props } = plate({ reducedMotion: false, entering: true, revisit: true });
+    expect(container.querySelector('.plate')).toHaveClass('is-returning');
+    expect(container.querySelector('.plate')).not.toHaveClass('is-entering');
+    expect(props.onEntered).toHaveBeenCalledTimes(1);
+  });
+
+  it("converges a chat mark's reticle once the drawing is over, and drops it for any other record", () => {
+    vi.useFakeTimers();
+    const [linked, other] = [normal.stars[4], normal.stars[5]];
+    const { rerender, props } = plate({ reducedMotion: false, entering: true, selection: { kind: 'star', id: linked.id }, pulse: linked.id });
+    expect(screen.getByTestId('plate-reticle')).not.toHaveClass('is-linked');
+    act(() => { vi.advanceTimersByTime(8000); });
+    expect(props.onEntered).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('plate-reticle')).toHaveClass('is-linked');
+    rerender(<MemoryPlate {...props} selection={{ kind: 'star', id: other.id }} />);
+    expect(screen.getByTestId('plate-reticle')).not.toHaveClass('is-linked');
+    vi.useRealTimers();
+  });
+
   it('keeps topic names and month labels of a 300-record library apart', () => {
     const large = buildChartModel(chartFor('large'), { today: TODAY, lastOpen: null });
     const { topics, months, today } = layoutLabels(large, 1440, 832);

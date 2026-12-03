@@ -31,8 +31,8 @@ vi.mock('./SpriteAnimator', () => ({ default: () => null }));
 vi.mock('./BilingualMessage', () => ({ BilingualMessage: ({ fallbackJa }: { fallbackJa: string }) => <span>{fallbackJa}</span> }));
 vi.mock('./ForgetConversationModal', () => ({ ForgetConversationModal: () => null }));
 vi.mock('../memory-space/MemorySpace', () => ({
-  MemorySpace: ({ link, onClose }: { link?: MemoryLink | null; onClose: () => void }) => (
-    <div data-testid="memory-stub">
+  MemorySpace: ({ link, onClose, revisit }: { link?: MemoryLink | null; onClose: () => void; revisit?: boolean }) => (
+    <div data-testid="memory-stub" data-revisit={String(Boolean(revisit))}>
       <output data-testid="memory-link">{JSON.stringify(link ?? null)}</output>
       <button type="button" onClick={onClose}>stub-close</button>
     </div>
@@ -40,6 +40,8 @@ vi.mock('../memory-space/MemorySpace', () => ({
 }));
 
 const AT = '2026-10-12T08:01:22+00:00';
+// jsdom has no AnimationEvent, so React listens for the prefixed name there (browsers send 'animationend').
+const animationEnd = (el: Element) => fireEvent(el, new Event('webkitAnimationEnd', { bubbles: true }));
 
 describe('Workstation chat memory marks', () => {
   beforeEach(() => {
@@ -106,6 +108,55 @@ describe('Workstation chat memory marks', () => {
     expect(screen.getByTestId('memory-link')).toHaveTextContent('null');
     fireEvent.click(screen.getByText('stub-close'));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'MEMORY' })));
+  });
+
+  it('closing gives the page back at once and keeps the sheet up, inert, until its own exit animation ends', () => {
+    mount();
+    const ws = document.querySelector('.ws2')!;
+    fireEvent.click(screen.getByRole('button', { name: 'MEMORY' }));
+    const layer = document.querySelector('.ws2-memory-layer')!;
+    expect(ws).toHaveClass('memory-space-open');
+    expect(layer).toHaveAttribute('data-reduced-fade', 'in');
+    fireEvent.click(screen.getByText('stub-close'));
+    expect(ws).not.toHaveClass('memory-space-open');
+    expect(ws).toHaveClass('memory-space-leaving');
+    expect(document.querySelector('.ws2-top')).not.toHaveAttribute('inert');
+    expect(layer).toHaveClass('leaving');
+    expect(layer).toHaveAttribute('inert');
+    expect(layer).toHaveAttribute('data-reduced-fade', 'out');
+    // an animation inside the sheet ending is not the sheet's exit
+    animationEnd(screen.getByTestId('memory-stub'));
+    expect(screen.getByTestId('memory-stub')).toBeInTheDocument();
+    animationEnd(layer);
+    expect(screen.queryByTestId('memory-stub')).toBeNull();
+    expect(ws).not.toHaveClass('memory-space-leaving');
+  });
+
+  it('the first opening in a run draws the chart; every later one, from the key or a mark, is a return visit', () => {
+    mount();
+    const open = () => fireEvent.click(screen.getByRole('button', { name: 'MEMORY' }));
+    const close = () => { fireEvent.click(screen.getByText('stub-close')); animationEnd(document.querySelector('.ws2-memory-layer')!); };
+    open();
+    expect(screen.getByTestId('memory-stub')).toHaveAttribute('data-revisit', 'false');
+    close();
+    fireEvent.click(screen.getByTestId('memory-mark-created'));
+    expect(screen.getByTestId('memory-stub')).toHaveAttribute('data-revisit', 'true');
+    close();
+    open();
+    expect(screen.getByTestId('memory-stub')).toHaveAttribute('data-revisit', 'true');
+  });
+
+  it('reopening while the sheet is still sinking away starts a fresh visit', () => {
+    mount();
+    fireEvent.click(screen.getByRole('button', { name: 'MEMORY' }));
+    fireEvent.click(screen.getByText('stub-close'));
+    const ghost = document.querySelector('.ws2-memory-layer');
+    fireEvent.click(screen.getByTestId('memory-mark-created'));
+    const layer = document.querySelector('.ws2-memory-layer');
+    expect(layer).not.toBe(ghost);
+    expect(layer).not.toHaveClass('leaving');
+    expect(screen.getAllByTestId('memory-stub')).toHaveLength(1);
+    expect(JSON.parse(screen.getByTestId('memory-link').textContent!)).toEqual({ select: ['f01', 'f02'], mark: ['f02'], hintAt: null });
   });
 
   it('shows no reference mark while the reply is still streaming', () => {

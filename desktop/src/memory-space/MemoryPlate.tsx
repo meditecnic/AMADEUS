@@ -180,6 +180,10 @@ export type MemoryPlateProps = {
   framedTopic: string | null;
   reducedMotion: boolean;
   entering: boolean;
+  /** A return visit: the plate fades in (280 ms) instead of drawing itself. */
+  revisit?: boolean;
+  /** The record a chat mark opened on: its reticle converges once, after the entrance. */
+  pulse?: string | null;
   /** β eases 1.3 times slower. */
   worldline?: 'steins_gate' | 'beta';
   footnote?: string | null;
@@ -263,10 +267,12 @@ export function MemoryPlate(props: MemoryPlateProps) {
   const entranceMs = Math.max(260 + order.length * stagger + 900, 1150 + fresh.length * 520) + 300;
   useLayoutEffect(() => {
     if (!props.entering || !model) return undefined;
-    if (reducedMotion) { onEntered.current(); return undefined; }
+    if (reducedMotion || props.revisit) { onEntered.current(); return undefined; }
     setPlaying(true);
     const timer = window.setTimeout(() => { setPlaying(false); onEntered.current(); }, entranceMs);
     return () => window.clearTimeout(timer);
+    // revisit is fixed for the visit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.entering, model, reducedMotion, entranceMs]);
 
   const prevFocus = useRef<string | null>(focusTopic);
@@ -397,7 +403,7 @@ export function MemoryPlate(props: MemoryPlateProps) {
     <div className="memory-plate" data-testid="memory-plate">
       <svg
         ref={svgRef}
-        className={`plate${playing ? ' is-entering' : ''}${unfurl?.dir === 'out' ? ' is-unfurling' : ''}`}
+        className={`plate${playing ? ' is-entering' : ''}${props.revisit && model ? ' is-returning' : ''}${unfurl?.dir === 'out' ? ' is-unfurling' : ''}`}
         style={unfurl ? ({ '--unfurl-ms': `${Math.round(unfurl.ms)}ms` } as CSSProperties) : undefined}
         width={width}
         height={height}
@@ -507,10 +513,13 @@ export function MemoryPlate(props: MemoryPlateProps) {
             );
           })}
           {selectedStar ? (
-            <g className="p-reticle" data-testid="plate-reticle" transform={`translate(${pos.get(selectedStar.id)!.x} ${pos.get(selectedStar.id)!.y})`}>
-              <circle r={12} />
-              <circle className="r2" r={19} />
-              <path d="M0 -26v6M0 20v6M-26 0h6M20 0h6" />
+            <g className={`p-reticle${props.pulse === selectedStar.id && !playing ? ' is-linked' : ''}`} data-testid="plate-reticle"
+              transform={`translate(${pos.get(selectedStar.id)!.x} ${pos.get(selectedStar.id)!.y})`}>
+              <g className="r-in">
+                <circle r={12} />
+                <circle className="r2" r={19} />
+                <path d="M0 -26v6M0 20v6M-26 0h6M20 0h6" />
+              </g>
             </g>
           ) : null}
           {hovered ? (() => {

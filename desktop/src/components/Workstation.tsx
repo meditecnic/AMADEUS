@@ -1,6 +1,7 @@
 import { apiFetch } from '../apiBase';
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
+import { useExitPresence } from '../design-system/useExitPresence';
 import { useReducedMotion } from '../design-system/useReducedMotion';
 import { useScrollPinning } from '../hooks/useScrollPinning';
 import {
@@ -235,37 +236,38 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [menuMounted, setMenuMounted] = useState(false);
   if (isSettingsOpen && !menuMounted) setMenuMounted(true);
   const [isMemoryOpen, setIsMemoryOpen] = useState(false);
-  const [memoryClosing, setMemoryClosing] = useState(false);
   const memoryControlRef = useRef<MemorySpaceControl | null>(null);
   const [memoryLink, setMemoryLink] = useState<MemoryLink | null>(null);
-  // The chat mark that opened the memory space gets focus back once the transcript is no longer inert.
+  // Where focus goes back once the transcript and header are live again: the chat mark that opened the memory
+  // space, or '' for the header key. null while nothing is waiting.
   const memoryOriginRef = useRef<string | null>(null);
-  const openMemoryFromMark = (request: MemoryOpenRequest) => {
-    if (relocating) return;
-    memoryOriginRef.current = request.origin;
-    setMemoryLink({ select: request.select, mark: request.mark, hintAt: request.hintAt });
+  // Each opening is its own visit; a session seen before in this run gets the short return entrance (v0.1.1 §3.2).
+  const memorySeenRef = useRef(new Set<string>());
+  const [memoryVisit, setMemoryVisit] = useState({ n: 0, revisit: false });
+  const openMemory = (origin: string, link: MemoryLink | null) => {
+    memoryOriginRef.current = origin;
+    setMemoryLink(link);
+    const revisit = memorySeenRef.current.has(sessionId);
+    memorySeenRef.current.add(sessionId);
+    setMemoryVisit((visit) => ({ n: visit.n + 1, revisit }));
+    // One page at a time: the system page gives way to the memory page.
     setIsSettingsOpen(false);
     setIsMemoryOpen(true);
   };
+  const openMemoryFromMark = (request: MemoryOpenRequest) => {
+    if (relocating) return;
+    openMemory(request.origin, { select: request.select, mark: request.mark, hintAt: request.hintAt });
+  };
   useEffect(() => {
-    if (isMemoryOpen || !memoryOriginRef.current) return;
+    if (isMemoryOpen || memoryOriginRef.current === null) return;
     const origin = memoryOriginRef.current;
     memoryOriginRef.current = null;
-    const mark = document.querySelector<HTMLElement>(`[data-memory-mark="${CSS.escape(origin)}"]`);
+    const mark = origin ? document.querySelector<HTMLElement>(`[data-memory-mark="${CSS.escape(origin)}"]`) : null;
     (mark ?? document.querySelector<HTMLElement>('.ws2 button[aria-label="MEMORY"]'))?.focus({ preventScroll: true });
   }, [isMemoryOpen]);
-  const closeMemory = () => {
-    const done = () => {
-      setIsMemoryOpen(false);
-      setMemoryClosing(false);
-      if (!memoryOriginRef.current) {
-        document.querySelector<HTMLButtonElement>('.ws2 button[aria-label="MEMORY"]')?.focus({ preventScroll: true });
-      }
-    };
-    if (reducedMotion) { done(); return; }
-    setMemoryClosing(true);
-    window.setTimeout(done, 150);
-  };
+  // Closing hands the page back at once; the sheet plays its exit on top, inert, and unmounts when it ends.
+  const closeMemory = () => setIsMemoryOpen(false);
+  const memoryPresence = useExitPresence(isMemoryOpen ? memoryVisit : null, reducedMotion, { keepOnReduced: true });
   const [inputText, setInputText] = useState('');
   const inputTextRef = useRef(inputText);
   inputTextRef.current = inputText;
@@ -2868,7 +2870,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     <TipProvider>
     <div
       ref={setWsRoot}
-      className={`ws2${isHistoryCollapsed ? ' rail' : ''}${isSettingsOpen ? ' menu-open' : ''}${isMemoryOpen && !memoryClosing ? ' memory-space-open' : ''}`}
+      className={`ws2${isHistoryCollapsed ? ' rail' : ''}${isSettingsOpen ? ' menu-open' : ''}${isMemoryOpen ? ' memory-space-open' : ''}${memoryPresence.leaving ? ' memory-space-leaving' : ''}`}
       data-wl={worldline === 'beta' ? 'beta' : 'sg'}
       data-link={linkState}
       // Held under the terminal the room is drawn as it will finally look (data-hold), so every picture, filter and
@@ -2906,7 +2908,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
       {/* The header follows the page under it (U 11-09): on the conversation it carries the session list's toggle and
           the session's title; on the system page, a way back and where you are; the memory page has the whole sheet. */}
-      <header className="ws2-top" inert={(isMemoryOpen && !memoryClosing) || undefined}>
+      <header className="ws2-top" inert={isMemoryOpen || undefined}>
         {isSettingsOpen ? (
           <Tip label="回到对话（Esc）" side="bottom" align="start">
           <button type="button" className="ws2-icon-btn ws2-back" onClick={() => { closeMenu(); systemButtonRef.current?.focus({ preventScroll: true }); }} aria-label="回到对话">
@@ -2955,15 +2957,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
             disabled={!isMemoryOpen && relocating}
             onClick={() => {
               if (isMemoryOpen) {
-                if (!memoryClosing) (memoryControlRef.current?.requestClose ?? closeMemory)();
+                (memoryControlRef.current?.requestClose ?? closeMemory)();
                 return;
               }
               if (relocating) return;
-              memoryOriginRef.current = null;
-              setMemoryLink(null);
-              // One page at a time: the system page gives way to the memory page.
-              setIsSettingsOpen(false);
-              setIsMemoryOpen(true);
+              openMemory('', null);
             }}
           >
             <span className="glyph"><Engram />{isMemoryOpen ? <PencilRing seed="memory" /> : null}</span>
@@ -3780,9 +3778,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
         </PresenceToast>
       </div>
 
-      {isMemoryOpen ? (
-        // The sheet sits below the header, which stays; closing only fades the sheet.
-        <div className={`ws2-memory-layer${memoryClosing ? ' closing' : ''}`}>
+      {memoryPresence.shown ? (
+        // The sheet rises over the page as it steps back, and sinks away as the page comes forward (sheet.css).
+        <div
+          key={memoryPresence.shown.n}
+          className={`ws2-memory-layer${memoryPresence.leaving ? ' leaving' : ''}`}
+          data-reduced-fade={memoryPresence.leaving ? 'out' : 'in'}
+          inert={memoryPresence.leaving || undefined}
+          onAnimationEnd={(event) => { if (memoryPresence.leaving && event.target === event.currentTarget) memoryPresence.done(); }}
+        >
           <MemorySpace
             sessionId={sessionId}
             chatWorldline={worldline}
@@ -3790,6 +3794,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
             onClose={closeMemory}
             controlRef={memoryControlRef}
             link={memoryLink}
+            revisit={memoryPresence.shown.revisit}
           />
         </div>
       ) : null}
