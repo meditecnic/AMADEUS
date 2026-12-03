@@ -2195,12 +2195,11 @@ pub fn run() {
                 let handle = app.handle().clone();
                 window.on_window_event(move |event| {
                     if let tauri::WindowEvent::Destroyed = event {
-                        if let Some(backend) = handle.try_state::<Arc<BackendProcess>>() {
-                            backend.stop();
-                        }
-                        if handle.webview_windows().is_empty() {
-                            handle.exit(0);
-                        }
+                        // The main window is the only window: once the user has closed it, end the process here.
+                        // An exit request left to the event loop can go unnoticed when no further message
+                        // arrives, leaving desktop.exe idle with no window and the instance lock held ([463]).
+                        stop_backend_and_release_lock(&handle);
+                        std::process::exit(0);
                     }
                 });
             }

@@ -39,6 +39,7 @@ from install_smoke import (
     check_clean,
     close_windows,
     describe_close,
+    top_windows,
     command_step,
     connect_cdp,
     installer_command,
@@ -383,7 +384,7 @@ def running_app():
     return None
 
 
-def close_app(cdp, pids, log, process=None):
+def close_app(cdp, pids, log, process=None, released=False):
     tracked = set(pids)
     update_children(pids[0], tracked)
     cdp.ws.close()
@@ -395,8 +396,19 @@ def close_app(cdp, pids, log, process=None):
     except RuntimeError:
         describe_close(started, tracked | backend_pids(), pids[0],
                        [log, *sorted((Path(os.environ["LOCALAPPDATA"]) / IDENTIFIER / "logs").glob("backend-*.log"))], process)
-        raise
+        # The released app's known close defect, fixed in the candidate ([463]): with its backend and WebView2 gone,
+        # desktop.exe stays idle with no window. Only that, and only for the released app, is ended here.
+        left = tracked & process_snapshot().keys()
+        if not (released and left == {pids[0]} and not backend_pids() and not top_windows(pids[0])):
+            raise
+        subprocess.run(["taskkill.exe", "/PID", str(pids[0]), "/F"], timeout=15,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+        wait_until(lambda: pids[0] not in process_snapshot(), 15, "Released desktop survived taskkill")
+        print("RELEASED_CLOSE_DEFECT " + json.dumps({"pid": pids[0], "seconds": round(time.monotonic() - started, 3)}),
+              flush=True)
+        return False
     print("CLOSE_SECONDS " + json.dumps({"tree_clear": round(time.monotonic() - started, 3)}), flush=True)
+    return True
 
 
 def check_pointer(pointer, data, baseline, backend):
@@ -469,8 +481,8 @@ def exercise(args, evidence, result, traffic):
                         "Data move wrote the wrong pointer")
                 initial_pids = wait_until(running_app, 15, "Initial app did not have a single backend")
                 require(initial_pids[0] == initial.pid, "Initial WebView2 session attached to the wrong launch")
-                close_app(cdp, initial_pids, evidence / "desktop.log", initial)
-            require(initial.wait(timeout=15) == 0, "Old app did not close cleanly after data move")
+                closed = close_app(cdp, initial_pids, evidence / "desktop.log", initial, released=True)
+            require(initial.wait(timeout=15) == 0 or not closed, "Old app did not close cleanly after data move")
 
             old = launch()
             with closing_cdp(ready_window(debug_port, evidence, "old-after-move", old_version)) as cdp:
