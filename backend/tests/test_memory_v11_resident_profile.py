@@ -481,7 +481,7 @@ def test_render_order_pinned_first_then_created_at_then_fact_id():
 @pytest.mark.parametrize("tool_capable", [True, False])
 def test_rule_naturalizes_chinese_fact_wording(complete, tool_capable):
     assert (
-        "中国語で残った記憶は、元の語句を引用せず、自然な日本語に直して話す。"
+        "日本語以外で残った記憶は、元の語句を引用せず、自然な日本語に直して話す。"
         in resident_fact_rule(complete=complete, tool_capable=tool_capable)
     )
 

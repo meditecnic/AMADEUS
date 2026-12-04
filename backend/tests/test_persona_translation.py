@@ -32,8 +32,8 @@ def test_fewshot_preserves_the_signed_japanese_dialogues():
                 assert match and match[1] in persona_bible.emotion_tones
             texts.append(content)
 
-    # [294] signed Japanese dialogue (A1 fake timestamp removed for round 2); Markdown fences removed.
+    # [471] Chinese user turns + verbatim [294] signed Japanese assistant replies; Markdown fences removed.
     assert len(texts) == 76
     assert hashlib.sha256("\0".join(texts).encode("utf-8")).hexdigest() == (
-        "3863a1bd361ea9ac362d760cf0cd13585714e889350b52fe4820708bb233170a"
+        "2cfb288a137443eb2ea4e5c7301df6cb49070fff176b4ac3786b25b6ec5b6ded"
     )
