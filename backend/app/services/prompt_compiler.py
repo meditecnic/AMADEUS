@@ -102,7 +102,7 @@ PARTIAL_PROFILE_TOOL_SENTENCE = "相手から尋ねられたことがここに�
 PARTIAL_PROFILE_NO_TOOL_SENTENCE = "思い出せなければ、今は思い出せないと自然に伝える。"
 FACT_USE_CONTRACT = (
     persona_bible.guidance["facts"]
-    + "\n中国語で残った記憶は、元の語句を引用せず、自然な日本語に直して話す。"
+    + "\n日本語以外で残った記憶は、元の語句を引用せず、自然な日本語に直して話す。"
 )
 
 RESIDENT_MAX_FACTS = 32
@@ -122,7 +122,10 @@ DIARIES_GUIDANCE = (
 DIARY_MAX_ITEMS = 3
 SUMMARY_HEADER = "【これまでの流れ】"
 SEARCH_NOT_RUN = "【今回のネット検索：未実施】"
-REPLY_FORMAT = "先頭に [EMO:…] を1つだけ置き、本文は自然な日本語のみ"
+REPLY_FORMAT = (
+    "先頭に [EMO:…] を1つだけ置き、本文は自然な日本語のみ"
+    "（相手から言語の話題を出されない限り、入力言語には触れず内容にそのまま応じる）"
+)
 
 _OKABE_EXAMPLES = ("A1", "B1", "B2", "C1", "D2", "F2")
 _SELF_EXAMPLES = {

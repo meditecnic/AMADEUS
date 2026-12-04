@@ -50,7 +50,7 @@ import { rememberWorkstationFonts } from '../workstation/fontWarmup';
 import { ShiftTransaction } from '../workstation/shiftTransaction';
 import { ConfirmDialog } from '../workstation/ConfirmDialog';
 import { sessionDialogFallback } from '../workstation/focusHandoff';
-import { SideGrip, SIDE_WIDTH_KEY, loadSideWidth } from '../workstation/SideGrip';
+import { SideColumn, SideGrip, SIDE_WIDTH_KEY, loadSideWidth } from '../workstation/SideGrip';
 import { PresenceModal } from '../design-system/PresenceModal';
 import { PresenceToast } from '../design-system/PresenceToast';
 import { chatCheckMessage, requestChatCheck, type ChatCheckState } from '../workstation/ConnectionCheck';
@@ -673,18 +673,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     } catch {}
     return false;
   });
-  // Shrinking the window below the overlay breakpoint folds the list back into the rail instead of covering the reading column.
-  useEffect(() => {
-    let wide = window.innerWidth >= 1240;
-    const onResize = () => {
-      const nowWide = window.innerWidth >= 1240;
-      if (wide && !nowWide) setIsHistoryCollapsed(true);
-      wide = nowWide;
-    };
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-  // Below the breakpoint the open list is a drawer over the reading column: a press outside it (or the header) folds it away.
+  // Below the breakpoint the open list is a drawer over the reading column, also when the window narrows with it open
+  // (#469): a press outside it (or the header) folds it away.
   useEffect(() => {
     if (isHistoryCollapsed) return;
     const onDown = (event: PointerEvent) => {
@@ -3088,11 +3078,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
         </div>
       </header>
 
-      <nav className="ws2-side" id="ws2-side" aria-label="会话" inert={isSettingsOpen || isMemoryOpen}>
+      {/* Folding and opening the list is one short move, whatever starts it (#467). */}
+      <SideColumn collapsed={isHistoryCollapsed} reduced={reducedMotion} inert={isSettingsOpen || isMemoryOpen} list={(rail) => (
         <MotionConfig transition={wsTransition(worldline, 'base')} reducedMotion="user">
         <HistorySidebar
           conversationTurns={listedTurns}
-          isCollapsed={isHistoryCollapsed}
+          isCollapsed={rail}
           onToggle={() => setIsHistoryCollapsed((v) => !v)}
           conversations={conversations}
           activeId={pendingConversation?.conversationId ?? activeConversationId}
@@ -3124,7 +3115,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           onRetry={() => { void loadConversations().catch(() => undefined); }}
         />
         </MotionConfig>
-      </nav>
+      )} />
       <SideGrip
         root={overlayRoot}
         width={sideWidth}

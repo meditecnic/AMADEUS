@@ -269,8 +269,8 @@ def test_beta_example_shows_the_current_year_in_both_turns():
         if "十六年分" in original:
             updated = render_persona_examples("okabe", year=2027, **kwargs)
             assert "2027年" in updated and updated.count("十七年") == 2
-            assert "2026年だ" not in updated and "十六年" not in updated
-            assert "2016年だ" in render_persona_examples("okabe", year=2016, **kwargs)
+            assert "2026年了" not in updated and "十六年" not in updated
+            assert "2016年了" in render_persona_examples("okabe", year=2016, **kwargs)
             break
     else:
         pytest.fail("no conversation sampled the beta E1 example")
@@ -296,10 +296,10 @@ async def test_self_register_switches_at_six_turns_or_with_prior_history(isolate
     session = _session()
     session.history = [{"role": "user", "content": f"質問{index}"} for index in range(5)]
     initial = await compile_for_session(session, "質問4")
-    assert "はじめまして、紅莉栖。" in initial and "自然な友人の口調で話す。" not in initial
+    assert "你好，红莉栖。" in initial and "自然な友人の口調で話す。" not in initial
     session.append_message({"role": "user", "content": "質問5"})
     familiar = await compile_for_session(session, "質問5")
-    assert "はじめまして、紅莉栖。" not in familiar and "自然な友人の口調で話す。" in familiar
+    assert "你好，红莉栖。" not in familiar and "自然な友人の口調で話す。" in familiar
     assert familiar.count("<example>") == 6
 
     session.history = []

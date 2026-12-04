@@ -37,9 +37,15 @@
   --ws-serif-cjk: 'Noto Serif SC', 'Noto Serif JP', 'Source Han Serif SC', 'STSong', serif;
   --ws-serif-jp: 'Noto Serif JP', 'Noto Serif SC', 'Yu Mincho', serif;
   /* The open list's width (--ws-side-w, dragged and remembered: SideGrip) gives way so the reading column keeps 480px
-   * beside the stage, but never below the default 256px, so the default frame is the same in every window. */
+   * beside the stage, but never below the default 256px, so the default frame is the same in every window. It reaches
+   * no further than the header's second rule (--ws-side-max, kept by SideGrip, #469). */
   --ws-side-w: 256px;
-  --ws-side: min(var(--ws-side-w), max(256px, 100vw - var(--ws-stage) - 480px));
+  --ws-side-open: min(var(--ws-side-w), var(--ws-side-max, 420px), max(256px, 100vw - var(--ws-stage) - 480px));
+  --ws-side: var(--ws-side-open);
+  /* Folding and opening the list is one short move (#467): open 160 ms (β 208), fold 120 ms (β 156); reduced motion
+   * zeroes both and keeps only the list's 120 ms fade. */
+  --ws-side-in: calc(var(--dur-base) * .8);
+  --ws-side-out: var(--dur-quick);
   /* Her head starts below the header band (60px + air), so header instruments never sit on her hair or face. */
   --ws-head: 78px;
   --ws-stage: calc(min(100vh - var(--ws-head), 930px) * .5605 + 120px);
@@ -54,14 +60,20 @@
   color: var(--ws-ink);
   background: var(--ws-bg);
   font-family: var(--ws-sans);
-  transition: grid-template-columns .36s cubic-bezier(.2, .8, .2, 1), background .6s ease, color .6s ease;
+  transition: background .6s ease, color .6s ease;
 }
+/* Registered so the grip can read the opening time for a list pulled out of the rail (SideGrip). */
+@property --ws-side-in { syntax: '<time>'; inherits: true; initial-value: 0s; }
 .ws2.rail { --ws-side: 60px; }
 /* While the edge is dragged the column follows the pointer 1:1, so its width does not ease; a width the grip settles on
  * (double-click, release, keys) moves there on the move curve. */
 .ws2[data-resizing] { transition: background .6s ease, color .6s ease; user-select: none; cursor: col-resize; }
 /* Never quite 0s (reduced motion zeroes --dur-base), so the move always ends and clears data-side-easing. */
 .ws2[data-side-easing]:not([data-resizing]) { transition: grid-template-columns max(var(--dur-base), 1ms) var(--ease-move), background .6s ease, color .6s ease; }
+/* The header, Ctrl+\ and a drag past the line fold and open the list in the same move (SideColumn). A drag that pulls
+ * the list out of the rail moves the column itself. */
+.ws2:has(> .ws2-side[data-side-motion='open']):not([data-resizing]) { transition: grid-template-columns var(--ws-side-in) var(--ease-move), background .6s ease, color .6s ease; }
+.ws2:has(> .ws2-side[data-side-motion='fold']):not([data-resizing]) { transition: grid-template-columns var(--ws-side-out) var(--ease-move), background .6s ease, color .6s ease; }
 /* The grip is an 8px hit zone centred on the list's 1px right rule; the rule lights while pointed at (after 80ms, so a
  * passing pointer doesn't flash it), focused or held. */
 .ws2-side-grip { grid-column: 1; grid-row: 2; justify-self: end; position: relative; z-index: 3; width: 8px; margin-right: -3px; cursor: col-resize; touch-action: none; outline: none; }
@@ -73,22 +85,33 @@
   .ws2 { --ws-side: 60px; }
   .ws2-side-grip { display: none; }
   .ws2-top-right { gap: 12px; }
-  .ws2:not(.rail) .ws2-side {
+  /* The drawer stays up while it folds, rolling back into the rail it covers. It unrolls only when opened: a list open
+   * in a window narrowed past the breakpoint is already the drawer, and only the scrim comes in (#469). */
+  .ws2:not(.rail) .ws2-side, .ws2 .ws2-side[data-side-motion='fold'] {
     position: absolute; top: 0; bottom: 0; left: 0; width: 256px; z-index: 8;
     background: var(--ws-panel); backdrop-filter: blur(16px); box-shadow: 18px 0 40px color-mix(in srgb, var(--shadow-tone) 45%, transparent);
-    animation: ws2-drawer .34s cubic-bezier(.2, .8, .2, 1) both;
     border-right-color: var(--ws-line-2);
   }
+  .ws2 .ws2-side[data-side-motion='open'] { animation: ws2-drawer var(--ws-side-in) var(--ease-move) both; }
+  .ws2 .ws2-side[data-side-motion='fold'] { animation: ws2-drawer-out var(--ws-side-out) var(--ease-move) both; }
   /* Dims the reading column under the drawer so the two layers don't read as one page; clicks still fall through to the outside-close handler. */
-  .ws2:not(.rail)::after {
+  .ws2:not(.rail)::after, .ws2:has(> .ws2-side[data-side-motion='fold'])::after {
     content: ''; position: absolute; top: 60px; right: 0; bottom: 0; left: 256px; z-index: 7; pointer-events: none;
     background: linear-gradient(90deg, rgba(3, 3, 4, .62), rgba(3, 3, 4, .34) 60%, rgba(3, 3, 4, .22));
-    animation: ws2-scrim-in .3s ease;
+    animation: ws2-scrim-in var(--ws-side-in) ease;
   }
+  .ws2:has(> .ws2-side[data-side-motion='fold'])::after { animation: ws2-scrim-out var(--ws-side-out) ease both; }
 }
 @keyframes ws2-scrim-in { from { opacity: 0; } }
+@keyframes ws2-scrim-out { to { opacity: 0; } }
 /* The drawer unrolls from the rail it covers, so the spine at x=30 never moves. */
 @keyframes ws2-drawer { from { clip-path: inset(0 calc(100% - 60px) 0 0); box-shadow: none; } to { clip-path: inset(0 -60px 0 0); } }
+@keyframes ws2-drawer-out { from { clip-path: inset(0 -60px 0 0); } to { clip-path: inset(0 calc(100% - 60px) 0 0); box-shadow: none; } }
+@media (prefers-reduced-motion: reduce) {
+  /* The drawer's scrim fades with it: 120 ms of opacity only. */
+  .ws2:has(> .ws2-side[data-side-motion='open'])::after { animation: amadeus-fade-in var(--dur-reduced-fade) ease-out backwards !important; }
+  .ws2:has(> .ws2-side[data-side-motion='fold'])::after { animation: amadeus-fade-out var(--dur-reduced-fade) ease-out forwards !important; }
+}
 
 /* SG: the original's grey-white drafting UI — graphite, paper white, hairlines; colour is left to her and the art.
  * Cyan and pink appear only as small inlays (the approved Memory key), never as fills. */
@@ -306,6 +329,20 @@
  * and the column clips it while folding or springing back. The rail keeps a fixed width so its nodes never slide. */
 .ws2 .grid-history { display: flex; flex-direction: column; height: 100%; width: calc(100% + 1px); box-sizing: border-box; min-width: 200px; transition: none; padding: 10px 12px calc(var(--fr-foot) + 8px) 16px; background: none; border: 0; box-shadow: none; }
 .ws2 .grid-history.collapsed { width: 60px; min-width: 0; padding: 10px 0 calc(var(--fr-foot) + 8px); align-items: center; }
+/* Folding and opening (SideColumn): the list fades as one piece and, in a wide window, keeps the width it has open while
+ * the column moves over it, so the column clips it from the right and nothing in it reflows. The rail fades in once
+ * the column is down. */
+.ws2-side-pane { height: 100%; }
+.ws2-side[data-side-motion='open'] > .ws2-side-pane { animation: ws2-pane-in var(--ws-side-in) var(--ease-move) backwards; }
+.ws2-side[data-side-motion='fold'] > .ws2-side-pane { animation: ws2-pane-out var(--ws-side-out) var(--ease-exit) forwards; }
+.ws2-side[data-side-motion='rail'] > .ws2-side-pane { animation: ws2-rail-in var(--dur-quick) var(--ease-move) backwards; }
+@keyframes ws2-pane-in { from { opacity: 0; } }
+@keyframes ws2-pane-out { to { opacity: 0; } }
+@keyframes ws2-rail-in { from { opacity: 0; } }
+@media (min-width: 1240px) {
+  /* β's move overshoots its end by under a pixel: the list goes with the column past its open width rather than show a gap. */
+  .ws2 .ws2-side:is([data-side-motion='open'], [data-side-motion='fold']) .grid-history:not(.collapsed) { width: max(calc(100% + 1px), var(--ws-side-open)); }
+}
 /* Spine first, then nodes and rows in a sibling cascade capped at eight steps, so a long list lands promptly. */
 .ws2 .grid-history:not(.collapsed) > :is(.conversation-search-wrap, .history-new-btn) { animation: ws2-side-in var(--dur-panel) var(--ease-main) calc(var(--dur-instant) * .66) backwards; }
 .ws2 .grid-history:not(.collapsed) .history-session-list::before { transform-origin: top; animation: ws2-spine var(--dur-page) var(--ease-sg) backwards; }
@@ -577,8 +614,16 @@
 
 /* ---------- conversation ---------- */
 
-.ws2-talk { grid-column: 2; grid-row: 2; position: relative; z-index: 2; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 0 clamp(20px, 2.6vw, 40px) 20px; container-type: inline-size; }
+.ws2-talk { --ws-talk-pad: clamp(20px, 2.6vw, 40px); grid-column: 2; grid-row: 2; position: relative; z-index: 2; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 0 var(--ws-talk-pad) 20px; container-type: inline-size; }
 .ws2-talk > * { width: 100%; max-width: 720px; }
+/* While the list folds or opens the reading column moves as one block at the narrower of its two widths (the one beside
+ * the open list), so the conversation re-wraps once, not on every frame: on opening as the move starts, on folding
+ * as it ends. A drag resizes it live, as before. */
+@media (min-width: 1240px) {
+  .ws2:has(> .ws2-side:is([data-side-motion='open'], [data-side-motion='fold'])):not([data-resizing]) .ws2-talk > * {
+    width: min(720px, max(440px, 100vw - var(--ws-side-open) - var(--ws-stage)) - 2 * var(--ws-talk-pad));
+  }
+}
 .ws2-transcript-wrap { position: relative; flex: 1; min-height: 0; }
 /* Edge fades are an alpha mask over the real theme surface, never a painted band. Each edge feathers only
  * while content actually continues past it (seven-stop non-linear ramp), and settles to zero at the ends. */

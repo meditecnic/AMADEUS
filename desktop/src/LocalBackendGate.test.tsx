@@ -333,7 +333,7 @@ it('ignores invalid diagnostic shapes carrying token fields and expands collapse
   expect(await screen.findByRole('status')).toHaveTextContent('自动复制不可用');
 });
 
-it('T01: stays silent under 300ms, shows quiet dot at 300–499ms, fades in short copy at 500ms without switching to diagnostic sheet/INIT, and cross-fades out on ready', async () => {
+it('T01: stays silent under 300ms, shows the waiting mark at 300–499ms, fades in short copy at 500ms without switching to diagnostic sheet/INIT, and cross-fades out on ready', async () => {
   vi.useFakeTimers();
   vi.resetModules();
   let resolveBootstrap!: (res: unknown) => void;
@@ -345,7 +345,7 @@ it('T01: stays silent under 300ms, shows quiet dot at 300–499ms, fades in shor
 
   const { container } = render(<LocalBackendGate><p>业务已启动</p></LocalBackendGate>);
 
-  // < 300ms: unified dark surface only, no dot, no copy, no diagnostic sheet.
+  // < 300ms: unified dark surface only, no mark, no copy, no diagnostic sheet.
   expect(screen.getByTestId('gate-pending-silent')).toBeInTheDocument();
   expect(screen.queryByTestId('gate-pending-indicator')).toBeNull();
   expect(screen.queryByText('本地服务初始化')).toBeNull();
@@ -356,21 +356,21 @@ it('T01: stays silent under 300ms, shows quiet dot at 300–499ms, fades in shor
   expect(screen.getByTestId('gate-pending-silent')).toBeInTheDocument();
   expect(screen.queryByText('正在连接本地服务…')).toBeNull();
 
-  // 300–499ms: centered quiet dot only, still no copy text.
+  // 300–499ms: centered waiting mark only, still no copy text.
   act(() => { vi.advanceTimersByTime(1); });
   const indicatorWrap = screen.getByTestId('gate-pending-indicator');
-  const dotAt300 = indicatorWrap.querySelector('.ws2-gate-dot');
-  expect(dotAt300).not.toBeNull();
+  const markAt300 = indicatorWrap.querySelector('.ws2-gate-mark');
+  expect(markAt300).not.toBeNull();
   expect(screen.queryByText('正在连接本地服务…')).toBeNull();
   expect(container.querySelector('.ws2-recovery-sheet')).toBeNull();
 
   act(() => { vi.advanceTimersByTime(199); });
   expect(screen.queryByText('正在连接本地服务…')).toBeNull();
 
-  // >= 500ms: keeps the same centered dot in place and fades in short copy — NO diagnostic sheet or INIT stamp.
+  // >= 500ms: keeps the same centered mark in place and fades in short copy — NO diagnostic sheet or INIT stamp.
   act(() => { vi.advanceTimersByTime(1); });
   expect(screen.getByTestId('gate-pending-indicator')).toBe(indicatorWrap);
-  expect(indicatorWrap.querySelector('.ws2-gate-dot')).toBe(dotAt300);
+  expect(indicatorWrap.querySelector('.ws2-gate-mark')).toBe(markAt300);
   const copy = screen.getByText('正在连接本地服务…');
   expect(copy).toHaveClass('ws2-gate-copy');
   expect(copy).toHaveAttribute('role', 'status');

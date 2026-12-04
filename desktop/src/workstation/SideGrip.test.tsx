@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { SIDE_WIDTH_KEY, SideGrip, loadSideWidth } from './SideGrip';
+import { SIDE_WIDTH_KEY, SideColumn, SideGrip, loadSideWidth } from './SideGrip';
 
 /* The workstation root as the grip sees it: a stage whose width the list must never take. */
 function makeRoot(stageWidth: number) {
@@ -117,45 +117,108 @@ describe('SideGrip (audit #6)', () => {
     expect(tight.onWidth).toHaveBeenCalledWith(240, true);
   });
 
-  it('previews the rail past 140px, folds on release and keeps the remembered width', () => {
-    const { grip, live, onWidth, onCollapsed } = setup({ width: 300 });
+  it('stops at 200px and folds only once the pointer is over the rail, keeping the remembered width (#467)', () => {
+    const { grip, live, onWidth, onCollapsed, onResizing, rerender } = setup({ width: 300 });
     press(grip, 300);
-    move(grip, 139);
-    expect(live()).toBe('60px');
     move(grip, 150);
-    expect(live()).toBe('150px');
-    move(grip, 120);
-    expect(live()).toBe('60px');
+    expect(live()).toBe('200px');
+    // Pushed on toward the rail the edge holds still: no jump to the rail, no clipped list.
+    move(grip, 60);
+    expect(live()).toBe('200px');
     expect(onCollapsed).not.toHaveBeenCalled();
-    lift(grip, 120);
+    move(grip, 59);
     expect(onCollapsed).toHaveBeenCalledWith(true);
+    expect(onResizing).toHaveBeenLastCalledWith(false);
+    // The list folds at the width it had, so nothing in it reflows on the way.
+    expect(live()).toBe('200px');
+    rerender({ collapsed: true });
+    lift(grip, 40);
     expect(onWidth).not.toHaveBeenCalled();
+    // Opened again from the header: the remembered width, not the one the drag left.
+    rerender({ collapsed: false });
     expect(live()).toBe('300px');
   });
 
-  it('springs back to 200px when let go between 140px and 200px', () => {
+  it('settles at 200px when let go short of the fold line, with no spring', () => {
     const { grip, live, onWidth, onCollapsed } = setup();
     press(grip, 256);
-    move(grip, 160);
-    expect(live()).toBe('160px');
-    lift(grip, 160);
+    move(grip, 120);
+    lift(grip, 120);
     expect(onCollapsed).not.toHaveBeenCalled();
-    expect(onWidth).toHaveBeenCalledWith(200, true);
+    expect(onWidth).toHaveBeenCalledWith(200, false);
     expect(live()).toBe('200px');
   });
 
-  it('pulls the list out of the rail at its remembered width once a drag passes 160px', () => {
-    const { grip, live, onWidth, onCollapsed, onResizing } = setup({ width: 330, collapsed: true });
+  it('pulls the list out of the rail at the first 4px and goes on sizing it in the same drag (#467)', () => {
+    const { grip, live, onWidth, onCollapsed, onResizing, rerender } = setup({ width: 330, collapsed: true });
     press(grip, 60);
-    move(grip, 160);
+    move(grip, 64);
     expect(onCollapsed).not.toHaveBeenCalled();
-    move(grip, 161);
+    move(grip, 65);
     expect(onCollapsed).toHaveBeenCalledWith(false);
+    expect(onResizing).toHaveBeenLastCalledWith(true);
+    // Open at once at the minimum under the pointer, not at the remembered 330px.
+    expect(live()).toBe('200px');
+    rerender({ collapsed: false });
+    move(grip, 240);
+    expect(live()).toBe('240px');
+    lift(grip, 240);
     expect(onResizing).toHaveBeenLastCalledWith(false);
-    move(grip, 250);
-    lift(grip, 250);
-    expect(onWidth).not.toHaveBeenCalled();
-    expect(live()).toBe('330px');
+    expect(onWidth).toHaveBeenCalledWith(240, false);
+    expect(live()).toBe('240px');
+  });
+
+  it('catches the pointer over the opening time, then follows it 1:1', () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+    try {
+      const { root, grip, live, onWidth, rerender } = setup({ width: 330, collapsed: true });
+      root.style.setProperty('--ws-side-in', '160ms');
+      press(grip, 60);
+      move(grip, 300);
+      // Starts from the rail it was, not at the pointer.
+      expect(live()).toBe('60px');
+      rerender({ collapsed: false });
+      act(() => { vi.advanceTimersByTime(48); });
+      const mid = parseFloat(live());
+      expect(mid).toBeGreaterThan(60);
+      expect(mid).toBeLessThan(300);
+      // Moves during the catch-up retarget it.
+      move(grip, 320);
+      act(() => { vi.advanceTimersByTime(160); });
+      expect(live()).toBe('320px');
+      move(grip, 280);
+      expect(live()).toBe('280px');
+      lift(grip, 280);
+      expect(onWidth).toHaveBeenCalledWith(280, false);
+      // Let go mid catch-up, the rest eases. (The parent here keeps width at 330px, so the edge is there.)
+      onWidth.mockClear();
+      press(grip, 330);
+      move(grip, 59);
+      rerender({ collapsed: true });
+      move(grip, 300);
+      rerender({ collapsed: false });
+      lift(grip, 300);
+      expect(onWidth).toHaveBeenCalledWith(300, true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the same drag folds the list and pulls it back out', () => {
+    const { grip, live, onWidth, onCollapsed, rerender } = setup({ width: 300 });
+    press(grip, 300);
+    move(grip, 40);
+    expect(onCollapsed).toHaveBeenLastCalledWith(true);
+    rerender({ collapsed: true });
+    move(grip, 62);
+    expect(onCollapsed).toHaveBeenCalledTimes(1);
+    move(grip, 120);
+    expect(onCollapsed).toHaveBeenLastCalledWith(false);
+    rerender({ collapsed: false });
+    move(grip, 280);
+    expect(live()).toBe('280px');
+    lift(grip, 280);
+    expect(onWidth).toHaveBeenCalledWith(280, false);
   });
 
   it('a press that never moves leaves the remembered width alone', () => {
@@ -229,7 +292,7 @@ describe('SideGrip (audit #6)', () => {
     expect(live()).toBe('256px');
     press(grip, 256);
     move(grip, 100);
-    expect(live()).toBe('60px');
+    expect(live()).toBe('200px');
     fireEvent.pointerCancel(grip, { pointerId: 1 });
     expect(live()).toBe('256px');
     expect(onWidth).not.toHaveBeenCalled();
@@ -271,6 +334,18 @@ describe('SideGrip (audit #6)', () => {
     expect(covered.onCollapsed).not.toHaveBeenCalled();
   });
 
+  it('ends a drag from the rail when the list opens from elsewhere', () => {
+    const { grip, live, onWidth, onCollapsed, onResizing, rerender } = setup({ width: 330, collapsed: true });
+    press(grip, 60);
+    rerender({ collapsed: false });
+    expect(onResizing).toHaveBeenLastCalledWith(false);
+    expect(live()).toBe('330px');
+    move(grip, 250);
+    lift(grip, 250);
+    expect(onCollapsed).not.toHaveBeenCalled();
+    expect(onWidth).not.toHaveBeenCalled();
+  });
+
   it('drops a drag from the rail once the window narrows past the breakpoint, without opening the drawer', () => {
     const { grip, live, onWidth, onCollapsed, onResizing } = setup({ width: 330, collapsed: true });
     press(grip, 60);
@@ -295,5 +370,100 @@ describe('SideGrip (audit #6)', () => {
     expect(onCollapsed).not.toHaveBeenCalled();
     fireEvent.keyDown(grip, { key: 'ArrowRight' });
     expect(onWidth).toHaveBeenCalledWith(216, true);
+  });
+});
+
+// jsdom has no AnimationEvent, so React listens for the prefixed name there (browsers send 'animationend').
+function animationEnd(el: Element, animationName: string) {
+  const event = new Event('webkitAnimationEnd', { bubbles: true });
+  Object.defineProperty(event, 'animationName', { value: animationName });
+  fireEvent(el, event);
+}
+
+describe('SideColumn: folding and opening is one short move (#467)', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    delete (HTMLElement.prototype as { getAnimations?: unknown }).getAnimations;
+  });
+
+  function column({ collapsed = false, reduced = false, innerWidth = 1920 } = {}) {
+    vi.stubGlobal('innerWidth', innerWidth);
+    const view = (c: boolean) => (
+      <SideColumn collapsed={c} reduced={reduced} list={(rail) => <p>{rail ? 'rail' : 'list'}</p>} />
+    );
+    const { rerender } = render(view(collapsed));
+    const nav = screen.getByRole('navigation', { name: '会话' });
+    const pane = nav.firstElementChild as HTMLElement;
+    return { nav, pane, set: (c: boolean) => rerender(view(c)) };
+  }
+
+  it('keeps the open list in the closing column until its fade ends, then fades the rail in', () => {
+    const { nav, pane, set } = column();
+    expect(nav).not.toHaveAttribute('data-side-motion');
+    set(true);
+    expect(nav).toHaveAttribute('data-side-motion', 'fold');
+    expect(screen.getByText('list')).toBeInTheDocument();
+    expect(pane).toHaveAttribute('inert');
+    expect(pane).toHaveAttribute('data-reduced-fade', 'out');
+    expect(nav).toHaveAttribute('data-reduced-fade', 'out');
+    // A fade that was cut short does not end the fold.
+    animationEnd(pane, 'ws2-pane-in');
+    expect(nav).toHaveAttribute('data-side-motion', 'fold');
+    // Nor does a row's own animation inside it.
+    animationEnd(screen.getByText('list'), 'ws2-pane-out');
+    expect(nav).toHaveAttribute('data-side-motion', 'fold');
+    animationEnd(pane, 'ws2-pane-out');
+    expect(nav).toHaveAttribute('data-side-motion', 'rail');
+    expect(screen.getByText('rail')).toBeInTheDocument();
+    expect(pane).not.toHaveAttribute('inert');
+    expect(pane).toHaveAttribute('data-reduced-fade', 'in');
+    animationEnd(pane, 'ws2-rail-in');
+    expect(nav).not.toHaveAttribute('data-side-motion');
+    expect(pane).not.toHaveAttribute('data-reduced-fade');
+    set(false);
+    expect(nav).toHaveAttribute('data-side-motion', 'open');
+    expect(screen.getByText('list')).toBeInTheDocument();
+    expect(nav).toHaveAttribute('data-reduced-fade', 'in');
+    animationEnd(pane, 'ws2-pane-in');
+    expect(nav).not.toHaveAttribute('data-side-motion');
+  });
+
+  it('settles even if a fade never reports its end', () => {
+    vi.useFakeTimers();
+    const { nav, set } = column();
+    set(true);
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(nav).toHaveAttribute('data-side-motion', 'rail');
+    expect(screen.getByText('rail')).toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(nav).not.toHaveAttribute('data-side-motion');
+  });
+
+  it('under reduced motion a wide window goes straight to the rail; the drawer still fades away', () => {
+    const wide = column({ reduced: true });
+    wide.set(true);
+    expect(wide.nav).toHaveAttribute('data-side-motion', 'rail');
+    expect(screen.getByText('rail')).toBeInTheDocument();
+    cleanup();
+    const narrow = column({ reduced: true, innerWidth: 1180 });
+    narrow.set(true);
+    expect(narrow.nav).toHaveAttribute('data-side-motion', 'fold');
+    expect(narrow.nav).toHaveAttribute('data-reduced-fade', 'out');
+  });
+
+  it("lands the list with the column: the rows' arrival cascade is finished, the pane's own fade is not", () => {
+    const made: { animationName: string; finish: ReturnType<typeof vi.fn> }[] = [];
+    (HTMLElement.prototype as { getAnimations?: unknown }).getAnimations = vi.fn(() => {
+      made.length = 0;
+      for (const animationName of ['ws2-pane-in', 'ws2-side-in', 'ws2-node-in', 'ws2-spine']) made.push({ animationName, finish: vi.fn() });
+      return made;
+    });
+    const { set } = column({ collapsed: true });
+    set(false);
+    expect(made.map((a) => [a.animationName, a.finish.mock.calls.length])).toEqual([
+      ['ws2-pane-in', 0], ['ws2-side-in', 1], ['ws2-node-in', 1], ['ws2-spine', 1],
+    ]);
   });
 });
