@@ -160,12 +160,12 @@ describe('SideGrip (audit #6)', () => {
     // Open at once at the minimum under the pointer, not at the remembered 330px.
     expect(live()).toBe('200px');
     rerender({ collapsed: false });
-    move(grip, 250);
-    expect(live()).toBe('250px');
-    lift(grip, 250);
+    move(grip, 240);
+    expect(live()).toBe('240px');
+    lift(grip, 240);
     expect(onResizing).toHaveBeenLastCalledWith(false);
-    expect(onWidth).toHaveBeenCalledWith(250, false);
-    expect(live()).toBe('250px');
+    expect(onWidth).toHaveBeenCalledWith(240, false);
+    expect(live()).toBe('240px');
   });
 
   it('catches the pointer over the opening time, then follows it 1:1', () => {
