@@ -43,7 +43,8 @@ class NsisHookConfigAndSmokeCliTests(unittest.TestCase):
 
         hooks_entry = REPO / "desktop/src-tauri" / nsis["installerHooks"]
         hooks_impl = REPO / "desktop/src-tauri/windows/data-location.nsh"
-        for script in (hooks_entry, hooks_impl):
+        cleanup_impl = REPO / "desktop/src-tauri/windows/stale-cleanup.nsh"
+        for script in (hooks_entry, hooks_impl, cleanup_impl):
             self.assertTrue(script.is_file(), f"missing NSIS script: {script}")
             raw = script.read_bytes()
             self.assertFalse(raw.startswith(b"\xef\xbb\xbf"), f"unexpected UTF-8 BOM in {script}")
@@ -52,7 +53,23 @@ class NsisHookConfigAndSmokeCliTests(unittest.TestCase):
         impl_text = hooks_impl.read_text(encoding="utf-8")
         self.assertIn("数据储存位置", impl_text)
         self.assertIn("!macro NSIS_HOOK_PREINSTALL", impl_text)
-        self.assertIn("!macro NSIS_HOOK_POSTINSTALL", impl_text)
+        self.assertIn("!macro AMADEUS_DATA_LOCATION_POSTINSTALL", impl_text)
+        entry_text = hooks_entry.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+        def hook(name: str) -> list[str]:
+            return entry_text.split(f"!macro {name}\n", 1)[1].split("!macroend", 1)[0].split()
+
+        self.assertNotIn("NSIS_HOOK_PREINSTALL", entry_text)
+        self.assertNotIn("NSIS_HOOK_PREUNINSTALL", entry_text)
+        # Old-only files are deleted only as the very last step, once every new file is in place.
+        self.assertEqual(hook("NSIS_HOOK_POSTINSTALL"), ["!insertmacro", "AMADEUS_DATA_LOCATION_POSTINSTALL",
+                                                         "!insertmacro", "AMADEUS_STALE_FILES"])
+        self.assertEqual(hook("NSIS_HOOK_POSTUNINSTALL"), ["!insertmacro", "AMADEUS_STALE_FILES",
+                                                           "RMDir", '"$INSTDIR"'])
+        # Nothing is removed recursively, renamed or walked: only listed files and empty directories.
+        cleanup_text = cleanup_impl.read_text(encoding="utf-8")
+        for pattern in (r"(?im)^\s*RMDir\s+/r\b", r"(?im)^\s*(Rename|FindFirst|Abort)\b", r"\.onInstFailed"):
+            self.assertNotRegex(cleanup_text, pattern)
         self.assertIn("Page custom AmadeusDataDirPageCreate AmadeusDataDirPageLeave", impl_text)
 
     def test_install_smoke_default_and_custom_datadir_cli_contracts(self):
@@ -113,7 +130,7 @@ class NsisCompiledHookExecutionTests(unittest.TestCase):
         assert makensis is not None
         hooks_path = REPO / "desktop/src-tauri/windows/hooks.nsh"
         out_exe = work / "nsis-hook-harness.exe"
-        nsi_path = work / "harness.nsi"
+        nsi_path = work / "installer.nsi"  # stale-cleanup.nsh reads the script makensis compiles.
 
         # Mirrors Tauri v2 installer.nsi include order (hooks included right after StrFunc,
         # before BUNDLEID/PRODUCTNAME defines and MUI_PAGE_DIRECTORY).
@@ -131,6 +148,7 @@ ${{StrLoc}}
 
 !define PRODUCTNAME "Amadeus Test"
 !define BUNDLEID "com.amadeus.nsis.test"
+!define MAINBINARYNAME "desktop"
 
 Var PassiveMode
 Var UpdateMode
@@ -157,6 +175,9 @@ Section Install
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
   CreateDirectory "$INSTDIR"
+  ; Like a Tauri resource: listed for v0.1.0 and installed again, so it must stay.
+  CreateDirectory "$INSTDIR\\backend"
+  File /a "/oname=backend\\amadeus-backend.exe" "{nsi_path}"
   !ifmacrodef NSIS_HOOK_POSTINSTALL
     !insertmacro NSIS_HOOK_POSTINSTALL
   !endif
@@ -165,6 +186,7 @@ SectionEnd
         nsi_path.write_text(script, encoding="utf-8")
         proc = subprocess.run(
             [str(makensis), str(nsi_path)],
+            cwd=work,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -174,6 +196,30 @@ SectionEnd
         self.assertEqual(proc.returncode, 0, f"makensis failed:\n{proc.stdout}\n{proc.stderr}")
         self.assertTrue(out_exe.is_file())
         return out_exe
+
+    def test_compiled_cleanup_deletes_listed_old_files_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            install_dir = (work / "program" / "Amadeus Test").resolve()
+            exe = self._compile_harness(work, (work / "localappdata" / "com.amadeus.nsis.test").resolve(), install_dir)
+            old = install_dir / "backend/_internal/curl_cffi/_wrapper.pyd"  # Listed for v0.1.0 only.
+            kept = {install_dir / "backend/notes.txt": b"user notes\n",
+                    install_dir / "backend/_internal/user/notes.txt": b"more notes\n"}
+            outside = work / "outside"
+            outside.mkdir()
+            (outside / "sentinel.txt").write_bytes(b"outside\n")
+            for path, content in ((old, b"old\n"), *kept.items()):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+            (install_dir / "licenses").mkdir()
+            smoke.make_junction(install_dir / "licenses/user_link", outside)
+            self.assertEqual(subprocess.run([str(exe), "/S"], timeout=60).returncode, 0)
+            self.assertFalse(old.parent.exists(), "listed old file or its emptied directory was left")
+            self.assertTrue((install_dir / "backend/amadeus-backend.exe").is_file(), "deleted a file it installs")
+            self.assertEqual({path: path.read_bytes() for path in kept}, kept)
+            self.assertEqual((outside / "sentinel.txt").read_bytes(), b"outside\n")
+            self.assertTrue(os.path.lexists(install_dir / "licenses/user_link"))
+            os.rmdir(install_dir / "licenses/user_link")
 
     def test_compiled_nsis_hooks_silent_default_custom_upgrade_reset_and_rejections(self):
         with tempfile.TemporaryDirectory() as temp:

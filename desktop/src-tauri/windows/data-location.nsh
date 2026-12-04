@@ -1289,7 +1289,7 @@ Var AmadeusDataPageHintLabel
   ${EndIf}
 !macroend
 
-!macro NSIS_HOOK_POSTINSTALL
+!macro AMADEUS_DATA_LOCATION_POSTINSTALL
   Call AmadeusApplyDataLocation
 !macroend
 

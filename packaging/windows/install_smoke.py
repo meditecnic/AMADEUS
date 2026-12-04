@@ -9,7 +9,7 @@ from ctypes import wintypes
 import ipaddress
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import socket
 import subprocess
@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 from smoke_frozen import fake_service, process_snapshot, update_children, verify_listeners, write_json
 from bundle_support import digest, sanitized_build_environment
+from stale_files import released_files
 
 IDENTIFIER = "com.amadeus.desktop"
 AUDIT_GUID = "{0CCE9226-69AE-11D9-BED3-505054503030}"  # Filtering Platform Connection
@@ -455,6 +456,146 @@ def backend_pids() -> set[int]:
     return {pid for pid, (_, name) in process_snapshot().items() if name.lower() == "amadeus-backend.exe"}
 
 
+# Upgrades and uninstalls must delete every file an earlier release installed that this one does
+# not (installed-files/*.txt), and nothing else: neither files someone put next to them nor files
+# behind a junction. None of these names is in any release list.
+USER_FILES = {
+    "backend/notes.txt": b"kept through upgrade and uninstall\n",
+    "backend/_internal/user-notes/notes.txt": b"kept below a directory Amadeus installs into\n",
+    "licenses/user-notes.txt": b"kept next to the licences\n",
+}
+USER_LINKS = ("backend/_internal/user_link", "licenses/user_link")  # Junctions to a directory outside.
+SENTINEL = b"outside the installation; must survive upgrade and uninstall\n"
+UNINSTALL_TIMEOUT = 60  # uninstall.exe returns at once; its copy in %TEMP% does the work.
+
+
+def make_junction(link: Path, target: Path) -> None:
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:  # Portable logic tests only.
+        link.symlink_to(target, target_is_directory=True)
+
+
+def is_link(path: Path) -> bool:
+    return path.is_symlink() or bool(getattr(path.lstat(), "st_file_attributes", 0) & 0x400)  # REPARSE_POINT
+
+
+def tree(root: Path) -> dict[str, str]:
+    """Relative path -> "file", "dir" or "link" for everything below root; links are not entered."""
+    found, pending = {}, [root]
+    while pending:
+        try:  # The uninstaller may still be deleting.
+            children = list(pending.pop().iterdir())
+        except FileNotFoundError:
+            continue
+        for path in children:
+            try:
+                kind = "link" if is_link(path) else "dir" if path.is_dir() else "file"
+            except FileNotFoundError:
+                continue
+            found[path.relative_to(root).as_posix()] = kind
+            if kind == "dir":
+                pending.append(path)
+    return found
+
+
+def plant_old_files(install: Path) -> list[str]:
+    """Put back every listed file this installation lacks; returns them and the directories created."""
+    before = {name.casefold() for name in tree(install)}
+    old = [path for key, path in released_files().items() if key not in before]
+    if not old:  # Only user files are probed until a release drops a file.
+        print("INSTALL_STEP this installer installs every file of earlier releases; none to plant", flush=True)
+    for name in old:
+        (install / name).parent.mkdir(parents=True, exist_ok=True)
+        (install / name).write_bytes(b"left behind by an earlier release\n")
+    return old + [name for name, kind in tree(install).items() if kind == "dir" and name.casefold() not in before]
+
+
+def plant_user_files(install: Path, outside: Path) -> None:
+    listed = released_files()
+    names = [*USER_FILES, *USER_LINKS, *(f"{link}/sentinel.txt" for link in USER_LINKS)]
+    require(not [name for name in names if name.casefold() in listed], "A probe file name is in a release list")
+    for name, content in USER_FILES.items():
+        (install / name).parent.mkdir(parents=True, exist_ok=True)
+        (install / name).write_bytes(content)
+    outside.mkdir(parents=True, exist_ok=True)
+    (outside / "sentinel.txt").write_bytes(SENTINEL)
+    for name in USER_LINKS:
+        (install / name).parent.mkdir(parents=True, exist_ok=True)
+        make_junction(install / name, outside)
+
+
+def require_user_files_kept(install: Path, outside: Path, stage: str) -> None:
+    changed = [name for name, content in USER_FILES.items()
+               if not (install / name).is_file() or (install / name).read_bytes() != content]
+    require(not changed, f"{stage} changed or removed files no release installs: {changed}")
+    require(all(os.path.lexists(install / name) and is_link(install / name) for name in USER_LINKS),
+            f"{stage} removed a junction no release installs")
+    sentinel = outside / "sentinel.txt"
+    require(sentinel.is_file() and sentinel.read_bytes() == SENTINEL,
+            f"{stage} deleted a file outside the installation through a junction")
+
+
+def upgrade_over_old_files(installer: Path, install: Path, root: Path, env: dict, outside: Path,
+                           custom_data: Path | None = None) -> dict:
+    """Two upgrades, silent and as the in-app update runs it, each over files of an earlier release."""
+    plant_user_files(install, outside)
+    expected = tree(install)
+    command = installer_command(installer, custom_data)
+    result = {}
+    for label, upgrade in (("upgrade", command), ("upgrade-update", [command[0], "/S", "/UPDATE", *command[2:]])):
+        planted = plant_old_files(install)
+        result[label] = {**command_step(upgrade, label, root, env), "old_paths": len(planted)}
+        left = [name for name in planted if os.path.lexists(install / name)]
+        require(not left, f"{label} left files of earlier releases: {left[:20]}")
+        require_user_files_kept(install, outside, label)
+        require(tree(install) == expected, f"{label} changed files outside the release lists")
+        print(f"INSTALL_STEP {label} deleted {len(planted)} earlier-release paths and kept user files", flush=True)
+    return result
+
+
+def uninstall_over_old_files(install: Path, root: Path, env: dict, outside: Path) -> dict:
+    """Only the user files, junctions and their directories may stay; then the probe removes them."""
+    planted = plant_old_files(install)
+    step = {**command_step([str(install / "uninstall.exe"), "/S"], "uninstall", root, env), "old_paths": len(planted)}
+    names = [*USER_FILES, *USER_LINKS]
+    directories = {str(parent) for name in names for parent in PurePosixPath(name).parents if str(parent) != "."}
+
+    def left() -> list[str]:
+        return sorted(set(tree(install)) - set(names) - directories)
+
+    try:  # The uninstaller deletes the release lists' files last, after it has unregistered.
+        wait_until(lambda: registration() is None and not left(), UNINSTALL_TIMEOUT, "")
+    except RuntimeError:
+        raise RuntimeError(f"Uninstall left program files: {left()[:20]}") from None
+    require_user_files_kept(install, outside, "Uninstall")
+    for name in USER_LINKS:
+        os.rmdir(install / name) if os.name == "nt" else (install / name).unlink()
+    for name in USER_FILES:
+        (install / name).unlink()
+    for name in sorted(directories, key=lambda name: -name.count("/")):
+        (install / name).rmdir()
+    with contextlib.suppress(FileNotFoundError):  # The uninstaller's last RMDir may get there first.
+        install.rmdir()
+    print("INSTALL_STEP uninstall deleted every program file and kept user files and junction targets", flush=True)
+    return step
+
+
+def reinstall_and_uninstall(installer: Path, install: Path, root: Path, env: dict,
+                            custom_data: Path | None = None) -> dict:
+    """With nothing but program files, the uninstaller must remove the whole directory."""
+    step = command_step(installer_command(installer, custom_data), "reinstall", root, env)
+    entry = registration()
+    require(entry is not None and Path(entry["location"]) == install, "Reinstall did not use the same directory")
+    planted = plant_old_files(install)
+    removed = command_step([str(install / "uninstall.exe"), "/S"], "uninstall-again", root, env)
+    wait_until(lambda: not install.exists(), UNINSTALL_TIMEOUT, "Uninstall left the installation directory")
+    print("INSTALL_STEP second uninstall removed the installation directory", flush=True)
+    return {"reinstall": step, "uninstall": removed, "old_paths": len(planted)}
+
+
 def exercise(
     installer: Path,
     root: Path,
@@ -493,6 +634,8 @@ def exercise(
     require(install.is_dir() and exe.is_file() and links, "Missing installation directory, desktop.exe or Start Menu shortcut")
     result["installation"] = {"directory": str(install), "shortcuts": [str(p) for p in links]}
     print("INSTALL_STEP HKCU registration, installation and Start Menu shortcut present", flush=True)
+    outside = root / "outside-install"
+    result["stale_cleanup"] = upgrade_over_old_files(installer, install, root, env, outside, custom_data)
     with socket.socket() as reserve:
         reserve.bind(("127.0.0.1", 0))
         port = reserve.getsockname()[1]
@@ -684,9 +827,9 @@ def exercise(
     result["desktop_logs_outside_data"] = True
     retained = {p.relative_to(data).as_posix(): digest(p) for p in data.rglob("*") if p.is_file()}
     require(retained, "Default data directory was empty before uninstall")
-    result["uninstall"] = command_step([str(install / "uninstall.exe"), "/S"], "uninstall", root, env)
-    wait_until(lambda: not install.exists() and registration() is None and not any(p.exists() for p in links),
-               30, "Uninstall left installation directory, registry entry or shortcut")
+    result["uninstall"] = uninstall_over_old_files(install, root, env, outside)
+    wait_until(lambda: registration() is None and not any(p.exists() for p in links),
+               30, "Uninstall left registry entry or shortcut")
     require(not backend_pids() and not ((tracked | {p.pid for p in launches}) & process_snapshot().keys()),
             "Residual installed process after uninstall")
     require(data.is_dir(), "Uninstall removed default user data")
@@ -695,6 +838,7 @@ def exercise(
     result["data_retained"] = True
     result["data_files_retained"] = len(retained)
     print("INSTALL_STEP uninstall removed application and retained default data", flush=True)
+    result["clean_uninstall"] = reinstall_and_uninstall(installer, install, root, env, custom_data)
 
 
 def arguments(argv=None):
