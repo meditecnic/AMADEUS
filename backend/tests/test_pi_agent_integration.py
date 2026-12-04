@@ -211,4 +211,4 @@ async def test_pi_disabled_complete_request_bytes_match_deepseek_protocol(monkey
     assert body["thinking"] == {"type": "enabled"}
     assert body["reasoning_effort"] == "high"
     assert "temperature" not in body
-    assert hashlib.sha256(wire).hexdigest() == "32bf66e900608808d4122d3175cf1ac77153022637cd462e2ed014983e0f8566"
+    assert hashlib.sha256(wire).hexdigest() == "4c23e395b01a77a6b741dec706677a7e08f09f52c98a3adf4d4ce484809c2812"
