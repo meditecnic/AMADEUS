@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   FramePerf, MIN_FRAMES, NOTICES, SLOW_FRAME_MS, WARMUP_MS, WINDOW_MS,
-  applyContextLoss, applyCreateFailure, applyRetry3d, applySlow, applyUserChoice, decideSurface, isSoftwareRenderer, median, perfSampleVisible,
+  applyContextLoss, applyCreateFailure, applyReducedMotionChange, applyRetry3d, applySlow, applyUserChoice, decideSurface, isSoftwareRenderer, median, perfSampleVisible,
   type DecisionInput, type FrameSample, type Verdict,
 } from './renderCapability';
 
@@ -100,6 +100,27 @@ describe('failures while it runs', () => {
     const lost = applyContextLoss(applyContextLoss(healthy));
     expect(applyUserChoice('3d')).toMatchObject({ surface: '3d', reason: 'user', notice: null, contextLosses: 0 });
     expect(lost.surface).toBe('plate');
+  });
+
+  it('falls back healthy 3D immediately when reduced-motion turns on, keeps an explicit user pick, and re-decides when turned off', () => {
+    const redecide = () => decideSurface(input());
+    const fallen = applyReducedMotionChange(healthy, true, redecide);
+    expect(fallen).toMatchObject({ surface: 'plate', reason: 'reduced-motion', retrying: false });
+    expect(fallen.notice).toMatchObject(NOTICES['reduced-motion']);
+
+    const retrying = applyContextLoss(healthy);
+    expect(applyReducedMotionChange(retrying, true, redecide)).toMatchObject({
+      surface: 'plate', reason: 'reduced-motion', retrying: false,
+    });
+
+    const user3d = applyUserChoice('3d');
+    expect(applyReducedMotionChange(user3d, true, redecide)).toBe(user3d);
+
+    const restored = applyReducedMotionChange(fallen, false, redecide);
+    expect(restored).toMatchObject({ surface: '3d', reason: 'healthy', notice: null });
+
+    const slow = applySlow(healthy);
+    expect(applyReducedMotionChange(slow, false, redecide)).toBe(slow);
   });
 });
 

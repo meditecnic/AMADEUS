@@ -83,7 +83,7 @@ export function sanitizeDiagnosticsText(input: string): string {
   );
   // Recognizable API keys and GitHub tokens.
   out = out.replace(
-    /(^|[^A-Za-z0-9_-])(sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{10,}|(?:ghp|gho|github_pat)_[A-Za-z0-9_]{8,})/g,
+    /(^|[^A-Za-z0-9_-])(sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{10,}|AQ\.[A-Za-z0-9._-]{9,}[A-Za-z0-9_-]|(?:ghp|gho|github_pat)_[A-Za-z0-9_]{8,})/g,
     '$1[REDACTED_KEY]',
   );
   // Standalone 64-char hex local tokens.

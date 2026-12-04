@@ -183,3 +183,23 @@ def test_linked_logs_are_excluded(app_client, tmp_path, directory_link):
     except OSError:
         pytest.skip("symlinks unavailable")
     assert read_bundle(app_client.post("/api/diagnostics/bundle")).keys() == {"summary.json"}
+
+
+def test_redact_google_aq_and_aiza_fallback_keys():
+    aq_plain = "AQ." + "Ab8RN6abcdef0123456789_xyz-9876"
+    aq_dotted = "AQ." + "Ab8RN6.abcdef0123456789_xyz-9876"
+    aiza_key = "AIza" + "SyDummyKey0123456789_abcdef"
+    sample = (
+        f"failed with {aq_plain}.\n"
+        f"dotted={aq_dotted}\n"
+        f"legacy={aiza_key}\n"
+        "keep AQ. prefix note and AQ.short and fooAQ.Ab8RN6abcdef0123456789_xyz\n"
+    )
+    redacted = bundle.redact(sample, [])
+    for secret in (aq_plain, aq_dotted, aiza_key):
+        assert secret not in redacted
+    assert "failed with [REDACTED]." in redacted
+    assert "dotted=[REDACTED]" in redacted
+    assert "legacy=[REDACTED]" in redacted
+    assert "keep AQ. prefix note and AQ.short" in redacted
+    assert "fooAQ.Ab8RN6abcdef0123456789_xyz" in redacted

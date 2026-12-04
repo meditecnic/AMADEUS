@@ -402,3 +402,56 @@ it('T01: stays silent under 300ms, shows the waiting mark at 300–499ms, fades 
   });
   expect(container.querySelector('.ws2-gate-overlay')).toBeNull();
 });
+
+it('redacts Google AQ. and AIza fallback keys in sanitizeDiagnosticsText and startup diagnostics preview', async () => {
+  vi.resetModules();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  });
+
+  const aqPlain = `AQ.${'Ab8RN6abcdef0123456789_xyz-9876'}`;
+  const aqDotted = `AQ.${'Ab8RN6.abcdef0123456789_xyz'}`;
+  const aizaKey = `AIza${'SyDummyKey0123456789'}`;
+
+  const { LocalBackendGate, sanitizeDiagnosticsText } = await import('./LocalBackendGate');
+
+  const sanitized = sanitizeDiagnosticsText(
+    `failed with ${aqPlain}.\ndotted=${aqDotted} legacy=${aizaKey}\nkeep AQ. prefix, AQ.short, fooAQ.Ab8RN6abcdef0123456789`,
+  );
+  for (const secret of [aqPlain, aqDotted, aizaKey]) {
+    expect(sanitized).not.toContain(secret);
+  }
+  expect(sanitized).toContain('failed with [REDACTED_KEY].');
+  expect(sanitized).toContain('dotted=[REDACTED_KEY] legacy=[REDACTED_KEY]');
+  expect(sanitized).toContain('keep AQ. prefix, AQ.short, fooAQ.Ab8RN6abcdef0123456789');
+
+  stubTauriGateInvoke({
+    backendResults: [new Error('backend failed')],
+    diagnostics: {
+      log_dir: '%LOCALAPPDATA%\\Amadeus\\logs',
+      runtime_dir: '%LOCALAPPDATA%\\Amadeus',
+      app_version: '0.1.2',
+      platform: 'windows-x86_64',
+      startup_log_tail: `Gemini request failed for ${aqPlain}.`,
+      stderr_log_tail: `fallback key=${aqDotted}`,
+      stdout_log_tail: '',
+      last_error_summary: `rejected ${aqPlain}`,
+    },
+  });
+
+  render(<LocalBackendGate><p>业务已启动</p></LocalBackendGate>);
+  await screen.findByRole('alert');
+  fireEvent.click(screen.getByRole('button', { name: '查看诊断日志片段' }));
+  const pre = screen.getByLabelText('脱敏诊断日志预览');
+  expect(pre.textContent).not.toContain(aqPlain);
+  expect(pre.textContent).not.toContain(aqDotted);
+  expect(pre.textContent).toContain('[REDACTED_KEY]');
+
+  fireEvent.click(screen.getByRole('button', { name: '复制诊断信息' }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+  const copied = writeText.mock.calls[0][0] as string;
+  expect(copied).not.toContain(aqPlain);
+  expect(copied).not.toContain(aqDotted);
+});

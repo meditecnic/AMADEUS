@@ -632,6 +632,25 @@ fn redact_prefixed_keys_and_pairs(text: &str) -> String {
                     continue;
                 }
             }
+            if rest.starts_with("AQ.") {
+                let mut end = i + 3;
+                while end < bytes.len()
+                    && (bytes[end].is_ascii_alphanumeric()
+                        || bytes[end] == b'_'
+                        || bytes[end] == b'-'
+                        || bytes[end] == b'.')
+                {
+                    end += 1;
+                }
+                while end > i + 3 && bytes[end - 1] == b'.' {
+                    end -= 1;
+                }
+                if end - (i + 3) >= 10 {
+                    out.push_str("[REDACTED_KEY]");
+                    i = end;
+                    continue;
+                }
+            }
             for prefix in ["github_pat_", "ghp_", "gho_"] {
                 if rest.starts_with(prefix) {
                     let mut end = i + prefix.len();
@@ -2399,9 +2418,9 @@ mod tests {
                 "hdr=x-amadeus-token: amadeus-hdr-secret\n",
                 "q=https://user:s3cr3t@proxy.local:8080/v1?token=querytok123&ok=1\n",
                 "kv=api_key=super-secret password=\"pass word!\"\n",
-                "keys=sk-proj1234567890 AIzaSyDummyKey1234567890 ghp_1234567890ab gho_1234567890ab github_pat_1234567890ab\n",
+                "keys=sk-proj1234567890 AIzaSyDummyKey1234567890 AQ.Ab8RN6abcdef1234567890_x. AQ.Ab8RN6.dotted123456 ghp_1234567890ab gho_1234567890ab github_pat_1234567890ab\n",
                 "hex={hex_token}\n",
-                "safe=disk-1234567890 token_count=42 max_tokens=512\n",
+                "safe=disk-1234567890 token_count=42 max_tokens=512 AQ.short fooAQ.Ab8RN6abcdef1234567890\n",
             ),
             local = "live-local-token-xyz",
             hex_token = hex_token,
@@ -2419,6 +2438,8 @@ mod tests {
             "pass word!",
             "sk-proj1234567890",
             "AIzaSyDummyKey1234567890",
+            "AQ.Ab8RN6abcdef1234567890_x",
+            "AQ.Ab8RN6.dotted123456",
             "ghp_1234567890ab",
             "gho_1234567890ab",
             "github_pat_1234567890ab",
@@ -2429,8 +2450,9 @@ mod tests {
                 "leaked secret {forbidden:?} in {redacted}"
             );
         }
+        assert!(redacted.contains("[REDACTED_KEY]."));
         assert!(redacted.contains("disk-1234567890"));
-        assert!(redacted.contains("token_count=42 max_tokens=512"));
+        assert!(redacted.contains("token_count=42 max_tokens=512 AQ.short fooAQ.Ab8RN6abcdef1234567890"));
         assert!(redacted.contains("ok=1"));
     }
 

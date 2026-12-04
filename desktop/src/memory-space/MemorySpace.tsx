@@ -20,7 +20,7 @@ import { MemoryReading } from './MemoryReading';
 import { nextMemoryUnwind, type MemoryUnwindKind } from './memoryUnwind';
 import { createDetailsController, type DetailsCache, type DetailsOutcome, type DetailsRequest } from './readingDetails';
 import {
-  applyContextLoss, applyCreateFailure, applyRetry3d, applySlow, applyUserChoice, decideSurface, type CapabilityState, type Surface,
+  applyContextLoss, applyCreateFailure, applyReducedMotionChange, applyRetry3d, applySlow, applyUserChoice, decideSurface, type CapabilityState, type Surface,
 } from './renderCapability';
 import type { IdentityMode, MemoryChart, Worldline } from './types';
 import { probeWebGL } from './webglProbe';
@@ -118,12 +118,13 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   const [chartDue, setChartDue] = useState(reducedMotion);
   // A chat mark's targets (its record's reticle, the turn's references) converge once, until they have or the reader moves on.
   const [pulse, setPulse] = useState(Boolean(link));
-  // 3D cone or SVG plate (DIRECTION 16.1): decided once per visit, then only the user, a lost context or the frame timer change it.
-  const [capability, setCapability] = useState<CapabilityState>(() => {
+  const decideCapability = useCallback((reduced: boolean): CapabilityState => {
     const probe = probeWebGL();
     const now = Date.now();
-    return decideSurface({ choice: readChoice(), probe, reducedMotion, slowUntil: readSlowUntil(machineKey(probe.renderer), now), now });
-  });
+    return decideSurface({ choice: readChoice(), probe, reducedMotion: reduced, slowUntil: readSlowUntil(machineKey(probe.renderer), now), now });
+  }, []);
+  // 3D cone or SVG plate (DIRECTION 16.1): decided on mount and updated live when reduced motion, context loss, frame timing or the user changes it.
+  const [capability, setCapability] = useState<CapabilityState>(() => decideCapability(reducedMotion));
   const capabilityRef = useRef(capability);
   capabilityRef.current = capability;
   const surface: Surface = capability.surface;
@@ -306,6 +307,10 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     return () => window.cancelAnimationFrame(frame);
   }, [searchTick]);
 
+  useEffect(() => {
+    setCapability((current) => applyReducedMotionChange(current, reducedMotion, () => decideCapability(false)));
+  }, [reducedMotion, decideCapability]);
+
   // Switching surfaces moves only the picture: selection, focus, the open group and the reading stay as they are.
   useEffect(() => {
     const before = prevSurface.current;
@@ -319,7 +324,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
         setPlateOpaque(true);
         timers.push(window.setTimeout(() => setConeMounted(false), reducedMotion ? 0 : 260));
       };
-      if (reducedMotion || !coneRef.current) { finish(); setConeMounted(false); }
+      if (reducedMotion || !coneRef.current) { setPlateOpaque(true); setConeMounted(false); }
       else {
         setPlateOpaque(false);
         coneRef.current.toPlate(finish);
