@@ -122,7 +122,10 @@ DIARIES_GUIDANCE = (
 DIARY_MAX_ITEMS = 3
 SUMMARY_HEADER = "【これまでの流れ】"
 SEARCH_NOT_RUN = "【今回のネット検索：未実施】"
-REPLY_FORMAT = "先頭に [EMO:…] を1つだけ置き、本文は自然な日本語のみ"
+REPLY_FORMAT = (
+    "先頭に [EMO:…] を1つだけ置き、本文は自然な日本語のみ"
+    "（相手から言語の話題を出されない限り、入力言語には触れず内容にそのまま応じる）"
+)
 
 _OKABE_EXAMPLES = ("A1", "B1", "B2", "C1", "D2", "F2")
 _SELF_EXAMPLES = {
