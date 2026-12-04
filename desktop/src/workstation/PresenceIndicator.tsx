@@ -1,4 +1,5 @@
-import { f1, gearOutline } from './drafting';
+import type { CSSProperties } from 'react';
+import { f1, gearOutline, polar } from './drafting';
 
 export const PRESENCE_LABELS = {
   thinking: '思考中', speaking: '说话中', voicing: '准备语音',
@@ -68,6 +69,53 @@ export function ThinkingMark({ worldline = 'steins_gate' }: { worldline?: 'stein
       </g>
       <g transform={`translate(${GEAR_B.at[0]} ${GEAR_B.at[1]}) rotate(${MESH_B})`}>
         <g className="turn-b"><path className="gear" pathLength={1} d={WHEEL_B} /><circle r={1.5} /></g>
+      </g>
+    </svg>
+  );
+}
+
+/*
+ * The startup wait's SG mark (LocalBackendGate): the same two wheels in mesh, drawn large the way the login's plate
+ * draws its train (Blueprint.tsx): finer teeth, a rim, crossings and a hub, so at this size they read as a clock's
+ * going train rather than a settings cog. 30 and 10 teeth of one module: a turn of the wheel is three of the
+ * pinion, so the loop is seamless. Drawn in a 640 × 480 space so the 0.1 rounding of the outlines stays invisible.
+ */
+const WHEEL = { at: [268, 240], n: 30, r: 190 };
+const PINION = (() => {
+  const r = (WHEEL.r * 10) / 30;
+  const [dx, dy] = polar(WHEEL.r + r, -25);
+  return { at: [f1(WHEEL.at[0] + dx), f1(WHEEL.at[1] + dy)], n: 10, r };
+})();
+const WHEEL_TEETH = gearOutline(WHEEL.n, WHEEL.r);
+const PINION_TEETH = gearOutline(PINION.n, PINION.r);
+/* five crossings, tapering from the hub to the rim */
+const CROSSINGS = Array.from({ length: 5 }, (_, i) => {
+  const a = (i * 72 * Math.PI) / 180;
+  const at = (r: number, w: number) => `${f1(r * Math.cos(a) - w * Math.sin(a))} ${f1(r * Math.sin(a) + w * Math.cos(a))}`;
+  return `M${at(40, 11)}L${at(150, 6)}M${at(40, -11)}L${at(150, -6)}`;
+}).join('');
+/* a tooth of the wheel points at the pinion (-25°); the pinion turns a gap towards it */
+const PINION_MESH = 155 - 360 / PINION.n / 2;
+const dly = (s: string) => ({ '--d': s }) as CSSProperties;
+
+export function StartupWheels() {
+  return (
+    <svg className="ws2-gate-wheels" viewBox="0 0 640 480" aria-hidden="true">
+      <g transform={`translate(${WHEEL.at[0]} ${WHEEL.at[1]}) rotate(-25)`}>
+        <g className="turn-a">
+          <path className="teeth" pathLength={1} d={WHEEL_TEETH} />
+          <circle className="fine" pathLength={1} style={dly('.08s')} r={150} />
+          <path className="fine" pathLength={1} style={dly('.16s')} d={CROSSINGS} />
+          <circle className="fine" pathLength={1} style={dly('.2s')} r={40} />
+          <circle className="pin" r={12} />
+        </g>
+      </g>
+      <g transform={`translate(${PINION.at[0]} ${PINION.at[1]}) rotate(${PINION_MESH})`}>
+        <g className="turn-b">
+          <path className="teeth" pathLength={1} style={dly('.1s')} d={PINION_TEETH} />
+          <circle className="fine" pathLength={1} style={dly('.22s')} r={20} />
+          <circle className="pin" r={8} />
+        </g>
       </g>
     </svg>
   );
