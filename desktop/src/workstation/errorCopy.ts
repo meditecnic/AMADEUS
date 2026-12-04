@@ -3,6 +3,8 @@
  * codes themselves stay in the protocol; an unknown one falls back to the backend's own message.
  */
 
+import { sanitizeDiagnosticsText } from '../security/sanitizeDiagnostics';
+
 export type RuntimeChangeKind = 'provider' | 'model' | 'thinking';
 
 export interface RuntimeErrorContext {
@@ -47,7 +49,7 @@ export function runtimeErrorText(code: string, ctx: RuntimeErrorContext, message
     case 'runtime_update_failed':
       return `${failed}${kept}请稍后再试。`;
     default:
-      return message || null;
+      return message ? sanitizeDiagnosticsText(message) : null;
   }
 }
 
@@ -91,7 +93,8 @@ export function createErrorText(code?: string): string {
  * error`, a protocol slip) is said in words, and the original is returned as `detail` for the line's hover tip.
  */
 export function turnErrorText(message: string): { text: string; detail?: string } {
-  const upstream = /request failed with status (\d{3})/.exec(message);
+  const safe = sanitizeDiagnosticsText(message);
+  const upstream = /request failed with status (\d{3})/.exec(safe);
   if (upstream) {
     const status = Number(upstream[1]);
     const text = status === 401 || status === 403
@@ -103,8 +106,8 @@ export function turnErrorText(message: string): { text: string; detail?: string 
           : status >= 500
             ? '服务商那边暂时出错了，这一轮没有回复。请再发一次；一直这样的话，换一个模型试试。'
             : '服务商没有接受这次请求，这一轮没有回复。请再发一次；一直这样的话，到「系统 → 02 连接」测一下这个连接。';
-    return { text, detail: message };
+    return { text, detail: safe };
   }
-  if (/[\u3400-\u9fff]/.test(message) && !/^(server error|http\b)/i.test(message)) return { text: message };
-  return { text: '这一轮没有完成，请再发一次。一直这样的话，到「系统 → 02 连接」测一下当前连接。', detail: message };
+  if (/[\u3400-\u9fff]/.test(safe) && !/^(server error|http\b)/i.test(safe)) return { text: safe };
+  return { text: '这一轮没有完成，请再发一次。一直这样的话，到「系统 → 02 连接」测一下当前连接。', detail: safe };
 }

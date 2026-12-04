@@ -429,8 +429,51 @@ class ConeScene implements ConeHandle {
     const before = this.view;
     this.view = view;
     this.syncView(false);
+    if (!before.reducedMotion && view.reducedMotion) {
+      this.settleForReducedMotion();
+    }
     const moved = before.selection !== view.selection || before.focusTopic !== view.focusTopic;
     if (moved) this.aim(view.reducedMotion);
+  }
+
+  /** Settle any in-flight entrance, camera transition, spring, inertia or ribbon tween when reduced-motion turns on. */
+  private settleForReducedMotion() {
+    this.inertia = 0;
+    if (this.entranceAnim) {
+      const target = this.entranceAnim.target;
+      this.entranceAnim = null;
+      for (const key of POSE_KEYS) this.sp[key].snap(target[key]);
+      this.reveal = { struct: 2, stars: 2, world: 2, rim: 2 };
+      this.applyReveal();
+      this.svg.style.opacity = '';
+      this.lastInput = performance.now();
+      this.cb.onEntering(false);
+      this.aim(true);
+    }
+    if (this.transition) {
+      const tr = this.transition;
+      this.transition = null;
+      for (const key of POSE_KEYS) this.sp[key].snap(tr.to[key]);
+      tr.done();
+    }
+    if (this.expandAnim) {
+      const a = this.expandAnim;
+      this.expandAnim = null;
+      if (a.to === 0) {
+        this.expandG = -1;
+        this.expandT = 1;
+        this.shared.uExpand.value = -1;
+        this.shared.uExpandT.value = 1;
+      } else {
+        this.expandT = a.to;
+        this.shared.uExpandT.value = a.to;
+      }
+      this.drawnCache = null;
+    }
+    for (const key of POSE_KEYS) {
+      if (this.sp[key].moving) this.sp[key].snap(this.sp[key].g);
+    }
+    this.dirty = true;
   }
 
   /** Push selection, focus, marks and the month highlight into the uniforms and rebuild the measuring layer. */

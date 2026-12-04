@@ -269,7 +269,7 @@ export function MemoryPlate(props: MemoryPlateProps) {
   const entranceMs = Math.max(260 + order.length * stagger + 900, 1150 + fresh.length * 520) + 300;
   useLayoutEffect(() => {
     if (!props.entering || !model) return undefined;
-    if (reducedMotion || props.revisit) { onEntered.current(); return undefined; }
+    if (reducedMotion || props.revisit) { setPlaying(false); onEntered.current(); return undefined; }
     setPlaying(true);
     const timer = window.setTimeout(() => { setPlaying(false); onEntered.current(); }, entranceMs);
     return () => window.clearTimeout(timer);
@@ -288,6 +288,9 @@ export function MemoryPlate(props: MemoryPlateProps) {
     // Only a change of the open group starts a motion.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusTopic]);
+  useEffect(() => {
+    if (reducedMotion) setUnfurl(null);
+  }, [reducedMotion]);
   const unfurlGroup = unfurl ? model?.groups.find((group) => group.id === unfurl.group) ?? null : null;
   const unfurlTicks = useMemo<TickSegment[] | null>(
     () => (unfurlGroup ? groupTicks(unfurlGroup, at) : null),

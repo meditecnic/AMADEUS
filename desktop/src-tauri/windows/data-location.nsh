@@ -1171,13 +1171,13 @@ Var AmadeusDataPageHintLabel
           StrCpy $0 "$R0"
           Call AmadeusCheckNoReparseChain
           ${If} $0 != "1"
-            Abort "Refusing symlink or reparse point in LOCALAPPDATA identity directory."
+            Abort "本地配置目录包含符号链接或目录联接，已中止安装。"
           ${EndIf}
           System::Call 'kernel32::GetFileAttributesW(w "$AmadeusLocationJsonFile") i .r2'
           ${If} $2 <> -1
             IntOp $3 $2 & 0x0400
             ${If} $3 <> 0
-              Abort "Refusing symlink or reparse point on data-location.json."
+              Abort "数据位置配置文件 data-location.json 不能是符号链接或目录联接，已中止安装。"
             ${EndIf}
             Delete "$AmadeusLocationJsonFile"
           ${EndIf}
@@ -1206,7 +1206,7 @@ Var AmadeusDataPageHintLabel
       StrCpy $0 "$R0"
       Call AmadeusCheckNoReparseChain
       ${If} $0 != "1"
-        Abort "Refusing symlink or reparse point in LOCALAPPDATA identity directory."
+        Abort "本地配置目录包含符号链接或目录联接，已中止安装。"
       ${EndIf}
 
       ; Create <CustomDataDir> and verify it exists as a real non-link directory

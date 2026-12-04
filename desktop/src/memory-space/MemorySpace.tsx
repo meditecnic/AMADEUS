@@ -187,11 +187,12 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
 
   useEffect(() => {
     if (chartDue) return undefined;
+    if (reducedMotion) { setChartDue(true); return undefined; }
     const timer = window.setTimeout(() => setChartDue(true), chatWorldline === 'beta' ? 182 : 140);
     return () => window.clearTimeout(timer);
-    // Once per visit.
+    // Once per visit, or immediately if reduced motion turns on during the initial rise.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [reducedMotion]);
 
   useLayoutEffect(() => {
     const measure = () => {
@@ -315,7 +316,13 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   useEffect(() => {
     const before = prevSurface.current;
     prevSurface.current = surface;
-    if (before === surface) return undefined;
+    if (before === surface) {
+      if (reducedMotion && surface === 'plate' && coneMounted) {
+        setPlateOpaque(true);
+        setConeMounted(false);
+      }
+      return undefined;
+    }
     const timers: number[] = [];
     if (surface === 'plate') {
       // Cone up and over, flattened onto the disc (0.82 s), then the plate fades in over it (0.24 s).

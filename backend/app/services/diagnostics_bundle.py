@@ -29,6 +29,37 @@ def _credential(provider: str) -> str:
         return ""
 
 
+_PROVIDER_ENV_KEYS = (
+    "DEEPSEEK_API_KEY",
+    "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "GLM_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "OPENROUTER_API_KEY",
+    "XAI_API_KEY",
+    "GROQ_API_KEY",
+    "DASHSCOPE_API_KEY",
+    "MOONSHOT_API_KEY",
+    "SILICONFLOW_API_KEY",
+)
+
+_FALLBACK_KEY_RE = re.compile(
+    r"\b(?:"
+    r"(?:sk-|tvly-|fc-|xai-|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{8,}"
+    r"|tp-[A-Za-z0-9_-]{12,}"
+    r"|ms-[0-9a-fA-F-]{16,}"
+    r"|(?:gsk_|tgp_v1_|fw_|csk-|nvapi-|pplx-|vck_)[A-Za-z0-9_-]{16,}"
+    r"|hf_[A-Za-z0-9]{16,}"
+    r"|AIza[A-Za-z0-9_-]{20,}"
+    r"|AQ\.[A-Za-z0-9._-]{20,}"
+    r"|bce-v3/[A-Za-z0-9_-]{10,}/[0-9a-fA-F]{32,}"
+    r"|[0-9a-fA-F]{32}\.[A-Za-z0-9_-]{12,}"
+    r"|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
+    r"|[a-fA-F0-9]{64}"
+    r")\b"
+)
+
+
 def _secrets() -> list[str]:
     ids = {d.id for d in provider_registry.list_definitions()}
     try:
@@ -39,6 +70,7 @@ def _secrets() -> list[str]:
         pass
     values = [_credential(p) for p in [*ids, *SEARCH_CREDENTIAL_BY_PROVIDER.values()]]
     values += [search_service.configured_key(p) for p in SEARCH_CREDENTIAL_BY_PROVIDER]
+    values += [os.environ.get(name, "") for name in _PROVIDER_ENV_KEYS]
     values.append(local_transport.LOCAL_API_TOKEN.decode("utf-8"))
     return sorted({s for s in values if s}, key=len, reverse=True)
 
@@ -47,8 +79,8 @@ def redact(text: str, secrets: list[str]) -> str:
     for secret in secrets:
         text = text.replace(secret, "[REDACTED]")
     text = re.sub(r"(?i)\bBearer\s+[^\s\"',;]+", "Bearer [REDACTED]", text)
-    text = re.sub(r"\b(?:(?:sk-|tvly-|fc-|xai-|gh[pousr]_)[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{20,}|AQ\.[A-Za-z0-9._-]{20,}|[a-fA-F0-9]{64})\b", "[REDACTED]", text)
-    text = re.sub(r'''(?i)(["']?(?:api[_-]?key|(?:local[_-]?)?(?:api[_-]?)?token|password|passcode|authorization)["']?\s*[:=]\s*)[^\r\n]+''', r"\1[REDACTED]", text)
+    text = _FALLBACK_KEY_RE.sub("[REDACTED]", text)
+    text = re.sub(r'''(?i)(["']?(?:x-goog-api-key|x-api-key|x-amadeus-token|api[_-]?key|(?:local[_-]?)?(?:api[_-]?)?token|password|passcode|authorization)["']?\s*[:=]\s*)[^\r\n]+''', r"\1[REDACTED]", text)
     text = re.sub(r'''(?i)[a-z]:[\\/]+Users[\\/]+[^\\/\r\n"<>|]+''', "%USERPROFILE%", text)
     # URLs may contain credentials in userinfo, paths, or query parameters.
     text = re.sub(r'''https?://[^\s"'<>]+''', lambda m: _host(m[0]) or "[URL]", text)

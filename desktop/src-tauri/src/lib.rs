@@ -370,6 +370,8 @@ async fn check_update(webview: tauri::Webview) -> Result<Option<serde_json::Valu
 const SENSITIVE_KEYS: &[&str] = &[
     "amadeus_local_api_token",
     "x-amadeus-token",
+    "x-goog-api-key",
+    "x-api-key",
     "authorization",
     "client_secret",
     "refresh_token",
@@ -604,29 +606,81 @@ fn redact_prefixed_keys_and_pairs(text: &str) -> String {
         let at_ident_start =
             i == 0 || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_');
 
+        if (bytes[i] == b'?' || bytes[i] == b'&')
+            && starts_with_ascii_case_insensitive(&text[i + 1..], "key=")
+        {
+            let val_start = i + 5;
+            let mut val_end = text.len();
+            for (offset, ch) in text[val_start..].char_indices() {
+                if ch.is_whitespace()
+                    || matches!(ch, '"' | '\'' | '`' | '<' | '>' | '&' | '#' | ')' | ']' | '}')
+                {
+                    val_end = val_start + offset;
+                    break;
+                }
+            }
+            let val = &text[val_start..val_end];
+            if !val.is_empty() && !val.starts_with("[REDACTED") {
+                out.push_str(&text[i..val_start]);
+                out.push_str("[REDACTED]");
+                i = val_end;
+                continue;
+            }
+        }
+
         if at_word_start {
             let rest = &text[i..];
-            if rest.starts_with("sk-") {
+            let mut matched_prefixed_end = None;
+            for (prefix, min_len) in [
+                ("sk-", 8usize),
+                ("tvly-", 8),
+                ("fc-", 8),
+                ("xai-", 8),
+                ("AIza", 10),
+                ("tp-", 12),
+                ("tgp_v1_", 16),
+                ("gsk_", 16),
+                ("fw_", 16),
+                ("csk-", 16),
+                ("nvapi-", 16),
+                ("pplx-", 16),
+                ("vck_", 16),
+            ] {
+                if rest.starts_with(prefix) {
+                    let mut end = i + prefix.len();
+                    while end < bytes.len()
+                        && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'-')
+                    {
+                        end += 1;
+                    }
+                    if end - (i + prefix.len()) >= min_len {
+                        matched_prefixed_end = Some(end);
+                        break;
+                    }
+                }
+            }
+            if let Some(end) = matched_prefixed_end {
+                out.push_str("[REDACTED_KEY]");
+                i = end;
+                continue;
+            }
+            if rest.starts_with("ms-") {
                 let mut end = i + 3;
-                while end < bytes.len()
-                    && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'-')
-                {
+                while end < bytes.len() && (bytes[end].is_ascii_hexdigit() || bytes[end] == b'-') {
                     end += 1;
                 }
-                if end - (i + 3) >= 8 {
+                if end - (i + 3) >= 16 {
                     out.push_str("[REDACTED_KEY]");
                     i = end;
                     continue;
                 }
             }
-            if rest.starts_with("AIza") {
-                let mut end = i + 4;
-                while end < bytes.len()
-                    && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'-')
-                {
+            if rest.starts_with("hf_") {
+                let mut end = i + 3;
+                while end < bytes.len() && bytes[end].is_ascii_alphanumeric() {
                     end += 1;
                 }
-                if end - (i + 4) >= 10 {
+                if end - (i + 3) >= 16 {
                     out.push_str("[REDACTED_KEY]");
                     i = end;
                     continue;
@@ -651,17 +705,88 @@ fn redact_prefixed_keys_and_pairs(text: &str) -> String {
                     continue;
                 }
             }
-            for prefix in ["github_pat_", "ghp_", "gho_"] {
+            if rest.starts_with("bce-v3/") {
+                let mut mid = i + 7;
+                while mid < bytes.len()
+                    && (bytes[mid].is_ascii_alphanumeric() || bytes[mid] == b'_' || bytes[mid] == b'-')
+                {
+                    mid += 1;
+                }
+                if mid - (i + 7) >= 10 && mid < bytes.len() && bytes[mid] == b'/' {
+                    let mut end = mid + 1;
+                    while end < bytes.len() && bytes[end].is_ascii_hexdigit() {
+                        end += 1;
+                    }
+                    if end - (mid + 1) >= 32 {
+                        out.push_str("[REDACTED_KEY]");
+                        i = end;
+                        continue;
+                    }
+                }
+            }
+            if rest.starts_with("eyJ") {
+                let mut p1 = i + 3;
+                while p1 < bytes.len()
+                    && (bytes[p1].is_ascii_alphanumeric() || bytes[p1] == b'_' || bytes[p1] == b'-')
+                {
+                    p1 += 1;
+                }
+                if p1 - (i + 3) >= 10 && p1 < bytes.len() && bytes[p1] == b'.' {
+                    let mut p2 = p1 + 1;
+                    while p2 < bytes.len()
+                        && (bytes[p2].is_ascii_alphanumeric() || bytes[p2] == b'_' || bytes[p2] == b'-')
+                    {
+                        p2 += 1;
+                    }
+                    if p2 - (p1 + 1) >= 10 && p2 < bytes.len() && bytes[p2] == b'.' {
+                        let mut p3 = p2 + 1;
+                        while p3 < bytes.len()
+                            && (bytes[p3].is_ascii_alphanumeric() || bytes[p3] == b'_' || bytes[p3] == b'-')
+                        {
+                            p3 += 1;
+                        }
+                        if p3 - (p2 + 1) >= 10 {
+                            out.push_str("[REDACTED_KEY]");
+                            i = p3;
+                            continue;
+                        }
+                    }
+                }
+            }
+            let mut gh_end = None;
+            for prefix in ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"] {
                 if rest.starts_with(prefix) {
                     let mut end = i + prefix.len();
                     while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
                         end += 1;
                     }
                     if end - (i + prefix.len()) >= 8 {
-                        out.push_str("[REDACTED_KEY]");
-                        i = end;
-                        continue;
+                        gh_end = Some(end);
+                        break;
                     }
+                }
+            }
+            if let Some(end) = gh_end {
+                out.push_str("[REDACTED_KEY]");
+                i = end;
+                continue;
+            }
+            // Zhipu GLM / Z.AI key format: 32-hex ID + '.' + 12+ alnum/_/- secret.
+            let mut hex32 = i;
+            while hex32 < bytes.len() && hex32 - i < 32 && bytes[hex32].is_ascii_hexdigit() {
+                hex32 += 1;
+            }
+            if hex32 - i == 32 && hex32 < bytes.len() && bytes[hex32] == b'.' {
+                let mut end = hex32 + 1;
+                while end < bytes.len()
+                    && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'-')
+                {
+                    end += 1;
+                }
+                if end - (hex32 + 1) >= 12 {
+                    out.push_str("[REDACTED_KEY]");
+                    i = end;
+                    continue;
                 }
             }
         }
@@ -2416,11 +2541,13 @@ mod tests {
                 "json_auth=\"Authorization\": \"Bearer jwt-json-67890\"\n",
                 "basic=Authorization: Basic dXNlcjpwYXNz\n",
                 "hdr=x-amadeus-token: amadeus-hdr-secret\n",
-                "q=https://user:s3cr3t@proxy.local:8080/v1?token=querytok123&ok=1\n",
+                "hdr2=x-goog-api-key: goog-hdr-secret\nx-api-key: anthropic-hdr-secret\n",
+                "q=https://user:s3cr3t@proxy.local:8080/v1?token=querytok123&key=rawquerykey999&ok=1\n",
                 "kv=api_key=super-secret password=\"pass word!\"\n",
-                "keys=sk-proj1234567890 AIzaSyDummyKey1234567890 AQ.Ab8RN6abcdef1234567890_x. AQ.Ab8RN6.dotted123456 ghp_1234567890ab gho_1234567890ab github_pat_1234567890ab\n",
+                "keys=sk-proj1234567890 AIzaSyDummyKey1234567890 AQ.Ab8RN6abcdef1234567890_x. AQ.Ab8RN6.dotted123456 ghp_1234567890ab gho_1234567890ab ghu_1234567890ab github_pat_1234567890ab\n",
+                "providers=4f8a9c12e3b4567890abcdef12345678.AbCdEf0123456789 tp-mimo0123456789abcdef bce-v3/ALTAK-0123456789ab/a1b2c3d4e5f60718293a4b5c6d7e8f90 ms-12345678-90ab-cdef-1234-567890abcdef xai-grok0123456789ab gsk_0123456789abcdefABCDEF tgp_v1_0123456789abcdefABCDEF fw_0123456789abcdefABCDEF csk-0123456789abcdefABCDEF nvapi-0123456789abcdefABCDEF pplx-0123456789abcdefABCDEF hf_0123456789abcdefABCDEF vck_0123456789abcdefABCDEF tvly-dev-0123456789ab fc-0123456789abcdef eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMTIzNDUifQ.c2lnbmF0dXJlMTIzNDU2Nzg\n",
                 "hex={hex_token}\n",
-                "safe=disk-1234567890 token_count=42 max_tokens=512 AQ.short fooAQ.Ab8RN6abcdef1234567890\n",
+                "safe=disk-1234567890 token_count=42 max_tokens=512 AQ.short tp-link ms-windows-store fooAQ.Ab8RN6abcdef1234567890\n",
             ),
             local = "live-local-token-xyz",
             hex_token = hex_token,
@@ -2432,8 +2559,11 @@ mod tests {
             "jwt-json-67890",
             "dXNlcjpwYXNz",
             "amadeus-hdr-secret",
+            "goog-hdr-secret",
+            "anthropic-hdr-secret",
             "user:s3cr3t",
             "querytok123",
+            "rawquerykey999",
             "super-secret",
             "pass word!",
             "sk-proj1234567890",
@@ -2442,7 +2572,24 @@ mod tests {
             "AQ.Ab8RN6.dotted123456",
             "ghp_1234567890ab",
             "gho_1234567890ab",
+            "ghu_1234567890ab",
             "github_pat_1234567890ab",
+            "4f8a9c12e3b4567890abcdef12345678.AbCdEf0123456789",
+            "tp-mimo0123456789abcdef",
+            "bce-v3/ALTAK-0123456789ab/a1b2c3d4e5f60718293a4b5c6d7e8f90",
+            "ms-12345678-90ab-cdef-1234-567890abcdef",
+            "xai-grok0123456789ab",
+            "gsk_0123456789abcdefABCDEF",
+            "tgp_v1_0123456789abcdefABCDEF",
+            "fw_0123456789abcdefABCDEF",
+            "csk-0123456789abcdefABCDEF",
+            "nvapi-0123456789abcdefABCDEF",
+            "pplx-0123456789abcdefABCDEF",
+            "hf_0123456789abcdefABCDEF",
+            "vck_0123456789abcdefABCDEF",
+            "tvly-dev-0123456789ab",
+            "fc-0123456789abcdef",
+            "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyMTIzNDUifQ.c2lnbmF0dXJlMTIzNDU2Nzg",
             hex_token,
         ] {
             assert!(
@@ -2451,8 +2598,9 @@ mod tests {
             );
         }
         assert!(redacted.contains("[REDACTED_KEY]."));
+        assert!(redacted.contains("&key=[REDACTED]&ok=1"));
         assert!(redacted.contains("disk-1234567890"));
-        assert!(redacted.contains("token_count=42 max_tokens=512 AQ.short fooAQ.Ab8RN6abcdef1234567890"));
+        assert!(redacted.contains("token_count=42 max_tokens=512 AQ.short tp-link ms-windows-store fooAQ.Ab8RN6abcdef1234567890"));
         assert!(redacted.contains("ok=1"));
     }
 

@@ -438,4 +438,22 @@ describe('collapsed plate (step 6): keyboard', () => {
     const cursor = screen.getByTestId('plate-cell-cursor');
     expect(cursor.querySelector('path')!.getAttribute('d')).toMatch(/^M.*Z$/);
   });
+
+  it('cancels an in-flight entrance and collapsed-group unfurl immediately when reducedMotion turns on mid-animation', () => {
+    const topic = huge.groups.find((t) => t.isTopic && t.starIds.length > 20)!;
+    const onEntered = vi.fn();
+    const { container, props, rerender } = plate({ model: huge, reducedMotion: false, entering: true, onEntered });
+    expect(container.querySelector('svg.plate')).toHaveClass('is-entering');
+    expect(onEntered).not.toHaveBeenCalled();
+
+    // Start a collapsed-group unfurl animation while reducedMotion is false.
+    rerender(<MemoryPlate {...props} focusTopic={topic.id} />);
+    expect(screen.getByTestId('plate-unfurl')).toBeInTheDocument();
+
+    // System turns on reduced motion mid-flight: both entrance and unfurl stop immediately.
+    rerender(<MemoryPlate {...props} focusTopic={topic.id} reducedMotion />);
+    expect(container.querySelector('svg.plate')).not.toHaveClass('is-entering');
+    expect(onEntered).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('plate-unfurl')).toBeNull();
+  });
 });

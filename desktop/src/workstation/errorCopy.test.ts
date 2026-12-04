@@ -80,4 +80,15 @@ describe('errorCopy (B05: codes said in words)', () => {
       expect(turnErrorText(message)).toEqual({ text: '这一轮没有完成，请再发一次。一直这样的话，到「系统 → 02 连接」测一下当前连接。', detail: message });
     }
   });
+
+  it('redacts provider API keys if an unexpected backend error message ever includes one', () => {
+    const aqKey = `AQ.${'Ab8RN6abcdef0123456789_xyz'}`;
+    const glmKey = `4f8a9c12e3b4567890abcdef12345678.${'AbCdEf0123456789'}`;
+    const turn = turnErrorText(`Upstream rejected ${aqKey} with status 401`);
+    expect(turn.detail).not.toContain(aqKey);
+    expect(turn.detail).toContain('[REDACTED_KEY]');
+    const runtime = runtimeErrorText('unknown_code', ctx('provider'), `配置出错：${glmKey}`);
+    expect(runtime).not.toContain(glmKey);
+    expect(runtime).toContain('[REDACTED_KEY]');
+  });
 });

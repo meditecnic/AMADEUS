@@ -354,8 +354,12 @@ Section "CheckStrings"
   StrCpy $R1 "$(olderOrUnknownVersionInstalled)"
   StrCpy $R4 "$(unknown)"
   StrCpy $R2 "$(olderOrUnknownVersionInstalled)"
+  StrCpy $R3 "$(alreadyInstalledLong)"
+  StrCpy $R5 "$(newerVersionInstalled)"
+  StrCpy $R6 "$(uninstallApp)"
+  StrCpy $R7 "$(deleteAppData)"
   FileOpen $0 "{out_txt}" w
-  FileWriteUTF16LE $0 "$R1$\\r$\\n$R2$\\r$\\n"
+  FileWriteUTF16LE $0 "$R1$\\r$\\n$R2$\\r$\\n$R3$\\r$\\n$R5$\\r$\\n$R6$\\r$\\n$R7$\\r$\\n"
   FileClose $0
 SectionEnd
 """
@@ -375,8 +379,12 @@ SectionEnd
             self.assertEqual(
                 lines,
                 [
-                    "系统中已安装旧版 Amadeus。推荐先卸载当前版本后再进行安装。选择你想要执行的操作后点击下一步以继续。",
-                    "系统中已安装未知版本 Amadeus。推荐先卸载当前版本后再进行安装。选择你想要执行的操作后点击下一步以继续。",
+                    "系统中已安装旧版 Amadeus。推荐先卸载当前版本后再进行安装。选择要执行的操作后点击「下一步」继续。",
+                    "系统中已安装未知版本 Amadeus。推荐先卸载当前版本后再进行安装。选择要执行的操作后点击「下一步」继续。",
+                    "系统中已安装 Amadeus 0.1.2。选择要执行的操作后点击「下一步」继续。",
+                    "系统中已安装更新版本的 Amadeus。不建议降级安装旧版本；如确需安装，推荐先卸载当前版本。选择要执行的操作后点击「下一步」继续。",
+                    "卸载 Amadeus",
+                    "删除应用程序数据",
                 ],
             )
 

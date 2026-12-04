@@ -397,7 +397,7 @@ describe('MemorySpace: when the plate is used instead (DIRECTION 16.1, COPY-TABL
     expect(localStorage.getItem(CHOICE_KEY)).toBe('3d');
   });
 
-  it('keeps an explicit user 3D choice when reduced-motion turns on mid-session', async () => {
+  it('keeps an explicit user 3D choice when reduced-motion turns on mid-session and forwards reducedMotion to the cone', async () => {
     localStorage.setItem(CHOICE_KEY, '3d');
     serve('memory');
     mount();
@@ -409,5 +409,23 @@ describe('MemorySpace: when the plate is used instead (DIRECTION 16.1, COPY-TABL
     expect(document.querySelector('.memory-plate')).toBeNull();
     expect(handle.dispose).not.toHaveBeenCalled();
     expect(screen.queryByTestId('memory-fallback')).toBeNull();
+    expect(handle.setView.mock.calls.at(-1)![0].reducedMotion).toBe(true);
+  });
+
+  it('cuts an in-flight cone -> plate animation immediately if reduced-motion turns on mid-switch', async () => {
+    serve('memory');
+    mount();
+    await coneReady();
+    const { handle } = lastCone();
+
+    fireEvent.click(screen.getByTestId('memory-display-plate'));
+    expect(handle.toPlate).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-surface-layer="plate"]')).toHaveClass('is-hidden');
+    expect(screen.getByTestId('memory-cone')).toBeInTheDocument();
+
+    act(() => { h.setReduced(true); });
+    await waitFor(() => expect(screen.queryByTestId('memory-cone')).toBeNull());
+    expect(document.querySelector('[data-surface-layer="plate"]')).not.toHaveClass('is-hidden');
+    expect(handle.dispose).toHaveBeenCalledTimes(1);
   });
 });
