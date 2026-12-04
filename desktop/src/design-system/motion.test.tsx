@@ -424,7 +424,8 @@ describe('PresenceModal / PresencePopover / PresenceToast', () => {
     expect(appCss).toMatch(/\.app-probe-copy\s*\{[^}]*position:\s*absolute[^}]*animation:\s*amadeus-fade-in/);
     expect(appCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.app-probe-dot\s*\{[^}]*animation:\s*none/);
 
-    expect(gateCss).toMatch(/\.ws2-gate-dot\s*\{[^}]*animation:\s*amadeus-wait-breathe\s+[\d.]+s\s+var\(--ease-move\)\s+infinite/);
+    // The gate waits with the product's own mark (StartupWheels / ThinkingMark), still under reduced motion.
+    expect(gateCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.ws2-gate-wheels \*\s*\{[^}]*animation:\s*none/);
     expect(gateCss).toMatch(/\.ws2-gate-copy\s*\{[^}]*position:\s*absolute[^}]*animation:\s*amadeus-fade-in/);
     expect(gateCss).not.toContain('ws2-gate-pulse');
     expect(gateCss).not.toContain('ease-in-out');

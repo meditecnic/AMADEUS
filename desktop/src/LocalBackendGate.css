@@ -6,7 +6,9 @@
   background: var(--surface-0, #0a0b0d);
 }
 
-.ws2-gate-overlay {
+/* The wait covers the window and, once connected, stays over the app for its exit. Doubled so .ws2 (workstation.css,
+   loaded later) cannot make it relative, which put the exit below the window and turned it into a hard cut. */
+.ws2.ws2-gate-overlay {
   position: fixed;
   inset: 0;
   z-index: 9999;
@@ -14,7 +16,17 @@
 
 .ws2-gate-overlay.leaving {
   pointer-events: none;
-  animation: amadeus-fade-out var(--dur-quick) var(--ease-exit) forwards;
+  animation: amadeus-fade-out var(--dur-panel) var(--ease-exit) forwards;
+}
+
+.ws2-gate-paper {
+  opacity: 0;
+}
+
+/* The paper comes up evenly, not in one step, while the mark draws itself in. */
+.ws2-gate-paper.is-up {
+  opacity: 1;
+  animation: amadeus-fade-in var(--dur-page) linear backwards;
 }
 
 .ws2-gate-indicator-wrap {
@@ -35,6 +47,85 @@
   width: 100%;
 }
 
+.ws2-gate-mark {
+  display: block;
+}
+
+/* β: the log's thinking mark itself (PresenceIndicator.tsx) at 4.5 times its size, its lines thinned by as much so
+   the orbit stays a hairline and the tracer a pen's width. */
+.ws2-gate-mark .ws2-thinking-mark {
+  width: 144px;
+  height: 108px;
+}
+
+.ws2-gate-mark .ws2-thinking-mark .orbit {
+  stroke-width: .24;
+}
+
+.ws2-gate-mark .ws2-thinking-mark .tracer {
+  stroke-width: .6;
+}
+
+/* SG (StartupWheels, 640 × 480 units, 4.44 to the pixel): the outlines in ink, the rim, crossings and hubs a step
+   lighter. Drawn in as the thinking mark is, then turning at its rate: the wheel once in 9 s, the pinion three times. */
+.ws2-gate-wheels {
+  display: block;
+  width: 144px;
+  height: 108px;
+  overflow: visible;
+  color: rgba(241, 240, 235, .82);
+}
+
+.ws2-gate-wheels :is(.teeth, .fine) {
+  fill: none;
+  stroke: currentColor;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: ws2-mark-draw .7s cubic-bezier(.3, .6, .2, 1) var(--d, 0s) forwards;
+}
+
+.ws2-gate-wheels .teeth {
+  stroke-width: 5;
+}
+
+.ws2-gate-wheels .fine {
+  stroke-width: 4.4;
+  opacity: .55;
+}
+
+.ws2-gate-wheels .pin {
+  fill: currentColor;
+}
+
+.ws2-gate-wheels .turn-a {
+  animation: ws2-gear-a 9s linear infinite;
+}
+
+.ws2-gate-wheels .turn-b {
+  animation: ws2-gate-pinion 9s linear infinite;
+}
+
+@keyframes ws2-gate-pinion {
+  to { transform: rotate(-1080deg); }
+}
+
+/* Reduced motion: the finished drawing, still. The exit keeps its 120 ms fade but holds 180 ms first: the login opens
+   about 100 ms after the connection (mock) and fades in over 120 ms, so it is nearly in under the paper before the
+   paper goes, and the ground never dips to black. */
+@media (prefers-reduced-motion: reduce) {
+  .ws2.ws2-gate-overlay.leaving {
+    animation-delay: calc(var(--dur-reduced-fade) * 1.5) !important;
+  }
+
+  .ws2-gate-wheels * {
+    animation: none !important;
+  }
+
+  .ws2-gate-wheels :is(.teeth, .fine) {
+    stroke-dashoffset: 0;
+  }
+}
+
 .ws2-gate-sheet {
   max-width: 760px;
 }
@@ -43,25 +134,16 @@
   font-weight: 400;
 }
 
-.ws2-gate-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: var(--ws-accent, #7cd9d0);
-  animation: amadeus-wait-breathe 1.6s var(--ease-move) infinite;
-}
-
 .ws2-gate-copy {
   position: absolute;
-  top: calc(100% + 14px);
+  top: calc(100% + 22px);
   left: 0;
   right: 0;
   margin: 0;
   text-align: center;
   white-space: nowrap;
   font-size: 13px;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.12em;
   color: var(--ws-ink-2, #b8b2a8);
   animation: amadeus-fade-in var(--dur-base) var(--ease-enter) backwards;
 }
@@ -180,12 +262,4 @@
   margin: 4px 0 0;
   font-size: 12px;
   color: var(--ws-ink-3, #8f8a82);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ws2-gate-dot {
-    animation: none;
-    opacity: 0.78;
-    transform: none;
-  }
 }

@@ -6,6 +6,7 @@ import { useExitPresence } from './design-system/useExitPresence';
 import { useReducedMotion } from './design-system/useReducedMotion';
 import './LocalBackendGate.css';
 import { Atmosphere } from './workstation/Atmosphere';
+import { StartupWheels, ThinkingMark } from './workstation/PresenceIndicator';
 import { Stamp } from './workstation/Stamp';
 import { ISSUES_URL, openExternal } from './workstation/shell';
 
@@ -350,6 +351,18 @@ async function copyTextSafely(text: string): Promise<boolean> {
   }
 }
 
+/** The worldline the app last ran on (App keeps it under this key), so the wait is drawn in its colours. */
+function storedWorldline(): 'sg' | 'beta' {
+  try {
+    return localStorage.getItem('amadeus_pc_worldline') === 'beta' ? 'beta' : 'sg';
+  } catch {
+    return 'sg';
+  }
+}
+
+/** The wait's exit (--dur-panel, β × 1.3; reduced motion: a beat, then the 120 ms fade) outlasts the default bounds. */
+const WAIT_EXIT_FALLBACK_MS = 600;
+
 function hasTauriInternals(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }
@@ -374,12 +387,14 @@ export function LocalBackendGate({ children }: { children: ReactNode }) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [feedback, setFeedback] = useState('');
+  const [worldline] = useState(storedWorldline);
   const reducedMotion = useReducedMotion();
   const pendingLoading = useDelayedLoading(status === 'pending');
   const visiblePendingStage =
     status === 'pending' && pendingLoading.showIndicator ? pendingLoading.stage : null;
   const pendingOverlay = useExitPresence(visiblePendingStage, reducedMotion, {
     keepOnReduced: true,
+    fallbackMs: WAIT_EXIT_FALLBACK_MS,
   });
 
   useEffect(() => {
@@ -409,71 +424,66 @@ export function LocalBackendGate({ children }: { children: ReactNode }) {
     };
   }, [attempt]);
 
-  const renderPendingContent = (stage: 'indicator' | 'copy', leaving = false) => (
-    <div
-      className="ws2-gate-indicator-wrap"
-      data-testid={leaving ? undefined : 'gate-pending-indicator'}
-      data-reduced-fade={leaving ? undefined : 'in'}
-    >
-      <div className="ws2-gate-indicator">
-        <span className="ws2-gate-dot" aria-hidden="true" />
-        {stage === 'copy' ? (
-          <p
-            className="ws2-gate-copy"
-            role={leaving ? undefined : 'status'}
-            data-reduced-fade={leaving ? undefined : 'in'}
-          >
-            正在连接本地服务…
-          </p>
-        ) : null}
-      </div>
-    </div>
-  );
-
-  if (status === 'ready') {
+  if (status !== 'error') {
+    // One layer from the first wait to the end of its exit: once connected it stays where it is and fades over the
+    // app, so the mark keeps turning through the handover instead of being drawn again.
+    const leaving = status === 'ready' && pendingOverlay.leaving;
+    const stage = leaving ? pendingOverlay.shown : visiblePendingStage;
     return (
       <>
-        {children}
-        {pendingOverlay.shown && pendingOverlay.leaving ? (
+        {status === 'ready' ? children : null}
+        {status === 'pending' || leaving ? (
           <div
-            className="ws2 ws2-recovery ws2-gate ws2-gate-silent ws2-gate-overlay leaving"
-            data-wl="sg"
-            data-presence="leaving"
-            data-reduced-fade="out"
-            inert
-            aria-hidden="true"
+            className={`ws2 ws2-recovery ws2-gate ws2-gate-silent ws2-gate-overlay${leaving ? ' leaving' : ''}`}
+            data-wl={worldline}
+            data-loading-stage={leaving ? undefined : pendingLoading.stage}
+            data-testid={stage ? undefined : 'gate-pending-silent'}
+            data-presence={leaving ? 'leaving' : undefined}
+            data-reduced-fade={leaving ? 'out' : undefined}
+            inert={leaving}
+            aria-hidden={leaving ? 'true' : undefined}
             onAnimationEnd={(e) => {
-              if (e.target === e.currentTarget && e.animationName === 'amadeus-fade-out') {
+              if (leaving && e.target === e.currentTarget && e.animationName === 'amadeus-fade-out') {
                 pendingOverlay.done();
               }
             }}
           >
-            {renderPendingContent(pendingOverlay.shown as 'indicator' | 'copy', true)}
+            {/* The login's own paper (SalieriLogin.css), so the handover changes only what is drawn on it. Laid unseen
+                from the first frame, so its texture has loaded by the time it is shown. */}
+            <div
+              className={`sl-backdrop ws2-gate-paper${stage ? ' is-up' : ''}`}
+              data-reduced-fade={stage ? 'in' : undefined}
+              aria-hidden="true"
+            >
+              <div className="sl-grid" />
+              <div className="sl-texture has-image" />
+              <div className="sl-vignette" />
+            </div>
+            {stage ? (
+              <div
+                className="ws2-gate-indicator-wrap"
+                data-testid={leaving ? undefined : 'gate-pending-indicator'}
+                data-reduced-fade="in"
+              >
+                <div className="ws2-gate-indicator">
+                  <span className="ws2-gate-mark" aria-hidden="true">
+                    {worldline === 'beta' ? <ThinkingMark worldline="beta" /> : <StartupWheels />}
+                  </span>
+                  {stage === 'copy' ? (
+                    <p
+                      className="ws2-gate-copy"
+                      role={leaving ? undefined : 'status'}
+                      data-reduced-fade="in"
+                    >
+                      正在连接本地服务…
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </>
-    );
-  }
-
-  if (status === 'pending') {
-    if (!pendingLoading.showIndicator) {
-      return (
-        <div
-          className="ws2 ws2-recovery ws2-gate ws2-gate-silent"
-          data-wl="sg"
-          data-loading-stage={pendingLoading.stage}
-          data-testid="gate-pending-silent"
-        />
-      );
-    }
-    return (
-      <div
-        className="ws2 ws2-recovery ws2-gate ws2-gate-silent"
-        data-wl="sg"
-        data-loading-stage={pendingLoading.stage}
-      >
-        {renderPendingContent(pendingLoading.showCopy ? 'copy' : 'indicator')}
-      </div>
     );
   }
 
