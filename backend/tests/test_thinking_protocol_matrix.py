@@ -39,6 +39,9 @@ GEMINI = ("gemini_thinking_level", ("minimal", "low", "medium", "high"), "medium
     "none": "minimal", "disabled": "minimal", "xhigh": "high", "max": "high",
 })
 LOWEST_ALIASES = {"none": "low", "minimal": "low", "disabled": "low"}
+HYDROGEN = ("gemini_thinking_level", ("low", "medium", "high", "xhigh"), "medium", {
+    **LOWEST_ALIASES, "max": "xhigh",
+})
 KIMI = ("openai_reasoning_effort", ("low", "high", "max"), "max", {
     **LOWEST_ALIASES, "medium": "high", "xhigh": "max",
 })
@@ -46,22 +49,24 @@ GLM_53 = ("thinking_and_effort", *KIMI[1:])
 GROK = ("openai_reasoning_effort", ("low", "medium", "high", "xhigh"), "high", {
     **LOWEST_ALIASES, "max": "xhigh",
 })
-GPT_62 = ("openai_reasoning_effort", ("low", "medium", "high", "xhigh", "max"), "medium", LOWEST_ALIASES)
+GPT_REQUIRED = ("openai_reasoning_effort", ("low", "medium", "high", "xhigh", "max"), "medium", LOWEST_ALIASES)
 
 DEEPSEEK_FLASH_MODELS = ("deepseek-flash", "deepseek-v4-flash")
 CUSTOM_ID = "custom:25600000-0000-4000-8000-000000000001"
+OPENAI_URL = "https://api.openai.com/v1"
+TOOLS = [{"type": "function", "function": {"name": "lookup"}}]
 CUSTOM_CASES = [
     (url, model, spec)
     for urls, models, spec in [
         (("https://api.moonshot.cn/v1", "https://api.moonshot.ai/v1",
           "https://api.kimi.com/coding/v1", "https://api.kimi.ai/coding/v1"),
-         ("kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"), KIMI),
+         ("kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"), KIMI),
         (("https://api.z.ai/api/paas/v4", "https://open.bigmodel.cn/api/paas/v4"), ("glm-5.2",), GLM_52),
         (("https://api.z.ai/api/paas/v4", "https://open.bigmodel.cn/api/paas/v4"),
          ("glm-5.3", "glm-5.3-flash", "glm-5.3-flashx"), GLM_53),
         (("https://api.x.ai/v1",), ("grok-4.7",), GROK),
-        (("https://api.openai.com/v1",), ("gpt-6.2-sol", "gpt-6.2-astra"), GPT_62),
-        (("https://api.openai.com/v1",), ("gpt-5.6-luna", "gpt-6-luna"), LUNA),
+        ((OPENAI_URL,), ("gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra"), GPT_REQUIRED),
+        ((OPENAI_URL,), ("gpt-5.6-luna", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-terra"), LUNA),
         (("https://api.deepseek.com", "https://api.deepseek.com/v1"), DEEPSEEK_FLASH_MODELS, DEEPSEEK_FLASH),
         (("https://api.deepseek.com", "https://api.deepseek.com/v1"), ("deepseek-v4-pro",), DEEPSEEK_PRO),
     ]
@@ -72,22 +77,25 @@ BUILTIN_CASES = [
     *(("deepseek", None, model, DEEPSEEK_FLASH) for model in DEEPSEEK_FLASH_MODELS),
     ("deepseek", None, "deepseek-v4-pro", DEEPSEEK_PRO),
     ("glm", None, "glm-5.2", GLM_52),
+    ("glm", None, "glm-5.3", GLM_53),
     ("openai", None, "gpt-5.6-luna", ("reasoning_effort", *LUNA[1:])),
+    ("openai", None, "gpt-6-luna", ("reasoning_effort", *LUNA[1:])),
     ("gemini", None, "gemini-3.6-flash", GEMINI),
     ("gemini", None, "gemini-3.5-flash", GEMINI),
+    ("gemini", None, "gemini-4-hydrogen", HYDROGEN),
 ]
 MESSAGES = [{"role": "user", "content": "検証するわ。"}]
 AUXILIARY_STREAM_CASES = [
     ("deepseek", None, "deepseek-flash", DEEPSEEK_FLASH),
-    ("glm", None, "glm-5.2", GLM_52),
-    ("openai", None, "gpt-5.6-luna", ("reasoning_effort", *LUNA[1:])),
-    ("gemini", None, "gemini-3.6-flash", GEMINI),
+    ("glm", None, "glm-5.3", GLM_53),
+    ("openai", None, "gpt-6-luna", ("reasoning_effort", *LUNA[1:])),
+    ("gemini", None, "gemini-4-hydrogen", HYDROGEN),
     (CUSTOM_ID, "https://api.moonshot.cn/v1", "kimi-k3.1-pro", KIMI),
     (CUSTOM_ID, "https://api.z.ai/api/paas/v4", "glm-5.3", GLM_53),
     (CUSTOM_ID, "https://api.x.ai/v1", "grok-4.7", GROK),
-    (CUSTOM_ID, "https://api.openai.com/v1", "gpt-6.2-sol", GPT_62),
-    (CUSTOM_ID, "https://api.openai.com/v1", "gpt-5.6-luna", LUNA),
-    (CUSTOM_ID, "https://api.openai.com/v1", "legacy-model", None),
+    (CUSTOM_ID, OPENAI_URL, "gpt-6.2-sol", GPT_REQUIRED),
+    (CUSTOM_ID, OPENAI_URL, "gpt-5.6-luna", LUNA),
+    (CUSTOM_ID, OPENAI_URL, "legacy-model", None),
     (CUSTOM_ID, "https://openrouter.ai/api/v1", "gpt-6.2-sol", None),
 ]
 
@@ -167,6 +175,8 @@ def assert_fields(payload, mode, tier, temperature):
     actual = {key: payload[key] for key in keys if key in payload}
     if mode == "gemini_thinking_level":
         assert actual == {}
+        assert {"temperature", "topP", "topK"}.isdisjoint(payload["generationConfig"])
+        assert "cachedContent" not in payload
         actual = {key: value for key, value in payload["generationConfig"].items() if key in keys}
     assert actual == expected
 
@@ -210,7 +220,7 @@ def test_chat_check_stream_uses_protocol_minimum_and_token_limit(
     assert response.status_code == 200, response.json()
     (request_url, payload), = captured
     assert_stream_minimum(payload, spec, 0.75)
-    if spec in (GPT_62, LUNA):
+    if spec in (GPT_REQUIRED, LUNA):
         assert str(request_url) == "https://api.openai.com/v1/chat/completions"
         assert payload["max_completion_tokens"] == 512
         assert "max_tokens" not in payload
@@ -262,6 +272,7 @@ async def test_every_catalog_tier_matches_wire_protocol(outbound, provider, url,
     captured, build = outbound
     adapter = build(provider, url, model)
     mode, tiers, default, aliases = spec
+    request_model = "gemini-3.6-flash" if model == "gemini-3.5-flash" else model
     control = model_catalog.public_model(provider, model, base_url=url)["thinking_control"]
     assert control["request_mode"] == mode
     assert control["default"] == default
@@ -280,16 +291,15 @@ async def test_every_catalog_tier_matches_wire_protocol(outbound, provider, url,
         await stream(adapter, model, requested)
         request_url, payload = captured[-1]
         if provider == "gemini":
-            assert request_url.path == "/v1beta/models/gemini-3.6-flash:streamGenerateContent"
+            assert request_url.path == f"/v1beta/models/{request_model}:streamGenerateContent"
         else:
             assert payload["model"] == model
         retains_temperature = effective == "disabled" or (mode == "openai_reasoning_effort" and effective == "none")
         assert_fields(payload, mode, effective, 0.75 if retains_temperature else None)
 
     if spec in (DEEPSEEK_FLASH, DEEPSEEK_PRO):
-        tools = [{"type": "function", "function": {"name": "lookup"}}]
-        await stream(adapter, model, "max", tools=tools, tool_choice="auto")
-        assert captured[-1][1]["tools"] == tools
+        await stream(adapter, model, "max", tools=TOOLS, tool_choice="auto")
+        assert captured[-1][1]["tools"] == TOOLS
         assert_fields(captured[-1][1], mode, "disabled", 0.75)
 
     captured.clear()
@@ -299,9 +309,56 @@ async def test_every_catalog_tier_matches_wire_protocol(outbound, provider, url,
     assert len(captured) == 3
     for (request_url, payload), temperature in zip(captured, (0.1, 0.3, 0.3), strict=True):
         if provider == "gemini":
-            assert request_url.path == "/v1beta/models/gemini-3.6-flash:generateContent"
+            assert request_url.path == f"/v1beta/models/{request_model}:generateContent"
         keeps_temperature = tiers[0] == "disabled" or (mode == "openai_reasoning_effort" and tiers[0] == "none")
         assert_fields(payload, mode, tiers[0], temperature if keeps_temperature else None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("model", "effort", "has_tools"), [
+    ("gpt-6-luna", "none", True),
+    ("gpt-6-sol", "none", True),
+    ("gpt-6-astra", "high", False),
+    ("gpt-6.1-terra", "high", False),
+    ("gpt-6.1-sol", "high", False),
+    ("gpt-5.6-luna", "high", True),
+])
+async def test_official_openai_chat_completions_tool_payload(outbound, model, effort, has_tools):
+    captured, build = outbound
+    adapter = build(CUSTOM_ID, OPENAI_URL, model)
+    await stream(adapter, model, "high", tools=TOOLS, tool_choice="auto")
+    (url, payload), = captured
+    assert str(url) == f"{OPENAI_URL}/chat/completions"
+    assert payload["reasoning_effort"] == effort
+    if has_tools:
+        assert payload["tools"] == TOOLS
+        assert payload["tool_choice"] == "auto"
+    else:
+        assert "tools" not in payload
+        assert "tool_choice" not in payload
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("provider", "model", "effort"), [
+    ("openai", "gpt-6-luna", "high"),
+    ("gemini", "gemini-4-hydrogen", "xhigh"),
+    ("glm", "glm-5.3", "low"),
+])
+async def test_new_builtin_models_send_native_tools(outbound, provider, model, effort):
+    captured, build = outbound
+    await stream(build(provider, None, model), model, effort, tools=TOOLS, tool_choice="auto")
+    (url, payload), = captured
+    if provider == "openai":
+        assert url.path == "/v1/responses"
+        assert payload["tools"][0]["name"] == "lookup"
+        assert_fields(payload, "reasoning_effort", effort, None)
+    elif provider == "gemini":
+        assert url.path == f"/v1beta/models/{model}:streamGenerateContent"
+        assert payload["tools"][0]["functionDeclarations"][0]["name"] == "lookup"
+        assert_fields(payload, "gemini_thinking_level", effort, None)
+    else:
+        assert payload["tools"] == TOOLS
+        assert_fields(payload, "thinking_and_effort", effort, None)
 
 
 @pytest.mark.asyncio
@@ -325,10 +382,12 @@ async def test_unverified_endpoint_model_pairs_do_not_inject_thinking(outbound, 
     assert_fields(captured[1][1], None, None, 0.1)
 
 
-def test_gemini_legacy_id_remains_callable_after_discovering_new_id():
+def test_gemini_legacy_id_still_routes_to_36_with_hydrogen_preferred():
     catalog = ModelCatalog.from_mapping(model_catalog.manifest)
-    rows = {row["id"]: row for row in catalog.reconcile("gemini", ["gemini-3.6-flash"])}
-    assert catalog.preferred_id("gemini") == "gemini-3.6-flash"
+    rows = {row["id"]: row for row in catalog.reconcile(
+        "gemini", ["gemini-4-hydrogen", "gemini-3.6-flash"],
+    )}
+    assert catalog.preferred_id("gemini") == "gemini-4-hydrogen"
     legacy = rows["gemini-3.5-flash"]
     assert legacy["lifecycle"] == "deprecated"
     assert legacy["request_id"] == legacy["compatibility_of"] == "gemini-3.6-flash"

@@ -67,6 +67,7 @@ class ModelControl:
     options: tuple[tuple[str, str], ...]
     aliases: tuple[tuple[str, str], ...]
     disable_with_tools: bool = False
+    supports_chat_completions_tools: bool = True
 
     @property
     def values(self) -> frozenset[str]:
@@ -115,7 +116,7 @@ _GLM_53_CONTROL = replace(_KIMI_CONTROL, request_mode="thinking_and_effort")
 _GROK_CONTROL = _required_effort(
     "openai_reasoning_effort", ("low", "medium", "high", "xhigh"), "high", max="xhigh",
 )
-_GPT_62_CONTROL = _required_effort(
+_OPENAI_REQUIRED_EFFORT_CONTROL = _required_effort(
     "openai_reasoning_effort", ("low", "medium", "high", "xhigh", "max"), "medium",
 )
 
@@ -676,7 +677,7 @@ class ModelCatalog:
 
     def _custom_control(self, base_url: str | None, model_id: str) -> ModelControl | None:
         family = _CUSTOM_ENDPOINTS.get(base_url) if base_url is not None else None
-        if family == "moonshot" and model_id.startswith("kimi-k3.1"):
+        if family == "moonshot" and (model_id == "kimi-k3" or model_id.startswith("kimi-k3.1")):
             return _KIMI_CONTROL
         if family == "glm":
             if model_id.startswith("glm-5.3"):
@@ -686,11 +687,19 @@ class ModelCatalog:
             return _GROK_CONTROL
         if family == "openai":
             if model_id.startswith("gpt-6.2-"):
-                return _GPT_62_CONTROL
-            if model_id in {"gpt-5.6-luna", "gpt-6-luna"}:
-                control = self.control_for("openai", "gpt-5.6-luna")
+                return _OPENAI_REQUIRED_EFFORT_CONTROL
+            if model_id.startswith(("gpt-6-astra", "gpt-6.1-sol")):
+                return replace(_OPENAI_REQUIRED_EFFORT_CONTROL, supports_chat_completions_tools=False)
+            if model_id == "gpt-5.6-luna" or model_id.startswith(("gpt-6-", "gpt-6.1-")):
+                catalog_id = "gpt-5.6-luna" if model_id == "gpt-5.6-luna" else "gpt-6-luna"
+                control = self.control_for("openai", catalog_id)
                 if control is not None:
-                    return replace(control, request_mode="openai_reasoning_effort")
+                    return replace(
+                        control,
+                        request_mode="openai_reasoning_effort",
+                        disable_with_tools=model_id.startswith("gpt-6-"),
+                        supports_chat_completions_tools=not model_id.startswith("gpt-6.1-"),
+                    )
         if family == "deepseek":
             control = self.control_for("deepseek", model_id)
             if control is not None:

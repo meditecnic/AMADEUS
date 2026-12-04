@@ -36,7 +36,7 @@ def test_versioned_manifest_is_strict_and_covers_current_builtins():
     payload = model_catalog.manifest
 
     assert payload["version"] == 1
-    assert payload["verified_at"] == "2026-11-18"
+    assert payload["verified_at"] == "2026-11-28"
     assert set(payload["providers"]) == {
         "deepseek",
         "glm",
@@ -260,7 +260,7 @@ def test_provider_metadata_exposes_default_model_control_schema_and_no_kimi(app_
     assert all(row["id"] != "kimi" for row in rows)
     by_id = {row["id"]: row for row in rows}
     flash = by_id["deepseek"]["default_model_capability"]
-    assert by_id["deepseek"]["catalog_verified_at"] == "2026-11-18"
+    assert by_id["deepseek"]["catalog_verified_at"] == "2026-11-28"
     assert by_id["deepseek"]["preferred_model_id"] == "deepseek-flash"
     assert flash["id"] == "deepseek-flash"
     assert flash["display_name"] == "DeepSeek-V4.1-Flash"
@@ -294,6 +294,23 @@ def test_provider_metadata_exposes_default_model_control_schema_and_no_kimi(app_
     ]
 
 
+@pytest.mark.parametrize(("provider", "current", "previous"), [
+    ("openai", "gpt-6-luna", "gpt-5.6-luna"),
+    ("gemini", "gemini-4-hydrogen", "gemini-3.6-flash"),
+    ("glm", "glm-5.3", "glm-5.2"),
+])
+def test_builtins_offer_new_defaults_and_still_accept_previous_selections(
+    app_client, provider, current, previous,
+):
+    response = app_client.get("/api/providers")
+    assert response.is_success
+    row = next(row for row in response.json() if row["id"] == provider)
+    assert row["default_model"] == row["preferred_model_id"] == current
+    assert row["default_model_capability"]["id"] == current
+    assert next(model for model in row["catalog"] if model["id"] == previous)["callable"]
+    assert provider_registry.snapshot(provider, previous).model_id == previous
+
+
 def test_models_endpoint_keeps_legacy_ids_and_adds_reconciled_catalog(
     app_client,
     monkeypatch,
@@ -320,7 +337,7 @@ def test_models_endpoint_keeps_legacy_ids_and_adds_reconciled_catalog(
         payload = response.json()
         assert payload["models"] == ["deepseek-next", "deepseek-v4-flash"]
         assert payload["catalog_version"] == 1
-        assert payload["catalog_verified_at"] == "2026-11-18"
+        assert payload["catalog_verified_at"] == "2026-11-28"
         assert payload["discovery_status"] == "live"
         assert payload["preferred_model_id"] == "deepseek-flash"
         by_id = {row["id"]: row for row in payload["catalog"]}

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "verified_at": "2026-11-18",
+  "verified_at": "2026-11-28",
   "providers": {
     "deepseek": {
       "allow_undiscovered_models": false,
@@ -122,6 +122,39 @@
       "allow_undiscovered_models": false,
       "models": [
         {
+          "id": "glm-5.3",
+          "pricing": {"input": 8, "output": 28, "cached_input": 2, "currency": "CNY", "as_of": "2026-11-28", "source": "https://docs.bigmodel.cn/cn/guide/start/pricing"},
+          "display_name": "GLM-5.3",
+          "lifecycle": "stable",
+          "preferred": true,
+          "context_window": 1000000,
+          "max_output_tokens": 131072,
+          "persona_certification": "not_evaluated",
+          "thinking_control": {
+            "kind": "effort",
+            "label": "推理强度",
+            "native": true,
+            "default": "max",
+            "request_mode": "thinking_and_effort",
+            "options": [
+              { "value": "low", "label": "LOW" },
+              { "value": "high", "label": "HIGH" },
+              { "value": "max", "label": "MAX" }
+            ],
+            "aliases": {
+              "none": "low",
+              "minimal": "low",
+              "disabled": "low",
+              "medium": "high",
+              "xhigh": "max"
+            }
+          },
+          "evidence": [
+            "https://docs.bigmodel.cn/cn/guide/models/text/glm-5.3",
+            "https://docs.bigmodel.cn/cn/guide/start/pricing"
+          ]
+        },
+        {
           "id": "glm-5.2",
           "display_name": "GLM-5.2",
           "lifecycle": "stable",
@@ -158,6 +191,38 @@
       "stream_usage": true,
       "allow_undiscovered_models": false,
       "models": [
+        {
+          "id": "gpt-6-luna",
+          "pricing": {"input": 0.1, "output": 0.5, "cached_input": 0.01, "currency": "USD", "as_of": "2026-11-28", "source": "https://developers.openai.com/api/docs/models/gpt-6-luna", "max_input_tokens": 272000, "note": "Standard processing through 272K input tokens. Longer requests use different rates."},
+          "display_name": "GPT-6 Luna",
+          "lifecycle": "stable",
+          "preferred": true,
+          "context_window": 1050000,
+          "max_output_tokens": 128000,
+          "persona_certification": "not_evaluated",
+          "thinking_control": {
+            "kind": "effort",
+            "label": "推理强度",
+            "native": true,
+            "default": "medium",
+            "request_mode": "reasoning_effort",
+            "options": [
+              { "value": "none", "label": "OFF" },
+              { "value": "low", "label": "LOW" },
+              { "value": "medium", "label": "MEDIUM" },
+              { "value": "high", "label": "HIGH" },
+              { "value": "xhigh", "label": "XHIGH" },
+              { "value": "max", "label": "MAX" }
+            ],
+            "aliases": {
+              "disabled": "none",
+              "minimal": "low"
+            }
+          },
+          "evidence": [
+            "https://developers.openai.com/api/docs/models/gpt-6-luna"
+          ]
+        },
         {
           "id": "gpt-5.6-luna",
           "pricing": {"input": 0.2, "output": 1.2, "cached_input": 0.02, "currency": "USD", "as_of": "2026-11-06", "source": "https://openai.com/api/pricing/", "max_input_tokens": 272000, "note": "Standard processing, input below 272K; longer requests are not estimated."},
@@ -196,10 +261,42 @@
       "allow_undiscovered_models": false,
       "models": [
         {
+          "id": "gemini-4-hydrogen",
+          "pricing": {"input": 1.5, "output": 7.5, "cached_input": 0.075, "currency": "USD", "as_of": "2026-11-28", "source": "https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen#pricing", "note": "Paid Standard rates per million tokens. Free tier requests are not billed."},
+          "display_name": "Gemini 4 Hydrogen",
+          "lifecycle": "stable",
+          "preferred": true,
+          "context_window": 1048576,
+          "max_output_tokens": 65536,
+          "persona_certification": "not_evaluated",
+          "thinking_control": {
+            "kind": "level",
+            "label": "思考等级",
+            "native": true,
+            "default": "medium",
+            "request_mode": "gemini_thinking_level",
+            "options": [
+              { "value": "low", "label": "LOW" },
+              { "value": "medium", "label": "MEDIUM" },
+              { "value": "high", "label": "HIGH" },
+              { "value": "xhigh", "label": "XHIGH" }
+            ],
+            "aliases": {
+              "none": "low",
+              "disabled": "low",
+              "minimal": "low",
+              "max": "xhigh"
+            }
+          },
+          "evidence": [
+            "https://aistudio.google.com/docs/models/gemini-4-hydrogen",
+            "https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen"
+          ]
+        },
+        {
           "id": "gemini-3.6-flash",
           "display_name": "Gemini 3.6 Flash",
           "lifecycle": "stable",
-          "preferred": true,
           "context_window": 1048576,
           "max_output_tokens": 65536,
           "persona_certification": "not_evaluated",

@@ -133,12 +133,15 @@ class OpenAICompatibleAdapter(LLMInterface):
         control = model_catalog.control_for(self.provider_id, payload["model"], self.base_url)
         if control is None:
             return
+        if not control.supports_chat_completions_tools:
+            payload.pop("tools", None)
+            payload.pop("tool_choice", None)
         if auxiliary:
             # Controls are ordered from off / least thinking to most thinking.
             effort = control.options[0][0]
         elif control.disable_with_tools and "tools" in payload:
-            effort = "disabled"
-            if payload.get("tool_choice") == "auto":
+            effort = control.normalize("disabled")
+            if effort == "disabled" and payload.get("tool_choice") == "auto":
                 payload.pop("tool_choice")
         else:
             effort = control.normalize(reasoning_effort)
@@ -395,7 +398,7 @@ def _json_object(raw: str) -> dict:
 class OpenAIResponsesAdapter(LLMInterface):
     provider_id = "openai"
     base_url = "https://api.openai.com/v1"
-    model = "gpt-5.6-luna"
+    model = "gpt-6-luna"
 
     def __init__(
         self,
@@ -658,7 +661,7 @@ class OpenAIResponsesAdapter(LLMInterface):
 class GeminiAdapter(LLMInterface):
     provider_id = "gemini"
     base_url = "https://generativelanguage.googleapis.com/v1beta"
-    model = "gemini-3.6-flash"
+    model = "gemini-4-hydrogen"
 
     def __init__(
         self,
@@ -798,8 +801,9 @@ class GeminiAdapter(LLMInterface):
         effective_model = model_catalog.request_id(self.provider_id, model or self.model)
         system_instruction, contents = self._contents(messages)
         config: dict[str, Any] = {}
-        if model_catalog.control_for(self.provider_id, effective_model) is not None:
-            config["thinkingConfig"] = {"thinkingLevel": "minimal"}
+        control = model_catalog.control_for(self.provider_id, effective_model)
+        if control is not None:
+            config["thinkingConfig"] = {"thinkingLevel": control.options[0][0]}
         if json_mode:
             config["responseMimeType"] = "application/json"
         async with usage_call(self.provider_id, effective_model) as usage, _adapter_client(self, 30.0) as (client, request_options):

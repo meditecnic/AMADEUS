@@ -207,7 +207,7 @@ def test_glm_and_custom_are_registered_without_kimi():
 
     assert set(definitions) == {"deepseek", "glm", "custom", "openai", "gemini"}
     assert "kimi" not in definitions
-    assert definitions["glm"].default_model == "glm-5.2"
+    assert definitions["glm"].default_model == "glm-5.3"
     assert definitions["custom"].base_url_configurable is True
     assert definitions["custom"].credential_required is False
     assert definitions["glm"].capabilities.tools is True
@@ -423,9 +423,9 @@ async def test_gemini_isolated_stream_bypasses_persona_envelope():
 def test_openai_and_gemini_native_providers_are_registered():
     definitions = {row.id: row for row in provider_registry.list_definitions()}
 
-    assert definitions["openai"].default_model == "gpt-5.6-luna"
+    assert definitions["openai"].default_model == "gpt-6-luna"
     assert "reasoning_effort" in definitions["openai"].capabilities.parameters
-    assert definitions["gemini"].default_model == "gemini-3.6-flash"
+    assert definitions["gemini"].default_model == "gemini-4-hydrogen"
     assert definitions["gemini"].capabilities.model_discovery is True
 
 
@@ -559,7 +559,7 @@ async def test_compatible_auxiliary_thinking_follows_the_catalog(
         (
             GeminiAdapter,
             {"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}]},
-            "thinkingConfig", "thinkingLevel", "minimal",
+            "thinkingConfig", "thinkingLevel", "low",
         ),
     ],
 )
