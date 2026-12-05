@@ -11,7 +11,7 @@
 | | |
 |---|---|
 | ![SG worldline chat](assets/screenshots/sg-chat.png) | ![β worldline chat](assets/screenshots/beta-chat.png) |
-| ![Worldline shift transition](assets/screenshots/worldline-shift.png) | ![Memory star map](assets/screenshots/memory-star-map.png) |
+| ![Worldline shift transition](assets/screenshots/worldline-shift.png) | ![Memory graph](assets/screenshots/memory-star-map.png) |
 
 *截图是没放原作素材包时截的，所以舞台上是自制的占位画面，记忆图谱里填的也是测试数据。*
 
@@ -24,7 +24,7 @@
 - 日语对话配中文字幕——回复一句一句流出来，每句日语配一句中文。翻译慢一点没关系，不会卡住正文，漏翻了也会直接标出来。
 - 长期记忆全存在你自己电脑上。她记了什么，进档案页都能看、能改、能删，想直观一点也可以去记忆图谱里逛一逛。清空某段对话的时候，可以把只属于那段对话的记忆一并抹掉。
 - **STEINS;GATE** 和 **β** 两条世界线各有各的人格、会话、记忆和界面风格，对话和记忆分开存（模型连接设置两边共用）。在右上角「**系统 → 世界线**」就能切，两边聊着的会话和没发出去的草稿都会留着。跃迁动画看腻了，点一下或者按 Esc 就能跳过。
-- 模型自己选着接就行：DeepSeek、智谱 GLM，或者任何兼容 OpenAI 接口的服务（本地跑的也行）。想联网搜索的话，可以配 Tavily 或 Firecrawl。
+- 模型自己选着接就行：内置 DeepSeek、智谱 GLM、OpenAI、Google Gemini，也能接任何兼容 OpenAI 接口的服务（本地跑的也行）。想联网搜索的话，可以配 Tavily 或 Firecrawl。
 - 想听她开口说话也行，接上本机的 GPT-SoVITS 就能念出来，配法写在后面的「[语音](#语音可选)」。
 - 所有服务都只监听本机回环地址。聊天内容只发给你自己配的模型服务，只有在你开了联网搜索时，搜索词才会发给你选的搜索服务。用安装版的话，登录后 `desktop.exe` 还会连 GitHub 检查更新。
 
@@ -44,7 +44,7 @@ flowchart LR
     Tr["字幕翻译"]
     TTS["TTS 队列"]
   end
-  LLM["大模型服务<br/>(DeepSeek / GLM / OpenAI 兼容)"]
+  LLM["大模型服务<br/>(DeepSeek / GLM / OpenAI / Gemini / OpenAI 兼容)"]
   Sovits["GPT-SoVITS (可选)"]
   UI <--> WS
   WS --> Persona --> LLM
@@ -86,7 +86,7 @@ cd AMADEUS
 
 ### 1. 只看界面（本地 mock）
 
-这个模式只需要 **Node.js 22.13+**（20.x 要 20.19+），不用装 Python，也不用填 API 密钥、模型和语音。在仓库根目录下跑：
+这个模式只需要 **Node.js 22.13+**，不用装 Python，也不用填 API 密钥、模型和语音。在仓库根目录下跑：
 
 ```powershell
 cd desktop
@@ -157,7 +157,7 @@ npm run dev -- --port 1420 --strictPort
 第一次写记忆时，会自动下载嵌入模型 `jinaai/jina-embeddings-v5-text-nano-retrieval`（约 866 MB，Jina AI，CC BY-NC 4.0）。想提前把固定版本下好可以跑这句：
 
 ```sh
-hf download jinaai/jina-embeddings-v5-text-nano-retrieval --revision ac5d898c8d382b17167c33e5c8af644a3519b47d --include onnx/model.onnx onnx/model.onnx_data tokenizer.json README.md
+hf download jinaai/jina-embeddings-v5-text-nano-retrieval onnx/model.onnx onnx/model.onnx_data tokenizer.json README.md --revision ac5d898c8d382b17167c33e5c8af644a3519b47d
 ```
 
 没配语音的话，后端日志里冒出来的 `[WARN] TTS reference audio not found ...` 直接忽略就好。
@@ -209,9 +209,9 @@ okeydokey，大概就是这些，那么来句帅气的收尾吧：El Psy Kongroo
 ### What it does
 
 - **Japanese conversation with Chinese subtitles.** Replies stream sentence by sentence, each paired with its translation. A slow translation never holds back the text, and a missing one is marked instead of dropped.
-- **Local long-term memory.** View, correct and delete what she remembers in the memory archive, or browse it on the star map. When clearing a chat, you can also erase the memories that only that chat produced.
+- **Local long-term memory.** View, correct and delete what she remembers in the memory archive, or browse it in the memory graph. When clearing a chat, you can also erase the memories that only that chat produced.
 - **Two worldlines.** *STEINS;GATE* and *β* each have their own persona, conversations, memory and look. Conversations and memories are stored separately; model connection settings are shared. Switch in **系统 → 世界线** (System → Worldline); each side keeps its conversations and unsent draft. Click or press Esc to skip the transition.
-- **Bring your own model.** DeepSeek, Zhipu GLM, or any OpenAI-compatible endpoint, including local ones. Optional web search through Tavily or Firecrawl.
+- **Bring your own model.** DeepSeek, Zhipu GLM, OpenAI and Google Gemini are built in, or use any OpenAI-compatible endpoint, including local ones. Optional web search through Tavily or Firecrawl.
 - **Optional voice.** Text-to-speech through a local GPT-SoVITS server (see [Voice](#voice-optional)).
 - **Local by design.** Services bind to loopback only. Conversation text goes only to the model provider you configure; with web search on, search queries also go to the search provider you chose. In the installed app, `desktop.exe` also connects to GitHub to check for updates after login.
 
@@ -247,7 +247,7 @@ cd AMADEUS
 
 #### Local mock (default)
 
-You only need **Node.js 22.13+** (or 20.19+ on 20.x). From the repository root:
+You only need **Node.js 22.13+**. From the repository root:
 
 ```powershell
 cd desktop
@@ -314,7 +314,7 @@ Open http://localhost:1420. No startup passcode is set by default: once USER ID 
 The first memory write downloads the embedding model `jinaai/jina-embeddings-v5-text-nano-retrieval` (~866 MB, Jina AI, CC BY-NC 4.0). To prefetch the pinned revision:
 
 ```sh
-hf download jinaai/jina-embeddings-v5-text-nano-retrieval --revision ac5d898c8d382b17167c33e5c8af644a3519b47d --include onnx/model.onnx onnx/model.onnx_data tokenizer.json README.md
+hf download jinaai/jina-embeddings-v5-text-nano-retrieval onnx/model.onnx onnx/model.onnx_data tokenizer.json README.md --revision ac5d898c8d382b17167c33e5c8af644a3519b47d
 ```
 
 Without a voice setup, `[WARN] TTS reference audio not found ...` in the backend log is expected.
@@ -359,7 +359,7 @@ STEINS;GATE, STEINS;GATE 0 and their characters, names and original assets belon
 
 - 日本語での会話（中国語字幕つき。英語・日本語 UI は開発予定。彼女はどのモードでも日本語で話す――英語モードでは英語字幕、日本語モードでは字幕なし）
 - ローカル長期記憶：SQLite + jina-embeddings-v5-text-nano-retrieval（Jina AI、fp32・768 次元、CC BY-NC 4.0、revision `ac5d898c8d382b17167c33e5c8af644a3519b47d`。事前取得には上記の `hf download` コマンドを使用）。事実は常駐と必要時の二種類。常駐の事実は毎ターンプロンプトに入り、それ以外は必要なときだけモデルが `recall_memory` ツール（DeepSeek のみ）で思い出す。記憶アーカイブで閲覧・修正・削除できる
-- DeepSeek、Zhipu GLM、OpenAI 互換 API（ローカルモデルを含む）に対応
+- DeepSeek、Zhipu GLM、OpenAI、Google Gemini を内蔵。OpenAI 互換 API（ローカルモデルを含む）にも対応
 - 音声合成（GPT-SoVITS）は任意
 - 会話の内容は自分で設定したモデルサービスにだけ送られる。ウェブ検索を有効にした場合だけ、検索語が選んだ検索サービスに送られる。インストール版では、ログイン後に `desktop.exe` が GitHub に接続して更新を確認する。
 
