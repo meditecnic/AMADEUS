@@ -14,9 +14,22 @@ const h = vi.hoisted(() => ({
   failures: 0,
   probe: { webgl2: true, renderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)' } as { webgl2: boolean; renderer: string | null },
   reduced: false,
+  reducedListeners: new Set<() => void>(),
+  setReduced(next: boolean) {
+    this.reduced = next;
+    this.reducedListeners.forEach((fn) => fn());
+  },
 }));
 
-vi.mock('../design-system/useReducedMotion', () => ({ useReducedMotion: () => h.reduced }));
+vi.mock('../design-system/useReducedMotion', async () => {
+  const { useSyncExternalStore } = await import('react');
+  return {
+    useReducedMotion: () => useSyncExternalStore(
+      (cb) => { h.reducedListeners.add(cb); return () => { h.reducedListeners.delete(cb); }; },
+      () => h.reduced,
+    ),
+  };
+});
 vi.mock('./webglProbe', () => ({ probeWebGL: () => h.probe, resetProbe: () => undefined }));
 vi.mock('./cone/coneRenderer', () => ({
   createConeRenderer: (host: HTMLElement, cb: ConeCallbacks) => {
@@ -60,6 +73,7 @@ beforeEach(() => {
   h.created.length = 0;
   h.failures = 0;
   h.reduced = false;
+  h.reducedListeners.clear();
   h.probe = { webgl2: true, renderer: 'ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Laptop GPU Direct3D11 vs_5_0 ps_5_0, D3D11)' };
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-11-04T04:00:00Z'));
@@ -347,5 +361,71 @@ describe('MemorySpace: when the plate is used instead (DIRECTION 16.1, COPY-TABL
     mount();
     expect(await screen.findByTestId('memory-fallback')).toHaveTextContent('当前立体视图较慢，已切回图版。');
     expect(h.created).toHaveLength(1);
+  });
+
+  it('falls back an open 3D cone to the 2D plate immediately when reduced-motion turns on mid-session, keeping selection and restoring when turned off', async () => {
+    serve('memory');
+    mount();
+    await coneReady();
+    const { handle } = lastCone();
+    act(() => lastCone().cb.onSelect({ kind: 'soul' }));
+    expect(screen.getByTestId('soul-note')).toHaveTextContent('从锥尖往上');
+
+    // System turns on reduced motion while the 3D cone is live.
+    act(() => { h.setReduced(true); });
+    await waitFor(() => expect(screen.queryByTestId('memory-cone')).toBeNull());
+    expect(handle.toPlate).not.toHaveBeenCalled();
+    expect(handle.dispose).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('.memory-plate')).not.toBeNull();
+    expect(screen.getByTestId('memory-fallback')).toHaveTextContent('系统开了「减少动态」，先用图版。');
+    expect(screen.getByTestId('soul-note')).toHaveTextContent('从中心往外');
+
+    // Turning reduced motion back off restores the 3D cone and clears the notice.
+    act(() => { h.setReduced(false); });
+    await screen.findByTestId('memory-cone');
+    await waitFor(() => expect(lastCone().handle.fromPlate).toHaveBeenCalledTimes(1));
+    finish(lastCone().handle);
+    await waitFor(() => expect(document.querySelector('.memory-plate')).toBeNull());
+    expect(screen.queryByTestId('memory-fallback')).toBeNull();
+
+    // After turning reduced motion on again, clicking "切到立体" overrides it as an explicit user choice.
+    act(() => { h.setReduced(true); });
+    await waitFor(() => expect(screen.queryByTestId('memory-cone')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '切到立体' }));
+    await screen.findByTestId('memory-cone');
+    expect(screen.queryByTestId('memory-fallback')).toBeNull();
+    expect(localStorage.getItem(CHOICE_KEY)).toBe('3d');
+  });
+
+  it('keeps an explicit user 3D choice when reduced-motion turns on mid-session and forwards reducedMotion to the cone', async () => {
+    localStorage.setItem(CHOICE_KEY, '3d');
+    serve('memory');
+    mount();
+    await coneReady();
+    const { handle } = lastCone();
+
+    act(() => { h.setReduced(true); });
+    expect(screen.getByTestId('memory-cone')).toBeInTheDocument();
+    expect(document.querySelector('.memory-plate')).toBeNull();
+    expect(handle.dispose).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('memory-fallback')).toBeNull();
+    expect(handle.setView.mock.calls.at(-1)![0].reducedMotion).toBe(true);
+  });
+
+  it('cuts an in-flight cone -> plate animation immediately if reduced-motion turns on mid-switch', async () => {
+    serve('memory');
+    mount();
+    await coneReady();
+    const { handle } = lastCone();
+
+    fireEvent.click(screen.getByTestId('memory-display-plate'));
+    expect(handle.toPlate).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-surface-layer="plate"]')).toHaveClass('is-hidden');
+    expect(screen.getByTestId('memory-cone')).toBeInTheDocument();
+
+    act(() => { h.setReduced(true); });
+    await waitFor(() => expect(screen.queryByTestId('memory-cone')).toBeNull());
+    expect(document.querySelector('[data-surface-layer="plate"]')).not.toHaveClass('is-hidden');
+    expect(handle.dispose).toHaveBeenCalledTimes(1);
   });
 });

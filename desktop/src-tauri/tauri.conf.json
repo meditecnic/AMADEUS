@@ -53,7 +53,10 @@
         "installerHooks": "windows/hooks.nsh",
         "languages": [
           "SimpChinese"
-        ]
+        ],
+        "customLanguageFiles": {
+          "SimpChinese": "windows/SimpChinese.nsh"
+        }
       }
     }
   },

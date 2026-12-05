@@ -8,7 +8,10 @@ import './LocalBackendGate.css';
 import { Atmosphere } from './workstation/Atmosphere';
 import { StartupWheels, ThinkingMark } from './workstation/PresenceIndicator';
 import { Stamp } from './workstation/Stamp';
+import { sanitizeDiagnosticsText } from './security/sanitizeDiagnostics';
 import { ISSUES_URL, openExternal } from './workstation/shell';
+
+export { sanitizeDiagnosticsText };
 
 export interface StartupDiagnostics {
   log_dir: string;
@@ -59,67 +62,7 @@ export function isStartupDiagnostics(value: unknown): value is StartupDiagnostic
   return DIAGNOSTIC_STRING_FIELDS.every((field) => typeof record[field] === 'string');
 }
 
-export function sanitizeDiagnosticsText(input: string): string {
-  if (!input) {
-    return '';
-  }
-  let out = input;
-  // Windows user profile segments (preserve drive/prefix for path debugging, strip username).
-  out = out.replace(
-    /([A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/))([^\\/\r\n"'`<>|;,]+)/gi,
-    (_m, prefix: string, user: string) => (user === '<USER>' ? _m : `${prefix}<USER>`),
-  );
-  // POSIX / macOS home directories without altering HTTP URLs like https://example.com/home/docs.
-  out = out.replace(
-    /(^|[^A-Za-z0-9_-])(\/(?:home|Users)\/)([^\\/\s"'`<>|:;,)[\]{}?#]+)/g,
-    (m, lead: string, root: string, user: string) =>
-      user === '<USER>' ? m : `${lead}${root}<USER>`,
-  );
-  // URL userinfo credentials.
-  out = out.replace(/(:\/\/)([^\s/@"'?#]+:[^\s/@"'?#]+)@/g, '$1[REDACTED]@');
-  // Bearer credentials.
-  out = out.replace(/\bBearer[ \t]+([^\s"',;)\]}<>]+)/gi, (full, tok: string) =>
-    tok.startsWith('[REDACTED') ? full : 'Bearer [REDACTED]',
-  );
-  // Recognizable API keys and GitHub tokens.
-  out = out.replace(
-    /(^|[^A-Za-z0-9_-])(sk-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{10,}|(?:ghp|gho|github_pat)_[A-Za-z0-9_]{8,})/g,
-    '$1[REDACTED_KEY]',
-  );
-  // Standalone 64-char hex local tokens.
-  out = out.replace(
-    /(^|[^A-Za-z0-9_])([0-9a-fA-F]{64})(?![A-Za-z0-9_])/g,
-    '$1[REDACTED_TOKEN]',
-  );
-  // Sensitive headers, env vars, JSON keys, and query parameters (quoted values).
-  out = out.replace(
-    /(^|[^A-Za-z0-9_])((?:amadeus_local_api_token|x-amadeus-token|authorization|client_secret|refresh_token|access_token|secret_key|id_token|password|api_key|api-key|apikey|passwd|token|pwd)["']?[ \t]*[:=][ \t]*)(["'])([^"'\r\n]*)\3/gi,
-    (full, lead: string, prefix: string, quote: string, val: string) =>
-      !val || val.startsWith('[REDACTED')
-        ? full
-        : `${lead}${prefix}${quote}[REDACTED]${quote}`,
-  );
-  // Authorization header with scheme + unquoted credential (e.g. Basic <b64>).
-  out = out.replace(
-    /(^|[^A-Za-z0-9_])(authorization[ \t]*:[ \t]*)(?!Bearer[ \t]+\[REDACTED)([A-Za-z]+[ \t]+)?([^\s"',;)\]}<>]+)/gi,
-    (full, lead: string, prefix: string, _scheme: string | undefined, val: string) =>
-      val.startsWith('[REDACTED') ? full : `${lead}${prefix}[REDACTED]`,
-  );
-  // Unquoted sensitive key=value / header: value pairs.
-  out = out.replace(
-    /(^|[^A-Za-z0-9_])((?:amadeus_local_api_token|x-amadeus-token|authorization|client_secret|refresh_token|access_token|secret_key|id_token|password|api_key|api-key|apikey|passwd|token|pwd)[ \t]*[:=][ \t]*)([^\s"',;)\]}<>&]+)/gi,
-    (full, lead: string, prefix: string, val: string) => {
-      if (!val || val.startsWith('[REDACTED')) {
-        return full;
-      }
-      if (/^authorization[ \t]*:/i.test(prefix) && /^bearer$/i.test(val)) {
-        return full;
-      }
-      return `${lead}${prefix}[REDACTED]`;
-    },
-  );
-  return out;
-}
+
 
 const PORT_CONFLICT_PATTERNS = [
   /WinError\s*10048/i,

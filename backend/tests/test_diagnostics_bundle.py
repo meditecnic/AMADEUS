@@ -183,3 +183,50 @@ def test_linked_logs_are_excluded(app_client, tmp_path, directory_link):
     except OSError:
         pytest.skip("symlinks unavailable")
     assert read_bundle(app_client.post("/api/diagnostics/bundle")).keys() == {"summary.json"}
+
+
+def test_redact_all_supported_provider_key_formats(monkeypatch):
+    samples = {
+        "deepseek": "sk-" + "deepseek0123456789abcdef",
+        "openai_proj": "sk-proj-" + "0123456789abcdef_ghij-klmn",
+        "anthropic": "sk-ant-" + "api03-0123456789abcdef",
+        "openrouter": "sk-or-v1-" + "0123456789abcdef0123456789",
+        "minimax_plan": "sk-cp-" + "0123456789abcdef0123",
+        "minimax_jwt": "eyJhbGciOiJSUzI1NiJ9." + "eyJzdWIiOiJ1c2VyMTIzNDUifQ." + "c2lnbmF0dXJlMTIzNDU2Nzg",
+        "gemini_aiza": "AIza" + "SyDummyKey0123456789_abcdef",
+        "gemini_aq": "AQ." + "Ab8RN6abcdef0123456789_xyz-9876",
+        "gemini_aq_dotted": "AQ." + "Ab8RN6.abcdef0123456789_xyz-9876",
+        "glm": "4f8a9c12e3b4567890abcdef12345678." + "AbCdEf0123456789",
+        "mimo_plan": "tp-" + "mimo0123456789abcdef",
+        "qianfan": "bce-v3/ALTAK-0123456789ab/" + "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "modelscope": "ms-" + "12345678-90ab-cdef-1234-567890abcdef",
+        "xai": "xai-" + "grok0123456789abcdef",
+        "groq": "gsk_" + "0123456789abcdefABCDEF",
+        "together": "tgp_v1_" + "0123456789abcdefABCDEF",
+        "fireworks": "fw_" + "0123456789abcdefABCDEF",
+        "cerebras": "csk-" + "0123456789abcdefABCDEF",
+        "nvidia": "nvapi-" + "0123456789abcdefABCDEF",
+        "perplexity": "pplx-" + "0123456789abcdefABCDEF",
+        "huggingface": "hf_" + "0123456789abcdefABCDEF",
+        "vercel": "vck_" + "0123456789abcdefABCDEF",
+        "tavily": "tvly-dev-" + "0123456789abcdef",
+        "firecrawl": "fc-" + "0123456789abcdef",
+        "github_pat": "github_pat_" + "0123456789abcdef",
+        "hex64": "a1b2c3d4" * 8,
+    }
+    text_lines = [f"{name} failed with {val}." for name, val in samples.items()]
+    text_lines.append("x-goog-api-key: raw-google-header-secret")
+    text_lines.append("x-api-key: raw-anthropic-header-secret")
+    text_lines.append("keep AQ. prefix, AQ.short, tp-link, ms-windows-store, fooAQ.Ab8RN6abcdef0123456789_xyz, v1.2.3")
+    redacted = bundle.redact("\n".join(text_lines), [])
+    for name, secret in samples.items():
+        assert secret not in redacted, f"leaked {name}: {secret}"
+    assert "raw-google-header-secret" not in redacted
+    assert "raw-anthropic-header-secret" not in redacted
+    assert "gemini_aq failed with [REDACTED]." in redacted
+    assert "keep AQ. prefix, AQ.short, tp-link, ms-windows-store, fooAQ.Ab8RN6abcdef0123456789_xyz, v1.2.3" in redacted
+
+    # Env-configured unprefixed key (e.g. Volcano/Mistral) is also collected by _secrets().
+    env_secret = "unprefixed-env-provider-secret-477"
+    monkeypatch.setenv("OPENAI_API_KEY", env_secret)
+    assert env_secret in bundle._secrets()

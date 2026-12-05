@@ -55,6 +55,34 @@ class NsisHookConfigAndSmokeCliTests(unittest.TestCase):
         self.assertIn("!macro NSIS_HOOK_POSTINSTALL", impl_text)
         self.assertIn("Page custom AmadeusDataDirPageCreate AmadeusDataDirPageLeave", impl_text)
 
+        custom_langs = nsis.get("customLanguageFiles") or {}
+        self.assertEqual(custom_langs.get("SimpChinese"), "windows/SimpChinese.nsh")
+        simp_chinese = REPO / "desktop/src-tauri" / custom_langs["SimpChinese"]
+        self.assertTrue(simp_chinese.is_file(), f"missing custom SimpChinese language file: {simp_chinese}")
+        simp_raw = simp_chinese.read_bytes()
+        self.assertFalse(simp_raw.startswith(b"\xef\xbb\xbf"), f"unexpected UTF-8 BOM in {simp_chinese}")
+        simp_text = simp_raw.decode("utf-8")
+        self.assertIn('LangString older ${LANG_SIMPCHINESE} "旧版"', simp_text)
+        self.assertIn('LangString unknown ${LANG_SIMPCHINESE} "未知版本"', simp_text)
+        self.assertNotIn('LangString older ${LANG_SIMPCHINESE} "旧的"', simp_text)
+        self.assertNotIn("版本为 $R4 的", simp_text)
+        self.assertIn("{{product_name}}", simp_text)
+        for key in (
+            "older",
+            "unknown",
+            "olderOrUnknownVersionInstalled",
+            "alreadyInstalledLong",
+            "newerVersionInstalled",
+            "appRunning",
+            "noPermissionToCloseApp",
+            "appRunningOkKill",
+            "failedToKillApp",
+            "webview2DownloadError",
+            "webview2InstallError",
+            "deleteAppData",
+        ):
+            self.assertIn(f"LangString {key} ${{LANG_SIMPCHINESE}}", simp_text)
+
     def test_install_smoke_default_and_custom_datadir_cli_contracts(self):
         installer = Path("Amadeus_0.1.0_x64-setup.exe")
         self.assertEqual(smoke.installer_command(installer), [str(installer), "/S"])
@@ -294,6 +322,71 @@ SectionEnd
             finally:
                 if junc.exists() or junc.is_symlink():
                     os.rmdir(junc)
+
+    def test_compiled_custom_simp_chinese_upgrade_prompt_renders_fluently(self):
+        makensis = _find_makensis()
+        assert makensis is not None
+        simp_src = REPO / "desktop/src-tauri/windows/SimpChinese.nsh"
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            # Mirror Tauri bundler's write_utf8_with_bom for customLanguageFiles.
+            simp_bom = work / "SimpChinese.nsh"
+            simp_bom.write_bytes(b"\xef\xbb\xbf" + simp_src.read_bytes())
+            out_exe = work / "nsis-lang-harness.exe"
+            out_txt = work / "upgrade-prompts.txt"
+            nsi_path = work / "lang-harness.nsi"
+            script = f"""Unicode true
+SetCompress off
+!include MUI2.nsh
+!define PRODUCTNAME "Amadeus"
+!define VERSION "0.1.2"
+
+Name "${{PRODUCTNAME}}"
+OutFile "{out_exe}"
+RequestExecutionLevel user
+
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "SimpChinese"
+!include "{simp_bom}"
+
+Section "CheckStrings"
+  StrCpy $R4 "$(older)"
+  StrCpy $R1 "$(olderOrUnknownVersionInstalled)"
+  StrCpy $R4 "$(unknown)"
+  StrCpy $R2 "$(olderOrUnknownVersionInstalled)"
+  StrCpy $R3 "$(alreadyInstalledLong)"
+  StrCpy $R5 "$(newerVersionInstalled)"
+  StrCpy $R6 "$(uninstallApp)"
+  StrCpy $R7 "$(deleteAppData)"
+  FileOpen $0 "{out_txt}" w
+  FileWriteUTF16LE $0 "$R1$\\r$\\n$R2$\\r$\\n$R3$\\r$\\n$R5$\\r$\\n$R6$\\r$\\n$R7$\\r$\\n"
+  FileClose $0
+SectionEnd
+"""
+            nsi_path.write_bytes(b"\xef\xbb\xbf" + script.encode("utf-8"))
+            proc = subprocess.run(
+                [str(makensis), "-INPUTCHARSET", "UTF8", "-OUTPUTCHARSET", "UTF8", str(nsi_path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=60,
+            )
+            self.assertEqual(proc.returncode, 0, f"makensis failed:\n{proc.stdout}\n{proc.stderr}")
+            run_res = subprocess.run([str(out_exe), "/S"], timeout=30)
+            self.assertEqual(run_res.returncode, 0)
+            lines = out_txt.read_text(encoding="utf-16-le").splitlines()
+            self.assertEqual(
+                lines,
+                [
+                    "系统中已安装旧版 Amadeus。推荐先卸载当前版本后再进行安装。选择要执行的操作后点击「下一步」继续。",
+                    "系统中已安装未知版本 Amadeus。推荐先卸载当前版本后再进行安装。选择要执行的操作后点击「下一步」继续。",
+                    "系统中已安装 Amadeus 0.1.2。选择要执行的操作后点击「下一步」继续。",
+                    "系统中已安装更新版本的 Amadeus。不建议降级安装旧版本；如确需安装，推荐先卸载当前版本。选择要执行的操作后点击「下一步」继续。",
+                    "卸载 Amadeus",
+                    "删除应用程序数据",
+                ],
+            )
 
 
 if __name__ == "__main__":

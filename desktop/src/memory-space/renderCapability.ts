@@ -100,6 +100,23 @@ export function applySlow(state: CapabilityState): CapabilityState {
   return { ...state, surface: 'plate', reason: 'slow', retrying: false, notice: noticeOf('slow') };
 }
 
+/** System reduced-motion changed while the space is open: automatic 3D falls back to the plate immediately;
+ *  an explicit user pick stays put; leaving reduced-motion re-evaluates via `decideSurface`. */
+export function applyReducedMotionChange(
+  state: CapabilityState,
+  reducedMotion: boolean,
+  redecide: () => CapabilityState,
+): CapabilityState {
+  if (reducedMotion) {
+    if (state.surface === '3d' && state.reason !== 'user') {
+      return { ...state, surface: 'plate', reason: 'reduced-motion', retrying: false, notice: noticeOf('reduced-motion') };
+    }
+    return state;
+  }
+  if (state.reason === 'reduced-motion') return redecide();
+  return state;
+}
+
 export const WARMUP_MS = 1500;
 export const WINDOW_MS = 5000;
 export const MIN_SPAN_MS = 3500;

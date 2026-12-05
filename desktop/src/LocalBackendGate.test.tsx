@@ -402,3 +402,89 @@ it('T01: stays silent under 300ms, shows the waiting mark at 300–499ms, fades 
   });
   expect(container.querySelector('.ws2-gate-overlay')).toBeNull();
 });
+
+it('redacts every supported provider key format in sanitizeDiagnosticsText and startup diagnostics preview', async () => {
+  vi.resetModules();
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  });
+
+  const samples: Record<string, string> = {
+    deepseek: `sk-${'deepseek0123456789abcdef'}`,
+    openaiProj: `sk-proj-${'0123456789abcdef_ghij-klmn'}`,
+    anthropic: `sk-ant-${'api03-0123456789abcdef'}`,
+    openrouter: `sk-or-v1-${'0123456789abcdef0123456789'}`,
+    minimaxPlan: `sk-cp-${'0123456789abcdef0123'}`,
+    minimaxJwt: `eyJhbGciOiJSUzI1NiJ9.${'eyJzdWIiOiJ1c2VyMTIzNDUifQ'}.${'c2lnbmF0dXJlMTIzNDU2Nzg'}`,
+    geminiAiza: `AIza${'SyDummyKey0123456789'}`,
+    geminiAq: `AQ.${'Ab8RN6abcdef0123456789_xyz-9876'}`,
+    geminiAqDotted: `AQ.${'Ab8RN6.abcdef0123456789_xyz'}`,
+    glm: `4f8a9c12e3b4567890abcdef12345678.${'AbCdEf0123456789'}`,
+    mimoPlan: `tp-${'mimo0123456789abcdef'}`,
+    qianfan: `bce-v3/ALTAK-0123456789ab/${'a1b2c3d4e5f60718293a4b5c6d7e8f90'}`,
+    modelscope: `ms-${'12345678-90ab-cdef-1234-567890abcdef'}`,
+    xai: `xai-${'grok0123456789abcdef'}`,
+    groq: `gsk_${'0123456789abcdefABCDEF'}`,
+    together: `tgp_v1_${'0123456789abcdefABCDEF'}`,
+    fireworks: `fw_${'0123456789abcdefABCDEF'}`,
+    cerebras: `csk-${'0123456789abcdefABCDEF'}`,
+    nvidia: `nvapi-${'0123456789abcdefABCDEF'}`,
+    perplexity: `pplx-${'0123456789abcdefABCDEF'}`,
+    huggingface: `hf_${'0123456789abcdefABCDEF'}`,
+    vercel: `vck_${'0123456789abcdefABCDEF'}`,
+    tavily: `tvly-dev-${'0123456789abcdef'}`,
+    firecrawl: `fc-${'0123456789abcdef'}`,
+    githubU: `ghu_${'0123456789abcdef'}`,
+  };
+
+  const { LocalBackendGate, sanitizeDiagnosticsText } = await import('./LocalBackendGate');
+
+  const lines = Object.entries(samples).map(([name, val]) => `${name} failed with ${val}.`);
+  lines.push('x-goog-api-key: raw-google-header-secret');
+  lines.push('x-api-key: raw-anthropic-header-secret');
+  lines.push('https://generativelanguage.googleapis.com/v1beta/models?key=raw-query-key&alt=sse');
+  lines.push('keep AQ. prefix, AQ.short, tp-link, ms-windows-store, fooAQ.Ab8RN6abcdef0123456789, v1.2.3');
+
+  const sanitized = sanitizeDiagnosticsText(lines.join('\n'));
+  for (const [name, secret] of Object.entries(samples)) {
+    expect(sanitized, `leaked ${name}`).not.toContain(secret);
+  }
+  expect(sanitized).not.toContain('raw-google-header-secret');
+  expect(sanitized).not.toContain('raw-anthropic-header-secret');
+  expect(sanitized).not.toContain('raw-query-key');
+  expect(sanitized).toContain('geminiAq failed with [REDACTED_KEY].');
+  expect(sanitized).toContain('?key=[REDACTED]&alt=sse');
+  expect(sanitized).toContain('keep AQ. prefix, AQ.short, tp-link, ms-windows-store, fooAQ.Ab8RN6abcdef0123456789, v1.2.3');
+
+  stubTauriGateInvoke({
+    backendResults: [new Error('backend failed')],
+    diagnostics: {
+      log_dir: '%LOCALAPPDATA%\\Amadeus\\logs',
+      runtime_dir: '%LOCALAPPDATA%\\Amadeus',
+      app_version: '0.1.2',
+      platform: 'windows-x86_64',
+      startup_log_tail: `Gemini failed for ${samples.geminiAq}. GLM=${samples.glm}`,
+      stderr_log_tail: `x-goog-api-key: raw-google-header-secret\ntavily=${samples.tavily} qianfan=${samples.qianfan}`,
+      stdout_log_tail: `mimo=${samples.mimoPlan} groq=${samples.groq}`,
+      last_error_summary: `rejected ${samples.geminiAqDotted}`,
+    },
+  });
+
+  render(<LocalBackendGate><p>业务已启动</p></LocalBackendGate>);
+  await screen.findByRole('alert');
+  fireEvent.click(screen.getByRole('button', { name: '查看诊断日志片段' }));
+  const pre = screen.getByLabelText('脱敏诊断日志预览');
+  for (const secret of [samples.geminiAq, samples.geminiAqDotted, samples.glm, samples.tavily, samples.qianfan, samples.mimoPlan, samples.groq, 'raw-google-header-secret']) {
+    expect(pre.textContent).not.toContain(secret);
+  }
+  expect(pre.textContent).toContain('[REDACTED_KEY]');
+
+  fireEvent.click(screen.getByRole('button', { name: '复制诊断信息' }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+  const copied = writeText.mock.calls[0][0] as string;
+  for (const secret of [samples.geminiAq, samples.geminiAqDotted, samples.glm, samples.tavily, samples.qianfan, samples.mimoPlan, samples.groq, 'raw-google-header-secret']) {
+    expect(copied).not.toContain(secret);
+  }
+});

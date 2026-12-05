@@ -20,7 +20,7 @@ import { MemoryReading } from './MemoryReading';
 import { nextMemoryUnwind, type MemoryUnwindKind } from './memoryUnwind';
 import { createDetailsController, type DetailsCache, type DetailsOutcome, type DetailsRequest } from './readingDetails';
 import {
-  applyContextLoss, applyCreateFailure, applyRetry3d, applySlow, applyUserChoice, decideSurface, type CapabilityState, type Surface,
+  applyContextLoss, applyCreateFailure, applyReducedMotionChange, applyRetry3d, applySlow, applyUserChoice, decideSurface, type CapabilityState, type Surface,
 } from './renderCapability';
 import type { IdentityMode, MemoryChart, Worldline } from './types';
 import { probeWebGL } from './webglProbe';
@@ -118,12 +118,13 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   const [chartDue, setChartDue] = useState(reducedMotion);
   // A chat mark's targets (its record's reticle, the turn's references) converge once, until they have or the reader moves on.
   const [pulse, setPulse] = useState(Boolean(link));
-  // 3D cone or SVG plate (DIRECTION 16.1): decided once per visit, then only the user, a lost context or the frame timer change it.
-  const [capability, setCapability] = useState<CapabilityState>(() => {
+  const decideCapability = useCallback((reduced: boolean): CapabilityState => {
     const probe = probeWebGL();
     const now = Date.now();
-    return decideSurface({ choice: readChoice(), probe, reducedMotion, slowUntil: readSlowUntil(machineKey(probe.renderer), now), now });
-  });
+    return decideSurface({ choice: readChoice(), probe, reducedMotion: reduced, slowUntil: readSlowUntil(machineKey(probe.renderer), now), now });
+  }, []);
+  // 3D cone or SVG plate (DIRECTION 16.1): decided on mount and updated live when reduced motion, context loss, frame timing or the user changes it.
+  const [capability, setCapability] = useState<CapabilityState>(() => decideCapability(reducedMotion));
   const capabilityRef = useRef(capability);
   capabilityRef.current = capability;
   const surface: Surface = capability.surface;
@@ -186,11 +187,12 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
 
   useEffect(() => {
     if (chartDue) return undefined;
+    if (reducedMotion) { setChartDue(true); return undefined; }
     const timer = window.setTimeout(() => setChartDue(true), chatWorldline === 'beta' ? 182 : 140);
     return () => window.clearTimeout(timer);
-    // Once per visit.
+    // Once per visit, or immediately if reduced motion turns on during the initial rise.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [reducedMotion]);
 
   useLayoutEffect(() => {
     const measure = () => {
@@ -306,11 +308,21 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     return () => window.cancelAnimationFrame(frame);
   }, [searchTick]);
 
+  useEffect(() => {
+    setCapability((current) => applyReducedMotionChange(current, reducedMotion, () => decideCapability(false)));
+  }, [reducedMotion, decideCapability]);
+
   // Switching surfaces moves only the picture: selection, focus, the open group and the reading stay as they are.
   useEffect(() => {
     const before = prevSurface.current;
     prevSurface.current = surface;
-    if (before === surface) return undefined;
+    if (before === surface) {
+      if (reducedMotion && surface === 'plate' && coneMounted) {
+        setPlateOpaque(true);
+        setConeMounted(false);
+      }
+      return undefined;
+    }
     const timers: number[] = [];
     if (surface === 'plate') {
       // Cone up and over, flattened onto the disc (0.82 s), then the plate fades in over it (0.24 s).
@@ -319,7 +331,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
         setPlateOpaque(true);
         timers.push(window.setTimeout(() => setConeMounted(false), reducedMotion ? 0 : 260));
       };
-      if (reducedMotion || !coneRef.current) { finish(); setConeMounted(false); }
+      if (reducedMotion || !coneRef.current) { setPlateOpaque(true); setConeMounted(false); }
       else {
         setPlateOpaque(false);
         coneRef.current.toPlate(finish);
