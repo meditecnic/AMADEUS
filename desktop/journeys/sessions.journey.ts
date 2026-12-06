@@ -1,0 +1,96 @@
+import { expect, test } from './support/fixtures';
+
+const FULL_REPLY = '接続は安定しているわ。まず、観測したことを一つずつ記録しましょう。結論を急がずに、次の結果を待つの。';
+
+test.describe('session list', () => {
+  test('session-list: create, open, rename, pin, search, clear and delete sessions', async ({ page, app }) => {
+    await app.enter('session-list');
+    const sidebar = page.getByRole('navigation', { name: '会话' });
+    const rows = sidebar.getByRole('article');
+    await expect(rows).toHaveCount(1);
+
+    await sidebar.getByRole('button', { name: '新建会话' }).click();
+    await expect(rows).toHaveCount(2);
+    await expect(app.session('新会话')).toBeVisible();
+
+    await app.session('实验记录').click();
+    await expect(app.line('今天的实验进展如何？')).toBeVisible();
+    await expect(app.line('记录很顺利。')).toBeVisible();
+
+    await sidebar.getByRole('button', { name: '会话操作 实验记录' }).click();
+    await page.getByRole('menuitem', { name: '重命名 实验记录' }).click();
+    const title = sidebar.getByRole('textbox', { name: '会话标题' });
+    await expect(title).toHaveValue('实验记录');
+    await title.fill('第二次实验记录');
+    await title.press('Enter');
+    await expect(app.session('第二次实验记录')).toBeVisible();
+
+    await sidebar.getByRole('button', { name: '会话操作 第二次实验记录' }).click();
+    await page.getByRole('menuitem', { name: '置顶 第二次实验记录' }).click();
+    await expect(sidebar.getByRole('button', { name: /已置顶 第二次实验记录$/ })).toBeVisible();
+
+    const search = sidebar.getByRole('textbox', { name: '搜索会话' });
+    await search.fill('第二次');
+    await expect(rows).toHaveCount(1);
+    await search.fill('不存在的会话');
+    await expect(sidebar.getByText('没有匹配的会话')).toBeVisible();
+    await sidebar.getByRole('button', { name: '清除搜索' }).click();
+    await expect(search).toHaveValue('');
+    await expect(rows).toHaveCount(2);
+
+    await sidebar.getByRole('button', { name: '会话操作 第二次实验记录' }).click();
+    await page.getByRole('menuitem', { name: '清空 第二次实验记录' }).click();
+    const clear = page.getByRole('alertdialog', { name: '清空聊天记录？' });
+    await expect(clear).toContainText('将清空“第二次实验记录”中的消息与摘要，但保留会话本身。');
+    await clear.getByRole('button', { name: '清空会话内容' }).click();
+    await expect(clear).toHaveCount(0);
+    await expect(app.line('今天的实验进展如何？')).toHaveCount(0);
+    await expect(app.session('第二次实验记录')).toBeVisible();
+
+    await sidebar.getByRole('button', { name: '会话操作 第二次实验记录' }).click();
+    await page.getByRole('menuitem', { name: '删除 第二次实验记录' }).click();
+    const remove = page.getByRole('alertdialog', { name: '删除这段对话？' });
+    await remove.getByRole('button', { name: '取消' }).click();
+    await expect(app.session('第二次实验记录')).toBeVisible();
+    await sidebar.getByRole('button', { name: '会话操作 第二次实验记录' }).click();
+    await page.getByRole('menuitem', { name: '删除 第二次实验记录' }).click();
+    await remove.getByRole('button', { name: '删除会话' }).click();
+    await expect(app.session('第二次实验记录')).toHaveCount(0);
+    await expect(rows).toHaveCount(1);
+  });
+
+  test('streaming: a reply keeps going in the background, a queued line can be withdrawn, and unread replies are marked', async ({ page, app }) => {
+    await app.enter('streaming');
+    const sidebar = page.getByRole('navigation', { name: '会话' });
+    await sidebar.getByRole('button', { name: '新建会话' }).click();
+    await expect(app.session('新会话')).toBeVisible();
+
+    await app.session('实验记录').click();
+    await expect(app.line('记录很顺利。')).toBeVisible();
+    await app.send('后台回复验收');
+    await expect(app.conversation('实验记录').getByText('回复中', { exact: true })).toBeVisible();
+
+    // The other session queues behind the running reply: the line waits beside the composer, not in the transcript.
+    await app.session('新会话').click();
+    await app.send('撤回验收');
+    const withdraw = page.getByRole('button', { name: '撤回排队', exact: true });
+    await expect(withdraw).toBeVisible();
+    await expect(app.conversation('新会话').getByText('排队', { exact: true })).toBeVisible();
+    await expect(page.getByText('这个会话还是空的。', { exact: true })).toHaveCount(0);
+    await withdraw.click();
+    await expect(withdraw).toHaveCount(0);
+    await expect(app.composer()).toHaveValue('撤回验收');
+    await expect(app.line('撤回验收')).toHaveCount(0);
+
+    await app.session('实验记录').click();
+    await expect(page.getByText(FULL_REPLY, { exact: true })).toHaveCount(1);
+    await expect(app.line('后台回复验收')).toHaveCount(1);
+
+    await app.send('未读回复验收');
+    await app.session('新会话').click();
+    await expect(app.conversation('实验记录').getByText('NEW', { exact: true })).toBeVisible();
+    await app.session('实验记录').click();
+    await expect(app.conversation('实验记录').getByText('NEW', { exact: true })).toHaveCount(0);
+    await expect(app.line('未读回复验收')).toHaveCount(1);
+  });
+});

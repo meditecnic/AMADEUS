@@ -198,3 +198,39 @@ jobs:
       - name: Summarize test results
         if: ${{ !cancelled() }}
         run: python ../.github/scripts/test_summary.py --label "backend-py314-shard-${{ matrix.shard }}-of-2" --junit "$env:RUNNER_TEMP\junit-backend-shard-${{ matrix.shard }}.xml" --outcome "${{ steps.tests.outcome }}"
+
+  journeys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      # Manual runs (workflow_dispatch) repeat every journey 20 times to prove there are no flakes.
+      JOURNEY_REPEAT: ${{ github.event_name == 'workflow_dispatch' && '20' || '1' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Type-check journeys
+        run: npx tsc -p journeys
+      - name: Run journeys on the dev-mock
+        run: npx playwright test --repeat-each="$JOURNEY_REPEAT" && node journeys/support/check-coverage.mjs
+      - name: Upload recordings and report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: journeys-${{ github.run_attempt }}
+          path: |
+            desktop/test-results/journeys/
+            desktop/playwright-report/
+          retention-days: 7
+          if-no-files-found: warn

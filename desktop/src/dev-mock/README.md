@@ -133,7 +133,9 @@ npm run build
 npx vitest run
 ```
 
-Browser checks: cold boot (`login-passcode`) → incorrect passcode → successful login → send a draft
+Browser journeys: `npm run test:journeys` runs the automated journeys in
+[`desktop/journeys/`](../../journeys/README.md); every scenario here must be opened by at least one.
+Manual browser checks: cold boot (`login-passcode`) → incorrect passcode → successful login → send a draft
 message and observe three separate bilingual arrivals → select a history →
 open Memory. Reload with `empty`, `error`, `offline`, `shift-failure` or
 `shift-slow` to reach the corresponding states. Evidence belongs in the
