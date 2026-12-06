@@ -5,16 +5,27 @@ const REPLY_ZH = '连接很稳定。先把观测到的事情逐一记下来吧�
 
 test.describe('chat', () => {
   test('streaming: a draft message gets a sentence-by-sentence bilingual reply and becomes a session', async ({ page, app }) => {
+    // Every state the reply passes through is noted in the page as it renders, so a busy machine that polls late
+    // still sees the in-between states a person would have seen.
+    await page.addInitScript(() => {
+      const seen: { reply: string; stop: boolean }[] = [];
+      (window as unknown as { __reply: typeof seen }).__reply = seen;
+      new MutationObserver(() => {
+        const reply = [...document.querySelectorAll('article')].filter((item) => item.textContent?.includes('KURISU')).at(-1);
+        if (!reply) return;
+        const state = { reply: reply.textContent ?? '', stop: Boolean(document.querySelector('button[aria-label="停止回复（Esc）"]')) };
+        if (seen.at(-1)?.reply !== state.reply || seen.at(-1)?.stop !== state.stop) seen.push(state);
+      }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+    });
     await app.enter('streaming');
     await expect(page.getByRole('heading', { name: '要聊点什么？' })).toBeVisible();
     await app.send('记录本次视觉走查');
     await expect(app.line('记录本次视觉走查')).toBeVisible();
     const reply = page.getByRole('article').filter({ hasText: 'KURISU' }).last();
-    // The first sentence pair arrives before the rest: the reply visibly grows.
-    await expect(reply).toContainText('连接很稳定。');
-    await expect(reply).not.toContainText('别急着下结论');
-    await expect(page.getByRole('button', { name: '停止回复（Esc）' })).toBeVisible();
     await expect(reply).toContainText(REPLY_ZH);
+    // The first sentence pair arrived before the rest, with the send key offering to stop: the reply visibly grew.
+    const states = await page.evaluate(() => (window as unknown as { __reply: { reply: string; stop: boolean }[] }).__reply);
+    expect(states.some((state) => state.stop && state.reply.includes('连接很稳定。') && !state.reply.includes('别急着下结论'))).toBe(true);
     await expect(reply.getByText(REPLY_JA)).toHaveAttribute('lang', 'ja');
     await expect(page.getByRole('button', { name: '发送' })).toBeVisible();
     await expect(app.composer()).toHaveValue('');

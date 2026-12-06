@@ -37,7 +37,7 @@ type App = {
   open: (scenario: string, options?: { worldline?: Worldline }) => Promise<void>;
   /** The login sheet: waits for USER ID to finish typing, fills the passcode if given, and presses Enter in PASSWORD. */
   submitLogin: (passcode?: string) => Promise<void>;
-  /** Login with no passcode, then waits until the workstation hands focus to the composer. */
+  /** Login with no passcode, then waits until the composer takes input. The focus hand-off itself is the login journey's to check. */
   enter: (scenario: string, options?: { worldline?: Worldline }) => Promise<void>;
   composer: () => ReturnType<Page['getByRole']>;
   send: (text: string) => Promise<void>;
@@ -91,7 +91,7 @@ export const test = base.extend<{ console: Console; app: App }>({
     const enter: App['enter'] = async (scenario, options) => {
       await open(scenario, options);
       await submitLogin();
-      await expect(composer()).toBeFocused();
+      await expect(composer()).toBeEnabled();
     };
     const send: App['send'] = async (text) => {
       await composer().fill(text);

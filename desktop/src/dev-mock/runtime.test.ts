@@ -514,7 +514,7 @@ describe('dev mock protocol v2', () => {
     const socket = mock.connect(url('/ws/chat?session_id=test-session&scenario=streaming'), frame => frames.push(frame));
     socket.receive({ type: 'auth', worldline: 'steins_gate', conversation_id: 'lab-notes' });
     socket.receive({ type: 'chat.send', content: 'wait for it [MOCK_SLOW]' });
-    vi.advanceTimersByTime(6000 + 600);
+    vi.advanceTimersByTime(10_000 + 600);
     expect(frames.filter(frame => frame.type === 'segment.ready')).toHaveLength(0);
     vi.advanceTimersByTime(100);
     expect(frames.filter(frame => frame.type === 'segment.ready')).toHaveLength(1);

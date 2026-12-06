@@ -28,6 +28,8 @@ async function expectTruncateDialog(page: Page, mode: 'rollback' | 'edit', turns
 
 test.describe('rollback and edit-and-resend', () => {
   test('rollback: busy turns block it, then rollback, edit-and-resend, a failed resend and stop-before-delete', async ({ page, app }) => {
+    // Two held replies run to the end inside this one journey.
+    test.slow();
     const transcript = page.getByRole('article').filter({ hasNot: page.getByRole('button', { name: /^会话操作/ }) });
     const truncates: string[] = [];
     page.on('request', (request) => {
@@ -57,10 +59,11 @@ test.describe('rollback and edit-and-resend', () => {
     await withdraw.click();
     await expect(withdraw).toHaveCount(0);
     await app.composer().fill('');
-    await expect(app.conversation('回滚忙态验证').getByText('回复中', { exact: true })).toHaveCount(0, { timeout: 20_000 });
+    await expect(app.conversation('回滚忙态验证').getByText('回复中', { exact: true })).toHaveCount(0, { timeout: 30_000 });
 
     // A reply still running in the background blocks it too, at once, without waiting for the reply.
     await app.session('回滚忙态验证').click();
+    await expect(app.line('忙态第二轮：忙时不能被删。')).toBeVisible();
     await app.send('后台续跑忙态验证 [MOCK_SLOW]');
     await expect(app.conversation('回滚忙态验证').getByText('回复中', { exact: true })).toBeVisible();
     await app.session('回滚旅程主会话').click();
@@ -73,7 +76,7 @@ test.describe('rollback and edit-and-resend', () => {
     expect(truncates).toHaveLength(0);
     await expect(app.line('忙态第二轮：忙时不能被删。')).toBeVisible();
     await dialog.getByRole('button', { name: '取消' }).click();
-    await expect(app.conversation('回滚忙态验证').getByText('回复中', { exact: true })).toHaveCount(0, { timeout: 20_000 });
+    await expect(app.conversation('回滚忙态验证').getByText('回复中', { exact: true })).toHaveCount(0, { timeout: 30_000 });
     await expect(app.line('后台续跑忙态验证')).toBeVisible();
     await expect(transcript.last()).toContainText(LAST_REPLY);
 

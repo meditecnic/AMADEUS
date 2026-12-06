@@ -83,12 +83,12 @@ test.describe('session list', () => {
     await expect(app.line('撤回验收')).toHaveCount(0);
 
     await app.session('实验记录').click();
-    await expect(page.getByText(FULL_REPLY, { exact: true })).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.getByText(FULL_REPLY, { exact: true })).toHaveCount(1, { timeout: 30_000 });
     await expect(app.line('后台回复验收')).toHaveCount(1);
 
-    await app.send('未读回复验收');
+    await app.send('未读回复验收 [MOCK_SLOW]');
     await app.session('新会话').click();
-    await expect(app.conversation('实验记录').getByText('NEW', { exact: true })).toBeVisible();
+    await expect(app.conversation('实验记录').getByText('NEW', { exact: true })).toBeVisible({ timeout: 30_000 });
     await app.session('实验记录').click();
     await expect(app.conversation('实验记录').getByText('NEW', { exact: true })).toHaveCount(0);
     await expect(app.line('未读回复验收')).toHaveCount(1);

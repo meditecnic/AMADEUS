@@ -12,7 +12,8 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   // A journey that only passes on a retry is a failure: retries would hide exactly the flakes this suite exists to catch.
   retries: 0,
-  workers: process.env.CI ? 3 : 4,
+  // Two on CI's four cores: with three, the recorded browsers and Vite starve each other and journeys run 2-3x slower.
+  workers: process.env.CI ? 2 : 4,
   timeout: 60_000,
   expect: { timeout: 10_000 },
   reporter: process.env.CI

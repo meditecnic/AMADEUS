@@ -34,7 +34,9 @@ report as an artifact for 7 days. A manual run of the CI workflow (`workflow_dis
 - No retries and no fixed sleeps: wait for the visible result with `expect`. A journey that needs a retry is
   a flake to fix.
 - A journey that needs a reply still running while it does something else (queue a line, try a rollback)
-  sends a line with `[MOCK_SLOW]`: the dev-mock holds that reply 6 s, so a slow machine cannot outrun it.
+  sends a line with `[MOCK_SLOW]`: the dev-mock holds that reply 10 s, so a slow machine cannot outrun it.
+- A state that only lasts a moment (a reply half-way through) is noted in the page as it renders, by element
+  role and accessible name, and checked afterwards, so a busy machine that polls late still sees it.
 - Motion and layout are checked in the real browser (`look.journey.ts`): what moves, for how long, on which
   curve, and where things land. Never by reading CSS source.
 - Deliberately slow scenarios (`memory-loading`, `shift-slow`) end once their waiting state is on screen.

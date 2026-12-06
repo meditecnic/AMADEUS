@@ -78,7 +78,7 @@
   "delays": [],
   "chatError": null,
   "slowReplyTrigger": "[MOCK_SLOW]",
-  "slowReplyMs": 6000,
+  "slowReplyMs": 10000,
   "authError": null,
   "shift": { "delayMs": 150, "fail": false, "code": "mock_shift_failed", "message": "目标世界线暂时无法确认。" }
 }

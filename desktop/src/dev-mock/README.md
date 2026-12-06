@@ -64,7 +64,7 @@ Sentence `delayMs` values are waits **after the preceding sentence** (or after
 `turn.started` for the first). `completionDelayMs` follows the final pair.
 `shift.delayMs` is independent of animation timing, allowing M3 to test waiting
 and rollback. A line containing `slowReplyTrigger` (`[MOCK_SLOW]` by default)
-waits `slowReplyMs` (6s) before its first sentence, so a reply is reliably still
+waits `slowReplyMs` (10s) before its first sentence, so a reply is reliably still
 running while a journey queues another line or tries a rollback. Edit the JSON and restart/reload to reset the fixtures.
 
 ## Switching and isolation

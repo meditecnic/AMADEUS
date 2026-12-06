@@ -139,8 +139,8 @@ test.describe('look and motion in the real browser', () => {
         return seen.map((m) => `${m.name} ${m.duration} ${m.easing}`);
       };
       // Enters on the entering curve, leaves on the leaving one.
-      await expect.poll(collect, { timeout: 15_000 }).toContain('ws2-notice-in 200 cubic-bezier(0.16, 1, 0.3, 1)');
-      await expect.poll(collect, { timeout: 15_000 }).toContain('ws2-notice-out 120 cubic-bezier(0.4, 0, 1, 1)');
+      await expect.poll(collect, { timeout: 30_000 }).toContain('ws2-notice-in 200 cubic-bezier(0.16, 1, 0.3, 1)');
+      await expect.poll(collect, { timeout: 30_000 }).toContain('ws2-notice-out 120 cubic-bezier(0.4, 0, 1, 1)');
     });
   });
 
