@@ -43,6 +43,21 @@ vi.mock('./BilingualMessage', () => ({
 }));
 vi.mock('./ForgetConversationModal', () => ({ ForgetConversationModal: () => null }));
 vi.mock('../memory-space/MemorySpace', () => ({ MemorySpace: () => null }));
+vi.mock('../workstation/SideGrip', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../workstation/SideGrip')>(),
+  SideGrip: () => null,
+}));
+vi.mock('../workstation/Atmosphere', () => ({ Atmosphere: () => null }));
+vi.mock('../workstation/Nixie', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../workstation/Nixie')>(),
+  // Keep the reading and its accessible name; skip the decorative tubes and their tuning RAF.
+  Nixie: ({ value, label, ariaLabel }: { value: string; label?: string; ariaLabel?: string }) => (
+    <div role="img" aria-label={ariaLabel ?? `World line divergence ${label ?? value}%`} />
+  ),
+  useTunedValue: (value: string) => ({
+    text: value, locked: Array(8).fill(true), volt: Array(8).fill(1), run: 0, tuning: false,
+  }),
+}));
 
 type Frame = Record<string, any>;
 
