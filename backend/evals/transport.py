@@ -1,0 +1,168 @@
+"""Process-local network isolation and an exact-endpoint, budgeted model client."""
+
+import asyncio
+from contextvars import ContextVar
+from decimal import Decimal
+import json
+import socket
+import sys
+import time
+
+import httpx
+
+from persona_eval_v2 import StopRun, USD_CNY, is_peak, request_cost_bound, thinking_payload, utc_now
+from tracks import Completion
+
+HOST = "api.deepseek.com"
+ENDPOINT = f"https://{HOST}/chat/completions"
+MODEL = "deepseek-flash"
+
+
+class NetworkGuard:
+    """Install once in the CLI, after its asyncio loop is initialized."""
+
+    def __init__(self):
+        self.blocked = []
+        self._addresses = ContextVar("484_model_addresses", default=None)
+
+    def install(self):
+        original = socket.getaddrinfo
+
+        def resolve(*args, **kwargs):
+            result = original(*args, **kwargs)
+            addresses = self._addresses.get()
+            if addresses is not None:
+                addresses.update(row[4][0] for row in result)
+            return result
+
+        sys.addaudithook(self.audit)
+        socket.getaddrinfo = resolve
+
+    def audit(self, event, args):
+        if event not in {
+            "socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr", "socket.getnameinfo",
+            "socket.connect", "socket.sendto", "socket.sendmsg", "subprocess.Popen", "os.system",
+        }:
+            return
+        addresses = self._addresses.get()
+        if addresses is not None:
+            if event == "socket.getaddrinfo" and args[:2] == (HOST, 443):
+                return
+            if event == "socket.connect" and isinstance(args[1], tuple):
+                if args[1][0] in addresses and args[1][1] == 443:
+                    return
+        self.blocked.append({"event": event})
+        raise PermissionError("eval outbound operation blocked")
+
+    def model_call(self, callback):
+        token = self._addresses.set(set())
+        try:
+            return callback()
+        finally:
+            self._addresses.reset(token)
+
+
+class DeepSeek:
+    def __init__(self, key, guard, price, cap, allow_peak, ledger):
+        self._key = key
+        self.guard = guard
+        self.price = price
+        self.cap = cap
+        self.allow_peak = allow_peak
+        self.spent = Decimal(0)
+        self.pending = Decimal(0)
+        self.sent = 0
+        self.priced = 0
+        self.calls = []
+        self.ledger = ledger
+
+    async def complete(self, messages, limit, visible, *, thinking="high", json_output=False):
+        return await asyncio.to_thread(
+            self.guard.model_call, lambda: self._complete(messages, limit, visible, thinking, json_output),
+        )
+
+    def _complete(self, messages, limit, visible, thinking, json_output):
+        payload = thinking_payload({
+            "model": MODEL, "messages": messages, "max_tokens": limit, "temperature": 0.75,
+            "stream": True, "stream_options": {"include_usage": True},
+        }, thinking)
+        if json_output:
+            payload.update(response_format={"type": "json_object"}, temperature=0.1)
+        started_at = utc_now()
+        peak = is_peak(started_at)
+        if peak and not self.allow_peak:
+            raise StopRun("peak: 已进入工作日峰价时段")
+        reserve = request_cost_bound(payload, self.price)
+        if self.pending or self.spent + reserve > self.cap:
+            raise StopRun("budget: 余额不足或上一请求用量未结算")
+        self.pending = reserve
+        self.sent += 1
+        self.calls.append({"endpoint": ENDPOINT, "reserved_cny": float(reserve)})
+        self.record_call("reserved")
+        started = time.perf_counter()
+        try:
+            with httpx.Client(trust_env=False, follow_redirects=False, timeout=90) as client:
+                with client.stream("POST", ENDPOINT, json=payload,
+                                   headers={"Authorization": "Bearer " + self._key}) as response:
+                    response.raise_for_status()
+                    text, ttft, usage, finish = read_stream(response.iter_lines(), visible, started)
+        except (httpx.HTTPError, ValueError, TypeError, PermissionError, AttributeError, KeyError):
+            raise StopRun("transport: 请求未完成，保守预留费用后停止") from None
+        tier = "peak" if peak or is_peak(utc_now()) else "off_peak"
+        cost = price_usage(usage, self.price, tier, limit)
+        self.spent += cost
+        self.pending = Decimal(0)
+        self.priced += 1
+        self.calls[-1].update(usage=usage, tier=tier, charged_cny_estimate=float(cost), finish=finish)
+        self.record_call("settled")
+        if cost > reserve or self.spent > self.cap:
+            raise StopRun("budget: 实际用量超过预留")
+        if finish != "stop":
+            raise StopRun("completion: 输出不完整")
+        return Completion(text, ttft, float(cost))
+
+    def record_call(self, state):
+        with self.ledger.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"call": self.sent, "state": state, **self.calls[-1]}) + "\n")
+            stream.flush()
+
+    def report(self):
+        return {
+            "cap_cny": float(self.cap), "estimated_cny": float(self.spent),
+            "unsettled_reserve_cny": float(self.pending), "requests_sent": self.sent,
+            "requests_priced": self.priced, "calls": self.calls, "allowed_hosts": [HOST],
+        }
+
+
+def read_stream(lines, visible, started):
+    text, ttft, usage, finish = "", None, None, None
+    for line in lines:
+        if line == "data: [DONE]":
+            return text, ttft, usage, finish
+        if not line.startswith("data: "):
+            continue
+        packet = json.loads(line[6:])
+        usage = packet.get("usage") or usage
+        for choice in packet.get("choices") or []:
+            text += choice.get("delta", {}).get("content") or ""
+            finish = choice.get("finish_reason") or finish
+            if ttft is None and visible(text):
+                ttft = (time.perf_counter() - started) * 1000
+    raise ValueError("stream ended without DONE")
+
+
+def price_usage(usage, price, tier, limit):
+    if not isinstance(usage, dict):
+        raise StopRun("usage: 服务未返回用量")
+    tokens = usage.get("prompt_tokens")
+    output = usage.get("completion_tokens")
+    cached = usage.get("prompt_cache_hit_tokens", 0)
+    if (any(type(value) is not int or value < 0 for value in (tokens, output, cached))
+            or cached > tokens or output > limit):
+        raise StopRun("usage: 服务用量不符合预算计价合同")
+    row = price["schedule"][tier]
+    return (
+        (tokens - cached) * Decimal(str(row["input"]))
+        + cached * Decimal(str(row["cached_input"]))
+        + output * Decimal(str(row["output"]))
+    ) * USD_CNY / Decimal(1_000_000)

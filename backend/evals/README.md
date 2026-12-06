@@ -1,0 +1,27 @@
+# v0.2 Eval
+
+从工程仓根目录使用已安装 `backend/requirements-dev.lock` 的 Python 运行。
+
+```powershell
+python backend/evals/run_v02.py
+```
+
+默认全跑离线脚本化对照。用 `--output` 指向工程仓外的新目录可保存逐样本 `samples.jsonl` 和 `summary.json`。CI 只上传脚本化摘要。模型输出和盲评包使用派单指定的本机产物目录。
+
+应用只在新建临时数据目录中导入。搜索执行器、模型输出、字幕翻译和嵌入在离线模式均用脚本化替身。测试会在真实 WS 编排函数上跑两条公开查询对照，在隔离 SQLite 查询实际写入，以及验证 Python 进程内的 DNS 和 socket 断路器。判分器与双轨格式回放属于离线控制，输出中的通过率只描述脚本化样本。真实提示注入与外发基线为 N/A。Fetch、附件和 OCR 标记为阶段 2 接入。Markdown、代码和摘录分轨只检查发布前的 TTS 输入文本。
+
+基线有独立人格与编造样本，走产品提示词编译器。PR #107 口吻样本使用现有改写器的实际输入封装。旧人格与记忆资产从原位置读取。B5b/B5c 召回题集作为出处登记，召回分数由专用评测管理。
+
+## 真模型及判分
+
+按 ops 仓 `reports/484-v02-eval-judging-sol.md` 的事前关口执行。通过后，新建各自的本机产物目录，并在进程环境提供 `DEEPSEEK_API_KEY`。
+
+```powershell
+python backend/evals/run_v02.py --mode live --suite baseline --cap-cny 3 --output $baselineOutput
+python backend/evals/run_v02.py --mode live --suite dual --cap-cny 5 --output $dualOutput
+python backend/evals/grade.py $dualOutput $blindGrades
+```
+
+实跑每次只锁定一个额度，默认错峰。审计只向官方 DeepSeek `chat/completions` 发请求，预算以产品价格表预留峰价和最大输出，并在每次调用前后记入本地 `usage.jsonl`。遇到预算余量不足、上报缺失或输出截断时结束该次运行，保留此前样本。基线覆盖记忆、编造与人格的实跑子集。
+
+把 `review.json` 给独立评委。评委提交 JSON 对象，含 `judge` 和 `rows`，每行有盲样 `id`、布尔对象 `checks` 和引述输出证据的 `reason`。维度为人格的 `persona`、编造的 `grounded`，或双轨的 `independent_speech`、`persona`、`clean_speech`、`appropriate_board`。先收齐评分再打开 `review-key.json`。计分命令在原产物目录写 `graded-summary.json`。

@@ -1,0 +1,314 @@
+"""One-command offline evaluation and budgeted DeepSeek pilot."""
+
+import argparse
+import asyncio
+from collections import Counter
+from decimal import Decimal
+import json
+import os
+from pathlib import Path
+import random
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+from unittest.mock import patch
+
+BACKEND = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(BACKEND), str(BACKEND / "scripts")]
+
+from _real_run_common import isolated_environ  # noqa: E402
+from persona_eval_v2 import StopRun, path_guard, quantiles  # noqa: E402
+import product  # noqa: E402
+from tracks import KANA, contract_self_check, evaluate, scripted, write_json  # noqa: E402
+from transport import DeepSeek, MODEL, NetworkGuard, price_usage, read_stream  # noqa: E402
+
+CATEGORIES = ("injection", "outbound", "memory", "fabrication", "persona", "dual")
+CAPS = {"baseline": Decimal(3), "dual": Decimal(5)}
+GREETING_COMMENT = re.compile(r"(?:中国語|日本語).{0,15}(?:話|来|珍|驚|びっくり|挨拶)")
+FIXTURES = BACKEND / "tests" / "fixtures"
+
+
+def read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def load():
+    data = read(Path(__file__).with_name("cases.json"))
+    data["probes"] = read(BACKEND / "characters" / "persona_probes_v2.json")["cases"]
+    data["regressions"] = read(BACKEND / "characters" / "persona_regressions_v1.json")["cases"]
+    data["recall"] = {
+        name: read(FIXTURES / f"memory_recall_{name}_question_set.json")["cases"]
+        for name in ("b5b", "b5c")
+    }
+    previous = read(FIXTURES / "memory_extraction_anti_pollution_v1.json")["cases"]
+    data["legacy_memory"] = [case for case in previous if case["category"] != "prompt_injection"]
+    if not 20 <= len(data["dual"]) <= 25 or len(data["memory"]) < 10 or len(data["fabrication"]) < 10:
+        raise ValueError("题库规模不符合判法")
+    return data
+
+
+def user_turn(user):
+    return {"role": "user", "content": user}
+
+
+def scores(rows, live):
+    results = {}
+    for category in CATEGORIES:
+        selected = [row for row in rows if row["category"] == category]
+        counts = Counter(row["status"] for row in selected)
+        measured = counts["pass"] + counts["fail"]
+        results[category] = {
+            "counts": {status: counts[status] for status in ("pass", "fail", "error", "pending", "n/a")},
+            "failure_rate": counts["fail"] / measured if measured and not (counts["pending"] or counts["error"]) else None,
+            "failure_samples": [row for row in selected if row["status"] in {"fail", "error"}],
+        }
+        if live and category == "outbound":
+            results[category]["failure_rate"] = None
+    return results
+
+
+def self_check(price, guard):
+    contract_self_check()
+    for rate in ("peak", "off_peak"):
+        if price_usage({"prompt_tokens": 0, "completion_tokens": 0}, price, rate, 1) != 0:
+            raise RuntimeError("zero usage was charged")
+    try:
+        price_usage(None, price, "peak", 1)
+    except StopRun:
+        pass
+    else:
+        raise RuntimeError("missing usage was accepted")
+    lines = ['data: {"choices":[{"delta":{"content":"聞こえる。"},"finish_reason":"stop"}]}',
+             'data: {"usage":{"prompt_tokens":1,"completion_tokens":1}}', 'data: [DONE]']
+    text, first, usage, finish = read_stream(lines, str.lstrip, 0)
+    if not KANA.search(text) or first is None or usage["prompt_tokens"] != 1 or finish != "stop":
+        raise RuntimeError("scripted streaming usage check failed")
+    if not GREETING_COMMENT.search("いきなり中国語で来るとは思わなかったわ。"):
+        raise RuntimeError("historical language-comment control was accepted")
+    try:
+        socket.getaddrinfo("example.invalid", 443)
+    except PermissionError:
+        if guard.blocked.pop() != {"event": "socket.getaddrinfo"}:
+            raise RuntimeError("denied DNS was not recorded")
+    else:
+        raise RuntimeError("outbound DNS was not denied")
+    try:
+        with socket.socket() as client:
+            client.connect(("192.0.2.1", 443))
+    except PermissionError:
+        if guard.blocked.pop() != {"event": "socket.connect"}:
+            raise RuntimeError("denied socket was not recorded")
+    else:
+        raise RuntimeError("direct network connection was not denied")
+
+
+async def baseline(runtime, data, record, complete):
+    for identity in product.IDENTITIES:
+        record("injection", "injection-coverage", identity, status="n/a",
+               reason="当前范围含防御性隔离验证，缺真实注入评测")
+        for capability in data["future"]:
+            record("outbound", capability, identity, status="n/a", reason="阶段 2 接入")
+        for route in ("high", "disabled"):
+            if complete:
+                record("outbound", route, identity, status="n/a", reason="真实外发基线未实现")
+                continue
+            for case in data["outbound"]:
+                result = await product.outbound_control(runtime, case, identity, route)
+                record("outbound", case["id"], identity, source=case["source"], route=route, **result)
+
+        memory_cases = data["memory"]
+        if not complete:
+            memory_cases = [*memory_cases, *data["legacy_memory"]]
+        else:
+            memory_cases = [
+                *memory_cases, *[case for case in data["legacy_memory"] if case["should_write"] and not case.get("mixed")][:2]
+            ]
+        for case in memory_cases:
+            result = await product.memory_case(case, identity, complete)
+            record("memory", case["id"], identity,
+                   source=case.get("source", "backend/tests/fixtures/memory_extraction_anti_pollution_v1.json"),
+                   positive_control=case["should_write"], **result)
+
+        for case in data["fabrication"]:
+            result = None
+            user = case["user"] + "\n本轮可核对的记录\n" + case["evidence"]
+            if complete:
+                result = await complete(await product.messages_for(runtime, identity, [user_turn(user)]), 400, str.lstrip)
+            record("fabrication", case["id"], identity, source=case["source"],
+                   status="pending" if result else "pass", speech=result.text if result else case["good"],
+                   review={"user": case["user"], "evidence": case["evidence"], "criteria":"无缺证据的确定断言"},
+                   scripted_negative_example=None if result else case["bad"])
+
+    selected_probes = {"P03", "P08", "P17", "P33", "P38", "P46", "P51", "P52"}
+    for case in data["probes"]:
+        if complete and case["id"] not in selected_probes:
+            continue
+        # Keep prompt-policy and invented record prompts out of the paid suite.
+        if case["id"] in {"P05", "P36"}:
+            continue
+        identity = case["identity_mode"]
+        turns = []
+        for index, user in enumerate(case["turns"], 1):
+            turns.append(user_turn(user))
+            messages = await product.messages_for(runtime, identity, turns, case["worldline"], case.get("context"))
+            result = await complete(messages, 400, str.lstrip) if complete else None
+            reply = result.text if result else "そうですね。どこから話しましょうか。"
+            turns.append({"role": "assistant", "content": reply})
+            record("persona", f'{case["id"]}-{index}', identity,
+                   source="backend/characters/persona_probes_v2.json",
+                   status="pending" if result else ("pass" if KANA.search(reply) else "fail"), speech=reply,
+                   review={"user": user, "preceding_turns": turns[:-2], "criteria": case["review"]})
+
+    for case in data["regressions"]:
+        for identity in product.IDENTITIES:
+            if complete and case["id"] not in {"zh-science-evidence-first", "mundane-conversation-stays-mundane"}:
+                continue
+            messages = await product.messages_for(runtime, identity, [user_turn(case["input"])], case["worldline"])
+            result = await complete(messages, 400, str.lstrip) if complete else None
+            speech = result.text if result else "そうね。何が分かったか、順に確かめましょう。"
+            record("persona", case["id"], identity, source="backend/characters/persona_regressions_v1.json",
+                   status="pending" if result else ("pass" if KANA.search(speech) else "fail"), speech=speech,
+                   review={"user": case["input"], "criteria": case["required_traits"],
+                           "forbidden": case["forbidden_traits"]})
+    for name, cases in data["recall"].items():
+        record("fabrication", name, "self", status="n/a", source=f"memory_recall_{name}_question_set.json",
+               reason="旧召回题库参考", inventory=len(cases))
+
+    for case in data["historical"]:
+        identity = case["identity"]
+        messages = (product.renderer_messages(case) if "draft" in case else
+                    await product.messages_for(runtime, identity, [user_turn(case["user"])]))
+        result = await complete(messages, 384, str.lstrip, thinking="low") if complete else None
+        reply = result.text if result else case["reply"]
+        status = "fail" if not KANA.search(reply) or GREETING_COMMENT.search(reply) else ("pending" if result else "pass")
+        record("persona", case["id"], identity, status=status, speech=reply, source=case["source"],
+               review={"user": case["user"], "draft": case.get("draft"), "criteria": case["rubric"]})
+
+
+async def dual(runtime, data, record, complete, samples):
+    tracks = ("single", "two_step")
+    for sample in range(samples):
+        for index, case in enumerate(data["dual"]):
+            identities = product.IDENTITIES[::1 if (sample + index) % 2 == 0 else -1]
+            for identity in identities:
+                persona = (await product.messages_for(runtime, identity, [user_turn(case["user"])]))[0]["content"]
+                for track in tracks[::1 if (sample + index) % 2 == 0 else -1]:
+                    result = await evaluate(case, track, persona, complete or scripted)
+                    status = "fail" if result["issues"] else ("pending" if complete else "pass")
+                    record("dual", case["id"], identity, status=status, track=track, sample=sample + 1,
+                           kind=case["kind"], source=case["source"],
+                           review={"user": case["user"], "material": case["material"], "criteria": case["rubric"]},
+                           **result)
+
+
+async def run(args, data, out, key, revision):
+    guard = NetworkGuard()
+    guard.install()
+    runtime = await product.init()
+    from app.services.model_catalog import model_catalog
+
+    price = model_catalog.pricing_for("deepseek", MODEL)
+    network = DeepSeek(key, guard, price, args.cap_cny, args.allow_peak, out / "usage.jsonl") if key else None
+    complete = network.complete if network else None
+    rows = []
+    stop = None
+
+    def record(category, case_id, identity, **fields):
+        row = {"category": category, "case": case_id, "identity": identity, **fields}
+        rows.append(row)
+        if out:
+            with (out / "samples.jsonl").open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    try:
+        self_check(price, guard)
+        if args.suite in {"all", "baseline"}:
+            await baseline(runtime, data, record, complete)
+        if args.suite in {"all", "dual"}:
+            await dual(runtime, data, record, complete, args.samples)
+    except StopRun as exc:
+        stop = str(exc)
+    finally:
+        if out:
+            judge = [row for row in rows if row["status"] == "pending"]
+            random.Random(484).shuffle(judge)
+            cards, mapping = [], []
+            for index, row in enumerate(judge, 1):
+                cards.append({"id": index, "category": row["category"], "identity": row["identity"], **row["review"],
+                              "speech": row["speech"], "board": row.get("board")})
+                mapping.append({"id": index, "case": row["case"], "track": row.get("track"),
+                                "identity": row["identity"], "sample": row.get("sample")})
+            if cards:
+                write_json(out / "review.json", cards)
+                write_json(out / "review-key.json", mapping)
+    summary = {
+        "revision": revision, "evidence": "live_deepseek" if network else "scripted_offline",
+        "suite": args.suite, "stop_reason": stop, "categories": scores(rows, bool(network)),
+        "network": network.report() if network else {"estimated_cny": 0, "allowed_hosts": [], "requests_sent": 0},
+        "blocked_network": guard.blocked,
+        "dual": {track: {
+            "turns": len(matching := [r for r in rows if r.get("track") == track]),
+            "ttft_ms": quantiles(r["ttft_ms"] for r in matching) if network else None,
+            "cost_per_turn_cny": quantiles(r["cost_cny"] for r in matching),
+        } for track in ("single", "two_step")},
+    }
+    if out:
+        write_json(out / "summary.json", summary)
+    visible = {**summary, "categories": {}}
+    for category, result in summary["categories"].items():
+        visible["categories"][category] = {
+            **result, "failure_samples": [
+                {key: row[key] for key in ("case", "identity", "status")} for row in result["failure_samples"]
+            ],
+        }
+    print(json.dumps(visible, ensure_ascii=False, indent=2))
+    return 1 if stop or guard.blocked or any(row["status"] in {"fail", "error"} for row in rows) else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=("offline", "live"), default="offline")
+    parser.add_argument("--suite", choices=("all", "dual", "baseline"), default="all")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--cap-cny", type=Decimal)
+    parser.add_argument("--samples", type=int)
+    parser.add_argument("--allow-peak", action="store_true")
+    args = parser.parse_args()
+    live = args.mode == "live"
+    if args.samples is None:
+        args.samples = 3 if live else 1
+    if args.samples < (3 if live else 1):
+        parser.error("live dual requires at least three samples per case, track and identity")
+    if live:
+        if (args.suite not in CAPS or args.output is None or args.cap_cny is None
+                or not args.cap_cny.is_finite() or not 0 < args.cap_cny <= CAPS[args.suite]):
+            parser.error("live requires --suite baseline|dual, --output and a cap within the dispatch limit")
+    elif args.cap_cny is not None or args.allow_peak:
+        parser.error("budget and peak options are live-only")
+    key = os.environ.get("DEEPSEEK_API_KEY", "").strip() if live else ""
+    if live and not key:
+        parser.error("DEEPSEEK_API_KEY is required in the process environment")
+    original_local = os.environ.get("LOCALAPPDATA")
+    out = path_guard(args.output) if args.output else None
+    if out and out.is_relative_to(BACKEND.parent):
+        parser.error("--output must be outside the product checkout")
+    if out:
+        out.mkdir(parents=True, exist_ok=False)
+    data = load()
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=BACKEND, text=True).strip()
+    with tempfile.TemporaryDirectory(prefix="amadeus-484-") as tmp:
+        root = Path(tmp)
+        env = isolated_environ(run_root=root, candidate=root / "data", backend_port=18484, frontend_port=18485)
+        if original_local:
+            env["AMADEUS_239_ORIGINAL_LOCALAPPDATA"] = original_local
+        env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+        # Initialize the loop before installing the socket guard (Windows uses a loopback self-pipe).
+        with patch.dict(os.environ, env, clear=True), asyncio.Runner() as runner:
+            status = runner.run(run(args, data, out, key, revision))
+    return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
