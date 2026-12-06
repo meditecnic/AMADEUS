@@ -198,3 +198,27 @@ jobs:
       - name: Summarize test results
         if: ${{ !cancelled() }}
         run: python ../.github/scripts/test_summary.py --label "backend-py314-shard-${{ matrix.shard }}-of-2" --junit "$env:RUNNER_TEMP\junit-backend-shard-${{ matrix.shard }}.xml" --outcome "${{ steps.tests.outcome }}"
+
+  eval-v02-offline:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14.10'
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.lock
+      - run: python -m pip install --require-hashes -r backend/requirements-dev.lock
+      - name: Run isolated, offline evaluation
+        env:
+          PYTHONUTF8: '1'
+        run: python backend/evals/run_v02.py --output (Join-Path $env:RUNNER_TEMP 'eval-v02')
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: eval-v02-offline
+          path: ${{ runner.temp }}/eval-v02/summary.json
+          retention-days: 7
