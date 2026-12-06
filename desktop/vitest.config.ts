@@ -11,9 +11,9 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
-    // A fresh VM context per file avoids restarting jsdom on Linux. On Windows the VM boundary slows the tests
-    // themselves more than it saves, so worker threads with the normal isolated environment win there.
-    pool: process.platform === 'win32' ? 'threads' : 'vmThreads',
+    // A fresh VM context per file avoids restarting jsdom on Linux. Windows is faster with the normal process
+    // pool: both VM contexts and worker threads measured slower there, while forks match main's existing behaviour.
+    pool: process.platform === 'win32' ? 'forks' : 'vmThreads',
     setupFiles: ['./src/test/setup.ts'],
     restoreMocks: true,
   },
