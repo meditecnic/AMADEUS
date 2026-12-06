@@ -507,6 +507,21 @@ describe('dev mock protocol v2', () => {
     socket.close();
   });
 
+  it('holds a reply back by slowReplyMs when the line carries the slow trigger', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const frames: Record<string, unknown>[] = [];
+    const socket = mock.connect(url('/ws/chat?session_id=test-session&scenario=streaming'), frame => frames.push(frame));
+    socket.receive({ type: 'auth', worldline: 'steins_gate', conversation_id: 'lab-notes' });
+    socket.receive({ type: 'chat.send', content: 'wait for it [MOCK_SLOW]' });
+    vi.advanceTimersByTime(10_000 + 600);
+    expect(frames.filter(frame => frame.type === 'segment.ready')).toHaveLength(0);
+    vi.advanceTimersByTime(100);
+    expect(frames.filter(frame => frame.type === 'segment.ready')).toHaveLength(1);
+    socket.receive({ type: 'chat.send', content: 'no trigger' });
+    socket.close();
+  });
+
   it('supports C1 session.set_runtime success, failure, and mid-reply semantics plus switch reasoning_effort', () => {
     vi.useFakeTimers();
     const mock = createMockRuntime();

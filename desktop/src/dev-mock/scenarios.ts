@@ -42,6 +42,10 @@ export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' 
   delays: Array<{ method: string; pathPrefix: string; ms: number }>;
   chatError: string | null;
   chatErrorTrigger?: string;
+  /** A line containing this holds its reply back by `slowReplyMs` before the first sentence, so it is still
+   * running while a journey switches sessions or queues another line, however slow the machine. */
+  slowReplyTrigger?: string;
+  slowReplyMs?: number;
   replayDurationSec?: number;
   authError: string | null;
   /** The data routes' state: backups, a corrupt store, a failed restore. */
