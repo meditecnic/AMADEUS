@@ -211,10 +211,10 @@ jobs:
       # ...and keep only the failures' videos; a normal run keeps every journey's video.
       JOURNEY_VIDEO: ${{ github.event_name == 'workflow_dispatch' && 'retain-on-failure' || 'on' }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
