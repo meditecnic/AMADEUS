@@ -60,6 +60,32 @@ vi.mock('../components/BilingualMessage', () => ({
 }));
 vi.mock('../components/ForgetConversationModal', () => ({ ForgetConversationModal: () => null }));
 vi.mock('../memory-space/MemorySpace', () => ({ MemorySpace: () => null }));
+vi.mock('./SideGrip', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./SideGrip')>(),
+  SideGrip: () => null,
+}));
+vi.mock('./Atmosphere', () => ({ Atmosphere: () => null }));
+vi.mock('./Nixie', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./Nixie')>(),
+  Nixie: ({ value, label, ariaLabel }: { value: string; label?: string; ariaLabel?: string }) => (
+    <div role="img" aria-label={ariaLabel ?? `World line divergence ${label ?? value}%`} />
+  ),
+  useTunedValue: (value: string) => ({
+    text: value, locked: Array(8).fill(true), volt: Array(8).fill(1), run: 0, tuning: false,
+  }),
+}));
+// These tests open one conversation, then exercise messages. Keep that selection contract without
+// mounting the sidebar's unrelated menus, motion and decorative rows on every case.
+vi.mock('../components/HistorySidebar', () => ({
+  HistorySidebar: ({ conversations, onSelect }: {
+    conversations: Array<{ id: string; title: string }>;
+    onSelect: (conversation: { id: string; title: string }) => void;
+  }) => (
+    <div>{conversations.map((conversation) => (
+      <button key={conversation.id} type="button" onClick={() => onSelect(conversation)}>{conversation.title}</button>
+    ))}</div>
+  ),
+}));
 
 const SAMPLE: Message[] = [
   { id: 'u1', dbId: 10, role: 'user', content: '第一轮问题' },

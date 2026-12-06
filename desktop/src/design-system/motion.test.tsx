@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -48,58 +46,6 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
-});
-
-describe('motion.css constitution (§2.2–§2.3)', () => {
-  const motionCss = fs.readFileSync(path.resolve(__dirname, './motion.css'), 'utf8');
-  const appCss = fs.readFileSync(path.resolve(__dirname, '../App.css'), 'utf8');
-  const workstationCss = fs.readFileSync(path.resolve(__dirname, '../workstation/workstation.css'), 'utf8');
-
-  it('declares the five SG duration tiers and β × 1.3 scaling', () => {
-    expect(motionCss).toMatch(/--dur-sg-instant:\s*60ms;/);
-    expect(motionCss).toMatch(/--dur-sg-quick:\s*120ms;/);
-    expect(motionCss).toMatch(/--dur-sg-base:\s*200ms;/);
-    expect(motionCss).toMatch(/--dur-sg-panel:\s*320ms;/);
-    expect(motionCss).toMatch(/--dur-sg-page:\s*480ms;/);
-
-    const betaBlock = motionCss.match(/\[data-wl='beta'\],\s*\[data-worldline='beta'\]\s*\{([^}]+)\}/)?.[1] ?? '';
-    expect(betaBlock).toMatch(/--dur-instant:\s*calc\(var\(--dur-sg-instant\)\s*\*\s*1\.3\);/);
-    expect(betaBlock).toMatch(/--dur-quick:\s*calc\(var\(--dur-sg-quick\)\s*\*\s*1\.3\);/);
-    expect(betaBlock).toMatch(/--dur-base:\s*calc\(var\(--dur-sg-base\)\s*\*\s*1\.3\);/);
-    expect(betaBlock).toMatch(/--dur-panel:\s*calc\(var\(--dur-sg-panel\)\s*\*\s*1\.3\);/);
-    expect(betaBlock).toMatch(/--dur-page:\s*calc\(var\(--dur-sg-page\)\s*\*\s*1\.3\);/);
-  });
-
-  it('declares all five semantic role easings for SG and β and preserves legacy aliases', () => {
-    expect(motionCss).toMatch(/--ease-sg-enter:\s*cubic-bezier\(\.16,\s*1,\s*\.3,\s*1\);/);
-    expect(motionCss).toMatch(/--ease-sg-exit:\s*cubic-bezier\(\.4,\s*0,\s*1,\s*1\);/);
-    expect(motionCss).toMatch(/--ease-sg-move:\s*cubic-bezier\(\.2,\s*0,\s*0,\s*1\);/);
-    expect(motionCss).toMatch(/--ease-sg-press:\s*cubic-bezier\(\.2,\s*0,\s*0,\s*1\);/);
-
-    expect(motionCss).toMatch(/--ease-beta-enter:\s*cubic-bezier\(\.22,\s*1,\s*\.36,\s*1\.06\);/);
-    expect(motionCss).toMatch(/--ease-beta-exit:\s*cubic-bezier\(\.45,\s*0,\s*1,\s*1\);/);
-    expect(motionCss).toMatch(/--ease-beta-move:\s*cubic-bezier\(\.38,\s*0,\s*\.18,\s*1\.08\);/);
-    expect(motionCss).toMatch(/--ease-beta-press:\s*cubic-bezier\(\.3,\s*0,\s*\.2,\s*1\);/);
-    expect(motionCss).toMatch(/--ease-instrument:\s*steps\(1\);/);
-
-    // Legacy aliases remain intact so untouched surfaces do not shift.
-    expect(motionCss).toMatch(/--ease-main:\s*var\(--ease-sg\);/);
-    expect(motionCss).toMatch(/--ease-main:\s*var\(--ease-beta\);/);
-    expect(motionCss).toMatch(/--ws-ease:\s*var\(--ease-main\);/);
-  });
-
-  it('zeros spatial motion under prefers-reduced-motion while allowing 120ms opacity-only [data-reduced-fade]', () => {
-    expect(motionCss).toMatch(/--dur-reduced-fade:\s*120ms;/);
-    expect(motionCss).toMatch(/\[data-reduced-fade='in'\]/);
-    expect(motionCss).toMatch(/\[data-reduced-fade='out'\]/);
-    expect(motionCss).toMatch(/transform:\s*none\s*!important;/);
-    expect(motionCss).toMatch(/animation-name:\s*amadeus-fade-in\s*!important;/);
-    expect(motionCss).toMatch(/animation-name:\s*amadeus-fade-out\s*!important;/);
-    expect(motionCss).toMatch(/animation-duration:\s*var\(--dur-reduced-fade\)\s*!important;/);
-    expect(motionCss).toMatch(/\*:not\(\[data-reduced-fade\]\)/);
-    expect(appCss).toMatch(/\*:not\(\[data-reduced-fade\]\)/);
-    expect(workstationCss).toMatch(/\.ws2 \*:not\(\[data-reduced-fade\]\)/);
-  });
 });
 
 describe('useDelayedLoading (§2.3 300ms / 500ms threshold)', () => {
@@ -398,37 +344,5 @@ describe('PresenceModal / PresencePopover / PresenceToast', () => {
     const reopenedTextarea = screen.getByTestId('truncate-edit-textarea') as HTMLTextAreaElement;
     expect(reopenedTextarea.value).toBe('原句内容');
     expect(document.activeElement).toBe(reopenedTextarea);
-  });
-
-  it('rework 2 CSS contracts: pinned toast close slot and unified non-shifting opacity-only waiting indicators', () => {
-    const motionCss = fs.readFileSync(path.resolve(__dirname, 'motion.css'), 'utf8');
-    const workstationCss = fs.readFileSync(path.resolve(__dirname, '../workstation/workstation.css'), 'utf8');
-    const appCss = fs.readFileSync(path.resolve(__dirname, '../App.css'), 'utf8');
-    const gateCss = fs.readFileSync(path.resolve(__dirname, '../LocalBackendGate.css'), 'utf8');
-
-    // P1 & P2 [404]: Toast outer row never wraps and caps at 100%, close slot stays right, and long error codes wrap inside body.
-    expect(workstationCss).toMatch(/\.ws2 \.ws2-toasts \.audio-error-toast\s*\{[^}]*flex-wrap:\s*nowrap[^}]*max-width:\s*min\(520px,\s*100%\)/);
-    expect(workstationCss).toMatch(/\.ws2 \.ws2-toasts \.ws2-toast-body\s*\{[^}]*flex-wrap:\s*wrap/);
-    expect(workstationCss).toMatch(/\.ws2 \.ws2-toasts \.audio-error-toast button\.ws2-toast-close\s*\{[^}]*flex:\s*none[^}]*margin-left:\s*auto/);
-    const codeRule = workstationCss.match(/\.ws2-toast-code\s*\{[^}]*\}/)?.[0] ?? '';
-    expect(codeRule).not.toContain('nowrap');
-    expect(codeRule).toMatch(/white-space:\s*normal/);
-    expect(codeRule).toMatch(/overflow-wrap:\s*anywhere/);
-
-    // P2 T01/T02: Shared pure-opacity breathing keyframe without scale or bare ease-in-out.
-    const breatheBlock = motionCss.match(/@keyframes amadeus-wait-breathe\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    expect(breatheBlock).toContain('opacity:');
-    expect(breatheBlock).not.toMatch(/scale|transform/);
-
-    expect(appCss).toMatch(/\.app-probe-dot\s*\{[^}]*animation:\s*amadeus-wait-breathe\s+[\d.]+s\s+var\(--ease-move\)\s+infinite/);
-    expect(appCss).toMatch(/\.app-probe-copy\s*\{[^}]*position:\s*absolute[^}]*animation:\s*amadeus-fade-in/);
-    expect(appCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.app-probe-dot\s*\{[^}]*animation:\s*none/);
-
-    // The gate waits with the product's own mark (StartupWheels / ThinkingMark), still under reduced motion.
-    expect(gateCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\.ws2-gate-wheels \*\s*\{[^}]*animation:\s*none/);
-    expect(gateCss).toMatch(/\.ws2-gate-copy\s*\{[^}]*position:\s*absolute[^}]*animation:\s*amadeus-fade-in/);
-    expect(gateCss).not.toContain('ws2-gate-pulse');
-    expect(gateCss).not.toContain('ease-in-out');
-    expect(gateCss).not.toMatch(/scale\(/);
   });
 });

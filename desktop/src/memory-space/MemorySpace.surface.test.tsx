@@ -67,6 +67,8 @@ const mount = () => render(<MemorySpace sessionId="s" chatWorldline="steins_gate
 const lastCone = () => h.created[h.created.length - 1];
 const coneReady = async () => { await waitFor(() => expect(lastCone()?.handle.setModel).toHaveBeenCalledWith(expect.objectContaining({ stars: expect.any(Array) }), expect.anything())); };
 const finish = (handle: { pending: Array<() => void> }) => act(() => { while (handle.pending.length) handle.pending.shift()!(); });
+// The chart joins the plate 140 ms after opening; a switch to the cone before that starts it without a model.
+const plateReady = () => waitFor(() => expect(document.querySelectorAll('.p-star').length).toBeGreaterThan(0));
 
 beforeEach(() => {
   localStorage.clear();
@@ -119,7 +121,7 @@ describe('MemorySpace: cone and plate', () => {
     localStorage.setItem(CHOICE_KEY, 'plate');
     serve('memory');
     mount();
-    await waitFor(() => expect(document.querySelector('.memory-plate')).not.toBeNull());
+    await plateReady();
     expect(screen.queryByTestId('memory-cone')).toBeNull();
     fireEvent.click(screen.getByTestId('memory-display-3d'));
     await screen.findByTestId('memory-cone');
@@ -241,7 +243,7 @@ describe('MemorySpace: cone and plate', () => {
     localStorage.setItem(CHOICE_KEY, 'plate');
     serve('memory');
     mount();
-    await waitFor(() => expect(document.querySelector('.memory-plate')).not.toBeNull());
+    await plateReady();
     fireEvent.click(screen.getByTestId('memory-display-3d'));
     await screen.findByTestId('memory-cone');
     await waitFor(() => expect(lastCone().handle.fromPlate).toHaveBeenCalledTimes(1));
@@ -374,8 +376,8 @@ describe('MemorySpace: when the plate is used instead (DIRECTION 16.1, COPY-TABL
     // System turns on reduced motion while the 3D cone is live.
     act(() => { h.setReduced(true); });
     await waitFor(() => expect(screen.queryByTestId('memory-cone')).toBeNull());
+    await waitFor(() => expect(handle.dispose).toHaveBeenCalledTimes(1));
     expect(handle.toPlate).not.toHaveBeenCalled();
-    expect(handle.dispose).toHaveBeenCalledTimes(1);
     expect(document.querySelector('.memory-plate')).not.toBeNull();
     expect(screen.getByTestId('memory-fallback')).toHaveTextContent('系统开了「减少动态」，先用图版。');
     expect(screen.getByTestId('soul-note')).toHaveTextContent('从中心往外');
@@ -426,6 +428,6 @@ describe('MemorySpace: when the plate is used instead (DIRECTION 16.1, COPY-TABL
     act(() => { h.setReduced(true); });
     await waitFor(() => expect(screen.queryByTestId('memory-cone')).toBeNull());
     expect(document.querySelector('[data-surface-layer="plate"]')).not.toHaveClass('is-hidden');
-    expect(handle.dispose).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(handle.dispose).toHaveBeenCalledTimes(1));
   });
 });
