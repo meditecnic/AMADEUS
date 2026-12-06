@@ -7,20 +7,25 @@ Verifies three guarantees with zero private-attribute coupling:
 2. Every live FastAPI HTTP and WebSocket route is accounted for in the frozen
    contract (no drift between router table and contract).
 3. Live /ws/chat (v2 + legacy v1), /ws/voice, and frontend-called HTTP endpoints
-   emit wire frames and JSON payloads that strictly satisfy the frozen contract.
+   emit wire frames and JSON payloads that strictly satisfy the frozen contract,
+   and every single server_to_client frame type declared in the contract for
+   both /ws/chat and /ws/voice is actually emitted live by the real backend and
+   verified (with an exact set-equality coverage assertion).
 """
 
 from __future__ import annotations
 
 import asyncio
 import io
+import json
+import threading
 import wave
 from typing import Any
 
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
-from app.domain.segments import AudioErrorCode
+from app.domain.segments import AudioErrorCode, SegmentPipeline
 from app.main import app
 from app.services.tts_queue import TTSServiceError
 from tests.contract_validator import (
@@ -49,26 +54,40 @@ def _make_minimal_wav(duration_ms: int = 80, sample_rate: int = 16000) -> bytes:
 class _StubDeepSeek:
     """Deterministic external LLM stub (transport boundary only)."""
 
-    def __init__(self, *, reply: str = "[EMO:tsundere] べ、別に心配してるわけじゃないんだからね。", delay: float = 0.0):
+    def __init__(
+        self,
+        *,
+        reply: str = "[EMO:tsundere] べ、別に心配してるわけじゃないんだからね。",
+        fail_chat: bool = False,
+        fail_first_translation: bool = False,
+        gate_first_turn: bool = False,
+    ):
         self.reply = reply
-        self.delay = delay
+        self.fail_chat = fail_chat
+        self.fail_first_translation = fail_first_translation
+        self.gate_first_turn = gate_first_turn
         self.api_key = ""
         self.base_url = "https://api.deepseek.com"
-        self.started = asyncio.Event()
-        self.release = asyncio.Event()
-        self.gate_first_turn = False
+        self.started = threading.Event()
+        self.release = threading.Event()
         self.calls = 0
+        self.translation_calls = 0
 
     async def get_chat_stream(self, active_history, **kwargs):
         self.calls += 1
         if self.gate_first_turn and self.calls == 1:
             self.started.set()
-            await self.release.wait()
-        if self.delay > 0:
-            await asyncio.sleep(self.delay)
+            await asyncio.to_thread(self.release.wait, 10.0)
+        if self.fail_chat:
+            raise RuntimeError("stubbed llm failure")
         yield {"content": self.reply, "tool_calls": None}
 
     async def translate_to_zh(self, text, **kwargs):
+        self.translation_calls += 1
+        if self.fail_first_translation and self.translation_calls == 1:
+            # ValueError is non-retryable in SegmentPipeline so segment.ready
+            # emits translation_error and post-turn repair runs immediately.
+            raise ValueError("stubbed non-retryable translation failure")
         return "我、我才不是在担心你呢。"
 
     async def compress_history(self, history, **kwargs):
@@ -78,8 +97,9 @@ class _StubDeepSeek:
 class _StubTTSManager:
     """Deterministic external TTS sidecar stub (transport boundary only)."""
 
-    def __init__(self, *, fail_code: AudioErrorCode | None = None):
+    def __init__(self, *, fail_code: AudioErrorCode | None = None, fail_voice_stream: bool = False):
         self.fail_code = fail_code
+        self.fail_voice_stream = fail_voice_stream
         self.wav_bytes = _make_minimal_wav()
         self.sovits_url = "http://127.0.0.1:9880"
         self.callbacks: dict[str, Any] = {}
@@ -91,6 +111,9 @@ class _StubTTSManager:
         return self.wav_bytes
 
     async def stream_pcm(self, text: str, emotion_tag: str, sovits_url: str | None = None):
+        if self.fail_voice_stream:
+            raise RuntimeError("stubbed voice tts stream failure")
+
         class _Fmt:
             channels = 1
             sample_rate = 16000
@@ -131,16 +154,25 @@ def _ws_send(ws, endpoint: str, frame: dict[str, Any]) -> None:
     ws.send_json(frame)
 
 
-def _ws_recv(ws, endpoint: str) -> dict[str, Any]:
+def _ws_recv(ws, endpoint: str, observed: set[str] | None = None) -> dict[str, Any]:
     frame = ws.receive_json()
     validate_ws_frame(endpoint, "server_to_client", frame)
+    if observed is not None:
+        observed.add(frame["type"])
     return frame
 
 
-def _recv_until(ws, endpoint: str, target_types: set[str], *, limit: int = 40) -> list[dict[str, Any]]:
+def _recv_until(
+    ws,
+    endpoint: str,
+    target_types: set[str],
+    *,
+    observed: set[str] | None = None,
+    limit: int = 40,
+) -> list[dict[str, Any]]:
     frames: list[dict[str, Any]] = []
     for _ in range(limit):
-        frame = _ws_recv(ws, endpoint)
+        frame = _ws_recv(ws, endpoint, observed)
         frames.append(frame)
         if frame["type"] in target_types:
             return frames
@@ -271,26 +303,34 @@ def test_fastapi_routes_match_contract_inventory():
 
 
 # ---------------------------------------------------------------------------
-# 3. Live /ws/chat black-box contract validation (v2 + control + legacy v1)
+# 3. Live /ws/chat black-box contract validation (100% server_to_client coverage)
 # ---------------------------------------------------------------------------
 
-def test_ws_chat_v2_turn_and_controls_conform_to_contract(app_client, monkeypatch):
+def test_ws_chat_all_contract_server_frames_emitted_and_validated(app_client, monkeypatch):
     from app.routers import chat_ws
+    from app.services import provider_runtime
 
+    observed: set[str] = set()
+
+    # --- 3A. v2 mainline turn, controls, error, switches ---
     stub_ds = _StubDeepSeek()
     stub_tts = _StubTTSManager()
     monkeypatch.setattr(chat_ws, "deepseek_service", stub_ds)
     monkeypatch.setattr(chat_ws, "tts_manager", stub_tts)
 
     with app_client.websocket_connect("/ws/chat?session_id=contract-v2", headers=ORIGIN) as ws:
-        # Unauthenticated frame triggers contract-valid error.
+        # Unauthenticated frames trigger contract-valid error / switch_error / runtime_error.
+        _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "unauth"})
+        unauth_err = _ws_recv(ws, "/ws/chat", observed)
+        assert unauth_err["type"] == "error"
+
         _ws_send(ws, "/ws/chat", {"type": "worldline.switch", "request_id": "wl-unauth", "target_worldline": "beta"})
-        unauth_wl = _ws_recv(ws, "/ws/chat")
+        unauth_wl = _ws_recv(ws, "/ws/chat", observed)
         assert unauth_wl["type"] == "worldline.switch_error"
         assert unauth_wl["code"] == "unauthenticated"
 
         _ws_send(ws, "/ws/chat", {"type": "session.set_runtime", "request_id": "rt-unauth", "read_only": True})
-        unauth_rt = _ws_recv(ws, "/ws/chat")
+        unauth_rt = _ws_recv(ws, "/ws/chat", observed)
         assert unauth_rt["type"] == "session.runtime_error"
         assert unauth_rt["code"] == "unauthenticated"
 
@@ -307,7 +347,7 @@ def test_ws_chat_v2_turn_and_controls_conform_to_contract(app_client, monkeypatc
                 "enable_tts": True,
             },
         )
-        ready = _ws_recv(ws, "/ws/chat")
+        ready = _ws_recv(ws, "/ws/chat", observed)
         assert ready["type"] == "session.ready"
         assert ready["conversation_mode"] == "draft"
         assert ready["worldline"] == "steins_gate"
@@ -317,49 +357,44 @@ def test_ws_chat_v2_turn_and_controls_conform_to_contract(app_client, monkeypatc
 
         # Runtime read-only probe + error case.
         _ws_send(ws, "/ws/chat", {"type": "session.set_runtime", "request_id": "rt-1", "read_only": True})
-        rt_ok = _ws_recv(ws, "/ws/chat")
-        assert rt_ok["type"] == "session.runtime_updated"
+        assert _ws_recv(ws, "/ws/chat", observed)["type"] == "session.runtime_updated"
 
         _ws_send(
             ws,
             "/ws/chat",
             {"type": "session.set_runtime", "request_id": "rt-bad", "provider_id": "nonexistent"},
         )
-        rt_err = _ws_recv(ws, "/ws/chat")
+        rt_err = _ws_recv(ws, "/ws/chat", observed)
         assert rt_err["type"] == "session.runtime_error"
         assert rt_err["code"] == "unknown_provider"
 
         # config_update emits config_applied when reasoning_effort is provided.
         _ws_send(ws, "/ws/chat", {"type": "config_update", "reasoning_effort": "high"})
-        cfg = _ws_recv(ws, "/ws/chat")
-        assert cfg["type"] == "config_applied"
+        assert _ws_recv(ws, "/ws/chat", observed)["type"] == "config_applied"
 
-        # Full v2 chat turn: turn.started -> status(thinking) -> segment.ready -> segment.audio -> status(done) -> turn.completed.
+        # Full v2 chat turn -> turn.started, status(thinking), segment.ready, segment.audio, status(done), turn.completed.
         _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "你好红莉栖"})
-        turn_frames = _recv_until(ws, "/ws/chat", {"turn.completed"})
-        turn_types = [f["type"] for f in turn_frames]
-        assert "turn.started" in turn_types
-        assert "segment.ready" in turn_types
-        assert "segment.audio" in turn_types
-        assert "turn.completed" in turn_types
+        turn_frames = _recv_until(ws, "/ws/chat", {"turn.completed"}, observed=observed)
+        turn_types = {f["type"] for f in turn_frames}
+        assert {"turn.started", "segment.ready", "segment.audio", "turn.completed"}.issubset(turn_types)
         assert any(f["type"] == "status" and f["state"] == "thinking" for f in turn_frames)
         assert any(f["type"] == "status" and f["state"] == "done" for f in turn_frames)
         conv_id = next(f["conversation_id"] for f in turn_frames if f["type"] == "turn.started")
 
         # voice.stop emits status(state="voice_stopped").
         _ws_send(ws, "/ws/chat", {"type": "voice.stop"})
-        stopped = _ws_recv(ws, "/ws/chat")
+        stopped = _ws_recv(ws, "/ws/chat", observed)
         assert stopped["type"] == "status"
         assert stopped["state"] == "voice_stopped"
 
         # conversation.switch error + success.
         _ws_send(ws, "/ws/chat", {"type": "conversation.switch", "request_id": "sw-404", "conversation_id": "missing-conv"})
-        sw_err = _ws_recv(ws, "/ws/chat")
+        sw_err = _ws_recv(ws, "/ws/chat", observed)
         assert sw_err["type"] == "conversation.switch_error"
         assert sw_err["code"] == "conversation_not_found"
 
         _ws_send(ws, "/ws/chat", {"type": "conversation.switch", "request_id": "sw-ok", "conversation_id": conv_id})
-        sw_ok = _ws_recv(ws, "/ws/chat")
+        sw_ok = _ws_recv(ws, "/ws/chat", observed)
         assert sw_ok["type"] == "conversation.switched"
         assert sw_ok["conversation_id"] == conv_id
 
@@ -369,82 +404,193 @@ def test_ws_chat_v2_turn_and_controls_conform_to_contract(app_client, monkeypatc
             "/ws/chat",
             {"type": "worldline.switch", "request_id": "wl-beta", "target_worldline": "beta", "conversation_mode": "draft"},
         )
-        wl_ok = _ws_recv(ws, "/ws/chat")
+        wl_ok = _ws_recv(ws, "/ws/chat", observed)
         assert wl_ok["type"] == "worldline.switched"
         assert wl_ok["worldline"] == "beta"
 
+    # --- 3B. Queue (turn.accepted, conversation.turn_state), segment.audio_error,
+    #         and turn.translation_repaired ---
+    stub_ds_q = _StubDeepSeek(gate_first_turn=True, fail_first_translation=True)
+    stub_tts_err = _StubTTSManager(fail_code=AudioErrorCode.SERVICE_UNAVAILABLE)
+    monkeypatch.setattr(chat_ws, "deepseek_service", stub_ds_q)
+    monkeypatch.setattr(chat_ws, "tts_manager", stub_tts_err)
 
-def test_ws_chat_v2_queue_cancel_and_audio_error_conform_to_contract(app_client, monkeypatch):
-    from app.routers import chat_ws
+    try:
+        with app_client.websocket_connect("/ws/chat?session_id=contract-queue-repair", headers=ORIGIN) as ws:
+            _ws_send(ws, "/ws/chat", {"type": "auth", "protocol_version": 2, "conversation_mode": "draft", "client": "desktop"})
+            assert _ws_recv(ws, "/ws/chat", observed)["type"] == "session.ready"
 
-    stub_ds = _StubDeepSeek()
-    stub_ds.gate_first_turn = True
-    stub_tts = _StubTTSManager(fail_code=AudioErrorCode.SERVICE_UNAVAILABLE)
-    monkeypatch.setattr(chat_ws, "deepseek_service", stub_ds)
-    monkeypatch.setattr(chat_ws, "tts_manager", stub_tts)
+            _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "第一句"})
+            _recv_until(ws, "/ws/chat", {"turn.started"}, observed=observed)
+            assert stub_ds_q.started.wait(timeout=5.0)
 
-    with app_client.websocket_connect("/ws/chat?session_id=contract-queue", headers=ORIGIN) as ws:
-        _ws_send(ws, "/ws/chat", {"type": "auth", "protocol_version": 2, "conversation_mode": "draft", "client": "desktop"})
-        assert _ws_recv(ws, "/ws/chat")["type"] == "session.ready"
+            _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "第二句排队"})
+            queued_frames = _recv_until(ws, "/ws/chat", {"conversation.turn_state"}, observed=observed)
+            accepted = next(f for f in queued_frames if f["type"] == "turn.accepted")
+            assert accepted["queued"] is True
 
-        # First turn blocks inside stubbed LLM so second turn enters queue.
-        _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "第一句"})
-        _recv_until(ws, "/ws/chat", {"turn.started"})
+            _ws_send(ws, "/ws/chat", {"type": "turn.withdraw", "task_id": accepted["task_id"]})
+            withdraw_state = _recv_until(ws, "/ws/chat", {"conversation.turn_state"}, observed=observed)[-1]
+            assert accepted["task_id"] not in withdraw_state["queued"]
 
-        _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "第二句排队"})
-        queued_frames = _recv_until(ws, "/ws/chat", {"conversation.turn_state"})
-        accepted = next(f for f in queued_frames if f["type"] == "turn.accepted")
-        assert accepted["queued"] is True
+            # Release turn 1 -> segment.ready (with translation_error), segment.audio_error,
+            # turn.completed, followed by background turn.translation_repaired.
+            stub_ds_q.release.set()
+            done_frames = _recv_until(ws, "/ws/chat", {"turn.translation_repaired"}, observed=observed)
+            assert any(f["type"] == "segment.audio_error" and f["reason"] == "service_unavailable" for f in done_frames)
+            assert any(f["type"] == "segment.ready" and f.get("translation_error") == "translation_unavailable" for f in done_frames)
+            assert any(f["type"] == "turn.completed" for f in done_frames)
+            repaired = next(f for f in done_frames if f["type"] == "turn.translation_repaired")
+            assert repaired["content"] == "我、我才不是在担心你呢。"
+    finally:
+        stub_ds_q.release.set()
 
-        # Withdraw queued turn before it starts.
-        _ws_send(ws, "/ws/chat", {"type": "turn.withdraw", "task_id": accepted["task_id"]})
-        withdraw_state = _recv_until(ws, "/ws/chat", {"conversation.turn_state"})[-1]
-        assert accepted["task_id"] not in withdraw_state["queued"]
+    # --- 3C. Live turn.heartbeat + active turn.cancel -> turn.cancelled + turn.history_saved ---
+    class _FastHeartbeatPipeline(SegmentPipeline):
+        def __init__(self, *args, **kwargs):
+            kwargs["heartbeat_interval"] = 0.08
+            super().__init__(*args, **kwargs)
 
-        # Release first turn and verify segment.audio_error conforms to contract.
-        stub_ds.release.set()
-        done_frames = _recv_until(ws, "/ws/chat", {"turn.completed"})
-        audio_err = next(f for f in done_frames if f["type"] == "segment.audio_error")
-        assert audio_err["reason"] == "service_unavailable"
+    stub_ds_hb = _StubDeepSeek(gate_first_turn=True)
+    monkeypatch.setattr(chat_ws, "SegmentPipeline", _FastHeartbeatPipeline)
+    monkeypatch.setattr(chat_ws, "deepseek_service", stub_ds_hb)
+    monkeypatch.setattr(chat_ws, "tts_manager", _StubTTSManager())
 
-        # Cancel an idle or active turn -> status(state="cancelled").
-        _ws_send(ws, "/ws/chat", {"type": "turn.cancel"})
-        cancelled = _recv_until(ws, "/ws/chat", {"status"})[-1]
-        assert cancelled["state"] == "cancelled"
+    try:
+        with app_client.websocket_connect("/ws/chat?session_id=contract-hb-cancel", headers=ORIGIN) as ws:
+            _ws_send(ws, "/ws/chat", {"type": "auth", "protocol_version": 2, "conversation_mode": "draft", "client": "desktop", "enable_tts": False})
+            assert _ws_recv(ws, "/ws/chat", observed)["type"] == "session.ready"
 
+            _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "等待心跳并取消"})
+            assert stub_ds_hb.started.wait(timeout=5.0)
+            hb_frames = _recv_until(ws, "/ws/chat", {"turn.heartbeat"}, observed=observed)
+            assert any(f["type"] == "turn.heartbeat" for f in hb_frames)
 
-def test_ws_chat_legacy_v1_frames_conform_to_contract(app_client, monkeypatch):
-    from app.routers import chat_ws
+            # Cancel while turn is still gated in-flight (before releasing gate) ->
+            # deterministically emits live turn.cancelled + turn.history_saved + status(cancelled).
+            _ws_send(ws, "/ws/chat", {"type": "turn.cancel"})
+            cancel_seen: set[str] = set()
+            for _ in range(80):
+                frame = _ws_recv(ws, "/ws/chat", observed)
+                cancel_seen.add(frame["type"])
+                if {"turn.cancelled", "turn.history_saved"}.issubset(cancel_seen):
+                    break
+            assert {"turn.cancelled", "turn.history_saved"}.issubset(cancel_seen), (
+                f"Expected turn.cancelled and turn.history_saved, saw {sorted(cancel_seen)}"
+            )
+    finally:
+        stub_ds_hb.release.set()
 
-    stub_ds = _StubDeepSeek()
-    stub_tts = _StubTTSManager()
-    monkeypatch.setattr(chat_ws, "deepseek_service", stub_ds)
-    monkeypatch.setattr(chat_ws, "tts_manager", stub_tts)
+    # Restore default SegmentPipeline before memory event turns.
+    monkeypatch.setattr(chat_ws, "SegmentPipeline", SegmentPipeline)
+
+    # --- 3D. Live memory.recorded (via real memory_v11 background worker) + memory.referenced (turn 2) ---
+    async def _stub_memory_complete_json(**kwargs):
+        if "我喜欢抹茶拿铁" in json.dumps(kwargs.get("messages", []), ensure_ascii=False):
+            return {
+                "observations": [
+                    {
+                        "observation_ref": "0",
+                        "display_text": "喜欢抹茶拿铁",
+                        "semantic": {"subject": "user", "predicate": "likes", "object": {"name": "抹茶拿铁"}},
+                        "evidence_kind": "direct_user",
+                        "memory_class": "stable_candidate",
+                        "confidence": 0.97,
+                    },
+                    {
+                        "observation_ref": "1",
+                        "display_text": "今天在秋叶原喝了抹茶拿铁",
+                        "semantic": {"subject": "user", "predicate": "drank", "object": {"name": "抹茶拿铁"}},
+                        "evidence_kind": "direct_user",
+                        "memory_class": "episodic",
+                        "confidence": 0.97,
+                    },
+                ],
+                "operations": [
+                    {"op": "CREATE", "observation_ref": "0", "target_fact_id": None, "expected_version": None, "reason_code": "direct_durable_statement"},
+                    {"op": "CREATE", "observation_ref": "1", "target_fact_id": None, "expected_version": None, "reason_code": "direct_durable_statement"},
+                ],
+            }
+        return {"observations": [], "operations": []}
+
+    stub_ds_mem = _StubDeepSeek()
+    monkeypatch.setattr(chat_ws, "deepseek_service", stub_ds_mem)
+    monkeypatch.setattr(provider_runtime.deepseek_service, "complete_json", _stub_memory_complete_json)
+    # Use public credential endpoint with a non-"test*" dummy token (complete_json is
+    # stubbed locally above; memory_v11 skips keys starting with "test").
+    cred_resp = app_client.post(
+        "/api/providers/deepseek/credentials",
+        json={"api_key": "sk-contract-stub-0123456789012345"},
+    )
+    assert cred_resp.status_code == 200
+
+    with app_client.websocket_connect("/ws/chat?session_id=contract-memory-events", headers=ORIGIN) as ws:
+        _ws_send(
+            ws,
+            "/ws/chat",
+            {
+                "type": "auth",
+                "protocol_version": 2,
+                "conversation_mode": "draft",
+                "worldline": "steins_gate",
+                "default_identity_mode": "self",
+                "client": "desktop",
+                "enable_tts": False,
+            },
+        )
+        assert _ws_recv(ws, "/ws/chat", observed)["type"] == "session.ready"
+
+        # Turn 1: completes, then real memory_v11 background worker emits live memory.recorded.
+        _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "我今天在秋叶原喝了抹茶拿铁，我喜欢抹茶拿铁"})
+        t1_frames = _recv_until(ws, "/ws/chat", {"turn.completed"}, observed=observed)
+        recorded = next((f for f in t1_frames if f["type"] == "memory.recorded"), None)
+        if recorded is None:
+            recorded = _recv_until(ws, "/ws/chat", {"memory.recorded"}, observed=observed)[-1]
+        assert recorded["type"] == "memory.recorded"
+        assert len(recorded["changes"]) >= 1
+
+        # Turn 2: query matching the just-recorded episodic experience -> real prompt_compiler emits memory.referenced.
+        _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "今天在秋叶原喝了抹茶拿铁还记得吗？"})
+        t2_frames = _recv_until(ws, "/ws/chat", {"turn.completed"}, observed=observed)
+        assert any(f["type"] == "memory.referenced" and len(f["items"]) >= 1 for f in t2_frames), (
+            f"Expected memory.referenced before turn.completed; got {[f['type'] for f in t2_frames]}"
+        )
+
+    # --- 3E. Legacy v1 frames (text_chunk, audio_chunk, translation) + interrupt-signal + tts_debug ---
+    monkeypatch.setattr(chat_ws, "deepseek_service", _StubDeepSeek())
+    monkeypatch.setattr(chat_ws, "tts_manager", _StubTTSManager())
 
     with app_client.websocket_connect("/ws/chat?session_id=contract-v1", headers=ORIGIN) as ws:
         _ws_send(ws, "/ws/chat", {"type": "auth", "protocol_version": 1, "client": "desktop", "enable_tts": True})
-        assert _ws_recv(ws, "/ws/chat")["type"] == "session.ready"
+        assert _ws_recv(ws, "/ws/chat", observed)["type"] == "session.ready"
 
         _ws_send(ws, "/ws/chat", {"type": "chat", "content": "测试旧协议"})
-        frames = _recv_until(ws, "/ws/chat", {"status"}, limit=30)
-        # Keep reading until status(state="done")
+        frames = _recv_until(ws, "/ws/chat", {"status"}, observed=observed, limit=30)
         while not (frames[-1]["type"] == "status" and frames[-1]["state"] == "done"):
-            frames.append(_ws_recv(ws, "/ws/chat"))
+            frames.append(_ws_recv(ws, "/ws/chat", observed))
         types = {f["type"] for f in frames}
         assert {"status", "text_chunk", "audio_chunk", "translation"}.issubset(types)
 
         _ws_send(ws, "/ws/chat", {"type": "interrupt-signal"})
-        int_frames = _recv_until(ws, "/ws/chat", {"status"})
+        int_frames = _recv_until(ws, "/ws/chat", {"status"}, observed=observed)
         assert any(f["type"] == "text_chunk" and f.get("degraded_reason") == "interrupted" for f in int_frames)
 
         _ws_send(ws, "/ws/chat", {"type": "tts_debug", "emotion": "neutral", "content": "テストです。"})
         dbg_frames = []
         for _ in range(20):
-            frame = _ws_recv(ws, "/ws/chat")
+            frame = _ws_recv(ws, "/ws/chat", observed)
             dbg_frames.append(frame)
             if frame["type"] == "status" and frame["state"] == "done":
                 break
         assert any(f["type"] == "audio_chunk" for f in dbg_frames)
+
+    # Exact coverage gate: every /ws/chat server_to_client frame in contracts/protocol.v1.json
+    # MUST be emitted live and validated above (zero silent gaps if contract adds a frame).
+    expected_chat = set(load_contract()["websockets"]["/ws/chat"]["server_to_client"])
+    assert observed == expected_chat, (
+        f"/ws/chat contract server frame coverage mismatch: "
+        f"missing={sorted(expected_chat - observed)}, extra={sorted(observed - expected_chat)}"
+    )
 
 
 def test_ws_close_codes_conform_to_contract(app_client, monkeypatch):
@@ -484,12 +630,13 @@ def test_ws_close_codes_conform_to_contract(app_client, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 4. Live /ws/voice bidirectional contract validation
+# 4. Live /ws/voice bidirectional contract validation (100% server_to_client coverage)
 # ---------------------------------------------------------------------------
 
-def test_ws_voice_bidirectional_frames_conform_to_contract(app_client, monkeypatch):
+def test_ws_voice_all_contract_server_frames_emitted_and_validated(app_client, monkeypatch):
     from app.routers import chat_ws, voice_ws
 
+    observed: set[str] = set()
     stub_ds = _StubDeepSeek()
     stub_tts = _StubTTSManager()
     monkeypatch.setattr(chat_ws, "deepseek_service", stub_ds)
@@ -500,55 +647,87 @@ def test_ws_voice_bidirectional_frames_conform_to_contract(app_client, monkeypat
 
     monkeypatch.setattr(voice_ws.speech_service, "transcribe_pcm", stub_transcribe)
 
+    def _drain_voice_until(ws, stop_condition, *, limit: int = 30) -> tuple[list[dict[str, Any]], bool]:
+        frames: list[dict[str, Any]] = []
+        got_binary = False
+        for _ in range(limit):
+            raw = ws.receive()
+            if raw.get("bytes") is not None:
+                got_binary = True
+                continue
+            if raw.get("text") is not None:
+                payload = json.loads(raw["text"])
+                validate_ws_frame("/ws/voice", "server_to_client", payload)
+                observed.add(payload["type"])
+                frames.append(payload)
+                if stop_condition(payload):
+                    return frames, got_binary
+        raise AssertionError(f"Voice drain hit limit={limit}; got {[f['type'] for f in frames]}")
+
     with app_client.websocket_connect("/ws/voice?session_id=contract-voice&worldline=steins_gate", headers=ORIGIN) as ws:
         _ws_send(ws, "/ws/voice", {"type": "ping"})
-        assert _ws_recv(ws, "/ws/voice")["type"] == "pong"
+        assert _ws_recv(ws, "/ws/voice", observed)["type"] == "pong"
 
         _ws_send(ws, "/ws/voice", {"type": "auth"})
-        ready = _ws_recv(ws, "/ws/voice")
+        ready = _ws_recv(ws, "/ws/voice", observed)
         assert ready["type"] == "voice.ready"
         assert ready["worldline"] == "steins_gate"
 
         # Invalid audio format -> voice.error(code="invalid_audio_format").
         ws.send_json({"type": "voice.start", "sample_rate": 12345, "channels": 1})
-        fmt_err = _ws_recv(ws, "/ws/voice")
+        fmt_err = _ws_recv(ws, "/ws/voice", observed)
         assert fmt_err["type"] == "voice.error"
         assert fmt_err["code"] == "invalid_audio_format"
 
         # Valid voice.start + too-short commit -> voice.discarded.
         _ws_send(ws, "/ws/voice", {"type": "voice.start", "sample_rate": 16000, "channels": 1})
         _ws_send(ws, "/ws/voice", {"type": "voice.commit"})
-        discarded = _ws_recv(ws, "/ws/voice")
+        discarded = _ws_recv(ws, "/ws/voice", observed)
         assert discarded["type"] == "voice.discarded"
         assert discarded["reason"] == "too_short"
 
         # voice.cancel -> voice.cancelled.
         _ws_send(ws, "/ws/voice", {"type": "voice.cancel"})
-        assert _ws_recv(ws, "/ws/voice")["type"] == "voice.cancelled"
+        assert _ws_recv(ws, "/ws/voice", observed)["type"] == "voice.cancelled"
 
-        # Full utterance: binary PCM -> voice.commit -> stt.status -> stt.final -> status/llm.text/audio.format + binary PCM -> done.
+        # Utterance 1: full success -> stt.status, stt.final, status, llm.text, audio.format + binary PCM, translation, status(done).
         _ws_send(ws, "/ws/voice", {"type": "voice.start", "sample_rate": 16000, "channels": 1})
         ws.send_bytes(b"\x01\x00" * 16000)
         _ws_send(ws, "/ws/voice", {"type": "voice.commit"})
-
-        seen_json_types: set[str] = set()
-        seen_binary = False
-        for _ in range(30):
-            raw = ws.receive()
-            if raw.get("bytes") is not None:
-                seen_binary = True
-                continue
-            if raw.get("text") is not None:
-                import json
-
-                payload = json.loads(raw["text"])
-                validate_ws_frame("/ws/voice", "server_to_client", payload)
-                seen_json_types.add(payload["type"])
-                if payload["type"] == "status" and payload["state"] == "done":
-                    break
-
-        assert {"stt.status", "stt.final", "llm.text", "audio.format", "status"}.issubset(seen_json_types)
+        u1_frames, seen_binary = _drain_voice_until(
+            ws, lambda p: p["type"] == "status" and p.get("state") == "done"
+        )
+        assert {"stt.status", "stt.final", "llm.text", "audio.format", "translation", "status"}.issubset(
+            {f["type"] for f in u1_frames}
+        )
         assert seen_binary is True
+
+        # Utterance 2: TTS stream raises -> live voice.audio_degraded.
+        stub_tts.fail_voice_stream = True
+        _ws_send(ws, "/ws/voice", {"type": "voice.start", "sample_rate": 16000, "channels": 1})
+        ws.send_bytes(b"\x01\x00" * 16000)
+        _ws_send(ws, "/ws/voice", {"type": "voice.commit"})
+        u2_frames, _ = _drain_voice_until(
+            ws, lambda p: p["type"] == "status" and p.get("state") == "done"
+        )
+        assert any(f["type"] == "voice.audio_degraded" and f["reason"] == "service_error" for f in u2_frames)
+        stub_tts.fail_voice_stream = False
+
+        # Utterance 3: LLM raises -> live pass-through error frame.
+        stub_ds.fail_chat = True
+        _ws_send(ws, "/ws/voice", {"type": "voice.start", "sample_rate": 16000, "channels": 1})
+        ws.send_bytes(b"\x01\x00" * 16000)
+        _ws_send(ws, "/ws/voice", {"type": "voice.commit"})
+        u3_frames, _ = _drain_voice_until(ws, lambda p: p["type"] == "error")
+        assert any(f["type"] == "error" and f.get("code") == "turn_failed" for f in u3_frames)
+
+    # Exact coverage gate: every /ws/voice server_to_client frame in contracts/protocol.v1.json
+    # MUST be emitted live and validated above.
+    expected_voice = set(load_contract()["websockets"]["/ws/voice"]["server_to_client"])
+    assert observed == expected_voice, (
+        f"/ws/voice contract server frame coverage mismatch: "
+        f"missing={sorted(expected_voice - observed)}, extra={sorted(observed - expected_voice)}"
+    )
 
 
 # ---------------------------------------------------------------------------
