@@ -201,13 +201,15 @@ jobs:
 
   journeys:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 240 || 30 }}
     defaults:
       run:
         working-directory: desktop
     env:
       # Manual runs (workflow_dispatch) repeat every journey 20 times to prove there are no flakes.
       JOURNEY_REPEAT: ${{ github.event_name == 'workflow_dispatch' && '20' || '1' }}
+      # ...and keep only the failures' videos; a normal run keeps every journey's video.
+      JOURNEY_VIDEO: ${{ github.event_name == 'workflow_dispatch' && 'retain-on-failure' || 'on' }}
     steps:
       - uses: actions/checkout@v6
         with:

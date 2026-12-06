@@ -27,7 +27,8 @@ export default defineConfig({
     locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai',
     reducedMotion: 'reduce',
-    video: { mode: 'on', size: { width: 1440, height: 900 } },
+    // Every journey is recorded; repeat runs (JOURNEY_VIDEO=retain-on-failure) keep only the failures' videos.
+    video: { mode: process.env.JOURNEY_VIDEO === 'retain-on-failure' ? 'retain-on-failure' : 'on', size: { width: 1440, height: 900 } },
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },

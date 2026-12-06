@@ -67,7 +67,7 @@ test.describe('session list', () => {
 
     await app.session('实验记录').click();
     await expect(app.line('记录很顺利。')).toBeVisible();
-    await app.send('后台回复验收');
+    await app.send('后台回复验收 [MOCK_SLOW]');
     await expect(app.conversation('实验记录').getByText('回复中', { exact: true })).toBeVisible();
 
     // The other session queues behind the running reply: the line waits beside the composer, not in the transcript.
@@ -83,7 +83,7 @@ test.describe('session list', () => {
     await expect(app.line('撤回验收')).toHaveCount(0);
 
     await app.session('实验记录').click();
-    await expect(page.getByText(FULL_REPLY, { exact: true })).toHaveCount(1);
+    await expect(page.getByText(FULL_REPLY, { exact: true })).toHaveCount(1, { timeout: 20_000 });
     await expect(app.line('后台回复验收')).toHaveCount(1);
 
     await app.send('未读回复验收');

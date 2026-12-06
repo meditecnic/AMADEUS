@@ -38,7 +38,7 @@ arrays replace the base; `login` and `shift` merge individual fields.
 | `empty` | Empty session list, facts, topics and graph; sending from draft still works |
 | `error` | Login 200; conversation/memory GETs 503; chat sends a recoverable error |
 | `offline` | Login 200; WS auth rejected for unavailable-session UI |
-| `shift-failure` | Correlated `worldline.switch_error` after 500ms; source worldline retained |
+| `shift-failure` | Correlated `worldline.switch_error` after 2s; source worldline retained |
 | `shift-slow` | Correlated `worldline.switched` delayed 20000ms; observable confirmation gate even with shader warmup, same socket remains open |
 | `workstation-long` | 16 distinct sessions per worldline, 12 callable models including long IDs/labels, 24 turns in the first history, and a 30-segment bilingual reply (one untranslated segment) |
 | `ready-delay` | Open transport waits 2500ms before `session.ready`; input and empty-state copy reflect pending readiness |
@@ -63,7 +63,9 @@ integration gate, not a claim from engineering fixture checks.
 Sentence `delayMs` values are waits **after the preceding sentence** (or after
 `turn.started` for the first). `completionDelayMs` follows the final pair.
 `shift.delayMs` is independent of animation timing, allowing M3 to test waiting
-and rollback. Edit the JSON and restart/reload to reset the fixtures.
+and rollback. A line containing `slowReplyTrigger` (`[MOCK_SLOW]` by default)
+waits `slowReplyMs` (6s) before its first sentence, so a reply is reliably still
+running while a journey queues another line or tries a rollback. Edit the JSON and restart/reload to reset the fixtures.
 
 ## Switching and isolation
 
