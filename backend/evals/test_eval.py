@@ -113,6 +113,13 @@ class Budget(unittest.TestCase):
         with budget.lock(self.root), self.assertRaises(LockException), budget.lock(self.root):
             self.fail("second live lock was granted")
 
+    def test_unreadable_ledger_directory_stops_accounting(self):
+        def walk(*, on_error):
+            on_error(PermissionError("ledger directory unreadable"))
+
+        with patch.object(type(self.root), "walk", side_effect=walk), self.assertRaises(PermissionError):
+            budget.accumulated(self.root)
+
 
 class Audit(unittest.TestCase):
     def test_synthetic_observations_report_only_the_actual_violation(self):

@@ -49,7 +49,14 @@ def ledger_total(path):
 
 def accumulated(root):
     totals = dict.fromkeys((*CAPS, UNKNOWN), Decimal(0))
-    for path in root.rglob("usage.jsonl"):
+
+    def unreadable(error):
+        raise error
+
+    for directory, _, files in root.walk(on_error=unreadable):
+        if "usage.jsonl" not in files:
+            continue
+        path = directory / "usage.jsonl"
         if not path.resolve().is_relative_to(root):
             raise ValueError("账本须位于 484 产物目录")
         suite, total = ledger_total(path)
