@@ -4,6 +4,7 @@ import asyncio
 from contextvars import ContextVar
 from decimal import Decimal
 import json
+import os
 import socket
 import sys
 import time
@@ -63,7 +64,7 @@ class NetworkGuard:
 
 
 class DeepSeek:
-    def __init__(self, key, guard, price, cap, allow_peak, ledger):
+    def __init__(self, key, guard, price, cap, allow_peak, ledger, suite):
         self._key = key
         self.guard = guard
         self.price = price
@@ -75,6 +76,7 @@ class DeepSeek:
         self.priced = 0
         self.calls = []
         self.ledger = ledger
+        self.suite = suite
 
     async def complete(self, messages, limit, visible, *, thinking="high", json_output=False):
         return await asyncio.to_thread(
@@ -97,7 +99,7 @@ class DeepSeek:
             raise StopRun("budget: 余额不足或上一请求用量未结算")
         self.pending = reserve
         self.sent += 1
-        self.calls.append({"endpoint": ENDPOINT, "reserved_cny": float(reserve)})
+        self.calls.append({"endpoint": ENDPOINT, "reserved_cny": str(reserve)})
         self.record_call("reserved")
         started = time.perf_counter()
         try:
@@ -113,7 +115,7 @@ class DeepSeek:
         self.spent += cost
         self.pending = Decimal(0)
         self.priced += 1
-        self.calls[-1].update(usage=usage, tier=tier, charged_cny_estimate=float(cost), finish=finish)
+        self.calls[-1].update(usage=usage, tier=tier, charged_cny_estimate=str(cost), finish=finish)
         self.record_call("settled")
         if cost > reserve or self.spent > self.cap:
             raise StopRun("budget: 实际用量超过预留")
@@ -123,8 +125,9 @@ class DeepSeek:
 
     def record_call(self, state):
         with self.ledger.open("a", encoding="utf-8") as stream:
-            stream.write(json.dumps({"call": self.sent, "state": state, **self.calls[-1]}) + "\n")
+            stream.write(json.dumps({"suite": self.suite, "call": self.sent, "state": state, **self.calls[-1]}) + "\n")
             stream.flush()
+            os.fsync(stream.fileno())
 
     def report(self):
         return {

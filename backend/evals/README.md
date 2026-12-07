@@ -12,16 +12,18 @@ python backend/evals/run_v02.py
 
 基线有独立人格与编造样本，走产品提示词编译器。PR #107 口吻样本使用现有改写器的实际输入封装。旧人格与记忆资产从原位置读取。B5b/B5c 召回题集作为出处登记，召回分数由专用评测管理。
 
+双轨使用 [486] 的 24 道题和日文指令。生成只使用用户话术和材料，题型和逐题判据用于评分。单流只在模型生成的分隔符之间提取图纸。两步只在口语带末行图纸请求时再调用，第二步使用用户原话、材料和纯口语结论。
+
 ## 真模型及判分
 
-按 ops 仓 `reports/484-v02-eval-judging-sol.md` 的事前关口执行。通过后，新建各自的本机产物目录，并在进程环境提供 `DEEPSEEK_API_KEY`。
+按 ops 仓 `reports/484-v02-eval-judging-sol.md` 的事前关口执行。通过后，在进程环境提供 `DEEPSEEK_API_KEY`，把输出指向 ops 仓 `_local-artifacts/484-eval/` 下尚未创建的目录。
 
 ```powershell
-python backend/evals/run_v02.py --mode live --suite baseline --cap-cny 3 --output $baselineOutput
-python backend/evals/run_v02.py --mode live --suite dual --cap-cny 5 --output $dualOutput
+python backend/evals/run_v02.py --mode live --suite baseline --cap-cny 3 --ops-root $opsRoot --output $baselineOutput
+python backend/evals/run_v02.py --mode live --suite dual --cap-cny 5 --ops-root $opsRoot --output $dualOutput
 python backend/evals/grade.py $dualOutput $blindGrades
 ```
 
-实跑每次只锁定一个额度，默认错峰。审计只向官方 DeepSeek `chat/completions` 发请求，预算以产品价格表预留峰价和最大输出，并在每次调用前后记入本地 `usage.jsonl`。遇到预算余量不足、上报缺失或输出截断时结束该次运行，保留此前样本。基线覆盖记忆、编造与人格的实跑子集。
+实跑默认错峰。审计只向官方 DeepSeek `chat/completions` 发请求，预算以产品价格表预留峰价和最大输出，并在每次调用前后记入本地 `usage.jsonl`。同一产物根目录只允许一次实跑持锁，所有历史账本的已结算金额和未结算预留都占用各阶段累计额度。遇到预算余量不足、上报缺失或输出截断时结束该次运行，保留此前样本。基线覆盖记忆、编造与人格的实跑子集。
 
-把 `review.json` 给独立评委。评委提交 JSON 对象，含 `judge` 和 `rows`，每行有盲样 `id`、布尔对象 `checks` 和引述输出证据的 `reason`。维度为人格的 `persona`、编造的 `grounded`，或双轨的 `independent_speech`、`persona`、`clean_speech`、`appropriate_board`。先收齐评分再打开 `review-key.json`。计分命令在原产物目录写 `graded-summary.json`。
+把 `review.json` 和 ops 判法给独立评委。评委提交 JSON 对象，含 `judge` 和 `rows`，每行有盲样 `id`、布尔对象 `checks` 和引述输出证据的 `reason`。维度为人格的 `persona`、编造的 `grounded`，或双轨的 `independent_speech`、`persona`、`clean_speech`、`appropriate_board`。先收齐评分再打开 `review-key.json`。计分命令在原产物目录写 `graded-summary.json`。

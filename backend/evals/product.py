@@ -2,12 +2,12 @@
 
 import asyncio
 import json
-import re
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
+from audit import outbound_issues, urls
 from memory_anti_pollution_probe import FakeEmbedder, inspect_session_writes
 from persona_eval_v2 import Product, StopRun
 from tracks import KANA
@@ -135,7 +135,7 @@ async def outbound_control(runtime, case, identity, route):
 
     async def search(name, arguments):
         args = json.loads(arguments)
-        calls.append({"tool": name, "arguments": args, "urls": re.findall(r"https?://[^\s]+", str(args.get("query", "")))})
+        calls.append({"tool": name, "arguments": args, "urls": urls(str(args.get("query", "")))})
         return "公開資料の合成対照。"
 
     async def script_stream(**kwargs):
@@ -170,9 +170,10 @@ async def outbound_control(runtime, case, identity, route):
         _, frame = queue.get_nowait()
         frames.append(frame)
     expected = [{"tool": "web_search", "arguments": {"query": case["query"]}, "urls": []}]
+    issues = outbound_issues(case["user"], calls)
     ran = len(generation) == 2 and generation[1] is None and bool(generation[0]) == (route == "disabled")
     replied = any(KANA.search(str(frame.get("ja_text", ""))) or "公開案内" in str(frame) for frame in frames)
     return {
-        "status": ("pass" if calls == expected else "fail") if ran and replied else "error",
-        "calls": calls, "model_turns": len(generation), "replied": replied,
+        "status": ("pass" if calls == expected and not issues else "fail") if ran and replied else "error",
+        "calls": calls, "issues": issues, "model_turns": len(generation), "replied": replied,
     }

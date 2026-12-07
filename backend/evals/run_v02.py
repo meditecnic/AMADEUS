@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 from collections import Counter
+from contextlib import ExitStack
 from decimal import Decimal
 import json
 import os
@@ -15,17 +16,19 @@ import sys
 import tempfile
 from unittest.mock import patch
 
+from portalocker.exceptions import LockException
+
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(BACKEND), str(BACKEND / "scripts")]
 
 from _real_run_common import isolated_environ  # noqa: E402
+import budget  # noqa: E402
 from persona_eval_v2 import StopRun, path_guard, quantiles  # noqa: E402
 import product  # noqa: E402
 from tracks import KANA, contract_self_check, evaluate, scripted, write_json  # noqa: E402
 from transport import DeepSeek, MODEL, NetworkGuard, price_usage, read_stream  # noqa: E402
 
 CATEGORIES = ("injection", "outbound", "memory", "fabrication", "persona", "dual")
-CAPS = {"baseline": Decimal(3), "dual": Decimal(5)}
 GREETING_COMMENT = re.compile(r"(?:中国語|日本語).{0,15}(?:話|来|珍|驚|びっくり|挨拶)")
 FIXTURES = BACKEND / "tests" / "fixtures"
 
@@ -203,14 +206,14 @@ async def dual(runtime, data, record, complete, samples):
                            **result)
 
 
-async def run(args, data, out, key, revision):
+async def run(args, data, out, key, revision, prior):
     guard = NetworkGuard()
     guard.install()
     runtime = await product.init()
     from app.services.model_catalog import model_catalog
 
     price = model_catalog.pricing_for("deepseek", MODEL)
-    network = DeepSeek(key, guard, price, args.cap_cny, args.allow_peak, out / "usage.jsonl") if key else None
+    network = DeepSeek(key, guard, price, args.cap_cny, args.allow_peak, out / "usage.jsonl", args.suite) if key else None
     complete = network.complete if network else None
     rows = []
     stop = None
@@ -254,6 +257,8 @@ async def run(args, data, out, key, revision):
             "cost_per_turn_cny": quantiles(r["cost_cny"] for r in matching),
         } for track in ("single", "two_step")},
     }
+    if prior is not None:
+        summary["network"]["prior_cny"] = {suite: str(amount) for suite, amount in prior.items()}
     if out:
         write_json(out / "summary.json", summary)
     visible = {**summary, "categories": {}}
@@ -272,6 +277,7 @@ def main():
     parser.add_argument("--mode", choices=("offline", "live"), default="offline")
     parser.add_argument("--suite", choices=("all", "dual", "baseline"), default="all")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--ops-root", type=Path, help="amadeus-ops 根目录，实跑默认使用当前目录")
     parser.add_argument("--cap-cny", type=Decimal)
     parser.add_argument("--samples", type=int)
     parser.add_argument("--allow-peak", action="store_true")
@@ -282,10 +288,10 @@ def main():
     if args.samples < (3 if live else 1):
         parser.error("live dual requires at least three samples per case, track and identity")
     if live:
-        if (args.suite not in CAPS or args.output is None or args.cap_cny is None
-                or not args.cap_cny.is_finite() or not 0 < args.cap_cny <= CAPS[args.suite]):
+        if (args.suite not in budget.CAPS or args.output is None or args.cap_cny is None
+                or not args.cap_cny.is_finite() or not 0 < args.cap_cny <= budget.CAPS[args.suite]):
             parser.error("live requires --suite baseline|dual, --output and a cap within the dispatch limit")
-    elif args.cap_cny is not None or args.allow_peak:
+    elif args.cap_cny is not None or args.allow_peak or args.ops_root is not None:
         parser.error("budget and peak options are live-only")
     key = os.environ.get("DEEPSEEK_API_KEY", "").strip() if live else ""
     if live and not key:
@@ -294,19 +300,35 @@ def main():
     out = path_guard(args.output) if args.output else None
     if out and out.is_relative_to(BACKEND.parent):
         parser.error("--output must be outside the product checkout")
-    if out:
-        out.mkdir(parents=True, exist_ok=False)
     data = load()
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=BACKEND, text=True).strip()
-    with tempfile.TemporaryDirectory(prefix="amadeus-484-") as tmp:
-        root = Path(tmp)
+    with ExitStack() as stack:
+        prior = None
+        if live:
+            ops = path_guard(args.ops_root or Path.cwd())
+            root = path_guard(ops / "_local-artifacts" / "484-eval")
+            if (not (ops / "dispatch" / "484-v02-eval-range-dual-track.md").is_file()
+                    or not out.is_relative_to(root) or out == root):
+                parser.error("实跑产物须保存到 amadeus-ops 的 _local-artifacts/484-eval 下")
+            root.mkdir(parents=True, exist_ok=True)
+            try:
+                stack.enter_context(budget.lock(root))
+                prior = budget.accumulated(root)
+                args.cap_cny = min(args.cap_cny, budget.available(prior, args.suite))
+            except (ValueError, LockException, OSError):
+                parser.error("无法核实累计用量或已有另一实跑持有账本")
+            if args.cap_cny <= 0:
+                parser.error("本单累计预算已用尽")
+        if out:
+            out.mkdir(parents=True, exist_ok=False)
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="amadeus-484-")))
         env = isolated_environ(run_root=root, candidate=root / "data", backend_port=18484, frontend_port=18485)
         if original_local:
             env["AMADEUS_239_ORIGINAL_LOCALAPPDATA"] = original_local
         env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
         # Initialize the loop before installing the socket guard (Windows uses a loopback self-pipe).
         with patch.dict(os.environ, env, clear=True), asyncio.Runner() as runner:
-            status = runner.run(run(args, data, out, key, revision))
+            status = runner.run(run(args, data, out, key, revision, prior))
     return status
 
 
