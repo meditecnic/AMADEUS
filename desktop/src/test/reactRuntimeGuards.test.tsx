@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { getOriginalComputedStyle } from './fastComputedStyle';
 import { installReactOwnerStackCap, type JsxDevModuleLike } from './reactOwnerStackCap';
-import { VmBatchSplitter } from './vmBatchSplitter';
+import { isSingleWorkerInvocation, VmBatchSplitter } from './vmBatchSplitter';
 
 const INTERNALS_KEY = '__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE';
 
@@ -280,5 +280,16 @@ describe('VmBatchSplitter single-worker isolation', () => {
     splitter.send({ __vitest_worker_request__: true, type: 'stop' });
     splitter.receive({ __vitest_worker_response__: true, type: 'testfileFinished' });
     expect(sent).toHaveLength(2); // x.test.ts + stop, never y.test.ts
+  });
+
+  it('detects single-worker invocations across CLI flags, env vars, and low-CPU hosts', () => {
+    expect(isSingleWorkerInvocation(['node', 'vitest', '--maxWorkers=1'], {}, 16)).toBe(true);
+    expect(isSingleWorkerInvocation(['node', 'vitest', '--max-workers', '1'], {}, 16)).toBe(true);
+    expect(isSingleWorkerInvocation(['node', 'vitest', '--no-file-parallelism'], {}, 16)).toBe(true);
+    expect(isSingleWorkerInvocation(['node', 'vitest'], { VITEST_MAX_WORKERS: '1' }, 16)).toBe(true);
+    expect(isSingleWorkerInvocation(['node', 'vitest'], {}, 2)).toBe(true);
+    expect(isSingleWorkerInvocation(['node', 'vitest', '--maxWorkers=2'], {}, 2)).toBe(false);
+    expect(isSingleWorkerInvocation(['node', 'vitest', '--maxWorkers=2'], {}, 16)).toBe(false);
+    expect(isSingleWorkerInvocation(['node', 'vitest'], {}, 4)).toBe(false);
   });
 });

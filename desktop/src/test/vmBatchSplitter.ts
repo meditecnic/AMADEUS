@@ -96,3 +96,43 @@ export class VmBatchSplitter {
     this.batch = null;
   }
 }
+
+/**
+ * Returns true when Vitest's `groupSpecs()` will run with `maxWorkers === 1` and therefore
+ * pack multiple test files into a single non-isolated VM batch request unless split.
+ */
+export function isSingleWorkerInvocation(
+  argv: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+  cpuCount: number,
+): boolean {
+  let explicitMaxWorkers: number | null = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (
+      arg === '--fileParallelism=false'
+      || arg === '--file-parallelism=false'
+      || arg === '--no-fileParallelism'
+      || arg === '--no-file-parallelism'
+    ) {
+      return true;
+    }
+    if (arg === '--maxWorkers' || arg === '--max-workers') {
+      const next = argv[i + 1];
+      if (next !== undefined) explicitMaxWorkers = Number.parseInt(next, 10);
+    } else if (arg.startsWith('--maxWorkers=')) {
+      explicitMaxWorkers = Number.parseInt(arg.slice('--maxWorkers='.length), 10);
+    } else if (arg.startsWith('--max-workers=')) {
+      explicitMaxWorkers = Number.parseInt(arg.slice('--max-workers='.length), 10);
+    }
+  }
+  if (explicitMaxWorkers !== null && !Number.isNaN(explicitMaxWorkers)) {
+    return explicitMaxWorkers <= 1;
+  }
+  if (env.VITEST_MAX_WORKERS) {
+    const parsed = Number.parseInt(env.VITEST_MAX_WORKERS, 10);
+    if (!Number.isNaN(parsed)) return parsed <= 1;
+  }
+  // Vitest's default `resolveMaxWorkers` is `Math.max(availableParallelism() - 1, 1)` (or `floor(cpus/2)` in watch).
+  return cpuCount <= 2;
+}
