@@ -688,9 +688,11 @@ class ModelCatalog:
         self, provider_id: str, model_id: str, base_url: str | None = None,
     ) -> bool:
         if provider_id in _BUILTIN_DISCOVERY_PROVIDERS:
-            # A model ID in a vendor list proves availability, not tool support.
-            return (provider_id, model_id) in self._models or (
-                provider_id == "openai" and model_id.startswith("gpt-6.2-")
+            # Apply the text-only fallback to catalog-external models admitted by discovery.
+            return (
+                (provider_id, model_id) in self._models
+                or (provider_id == "openai" and model_id.startswith("gpt-6.2-"))
+                or model_id not in self._discovered.get(provider_id, ())
             )
         control = self.control_for(provider_id, model_id, base_url)
         return control is None or control.supports_chat_completions_tools

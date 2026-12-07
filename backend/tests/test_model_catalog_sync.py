@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.model_catalog import ModelCatalog, ModelUnavailableError, model_catalog
+from app.services.model_catalog import ModelCatalog, model_catalog
 from app.services.provider_runtime import deepseek_service
 
 
@@ -96,14 +96,13 @@ def test_unverified_builtin_does_not_inherit_thinking_or_version():
         )
         row = next(item for item in rows if item["id"] == "deepseek-next")
         assert row["lifecycle"] == "unverified"
-        assert row["callable"] is False
+        assert row["callable"] is True
         assert row["thinking_control"] is None
         assert row["disclosed_version"] is None
         assert row["context_window"] is None
         assert row["display_name"] == "Next Marketing Name"
         assert row["display_source"] == "live_name"
-        with pytest.raises(ModelUnavailableError):
-            model_catalog.ensure_callable("deepseek", "deepseek-next")
+        model_catalog.ensure_callable("deepseek", "deepseek-next")
     finally:
         model_catalog.clear_discovery("deepseek")
 

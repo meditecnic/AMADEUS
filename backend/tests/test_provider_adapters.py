@@ -9,6 +9,7 @@ import pytest
 
 from app.services import provider_adapters
 from app.services.deepseek import DeepSeekService
+from app.services.model_catalog import model_catalog
 from app.services.provider_adapters import (
     GeminiAdapter,
     OpenAICompatibleAdapter,
@@ -562,6 +563,34 @@ async def test_openai_gpt62_responses_retains_functions_and_uses_low_effort_for_
     assert stream["tools"][0]["name"] == "lookup"
     assert stream["tool_choice"] == "auto" and stream["reasoning"] == {"effort": "xhigh"}
     assert auxiliary["reasoning"] == {"effort": "low"}
+
+
+async def test_newly_discovered_builtin_model_sends_text_without_unverified_tools_or_effort():
+    payloads = []
+
+    def handler(request):
+        payloads.append(json.loads(request.content))
+        return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n')
+
+    model_id = "glm-newly-discovered"
+    adapter = OpenAICompatibleAdapter(
+        provider_id="glm", base_url="https://compatible.invalid/v1", default_model=model_id,
+        message_builder=deepseek_service.build_persona_messages,
+        transport=httpx.MockTransport(handler),
+    )
+    model_catalog.reconcile("glm", [model_id])
+    try:
+        chunks = [chunk async for chunk in adapter.get_chat_stream(
+            [{"role": "user", "content": "Hello"}], api_key="fake", isolated=True,
+            tools=[{"type": "function", "function": {"name": "lookup"}}],
+            tool_choice="auto", reasoning_effort="high",
+        )]
+    finally:
+        model_catalog.clear_discovery("glm")
+
+    assert chunks[0]["content"] == "OK"
+    (payload,) = payloads
+    assert not {"tools", "tool_choice", "thinking", "reasoning_effort"} & payload.keys()
 
 
 @pytest.mark.parametrize("compatible", [False, True])
