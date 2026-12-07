@@ -26,4 +26,4 @@ python backend/evals/grade.py $dualOutput @blindGrades
 
 双轨实跑只在谷价且距下一个峰窗至少 2.5 小时启动，运行跨入峰价时在下一条请求前停机。`--allow-peak` 仅适用于基线。本轮基线 ¥1.5，基线总额中的另 ¥1.5 留给 [495]。预算以产品价格表预留峰价和对应思考档的最大输出，并在每次调用前后记入本地 `usage.jsonl`。同一产物根目录只允许一次实跑持锁，已结算金额和未结算预留占用累计额度。输出截断结算后记样本失败，随后继续。预算不足、峰价、网络异常或缺计价用量时结束本次运行。
 
-把 `review/` 下的 JSON 包逐个交给 Windows Factory Opus，每次会话一包。基线的语义样本为一包，双轨每种身份两包。同一题同一重复的两个方案留在同包，每包最多 72 轮，评委包里只列待判样本和判据。结构失败留在 `samples.jsonl` 和 `review-key.json`，计入分母。评委每包交一个含 `batch`、`judge`、`rows` 的 JSON 对象。每行给出原盲样 `id`、布尔对象 `checks` 和引述输出证据的 `reason`。先收齐评分再打开 `review-key.json`。计分命令接受多个评分文件，在原产物目录写 `graded-summary.json` 和含逐样本判语的 `graded-samples.jsonl`。
+把 `review/` 下的 JSON 包逐个交给 Windows Factory Opus，每次会话一包。基线的语义样本为一包，双轨每种身份两包。同一题的两套方案及三次重复都留在同包，每包最多 72 轮，评委包里只列待判样本和判据。结构失败留在 `samples.jsonl` 和 `review-key.json`，计入分母。评委每包交一个含 `batch`、`judge`、`rows` 的 JSON 对象。每行给出原盲样 `id`、布尔对象 `checks` 和引述输出证据的 `reason`。先收齐评分再打开 `review-key.json`。计分命令接受多个评分文件，在原产物目录写 `graded-summary.json` 和含逐样本判语的 `graded-samples.jsonl`。

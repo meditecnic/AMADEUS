@@ -201,6 +201,7 @@ class BlindReview(unittest.TestCase):
         packs = [read(path) for path in sorted((self.directory / "review").glob("*.json"))]
         self.assertEqual(sum(len(pack["samples"]) for pack in packs), 285)
         self.assertEqual(len(packs), 5)
+        question_batches = {}
         packets = []
         for pack in packs:
             self.assertIn("18 岁", pack["judging_guide"])
@@ -214,6 +215,9 @@ class BlindReview(unittest.TestCase):
                 two = {(item["case"], item["sample"]) for item in candidates if item["track"] == "two_step"}
                 self.assertEqual(len(single), 36)
                 self.assertEqual(single, two)
+                for item in candidates:
+                    question = item["identity"], item["case"]
+                    self.assertEqual(question_batches.setdefault(question, batch), batch)
             for card in pack["samples"]:
                 self.assertFalse({"track", "sample", "case", "ttft_ms", "cost_cny", "raw"} & card.keys())
                 self.assertEqual(card["review_status"], "待判")

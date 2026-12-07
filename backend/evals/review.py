@@ -6,7 +6,7 @@ from random import SystemRandom
 
 from tracks import write_json
 
-BATCH_SIZE = 72
+CASES_PER_BATCH = 12
 FIELDS = {
     "persona": ("persona",),
     "fabrication": ("grounded",),
@@ -29,21 +29,20 @@ def write_review_batches(out, rows):
     if not rows:
         return
     baseline = []
-    pairs_by_identity = defaultdict(lambda: defaultdict(list))
+    cases_by_identity = defaultdict(lambda: defaultdict(list))
     for row in rows:
         if row["category"] == "dual":
-            pairs_by_identity[row["identity"]][row["case"], row["sample"]].append(row)
+            cases_by_identity[row["identity"]][row["case"]].append(row)
         else:
             baseline.append(row)
 
     rng = SystemRandom()
     batches = []
-    pairs_per_batch = BATCH_SIZE // 2
-    for by_trial in pairs_by_identity.values():
-        pairs = list(by_trial.values())
-        rng.shuffle(pairs)
-        for index in range(0, len(pairs), pairs_per_batch):
-            batch = [row for pair in pairs[index:index + pairs_per_batch] for row in pair]
+    for by_case in cases_by_identity.values():
+        trials = list(by_case.values())
+        rng.shuffle(trials)
+        for index in range(0, len(trials), CASES_PER_BATCH):
+            batch = [row for case in trials[index:index + CASES_PER_BATCH] for row in case]
             rng.shuffle(batch)
             batches.append(batch)
     rng.shuffle(batches)
