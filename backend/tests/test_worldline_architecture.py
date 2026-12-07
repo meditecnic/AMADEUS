@@ -6,10 +6,23 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app import models
-from app.db import init_db, reset_initialization_cache, validate_schema
+from app.db import get_db, init_db, normalize_worldline, reset_initialization_cache, validate_schema
 from app.services.session_manager import session_coordinator
 from app.services.soul_engine import SpeechEmotionMapper, soul_engine
-from tests.legacy_memory_rows import insert_legacy_episode
+
+
+async def _insert_legacy_episode(session_id: str, worldline: str, content: str) -> None:
+    db = await get_db(normalize_worldline(worldline), "memory")
+    try:
+        await db.execute(
+            """INSERT INTO episodic_memories(
+                   session_id,identity_mode,content,confidence,importance,source_message_ids,created_at
+               ) VALUES(?, 'okabe', ?, 0.9, 0.8, '[1]', ?)""",
+            (session_id, content, datetime.now(timezone.utc).isoformat()),
+        )
+        await db.commit()
+    finally:
+        await db.close()
 
 
 @pytest.fixture
@@ -25,8 +38,8 @@ async def isolated_store(tmp_path, monkeypatch):
 async def test_history_and_memory_are_physically_isolated(isolated_store):
     await models.save_message("okabe", "user", "SG only", worldline="steins_gate")
     await models.save_message("okabe", "user", "Beta only", worldline="beta")
-    await insert_legacy_episode("okabe", "steins_gate", "SG promise", confidence=.9, importance=.8, source_message_ids=[1])
-    await insert_legacy_episode("okabe", "beta", "Beta event", confidence=.9, importance=.8, source_message_ids=[1])
+    await _insert_legacy_episode("okabe", "steins_gate", "SG promise")
+    await _insert_legacy_episode("okabe", "beta", "Beta event")
 
     sg = await models.get_session_messages("okabe", worldline="steins_gate")
     beta = await models.get_session_messages("okabe", worldline="beta")

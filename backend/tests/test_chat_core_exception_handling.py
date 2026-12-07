@@ -16,7 +16,6 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from app.domain import segments
 from app.domain.segments import Segment, SegmentPipeline, TurnIdentity
 from app.routers import chat_ws
 from app.services import search as search_module
@@ -122,6 +121,7 @@ def test_conversation_switch_restore_failure_is_logged_and_reader_survives(
         assert error["type"] == "conversation.switch_error"
         assert error["request_id"] == "switch-restore-failure"
         assert error["code"] == "conversation_switch_failed"
+        assert SECRET_TEXT not in error["message"]
         # The reader loop is still serving this socket.
         websocket.send_json({"type": "no.such.frame"})
         follow_up = websocket.receive_json()
@@ -139,24 +139,42 @@ def test_conversation_switch_restore_failure_is_logged_and_reader_survives(
 # ---------------------------------------------------------------------------
 
 
-async def test_heartbeat_consumer_handles_done_and_pending_tasks(caplog):
-    async def _fails():
-        raise RuntimeError(SECRET_TEXT)
+async def test_heartbeat_failure_on_cancel_is_retrieved_and_redacted(caplog):
+    emitted: list = []
+    hb_started = asyncio.Event()
 
-    failed = asyncio.create_task(_fails())
-    await asyncio.gather(failed, return_exceptions=True)
+    async def emit(event):
+        emitted.append(event)
+        if event["type"] == "turn.heartbeat":
+            hb_started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                raise RuntimeError(SECRET_TEXT)
+
+    async def translate(text):
+        return "译文"
+
+    async def synthesize(text, emotion):
+        return b"wav"
+
+    pipeline = SegmentPipeline(
+        TurnIdentity("conversation-1", "turn-1", 3),
+        emit=emit,
+        translate=translate,
+        synthesize=synthesize,
+        heartbeat_interval=0.01,
+    )
+    await pipeline.start()
+    await asyncio.wait_for(hb_started.wait(), 2.0)
     with caplog.at_level(logging.DEBUG, logger="app.domain.segments"):
-        segments._consume_heartbeat_task(failed)  # retrieves, never raises
-    assert any("RuntimeError" in m for m in _messages(caplog, "app.domain.segments"))
-    assert all(SECRET_TEXT not in m for m in _messages(caplog, "app.domain.segments"))
+        await pipeline.cancel(reason="user_turn_cancel")
+        await asyncio.sleep(0.02)
 
-    pending = asyncio.create_task(asyncio.sleep(10))
-    try:
-        segments._consume_heartbeat_task(pending)  # InvalidStateError absorbed
-    finally:
-        pending.cancel()
-        await asyncio.gather(pending, return_exceptions=True)
-    segments._consume_heartbeat_task(pending)  # cancelled: no-op
+    assert emitted[-1]["type"] == "turn.cancelled"
+    messages = _messages(caplog, "app.domain.segments")
+    assert any("RuntimeError" in m for m in messages), messages
+    assert all(SECRET_TEXT not in m for m in messages)
 
 
 class _ExplodingObserver:
@@ -260,11 +278,13 @@ class _ClosedSocket:
 
 async def test_acquire_lease_logs_failed_close_of_replaced_connection(caplog):
     coordinator = session_manager.SessionCoordinator()
-    old, new = _ClosedSocket(), object()
+    old, new, third = _ClosedSocket(), AsyncMock(), AsyncMock()
     await coordinator.acquire_lease("lease-session", "steins_gate", old)
     with caplog.at_level(logging.WARNING, logger="app.services.session_manager"):
         await coordinator.acquire_lease("lease-session", "beta", new)
-    assert coordinator._leases == {("lease-session", "chat", "beta"): new}
+    # Confirm `new` owns the lease via subsequent replacement behavior.
+    await coordinator.acquire_lease("lease-session", "steins_gate", third)
+    new.close.assert_awaited_once_with(code=4409, reason="session connection replaced")
     assert any(
         "closing replaced connection for session lease-session failed (RuntimeError)" in m
         for m in _messages(caplog, "app.services.session_manager")
@@ -359,10 +379,21 @@ def test_legacy_weather_failures_are_logged_and_fall_back_to_ddg(failure, monkey
             raise failure
         return _Response()
 
+    class _FakeDDGS:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def text(self, query, max_results=5):
+            return [{"title": "Weather", "body": f"ddg:{query}"}]
+
     monkeypatch.setattr(search_module.httpx, "get", fake_get)
-    monkeypatch.setattr(search_module, "_legacy_ddg", lambda query: f"ddg:{query}")
+    monkeypatch.setattr(search_module, "DDGS", _FakeDDGS)
     with caplog.at_level(logging.WARNING, logger="app.services.search"):
-        assert search_module.web_search("東京 天気") == "ddg:東京 weather"
+        result = search_module.web_search("東京 天気")
+    assert "ddg:東京 weather" in result
     assert any(
         "legacy weather lookup failed" in m for m in _messages(caplog, "app.services.search")
     )
