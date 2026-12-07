@@ -7,8 +7,8 @@
 ## What it covers
 
 1. **`/ws/chat`**: all client→server and server→client frames (both v2 mainline frames and still-supported legacy v1 frames), `status` enums (`dsk`, `state`, `tts`), subprotocol auth, and WebSocket close codes (`1000`, `1012`, `4401`, `4403`, `4409`).
-2. **`/ws/voice`**: bidirectional JSON frames (`auth`, `voice.*`, `stt.*`, `llm.text`, `audio.format`, `pong`, plus pass-through `status`/`translation`/`error`), binary PCM framing, and close codes.
-3. **HTTP API**: all 70 frontend-called HTTP endpoints (method, path template, query parameters, request body schemas, and JSON response schemas) plus an inventory of the 8 legacy backend-only endpoints so route completeness stays enforced.
+2. **`/ws/voice`**: currently has **no desktop client** in `desktop/src/`. Covers standalone voice frames (`tier="voice"`), shared-session v2 chat passthrough frames (`tier="shared_chat_v2_passthrough"`, emitted when sharing a `session_id` with an authenticated v2 `/ws/chat` session), binary PCM framing, and close codes (`1000`, `1012`, `4401`, `4403`, `4409`).
+3. **HTTP API**: all 70 frontend-called HTTP endpoints (method, path template, query parameters & mode constraints, request body schemas, media types, range/header contracts, and JSON response schemas) plus an inventory of the 8 legacy backend-only endpoints so route completeness stays enforced.
 
 ## Validation
 

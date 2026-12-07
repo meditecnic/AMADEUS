@@ -96,10 +96,14 @@ def validate_schema(
                 f"{path}: string length {len(value)} < minLength {resolved['minLength']}"
             )
 
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and "minimum" in resolved:
-        if value < resolved["minimum"]:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in resolved and value < resolved["minimum"]:
             raise ContractViolationError(
                 f"{path}: numeric value {value!r} < minimum {resolved['minimum']!r}"
+            )
+        if "maximum" in resolved and value > resolved["maximum"]:
+            raise ContractViolationError(
+                f"{path}: numeric value {value!r} > maximum {resolved['maximum']!r}"
             )
 
     if isinstance(value, list) and "items" in resolved:
@@ -208,13 +212,22 @@ def validate_http_request(
     validate_schema(body, schema, spec["definitions"], path=f"{key}:request")
 
 
-def validate_http_response(
+def _normalize_media_type(content_type: str | None) -> str | None:
+    if content_type is None:
+        return None
+    normalized = content_type.split(";", 1)[0].strip().lower()
+    return normalized or None
+
+
+def _is_empty_body(body: Any) -> bool:
+    return body is None or body == b"" or body == ""
+
+
+def validate_http_query(
     method: str,
     path_template: str,
-    status_code: int,
-    body: Any = None,
+    params: dict[str, Any] | None,
     *,
-    content_type: str | None = None,
     contract: dict[str, Any] | None = None,
 ) -> None:
     spec = contract or load_contract()
@@ -223,19 +236,121 @@ def validate_http_response(
     if endpoint is None:
         raise ContractViolationError(f"Unknown HTTP endpoint in contract: {key!r}")
 
+    query_params = dict(params or {})
+    query_spec = endpoint.get("query") or {}
+    for name, field_spec in query_spec.items():
+        if field_spec.get("required") and name not in query_params:
+            raise ContractViolationError(f"{key}:query: missing required query parameter {name!r}")
+        if name in query_params and query_params[name] is not None:
+            field_schema = {k: v for k, v in field_spec.items() if k != "required"}
+            validate_schema(
+                query_params[name],
+                field_schema,
+                spec["definitions"],
+                path=f"{key}:query.{name}",
+            )
+
+    for rule in endpoint.get("query_constraints") or []:
+        when = rule.get("when") or {}
+        if not all(query_params.get(k) == v for k, v in when.items()):
+            continue
+        for req in rule.get("required") or []:
+            if req not in query_params or query_params[req] is None:
+                raise ContractViolationError(
+                    f"{key}:query: parameter {req!r} is required when {when!r}"
+                )
+        for non_empty in rule.get("non_empty") or []:
+            val = query_params.get(non_empty)
+            if not isinstance(val, str) or not val.strip():
+                raise ContractViolationError(
+                    f"{key}:query: parameter {non_empty!r} must be non-empty when {when!r}"
+                )
+        for param_name, allowed_vals in (rule.get("allowed_values") or {}).items():
+            if param_name in query_params and query_params[param_name] is not None:
+                if query_params[param_name] not in allowed_vals:
+                    raise ContractViolationError(
+                        f"{key}:query.{param_name}: value {query_params[param_name]!r} not allowed "
+                        f"when {when!r} (allowed: {allowed_vals!r})"
+                    )
+        for forbidden in rule.get("forbidden") or []:
+            if forbidden in query_params and query_params[forbidden] is not None:
+                raise ContractViolationError(
+                    f"{key}:query: parameter {forbidden!r} is forbidden when {when!r}"
+                )
+
+
+def validate_http_response(
+    method: str,
+    path_template: str,
+    status_code: int,
+    body: Any = None,
+    *,
+    content_type: str | None = None,
+    headers: dict[str, str] | Any | None = None,
+    contract: dict[str, Any] | None = None,
+) -> None:
+    spec = contract or load_contract()
+    key = f"{method.upper()} {path_template}"
+    endpoint = spec["http"]["endpoints"].get(key)
+    if endpoint is None:
+        raise ContractViolationError(f"Unknown HTTP endpoint in contract: {key!r}")
+
+    normalized_ct = _normalize_media_type(content_type)
+    lower_headers = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+    if normalized_ct is None and "content-type" in lower_headers:
+        normalized_ct = _normalize_media_type(lower_headers["content-type"])
+
     status_key = str(status_code)
     responses = endpoint["responses"]
     if status_key in responses:
         response_spec = responses[status_key]
         expected_ct = response_spec.get("content_type")
-        if expected_ct == "empty":
-            return
-        if content_type and expected_ct == "application/zip":
-            if "zip" not in content_type.lower():
+        expected_cts = response_spec.get("content_types")
+
+        if expected_ct == "empty" or response_spec.get("body_empty"):
+            if not _is_empty_body(body):
                 raise ContractViolationError(
-                    f"{key} {status_code}: expected zip content-type, got {content_type!r}"
+                    f"{key} {status_code}: expected empty body, got {body!r}"
                 )
-            return
+
+        if expected_ct == "empty":
+            if normalized_ct is not None and normalized_ct != "application/json":
+                raise ContractViolationError(
+                    f"{key} {status_code}: unexpected content-type {content_type!r} on empty response"
+                )
+        elif expected_cts is not None:
+            allowed_cts = [ct.lower() for ct in expected_cts]
+            if normalized_ct is None:
+                raise ContractViolationError(
+                    f"{key} {status_code}: missing content-type (expected one of {allowed_cts!r})"
+                )
+            if normalized_ct not in allowed_cts:
+                raise ContractViolationError(
+                    f"{key} {status_code}: content-type {normalized_ct!r} not in {allowed_cts!r}"
+                )
+        elif expected_ct is not None:
+            expected_lower = expected_ct.lower()
+            if expected_lower != "application/json":
+                if normalized_ct is None:
+                    raise ContractViolationError(
+                        f"{key} {status_code}: missing content-type (expected {expected_lower!r})"
+                    )
+                if normalized_ct != expected_lower:
+                    raise ContractViolationError(
+                        f"{key} {status_code}: expected content-type {expected_lower!r}, got {normalized_ct!r}"
+                    )
+            elif normalized_ct is not None and normalized_ct != "application/json":
+                raise ContractViolationError(
+                    f"{key} {status_code}: expected content-type 'application/json', got {normalized_ct!r}"
+                )
+
+        for req_header in response_spec.get("required_headers") or []:
+            header_val = lower_headers.get(req_header.lower(), "").strip()
+            if not header_val:
+                raise ContractViolationError(
+                    f"{key} {status_code}: missing required response header {req_header!r}"
+                )
+
         schema = response_spec.get("schema")
         if schema is not None:
             validate_schema(
@@ -248,6 +363,10 @@ def validate_http_response(
 
     error_statuses = set(endpoint.get("error_statuses") or []) | {401, 403, 503}
     if status_code in error_statuses:
+        if normalized_ct is not None and normalized_ct != "application/json":
+            raise ContractViolationError(
+                f"{key} {status_code}: expected JSON error content-type, got {normalized_ct!r}"
+            )
         validate_schema(
             body,
             spec["definitions"]["http_error_envelope"],

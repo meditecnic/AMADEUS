@@ -65,7 +65,6 @@
         "action_only",
         "too_short",
         "invalid_language",
-        "display_only",
         "text_too_long",
         "user_disabled",
         "voice_stopped",
@@ -431,8 +430,8 @@
         "token_prefix": "amadeus.token."
       },
       "close_codes": {
-        "1000": "Normal closure (shutdown, data_unavailable, or data_relocating error-then-close)",
-        "1012": "Service restart / simulated transport interruption",
+        "1000": "Normal closure (client disconnect, data_unavailable, or data_relocating error-then-close; Uvicorn graceful shutdown uses 1012)",
+        "1012": "Service restart / server graceful shutdown (Uvicorn) or simulated transport interruption",
         "4401": "Local auth required (missing or invalid amadeus.token.<token> subprotocol)",
         "4403": "Origin not allowed",
         "4409": "Session connection replaced by a newer socket lease"
@@ -1000,6 +999,8 @@
       }
     },
     "/ws/voice": {
+      "client_status": "no_desktop_client",
+      "notes": "desktop/src currently has no client connecting to /ws/voice. Standalone sessions emit tier='voice' frames; when sharing a session_id with an authenticated v2 /ws/chat session, the backend reuses SessionState.protocol_version and forwards tier='shared_chat_v2_passthrough' chat v2 frames onto the voice socket. Uvicorn graceful shutdown closes /ws/voice with 1012.",
       "query_params": {
         "session_id": { "type": "string", "required": false, "default": "default" },
         "worldline": { "$ref": "#/definitions/worldline", "required": false, "default": "steins_gate" }
@@ -1010,6 +1011,7 @@
       },
       "close_codes": {
         "1000": "Normal closure (including voice.error-then-close rejections)",
+        "1012": "Service restart / server graceful shutdown (Uvicorn)",
         "4401": "Local auth required (missing or invalid amadeus.token.<token> subprotocol)",
         "4403": "Origin not allowed",
         "4409": "Session connection replaced by a newer voice socket lease"
@@ -1205,6 +1207,168 @@
         "error": {
           "tier": "voice",
           "$ref": "#/definitions/ws_error_frame"
+        },
+        "turn.started": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.started" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "turn.heartbeat": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.heartbeat" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "segment.ready": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": [
+            "type",
+            "conversation_id",
+            "turn_id",
+            "generation",
+            "segment_id",
+            "ja",
+            "zh",
+            "emotion"
+          ],
+          "properties": {
+            "type": { "type": "string", "const": "segment.ready" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "segment_id": { "type": "integer", "minimum": 0 },
+            "ja": { "type": "string" },
+            "zh": { "type": "string" },
+            "emotion": { "$ref": "#/definitions/emotion" },
+            "translation_error": { "$ref": "#/definitions/translation_error_code" }
+          },
+          "additionalProperties": false
+        },
+        "segment.audio": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": [
+            "type",
+            "conversation_id",
+            "turn_id",
+            "generation",
+            "segment_id",
+            "data",
+            "emotion"
+          ],
+          "properties": {
+            "type": { "type": "string", "const": "segment.audio" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "segment_id": { "type": "integer", "minimum": 0 },
+            "data": { "type": "string", "minLength": 1 },
+            "emotion": { "$ref": "#/definitions/emotion" }
+          },
+          "additionalProperties": false
+        },
+        "segment.audio_error": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": [
+            "type",
+            "conversation_id",
+            "turn_id",
+            "generation",
+            "segment_id",
+            "reason",
+            "emotion"
+          ],
+          "properties": {
+            "type": { "type": "string", "const": "segment.audio_error" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "segment_id": { "type": "integer", "minimum": 0 },
+            "reason": { "$ref": "#/definitions/audio_error_code" },
+            "emotion": { "$ref": "#/definitions/emotion" }
+          },
+          "additionalProperties": false
+        },
+        "turn.translation_repaired": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation", "content"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.translation_repaired" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "content": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "turn.completed": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation", "segment_count"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.completed" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "segment_count": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "turn.cancelled": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.cancelled" },
+            "conversation_id": { "type": ["string", "null"] },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "turn.history_saved": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.history_saved" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "memory.referenced": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation", "items"],
+          "properties": {
+            "type": { "type": "string", "const": "memory.referenced" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "items": {
+              "type": "array",
+              "items": { "$ref": "#/definitions/memory_referenced_item" }
+            }
+          },
+          "additionalProperties": false
         }
       }
     }
@@ -1350,11 +1514,34 @@
         "frontend_used": true,
         "responses": {
           "200": {
-            "content_type": "application/octet-stream",
-            "note": "Returns FileResponse for installed pack files (png/ogg/json/md), or JSON {installed:false} when path is manifest.json and no pack is installed."
+            "content_types": [
+              "image/png",
+              "audio/ogg",
+              "application/json",
+              "text/markdown",
+              "application/octet-stream"
+            ],
+            "note": "Returns FileResponse with file-extension MIME type (image/png, audio/ogg, application/json, text/markdown, fallback application/octet-stream), or application/json {installed:false} when path is manifest.json and no pack is installed."
+          },
+          "206": {
+            "content_types": [
+              "image/png",
+              "audio/ogg",
+              "application/json",
+              "text/markdown",
+              "application/octet-stream"
+            ],
+            "required_headers": ["content-range", "accept-ranges"],
+            "note": "Partial Content response to HTTP Range requests (e.g., Ogg audio seeking)."
+          },
+          "416": {
+            "content_type": "text/plain",
+            "body_empty": true,
+            "required_headers": ["content-range"],
+            "note": "Range Not Satisfiable when requested byte range exceeds file size."
           }
         },
-        "error_statuses": [404]
+        "error_statuses": [404, 416]
       },
       "GET /api/data/asset-pack": {
         "method": "GET",
@@ -1365,7 +1552,9 @@
             "content_type": "application/json",
             "schema": { "$ref": "#/definitions/asset_pack_status" }
           }
-        }
+        },
+        "error_statuses": [409, 500],
+        "error_codes": ["data_unavailable", "asset_pack_io_failed"]
       },
       "POST /api/data/asset-pack/inspect": {
         "method": "POST",
@@ -1600,8 +1789,17 @@
         "query": {
           "range": { "type": "string", "enum": ["month", "conversation", "all"], "required": false },
           "conversation_id": { "type": "string", "required": false },
-          "tz": { "type": "integer", "required": false }
+          "tz": { "type": "integer", "minimum": -840, "maximum": 840, "required": false }
         },
+        "query_constraints": [
+          {
+            "when": { "range": "conversation" },
+            "required": ["conversation_id"],
+            "non_empty": ["conversation_id"],
+            "error_status": 422,
+            "error_code": "conversation_id_required"
+          }
+        ],
         "responses": {
           "200": {
             "content_type": "application/json",
@@ -1619,7 +1817,7 @@
               "properties": {
                 "estimate": { "type": "boolean" },
                 "range": { "type": "string", "enum": ["month", "conversation", "all"] },
-                "tz": { "type": "integer" },
+                "tz": { "type": "integer", "minimum": -840, "maximum": 840 },
                 "groups": { "type": "array", "items": { "type": "object" } },
                 "totals_by_currency": { "type": "object" },
                 "unreported_calls": { "type": "integer", "minimum": 0 },
@@ -1629,7 +1827,8 @@
             }
           }
         },
-        "error_statuses": [422, 500]
+        "error_statuses": [422, 500],
+        "error_codes": ["conversation_id_required", "usage_unavailable"]
       },
       "GET /api/data/export": {
         "method": "GET",
@@ -1641,12 +1840,38 @@
           "worldline": { "type": "string", "enum": ["sg", "beta", "all"], "required": false },
           "conversation_id": { "type": "string", "required": false }
         },
+        "query_modes": {
+          "conversations": {
+            "kind": "conversations",
+            "allowed_params": ["kind", "format", "worldline", "conversation_id"],
+            "format": ["md", "json"],
+            "worldline": ["sg", "beta", "all"],
+            "conversation_id_allowed": true
+          },
+          "memory": {
+            "kind": "memory",
+            "allowed_params": ["kind", "format", "worldline"],
+            "format": ["json"],
+            "worldline": ["sg", "beta", "all"],
+            "conversation_id_allowed": false
+          }
+        },
+        "query_constraints": [
+          {
+            "when": { "kind": "memory" },
+            "allowed_values": { "format": ["json"] },
+            "forbidden": ["conversation_id"],
+            "error_status": 422,
+            "error_code": "invalid_export_scope"
+          }
+        ],
         "responses": {
           "200": {
             "content_type": "application/zip"
           }
         },
-        "error_statuses": [404, 422, 500]
+        "error_statuses": [404, 422, 500],
+        "error_codes": ["invalid_export_scope", "invalid_conversation_id", "conversation_not_found", "export_unavailable"]
       },
       "GET /api/data/location": {
         "method": "GET",
