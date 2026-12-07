@@ -427,9 +427,11 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       turn.conversation.messages.push({ id: userId, turn_id: turn.id, role: 'user', content: turn.content });
       if (!turn.hidden) emit({ type: 'turn.started', ...scope(turn) });
       const running = () => lanes.get(turn.worldline)?.[0] === turn;
-      let elapsed = 0;
+      let elapsed = scenario.slowReplyTrigger && turn.content.includes(scenario.slowReplyTrigger) ? scenario.slowReplyMs ?? 0 : 0;
+      const pause = scenario.pauseAfterFirstTrigger && turn.content.includes(scenario.pauseAfterFirstTrigger)
+        ? scenario.pauseAfterFirstMs ?? 0 : 0;
       scenario.dialogue.sentences.forEach((sentence, segmentId) => {
-        elapsed += sentence.delayMs;
+        elapsed += sentence.delayMs + (segmentId === 1 ? pause : 0);
         schedule(elapsed, () => {
           if (!running()) return;
           assistant.content += sentence.ja;

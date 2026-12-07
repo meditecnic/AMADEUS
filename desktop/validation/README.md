@@ -8,7 +8,7 @@ authority for boundaries, commands, browser policy and assertion requirements.
 
 ## Automated Playwright journeys
 
-With `AMADEUS_DEV_MOCK=1 npm run dev -- --port 1420 --strictPort` running in `desktop/`, run `node validation/rollback-journey.playwright.mjs` (or `validation/background-queue.playwright.mjs`) to verify rollback, edit-and-resend, busy 409 rejection, confirmation copy, and voice stop-before-delete. Optional env vars: `AMADEUS_PLAYWRIGHT_MODULE`, `AMADEUS_BROWSER_EXE`, `AMADEUS_MOCK_URL`, and `AMADEUS_BROWSER_ARTIFACTS`.
+The automated journeys live in [`desktop/journeys/`](../journeys/README.md). From `desktop/`, `npm run test:journeys` starts Vite with the dev-mock, walks every journey in Chromium, records a video of each, and fails if any dev-mock scenario has no journey. This walkthrough is for manual visual evidence beyond those journeys.
 
 ## Start and isolate
 
