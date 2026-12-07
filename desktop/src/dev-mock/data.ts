@@ -203,7 +203,14 @@ export function handleData(url: URL, method: string, body: Frame, store: DataSto
     const kind = url.searchParams.get('kind');
     const format = url.searchParams.get('format') ?? 'json';
     const worldline = url.searchParams.get('worldline') ?? 'all';
-    if ((kind !== 'conversations' && kind !== 'memory') || (kind === 'memory' && format !== 'json')) return fail(422, 'invalid_export_scope');
+    const conversationId = url.searchParams.get('conversation_id');
+    if (
+      (kind !== 'conversations' && kind !== 'memory')
+      || (format !== 'json' && format !== 'md')
+      || (worldline !== 'sg' && worldline !== 'beta' && worldline !== 'all')
+      || (kind === 'memory' && (format !== 'json' || conversationId !== null))
+    ) return fail(422, 'invalid_export_scope');
+    if (conversationId !== null && !conversationId.trim()) return fail(422, 'invalid_conversation_id');
     const now = new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
     const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;

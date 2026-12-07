@@ -5,16 +5,30 @@ export const model = {
 };
 export const providers = [{
   id: 'deepseek', display_name: 'Mock DeepSeek', default_model: model.id,
-  configured: true, credential_required: true, model_discovery: true,
-  parameters: ['temperature'], base_url_configurable: false,
+  source: 'builtin', configured: true, credential_required: true, model_discovery: true,
+  tasks: ['chat', 'models'], parameters: ['temperature'], structured_output: true, tools: true,
+  base_url_configurable: false, base_url: null as string | null,
   catalog_version: 1, catalog_verified_at: fixedTime, default_model_capability: model,
-  catalog: [model], enabled: true, selector_admission: 'admitted',
+  preferred_model_id: model.id as string | null, catalog: [model], enabled: true,
+  selector_admission: 'admitted', configuration_version: null as string | null,
+  catalog_id: null as string | null, visible_models: null as string[] | null,
 }];
 export const searchSettings = {
-  active_provider: 'tavily',
+  active_provider: 'tavily' as 'tavily' | 'firecrawl',
   providers: {
-    tavily: { id: 'tavily', label: 'Tavily', configured: false },
-    firecrawl: { id: 'firecrawl', label: 'Firecrawl', configured: false },
+    tavily: {
+      id: 'tavily', label: 'Tavily', configured: false,
+      docs_url: 'https://app.tavily.com/home',
+      hint: '面向 AI 检索；免费额度按官方控制台为准。',
+    },
+    firecrawl: {
+      id: 'firecrawl', label: 'Firecrawl', configured: false,
+      docs_url: 'https://www.firecrawl.dev/app/api-keys',
+      hint: 'Search + 页面内容抽取；免费额度按官方控制台为准。',
+    },
   },
+  fallback: null as string | null,
+  fallback_note: '请至少配置一个搜索提供商并设为当前使用。',
   configured: false,
+  provider: 'tavily' as 'tavily' | 'firecrawl',
 };

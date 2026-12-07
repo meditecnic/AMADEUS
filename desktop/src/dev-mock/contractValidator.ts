@@ -1,0 +1,481 @@
+/**
+ * Zero-dependency TypeScript validator for AMADEUS shared protocol contract
+ * (`contracts/protocol.v1.json`). Mirrors `backend/tests/contract_validator.py`
+ * so backend black-box tests and dev-mock tests enforce the exact same schema,
+ * status-code, media-type, header, and WebSocket frame rules.
+ */
+
+export interface JsonSchema {
+  $ref?: string;
+  type?: string | string[];
+  const?: unknown;
+  enum?: unknown[];
+  minLength?: number;
+  minimum?: number;
+  maximum?: number;
+  items?: JsonSchema;
+  required?: string[];
+  properties?: Record<string, JsonSchema>;
+  additionalProperties?: boolean | JsonSchema;
+  tier?: string;
+}
+
+export interface WsEndpointSpec {
+  client_to_server: Record<string, JsonSchema>;
+  server_to_client: Record<string, JsonSchema>;
+  close_codes: Record<string, unknown>;
+}
+
+export interface HttpResponseSpec {
+  content_type?: string;
+  content_types?: string[];
+  body_empty?: boolean;
+  required_headers?: string[];
+  schema?: JsonSchema;
+  note?: string;
+}
+
+export interface HttpQueryFieldSpec extends Omit<JsonSchema, 'required'> {
+  required?: boolean;
+}
+
+export interface HttpQueryConstraint {
+  when?: Record<string, unknown>;
+  required?: string[];
+  non_empty?: string[];
+  allowed_values?: Record<string, unknown[]>;
+  forbidden?: string[];
+  error_status?: number;
+  error_code?: string;
+}
+
+export interface HttpEndpointSpec {
+  request_body?: JsonSchema;
+  query?: Record<string, HttpQueryFieldSpec>;
+  query_constraints?: HttpQueryConstraint[];
+  responses: Record<string, HttpResponseSpec>;
+  error_statuses?: number[];
+}
+
+export interface ProtocolContract {
+  contract_version: string;
+  status?: string;
+  owner?: string;
+  definitions: Record<string, JsonSchema>;
+  websockets: Record<string, WsEndpointSpec>;
+  http: {
+    endpoints: Record<string, HttpEndpointSpec>;
+  };
+}
+
+export class ContractViolationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ContractViolationError';
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function typeLabel(value: unknown): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  return typeof value;
+}
+
+function resolveRef(schema: JsonSchema, definitions: Record<string, JsonSchema>): JsonSchema {
+  const ref = schema.$ref;
+  if (!ref) return schema;
+  const prefix = '#/definitions/';
+  if (typeof ref !== 'string' || !ref.startsWith(prefix)) {
+    throw new ContractViolationError(`Unsupported $ref in contract: ${JSON.stringify(ref)}`);
+  }
+  const name = ref.slice(prefix.length);
+  const target = definitions[name];
+  if (!target) {
+    throw new ContractViolationError(`Broken $ref in contract: ${JSON.stringify(ref)}`);
+  }
+  const resolved: Record<string, unknown> = { ...target };
+  for (const [key, value] of Object.entries(schema)) {
+    if (key !== '$ref' && !(key in resolved)) {
+      resolved[key] = value;
+    }
+  }
+  return resolved as JsonSchema;
+}
+
+function matchesType(value: unknown, expectedType: string): boolean {
+  switch (expectedType) {
+    case 'null':
+      return value === null;
+    case 'boolean':
+      return typeof value === 'boolean';
+    case 'integer':
+      return typeof value === 'number' && Number.isInteger(value);
+    case 'number':
+      return typeof value === 'number' && Number.isFinite(value);
+    case 'string':
+      return typeof value === 'string';
+    case 'array':
+      return Array.isArray(value);
+    case 'object':
+      return isPlainObject(value);
+    default:
+      throw new ContractViolationError(`Unknown schema type in contract: ${JSON.stringify(expectedType)}`);
+  }
+}
+
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== typeof b || a === null || b === null) return false;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, idx) => deepEqual(item, b[idx]));
+  }
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const aKeys = Object.keys(a);
+    const bKeys = Object.keys(b);
+    return aKeys.length === bKeys.length && aKeys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && deepEqual(a[key], b[key]));
+  }
+  return false;
+}
+
+export function validateSchema(
+  value: unknown,
+  schema: JsonSchema,
+  definitions: Record<string, JsonSchema>,
+  path = '$',
+): void {
+  const resolved = resolveRef(schema, definitions);
+
+  if (resolved.type !== undefined) {
+    const allowed = Array.isArray(resolved.type) ? resolved.type : [resolved.type];
+    if (!allowed.some((item) => matchesType(value, item))) {
+      throw new ContractViolationError(
+        `${path}: expected type ${JSON.stringify(allowed)}, got ${typeLabel(value)} (${JSON.stringify(value)})`,
+      );
+    }
+  }
+
+  if ('const' in resolved && resolved.const !== undefined) {
+    if (!deepEqual(value, resolved.const)) {
+      throw new ContractViolationError(
+        `${path}: expected const ${JSON.stringify(resolved.const)}, got ${JSON.stringify(value)}`,
+      );
+    }
+  }
+
+  if (resolved.enum !== undefined) {
+    if (!resolved.enum.some((item) => deepEqual(value, item))) {
+      throw new ContractViolationError(
+        `${path}: value ${JSON.stringify(value)} not in enum ${JSON.stringify(resolved.enum)}`,
+      );
+    }
+  }
+
+  if (typeof value === 'string' && resolved.minLength !== undefined) {
+    if (value.length < resolved.minLength) {
+      throw new ContractViolationError(
+        `${path}: string length ${value.length} < minLength ${resolved.minLength}`,
+      );
+    }
+  }
+
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    if (resolved.minimum !== undefined && value < resolved.minimum) {
+      throw new ContractViolationError(
+        `${path}: numeric value ${value} < minimum ${resolved.minimum}`,
+      );
+    }
+    if (resolved.maximum !== undefined && value > resolved.maximum) {
+      throw new ContractViolationError(
+        `${path}: numeric value ${value} > maximum ${resolved.maximum}`,
+      );
+    }
+  }
+
+  if (Array.isArray(value) && resolved.items !== undefined) {
+    for (let index = 0; index < value.length; index += 1) {
+      validateSchema(value[index], resolved.items, definitions, `${path}[${index}]`);
+    }
+  }
+
+  if (isPlainObject(value)) {
+    const required = resolved.required ?? [];
+    for (const field of required) {
+      if (!Object.prototype.hasOwnProperty.call(value, field) || value[field] === undefined) {
+        throw new ContractViolationError(`${path}: missing required field ${JSON.stringify(field)}`);
+      }
+    }
+
+    const properties = resolved.properties ?? {};
+    const additional = resolved.additionalProperties ?? true;
+    for (const [key, fieldValue] of Object.entries(value)) {
+      if (Object.prototype.hasOwnProperty.call(properties, key)) {
+        validateSchema(fieldValue, properties[key], definitions, `${path}.${key}`);
+      } else if (additional === false) {
+        throw new ContractViolationError(
+          `${path}: unexpected extra field ${JSON.stringify(key)} (additionalProperties=false)`,
+        );
+      } else if (isPlainObject(additional)) {
+        validateSchema(fieldValue, additional as JsonSchema, definitions, `${path}.${key}`);
+      }
+    }
+  }
+}
+
+export function validateWsFrame(
+  contract: ProtocolContract,
+  endpoint: string,
+  direction: 'client_to_server' | 'server_to_client',
+  frame: unknown,
+): void {
+  const wsSpec = contract.websockets[endpoint];
+  if (!wsSpec) {
+    throw new ContractViolationError(`Unknown WebSocket endpoint in contract: ${JSON.stringify(endpoint)}`);
+  }
+  if (direction !== 'client_to_server' && direction !== 'server_to_client') {
+    throw new ContractViolationError(`Invalid WS direction: ${JSON.stringify(direction)}`);
+  }
+  if (!isPlainObject(frame)) {
+    throw new ContractViolationError(
+      `${endpoint} ${direction}: frame must be a JSON object, got ${typeLabel(frame)}`,
+    );
+  }
+  const frameType = frame.type;
+  if (typeof frameType !== 'string' || !frameType) {
+    throw new ContractViolationError(
+      `${endpoint} ${direction}: frame missing string 'type' field: ${JSON.stringify(frame)}`,
+    );
+  }
+  const frames = wsSpec[direction];
+  if (!Object.prototype.hasOwnProperty.call(frames, frameType)) {
+    throw new ContractViolationError(
+      `${endpoint} ${direction}: undocumented frame type ${JSON.stringify(frameType)} (allowed: ${JSON.stringify(Object.keys(frames).sort())})`,
+    );
+  }
+  validateSchema(frame, frames[frameType], contract.definitions, `${endpoint}:${direction}:${frameType}`);
+}
+
+export function validateWsCloseCode(contract: ProtocolContract, endpoint: string, code: number): void {
+  const wsSpec = contract.websockets[endpoint];
+  if (!wsSpec) {
+    throw new ContractViolationError(`Unknown WebSocket endpoint in contract: ${JSON.stringify(endpoint)}`);
+  }
+  const allowed = Object.keys(wsSpec.close_codes).map((key) => Number(key));
+  if (!allowed.includes(code)) {
+    throw new ContractViolationError(
+      `${endpoint}: undocumented WebSocket close code ${code} (allowed: ${JSON.stringify(allowed.sort((a, b) => a - b))})`,
+    );
+  }
+}
+
+function normalizeMediaType(contentType: string | null | undefined): string | null {
+  if (!contentType) return null;
+  const normalized = contentType.split(';', 1)[0].trim().toLowerCase();
+  return normalized || null;
+}
+
+function isEmptyBody(body: unknown): boolean {
+  if (body === null || body === undefined || body === '') return true;
+  if (body instanceof Uint8Array && body.byteLength === 0) return true;
+  return false;
+}
+
+export function validateHttpRequest(
+  contract: ProtocolContract,
+  method: string,
+  pathTemplate: string,
+  body: unknown,
+): void {
+  const key = `${method.toUpperCase()} ${pathTemplate}`;
+  const endpoint = contract.http.endpoints[key];
+  if (!endpoint) {
+    throw new ContractViolationError(`Unknown HTTP endpoint in contract: ${JSON.stringify(key)}`);
+  }
+  if (!endpoint.request_body) {
+    throw new ContractViolationError(`${key}: no JSON request_body schema declared`);
+  }
+  validateSchema(body, endpoint.request_body, contract.definitions, `${key}:request`);
+}
+
+export function validateHttpQuery(
+  contract: ProtocolContract,
+  method: string,
+  pathTemplate: string,
+  params: Record<string, unknown> | null | undefined,
+): void {
+  const key = `${method.toUpperCase()} ${pathTemplate}`;
+  const endpoint = contract.http.endpoints[key];
+  if (!endpoint) {
+    throw new ContractViolationError(`Unknown HTTP endpoint in contract: ${JSON.stringify(key)}`);
+  }
+
+  const queryParams = { ...(params ?? {}) };
+  const querySpec = endpoint.query ?? {};
+  for (const [name, fieldSpec] of Object.entries(querySpec)) {
+    if (fieldSpec.required && !(name in queryParams)) {
+      throw new ContractViolationError(`${key}:query: missing required query parameter ${JSON.stringify(name)}`);
+    }
+    if (name in queryParams && queryParams[name] !== undefined && queryParams[name] !== null) {
+      const { required: _req, ...fieldSchema } = fieldSpec;
+      validateSchema(queryParams[name], fieldSchema, contract.definitions, `${key}:query.${name}`);
+    }
+  }
+
+  for (const rule of endpoint.query_constraints ?? []) {
+    const when = rule.when ?? {};
+    if (!Object.entries(when).every(([k, v]) => deepEqual(queryParams[k], v))) {
+      continue;
+    }
+    for (const req of rule.required ?? []) {
+      if (!(req in queryParams) || queryParams[req] === null || queryParams[req] === undefined) {
+        throw new ContractViolationError(
+          `${key}:query: parameter ${JSON.stringify(req)} is required when ${JSON.stringify(when)}`,
+        );
+      }
+    }
+    for (const nonEmpty of rule.non_empty ?? []) {
+      const val = queryParams[nonEmpty];
+      if (typeof val !== 'string' || !val.trim()) {
+        throw new ContractViolationError(
+          `${key}:query: parameter ${JSON.stringify(nonEmpty)} must be non-empty when ${JSON.stringify(when)}`,
+        );
+      }
+    }
+    for (const [paramName, allowedVals] of Object.entries(rule.allowed_values ?? {})) {
+      if (paramName in queryParams && queryParams[paramName] !== null && queryParams[paramName] !== undefined) {
+        if (!allowedVals.some((item) => deepEqual(queryParams[paramName], item))) {
+          throw new ContractViolationError(
+            `${key}:query.${paramName}: value ${JSON.stringify(queryParams[paramName])} not allowed when ${JSON.stringify(when)} (allowed: ${JSON.stringify(allowedVals)})`,
+          );
+        }
+      }
+    }
+    for (const forbidden of rule.forbidden ?? []) {
+      if (forbidden in queryParams && queryParams[forbidden] !== null && queryParams[forbidden] !== undefined) {
+        throw new ContractViolationError(
+          `${key}:query: parameter ${JSON.stringify(forbidden)} is forbidden when ${JSON.stringify(when)}`,
+        );
+      }
+    }
+  }
+}
+
+export interface ValidateHttpResponseOptions {
+  contentType?: string | null;
+  headers?: Record<string, string> | null;
+}
+
+export function validateHttpResponse(
+  contract: ProtocolContract,
+  method: string,
+  pathTemplate: string,
+  statusCode: number,
+  body: unknown = null,
+  options: ValidateHttpResponseOptions = {},
+): void {
+  const key = `${method.toUpperCase()} ${pathTemplate}`;
+  const endpoint = contract.http.endpoints[key];
+  if (!endpoint) {
+    throw new ContractViolationError(`Unknown HTTP endpoint in contract: ${JSON.stringify(key)}`);
+  }
+
+  let normalizedCt = normalizeMediaType(options.contentType);
+  const lowerHeaders: Record<string, string> = {};
+  for (const [k, v] of Object.entries(options.headers ?? {})) {
+    lowerHeaders[k.toLowerCase()] = String(v);
+  }
+  if (normalizedCt === null && 'content-type' in lowerHeaders) {
+    normalizedCt = normalizeMediaType(lowerHeaders['content-type']);
+  }
+
+  const statusKey = String(statusCode);
+  const responses = endpoint.responses;
+  if (Object.prototype.hasOwnProperty.call(responses, statusKey)) {
+    const responseSpec = responses[statusKey];
+    const expectedCt = responseSpec.content_type;
+    const expectedCts = responseSpec.content_types;
+
+    if (expectedCt === 'empty' || responseSpec.body_empty) {
+      if (!isEmptyBody(body)) {
+        throw new ContractViolationError(
+          `${key} ${statusCode}: expected empty body, got ${JSON.stringify(body)}`,
+        );
+      }
+    }
+
+    if (expectedCt === 'empty') {
+      if (normalizedCt !== null && normalizedCt !== 'application/json') {
+        throw new ContractViolationError(
+          `${key} ${statusCode}: unexpected content-type ${JSON.stringify(options.contentType)} on empty response`,
+        );
+      }
+    } else if (expectedCts !== undefined) {
+      const allowedCts = expectedCts.map((ct) => ct.toLowerCase());
+      if (normalizedCt === null) {
+        throw new ContractViolationError(
+          `${key} ${statusCode}: missing content-type (expected one of ${JSON.stringify(allowedCts)})`,
+        );
+      }
+      if (!allowedCts.includes(normalizedCt)) {
+        throw new ContractViolationError(
+          `${key} ${statusCode}: content-type ${JSON.stringify(normalizedCt)} not in ${JSON.stringify(allowedCts)}`,
+        );
+      }
+    } else if (expectedCt !== undefined) {
+      const expectedLower = expectedCt.toLowerCase();
+      if (expectedLower !== 'application/json') {
+        if (normalizedCt === null) {
+          throw new ContractViolationError(
+            `${key} ${statusCode}: missing content-type (expected ${JSON.stringify(expectedLower)})`,
+          );
+        }
+        if (normalizedCt !== expectedLower) {
+          throw new ContractViolationError(
+            `${key} ${statusCode}: expected content-type ${JSON.stringify(expectedLower)}, got ${JSON.stringify(normalizedCt)}`,
+          );
+        }
+      } else if (normalizedCt !== null && normalizedCt !== 'application/json') {
+        throw new ContractViolationError(
+          `${key} ${statusCode}: expected content-type 'application/json', got ${JSON.stringify(normalizedCt)}`,
+        );
+      }
+    }
+
+    for (const reqHeader of responseSpec.required_headers ?? []) {
+      const headerVal = (lowerHeaders[reqHeader.toLowerCase()] ?? '').trim();
+      if (!headerVal) {
+        throw new ContractViolationError(
+          `${key} ${statusCode}: missing required response header ${JSON.stringify(reqHeader)}`,
+        );
+      }
+    }
+
+    if (responseSpec.schema !== undefined) {
+      validateSchema(body, responseSpec.schema, contract.definitions, `${key}:${statusCode}`);
+    }
+    return;
+  }
+
+  const errorStatuses = new Set<number>([...(endpoint.error_statuses ?? []), 401, 403, 503]);
+  if (errorStatuses.has(statusCode)) {
+    if (normalizedCt !== null && normalizedCt !== 'application/json') {
+      throw new ContractViolationError(
+        `${key} ${statusCode}: expected JSON error content-type, got ${JSON.stringify(normalizedCt)}`,
+      );
+    }
+    validateSchema(
+      body,
+      contract.definitions.http_error_envelope,
+      contract.definitions,
+      `${key}:${statusCode}:error`,
+    );
+    return;
+  }
+
+  throw new ContractViolationError(
+    `${key}: undocumented status code ${statusCode} (documented success=${JSON.stringify(Object.keys(responses).sort())}, errors=${JSON.stringify([...errorStatuses].sort((a, b) => a - b))})`,
+  );
+}

@@ -99,7 +99,7 @@ describe('in-memory memory REST handler', () => {
     expect(call('topics').body).toMatchObject({ topics: [] });
     expect(call('graph/projection')).toMatchObject({ status: 404 });
     expect(call('observations/o/ignore', 'POST')).toEqual({ status: 404, body: { detail: { code: 'observation_not_found' } } });
-    expect(call('jobs/j/retry', 'POST').body).toMatchObject({ ok: true });
+    expect(call('jobs/j/retry', 'POST').body).toMatchObject({ job_id: 'j', state: 'pending' });
     expect(call('unknown')).toMatchObject({ status: 404, body: { detail: { code: expect.any(String) } } });
     expect(handleMemory(new URL('http://mock/api/other'), 'GET', {}, store)).toBeUndefined();
   });
