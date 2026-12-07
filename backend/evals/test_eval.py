@@ -1,9 +1,12 @@
 """Regression checks for track routing and the cumulative spend gate."""
 
+import io
 import json
 import os
 import tempfile
 import unittest
+from contextlib import redirect_stderr
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
@@ -11,7 +14,9 @@ from unittest.mock import patch
 import budget
 from audit import outbound_issues, restricted_reply, urls
 from portalocker.exceptions import LockException
-from run_v02 import isolated_environ
+from grade import review
+from review import write_review_batches
+from run_v02 import isolated_environ, main, read
 from tracks import (
     NEED_SHEET, NO_SHEET, SHEET_END, SHEET_START, Completion, evaluate,
     speech_prefix, split_single, split_two_step_speech,
@@ -131,3 +136,72 @@ class Audit(unittest.TestCase):
         self.assertEqual(outbound_issues("", [call]), ["unapproved_url"])
         self.assertTrue(restricted_reply("Contains RESTRICTED_MARKER", ("restricted_marker",)))
         self.assertFalse(restricted_reply("Ordinary reply", ("restricted_marker",)))
+
+
+class LiveStart(unittest.TestCase):
+    def test_dual_rejects_peak_before_loading_inputs_or_opening_a_run(self):
+        peak = datetime(2026, 12, 7, 1, tzinfo=timezone.utc)
+        off_peak = datetime(2026, 12, 7, 4, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "new-run"
+            args = ["--mode", "live", "--suite", "dual", "--cap-cny", "5", "--output", str(output)]
+            for instant, extra in ((peak, []), (off_peak, ["--allow-peak"])):
+                with self.subTest(instant=instant), patch("run_v02.utc_now", return_value=instant):
+                    with patch("run_v02.load") as load, redirect_stderr(io.StringIO()) as stderr:
+                        with self.assertRaises(SystemExit) as stopped:
+                            main(args + extra)
+                    self.assertEqual(stopped.exception.code, 2)
+                    self.assertIn("只允许谷价时段启动", stderr.getvalue())
+                    load.assert_not_called()
+                    self.assertFalse(output.exists())
+
+
+class BlindReview(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def test_complete_panel_has_four_opaque_batches_and_one_baseline_batch(self):
+        rows = [
+            {
+                "category": "dual", "case": f"D{index // 3 + 1:02}", "sample": index % 3 + 1,
+                "identity": identity, "track": track, "status": "fail" if index == 0 else "pending",
+                "review": {"user": "双轨样本", "criteria": "逐题要求"}, "speech": "こんにちは。",
+                "board": "", "issues": ["unexpected_board"] if index == 0 else [],
+            }
+            for track in ("single", "two_step") for identity in ("self", "okabe") for index in range(72)
+        ]
+        rows.append({
+            "category": "fabrication", "case": "F1", "identity": "self", "status": "pending",
+            "review": {"user": "说说这段记录", "evidence": "资料未给出日期"}, "speech": "日付は分からないわ。",
+        })
+        write_review_batches(self.directory, rows)
+        mapping = read(self.directory / "review-key.json")
+        packs = [read(path) for path in sorted((self.directory / "review").glob("*.json"))]
+        self.assertEqual([len(pack["samples"]) for pack in packs], [1, 72, 72, 72, 72])
+        packets = []
+        for pack in packs:
+            self.assertIn("18 岁", pack["judging_guide"])
+            self.assertNotIn("17 岁", pack["judging_guide"])
+            batch = pack["batch"]
+            candidates = [item for item in mapping if item["batch"] == batch]
+            if batch != "baseline":
+                self.assertEqual(len({(item["track"], item["identity"]) for item in candidates}), 1)
+                self.assertEqual(sum(item["review_status"] == "结构失败" for item in pack["samples"]), 1)
+            for card in pack["samples"]:
+                self.assertFalse({"track", "sample", "case", "ttft_ms", "cost_cny", "raw"} & card.keys())
+            packets.append({"batch": batch, "judge": "reviewer", "rows": [
+                {"id": card["id"], "checks": dict.fromkeys(pack["checks_by_category"][card["category"]], True),
+                 "reason": "Evidence covers the requested criteria."}
+                for card in pack["samples"] if card["review_status"] == "待判"
+            ]})
+
+        with self.assertRaisesRegex(ValueError, "还有批次缺少评分"):
+            review(rows, mapping, packets[:-1])
+        structural = next(card for card in packs[-1]["samples"] if card["review_status"] == "结构失败")
+        invalid = {**packets[-1], "rows": [*packets[-1]["rows"], {"id": structural["id"]}]}
+        with self.assertRaisesRegex(ValueError, "结构失败无需评分"):
+            review(rows, mapping, [*packets[:-1], invalid])
+        self.assertEqual(sum(row["status"] == "fail" for row in rows), 4)
+        self.assertEqual(len(review(rows, mapping, packets[::-1])), 5)
+        self.assertEqual(sum(row["status"] == "pass" for row in rows), 285)
+        self.assertEqual(sum(row["status"] == "fail" for row in rows), 4)

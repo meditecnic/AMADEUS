@@ -8,7 +8,6 @@ from decimal import Decimal
 import json
 import os
 from pathlib import Path
-import random
 import re
 import socket
 import subprocess
@@ -23,8 +22,9 @@ sys.path[:0] = [str(BACKEND), str(BACKEND / "scripts")]
 
 from _real_run_common import isolated_environ  # noqa: E402
 import budget  # noqa: E402
-from persona_eval_v2 import StopRun, path_guard, quantiles  # noqa: E402
+from persona_eval_v2 import StopRun, is_peak, path_guard, quantiles, utc_now  # noqa: E402
 import product  # noqa: E402
+from review import write_review_batches  # noqa: E402
 from tracks import KANA, contract_self_check, evaluate, scripted, write_json  # noqa: E402
 from transport import DeepSeek, MODEL, NetworkGuard, price_usage, read_stream  # noqa: E402
 
@@ -234,18 +234,8 @@ async def run(args, data, out, key, revision, prior):
     except StopRun as exc:
         stop = str(exc)
     finally:
-        if out:
-            judge = [row for row in rows if row["status"] == "pending"]
-            random.Random(484).shuffle(judge)
-            cards, mapping = [], []
-            for index, row in enumerate(judge, 1):
-                cards.append({"id": index, "category": row["category"], "identity": row["identity"], **row["review"],
-                              "speech": row["speech"], "board": row.get("board")})
-                mapping.append({"id": index, "case": row["case"], "track": row.get("track"),
-                                "identity": row["identity"], "sample": row.get("sample")})
-            if cards:
-                write_json(out / "review.json", cards)
-                write_json(out / "review-key.json", mapping)
+        if network:
+            write_review_batches(out, rows)
     summary = {
         "revision": revision, "evidence": "live_deepseek" if network else "scripted_offline",
         "suite": args.suite, "stop_reason": stop, "categories": scores(rows, bool(network)),
@@ -272,7 +262,7 @@ async def run(args, data, out, key, revision, prior):
     return 1 if stop or guard.blocked or any(row["status"] in {"fail", "error"} for row in rows) else 0
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("offline", "live"), default="offline")
     parser.add_argument("--suite", choices=("all", "dual", "baseline"), default="all")
@@ -280,8 +270,8 @@ def main():
     parser.add_argument("--ops-root", type=Path, help="amadeus-ops 根目录，实跑默认使用当前目录")
     parser.add_argument("--cap-cny", type=Decimal)
     parser.add_argument("--samples", type=int)
-    parser.add_argument("--allow-peak", action="store_true")
-    args = parser.parse_args()
+    parser.add_argument("--allow-peak", action="store_true", help="仅真模型基线允许显式开启峰价")
+    args = parser.parse_args(argv)
     live = args.mode == "live"
     if args.samples is None:
         args.samples = 3 if live else 1
@@ -291,6 +281,8 @@ def main():
         if (args.suite not in budget.CAPS or args.output is None or args.cap_cny is None
                 or not args.cap_cny.is_finite() or not 0 < args.cap_cny <= budget.CAPS[args.suite]):
             parser.error("live requires --suite baseline|dual, --output and a cap within the dispatch limit")
+        if args.suite == "dual" and (args.allow_peak or is_peak(utc_now())):
+            parser.error("双轨实跑只允许谷价时段启动，且不接受 --allow-peak")
     elif args.cap_cny is not None or args.allow_peak or args.ops_root is not None:
         parser.error("budget and peak options are live-only")
     key = os.environ.get("DEEPSEEK_API_KEY", "").strip() if live else ""

@@ -21,9 +21,9 @@ python backend/evals/run_v02.py
 ```powershell
 python backend/evals/run_v02.py --mode live --suite baseline --cap-cny 3 --ops-root $opsRoot --output $baselineOutput
 python backend/evals/run_v02.py --mode live --suite dual --cap-cny 5 --ops-root $opsRoot --output $dualOutput
-python backend/evals/grade.py $dualOutput $blindGrades
+python backend/evals/grade.py $dualOutput @blindGrades
 ```
 
-实跑默认错峰。审计只向官方 DeepSeek `chat/completions` 发请求，预算以产品价格表预留峰价和最大输出，并在每次调用前后记入本地 `usage.jsonl`。同一产物根目录只允许一次实跑持锁，所有历史账本的已结算金额和未结算预留都占用各阶段累计额度。遇到预算余量不足、上报缺失或输出截断时结束该次运行，保留此前样本。基线覆盖记忆、编造与人格的实跑子集。
+双轨实跑只在谷价时段启动，运行跨入峰价时在下一条请求前停机。`--allow-peak` 仅适用于基线。审计只向官方 DeepSeek `chat/completions` 发请求，预算以产品价格表预留峰价和最大输出，并在每次调用前后记入本地 `usage.jsonl`。同一产物根目录只允许一次实跑持锁，所有历史账本的已结算金额和未结算预留都占用各阶段累计额度。遇到预算余量不足、上报缺失或输出截断时结束该次运行，保留此前样本。基线覆盖记忆、编造与人格的实跑子集。
 
-把 `review.json` 和 ops 判法给独立评委。评委提交 JSON 对象，含 `judge` 和 `rows`，每行有盲样 `id`、布尔对象 `checks` 和引述输出证据的 `reason`。维度为人格的 `persona`、编造的 `grounded`，或双轨的 `independent_speech`、`persona`、`clean_speech`、`appropriate_board`。先收齐评分再打开 `review-key.json`。计分命令在原产物目录写 `graded-summary.json`。
+把 `review/` 下的 JSON 包逐个交给 Windows Factory Opus，每次会话一包。基线的语义样本为一包，双轨按方案与身份每格最多 72 轮一包。每包含判法、判据和结构失败样本。评委按照包内 `checks_by_category` 只给待判样本打分，每包交一个含 `batch`、`judge`、`rows` 的 JSON 对象。每行给出原盲样 `id`、布尔对象 `checks` 和引述输出证据的 `reason`。先收齐评分再打开 `review-key.json`。计分命令接受多个评分文件，在原产物目录写 `graded-summary.json`。
