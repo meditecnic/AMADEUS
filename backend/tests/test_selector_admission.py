@@ -1,5 +1,6 @@
 """准入持久化、配置版本冲突和旧 control 库升级。"""
 
+import asyncio
 import sqlite3
 
 import pytest
@@ -12,12 +13,12 @@ from app.services.provider_runtime import provider_registry, restore_custom_prov
 def admission_data(monkeypatch, tmp_path):
     monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
-    db._initialized_paths.clear()
+    db.reset_initialization_cache()
     yield
     for definition in list(provider_registry.list_definitions()):
         if definition.id.startswith("custom:"):
             provider_registry.unregister(definition.id)
-    db._initialized_paths.clear()
+    db.reset_initialization_cache()
 
 
 def create_profile(client):
@@ -51,7 +52,7 @@ def test_admission_survives_runtime_restore_and_disable(app_client, state):
     assert response.status_code == 200
     assert response.json()["selector_admission"] == state
     provider_registry.unregister(provider_id)
-    db._initialized_paths.clear()
+    db.reset_initialization_cache()
     app_client.portal.call(db.init_db)
     app_client.portal.call(restore_custom_provider_configuration)
     assert listed_profile(app_client, provider_id)["selector_admission"] == state
@@ -120,11 +121,13 @@ def test_existing_control_profiles_migrate_once_to_admitted(tmp_path):
             INSERT INTO provider_configurations VALUES('custom:old', 'http://127.0.0.1:1/v1', 'm', 'Old', 1, 'old', 'old');
             INSERT INTO provider_configurations VALUES('custom:disabled', 'http://127.0.0.1:1/v1', 'm', 'Disabled', 0, 'old', 'old');
         """)
-    db._initialize_sync(str(path), db.CONTROL_SCHEMA, "control")
+    db.reset_initialization_cache()
+    asyncio.run(db.init_db())
     with sqlite3.connect(path) as connection:
         assert connection.execute("SELECT selector_admission FROM provider_configurations").fetchall() == [("admitted",), ("admitted",)]
         connection.execute("UPDATE provider_configurations SET selector_admission='pending' WHERE provider_id='custom:old'")
-    db._initialize_sync(str(path), db.CONTROL_SCHEMA, "control")
+    db.reset_initialization_cache()
+    asyncio.run(db.init_db())
     with sqlite3.connect(path) as connection:
         assert connection.execute("SELECT selector_admission, enabled FROM provider_configurations WHERE provider_id='custom:old'").fetchone() == ("pending", 1)
         with pytest.raises(sqlite3.IntegrityError):

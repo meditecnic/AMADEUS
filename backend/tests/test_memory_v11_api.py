@@ -101,6 +101,41 @@ def isolated_client(tmp_path, monkeypatch, isolated_provider_credentials):
     reset_initialization_cache()
 
 
+@pytest.fixture(scope="module")
+def _shared_v11_api_env(tmp_path_factory):
+    import asyncio
+    from fastapi import FastAPI
+    from app.db import init_db, reset_initialization_cache
+    from app.routers.conversations import router as conversations_router
+    from app.routers.system_api import router as system_router
+
+    data_dir = tmp_path_factory.mktemp("v11-api-shared")
+    mp = pytest.MonkeyPatch()
+    mp.delenv("AMADEUS_DB_PATH", raising=False)
+    mp.setenv("AMADEUS_DATA_DIR", str(data_dir))
+    reset_initialization_cache()
+    asyncio.run(init_db())
+    embedder = _ApiDeterministicEmbedder()
+    app = FastAPI()
+    app.include_router(system_router)
+    app.include_router(conversations_router)
+    with TestClient(app) as shared:
+        yield shared, data_dir, embedder
+    mp.undo()
+    reset_initialization_cache()
+
+
+@pytest.fixture
+def _shared_v11_api_client(_shared_v11_api_env, monkeypatch):
+    from app.services.memory import memory_service
+
+    shared, data_dir, _ = _shared_v11_api_env
+    monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(data_dir))
+    monkeypatch.setattr(memory_service, "embedder", _ApiDeterministicEmbedder())
+    return shared
+
+
 def _session(prefix: str) -> str:
     return f"{prefix}-{uuid4()}"
 
@@ -215,7 +250,7 @@ def test_s0_no_manual_create_fact_endpoint(client: TestClient):
     assert response.status_code not in (200, 201), response.text
 
 
-def test_s3a_status_counts_reflect_failed_jobs(isolated_client: TestClient):
+def test_s3a_status_counts_reflect_failed_jobs(_shared_v11_api_client: TestClient):
     """Job aggregates are scoped and ignore other identity/session rows."""
     import asyncio
 
@@ -267,7 +302,7 @@ def test_s3a_status_counts_reflect_failed_jobs(isolated_client: TestClient):
 
     asyncio.run(_seed())
 
-    self_resp = isolated_client.get(
+    self_resp = _shared_v11_api_client.get(
         "/api/memory/status",
         params={
             "session_id": session_id,
@@ -281,7 +316,7 @@ def test_s3a_status_counts_reflect_failed_jobs(isolated_client: TestClient):
     assert body["pending_count"] == 0
     assert body["identity_mode"] == "self"
 
-    okabe_resp = isolated_client.get(
+    okabe_resp = _shared_v11_api_client.get(
         "/api/memory/status",
         params={
             "session_id": session_id,
@@ -295,7 +330,7 @@ def test_s3a_status_counts_reflect_failed_jobs(isolated_client: TestClient):
     assert okabe_body["failed_count"] == 0
 
 
-def test_s3a_facts_scope_isolation(isolated_client: TestClient):
+def test_s3a_facts_scope_isolation(_shared_v11_api_client: TestClient):
     """Self facts never appear under okabe list and vice versa."""
     import asyncio
 
@@ -321,7 +356,7 @@ def test_s3a_facts_scope_isolation(isolated_client: TestClient):
 
     asyncio.run(_seed())
 
-    self_resp = isolated_client.get(
+    self_resp = _shared_v11_api_client.get(
         "/api/memory/facts",
         params={
             "session_id": session_id,
@@ -337,7 +372,7 @@ def test_s3a_facts_scope_isolation(isolated_client: TestClient):
     assert "shared" not in self_body
     assert self_body["scope"]["identity_mode"] == "self"
 
-    okabe_resp = isolated_client.get(
+    okabe_resp = _shared_v11_api_client.get(
         "/api/memory/facts",
         params={
             "session_id": session_id,
@@ -351,7 +386,7 @@ def test_s3a_facts_scope_isolation(isolated_client: TestClient):
     assert okabe_texts == ["喜欢吃水果"]
 
 
-def test_s3a_job_retry_scope_and_idempotence(isolated_client: TestClient):
+def test_s3a_job_retry_scope_and_idempotence(_shared_v11_api_client: TestClient):
     """Retry only for matching scope failed jobs; wrong session is 403."""
     import asyncio
 
@@ -391,7 +426,7 @@ def test_s3a_job_retry_scope_and_idempotence(isolated_client: TestClient):
 
     job_id = asyncio.run(_seed_failed())
 
-    forbidden = isolated_client.post(
+    forbidden = _shared_v11_api_client.post(
         f"/api/memory/jobs/{job_id}/retry",
         params={
             "session_id": "other-session",
@@ -402,7 +437,7 @@ def test_s3a_job_retry_scope_and_idempotence(isolated_client: TestClient):
     assert forbidden.status_code == 403, forbidden.text
     assert forbidden.json()["detail"]["code"] == "scope_mismatch"
 
-    wrong_mode = isolated_client.post(
+    wrong_mode = _shared_v11_api_client.post(
         f"/api/memory/jobs/{job_id}/retry",
         params={
             "session_id": session_id,
@@ -412,7 +447,7 @@ def test_s3a_job_retry_scope_and_idempotence(isolated_client: TestClient):
     )
     assert wrong_mode.status_code == 403, wrong_mode.text
 
-    ok = isolated_client.post(
+    ok = _shared_v11_api_client.post(
         f"/api/memory/jobs/{job_id}/retry",
         params={
             "session_id": session_id,
@@ -425,7 +460,7 @@ def test_s3a_job_retry_scope_and_idempotence(isolated_client: TestClient):
     assert body["job_id"] == job_id
     assert body["state"] == "pending"
 
-    again = isolated_client.post(
+    again = _shared_v11_api_client.post(
         f"/api/memory/jobs/{job_id}/retry",
         params={
             "session_id": session_id,
@@ -436,7 +471,7 @@ def test_s3a_job_retry_scope_and_idempotence(isolated_client: TestClient):
     assert again.status_code == 200, again.text
     assert again.json()["state"] == "pending"
 
-    missing = isolated_client.post(
+    missing = _shared_v11_api_client.post(
         f"/api/memory/jobs/{uuid4()}/retry",
         params={
             "session_id": session_id,
@@ -448,7 +483,7 @@ def test_s3a_job_retry_scope_and_idempotence(isolated_client: TestClient):
 
 
 def test_s3f2c_explicit_scope_required_legacy_defaults_preserved(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     """Shared status/facts routes reject an incomplete or invalid v11 scope."""
     routes = ("/api/memory/status", "/api/memory/facts")
@@ -498,7 +533,7 @@ def test_s3f2c_explicit_scope_required_legacy_defaults_preserved(
     )
     for route in routes:
         for params, expected_code in cases:
-            response = isolated_client.get(route, params=params)
+            response = _shared_v11_api_client.get(route, params=params)
             assert response.status_code == 422, (route, params, response.text)
             assert response.json()["detail"]["code"] == expected_code, (route, params)
 
@@ -793,7 +828,7 @@ def _obs_status(session_id: str, observation_id: str) -> tuple[str, int]:
 # -- A. canonical stable-fact REST surface (plan §7 / §8.2) ------------------
 
 
-def test_s3d_probe_fact_patch_user_edit_creates_version(isolated_client: TestClient):
+def test_s3d_probe_fact_patch_user_edit_creates_version(_shared_v11_api_client: TestClient):
     """§7.1: PATCH /api/memory/facts/{fact_id} — full scope + expected_version + new text.
 
     Success creates change_kind=user_edit version; the active card text changes;
@@ -801,7 +836,7 @@ def test_s3d_probe_fact_patch_user_edit_creates_version(isolated_client: TestCli
     """
     session_id = _session("s3d-patch")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
-    response = isolated_client.patch(
+    response = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}",
         params={
             "session_id": session_id,
@@ -814,7 +849,7 @@ def test_s3d_probe_fact_patch_user_edit_creates_version(isolated_client: TestCli
         f"PATCH fact user-edit route missing or broken: {response.status_code} "
         f"{response.text} (plan §7.1)"
     )
-    listed = isolated_client.get(
+    listed = _shared_v11_api_client.get(
         "/api/memory/facts",
         params={
             "session_id": session_id,
@@ -827,7 +862,7 @@ def test_s3d_probe_fact_patch_user_edit_creates_version(isolated_client: TestCli
     assert "喜欢黑咖啡" in texts
     assert "喜欢咖啡" not in texts
 
-    cross = isolated_client.patch(
+    cross = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}",
         params={
             "session_id": session_id,
@@ -840,7 +875,7 @@ def test_s3d_probe_fact_patch_user_edit_creates_version(isolated_client: TestCli
 
 
 def test_s3d_probe_fact_delete_scoped_tombstone_idempotent(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     """§7.2: DELETE /api/memory/facts/{fact_id} — scope + expected_version; tombstone.
 
@@ -849,7 +884,7 @@ def test_s3d_probe_fact_delete_scoped_tombstone_idempotent(
     """
     session_id = _session("s3d-del")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢茶")
-    response = isolated_client.delete(
+    response = _shared_v11_api_client.delete(
         f"/api/memory/facts/{fact_id}",
         params={
             "session_id": session_id,
@@ -862,7 +897,7 @@ def test_s3d_probe_fact_delete_scoped_tombstone_idempotent(
         f"DELETE fact route missing or broken: {response.status_code} "
         f"{response.text} (plan §7.2)"
     )
-    listed = isolated_client.get(
+    listed = _shared_v11_api_client.get(
         "/api/memory/facts",
         params={
             "session_id": session_id,
@@ -874,7 +909,7 @@ def test_s3d_probe_fact_delete_scoped_tombstone_idempotent(
     assert not any(f["fact_id"] == fact_id for f in listed.json()["facts"]), (
         "deleted fact must not remain active"
     )
-    again = isolated_client.delete(
+    again = _shared_v11_api_client.delete(
         f"/api/memory/facts/{fact_id}",
         params={
             "session_id": session_id,
@@ -887,7 +922,7 @@ def test_s3d_probe_fact_delete_scoped_tombstone_idempotent(
 
 
 def test_s3d_probe_fact_presentation_only_presentation_fields(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     """§8.2/§7.3: PATCH .../presentation — is_pinned/topic_id only, local, no LLM.
 
@@ -899,7 +934,7 @@ def test_s3d_probe_fact_presentation_only_presentation_fields(
     fact_id = _seed_fact(
         session_id=session_id, display_text="喜欢看动漫", topic_id=topic_id
     )
-    response = isolated_client.patch(
+    response = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}/presentation",
         params={
             "session_id": session_id,
@@ -912,7 +947,7 @@ def test_s3d_probe_fact_presentation_only_presentation_fields(
         f"presentation route missing or broken: {response.status_code} "
         f"{response.text} (plan §8.2)"
     )
-    listed = isolated_client.get(
+    listed = _shared_v11_api_client.get(
         "/api/memory/facts",
         params={
             "session_id": session_id,
@@ -925,7 +960,7 @@ def test_s3d_probe_fact_presentation_only_presentation_fields(
     assert card["is_pinned"] is True
     assert card["display_text"] == "喜欢看动漫"
 
-    semantic = isolated_client.patch(
+    semantic = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}/presentation",
         params={
             "session_id": session_id,
@@ -940,7 +975,7 @@ def test_s3d_probe_fact_presentation_only_presentation_fields(
 
 
 def test_s3d_probe_fact_details_returns_version_history(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     """§8.2: GET /api/memory/facts/{fact_id}/details — versions + minimal provenance.
 
@@ -949,7 +984,7 @@ def test_s3d_probe_fact_details_returns_version_history(
     """
     session_id = _session("s3d-details")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢动漫")
-    response = isolated_client.get(
+    response = _shared_v11_api_client.get(
         f"/api/memory/facts/{fact_id}/details",
         params={
             "session_id": session_id,
@@ -964,7 +999,7 @@ def test_s3d_probe_fact_details_returns_version_history(
     assert "version" in str(response.json()).lower(), (
         "details must include version history data"
     )
-    cross = isolated_client.get(
+    cross = _shared_v11_api_client.get(
         f"/api/memory/facts/{fact_id}/details",
         params={
             "session_id": session_id,
@@ -978,7 +1013,7 @@ def test_s3d_probe_fact_details_returns_version_history(
 # -- B. topic / experience / observation REST (plan §8.3) --------------------
 
 
-def test_s3d_probe_topics_list_scoped(isolated_client: TestClient):
+def test_s3d_probe_topics_list_scoped(_shared_v11_api_client: TestClient):
     """§8.3: GET /api/memory/topics — scoped local list; no cross identity.
 
     Zero-active-count topics are hidden (product rule S3D-2), so the self
@@ -988,7 +1023,7 @@ def test_s3d_probe_topics_list_scoped(isolated_client: TestClient):
     topic_id = _seed_topic(session_id, "self", "动漫")
     _seed_fact(session_id=session_id, display_text="喜欢看动漫", topic_id=topic_id)
     _seed_topic(session_id, "okabe", "冈部话题")
-    response = isolated_client.get(
+    response = _shared_v11_api_client.get(
         "/api/memory/topics",
         params={
             "session_id": session_id,
@@ -1005,7 +1040,7 @@ def test_s3d_probe_topics_list_scoped(isolated_client: TestClient):
     assert "冈部话题" not in str(body), "okabe topic must not leak into self scope"
 
 
-def test_s3d_probe_topic_rename_presentation_only(isolated_client: TestClient):
+def test_s3d_probe_topic_rename_presentation_only(_shared_v11_api_client: TestClient):
     """§8.3: PATCH /api/memory/topics/{topic_id} — rename is presentation-only.
 
     Facts attached to the topic keep their topic_id; semantic/scope unchanged.
@@ -1013,7 +1048,7 @@ def test_s3d_probe_topic_rename_presentation_only(isolated_client: TestClient):
     session_id = _session("s3d-topic-rename")
     topic_id = _seed_topic(session_id, "self", "动漫")
     _seed_fact(session_id=session_id, display_text="喜欢看动漫", topic_id=topic_id)
-    response = isolated_client.patch(
+    response = _shared_v11_api_client.patch(
         f"/api/memory/topics/{topic_id}",
         params={
             "session_id": session_id,
@@ -1026,7 +1061,7 @@ def test_s3d_probe_topic_rename_presentation_only(isolated_client: TestClient):
         f"topic rename route missing or broken: {response.status_code} "
         f"{response.text} (plan §8.3)"
     )
-    listed = isolated_client.get(
+    listed = _shared_v11_api_client.get(
         "/api/memory/facts",
         params={
             "session_id": session_id,
@@ -1041,7 +1076,7 @@ def test_s3d_probe_topic_rename_presentation_only(isolated_client: TestClient):
     )
 
 
-def test_s3d_probe_experiences_list_scoped(isolated_client: TestClient):
+def test_s3d_probe_experiences_list_scoped(_shared_v11_api_client: TestClient):
     """§8.3: GET /api/memory/experiences — same-scope active experiences only."""
     session_id = _session("s3d-exp-list")
     marker_self = f"EXP_SELF_{uuid4().hex[:8]}"
@@ -1050,7 +1085,7 @@ def test_s3d_probe_experiences_list_scoped(isolated_client: TestClient):
     _seed_experience(
         session_id=session_id, identity_mode="okabe", display_text=f"{marker_okabe} 买了一些装备"
     )
-    response = isolated_client.get(
+    response = _shared_v11_api_client.get(
         "/api/memory/experiences",
         params={
             "session_id": session_id,
@@ -1067,11 +1102,11 @@ def test_s3d_probe_experiences_list_scoped(isolated_client: TestClient):
     assert marker_okabe not in str(body), "cross-identity experience must not appear"
 
 
-def test_s3d_probe_experience_details(isolated_client: TestClient):
+def test_s3d_probe_experience_details(_shared_v11_api_client: TestClient):
     """§8.3: GET /api/memory/experiences/{id}/details — scoped detail."""
     session_id = _session("s3d-exp-details")
     experience_id = _seed_experience(session_id=session_id, display_text="本周去了图书馆")
-    response = isolated_client.get(
+    response = _shared_v11_api_client.get(
         f"/api/memory/experiences/{experience_id}/details",
         params={
             "session_id": session_id,
@@ -1085,11 +1120,11 @@ def test_s3d_probe_experience_details(isolated_client: TestClient):
     )
 
 
-def test_s3d_probe_experience_delete_scoped(isolated_client: TestClient):
+def test_s3d_probe_experience_delete_scoped(_shared_v11_api_client: TestClient):
     """§8.3: DELETE /api/memory/experiences/{id} — scoped removal from active list."""
     session_id = _session("s3d-exp-del")
     experience_id = _seed_experience(session_id=session_id, display_text="本周去了秋叶原")
-    response = isolated_client.delete(
+    response = _shared_v11_api_client.delete(
         f"/api/memory/experiences/{experience_id}",
         params={
             "session_id": session_id,
@@ -1101,7 +1136,7 @@ def test_s3d_probe_experience_delete_scoped(isolated_client: TestClient):
         f"experience delete route missing or broken: {response.status_code} "
         f"{response.text} (plan §8.3)"
     )
-    listed = isolated_client.get(
+    listed = _shared_v11_api_client.get(
         "/api/memory/experiences",
         params={
             "session_id": session_id,
@@ -1113,7 +1148,7 @@ def test_s3d_probe_experience_delete_scoped(isolated_client: TestClient):
     assert experience_id not in str(listed.json())
 
 
-def test_s3d_probe_observations_list_scoped(isolated_client: TestClient):
+def test_s3d_probe_observations_list_scoped(_shared_v11_api_client: TestClient):
     """§8.3: GET /api/memory/observations — scoped diagnostics; no cross identity."""
     session_id = _session("s3d-obs")
     marker_self = f"OBS_SELF_{uuid4().hex[:8]}"
@@ -1122,7 +1157,7 @@ def test_s3d_probe_observations_list_scoped(isolated_client: TestClient):
     _seed_candidate_observation(
         session_id=session_id, identity_mode="okabe", display_text=marker_okabe
     )
-    response = isolated_client.get(
+    response = _shared_v11_api_client.get(
         "/api/memory/observations",
         params={
             "session_id": session_id,
@@ -1140,7 +1175,7 @@ def test_s3d_probe_observations_list_scoped(isolated_client: TestClient):
 
 
 def test_s3d_probe_observation_ignore_blocks_not_promotes(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     """§8.3: POST /api/memory/observations/{id}/ignore — blocks reconciliation only.
 
@@ -1150,7 +1185,7 @@ def test_s3d_probe_observation_ignore_blocks_not_promotes(
     observation_id = _seed_candidate_observation(
         session_id=session_id, display_text="低置信候选"
     )
-    response = isolated_client.post(
+    response = _shared_v11_api_client.post(
         f"/api/memory/observations/{observation_id}/ignore",
         params={
             "session_id": session_id,
@@ -1437,7 +1472,7 @@ def _facts_scope(session_id: str) -> dict[str, str]:
 
 
 def test_s3d1_edit_version_lineage_old_version_in_details(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     """§7.1: user_edit creates exactly one new version; old stays in details."""
     import asyncio
@@ -1457,7 +1492,7 @@ def test_s3d1_edit_version_lineage_old_version_in_details(
         return str(row["fact_id"])
 
     fact_id = asyncio.run(_seed())
-    response = isolated_client.patch(
+    response = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}",
         params=_facts_scope(session_id),
         json={"display_text": "喜欢黑咖啡", "expected_version": 1},
@@ -1469,14 +1504,14 @@ def test_s3d1_edit_version_lineage_old_version_in_details(
     assert body["active_version"] == 2
     assert body["change_kind"] == "user_edit"
 
-    listed = isolated_client.get("/api/memory/facts", params=_facts_scope(session_id))
+    listed = _shared_v11_api_client.get("/api/memory/facts", params=_facts_scope(session_id))
     assert listed.status_code == 200, listed.text
     facts = listed.json()["facts"]
     assert len(facts) == 1, "edit must not create a new fact_id"
     assert facts[0]["display_text"] == "喜欢黑咖啡"
     assert facts[0]["fact_id"] == fact_id
 
-    details = isolated_client.get(
+    details = _shared_v11_api_client.get(
         f"/api/memory/facts/{fact_id}/details", params=_facts_scope(session_id)
     )
     assert details.status_code == 200, details.text
@@ -1496,10 +1531,10 @@ def test_s3d1_edit_version_lineage_old_version_in_details(
     assert versions[1]["display_text"] == "喜欢黑咖啡"
 
 
-def test_s3d1_edit_wrong_identity_no_mutation(isolated_client: TestClient):
+def test_s3d1_edit_wrong_identity_no_mutation(_shared_v11_api_client: TestClient):
     session_id = _session("s3d1-edit-xident")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢茶")
-    cross = isolated_client.patch(
+    cross = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}",
         params={
             "session_id": session_id,
@@ -1520,11 +1555,11 @@ def test_s3d1_edit_wrong_identity_no_mutation(isolated_client: TestClient):
 
 
 def test_s3d1_edit_stale_expected_version_409_no_mutation(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     session_id = _session("s3d1-edit-stale")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
-    stale = isolated_client.patch(
+    stale = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}",
         params=_facts_scope(session_id),
         json={"display_text": "喜欢白咖啡", "expected_version": 99},
@@ -1539,25 +1574,25 @@ def test_s3d1_edit_stale_expected_version_409_no_mutation(
 
 
 def test_s3d1_edit_empty_text_422_and_invalid_version(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     session_id = _session("s3d1-edit-empty")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
-    empty = isolated_client.patch(
+    empty = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}",
         params=_facts_scope(session_id),
         json={"display_text": "   ", "expected_version": 1},
     )
     assert empty.status_code == 422, empty.text
     assert empty.json()["detail"]["code"] == "empty_display_text"
-    bad_version = isolated_client.patch(
+    bad_version = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}",
         params=_facts_scope(session_id),
         json={"display_text": "喜欢黑咖啡", "expected_version": -3},
     )
     assert bad_version.status_code == 422, bad_version.text
     assert bad_version.json()["detail"]["code"] == "invalid_expected_version"
-    extra = isolated_client.patch(
+    extra = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}",
         params=_facts_scope(session_id),
         json={"display_text": "喜欢黑咖啡", "expected_version": 1, "topic_id": "x"},
@@ -1566,7 +1601,7 @@ def test_s3d1_edit_empty_text_422_and_invalid_version(
     assert extra.json()["detail"]["code"] == "extra_fields_forbidden"
 
 
-def test_s3d1_edit_vector_swap(isolated_client: TestClient):
+def test_s3d1_edit_vector_swap(_shared_v11_api_client: TestClient):
     """§7.1/S3B-2: old vector removed, new vector present, both in one txn."""
     import struct
 
@@ -1579,7 +1614,7 @@ def test_s3d1_edit_vector_swap(isolated_client: TestClient):
     embedder = memory_service.embedder
     assert embedder.encode_passage_calls == 1  # seeding only
 
-    response = isolated_client.patch(
+    response = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}",
         params=_facts_scope(session_id),
         json={"display_text": text_v2, "expected_version": 1},
@@ -1667,67 +1702,67 @@ def _patch_code(
 
 
 def test_s3d1_edit_missing_expected_version_canonical_422(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     session_id = _session("s3d1-env-missver")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
     status, code = _patch_code(
-        isolated_client, fact_id, session_id, {"display_text": "喜欢黑咖啡"}
+        _shared_v11_api_client, fact_id, session_id, {"display_text": "喜欢黑咖啡"}
     )
     assert status == 422 and code == "missing_expected_version", (status, code)
 
 
 def test_s3d1_edit_expected_version_non_int_canonical_422(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     session_id = _session("s3d1-env-nonint")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
     status, code = _patch_code(
-        isolated_client, fact_id, session_id,
+        _shared_v11_api_client, fact_id, session_id,
         {"display_text": "喜欢黑咖啡", "expected_version": "abc"},
     )
     assert status == 422 and code == "invalid_expected_version", (status, code)
 
 
 def test_s3d1_edit_expected_version_non_positive_canonical_422(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     session_id = _session("s3d1-env-zerover")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
     status, code = _patch_code(
-        isolated_client, fact_id, session_id,
+        _shared_v11_api_client, fact_id, session_id,
         {"display_text": "喜欢黑咖啡", "expected_version": 0},
     )
     assert status == 422 and code == "invalid_expected_version", (status, code)
 
 
 def test_s3d1_edit_missing_display_text_canonical_422(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     session_id = _session("s3d1-env-misstext")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
     status, code = _patch_code(
-        isolated_client, fact_id, session_id, {"expected_version": 1}
+        _shared_v11_api_client, fact_id, session_id, {"expected_version": 1}
     )
     assert status == 422 and code == "missing_display_text", (status, code)
 
 
 def test_s3d1_edit_invalid_display_text_type_canonical_422(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     session_id = _session("s3d1-env-badtype")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
     status, code = _patch_code(
-        isolated_client, fact_id, session_id,
+        _shared_v11_api_client, fact_id, session_id,
         {"display_text": 123, "expected_version": 1},
     )
     assert status == 422 and code == "invalid_display_text", (status, code)
 
 
-def test_s3d1_edit_malformed_json_canonical_422(isolated_client: TestClient):
+def test_s3d1_edit_malformed_json_canonical_422(_shared_v11_api_client: TestClient):
     session_id = _session("s3d1-env-badjson")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
-    response = isolated_client.patch(
+    response = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}",
         params=_facts_scope(session_id),
         content="{not valid json",
@@ -1737,10 +1772,10 @@ def test_s3d1_edit_malformed_json_canonical_422(isolated_client: TestClient):
     assert response.json()["detail"]["code"] == "invalid_json_body"
 
 
-def test_s3d1_edit_non_object_body_canonical_422(isolated_client: TestClient):
+def test_s3d1_edit_non_object_body_canonical_422(_shared_v11_api_client: TestClient):
     session_id = _session("s3d1-env-nonobj")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
-    response = isolated_client.patch(
+    response = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}",
         params=_facts_scope(session_id),
         content="[1, 2, 3]",
@@ -1751,11 +1786,11 @@ def test_s3d1_edit_non_object_body_canonical_422(isolated_client: TestClient):
 
 
 def test_s3d1_delete_expected_version_non_int_canonical_422(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     session_id = _session("s3d1-env-del-nonint")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
-    response = isolated_client.delete(
+    response = _shared_v11_api_client.delete(
         f"/api/memory/facts/{fact_id}",
         params={**_facts_scope(session_id), "expected_version": "abc"},
     )
@@ -1764,11 +1799,11 @@ def test_s3d1_delete_expected_version_non_int_canonical_422(
 
 
 def test_s3d1_delete_expected_version_non_positive_canonical_422(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     session_id = _session("s3d1-env-del-zero")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
-    response = isolated_client.delete(
+    response = _shared_v11_api_client.delete(
         f"/api/memory/facts/{fact_id}",
         params={**_facts_scope(session_id), "expected_version": "0"},
     )
@@ -1777,21 +1812,21 @@ def test_s3d1_delete_expected_version_non_positive_canonical_422(
 
 
 def test_s3d1_scope_invalid_identity_and_worldline_canonical_422(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     """All three routes: invalid worldline/identity_mode → canonical envelopes."""
     session_id = _session("s3d1-env-scope")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
     body = {"display_text": "喜欢黑咖啡", "expected_version": 1}
 
-    patch_bad_mode = isolated_client.patch(
+    patch_bad_mode = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}",
         params={"session_id": session_id, "worldline": "steins_gate", "identity_mode": "invalid"},
         json=body,
     )
     assert patch_bad_mode.status_code == 422
     assert patch_bad_mode.json()["detail"]["code"] == "invalid_identity_mode"
-    patch_bad_wl = isolated_client.patch(
+    patch_bad_wl = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}",
         params={"session_id": session_id, "worldline": "bogus", "identity_mode": "self"},
         json=body,
@@ -1799,26 +1834,26 @@ def test_s3d1_scope_invalid_identity_and_worldline_canonical_422(
     assert patch_bad_wl.status_code == 422
     assert patch_bad_wl.json()["detail"]["code"] == "invalid_worldline"
 
-    del_bad_mode = isolated_client.delete(
+    del_bad_mode = _shared_v11_api_client.delete(
         f"/api/memory/facts/{fact_id}",
         params={"session_id": session_id, "worldline": "steins_gate", "identity_mode": "invalid", "expected_version": 1},
     )
     assert del_bad_mode.status_code == 422
     assert del_bad_mode.json()["detail"]["code"] == "invalid_identity_mode"
-    del_bad_wl = isolated_client.delete(
+    del_bad_wl = _shared_v11_api_client.delete(
         f"/api/memory/facts/{fact_id}",
         params={"session_id": session_id, "worldline": "bogus", "identity_mode": "self", "expected_version": 1},
     )
     assert del_bad_wl.status_code == 422
     assert del_bad_wl.json()["detail"]["code"] == "invalid_worldline"
 
-    det_bad_mode = isolated_client.get(
+    det_bad_mode = _shared_v11_api_client.get(
         f"/api/memory/facts/{fact_id}/details",
         params={"session_id": session_id, "worldline": "steins_gate", "identity_mode": "invalid"},
     )
     assert det_bad_mode.status_code == 422
     assert det_bad_mode.json()["detail"]["code"] == "invalid_identity_mode"
-    det_bad_wl = isolated_client.get(
+    det_bad_wl = _shared_v11_api_client.get(
         f"/api/memory/facts/{fact_id}/details",
         params={"session_id": session_id, "worldline": "bogus", "identity_mode": "self"},
     )
@@ -1830,18 +1865,18 @@ def test_s3d1_scope_invalid_identity_and_worldline_canonical_422(
         {"session_id": session_id, "worldline": "steins_gate"},
         {"session_id": session_id, "worldline": "steins_gate", "identity_mode": ""},
     ):
-        patch_no_mode = isolated_client.patch(
+        patch_no_mode = _shared_v11_api_client.patch(
             f"/api/memory/facts/{fact_id}", params=missing_mode, json=body
         )
         assert patch_no_mode.status_code == 422
         assert patch_no_mode.json()["detail"]["code"] == "missing_identity_mode"
-        del_no_mode = isolated_client.delete(
+        del_no_mode = _shared_v11_api_client.delete(
             f"/api/memory/facts/{fact_id}",
             params={**missing_mode, "expected_version": 1},
         )
         assert del_no_mode.status_code == 422
         assert del_no_mode.json()["detail"]["code"] == "missing_identity_mode"
-        det_no_mode = isolated_client.get(
+        det_no_mode = _shared_v11_api_client.get(
             f"/api/memory/facts/{fact_id}/details", params=missing_mode
         )
         assert det_no_mode.status_code == 422
@@ -1853,7 +1888,7 @@ def test_s3d1_scope_invalid_identity_and_worldline_canonical_422(
     assert facts[0]["state"] == "active" and facts[0]["active_version"] == 1
 
 
-def test_s3d1_edit_semantic_json_canonical_shape(isolated_client: TestClient):
+def test_s3d1_edit_semantic_json_canonical_shape(_shared_v11_api_client: TestClient):
     """P2: active user_edit version semantic_json is the canonical payload."""
     import asyncio
 
@@ -1872,7 +1907,7 @@ def test_s3d1_edit_semantic_json_canonical_shape(isolated_client: TestClient):
         return str(row["fact_id"])
 
     fact_id = asyncio.run(_seed())
-    response = isolated_client.patch(
+    response = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}",
         params=_facts_scope(session_id),
         json={"display_text": "喜欢黑咖啡", "expected_version": 1},
@@ -1898,7 +1933,7 @@ def test_s3d1_edit_semantic_json_canonical_shape(isolated_client: TestClient):
 # -- POST-PUSH HOTFIX: zero-confidence preservation + explicit worldline ------
 
 
-def test_s3d1_edit_preserves_zero_confidence(isolated_client: TestClient):
+def test_s3d1_edit_preserves_zero_confidence(_shared_v11_api_client: TestClient):
     """Hotfix: user_edit preserves the exact stored confidence (0.0 is legal)."""
     import asyncio
 
@@ -1925,7 +1960,7 @@ def test_s3d1_edit_preserves_zero_confidence(isolated_client: TestClient):
         )[0]["confidence"]
     ) == 0.0
 
-    response = isolated_client.patch(
+    response = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}",
         params=_facts_scope(session_id),
         json={"display_text": "更新后的低置信事实", "expected_version": 1},
@@ -1941,7 +1976,7 @@ def test_s3d1_edit_preserves_zero_confidence(isolated_client: TestClient):
     assert float(rows[1]["confidence"]) == 0.0, (
         f"user_edit must preserve exact confidence 0.0, got {rows[1]['confidence']}"
     )
-    details = isolated_client.get(
+    details = _shared_v11_api_client.get(
         f"/api/memory/facts/{fact_id}/details", params=_facts_scope(session_id)
     )
     assert details.status_code == 200, details.text
@@ -1949,7 +1984,7 @@ def test_s3d1_edit_preserves_zero_confidence(isolated_client: TestClient):
     assert float(active["confidence"]) == 0.0
 
 
-def test_s3d1_scope_missing_worldline_422(isolated_client: TestClient):
+def test_s3d1_scope_missing_worldline_422(_shared_v11_api_client: TestClient):
     """Hotfix: the three lifecycle routes require an EXPLICIT worldline.
 
     Missing / blank → 422 missing_worldline; invalid → invalid_worldline.
@@ -1969,37 +2004,37 @@ def test_s3d1_scope_missing_worldline_422(isolated_client: TestClient):
             params["worldline"] = wl_value
         _assert(
             "missing_worldline",
-            isolated_client.patch(
+            _shared_v11_api_client.patch(
                 f"/api/memory/facts/{fact_id}", params=params, json=body
             ),
         )
         _assert(
             "missing_worldline",
-            isolated_client.delete(
+            _shared_v11_api_client.delete(
                 f"/api/memory/facts/{fact_id}",
                 params={**params, "expected_version": 1},
             ),
         )
         _assert(
             "missing_worldline",
-            isolated_client.get(f"/api/memory/facts/{fact_id}/details", params=params),
+            _shared_v11_api_client.get(f"/api/memory/facts/{fact_id}/details", params=params),
         )
 
     # Invalid value keeps the existing invalid_worldline envelope.
     bogus = {**base, "worldline": "bogus"}
     _assert(
         "invalid_worldline",
-        isolated_client.patch(f"/api/memory/facts/{fact_id}", params=bogus, json=body),
+        _shared_v11_api_client.patch(f"/api/memory/facts/{fact_id}", params=bogus, json=body),
     )
     _assert(
         "invalid_worldline",
-        isolated_client.delete(
+        _shared_v11_api_client.delete(
             f"/api/memory/facts/{fact_id}", params={**bogus, "expected_version": 1}
         ),
     )
     _assert(
         "invalid_worldline",
-        isolated_client.get(f"/api/memory/facts/{fact_id}/details", params=bogus),
+        _shared_v11_api_client.get(f"/api/memory/facts/{fact_id}/details", params=bogus),
     )
 
     # The fact is untouched by all rejected requests.
@@ -2129,17 +2164,17 @@ def test_s3d1_delete_stale_expected_version_409_no_mutation(
     assert len(_db_rows("SELECT * FROM memory_tombstones WHERE fact_id=?", (fact_id,))) == 0
 
 
-def test_s3d1_delete_missing_expected_version_422(isolated_client: TestClient):
+def test_s3d1_delete_missing_expected_version_422(_shared_v11_api_client: TestClient):
     session_id = _session("s3d1-del-missingver")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
-    response = isolated_client.delete(
+    response = _shared_v11_api_client.delete(
         f"/api/memory/facts/{fact_id}", params=_facts_scope(session_id)
     )
     assert response.status_code == 422, response.text
     assert response.json()["detail"]["code"] == "missing_expected_version"
 
 
-def test_s3d1_delete_wrong_scope_404(isolated_client: TestClient):
+def test_s3d1_delete_wrong_scope_404(_shared_v11_api_client: TestClient):
     session_id = _session("s3d1-del-xscope")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
     for scope in (
@@ -2147,7 +2182,7 @@ def test_s3d1_delete_wrong_scope_404(isolated_client: TestClient):
         {"session_id": "someone-else", "worldline": "steins_gate", "identity_mode": "self"},
         {"session_id": session_id, "worldline": "beta", "identity_mode": "self"},
     ):
-        response = isolated_client.delete(
+        response = _shared_v11_api_client.delete(
             f"/api/memory/facts/{fact_id}",
             params={**scope, "expected_version": 1},
         )
@@ -2160,14 +2195,14 @@ def test_s3d1_delete_wrong_scope_404(isolated_client: TestClient):
 
 
 def test_s3d1_delete_exclusive_observation_scrubbed_receipt_retained(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     session_id = _session("s3d1-del-excl")
     text = "喜欢咖啡"
     fact_id, observation_id = _seed_fact_via_reconciler(
         session_id=session_id, display_text=text, source_message_id=70002
     )
-    response = isolated_client.delete(
+    response = _shared_v11_api_client.delete(
         f"/api/memory/facts/{fact_id}",
         params={**_facts_scope(session_id), "expected_version": 1},
     )
@@ -2355,14 +2390,14 @@ def test_s3d1_delete_old_source_no_resurrect_new_source_relearns(
 # -- C. DETAILS --------------------------------------------------------------
 
 
-def test_s3d1_details_ordered_versions_and_provenance(isolated_client: TestClient):
+def test_s3d1_details_ordered_versions_and_provenance(_shared_v11_api_client: TestClient):
     session_id = _session("s3d1-details")
     text = "喜欢咖啡"
     fact_id, observation_id = _seed_fact_via_reconciler(
         session_id=session_id, display_text=text, source_message_id=70005,
         excerpt="我今天喜欢咖啡",
     )
-    response = isolated_client.get(
+    response = _shared_v11_api_client.get(
         f"/api/memory/facts/{fact_id}/details", params=_facts_scope(session_id)
     )
     assert response.status_code == 200, response.text
@@ -2379,13 +2414,13 @@ def test_s3d1_details_ordered_versions_and_provenance(isolated_client: TestClien
     assert d["provenance"][0]["source_state"] == "present"
     assert d["provenance"][0]["excerpt"] == "我今天喜欢咖啡"
 
-    edited = isolated_client.patch(
+    edited = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}",
         params=_facts_scope(session_id),
         json={"display_text": "喜欢黑咖啡", "expected_version": 1},
     )
     assert edited.status_code == 200, edited.text
-    after = isolated_client.get(
+    after = _shared_v11_api_client.get(
         f"/api/memory/facts/{fact_id}/details", params=_facts_scope(session_id)
     )
     assert after.status_code == 200
@@ -2404,7 +2439,7 @@ def test_s3d1_details_ordered_versions_and_provenance(isolated_client: TestClien
 
 
 def test_s3d1_details_source_deleted_forces_excerpt_null(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     session_id = _session("s3d1-details-nexcerpt")
     fact_id, observation_id = _seed_fact_via_reconciler(
@@ -2416,7 +2451,7 @@ def test_s3d1_details_source_deleted_forces_excerpt_null(
             WHERE observation_id=?""",
         (observation_id,),
     )
-    response = isolated_client.get(
+    response = _shared_v11_api_client.get(
         f"/api/memory/facts/{fact_id}/details", params=_facts_scope(session_id)
     )
     assert response.status_code == 200, response.text
@@ -2425,7 +2460,7 @@ def test_s3d1_details_source_deleted_forces_excerpt_null(
     assert prov[0]["excerpt"] is None, "deleted source must force excerpt=null"
 
 
-def test_s3d1_details_cross_scope_and_deleted_404(isolated_client: TestClient):
+def test_s3d1_details_cross_scope_and_deleted_404(_shared_v11_api_client: TestClient):
     session_id = _session("s3d1-details-404")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
     for scope in (
@@ -2433,22 +2468,22 @@ def test_s3d1_details_cross_scope_and_deleted_404(isolated_client: TestClient):
         {"session_id": "someone-else", "worldline": "steins_gate", "identity_mode": "self"},
         {"session_id": session_id, "worldline": "beta", "identity_mode": "self"},
     ):
-        response = isolated_client.get(
+        response = _shared_v11_api_client.get(
             f"/api/memory/facts/{fact_id}/details", params=scope
         )
         assert response.status_code == 404, response.text
         assert response.json()["detail"]["code"] == "fact_not_found"
-    missing = isolated_client.get(
+    missing = _shared_v11_api_client.get(
         f"/api/memory/facts/{uuid4()}/details", params=_facts_scope(session_id)
     )
     assert missing.status_code == 404
 
-    deleted = isolated_client.delete(
+    deleted = _shared_v11_api_client.delete(
         f"/api/memory/facts/{fact_id}",
         params={**_facts_scope(session_id), "expected_version": 1},
     )
     assert deleted.status_code == 200, deleted.text
-    after = isolated_client.get(
+    after = _shared_v11_api_client.get(
         f"/api/memory/facts/{fact_id}/details", params=_facts_scope(session_id)
     )
     assert after.status_code == 404, "deleted facts are not part of the details surface"
@@ -2584,7 +2619,7 @@ def _pin_facts(client: TestClient, session_id: str, fact_ids: list[str]) -> None
 # -- 13. post-create stickiness ---------------------------------------------
 
 
-def test_s3d2_sticky_create_attach_preserves_topic(isolated_client: TestClient):
+def test_s3d2_sticky_create_attach_preserves_topic(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-sticky-attach")
     fact_id, _ = _seed_fact_via_reconciler(
         session_id=session_id, display_text="喜欢看动漫", source_message_id=4101,
@@ -2602,7 +2637,7 @@ def test_s3d2_sticky_create_attach_preserves_topic(isolated_client: TestClient):
     assert _fact_topic_id_db(fact_id) == topic_before, "ATTACH must preserve topic"
 
 
-def test_s3d2_sticky_refine_preserves_topic(isolated_client: TestClient):
+def test_s3d2_sticky_refine_preserves_topic(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-sticky-refine")
     fact_id, _ = _seed_fact_via_reconciler(
         session_id=session_id, display_text="喜欢咖啡", source_message_id=4201,
@@ -2619,7 +2654,7 @@ def test_s3d2_sticky_refine_preserves_topic(isolated_client: TestClient):
     assert _fact_topic_id_db(fact_id) == topic_before, "REFINE must preserve topic"
 
 
-def test_s3d2_sticky_supersede_preserves_topic(isolated_client: TestClient):
+def test_s3d2_sticky_supersede_preserves_topic(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-sticky-super")
     fact_id, _ = _seed_fact_via_reconciler(
         session_id=session_id, display_text="喜欢咖啡", source_message_id=4301,
@@ -2636,7 +2671,7 @@ def test_s3d2_sticky_supersede_preserves_topic(isolated_client: TestClient):
     assert _fact_topic_id_db(fact_id) == topic_before, "SUPERSEDE must preserve topic"
 
 
-def test_s3d2_sticky_null_stays_null_refine_and_supersede(isolated_client: TestClient):
+def test_s3d2_sticky_null_stays_null_refine_and_supersede(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-sticky-null")
     fact_id, _ = _seed_fact_via_reconciler(
         session_id=session_id, display_text="喜欢咖啡", source_message_id=4401,
@@ -2661,14 +2696,14 @@ def test_s3d2_sticky_null_stays_null_refine_and_supersede(isolated_client: TestC
     assert _fact_topic_id_db(fact_id) is None, "SUPERSEDE must never auto-fill NULL topic"
 
 
-def test_s3d2_sticky_ungroup_survives_refine(isolated_client: TestClient):
+def test_s3d2_sticky_ungroup_survives_refine(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-sticky-ungroup")
     fact_id, _ = _seed_fact_via_reconciler(
         session_id=session_id, display_text="喜欢看动漫", source_message_id=4501,
         topic_label="动漫",
     )
     topic_id = _fact_topic_id_db(fact_id)
-    ungroup = isolated_client.patch(
+    ungroup = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}/presentation",
         params=_facts_scope(session_id),
         json={"topic_id": None},
@@ -2692,12 +2727,12 @@ def test_s3d2_sticky_ungroup_survives_refine(isolated_client: TestClient):
 
 
 def test_s3d2_rename_old_label_becomes_alias_facts_keep_topic(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     session_id = _session("s3d2-rename")
     topic_id = _seed_topic(session_id, "self", "动漫")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢看动漫", topic_id=topic_id)
-    response = isolated_client.patch(
+    response = _shared_v11_api_client.patch(
         f"/api/memory/topics/{topic_id}",
         params=_facts_scope(session_id),
         json={"display_label": "动画"},
@@ -2714,21 +2749,21 @@ def test_s3d2_rename_old_label_becomes_alias_facts_keep_topic(
     assert [a["normalized_alias"] for a in aliases] == ["动漫"], (
         "old normalized label must become an alias of the SAME topic"
     )
-    listed = isolated_client.get("/api/memory/facts", params=_facts_scope(session_id))
+    listed = _shared_v11_api_client.get("/api/memory/facts", params=_facts_scope(session_id))
     card = next(f for f in listed.json()["facts"] if f["fact_id"] == fact_id)
     assert card["topic_id"] == topic_id, "rename must keep facts attached to the topic"
 
 
-def test_s3d2_rename_back_to_own_alias(isolated_client: TestClient):
+def test_s3d2_rename_back_to_own_alias(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-rename-back")
     topic_id = _seed_topic(session_id, "self", "动漫")
-    first = isolated_client.patch(
+    first = _shared_v11_api_client.patch(
         f"/api/memory/topics/{topic_id}",
         params=_facts_scope(session_id),
         json={"display_label": "动画"},
     )
     assert first.status_code == 200, first.text
-    back = isolated_client.patch(
+    back = _shared_v11_api_client.patch(
         f"/api/memory/topics/{topic_id}",
         params=_facts_scope(session_id),
         json={"display_label": "动漫"},
@@ -2743,11 +2778,11 @@ def test_s3d2_rename_back_to_own_alias(isolated_client: TestClient):
     assert "动漫" not in aliases, "own alias must not remain after becoming canonical"
 
 
-def test_s3d2_rename_conflict_other_canonical_409(isolated_client: TestClient):
+def test_s3d2_rename_conflict_other_canonical_409(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-rename-conflict")
     topic_a = _seed_topic(session_id, "self", "动漫")
     topic_b = _seed_topic(session_id, "self", "游戏")
-    response = isolated_client.patch(
+    response = _shared_v11_api_client.patch(
         f"/api/memory/topics/{topic_b}",
         params=_facts_scope(session_id),
         json={"display_label": "动漫"},
@@ -2761,17 +2796,17 @@ def test_s3d2_rename_conflict_other_canonical_409(isolated_client: TestClient):
     assert _alias_rows(topic_a) == [] and _alias_rows(topic_b) == []
 
 
-def test_s3d2_rename_conflict_other_alias_409(isolated_client: TestClient):
+def test_s3d2_rename_conflict_other_alias_409(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-rename-alias-conflict")
     topic_a = _seed_topic(session_id, "self", "动漫")
-    first = isolated_client.patch(
+    first = _shared_v11_api_client.patch(
         f"/api/memory/topics/{topic_a}",
         params=_facts_scope(session_id),
         json={"display_label": "动画"},
     )
     assert first.status_code == 200, first.text
     topic_b = _seed_topic(session_id, "self", "喜剧")
-    response = isolated_client.patch(
+    response = _shared_v11_api_client.patch(
         f"/api/memory/topics/{topic_b}",
         params=_facts_scope(session_id),
         json={"display_label": "动漫"},
@@ -2784,10 +2819,10 @@ def test_s3d2_rename_conflict_other_alias_409(isolated_client: TestClient):
     assert rows[0]["normalized_label"] == "喜剧"
 
 
-def test_s3d2_rename_alias_reused_by_new_create(isolated_client: TestClient):
+def test_s3d2_rename_alias_reused_by_new_create(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-alias-reuse")
     topic_id = _seed_topic(session_id, "self", "动漫")
-    renamed = isolated_client.patch(
+    renamed = _shared_v11_api_client.patch(
         f"/api/memory/topics/{topic_id}",
         params=_facts_scope(session_id),
         json={"display_label": "动画"},
@@ -2805,7 +2840,7 @@ def test_s3d2_rename_alias_reused_by_new_create(isolated_client: TestClient):
 # -- 15. presentation / pin --------------------------------------------------
 
 
-def test_s3d2_presentation_pin_move_ungroup(isolated_client: TestClient):
+def test_s3d2_presentation_pin_move_ungroup(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-present-basic")
     topic1 = _seed_topic(session_id, "self", "动漫")
     topic2 = _seed_topic(session_id, "self", "饮食")
@@ -2814,7 +2849,7 @@ def test_s3d2_presentation_pin_move_ungroup(isolated_client: TestClient):
         topic_label="动漫",
     )
     assert _fact_topic_id_db(fact_id) == topic1
-    move = isolated_client.patch(
+    move = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}/presentation",
         params=_facts_scope(session_id),
         json={"is_pinned": True, "topic_id": topic2},
@@ -2822,17 +2857,17 @@ def test_s3d2_presentation_pin_move_ungroup(isolated_client: TestClient):
     assert move.status_code == 200, move.text
     body = move.json()
     assert body["is_pinned"] is True and body["topic_id"] == topic2
-    listed = isolated_client.get("/api/memory/facts", params=_facts_scope(session_id))
+    listed = _shared_v11_api_client.get("/api/memory/facts", params=_facts_scope(session_id))
     card = next(f for f in listed.json()["facts"] if f["fact_id"] == fact_id)
     assert card["is_pinned"] is True and card["topic_id"] == topic2
-    ungroup = isolated_client.patch(
+    ungroup = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}/presentation",
         params=_facts_scope(session_id),
         json={"topic_id": None},
     )
     assert ungroup.status_code == 200, ungroup.text
     assert _fact_topic_id_db(fact_id) is None
-    unpin = isolated_client.patch(
+    unpin = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}/presentation",
         params=_facts_scope(session_id),
         json={"is_pinned": False},
@@ -2840,14 +2875,14 @@ def test_s3d2_presentation_pin_move_ungroup(isolated_client: TestClient):
     assert unpin.status_code == 200, unpin.text
 
 
-def test_s3d2_presentation_cross_scope_topic_move_404(isolated_client: TestClient):
+def test_s3d2_presentation_cross_scope_topic_move_404(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-present-xscope")
     fact_id, _ = _seed_fact_via_reconciler(
         session_id=session_id, display_text="喜欢看动漫", source_message_id=4801,
         topic_label="动漫",
     )
     other_topic = _seed_topic(session_id, "okabe", "冈部话题")
-    cross_identity = isolated_client.patch(
+    cross_identity = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}/presentation",
         params={
             "session_id": session_id,
@@ -2863,7 +2898,7 @@ def test_s3d2_presentation_cross_scope_topic_move_404(isolated_client: TestClien
 
     other_session = _session("s3d2-other-session")
     topic_other = _seed_topic(other_session, "self", "别人的话题")
-    cross_session = isolated_client.patch(
+    cross_session = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}/presentation",
         params={
             "session_id": session_id,
@@ -2875,7 +2910,7 @@ def test_s3d2_presentation_cross_scope_topic_move_404(isolated_client: TestClien
     assert cross_session.status_code == 404, cross_session.text
     assert cross_session.json()["detail"]["code"] == "topic_not_found"
 
-    cross_worldline = isolated_client.patch(
+    cross_worldline = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}/presentation",
         params={
             "session_id": session_id,
@@ -2888,12 +2923,12 @@ def test_s3d2_presentation_cross_scope_topic_move_404(isolated_client: TestClien
     assert cross_worldline.json()["detail"]["code"] == "fact_not_found"
 
 
-def test_s3d2_presentation_rejects_bad_bodies(isolated_client: TestClient):
+def test_s3d2_presentation_rejects_bad_bodies(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-present-bad")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
 
     def _assert_code(body, code: str) -> None:
-        response = isolated_client.patch(
+        response = _shared_v11_api_client.patch(
             f"/api/memory/facts/{fact_id}/presentation",
             params=_facts_scope(session_id),
             json=body,
@@ -2910,7 +2945,7 @@ def test_s3d2_presentation_rejects_bad_bodies(isolated_client: TestClient):
     _assert_code({"expected_version": 1}, "extra_fields_forbidden")
 
 
-def test_s3d2_presentation_no_versions_vectors_evidence(isolated_client: TestClient):
+def test_s3d2_presentation_no_versions_vectors_evidence(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-present-pure")
     fact_id, _ = _seed_fact_via_reconciler(
         session_id=session_id, display_text="喜欢看动漫", source_message_id=4901,
@@ -2927,7 +2962,7 @@ def test_s3d2_presentation_no_versions_vectors_evidence(isolated_client: TestCli
     evidence_before = _db_rows(
         "SELECT observation_id FROM stable_fact_evidence WHERE fact_id=?", (fact_id,)
     )
-    response = isolated_client.patch(
+    response = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}/presentation",
         params=_facts_scope(session_id),
         json={"is_pinned": True},
@@ -2982,19 +3017,19 @@ def test_s3d2_presentation_and_topics_zero_provider(
     assert renamed.status_code == 200, renamed.text
 
 
-def test_s3d2_pin_cap_8_ninth_rejected(isolated_client: TestClient):
+def test_s3d2_pin_cap_8_ninth_rejected(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-pin-cap")
     fact_ids = [
         _seed_fact(session_id=session_id, display_text=f"事实{i}") for i in range(9)
     ]
-    _pin_facts(isolated_client, session_id, fact_ids[:7])
-    eighth = isolated_client.patch(
+    _pin_facts(_shared_v11_api_client, session_id, fact_ids[:7])
+    eighth = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_ids[7]}/presentation",
         params=_facts_scope(session_id),
         json={"is_pinned": True},
     )
     assert eighth.status_code == 200, eighth.text
-    ninth = isolated_client.patch(
+    ninth = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_ids[8]}/presentation",
         params=_facts_scope(session_id),
         json={"is_pinned": True},
@@ -3009,22 +3044,22 @@ def test_s3d2_pin_cap_8_ninth_rejected(isolated_client: TestClient):
     assert rows[0]["is_pinned"] == 0, "rejected pin must not mutate"
 
 
-def test_s3d2_pin_idempotent_and_unpin(isolated_client: TestClient):
+def test_s3d2_pin_idempotent_and_unpin(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-pin-idem")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
-    first = isolated_client.patch(
+    first = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}/presentation",
         params=_facts_scope(session_id),
         json={"is_pinned": True},
     )
     assert first.status_code == 200, first.text
-    again = isolated_client.patch(
+    again = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}/presentation",
         params=_facts_scope(session_id),
         json={"is_pinned": True},
     )
     assert again.status_code == 200, "already-pinned → true must stay idempotent"
-    unpin = isolated_client.patch(
+    unpin = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}/presentation",
         params=_facts_scope(session_id),
         json={"is_pinned": False},
@@ -3032,18 +3067,18 @@ def test_s3d2_pin_idempotent_and_unpin(isolated_client: TestClient):
     assert unpin.status_code == 200, unpin.text
 
 
-def test_s3d2_pin_deleted_not_counted(isolated_client: TestClient):
+def test_s3d2_pin_deleted_not_counted(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-pin-deleted")
     fact_ids = [
         _seed_fact(session_id=session_id, display_text=f"事实{i}") for i in range(9)
     ]
-    _pin_facts(isolated_client, session_id, fact_ids[:8])
-    deleted = isolated_client.delete(
+    _pin_facts(_shared_v11_api_client, session_id, fact_ids[:8])
+    deleted = _shared_v11_api_client.delete(
         f"/api/memory/facts/{fact_ids[0]}",
         params={**_facts_scope(session_id), "expected_version": 1},
     )
     assert deleted.status_code == 200, deleted.text
-    ninth = isolated_client.patch(
+    ninth = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_ids[8]}/presentation",
         params=_facts_scope(session_id),
         json={"is_pinned": True},
@@ -3053,7 +3088,7 @@ def test_s3d2_pin_deleted_not_counted(isolated_client: TestClient):
     )
 
 
-def test_s3d2_pin_joint_rollback_topic_move(isolated_client: TestClient):
+def test_s3d2_pin_joint_rollback_topic_move(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-pin-joint")
     topic1 = _seed_topic(session_id, "self", "动漫")
     topic2 = _seed_topic(session_id, "self", "饮食")
@@ -3065,8 +3100,8 @@ def test_s3d2_pin_joint_rollback_topic_move(isolated_client: TestClient):
     others = [
         _seed_fact(session_id=session_id, display_text=f"填充{i}") for i in range(8)
     ]
-    _pin_facts(isolated_client, session_id, others)
-    joint = isolated_client.patch(
+    _pin_facts(_shared_v11_api_client, session_id, others)
+    joint = _shared_v11_api_client.patch(
         f"/api/memory/facts/{fact_id}/presentation",
         params=_facts_scope(session_id),
         json={"topic_id": topic2, "is_pinned": True},
@@ -3082,19 +3117,19 @@ def test_s3d2_pin_joint_rollback_topic_move(isolated_client: TestClient):
 
 
 def test_s3d2_topics_list_counts_hides_zero_active_and_reuse(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     session_id = _session("s3d2-list-counts")
     topic_id = _seed_topic(session_id, "self", "动漫")
     hidden_id = _seed_topic(session_id, "self", "空主题")
     f1 = _seed_fact(session_id=session_id, display_text="喜欢看动漫", topic_id=topic_id)
     f2 = _seed_fact(session_id=session_id, display_text="偏好搞笑动漫", topic_id=topic_id)
-    deleted = isolated_client.delete(
+    deleted = _shared_v11_api_client.delete(
         f"/api/memory/facts/{f2}",
         params={**_facts_scope(session_id), "expected_version": 1},
     )
     assert deleted.status_code == 200, deleted.text
-    listed = isolated_client.get("/api/memory/topics", params=_facts_scope(session_id))
+    listed = _shared_v11_api_client.get("/api/memory/topics", params=_facts_scope(session_id))
     assert listed.status_code == 200, listed.text
     topics = listed.json()["topics"]
     assert [t["topic_id"] for t in topics] == [topic_id]
@@ -3113,19 +3148,19 @@ def test_s3d2_topics_list_counts_hides_zero_active_and_reuse(
     assert _fact_topic_id_db(new_fact) == hidden_id, (
         "later CREATE with matching label must reuse the hidden topic"
     )
-    after = isolated_client.get("/api/memory/topics", params=_facts_scope(session_id))
+    after = _shared_v11_api_client.get("/api/memory/topics", params=_facts_scope(session_id))
     visible = [t["topic_id"] for t in after.json()["topics"]]
     assert hidden_id in visible, "reused topic must become visible again"
     assert f1 != new_fact
 
 
-def test_s3d2_topics_list_ordering_no_aliases(isolated_client: TestClient):
+def test_s3d2_topics_list_ordering_no_aliases(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-list-order")
     t_b = _seed_topic(session_id, "self", "B动漫")
     t_a = _seed_topic(session_id, "self", "A游戏")
     _seed_fact(session_id=session_id, display_text="看B动漫", topic_id=t_b)
     _seed_fact(session_id=session_id, display_text="玩A游戏", topic_id=t_a)
-    listed = isolated_client.get("/api/memory/topics", params=_facts_scope(session_id))
+    listed = _shared_v11_api_client.get("/api/memory/topics", params=_facts_scope(session_id))
     assert listed.status_code == 200, listed.text
     topics = listed.json()["topics"]
     assert [t["topic_id"] for t in topics] == [t_a, t_b]
@@ -3135,7 +3170,7 @@ def test_s3d2_topics_list_ordering_no_aliases(isolated_client: TestClient):
 # -- 17. scope envelopes for the 3 new routes --------------------------------
 
 
-def test_s3d2_scope_envelopes_all_routes(isolated_client: TestClient):
+def test_s3d2_scope_envelopes_all_routes(_shared_v11_api_client: TestClient):
     session_id = _session("s3d2-env")
     fact_id = _seed_fact(session_id=session_id, display_text="喜欢咖啡")
     topic_id = _seed_topic(session_id, "self", "动漫")
@@ -3155,7 +3190,7 @@ def test_s3d2_scope_envelopes_all_routes(isolated_client: TestClient):
         if identity_mode is not None:
             params["identity_mode"] = identity_mode
 
-        presentation = isolated_client.patch(
+        presentation = _shared_v11_api_client.patch(
             f"/api/memory/facts/{fact_id}/presentation",
             params=params,
             json={"is_pinned": True},
@@ -3163,11 +3198,11 @@ def test_s3d2_scope_envelopes_all_routes(isolated_client: TestClient):
         assert presentation.status_code == 422, presentation.text
         assert presentation.json()["detail"]["code"] == expected
 
-        listed = isolated_client.get("/api/memory/topics", params=params)
+        listed = _shared_v11_api_client.get("/api/memory/topics", params=params)
         assert listed.status_code == 422, listed.text
         assert listed.json()["detail"]["code"] == expected
 
-        renamed = isolated_client.patch(
+        renamed = _shared_v11_api_client.patch(
             f"/api/memory/topics/{topic_id}", params=params, json={"display_label": "动画"}
         )
         assert renamed.status_code == 422, renamed.text
@@ -3177,17 +3212,17 @@ def test_s3d2_scope_envelopes_all_routes(isolated_client: TestClient):
         {"worldline": "steins_gate", "identity_mode": "self"},
         {"worldline": "steins_gate", "identity_mode": "self", "session_id": ""},
     ):
-        presentation = isolated_client.patch(
+        presentation = _shared_v11_api_client.patch(
             f"/api/memory/facts/{fact_id}/presentation",
             params=params,
             json={"is_pinned": True},
         )
         assert presentation.status_code == 422
         assert presentation.json()["detail"]["code"] == "empty_session_id"
-        listed = isolated_client.get("/api/memory/topics", params=params)
+        listed = _shared_v11_api_client.get("/api/memory/topics", params=params)
         assert listed.status_code == 422
         assert listed.json()["detail"]["code"] == "empty_session_id"
-        renamed = isolated_client.patch(
+        renamed = _shared_v11_api_client.patch(
             f"/api/memory/topics/{topic_id}", params=params, json={"display_label": "动画"}
         )
         assert renamed.status_code == 422
@@ -3250,12 +3285,12 @@ def _exp_status(experience_id: str) -> dict:
 # -- experience browse / details ---------------------------------------------
 
 
-def test_s3d3_e1_real_create_then_list(isolated_client: TestClient):
+def test_s3d3_e1_real_create_then_list(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-e1")
     _create_episodic(
         session_id=session_id, display_text="上周去了秋叶原", source_message_ids=[6101]
     )
-    listed = isolated_client.get("/api/memory/experiences", params=_facts_scope(session_id))
+    listed = _shared_v11_api_client.get("/api/memory/experiences", params=_facts_scope(session_id))
     assert listed.status_code == 200, listed.text
     body = listed.json()
     assert body["scope"] == _facts_scope(session_id)
@@ -3268,7 +3303,7 @@ def test_s3d3_e1_real_create_then_list(isolated_client: TestClient):
     assert "semantic_json" not in str(body) and "semantic_fingerprint" not in str(body)
 
 
-def test_s3d3_e2_self_okabe_isolation(isolated_client: TestClient):
+def test_s3d3_e2_self_okabe_isolation(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-e2")
     self_marker = f"E2_SELF_{uuid4().hex[:8]}"
     okabe_marker = f"E2_OKABE_{uuid4().hex[:8]}"
@@ -3277,11 +3312,11 @@ def test_s3d3_e2_self_okabe_isolation(isolated_client: TestClient):
         session_id=session_id, identity_mode="okabe",
         display_text=okabe_marker, source_message_ids=[6202],
     )
-    self_list = isolated_client.get("/api/memory/experiences", params=_facts_scope(session_id))
+    self_list = _shared_v11_api_client.get("/api/memory/experiences", params=_facts_scope(session_id))
     assert self_list.status_code == 200
     assert self_marker in str(self_list.json())
     assert okabe_marker not in str(self_list.json())
-    okabe_list = isolated_client.get(
+    okabe_list = _shared_v11_api_client.get(
         "/api/memory/experiences",
         params={
             "session_id": session_id, "worldline": "steins_gate", "identity_mode": "okabe",
@@ -3291,11 +3326,11 @@ def test_s3d3_e2_self_okabe_isolation(isolated_client: TestClient):
     assert self_marker not in str(okabe_list.json())
 
 
-def test_s3d3_e3_worldline_isolation(isolated_client: TestClient):
+def test_s3d3_e3_worldline_isolation(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-e3")
     marker = f"E3_SG_{uuid4().hex[:8]}"
     _create_episodic(session_id=session_id, display_text=marker, source_message_ids=[6301])
-    beta_list = isolated_client.get(
+    beta_list = _shared_v11_api_client.get(
         "/api/memory/experiences",
         params={"session_id": session_id, "worldline": "beta", "identity_mode": "self"},
     )
@@ -3303,13 +3338,13 @@ def test_s3d3_e3_worldline_isolation(isolated_client: TestClient):
     assert marker not in str(beta_list.json())
 
 
-def test_s3d3_e4_details_multi_source_provenance(isolated_client: TestClient):
+def test_s3d3_e4_details_multi_source_provenance(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-e4")
     experience_id, observation_id = _create_episodic(
         session_id=session_id, display_text="与朋友去了咖啡厅",
         source_message_ids=[6401, 6402],
     )
-    details = isolated_client.get(
+    details = _shared_v11_api_client.get(
         f"/api/memory/experiences/{experience_id}/details",
         params=_facts_scope(session_id),
     )
@@ -3325,7 +3360,7 @@ def test_s3d3_e4_details_multi_source_provenance(isolated_client: TestClient):
     assert "semantic_json" not in str(body) and "source_fingerprint" not in str(body)
 
 
-def test_s3d3_e5_deleted_source_forces_excerpt_null(isolated_client: TestClient):
+def test_s3d3_e5_deleted_source_forces_excerpt_null(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-e5")
     experience_id, observation_id = _create_episodic(
         session_id=session_id, display_text="去看电影了", source_message_ids=[6501]
@@ -3335,7 +3370,7 @@ def test_s3d3_e5_deleted_source_forces_excerpt_null(isolated_client: TestClient)
             WHERE observation_id=?""",
         (observation_id,),
     )
-    details = isolated_client.get(
+    details = _shared_v11_api_client.get(
         f"/api/memory/experiences/{experience_id}/details",
         params=_facts_scope(session_id),
     )
@@ -3345,14 +3380,14 @@ def test_s3d3_e5_deleted_source_forces_excerpt_null(isolated_client: TestClient)
     assert prov[0]["excerpt"] is None
 
 
-def test_s3d3_e6_delete_scrubs_experience(isolated_client: TestClient):
+def test_s3d3_e6_delete_scrubs_experience(_shared_v11_api_client: TestClient):
     import json as _json
 
     session_id = _session("s3d3-e6")
     experience_id, _ = _create_episodic(
         session_id=session_id, display_text="秘密事件", source_message_ids=[6601]
     )
-    response = isolated_client.delete(
+    response = _shared_v11_api_client.delete(
         f"/api/memory/experiences/{experience_id}", params=_facts_scope(session_id)
     )
     assert response.status_code == 200, response.text
@@ -3367,12 +3402,12 @@ def test_s3d3_e6_delete_scrubs_experience(isolated_client: TestClient):
     )
 
 
-def test_s3d3_e7_delete_scrubs_linked_observation(isolated_client: TestClient):
+def test_s3d3_e7_delete_scrubs_linked_observation(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-e7")
     experience_id, observation_id = _create_episodic(
         session_id=session_id, display_text="去了音乐会", source_message_ids=[6701]
     )
-    response = isolated_client.delete(
+    response = _shared_v11_api_client.delete(
         f"/api/memory/experiences/{experience_id}", params=_facts_scope(session_id)
     )
     assert response.status_code == 200, response.text
@@ -3390,13 +3425,13 @@ def test_s3d3_e7_delete_scrubs_linked_observation(isolated_client: TestClient):
 
 
 def test_s3d3_e8_delete_scrubs_sources_retains_receipts(
-    isolated_client: TestClient,
+    _shared_v11_api_client: TestClient,
 ):
     session_id = _session("s3d3-e8")
     experience_id, observation_id = _create_episodic(
         session_id=session_id, display_text="去看海了", source_message_ids=[6801]
     )
-    response = isolated_client.delete(
+    response = _shared_v11_api_client.delete(
         f"/api/memory/experiences/{experience_id}", params=_facts_scope(session_id)
     )
     assert response.status_code == 200, response.text
@@ -3415,29 +3450,29 @@ def test_s3d3_e8_delete_scrubs_sources_retains_receipts(
     )
 
 
-def test_s3d3_e9_repeated_delete_idempotent(isolated_client: TestClient):
+def test_s3d3_e9_repeated_delete_idempotent(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-e9")
     experience_id, _ = _create_episodic(
         session_id=session_id, display_text="散步", source_message_ids=[6901]
     )
-    first = isolated_client.delete(
+    first = _shared_v11_api_client.delete(
         f"/api/memory/experiences/{experience_id}", params=_facts_scope(session_id)
     )
     assert first.status_code == 200, first.text
-    second = isolated_client.delete(
+    second = _shared_v11_api_client.delete(
         f"/api/memory/experiences/{experience_id}", params=_facts_scope(session_id)
     )
     assert second.status_code == 200, second.text
     assert second.json()["idempotent"] is True
 
 
-def test_s3d3_e10_same_source_replay_cannot_resurrect(isolated_client: TestClient):
+def test_s3d3_e10_same_source_replay_cannot_resurrect(_shared_v11_api_client: TestClient):
     """D12-style: old source receipt blocks recreation of a deleted experience."""
     session_id = _session("s3d3-e10")
     experience_id, _ = _create_episodic(
         session_id=session_id, display_text="去看演出", source_message_ids=[7001]
     )
-    response = isolated_client.delete(
+    response = _shared_v11_api_client.delete(
         f"/api/memory/experiences/{experience_id}", params=_facts_scope(session_id)
     )
     assert response.status_code == 200, response.text
@@ -3460,12 +3495,12 @@ def test_s3d3_e10_same_source_replay_cannot_resurrect(isolated_client: TestClien
     assert rows == [], "deleted experience must not resurrect"
 
 
-def test_s3d3_e11_new_source_recreates(isolated_client: TestClient):
+def test_s3d3_e11_new_source_recreates(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-e11")
     experience_id, _ = _create_episodic(
         session_id=session_id, display_text="去看演出", source_message_ids=[7101]
     )
-    response = isolated_client.delete(
+    response = _shared_v11_api_client.delete(
         f"/api/memory/experiences/{experience_id}", params=_facts_scope(session_id)
     )
     assert response.status_code == 200, response.text
@@ -3528,17 +3563,17 @@ def test_s3d3_e12_delete_failure_rolls_back(isolated_client: TestClient, monkeyp
     assert sources[0]["excerpt"] == excerpt_before
 
 
-def test_s3d3_e13_expired_status_visible(isolated_client: TestClient):
+def test_s3d3_e13_expired_status_visible(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-e13")
     experience_id = _seed_experience(
         session_id=session_id, display_text="历史事件", status="expired"
     )
-    listed = isolated_client.get("/api/memory/experiences", params=_facts_scope(session_id))
+    listed = _shared_v11_api_client.get("/api/memory/experiences", params=_facts_scope(session_id))
     assert listed.status_code == 200, listed.text
     items = listed.json()["experiences"]
     assert len(items) == 1
     assert items[0]["status"] == "expired" and items[0]["is_expired"] is True
-    details = isolated_client.get(
+    details = _shared_v11_api_client.get(
         f"/api/memory/experiences/{experience_id}/details",
         params=_facts_scope(session_id),
     )
@@ -3546,31 +3581,31 @@ def test_s3d3_e13_expired_status_visible(isolated_client: TestClient):
     assert details.json()["experience"]["is_expired"] is True
 
 
-def test_s3d3_e14_active_past_expiry_is_expired_flag(isolated_client: TestClient):
+def test_s3d3_e14_active_past_expiry_is_expired_flag(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-e14")
     experience_id = _seed_experience(
         session_id=session_id, display_text="过期但仍活跃",
         status="active", expires_at="2020-01-01T00:00:00+00:00",
     )
-    listed = isolated_client.get("/api/memory/experiences", params=_facts_scope(session_id))
+    listed = _shared_v11_api_client.get("/api/memory/experiences", params=_facts_scope(session_id))
     assert listed.status_code == 200, listed.text
     item = listed.json()["experiences"][0]
     assert item["status"] == "active" and item["is_expired"] is True
-    details = isolated_client.get(
+    details = _shared_v11_api_client.get(
         f"/api/memory/experiences/{experience_id}/details",
         params=_facts_scope(session_id),
     )
     assert details.json()["experience"]["is_expired"] is True
 
 
-def test_s3d3_e15_deleted_hidden(isolated_client: TestClient):
+def test_s3d3_e15_deleted_hidden(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-e15")
     experience_id = _seed_experience(
         session_id=session_id, display_text="已删除", status="deleted"
     )
-    listed = isolated_client.get("/api/memory/experiences", params=_facts_scope(session_id))
+    listed = _shared_v11_api_client.get("/api/memory/experiences", params=_facts_scope(session_id))
     assert experience_id not in str(listed.json())
-    details = isolated_client.get(
+    details = _shared_v11_api_client.get(
         f"/api/memory/experiences/{experience_id}/details",
         params=_facts_scope(session_id),
     )
@@ -3578,15 +3613,15 @@ def test_s3d3_e15_deleted_hidden(isolated_client: TestClient):
     assert details.json()["detail"]["code"] == "experience_not_found"
 
 
-def test_s3d3_e16_pending_source_delete_hidden(isolated_client: TestClient):
+def test_s3d3_e16_pending_source_delete_hidden(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-e16")
     experience_id = _seed_experience(
         session_id=session_id, display_text="S4 预留", status="pending_source_delete"
     )
-    listed = isolated_client.get("/api/memory/experiences", params=_facts_scope(session_id))
+    listed = _shared_v11_api_client.get("/api/memory/experiences", params=_facts_scope(session_id))
     assert listed.status_code == 200, listed.text
     assert experience_id not in str(listed.json())
-    details = isolated_client.get(
+    details = _shared_v11_api_client.get(
         f"/api/memory/experiences/{experience_id}/details",
         params=_facts_scope(session_id),
     )
@@ -3594,12 +3629,12 @@ def test_s3d3_e16_pending_source_delete_hidden(isolated_client: TestClient):
     assert details.json()["detail"]["code"] == "experience_not_found"
 
 
-def test_s3d3_e17_delete_pending_conflict(isolated_client: TestClient):
+def test_s3d3_e17_delete_pending_conflict(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-e17")
     experience_id = _seed_experience(
         session_id=session_id, display_text="S4 预留", status="pending_source_delete"
     )
-    response = isolated_client.delete(
+    response = _shared_v11_api_client.delete(
         f"/api/memory/experiences/{experience_id}", params=_facts_scope(session_id)
     )
     assert response.status_code == 409, response.text
@@ -3609,7 +3644,7 @@ def test_s3d3_e17_delete_pending_conflict(isolated_client: TestClient):
     assert shell["display_text"] == "S4 预留"
 
 
-def test_s3d3_e18_evidence_integrity_guard(isolated_client: TestClient):
+def test_s3d3_e18_evidence_integrity_guard(_shared_v11_api_client: TestClient):
     """Corrupt state: episodic observation linked to stable_fact_evidence."""
     session_id = _session("s3d3-e18")
     experience_id, observation_id = _create_episodic(
@@ -3622,7 +3657,7 @@ def test_s3d3_e18_evidence_integrity_guard(isolated_client: TestClient):
            ) VALUES(?,1,?,'supporting')""",
         (fact_id, observation_id),
     )
-    response = isolated_client.delete(
+    response = _shared_v11_api_client.delete(
         f"/api/memory/experiences/{experience_id}", params=_facts_scope(session_id)
     )
     assert response.status_code == 500, response.text
@@ -3642,14 +3677,14 @@ def test_s3d3_e18_evidence_integrity_guard(isolated_client: TestClient):
     assert sources[0]["excerpt"] == "s3d2 excerpt", "source excerpts must be untouched"
 
 
-def test_s3d3_e19_semantic_json_parses_after_delete(isolated_client: TestClient):
+def test_s3d3_e19_semantic_json_parses_after_delete(_shared_v11_api_client: TestClient):
     import json as _json
 
     session_id = _session("s3d3-e19")
     experience_id, _ = _create_episodic(
         session_id=session_id, display_text="删除后解析", source_message_ids=[7401]
     )
-    response = isolated_client.delete(
+    response = _shared_v11_api_client.delete(
         f"/api/memory/experiences/{experience_id}", params=_facts_scope(session_id)
     )
     assert response.status_code == 200, response.text
@@ -3662,14 +3697,14 @@ def test_s3d3_e19_semantic_json_parses_after_delete(isolated_client: TestClient)
 # -- observation diagnostics / ignore ----------------------------------------
 
 
-def test_s3d3_o1_scoped_diagnostics_list(isolated_client: TestClient):
+def test_s3d3_o1_scoped_diagnostics_list(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-o1")
     marker = f"O1_OBS_{uuid4().hex[:8]}"
     _seed_candidate_observation(session_id=session_id, display_text=marker)
     _seed_candidate_observation(
         session_id=session_id, identity_mode="okabe", display_text="okabe 候选"
     )
-    listed = isolated_client.get("/api/memory/observations", params=_facts_scope(session_id))
+    listed = _shared_v11_api_client.get("/api/memory/observations", params=_facts_scope(session_id))
     assert listed.status_code == 200, listed.text
     body = listed.json()
     assert body["scope"] == _facts_scope(session_id)
@@ -3677,14 +3712,14 @@ def test_s3d3_o1_scoped_diagnostics_list(isolated_client: TestClient):
     assert "okabe 候选" not in str(body)
 
 
-def test_s3d3_o2_all_statuses_represented(isolated_client: TestClient):
+def test_s3d3_o2_all_statuses_represented(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-o2")
     for status in ("candidate", "attached", "rejected", "ignored", "expired"):
         _seed_observation(session_id=session_id, display_text=f"状态-{status}", status=status)
     # Deleted observations were content-scrubbed by the delete lifecycle: they
     # must surface as display_text=null, never with reconstructed text.
     _seed_observation(session_id=session_id, display_text=None, status="deleted")
-    listed = isolated_client.get("/api/memory/observations", params=_facts_scope(session_id))
+    listed = _shared_v11_api_client.get("/api/memory/observations", params=_facts_scope(session_id))
     assert listed.status_code == 200, listed.text
     statuses = {o["status"] for o in listed.json()["observations"]}
     assert statuses == {"candidate", "attached", "rejected", "ignored", "deleted", "expired"}
@@ -3692,11 +3727,11 @@ def test_s3d3_o2_all_statuses_represented(isolated_client: TestClient):
     assert deleted_row["display_text"] is None, "scrubbed text must never resurface"
 
 
-def test_s3d3_o3_pagination_deterministic_order(isolated_client: TestClient):
+def test_s3d3_o3_pagination_deterministic_order(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-o3")
     for i in range(3):
         _seed_candidate_observation(session_id=session_id, display_text=f"候选{i}")
-    page1 = isolated_client.get(
+    page1 = _shared_v11_api_client.get(
         "/api/memory/observations",
         params={**_facts_scope(session_id), "limit": "2", "offset": "0"},
     )
@@ -3704,7 +3739,7 @@ def test_s3d3_o3_pagination_deterministic_order(isolated_client: TestClient):
     body = page1.json()
     assert len(body["observations"]) == 2
     assert body["pagination"] == {"limit": 2, "offset": 0, "total": 3, "has_more": True}
-    page2 = isolated_client.get(
+    page2 = _shared_v11_api_client.get(
         "/api/memory/observations",
         params={**_facts_scope(session_id), "limit": "2", "offset": "2"},
     )
@@ -3716,12 +3751,12 @@ def test_s3d3_o3_pagination_deterministic_order(isolated_client: TestClient):
     assert len(set(all_ids)) == 3, "pages must not overlap"
 
 
-def test_s3d3_o4_candidate_to_ignored(isolated_client: TestClient):
+def test_s3d3_o4_candidate_to_ignored(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-o4")
     observation_id = _seed_candidate_observation(
         session_id=session_id, display_text="低置信候选"
     )
-    response = isolated_client.post(
+    response = _shared_v11_api_client.post(
         f"/api/memory/observations/{observation_id}/ignore",
         params=_facts_scope(session_id),
     )
@@ -3731,17 +3766,17 @@ def test_s3d3_o4_candidate_to_ignored(isolated_client: TestClient):
     assert status == "ignored"
 
 
-def test_s3d3_o5_ignored_idempotent(isolated_client: TestClient):
+def test_s3d3_o5_ignored_idempotent(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-o5")
     observation_id = _seed_candidate_observation(
         session_id=session_id, display_text="重复忽略"
     )
-    first = isolated_client.post(
+    first = _shared_v11_api_client.post(
         f"/api/memory/observations/{observation_id}/ignore",
         params=_facts_scope(session_id),
     )
     assert first.status_code == 200, first.text
-    second = isolated_client.post(
+    second = _shared_v11_api_client.post(
         f"/api/memory/observations/{observation_id}/ignore",
         params=_facts_scope(session_id),
     )
@@ -3749,13 +3784,13 @@ def test_s3d3_o5_ignored_idempotent(isolated_client: TestClient):
     assert second.json()["idempotent"] is True
 
 
-def test_s3d3_o6_non_candidate_statuses_409(isolated_client: TestClient):
+def test_s3d3_o6_non_candidate_statuses_409(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-o6")
     for status in ("attached", "rejected", "deleted", "expired"):
         observation_id = _seed_observation(
             session_id=session_id, display_text=f"不可忽略-{status}", status=status
         )
-        response = isolated_client.post(
+        response = _shared_v11_api_client.post(
             f"/api/memory/observations/{observation_id}/ignore",
             params=_facts_scope(session_id),
         )
@@ -3765,7 +3800,7 @@ def test_s3d3_o6_non_candidate_statuses_409(isolated_client: TestClient):
         assert after_status == status, "409 must not mutate"
 
 
-def test_s3d3_o7_wrong_scope_404(isolated_client: TestClient):
+def test_s3d3_o7_wrong_scope_404(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-o7")
     observation_id = _seed_candidate_observation(
         session_id=session_id, display_text="属于 self"
@@ -3775,7 +3810,7 @@ def test_s3d3_o7_wrong_scope_404(isolated_client: TestClient):
         {"session_id": "someone-else", "worldline": "steins_gate", "identity_mode": "self"},
         {"session_id": session_id, "worldline": "beta", "identity_mode": "self"},
     ):
-        response = isolated_client.post(
+        response = _shared_v11_api_client.post(
             f"/api/memory/observations/{observation_id}/ignore", params=params
         )
         assert response.status_code == 404, response.text
@@ -3817,18 +3852,18 @@ def test_s3d3_o8_ignore_zero_side_effects(isolated_client: TestClient):
     assert fact_id and topic_id
 
 
-def test_s3d3_o9_ignored_remains_visible_with_content(isolated_client: TestClient):
+def test_s3d3_o9_ignored_remains_visible_with_content(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-o9")
     marker = f"O9_KEEP_{uuid4().hex[:8]}"
     observation_id = _seed_candidate_observation(
         session_id=session_id, display_text=marker
     )
-    response = isolated_client.post(
+    response = _shared_v11_api_client.post(
         f"/api/memory/observations/{observation_id}/ignore",
         params=_facts_scope(session_id),
     )
     assert response.status_code == 200, response.text
-    listed = isolated_client.get("/api/memory/observations", params=_facts_scope(session_id))
+    listed = _shared_v11_api_client.get("/api/memory/observations", params=_facts_scope(session_id))
     assert listed.status_code == 200
     rows = [o for o in listed.json()["observations"] if o["observation_id"] == observation_id]
     assert len(rows) == 1, "ignored observation must remain visible"
@@ -3836,7 +3871,7 @@ def test_s3d3_o9_ignored_remains_visible_with_content(isolated_client: TestClien
     assert rows[0]["display_text"] == marker, "diagnostic content must be retained"
 
 
-def test_s3d3_o10_ignore_evidence_corruption_guard(isolated_client: TestClient):
+def test_s3d3_o10_ignore_evidence_corruption_guard(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-o10")
     observation_id = _seed_candidate_observation(
         session_id=session_id, display_text="被证据引用的候选"
@@ -3848,7 +3883,7 @@ def test_s3d3_o10_ignore_evidence_corruption_guard(isolated_client: TestClient):
            ) VALUES(?,1,?,'supporting')""",
         (fact_id, observation_id),
     )
-    response = isolated_client.post(
+    response = _shared_v11_api_client.post(
         f"/api/memory/observations/{observation_id}/ignore",
         params=_facts_scope(session_id),
     )
@@ -3858,7 +3893,7 @@ def test_s3d3_o10_ignore_evidence_corruption_guard(isolated_client: TestClient):
     assert status == "candidate", "guard failure must not mutate"
 
 
-def test_s3d3_o11_ignore_experience_corruption_guard(isolated_client: TestClient):
+def test_s3d3_o11_ignore_experience_corruption_guard(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-o11")
     observation_id = _seed_candidate_observation(
         session_id=session_id, display_text="被经历引用的候选"
@@ -3873,7 +3908,7 @@ def test_s3d3_o11_ignore_experience_corruption_guard(isolated_client: TestClient
                     '2026-08-01T00:00:00+00:00', NULL)""",
         (str(uuid4()), session_id, observation_id),
     )
-    response = isolated_client.post(
+    response = _shared_v11_api_client.post(
         f"/api/memory/observations/{observation_id}/ignore",
         params=_facts_scope(session_id),
     )
@@ -3886,7 +3921,7 @@ def test_s3d3_o11_ignore_experience_corruption_guard(isolated_client: TestClient
 # -- S3D-3 REST envelopes ----------------------------------------------------
 
 
-def test_s3d3_scope_envelopes_all_five_routes(isolated_client: TestClient):
+def test_s3d3_scope_envelopes_all_five_routes(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-env")
     experience_id = _seed_experience(session_id=session_id, display_text="经历")
     observation_id = _seed_candidate_observation(
@@ -3913,7 +3948,7 @@ def test_s3d3_scope_envelopes_all_five_routes(isolated_client: TestClient):
             ("GET", "/api/memory/observations"),
             ("POST", f"/api/memory/observations/{observation_id}/ignore"),
         ):
-            response = getattr(isolated_client, method.lower())(url, params=params)
+            response = getattr(_shared_v11_api_client, method.lower())(url, params=params)
             assert response.status_code == 422, (method, url, response.text)
             assert response.json()["detail"]["code"] == expected, (method, url)
 
@@ -3928,34 +3963,34 @@ def test_s3d3_scope_envelopes_all_five_routes(isolated_client: TestClient):
             ("GET", "/api/memory/observations"),
             ("POST", f"/api/memory/observations/{observation_id}/ignore"),
         ):
-            response = getattr(isolated_client, method.lower())(url, params=params)
+            response = getattr(_shared_v11_api_client, method.lower())(url, params=params)
             assert response.status_code == 422, (method, url)
             assert response.json()["detail"]["code"] == "empty_session_id"
 
 
-def test_s3d3_pagination_envelopes(isolated_client: TestClient):
+def test_s3d3_pagination_envelopes(_shared_v11_api_client: TestClient):
     session_id = _session("s3d3-paging")
     _seed_candidate_observation(session_id=session_id, display_text="候选")
-    default_page = isolated_client.get(
+    default_page = _shared_v11_api_client.get(
         "/api/memory/observations", params=_facts_scope(session_id)
     )
     assert default_page.status_code == 200, default_page.text
     assert default_page.json()["pagination"]["limit"] == 20
     for bad in ("0", "101", "abc", "1.5", "-3"):
-        response = isolated_client.get(
+        response = _shared_v11_api_client.get(
             "/api/memory/observations",
             params={**_facts_scope(session_id), "limit": bad},
         )
         assert response.status_code == 422, response.text
         assert response.json()["detail"]["code"] == "invalid_limit", bad
     for bad in ("-1", "abc"):
-        response = isolated_client.get(
+        response = _shared_v11_api_client.get(
             "/api/memory/observations",
             params={**_facts_scope(session_id), "offset": bad},
         )
         assert response.status_code == 422, response.text
         assert response.json()["detail"]["code"] == "invalid_offset", bad
-    ok_edges = isolated_client.get(
+    ok_edges = _shared_v11_api_client.get(
         "/api/memory/observations",
         params={**_facts_scope(session_id), "limit": "1", "offset": "0"},
     )
@@ -4000,7 +4035,7 @@ def test_s3d3_zero_provider_all_five_routes(
     ).status_code == 200
 
 
-def test_s3d3_o12_attached_with_real_evidence_409(isolated_client: TestClient):
+def test_s3d3_o12_attached_with_real_evidence_409(_shared_v11_api_client: TestClient):
     """REWORK P1: attached observation with REAL stable_fact_evidence is
     legitimate state → 409 observation_not_ignorable, never 500 corruption."""
     session_id = _session("s3d3-o12")
@@ -4022,7 +4057,7 @@ def test_s3d3_o12_attached_with_real_evidence_409(isolated_client: TestClient):
         "SELECT version_no FROM stable_fact_versions WHERE fact_id=?", (fact_id,)
     )
 
-    response = isolated_client.post(
+    response = _shared_v11_api_client.post(
         f"/api/memory/observations/{observation_id}/ignore",
         params=_facts_scope(session_id),
     )
@@ -4081,11 +4116,11 @@ def _facts_params(session_id: str, **extra) -> dict:
     return params
 
 
-def test_s3f2b_default_pagination_envelope(isolated_client: TestClient):
+def test_s3f2b_default_pagination_envelope(_shared_v11_api_client: TestClient):
     """Explicit v11 default pagination = limit 20 / offset 0 with envelope."""
     session_id = _session("s3f2b-default")
     _seed_stable_facts(session_id, ["事实一", "事实二"])
-    resp = isolated_client.get(
+    resp = _shared_v11_api_client.get(
         "/api/memory/facts", params=_facts_params(session_id)
     )
     assert resp.status_code == 200, resp.text
@@ -4100,10 +4135,10 @@ def test_s3f2b_default_pagination_envelope(isolated_client: TestClient):
     assert sorted(f["display_text"] for f in body["facts"]) == ["事实一", "事实二"]
 
 
-def test_s3f2b_limit_one_and_has_more(isolated_client: TestClient):
+def test_s3f2b_limit_one_and_has_more(_shared_v11_api_client: TestClient):
     session_id = _session("s3f2b-limit")
     _seed_stable_facts(session_id, [f"事实{i}" for i in range(5)])
-    resp = isolated_client.get(
+    resp = _shared_v11_api_client.get(
         "/api/memory/facts", params=_facts_params(session_id, limit="1")
     )
     assert resp.status_code == 200, resp.text
@@ -4112,16 +4147,16 @@ def test_s3f2b_limit_one_and_has_more(isolated_client: TestClient):
     assert body["pagination"] == {"limit": 1, "offset": 0, "total": 5, "has_more": True}
 
 
-def test_s3f2b_offset_page_continuity(isolated_client: TestClient):
+def test_s3f2b_offset_page_continuity(_shared_v11_api_client: TestClient):
     session_id = _session("s3f2b-offset")
     _seed_stable_facts(session_id, [f"事实{i}" for i in range(5)])
-    page1 = isolated_client.get(
+    page1 = _shared_v11_api_client.get(
         "/api/memory/facts", params=_facts_params(session_id, limit="2", offset="0")
     ).json()
-    page2 = isolated_client.get(
+    page2 = _shared_v11_api_client.get(
         "/api/memory/facts", params=_facts_params(session_id, limit="2", offset="2")
     ).json()
-    page3 = isolated_client.get(
+    page3 = _shared_v11_api_client.get(
         "/api/memory/facts", params=_facts_params(session_id, limit="2", offset="4")
     ).json()
     ids1 = {f["fact_id"] for f in page1["facts"]}
@@ -4133,13 +4168,13 @@ def test_s3f2b_offset_page_continuity(isolated_client: TestClient):
     assert ids1.isdisjoint(ids2) and ids2.isdisjoint(ids3)
 
 
-def test_s3f2b_query_filter_before_page(isolated_client: TestClient):
+def test_s3f2b_query_filter_before_page(_shared_v11_api_client: TestClient):
     """Query-before-page: page 1 contains only matches; total == matching count."""
     session_id = _session("s3f2b-query")
     # Seed non-matches first (newer → would fill an unfiltered first page).
     _seed_stable_facts(session_id, ["无关内容甲", "无关内容乙", "无关内容丙"])
     _seed_stable_facts(session_id, ["目标事实Z", "目标事实Y"])
-    resp = isolated_client.get(
+    resp = _shared_v11_api_client.get(
         "/api/memory/facts",
         params=_facts_params(session_id, query="目标", limit="1", offset="0"),
     )
@@ -4151,11 +4186,11 @@ def test_s3f2b_query_filter_before_page(isolated_client: TestClient):
     assert body["pagination"]["has_more"] is True
 
 
-def test_s3f2b_query_literal_percent_not_wildcard(isolated_client: TestClient):
+def test_s3f2b_query_literal_percent_not_wildcard(_shared_v11_api_client: TestClient):
     """Caller % must not become a LIKE pattern operator."""
     session_id = _session("s3f2b-literal")
     _seed_stable_facts(session_id, ["进度100%完成", "普通事实"])
-    resp = isolated_client.get(
+    resp = _shared_v11_api_client.get(
         "/api/memory/facts",
         params=_facts_params(session_id, query="%", limit="10"),
     )
@@ -4165,7 +4200,7 @@ def test_s3f2b_query_literal_percent_not_wildcard(isolated_client: TestClient):
     assert body["facts"][0]["display_text"] == "进度100%完成"
 
 
-def test_s3f2b_topic_filter_total(isolated_client: TestClient):
+def test_s3f2b_topic_filter_total(_shared_v11_api_client: TestClient):
     from app.services.memory_v11 import repository as repo
 
     session_id = _session("s3f2b-topic")
@@ -4202,7 +4237,7 @@ def test_s3f2b_topic_filter_total(isolated_client: TestClient):
             await db.close()
 
     topic_id = asyncio.run(_topic())
-    resp = isolated_client.get(
+    resp = _shared_v11_api_client.get(
         "/api/memory/facts",
         params=_facts_params(session_id, topic_id=topic_id, limit="1"),
     )
@@ -4211,7 +4246,7 @@ def test_s3f2b_topic_filter_total(isolated_client: TestClient):
     assert body["pagination"]["total"] == 2, "total must reflect the topic filter"
 
 
-def test_s3f2b_pinned_filter_total(isolated_client: TestClient):
+def test_s3f2b_pinned_filter_total(_shared_v11_api_client: TestClient):
     session_id = _session("s3f2b-pinned")
     _seed_stable_facts(session_id, ["普通事实一", "普通事实二"])
     import asyncio
@@ -4232,7 +4267,7 @@ def test_s3f2b_pinned_filter_total(isolated_client: TestClient):
             await db.close()
 
     asyncio.run(_pin())
-    resp = isolated_client.get(
+    resp = _shared_v11_api_client.get(
         "/api/memory/facts",
         params=_facts_params(session_id, pinned_only="true", limit="10"),
     )
@@ -4242,7 +4277,7 @@ def test_s3f2b_pinned_filter_total(isolated_client: TestClient):
     assert all(f["is_pinned"] is True for f in body["facts"])
 
 
-def test_s3f2b_deterministic_fact_id_tie_break(isolated_client: TestClient):
+def test_s3f2b_deterministic_fact_id_tie_break(_shared_v11_api_client: TestClient):
     """Same is_pinned + same updated_at → fact_id ASC order."""
     session_id = _session("s3f2b-tie")
     _seed_stable_facts(session_id, ["并列事实A", "并列事实B", "并列事实C"])
@@ -4262,7 +4297,7 @@ def test_s3f2b_deterministic_fact_id_tie_break(isolated_client: TestClient):
             await db.close()
 
     asyncio.run(_equalize())
-    resp = isolated_client.get(
+    resp = _shared_v11_api_client.get(
         "/api/memory/facts",
         params=_facts_params(session_id, limit="10"),
     )
@@ -4271,7 +4306,7 @@ def test_s3f2b_deterministic_fact_id_tie_break(isolated_client: TestClient):
     assert ids == sorted(ids), "fact_id ASC tie-break required"
 
 
-def test_s3f2b_deleted_fact_excluded(isolated_client: TestClient):
+def test_s3f2b_deleted_fact_excluded(_shared_v11_api_client: TestClient):
     session_id = _session("s3f2b-deleted")
     _seed_stable_facts(session_id, ["保留事实", "待删除事实"])
     import asyncio
@@ -4298,7 +4333,7 @@ def test_s3f2b_deleted_fact_excluded(isolated_client: TestClient):
             await db.close()
 
     deleted_id = asyncio.run(_delete())
-    resp = isolated_client.get(
+    resp = _shared_v11_api_client.get(
         "/api/memory/facts", params=_facts_params(session_id, limit="10")
     )
     assert resp.status_code == 200, resp.text
@@ -4308,7 +4343,7 @@ def test_s3f2b_deleted_fact_excluded(isolated_client: TestClient):
     assert body["facts"][0]["fact_id"] != deleted_id, "deleted fact must be excluded"
 
 
-def test_s3f2b_invalid_limit_offset_422(isolated_client: TestClient):
+def test_s3f2b_invalid_limit_offset_422(_shared_v11_api_client: TestClient):
     session_id = _session("s3f2b-invalid")
     _seed_stable_facts(session_id, ["事实"])
     cases = [
@@ -4321,7 +4356,7 @@ def test_s3f2b_invalid_limit_offset_422(isolated_client: TestClient):
         ("offset", "abc", "invalid_offset"),
     ]
     for name, value, code in cases:
-        resp = isolated_client.get(
+        resp = _shared_v11_api_client.get(
             "/api/memory/facts",
             params=_facts_params(session_id, **{name: value}),
         )
@@ -4329,14 +4364,14 @@ def test_s3f2b_invalid_limit_offset_422(isolated_client: TestClient):
         assert resp.json()["detail"]["code"] == code, (name, value)
 
 
-def test_s3f2b_okabe_isolation_paginated(isolated_client: TestClient):
+def test_s3f2b_okabe_isolation_paginated(_shared_v11_api_client: TestClient):
     session_id = _session("s3f2b-isolation")
     _seed_stable_facts(session_id, ["self 独有事实"], identity_mode="self")
     _seed_stable_facts(session_id, ["okabe 独有事实"], identity_mode="okabe")
-    self_resp = isolated_client.get(
+    self_resp = _shared_v11_api_client.get(
         "/api/memory/facts", params=_facts_params(session_id, limit="10")
     )
-    okabe_resp = isolated_client.get(
+    okabe_resp = _shared_v11_api_client.get(
         "/api/memory/facts",
         params={
             "session_id": session_id,
