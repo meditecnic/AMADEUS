@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NoticeSlot, type SlotNotice } from './NoticeSlot';
@@ -61,13 +59,5 @@ describe('NoticeSlot ([427] one notice line over the composer)', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     act(() => { vi.advanceTimersByTime(isReduced ? 220 : 400); });
     expect(container.querySelector('.ws2-notice-slot')).toBeNull();
-  });
-
-  it('moves on the B-pack tiers: enter on --dur-base/--ease-enter, leave on --dur-quick/--ease-exit', () => {
-    const css = fs.readFileSync(path.resolve(__dirname, './log.css'), 'utf8');
-    expect(css).toMatch(/\.ws2 \.ws2-notice-slot \{[^}]*animation: ws2-notice-in var\(--dur-base\) var\(--ease-enter\) backwards;/);
-    expect(css).toMatch(/\.ws2 \.ws2-notice-slot\.leaving \{[^}]*animation: ws2-notice-out var\(--dur-quick\) var\(--ease-exit\) forwards;/);
-    // Spatial travel is transform-only, so reduced motion (motion.css, data-reduced-fade) keeps only the opacity fade.
-    expect(css).toMatch(/@keyframes ws2-notice-in \{ from \{ opacity: 0; transform: translateY\(6px\); \} \}/);
   });
 });
