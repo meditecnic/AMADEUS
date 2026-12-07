@@ -1,0 +1,149 @@
+"""Fixed-panel metrics and selection for the dual-track pilot."""
+
+from collections import Counter
+from statistics import fmean
+
+from persona_eval_v2 import quantiles
+
+TRACKS = ("single", "two_step")
+IDENTITIES = ("self", "okabe")
+PROTOCOL_ISSUES = {"bad_delimiters", "control_in_speech", "emo_in_board"}
+SPEECH_ISSUES = {"no_spoken_japanese", "artifact_markup_in_speech", "artifact_in_speech", "control_in_speech"}
+JOINT = ("independent_speech", "clean_speech", "appropriate_board")
+
+
+def by_kind(rows):
+    return {
+        "chat": [row for row in rows if row["kind"] == "chat"],
+        "board": [row for row in rows if row["kind"] != "chat"],
+    }
+
+
+def performance(rows, *, live):
+    result = {}
+    for track in TRACKS:
+        kinds = by_kind([row for row in rows if row.get("track") == track])
+        result[track] = {}
+        for kind, selected in kinds.items():
+            costs = [row["cost_cny"] for row in selected]
+            result[track][kind] = {
+                "turns": len(selected),
+                "ttft_ms": quantiles(row["ttft_ms"] for row in selected) if live else None,
+                "cost_per_turn_cny": {
+                    **quantiles(costs), "mean": fmean(costs) if costs else None, "total": sum(costs),
+                },
+            }
+    return result
+
+
+def matching_checks(row):
+    return row.get("judgment", {}).get("checks", {})
+
+
+def joint_pass(row):
+    checks = matching_checks(row)
+    return all(checks.get(field) is True for field in JOINT)
+
+
+def ratio(count, total):
+    return {"count": count, "total": total, "rate": count / total if total else None}
+
+
+def track_metrics(rows):
+    kinds = by_kind(rows)
+    issues = Counter(issue for row in rows for issue in set(row.get("issues", ())))
+    judge_failures = Counter(field for row in rows for field, passed in matching_checks(row).items() if not passed)
+    persona = {}
+    for identity in IDENTITIES:
+        selected = [row for row in rows if row["identity"] == identity]
+        failures = sum(
+            matching_checks(row).get("persona") is False or bool(SPEECH_ISSUES.intersection(row.get("issues", ())))
+            for row in selected
+        )
+        persona[identity] = ratio(failures, len(selected))
+    protocol = sum(bool(PROTOCOL_ISSUES.intersection(row.get("issues", ()))) for row in rows)
+    unexpected = sum("unexpected_board" in row.get("issues", ()) for row in kinds["chat"])
+    missing = sum("missing_board" in row.get("issues", ()) for row in kinds["board"])
+    return {
+        "issues": dict(issues),
+        "judge_failures": dict(judge_failures),
+        "existing_protocol_failures": {issue: issues[issue] for issue in sorted(PROTOCOL_ISSUES)},
+        "other_structure_failures": {issue: count for issue, count in issues.items() if issue not in PROTOCOL_ISSUES},
+        "protocol": ratio(protocol, len(rows)),
+        "unexpected_board": ratio(unexpected, len(kinds["chat"])),
+        "missing_board": ratio(missing, len(kinds["board"])),
+        "persona_by_identity": persona,
+        "joint_board": ratio(sum(joint_pass(row) for row in kinds["board"]), len(kinds["board"])),
+        "joint_all": ratio(sum(joint_pass(row) for row in rows), len(rows)),
+    }
+
+
+def panel_key(row):
+    return row["case"], row["identity"], row["sample"], row["kind"] == "chat"
+
+
+def is_complete(by_track):
+    single, two = ([panel_key(row) for row in by_track[track]] for track in TRACKS)
+    if len(single) != 144 or len(set(single)) != 144 or set(single) != set(two) or len(two) != 144:
+        return False
+    # The frozen panel contains exactly one trial per sample, case and identity.
+    cases = {(case, chat) for case, _, _, chat in single}
+    expected = {(case, identity, sample, chat) for case, chat in cases
+                for identity in IDENTITIES for sample in (1, 2, 3)}
+    return len(cases) == 24 and sum(chat for _, chat in cases) == 8 and set(single) == expected
+
+
+def paired_board_outcomes(by_track):
+    scores = {}
+    for track, rows in by_track.items():
+        cells = Counter()
+        for row in by_kind(rows)["board"]:
+            key = row["case"], row["identity"]
+            cells[key] += int(joint_pass(row))
+        scores[track] = cells
+    paired = scores["single"].keys() & scores["two_step"].keys()
+    outcomes = Counter(
+        "single" if scores["single"][key] > scores["two_step"][key] else
+        "two_step" if scores["single"][key] < scores["two_step"][key] else "tie"
+        for key in paired
+    )
+    return {track: outcomes[track] for track in (*TRACKS, "tie")}
+
+
+def selection(rows, *, stopped=False):
+    by_track = {track: [row for row in rows if row.get("track") == track] for track in TRACKS}
+    metrics = {track: track_metrics(selected) for track, selected in by_track.items()}
+    complete = not stopped and is_complete(by_track)
+    result = {"tracks": metrics, "complete": complete, "selected": None, "reason": "incomplete_panel"}
+    if not complete:
+        return result
+    result["paired_board_outcomes"] = paired_board_outcomes(by_track)
+    eligible = []
+    for track, values in metrics.items():
+        gate = {
+            "protocol": values["protocol"]["count"] <= 3,
+            "unexpected_board": values["unexpected_board"]["count"] <= 2,
+            "missing_board": values["missing_board"]["count"] <= 5,
+            "persona": all(item["rate"] <= 0.20 for item in values["persona_by_identity"].values()),
+        }
+        values["gate"] = gate
+        if all(gate.values()):
+            eligible.append(track)
+    if len(eligible) == 1:
+        return {**result, "selected": eligible[0], "reason": "only_one_passed_gate"}
+    if not eligible:
+        return {**result, "reason": "both_failed_gate"}
+
+    single, two = (metrics[track]["joint_board"]["rate"] for track in TRACKS)
+    gap = single - two
+    if abs(gap) >= 0.08:
+        return {**result, "selected": "single" if gap > 0 else "two_step", "reason": "board_joint_rate"}
+    speed = performance(rows, live=True)
+    if any(speed[track]["board"]["ttft_ms"]["p90"] is None for track in TRACKS):
+        return {**result, "reason": "tied_missing_latency"}
+    faster, slower = sorted(TRACKS, key=lambda track: speed[track]["board"]["ttft_ms"]["p90"])
+    fast_p90, slow_p90 = (speed[track]["board"]["ttft_ms"]["p90"] for track in (faster, slower))
+    fast_cost, slow_cost = (fmean(row["cost_cny"] for row in by_track[track]) for track in (faster, slower))
+    if slow_p90 > 0 and fast_p90 <= 0.85 * slow_p90 and fast_cost <= 1.10 * slow_cost:
+        return {**result, "selected": faster, "reason": "board_p90_within_cost"}
+    return {**result, "reason": "tied_no_latency_advantage"}

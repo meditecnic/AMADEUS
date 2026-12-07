@@ -78,18 +78,20 @@ class DeepSeek:
         self.ledger = ledger
         self.suite = suite
 
-    async def complete(self, messages, limit, visible, *, thinking="high", json_output=False):
+    async def complete(self, messages, limit, visible, *, thinking="high", json_output=False, temperature=None):
         return await asyncio.to_thread(
-            self.guard.model_call, lambda: self._complete(messages, limit, visible, thinking, json_output),
+            self.guard.model_call, lambda: self._complete(messages, limit, visible, thinking, json_output, temperature),
         )
 
-    def _complete(self, messages, limit, visible, thinking, json_output):
+    def _complete(self, messages, limit, visible, thinking, json_output, temperature):
+        if temperature is None:
+            temperature = 0.1 if json_output else 0.75
         payload = thinking_payload({
-            "model": MODEL, "messages": messages, "max_tokens": limit, "temperature": 0.75,
+            "model": MODEL, "messages": messages, "max_tokens": limit, "temperature": temperature,
             "stream": True, "stream_options": {"include_usage": True},
         }, thinking)
         if json_output:
-            payload.update(response_format={"type": "json_object"}, temperature=0.1)
+            payload["response_format"] = {"type": "json_object"}
         started_at = utc_now()
         peak = is_peak(started_at)
         if peak and not self.allow_peak:
@@ -119,9 +121,8 @@ class DeepSeek:
         self.record_call("settled")
         if cost > reserve or self.spent > self.cap:
             raise StopRun("budget: 实际用量超过预留")
-        if finish != "stop":
-            raise StopRun("completion: 输出不完整")
-        return Completion(text, ttft, float(cost))
+        issue = {"stop": None, "length": "truncated"}.get(finish, "incomplete")
+        return Completion(text, ttft, float(cost), issue)
 
     def record_call(self, state):
         with self.ledger.open("a", encoding="utf-8") as stream:

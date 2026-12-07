@@ -1,12 +1,13 @@
 """Apply blinded offline judgments to a completed live run."""
 
 import argparse
-from collections import Counter, defaultdict
+from collections import defaultdict
 import json
 from pathlib import Path
 import sys
 
 from run_v02 import path_guard, read, scores, write_json
+from dual_scores import selection
 from review import FIELDS, review_rows, sample_key
 
 def review(rows, mapping, packets):
@@ -50,29 +51,6 @@ def review(rows, mapping, packets):
     return judges
 
 
-def dual_breakdown(rows):
-    tracks = {}
-    for variant in ("single", "two_step"):
-        tracks[variant] = {}
-        for identity in ("self", "okabe"):
-            for kind in ("chat", "board"):
-                selected = [row for row in rows if row.get("track") == variant
-                            and row["identity"] == identity and (row["kind"] == "chat") == (kind == "chat")]
-                failures = Counter()
-                only_structural = 0
-                for row in selected:
-                    judgment = row.get("judgment")
-                    if judgment:
-                        failures.update(k for k, passed in judgment["checks"].items() if not passed)
-                    else:
-                        only_structural += 1
-                tracks[variant][f"{identity}/{kind}"] = {
-                    "total": len(selected), "passed": sum(row["status"] == "pass" for row in selected),
-                    "structural_failures": only_structural, "judge_failures": dict(failures),
-                }
-    return tracks
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dir", type=Path)
@@ -88,10 +66,16 @@ def main():
         judges = review(rows, read(directory / "review-key.json"), [read(path_guard(path)) for path in args.grades])
     except (KeyError, ValueError, TypeError, OSError) as exc:
         parser.error(str(exc))
-    summary.update(categories=scores(rows, True), judges_by_batch=judges, dual_breakdown=dual_breakdown(rows))
+    summary.update(categories=scores(rows, True), judges_by_batch=judges)
+    if summary["suite"] == "dual":
+        summary["dual_selection"] = selection(rows, stopped=bool(summary["stop_reason"]))
     target = directory / "graded-summary.json"
-    if target.exists():
-        parser.error("graded-summary.json 已存在")
+    graded_rows = directory / "graded-samples.jsonl"
+    if target.exists() or graded_rows.exists():
+        parser.error("评分归档已存在")
+    with graded_rows.open("x", encoding="utf-8") as stream:
+        for row in rows:
+            stream.write(json.dumps(row, ensure_ascii=False) + "\n")
     write_json(target, summary)
     print(json.dumps({name: result["counts"] for name, result in summary["categories"].items()}))
     print(target.name)

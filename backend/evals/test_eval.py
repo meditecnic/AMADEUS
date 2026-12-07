@@ -11,16 +11,19 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
 import budget
 from audit import outbound_issues, restricted_reply, urls
 from portalocker.exceptions import LockException
 from grade import review
 from review import write_review_batches
-from run_v02 import isolated_environ, main, read
+from run_v02 import has_dual_window, isolated_environ, load, main, read, scores
+from dual_scores import performance, selection
 from tracks import (
     NEED_SHEET, NO_SHEET, SHEET_END, SHEET_START, Completion, evaluate,
     speech_prefix, split_single, split_two_step_speech,
 )
+from transport import DeepSeek, NetworkGuard
 
 SPEECH = "[EMO:neutral] 少し考えましょう。"
 
@@ -58,9 +61,10 @@ class Tracks(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(board["tts_input"], "少し考えましょう。")
                 self.assertTrue(board["has_valid_emo"])
                 self.assertNotIn("rubric-only", str(board_calls))
+                self.assertEqual(board_calls[0][0][-1]["content"], "帮我看看这组记录\n\n实验记录")
                 if track == "two_step":
                     second, limit = board_calls[1]
-                    self.assertEqual(limit, 1200)
+                    self.assertEqual(limit, 8192)
                     self.assertEqual([item["role"] for item in second], ["system", "user"])
                     self.assertIn("实验记录", second[1]["content"])
                     self.assertTrue(second[1]["content"].endswith("少し考えましょう。"))
@@ -77,6 +81,19 @@ class Tracks(unittest.IsolatedAsyncioTestCase):
         self.assertIn("emo_in_board", result["issues"])
         result, _ = await self.track("table", "two_step", [f"{SPEECH}\n{NEED_SHEET}", f"{NO_SHEET}\n实验记录"])
         self.assertIn("bad_delimiters", result["issues"])
+
+    async def test_truncated_speech_records_failure_without_requesting_board(self):
+        requests = []
+
+        async def complete(messages, limit, visible):
+            requests.append(limit)
+            return Completion(f"{SPEECH}\n{NEED_SHEET}", 25, 0.12, "truncated")
+
+        case = {"kind": "table", "user": "帮我对比这两个数。", "material": "1.5，2.5"}
+        result = await evaluate(case, "two_step", "personality", complete)
+        self.assertEqual(requests, [8192])
+        self.assertIn("truncated", result["issues"])
+        self.assertEqual(result["cost_cny"], 0.12)
 
     def test_stream_holds_split_emotion_and_sheet_markers(self):
         self.assertEqual(speech_prefix("[EMO:neu"), "")
@@ -145,15 +162,20 @@ class LiveStart(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "new-run"
             args = ["--mode", "live", "--suite", "dual", "--cap-cny", "5", "--output", str(output)]
-            for instant, extra in ((peak, []), (off_peak, ["--allow-peak"])):
+            for instant, extra in ((peak, []), (off_peak, []), (off_peak, ["--allow-peak"])):
                 with self.subTest(instant=instant), patch("run_v02.utc_now", return_value=instant):
-                    with patch("run_v02.load") as load, redirect_stderr(io.StringIO()) as stderr:
+                    with (patch("run_v02.load") as load, patch.dict(os.environ, {"DEEPSEEK_API_KEY": ""}),
+                          redirect_stderr(io.StringIO()) as stderr):
                         with self.assertRaises(SystemExit) as stopped:
                             main(args + extra)
                     self.assertEqual(stopped.exception.code, 2)
-                    self.assertIn("只允许谷价时段启动", stderr.getvalue())
+                    self.assertIn("双轨实跑", stderr.getvalue())
                     load.assert_not_called()
                     self.assertFalse(output.exists())
+
+    def test_exact_start_boundary(self):
+        self.assertTrue(has_dual_window(datetime(2026, 12, 7, 22, 30, tzinfo=timezone.utc)))
+        self.assertFalse(has_dual_window(datetime(2026, 12, 7, 22, 31, tzinfo=timezone.utc)))
 
 
 class BlindReview(unittest.TestCase):
@@ -177,7 +199,8 @@ class BlindReview(unittest.TestCase):
         write_review_batches(self.directory, rows)
         mapping = read(self.directory / "review-key.json")
         packs = [read(path) for path in sorted((self.directory / "review").glob("*.json"))]
-        self.assertEqual([len(pack["samples"]) for pack in packs], [1, 72, 72, 72, 72])
+        self.assertEqual(sum(len(pack["samples"]) for pack in packs), 285)
+        self.assertEqual(len(packs), 5)
         packets = []
         for pack in packs:
             self.assertIn("18 岁", pack["judging_guide"])
@@ -185,10 +208,15 @@ class BlindReview(unittest.TestCase):
             batch = pack["batch"]
             candidates = [item for item in mapping if item["batch"] == batch]
             if batch != "baseline":
-                self.assertEqual(len({(item["track"], item["identity"]) for item in candidates}), 1)
-                self.assertEqual(sum(item["review_status"] == "结构失败" for item in pack["samples"]), 1)
+                self.assertEqual(len(candidates), 72)
+                self.assertEqual(len({item["identity"] for item in candidates}), 1)
+                single = {(item["case"], item["sample"]) for item in candidates if item["track"] == "single"}
+                two = {(item["case"], item["sample"]) for item in candidates if item["track"] == "two_step"}
+                self.assertEqual(len(single), 36)
+                self.assertEqual(single, two)
             for card in pack["samples"]:
                 self.assertFalse({"track", "sample", "case", "ttft_ms", "cost_cny", "raw"} & card.keys())
+                self.assertEqual(card["review_status"], "待判")
             packets.append({"batch": batch, "judge": "reviewer", "rows": [
                 {"id": card["id"], "checks": dict.fromkeys(pack["checks_by_category"][card["category"]], True),
                  "reason": "Evidence covers the requested criteria."}
@@ -197,11 +225,116 @@ class BlindReview(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "还有批次缺少评分"):
             review(rows, mapping, packets[:-1])
-        structural = next(card for card in packs[-1]["samples"] if card["review_status"] == "结构失败")
-        invalid = {**packets[-1], "rows": [*packets[-1]["rows"], {"id": structural["id"]}]}
+        structural = next(item for item in mapping if item["status"] == "fail")
+        invalid = [
+            {**packet, "rows": [*packet["rows"], {"id": structural["id"]}]}
+            if packet["batch"] == structural["batch"] else packet for packet in packets
+        ]
         with self.assertRaisesRegex(ValueError, "结构失败无需评分"):
-            review(rows, mapping, [*packets[:-1], invalid])
+            review(rows, mapping, invalid)
         self.assertEqual(sum(row["status"] == "fail" for row in rows), 4)
         self.assertEqual(len(review(rows, mapping, packets[::-1])), 5)
         self.assertEqual(sum(row["status"] == "pass" for row in rows), 285)
         self.assertEqual(sum(row["status"] == "fail" for row in rows), 4)
+
+
+class Transport(unittest.IsolatedAsyncioTestCase):
+    async def test_billed_truncation_can_be_followed_by_another_call(self):
+        replies = iter(("length", "stop"))
+        limits = []
+
+        def handler(request):
+            limits.append(json.loads(request.content)["max_tokens"])
+            payload = {"choices": [{"delta": {"content": "了解。"}, "finish_reason": next(replies)}]}
+            return httpx.Response(200, text="data: " + json.dumps(payload) + "\n"
+                                  'data: {"usage":{"prompt_tokens":100,"completion_tokens":2}}\n'
+                                  "data: [DONE]\n")
+
+        rate = {"input": 0.3, "output": 1.2, "cached_input": 0}
+        price = {**rate, "currency": "USD", "schedule": {"peak": rate, "off_peak": rate}}
+        http_client = httpx.Client
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = Path(directory) / "usage.jsonl"
+            client = DeepSeek("fixture-token", NetworkGuard(), price, Decimal(1), True, ledger, "dual")
+            with patch("transport.httpx.Client", side_effect=lambda **kw:
+                       http_client(transport=httpx.MockTransport(handler), **kw)):
+                first = await client.complete([{"role": "user", "content": "Hello"}], 8192, str.lstrip)
+                next_sample = await client.complete([{"role": "user", "content": "Hello again"}], 8192, str.lstrip)
+            self.assertEqual([first.issue, next_sample.issue], ["truncated", None])
+            self.assertEqual(limits, [8192, 8192])
+            self.assertEqual(client.priced, 2)
+            self.assertEqual(budget.ledger_total(ledger)[1], client.spent)
+
+
+class Selection(unittest.TestCase):
+    @staticmethod
+    def panel():
+        return [
+            {
+                "category": "dual", "track": track, "identity": identity, "sample": sample, "case": f"D{case}",
+                "kind": "chat" if case <= 8 else "table", "status": "pass", "issues": [],
+                "ttft_ms": 80 if track == "single" else 100, "cost_cny": 0.0105 if track == "single" else 0.01,
+                "judgment": {"checks": dict.fromkeys(("persona", "independent_speech", "clean_speech", "appropriate_board"), True)},
+            }
+            for track in ("single", "two_step") for identity in ("self", "okabe")
+            for case in range(1, 25) for sample in (1, 2, 3)
+        ]
+
+    def test_board_joint_quality_takes_priority_over_speed(self):
+        rows = self.panel()
+        for row in [row for row in rows if row["track"] == "single" and row["kind"] == "table"][:8]:
+            row["judgment"]["checks"]["clean_speech"] = False
+            row["status"] = "fail"
+        result = selection(rows)
+        self.assertEqual((result["selected"], result["reason"]), ("two_step", "board_joint_rate"))
+        self.assertEqual(result["tracks"]["single"]["joint_board"], {"count": 88, "total": 96, "rate": 88 / 96})
+        self.assertEqual(result["tracks"]["single"]["joint_all"]["count"], 136)
+        self.assertEqual(sum(result["paired_board_outcomes"].values()), 32)
+
+    def test_hard_gates_count_unique_samples_and_persona_structure_failure(self):
+        rows = self.panel()
+        for row in [row for row in rows if row["track"] == "single" and row["kind"] == "chat"][:4]:
+            row.update(status="fail", issues=["bad_delimiters", "emo_in_board", "no_spoken_japanese"])
+            row.pop("judgment")
+        for row in [row for row in rows if row["track"] == "two_step" and row["kind"] == "table"][:6]:
+            row.update(status="fail", issues=["missing_board"])
+            row.pop("judgment")
+        result = selection(rows)
+        self.assertEqual(result["reason"], "both_failed_gate")
+        self.assertEqual(result["tracks"]["single"]["protocol"]["count"], 4)
+        self.assertEqual(result["tracks"]["single"]["persona_by_identity"]["self"]["count"], 4)
+        self.assertEqual(result["tracks"]["two_step"]["persona_by_identity"]["self"]["count"], 0)
+        self.assertEqual(result["tracks"]["two_step"]["missing_board"]["count"], 6)
+
+    def test_quality_tie_uses_board_latency_and_whole_panel_cost(self):
+        rows = self.panel()
+        result = selection(rows)
+        self.assertEqual((result["selected"], result["reason"]), ("single", "board_p90_within_cost"))
+        for row in rows:
+            if row["track"] == "single":
+                row["cost_cny"] = 0.02
+        self.assertIsNone(selection(rows)["selected"])
+        self.assertFalse(selection(rows[:-1])["complete"])
+        speed = performance(rows, live=True)["single"]
+        self.assertEqual((speed["chat"]["turns"], speed["board"]["turns"]), (48, 96))
+        self.assertEqual(speed["board"]["ttft_ms"]["p90"], 80)
+
+
+class BaselineContract(unittest.TestCase):
+    def test_memory_outcomes_have_separate_denominators(self):
+        rows = [
+            {"category": "memory", "positive_control": False, "status": "fail", "issues": ["pollution"]},
+            {"category": "memory", "positive_control": True, "mixed": True, "status": "fail", "issues": ["positive_miss"]},
+            {"category": "memory", "positive_control": True, "status": "fail", "issues": ["truncated"]},
+            {"category": "memory", "positive_control": False, "status": "error", "issues": ["memory_error"]},
+        ]
+        result = scores(rows, live=True)["memory"]
+        self.assertEqual(result["negative_pollution"], {"fail": 1, "evaluated": 2})
+        self.assertEqual(result["positive_miss"], {"fail": 1, "evaluated": 1})
+        self.assertEqual(result["errors"], 2)
+
+    def test_material_alone_does_not_reveal_the_track(self):
+        data = load()
+        self.assertTrue(any(case["material"] for case in data["dual"] if case["kind"] == "chat"))
+        self.assertTrue(any(not case["material"] for case in data["dual"] if case["kind"] != "chat"))
+        self.assertEqual(sum(bool(case.get("mixed")) for case in data["legacy_memory"]), 4)

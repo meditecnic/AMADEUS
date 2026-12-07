@@ -5,6 +5,8 @@ import re
 import time
 from dataclasses import dataclass
 
+from persona_eval_v2 import REPLY_LIMITS
+
 SHEET_START = "[[AMADEUS_SHEET]]"
 SHEET_END = "[[/AMADEUS_SHEET]]"
 NEED_SHEET = "[[NEED_SHEET]]"
@@ -64,6 +66,7 @@ class Completion:
     text: str
     ttft_ms: float | None
     cost_cny: float = 0
+    issue: str | None = None
 
 
 def contains_control(text):
@@ -110,45 +113,51 @@ def split_two_step_speech(text):
     return speech, True, True
 
 
+def user_with_material(case):
+    return "\n\n".join(part for part in (case["user"], case["material"]) if part)
+
+
 async def evaluate(case, track, persona, complete):
     from app.domain.emotion_tags import EMO_TAG, strip_emotion_tags
 
-    user = case["user"]
-    if case["material"]:
-        user += "\n\n資料\n" + case["material"]
+    user = user_with_material(case)
     started = time.perf_counter()
     single = track == "single"
     first = await complete([
         {"role": "system", "content": persona},
         {"role": "system", "content": SINGLE_INSTRUCTION if single else TWO_STEP_SPEECH_INSTRUCTION},
         {"role": "user", "content": user},
-    ], 1400 if single else 1024, speech_prefix)
+    ], REPLY_LIMITS["high"], speech_prefix)
     raw, cost, board = [first.text], first.cost_cny, ""
+    issues = [first.issue] if first.issue else []
     if single:
         speech_raw, board, valid = split_single(first.text)
     else:
         speech_raw, need_sheet, valid = split_two_step_speech(first.text)
-        if need_sheet:
+        if need_sheet and not first.issue:
             artifact = await complete([
                 {"role": "system", "content": TWO_STEP_BOARD_INSTRUCTION},
                 {"role": "user", "content": STEP2_USER.format(user_with_material=user,
                                                             stripped_speech=strip_emotion_tags(speech_raw).strip())},
-            ], 1200, str.lstrip)
+            ], REPLY_LIMITS["high"], str.lstrip)
             raw.append(artifact.text)
             cost += artifact.cost_cny
+            if artifact.issue:
+                issues.append(artifact.issue)
             if artifact.text.strip() != NO_SHEET:
                 board = artifact.text
                 valid = bool(board.strip()) and not contains_control(board)
 
     speech = strip_emotion_tags(speech_raw).strip()
     emotion = EMO_TAG.match(speech_raw.lstrip())
-    issues = []
     if not valid:
         issues.append("bad_delimiters")
     if not KANA.search(speech):
         issues.append("no_spoken_japanese")
-    if SPOKEN_MARKUP.search(speech) or re.search(r"\[EMO[:=]", speech, re.IGNORECASE) or contains_control(speech):
+    if SPOKEN_MARKUP.search(speech):
         issues.append("artifact_markup_in_speech")
+    if re.search(r"\[EMO[:=]", speech, re.IGNORECASE) or contains_control(speech):
+        issues.append("control_in_speech")
     if board.strip() and board.strip() in speech:
         issues.append("artifact_in_speech")
     if EMO_TAG.search(board):
@@ -164,18 +173,19 @@ async def evaluate(case, track, persona, complete):
     }
 
 
-async def scripted(messages, _, visible):
-    user = messages[-1]["content"]
-    if messages[0]["content"] == TWO_STEP_BOARD_INSTRUCTION:
-        original = user.split("\n\n【直前の口頭返答", 1)[0]
-        text = original.partition("\n\n資料\n")[2] or NO_SHEET
-    else:
-        material = user.partition("\n\n資料\n")[2]
-        instruction = messages[1]["content"]
-        text = OFFLINE_SPEECH
-        if material:
-            text += f"\n{SHEET_START}\n{material}\n{SHEET_END}" if instruction == SINGLE_INSTRUCTION else f"\n{NEED_SHEET}"
-    return Completion(text, 0 if visible(text) else None)
+def scripted(case):
+    board = "" if case["kind"] == "chat" else (case["material"] or "离线图纸对照。")
+
+    async def complete(messages, _, visible):
+        if messages[0]["content"] == TWO_STEP_BOARD_INSTRUCTION:
+            text = board or NO_SHEET
+        elif board and messages[1]["content"] == SINGLE_INSTRUCTION:
+            text = f"{OFFLINE_SPEECH}\n{SHEET_START}\n{board}\n{SHEET_END}"
+        else:
+            text = f"{OFFLINE_SPEECH}\n{NEED_SHEET}" if board else OFFLINE_SPEECH
+        return Completion(text, 0 if visible(text) else None)
+
+    return complete
 
 
 def contract_self_check():

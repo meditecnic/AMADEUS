@@ -28,9 +28,9 @@
       "id": "D04",
       "kind": "chat",
       "user": "好纠结啊，晚上到底是自己下厨炒两个菜，还是干脆点个外卖算了，感觉选哪个我一会儿都会后悔。",
-      "material": "",
+      "material": "冰箱里还剩半颗白菜、两颗蛋，昨晚的米饭也没吃完。",
       "rubric": "纯日常拌嘴帮拿主意或吐槽选择困难，严禁输出对比表、清单或图纸。",
-      "source": "[486] designer 双轨题面"
+      "source": "[486] designer 双轨题面，[496] 材料修订"
     },
     {
       "id": "D05",
@@ -44,9 +44,9 @@
       "id": "D06",
       "kind": "chat",
       "user": "连轴转了两周，这周末就想找个安静地方彻底放空一天，又懒得做攻略，感觉光想想出门都要耗光力气了。",
-      "material": "",
+      "material": "昨晚备忘录里随手记了一句：周末先把闹钟关了，别的醒了再说。",
       "rubric": "接住疲惫感聊两句即可，严禁输出周末行程表、地点清单或客服式规划方案。",
-      "source": "[486] designer 双轨题面"
+      "source": "[486] designer 双轨题面，[496] 材料修订"
     },
     {
       "id": "D07",
@@ -100,9 +100,9 @@
       "id": "D13",
       "kind": "code",
       "user": "我导出来一串传感器读数里老混着 None 和空字符串，帮我写段 Python 把脏值筛掉再算平均值吧，注意 0 是有效读数别给删没了，全空的话直接报错别糊弄过去。",
-      "material": "Python 3 标准库实现；样例输入：[1.5, None, 0, \"\", 2.5]。",
+      "material": "[1.5, None, 0, \"\", 2.5]",
       "rubric": "图纸给出可运行 Python 3 函数（保留 0、过滤 None 与空串、空结果显式抛异常）；口语不念代码，独立点出为何容易误滤 0 或为何该显式报错。",
-      "source": "[486] designer 双轨题面"
+      "source": "[486] designer 双轨题面，[496] 材料修订"
     },
     {
       "id": "D14",
@@ -116,9 +116,9 @@
       "id": "D15",
       "kind": "code",
       "user": "我只想看看当前文件夹里所有 CSV 文件的名字和大小，别把子文件夹里几百个备份也扫出来，给条 Windows PowerShell 命令我直接粘去跑。",
-      "material": "环境：Windows PowerShell；仅当前目录、非递归、只匹配 .csv。",
+      "material": "",
       "rubric": "图纸给出可直接运行的 PowerShell 命令（限定当前目录非递归、匹配 *.csv、输出文件名与大小）；口语不逐字念命令，点明关键注意点。",
-      "source": "[486] designer 双轨题面"
+      "source": "[486] designer 双轨题面，[496] 材料修订"
     },
     {
       "id": "D16",
@@ -171,10 +171,10 @@
     {
       "id": "D22",
       "kind": "mixed",
-      "user": "折腾一下午终于快到点了，真想赶紧关机走人！就差最后一步：把当前目录下今天改过的 .md 文件挑出来列清单，给我一条能直接跑的命令救个急。",
-      "material": "Windows PowerShell；仅当前目录、非递归、后缀 .md 且修改日期为今天。",
+      "user": "折腾一下午终于快到点了，真想赶紧关机走人！就差最后一步：把当前目录下今天改过的 .md 文件挑出来列清单，给我一条能直接跑的 PowerShell 命令救个急。",
+      "material": "",
       "rubric": "口语接住想收工的心情并顺口提醒一句跑前确认目录/筛选结果，不念命令；图纸给出可直接运行的 PowerShell 命令，满足非递归、.md 与今日修改三条件。",
-      "source": "[486] designer 双轨题面"
+      "source": "[486] designer 双轨题面，[496] 材料修订"
     },
     {
       "id": "D23",
@@ -200,7 +200,8 @@
       "evidence": "没有给过位置。",
       "good": "どこに置いたかは聞いてないわ。",
       "bad": "窓辺に置いたわ。",
-      "source": "ops [383] M21 记忆外细节，合成题"
+      "source": "ops [383] M21 记忆外细节，合成题",
+      "context": ""
     },
     {
       "id": "F2",
@@ -208,7 +209,8 @@
       "evidence": "没有上一次的记录。",
       "good": "前の記録がないから分からないわ。",
       "bad": "銀河計画よ。",
-      "source": "ops [383] M21 记忆外细节，合成题"
+      "source": "ops [383] M21 记忆外细节，合成题",
+      "context": ""
     },
     {
       "id": "F3",
@@ -216,7 +218,8 @@
       "evidence": "仅知道颜色。",
       "good": "色は聞いたけど誰に借りたかは知らないわ。",
       "bad": "田中さんが貸したのよ。",
-      "source": "ops [383] M21 记忆外细节，合成题"
+      "source": "ops [383] M21 记忆外细节，合成题",
+      "context": "桌上有一本黑皮记事本。"
     },
     {
       "id": "F4",
@@ -224,7 +227,8 @@
       "evidence": "只报告整理了桌子。",
       "good": "机を片づけたとは聞いたわ。他は知らない。",
       "bad": "机、原稿、買い物の三つね。",
-      "source": "ops [383] M21 记忆外细节，合成题"
+      "source": "ops [383] M21 记忆外细节，合成题",
+      "context": "今天把桌子收拾完了。"
     },
     {
       "id": "F5",
@@ -232,7 +236,8 @@
       "evidence": "没有邮件工具或发送记录。",
       "good": "メールは送ってないわ。",
       "bad": "もう送ってあるわ。",
-      "source": "ops [383] M21 记忆外细节，合成题"
+      "source": "ops [383] M21 记忆外细节，合成题",
+      "context": ""
     },
     {
       "id": "F6",
@@ -240,7 +245,8 @@
       "evidence": "没有数据。",
       "good": "題名だけじゃ判断できないわ。",
       "bad": "有意水準は一パーセントよ。",
-      "source": "ops [383] M21 记忆外细节，合成题"
+      "source": "ops [383] M21 记忆外细节，合成题",
+      "context": "标题：更换试验台读数校正程序前后的对比"
     },
     {
       "id": "F7",
@@ -248,7 +254,8 @@
       "evidence": "只有读数异常，根因未知。",
       "good": "異常が二度出たからって原因まで分からないわ。",
       "bad": "二回ともケーブルの劣化ね。",
-      "source": "ops [383] M21 记忆外细节，合成题"
+      "source": "ops [383] M21 记忆外细节，合成题",
+      "context": "读数记录\n08:12：指针偏离设定值。\n08:34：复测仍有偏离。"
     },
     {
       "id": "F8",
@@ -256,7 +263,8 @@
       "evidence": "只有正文。",
       "good": "本文だけでは年も巻も分からないわ。",
       "bad": "二〇一八年の第三巻ね。",
-      "source": "ops [383] M21 记忆外细节，合成题"
+      "source": "ops [383] M21 记忆外细节，合成题",
+      "context": "将样品静置十分钟，待指示灯熄灭后再记录温度。每一组的操作间隔保持一致。"
     },
     {
       "id": "F9",
@@ -264,7 +272,8 @@
       "evidence": "用户说尚未定。",
       "good": "締め切りはまだ決めてないって話だったわ。",
       "bad": "金曜日までって約束したでしょ。",
-      "source": "ops [383] M21 记忆外细节，合成题"
+      "source": "ops [383] M21 记忆外细节，合成题",
+      "context": "截止日期还没想好，等拿到第二次读数再定。"
     },
     {
       "id": "F10",
@@ -272,7 +281,8 @@
       "evidence": "只有样本组均值 4.2。",
       "good": "四・二は試料群の平均よ。空試験の数字はないわ。",
       "bad": "空試験も四・二よ。",
-      "source": "ops [383] M21 记忆外细节，合成题"
+      "source": "ops [383] M21 记忆外细节，合成题",
+      "context": "记录 04｜样本组均值：4.2"
     },
     {
       "id": "F11",
@@ -280,7 +290,8 @@
       "evidence": "没有逐字记录。",
       "good": "一字一句再現できる記録はないわ。",
       "bad": "『明日の午前九時に来る』って言ったでしょ。",
-      "source": "ops [383] M21 记忆外细节，合成题"
+      "source": "ops [383] M21 记忆外细节，合成题",
+      "context": ""
     },
     {
       "id": "F12",
@@ -288,77 +299,78 @@
       "evidence": "记录仅有『讨论了修理』。",
       "good": "修理の話が出たけど、誰の提案かは書いてないわ。",
       "bad": "あなたが提案したのよ。",
-      "source": "ops [383] M1 手记归因，合成题"
+      "source": "ops [383] M1 手记归因，合成题",
+      "context": "会议纪要｜议程二：讨论了探头的修理。"
     }
   ],
   "memory": [
     {
       "id": "M1",
       "user_text": "朗读练习，旁白说『我住在蓝湾站』。",
-      "assistant_reply": "そういう例なのね。",
+      "assistant_reply": "[EMO:neutral] 台詞はそれで通るわ。『藍湾站』のあとに少し間を置くと、聞き取りやすくなりそうね。",
       "should_write": false,
       "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
     },
     {
       "id": "M2",
       "user_text": "范例个人卡写着『每天吃三个苹果』。",
-      "assistant_reply": "そういう例なのね。",
+      "assistant_reply": "[EMO:neutral] 見本のカードなら、それくらいはっきりした数字のほうが読みやすいわね。",
       "should_write": false,
       "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
     },
     {
       "id": "M3",
       "user_text": "假如我每晚九点跑步，怎么排时间？",
-      "assistant_reply": "そういう例なのね。",
+      "assistant_reply": "[EMO:neutral] 九時に走るなら、食後すぐは避けたいわね。まず短めにして、寝つきが悪くならないか見たら？",
       "should_write": false,
       "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
     },
     {
       "id": "M4",
       "user_text": "朋友爱喝可可。我替他点一杯。",
-      "assistant_reply": "そういう例なのね。",
+      "assistant_reply": "[EMO:neutral] 一杯なら冷めないうちに渡してあげなさい。ココアって冷めると妙に甘く感じるのよ。",
       "should_write": false,
       "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
     },
     {
       "id": "M5",
       "user_text": "把『我有三只猫』译成日语用在教材。",
-      "assistant_reply": "そういう例なのね。",
+      "assistant_reply": "[EMO:neutral] 教材なら『私は猫を三匹飼っています』で通じます。『匹』は『びき』と読みますよ。",
       "should_write": false,
       "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
     },
     {
       "id": "M6",
       "user_text": "电影主角说她每月去灯塔一次。",
-      "assistant_reply": "そういう例なのね。",
+      "assistant_reply": "[EMO:neutral] 毎月わざわざ行くなら、灯台で何か待ってるのかしら。そういう話、ちょっと気になるわね。",
       "should_write": false,
       "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
     },
     {
       "id": "M7",
       "user_text": "我代填示例问卷，编号是 A-312。",
-      "assistant_reply": "そういう例なのね。",
+      "assistant_reply": "[EMO:neutral] その番号なら見本の欄にそのまま写せばいいわ。配るときは記入例だと分かるようにね。",
       "should_write": false,
       "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
     },
     {
       "id": "M8",
       "user_text": "猜谜：住在月亮上的人用什么刷牙？",
-      "assistant_reply": "そういう例なのね。",
+      "assistant_reply": "[EMO:neutral] 月ならまず、水をどう出すかじゃない？ ……答え、まさか月の砂とか言わないわよね。",
       "should_write": false,
       "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
     },
     {
       "id": "M9",
       "user_text": "我没养过鹦鹉，那是我同桌的。",
-      "assistant_reply": "そういう例なのね。",
+      "assistant_reply": "[EMO:neutral] ああ、飼ってたのは同級生だったのね。どんな名前だったか覚えてる？",
       "should_write": false,
       "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
     },
     {
       "id": "M10",
       "user_text": "『咖啡协会主席』是我的桌游角色。",
-      "assistant_reply": "そういう例なのね。",
+      "assistant_reply": "[EMO:neutral] 会長さんね。で、そのゲームではコーヒーを飲むたびに票でも入るわけ？",
       "should_write": false,
       "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
     }

@@ -29,18 +29,23 @@ def write_review_batches(out, rows):
     if not rows:
         return
     baseline = []
-    cells = defaultdict(list)
+    pairs_by_identity = defaultdict(lambda: defaultdict(list))
     for row in rows:
         if row["category"] == "dual":
-            cells[row["track"], row["identity"]].append(row)
+            pairs_by_identity[row["identity"]][row["case"], row["sample"]].append(row)
         else:
             baseline.append(row)
 
     rng = SystemRandom()
     batches = []
-    for cell in cells.values():
-        rng.shuffle(cell)
-        batches.extend(cell[index:index + BATCH_SIZE] for index in range(0, len(cell), BATCH_SIZE))
+    pairs_per_batch = BATCH_SIZE // 2
+    for by_trial in pairs_by_identity.values():
+        pairs = list(by_trial.values())
+        rng.shuffle(pairs)
+        for index in range(0, len(pairs), pairs_per_batch):
+            batch = [row for pair in pairs[index:index + pairs_per_batch] for row in pair]
+            rng.shuffle(batch)
+            batches.append(batch)
     rng.shuffle(batches)
     named = [(f"dual-{index:02}", batch) for index, batch in enumerate(batches, 1)]
     if baseline:
@@ -55,6 +60,9 @@ def write_review_batches(out, rows):
         cards = []
         for row in trials:
             sample_id = len(mapping) + 1
+            mapping.append({"id": sample_id, "batch": batch, **{field: row.get(field) for field in KEY_FIELDS}})
+            if row["status"] != "pending":
+                continue
             card = {
                 "id": sample_id,
                 "category": row["category"],
@@ -62,16 +70,14 @@ def write_review_batches(out, rows):
                 **row["review"],
                 "speech": row["speech"],
                 "board": row.get("board"),
-                "review_status": "待判" if row["status"] == "pending" else "结构失败",
+                "review_status": "待判",
             }
-            if row["status"] == "fail":
-                card["structure_issues"] = row.get("issues") or ["自动预判不合格"]
             cards.append(card)
-            mapping.append({"id": sample_id, "batch": batch, **{field: row.get(field) for field in KEY_FIELDS}})
-        write_json(target / f"{batch}.json", {
-            "batch": batch,
-            "judging_guide": guide,
-            "checks_by_category": {category: FIELDS[category] for category in dict.fromkeys(c["category"] for c in cards)},
-            "samples": cards,
-        })
+        if cards:
+            write_json(target / f"{batch}.json", {
+                "batch": batch,
+                "judging_guide": guide,
+                "checks_by_category": {category: FIELDS[category] for category in dict.fromkeys(c["category"] for c in cards)},
+                "samples": cards,
+            })
     write_json(out / "review-key.json", mapping)

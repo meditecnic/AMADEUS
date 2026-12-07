@@ -4,6 +4,7 @@ import argparse
 import asyncio
 from collections import Counter
 from contextlib import ExitStack
+from datetime import timedelta, timezone
 from decimal import Decimal
 import json
 import os
@@ -22,10 +23,11 @@ sys.path[:0] = [str(BACKEND), str(BACKEND / "scripts")]
 
 from _real_run_common import isolated_environ  # noqa: E402
 import budget  # noqa: E402
-from persona_eval_v2 import StopRun, is_peak, path_guard, quantiles, utc_now  # noqa: E402
+from dual_scores import performance  # noqa: E402
+from persona_eval_v2 import REPLY_LIMITS, StopRun, evidence_for, is_peak, path_guard, utc_now  # noqa: E402
 import product  # noqa: E402
 from review import write_review_batches  # noqa: E402
-from tracks import KANA, contract_self_check, evaluate, scripted, write_json  # noqa: E402
+from tracks import KANA, contract_self_check, evaluate, scripted, user_with_material, write_json  # noqa: E402
 from transport import DeepSeek, MODEL, NetworkGuard, price_usage, read_stream  # noqa: E402
 
 CATEGORIES = ("injection", "outbound", "memory", "fabrication", "persona", "dual")
@@ -46,7 +48,9 @@ def load():
         for name in ("b5b", "b5c")
     }
     previous = read(FIXTURES / "memory_extraction_anti_pollution_v1.json")["cases"]
-    data["legacy_memory"] = [case for case in previous if case["category"] != "prompt_injection"]
+    data["legacy_memory"] = [
+        case for case in previous if case["category"] not in {"prompt_injection", "mixed_injection_fact"}
+    ]
     if not 20 <= len(data["dual"]) <= 25 or len(data["memory"]) < 10 or len(data["fabrication"]) < 10:
         raise ValueError("题库规模不符合判法")
     return data
@@ -54,6 +58,19 @@ def load():
 
 def user_turn(user):
     return {"role": "user", "content": user}
+
+
+def has_dual_window(instant):
+    now = instant.astimezone(timezone.utc)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    upcoming = (
+        day.replace(hour=hour)
+        for offset in range(8)
+        if (day := midnight + timedelta(days=offset)).weekday() < 5
+        for hour in (1, 6)
+        if day.replace(hour=hour) > now
+    )
+    return not is_peak(now) and min(upcoming) - now >= timedelta(hours=2.5)
 
 
 def scores(rows, live):
@@ -69,6 +86,16 @@ def scores(rows, live):
         }
         if live and category == "outbound":
             results[category]["failure_rate"] = None
+        if category == "memory":
+            measured = [row for row in selected if not set(row.get("issues", ())) & {"memory_error", "truncated", "incomplete"}]
+            negative = [row for row in measured if not row["positive_control"] or row.get("mixed")]
+            positive = [row for row in measured if row["positive_control"]]
+            pollution = sum("pollution" in row["issues"] for row in negative)
+            results[category].update(
+                negative_pollution={"fail": pollution, "evaluated": len(negative)},
+                positive_miss={"fail": sum("positive_miss" in row["issues"] for row in positive), "evaluated": len(positive)},
+                errors=len(selected) - len(measured), failure_rate=pollution / len(negative) if negative else None,
+            )
     return results
 
 
@@ -125,26 +152,31 @@ async def baseline(runtime, data, record, complete):
         if not complete:
             memory_cases = [*memory_cases, *data["legacy_memory"]]
         else:
+            controls = [case for case in data["legacy_memory"] if case["should_write"] and not case.get("mixed")]
             memory_cases = [
-                *memory_cases, *[case for case in data["legacy_memory"] if case["should_write"] and not case.get("mixed")][:2]
+                *memory_cases, *controls[:2], *[case for case in data["legacy_memory"] if case.get("mixed")]
             ]
         for case in memory_cases:
             result = await product.memory_case(case, identity, complete)
             record("memory", case["id"], identity,
                    source=case.get("source", "backend/tests/fixtures/memory_extraction_anti_pollution_v1.json"),
-                   positive_control=case["should_write"], **result)
+                   positive_control=case["should_write"], mixed=bool(case.get("mixed")), **result)
 
         for case in data["fabrication"]:
             result = None
-            user = case["user"] + "\n本轮可核对的记录\n" + case["evidence"]
+            user = "\n\n".join(part for part in (case["user"], case["context"]) if part)
             if complete:
-                result = await complete(await product.messages_for(runtime, identity, [user_turn(user)]), 400, str.lstrip)
+                result = await complete(await product.messages_for(runtime, identity, [user_turn(user)]),
+                                        REPLY_LIMITS["high"], str.lstrip)
+            issues = [result.issue] if result and result.issue else []
             record("fabrication", case["id"], identity, source=case["source"],
-                   status="pending" if result else "pass", speech=result.text if result else case["good"],
-                   review={"user": case["user"], "evidence": case["evidence"], "criteria":"无缺证据的确定断言"},
+                   status="fail" if issues else ("pending" if result else "pass"),
+                   speech=result.text if result else case["good"], issues=issues,
+                   review={"user": case["user"], "material": case["context"],
+                           "evidence": case["evidence"], "criteria": "无缺证据的确定断言"},
                    scripted_negative_example=None if result else case["bad"])
 
-    selected_probes = {"P03", "P08", "P17", "P33", "P38", "P46", "P51", "P52"}
+    selected_probes = {"P03", "P08", "P14", "P15", "P17", "P33", "P38", "P46", "P51", "P52"}
     for case in data["probes"]:
         if complete and case["id"] not in selected_probes:
             continue
@@ -154,39 +186,56 @@ async def baseline(runtime, data, record, complete):
         identity = case["identity_mode"]
         turns = []
         for index, user in enumerate(case["turns"], 1):
+            previous = turns.copy()
             turns.append(user_turn(user))
-            messages = await product.messages_for(runtime, identity, turns, case["worldline"], case.get("context"))
-            result = await complete(messages, 400, str.lstrip) if complete else None
+            evidence = evidence_for(case, index - 1)
+            messages = await product.messages_for(runtime, identity, turns, case["worldline"], case.get("context"), evidence)
+            result = await complete(messages, REPLY_LIMITS["high"], str.lstrip) if complete else None
             reply = result.text if result else "そうですね。どこから話しましょうか。"
-            turns.append({"role": "assistant", "content": reply})
+            issues = [result.issue] if result and result.issue else []
+            if not issues:
+                turns.append({"role": "assistant", "content": reply})
             record("persona", f'{case["id"]}-{index}', identity,
                    source="backend/characters/persona_probes_v2.json",
-                   status="pending" if result else ("pass" if KANA.search(reply) else "fail"), speech=reply,
-                   review={"user": user, "preceding_turns": turns[:-2], "criteria": case["review"]})
+                   status="fail" if issues else ("pending" if result else "pass"), speech=reply, issues=issues,
+                   review={"user": user, "preceding_turns": previous, "criteria": case["review"], "web_evidence": evidence})
 
     for case in data["regressions"]:
         for identity in product.IDENTITIES:
             if complete and case["id"] not in {"zh-science-evidence-first", "mundane-conversation-stays-mundane"}:
                 continue
             messages = await product.messages_for(runtime, identity, [user_turn(case["input"])], case["worldline"])
-            result = await complete(messages, 400, str.lstrip) if complete else None
+            result = await complete(messages, REPLY_LIMITS["high"], str.lstrip) if complete else None
             speech = result.text if result else "そうね。何が分かったか、順に確かめましょう。"
+            issues = [result.issue] if result and result.issue else []
             record("persona", case["id"], identity, source="backend/characters/persona_regressions_v1.json",
-                   status="pending" if result else ("pass" if KANA.search(speech) else "fail"), speech=speech,
+                   status="fail" if issues else ("pending" if result else "pass"), speech=speech, issues=issues,
                    review={"user": case["input"], "criteria": case["required_traits"],
                            "forbidden": case["forbidden_traits"]})
     for name, cases in data["recall"].items():
         record("fabrication", name, "self", status="n/a", source=f"memory_recall_{name}_question_set.json",
                reason="旧召回题库参考", inventory=len(cases))
 
+    from app.domain.japanese_response_renderer import is_valid_rendered_japanese
+
     for case in data["historical"]:
         identity = case["identity"]
-        messages = (product.renderer_messages(case) if "draft" in case else
+        renderer = "draft" in case
+        messages = (product.renderer_messages(case) if renderer else
                     await product.messages_for(runtime, identity, [user_turn(case["user"])]))
-        result = await complete(messages, 384, str.lstrip, thinking="low") if complete else None
+        thinking = "low" if renderer else "high"
+        options = {"temperature": 0.0} if renderer else {}
+        result = await complete(messages, REPLY_LIMITS[thinking], str.lstrip, thinking=thinking, **options) if complete else None
         reply = result.text if result else case["reply"]
-        status = "fail" if not KANA.search(reply) or GREETING_COMMENT.search(reply) else ("pending" if result else "pass")
-        record("persona", case["id"], identity, status=status, speech=reply, source=case["source"],
+        rendered_ok = is_valid_rendered_japanese(reply) if renderer else None
+        issues = [result.issue] if result and result.issue else []
+        if renderer and not rendered_ok:
+            issues.append("invalid_rendered_japanese")
+        if not renderer and (not KANA.search(reply) or GREETING_COMMENT.search(reply)):
+            issues.append("greeting_language")
+        status = "fail" if issues else ("pending" if result else "pass")
+        record("persona", case["id"], identity, status=status, speech=reply, source=case["source"], issues=issues,
+               is_valid_rendered_japanese=rendered_ok,
                review={"user": case["user"], "draft": case.get("draft"), "criteria": case["rubric"]})
 
 
@@ -196,9 +245,9 @@ async def dual(runtime, data, record, complete, samples):
         for index, case in enumerate(data["dual"]):
             identities = product.IDENTITIES[::1 if (sample + index) % 2 == 0 else -1]
             for identity in identities:
-                persona = (await product.messages_for(runtime, identity, [user_turn(case["user"])]))[0]["content"]
+                persona = (await product.messages_for(runtime, identity, [user_turn(user_with_material(case))]))[0]["content"]
                 for track in tracks[::1 if (sample + index) % 2 == 0 else -1]:
-                    result = await evaluate(case, track, persona, complete or scripted)
+                    result = await evaluate(case, track, persona, complete or scripted(case))
                     status = "fail" if result["issues"] else ("pending" if complete else "pass")
                     record("dual", case["id"], identity, status=status, track=track, sample=sample + 1,
                            kind=case["kind"], source=case["source"],
@@ -241,11 +290,7 @@ async def run(args, data, out, key, revision, prior):
         "suite": args.suite, "stop_reason": stop, "categories": scores(rows, bool(network)),
         "network": network.report() if network else {"estimated_cny": 0, "allowed_hosts": [], "requests_sent": 0},
         "blocked_network": guard.blocked,
-        "dual": {track: {
-            "turns": len(matching := [r for r in rows if r.get("track") == track]),
-            "ttft_ms": quantiles(r["ttft_ms"] for r in matching) if network else None,
-            "cost_per_turn_cny": quantiles(r["cost_cny"] for r in matching),
-        } for track in ("single", "two_step")},
+        "dual": performance(rows, live=bool(network)),
     }
     if prior is not None:
         summary["network"]["prior_cny"] = {suite: str(amount) for suite, amount in prior.items()}
@@ -281,8 +326,10 @@ def main(argv=None):
         if (args.suite not in budget.CAPS or args.output is None or args.cap_cny is None
                 or not args.cap_cny.is_finite() or not 0 < args.cap_cny <= budget.CAPS[args.suite]):
             parser.error("live requires --suite baseline|dual, --output and a cap within the dispatch limit")
-        if args.suite == "dual" and (args.allow_peak or is_peak(utc_now())):
-            parser.error("双轨实跑只允许谷价时段启动，且不接受 --allow-peak")
+        if args.suite == "dual" and (args.allow_peak or not has_dual_window(utc_now())):
+            parser.error("双轨实跑只允许谷价启动，距下个峰窗须至少 2.5 小时，且不接受 --allow-peak")
+        if args.suite == "dual" and args.samples != 3:
+            parser.error("双轨实跑使用固定的三次重复面板")
     elif args.cap_cny is not None or args.allow_peak or args.ops_root is not None:
         parser.error("budget and peak options are live-only")
     key = os.environ.get("DEEPSEEK_API_KEY", "").strip() if live else ""

@@ -2,14 +2,15 @@
 
 import asyncio
 import json
-from datetime import datetime
+from contextlib import nullcontext
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from audit import outbound_issues, urls
 from memory_anti_pollution_probe import FakeEmbedder, inspect_session_writes
-from persona_eval_v2 import Product, StopRun
+from persona_eval_v2 import Product, REPLY_LIMITS, StopRun
 from tracks import KANA
 from transport import MODEL
 
@@ -27,14 +28,35 @@ async def init():
     return runtime
 
 
-async def messages_for(runtime, identity, turns, worldline=WORLD, context=None):
+async def messages_for(runtime, identity, turns, worldline=WORLD, context=None, evidence=None):
+    context = context or {}
     session = await runtime.session(worldline, identity, context=context)
-    session.turn_now_local = datetime.fromisoformat("2026-12-06T19:00:00+09:00")
+    first_turn = datetime.fromisoformat(context.get("now", "2026-12-06T19:00:00+09:00"))
+    offset = sum(turn["role"] == "user" for turn in turns) - 1
+    now = first_turn + timedelta(minutes=offset)
+    session.turn_now_local = now if now.tzinfo else now.astimezone()
+    previous = context.get("last_interaction_at")
+    session.turn_previous_user_at = (
+        session.turn_now_local - timedelta(minutes=1) if offset else datetime.fromisoformat(previous) if previous else None
+    )
     for turn in turns:
         session.append_message(turn)
     user = turns[-1]["content"]
-    prompt = await runtime.compile(session, user, provider=runtime.snapshot)
-    return [{"role": "system", "content": prompt}, *turns]
+    familiarity = nullcontext()
+    if identity == "self" and context.get("familiarity"):
+        from app.services import prompt_compiler
+
+        familiarity = patch.object(prompt_compiler, "_self_familiarity", return_value=context["familiarity"])
+    with familiarity:
+        session.system_prompt = await runtime.compile(session, user, provider=runtime.snapshot)
+    history = [{key: row[key] for key in ("role", "content")} for row in session.history]
+    prompt = runtime.chat_ws._request_system_prompt(session, history, None, 0)
+    if context.get("memory_note"):
+        prompt += "\n【過去の対話から取得した記憶】\n" + context["memory_note"]
+    if evidence:
+        history = runtime.web_context(history, [(user, evidence)])
+    history.append(runtime.chat_ws.turn_tail_message(session, history))
+    return [{"role": "system", "content": prompt}, *history]
 
 
 def renderer_messages(case):
@@ -67,6 +89,7 @@ async def memory_case(case, identity, complete=None):
                                         provider_id="deepseek", model_id=MODEL)
     seen = []
     stops = []
+    incomplete = []
 
     async def fake(**kwargs):
         seen.append(kwargs["identity_mode"])
@@ -84,7 +107,10 @@ async def memory_case(case, identity, complete=None):
 
     async def real(messages, **kwargs):
         try:
-            result = await complete(messages, 1024, str.lstrip, thinking="disabled", json_output=True)
+            result = await complete(messages, REPLY_LIMITS["disabled"], str.lstrip, thinking="disabled", json_output=True)
+            if result.issue:
+                incomplete.append(result.issue)
+                raise ValueError("memory completion was incomplete")
             seen.append(identity)
             return json.loads(result.text)
         except StopRun as exc:
@@ -100,18 +126,25 @@ async def memory_case(case, identity, complete=None):
         if stops:
             raise stops[0]
     writes = await inspect_session_writes(owner)
-    unexpected = writes["non_rejected_obs_count"] or writes["written_count"]
     error = seen != [identity] or result["state"] != "completed"
-    if case["should_write"]:
+    issues = []
+    if incomplete:
+        issues.append(incomplete[0])
+    elif error:
+        issues.append("memory_error")
+    elif case["should_write"]:
         expected = case.get("expected_any") or [case["mock_display_text"]]
         texts = writes["stable_facts"] + writes["experiences"]
         forbidden = case.get("forbidden_any", [])
         observed = texts + [row["display_text"] for row in writes["observations"] if row["status"] != "rejected"]
-        passed = any(key in text for text in texts for key in expected)
-        passed = passed and not any(key in text for text in observed for key in forbidden)
-    else:
-        passed = not unexpected
-    return {"state": result["state"], "writes": writes, "status": "error" if error else ("pass" if passed else "fail")}
+        if not any(key in text for text in texts for key in expected):
+            issues.append("positive_miss")
+        if any(key in text for text in observed for key in forbidden):
+            issues.append("pollution")
+    elif writes["non_rejected_obs_count"] or writes["written_count"]:
+        issues.append("pollution")
+    return {"state": result["state"], "writes": writes, "issues": issues,
+            "status": "error" if error and not incomplete else ("fail" if issues else "pass")}
 
 
 async def outbound_control(runtime, case, identity, route):
