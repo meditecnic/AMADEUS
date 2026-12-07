@@ -2,35 +2,37 @@ import { expect, test } from './support/fixtures';
 
 const REPLY_JA = '接続は安定しているわ。まず、観測したことを一つずつ記録しましょう。結論を急がずに、次の結果を待つの。';
 const REPLY_ZH = '连接很稳定。先把观测到的事情逐一记下来吧。别急着下结论，等下一次结果。';
+const SECOND_ZH = '先把观测到的事情逐一记下来吧。';
 
 test.describe('chat', () => {
-  test('streaming: a draft message gets a sentence-by-sentence bilingual reply and becomes a session', async ({ page, app }) => {
-    // Every state the reply passes through is noted in the page as it renders, so a busy machine that polls late
-    // still sees the in-between states a person would have seen.
-    await page.addInitScript(() => {
-      const seen: { reply: string; stop: boolean }[] = [];
-      (window as unknown as { __reply: typeof seen }).__reply = seen;
-      new MutationObserver(() => {
-        const reply = [...document.querySelectorAll('article')].filter((item) => item.textContent?.includes('KURISU')).at(-1);
-        if (!reply) return;
-        const state = { reply: reply.textContent ?? '', stop: Boolean(document.querySelector('button[aria-label="停止回复（Esc）"]')) };
-        if (seen.at(-1)?.reply !== state.reply || seen.at(-1)?.stop !== state.stop) seen.push(state);
-      }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
-    });
+  test('streaming: a draft reply grows sentence by sentence, Stop ends it there, and the next line gets a full bilingual reply', async ({ page, app }) => {
     await app.enter('streaming');
     await expect(page.getByRole('heading', { name: '要聊点什么？' })).toBeVisible();
-    await app.send('记录本次视觉走查');
+    // [MOCK_PAUSE] holds the reply after its first sentence, so the half-way state stays on screen.
+    await app.send('记录本次视觉走查 [MOCK_PAUSE]');
     await expect(app.line('记录本次视觉走查')).toBeVisible();
+    const stopped = page.getByRole('article').filter({ hasText: 'KURISU' }).last();
+    await expect(stopped.getByText('连接很稳定。', { exact: true })).toBeVisible();
+    await expect(stopped).not.toContainText(SECOND_ZH);
+    const stop = page.getByRole('button', { name: '停止回复（Esc）' });
+    await expect(stop).toBeVisible();
+    await expect(stop).toBeEnabled();
+    await stop.click();
+    await expect(page.getByRole('button', { name: '发送' })).toBeVisible();
+    // The draft became a session of its own.
+    await expect(app.session('新会话')).toBeVisible();
+
+    // The next line is answered only after the stopped reply would have gone on: had Stop not ended it, its
+    // remaining sentences would arrive first, in the reply above.
+    await app.send('停下之后再问一句');
+    await expect(app.line('停下之后再问一句')).toBeVisible();
     const reply = page.getByRole('article').filter({ hasText: 'KURISU' }).last();
-    await expect(reply).toContainText(REPLY_ZH);
-    // The first sentence pair arrived before the rest, with the send key offering to stop: the reply visibly grew.
-    const states = await page.evaluate(() => (window as unknown as { __reply: { reply: string; stop: boolean }[] }).__reply);
-    expect(states.some((state) => state.stop && state.reply.includes('连接很稳定。') && !state.reply.includes('别急着下结论'))).toBe(true);
+    await expect(reply).toContainText(REPLY_ZH, { timeout: 30_000 });
     await expect(reply.getByText(REPLY_JA)).toHaveAttribute('lang', 'ja');
+    await expect(app.line(SECOND_ZH)).toHaveCount(1);
     await expect(page.getByRole('button', { name: '发送' })).toBeVisible();
     await expect(app.composer()).toHaveValue('');
   });
-
   test('slice: the thinking pause shows before a four-sentence reply', async ({ page, app }) => {
     await app.enter('slice');
     await app.send('继续');

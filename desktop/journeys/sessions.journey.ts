@@ -82,8 +82,11 @@ test.describe('session list', () => {
     await expect(app.composer()).toHaveValue('撤回验收');
     await expect(app.line('撤回验收')).toHaveCount(0);
 
+    // Back in the conversation whose reply is still running out of sight, she is said to be replying.
     await app.session('实验记录').click();
+    await expect(page.getByRole('status').filter({ hasText: /^她还在回复。$/ })).toBeVisible();
     await expect(page.getByText(FULL_REPLY, { exact: true })).toHaveCount(1, { timeout: 30_000 });
+    await expect(page.getByRole('status').filter({ hasText: /^她还在回复。$/ })).toHaveCount(0);
     await expect(app.line('后台回复验收')).toHaveCount(1);
 
     await app.send('未读回复验收 [MOCK_SLOW]');

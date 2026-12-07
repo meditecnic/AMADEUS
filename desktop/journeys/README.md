@@ -35,8 +35,8 @@ report as an artifact for 7 days. A manual run of the CI workflow (`workflow_dis
   a flake to fix.
 - A journey that needs a reply still running while it does something else (queue a line, try a rollback)
   sends a line with `[MOCK_SLOW]`: the dev-mock holds that reply 10 s, so a slow machine cannot outrun it.
-- A state that only lasts a moment (a reply half-way through) is noted in the page as it renders, by element
-  role and accessible name, and checked afterwards, so a busy machine that polls late still sees it.
+- A journey that needs a reply half-way through sends a line with `[MOCK_PAUSE]`: the dev-mock holds the reply
+  10 s after its first sentence.
 - Motion and layout are checked in the real browser (`look.journey.ts`): what moves, for how long, on which
   curve, and where things land. Never by reading CSS source.
 - Deliberately slow scenarios (`memory-loading`, `shift-slow`) end once their waiting state is on screen.
@@ -55,5 +55,5 @@ report as an artifact for 7 days. A manual run of the CI workflow (`workflow_dis
 | `rollback.journey.ts` | Rollback, edit-and-resend, busy blocking, stop-before-delete, `pr-104` regression |
 | `memory.journey.ts` | Memory space plate, reading, archive and search, memory marks, every memory scenario |
 | `system.journey.ts` | Worldline shift (success, failure, slow), updates, 05 data, model settings |
-| `look.journey.ts` | Reduced motion (opacity-only, at most 120 ms), motion tiers and curves, worldline accents, fonts, wrapping, toasts, composer row, session list width, login verse by window size |
+| `look.journey.ts` | Reduced motion (opacity-only, at most 120 ms), motion tiers and curves, worldline accents, fonts, wrapping, toasts and their stack, composer row, session list width, login verse by window size |
 | `support/fixtures.ts` | `app` helpers (open a scenario, log in, send, find lines and sessions) and the console guard |

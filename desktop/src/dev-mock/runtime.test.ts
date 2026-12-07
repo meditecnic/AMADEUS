@@ -522,6 +522,23 @@ describe('dev mock protocol v2', () => {
     socket.close();
   });
 
+  it('holds a reply after its first sentence by pauseAfterFirstMs when the line carries the pause trigger', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const frames: Record<string, unknown>[] = [];
+    const socket = mock.connect(url('/ws/chat?session_id=test-session&scenario=streaming'), frame => frames.push(frame));
+    socket.receive({ type: 'auth', worldline: 'steins_gate', conversation_id: 'lab-notes' });
+    socket.receive({ type: 'chat.send', content: 'half way [MOCK_PAUSE]' });
+    const segments = () => frames.filter(frame => frame.type === 'segment.ready').length;
+    vi.advanceTimersByTime(700);
+    expect(segments()).toBe(1);
+    vi.advanceTimersByTime(10_000 + 1100);
+    expect(segments()).toBe(1);
+    vi.advanceTimersByTime(200);
+    expect(segments()).toBe(2);
+    socket.close();
+  });
+
   it('supports C1 session.set_runtime success, failure, and mid-reply semantics plus switch reasoning_effort', () => {
     vi.useFakeTimers();
     const mock = createMockRuntime();

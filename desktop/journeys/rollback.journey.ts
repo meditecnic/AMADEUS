@@ -35,6 +35,11 @@ test.describe('rollback and edit-and-resend', () => {
     page.on('request', (request) => {
       if (request.method() === 'POST' && request.url().includes('/truncate')) truncates.push(request.url());
     });
+    // What the app tells the server over the chat socket, in order.
+    const sent: string[] = [];
+    page.on('websocket', (socket) => socket.on('framesent', ({ payload }) => {
+      try { sent.push(String(JSON.parse(String(payload)).type)); } catch { /* not a JSON frame */ }
+    }));
     await app.enter('rollback');
 
     // A queued line in this conversation blocks rollback locally: nothing is sent and nothing is deleted.
@@ -97,12 +102,23 @@ test.describe('rollback and edit-and-resend', () => {
     const edit = dialog.getByRole('textbox', { name: '修改要重发的消息' });
     await expect(edit).toHaveValue('第二轮：这条稍后会被改写。');
     await edit.fill('改写后的第二轮问题');
+    const reloaded = page.waitForResponse((response) => response.request().method() === 'GET'
+      && response.url().includes('/api/conversations/rollback-main/messages') && response.ok());
     await dialog.getByRole('button', { name: '截断并重发' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(app.line('第二轮：这条稍后会被改写。')).toHaveCount(0);
     await expect(app.line('改写后的第二轮问题')).toBeVisible();
     await expect(transcript.last()).toContainText(LAST_REPLY);
     await expect(app.composer()).toHaveValue('');
+    await expect(transcript).toHaveCount(4);
+    // The resent conversation is read back from the server, and reopening it shows the same.
+    await reloaded;
+    await app.session('回滚忙态验证').click();
+    await expect(app.line('忙态第一轮：保持不动。')).toBeVisible();
+    await app.session('回滚旅程主会话').click();
+    await expect(app.line('改写后的第二轮问题')).toBeVisible();
+    await expect(app.line('第二轮：这条稍后会被改写。')).toHaveCount(0);
+    await expect(transcript.last()).toContainText(LAST_REPLY);
     await expect(transcript).toHaveCount(4);
 
     // When the resend itself fails, the edited text waits in the composer.
@@ -124,7 +140,10 @@ test.describe('rollback and edit-and-resend', () => {
     const presence = page.getByRole('status').filter({ hasText: /^(说话中|聆听中)$/ });
     await expect(presence).toHaveText('说话中');
     let checkedBeforeDelete = false;
+    let sentBeforeConfirm = 0;
     await page.route('**/api/conversations/rollback-busy/truncate*', async (route: Route) => {
+      // The server is told to stop the voice before it is asked to delete.
+      expect(sent.slice(sentBeforeConfirm)).toContain('voice.stop');
       await expect(replay).toHaveCount(0, { timeout: 2000 });
       await expect(presence).toHaveText('聆听中', { timeout: 2000 });
       await expect(app.line('忙态第二轮：忙时不能被删。')).toBeVisible();
@@ -134,6 +153,7 @@ test.describe('rollback and edit-and-resend', () => {
     await messageAction(page, '最初的前提原样保留。', '回到这里…');
     dialog = page.getByRole('alertdialog', { name: '回到这一轮？' });
     await expect(replay).toBeVisible();
+    sentBeforeConfirm = sent.length;
     await dialog.getByRole('button', { name: '确认回到这里' }).click();
     await expect(dialog).toHaveCount(0);
     expect(checkedBeforeDelete).toBe(true);

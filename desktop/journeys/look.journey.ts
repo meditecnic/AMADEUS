@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import type { Locator, Page, Route } from '@playwright/test';
 import { expect, test } from './support/fixtures';
 
 type Motion = { kind: 'animation' | 'transition'; name: string; props: string[]; duration: number; easing: string; text: string };
@@ -212,11 +212,73 @@ test.describe('look and motion in the real browser', () => {
     });
 
     test('a toast is at least as wide as a sentence', async ({ page, app, console }) => {
+      const toast = await failedSwitch(page, app, console);
+      await expect(toast).toHaveCount(1);
+      // Only the width is the known defect: the sentence must be there once, visible and measurable first.
+      const sentence = toast.getByText('没能打开这段对话，请稍后重试。', { exact: true });
+      await expect(sentence).toHaveCount(1);
+      await expect(sentence).toBeVisible();
+      const measured = await sentence.boundingBox();
+      expect(measured).not.toBeNull();
+      expect(measured!.width).toBeGreaterThan(0);
       // Known defect this journey found: the toast column is 300 px, but the toast shrinks to about 240 px and breaks
       // its one sentence over two lines. Remove this line once the layout is fixed.
       test.fail(true, 'toast wraps a one-line sentence at 1240×1008');
-      const toast = await failedSwitch(page, app, console);
-      expect((await box(toast.getByText('没能打开这段对话，请稍后重试。'))).height).toBeLessThan(30);
+      expect(measured!.height).toBeLessThan(30);
+    });
+  });
+
+  // Low enough that four notices outgrow the room above the composer.
+  test.describe('at 1440×420', () => {
+    test.use({ viewport: { width: 1440, height: 420 } });
+
+    test('four notices at once stack above the composer, and the stack scrolls past that', async ({ page, app, console }) => {
+      console.allow(/status of 500/, /Conversation switch failed/, /Conversation creation failed/, /pin/i);
+      const fail = (route: Route) => route.fulfill({ status: 500, json: { detail: { code: 'mock_failure' } } });
+      await app.enter('shift-failure');
+      const sidebar = page.getByRole('navigation', { name: '会话' });
+
+      // A refused worldline shift.
+      await page.getByRole('button', { name: /^世界线 STEINS;GATE/ }).click();
+      await page.getByRole('button', { name: '跃迁至 β' }).click();
+      const shift = page.getByRole('status').filter({ hasText: '世界线切换失败，已留在原来的世界线。' });
+      await expect(shift).toBeVisible();
+      await expect(app.session('实验记录')).toBeVisible();
+      // A conversation that cannot be created.
+      await page.route((url) => url.pathname === '/api/conversations', (route) => (route.request().method() === 'POST' ? fail(route) : route.fallback()));
+      await sidebar.getByRole('button', { name: '新建会话' }).click();
+      const create = page.getByRole('alert').filter({ hasText: '没能新建对话，请稍后再试。' });
+      await expect(create).toBeVisible();
+      // A conversation that cannot be opened.
+      await page.route('**/api/conversations/lab-notes/messages*', fail);
+      await app.session('实验记录').click();
+      const open = page.getByRole('status').filter({ hasText: '没能打开这段对话，请稍后重试。' });
+      await expect(open).toBeVisible();
+      // A pin that does not hold.
+      await page.route((url) => url.pathname === '/api/conversations/lab-notes', (route) => (route.request().method() === 'PATCH' ? fail(route) : route.fallback()));
+      await sidebar.getByRole('button', { name: '会话操作 实验记录' }).click();
+      await page.getByRole('menuitem', { name: '置顶 实验记录' }).click();
+      const pin = page.getByRole('alert').filter({ hasText: '置顶「实验记录」失败，已恢复原状态，请稍后重试。' });
+      await expect(pin).toBeVisible();
+      await expect(shift).toBeVisible();
+      await expect(create).toBeVisible();
+      await expect(open).toBeVisible();
+
+      const composerTop = (await box(app.composer())).y;
+      const notices = [shift, open, create, pin];
+      // The newest notice is below the stack's bottom edge: cut off, not laid over the composer.
+      await expect(shift).toBeInViewport({ ratio: 1 });
+      await expect(pin).not.toBeInViewport({ ratio: 1 });
+      for (const notice of notices) {
+        const b = await box(notice);
+        if (b.y + b.height > composerTop) await expect(notice).not.toBeInViewport({ ratio: 1 });
+      }
+      // Scrolling the stack brings it up, still above the composer.
+      await shift.hover();
+      await page.mouse.wheel(0, 600);
+      await expect(pin).toBeInViewport({ ratio: 1 });
+      const last = await box(pin);
+      expect(last.y + last.height).toBeLessThanOrEqual(composerTop);
     });
   });
 

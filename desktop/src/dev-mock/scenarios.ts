@@ -46,6 +46,10 @@ export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' 
    * running while a journey switches sessions or queues another line, however slow the machine. */
   slowReplyTrigger?: string;
   slowReplyMs?: number;
+  /** A line containing this holds its reply after the first sentence by `pauseAfterFirstMs`, so a half-way reply
+   * stays on screen long enough to read it and stop it. */
+  pauseAfterFirstTrigger?: string;
+  pauseAfterFirstMs?: number;
   replayDurationSec?: number;
   authError: string | null;
   /** The data routes' state: backups, a corrupt store, a failed restore. */
