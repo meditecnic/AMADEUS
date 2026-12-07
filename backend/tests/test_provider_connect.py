@@ -1,5 +1,7 @@
-from unittest.mock import AsyncMock
+from dataclasses import replace
+from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 
 from app import db
@@ -9,13 +11,41 @@ from app.services.model_catalog import model_catalog
 from app.services.provider_adapters import OpenAICompatibleAdapter, ProviderRequestError
 
 
+class TrackingCredentialStore(InMemoryCredentialStore):
+    def __init__(self) -> None:
+        super().__init__()
+        self.keys: set[str] = set()
+
+    def set(self, provider_id: str, secret: str) -> None:
+        super().set(provider_id, secret)
+        self.keys.add(provider_id)
+
+    def delete(self, provider_id: str) -> None:
+        super().delete(provider_id)
+        self.keys.discard(provider_id)
+
+
+def disable_custom_discovery(monkeypatch) -> None:
+    original_snapshot = providers.provider_registry.snapshot
+
+    def snapshot(provider_id, model_id=None, *, allow_unavailable=False):
+        snap = original_snapshot(provider_id, model_id, allow_unavailable=allow_unavailable)
+        if provider_id.startswith("custom:"):
+            return replace(snap, capabilities=replace(snap.capabilities, model_discovery=False))
+        return snap
+
+    monkeypatch.setattr(providers.provider_registry, "snapshot", snapshot)
+
+
 @pytest.fixture
 def connect(app_client, monkeypatch):
-    store = InMemoryCredentialStore()
+    store = TrackingCredentialStore()
     monkeypatch.setattr(providers, "credential_store", store)
     monkeypatch.setattr(OpenAICompatibleAdapter, "list_models", AsyncMock(return_value=["chosen", "other"]))
+
     async def stream(*args, **kwargs):
         yield {"content": "OK"}
+
     monkeypatch.setattr(OpenAICompatibleAdapter, "get_chat_stream", stream)
     yield app_client, store
     model_catalog.clear_discovery()
@@ -45,19 +75,18 @@ def test_two_phase_connect_reuses_key_and_admits_only_after_check(connect):
     assert submit(client).json()["provider_id"] == no_label.json()["provider_id"]
 
 
-@pytest.mark.parametrize("prefix", ["", "/v1"])
-def test_connect_accepts_full_chat_completion_address(connect, prefix):
+def test_connect_accepts_full_chat_completion_address(connect):
     client, _ = connect
-    base = f"https://connect.invalid{prefix}"
-    response = submit(client, base_url=f" {base}/CHAT/Completions/ ")
-    assert response.status_code == 200, response.text
-    row = client.portal.call(db.get_provider_configuration, response.json()["provider_id"])
-    assert row["base_url"] == base
+    for prefix in ("", "/v1"):
+        base = f"https://connect.invalid{prefix}"
+        response = submit(client, base_url=f" {base}/CHAT/Completions/ ")
+        assert response.status_code == 200, response.text
+        row = client.portal.call(db.get_provider_configuration, response.json()["provider_id"])
+        assert row["base_url"] == base
 
 
-@pytest.mark.parametrize("step", ["save", "list", "check"])
 @pytest.mark.parametrize("reuse", [False, True])
-def test_each_connect_failure_restores_durable_runtime_and_key(connect, monkeypatch, step, reuse):
+def test_each_connect_failure_restores_durable_runtime_and_key(connect, monkeypatch, reuse):
     client, store = connect
     if reuse:
         profile_id = submit(client, api_key="original").json()["provider_id"]
@@ -65,38 +94,52 @@ def test_each_connect_failure_restores_durable_runtime_and_key(connect, monkeypa
         old_adapter = providers.provider_registry.snapshot(profile_id, allow_unavailable=True).adapter
     else:
         before_ids = {row["provider_id"] for row in client.portal.call(db.list_provider_configurations)}
-    if step == "save":
-        original = store.set
-        def fail_after_write(provider, value):
-            original(provider, value)
-            if value == "replacement":
-                raise RuntimeError("private detail")
-        monkeypatch.setattr(store, "set", fail_after_write)
-    elif step == "list":
-        monkeypatch.setattr(OpenAICompatibleAdapter, "list_models", AsyncMock(side_effect=ProviderRequestError("custom", 429)))
-    else:
-        async def fail(*args, **kwargs):
-            raise ProviderRequestError("custom", 402)
-            yield
-        monkeypatch.setattr(OpenAICompatibleAdapter, "get_chat_stream", fail)
-    response = submit(client, api_key="replacement", model_id="chosen")
-    assert response.json()["detail"]["step"] == step
-    assert response.status_code == {"save": 502, "list": 429, "check": 402}[step]
-    assert "private detail" not in response.text
-    if reuse:
-        assert client.portal.call(db.get_provider_configuration, profile_id) == before
-        assert store.get(profile_id) == "original"
-        assert providers.provider_registry.snapshot(profile_id, allow_unavailable=True).adapter is old_adapter
-    else:
-        assert {row["provider_id"] for row in client.portal.call(db.list_provider_configurations)} == before_ids
-        assert not store._values
+
+    for step in ("save", "list", "check"):
+        with monkeypatch.context() as m:
+            if step == "save":
+                original = store.set
+
+                def fail_after_write(provider, value):
+                    original(provider, value)
+                    if value == "replacement":
+                        raise RuntimeError("private detail")
+
+                m.setattr(store, "set", fail_after_write)
+            elif step == "list":
+                m.setattr(
+                    OpenAICompatibleAdapter,
+                    "list_models",
+                    AsyncMock(side_effect=ProviderRequestError("custom", 429)),
+                )
+            else:
+                async def fail(*args, **kwargs):
+                    raise ProviderRequestError("custom", 402)
+                    yield
+
+                m.setattr(OpenAICompatibleAdapter, "get_chat_stream", fail)
+            response = submit(client, api_key="replacement", model_id="chosen")
+        assert response.json()["detail"]["step"] == step
+        assert response.status_code == {"save": 502, "list": 429, "check": 402}[step]
+        assert "private detail" not in response.text
+        if reuse:
+            assert client.portal.call(db.get_provider_configuration, profile_id) == before
+            assert store.get(profile_id) == "original"
+            assert providers.provider_registry.snapshot(profile_id, allow_unavailable=True).adapter is old_adapter
+        else:
+            assert {row["provider_id"] for row in client.portal.call(db.list_provider_configurations)} == before_ids
+            assert not store.keys
 
 
 def test_second_check_failure_keeps_pending_profile_and_key(connect, monkeypatch):
     client, store = connect
     profile_id = submit(client, api_key="original").json()["provider_id"]
     before = client.portal.call(db.get_provider_configuration, profile_id)
-    monkeypatch.setattr(providers, "check_selected_model_chat", AsyncMock(side_effect=providers.HTTPException(401, detail={"code": "credential_rejected"})))
+    monkeypatch.setattr(
+        providers,
+        "check_selected_model_chat",
+        AsyncMock(side_effect=providers.HTTPException(401, detail={"code": "credential_rejected"})),
+    )
     response = submit(client, model_id="chosen")
     assert response.status_code == 401
     assert response.json()["detail"]["step"] == "check"
@@ -134,19 +177,25 @@ def test_first_builtin_connect_uses_the_default_model(connect, monkeypatch):
     assert conversation.json()["model_id"] == model
 
 
-@pytest.mark.parametrize("provider_id", ["deepseek", "glm", "openai", "gemini"])
-def test_builtin_connect_uses_same_steps(connect, monkeypatch, provider_id):
-    client, store = connect
-    adapter = providers.provider_registry.snapshot(provider_id, allow_unavailable=True).adapter
-    model = next(d.default_model for d in providers.provider_registry.list_definitions() if d.id == provider_id)
-    monkeypatch.setattr(type(adapter), "list_models", AsyncMock(return_value=[model]))
-    async def stream(*args, **kwargs):
-        yield {"content": "OK"}
-    monkeypatch.setattr(type(adapter), "get_chat_stream", stream)
-    response = client.post("/api/providers/connect", json={"provider_id": provider_id, "model_id": model, "api_key": "fake"})
-    assert response.status_code == 200
-    assert response.json()["provider_id"] == provider_id
-    assert response.json()["check"]["ok"] is True
+def test_builtin_connect_uses_same_steps(connect, monkeypatch):
+    client, _ = connect
+    for provider_id in ("deepseek", "glm", "openai", "gemini"):
+        adapter = providers.provider_registry.snapshot(provider_id, allow_unavailable=True).adapter
+        model = next(d.default_model for d in providers.provider_registry.list_definitions() if d.id == provider_id)
+        with monkeypatch.context() as m:
+            m.setattr(type(adapter), "list_models", AsyncMock(return_value=[model]))
+
+            async def stream(*args, **kwargs):
+                yield {"content": "OK"}
+
+            m.setattr(type(adapter), "get_chat_stream", stream)
+            response = client.post(
+                "/api/providers/connect",
+                json={"provider_id": provider_id, "model_id": model, "api_key": "fake"},
+            )
+        assert response.status_code == 200
+        assert response.json()["provider_id"] == provider_id
+        assert response.json()["check"]["ok"] is True
 
 
 def test_missing_catalog_does_not_take_over_a_labelled_profile(connect):
@@ -158,31 +207,38 @@ def test_missing_catalog_does_not_take_over_a_labelled_profile(connect):
 
 
 @pytest.mark.parametrize("reuse", [False, True])
-@pytest.mark.parametrize("failure", ["durable_write", "registration"])
-def test_save_failure_after_partial_configuration_is_compensated(connect, monkeypatch, reuse, failure):
+def test_save_failure_after_partial_configuration_is_compensated(connect, monkeypatch, reuse):
     client, store = connect
     if reuse:
         provider_id = submit(client, api_key="original").json()["provider_id"]
         before = client.portal.call(db.get_provider_configuration, provider_id)
     else:
         before = client.portal.call(db.list_provider_configurations)
-    if failure == "durable_write":
-        save = providers.save_provider_configuration
-        async def partial(*args, **kwargs):
-            await save(*args, **kwargs)
-            raise RuntimeError("after commit")
-        monkeypatch.setattr(providers, "save_provider_configuration", partial)
-    else:
-        from unittest.mock import Mock
-        monkeypatch.setattr(providers, "configure_custom_provider", Mock(side_effect=RuntimeError("register failed")))
-    response = submit(client, model_id="chosen", api_key="replacement")
-    assert response.status_code == 502 and response.json()["detail"]["step"] == "save"
-    if reuse:
-        assert client.portal.call(db.get_provider_configuration, provider_id) == before
-        assert store.get(provider_id) == "original"
-    else:
-        assert client.portal.call(db.list_provider_configurations) == before
-        assert not store._values
+
+    for failure in ("durable_write", "registration"):
+        with monkeypatch.context() as m:
+            if failure == "durable_write":
+                save = providers.save_provider_configuration
+
+                async def partial(*args, **kwargs):
+                    await save(*args, **kwargs)
+                    raise RuntimeError("after commit")
+
+                m.setattr(providers, "save_provider_configuration", partial)
+            else:
+                m.setattr(
+                    providers,
+                    "configure_custom_provider",
+                    Mock(side_effect=RuntimeError("register failed")),
+                )
+            response = submit(client, model_id="chosen", api_key="replacement")
+        assert response.status_code == 502 and response.json()["detail"]["step"] == "save"
+        if reuse:
+            assert client.portal.call(db.get_provider_configuration, provider_id) == before
+            assert store.get(provider_id) == "original"
+        else:
+            assert client.portal.call(db.list_provider_configurations) == before
+            assert not store.keys
 
 
 @pytest.fixture(params=["deepseek", "custom"])
@@ -207,37 +263,20 @@ def connected_target(connect, monkeypatch, request):
     return client, store, address, profile_id, model, adapter_class, chat_keys
 
 
-@pytest.mark.parametrize("admission", ["admitted", "manual", "pending"])
-def test_reconnect_without_model_preserves_selection_and_admission(connected_target, monkeypatch, admission):
-    client, store, address, profile_id, model, _, _ = connected_target
-    before = client.portal.call(db.get_provider_configuration, profile_id)
-    client.portal.call(db.update_provider_selector_admission, profile_id, admission, before["configuration_version"])
-    chat_check = AsyncMock(side_effect=AssertionError("key-only reconnect must only list models"))
-    monkeypatch.setattr(providers, "check_selected_model_chat", chat_check)
-    response = client.post("/api/providers/connect", json={**address, "api_key": "replacement"})
-    assert response.status_code == 200, response.text
-    assert response.json()["model_id"] == model
-    assert response.json()["check"] == {"ok": False, "code": "not_checked"}
-    after = client.portal.call(db.get_provider_configuration, profile_id)
-    assert after["default_model"] == model and after["selector_admission"] == admission
-    assert store.get(profile_id) == "replacement"
-    chat_check.assert_not_called()
-    assert client.post("/api/conversations", json={
-        "session_id": "reconnect", "provider_id": profile_id,
-    }).status_code == 201
-
-
-def test_rejected_reconnect_restores_key_and_keeps_conversation_callable(connected_target, monkeypatch):
+def test_reconnect_and_rejected_reconnect_preserve_state(connected_target, monkeypatch):
     client, store, address, profile_id, model, adapter_class, chat_keys = connected_target
+
+    # Rejected reconnect restores the working key and keeps conversations callable.
     before = client.portal.call(db.get_provider_configuration, profile_id)
 
-    async def list_models(self, *, api_key):
+    async def reject_list_models(self, *, api_key):
         if api_key == "rejected":
             raise ProviderRequestError(profile_id, 401)
         return [model]
 
-    monkeypatch.setattr(adapter_class, "list_models", list_models)
-    response = client.post("/api/providers/connect", json={**address, "api_key": "rejected"})
+    with monkeypatch.context() as m:
+        m.setattr(adapter_class, "list_models", reject_list_models)
+        response = client.post("/api/providers/connect", json={**address, "api_key": "rejected"})
     assert response.status_code == 401
     assert response.json() == {"detail": {"code": "credential_rejected", "step": "list"}}
     assert client.portal.call(db.get_provider_configuration, profile_id) == before
@@ -248,33 +287,52 @@ def test_rejected_reconnect_restores_key_and_keeps_conversation_callable(connect
     assert client.post(f"/api/providers/{profile_id}/chat-check", json={"model_id": model}).status_code == 200
     assert chat_keys == ["original"]
 
+    # Key-only reconnect without a model preserves selection and every admission state.
+    chat_check = AsyncMock(side_effect=AssertionError("key-only reconnect must only list models"))
+    monkeypatch.setattr(providers, "check_selected_model_chat", chat_check)
+    for admission in ("admitted", "manual", "pending"):
+        before = client.portal.call(db.get_provider_configuration, profile_id)
+        client.portal.call(db.update_provider_selector_admission, profile_id, admission, before["configuration_version"])
+        response = client.post("/api/providers/connect", json={**address, "api_key": f"replacement-{admission}"})
+        assert response.status_code == 200, response.text
+        assert response.json()["model_id"] == model
+        assert response.json()["check"] == {"ok": False, "code": "not_checked"}
+        after = client.portal.call(db.get_provider_configuration, profile_id)
+        assert after["default_model"] == model and after["selector_admission"] == admission
+        assert store.get(profile_id) == f"replacement-{admission}"
+        chat_check.assert_not_called()
+        assert client.post("/api/conversations", json={
+            "session_id": f"reconnect-{admission}", "provider_id": profile_id,
+        }).status_code == 201
 
-@pytest.mark.parametrize("name", ["", "   ", "\t\n"])
-@pytest.mark.parametrize("target", ["deepseek", "custom"])
-def test_connect_rejects_blank_display_name_before_saving(connect, monkeypatch, name, target):
+
+def test_connect_rejects_blank_display_name_before_saving(connect, monkeypatch):
     client, store = connect
     before = client.portal.call(db.list_provider_configurations)
-    discover = AsyncMock(side_effect=AssertionError("blank name must not reach discovery"))
-    monkeypatch.setattr(providers, "_discover_models", discover)
-    address = {"provider_id": target} if target == "deepseek" else {"base_url": "https://connect.invalid/v1"}
-    response = client.post("/api/providers/connect", json={**address, "display_name": name, "api_key": "fake"})
-    assert response.status_code == 422
-    assert response.json() == {"detail": {"code": "invalid_provider_configuration", "step": "save"}}
-    assert client.portal.call(db.list_provider_configurations) == before
-    assert not store._values
-    discover.assert_not_called()
+    cache_get = AsyncMock(side_effect=AssertionError("blank name must not reach discovery"))
+    monkeypatch.setattr(providers.provider_model_cache, "get", cache_get)
+    for target in ("deepseek", "custom"):
+        address = {"provider_id": target} if target == "deepseek" else {"base_url": "https://connect.invalid/v1"}
+        for name in ("", "   ", "\t\n"):
+            response = client.post("/api/providers/connect", json={**address, "display_name": name, "api_key": "fake"})
+            assert response.status_code == 422
+            assert response.json() == {"detail": {"code": "invalid_provider_configuration", "step": "save"}}
+            assert client.portal.call(db.list_provider_configurations) == before
+            assert not store.keys
+            cache_get.assert_not_called()
 
 
 @pytest.mark.parametrize("missing", ["http_404", "unsupported"])
 def test_service_without_a_model_list_still_connects(connect, monkeypatch, missing):
     client, store = connect
     if missing == "http_404":
-        monkeypatch.setattr(OpenAICompatibleAdapter, "list_models",
-                            AsyncMock(side_effect=ProviderRequestError("custom", 404)))
+        monkeypatch.setattr(
+            OpenAICompatibleAdapter,
+            "list_models",
+            AsyncMock(side_effect=ProviderRequestError("custom", 404)),
+        )
     else:
-        async def unsupported(*args, **kwargs):
-            raise providers.HTTPException(400, detail={"code": "model_discovery_unsupported"})
-        monkeypatch.setattr(providers, "_discover_models", unsupported)
+        disable_custom_discovery(monkeypatch)
     first = submit(client, api_key="fake")
     assert first.status_code == 200, first.text
     body = first.json()
@@ -291,8 +349,7 @@ def test_service_without_a_model_list_still_connects(connect, monkeypatch, missi
 
 
 def test_an_unreachable_address_still_fails_the_listing_step(connect, monkeypatch):
-    import httpx
-    client, store = connect
+    client, _ = connect
     monkeypatch.setattr(OpenAICompatibleAdapter, "list_models", AsyncMock(side_effect=httpx.ConnectError("x")))
     response = submit(client, api_key="fake")
     assert response.status_code == 502
@@ -318,34 +375,46 @@ def listless(connect, monkeypatch, request):
     """A service without a model list, already connected with a key that works."""
     client, store = connect
     if request.param == "http_404":
-        monkeypatch.setattr(OpenAICompatibleAdapter, "list_models",
-                            AsyncMock(side_effect=ProviderRequestError("custom", 404)))
+        monkeypatch.setattr(
+            OpenAICompatibleAdapter,
+            "list_models",
+            AsyncMock(side_effect=ProviderRequestError("custom", 404)),
+        )
     else:
-        async def unsupported(*args, **kwargs):
-            raise providers.HTTPException(400, detail={"code": "model_discovery_unsupported"})
-        monkeypatch.setattr(providers, "_discover_models", unsupported)
+        disable_custom_discovery(monkeypatch)
     response = submit(client, api_key="original", model_id="chosen")
     assert response.status_code == 200, response.text
     return client, store, response.json()["provider_id"]
 
 
-def test_no_list_key_only_keeps_the_old_key_when_the_new_one_is_refused(listless, monkeypatch):
+def test_no_list_reconnect_preserves_key_admission_and_checks_when_needed(listless, monkeypatch):
     client, store, profile_id = listless
+
+    # 1. Reconnect with a kept model and no new key does not run chat check.
+    with monkeypatch.context() as m:
+        chat_check = AsyncMock(side_effect=AssertionError("no key was written"))
+        m.setattr(providers, "check_selected_model_chat", chat_check)
+        response = submit(client)
+        assert response.status_code == 200, response.text
+        assert response.json()["check"] == {"ok": False, "code": "not_checked"}
+        assert store.get(profile_id) == "original"
+        chat_check.assert_not_called()
+
+    # 2. Refused new key keeps the old key and durable configuration intact.
     before = client.portal.call(db.get_provider_configuration, profile_id)
-    monkeypatch.setattr(providers, "check_selected_model_chat", AsyncMock(
-        side_effect=providers.HTTPException(401, detail={"code": "credential_rejected"})))
-    response = submit(client, api_key="rejected")
-    assert response.status_code == 401
-    assert response.json() == {"detail": {"code": "credential_rejected", "step": "check"}}
+    with monkeypatch.context() as m:
+        m.setattr(
+            providers,
+            "check_selected_model_chat",
+            AsyncMock(side_effect=providers.HTTPException(401, detail={"code": "credential_rejected"})),
+        )
+        rejected = submit(client, api_key="rejected")
+    assert rejected.status_code == 401
+    assert rejected.json() == {"detail": {"code": "credential_rejected", "step": "check"}}
     assert store.get(profile_id) == "original"
     assert client.portal.call(db.get_provider_configuration, profile_id) == before
 
-
-@pytest.mark.parametrize("admission", ["admitted", "manual", "pending"])
-def test_no_list_key_only_checks_the_kept_model_and_leaves_admission(listless, monkeypatch, admission):
-    client, store, profile_id = listless
-    row = client.portal.call(db.get_provider_configuration, profile_id)
-    client.portal.call(db.update_provider_selector_admission, profile_id, admission, row["configuration_version"])
+    # 3. Accepted new key verifies against the kept model and preserves admission.
     chat_keys = []
 
     async def stream(self, **kwargs):
@@ -353,21 +422,28 @@ def test_no_list_key_only_checks_the_kept_model_and_leaves_admission(listless, m
         yield {"content": "OK"}
 
     monkeypatch.setattr(OpenAICompatibleAdapter, "get_chat_stream", stream)
-    response = submit(client, api_key="replacement")
-    assert response.status_code == 200, response.text
-    body = response.json()
-    assert body["model_id"] == "chosen" and body["models_listed"] is False
-    assert body["check"] == {"ok": True, "code": "ok"}
-    assert chat_keys == [("replacement", "chosen")]
-    assert store.get(profile_id) == "replacement"
-    after = client.portal.call(db.get_provider_configuration, profile_id)
-    assert after["default_model"] == "chosen" and after["selector_admission"] == admission
+    for admission in ("admitted", "manual", "pending"):
+        chat_keys.clear()
+        row = client.portal.call(db.get_provider_configuration, profile_id)
+        client.portal.call(db.update_provider_selector_admission, profile_id, admission, row["configuration_version"])
+        response = submit(client, api_key=f"replacement-{admission}")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["model_id"] == "chosen" and body["models_listed"] is False
+        assert body["check"] == {"ok": True, "code": "ok"}
+        assert chat_keys == [(f"replacement-{admission}", "chosen")]
+        assert store.get(profile_id) == f"replacement-{admission}"
+        after = client.portal.call(db.get_provider_configuration, profile_id)
+        assert after["default_model"] == "chosen" and after["selector_admission"] == admission
 
 
 def test_no_list_reconnect_without_a_key_or_a_kept_model_says_nothing(connect, monkeypatch):
     client, store = connect
-    monkeypatch.setattr(OpenAICompatibleAdapter, "list_models",
-                        AsyncMock(side_effect=ProviderRequestError("custom", 404)))
+    monkeypatch.setattr(
+        OpenAICompatibleAdapter,
+        "list_models",
+        AsyncMock(side_effect=ProviderRequestError("custom", 404)),
+    )
     chat_check = AsyncMock(side_effect=AssertionError("nothing to check"))
     monkeypatch.setattr(providers, "check_selected_model_chat", chat_check)
     # No model was ever chosen: a new key is kept and the model is still to be typed.
@@ -378,24 +454,16 @@ def test_no_list_reconnect_without_a_key_or_a_kept_model_says_nothing(connect, m
     chat_check.assert_not_called()
 
 
-def test_no_list_reconnect_with_a_kept_model_and_no_new_key_is_not_checked(listless, monkeypatch):
-    client, store, profile_id = listless
-    chat_check = AsyncMock(side_effect=AssertionError("no key was written"))
-    monkeypatch.setattr(providers, "check_selected_model_chat", chat_check)
-    response = submit(client)
-    assert response.status_code == 200, response.text
-    assert response.json()["check"] == {"ok": False, "code": "not_checked"}
-    assert store.get(profile_id) == "original"
-    chat_check.assert_not_called()
-
-
 def test_a_failed_connect_gives_an_adopted_profile_its_blank_label_back(connect, monkeypatch):
     client, store = connect
     profile_id = submit(client, api_key="original", model_id="chosen").json()["provider_id"]
     before = client.portal.call(db.get_provider_configuration, profile_id)
     assert before["catalog_id"] is None
-    monkeypatch.setattr(OpenAICompatibleAdapter, "list_models",
-                        AsyncMock(side_effect=ProviderRequestError("custom", 401)))
+    monkeypatch.setattr(
+        OpenAICompatibleAdapter,
+        "list_models",
+        AsyncMock(side_effect=ProviderRequestError("custom", 401)),
+    )
     response = submit(client, api_key="rejected", catalog_id="plan")
     assert response.status_code == 401 and response.json()["detail"]["step"] == "list"
     assert client.portal.call(db.get_provider_configuration, profile_id) == before
@@ -404,8 +472,13 @@ def test_a_failed_connect_gives_an_adopted_profile_its_blank_label_back(connect,
 
 def test_a_label_adopts_the_oldest_of_two_unlabelled_profiles(connect):
     client, store = connect
-    made = [client.post("/api/providers/custom-profiles", json={
-        "display_name": name, "base_url": "https://connect.invalid/v1"}).json()["provider_id"] for name in ("a", "b")]
+    made = [
+        client.post(
+            "/api/providers/custom-profiles",
+            json={"display_name": name, "base_url": "https://connect.invalid/v1"},
+        ).json()["provider_id"]
+        for name in ("a", "b")
+    ]
     rows = {row["provider_id"]: row for row in client.portal.call(db.list_provider_configurations)}
     oldest = min(made, key=lambda provider_id: (rows[provider_id]["created_at_utc"], provider_id))
     other = next(provider_id for provider_id in made if provider_id != oldest)
@@ -448,8 +521,11 @@ def test_connect_by_custom_provider_id_rekeys_and_rolls_back_only_target(connect
     # Failed list_models rolls back only beta_id's key and leaves alpha_id untouched.
     before_beta = client.portal.call(db.get_provider_configuration, beta_id)
     before_alpha = client.portal.call(db.get_provider_configuration, alpha_id)
-    monkeypatch.setattr(OpenAICompatibleAdapter, "list_models",
-                        AsyncMock(side_effect=ProviderRequestError("custom", 401)))
+    monkeypatch.setattr(
+        OpenAICompatibleAdapter,
+        "list_models",
+        AsyncMock(side_effect=ProviderRequestError("custom", 401)),
+    )
     failed = client.post("/api/providers/connect", json={"provider_id": beta_id, "api_key": "rejected"})
     assert failed.status_code == 401
     assert failed.json()["detail"]["step"] == "list"

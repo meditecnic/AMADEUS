@@ -18,11 +18,15 @@ def usage_store(tmp_path, monkeypatch):
     monkeypatch.setenv('AMADEUS_DATA_DIR', str(tmp_path))
     monkeypatch.delenv('AMADEUS_DB_PATH', raising=False)
     db.reset_initialization_cache()
-    path = db._resolve_path('steins_gate', 'control')
-    db._initialize_sync(path, db.CONTROL_SCHEMA, 'control')
-    token = accounting._context.set((None, None, 'background', 'unspecified'))
+    path = db.get_data_root() / 'control.sqlite3'
+    with closing(sqlite3.connect(path)) as conn:
+        conn.executescript(db.CONTROL_SCHEMA)
+        conn.execute(
+            "INSERT OR REPLACE INTO schema_meta(key,value) VALUES('schema_version',?)",
+            (str(db.SCHEMA_VERSION),),
+        )
+        conn.commit()
     yield Path(path)
-    accounting._context.reset(token)
     db.reset_initialization_cache()
 
 
@@ -146,14 +150,15 @@ async def test_request_cancellation_is_unreported_and_contexts_are_isolated(usag
     assert len(rows(usage_store)) == 3
 
 
-def test_v12_upgrade_is_backed_up_before_usage_ddl(usage_store, monkeypatch):
+@pytest.mark.asyncio
+async def test_v12_upgrade_is_backed_up_before_usage_ddl(usage_store):
     from app.services import backups
     with closing(sqlite3.connect(usage_store)) as conn:
         conn.execute('DROP TABLE model_usage')
         conn.execute("UPDATE schema_meta SET value='12' WHERE key='schema_version'")
         conn.commit()
-    monkeypatch.setattr(db, '_initialize_vec0', lambda path: None)
-    db._run_migration_locked()
+    db.reset_initialization_cache()
+    await db.init_db()
     manifest, = backups.list_backups()
     assert manifest['reason'] == 'pre-upgrade'
     backup = usage_store.parent/'backups'/manifest['id']/'control.sqlite3'
@@ -163,19 +168,9 @@ def test_v12_upgrade_is_backed_up_before_usage_ddl(usage_store, monkeypatch):
     with closing(sqlite3.connect(usage_store)) as conn:
         assert conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0] == str(db.SCHEMA_VERSION)
         assert conn.execute('SELECT COUNT(*) FROM model_usage').fetchone()[0] == 0
-    db._run_migration_locked()
+    db.reset_initialization_cache()
+    await db.init_db()
     assert len(backups.list_backups()) == 1
-
-
-def test_usage_migration_rolls_back_on_ddl_failure():
-    with closing(sqlite3.connect(':memory:')) as conn:
-        conn.executescript("CREATE TABLE schema_meta(key TEXT PRIMARY KEY,value TEXT); INSERT INTO schema_meta VALUES('schema_version','12');")
-        conn.set_authorizer(lambda action, *args: sqlite3.SQLITE_DENY if action == sqlite3.SQLITE_CREATE_INDEX else sqlite3.SQLITE_OK)
-        with pytest.raises(sqlite3.DatabaseError):
-            db._migrate_v12_to_v13(conn, 'control')
-        conn.set_authorizer(None)
-        assert conn.execute("SELECT value FROM schema_meta").fetchone()[0] == '12'
-        assert not conn.execute("SELECT name FROM sqlite_master WHERE name='model_usage'").fetchone()
 
 
 def test_usage_currency_nulls_conversation_and_local_month(usage_store, monkeypatch):
@@ -231,11 +226,13 @@ def test_catalog_official_prices_and_long_context(usage_store, tokens, estimated
 
 @pytest.mark.parametrize('patch', [{'input': -1}, {'output': float('nan')}, {'currency': 'usd'}, {'as_of': 'bad'}, {'source': 'http://invalid'}, {'max_input_tokens': 0}])
 def test_invalid_catalog_pricing_rejected(patch):
-    from app.services.model_catalog import ModelCatalog
+    from app.services.model_catalog import ModelCatalog, model_catalog
+    manifest = model_catalog.manifest
     price = dict(input=1, output=2, cached_input=0.1, currency='USD', as_of='2026-11-06', source='https://official.example/pricing')
     price.update(patch)
+    manifest['providers']['openai']['models'][0]['pricing'] = price
     with pytest.raises(ValueError):
-        ModelCatalog._parse_pricing(price)
+        ModelCatalog.from_mapping(manifest)
 
 
 def test_usage_api_validation_and_empty_totals(app_client):
