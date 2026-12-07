@@ -24,13 +24,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-import threading
-import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any
 
 import anyio
+import httpx
 import pytest
 
 from app.domain.segments import AudioErrorCode, SegmentPipeline
@@ -90,127 +88,193 @@ class _SilentTTSStub:
 # Case 1: PR #101 — Mid-stream memory delete must not swallow reply or leak heartbeat
 # ---------------------------------------------------------------------------
 
-def test_pr101_memory_delete_mid_stream_preserves_reply_and_stops_heartbeat(app_client, monkeypatch):
+def test_pr101_memory_delete_mid_stream_preserves_reply_and_stops_heartbeat(monkeypatch):
+    from app.db import init_db, reset_initialization_cache
     from app.routers import chat_ws
 
     owner = "pr101-blackbox"
     fact_id = "fact-pr101-delete-mid-stream"
-    asyncio.run(_seed_active_fact(session_id=owner, fact_id=fact_id))
-
-    created = app_client.post(
-        "/api/conversations",
-        json={"session_id": owner, "worldline": "steins_gate", "identity_mode": "okabe"},
-    )
-    assert created.status_code == 201, created.text
-    conv_id = created.json()["id"]
-
-    stream_entered = threading.Event()
-    allow_finish = threading.Event()
     expected_ja = "心配しなくても、ちゃんと記録は残っているわ。"
+    reset_initialization_cache()
 
-    class _GatedProvider:
-        api_key = ""
-        base_url = "https://api.deepseek.com"
+    async def _run_single_loop() -> None:
+        await init_db()
+        await _seed_active_fact(session_id=owner, fact_id=fact_id)
 
-        async def get_chat_stream(self, active_history, **kwargs):
-            stream_entered.set()
-            await asyncio.to_thread(allow_finish.wait, 10.0)
-            yield {"content": f"[EMO:neutral] {expected_ja}", "tool_calls": None}
+        stream_entered = asyncio.Event()
+        allow_finish = asyncio.Event()
 
-        async def translate_to_zh(self, text, **kwargs):
-            return "不用担心，记录好好留着呢。"
+        class _GatedProvider:
+            api_key = ""
+            base_url = "https://api.deepseek.com"
 
-        async def compress_history(self, history, **kwargs):
-            return ""
+            async def get_chat_stream(self, active_history, **kwargs):
+                stream_entered.set()
+                await asyncio.wait_for(allow_finish.wait(), timeout=15.0)
+                yield {"content": f"[EMO:neutral] {expected_ja}", "tool_calls": None}
 
-    class _FastHeartbeatPipeline(SegmentPipeline):
-        def __init__(self, *args, **kwargs):
-            kwargs["heartbeat_interval"] = 0.05
-            super().__init__(*args, **kwargs)
+            async def translate_to_zh(self, text, **kwargs):
+                return "不用担心，记录好好留着呢。"
 
-    monkeypatch.setattr(chat_ws, "deepseek_service", _GatedProvider())
-    monkeypatch.setattr(chat_ws, "tts_manager", _SilentTTSStub())
-    monkeypatch.setattr(chat_ws, "SegmentPipeline", _FastHeartbeatPipeline)
+            async def compress_history(self, history, **kwargs):
+                return ""
 
-    with app_client.websocket_connect(f"/ws/chat?session_id={owner}", headers=ORIGIN) as ws:
-        ws.send_json(
-            {
-                "type": "auth",
-                "protocol_version": 2,
-                "conversation_mode": "history",
-                "conversation_id": conv_id,
-                "worldline": "steins_gate",
-                "client": "desktop",
-                "enable_tts": False,
+        class _FastHeartbeatPipeline(SegmentPipeline):
+            def __init__(self, *args, **kwargs):
+                kwargs["heartbeat_interval"] = 0.05
+                super().__init__(*args, **kwargs)
+
+        monkeypatch.setattr(chat_ws, "deepseek_service", _GatedProvider())
+        monkeypatch.setattr(chat_ws, "tts_manager", _SilentTTSStub())
+        monkeypatch.setattr(chat_ws, "SegmentPipeline", _FastHeartbeatPipeline)
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://localhost",
+            headers={"host": "localhost", "origin": "http://localhost:1420"},
+        ) as http:
+            created = await http.post(
+                "/api/conversations",
+                json={"session_id": owner, "worldline": "steins_gate", "identity_mode": "okabe"},
+            )
+            assert created.status_code == 201, created.text
+            conv_id = created.json()["id"]
+
+            ws_scope: dict[str, Any] = {
+                "type": "websocket",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "scheme": "ws",
+                "path": "/ws/chat",
+                "raw_path": b"/ws/chat",
+                "query_string": f"session_id={owner}".encode("utf-8"),
+                "root_path": "",
+                "headers": [
+                    (b"host", b"localhost"),
+                    (b"origin", b"http://localhost:1420"),
+                ],
+                "client": ("127.0.0.1", 50101),
+                "server": ("localhost", 80),
+                "subprotocols": [],
             }
-        )
-        assert ws.receive_json()["type"] == "session.ready"
 
-        ws.send_json({"type": "chat.send", "content": "边聊边删记忆测试"})
-        assert stream_entered.wait(timeout=5.0), "LLM stream did not start"
+            inbound: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+            outbound: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
 
-        # Delete an active memory fact while the v2 turn is in flight.
-        delete_resp = app_client.delete(
-            f"/api/memory/facts/{fact_id}",
-            params={
-                "session_id": owner,
-                "worldline": "steins_gate",
-                "identity_mode": "okabe",
-                "expected_version": "1",
-            },
-        )
-        assert delete_resp.status_code == 200, delete_resp.text
-        assert delete_resp.json()["deleted"] is True
+            async def receive() -> dict[str, Any]:
+                return await inbound.get()
 
-        # Release the LLM stream and wait for turn.completed (bounded via worker thread).
-        allow_finish.set()
-        seen_types: list[str] = []
+            async def send(message: dict[str, Any]) -> None:
+                if message.get("type") == "websocket.send" and message.get("text"):
+                    await outbound.put(json.loads(message["text"]))
 
-        def _drain_until_completed() -> None:
-            for _ in range(40):
-                frame = ws.receive_json()
-                seen_types.append(frame["type"])
-                if frame["type"] == "turn.completed":
-                    return
+            async def send_frame(payload: dict[str, Any]) -> None:
+                await inbound.put({"type": "websocket.receive", "text": json.dumps(payload)})
 
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(_drain_until_completed)
+            async def recv_until_deadline(deadline: float) -> dict[str, Any]:
+                remaining = deadline - asyncio.get_running_loop().time()
+                if remaining <= 0:
+                    raise asyncio.TimeoutError
+                return await asyncio.wait_for(outbound.get(), timeout=remaining)
+
+            await inbound.put({"type": "websocket.connect"})
+            ws_task = asyncio.create_task(app(ws_scope, receive, send))
             try:
-                future.result(timeout=5.0)
-            except TimeoutError:
-                pytest.fail(
-                    f"pr-101 regression: turn.completed never arrived after mid-stream memory delete; "
-                    f"frames seen={seen_types}"
+                await send_frame(
+                    {
+                        "type": "auth",
+                        "protocol_version": 2,
+                        "conversation_mode": "history",
+                        "conversation_id": conv_id,
+                        "worldline": "steins_gate",
+                        "client": "desktop",
+                        "enable_tts": False,
+                    }
                 )
+                ready = await recv_until_deadline(asyncio.get_running_loop().time() + 5.0)
+                assert ready["type"] == "session.ready"
 
-        assert "turn.completed" in seen_types
-        assert "segment.ready" in seen_types
+                await send_frame({"type": "chat.send", "content": "边聊边删记忆测试"})
+                await asyncio.wait_for(stream_entered.wait(), timeout=5.0)
 
-        # Heartbeat must have stopped: after sleeping >3x heartbeat_interval,
-        # a synchronous config_update reply must arrive with zero trailing turn.heartbeat frames.
-        time.sleep(0.2)
-        ws.send_json({"type": "config_update", "reasoning_effort": "high"})
-        trailing: list[str] = []
-        for _ in range(10):
-            frame = ws.receive_json()
-            trailing.append(frame["type"])
-            if frame["type"] == "config_applied":
-                break
-        assert "turn.heartbeat" not in trailing, (
-            f"pr-101 regression: leaked turn.heartbeat frames after turn.completed: {trailing}"
-        )
+                # Delete an active memory fact strictly while the v2 turn is gated mid-stream.
+                delete_resp = await http.delete(
+                    f"/api/memory/facts/{fact_id}",
+                    params={
+                        "session_id": owner,
+                        "worldline": "steins_gate",
+                        "identity_mode": "okabe",
+                        "expected_version": "1",
+                    },
+                )
+                assert delete_resp.status_code == 200, delete_resp.text
+                assert delete_resp.json()["deleted"] is True
 
-    # Reply must be persisted in history and every message must carry a positive integer id.
-    hist = app_client.get(
-        f"/api/conversations/{conv_id}/messages",
-        params={"session_id": owner, "worldline": "steins_gate"},
-    )
-    assert hist.status_code == 200
-    rows = hist.json()
-    roles = [row["role"] for row in rows]
-    assert roles == ["user", "assistant"], f"pr-101 regression: reply swallowed, rows={rows}"
-    assert expected_ja in rows[1]["content"]
-    assert all(isinstance(row.get("id"), int) and row["id"] > 0 for row in rows)
+                # Release the LLM stream and drain by wall-clock deadline (cancellable; no fixed frame quota
+                # so legal heartbeats queued during a slow delete never cause false failures).
+                allow_finish.set()
+                seen_types: list[str] = []
+                deadline = asyncio.get_running_loop().time() + 4.0
+                while True:
+                    try:
+                        frame = await recv_until_deadline(deadline)
+                    except asyncio.TimeoutError:
+                        pytest.fail(
+                            f"pr-101 regression: turn.completed never arrived after mid-stream memory delete; "
+                            f"frames seen={seen_types}"
+                        )
+                    seen_types.append(frame["type"])
+                    if frame["type"] == "turn.completed":
+                        break
+
+                assert "turn.completed" in seen_types
+                assert "segment.ready" in seen_types
+
+                # Heartbeat must have stopped: after sleeping >3x heartbeat_interval,
+                # a synchronous config_update reply must arrive with zero trailing turn.heartbeat frames.
+                await asyncio.sleep(0.2)
+                await send_frame({"type": "config_update", "reasoning_effort": "high"})
+                trailing: list[str] = []
+                trail_deadline = asyncio.get_running_loop().time() + 3.0
+                while True:
+                    try:
+                        frame = await recv_until_deadline(trail_deadline)
+                    except asyncio.TimeoutError:
+                        pytest.fail(
+                            f"pr-101 regression: config_applied never arrived after turn.completed; "
+                            f"trailing frames={trailing}"
+                        )
+                    trailing.append(frame["type"])
+                    if frame["type"] == "config_applied":
+                        break
+                assert "turn.heartbeat" not in trailing, (
+                    f"pr-101 regression: leaked turn.heartbeat frames after turn.completed: {trailing}"
+                )
+            finally:
+                allow_finish.set()
+                await inbound.put({"type": "websocket.disconnect", "code": 1000})
+                try:
+                    await asyncio.wait_for(ws_task, timeout=2.0)
+                except (asyncio.TimeoutError, asyncio.CancelledError):
+                    ws_task.cancel()
+                    await asyncio.gather(ws_task, return_exceptions=True)
+
+            # Reply must be persisted in history and every message must carry a positive integer id.
+            hist = await http.get(
+                f"/api/conversations/{conv_id}/messages",
+                params={"session_id": owner, "worldline": "steins_gate"},
+            )
+            assert hist.status_code == 200
+            rows = hist.json()
+            roles = [row["role"] for row in rows]
+            assert roles == ["user", "assistant"], f"pr-101 regression: reply swallowed, rows={rows}"
+            assert expected_ja in rows[1]["content"]
+            assert all(isinstance(row.get("id"), int) and row["id"] > 0 for row in rows)
+
+    try:
+        asyncio.run(_run_single_loop())
+    finally:
+        reset_initialization_cache()
 
 
 # ---------------------------------------------------------------------------
