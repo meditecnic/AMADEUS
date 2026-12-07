@@ -10,15 +10,33 @@ import sys
 from pathlib import Path
 
 _COLLECTED_RE = re.compile(r"(\d+)\s+tests?\s+collected\b")
+_SUBPROCESS_MARKERS = ("subprocess.run", "subprocess.Popen", "create_subprocess")
 _APP_STARTUP_MARKERS = ("app_client", "isolated_client", "TestClient(", "lifespan(")
+_DB_MARKERS = ("init_db", "get_db", "sqlite3.connect", "aiosqlite", "data_startup", "DiagnosticStore", "create_backup")
 
 
-def _uses_app_startup(file_path: str) -> bool:
+def _file_profile(file_path: str, test_count: int) -> tuple[int, int]:
+    """Return (tier, estimated_cost) using static markers only (no hardcoded filenames).
+
+    Tiers (packed heaviest-first so each shard gets an even share of Windows-expensive files):
+    0 = subprocess-spawning tests
+    1 = full FastAPI/lifespan startup tests
+    2 = SQLite/DB or pure unit tests
+    """
     path = Path(file_path)
     if not path.is_file():
-        return False
+        return 2, max(1, test_count)
     source = path.read_text(encoding="utf-8")
-    return any(marker in source for marker in _APP_STARTUP_MARKERS)
+    has_subproc = any(marker in source for marker in _SUBPROCESS_MARKERS)
+    has_app = any(marker in source for marker in _APP_STARTUP_MARKERS)
+    has_db = any(marker in source for marker in _DB_MARKERS)
+    if has_subproc:
+        return 0, 25 + test_count * 12 + (test_count * 4 if has_app else 0)
+    if has_app:
+        return 1, 10 + test_count * 6 + (test_count * 2 if has_db else 0)
+    if has_db:
+        return 2, 5 + test_count * 3
+    return 2, 1 + test_count
 
 
 def _escape(value: str, *, property_value: bool = False) -> str:
@@ -102,19 +120,29 @@ def partition_files(full_nodes: list[str], total: int) -> tuple[list[list[str]],
         file_path = node_id.split("::", 1)[0]
         by_file.setdefault(file_path, []).append(node_id)
 
-    app_files = [fp for fp in by_file if _uses_app_startup(fp)]
-    unit_files = [fp for fp in by_file if not _uses_app_startup(fp)]
+    profiles = {fp: _file_profile(fp, len(nodes)) for fp, nodes in by_file.items()}
+    tiers: tuple[list[str], ...] = (
+        [fp for fp, (tier, _cost) in profiles.items() if tier == 0],
+        [fp for fp, (tier, _cost) in profiles.items() if tier == 1],
+        [fp for fp, (tier, _cost) in profiles.items() if tier == 2],
+    )
 
     shard_files: list[list[str]] = [[] for _ in range(total)]
-    total_loads: list[int] = [0] * total
-    for group in (app_files, unit_files):
-        group_loads = [0] * total
-        for file_path in sorted(group, key=lambda fp: (-len(by_file[fp]), fp)):
-            target = min(range(total), key=lambda idx: (group_loads[idx], total_loads[idx], idx))
+    total_costs: list[int] = [0] * total
+    total_counts: list[int] = [0] * total
+    for group in tiers:
+        tier_costs = [0] * total
+        for file_path in sorted(group, key=lambda fp: (-profiles[fp][1], -len(by_file[fp]), fp)):
+            target = min(
+                range(total),
+                key=lambda idx: (total_costs[idx], tier_costs[idx], total_counts[idx], idx),
+            )
             shard_files[target].append(file_path)
+            cost = profiles[file_path][1]
             count = len(by_file[file_path])
-            group_loads[target] += count
-            total_loads[target] += count
+            tier_costs[target] += cost
+            total_costs[target] += cost
+            total_counts[target] += count
 
     expected_nodes: list[list[str]] = []
     for files in shard_files:

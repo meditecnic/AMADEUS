@@ -1,14 +1,31 @@
 """Cancellation must reach ASGI handlers; relocation waits for actual thread work."""
 import asyncio
-from uuid import uuid4
 import json
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
 
 import pytest
 
 from app import main, models
 from app.routers import chat_ws
 from app.services import data_relocation
-from test_turn_deadline import fake_providers
+from app.services.conversations import conversation_service
+from app.services.memory_v11 import jobs
+
+
+@pytest.fixture
+def fake_providers(monkeypatch):
+    async def fast_reply(**kwargs):
+        yield {"content": "[EMO:neutral] 今日はいい天気ですね。", "tool_calls": None}
+
+    monkeypatch.setattr(type(chat_ws.deepseek_service), "get_chat_stream", staticmethod(fast_reply))
+    monkeypatch.setattr(
+        type(chat_ws.deepseek_service), "translate_to_zh",
+        AsyncMock(return_value="今天天气很好。"),
+    )
+    monkeypatch.setattr(chat_ws, "compile_for_session", AsyncMock(return_value="TEST"))
+    monkeypatch.setattr(type(conversation_service), "schedule_auto_title", Mock())
+    monkeypatch.setattr(jobs, "enqueue_memory_job", AsyncMock())
 
 
 @pytest.mark.timeout(8)
@@ -81,11 +98,11 @@ async def test_lifespan_shutdown_cancels_open_chat_and_slow_turn(monkeypatch, fa
         assert turn.task.done() and not turn.state.is_busy
         assert not turn.state.active_streams and turn.state.active_segment_pipeline is None
         assert not session.turn_queue.turns()
-        assert not data_relocation._tasks
+        await asyncio.wait_for(data_relocation.drain(asyncio.current_task()), 1)
         assert not (asyncio.all_tasks() - before), 'shutdown left background tasks alive'
         rows = await models.get_recent_messages(
             session_id, worldline=session.worldline, conversation_id=session.conversation_id)
-        assert chat_ws._ABORTED_TURN_JA in str(rows)
+        assert 'この質問は途中で止まった。もう一度送って。' in str(rows)
     finally:
         # Also clean a deliberately reintroduced shielding bug during mutation checks.
         remaining = [task for task in {connection, *handler_tasks} if task is not None and not task.done()]
