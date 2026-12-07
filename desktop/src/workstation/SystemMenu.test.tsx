@@ -204,30 +204,6 @@ describe('SoundChannel (B01 / C25 positive polarity)', () => {
   });
 });
 
-function extractReducedMotionRules(css: string): string {
-  const marker = '@media (prefers-reduced-motion: reduce)';
-  const chunks: string[] = [];
-  let pos = 0;
-  while (true) {
-    const start = css.indexOf(marker, pos);
-    if (start === -1) break;
-    const openBrace = css.indexOf('{', start + marker.length);
-    if (openBrace === -1) break;
-    let depth = 1;
-    let i = openBrace + 1;
-    while (i < css.length && depth > 0) {
-      if (css[i] === '{') depth += 1;
-      else if (css[i] === '}') depth -= 1;
-      i += 1;
-    }
-    // jsdom drops an entire comma-separated selector list if any branch contains a pseudo-element.
-    // Stripping `::before`/`::after` branches preserves the exact element-matching selector (`.ws2 *:not([data-reduced-fade])`).
-    chunks.push(css.slice(openBrace + 1, i - 1).replace(/,\s*[^,{]*::(?:before|after)/g, ''));
-    pos = i;
-  }
-  return chunks.join('\n');
-}
-
 describe('UsagePanel keep-alive invalidation (rework 1 #1)', () => {
   it('drops stale conversation usage and falls back to month without 422 when conversationId clears after a shift', async () => {
     const requestedUrls: string[] = [];
@@ -359,6 +335,125 @@ describe('UsagePanel keep-alive invalidation (rework 1 #1)', () => {
   });
 });
 
+describe('SystemMenu closed-state inert boundary and data-page fold toggles', () => {
+  it('toggles passcode, location, and asset-pack folds and marks the closed menu aria-hidden and inert', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/state') return json(200, { passcode_set: false });
+      if (url === '/api/data/status') return json(200, { status: 'ok', detail: null, backups: [] });
+      if (url === '/api/data/location') {
+        return json(200, {
+          path: '/Users/okabe/.amadeus',
+          default_path: '/Users/okabe/.amadeus',
+          source: 'default',
+          movable: true,
+          previous_path: null,
+          previous_exists: false,
+        });
+      }
+      if (url === '/api/data/disk') return json(200, { categories: {}, total_bytes: 0 });
+      if (url === '/api/data/asset-pack') {
+        return json(200, {
+          installed: false,
+          complete: false,
+          movable: true,
+          path: '/tmp/amadeus-data/asset-pack',
+          source: 'data_dir',
+          name: null,
+          version: null,
+          size_bytes: 0,
+          required_count: 34,
+          present_count: 0,
+          missing_files: [],
+        });
+      }
+      return json(200, {});
+    }));
+
+    const { container, rerender } = render(
+      <div className="ws2" data-wl="sg">
+        <SystemMenu open={true} section="data" onSection={vi.fn()} onClose={vi.fn()}>
+          <DataPanel />
+          <AssetPackGroup />
+        </SystemMenu>
+      </div>,
+    );
+
+    const passcodeBtn = await screen.findByRole('button', { name: '设口令' });
+    const passcodeFold = document.getElementById(passcodeBtn.getAttribute('aria-controls')!)!;
+    expect(passcodeFold).toHaveAttribute('aria-hidden', 'true');
+    expect(passcodeFold).toHaveAttribute('inert');
+    fireEvent.click(passcodeBtn);
+    expect(passcodeFold).toHaveAttribute('aria-hidden', 'false');
+    expect(passcodeFold).not.toHaveAttribute('inert');
+    fireEvent.click(within(passcodeFold).getByRole('button', { name: '取消' }));
+    expect(passcodeFold).toHaveAttribute('aria-hidden', 'true');
+    expect(passcodeFold).toHaveAttribute('inert');
+
+    const moveBtn = await screen.findByRole('button', { name: '更改位置' });
+    const moveFold = document.getElementById(moveBtn.getAttribute('aria-controls')!)!;
+    expect(moveBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(moveFold).toHaveAttribute('aria-hidden', 'true');
+    fireEvent.click(moveBtn);
+    expect(moveBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(moveFold).toHaveAttribute('aria-hidden', 'false');
+    fireEvent.click(moveBtn);
+    expect(moveBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(moveFold).toHaveAttribute('aria-hidden', 'true');
+
+    const manualPackBtn = await screen.findByRole('button', { name: /手动输入路径/ });
+    const packFold = document.getElementById(manualPackBtn.getAttribute('aria-controls')!)!;
+    expect(manualPackBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(packFold).toHaveAttribute('aria-hidden', 'true');
+    fireEvent.click(manualPackBtn);
+    expect(manualPackBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(packFold).toHaveAttribute('aria-hidden', 'false');
+    fireEvent.click(manualPackBtn);
+    expect(manualPackBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(packFold).toHaveAttribute('aria-hidden', 'true');
+
+    // Closing SystemMenu keeps it aria-hidden and inert so descendant controls cannot be reached.
+    rerender(
+      <div className="ws2" data-wl="sg">
+        <SystemMenu open={false} section="data" onSection={vi.fn()} onClose={vi.fn()}>
+          <DataPanel />
+          <AssetPackGroup />
+        </SystemMenu>
+      </div>,
+    );
+    const menuEl = container.querySelector('.ws2-sysmenu')!;
+    expect(menuEl).toHaveAttribute('aria-hidden', 'true');
+    expect(menuEl).toHaveAttribute('inert');
+    expect(screen.queryByRole('navigation', { name: '系统菜单' })).toBeNull();
+  });
+});
+
+function extractReducedMotionRules(css: string): string {
+  const marker = '@media (prefers-reduced-motion: reduce)';
+  const chunks: string[] = [];
+  let pos = 0;
+  while (true) {
+    const start = css.indexOf(marker, pos);
+    if (start === -1) break;
+    const openBrace = css.indexOf('{', start + marker.length);
+    if (openBrace === -1) break;
+    let depth = 1;
+    let i = openBrace + 1;
+    while (i < css.length && depth > 0) {
+      if (css[i] === '{') depth += 1;
+      else if (css[i] === '}') depth -= 1;
+      i += 1;
+    }
+    // jsdom drops an entire comma-separated selector list if any branch contains a pseudo-element.
+    // Stripping `::before`/`::after` branches preserves the exact element-matching selector (`.ws2 *:not([data-reduced-fade])`).
+    chunks.push(css.slice(openBrace + 1, i - 1).replace(/,\s*[^,{]*::(?:before|after)/g, ''));
+    pos = i;
+  }
+  return chunks.join('\n');
+}
+
+// Temporary guard: remove once `look.journey.ts` covers SystemMenu folds (Passcode, Location,
+// AssetPack) and closed-state transitions under `prefers-reduced-motion: reduce` ([494]).
 describe('Reduced-motion fade exemptions for SystemMenu and .ws2-fold (rework 1 #4)', () => {
   it('keeps 120ms opacity transitions without transform under prefers-reduced-motion while zeroing child transitions', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -460,7 +555,6 @@ describe('Reduced-motion fade exemptions for SystemMenu and .ws2-fold (rework 1 
       expect(sysItems).toHaveLength(8); // 7 sections + back button
       expect(folds).toHaveLength(4); // ConnectedRow, PasscodeGroup, LocationGroup, AssetPackGroup
 
-      // Open state: items and body keep 120ms opacity transition without transform/animation; folds keep opacity without grid-template-rows/transform.
       for (const item of sysItems) {
         const cs = getComputedStyle(item);
         expect(cs.transition).not.toBe('none');
@@ -500,13 +594,11 @@ describe('Reduced-motion fade exemptions for SystemMenu and .ws2-fold (rework 1 
         expect(attr).not.toBe('out');
       }
 
-      // Un-exempted children still get transition: none from workstation.css's global rule.
       const itemLabel = container.querySelector('.ws2-sys-item .zh') as HTMLElement;
       expect(getComputedStyle(itemLabel).transition).toBe('none');
       const foldInner = container.querySelector('.ws2-fold-inner') as HTMLElement;
       expect(getComputedStyle(foldInner).transition).toBe('none');
 
-      // Closed state: .ws2-sysmenu keeps delayed visibility transition (not none) and items/body stay opacity-only.
       rerender(
         <div className="ws2" data-wl="sg">
           <SystemMenu open={false} section="connections" onSection={vi.fn()} onClose={vi.fn()}>

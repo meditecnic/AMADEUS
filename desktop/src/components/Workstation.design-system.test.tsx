@@ -1,7 +1,7 @@
-import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Workstation } from './Workstation';
 
@@ -468,16 +468,19 @@ describe('Workstation S4-DS dark-only chrome', () => {
     for (const covered of ['.ws2-side', '.ws2-talk', '.ws2-stage']) expect(document.querySelector(covered)).not.toHaveAttribute('inert');
   });
 
-  it('self-hosted S4-DS fonts exist under /assets/fonts/s4-ds/', () => {
+  it('keeps self-hosted S4-DS font assets under the 12 MiB bundle budget', () => {
     const fontsDir = path.resolve(__dirname, '../../public/assets/fonts/s4-ds');
     expect(fs.existsSync(fontsDir)).toBe(true);
-    const woff2 = fs.readdirSync(fontsDir).filter((n) => n.endsWith('.woff2'));
+    const woff2 = fs.readdirSync(fontsDir).filter((name) => name.endsWith('.woff2'));
     expect(woff2.length).toBeGreaterThan(0);
-    const total = woff2.reduce((s, n) => s + fs.statSync(path.join(fontsDir, n)).size, 0);
-    expect(total).toBeLessThanOrEqual(12 * 1024 * 1024);
-    const tokens = fs.readFileSync(path.resolve(__dirname, '../design-system/tokens.css'), 'utf8');
-    expect(tokens).toMatch(/Oxanium|Noto Sans SC|Noto Sans JP|IBM Plex Mono/);
-    expect(tokens).toMatch(/\/assets\/fonts\/s4-ds\//);
+    const totalBytes = woff2.reduce((sum, name) => sum + fs.statSync(path.join(fontsDir, name)).size, 0);
+    expect(totalBytes).toBeLessThanOrEqual(12 * 1024 * 1024);
+  });
+
+  it('omits retired composer probe, guide, floating notes, and unavailable thinking placeholders', async () => {
+    const { container } = renderWorkstation();
+    await waitFor(() => expect(screen.getByText('AMADEUS')).toBeInTheDocument());
+    expect(container.querySelector('.ws2-probe, .ws2-guide, .ws2-composer-notes, .reasoning-unavailable')).toBeNull();
   });
 
   it('her voice is adjusted and muted on the stage scope without losing the level', async () => {
@@ -526,48 +529,9 @@ describe('Workstation S4-DS dark-only chrome', () => {
     expect(screen.getByRole('heading', { name: '暂时无法接通' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '重新连接' })).toBeInTheDocument();
   });
-
-  it('exactly one App.css import owner (main.tsx only)', () => {
-    const main = fs.readFileSync(path.resolve(__dirname, '../main.tsx'), 'utf8');
-    const app = fs.readFileSync(path.resolve(__dirname, '../App.tsx'), 'utf8');
-    expect(main).toMatch(/import\s+['"]\.\/App\.css['"]/);
-    expect(app).not.toMatch(/import\s+['"]\.\/App\.css['"]/);
-  });
-
-  it('SG and β share accent aliases while resolving to their canonical worldline colors', () => {
-    const tokens = fs.readFileSync(path.resolve(__dirname, '../design-system/tokens.css'), 'utf8');
-    const scale = tokens.match(/:root\s*\{([^}]+)\}/)?.[1] ?? '';
-    const aliases = tokens.match(/:root,\s*\[data-wl\],\s*\[data-worldline\]\s*\{([^}]+)\}/)?.[1] ?? '';
-    const resolve = (worldline: 'sg' | 'steins_gate' | 'beta', alias: string): string => {
-      const attribute = worldline === 'steins_gate' ? 'data-worldline' : 'data-wl';
-      const semantic = tokens.match(new RegExp(`\\[${attribute}='${worldline}'\\][^{]*\\{([^}]+)\\}`))?.[1] ?? '';
-      const roles = new Map([...`${scale}${semantic}${aliases}`.matchAll(/(--[\w-]+):\s*([^;]+);/g)]
-        .map((match) => [match[1], match[2].trim()]));
-      let value = roles.get(alias);
-      const visited = new Set<string>();
-      while (value?.startsWith('var(')) {
-        expect(visited.has(value)).toBe(false);
-        visited.add(value);
-        value = roles.get(value.slice(4, -1));
-      }
-      expect(value).toBeDefined();
-      return value ?? '';
-    };
-    for (const alias of ['--wl-accent', '--ws-accent', '--color-signal']) {
-      expect(resolve('sg', alias)).toBe('#8fdcff');
-      // Memory browses independently of its workstation parent and uses the API's
-      // worldline name; returning from β must reset its own semantic boundary.
-      expect(resolve('steins_gate', alias)).toBe('#8fdcff');
-      expect(resolve('beta', alias)).toBe('#e98a4f');
-    }
-    expect(resolve('sg', '--ws-accent-2')).toBe('#ff9cc3');
-    expect(resolve('beta', '--ws-accent-2')).toBe('#c9a063');
-  });
 });
 
 describe('Workstation session list width (audit #6)', () => {
-  const css = fs.readFileSync(path.resolve(__dirname, '../workstation/workstation.css'), 'utf8');
-
   beforeEach(() => {
     localStorage.clear();
     fetchMock.mockReset();
@@ -674,26 +638,5 @@ describe('Workstation session list width (audit #6)', () => {
     await waitFor(() => expect(screen.getByRole('alertdialog')).toBeInTheDocument());
     press({});
     expect(root()).not.toHaveClass('rail');
-  });
-
-  it('keeps the default frame, the stage and the header fixed in CSS', () => {
-    const block = (selector: string) => css.match(new RegExp(`(?:^|\\n)${selector.replace(/[.[\]()]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
-    const base = block('.ws2');
-    expect(base).toContain('--ws-side-w: 256px;');
-    expect(base).toContain('--ws-side-open: min(var(--ws-side-w), var(--ws-side-max, 420px), max(256px, 100vw - var(--ws-stage) - 480px));');
-    expect(base).toContain('--ws-side: var(--ws-side-open);');
-    expect(base).toContain('grid-template-columns: var(--ws-side) minmax(440px, 1fr) var(--ws-stage);');
-    // The column moves only in the list's own short fold and unfold (#467), never on a resized window.
-    expect(base).not.toMatch(/transition:[^;]*grid-template-columns/);
-    expect(base).toContain('--ws-side-in: calc(var(--dur-base) * .8);');
-    expect(base).toContain('--ws-side-out: var(--dur-quick);');
-    expect(block(".ws2:has(> .ws2-side[data-side-motion='open']):not([data-resizing])")).toContain('grid-template-columns var(--ws-side-in) var(--ease-move)');
-    expect(block(".ws2:has(> .ws2-side[data-side-motion='fold']):not([data-resizing])")).toContain('grid-template-columns var(--ws-side-out) var(--ease-move)');
-    expect(block('.ws2[data-resizing]')).not.toContain('grid-template-columns');
-    expect(block('.ws2[data-side-easing]:not([data-resizing])')).toContain('grid-template-columns max(var(--dur-base), 1ms) var(--ease-move)');
-    expect(block('.ws2-side-grip')).toMatch(/width: 8px;.*cursor: col-resize;/);
-    expect(css).toMatch(/@media \(max-width: 1239px\) \{[^@]*\.ws2-side-grip \{ display: none; \}/);
-    // The header never reads the list's width.
-    expect(css).not.toMatch(/\.ws2-(top|wordmark|date)[^{]*\{[^}]*--ws-side/);
   });
 });

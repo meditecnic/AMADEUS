@@ -45,6 +45,28 @@ vi.mock('./SpriteAnimator', () => ({ default: () => null }));
 vi.mock('./BilingualMessage', () => ({ BilingualMessage: () => null }));
 vi.mock('./ForgetConversationModal', () => ({ ForgetConversationModal: () => null }));
 vi.mock('../memory-space/MemorySpace', () => ({ MemorySpace: () => null }));
+vi.mock('../workstation/SideGrip', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../workstation/SideGrip')>(),
+  SideGrip: () => null,
+}));
+vi.mock('../workstation/Atmosphere', () => ({ Atmosphere: () => null }));
+vi.mock('../workstation/Nixie', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../workstation/Nixie')>(),
+  // Keep the reading and its accessible name; skip the decorative tubes and their tuning RAF.
+  Nixie: ({ value, label, ariaLabel }: { value: string; label?: string; ariaLabel?: string }) => (
+    <div role="img" aria-label={ariaLabel ?? `World line divergence ${label ?? value}%`} />
+  ),
+  useTunedValue: (value: string) => ({
+    text: value, locked: Array(8).fill(true), volt: Array(8).fill(1), run: 0, tuning: false,
+  }),
+}));
+vi.mock('../workstation/Tip', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../workstation/Tip')>(),
+  TipProvider: ({ children }: { children: unknown }) => children,
+  Tip: ({ children }: { children: unknown }) => children,
+}));
+// jsdom has no layout engine; skip framer-motion layout projection & decorative keystroke springs in integration tests.
+vi.mock('motion/react', () => import('../test/lightMotion'));
 
 const capability = (id: string) => ({
   id, display_name: id, lifecycle: 'stable' as const, callable: true, source: 'manifest' as const, thinking_control: null,
@@ -1231,7 +1253,7 @@ describe('Workstation data relocation restart lock across panels (Fix #6)', () =
       await act(async () => {
         latestWsParams.onWorldlineSwitched({ worldline: 'beta', requestId });
       });
-      expect(onWorldlineChange).toHaveBeenCalledWith('beta');
+      await waitFor(() => expect(onWorldlineChange).toHaveBeenCalledWith('beta'));
       rerender(<Workstation worldline="beta" onWorldlineChange={onWorldlineChange} onLogout={vi.fn()} />);
 
       // Reopen 06 用量 on β after WorldlineShift's onCovered closes the menu:
