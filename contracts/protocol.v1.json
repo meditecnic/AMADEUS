@@ -1,0 +1,3297 @@
+{
+  "contract_version": "1.0.0",
+  "status": "frozen",
+  "owner": {
+    "role": "AMADEUS Backend Protocol Owner",
+    "authority": [
+      "backend/app/routers/chat_ws.py",
+      "backend/app/routers/voice_ws.py",
+      "backend/app/routers/auth.py",
+      "backend/app/routers/conversations.py",
+      "backend/app/routers/data.py",
+      "backend/app/routers/data_location.py",
+      "backend/app/routers/diagnostics.py",
+      "backend/app/routers/asset_pack.py",
+      "backend/app/routers/asset_pack_manage.py",
+      "backend/app/routers/providers.py",
+      "backend/app/routers/system_api.py",
+      "backend/app/main.py"
+    ],
+    "change_policy": "Update contracts/protocol.v1.json first; backend black-box contract tests and desktop dev-mock contract validation must both pass before merge. Frozen across v0.2 stages 0-1; new v0.2 capability fields land via a dedicated contract PR at the start of stage 2."
+  },
+  "definitions": {
+    "worldline": {
+      "type": "string",
+      "enum": ["steins_gate", "beta"]
+    },
+    "identity_mode": {
+      "type": "string",
+      "enum": ["okabe", "self"]
+    },
+    "conversation_mode": {
+      "type": "string",
+      "enum": ["draft", "history"]
+    },
+    "emotion": {
+      "type": "string",
+      "enum": [
+        "neutral",
+        "tsundere",
+        "embarrassed",
+        "intellectual",
+        "happy",
+        "surprised",
+        "annoyed",
+        "disappointed",
+        "sad"
+      ]
+    },
+    "status_dsk": {
+      "type": "string",
+      "enum": ["idle", "thinking", "speaking"]
+    },
+    "status_state": {
+      "type": "string",
+      "enum": ["thinking", "speaking", "done", "cancelled", "voice_stopped"]
+    },
+    "status_tts": {
+      "type": "string",
+      "enum": ["idle", "synthesizing"]
+    },
+    "audio_error_code": {
+      "type": "string",
+      "enum": [
+        "empty_text",
+        "action_only",
+        "too_short",
+        "invalid_language",
+        "text_too_long",
+        "user_disabled",
+        "voice_stopped",
+        "timeout",
+        "rate_limited",
+        "service_unavailable",
+        "synthesis_failed",
+        "transient_error",
+        "service_error"
+      ]
+    },
+    "translation_error_code": {
+      "type": "string",
+      "enum": [
+        "translation_empty",
+        "translation_timeout",
+        "translation_unavailable"
+      ]
+    },
+    "runtime_error_code": {
+      "type": "string",
+      "enum": [
+        "unauthenticated",
+        "invalid_request",
+        "runtime_scope_mismatch",
+        "provider_busy",
+        "unknown_provider",
+        "model_unavailable",
+        "missing_credential",
+        "runtime_update_failed"
+      ]
+    },
+    "runtime_update_payload": {
+      "type": "object",
+      "required": ["request_id"],
+      "properties": {
+        "request_id": { "type": "string", "minLength": 1 },
+        "provider_id": { "type": "string", "minLength": 1 },
+        "model": { "type": "string", "minLength": 1 },
+        "reasoning_effort": { "type": ["string", "null"] },
+        "worldline": { "$ref": "#/definitions/worldline" },
+        "conversation_id": { "type": ["string", "null"] },
+        "read_only": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "memory_scope": {
+      "type": "object",
+      "required": ["session_id", "worldline", "identity_mode"],
+      "properties": {
+        "session_id": { "type": "string", "minLength": 1 },
+        "worldline": { "$ref": "#/definitions/worldline" },
+        "identity_mode": { "$ref": "#/definitions/identity_mode" }
+      },
+      "additionalProperties": false
+    },
+    "pagination": {
+      "type": "object",
+      "required": ["limit", "offset", "total", "has_more"],
+      "properties": {
+        "limit": { "type": "integer", "minimum": 1 },
+        "offset": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 },
+        "has_more": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "memory_referenced_item": {
+      "type": "object",
+      "required": ["kind", "id", "via", "label", "created_at"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["fact", "experience"] },
+        "id": { "type": "string", "minLength": 1 },
+        "via": { "type": "string", "enum": ["supplement", "episodic", "recall"] },
+        "label": { "type": "string" },
+        "created_at": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "memory_recorded_change": {
+      "type": "object",
+      "required": ["kind", "id", "change", "label", "created_at"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["fact", "experience"] },
+        "id": { "type": "string", "minLength": 1 },
+        "change": { "type": "string", "enum": ["create", "refine", "supersede"] },
+        "label": { "type": "string" },
+        "created_at": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "ws_status_frame": {
+      "type": "object",
+      "required": ["type", "dsk", "state"],
+      "properties": {
+        "type": { "type": "string", "const": "status" },
+        "dsk": { "$ref": "#/definitions/status_dsk" },
+        "state": { "$ref": "#/definitions/status_state" },
+        "tts": { "$ref": "#/definitions/status_tts" },
+        "notice": { "type": "string" },
+        "tool": { "type": "string" },
+        "reason": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "ws_error_frame": {
+      "type": "object",
+      "required": ["type", "message"],
+      "properties": {
+        "type": { "type": "string", "const": "error" },
+        "message": { "type": "string" },
+        "code": { "type": "string" },
+        "recoverable": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "ws_translation_frame": {
+      "type": "object",
+      "required": ["type", "content"],
+      "properties": {
+        "type": { "type": "string", "const": "translation" },
+        "content": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "conversation_record": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "title_source",
+        "is_default",
+        "is_pinned",
+        "provider_id",
+        "model_id",
+        "identity_mode",
+        "last_active_at",
+        "created_at"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "session_id": { "type": "string" },
+        "worldline": { "$ref": "#/definitions/worldline" },
+        "title": { "type": "string" },
+        "title_source": { "type": "string" },
+        "is_default": { "type": "boolean" },
+        "is_pinned": { "type": "boolean" },
+        "is_selected": { "type": "boolean" },
+        "provider_id": { "type": ["string", "null"] },
+        "model_id": { "type": ["string", "null"] },
+        "identity_mode": { "$ref": "#/definitions/identity_mode" },
+        "identity_acknowledged": { "type": "boolean" },
+        "last_active_at": { "type": ["string", "null"] },
+        "created_at": { "type": "string" },
+        "updated_at": { "type": ["string", "null"] }
+      },
+      "additionalProperties": true
+    },
+    "history_message": {
+      "type": "object",
+      "required": ["id", "role", "content"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 1 },
+        "conversation_id": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "assistant", "system"] },
+        "content": { "type": "string" },
+        "translation": { "type": ["string", "null"] },
+        "created_at": { "type": ["string", "null"] },
+        "turn_id": { "type": ["string", "null"] },
+        "revision": { "type": ["integer", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "erasure_counts": {
+      "type": "object",
+      "required": ["messages_deleted", "summaries_deleted"],
+      "properties": {
+        "messages_deleted": { "type": "integer", "minimum": 0 },
+        "summaries_deleted": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": true
+    },
+    "backup_summary": {
+      "type": "object",
+      "required": ["id", "time", "reason", "size", "app_version", "can_restore"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "time": { "type": ["string", "null"] },
+        "reason": { "type": "string" },
+        "size": { "type": "integer", "minimum": 0 },
+        "app_version": { "type": ["string", "null"] },
+        "can_restore": { "type": "boolean" },
+        "detail": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "data_location_issue": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "string" },
+        "message": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "asset_pack_status": {
+      "type": "object",
+      "required": [
+        "installed",
+        "complete",
+        "movable",
+        "path",
+        "source",
+        "name",
+        "version",
+        "size_bytes",
+        "required_count",
+        "present_count",
+        "missing_files"
+      ],
+      "properties": {
+        "installed": { "type": "boolean" },
+        "complete": { "type": "boolean" },
+        "movable": { "type": "boolean" },
+        "path": { "type": "string" },
+        "source": { "type": "string" },
+        "name": { "type": ["string", "null"] },
+        "version": { "type": ["string", "null"] },
+        "size_bytes": { "type": "integer", "minimum": 0 },
+        "required_count": { "type": "integer", "minimum": 0 },
+        "present_count": { "type": "integer", "minimum": 0 },
+        "missing_files": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "provider_row": {
+      "type": "object",
+      "required": [
+        "id",
+        "display_name",
+        "default_model",
+        "source",
+        "catalog_version",
+        "catalog_verified_at",
+        "default_model_capability",
+        "tasks",
+        "parameters",
+        "structured_output",
+        "tools",
+        "model_discovery",
+        "base_url_configurable",
+        "configured",
+        "credential_required",
+        "base_url",
+        "enabled",
+        "selector_admission",
+        "configuration_version",
+        "catalog_id",
+        "visible_models"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "display_name": { "type": "string" },
+        "default_model": { "type": "string" },
+        "source": { "type": "string", "enum": ["builtin", "user_config"] },
+        "catalog_version": { "type": "integer", "minimum": 1 },
+        "catalog_verified_at": { "type": "string" },
+        "default_model_capability": { "type": "object" },
+        "preferred_model_id": { "type": ["string", "null"] },
+        "catalog": { "type": "array", "items": { "type": "object" } },
+        "tasks": { "type": "array", "items": { "type": "string" } },
+        "parameters": { "type": "array", "items": { "type": "string" } },
+        "structured_output": { "type": "boolean" },
+        "tools": { "type": "boolean" },
+        "model_discovery": { "type": "boolean" },
+        "base_url_configurable": { "type": "boolean" },
+        "configured": { "type": "boolean" },
+        "credential_required": { "type": "boolean" },
+        "base_url": { "type": ["string", "null"] },
+        "enabled": { "type": "boolean" },
+        "selector_admission": { "type": "string" },
+        "configuration_version": { "type": ["string", "null"] },
+        "catalog_id": { "type": ["string", "null"] },
+        "visible_models": { "type": ["array", "null"], "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "custom_profile_response": {
+      "type": "object",
+      "required": [
+        "provider_id",
+        "display_name",
+        "base_url",
+        "default_model",
+        "enabled",
+        "created_at_utc",
+        "selector_admission",
+        "configuration_version",
+        "source"
+      ],
+      "properties": {
+        "provider_id": { "type": "string", "minLength": 1 },
+        "catalog_id": { "type": ["string", "null"] },
+        "display_name": { "type": "string" },
+        "base_url": { "type": "string" },
+        "default_model": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "created_at_utc": { "type": ["string", "null"] },
+        "selector_admission": { "type": "string" },
+        "configuration_version": { "type": ["string", "null"] },
+        "source": { "type": "string", "const": "user_config" }
+      },
+      "additionalProperties": false
+    },
+    "search_settings_snapshot": {
+      "type": "object",
+      "required": [
+        "active_provider",
+        "providers",
+        "fallback",
+        "fallback_note",
+        "configured",
+        "provider"
+      ],
+      "properties": {
+        "active_provider": { "type": "string", "enum": ["tavily", "firecrawl"] },
+        "providers": { "type": "object" },
+        "fallback": { "type": ["string", "null"] },
+        "fallback_note": { "type": "string" },
+        "configured": { "type": "boolean" },
+        "provider": { "type": "string", "enum": ["tavily", "firecrawl"] }
+      },
+      "additionalProperties": false
+    },
+    "worldline_summary_entry": {
+      "type": "object",
+      "required": ["conversations", "memories", "last_active_at"],
+      "properties": {
+        "conversations": { "type": "integer", "minimum": 0 },
+        "memories": { "type": "integer", "minimum": 0 },
+        "last_active_at": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "http_error_envelope": {
+      "type": "object",
+      "required": ["detail"],
+      "properties": {
+        "detail": {
+          "type": ["object", "string", "array"]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "websockets": {
+    "/ws/chat": {
+      "query_params": {
+        "session_id": { "type": "string", "required": false, "default": "default" }
+      },
+      "subprotocols": {
+        "protocol": "amadeus.local.v1",
+        "token_prefix": "amadeus.token."
+      },
+      "close_codes": {
+        "1000": "Normal closure (client disconnect, data_unavailable, or data_relocating error-then-close; Uvicorn graceful shutdown uses 1012)",
+        "1012": "Service restart / server graceful shutdown (Uvicorn) or simulated transport interruption",
+        "4401": "Local auth required (missing or invalid amadeus.token.<token> subprotocol)",
+        "4403": "Origin not allowed",
+        "4409": "Session connection replaced by a newer socket lease"
+      },
+      "client_to_server": {
+        "auth": {
+          "tier": "shared",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "type": "string", "const": "auth" },
+            "worldline": { "$ref": "#/definitions/worldline" },
+            "protocol_version": { "type": ["integer", "string"], "enum": [1, 2, "1", "2", "v2"] },
+            "protocol": { "type": ["integer", "string"], "enum": [1, 2, "1", "2", "v2"] },
+            "conversation_mode": { "$ref": "#/definitions/conversation_mode" },
+            "conversation_id": { "type": ["string", "null"] },
+            "default_identity_mode": { "$ref": "#/definitions/identity_mode" },
+            "identity_mode": { "$ref": "#/definitions/identity_mode" },
+            "self_name": { "type": "string" },
+            "client": { "type": "string" },
+            "provider_id": { "type": "string" },
+            "model": { "type": ["string", "null"] },
+            "sovits_url": { "type": "string" },
+            "system_prompt": { "type": "string" },
+            "temperature": { "type": "number" },
+            "enable_tts": { "type": "boolean" },
+            "reasoning_effort": { "type": ["string", "null"] },
+            "runtime_update": { "$ref": "#/definitions/runtime_update_payload" }
+          },
+          "additionalProperties": false
+        },
+        "ping": {
+          "tier": "shared",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "type": "string", "const": "ping" }
+          },
+          "additionalProperties": false
+        },
+        "chat.send": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "content"],
+          "properties": {
+            "type": { "type": "string", "const": "chat.send" },
+            "content": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "chat": {
+          "tier": "legacy_v1",
+          "type": "object",
+          "required": ["type", "content"],
+          "properties": {
+            "type": { "type": "string", "const": "chat" },
+            "content": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "turn.cancel": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.cancel" }
+          },
+          "additionalProperties": false
+        },
+        "turn.withdraw": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "task_id"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.withdraw" },
+            "task_id": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "voice.stop": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "type": "string", "const": "voice.stop" }
+          },
+          "additionalProperties": false
+        },
+        "conversation.switch": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "conversation_id"],
+          "properties": {
+            "type": { "type": "string", "const": "conversation.switch" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "request_id": { "type": "string" },
+            "reasoning_effort": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "worldline.switch": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "target_worldline"],
+          "properties": {
+            "type": { "type": "string", "const": "worldline.switch" },
+            "target_worldline": { "$ref": "#/definitions/worldline" },
+            "request_id": { "type": "string" },
+            "conversation_mode": { "$ref": "#/definitions/conversation_mode" },
+            "reasoning_effort": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "session.set_runtime": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "request_id"],
+          "properties": {
+            "type": { "type": "string", "const": "session.set_runtime" },
+            "request_id": { "type": "string", "minLength": 1 },
+            "provider_id": { "type": "string", "minLength": 1 },
+            "model": { "type": "string", "minLength": 1 },
+            "reasoning_effort": { "type": ["string", "null"] },
+            "worldline": { "$ref": "#/definitions/worldline" },
+            "conversation_id": { "type": ["string", "null"] },
+            "read_only": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "config_update": {
+          "tier": "shared",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "type": "string", "const": "config_update" },
+            "api_key": { "type": "string" },
+            "sovits_url": { "type": "string" },
+            "default_identity_mode": { "$ref": "#/definitions/identity_mode" },
+            "identity_mode": { "$ref": "#/definitions/identity_mode" },
+            "self_name": { "type": "string" },
+            "system_prompt": { "type": "string" },
+            "worldline": { "$ref": "#/definitions/worldline" },
+            "temperature": { "type": "number" },
+            "enable_tts": { "type": "boolean" },
+            "model": { "type": "string" },
+            "reasoning_effort": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "interrupt-signal": {
+          "tier": "legacy_v1",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "type": "string", "const": "interrupt-signal" }
+          },
+          "additionalProperties": false
+        },
+        "tts_debug": {
+          "tier": "shared",
+          "type": "object",
+          "required": ["type", "content", "emotion"],
+          "properties": {
+            "type": { "type": "string", "const": "tts_debug" },
+            "content": { "type": "string", "minLength": 1 },
+            "emotion": { "$ref": "#/definitions/emotion" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "server_to_client": {
+        "session.ready": {
+          "tier": "shared",
+          "type": "object",
+          "required": [
+            "type",
+            "provider_id",
+            "model",
+            "reasoning_effort",
+            "conversation_mode",
+            "conversation_id",
+            "worldline",
+            "generation",
+            "emotion"
+          ],
+          "properties": {
+            "type": { "type": "string", "const": "session.ready" },
+            "provider_id": { "type": "string", "minLength": 1 },
+            "model": { "type": "string" },
+            "reasoning_effort": { "type": ["string", "null"] },
+            "conversation_mode": { "$ref": "#/definitions/conversation_mode" },
+            "conversation_id": { "type": ["string", "null"] },
+            "worldline": { "$ref": "#/definitions/worldline" },
+            "generation": { "type": "integer", "minimum": 1 },
+            "emotion": { "$ref": "#/definitions/emotion" }
+          },
+          "additionalProperties": false
+        },
+        "session.runtime_updated": {
+          "tier": "v2",
+          "type": "object",
+          "required": [
+            "type",
+            "request_id",
+            "provider_id",
+            "model",
+            "reasoning_effort",
+            "effective"
+          ],
+          "properties": {
+            "type": { "type": "string", "const": "session.runtime_updated" },
+            "request_id": { "type": "string", "minLength": 1 },
+            "provider_id": { "type": "string", "minLength": 1 },
+            "model": { "type": "string" },
+            "reasoning_effort": { "type": ["string", "null"] },
+            "effective": { "type": "string", "enum": ["immediate", "next_turn"] }
+          },
+          "additionalProperties": false
+        },
+        "session.runtime_error": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "request_id", "code", "message"],
+          "properties": {
+            "type": { "type": "string", "const": "session.runtime_error" },
+            "request_id": { "type": "string" },
+            "code": { "$ref": "#/definitions/runtime_error_code" },
+            "message": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "conversation.switched": {
+          "tier": "v2",
+          "type": "object",
+          "required": [
+            "type",
+            "request_id",
+            "conversation_id",
+            "worldline",
+            "generation",
+            "emotion",
+            "reasoning_effort"
+          ],
+          "properties": {
+            "type": { "type": "string", "const": "conversation.switched" },
+            "request_id": { "type": "string" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "worldline": { "$ref": "#/definitions/worldline" },
+            "generation": { "type": "integer", "minimum": 1 },
+            "emotion": { "$ref": "#/definitions/emotion" },
+            "reasoning_effort": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "conversation.switch_error": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "request_id", "code", "message"],
+          "properties": {
+            "type": { "type": "string", "const": "conversation.switch_error" },
+            "request_id": { "type": "string" },
+            "code": {
+              "type": "string",
+              "enum": ["conversation_not_found", "conversation_switch_failed"]
+            },
+            "message": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "worldline.switched": {
+          "tier": "v2",
+          "type": "object",
+          "required": [
+            "type",
+            "request_id",
+            "worldline",
+            "conversation_mode",
+            "conversation_id",
+            "generation",
+            "emotion",
+            "provider_id",
+            "model",
+            "reasoning_effort"
+          ],
+          "properties": {
+            "type": { "type": "string", "const": "worldline.switched" },
+            "request_id": { "type": "string" },
+            "worldline": { "$ref": "#/definitions/worldline" },
+            "conversation_mode": { "$ref": "#/definitions/conversation_mode" },
+            "conversation_id": { "type": ["string", "null"] },
+            "generation": { "type": "integer", "minimum": 1 },
+            "emotion": { "$ref": "#/definitions/emotion" },
+            "provider_id": { "type": "string" },
+            "model": { "type": "string" },
+            "reasoning_effort": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "worldline.switch_error": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "request_id", "code", "message"],
+          "properties": {
+            "type": { "type": "string", "const": "worldline.switch_error" },
+            "request_id": { "type": "string" },
+            "code": {
+              "type": "string",
+              "enum": ["unauthenticated", "invalid_worldline", "worldline_switch_failed"]
+            },
+            "message": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "turn.accepted": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "task_id", "queued", "conversation_id", "worldline"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.accepted" },
+            "task_id": { "type": "string", "minLength": 1 },
+            "queued": { "type": "boolean" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "worldline": { "$ref": "#/definitions/worldline" }
+          },
+          "additionalProperties": false
+        },
+        "conversation.turn_state": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "conversation_id", "worldline", "running", "queued"],
+          "properties": {
+            "type": { "type": "string", "const": "conversation.turn_state" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "worldline": { "$ref": "#/definitions/worldline" },
+            "running": { "type": "boolean" },
+            "queued": { "type": "array", "items": { "type": "string" } }
+          },
+          "additionalProperties": false
+        },
+        "turn.started": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.started" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "segment.ready": {
+          "tier": "v2",
+          "type": "object",
+          "required": [
+            "type",
+            "conversation_id",
+            "turn_id",
+            "generation",
+            "segment_id",
+            "ja",
+            "zh",
+            "emotion"
+          ],
+          "properties": {
+            "type": { "type": "string", "const": "segment.ready" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "segment_id": { "type": "integer", "minimum": 0 },
+            "ja": { "type": "string" },
+            "zh": { "type": "string" },
+            "emotion": { "$ref": "#/definitions/emotion" },
+            "translation_error": { "$ref": "#/definitions/translation_error_code" }
+          },
+          "additionalProperties": false
+        },
+        "segment.audio": {
+          "tier": "v2",
+          "type": "object",
+          "required": [
+            "type",
+            "conversation_id",
+            "turn_id",
+            "generation",
+            "segment_id",
+            "data",
+            "emotion"
+          ],
+          "properties": {
+            "type": { "type": "string", "const": "segment.audio" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "segment_id": { "type": "integer", "minimum": 0 },
+            "data": { "type": "string", "minLength": 1 },
+            "emotion": { "$ref": "#/definitions/emotion" }
+          },
+          "additionalProperties": false
+        },
+        "segment.audio_error": {
+          "tier": "v2",
+          "type": "object",
+          "required": [
+            "type",
+            "conversation_id",
+            "turn_id",
+            "generation",
+            "segment_id",
+            "reason",
+            "emotion"
+          ],
+          "properties": {
+            "type": { "type": "string", "const": "segment.audio_error" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "segment_id": { "type": "integer", "minimum": 0 },
+            "reason": { "$ref": "#/definitions/audio_error_code" },
+            "emotion": { "$ref": "#/definitions/emotion" }
+          },
+          "additionalProperties": false
+        },
+        "turn.heartbeat": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.heartbeat" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "turn.translation_repaired": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation", "content"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.translation_repaired" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "content": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "turn.completed": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation", "segment_count"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.completed" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "segment_count": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "turn.cancelled": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.cancelled" },
+            "conversation_id": { "type": ["string", "null"] },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "turn.history_saved": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.history_saved" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "memory.referenced": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation", "items"],
+          "properties": {
+            "type": { "type": "string", "const": "memory.referenced" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "items": {
+              "type": "array",
+              "items": { "$ref": "#/definitions/memory_referenced_item" }
+            }
+          },
+          "additionalProperties": false
+        },
+        "memory.recorded": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "source_message_id", "changes"],
+          "properties": {
+            "type": { "type": "string", "const": "memory.recorded" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "source_message_id": { "type": "integer", "minimum": 1 },
+            "changes": {
+              "type": "array",
+              "items": { "$ref": "#/definitions/memory_recorded_change" }
+            }
+          },
+          "additionalProperties": false
+        },
+        "config_applied": {
+          "tier": "shared",
+          "type": "object",
+          "required": ["type", "reasoning_effort"],
+          "properties": {
+            "type": { "type": "string", "const": "config_applied" },
+            "reasoning_effort": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "status": {
+          "tier": "shared",
+          "$ref": "#/definitions/ws_status_frame"
+        },
+        "error": {
+          "tier": "shared",
+          "$ref": "#/definitions/ws_error_frame"
+        },
+        "text_chunk": {
+          "tier": "legacy_v1",
+          "type": "object",
+          "required": ["type", "content", "emotion"],
+          "properties": {
+            "type": { "type": "string", "const": "text_chunk" },
+            "sentence_id": { "type": "integer", "minimum": 0 },
+            "content": { "type": "string" },
+            "emotion": { "$ref": "#/definitions/emotion" },
+            "audio_degraded": { "type": "boolean" },
+            "degraded_reason": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "audio_chunk": {
+          "tier": "legacy_v1",
+          "type": "object",
+          "required": ["type", "sentence_id", "data"],
+          "properties": {
+            "type": { "type": "string", "const": "audio_chunk" },
+            "sentence_id": { "type": "integer", "minimum": 0 },
+            "data": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "translation": {
+          "tier": "legacy_v1",
+          "$ref": "#/definitions/ws_translation_frame"
+        }
+      }
+    },
+    "/ws/voice": {
+      "client_status": "no_desktop_client",
+      "notes": "desktop/src currently has no client connecting to /ws/voice. Standalone sessions emit tier='voice' frames; when sharing a session_id with an authenticated v2 /ws/chat session, the backend reuses SessionState.protocol_version and forwards tier='shared_chat_v2_passthrough' chat v2 frames onto the voice socket. Uvicorn graceful shutdown closes /ws/voice with 1012.",
+      "query_params": {
+        "session_id": { "type": "string", "required": false, "default": "default" },
+        "worldline": { "$ref": "#/definitions/worldline", "required": false, "default": "steins_gate" }
+      },
+      "subprotocols": {
+        "protocol": "amadeus.local.v1",
+        "token_prefix": "amadeus.token."
+      },
+      "close_codes": {
+        "1000": "Normal closure (including voice.error-then-close rejections)",
+        "1012": "Service restart / server graceful shutdown (Uvicorn)",
+        "4401": "Local auth required (missing or invalid amadeus.token.<token> subprotocol)",
+        "4403": "Origin not allowed",
+        "4409": "Session connection replaced by a newer voice socket lease"
+      },
+      "binary_frames": {
+        "client_to_server": "Raw signed 16-bit little-endian PCM audio chunks matching voice.start sample_rate/channels (default 16000 Hz mono); requires prior auth.",
+        "server_to_client": "Raw PCM audio bytes immediately following an audio.format JSON frame."
+      },
+      "client_to_server": {
+        "auth": {
+          "tier": "voice",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "type": "string", "const": "auth" }
+          },
+          "additionalProperties": false
+        },
+        "voice.start": {
+          "tier": "voice",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "type": "string", "const": "voice.start" },
+            "sample_rate": {
+              "type": "integer",
+              "enum": [8000, 16000, 22050, 24000, 44100, 48000]
+            },
+            "channels": {
+              "type": "integer",
+              "enum": [1, 2]
+            }
+          },
+          "additionalProperties": false
+        },
+        "voice.commit": {
+          "tier": "voice",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "type": "string", "const": "voice.commit" }
+          },
+          "additionalProperties": false
+        },
+        "voice.cancel": {
+          "tier": "voice",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "type": "string", "const": "voice.cancel" }
+          },
+          "additionalProperties": false
+        },
+        "ping": {
+          "tier": "voice",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "type": "string", "const": "ping" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "server_to_client": {
+        "voice.ready": {
+          "tier": "voice",
+          "type": "object",
+          "required": ["type", "worldline", "vad_silence_ms"],
+          "properties": {
+            "type": { "type": "string", "const": "voice.ready" },
+            "worldline": { "$ref": "#/definitions/worldline" },
+            "vad_silence_ms": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "voice.error": {
+          "tier": "voice",
+          "type": "object",
+          "required": ["type", "message"],
+          "properties": {
+            "type": { "type": "string", "const": "voice.error" },
+            "message": { "type": "string" },
+            "code": {
+              "type": "string",
+              "enum": [
+                "data_unavailable",
+                "data_relocating",
+                "invalid_worldline",
+                "unauthorized",
+                "invalid_frame",
+                "invalid_audio_format"
+              ]
+            },
+            "stage": { "type": "string", "enum": ["stt"] },
+            "degraded": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "voice.discarded": {
+          "tier": "voice",
+          "type": "object",
+          "required": ["type", "reason"],
+          "properties": {
+            "type": { "type": "string", "const": "voice.discarded" },
+            "reason": { "type": "string", "enum": ["too_short", "context_changed"] }
+          },
+          "additionalProperties": false
+        },
+        "voice.cancelled": {
+          "tier": "voice",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "type": "string", "const": "voice.cancelled" }
+          },
+          "additionalProperties": false
+        },
+        "voice.audio_degraded": {
+          "tier": "voice",
+          "type": "object",
+          "required": ["type", "sentence_id", "reason"],
+          "properties": {
+            "type": { "type": "string", "const": "voice.audio_degraded" },
+            "sentence_id": { "type": "integer", "minimum": 0 },
+            "reason": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "stt.status": {
+          "tier": "voice",
+          "type": "object",
+          "required": ["type", "state", "reason"],
+          "properties": {
+            "type": { "type": "string", "const": "stt.status" },
+            "state": { "type": "string", "enum": ["transcribing"] },
+            "reason": { "type": "string", "enum": ["vad_silence", "max_duration", "manual_commit"] }
+          },
+          "additionalProperties": false
+        },
+        "stt.final": {
+          "tier": "voice",
+          "type": "object",
+          "required": ["type", "content", "emotion", "confidence"],
+          "properties": {
+            "type": { "type": "string", "const": "stt.final" },
+            "content": { "type": "string" },
+            "emotion": { "type": "string" },
+            "confidence": { "type": "number" }
+          },
+          "additionalProperties": false
+        },
+        "llm.text": {
+          "tier": "voice",
+          "type": "object",
+          "required": ["type", "turn_id", "content", "emotion"],
+          "properties": {
+            "type": { "type": "string", "const": "llm.text" },
+            "turn_id": { "type": ["string", "null"] },
+            "content": { "type": "string" },
+            "emotion": { "$ref": "#/definitions/emotion" }
+          },
+          "additionalProperties": false
+        },
+        "audio.format": {
+          "tier": "voice",
+          "type": "object",
+          "required": ["type", "channels", "sample_rate", "sample_width"],
+          "properties": {
+            "type": { "type": "string", "const": "audio.format" },
+            "channels": { "type": "integer", "minimum": 1 },
+            "sample_rate": { "type": "integer", "minimum": 1 },
+            "sample_width": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "pong": {
+          "tier": "voice",
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "type": "string", "const": "pong" }
+          },
+          "additionalProperties": false
+        },
+        "status": {
+          "tier": "voice",
+          "$ref": "#/definitions/ws_status_frame"
+        },
+        "translation": {
+          "tier": "voice",
+          "$ref": "#/definitions/ws_translation_frame"
+        },
+        "error": {
+          "tier": "voice",
+          "$ref": "#/definitions/ws_error_frame"
+        },
+        "turn.started": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.started" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "turn.heartbeat": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.heartbeat" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "segment.ready": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": [
+            "type",
+            "conversation_id",
+            "turn_id",
+            "generation",
+            "segment_id",
+            "ja",
+            "zh",
+            "emotion"
+          ],
+          "properties": {
+            "type": { "type": "string", "const": "segment.ready" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "segment_id": { "type": "integer", "minimum": 0 },
+            "ja": { "type": "string" },
+            "zh": { "type": "string" },
+            "emotion": { "$ref": "#/definitions/emotion" },
+            "translation_error": { "$ref": "#/definitions/translation_error_code" }
+          },
+          "additionalProperties": false
+        },
+        "segment.audio": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": [
+            "type",
+            "conversation_id",
+            "turn_id",
+            "generation",
+            "segment_id",
+            "data",
+            "emotion"
+          ],
+          "properties": {
+            "type": { "type": "string", "const": "segment.audio" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "segment_id": { "type": "integer", "minimum": 0 },
+            "data": { "type": "string", "minLength": 1 },
+            "emotion": { "$ref": "#/definitions/emotion" }
+          },
+          "additionalProperties": false
+        },
+        "segment.audio_error": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": [
+            "type",
+            "conversation_id",
+            "turn_id",
+            "generation",
+            "segment_id",
+            "reason",
+            "emotion"
+          ],
+          "properties": {
+            "type": { "type": "string", "const": "segment.audio_error" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "segment_id": { "type": "integer", "minimum": 0 },
+            "reason": { "$ref": "#/definitions/audio_error_code" },
+            "emotion": { "$ref": "#/definitions/emotion" }
+          },
+          "additionalProperties": false
+        },
+        "turn.translation_repaired": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation", "content"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.translation_repaired" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "content": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "turn.completed": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation", "segment_count"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.completed" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "segment_count": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "turn.cancelled": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.cancelled" },
+            "conversation_id": { "type": ["string", "null"] },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "turn.history_saved": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.history_saved" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "memory.referenced": {
+          "tier": "shared_chat_v2_passthrough",
+          "type": "object",
+          "required": ["type", "conversation_id", "turn_id", "generation", "items"],
+          "properties": {
+            "type": { "type": "string", "const": "memory.referenced" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "items": {
+              "type": "array",
+              "items": { "$ref": "#/definitions/memory_referenced_item" }
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    }
+  },
+  "http": {
+    "auth": {
+      "header": "Authorization",
+      "scheme": "Bearer",
+      "exempt_read_prefixes": ["/api/asset-pack/"],
+      "middleware_errors": {
+        "401": "local_auth_required",
+        "403": "origin_not_allowed",
+        "503": ["data_unavailable", "data_relocating"]
+      }
+    },
+    "endpoints": {
+      "GET /health": {
+        "method": "GET",
+        "path": "/health",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["status"],
+              "properties": {
+                "status": { "type": "string", "const": "ok" }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "GET /health/dependencies": {
+        "method": "GET",
+        "path": "/health/dependencies",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["status", "dependencies"],
+              "properties": {
+                "status": { "type": "string", "enum": ["ready", "degraded", "not_ready"] },
+                "dependencies": {
+                  "type": "object",
+                  "required": ["database", "soul", "embedding", "search", "stt", "tts", "diagnostics"],
+                  "properties": {
+                    "database": { "type": "object" },
+                    "soul": { "type": "object" },
+                    "embedding": { "type": "object" },
+                    "search": { "type": "object" },
+                    "stt": { "type": "object" },
+                    "tts": { "type": "object" },
+                    "diagnostics": { "type": "object" }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "GET /api/auth/state": {
+        "method": "GET",
+        "path": "/api/auth/state",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["passcode_set"],
+              "properties": {
+                "passcode_set": { "type": "boolean" },
+                "passcode_error": { "type": "string" }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "POST /api/auth/login": {
+        "method": "POST",
+        "path": "/api/auth/login",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "properties": {
+            "passcode": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["status", "easter_egg"],
+              "properties": {
+                "status": { "type": "string", "const": "success" },
+                "easter_egg": { "type": "boolean" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [401]
+      },
+      "PUT /api/auth/passcode": {
+        "method": "PUT",
+        "path": "/api/auth/passcode",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "properties": {
+            "current": { "type": ["string", "null"] },
+            "new": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["status"],
+              "properties": {
+                "status": { "type": "string", "const": "success" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [401, 422, 500]
+      },
+      "GET /api/asset-pack/{path}": {
+        "method": "GET",
+        "path": "/api/asset-pack/{path}",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_types": [
+              "image/png",
+              "audio/ogg",
+              "application/json",
+              "text/markdown",
+              "application/octet-stream"
+            ],
+            "note": "Returns FileResponse with file-extension MIME type (image/png, audio/ogg, application/json, text/markdown, fallback application/octet-stream), or application/json {installed:false} when path is manifest.json and no pack is installed."
+          },
+          "206": {
+            "content_types": [
+              "image/png",
+              "audio/ogg",
+              "application/json",
+              "text/markdown",
+              "application/octet-stream"
+            ],
+            "required_headers": ["content-range", "accept-ranges"],
+            "note": "Partial Content response to HTTP Range requests (e.g., Ogg audio seeking)."
+          },
+          "416": {
+            "content_type": "text/plain",
+            "body_empty": true,
+            "required_headers": ["content-range"],
+            "note": "Range Not Satisfiable when requested byte range exceeds file size."
+          }
+        },
+        "error_statuses": [404, 416]
+      },
+      "GET /api/data/asset-pack": {
+        "method": "GET",
+        "path": "/api/data/asset-pack",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/asset_pack_status" }
+          }
+        },
+        "error_statuses": [409, 500],
+        "error_codes": ["data_unavailable", "asset_pack_io_failed"]
+      },
+      "POST /api/data/asset-pack/inspect": {
+        "method": "POST",
+        "path": "/api/data/asset-pack/inspect",
+        "frontend_used": true,
+        "request_content_types": ["application/json", "application/zip", "application/x-zip-compressed", "application/octet-stream"],
+        "request_body": {
+          "type": "object",
+          "required": ["source_path"],
+          "properties": {
+            "source_path": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": [
+                "valid",
+                "source_type",
+                "stripped_root",
+                "name",
+                "version",
+                "required_count",
+                "found_count",
+                "missing_files",
+                "invalid_files",
+                "errors",
+                "warnings",
+                "total_bytes",
+                "previews"
+              ],
+              "properties": {
+                "valid": { "type": "boolean" },
+                "source_type": { "type": "string", "enum": ["directory", "zip"] },
+                "stripped_root": { "type": ["string", "null"] },
+                "name": { "type": "string" },
+                "version": { "type": "string" },
+                "required_count": { "type": "integer", "minimum": 0 },
+                "found_count": { "type": "integer", "minimum": 0 },
+                "missing_files": { "type": "array", "items": { "type": "string" } },
+                "invalid_files": { "type": "array", "items": { "type": "object" } },
+                "errors": { "type": "array", "items": { "type": "string" } },
+                "warnings": { "type": "array", "items": { "type": "string" } },
+                "total_bytes": { "type": "integer", "minimum": 0 },
+                "previews": { "type": "array", "items": { "type": "object" } }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [409, 413, 422, 500]
+      },
+      "POST /api/data/asset-pack/install": {
+        "method": "POST",
+        "path": "/api/data/asset-pack/install",
+        "frontend_used": true,
+        "request_content_types": ["application/json", "application/zip", "application/x-zip-compressed", "application/octet-stream"],
+        "request_body": {
+          "type": "object",
+          "required": ["source_path"],
+          "properties": {
+            "source_path": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/asset_pack_status" }
+          }
+        },
+        "error_statuses": [409, 413, 422, 500]
+      },
+      "DELETE /api/data/asset-pack": {
+        "method": "DELETE",
+        "path": "/api/data/asset-pack",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/asset_pack_status" }
+          }
+        },
+        "error_statuses": [409, 422, 500]
+      },
+      "GET /api/data/status": {
+        "method": "GET",
+        "path": "/api/data/status",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["status", "detail", "available", "backups", "restore_pending"],
+              "properties": {
+                "status": { "type": "string" },
+                "detail": { "type": ["string", "null"] },
+                "available": { "type": "boolean" },
+                "backups": {
+                  "type": "array",
+                  "items": { "$ref": "#/definitions/backup_summary" }
+                },
+                "restore_pending": { "type": ["string", "null"] }
+              },
+              "additionalProperties": true
+            }
+          }
+        }
+      },
+      "GET /api/data/backups": {
+        "method": "GET",
+        "path": "/api/data/backups",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "array",
+              "items": { "$ref": "#/definitions/backup_summary" }
+            }
+          }
+        }
+      },
+      "POST /api/data/backups": {
+        "method": "POST",
+        "path": "/api/data/backups",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["format", "id", "created_at", "app_version", "reason", "files", "unreadable"],
+              "properties": {
+                "format": { "type": "integer" },
+                "id": { "type": "string", "minLength": 1 },
+                "created_at": { "type": "string" },
+                "app_version": { "type": "string" },
+                "reason": { "type": "string" },
+                "files": { "type": "array", "items": { "type": "object" } },
+                "unreadable": { "type": "array", "items": { "type": "string" } }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [409, 500]
+      },
+      "POST /api/data/backups/{backup_id}/restore": {
+        "method": "POST",
+        "path": "/api/data/backups/{backup_id}/restore",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["restart_required"],
+              "properties": {
+                "restart_required": { "type": "boolean" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404, 409, 422, 500]
+      },
+      "DELETE /api/data/backups/{backup_id}": {
+        "method": "DELETE",
+        "path": "/api/data/backups/{backup_id}",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["status"],
+              "properties": {
+                "status": { "type": "string", "const": "success" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404, 409, 500]
+      },
+      "DELETE /api/data/restore": {
+        "method": "DELETE",
+        "path": "/api/data/restore",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["cancelled"],
+              "properties": {
+                "cancelled": { "type": "boolean" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [409, 500]
+      },
+      "POST /api/data/restore-result/ack": {
+        "method": "POST",
+        "path": "/api/data/restore-result/ack",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["acknowledged"],
+              "properties": {
+                "acknowledged": { "type": "boolean" }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "GET /api/data/usage": {
+        "method": "GET",
+        "path": "/api/data/usage",
+        "frontend_used": true,
+        "query": {
+          "range": { "type": "string", "enum": ["month", "conversation", "all"], "required": false },
+          "conversation_id": { "type": "string", "required": false },
+          "tz": { "type": "integer", "minimum": -840, "maximum": 840, "required": false }
+        },
+        "query_constraints": [
+          {
+            "when": { "range": "conversation" },
+            "required": ["conversation_id"],
+            "non_empty": ["conversation_id"],
+            "error_status": 422,
+            "error_code": "conversation_id_required"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": [
+                "estimate",
+                "range",
+                "tz",
+                "groups",
+                "totals_by_currency",
+                "unreported_calls",
+                "unpriced_models"
+              ],
+              "properties": {
+                "estimate": { "type": "boolean" },
+                "range": { "type": "string", "enum": ["month", "conversation", "all"] },
+                "tz": { "type": "integer", "minimum": -840, "maximum": 840 },
+                "groups": { "type": "array", "items": { "type": "object" } },
+                "totals_by_currency": { "type": "object" },
+                "unreported_calls": { "type": "integer", "minimum": 0 },
+                "unpriced_models": { "type": "array", "items": { "type": "object" } }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [422, 500],
+        "error_codes": ["conversation_id_required", "usage_unavailable"]
+      },
+      "GET /api/data/export": {
+        "method": "GET",
+        "path": "/api/data/export",
+        "frontend_used": true,
+        "query": {
+          "kind": { "type": "string", "enum": ["conversations", "memory"], "required": true },
+          "format": { "type": "string", "enum": ["md", "json"], "required": false },
+          "worldline": { "type": "string", "enum": ["sg", "beta", "all"], "required": false },
+          "conversation_id": { "type": "string", "required": false }
+        },
+        "query_modes": {
+          "conversations": {
+            "kind": "conversations",
+            "allowed_params": ["kind", "format", "worldline", "conversation_id"],
+            "format": ["md", "json"],
+            "worldline": ["sg", "beta", "all"],
+            "conversation_id_allowed": true
+          },
+          "memory": {
+            "kind": "memory",
+            "allowed_params": ["kind", "format", "worldline"],
+            "format": ["json"],
+            "worldline": ["sg", "beta", "all"],
+            "conversation_id_allowed": false
+          }
+        },
+        "query_constraints": [
+          {
+            "when": { "kind": "memory" },
+            "allowed_values": { "format": ["json"] },
+            "forbidden": ["conversation_id"],
+            "error_status": 422,
+            "error_code": "invalid_export_scope"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content_type": "application/zip"
+          }
+        },
+        "error_statuses": [404, 422, 500],
+        "error_codes": ["invalid_export_scope", "invalid_conversation_id", "conversation_not_found", "export_unavailable"]
+      },
+      "GET /api/data/location": {
+        "method": "GET",
+        "path": "/api/data/location",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["path", "default_path", "source", "movable", "previous_path", "previous_exists"],
+              "properties": {
+                "path": { "type": "string" },
+                "default_path": { "type": "string" },
+                "source": { "type": "string", "enum": ["env", "file", "default"] },
+                "movable": { "type": "boolean" },
+                "previous_path": { "type": ["string", "null"] },
+                "previous_exists": { "type": "boolean" }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "GET /api/data/disk": {
+        "method": "GET",
+        "path": "/api/data/disk",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["categories", "total_bytes"],
+              "properties": {
+                "categories": { "type": "object" },
+                "total_bytes": { "type": "integer", "minimum": 0 }
+              },
+              "additionalProperties": false
+            }
+          }
+        }
+      },
+      "POST /api/data/location/check": {
+        "method": "POST",
+        "path": "/api/data/location/check",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "required": ["path"],
+          "properties": {
+            "path": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["ok", "errors", "warnings", "needed_bytes", "free_bytes"],
+              "properties": {
+                "ok": { "type": "boolean" },
+                "errors": { "type": "array", "items": { "$ref": "#/definitions/data_location_issue" } },
+                "warnings": { "type": "array", "items": { "$ref": "#/definitions/data_location_issue" } },
+                "needed_bytes": { "type": "integer", "minimum": 0 },
+                "free_bytes": { "type": "integer", "minimum": 0 }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [422]
+      },
+      "POST /api/data/location/move": {
+        "method": "POST",
+        "path": "/api/data/location/move",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "required": ["path"],
+          "properties": {
+            "path": { "type": "string" },
+            "acknowledge_warnings": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["restart_required", "path"],
+              "properties": {
+                "restart_required": { "type": "boolean" },
+                "path": { "type": "string" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [409, 422, 500]
+      },
+      "DELETE /api/data/location/previous": {
+        "method": "DELETE",
+        "path": "/api/data/location/previous",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["status"],
+              "properties": {
+                "status": { "type": "string", "const": "success" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404, 409, 422, 500]
+      },
+      "POST /api/diagnostics/bundle": {
+        "method": "POST",
+        "path": "/api/diagnostics/bundle",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["path", "size"],
+              "properties": {
+                "path": { "type": "string", "minLength": 1 },
+                "size": { "type": "integer", "minimum": 0 }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [500]
+      },
+      "GET /api/conversations": {
+        "method": "GET",
+        "path": "/api/conversations",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false },
+          "query": { "type": "string", "required": false }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "array",
+              "items": { "$ref": "#/definitions/conversation_record" }
+            }
+          }
+        }
+      },
+      "POST /api/conversations": {
+        "method": "POST",
+        "path": "/api/conversations",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "required": ["session_id"],
+          "properties": {
+            "session_id": { "type": "string", "minLength": 1 },
+            "worldline": { "$ref": "#/definitions/worldline" },
+            "title": { "type": ["string", "null"] },
+            "provider_id": { "type": ["string", "null"] },
+            "model_id": { "type": ["string", "null"] },
+            "identity_mode": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "201": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/conversation_record" }
+          }
+        },
+        "error_statuses": [422]
+      },
+      "PATCH /api/conversations/{conversation_id}": {
+        "method": "PATCH",
+        "path": "/api/conversations/{conversation_id}",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false }
+        },
+        "request_body": {
+          "type": "object",
+          "properties": {
+            "title": { "type": ["string", "null"] },
+            "is_pinned": { "type": ["boolean", "null"] },
+            "provider_id": { "type": ["string", "null"] },
+            "model_id": { "type": ["string", "null"] },
+            "identity_mode": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/conversation_record" }
+          }
+        },
+        "error_statuses": [404, 422]
+      },
+      "DELETE /api/conversations/{conversation_id}": {
+        "method": "DELETE",
+        "path": "/api/conversations/{conversation_id}",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false },
+          "forget_long_term": { "type": "boolean", "required": false }
+        },
+        "responses": {
+          "204": {
+            "content_type": "empty"
+          }
+        },
+        "error_statuses": [404, 409]
+      },
+      "GET /api/conversations/{conversation_id}/messages": {
+        "method": "GET",
+        "path": "/api/conversations/{conversation_id}/messages",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "array",
+              "items": { "$ref": "#/definitions/history_message" }
+            }
+          }
+        },
+        "error_statuses": [404]
+      },
+      "POST /api/conversations/{conversation_id}/forget": {
+        "method": "POST",
+        "path": "/api/conversations/{conversation_id}/forget",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false }
+        },
+        "request_body": {
+          "type": "object",
+          "properties": {
+            "forget_long_term": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/erasure_counts" }
+          }
+        },
+        "error_statuses": [404, 409]
+      },
+      "POST /api/conversations/{conversation_id}/truncate": {
+        "method": "POST",
+        "path": "/api/conversations/{conversation_id}/truncate",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false }
+        },
+        "request_body": {
+          "type": "object",
+          "required": ["from_message_id", "expected_last_message_id"],
+          "properties": {
+            "from_message_id": { "type": "integer", "minimum": 1 },
+            "expected_last_message_id": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/erasure_counts" }
+          }
+        },
+        "error_statuses": [404, 409, 422]
+      },
+      "POST /api/conversations/{conversation_id}/messages/{message_id}/replay": {
+        "method": "POST",
+        "path": "/api/conversations/{conversation_id}/messages/{message_id}/replay",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["message_id", "source", "cached", "segments"],
+              "properties": {
+                "message_id": { "type": "integer", "minimum": 1 },
+                "source": { "type": "string", "enum": ["original", "synthesized"] },
+                "cached": { "type": "boolean" },
+                "segments": { "type": "array", "items": { "type": "string" } }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404, 409, 422, 502, 503]
+      },
+      "GET /api/worldlines/summary": {
+        "method": "GET",
+        "path": "/api/worldlines/summary",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["steins_gate", "beta"],
+              "properties": {
+                "steins_gate": { "$ref": "#/definitions/worldline_summary_entry" },
+                "beta": { "$ref": "#/definitions/worldline_summary_entry" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [422]
+      },
+      "GET /api/providers": {
+        "method": "GET",
+        "path": "/api/providers",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "array",
+              "items": { "$ref": "#/definitions/provider_row" }
+            }
+          }
+        }
+      },
+      "POST /api/providers/connect": {
+        "method": "POST",
+        "path": "/api/providers/connect",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "properties": {
+            "base_url": { "type": ["string", "null"] },
+            "provider_id": { "type": ["string", "null"] },
+            "api_key": { "type": ["string", "null"] },
+            "model_id": { "type": ["string", "null"] },
+            "display_name": { "type": ["string", "null"] },
+            "catalog_id": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["provider_id", "models", "models_listed", "model_id", "check", "configuration_version"],
+              "properties": {
+                "provider_id": { "type": "string", "minLength": 1 },
+                "models": { "type": "array", "items": { "type": "string" } },
+                "models_listed": { "type": "boolean" },
+                "model_id": { "type": ["string", "null"] },
+                "check": {
+                  "type": "object",
+                  "required": ["ok", "code"],
+                  "properties": {
+                    "ok": { "type": "boolean" },
+                    "code": { "type": "string" }
+                  },
+                  "additionalProperties": false
+                },
+                "configuration_version": { "type": ["string", "null"] }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [401, 402, 409, 422, 429, 502, 504]
+      },
+      "POST /api/providers/custom-profiles": {
+        "method": "POST",
+        "path": "/api/providers/custom-profiles",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "required": ["display_name", "base_url"],
+          "properties": {
+            "catalog_id": { "type": ["string", "null"] },
+            "display_name": { "type": "string", "minLength": 1 },
+            "base_url": { "type": "string" },
+            "default_model": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/custom_profile_response" }
+          }
+        },
+        "error_statuses": [422, 500]
+      },
+      "PATCH /api/providers/custom-profiles/{provider_id}": {
+        "method": "PATCH",
+        "path": "/api/providers/custom-profiles/{provider_id}",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "properties": {
+            "display_name": { "type": ["string", "null"] },
+            "base_url": { "type": ["string", "null"] },
+            "default_model": { "type": ["string", "null"] },
+            "selector_admission": { "type": ["string", "null"] },
+            "expected_configuration_version": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/custom_profile_response" }
+          }
+        },
+        "error_statuses": [404, 409, 422, 500]
+      },
+      "DELETE /api/providers/custom-profiles/{provider_id}": {
+        "method": "DELETE",
+        "path": "/api/providers/custom-profiles/{provider_id}",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["provider_id", "enabled", "configured"],
+              "properties": {
+                "provider_id": { "type": "string" },
+                "enabled": { "type": "boolean" },
+                "configured": { "type": "boolean" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404, 500]
+      },
+      "PATCH /api/providers/custom/configuration": {
+        "method": "PATCH",
+        "path": "/api/providers/custom/configuration",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "required": ["base_url"],
+          "properties": {
+            "base_url": { "type": "string" },
+            "default_model": { "type": "string" },
+            "display_name": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": [
+                "provider_id",
+                "base_url",
+                "default_model",
+                "display_name",
+                "enabled",
+                "created_at_utc",
+                "selector_admission",
+                "configuration_version"
+              ],
+              "properties": {
+                "provider_id": { "type": "string", "const": "custom" },
+                "base_url": { "type": "string" },
+                "default_model": { "type": "string" },
+                "display_name": { "type": "string" },
+                "enabled": { "type": "boolean" },
+                "created_at_utc": { "type": ["string", "null"] },
+                "selector_admission": { "type": "string" },
+                "configuration_version": { "type": ["string", "null"] }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [422, 500]
+      },
+      "POST /api/providers/{provider_id}/credentials": {
+        "method": "POST",
+        "path": "/api/providers/{provider_id}/credentials",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "required": ["api_key"],
+          "properties": {
+            "api_key": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["provider_id", "configured"],
+              "properties": {
+                "provider_id": { "type": "string" },
+                "configured": { "type": "boolean", "const": true }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404, 422]
+      },
+      "DELETE /api/providers/{provider_id}/credentials": {
+        "method": "DELETE",
+        "path": "/api/providers/{provider_id}/credentials",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["provider_id", "configured"],
+              "properties": {
+                "provider_id": { "type": "string" },
+                "configured": { "type": "boolean", "const": false }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404]
+      },
+      "GET /api/providers/{provider_id}/models": {
+        "method": "GET",
+        "path": "/api/providers/{provider_id}/models",
+        "frontend_used": true,
+        "query": {
+          "refresh": { "type": "boolean", "required": false }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": [
+                "provider_id",
+                "models",
+                "catalog_version",
+                "catalog_verified_at",
+                "catalog",
+                "cache_hit",
+                "discovery_status",
+                "preferred_model_id",
+                "id_only"
+              ],
+              "properties": {
+                "provider_id": { "type": "string" },
+                "models": { "type": "array", "items": { "type": "string" } },
+                "catalog_version": { "type": "integer", "minimum": 1 },
+                "catalog_verified_at": { "type": "string" },
+                "catalog": { "type": "array", "items": { "type": "object" } },
+                "cache_hit": { "type": "boolean" },
+                "discovery_status": { "type": "string", "enum": ["live", "cache", "failed_using_cache"] },
+                "preferred_model_id": { "type": ["string", "null"] },
+                "id_only": { "type": "boolean" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [400, 401, 402, 404, 409, 429, 500, 502, 504]
+      },
+      "PATCH /api/providers/{provider_id}/settings": {
+        "method": "PATCH",
+        "path": "/api/providers/{provider_id}/settings",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "required": ["visible_models"],
+          "properties": {
+            "visible_models": { "type": "array", "items": { "type": "string" } }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["provider_id", "visible_models"],
+              "properties": {
+                "provider_id": { "type": "string" },
+                "visible_models": { "type": "array", "items": { "type": "string" } }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404, 422]
+      },
+      "POST /api/providers/{provider_id}/chat-check": {
+        "method": "POST",
+        "path": "/api/providers/{provider_id}/chat-check",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "required": ["model_id"],
+          "properties": {
+            "model_id": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["provider_id", "model_id", "ok"],
+              "properties": {
+                "provider_id": { "type": "string" },
+                "model_id": { "type": "string" },
+                "ok": { "type": "boolean", "const": true }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [400, 401, 402, 404, 409, 422, 429, 502, 504]
+      },
+      "GET /api/search/settings": {
+        "method": "GET",
+        "path": "/api/search/settings",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/search_settings_snapshot" }
+          }
+        }
+      },
+      "PATCH /api/search/settings": {
+        "method": "PATCH",
+        "path": "/api/search/settings",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "required": ["active_provider"],
+          "properties": {
+            "active_provider": { "type": "string", "enum": ["tavily", "firecrawl"] }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/search_settings_snapshot" }
+          }
+        },
+        "error_statuses": [422]
+      },
+      "PUT /api/search/credential": {
+        "method": "PUT",
+        "path": "/api/search/credential",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "properties": {
+            "provider": { "type": "string", "enum": ["tavily", "firecrawl"] },
+            "api_key": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["provider", "active_provider", "configured", "providers"],
+              "properties": {
+                "provider": { "type": "string", "enum": ["tavily", "firecrawl"] },
+                "active_provider": { "type": "string", "enum": ["tavily", "firecrawl"] },
+                "configured": { "type": "boolean" },
+                "providers": { "type": "object" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [422]
+      },
+      "DELETE /api/search/credential": {
+        "method": "DELETE",
+        "path": "/api/search/credential",
+        "frontend_used": true,
+        "query": {
+          "provider": { "type": "string", "enum": ["tavily", "firecrawl"], "required": false }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["provider", "active_provider", "configured", "providers"],
+              "properties": {
+                "provider": { "type": "string", "enum": ["tavily", "firecrawl"] },
+                "active_provider": { "type": "string", "enum": ["tavily", "firecrawl"] },
+                "configured": { "type": "boolean", "const": false },
+                "providers": { "type": "object" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [422]
+      },
+      "GET /api/memory/chart": {
+        "method": "GET",
+        "path": "/api/memory/chart",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["scope", "generated_at", "origin_at", "topics", "facts", "experiences", "counts", "truncated"],
+              "properties": {
+                "scope": { "$ref": "#/definitions/memory_scope" },
+                "generated_at": { "type": "string" },
+                "origin_at": { "type": ["string", "null"] },
+                "topics": { "type": "array", "items": { "type": "object" } },
+                "facts": { "type": "array", "items": { "type": "object" } },
+                "experiences": { "type": "array", "items": { "type": "object" } },
+                "counts": {
+                  "type": "object",
+                  "required": ["facts", "experiences", "topics"],
+                  "properties": {
+                    "facts": { "type": "integer", "minimum": 0 },
+                    "experiences": { "type": "integer", "minimum": 0 },
+                    "topics": { "type": "integer", "minimum": 0 }
+                  },
+                  "additionalProperties": false
+                },
+                "truncated": { "type": "boolean" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [422, 500, 503]
+      },
+      "GET /api/memory/status": {
+        "method": "GET",
+        "path": "/api/memory/status",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": [
+                "session_id",
+                "worldline",
+                "identity_mode",
+                "pending_count",
+                "processing_count",
+                "failed_count",
+                "failed_jobs",
+                "latest_completed_at",
+                "diary_pending_count",
+                "diary_processing_count",
+                "diary_failed_count",
+                "diary_latest_completed_at"
+              ],
+              "properties": {
+                "session_id": { "type": "string" },
+                "worldline": { "$ref": "#/definitions/worldline" },
+                "identity_mode": { "$ref": "#/definitions/identity_mode" },
+                "pending_count": { "type": "integer", "minimum": 0 },
+                "processing_count": { "type": "integer", "minimum": 0 },
+                "failed_count": { "type": "integer", "minimum": 0 },
+                "failed_jobs": { "type": "array", "items": { "type": "object" } },
+                "latest_completed_at": { "type": ["string", "null"] },
+                "diary_pending_count": { "type": "integer", "minimum": 0 },
+                "diary_processing_count": { "type": "integer", "minimum": 0 },
+                "diary_failed_count": { "type": "integer", "minimum": 0 },
+                "diary_latest_completed_at": { "type": ["string", "null"] }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [422]
+      },
+      "POST /api/memory/jobs/{job_id}/retry": {
+        "method": "POST",
+        "path": "/api/memory/jobs/{job_id}/retry",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": [
+                "job_id",
+                "state",
+                "session_id",
+                "worldline",
+                "identity_mode",
+                "attempt_count",
+                "last_error_code"
+              ],
+              "properties": {
+                "job_id": { "type": "string" },
+                "state": { "type": "string" },
+                "session_id": { "type": "string" },
+                "worldline": { "$ref": "#/definitions/worldline" },
+                "identity_mode": { "$ref": "#/definitions/identity_mode" },
+                "attempt_count": { "type": "integer", "minimum": 0 },
+                "last_error_code": { "type": ["string", "null"] }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [403, 404, 422]
+      },
+      "GET /api/memory/facts": {
+        "method": "GET",
+        "path": "/api/memory/facts",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true },
+          "query": { "type": "string", "required": false },
+          "topic_id": { "type": "string", "required": false },
+          "pinned_only": { "type": "boolean", "required": false },
+          "created_from": { "type": "string", "required": false },
+          "created_to": { "type": "string", "required": false },
+          "limit": { "type": "integer", "required": false },
+          "offset": { "type": "integer", "required": false }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": [
+                "facts",
+                "resident_count",
+                "resident_limit",
+                "resident_token_limit",
+                "scope",
+                "pagination"
+              ],
+              "properties": {
+                "facts": { "type": "array", "items": { "type": "object" } },
+                "resident_count": { "type": "integer", "minimum": 0 },
+                "resident_limit": { "type": "integer", "minimum": 1 },
+                "resident_token_limit": { "type": "integer", "minimum": 1 },
+                "scope": { "$ref": "#/definitions/memory_scope" },
+                "pagination": { "$ref": "#/definitions/pagination" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [422]
+      },
+      "PATCH /api/memory/facts/{fact_id}": {
+        "method": "PATCH",
+        "path": "/api/memory/facts/{fact_id}",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true }
+        },
+        "request_body": {
+          "type": "object",
+          "required": ["display_text", "expected_version"],
+          "properties": {
+            "display_text": { "type": "string", "minLength": 1 },
+            "expected_version": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["fact_id", "version_no", "active_version", "display_text", "change_kind", "scope"],
+              "properties": {
+                "fact_id": { "type": "string" },
+                "version_no": { "type": "integer", "minimum": 1 },
+                "active_version": { "type": "integer", "minimum": 1 },
+                "display_text": { "type": "string" },
+                "change_kind": { "type": "string", "const": "user_edit" },
+                "scope": { "$ref": "#/definitions/memory_scope" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404, 409, 422, 500]
+      },
+      "DELETE /api/memory/facts/{fact_id}": {
+        "method": "DELETE",
+        "path": "/api/memory/facts/{fact_id}",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true },
+          "expected_version": { "type": "integer", "required": true }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["fact_id", "scope", "state", "deleted", "idempotent"],
+              "properties": {
+                "fact_id": { "type": "string" },
+                "scope": { "$ref": "#/definitions/memory_scope" },
+                "state": { "type": "string", "const": "deleted" },
+                "deleted": { "type": "boolean", "const": true },
+                "idempotent": { "type": "boolean" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404, 409, 422, 500]
+      },
+      "GET /api/memory/facts/{fact_id}/details": {
+        "method": "GET",
+        "path": "/api/memory/facts/{fact_id}/details",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["scope", "fact", "versions", "provenance"],
+              "properties": {
+                "scope": { "$ref": "#/definitions/memory_scope" },
+                "fact": {
+                  "type": "object",
+                  "required": ["fact_id", "topic_id", "is_pinned", "active_version", "display_text"],
+                  "properties": {
+                    "fact_id": { "type": "string" },
+                    "topic_id": { "type": ["string", "null"] },
+                    "is_pinned": { "type": "boolean" },
+                    "active_version": { "type": "integer", "minimum": 1 },
+                    "display_text": { "type": "string" }
+                  },
+                  "additionalProperties": false
+                },
+                "versions": { "type": "array", "items": { "type": "object" } },
+                "provenance": { "type": "array", "items": { "type": "object" } }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404, 422, 500]
+      },
+      "PATCH /api/memory/facts/{fact_id}/presentation": {
+        "method": "PATCH",
+        "path": "/api/memory/facts/{fact_id}/presentation",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true }
+        },
+        "request_body": {
+          "type": "object",
+          "properties": {
+            "is_pinned": { "type": "boolean" },
+            "topic_id": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["fact_id", "is_pinned", "topic_id", "scope"],
+              "properties": {
+                "fact_id": { "type": "string" },
+                "is_pinned": { "type": "boolean" },
+                "topic_id": { "type": ["string", "null"] },
+                "scope": { "$ref": "#/definitions/memory_scope" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404, 409, 422, 500]
+      },
+      "GET /api/memory/experiences": {
+        "method": "GET",
+        "path": "/api/memory/experiences",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true },
+          "query": { "type": "string", "required": false },
+          "pinned_only": { "type": "boolean", "required": false },
+          "created_from": { "type": "string", "required": false },
+          "created_to": { "type": "string", "required": false },
+          "limit": { "type": "integer", "required": false },
+          "offset": { "type": "integer", "required": false }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["scope", "experiences", "pagination"],
+              "properties": {
+                "scope": { "$ref": "#/definitions/memory_scope" },
+                "experiences": { "type": "array", "items": { "type": "object" } },
+                "pagination": { "$ref": "#/definitions/pagination" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [422, 500]
+      },
+      "GET /api/memory/experiences/{experience_id}/details": {
+        "method": "GET",
+        "path": "/api/memory/experiences/{experience_id}/details",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["scope", "experience", "observation_id", "provenance"],
+              "properties": {
+                "scope": { "$ref": "#/definitions/memory_scope" },
+                "experience": { "type": "object" },
+                "observation_id": { "type": "string" },
+                "provenance": { "type": "array", "items": { "type": "object" } }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404, 422, 500]
+      },
+      "PATCH /api/memory/experiences/{experience_id}/presentation": {
+        "method": "PATCH",
+        "path": "/api/memory/experiences/{experience_id}/presentation",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true }
+        },
+        "request_body": {
+          "type": "object",
+          "required": ["is_pinned"],
+          "properties": {
+            "is_pinned": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["experience_id", "is_pinned", "scope"],
+              "properties": {
+                "experience_id": { "type": "string" },
+                "is_pinned": { "type": "boolean" },
+                "scope": { "$ref": "#/definitions/memory_scope" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404, 409, 422, 500]
+      },
+      "DELETE /api/memory/experiences/{experience_id}": {
+        "method": "DELETE",
+        "path": "/api/memory/experiences/{experience_id}",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["experience_id", "scope", "state", "deleted", "idempotent"],
+              "properties": {
+                "experience_id": { "type": "string" },
+                "scope": { "$ref": "#/definitions/memory_scope" },
+                "state": { "type": "string", "const": "deleted" },
+                "deleted": { "type": "boolean", "const": true },
+                "idempotent": { "type": "boolean" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404, 409, 422, 500]
+      },
+      "GET /api/memory/topics": {
+        "method": "GET",
+        "path": "/api/memory/topics",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["scope", "topics"],
+              "properties": {
+                "scope": { "$ref": "#/definitions/memory_scope" },
+                "topics": { "type": "array", "items": { "type": "object" } }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [422, 500]
+      },
+      "POST /api/memory/topics": {
+        "method": "POST",
+        "path": "/api/memory/topics",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true }
+        },
+        "request_body": {
+          "type": "object",
+          "required": ["display_label"],
+          "properties": {
+            "display_label": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["topic_id", "display_label", "user_retained", "scope"],
+              "properties": {
+                "topic_id": { "type": "string" },
+                "display_label": { "type": "string" },
+                "normalized_label": { "type": "string" },
+                "user_retained": { "type": "boolean" },
+                "scope": { "$ref": "#/definitions/memory_scope" }
+              },
+              "additionalProperties": true
+            }
+          }
+        },
+        "error_statuses": [409, 422, 500]
+      },
+      "PATCH /api/memory/topics/{topic_id}": {
+        "method": "PATCH",
+        "path": "/api/memory/topics/{topic_id}",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true }
+        },
+        "request_body": {
+          "type": "object",
+          "required": ["display_label"],
+          "properties": {
+            "display_label": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["topic_id", "display_label", "normalized_label", "scope"],
+              "properties": {
+                "topic_id": { "type": "string" },
+                "display_label": { "type": "string" },
+                "normalized_label": { "type": "string" },
+                "scope": { "$ref": "#/definitions/memory_scope" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404, 409, 422, 500]
+      },
+      "DELETE /api/memory/topics/{topic_id}": {
+        "method": "DELETE",
+        "path": "/api/memory/topics/{topic_id}",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true }
+        },
+        "responses": {
+          "204": {
+            "content_type": "empty"
+          }
+        },
+        "error_statuses": [404, 409, 422, 500]
+      },
+      "GET /api/memory/diaries": {
+        "method": "GET",
+        "path": "/api/memory/diaries",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["scope", "diaries"],
+              "properties": {
+                "scope": { "$ref": "#/definitions/memory_scope" },
+                "diaries": { "type": "array", "items": { "type": "object" } }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [422, 500]
+      },
+      "DELETE /api/memory/diaries/{diary_id}": {
+        "method": "DELETE",
+        "path": "/api/memory/diaries/{diary_id}",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true }
+        },
+        "responses": {
+          "204": {
+            "content_type": "empty"
+          }
+        },
+        "error_statuses": [404, 422, 500]
+      },
+      "GET /api/memory/observations": {
+        "method": "GET",
+        "path": "/api/memory/observations",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true },
+          "limit": { "type": "integer", "required": false },
+          "offset": { "type": "integer", "required": false }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["scope", "observations", "pagination"],
+              "properties": {
+                "scope": { "$ref": "#/definitions/memory_scope" },
+                "observations": { "type": "array", "items": { "type": "object" } },
+                "pagination": { "$ref": "#/definitions/pagination" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [422, 500]
+      },
+      "POST /api/memory/observations/{observation_id}/ignore": {
+        "method": "POST",
+        "path": "/api/memory/observations/{observation_id}/ignore",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["observation_id", "status", "scope", "idempotent"],
+              "properties": {
+                "observation_id": { "type": "string" },
+                "status": { "type": "string", "const": "ignored" },
+                "scope": { "$ref": "#/definitions/memory_scope" },
+                "idempotent": { "type": "boolean" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404, 409, 422, 500]
+      },
+      "POST /api/memory/observations/{observation_id}/confirm": {
+        "method": "POST",
+        "path": "/api/memory/observations/{observation_id}/confirm",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": true },
+          "identity_mode": { "$ref": "#/definitions/identity_mode", "required": true }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["fact_id", "display_text", "resident"],
+              "properties": {
+                "fact_id": { "type": "string" },
+                "display_text": { "type": "string" },
+                "resident": { "type": "boolean" }
+              },
+              "additionalProperties": true
+            }
+          }
+        },
+        "error_statuses": [404, 409, 422, 500, 503]
+      }
+    },
+    "legacy_backend_endpoints": [
+      "GET /api/conversations/{conversation_id}",
+      "GET /api/history/{session_id}",
+      "GET /api/memory/graph/projection",
+      "POST /api/providers/{provider_id}/test",
+      "GET /api/settings",
+      "POST /api/settings",
+      "GET /api/worldline/current",
+      "POST /api/worldline/switch"
+    ]
+  }
+}

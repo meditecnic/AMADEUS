@@ -111,8 +111,8 @@ desktop/public/assets/audio/ref/*_crop_*.wav
 .playwright-cli/
 _local-artifacts/
 ui问题/
-docs/
-AGENTS.md
+docs/*
+!docs/engineering/
 CONTEXT.md
 node_modules/
 data/
