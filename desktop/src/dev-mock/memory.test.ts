@@ -87,7 +87,8 @@ describe('in-memory memory REST handler', () => {
     expect(call('topics/lab', 'PATCH', { display_label: 'Laboratory' }).status).toBe(200);
     expect(call('topics').body).toMatchObject({ topics: [{ display_label: 'Laboratory', fact_count: 1 }] });
     expect(call('facts/a?expected_version=1', 'DELETE').status).toBe(409);
-    expect(call('facts/a?expected_version=2', 'DELETE').status).toBe(200);
+    expect(call('facts/a?expected_version=2', 'DELETE')).toMatchObject({ status: 200, body: { deleted: true, idempotent: false } });
+    expect(call('facts/a?expected_version=2', 'DELETE')).toMatchObject({ status: 200, body: { deleted: true, idempotent: true } });
     expect(call('facts/a/details').status).toBe(404);
     expect(call('facts').body).toMatchObject({ pagination: { total: 2 } });
   });
@@ -99,9 +100,41 @@ describe('in-memory memory REST handler', () => {
     expect(call('topics').body).toMatchObject({ topics: [] });
     expect(call('graph/projection')).toMatchObject({ status: 404 });
     expect(call('observations/o/ignore', 'POST')).toEqual({ status: 404, body: { detail: { code: 'observation_not_found' } } });
-    expect(call('jobs/j/retry', 'POST').body).toMatchObject({ job_id: 'j', state: 'pending' });
+    expect(call('jobs/j/retry', 'POST')).toEqual({ status: 404, body: { detail: { code: 'job_not_found' } } });
     expect(call('unknown')).toMatchObject({ status: 404, body: { detail: { code: expect.any(String) } } });
     expect(handleMemory(new URL('http://mock/api/other'), 'GET', {}, store)).toBeUndefined();
+  });
+
+  it('retries only seeded retryable failed jobs and updates status counts', () => {
+    const { call } = harness({
+      facts: [],
+      topics: [],
+      jobs: [
+        { job_id: 'job-retry', state: 'failed', retryable: true, last_error_code: 'rate_limited' },
+        { job_id: 'job-perm', state: 'failed', retryable: false, last_error_code: 'invalid_payload' },
+      ],
+    });
+    expect(call('status').body).toMatchObject({
+      pending_count: 0,
+      failed_count: 2,
+      failed_jobs: [
+        { job_id: 'job-perm', retryable: false, last_error_code: 'invalid_payload' },
+        { job_id: 'job-retry', retryable: true, last_error_code: 'rate_limited' },
+      ],
+    });
+    expect(call('jobs/job-perm/retry', 'POST')).toMatchObject({
+      status: 200,
+      body: { job_id: 'job-perm', state: 'failed', last_error_code: 'invalid_payload' },
+    });
+    expect(call('jobs/job-retry/retry', 'POST')).toMatchObject({
+      status: 200,
+      body: { job_id: 'job-retry', state: 'pending', last_error_code: null },
+    });
+    expect(call('status').body).toMatchObject({
+      pending_count: 1,
+      failed_count: 1,
+      failed_jobs: [{ job_id: 'job-perm', retryable: false, last_error_code: 'invalid_payload' }],
+    });
   });
 
   it('serves the dated chart for presets, consistent with archive rows and details', () => {

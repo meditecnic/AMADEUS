@@ -14,9 +14,19 @@ export type ProviderStore = { rows: Row[]; refused: Set<string>; versions: numbe
 const ok = (body: unknown, status = 200): Reply => ({ status, body });
 const fail = (status: number, code: string): Reply => ok({ detail: { code } }, status);
 
-const builtin = (id: string, name: string, defaultModel: string): Row => ({
+const FULL_TASKS = ['chat', 'compression', 'memory', 'models', 'title', 'translation'];
+const RESPONSES_PARAMETERS = ['reasoning_effort', 'tool_choice', 'tools'];
+const COMPATIBLE_REASONING_PARAMETERS = ['reasoning_effort', 'temperature', 'tool_choice', 'tools'];
+const COMPATIBLE_PARAMETERS = ['temperature', 'tool_choice', 'tools'];
+
+const builtin = (
+  id: string,
+  name: string,
+  defaultModel: string,
+  parameters: string[] = COMPATIBLE_PARAMETERS,
+): Row => ({
   id, display_name: name, default_model: defaultModel, source: 'builtin', configured: false, credential_required: true,
-  model_discovery: true, tasks: ['chat', 'models'], parameters: ['temperature'], structured_output: true, tools: true,
+  model_discovery: true, tasks: [...FULL_TASKS], parameters: [...parameters], structured_output: true, tools: true,
   base_url_configurable: false, base_url: null, catalog_version: 1, catalog_verified_at: fixedTime,
   default_model_capability: { ...model, id: defaultModel, request_id: defaultModel, display_name: defaultModel },
   preferred_model_id: defaultModel, catalog: [], enabled: true, selector_admission: 'admitted',
@@ -27,9 +37,9 @@ export function createProviderStore(): ProviderStore {
   return {
     rows: [
       ...structuredClone(fixtureProviders).map((row) => ({ ...row, source: 'builtin', configuration_version: null }) as Row),
-      builtin('glm', 'GLM', 'glm-5.3'),
-      builtin('openai', 'OpenAI', 'gpt-6-luna'),
-      builtin('gemini', 'Gemini', 'gemini-4-hydrogen'),
+      builtin('glm', 'GLM', 'glm-5.3', COMPATIBLE_REASONING_PARAMETERS),
+      builtin('openai', 'OpenAI', 'gpt-6-luna', RESPONSES_PARAMETERS),
+      builtin('gemini', 'Gemini', 'gemini-4-hydrogen', RESPONSES_PARAMETERS),
     ],
     refused: new Set(),
     versions: 0,

@@ -29,6 +29,8 @@ type Backup = { id: string; time: string | null; reason: string; size: number; a
 
 const ok = (body: unknown, status = 200): Reply => ({ status, body });
 const fail = (status: number, code: string): Reply => ok({ detail: { code } }, status);
+/** Exact mirror of backend/app/services/backups.py ID_PATTERN. */
+const BACKUP_ID_PATTERN = /^[0-9]{8}T[0-9]{12}Z-(manual|pre-upgrade|weekly|pre-restore)$/;
 
 const ROOT = 'C:\\Users\\lab\\AppData\\Roaming\\Amadeus';
 const MOCK_DISK_CATEGORIES = {
@@ -179,6 +181,7 @@ export function handleData(url: URL, method: string, body: Frame, store: DataSto
   }
   const restore = /^\/api\/data\/backups\/([^/]+)\/restore$/.exec(path);
   if (restore && method === 'POST') {
+    if (!BACKUP_ID_PATTERN.test(restore[1])) return fail(400, 'invalid_backup_id');
     const backup = store.backups.find((row) => row.id === restore[1]);
     if (!backup) return fail(404, 'backup_not_found');
     if (!backup.can_restore) return fail(400, 'invalid_backup');
@@ -187,6 +190,7 @@ export function handleData(url: URL, method: string, body: Frame, store: DataSto
   }
   const one = /^\/api\/data\/backups\/([^/]+)$/.exec(path);
   if (one && method === 'DELETE') {
+    if (!BACKUP_ID_PATTERN.test(one[1])) return fail(400, 'invalid_backup_id');
     if (store.pendingRestore === one[1]) return fail(409, 'restore_pending');
     const index = store.backups.findIndex((row) => row.id === one[1]);
     if (index < 0) return fail(404, 'backup_not_found');

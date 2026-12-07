@@ -219,6 +219,12 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       if (method === 'PUT') {
         if (typeof body.api_key === 'string' && body.api_key.trim()) {
           search.providers[provider].configured = true;
+          // Mirror backend/app/routers/system_api.py:74-75: promote the newly configured
+          // provider to active when the current active provider has no key.
+          if (!search.providers[search.active_provider].configured) {
+            search.active_provider = provider;
+            search.provider = provider;
+          }
         }
         search.configured = search.providers.tavily.configured || search.providers.firecrawl.configured;
         return ok({
@@ -229,6 +235,17 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         });
       }
       search.providers[provider].configured = false;
+      // Mirror backend/app/routers/system_api.py:94-98: if the active provider lost its
+      // key, switch to the first other provider that is still configured.
+      if (search.active_provider === provider) {
+        for (const candidate of ['tavily', 'firecrawl'] as const) {
+          if (candidate !== provider && search.providers[candidate].configured) {
+            search.active_provider = candidate;
+            search.provider = candidate;
+            break;
+          }
+        }
+      }
       search.configured = search.providers.tavily.configured || search.providers.firecrawl.configured;
       return ok({
         provider,

@@ -1,10 +1,16 @@
 // @vitest-environment node
+import { once } from 'node:events';
 import fs from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createServer, type ViteDevServer } from 'vite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WebSocket } from 'ws';
+import { MOCK_LOCAL_TOKEN } from './auth';
 import {
   ContractViolationError,
+  parseContractJson,
   type ProtocolContract,
   validateHttpQuery,
   validateHttpRequest,
@@ -12,12 +18,15 @@ import {
   validateSchema,
   validateWsCloseCode,
   validateWsFrame,
+  validateWsFrameJson,
 } from './contractValidator';
 import type { AssetPackRequestMeta } from './assetPackMock';
 import { createDataStore, handleData, type Reply } from './data';
+import { createMemoryStore, handleMemory } from './memory';
 import { modelsFor } from './providers';
 import { createMockRuntime, type Frame } from './runtime';
 import { scenarios } from './scenarios';
+import { devMockPlugin } from './vite-plugin-mock';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -79,7 +88,7 @@ function wireSerialize(reply: Reply): {
   }
   const ct = headers['Content-Type'] ?? headers['content-type'] ?? 'application/json; charset=utf-8';
   headers['Content-Type'] = ct;
-  const serialized = reply.body === undefined ? null : JSON.parse(JSON.stringify(reply.body));
+  const serialized = reply.body === undefined ? null : parseContractJson(JSON.stringify(reply.body));
   return { status: reply.status, body: serialized, headers, contentType: ct };
 }
 
@@ -188,23 +197,32 @@ function exerciseScenario(
   const brokenBackup = backupList.find((b) => !b.can_restore);
   const validBackup = backupList.find((b) => b.can_restore);
   if (brokenBackup) {
-    // Known contract gap in contracts/protocol.v1.json (reported to C):
-    // Real backend (backend/app/services/backups.py:124 -> routers/data.py:18) returns HTTP 400
-    // `invalid_backup` when validating a corrupt backup, while protocol.v1.json omits 400 from
-    // POST /api/data/backups/{backup_id}/restore error_statuses ([404, 409, 422, 500]).
-    const brokenReply = wireSerialize(
-      mock.rest(makeUrl(`/api/data/backups/${brokenBackup.id}/restore`, scenarioName), 'POST', {}, client),
+    const brokenReply = callRest(
+      'POST',
+      '/api/data/backups/{backup_id}/restore',
+      `/api/data/backups/${brokenBackup.id}/restore`,
     );
     expect(brokenReply.status).toBe(400);
-    validateSchema(
-      brokenReply.body,
-      CONTRACT.definitions.http_error_envelope,
-      CONTRACT.definitions,
-      'POST /api/data/backups/{backup_id}/restore:400:error',
-    );
     expect(brokenReply.body).toMatchObject({ detail: { code: 'invalid_backup' } });
   }
-  callRest('POST', '/api/data/backups/{backup_id}/restore', '/api/data/backups/nonexistent-backup/restore');
+  const badRestoreId = callRest('POST', '/api/data/backups/{backup_id}/restore', '/api/data/backups/nonexistent-backup/restore');
+  expect(badRestoreId.status).toBe(400);
+  expect(badRestoreId.body).toMatchObject({ detail: { code: 'invalid_backup_id' } });
+  const missingRestoreId = callRest(
+    'POST',
+    '/api/data/backups/{backup_id}/restore',
+    '/api/data/backups/20990101T000000000000Z-manual/restore',
+  );
+  expect(missingRestoreId.status).toBe(404);
+  const badDeleteId = callRest('DELETE', '/api/data/backups/{backup_id}', '/api/data/backups/nonexistent-backup');
+  expect(badDeleteId.status).toBe(400);
+  expect(badDeleteId.body).toMatchObject({ detail: { code: 'invalid_backup_id' } });
+  const missingDeleteId = callRest(
+    'DELETE',
+    '/api/data/backups/{backup_id}',
+    '/api/data/backups/20990101T000000000000Z-manual',
+  );
+  expect(missingDeleteId.status).toBe(404);
   callRest('DELETE', '/api/data/restore', '/api/data/restore');
   if (validBackup) {
     callRest('POST', '/api/data/backups/{backup_id}/restore', `/api/data/backups/${validBackup.id}/restore`);
@@ -496,7 +514,11 @@ function exerciseScenario(
       `/api/memory/observations/${cand2.observation_id}/ignore?${memQ}`,
     );
   }
-  callRest('POST', '/api/memory/jobs/{job_id}/retry', `/api/memory/jobs/job-1/retry?${memQ}`);
+  const missingJobRetry = callRest('POST', '/api/memory/jobs/{job_id}/retry', `/api/memory/jobs/job-missing/retry?${memQ}`);
+  if (!isCorrupt) {
+    expect(missingJobRetry.status).toBe(404);
+    expect(missingJobRetry.body).toMatchObject({ detail: { code: 'job_not_found' } });
+  }
 
   // --- 7. Location move (runs last since relocating turns subsequent non-data routes into 503) ---
   callRest('POST', '/api/data/location/move', '/api/data/location/move', {
@@ -517,10 +539,10 @@ function exerciseScenario(
   const wsClient = `ws-${scenarioName}`;
   const frames: Frame[] = [];
   const sendFrame = (rawFrame: Frame) => {
-    const frame = JSON.parse(JSON.stringify(rawFrame)) as Frame;
+    const rawJson = JSON.stringify(rawFrame);
+    const frame = validateWsFrameJson(CONTRACT, '/ws/chat', 'server_to_client', rawJson) as Frame;
     frames.push(frame);
     if (typeof frame.type === 'string') observedWsS2c?.add(frame.type);
-    validateWsFrame(CONTRACT, '/ws/chat', 'server_to_client', frame);
   };
   const wsSend = (socket: ReturnType<typeof mock.connect>, frame: Frame) => {
     validateWsFrame(CONTRACT, '/ws/chat', 'client_to_server', frame);
@@ -533,8 +555,9 @@ function exerciseScenario(
     wsClient,
     '',
     () => {
+      // Actual WebSocket close code (1012 / 4401) is emitted by vite-plugin-mock.ts
+      // and validated live over a real Vite WebSocket connection below.
       closedByServer = true;
-      validateWsCloseCode(CONTRACT, '/ws/chat', 1012);
     },
   );
 
@@ -668,6 +691,50 @@ describe('contract validator negative self-tests', () => {
       .toThrow(ContractViolationError);
   });
 
+  it('matches Python contract_validator.py on cross-language boundary samples (JSON integers, whitespace, Unicode code points)', () => {
+    // Mirrored verbatim in backend/tests/test_protocol_contract.py::test_contract_validator_cross_language_boundary_samples.
+    // 1. JSON integer semantics: `1.0` parsed from raw JSON is a float -> rejected for integer, accepted for number.
+    const floatFrame = parseContractJson(
+      '{"type":"turn.started","conversation_id":"c1","turn_id":"t1","generation":1.0}',
+    );
+    expect(() => validateWsFrame(CONTRACT, '/ws/chat', 'server_to_client', floatFrame))
+      .toThrow(ContractViolationError);
+    expect(() => validateWsFrameJson(
+      CONTRACT,
+      '/ws/chat',
+      'server_to_client',
+      '{"type":"turn.started","conversation_id":"c1","turn_id":"t1","generation":1.0}',
+    )).toThrow(ContractViolationError);
+
+    const intFrame = parseContractJson(
+      '{"type":"turn.started","conversation_id":"c1","turn_id":"t1","generation":1}',
+    );
+    expect(() => validateWsFrame(CONTRACT, '/ws/chat', 'server_to_client', intFrame)).not.toThrow();
+
+    expect(() => validateSchema(parseContractJson('1.0'), { type: 'number', minimum: 0 }, CONTRACT.definitions))
+      .not.toThrow();
+    expect(() => validateSchema(true, { type: 'integer' }, CONTRACT.definitions)).toThrow(ContractViolationError);
+    expect(() => validateSchema(false, { type: 'number' }, CONTRACT.definitions)).toThrow(ContractViolationError);
+
+    // 2. Whitespace semantics: matches Python str.strip() (rejects U+0085 NEL, U+001C FS, U+00A0 NBSP).
+    for (const wsOnly of ['\u0085', '\u001c', '\u00a0', ' \t\r\n']) {
+      expect(() => validateHttpQuery(CONTRACT, 'GET', '/api/data/usage', {
+        range: 'conversation',
+        conversation_id: wsOnly,
+      })).toThrow(ContractViolationError);
+    }
+    expect(() => validateHttpQuery(CONTRACT, 'GET', '/api/data/usage', {
+      range: 'conversation',
+      conversation_id: '\u0085conv-1\u0085',
+    })).not.toThrow();
+
+    // 3. String minLength counts Unicode code points (emoji "😀" is 1 code point, not 2 UTF-16 code units).
+    expect(() => validateSchema('😀', { type: 'string', minLength: 1 }, CONTRACT.definitions)).not.toThrow();
+    expect(() => validateSchema('😀', { type: 'string', minLength: 2 }, CONTRACT.definitions))
+      .toThrow(ContractViolationError);
+    expect(() => validateSchema('😀😀', { type: 'string', minLength: 2 }, CONTRACT.definitions)).not.toThrow();
+  });
+
   it('catches an intentionally corrupted frame emitted from a live dev-mock scenario', () => {
     vi.useFakeTimers();
     const mock = createMockRuntime();
@@ -717,6 +784,32 @@ describe('dev-mock 28-scenario contract validation against contracts/protocol.v1
     });
     observedHttpSuccess.add('DELETE /api/data/location/previous');
 
+    // Exercise the 200 success path of POST /api/memory/jobs/{job_id}/retry with a real seeded retryable failed job.
+    const jobStore = createMemoryStore({
+      facts: [],
+      topics: [],
+      jobs: [
+        {
+          job_id: 'job-retry-1',
+          state: 'failed',
+          retryable: true,
+          attempt_count: 2,
+          last_error_code: 'provider_unavailable',
+        },
+      ],
+    });
+    const jobScope = 'session_id=contract-session&worldline=steins_gate&identity_mode=self';
+    const retried = wireSerialize(
+      handleMemory(new URL(`/api/memory/jobs/job-retry-1/retry?${jobScope}`, BASE_URL), 'POST', {}, jobStore)!,
+    );
+    expect(retried.status).toBe(200);
+    expect(retried.body).toMatchObject({ job_id: 'job-retry-1', state: 'pending', last_error_code: null });
+    validateHttpResponse(CONTRACT, 'POST', '/api/memory/jobs/{job_id}/retry', retried.status, retried.body, {
+      contentType: retried.contentType,
+      headers: retried.headers,
+    });
+    observedHttpSuccess.add('POST /api/memory/jobs/{job_id}/retry');
+
     const expectedHttp = new Set(
       Object.keys(CONTRACT.http.endpoints).filter((key) => !UNIMPLEMENTED_IN_DEV_MOCK.has(key)),
     );
@@ -724,15 +817,190 @@ describe('dev-mock 28-scenario contract validation against contracts/protocol.v1
     expect(observedWsS2c).toEqual(EXPECTED_DEV_MOCK_WS_S2C);
   });
 
-  it('uses current backend built-in default models and refreshed official vendor model lists in providers.ts', () => {
+  it('switches active search provider on first credential save and on deleting the active credential', () => {
+    const mock = createMockRuntime();
+    const initial = mock.rest(new URL('/api/search/settings', BASE_URL), 'GET');
+    expect(initial.status).toBe(200);
+    expect(initial.body).toMatchObject({ active_provider: 'tavily', provider: 'tavily', configured: false });
+
+    // Saving the first key for firecrawl while tavily is unconfigured switches active_provider to firecrawl.
+    const putFc = wireSerialize(
+      mock.rest(new URL('/api/search/credential', BASE_URL), 'PUT', { provider: 'firecrawl', api_key: 'fc-key-1' }),
+    );
+    expect(putFc.status).toBe(200);
+    validateHttpResponse(CONTRACT, 'PUT', '/api/search/credential', putFc.status, putFc.body, {
+      contentType: putFc.contentType,
+      headers: putFc.headers,
+    });
+    expect(putFc.body).toMatchObject({ provider: 'firecrawl', active_provider: 'firecrawl', configured: true });
+
+    const afterPutFc = wireSerialize(mock.rest(new URL('/api/search/settings', BASE_URL), 'GET'));
+    validateHttpResponse(CONTRACT, 'GET', '/api/search/settings', afterPutFc.status, afterPutFc.body, {
+      contentType: afterPutFc.contentType,
+      headers: afterPutFc.headers,
+    });
+    expect(afterPutFc.body).toMatchObject({ active_provider: 'firecrawl', provider: 'firecrawl', configured: true });
+
+    // Adding tavily while firecrawl is active keeps firecrawl active.
+    const putTv = wireSerialize(
+      mock.rest(new URL('/api/search/credential', BASE_URL), 'PUT', { provider: 'tavily', api_key: 'tv-key-1' }),
+    );
+    expect(putTv.body).toMatchObject({ provider: 'tavily', active_provider: 'firecrawl', configured: true });
+
+    // Deleting active firecrawl switches active_provider back to configured tavily.
+    const delFc = wireSerialize(
+      mock.rest(new URL('/api/search/credential?provider=firecrawl', BASE_URL), 'DELETE'),
+    );
+    expect(delFc.status).toBe(200);
+    validateHttpResponse(CONTRACT, 'DELETE', '/api/search/credential', delFc.status, delFc.body, {
+      contentType: delFc.contentType,
+      headers: delFc.headers,
+    });
+    expect(delFc.body).toMatchObject({ provider: 'firecrawl', active_provider: 'tavily', configured: false });
+
+    const afterDelFc = wireSerialize(mock.rest(new URL('/api/search/settings', BASE_URL), 'GET'));
+    expect(afterDelFc.body).toMatchObject({ active_provider: 'tavily', provider: 'tavily', configured: true });
+
+    // Deleting the remaining tavily key leaves configured=false.
+    const delTv = wireSerialize(
+      mock.rest(new URL('/api/search/credential?provider=tavily', BASE_URL), 'DELETE'),
+    );
+    expect(delTv.body).toMatchObject({ provider: 'tavily', active_provider: 'tavily', configured: false });
+    const afterDelTv = wireSerialize(mock.rest(new URL('/api/search/settings', BASE_URL), 'GET'));
+    expect(afterDelTv.body).toMatchObject({ active_provider: 'tavily', provider: 'tavily', configured: false });
+    mock.dispose();
+  });
+
+  it('enforces real-backend semantics for memory job retry and idempotent repeated memory deletions', () => {
+    const scopeQ = 'session_id=mem-behav&worldline=steins_gate&identity_mode=self';
+    const store = createMemoryStore({
+      preset: 'normal',
+      facts: [],
+      topics: [],
+      jobs: [
+        { job_id: 'job-retryable', state: 'failed', retryable: true, attempt_count: 2, last_error_code: 'provider_unavailable' },
+        { job_id: 'job-permanent', state: 'failed', retryable: false, attempt_count: 1, last_error_code: 'malformed_json' },
+      ],
+    });
+
+    // Status exposes both failed jobs (without `state` field, matching repository.py).
+    const statusBefore = wireSerialize(handleMemory(new URL(`/api/memory/status?${scopeQ}`, BASE_URL), 'GET', {}, store)!);
+    expect(statusBefore.status).toBe(200);
+    validateHttpResponse(CONTRACT, 'GET', '/api/memory/status', statusBefore.status, statusBefore.body, {
+      contentType: statusBefore.contentType,
+      headers: statusBefore.headers,
+    });
+    expect(statusBefore.body).toMatchObject({ failed_count: 2, pending_count: 0 });
+
+    // Nonexistent job returns 404 job_not_found.
+    const missing = wireSerialize(handleMemory(new URL(`/api/memory/jobs/no-such-job/retry?${scopeQ}`, BASE_URL), 'POST', {}, store)!);
+    expect(missing.status).toBe(404);
+    validateHttpResponse(CONTRACT, 'POST', '/api/memory/jobs/{job_id}/retry', missing.status, missing.body, {
+      contentType: missing.contentType,
+      headers: missing.headers,
+    });
+    expect(missing.body).toMatchObject({ detail: { code: 'job_not_found' } });
+
+    // Permanent failure stays failed (idempotent no-op).
+    const perm = wireSerialize(handleMemory(new URL(`/api/memory/jobs/job-permanent/retry?${scopeQ}`, BASE_URL), 'POST', {}, store)!);
+    expect(perm.status).toBe(200);
+    validateHttpResponse(CONTRACT, 'POST', '/api/memory/jobs/{job_id}/retry', perm.status, perm.body, {
+      contentType: perm.contentType,
+      headers: perm.headers,
+    });
+    expect(perm.body).toMatchObject({ job_id: 'job-permanent', state: 'failed', last_error_code: 'malformed_json' });
+
+    // Retryable failure transitions to pending and clears last_error_code.
+    const retried = wireSerialize(handleMemory(new URL(`/api/memory/jobs/job-retryable/retry?${scopeQ}`, BASE_URL), 'POST', {}, store)!);
+    expect(retried.status).toBe(200);
+    validateHttpResponse(CONTRACT, 'POST', '/api/memory/jobs/{job_id}/retry', retried.status, retried.body, {
+      contentType: retried.contentType,
+      headers: retried.headers,
+    });
+    expect(retried.body).toMatchObject({ job_id: 'job-retryable', state: 'pending', last_error_code: null });
+
+    const statusAfter = wireSerialize(handleMemory(new URL(`/api/memory/status?${scopeQ}`, BASE_URL), 'GET', {}, store)!);
+    expect(statusAfter.body).toMatchObject({ failed_count: 1, pending_count: 1 });
+
+    // Repeated DELETE on a fact is idempotent (1st -> idempotent: false, 2nd -> 200 idempotent: true).
+    const factsList = handleMemory(new URL(`/api/memory/facts?${scopeQ}`, BASE_URL), 'GET', {}, store)!.body as {
+      facts: Array<{ fact_id: string; active_version: number }>;
+    };
+    const targetFact = factsList.facts[0];
+    const delFact1 = wireSerialize(
+      handleMemory(new URL(`/api/memory/facts/${targetFact.fact_id}?${scopeQ}&expected_version=${targetFact.active_version}`, BASE_URL), 'DELETE', {}, store)!,
+    );
+    expect(delFact1.status).toBe(200);
+    validateHttpResponse(CONTRACT, 'DELETE', '/api/memory/facts/{fact_id}', delFact1.status, delFact1.body, {
+      contentType: delFact1.contentType,
+      headers: delFact1.headers,
+    });
+    expect(delFact1.body).toMatchObject({ fact_id: targetFact.fact_id, state: 'deleted', deleted: true, idempotent: false });
+
+    const delFact2 = wireSerialize(
+      handleMemory(new URL(`/api/memory/facts/${targetFact.fact_id}?${scopeQ}&expected_version=${targetFact.active_version}`, BASE_URL), 'DELETE', {}, store)!,
+    );
+    expect(delFact2.status).toBe(200);
+    validateHttpResponse(CONTRACT, 'DELETE', '/api/memory/facts/{fact_id}', delFact2.status, delFact2.body, {
+      contentType: delFact2.contentType,
+      headers: delFact2.headers,
+    });
+    expect(delFact2.body).toMatchObject({ fact_id: targetFact.fact_id, state: 'deleted', deleted: true, idempotent: true });
+
+    // Repeated DELETE on an experience is also idempotent (1st -> false, 2nd -> 200 true).
+    const expList = handleMemory(new URL(`/api/memory/experiences?${scopeQ}`, BASE_URL), 'GET', {}, store)!.body as {
+      experiences: Array<{ experience_id: string }>;
+    };
+    const targetExp = expList.experiences[0];
+    const delExp1 = wireSerialize(
+      handleMemory(new URL(`/api/memory/experiences/${targetExp.experience_id}?${scopeQ}`, BASE_URL), 'DELETE', {}, store)!,
+    );
+    expect(delExp1.status).toBe(200);
+    validateHttpResponse(CONTRACT, 'DELETE', '/api/memory/experiences/{experience_id}', delExp1.status, delExp1.body, {
+      contentType: delExp1.contentType,
+      headers: delExp1.headers,
+    });
+    expect(delExp1.body).toMatchObject({ experience_id: targetExp.experience_id, state: 'deleted', deleted: true, idempotent: false });
+
+    const delExp2 = wireSerialize(
+      handleMemory(new URL(`/api/memory/experiences/${targetExp.experience_id}?${scopeQ}`, BASE_URL), 'DELETE', {}, store)!,
+    );
+    expect(delExp2.status).toBe(200);
+    validateHttpResponse(CONTRACT, 'DELETE', '/api/memory/experiences/{experience_id}', delExp2.status, delExp2.body, {
+      contentType: delExp2.contentType,
+      headers: delExp2.headers,
+    });
+    expect(delExp2.body).toMatchObject({ experience_id: targetExp.experience_id, state: 'deleted', deleted: true, idempotent: true });
+  });
+
+  it('uses current backend built-in default models, capabilities, and refreshed official vendor model lists in providers.ts', () => {
     const mock = createMockRuntime();
     const providersRes = mock.rest(new URL('/api/providers', BASE_URL), 'GET');
     expect(providersRes.status).toBe(200);
-    const rows = providersRes.body as Array<{ id: string; default_model: string }>;
-    const defaults = Object.fromEntries(rows.map((r) => [r.id, r.default_model]));
-    expect(defaults.glm).toBe('glm-5.3');
-    expect(defaults.openai).toBe('gpt-6-luna');
-    expect(defaults.gemini).toBe('gemini-4-hydrogen');
+    const rows = providersRes.body as Array<{
+      id: string;
+      default_model: string;
+      tasks: string[];
+      parameters: string[];
+      structured_output: boolean;
+      tools: boolean;
+    }>;
+    const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
+    expect(byId.glm.default_model).toBe('glm-5.3');
+    expect(byId.openai.default_model).toBe('gpt-6-luna');
+    expect(byId.gemini.default_model).toBe('gemini-4-hydrogen');
+
+    // Capabilities & parameters must match backend/app/services/provider_runtime.py.
+    const expectedTasks = ['chat', 'compression', 'memory', 'models', 'title', 'translation'];
+    for (const id of ['deepseek', 'glm', 'openai', 'gemini']) {
+      expect(byId[id].tasks).toEqual(expectedTasks);
+      expect(byId[id].structured_output).toBe(true);
+      expect(byId[id].tools).toBe(true);
+    }
+    expect(byId.deepseek.parameters).toEqual(['reasoning_effort', 'temperature', 'tool_choice', 'tools']);
+    expect(byId.glm.parameters).toEqual(['reasoning_effort', 'temperature', 'tool_choice', 'tools']);
+    expect(byId.openai.parameters).toEqual(['reasoning_effort', 'tool_choice', 'tools']);
+    expect(byId.gemini.parameters).toEqual(['reasoning_effort', 'tool_choice', 'tools']);
 
     const lists = {
       gemini: modelsFor({ id: 'gemini', display_name: 'Gemini', default_model: 'gemini-4-hydrogen', configured: true }),
@@ -752,5 +1020,179 @@ describe('dev-mock 28-scenario contract validation against contracts/protocol.v1
     }
     expect(lists.openrouter).toContain('anthropic/claude-sonnet-5.5');
     expect(lists.moonshot).toContain('kimi-k3.1-pro');
+    mock.dispose();
   });
+});
+
+function rawHttpCall(
+  origin: string,
+  method: string,
+  requestPath: string,
+  options: { headers?: Record<string, string>; body?: string } = {},
+): Promise<{ status: number; headers: Record<string, string>; rawBytes: Uint8Array }> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      `${origin}${requestPath}`,
+      { method, headers: options.headers },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+        res.on('end', () => {
+          const headers: Record<string, string> = {};
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (v !== undefined) headers[k.toLowerCase()] = Array.isArray(v) ? v.join(', ') : v;
+          }
+          const buf = Buffer.concat(chunks);
+          resolve({
+            status: res.statusCode ?? 0,
+            headers,
+            rawBytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+          });
+        });
+      },
+    );
+    req.on('error', reject);
+    if (options.body !== undefined) req.write(options.body);
+    req.end();
+  });
+}
+
+describe('real Vite devMockPlugin wire entry contract validation', () => {
+  it('validates live WebSocket close codes (4401, 1012), WS JSON frames, and representative HTTP wire headers/204 empty bodies', async () => {
+    let server: ViteDevServer | undefined;
+    try {
+      server = await createServer({
+        configFile: false,
+        plugins: [devMockPlugin()],
+        server: { host: '127.0.0.1', port: 0 },
+        logLevel: 'silent',
+      });
+      await server.listen();
+      const address = server.httpServer!.address() as { port: number };
+      const origin = `http://127.0.0.1:${address.port}`;
+      const wsOrigin = `ws://127.0.0.1:${address.port}`;
+      const authHeaders = { Authorization: `Bearer ${MOCK_LOCAL_TOKEN}` };
+
+      // 1. Live WebSocket close code 4401 from Vite upgrade adapter when token subprotocol is missing.
+      const unauthWs = new WebSocket(`${wsOrigin}/ws/chat`, ['amadeus.local.v1']);
+      const [unauthCode] = (await once(unauthWs, 'close')) as [number, Buffer];
+      validateWsCloseCode(CONTRACT, '/ws/chat', unauthCode);
+      expect(unauthCode).toBe(4401);
+
+      // 2. Live WebSocket close code 1012 + live JSON frame from Vite adapter on `transport-close`.
+      const closeWs = new WebSocket(
+        `${wsOrigin}/ws/chat?scenario=transport-close&session_id=vite-wire-close`,
+        ['amadeus.local.v1', `amadeus.token.${MOCK_LOCAL_TOKEN}`],
+      );
+      await once(closeWs, 'open');
+      const readyPromise = once(closeWs, 'message') as Promise<[Buffer]>;
+      const closePromise = once(closeWs, 'close') as Promise<[number, Buffer]>;
+      closeWs.send(JSON.stringify({ type: 'auth', worldline: 'steins_gate' }));
+      const [readyRaw] = await readyPromise;
+      const readyFrame = validateWsFrameJson(
+        CONTRACT,
+        '/ws/chat',
+        'server_to_client',
+        readyRaw.toString('utf8'),
+      ) as Frame;
+      expect(readyFrame.type).toBe('session.ready');
+
+      // Read the real close event code emitted by vite-plugin-mock.ts (not a hardcoded literal).
+      const [serverCloseCode] = await closePromise;
+      validateWsCloseCode(CONTRACT, '/ws/chat', serverCloseCode);
+      expect(serverCloseCode).toBe(1012);
+
+      // 3. Representative real HTTP responses directly from Vite middleware (real status, headers, raw bytes).
+      const unauthHttp = await rawHttpCall(origin, 'GET', '/api/providers');
+      expect(unauthHttp.status).toBe(401);
+      validateHttpResponse(
+        CONTRACT,
+        'GET',
+        '/api/providers',
+        unauthHttp.status,
+        parseContractJson(Buffer.from(unauthHttp.rawBytes).toString('utf8')),
+        { headers: unauthHttp.headers },
+      );
+
+      const healthRes = await rawHttpCall(origin, 'GET', '/health', { headers: authHeaders });
+      expect(healthRes.status).toBe(200);
+      expect(healthRes.headers['content-type']).toContain('application/json');
+      validateHttpResponse(
+        CONTRACT,
+        'GET',
+        '/health',
+        healthRes.status,
+        parseContractJson(Buffer.from(healthRes.rawBytes).toString('utf8')),
+        { headers: healthRes.headers },
+      );
+
+      // Real 201 create -> real 204 DELETE with empty wire body & stripped Content-Type header.
+      const createdRes = await rawHttpCall(origin, 'POST', '/api/conversations', {
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          session_id: 'vite-wire-http',
+          worldline: 'steins_gate',
+          identity_mode: 'self',
+          provider_id: 'deepseek',
+          model_id: 'deepseek-chat',
+        }),
+      });
+      expect(createdRes.status).toBe(201);
+      const createdBody = parseContractJson(Buffer.from(createdRes.rawBytes).toString('utf8')) as { id: string };
+      validateHttpResponse(CONTRACT, 'POST', '/api/conversations', createdRes.status, createdBody, {
+        headers: createdRes.headers,
+      });
+
+      const deletedRes = await rawHttpCall(
+        origin,
+        'DELETE',
+        `/api/conversations/${encodeURIComponent(createdBody.id)}?session_id=vite-wire-http&worldline=steins_gate`,
+        { headers: authHeaders },
+      );
+      expect(deletedRes.status).toBe(204);
+      expect(deletedRes.rawBytes.byteLength).toBe(0);
+      expect(deletedRes.headers['content-type']).toBeUndefined();
+      validateHttpResponse(CONTRACT, 'DELETE', '/api/conversations/{conversation_id}', deletedRes.status, deletedRes.rawBytes, {
+        headers: deletedRes.headers,
+      });
+
+      // Real binary ZIP export with Content-Type and Content-Disposition headers from Vite middleware.
+      const exportRes = await rawHttpCall(
+        origin,
+        'GET',
+        '/api/data/export?kind=conversations&format=json&worldline=all',
+        { headers: authHeaders },
+      );
+      expect(exportRes.status).toBe(200);
+      expect(exportRes.headers['content-type']).toContain('application/zip');
+      expect(exportRes.headers['content-disposition']).toMatch(/^attachment; filename="/);
+      expect(Array.from(exportRes.rawBytes.slice(0, 4))).toEqual([0x50, 0x4b, 0x03, 0x04]);
+      validateHttpResponse(CONTRACT, 'GET', '/api/data/export', exportRes.status, exportRes.rawBytes, {
+        headers: exportRes.headers,
+      });
+
+      // Real 400 invalid_backup_id on both backup endpoints over Vite HTTP entry.
+      const badRestore = await rawHttpCall(origin, 'POST', '/api/data/backups/not-a-valid-id/restore', {
+        headers: authHeaders,
+      });
+      expect(badRestore.status).toBe(400);
+      const badRestoreBody = parseContractJson(Buffer.from(badRestore.rawBytes).toString('utf8'));
+      validateHttpResponse(CONTRACT, 'POST', '/api/data/backups/{backup_id}/restore', badRestore.status, badRestoreBody, {
+        headers: badRestore.headers,
+      });
+      expect(badRestoreBody).toMatchObject({ detail: { code: 'invalid_backup_id' } });
+
+      const badDelete = await rawHttpCall(origin, 'DELETE', '/api/data/backups/not-a-valid-id', {
+        headers: authHeaders,
+      });
+      expect(badDelete.status).toBe(400);
+      const badDeleteBody = parseContractJson(Buffer.from(badDelete.rawBytes).toString('utf8'));
+      validateHttpResponse(CONTRACT, 'DELETE', '/api/data/backups/{backup_id}', badDelete.status, badDeleteBody, {
+        headers: badDelete.headers,
+      });
+      expect(badDeleteBody).toMatchObject({ detail: { code: 'invalid_backup_id' } });
+    } finally {
+      await server?.close();
+    }
+  }, 15_000);
 });

@@ -3,6 +3,17 @@
  * (`contracts/protocol.v1.json`). Mirrors `backend/tests/contract_validator.py`
  * so backend black-box tests and dev-mock tests enforce the exact same schema,
  * status-code, media-type, header, and WebSocket frame rules.
+ *
+ * Cross-language alignment semantics (matching `backend/tests/contract_validator.py`):
+ * - JSON `integer`: when raw JSON is parsed via `parseContractJson()` (or validated via
+ *   `validateWsFrameJson()`), numeric literals containing `.` or `e`/`E` (such as `1.0` or
+ *   `1e0`) are preserved as `JsonFloat` values and rejected for `type: "integer"` (matching
+ *   Python `json.loads` decoding `1.0` to `float` where `isinstance(1.0, int)` is `False`),
+ *   while still accepted for `type: "number"`.
+ * - String `minLength`: counts Unicode code points (`Array.from(value).length`, matching
+ *   Python `len(value)` and JSON Schema RFC 8259 / 2020-12), not UTF-16 code units.
+ * - Whitespace (`non_empty`, headers, media types): uses `pyStrip()`, matching Python 3's
+ *   exact `str.isspace()` Unicode code-point set (including U+0085 NEL and U+001C–U+001F).
  */
 
 export interface JsonSchema {
@@ -75,14 +86,88 @@ export class ContractViolationError extends Error {
   }
 }
 
+/**
+ * Marks a finite JSON number parsed from a float literal (containing `.` or `e`/`E`, e.g. `1.0`)
+ * so `type: "integer"` rejects it just like Python's `json.loads("1.0")` -> `float`.
+ */
+const JSON_FLOAT_SYMBOL = Symbol('amadeus.contract.jsonFloat');
+
+class JsonFloat {
+  readonly [JSON_FLOAT_SYMBOL] = true;
+  readonly value: number;
+  readonly source: string;
+
+  constructor(value: number, source: string) {
+    this.value = value;
+    this.source = source;
+  }
+
+  valueOf(): number {
+    return this.value;
+  }
+
+  toJSON(): number {
+    return this.value;
+  }
+}
+
+function isJsonFloat(value: unknown): value is JsonFloat {
+  return typeof value === 'object' && value !== null && JSON_FLOAT_SYMBOL in value;
+}
+
+type JsonReviverWithSource = (
+  this: unknown,
+  key: string,
+  value: unknown,
+  context?: { source?: string },
+) => unknown;
+
+/**
+ * Parse raw JSON text while preserving Python's `int` vs `float` distinction for numeric
+ * literals like `1` vs `1.0` (uses ES2025 `JSON.parse` reviver `context.source` on Node 22+).
+ */
+export function parseContractJson(rawJson: string): unknown {
+  const reviver: JsonReviverWithSource = (_key, value, context) => {
+    if (typeof value === 'number' && context?.source && /[.eE]/.test(context.source)) {
+      return new JsonFloat(value, context.source);
+    }
+    return value;
+  };
+  return JSON.parse(rawJson, reviver as Parameters<typeof JSON.parse>[1]);
+}
+
+/**
+ * Exact Python 3 `str.isspace()` Unicode whitespace set (29 code points:
+ * U+0009..U+000D, U+001C..U+001F, U+0020, U+0085, U+00A0, U+1680,
+ * U+2000..U+200A, U+2028, U+2029, U+202F, U+205F, U+3000).
+ */
+const PY_SPACE_EDGES_RE =
+  /^[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[\t\n\v\f\r\x1c-\x1f \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g;
+
+export function pyStrip(value: string): string {
+  return value.replace(PY_SPACE_EDGES_RE, '');
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && !isJsonFloat(value);
 }
 
 function typeLabel(value: unknown): string {
   if (value === null) return 'null';
+  if (isJsonFloat(value)) return 'float';
   if (Array.isArray(value)) return 'array';
   return typeof value;
+}
+
+function formatValue(value: unknown): string {
+  if (isJsonFloat(value)) return value.source;
+  return JSON.stringify(value);
+}
+
+function numericValueOf(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (isJsonFloat(value) && Number.isFinite(value.value)) return value.value;
+  return null;
 }
 
 function resolveRef(schema: JsonSchema, definitions: Record<string, JsonSchema>): JsonSchema {
@@ -113,9 +198,11 @@ function matchesType(value: unknown, expectedType: string): boolean {
     case 'boolean':
       return typeof value === 'boolean';
     case 'integer':
+      // Rejects float JSON literals preserved via parseContractJson() (e.g. `1.0`),
+      // matching Python `isinstance(value, int) and not isinstance(value, bool)`.
       return typeof value === 'number' && Number.isInteger(value);
     case 'number':
-      return typeof value === 'number' && Number.isFinite(value);
+      return numericValueOf(value) !== null;
     case 'string':
       return typeof value === 'string';
     case 'array':
@@ -128,6 +215,9 @@ function matchesType(value: unknown, expectedType: string): boolean {
 }
 
 function deepEqual(a: unknown, b: unknown): boolean {
+  if (isJsonFloat(a) || isJsonFloat(b)) {
+    return isJsonFloat(a) && isJsonFloat(b) && a.value === b.value;
+  }
   if (a === b) return true;
   if (typeof a !== typeof b || a === null || b === null) return false;
   if (Array.isArray(a) && Array.isArray(b)) {
@@ -153,7 +243,7 @@ export function validateSchema(
     const allowed = Array.isArray(resolved.type) ? resolved.type : [resolved.type];
     if (!allowed.some((item) => matchesType(value, item))) {
       throw new ContractViolationError(
-        `${path}: expected type ${JSON.stringify(allowed)}, got ${typeLabel(value)} (${JSON.stringify(value)})`,
+        `${path}: expected type ${JSON.stringify(allowed)}, got ${typeLabel(value)} (${formatValue(value)})`,
       );
     }
   }
@@ -161,7 +251,7 @@ export function validateSchema(
   if ('const' in resolved && resolved.const !== undefined) {
     if (!deepEqual(value, resolved.const)) {
       throw new ContractViolationError(
-        `${path}: expected const ${JSON.stringify(resolved.const)}, got ${JSON.stringify(value)}`,
+        `${path}: expected const ${JSON.stringify(resolved.const)}, got ${formatValue(value)}`,
       );
     }
   }
@@ -169,28 +259,31 @@ export function validateSchema(
   if (resolved.enum !== undefined) {
     if (!resolved.enum.some((item) => deepEqual(value, item))) {
       throw new ContractViolationError(
-        `${path}: value ${JSON.stringify(value)} not in enum ${JSON.stringify(resolved.enum)}`,
+        `${path}: value ${formatValue(value)} not in enum ${JSON.stringify(resolved.enum)}`,
       );
     }
   }
 
   if (typeof value === 'string' && resolved.minLength !== undefined) {
-    if (value.length < resolved.minLength) {
+    // Unicode code-point count (matching Python len() and JSON Schema spec), not UTF-16 code units.
+    const codePointLength = Array.from(value).length;
+    if (codePointLength < resolved.minLength) {
       throw new ContractViolationError(
-        `${path}: string length ${value.length} < minLength ${resolved.minLength}`,
+        `${path}: string length ${codePointLength} < minLength ${resolved.minLength}`,
       );
     }
   }
 
-  if (typeof value === 'number' && Number.isFinite(value)) {
-    if (resolved.minimum !== undefined && value < resolved.minimum) {
+  const numeric = numericValueOf(value);
+  if (numeric !== null) {
+    if (resolved.minimum !== undefined && numeric < resolved.minimum) {
       throw new ContractViolationError(
-        `${path}: numeric value ${value} < minimum ${resolved.minimum}`,
+        `${path}: numeric value ${formatValue(value)} < minimum ${resolved.minimum}`,
       );
     }
-    if (resolved.maximum !== undefined && value > resolved.maximum) {
+    if (resolved.maximum !== undefined && numeric > resolved.maximum) {
       throw new ContractViolationError(
-        `${path}: numeric value ${value} > maximum ${resolved.maximum}`,
+        `${path}: numeric value ${formatValue(value)} > maximum ${resolved.maximum}`,
       );
     }
   }
@@ -258,6 +351,17 @@ export function validateWsFrame(
   validateSchema(frame, frames[frameType], contract.definitions, `${endpoint}:${direction}:${frameType}`);
 }
 
+export function validateWsFrameJson(
+  contract: ProtocolContract,
+  endpoint: string,
+  direction: 'client_to_server' | 'server_to_client',
+  rawJson: string,
+): unknown {
+  const parsed = parseContractJson(rawJson);
+  validateWsFrame(contract, endpoint, direction, parsed);
+  return parsed;
+}
+
 export function validateWsCloseCode(contract: ProtocolContract, endpoint: string, code: number): void {
   const wsSpec = contract.websockets[endpoint];
   if (!wsSpec) {
@@ -273,7 +377,7 @@ export function validateWsCloseCode(contract: ProtocolContract, endpoint: string
 
 function normalizeMediaType(contentType: string | null | undefined): string | null {
   if (!contentType) return null;
-  const normalized = contentType.split(';', 1)[0].trim().toLowerCase();
+  const normalized = pyStrip(contentType.split(';', 1)[0]).toLowerCase();
   return normalized || null;
 }
 
@@ -338,7 +442,7 @@ export function validateHttpQuery(
     }
     for (const nonEmpty of rule.non_empty ?? []) {
       const val = queryParams[nonEmpty];
-      if (typeof val !== 'string' || !val.trim()) {
+      if (typeof val !== 'string' || !pyStrip(val)) {
         throw new ContractViolationError(
           `${key}:query: parameter ${JSON.stringify(nonEmpty)} must be non-empty when ${JSON.stringify(when)}`,
         );
@@ -445,7 +549,7 @@ export function validateHttpResponse(
     }
 
     for (const reqHeader of responseSpec.required_headers ?? []) {
-      const headerVal = (lowerHeaders[reqHeader.toLowerCase()] ?? '').trim();
+      const headerVal = pyStrip(lowerHeaders[reqHeader.toLowerCase()] ?? '');
       if (!headerVal) {
         throw new ContractViolationError(
           `${key} ${statusCode}: missing required response header ${JSON.stringify(reqHeader)}`,

@@ -6,7 +6,9 @@ export const model = {
 export const providers = [{
   id: 'deepseek', display_name: 'Mock DeepSeek', default_model: model.id,
   source: 'builtin', configured: true, credential_required: true, model_discovery: true,
-  tasks: ['chat', 'models'], parameters: ['temperature'], structured_output: true, tools: true,
+  tasks: ['chat', 'compression', 'memory', 'models', 'title', 'translation'],
+  parameters: ['reasoning_effort', 'temperature', 'tool_choice', 'tools'],
+  structured_output: true, tools: true,
   base_url_configurable: false, base_url: null as string | null,
   catalog_version: 1, catalog_verified_at: fixedTime, default_model_capability: model,
   preferred_model_id: model.id as string | null, catalog: [model], enabled: true,
