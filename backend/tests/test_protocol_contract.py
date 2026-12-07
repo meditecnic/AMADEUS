@@ -1697,11 +1697,16 @@ def test_http_all_frontend_endpoints_conform_to_contract(isolated_provider_crede
         _exercise_http_main(client_main, tmp_path, monkeypatch, observed_http)
     reset_initialization_cache()
 
-    # 5.9: Data location move + restart + delete previous (separate lifespans so Windows releases all SQLite handles).
+    # 5.9: Data location move + restart + delete previous (Windows-safe: use a closed-handle prev dir).
+    from contextlib import closing
+    import gc
+    import sqlite3
+
     loc_file = tmp_path / "location.json"
     move_src = tmp_path / "loc-src"
     move_src.mkdir(parents=True, exist_ok=True)
     move_target = tmp_path / "loc-dst"
+    prev_dir = tmp_path / "loc-prev"
     monkeypatch.setenv("AMADEUS_LOCATION_FILE", str(loc_file))
     monkeypatch.setenv("AMADEUS_DATA_DIR", str(move_src))
     reset_initialization_cache()
@@ -1717,8 +1722,18 @@ def test_http_all_frontend_endpoints_conform_to_contract(isolated_provider_crede
             assert r.status_code == 200, r.text
             _assert_http(r, "POST", "/api/data/location/move", observed_http)
 
-        # Simulate real process restart onto move_target (old handles closed).
+        # Simulate real process restart onto move_target and point previous_path at a closed-handle
+        # sibling data dir so Windows SQLite handles never block DELETE /api/data/location/previous.
+        gc.collect()
         data_relocation.reset()
+        prev_dir.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(prev_dir / "control.sqlite3")) as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS _contract_marker (id INTEGER PRIMARY KEY)")
+            conn.commit()
+        loc_file.write_text(
+            json.dumps({"path": str(move_target), "previous_path": str(prev_dir), "moved_at": "contract-test"}),
+            encoding="utf-8",
+        )
         monkeypatch.setenv("AMADEUS_DATA_DIR", str(move_target))
         reset_initialization_cache()
         with TestClient(
@@ -1729,9 +1744,12 @@ def test_http_all_frontend_endpoints_conform_to_contract(isolated_provider_crede
             r = client_after.delete("/api/data/location/previous")
             assert r.status_code == 200, r.text
             _assert_http(r, "DELETE", "/api/data/location/previous", observed_http)
+            assert not prev_dir.exists()
     finally:
         data_relocation.reset()
         reset_initialization_cache()
+        gc.collect()
+        shutil.rmtree(prev_dir, ignore_errors=True)
         shutil.rmtree(move_target, ignore_errors=True)
         shutil.rmtree(move_src, ignore_errors=True)
         loc_file.unlink(missing_ok=True)
