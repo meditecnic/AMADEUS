@@ -317,6 +317,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         return result.returncode
 
     basetemp_raw, cleaned_args = _extract_flag(pytest_args, "--basetemp")
+    if basetemp_raw:
+        Path(basetemp_raw).mkdir(parents=True, exist_ok=True)
     junit_raw, cleaned_args = _extract_flag(cleaned_args, "--junitxml")
     buckets = _split_files_for_workers(files, workers)
     junit_target = Path(junit_raw) if junit_raw else None
