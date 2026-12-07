@@ -598,4 +598,69 @@ describe('ProviderControls', () => {
     })).toBe('deepseek-v4-flash（即将停用）');
     expect(modelOptionLabel({ ...flashModel, display_name: 'deepseek-next', lifecycle: 'unverified' })).toBe('deepseek-next');
   });
+
+  it('renders a plain model without thinking placeholder and keeps model name adjacent to ▾ for both plain and thinking models', () => {
+    const plainModel: ModelCatalogEntry = {
+      ...openAiModel,
+      id: 'plain-model',
+      display_name: 'Plain Model',
+      thinking_control: null,
+    };
+    const { container, rerender } = render(
+      <ProviderControls
+        providers={[{ ...providers[1], configured: true, default_model: plainModel.id, default_model_capability: plainModel }]}
+        activeProviderId="openai"
+        activeModelId={plainModel.id}
+        models={[openAiModel, plainModel]}
+        disabled={false}
+        loadingModels={false}
+        thinkingValue={null}
+        onProviderChange={vi.fn()}
+        onModelChange={vi.fn()}
+        onThinkingChange={vi.fn()}
+        onRefreshModels={vi.fn()}
+        onConfigureCredential={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '思考' })).toBeNull();
+    expect(container.querySelector('.reasoning-unavailable, .reasoning-compact')).toBeNull();
+    const plainTrigger = screen.getByRole('button', { name: '模型' });
+    expect(plainTrigger.querySelector('.name')).toHaveTextContent(/^Plain Model$/);
+    expect(plainTrigger.querySelector('.name')?.nextElementSibling).toHaveTextContent(/^▾$/);
+
+    rerender(
+      <ProviderControls
+        providers={[{ ...providers[1], configured: true, default_model: openAiModel.id, default_model_capability: openAiModel }]}
+        activeProviderId="openai"
+        activeModelId={openAiModel.id}
+        models={[openAiModel, plainModel]}
+        disabled={false}
+        loadingModels={false}
+        thinkingValue="high"
+        onProviderChange={vi.fn()}
+        onModelChange={vi.fn()}
+        onThinkingChange={vi.fn()}
+        onRefreshModels={vi.fn()}
+        onConfigureCredential={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：高');
+    rerender(
+      <ProviderControls
+        providers={[{ ...providers[1], configured: true, default_model: openAiModel.id, default_model_capability: openAiModel }]}
+        activeProviderId="openai"
+        activeModelId={openAiModel.id}
+        models={[openAiModel, plainModel]}
+        disabled={false}
+        loadingModels={false}
+        thinkingValue="xhigh"
+        onProviderChange={vi.fn()}
+        onModelChange={vi.fn()}
+        onThinkingChange={vi.fn()}
+        onRefreshModels={vi.fn()}
+        onConfigureCredential={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：很高');
+  });
 });

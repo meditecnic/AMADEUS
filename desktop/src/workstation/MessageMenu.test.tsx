@@ -74,6 +74,12 @@ vi.mock('./Nixie', async (importOriginal) => ({
     text: value, locked: Array(8).fill(true), volt: Array(8).fill(1), run: 0, tuning: false,
   }),
 }));
+vi.mock('./Tip', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./Tip')>(),
+  TipProvider: ({ children }: { children: unknown }) => children,
+  Tip: ({ children }: { children: unknown }) => children,
+}));
+vi.mock('motion/react', () => import('../test/lightMotion'));
 // These tests open one conversation, then exercise messages. Keep that selection contract without
 // mounting the sidebar's unrelated menus, motion and decorative rows on every case.
 vi.mock('../components/HistorySidebar', () => ({

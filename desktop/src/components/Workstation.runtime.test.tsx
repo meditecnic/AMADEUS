@@ -107,6 +107,7 @@ vi.mock('./AvatarViewer', () => ({ default: () => null }));
 vi.mock('./SpriteAnimator', () => ({ default: () => null }));
 vi.mock('./BilingualMessage', () => ({ BilingualMessage: () => null }));
 vi.mock('./ForgetConversationModal', () => ({ ForgetConversationModal: () => null }));
+vi.mock('../memory-space/MemorySpace', () => ({ MemorySpace: () => null }));
 vi.mock('../workstation/SideGrip', async (importOriginal) => ({
   ...await importOriginal<typeof import('../workstation/SideGrip')>(),
   SideGrip: () => null,
@@ -122,6 +123,13 @@ vi.mock('../workstation/Nixie', async (importOriginal) => ({
     text: value, locked: Array(8).fill(true), volt: Array(8).fill(1), run: 0, tuning: false,
   }),
 }));
+vi.mock('../workstation/Tip', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../workstation/Tip')>(),
+  TipProvider: ({ children }: { children: unknown }) => children,
+  Tip: ({ children }: { children: unknown }) => children,
+}));
+// jsdom has no layout engine; skip framer-motion layout projection & decorative keystroke springs in integration tests.
+vi.mock('motion/react', () => import('../test/lightMotion'));
 
 
 describe('Workstation provider runtime changes', () => {

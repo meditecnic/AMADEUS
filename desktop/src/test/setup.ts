@@ -1,13 +1,43 @@
 import '@testing-library/jest-dom/vitest';
+import { configure, getConfig } from '@testing-library/dom';
 import * as React from 'react';
+import * as jsxDevRuntime from 'react/jsx-dev-runtime';
 import { beforeEach } from 'vitest';
 
-// React's development build captures an Error per created element (its owner stack) until 10,000 have been
-// created since the last render. Across a whole Workstation that capture is a third of a test's time; reporting
-// the budget as spent makes React use its shared "unknown owner" stack. Rendering, warnings and assertion stacks
-// are unchanged; only React's own component-stack hints in warnings lose their owner lines.
-const reactInternals = (React as unknown as Record<string, object>).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
-Object.defineProperty(reactInternals, 'recentlyCreatedOwnerStacks', { configurable: true, get: () => 1e4, set: () => {} });
+import { installFastComputedStyle } from './fastComputedStyle';
+import { installReactOwnerStackCap } from './reactOwnerStackCap';
+
+installReactOwnerStackCap(
+  React as unknown as Record<string, unknown>,
+  jsxDevRuntime as unknown as {
+    jsxDEV: (
+      type: unknown,
+      config: Record<string, unknown>,
+      maybeKey?: unknown,
+      isStaticChildren?: boolean,
+    ) => unknown;
+  },
+);
+
+if (typeof window !== 'undefined') {
+  installFastComputedStyle(window);
+
+  // `waitFor` / `findBy*` disable expensive role diagnostics during transient retries, but
+  // `getElementError` still serialized the entire DOM with `prettyDOM` on every failed tick.
+  // Skip `prettyDOM` only inside retry ticks; direct `getBy*` failures and `waitFor` timeouts
+  // still run outside `_disableExpensiveErrorDiagnostics` and emit full DOM snapshots.
+  const defaultGetElementError = getConfig().getElementError;
+  configure({
+    getElementError(message, container) {
+      if ((getConfig() as { _disableExpensiveErrorDiagnostics?: boolean })._disableExpensiveErrorDiagnostics) {
+        const error = new Error(message ?? '');
+        error.name = 'TestingLibraryElementError';
+        return error;
+      }
+      return defaultGetElementError(message, container);
+    },
+  });
+}
 
 // Component tests mount below the real bootstrap gate. Use the supported manual
 // development contract here; authentication tests initialize fresh modules themselves.

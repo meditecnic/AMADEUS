@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -464,6 +466,21 @@ describe('Workstation S4-DS dark-only chrome', () => {
     expect(aperture).toHaveAttribute('aria-pressed', 'false');
     expect(document.activeElement).toBe(aperture);
     for (const covered of ['.ws2-side', '.ws2-talk', '.ws2-stage']) expect(document.querySelector(covered)).not.toHaveAttribute('inert');
+  });
+
+  it('keeps self-hosted S4-DS font assets under the 12 MiB bundle budget', () => {
+    const fontsDir = path.resolve(__dirname, '../../public/assets/fonts/s4-ds');
+    expect(fs.existsSync(fontsDir)).toBe(true);
+    const woff2 = fs.readdirSync(fontsDir).filter((name) => name.endsWith('.woff2'));
+    expect(woff2.length).toBeGreaterThan(0);
+    const totalBytes = woff2.reduce((sum, name) => sum + fs.statSync(path.join(fontsDir, name)).size, 0);
+    expect(totalBytes).toBeLessThanOrEqual(12 * 1024 * 1024);
+  });
+
+  it('omits retired composer probe, guide, floating notes, and unavailable thinking placeholders', async () => {
+    const { container } = renderWorkstation();
+    await waitFor(() => expect(screen.getByText('AMADEUS')).toBeInTheDocument());
+    expect(container.querySelector('.ws2-probe, .ws2-guide, .ws2-composer-notes, .reasoning-unavailable')).toBeNull();
   });
 
   it('her voice is adjusted and muted on the stage scope without losing the level', async () => {

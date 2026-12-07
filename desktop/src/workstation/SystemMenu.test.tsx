@@ -332,3 +332,96 @@ describe('UsagePanel keep-alive invalidation (rework 1 #1)', () => {
     expect(badConvRequests).toEqual([]);
   });
 });
+
+describe('SystemMenu closed-state inert boundary and data-page fold toggles', () => {
+  it('toggles passcode, location, and asset-pack folds and marks the closed menu aria-hidden and inert', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/state') return json(200, { passcode_set: false });
+      if (url === '/api/data/status') return json(200, { status: 'ok', detail: null, backups: [] });
+      if (url === '/api/data/location') {
+        return json(200, {
+          path: '/Users/okabe/.amadeus',
+          default_path: '/Users/okabe/.amadeus',
+          source: 'default',
+          movable: true,
+          previous_path: null,
+          previous_exists: false,
+        });
+      }
+      if (url === '/api/data/disk') return json(200, { categories: {}, total_bytes: 0 });
+      if (url === '/api/data/asset-pack') {
+        return json(200, {
+          installed: false,
+          complete: false,
+          movable: true,
+          path: '/tmp/amadeus-data/asset-pack',
+          source: 'data_dir',
+          name: null,
+          version: null,
+          size_bytes: 0,
+          required_count: 34,
+          present_count: 0,
+          missing_files: [],
+        });
+      }
+      return json(200, {});
+    }));
+
+    const { container, rerender } = render(
+      <div className="ws2" data-wl="sg">
+        <SystemMenu open={true} section="data" onSection={vi.fn()} onClose={vi.fn()}>
+          <DataPanel />
+          <AssetPackGroup />
+        </SystemMenu>
+      </div>,
+    );
+
+    const passcodeBtn = await screen.findByRole('button', { name: '设口令' });
+    const passcodeFold = document.getElementById(passcodeBtn.getAttribute('aria-controls')!)!;
+    expect(passcodeFold).toHaveAttribute('aria-hidden', 'true');
+    expect(passcodeFold).toHaveAttribute('inert');
+    fireEvent.click(passcodeBtn);
+    expect(passcodeFold).toHaveAttribute('aria-hidden', 'false');
+    expect(passcodeFold).not.toHaveAttribute('inert');
+    fireEvent.click(within(passcodeFold).getByRole('button', { name: '取消' }));
+    expect(passcodeFold).toHaveAttribute('aria-hidden', 'true');
+    expect(passcodeFold).toHaveAttribute('inert');
+
+    const moveBtn = await screen.findByRole('button', { name: '更改位置' });
+    const moveFold = document.getElementById(moveBtn.getAttribute('aria-controls')!)!;
+    expect(moveBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(moveFold).toHaveAttribute('aria-hidden', 'true');
+    fireEvent.click(moveBtn);
+    expect(moveBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(moveFold).toHaveAttribute('aria-hidden', 'false');
+    fireEvent.click(moveBtn);
+    expect(moveBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(moveFold).toHaveAttribute('aria-hidden', 'true');
+
+    const manualPackBtn = await screen.findByRole('button', { name: /手动输入路径/ });
+    const packFold = document.getElementById(manualPackBtn.getAttribute('aria-controls')!)!;
+    expect(manualPackBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(packFold).toHaveAttribute('aria-hidden', 'true');
+    fireEvent.click(manualPackBtn);
+    expect(manualPackBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(packFold).toHaveAttribute('aria-hidden', 'false');
+    fireEvent.click(manualPackBtn);
+    expect(manualPackBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(packFold).toHaveAttribute('aria-hidden', 'true');
+
+    // Closing SystemMenu keeps it aria-hidden and inert so descendant controls cannot be reached.
+    rerender(
+      <div className="ws2" data-wl="sg">
+        <SystemMenu open={false} section="data" onSection={vi.fn()} onClose={vi.fn()}>
+          <DataPanel />
+          <AssetPackGroup />
+        </SystemMenu>
+      </div>,
+    );
+    const menuEl = container.querySelector('.ws2-sysmenu')!;
+    expect(menuEl).toHaveAttribute('aria-hidden', 'true');
+    expect(menuEl).toHaveAttribute('inert');
+    expect(screen.queryByRole('navigation', { name: '系统菜单' })).toBeNull();
+  });
+});

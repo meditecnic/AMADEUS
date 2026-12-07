@@ -1,19 +1,17 @@
-import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { isolatedVmForksPool } from './vitest.pool';
+
+// Only disable worker-process isolation when using our unified isolated VM forks pool
+// (which isolates every file in a fresh VM context while reusing the worker process).
+// If a caller overrides `--pool=forks` or `--pool=threads` on the CLI, keep Vitest's default isolation.
+const hasPoolCliOverride = process.argv.some((arg) => arg === '--pool' || arg.startsWith('--pool='));
 
 export default defineConfig({
   plugins: [react()],
-  resolve: {
-    // Tests still use React's development renderer and act(); only the JSX elements skip development owner-stack
-    // capture. Assertion stacks stay intact, while rendering large workstations costs much less.
-    alias: { 'react/jsx-dev-runtime': fileURLToPath(new URL('./src/test/reactJsxRuntime.ts', import.meta.url)) },
-  },
   test: {
     environment: 'jsdom',
-    // A fresh VM context per file instead of a fresh process or thread with jsdom for each file. Windows uses
-    // VM forks: VM threads measured slower on the Windows runner than the process pool.
-    pool: process.platform === 'win32' ? 'vmForks' : 'vmThreads',
+    ...(hasPoolCliOverride ? {} : { pool: isolatedVmForksPool, isolate: false }),
     setupFiles: ['./src/test/setup.ts'],
     restoreMocks: true,
   },

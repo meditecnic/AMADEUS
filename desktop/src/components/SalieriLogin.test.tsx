@@ -243,3 +243,19 @@ it('prompts with 口令 wording when submitting empty passcode with passcode_set
   fireEvent.change(pwd, { target: { value: 'abc' } });
   expect(screen.getByRole('button', { name: '显示口令', hidden: true })).toBeInTheDocument();
 });
+
+it('renders all six original verse lines on the login terminal', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ passcode_set: true }) }));
+  await renderLogin();
+  for (const line of [
+    'There is no end though there is a start in space.—Infinity.',
+    'It has own power, it ruins, and it goes though there is a start also in the star.—Finite.',
+    'Only the person who has wisdom can read the most foolish one from the history.',
+    "The fish that lives in the sea doesn't know the world in the land.It also ruins and goes if they have wisdom.",
+    'It is funnier that exceeds the speed of light than fish start living in the land.',
+    'It can be said that this is an final ultimatum from the god to the people who can fight.',
+  ]) {
+    expect(screen.getByText(line, { exact: true })).toBeInTheDocument();
+  }
+});

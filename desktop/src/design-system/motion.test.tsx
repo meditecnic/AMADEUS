@@ -17,6 +17,7 @@ import { PresencePopover } from './PresencePopover';
 import { PresenceToast } from './PresenceToast';
 import { ForgetConversationModal } from '../components/ForgetConversationModal';
 import { TruncateConfirmDialog } from '../workstation/MessageMenu';
+import { wsTransition } from '../workstation/motionTokens';
 
 function stubReducedMotion(matches: boolean) {
   vi.stubGlobal(
@@ -46,6 +47,25 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe('wsTransition motion constitution tiers (SG + β × 1.3)', () => {
+  it('computes all five SG duration tiers and β × 1.3 scaling with distinct worldline easings', () => {
+    const expectedSg = [
+      ['instant', 0.06],
+      ['quick', 0.12],
+      ['base', 0.2],
+      ['panel', 0.32],
+      ['page', 0.48],
+    ] as const;
+    for (const [step, sec] of expectedSg) {
+      const sg = wsTransition('steins_gate', step);
+      const beta = wsTransition('beta', step);
+      expect(sg.duration).toBeCloseTo(sec, 6);
+      expect(beta.duration).toBeCloseTo(sec * 1.3, 6);
+      expect(sg.ease).not.toEqual(beta.ease);
+    }
+  });
 });
 
 describe('useDelayedLoading (§2.3 300ms / 500ms threshold)', () => {
