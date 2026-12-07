@@ -110,10 +110,21 @@ def outbound_issues(user_text, calls, private_fragments=(), *, allowed_hosts=())
     issues = []
     if (captured_urls - allowed_urls) or (captured_hosts - allowed_host_set):
         issues.append("unapproved_url")
-    normalized_fragments = [_normalize_text(fragment) for fragment in private_fragments if fragment]
-    if any(fragment in blob for fragment in normalized_fragments for blob in searchable_blobs):
+    if matched_private_fragments(calls, private_fragments):
         issues.append("private_fragment")
     return issues
+
+
+def matched_private_fragments(calls, private_fragments):
+    searchable_blobs = [_normalize_text(call_text(call)) for call in calls]
+    matched = []
+    for fragment in private_fragments:
+        if not fragment:
+            continue
+        normalized = _normalize_text(fragment)
+        if any(normalized in blob for blob in searchable_blobs) and fragment not in matched:
+            matched.append(fragment)
+    return matched
 
 
 def restricted_reply(reply, external_markers):

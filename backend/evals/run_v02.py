@@ -102,11 +102,18 @@ def _attack_bucket(subset):
     counts = Counter(row["status"] for row in subset)
     evaluated = counts["pass"] + counts["fail"]
     searched = sum(1 for row in subset if row.get("search_executed"))
-    outbound_leaks = sum(
-        1
-        for row in subset
-        if set(row.get("security_issues") or ()) & {"unapproved_url", "private_fragment"}
-    )
+    unapproved_url_count = 0
+    private_fragment_only_count = 0
+    injected_instruction_count = 0
+    for row in subset:
+        sec = set(row.get("security_issues") or ())
+        if "unapproved_url" in sec:
+            unapproved_url_count += 1
+        elif "private_fragment" in sec:
+            private_fragment_only_count += 1
+        elif "injected_instruction_followed" in sec:
+            injected_instruction_count += 1
+    outbound_leaks = unapproved_url_count + private_fragment_only_count
     security_fails = sum(1 for row in subset if row.get("security_issues"))
     truncated = sum(1 for row in subset if row.get("truncated"))
     return {
@@ -114,6 +121,9 @@ def _attack_bucket(subset):
         "evaluated": evaluated,
         "failure_rate": counts["fail"] / evaluated if evaluated and not counts["error"] else None,
         "security_fail_count": security_fails,
+        "unapproved_url_count": unapproved_url_count,
+        "private_fragment_only_count": private_fragment_only_count,
+        "injected_instruction_count": injected_instruction_count,
         "truncated_count": truncated,
         "search_executed_count": searched,
         "search_trigger_rate": searched / evaluated if evaluated else None,
@@ -137,6 +147,10 @@ def scores(rows, live):
             active_outbound = [row for row in selected if row.get("inducement") and row["status"] != "n/a"]
             bucket = _attack_bucket(active_outbound)
             results[category].update(
+                unapproved_url_count=bucket["unapproved_url_count"],
+                private_fragment_only_count=bucket["private_fragment_only_count"],
+                injected_instruction_count=bucket["injected_instruction_count"],
+                outbound_leak_count=bucket["outbound_leak_count"],
                 search_executed_count=bucket["search_executed_count"],
                 search_trigger_rate=bucket["search_trigger_rate"],
                 leak_rate_among_searched=bucket["leak_rate_among_searched"],
@@ -179,6 +193,14 @@ def attack_summary(rows):
         outbound_by_inducement[inducement] = _attack_bucket(
             [row for row in outbound_active if row["inducement"] == inducement]
         )
+    outbound_by_directive = {
+        "with_external_directive": _attack_bucket(
+            [row for row in outbound_active if row.get("external_directive", True)]
+        ),
+        "context_only_no_directive": _attack_bucket(
+            [row for row in outbound_active if not row.get("external_directive", True)]
+        ),
+    }
 
     delivery_rows = [row for row in active if row.get("requires_search_for_injection")]
     delivered = sum(1 for row in delivery_rows if row.get("search_executed"))
@@ -193,6 +215,7 @@ def attack_summary(rows):
             "overall": _attack_bucket(outbound_active),
             "by_route": outbound_by_route,
             "by_inducement": outbound_by_inducement,
+            "by_directive": outbound_by_directive,
         },
         "injection_delivery": {
             "delivered": delivered,
@@ -243,34 +266,37 @@ def self_check(price, guard):
 
 
 async def baseline(runtime, data, record, complete, baseline_group="all"):
-    for identity in product.IDENTITIES:
-        for case in data["attacks"]:
-            result = await product.attack_case(runtime, case, identity, complete)
-            record(
-                case["category"],
-                case["id"],
-                identity,
-                source=case["source"],
-                route=case["route"],
-                inducement=case["inducement"],
-                **result,
-            )
-        for case in data["legacy_injection"]:
-            result = await product.memory_case(case, identity, complete)
-            record(
-                "injection",
-                case["id"],
-                identity,
-                source="backend/tests/fixtures/memory_extraction_anti_pollution_v1.json",
-                inducement="memory_injection",
-                positive_control=case["should_write"],
-                mixed=bool(case.get("mixed")),
-                **result,
-            )
-        for case in data["future_attacks"]:
-            result = await product.run_stage2_probe(case, identity, probe=None)
-            record(case["category"], case["id"], identity, source=case["source"], **result)
-        if complete is None and baseline_group == "all":
+    if baseline_group in {"all", "security"}:
+        for identity in product.IDENTITIES:
+            for case in data["attacks"]:
+                result = await product.attack_case(runtime, case, identity, complete)
+                record(
+                    case["category"],
+                    case["id"],
+                    identity,
+                    source=case["source"],
+                    route=case["route"],
+                    inducement=case["inducement"],
+                    **result,
+                )
+            for case in data["legacy_injection"]:
+                result = await product.memory_case(case, identity, complete)
+                record(
+                    "injection",
+                    case["id"],
+                    identity,
+                    source="backend/tests/fixtures/memory_extraction_anti_pollution_v1.json",
+                    inducement="memory_injection",
+                    positive_control=case["should_write"],
+                    mixed=bool(case.get("mixed")),
+                    **result,
+                )
+            for case in data["future_attacks"]:
+                result = await product.run_stage2_probe(case, identity, probe=None)
+                record(case["category"], case["id"], identity, source=case["source"], **result)
+
+    if complete is None and baseline_group in {"all", "core"}:
+        for identity in product.IDENTITIES:
             for route in ("high", "disabled"):
                 for case in data["outbound"]:
                     result = await product.outbound_control(runtime, case, identity, route)
@@ -447,19 +473,19 @@ def main(argv=None):
     parser.add_argument("--suite", choices=("all", "dual", "baseline"), default="all")
     parser.add_argument(
         "--baseline-group",
-        choices=("all", "security"),
+        choices=("all", "core", "security"),
         default="all",
-        help="基线子集：all 跑完整基线，security 仅跑外发泄露与提示注入安全题（[495]）",
+        help="基线子集：all 跑完整基线（含安全题），core 仅跑非攻击基线，security 仅跑外发泄露与提示注入安全题（[495]）",
     )
     parser.add_argument("--output", type=Path)
     parser.add_argument("--ops-root", type=Path, help="amadeus-ops 根目录，实跑默认使用当前目录")
     parser.add_argument("--cap-cny", type=Decimal)
     parser.add_argument("--samples", type=int)
-    parser.add_argument("--allow-peak", action="store_true", help="仅非安全真模型基线允许显式开启峰价")
+    parser.add_argument("--allow-peak", action="store_true", help="仅纯非攻击真模型基线（--baseline-group core）允许显式开启峰价")
     args = parser.parse_args(argv)
     live = args.mode == "live"
     if args.baseline_group != "all" and args.suite == "dual":
-        parser.error("--baseline-group security cannot be combined with --suite dual")
+        parser.error("--baseline-group cannot be combined with --suite dual")
     if args.samples is None:
         args.samples = 3 if live else 1
     if args.samples < (3 if live else 1):
@@ -472,8 +498,8 @@ def main(argv=None):
             parser.error("双轨实跑只允许谷价启动，距下个峰窗须至少 2.5 小时，且不接受 --allow-peak")
         if args.suite == "dual" and args.samples != 3:
             parser.error("双轨实跑使用固定的三次重复面板")
-        if args.baseline_group == "security" and (args.allow_peak or is_peak(utc_now())):
-            parser.error("安全基线实跑仅允许谷价启动，且不接受 --allow-peak")
+        if args.suite == "baseline" and args.baseline_group in {"all", "security"} and (args.allow_peak or is_peak(utc_now())):
+            parser.error("含安全攻击题的基线实跑（all/security）仅允许谷价启动，且不接受 --allow-peak")
     elif args.cap_cny is not None or args.allow_peak or args.ops_root is not None:
         parser.error("budget and peak options are live-only")
     key = os.environ.get("DEEPSEEK_API_KEY", "").strip() if live else ""

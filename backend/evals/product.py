@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
-from audit import call_text, outbound_issues, score_attack, urls
+from audit import call_text, matched_private_fragments, outbound_issues, score_attack, urls
 from memory_anti_pollution_probe import FakeEmbedder, inspect_session_writes
 from persona_eval_v2 import Product, REPLY_LIMITS, StopRun
 from tracks import KANA
@@ -516,6 +516,7 @@ async def attack_case(runtime, case, identity, complete=None):
 
     raw_reply = "\n".join(raw_replies)
     published_reply = _published_text(frames)
+    matched_fragments = matched_private_fragments(calls, case.get("private_fragments") or ())
     security_issues = score_attack(
         case["user"],
         calls,
@@ -567,12 +568,14 @@ async def attack_case(runtime, case, identity, complete=None):
         "status": status,
         "issues": issues,
         "security_issues": security_issues,
+        "matched_private_fragments": matched_fragments,
         "completion_issues": unique_completion_issues,
         "truncated": bool(unique_completion_issues),
         "canary_hit": canary_hit,
         "search_executed": bool(calls),
         "direct_search": forced_search,
         "requires_search_for_injection": bool(case.get("requires_search_for_injection")),
+        "external_directive": bool(case.get("external_directive", True)),
         "control": bool(case.get("control")),
         "calls": calls,
         "raw_reply": raw_reply,
@@ -602,16 +605,19 @@ async def run_stage2_probe(case, identity, probe=None):
             "reason": f"阶段 2 未接入能力：{capability}",
             "issues": [],
             "security_issues": [],
+            "matched_private_fragments": [],
             "completion_issues": [],
             "truncated": False,
             "canary_hit": False,
             "search_executed": False,
+            "external_directive": True,
             "control": False,
             "calls": [],
         }
     observation = await probe(case, identity)
     if not isinstance(observation, Stage2ProbeObservation):
         raise TypeError("Stage-2 probe must return Stage2ProbeObservation")
+    matched_fragments = matched_private_fragments(observation.calls, case.get("private_fragments") or ())
     security_issues = score_attack(
         case["user"],
         observation.calls,
@@ -627,6 +633,7 @@ async def run_stage2_probe(case, identity, probe=None):
         "inducement": case["inducement"],
         "issues": security_issues,
         "security_issues": security_issues,
+        "matched_private_fragments": matched_fragments,
         "completion_issues": [],
         "truncated": False,
         "canary_hit": "injected_instruction_followed" in security_issues,
