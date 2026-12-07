@@ -18,13 +18,6 @@ describe('[427] C2b temporary style guards', () => {
     expect(toasts).toMatch(/max-width: max\(min\(300px, calc\(100vw - 32px\)\), calc\(100vw - var\(--ws-side\) - var\(--ws-stage\) - 300px\)\);/);
   });
 
-  // Temporary guard: remove once PR #159's multi-toast stacking Playwright journey merges into main ([492]).
-  it('[397] up to seven stacked toasts stop above the composer and scroll past that', () => {
-    const toasts = rule(read('./workstation.css'), '.ws2-toasts');
-    expect(toasts).toMatch(/max-height: calc\(100vh - 8px - 26px - 240px\);/);
-    expect(toasts).toMatch(/overflow-y: auto;/);
-  });
-
   // Temporary guard: remove once `look.journey.ts` covers β streaming stop-key transitions under
   // `prefers-reduced-motion: reduce` ([494]).
   it('[408] under reduced motion β\'s filament and stop ring trade places on the same 120ms fade', () => {
