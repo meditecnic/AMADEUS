@@ -1,29 +1,41 @@
 import os from 'node:os';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
-import { isSingleWorkerInvocation } from './src/test/vmBatchSplitter';
-import { isolatedVmForksPool } from './vitest.pool';
+import {
+  enforceIsolatedSingleWorkerPool,
+  hasExplicitPoolFlag,
+  selectInitialPool,
+} from './src/test/vitestPoolPolicy';
 
-// Use Vitest's native `vmForks` pool on both Linux and Windows so both platforms share one
-// pool implementation and retain Vitest's built-in `__vitest_vm__` Vite environment and
-// `vmMemoryLimit` worker recycling. When running single-worker (`--maxWorkers=1`,
-// `--no-file-parallelism`, `VITEST_MAX_WORKERS=1`, or <=2 CPUs), Vitest's `groupSpecs()`
-// packs all files into one shared VM context; `isolatedVmForksPool` splits those batches
-// back to one file per fresh VM context while keeping the single worker process reused.
-// If a caller passes `--pool=...`, defer completely to the CLI override and default isolation.
-const hasPoolCliOverride = process.argv.some((arg) => arg === '--pool' || arg.startsWith('--pool='));
+// Use Vitest's native `vmForks` pool on both Linux and Windows only when `>= 2` workers are
+// guaranteed (CI and regular local runs). Under `vmForks`, Vitest 4.1.10 forces `isolate = false`
+// and packs all files into a single shared VM context whenever `maxWorkers === 1`, leaking
+// `vi.mock()` registries and `window` state across files. Whenever worker count is 1 or uncertain
+// (`--maxWorkers=1`, `--maxWorkers=50%` on 2 CPUs, `VITEST_MAX_WORKERS=1`, `--no-file-parallelism`,
+// 3-CPU watch default, etc.), fall back to Vitest's native isolated `forks` pool.
 const cpuCount = typeof os.availableParallelism === 'function' ? os.availableParallelism() : os.cpus().length;
-const useSingleWorkerSplitter = !hasPoolCliOverride && isSingleWorkerInvocation(process.argv, process.env, cpuCount);
+const hasPoolCliOverride = hasExplicitPoolFlag(process.argv);
+const initialPool = selectInitialPool(process.argv, process.env, cpuCount);
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: 'amadeus:safe-vm-forks-pool',
+      configureVitest({ project, vitest }) {
+        enforceIsolatedSingleWorkerPool(
+          {
+            projectConfig: project.config,
+            vitestConfig: vitest.config,
+          },
+          { hasPoolCliOverride, cpuCount },
+        );
+      },
+    },
+  ],
   test: {
     environment: 'jsdom',
-    ...(hasPoolCliOverride
-      ? {}
-      : useSingleWorkerSplitter
-        ? { pool: isolatedVmForksPool, isolate: false }
-        : { pool: 'vmForks' }),
+    ...(initialPool ? { pool: initialPool } : {}),
     setupFiles: ['./src/test/setup.ts'],
     restoreMocks: true,
   },
