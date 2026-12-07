@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 import subprocess
 import sys
+import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 _COLLECTED_RE = re.compile(r"(\d+)\s+tests?\s+collected\b")
+_TEST_DEF_RE = re.compile(r"^\s*(?:async\s+)?def\s+test_", re.MULTILINE)
 _SUBPROCESS_MARKERS = ("subprocess.run", "subprocess.Popen", "create_subprocess")
 _APP_STARTUP_MARKERS = ("app_client", "isolated_client", "TestClient(", "lifespan(")
 _DB_MARKERS = ("init_db", "get_db", "sqlite3.connect", "aiosqlite", "data_startup", "DiagnosticStore", "create_backup")
@@ -223,6 +227,76 @@ def cmd_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _extract_flag(args: list[str], flag: str) -> tuple[str | None, list[str]]:
+    """Extract the last value of `--flag VALUE` or `--flag=VALUE` and return remaining args."""
+    value: str | None = None
+    remaining: list[str] = []
+    prefix = f"{flag}="
+    idx = 0
+    while idx < len(args):
+        token = args[idx]
+        if token == flag and idx + 1 < len(args):
+            value = args[idx + 1]
+            idx += 2
+            continue
+        if token.startswith(prefix):
+            value = token[len(prefix) :]
+            idx += 1
+            continue
+        remaining.append(token)
+        idx += 1
+    return value, remaining
+
+
+def _estimate_test_count(file_path: str) -> int:
+    path = Path(file_path)
+    if not path.is_file():
+        return 1
+    source = path.read_text(encoding="utf-8")
+    return max(1, len(_TEST_DEF_RE.findall(source)))
+
+
+def _split_files_for_workers(files: list[str], workers: int) -> list[list[str]]:
+    """Deterministically pack one shard's files across `workers` local processes."""
+    worker_count = max(1, min(workers, len(files)))
+    if worker_count == 1:
+        return [list(files)]
+
+    profiles = {fp: _file_profile(fp, _estimate_test_count(fp)) for fp in files}
+    buckets: list[list[str]] = [[] for _ in range(worker_count)]
+    bucket_costs = [0] * worker_count
+    bucket_counts = [0] * worker_count
+
+    for fp in sorted(files, key=lambda item: (profiles[item][0], -profiles[item][1], item)):
+        target = min(range(worker_count), key=lambda idx: (bucket_costs[idx], bucket_counts[idx], idx))
+        buckets[target].append(fp)
+        bucket_costs[target] += profiles[fp][1]
+        bucket_counts[target] += 1
+
+    non_empty = [sorted(bucket) for bucket in buckets if bucket]
+    flat = [fp for bucket in non_empty for fp in bucket]
+    if len(flat) != len(files) or set(flat) != set(files):
+        raise RuntimeError("Worker file split is not an exact disjoint cover of shard files.")
+    return non_empty
+
+
+def _merge_junit_xml(worker_paths: list[Path], output_path: Path, wall_seconds: float) -> None:
+    """Merge per-worker pytest JUnit XMLs into one `<testsuites>` document with wall time."""
+    merged_root = ET.Element("testsuites", {"time": f"{wall_seconds:.3f}"})
+    for path in worker_paths:
+        if not path.is_file():
+            continue
+        root = ET.parse(path).getroot()
+        if root.tag == "testsuite":
+            merged_root.append(root)
+        elif root.tag == "testsuites":
+            for child in list(root):
+                if child.tag == "testsuite":
+                    merged_root.append(child)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    ET.ElementTree(merged_root).write(output_path, encoding="utf-8", xml_declaration=True)
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     files = [
         line.strip()
@@ -236,9 +310,89 @@ def cmd_run(args: argparse.Namespace) -> int:
     if pytest_args and pytest_args[0] == "--":
         pytest_args = pytest_args[1:]
 
-    cmd = [sys.executable, "-m", "pytest", *pytest_args, *files]
-    result = subprocess.run(cmd, check=False)
-    return result.returncode
+    workers = max(1, int(args.workers))
+    if workers == 1 or len(files) <= 1:
+        cmd = [sys.executable, "-m", "pytest", *pytest_args, *files]
+        result = subprocess.run(cmd, check=False)
+        return result.returncode
+
+    basetemp_raw, cleaned_args = _extract_flag(pytest_args, "--basetemp")
+    junit_raw, cleaned_args = _extract_flag(cleaned_args, "--junitxml")
+    buckets = _split_files_for_workers(files, workers)
+    junit_target = Path(junit_raw) if junit_raw else None
+    worker_junits: list[Path] = []
+    if junit_target is not None:
+        junit_target.parent.mkdir(parents=True, exist_ok=True)
+        for idx in range(len(buckets)):
+            worker_junits.append(
+                junit_target.with_name(f"{junit_target.stem}.w{idx + 1}{junit_target.suffix}")
+            )
+
+    def _run_worker(idx: int, bucket: list[str]) -> tuple[int, int, float, str, str]:
+        worker_args = list(cleaned_args)
+        if basetemp_raw:
+            worker_args.extend(["--basetemp", str(Path(basetemp_raw) / f"w{idx + 1}")])
+        if junit_target is not None:
+            worker_args.extend(["--junitxml", str(worker_junits[idx])])
+        cmd = [sys.executable, "-m", "pytest", *worker_args, *bucket]
+        env = dict(os.environ)
+        env["PYTHONIOENCODING"] = "utf-8"
+        started = time.monotonic()
+        completed = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            check=False,
+        )
+        return idx, completed.returncode, time.monotonic() - started, completed.stdout, completed.stderr
+
+    wall_start = time.monotonic()
+    try:
+        with ThreadPoolExecutor(max_workers=len(buckets)) as pool:
+            futures = [pool.submit(_run_worker, idx, bucket) for idx, bucket in enumerate(buckets)]
+            results = [future.result() for future in futures]
+        wall_elapsed = time.monotonic() - wall_start
+
+        for idx, rc, elapsed, stdout, stderr in sorted(results, key=lambda item: item[0]):
+            print(
+                f"=== shard worker {idx + 1}/{len(buckets)} "
+                f"({len(buckets[idx])} files, exit={rc}, {elapsed:.2f}s) ==="
+            )
+            if stdout:
+                sys.stdout.write(stdout)
+                if not stdout.endswith("\n"):
+                    sys.stdout.write("\n")
+            if stderr:
+                sys.stderr.write(stderr)
+                if not stderr.endswith("\n"):
+                    sys.stderr.write("\n")
+
+        if junit_target is not None:
+            _merge_junit_xml(worker_junits, junit_target, wall_elapsed)
+
+        _publish(
+            [
+                f"::notice title=backend shard run::"
+                f"workers={len(buckets)} · files={len(files)} · wall={wall_elapsed:.2f}s"
+            ]
+        )
+
+        non_zero = [rc for _, rc, _, _, _ in results if rc != 0]
+        if non_zero:
+            for code in non_zero:
+                if code != 5:
+                    return code
+            return non_zero[0]
+        return 0
+    finally:
+        for path in worker_junits:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def main() -> int:
@@ -256,6 +410,7 @@ def main() -> int:
 
     run_parser = subparsers.add_parser("run", help="Run pytest on a planned shard file list.")
     run_parser.add_argument("--files", required=True, type=Path)
+    run_parser.add_argument("--workers", type=int, default=1)
     run_parser.add_argument("pytest_args", nargs=argparse.REMAINDER)
 
     args = parser.parse_args()
