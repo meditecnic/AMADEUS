@@ -1480,7 +1480,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
       const catalog = payload.catalog?.length ? [...payload.catalog] : fallback;
       setAvailableModelsState({ providerId, models: catalog });
       setModelsDiscoveryStatus(
-        payload.id_only ? 'id_only' : (payload.discovery_status || 'live'),
+        payload.discovery_status === 'failed_using_cache'
+          ? 'failed_using_cache'
+          : (payload.id_only ? 'id_only' : (payload.discovery_status || 'live')),
       );
     } catch (error) {
       if (providerModelsRequestEpochRef.current === requestEpoch) {
@@ -2077,8 +2079,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
   };
 
-  const changeProvider = (providerId: string) => {
-    void applyRuntimeChange('provider', { providerId });
+  const changeProvider = (providerId: string, selectedModel?: string) => {
+    void applyRuntimeChange('provider', { providerId, model: selectedModel });
   };
 
   const changeModel = (modelId: string) => {

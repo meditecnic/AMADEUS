@@ -78,6 +78,25 @@ describe('normalizeCustomBaseUrl', () => {
 });
 
 describe('ConnectionsPanel custom service onboarding', () => {
+  it('uses the checked model when a built-in key cannot access the default', async () => {
+    const onUse = vi.fn();
+    const onCheck = vi.fn(async () => ({ status: 'ok' as const, at: 1 }));
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, {
+      provider_id: 'deepseek', models: ['deepseek-next'], models_listed: true,
+      model_id: null, check: { ok: false, code: 'model_selection_required' },
+    })));
+    render(<ConnectionsPanel {...makePanelProps({ onUse, onCheck })} />);
+    fireEvent.click(screen.getByRole('button', { name: /深度求索/ }));
+    const dialog = screen.getByRole('dialog', { name: '接入 DeepSeek' });
+    fireEvent.change(within(dialog).getByLabelText(/^API 密钥/), { target: { value: 'fake-key' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '下一步' }));
+
+    fireEvent.click(await within(dialog).findByRole('button', { name: '试一下并接入' }));
+    expect(onCheck).toHaveBeenCalledWith('deepseek', 'deepseek-next');
+    fireEvent.click(await within(dialog).findByRole('button', { name: '现在就用它' }));
+    expect(onUse).toHaveBeenCalledWith('deepseek', 'deepseek-next');
+  });
+
   it('allows keyless custom OpenAI-compatible services and strips /chat/completions on blur and submit', async () => {
     const connectBodies: Array<Record<string, unknown>> = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

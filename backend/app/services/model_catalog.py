@@ -22,6 +22,7 @@ _LIFECYCLES = {
     "unverified",
 }
 _BLOCKED_LIFECYCLES = {"retired", "unavailable"}
+_BUILTIN_DISCOVERY_PROVIDERS = {"deepseek", "glm", "openai", "gemini"}
 _REQUEST_MODES = {
     "thinking_and_effort",
     "openai_reasoning_effort",
@@ -118,6 +119,12 @@ _GROK_CONTROL = _required_effort(
 )
 _OPENAI_REQUIRED_EFFORT_CONTROL = _required_effort(
     "openai_reasoning_effort", ("low", "medium", "high", "xhigh", "max"), "medium",
+)
+_OPENAI_CHAT_REQUIRED_EFFORT_CONTROL = replace(
+    _OPENAI_REQUIRED_EFFORT_CONTROL, supports_chat_completions_tools=False,
+)
+_OPENAI_RESPONSES_REQUIRED_EFFORT_CONTROL = replace(
+    _OPENAI_REQUIRED_EFFORT_CONTROL, request_mode="reasoning_effort",
 )
 
 
@@ -461,13 +468,29 @@ class ModelCatalog:
             or self._allow_undiscovered.get(provider_id, False)
         )
 
-    def _is_callable(self, provider_id: str, lifecycle: str) -> bool:
-        """Non-custom unknown/unverified models are never selectable."""
+    def _is_callable(self, provider_id: str, model_id: str, lifecycle: str) -> bool:
         if lifecycle in _BLOCKED_LIFECYCLES:
             return False
-        if lifecycle == "unverified" and not self._allows_undiscovered(provider_id):
-            return False
-        return True
+        return (
+            lifecycle != "unverified"
+            or (
+                self._unknown_available(provider_id, model_id)
+                and (provider_id in _BUILTIN_DISCOVERY_PROVIDERS or self._allows_undiscovered(provider_id))
+            )
+        )
+
+    def _unknown_available(self, provider_id: str, model_id: str) -> bool:
+        discovered = self._discovered.get(provider_id)
+        if discovered is not None:
+            return model_id in discovered
+        return self._allows_undiscovered(provider_id)
+
+    def needs_discovery(self, provider_id: str, model_id: str) -> bool:
+        return (
+            provider_id in _BUILTIN_DISCOVERY_PROVIDERS
+            and provider_id not in self._discovered
+            and (provider_id, model_id) not in self._models
+        )
 
     def _public_row(
         self,
@@ -495,7 +518,7 @@ class ModelCatalog:
             "display_name": display_name,
             "display_source": display_source,
             "lifecycle": lifecycle,
-            "callable": self._is_callable(provider_id, lifecycle),
+            "callable": self._is_callable(provider_id, model_id, lifecycle),
             "source": source,
             "context_window": context_window,
             "max_output_tokens": max_output_tokens,
@@ -569,7 +592,7 @@ class ModelCatalog:
             live=live,
             thinking_control=control.public() if control is not None else None,
         )
-        if control is not None:
+        if control is not None and base_url is not None:
             row["thinking_base_url"] = base_url
         return row
 
@@ -579,15 +602,10 @@ class ModelCatalog:
         known = self._models.get((provider_id, model_id))
         if known is not None:
             return self._public_known(known)
-        discovered = self._discovered.get(provider_id)
         return self._public_unknown(
             provider_id,
             model_id,
-            available=(
-                model_id in discovered
-                if discovered is not None
-                else self._allows_undiscovered(provider_id)
-            ),
+            available=self._unknown_available(provider_id, model_id),
             live_metadata=self._live_metadata(provider_id, model_id),
             base_url=base_url,
         )
@@ -666,6 +684,17 @@ class ModelCatalog:
             and control.request_mode != "gemini_thinking_level"
         )
 
+    def supports_tools(
+        self, provider_id: str, model_id: str, base_url: str | None = None,
+    ) -> bool:
+        if provider_id in _BUILTIN_DISCOVERY_PROVIDERS:
+            # A model ID in a vendor list proves availability, not tool support.
+            return (provider_id, model_id) in self._models or (
+                provider_id == "openai" and model_id.startswith("gpt-6.2-")
+            )
+        control = self.control_for(provider_id, model_id, base_url)
+        return control is None or control.supports_chat_completions_tools
+
     def control_for(
         self, provider_id: str, model_id: str, base_url: str | None = None
     ) -> ModelControl | None:
@@ -673,7 +702,11 @@ class ModelCatalog:
             return self._custom_control(base_url, model_id)
         model_id = self.request_id(provider_id, model_id)
         model = self._models.get((provider_id, model_id))
-        return model.thinking_control if model is not None else None
+        if model is not None:
+            return model.thinking_control
+        if provider_id == "openai" and model_id.startswith("gpt-6.2-"):
+            return _OPENAI_RESPONSES_REQUIRED_EFFORT_CONTROL
+        return None
 
     def _custom_control(self, base_url: str | None, model_id: str) -> ModelControl | None:
         family = _CUSTOM_ENDPOINTS.get(base_url) if base_url is not None else None
@@ -686,10 +719,8 @@ class ModelCatalog:
         if family == "xai" and model_id.startswith("grok-4.7"):
             return _GROK_CONTROL
         if family == "openai":
-            if model_id.startswith("gpt-6.2-"):
-                return _OPENAI_REQUIRED_EFFORT_CONTROL
-            if model_id.startswith(("gpt-6-astra", "gpt-6.1-sol")):
-                return replace(_OPENAI_REQUIRED_EFFORT_CONTROL, supports_chat_completions_tools=False)
+            if model_id.startswith(("gpt-6.2-", "gpt-6-astra", "gpt-6.1-sol")):
+                return _OPENAI_CHAT_REQUIRED_EFFORT_CONTROL
             if model_id == "gpt-5.6-luna" or model_id.startswith(("gpt-6-", "gpt-6.1-")):
                 catalog_id = "gpt-5.6-luna" if model_id == "gpt-5.6-luna" else "gpt-6-luna"
                 control = self.control_for("openai", catalog_id)
@@ -719,24 +750,10 @@ class ModelCatalog:
     def ensure_callable(self, provider_id: str, model_id: str) -> None:
         model = self._models.get((provider_id, model_id))
         if model is None:
-            # Built-in providers: unknown/unverified models never receive paid calls.
-            if not self._allows_undiscovered(provider_id):
-                raise ModelUnavailableError(
-                    f"model {provider_id}/{model_id} is unavailable"
-                )
-            discovered = self._discovered.get(provider_id)
-            unavailable = (
-                model_id not in discovered
-                if discovered is not None
-                else False
-            )
-            if unavailable:
-                raise ModelUnavailableError(
-                    f"model {provider_id}/{model_id} is unavailable"
-                )
-            return
-        lifecycle = self._effective_lifecycle(model)
-        if not self._is_callable(provider_id, lifecycle):
+            lifecycle = "unverified" if self._unknown_available(provider_id, model_id) else "unavailable"
+        else:
+            lifecycle = self._effective_lifecycle(model)
+        if not self._is_callable(provider_id, model_id, lifecycle):
             raise ModelUnavailableError(
                 f"model {provider_id}/{model_id} is {lifecycle}"
             )

@@ -108,7 +108,7 @@ def test_live_discovery_merges_known_and_unknown_models_without_guessing_control
         assert by_id["gpt-5.6-luna"]["lifecycle"] == "stable"
         assert by_id["gpt-5.6-luna"]["thinking_control"]["default"] == "medium"
         assert by_id["gpt-future-unverified"]["lifecycle"] == "unverified"
-        assert by_id["gpt-future-unverified"]["callable"] is False
+        assert by_id["gpt-future-unverified"]["callable"] is True
         assert by_id["gpt-future-unverified"]["thinking_control"] is None
     finally:
         model_catalog.clear_discovery("openai")
@@ -139,7 +139,7 @@ def test_unknown_models_fail_closed_for_builtins_but_custom_remains_extensible()
     assert custom_row["callable"] is True
 
 
-def test_discovered_unknown_builtin_models_are_visible_but_not_callable():
+def test_discovered_unknown_builtin_models_are_callable_until_removed():
     try:
         rows = model_catalog.reconcile(
             "deepseek",
@@ -147,7 +147,10 @@ def test_discovered_unknown_builtin_models_are_visible_but_not_callable():
         )
         by_id = {row["id"]: row for row in rows}
         assert by_id["deepseek-next"]["lifecycle"] == "unverified"
-        assert by_id["deepseek-next"]["callable"] is False
+        assert by_id["deepseek-next"]["callable"] is True
+        assert by_id["deepseek-next"]["persona_certification"] == "not_evaluated"
+        model_catalog.ensure_callable("deepseek", "deepseek-next")
+        model_catalog.reconcile("deepseek", ["deepseek-v4-flash"])
         with pytest.raises(ModelUnavailableError, match="deepseek/deepseek-next"):
             model_catalog.ensure_callable("deepseek", "deepseek-next")
     finally:
@@ -346,7 +349,7 @@ def test_models_endpoint_keeps_legacy_ids_and_adds_reconciled_catalog(
         assert by_id["deepseek-v4-flash"]["context_window"] == 1_500_000
         assert by_id["deepseek-v4-flash"]["compatibility_of"] == "deepseek-flash"
         assert by_id["deepseek-next"]["lifecycle"] == "unverified"
-        assert by_id["deepseek-next"]["callable"] is False
+        assert by_id["deepseek-next"]["callable"] is True
         assert by_id["deepseek-next"]["live_metadata"]["owned_by"] == "deepseek"
         assert by_id["deepseek-next"]["thinking_control"] is None
         assert "source_message_ids" not in json.dumps(payload)

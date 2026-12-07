@@ -101,6 +101,26 @@ def apply_thinking_and_effort(payload: dict[str, Any], effort: str) -> None:
         payload.pop("temperature", None)
 
 
+def _openai_text_models(rows: list, *, chat_completions: bool = False) -> list[dict[str, Any]]:
+    # OpenAI's /models also includes products served by other endpoints.
+    other_endpoints = (
+        "text-embedding-", "whisper-", "tts-", "dall-e-", "omni-moderation-",
+        "text-moderation-", "chatgpt-image-", "sora-", "babbage-", "davinci-",
+    )
+    other_modalities = ("-image-", "-audio", "-realtime", "-transcribe", "-tts", "-live-")
+    models = []
+    for row in rows:
+        model_id = row.get("id") if isinstance(row, dict) else None
+        if not isinstance(model_id, str):
+            continue
+        if model_id.startswith(other_endpoints) or any(part in model_id for part in other_modalities):
+            continue
+        if chat_completions and model_id.endswith("-healthcare"):
+            continue
+        models.append(row)
+    return models
+
+
 class OpenAICompatibleAdapter(LLMInterface):
     def __init__(
         self,
@@ -131,11 +151,11 @@ class OpenAICompatibleAdapter(LLMInterface):
         self, payload: dict[str, Any], reasoning_effort: str | None, *, auxiliary: bool = False
     ) -> None:
         control = model_catalog.control_for(self.provider_id, payload["model"], self.base_url)
-        if control is None:
-            return
-        if not control.supports_chat_completions_tools:
+        if not model_catalog.supports_tools(self.provider_id, payload["model"], self.base_url):
             payload.pop("tools", None)
             payload.pop("tool_choice", None)
+        if control is None:
+            return
         if auxiliary:
             # Controls are ordered from off / least thinking to most thinking.
             effort = control.options[0][0]
@@ -349,6 +369,8 @@ class OpenAICompatibleAdapter(LLMInterface):
             raise ProviderRequestError(self.provider_id, response.status_code)
         payload = response.json()
         rows = payload.get("data", []) if isinstance(payload, dict) else []
+        if self.base_url == "https://api.openai.com/v1":
+            return _openai_text_models(rows, chat_completions=True)
         return [
             row
             for row in rows
@@ -476,9 +498,8 @@ class OpenAIResponsesAdapter(LLMInterface):
         }
         if max_output_tokens is not None:
             payload["max_output_tokens"] = max_output_tokens
-        converted_tools = self._tools(tools)
-        if converted_tools is not None:
-            payload["tools"] = converted_tools
+        if tools is not None and model_catalog.supports_tools(self.provider_id, payload["model"]):
+            payload["tools"] = self._tools(tools)
             if tool_choice is not None:
                 payload["tool_choice"] = tool_choice
         effort = model_catalog.normalize_control(self.provider_id, payload["model"], reasoning_effort)
@@ -578,7 +599,7 @@ class OpenAIResponsesAdapter(LLMInterface):
         }
         control = model_catalog.control_for(self.provider_id, effective_model)
         if control is not None:
-            payload["reasoning"] = {"effort": "none"}
+            payload["reasoning"] = {"effort": control.normalize("none")}
         if json_mode:
             payload["text"] = {"format": {"type": "json_object"}}
         async with usage_call(self.provider_id, effective_model) as usage, _adapter_client(self, 30.0) as (client, request_options):
@@ -651,11 +672,7 @@ class OpenAIResponsesAdapter(LLMInterface):
             )
         if response.status_code != 200:
             raise ProviderRequestError(self.provider_id, response.status_code)
-        return [
-            row
-            for row in response.json().get("data", [])
-            if isinstance(row, dict) and isinstance(row.get("id"), str)
-        ]
+        return _openai_text_models(response.json().get("data", []))
 
 
 class GeminiAdapter(LLMInterface):
@@ -748,9 +765,8 @@ class GeminiAdapter(LLMInterface):
             payload["generationConfig"]["thinkingConfig"] = {
                 "thinkingLevel": effort
             }
-        converted_tools = self._tools(tools)
-        if converted_tools is not None:
-            payload["tools"] = converted_tools
+        if tools is not None and model_catalog.supports_tools(self.provider_id, effective_model):
+            payload["tools"] = self._tools(tools)
         async with usage_call(self.provider_id, effective_model) as usage, _adapter_client(self) as (client, request_options):
             async with client.stream(
                 "POST",
@@ -872,23 +888,36 @@ class GeminiAdapter(LLMInterface):
         self,
         api_key: Optional[str] = None,
     ) -> list[str | dict[str, Any]]:
-        async with _adapter_client(self, 20.0) as (client, request_options):
-            response = await client.get(
-                f"{self.base_url}/models",
-                headers=self._headers(api_key),
-                **request_options,
-            )
-        if response.status_code != 200:
-            raise ProviderRequestError(self.provider_id, response.status_code)
         models = []
-        for row in response.json().get("models", []):
-            name = row.get("name") if isinstance(row, dict) else None
-            methods = row.get("supportedGenerationMethods", []) if isinstance(row, dict) else []
-            if isinstance(name, str) and (not methods or "generateContent" in methods):
-                models.append({
-                    "id": name.removeprefix("models/"),
-                    "context_window": row.get("inputTokenLimit"),
-                    "max_output_tokens": row.get("outputTokenLimit"),
-                    "supported_generation_methods": methods,
-                })
+        seen_tokens: set[str] = set()
+        params = {}
+        headers = self._headers(api_key)
+        async with asyncio.timeout(20.0), _adapter_client(self, 20.0) as (client, request_options):
+            while True:
+                response = await client.get(
+                    f"{self.base_url}/models", headers=headers, params=params, **request_options,
+                )
+                if response.status_code != 200:
+                    raise ProviderRequestError(self.provider_id, response.status_code)
+                page = response.json()
+                for row in page.get("models", []):
+                    if not isinstance(row, dict):
+                        continue
+                    name = row.get("name")
+                    methods = row.get("supportedGenerationMethods", [])
+                    if isinstance(name, str) and "generateContent" in methods:
+                        models.append({
+                            "id": name.removeprefix("models/"),
+                            "display_name": row.get("displayName"),
+                            "context_window": row.get("inputTokenLimit"),
+                            "max_output_tokens": row.get("outputTokenLimit"),
+                            "supported_generation_methods": methods,
+                        })
+                token = page.get("nextPageToken")
+                if not token:
+                    break
+                if not isinstance(token, str) or token in seen_tokens:
+                    raise ValueError("invalid Gemini model page token")
+                seen_tokens.add(token)
+                params = {"pageToken": token}
         return models

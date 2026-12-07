@@ -52,7 +52,7 @@ def build_chat_payload(
         payload["max_tokens"] = max_output_tokens
 
     effort = model_catalog.normalize_control("deepseek", model, reasoning_effort)
-    has_tools = tools is not None
+    has_tools = tools is not None and model_catalog.supports_tools("deepseek", model)
     forced_tool_choice = (
         has_tools
         and tool_choice is not None

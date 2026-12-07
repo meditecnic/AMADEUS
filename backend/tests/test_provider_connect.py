@@ -55,6 +55,42 @@ def test_connect_accepts_full_chat_completion_address(connect, prefix):
     assert row["base_url"] == base
 
 
+@pytest.mark.parametrize(("base_url", "model_id", "mode", "default"), [
+    ("https://api.moonshot.cn/v1", "kimi-k3", "openai_reasoning_effort", "max"),
+    ("https://api.kimi.ai/coding/v1", "kimi-k3.1", "openai_reasoning_effort", "max"),
+    ("https://api.z.ai/api/paas/v4", "glm-5.3", "thinking_and_effort", "max"),
+    ("https://api.x.ai/v1", "grok-4.7", "openai_reasoning_effort", "high"),
+    ("https://api.openai.com/v1", "gpt-6.2-astra", "openai_reasoning_effort", "medium"),
+    ("https://api.openai.com/v1", "gpt-6.2-sol", "openai_reasoning_effort", "medium"),
+    ("https://api.deepseek.com/v1", "deepseek-flash", "thinking_and_effort", "high"),
+    ("https://compatible.invalid/v1", "gpt-6.2-sol", None, None),
+])
+def test_custom_connection_metadata_for_discovered_model(connect, monkeypatch, base_url, model_id, mode, default):
+    client, _ = connect
+    list_models = AsyncMock(return_value=[model_id])
+    monkeypatch.setattr(OpenAICompatibleAdapter, "list_models", list_models)
+    response = submit(client, base_url=base_url, api_key="fake")
+    assert response.status_code == 200, response.text
+    list_models.assert_awaited_once_with(api_key="fake")
+    profile_id = response.json()["provider_id"]
+
+    listed = client.get(f"/api/providers/{profile_id}/models")
+    assert listed.status_code == 200, listed.text
+    row, = listed.json()["catalog"]
+    assert row["id"] == model_id
+    assert row["lifecycle"] == "unverified" and row["persona_certification"] == "not_evaluated"
+    assert row["callable"] is True
+    if mode is None:
+        assert row["thinking_control"] is None
+    else:
+        control = row["thinking_control"]
+        assert control["request_mode"] == mode and control["default"] == default
+        assert row["thinking_base_url"] == base_url
+        if model_id.startswith("gpt-6.2-"):
+            assert [option["value"] for option in control["options"]] == ["low", "medium", "high", "xhigh", "max"]
+            assert control["aliases"]["none"] == control["aliases"]["minimal"] == "low"
+
+
 @pytest.mark.parametrize("step", ["save", "list", "check"])
 @pytest.mark.parametrize("reuse", [False, True])
 def test_each_connect_failure_restores_durable_runtime_and_key(connect, monkeypatch, step, reuse):
@@ -147,6 +183,50 @@ def test_builtin_connect_uses_same_steps(connect, monkeypatch, provider_id):
     assert response.status_code == 200
     assert response.json()["provider_id"] == provider_id
     assert response.json()["check"]["ok"] is True
+
+
+@pytest.mark.parametrize("provider_id", ["deepseek", "glm", "openai", "gemini"])
+def test_builtin_key_can_discover_and_use_an_uncatalogued_model_without_default_access(connect, monkeypatch, provider_id):
+    client, _ = connect
+    snapshot = providers.provider_registry.snapshot(provider_id, allow_unavailable=True)
+    adapter_class = type(snapshot.adapter)
+    model_id = f"{provider_id}-new-model"
+    list_models = AsyncMock(return_value=[{"id": model_id, "display_name": "New Model"}])
+    monkeypatch.setattr(adapter_class, "list_models", list_models)
+
+    async def stream(self, **kwargs):
+        assert kwargs["api_key"] == "fake"
+        assert kwargs["model"] == model_id
+        yield {"content": "OK"}
+
+    monkeypatch.setattr(adapter_class, "get_chat_stream", stream)
+    response = client.post("/api/providers/connect", json={"provider_id": provider_id, "api_key": "fake"})
+    assert response.status_code == 200, response.text
+    assert response.json()["models"] == [model_id]
+    assert response.json()["model_id"] is None
+    assert response.json()["check"] == {"ok": False, "code": "model_selection_required"}
+    listed = client.get(f"/api/providers/{provider_id}/models").json()
+    row = next(row for row in listed["catalog"] if row["id"] == model_id)
+    assert row["display_name"] == "New Model"
+    assert row["lifecycle"] == "unverified" and row["persona_certification"] == "not_evaluated"
+    assert row["callable"] is True and row["thinking_control"] is None
+    assert listed["preferred_model_id"] == snapshot.model_id
+    check = client.post(f"/api/providers/{provider_id}/chat-check", json={"model_id": model_id})
+    assert check.status_code == 200, check.text
+
+    # A fresh process has neither the reconciled catalog nor the discovery cache.
+    model_catalog.clear_discovery(provider_id)
+    providers.provider_model_cache.clear(provider_id)
+    response = client.post("/api/conversations", json={
+        "session_id": "new-model", "provider_id": provider_id, "model_id": model_id,
+    })
+    assert response.status_code == 201, response.text
+    assert response.json()["model_id"] == model_id
+    assert list_models.await_count == 2
+
+    list_models.side_effect = ProviderRequestError(provider_id, 429)
+    cached = client.get(f"/api/providers/{provider_id}/models?refresh=true").json()
+    assert cached["discovery_status"] == "failed_using_cache" and cached["models"] == [model_id]
 
 
 def test_missing_catalog_does_not_take_over_a_labelled_profile(connect):
