@@ -176,7 +176,7 @@ async def serve(shutdown: threading.Event, port: int) -> int:
         serving = asyncio.create_task(server.serve(sockets=[listener]))
         try:
             while not server.started and not serving.done():
-                await asyncio.sleep(0.05)
+                await asyncio.sleep(0.005)
             if server.started:
                 lifecycle_log("AMADEUS_BACKEND_READY " + json.dumps({
                     "version": 1, "port": port, "pid": os.getpid(),
