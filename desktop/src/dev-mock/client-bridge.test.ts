@@ -32,4 +32,16 @@ describe('dev-only scenario selection bridge', () => {
     expect(localStorage.getItem('amadeus_mock_scenario')).toBe('streaming');
     expect(document.cookie).toContain('amadeus_mock_scenario=streaming');
   });
+
+  it('opens the app on the worldline the URL names, and leaves the saved one alone otherwise', () => {
+    history.replaceState({}, '', '/?scenario=empty&worldline=beta');
+    installScenarioBridge(['streaming', 'empty']);
+    expect(localStorage.getItem('amadeus_pc_worldline')).toBe('beta');
+    history.replaceState({}, '', '/?worldline=sg');
+    installScenarioBridge(['streaming', 'empty']);
+    expect(localStorage.getItem('amadeus_pc_worldline')).toBe('steins_gate');
+    history.replaceState({}, '', '/?worldline=gamma');
+    installScenarioBridge(['streaming', 'empty']);
+    expect(localStorage.getItem('amadeus_pc_worldline')).toBe('steins_gate');
+  });
 });
