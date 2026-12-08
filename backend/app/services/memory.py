@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import sys
 import threading
 from pathlib import Path
 from typing import Literal
@@ -54,12 +56,30 @@ class EmbeddingAdapter:
         self._tokenizer = None
         self._load_lock = threading.Lock()
 
+    def _bundled_cache_file(self, filename: str) -> Path | None:
+        cache_root = os.environ.get("HF_HUB_CACHE") or os.environ.get("HUGGINGFACE_HUB_CACHE")
+        if not cache_root:
+            hf_home = os.environ.get("HF_HOME")
+            if hf_home:
+                cache_root = str(Path(hf_home) / "hub")
+        if not cache_root:
+            return None
+        repo_dir = f"models--{self.model_name.replace('/', '--')}"
+        return Path(cache_root) / repo_dir / "snapshots" / EMBEDDING_REVISION / filename
+
     def _model_file(self, filename: str, *, local_files_only: bool) -> str:
         source = f"https://huggingface.co/{self.model_name}/resolve/{EMBEDDING_REVISION}/{filename}"
         if self.model_dir is not None:
             path = self.model_dir / filename
             if not path.is_file():
                 raise FileNotFoundError(f"Missing embedding file: {path}; download from {source}")
+            return str(path)
+        if getattr(sys, "frozen", False):
+            path = self._bundled_cache_file(filename)
+            if path is None or not path.is_file():
+                raise FileNotFoundError(
+                    f"Missing bundled embedding file: {path or filename}; download from {source}"
+                )
             return str(path)
         from huggingface_hub import hf_hub_download
         try:
