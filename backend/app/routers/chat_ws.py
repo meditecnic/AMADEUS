@@ -24,7 +24,7 @@ from app.services.conversation_erasure import history_erasure_cursor
 from app.services.tts_queue import tts_manager
 from app import models
 from app.db import get_db, init_db
-from app.services.llm_interface import SEARCH_EXECUTED_HEADER
+from app.services.llm_interface import is_web_evidence
 from app.services.prompt_compiler import compile_for_session, render_tail_reminder
 from app.services.session_manager import cancel_inflight, session_coordinator
 from app.services.chat_turn_queue import ChatTurn, ChatTurnQueue
@@ -719,11 +719,7 @@ async def _previous_user_interaction(session: SessionState) -> datetime | None:
 
 def turn_tail_message(session, history: list) -> dict[str, str]:
     compiled = getattr(session, "turn_compiled_prompt", None)
-    searched = any(
-        row.get("role") == "system"
-        and str(row.get("content") or "").startswith(SEARCH_EXECUTED_HEADER)
-        for row in history if isinstance(row, dict)
-    )
+    searched = any(is_web_evidence(row) for row in history)
     return {
         "role": "system",
         "content": render_tail_reminder(
@@ -1392,7 +1388,7 @@ def _latest_user_message_requires_japanese_reply(active_history: list) -> bool:
     for message in reversed(active_history or []):
         if not isinstance(message, dict):
             continue
-        if message.get("role") != "user":
+        if message.get("role") != "user" or is_web_evidence(message):
             continue
         content = str(message.get("content") or "").strip()
         if not content:

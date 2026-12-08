@@ -323,7 +323,10 @@ async def test_real_product_envelopes_and_meter_with_mock_http(monkeypatch, mode
     assert outbound[0]["thinking"] == {"type": "enabled"} and outbound[0]["reasoning_effort"] == "max"
     assert outbound[0]["max_tokens"] == limit
     assert result["provider_input_tokens"] == 8500
-    assert outbound[0]["messages"][1] == {"role": "user", "content": "何時か確認したい。"}
+    # Web evidence rides in the user turn as data, never in a system message.
+    assert outbound[0]["messages"][1]["role"] == "user"
+    assert outbound[0]["messages"][1]["content"].startswith("何時か確認したい。\n\n【今回のネット検索：実施")
+    assert not any("資料の出典" in m["content"] for m in outbound[0]["messages"] if m["role"] == "system")
     assert await runtime.translate("静かね。", "disabled", {"emotion_tag": "sad"}) == "很安静。"
     assert outbound[1]["thinking"] == {"type": "disabled"} and "reasoning_effort" not in outbound[1]
     user_msg = outbound[1]["messages"][-1]["content"]

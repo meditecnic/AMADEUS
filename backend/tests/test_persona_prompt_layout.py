@@ -443,9 +443,11 @@ async def test_second_round_request_budget_keeps_history_and_current_turn(
     assert sum(text.count(TAIL_REMINDER_HEADER) for _role, text in sent) == 1
     reminder = render_tail_reminder(now_local=session.turn_now_local, searched=with_web)
     assert sum(text.count("【今回のネット検索：実施") for _role, text in sent) == int(with_web)
+    assert not any("WEB BODY" in text for role, text in sent if role == "system")
     if adapter == "deepseek_service":
         assert sent[-1] == ("system", reminder)
-        assert sent[-3 - int(with_web)] == ("user", CURRENT)
+        assert sent[-3][0] == "user" and sent[-3][1].startswith(CURRENT)
+        assert ("WEB BODY 温度" in sent[-3][1]) == with_web
     else:
         user_text = next(text for role, text in sent if role == "user" and CURRENT in text)
         assert user_text.startswith(CURRENT + "\n\n") and user_text.endswith(reminder)

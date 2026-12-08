@@ -639,12 +639,13 @@ async def test_web_injection_is_json_string_in_adapter_payload():
     for message in capture.requests[0].get("messages") or []:
         content = str(message.get("content") or "")
         if "WEB_EVIDENCE_DATA" in content:
+            assert message["role"] == "user"
             web_msg = content
             break
     assert web_msg is not None
     parsed = json.loads(web_msg.split("WEB_EVIDENCE_DATA", 1)[-1].strip())
     assert parsed[0]["body"] == malicious
-    assert web_msg.startswith("【今回のネット検索：実施")
+    assert web_msg.startswith("天気\n\n【今回のネット検索：実施")
     _dump("web_evidence_adapter_payload", {"message": web_msg, "parsed": parsed})
 
 

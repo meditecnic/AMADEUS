@@ -7,14 +7,14 @@ from unittest.mock import AsyncMock
 import pytest
 
 from app.routers import chat_ws
-from app.services.llm_interface import TAIL_REMINDER_HEADER, build_stream_messages
+from app.services.llm_interface import TAIL_REMINDER_HEADER, build_stream_messages, is_web_evidence
 from app.services.memory_v11.recall import RecallGroup, RecallResult, _render_block
 from app.services.prompt_compiler import PromptCompiler, render_tail_reminder
 from app.services.turn_tool_orchestrator import (
     MEMORY_SECOND_TURN_NOTE,
     ToolBatchOutcome,
     prepare_second_round_payload,
-    web_evidence_system_message,
+    web_evidence_message,
 )
 from test_chat_ws_background_tasks import _new_session, _suppress_auto_title, isolated_store  # noqa: F401
 
@@ -110,7 +110,7 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
         messages = envelope(rows)
         assert tokens(messages) <= BUDGET
         assert rows[0]["role"] == "user"
-        users = [row for row in rows if row["role"] == "user"]
+        users = [row for row in rows if row["role"] == "user" and not is_web_evidence(row)]
         assert users[-1]["content"] == original[-1]["content"]
         old_kept = [row for row in rows if row in original[:-1]]
         assert old_kept == original[len(original) - 1 - len(old_kept):-1]
@@ -126,7 +126,7 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
         assert "budget=32000" in caplog.text
     if kind in {"forced", "web_second"}:
         evidence = [(CURRENT, WEB[0][1])] if kind == "forced" else WEB
-        assert {"role": "system", "content": web_evidence_system_message(evidence)} in captures[-1]
+        assert web_evidence_message(evidence) in captures[-1]
     if kind in {"recall", "refresh"}:
         assert {"role": "system", "content": recalled.block + "\n" + MEMORY_SECOND_TURN_NOTE} in captures[1]
     if kind == "refresh":
@@ -156,7 +156,7 @@ def test_current_content_over_budget_preserves_evidence():
     payload = prepare_second_round_payload(current, memory(), WEB, system_prompt=SYSTEM)
     assert payload.reason == "input_budget"
     assert payload.history[0] == current[0]
-    assert {"role": "system", "content": web_evidence_system_message(WEB)} in payload.history
+    assert web_evidence_message(WEB) in payload.history
 
 
 async def test_current_content_over_budget_logs_warning(isolated_store, monkeypatch, caplog):
