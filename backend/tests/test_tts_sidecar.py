@@ -1,14 +1,27 @@
-import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+from __future__ import annotations
 
+import asyncio
+from unittest.mock import AsyncMock, MagicMock
+
+import httpx
 import pytest
 
+from app.services import tts_sidecar
 from app.services.tts_sidecar import SidecarState, SidecarSupervisor
 
 
-def test_sidecar_command_expands_the_selected_port():
-    command = "python api_v2.py -a 127.0.0.1 -p {port}"
-    assert SidecarSupervisor._command_args(command, 9884)[-1] == "9884"
+def _install_http(monkeypatch, handler):
+    real_async_client = httpx.AsyncClient
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(
+        tts_sidecar.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_async_client(transport=transport, **kwargs),
+    )
+
+
+def _openapi_ok() -> httpx.Response:
+    return httpx.Response(200, json={"paths": {"/tts": {}}})
 
 
 @pytest.mark.asyncio
@@ -17,100 +30,132 @@ async def test_configured_weights_are_loaded_before_existing_endpoint_is_ready(m
     sovits_weight = tmp_path / "kurisu.pth"
     monkeypatch.setenv("SOVITS_GPT_WEIGHTS", str(gpt_weight))
     monkeypatch.setenv("SOVITS_SOVITS_WEIGHTS", str(sovits_weight))
+    weight_calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/openapi.json":
+            return _openapi_ok()
+        if request.url.path in {"/set_gpt_weights", "/set_sovits_weights"}:
+            weight_calls.append((request.url.path, request.url.params["weights_path"]))
+            return httpx.Response(200, json={"message": "success"})
+        raise httpx.ConnectError("unexpected", request=request)
+
+    _install_http(monkeypatch, handler)
     supervisor = SidecarSupervisor()
-    supervisor._compatible = AsyncMock(return_value=True)
-
-    gpt_response = MagicMock(status_code=200)
-    gpt_response.json.return_value = {"message": "success"}
-    sovits_response = MagicMock(status_code=200)
-    sovits_response.json.return_value = {"message": "success"}
-    client = AsyncMock()
-    client.get = AsyncMock(side_effect=[gpt_response, sovits_response])
-    context = AsyncMock()
-    context.__aenter__.return_value = client
-    context.__aexit__.return_value = None
-
-    with patch("app.services.tts_sidecar.httpx.AsyncClient", return_value=context):
-        state = await supervisor.ensure_available()
+    state = await supervisor.ensure_available()
 
     assert state.status == "ready"
     assert state.url == "http://127.0.0.1:9880"
-    assert client.get.await_count == 2
-    assert client.get.await_args_list[0].kwargs["params"] == {
-        "weights_path": str(gpt_weight)
-    }
-    assert client.get.await_args_list[1].kwargs["params"] == {
-        "weights_path": str(sovits_weight)
-    }
+    assert weight_calls == [
+        ("/set_gpt_weights", str(gpt_weight)),
+        ("/set_sovits_weights", str(sovits_weight)),
+    ]
 
 
 @pytest.mark.asyncio
 async def test_http_200_weight_rejection_does_not_report_ready(monkeypatch, tmp_path):
     monkeypatch.setenv("SOVITS_GPT_WEIGHTS", str(tmp_path / "kurisu.ckpt"))
     monkeypatch.setenv("SOVITS_SOVITS_WEIGHTS", str(tmp_path / "kurisu.pth"))
+    weight_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/openapi.json":
+            return _openapi_ok()
+        weight_paths.append(request.url.path)
+        return httpx.Response(200, json={"message": "weight loading failed"})
+
+    _install_http(monkeypatch, handler)
     supervisor = SidecarSupervisor()
-    supervisor._compatible = AsyncMock(return_value=True)
-
-    rejected = MagicMock(status_code=200)
-    rejected.json.return_value = {"message": "weight loading failed"}
-    client = AsyncMock()
-    client.get = AsyncMock(return_value=rejected)
-    context = AsyncMock()
-    context.__aenter__.return_value = client
-    context.__aexit__.return_value = None
-
-    with patch("app.services.tts_sidecar.httpx.AsyncClient", return_value=context):
-        state = await supervisor.ensure_available()
+    state = await supervisor.ensure_available()
 
     assert state.status == "degraded"
     assert state.error == "configured GPT-SoVITS weights failed to load"
-    assert client.get.await_count == 1
+    assert weight_paths == ["/set_gpt_weights"]
 
 
 @pytest.mark.asyncio
 async def test_partial_weight_configuration_is_degraded(monkeypatch, tmp_path):
     monkeypatch.setenv("SOVITS_GPT_WEIGHTS", str(tmp_path / "kurisu.ckpt"))
     monkeypatch.delenv("SOVITS_SOVITS_WEIGHTS", raising=False)
-    supervisor = SidecarSupervisor()
-    supervisor._compatible = AsyncMock(return_value=True)
+    weight_calls: list[str] = []
 
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/openapi.json":
+            return _openapi_ok()
+        weight_calls.append(request.url.path)
+        return httpx.Response(200, json={"message": "success"})
+
+    _install_http(monkeypatch, handler)
+    supervisor = SidecarSupervisor()
     state = await supervisor.ensure_available()
 
     assert state.status == "degraded"
     assert state.error == "configured GPT-SoVITS weights failed to load"
+    assert weight_calls == []
 
 
 @pytest.mark.asyncio
-async def test_health_reprobes_a_sidecar_that_died_after_ready():
+async def test_health_reprobes_a_sidecar_that_died_after_ready_and_reloads_weights(monkeypatch, tmp_path):
+    monkeypatch.setenv("SOVITS_GPT_WEIGHTS", str(tmp_path / "kurisu.ckpt"))
+    monkeypatch.setenv("SOVITS_SOVITS_WEIGHTS", str(tmp_path / "kurisu.pth"))
+    alive = True
+    weight_loads: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if not alive:
+            raise httpx.ConnectError("sidecar stopped", request=request)
+        if request.url.path == "/openapi.json":
+            return _openapi_ok()
+        if request.url.path in {"/set_gpt_weights", "/set_sovits_weights"}:
+            weight_loads.append(request.url.path)
+            return httpx.Response(200, json={"message": "success"})
+        raise httpx.ConnectError("unreachable", request=request)
+
+    _install_http(monkeypatch, handler)
     supervisor = SidecarSupervisor()
-    supervisor.state.status = "ready"
-    supervisor.state.url = "http://127.0.0.1:9880"
-    supervisor._weights_ready_url = supervisor.state.url
-    supervisor._compatible = AsyncMock(return_value=False)
 
-    async def recover():
-        supervisor.state.status = "degraded"
-        supervisor.state.url = None
-        supervisor.state.error = "restart failed"
-        return supervisor.state
+    first = await supervisor.health()
+    assert first["ok"] is True
+    assert len(weight_loads) == 2
 
-    supervisor.ensure_available = AsyncMock(side_effect=recover)
+    alive = False
+    down = await supervisor.health()
+    assert down["ok"] is False
+    assert down["status"] == "degraded"
 
-    health = await supervisor.health()
-
-    assert supervisor.ensure_available.await_count == 1
-    assert health["ok"] is False
-    assert health["error"] == "restart failed"
-    assert supervisor._weights_ready_url is None
+    # When the sidecar comes back, weights must be loaded again because ready state cleared.
+    alive = True
+    recovered = await supervisor.health()
+    assert recovered["ok"] is True
+    assert len(weight_loads) == 4
 
 
 @pytest.fixture
 def managed_sidecar(monkeypatch):
     monkeypatch.setenv("SOVITS_SIDECAR_COMMAND", "python fake_sidecar.py --port {port}")
+    state = {
+        "compatible_ports": set(),
+        "occupied_ports": set(),
+        "openapi_probes": [],
+        "weight_loads": [],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        port = request.url.port
+        if request.url.path == "/openapi.json":
+            state["openapi_probes"].append(port)
+            if port in state["compatible_ports"]:
+                return _openapi_ok()
+            raise httpx.ConnectError("down", request=request)
+        if request.url.path in {"/set_gpt_weights", "/set_sovits_weights"}:
+            state["weight_loads"].append((port, request.url.path))
+            return httpx.Response(200, json={"message": "success"})
+        if port in state["occupied_ports"]:
+            return httpx.Response(200, text="other service")
+        raise httpx.ConnectError("unused", request=request)
+
+    _install_http(monkeypatch, handler)
     supervisor = SidecarSupervisor()
-    supervisor._compatible = AsyncMock(return_value=False)
-    supervisor._occupied = AsyncMock(return_value=False)
-    supervisor._load_configured_weights = AsyncMock(return_value=True)
     process = MagicMock(returncode=None)
     process.wait = AsyncMock()
 
@@ -123,81 +168,115 @@ def managed_sidecar(monkeypatch):
     monkeypatch.setattr("app.services.tts_sidecar.asyncio.sleep", AsyncMock())
     clock = MagicMock(return_value=100.0)
     monkeypatch.setattr("app.services.tts_sidecar.monotonic", clock)
-    return supervisor, process, spawn, clock
+    return supervisor, process, spawn, clock, state
 
 
 @pytest.mark.asyncio
-async def test_concurrent_health_starts_only_one_sidecar(monkeypatch):
-    # Yield during fake creation so all five requests overlap at the launch.
+async def test_concurrent_health_starts_only_one_sidecar(monkeypatch, tmp_path):
     real_sleep = asyncio.sleep
-    with monkeypatch.context() as mp:
-        mp.setenv("SOVITS_SIDECAR_COMMAND", "python fake_sidecar.py --port {port}")
-        mp.setenv("PYTHONIOENCODING", "ascii")
-        mp.setenv("PYTHONUTF8", "0")
-        supervisor = SidecarSupervisor()
-        running = False
-        process = MagicMock(returncode=None)
+    monkeypatch.setenv("SOVITS_SIDECAR_COMMAND", "python fake_sidecar.py --port {port}")
+    monkeypatch.setenv("SOVITS_GPT_WEIGHTS", str(tmp_path / "kurisu.ckpt"))
+    monkeypatch.setenv("SOVITS_SOVITS_WEIGHTS", str(tmp_path / "kurisu.pth"))
+    monkeypatch.setenv("PYTHONIOENCODING", "ascii")
+    monkeypatch.setenv("PYTHONUTF8", "0")
 
-        async def launch(*args, **kwargs):
-            nonlocal running
-            await real_sleep(0)
-            running = True
-            return process
+    running = False
+    weight_loads: list[str] = []
 
-        supervisor._compatible = AsyncMock(side_effect=lambda url: running)
-        supervisor._occupied = AsyncMock(return_value=False)
-        supervisor._load_configured_weights = AsyncMock(return_value=True)
-        spawn = AsyncMock(side_effect=launch)
-        mp.setattr("app.services.tts_sidecar.asyncio.create_subprocess_exec", spawn)
-        mp.setattr("app.services.tts_sidecar.asyncio.sleep", AsyncMock())
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/openapi.json" and running:
+            return _openapi_ok()
+        if request.url.path in {"/set_gpt_weights", "/set_sovits_weights"} and running:
+            weight_loads.append(request.url.path)
+            return httpx.Response(200, json={"message": "success"})
+        raise httpx.ConnectError("not up", request=request)
 
-        results = await asyncio.gather(*(supervisor.health() for _ in range(5)))
+    _install_http(monkeypatch, handler)
+    supervisor = SidecarSupervisor()
+    process = MagicMock(returncode=None)
+
+    async def launch(*args, **kwargs):
+        nonlocal running
+        await real_sleep(0)
+        running = True
+        return process
+
+    spawn = AsyncMock(side_effect=launch)
+    monkeypatch.setattr("app.services.tts_sidecar.asyncio.create_subprocess_exec", spawn)
+    monkeypatch.setattr("app.services.tts_sidecar.asyncio.sleep", AsyncMock())
+
+    results = await asyncio.gather(*(supervisor.health() for _ in range(5)))
 
     spawn.assert_awaited_once()
     assert spawn.await_args.args == ("python", "fake_sidecar.py", "--port", "9880")
     assert spawn.await_args.kwargs["env"]["PYTHONIOENCODING"] == "utf-8"
     assert spawn.await_args.kwargs["env"]["PYTHONUTF8"] == "1"
-    assert supervisor._compatible.await_count == 2
-    supervisor._load_configured_weights.assert_awaited_once_with("http://127.0.0.1:9880")
-    assert all(result == {
-        "ok": True, "status": "ready", "url": "http://127.0.0.1:9880",
-        "managed": True, "error": None,
-    } for result in results)
+    assert weight_loads == ["/set_gpt_weights", "/set_sovits_weights"]
+    assert all(
+        result == {
+            "ok": True,
+            "status": "ready",
+            "url": "http://127.0.0.1:9880",
+            "managed": True,
+            "error": None,
+        }
+        for result in results
+    )
 
 
 @pytest.mark.asyncio
-async def test_failed_port_retries_next_port_in_the_same_call(managed_sidecar):
-    supervisor, process, spawn, clock = managed_sidecar
-    supervisor._last_start_failure = clock.return_value - supervisor.STARTUP_COOLDOWN_SECONDS
-    spawn.side_effect = [MagicMock(returncode=1), process]
-    supervisor._compatible.side_effect = (
-        lambda url: url == "http://127.0.0.1:9881" and spawn.await_count == 2
-    )
+async def test_failed_and_occupied_ports_expand_and_retry_next_port(managed_sidecar):
+    supervisor, process, spawn, _clock, state = managed_sidecar
 
-    state = await supervisor.ensure_available()
+    async def launch(*args, **kwargs):
+        port = int(args[-1])
+        if port == 9880:
+            return MagicMock(returncode=1)
+        state["compatible_ports"].add(port)
+        return process
 
-    assert state == SidecarState("ready", "http://127.0.0.1:9881", True, None)
-    assert spawn.await_count == 2
+    spawn.side_effect = launch
+    state_result = await supervisor.ensure_available()
+
+    assert state_result == SidecarState("ready", "http://127.0.0.1:9881", True, None)
     assert [call.args[-1] for call in spawn.await_args_list] == ["9880", "9881"]
-    assert supervisor._last_start_failure is None
+
+    # Occupied port 9880 skips launching on 9880 and expands {port} for 9881.
+    supervisor2 = SidecarSupervisor()
+    state["compatible_ports"].clear()
+    state["occupied_ports"].add(9880)
+    spawn.reset_mock()
+
+    async def launch_9881(*args, **kwargs):
+        state["compatible_ports"].add(int(args[-1]))
+        return process
+
+    spawn.side_effect = launch_9881
+    state2 = await supervisor2.ensure_available()
+    assert state2 == SidecarState("ready", "http://127.0.0.1:9881", True, None)
+    assert [call.args[-1] for call in spawn.await_args_list] == ["9881"]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", ["exit", "timeout"])
-async def test_failed_launch_cools_down_but_probes_external_sidecars(managed_sidecar, failure):
-    supervisor, process, spawn, clock = managed_sidecar
+async def test_failed_launch_cools_down_but_probes_external_sidecars(managed_sidecar, monkeypatch, tmp_path, failure):
+    supervisor, process, spawn, clock, state = managed_sidecar
+    monkeypatch.setenv("SOVITS_GPT_WEIGHTS", str(tmp_path / "kurisu.ckpt"))
+    monkeypatch.setenv("SOVITS_SOVITS_WEIGHTS", str(tmp_path / "kurisu.pth"))
     if failure == "exit":
         process.returncode = 1
 
     failed = await supervisor.health()
 
     assert failed == {
-        "ok": False, "status": "degraded", "url": None, "managed": False,
+        "ok": False,
+        "status": "degraded",
+        "url": None,
+        "managed": False,
         "error": "no compatible GPT-SoVITS endpoint on ports 9880-9890",
     }
     assert spawn.await_count == 11
     assert [call.args[-1] for call in spawn.await_args_list] == [str(port) for port in range(9880, 9891)]
-    assert supervisor._last_start_failure == 100.0
     if failure == "timeout":
         process.terminate.assert_called_once()
         process.wait.assert_awaited_once()
@@ -205,30 +284,31 @@ async def test_failed_launch_cools_down_but_probes_external_sidecars(managed_sid
         process.terminate.assert_not_called()
 
     clock.return_value += supervisor.STARTUP_COOLDOWN_SECONDS - 1
-    supervisor._compatible.reset_mock()
+    state["openapi_probes"].clear()
     results = await asyncio.gather(*(supervisor.health() for _ in range(5)))
 
     assert all(result == failed for result in results)
     assert spawn.await_count == 11
-    assert supervisor._last_start_failure == 100.0
-    assert supervisor._compatible.await_count == 5 * 11
+    assert len(state["openapi_probes"]) == 5 * 11
 
     # Discovery must reach later ports even while managed launches cool down.
-    supervisor._compatible.side_effect = lambda url: url.endswith(":9884")
+    state["compatible_ports"].add(9884)
     recovered = await supervisor.health()
 
     assert recovered == {
-        "ok": True, "status": "ready", "url": "http://127.0.0.1:9884",
-        "managed": False, "error": None,
+        "ok": True,
+        "status": "ready",
+        "url": "http://127.0.0.1:9884",
+        "managed": False,
+        "error": None,
     }
     assert spawn.await_count == 11
-    assert supervisor._last_start_failure is None
-    supervisor._load_configured_weights.assert_awaited_once_with("http://127.0.0.1:9884")
+    assert state["weight_loads"] == [(9884, "/set_gpt_weights"), (9884, "/set_sovits_weights")]
 
 
 @pytest.mark.asyncio
 async def test_failed_launch_retries_after_cooldown(managed_sidecar, monkeypatch):
-    supervisor, process, spawn, clock = managed_sidecar
+    supervisor, process, spawn, clock, _state = managed_sidecar
     monkeypatch.setattr(supervisor, "STARTUP_COOLDOWN_SECONDS", 2.0)
     process.returncode = 1
     await supervisor.ensure_available()
@@ -245,27 +325,27 @@ async def test_failed_launch_retries_after_cooldown(managed_sidecar, monkeypatch
 
 @pytest.mark.asyncio
 async def test_ready_ensure_available_does_not_reprobe_or_restart(managed_sidecar):
-    supervisor, _, spawn, _ = managed_sidecar
-    ready = SidecarState("ready", "http://127.0.0.1:9880", True, None)
-    supervisor.state = ready
+    supervisor, _, spawn, _, state = managed_sidecar
+    state["compatible_ports"].add(9880)
+    ready = await supervisor.ensure_available()
+    assert ready.status == "ready"
+    state["openapi_probes"].clear()
+    spawn.reset_mock()
 
     results = await asyncio.gather(*(supervisor.ensure_available() for _ in range(5)))
 
-    assert all(state is ready for state in results)
-    supervisor._compatible.assert_not_awaited()
-    supervisor._occupied.assert_not_awaited()
-    supervisor._load_configured_weights.assert_not_awaited()
+    assert all(s is ready for s in results)
+    assert state["openapi_probes"] == []
     spawn.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_no_command_keeps_probing_without_launching(managed_sidecar, monkeypatch):
-    supervisor, _, spawn, _ = managed_sidecar
+    supervisor, _, spawn, _, state = managed_sidecar
     monkeypatch.delenv("SOVITS_SIDECAR_COMMAND")
-    supervisor._last_start_failure = 100.0
 
     assert (await supervisor.health())["status"] == "degraded"
-    supervisor._compatible.assert_awaited_once_with("http://127.0.0.1:9880")
-    supervisor._compatible.return_value = True
+    assert state["openapi_probes"] == [9880]
+    state["compatible_ports"].add(9880)
     assert (await supervisor.health())["ok"] is True
     spawn.assert_not_awaited()

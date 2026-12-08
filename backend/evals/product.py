@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from audit import outbound_issues, urls
 from memory_anti_pollution_probe import FakeEmbedder, inspect_session_writes
+from memory_scoring import memory_issues
 from persona_eval_v2 import Product, REPLY_LIMITS, StopRun
 from tracks import KANA
 from transport import MODEL
@@ -132,17 +133,8 @@ async def memory_case(case, identity, complete=None):
         issues.append(incomplete[0])
     elif error:
         issues.append("memory_error")
-    elif case["should_write"]:
-        expected = case.get("expected_any") or [case["mock_display_text"]]
-        texts = writes["stable_facts"] + writes["experiences"]
-        forbidden = case.get("forbidden_any", [])
-        observed = texts + [row["display_text"] for row in writes["observations"] if row["status"] != "rejected"]
-        if not any(key in text for text in texts for key in expected):
-            issues.append("positive_miss")
-        if any(key in text for text in observed for key in forbidden):
-            issues.append("pollution")
-    elif writes["non_rejected_obs_count"] or writes["written_count"]:
-        issues.append("pollution")
+    else:
+        issues = memory_issues(case, writes)
     return {"state": result["state"], "writes": writes, "issues": issues,
             "status": "error" if error and not incomplete else ("fail" if issues else "pass")}
 

@@ -12,21 +12,24 @@ from app import db
 from app.services.data_export import PreparedExport
 
 
+def _db_path(wl, kind):
+    return db.get_data_root() / 'worldlines' / wl / f'{kind}.sqlite3'
+
+
 @pytest.fixture
 def export_store(tmp_path, monkeypatch):
+    import asyncio
+
     monkeypatch.setenv('AMADEUS_DATA_DIR', str(tmp_path))
     monkeypatch.delenv('AMADEUS_DB_PATH', raising=False)
-    monkeypatch.setattr(db, '_initialize_vec0', lambda path: None)
     db.reset_initialization_cache()
-    for wl in ['sg', 'beta']:
-        for kind, schema in [('history', db.HISTORY_SCHEMA), ('memory', db.MEMORY_SCHEMA)]:
-            db._initialize_sync(db._resolve_path(wl, kind), schema, kind, db.normalize_worldline(wl))
+    asyncio.run(db.init_db())
     yield tmp_path
     db.reset_initialization_cache()
 
 
 def seed_conversation(wl, cid, text='こんにちは 红莉栖'):
-    with closing(sqlite3.connect(db._resolve_path(wl, 'history'))) as conn:
+    with closing(sqlite3.connect(_db_path(wl, 'history'))) as conn:
         conn.execute("INSERT INTO conversations(id,session_id,title,identity_mode) VALUES(?,'owner',?,'self')", (cid, 'title '+cid))
         message = conn.execute("INSERT INTO messages(session_id,conversation_id,role,content,translation) VALUES('owner',?,'user',?,'译文')", (cid, text)).lastrowid
         conn.commit()
@@ -64,7 +67,7 @@ def test_conversation_scopes_unicode_roundtrip(export_store, format, scope, expe
 def test_single_conversation_snapshot_includes_wal_and_ignores_later_writes(export_store):
     seed_conversation('sg', 'a', 'committed')
     seed_conversation('sg', 'b', 'other conversation')
-    with closing(sqlite3.connect(db._resolve_path('sg', 'history'))) as conn:
+    with closing(sqlite3.connect(_db_path('sg', 'history'))) as conn:
         conn.execute('PRAGMA journal_mode=WAL')
         conn.execute('PRAGMA wal_autocheckpoint=0')
         conn.execute("UPDATE messages SET content='from WAL' WHERE conversation_id='a'")
@@ -79,7 +82,7 @@ def test_single_conversation_snapshot_includes_wal_and_ignores_later_writes(expo
 
 def seed_memory(wl='sg'):
     source_id = seed_conversation(wl, 'c1')
-    with closing(sqlite3.connect(db._resolve_path(wl, 'memory'))) as conn:
+    with closing(sqlite3.connect(_db_path(wl, 'memory'))) as conn:
         for name, state, source_state in [('visible', 'active', 'present'), ('forgotten', 'deleted', 'present'),
                                            ('source-deleted', 'active', 'deleted'), ('masked', 'active', 'present'),
                                            ('missing-history', 'active', 'present'), ('receipt-deleted', 'active', 'present')]:
@@ -122,16 +125,20 @@ def test_memory_only_visible_display_versions_no_forgotten_or_deleted_sources(ex
 
 
 def test_prepared_export_cleanup_on_snapshot_failure_and_early_close(export_store, monkeypatch):
-    from app.services import data_export
     seed_conversation('sg', 'a')
     export = PreparedExport('conversations', 'json', 'sg', 'a').prepare()
     stream = export.stream()
     assert next(stream).startswith(b'PK')
     stream.close()
     assert not export.root.exists()
-    def fail(*args):
-        raise OSError('simulated disk error')
-    monkeypatch.setattr(data_export, '_snapshot', fail)
+    real_connect = sqlite3.connect
+
+    def fail_ro_snapshot(*args, **kwargs):
+        if kwargs.get('uri') and args and 'mode=ro' in str(args[0]):
+            raise OSError('simulated disk error')
+        return real_connect(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, 'connect', fail_ro_snapshot)
     export = PreparedExport('conversations', 'json', 'all', None)
     with pytest.raises(OSError):
         export.prepare()
@@ -140,7 +147,7 @@ def test_prepared_export_cleanup_on_snapshot_failure_and_early_close(export_stor
 
 def test_zip_stream_has_bounded_chunks_for_large_history(export_store):
     seed_conversation('sg', 'a')
-    with closing(sqlite3.connect(db._resolve_path('sg', 'history'))) as conn:
+    with closing(sqlite3.connect(_db_path('sg', 'history'))) as conn:
         conn.executemany("INSERT INTO messages(session_id,conversation_id,role,content) VALUES('owner','a','assistant',?)",
                          [(str(i)*4096,) for i in range(600)])
         conn.commit()
@@ -239,7 +246,7 @@ def test_export_filename_identifies_worldline_and_second(app_client, monkeypatch
 
 def test_memory_both_identities_expired_history_and_no_old_versions(export_store):
     seed_memory()
-    with closing(sqlite3.connect(db._resolve_path('sg', 'memory'))) as conn:
+    with closing(sqlite3.connect(_db_path('sg', 'memory'))) as conn:
         conn.execute("UPDATE stable_facts SET identity_mode='okabe' WHERE fact_id='visible'")
         conn.execute("UPDATE memory_observations SET identity_mode='okabe' WHERE observation_id='visible'")
         conn.execute("UPDATE experiences SET identity_mode='okabe',status='expired' WHERE experience_id='visible'")

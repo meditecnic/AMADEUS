@@ -51,26 +51,37 @@ class _ArchiveDeterministicEmbedder(EmbeddingAdapter):
         return _unit_vector(f"query:{text}")
 
 
+@pytest.fixture(scope="module")
+def _shared_archive_env(tmp_path_factory):
+    import asyncio
+    from fastapi import FastAPI
+    from app.db import init_db, reset_initialization_cache
+    from app.routers.system_api import router as system_router
+
+    data_dir = tmp_path_factory.mktemp("archive-gate2")
+    mp = pytest.MonkeyPatch()
+    mp.delenv("AMADEUS_DB_PATH", raising=False)
+    mp.setenv("AMADEUS_DATA_DIR", str(data_dir))
+    reset_initialization_cache()
+    asyncio.run(init_db())
+    embedder = _ArchiveDeterministicEmbedder()
+    app = FastAPI()
+    app.include_router(system_router)
+    with TestClient(app) as client:
+        yield client, data_dir, embedder
+    mp.undo()
+    reset_initialization_cache()
+
+
 @pytest.fixture
-def isolated_client(tmp_path, monkeypatch, isolated_provider_credentials):
-    from app.db import reset_initialization_cache
-    from app.main import app
+def isolated_client(_shared_archive_env, monkeypatch):
     from app.services.memory import memory_service
 
+    client, data_dir, _ = _shared_archive_env
     monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
-    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
-    reset_initialization_cache()
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(data_dir))
     monkeypatch.setattr(memory_service, "embedder", _ArchiveDeterministicEmbedder())
-    with patch(
-        "app.main.sidecar_supervisor.ensure_available",
-        new=AsyncMock(return_value=SimpleNamespace(url=None)),
-    ), patch(
-        "app.main.sidecar_supervisor.close",
-        new=AsyncMock(),
-    ):
-        with TestClient(app, base_url="http://localhost", headers={"host": "localhost", "origin": "http://localhost:1420"}) as client:
-            yield client
-    reset_initialization_cache()
+    return client
 
 
 def _session(prefix: str) -> str:

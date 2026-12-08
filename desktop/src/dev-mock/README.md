@@ -38,7 +38,7 @@ arrays replace the base; `login` and `shift` merge individual fields.
 | `empty` | Empty session list, facts, topics and graph; sending from draft still works |
 | `error` | Login 200; conversation/memory GETs 503; chat sends a recoverable error |
 | `offline` | Login 200; WS auth rejected for unavailable-session UI |
-| `shift-failure` | Correlated `worldline.switch_error` after 500ms; source worldline retained |
+| `shift-failure` | Correlated `worldline.switch_error` after 2s; source worldline retained |
 | `shift-slow` | Correlated `worldline.switched` delayed 20000ms; observable confirmation gate even with shader warmup, same socket remains open |
 | `workstation-long` | 16 distinct sessions per worldline, 12 callable models including long IDs/labels, 24 turns in the first history, and a 30-segment bilingual reply (one untranslated segment) |
 | `ready-delay` | Open transport waits 2500ms before `session.ready`; input and empty-state copy reflect pending readiness |
@@ -63,7 +63,11 @@ integration gate, not a claim from engineering fixture checks.
 Sentence `delayMs` values are waits **after the preceding sentence** (or after
 `turn.started` for the first). `completionDelayMs` follows the final pair.
 `shift.delayMs` is independent of animation timing, allowing M3 to test waiting
-and rollback. Edit the JSON and restart/reload to reset the fixtures.
+and rollback. A line containing `slowReplyTrigger` (`[MOCK_SLOW]` by default)
+waits `slowReplyMs` (10s) before its first sentence, so a reply is reliably still
+running while a journey queues another line or tries a rollback. A line containing
+`pauseAfterFirstTrigger` (`[MOCK_PAUSE]`) waits `pauseAfterFirstMs` (10s) after its first sentence, so a
+half-way reply stays on screen to be read and stopped. Edit the JSON and restart/reload to reset the fixtures.
 
 ## Switching and isolation
 
@@ -97,7 +101,8 @@ Direct REST/WS tooling can pass `?scenario=<name>` or these cookies.
   `turn.started` → timed `segment.ready` pairs → `turn.completed`.
   `turn.cancel`, history/worldline switches and socket close clear pending
   timers. Correlated request IDs and generation IDs are preserved. Heartbeat
-  `ping` gets `pong`. No audio frames are generated.
+  `ping` is accepted silently (matching `/ws/chat` in `contracts/protocol.v1.json`).
+  No audio frames are generated.
 - Memory marks: some turns also get `memory.referenced` (just before
   `turn.completed`) and `memory.recorded` (1.5 s after it), with ids from the
   `memory` chart of the turn's worldline plus one id the chart does not have
@@ -133,7 +138,9 @@ npm run build
 npx vitest run
 ```
 
-Browser checks: cold boot (`login-passcode`) → incorrect passcode → successful login → send a draft
+Browser journeys: `npm run test:journeys` runs the automated journeys in
+[`desktop/journeys/`](../../journeys/README.md); every scenario here must be opened by at least one.
+Manual browser checks: cold boot (`login-passcode`) → incorrect passcode → successful login → send a draft
 message and observe three separate bilingual arrivals → select a history →
 open Memory. Reload with `empty`, `error`, `offline`, `shift-failure` or
 `shift-slow` to reach the corresponding states. Evidence belongs in the

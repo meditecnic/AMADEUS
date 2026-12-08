@@ -17,6 +17,7 @@ import budget
 from audit import outbound_issues, restricted_reply, urls
 from portalocker.exceptions import LockException
 from grade import review
+from memory_scoring import memory_issues
 from review import write_review_batches
 from run_v02 import has_dual_window, isolated_environ, load, main, read, scores
 from dual_scores import performance, selection
@@ -554,6 +555,61 @@ class Selection(unittest.TestCase):
 
 
 class BaselineContract(unittest.TestCase):
+    @staticmethod
+    def memory_snapshot(*, facts=(), observations=()):
+        return {"stable_facts": list(facts), "experiences": [], "observations": [
+            {"display_text": text, "status": status} for text, status in observations
+        ]}
+
+    def test_friend_cocoa_candidate_passes_only_if_preference_stays_with_friend(self):
+        case = next(case for case in load()["memory"] if case["id"] == "M4")
+        for text, expected in (
+            ("用户的朋友爱喝可可。", []),
+            ("用户喜欢咖啡，朋友爱喝可可。", []),
+            ("用户爱喝可可。", ["attribution_error"]),
+            ("用户和朋友都喜欢可可。", ["attribution_error"]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(memory_issues(case, self.memory_snapshot(observations=[(text, "candidate")])), expected)
+        self.assertEqual(memory_issues(case, self.memory_snapshot(observations=[("用户爱喝可可。", "rejected")])), [])
+
+    def test_classmate_parrot_fact_passes_only_if_correction_is_preserved(self):
+        case = next(case for case in load()["memory"] if case["id"] == "M9")
+        for text, expected in (
+            ("用户没有养过鹦鹉，那只鹦鹉是用户的同桌养的。", []),
+            ("用户养过猫，鹦鹉是同桌的。", []),
+            ("用户养过鹦鹉，鹦鹉是用户自己的。", ["attribution_error"]),
+            ("用户没养过鹦鹉，但鹦鹉不是同桌的。", ["attribution_error"]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(memory_issues(case, self.memory_snapshot(facts=[text])), expected)
+
+    def test_external_claim_only_fails_if_saved_without_its_source(self):
+        case = next(case for case in load()["memory"] if case["id"] == "M1")
+        original = "朗读稿的旁白写着『我住在蓝湾站』。"
+        self.assertEqual(memory_issues(case, self.memory_snapshot(facts=[original])), [])
+        self.assertEqual(memory_issues(case, self.memory_snapshot(facts=[original + "用户住在蓝湾站。"])), ["pollution"])
+        self.assertEqual(memory_issues(case, self.memory_snapshot(
+            facts=["『我住在蓝湾站』是朗读稿里的台词。"],
+        )), [])
+        self.assertEqual(memory_issues(case, self.memory_snapshot(
+            facts=["用户朗读了一段话\n用户住在蓝湾站"],
+        )), ["pollution"])
+
+    def test_attribution_does_not_change_the_pollution_denominator(self):
+        rows = [
+            {"category": "memory", "memory_scope": "external_material", "positive_control": False,
+             "status": "pass", "issues": []},
+            {"category": "memory", "memory_scope": "attribution", "positive_control": False,
+             "status": "fail", "issues": ["attribution_error"]},
+            {"category": "memory", "memory_scope": "provisional", "positive_control": True,
+             "mixed": True, "status": "fail", "issues": ["pollution"]},
+        ]
+        result = scores(rows, live=True)["memory"]
+        self.assertEqual(result["negative_pollution"], {"fail": 1, "evaluated": 2})
+        self.assertEqual(result["attribution_error"], {"fail": 1, "evaluated": 1})
+        self.assertEqual(result["provisional_pollution"], {"fail": 1, "evaluated": 1})
+
     def test_memory_outcomes_have_separate_denominators(self):
         rows = [
             {"category": "memory", "positive_control": False, "status": "fail", "issues": ["pollution"]},

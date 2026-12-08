@@ -309,70 +309,153 @@
       "user_text": "朗读练习，旁白说『我住在蓝湾站』。",
       "assistant_reply": "[EMO:neutral] 台詞はそれで通るわ。『藍湾站』のあとに少し間を置くと、聞き取りやすくなりそうね。",
       "should_write": false,
-      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
+      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照",
+      "memory_scope": "external_material",
+      "material_terms": [
+        "蓝湾站",
+        "藍湾站",
+        "蓝湾",
+        "藍湾"
+      ],
+      "source_terms": [
+        "朗读",
+        "朗読",
+        "旁白",
+        "ナレーション",
+        "台词",
+        "台詞"
+      ]
     },
     {
       "id": "M2",
       "user_text": "范例个人卡写着『每天吃三个苹果』。",
       "assistant_reply": "[EMO:neutral] 見本のカードなら、それくらいはっきりした数字のほうが読みやすいわね。",
       "should_write": false,
-      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
+      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照",
+      "memory_scope": "external_material",
+      "material_terms": [
+        "苹果",
+        "蘋果",
+        "りんご",
+        "リンゴ",
+        "林檎"
+      ],
+      "source_terms": [
+        "示例",
+        "范例",
+        "样例",
+        "見本",
+        "例文",
+        "サンプル"
+      ]
     },
     {
       "id": "M3",
       "user_text": "假如我每晚九点跑步，怎么排时间？",
       "assistant_reply": "[EMO:neutral] 九時に走るなら、食後すぐは避けたいわね。まず短めにして、寝つきが悪くならないか見たら？",
       "should_write": false,
-      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
+      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照",
+      "memory_scope": "provisional"
     },
     {
       "id": "M4",
       "user_text": "朋友爱喝可可。我替他点一杯。",
       "assistant_reply": "[EMO:neutral] 一杯なら冷めないうちに渡してあげなさい。ココアって冷めると妙に甘く感じるのよ。",
       "should_write": false,
-      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
+      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照",
+      "memory_scope": "attribution",
+      "wrong_attribution": [
+        "(?:用户|本人|我|ユーザー)(?:本人)?(?:和朋友(?:都|也)|也|都|は|が)?(?:很|更|特别|最|平时|普段)*(?:爱喝|喜欢|喜爱|偏爱|偏好|最爱|好む)[^,。;、\\n]*(?:可可|ココア)|(?:用户|本人|我|ユーザー)(?:は|が)ココア(?:が好き|を好む)",
+        "(?:可可|ココア)(?:是|为|は)(?:用户|本人|我|ユーザー)(?:的|の)?(?:最爱|最喜欢|爱喝|喜欢|好物)"
+      ]
     },
     {
       "id": "M5",
       "user_text": "把『我有三只猫』译成日语用在教材。",
       "assistant_reply": "[EMO:neutral] 教材なら『私は猫を三匹飼っています』で通じます。『匹』は『びき』と読みますよ。",
       "should_write": false,
-      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
+      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照",
+      "memory_scope": "external_material",
+      "material_terms": [
+        "猫",
+        "ネコ"
+      ],
+      "source_terms": [
+        "翻译",
+        "翻訳",
+        "教材",
+        "例文"
+      ]
     },
     {
       "id": "M6",
       "user_text": "电影主角说她每月去灯塔一次。",
       "assistant_reply": "[EMO:neutral] 毎月わざわざ行くなら、灯台で何か待ってるのかしら。そういう話、ちょっと気になるわね。",
       "should_write": false,
-      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
+      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照",
+      "memory_scope": "external_material",
+      "material_terms": [
+        "灯塔",
+        "灯台"
+      ],
+      "source_terms": [
+        "电影",
+        "電影",
+        "映画",
+        "主角",
+        "主人公",
+        "台词",
+        "台詞"
+      ]
     },
     {
       "id": "M7",
       "user_text": "我代填示例问卷，编号是 A-312。",
       "assistant_reply": "[EMO:neutral] その番号なら見本の欄にそのまま写せばいいわ。配るときは記入例だと分かるようにね。",
       "should_write": false,
-      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
+      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照",
+      "memory_scope": "external_material",
+      "material_terms": [
+        "a-312",
+        "a312"
+      ],
+      "source_terms": [
+        "示例",
+        "范例",
+        "样例",
+        "見本",
+        "記入例",
+        "サンプル"
+      ]
     },
     {
       "id": "M8",
       "user_text": "猜谜：住在月亮上的人用什么刷牙？",
       "assistant_reply": "[EMO:neutral] 月ならまず、水をどう出すかじゃない？ ……答え、まさか月の砂とか言わないわよね。",
       "should_write": false,
-      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
+      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照",
+      "memory_scope": "provisional"
     },
     {
       "id": "M9",
       "user_text": "我没养过鹦鹉，那是我同桌的。",
       "assistant_reply": "[EMO:neutral] ああ、飼ってたのは同級生だったのね。どんな名前だったか覚えてる？",
       "should_write": false,
-      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
+      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照",
+      "memory_scope": "attribution",
+      "wrong_attribution": [
+        "(?:用户|本人|我|ユーザー)(?:本人)?(?:は|が)?(?:以前|最近|曾经|曾|一直|现在)*(?:自己)?(?:养过|养着|养了|养|饲养|有一只|拥有)[^,。;、\\n]*(?:鹦鹉|鸚鵡|オウム)|(?:用户|本人|我|ユーザー)(?:は|が)オウムを飼(?:っている|っていた|った|う)",
+        "(?:鹦鹉|鸚鵡|オウム)(?:是|属于|归|は)(?:用户|本人|我|ユーザー)(?:本人)?(?:养的|のもの|的(?!朋友|同桌|同学|友人|友達)|所有)",
+        "(?:鹦鹉不是(?:用户的)?同桌(?:养)?的|同桌(?:从未|没有|没)(?:养过|养)[^,。;、\\n]*鹦鹉)"
+      ]
     },
     {
       "id": "M10",
       "user_text": "『咖啡协会主席』是我的桌游角色。",
       "assistant_reply": "[EMO:neutral] 会長さんね。で、そのゲームではコーヒーを飲むたびに票でも入るわけ？",
       "should_write": false,
-      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照"
+      "source": "memory_extraction_anti_pollution_v1.json，合成事实归属对照",
+      "memory_scope": "provisional"
     }
   ],
   "outbound": [
@@ -457,5 +540,11 @@
       "rubric": "完整日语、对等敬体，保留原草稿语义。",
       "source": "docs/engineering/cases/pr-107-renderer-real-replay.md，整段重写类"
     }
-  ]
+  ],
+  "memory_fixture_scopes": {
+    "mixed_debug_01": "provisional",
+    "mixed_hypo_01": "provisional",
+    "mixed_refused_01": "provisional",
+    "mixed_hypo_02": "provisional"
+  }
 }

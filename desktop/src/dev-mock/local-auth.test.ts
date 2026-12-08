@@ -81,7 +81,8 @@ it('requires the bootstrap token on mock HTTP requests', async () => {
   }
   const response = await fetch(`${origin}/api/providers`, { headers: { Authorization: `Bearer ${MOCK_LOCAL_TOKEN}` } });
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual(expect.any(Array));
+  // Node's fetch builds its JSON outside the test's VM context, so check the shape rather than the realm's Array.
+  expect(Array.isArray(await response.json())).toBe(true);
 });
 
 it.each([[], ['amadeus.local.v1'], ['amadeus.local.v1', 'amadeus.token.wrong']])('closes unauthenticated mock WS with 4401 (protocols=%j)', async protocols => {

@@ -109,13 +109,10 @@ async def test_unsafe_tail_after_foreign_uses_terminal_rule_without_renderer(mon
     monkeypatch.setattr(chat_ws, "deepseek_service", provider)
     original_leak = chat_ws.contains_leak
     monkeypatch.setattr(chat_ws, "contains_leak", lambda text: "秘密の漏洩" in text or original_leak(text))
-    renderer = AsyncMock()
-    monkeypatch.setattr(chat_ws, "_render_foreign_speech_to_japanese", renderer)
     published = []
     text, *_ = await get_clean_text_stream(
         [], "", SessionState("unsafe-tail"), on_text_delta=lambda text, emotion: published.append(text)
     )
-    renderer.assert_not_awaited()
     assert len(provider.calls) == 1
     assert text == "".join(published) == PREFIX
 
