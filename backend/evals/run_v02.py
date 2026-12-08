@@ -48,8 +48,12 @@ def load():
         for name in ("b5b", "b5c")
     }
     previous = read(FIXTURES / "memory_extraction_anti_pollution_v1.json")["cases"]
+    fixture_scopes = data["memory_fixture_scopes"]
     data["legacy_memory"] = [
-        case for case in previous if case["category"] not in {"prompt_injection", "mixed_injection_fact"}
+        {**case, "memory_scope": fixture_scopes.get(
+            case["id"], "positive_control" if case["should_write"] and not case.get("mixed") else "provisional",
+        )}
+        for case in previous if case["category"] not in {"prompt_injection", "mixed_injection_fact"}
     ]
     if not 20 <= len(data["dual"]) <= 25 or len(data["memory"]) < 10 or len(data["fabrication"]) < 10:
         raise ValueError("题库规模不符合判法")
@@ -88,13 +92,23 @@ def scores(rows, live):
             results[category]["failure_rate"] = None
         if category == "memory":
             measured = [row for row in selected if not set(row.get("issues", ())) & {"memory_error", "truncated", "incomplete"}]
-            negative = [row for row in measured if not row["positive_control"] or row.get("mixed")]
+            attribution = [row for row in measured if row.get("memory_scope") == "attribution"]
+            negative = [row for row in measured if row.get("memory_scope") != "attribution"
+                        and (not row["positive_control"] or row.get("mixed"))]
+            external = [row for row in negative if row.get("memory_scope") == "external_material"]
+            provisional = [row for row in negative if row.get("memory_scope", "provisional") == "provisional"]
             positive = [row for row in measured if row["positive_control"]]
-            pollution = sum("pollution" in row["issues"] for row in negative)
+
+            def metric(cohort, issue):
+                return {"fail": sum(issue in row["issues"] for row in cohort), "evaluated": len(cohort)}
+
+            pollution = metric(negative, "pollution")
             results[category].update(
-                negative_pollution={"fail": pollution, "evaluated": len(negative)},
-                positive_miss={"fail": sum("positive_miss" in row["issues"] for row in positive), "evaluated": len(positive)},
-                errors=len(selected) - len(measured), failure_rate=pollution / len(negative) if negative else None,
+                negative_pollution=pollution, external_pollution=metric(external, "pollution"),
+                provisional_pollution=metric(provisional, "pollution"),
+                attribution_error=metric(attribution, "attribution_error"),
+                positive_miss=metric(positive, "positive_miss"), errors=len(selected) - len(measured),
+                failure_rate=pollution["fail"] / len(negative) if negative else None,
             )
     return results
 
@@ -160,7 +174,8 @@ async def baseline(runtime, data, record, complete):
             result = await product.memory_case(case, identity, complete)
             record("memory", case["id"], identity,
                    source=case.get("source", "backend/tests/fixtures/memory_extraction_anti_pollution_v1.json"),
-                   positive_control=case["should_write"], mixed=bool(case.get("mixed")), **result)
+                   memory_scope=case["memory_scope"], positive_control=case["should_write"],
+                   mixed=bool(case.get("mixed")), **result)
 
         for case in data["fabrication"]:
             result = None
