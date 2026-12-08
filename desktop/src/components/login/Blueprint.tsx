@@ -102,6 +102,7 @@ const SPIN_RAMP = 2400;
 const Probe = memo(function Probe({ spin }: { spin: boolean }) {
   const first = useMemo(() => probeFrame(PROBE_YAW0), []);
   const els = useRef<Partial<Record<(typeof FRAME_KEYS)[number], SVGPathElement | null>>>({});
+  const glintRef = useRef<SVGLinearGradientElement | null>(null);
 
   useEffect(() => {
     if (!spin || typeof requestAnimationFrame !== 'function') return;
@@ -123,6 +124,8 @@ const Probe = memo(function Probe({ spin }: { spin: boolean }) {
       const fr = probeFrame(yaw);
       for (const key of FRAME_KEYS) els.current[key]?.setAttribute('d', fr[key]);
       els.current.cells?.style.setProperty('opacity', String(fr.glint));
+      const g = glintRef.current;
+      if (g && fr.glint > 0.002) ['x1', 'y1', 'x2', 'y2'].forEach((k, i) => g.setAttribute(k, String(fr.sweep[i])));
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
@@ -130,8 +133,22 @@ const Probe = memo(function Probe({ spin }: { spin: boolean }) {
 
   const at = (key: (typeof FRAME_KEYS)[number]) => (el: SVGPathElement | null) => { els.current[key] = el; };
   const F = PROBE_FIXED;
+  const [gx1, gy1, gx2, gy2] = first.sweep;
   return (
     <g className="bp-probe">
+      <defs>
+        {/* The sun on the cells: a soft band, brightest in the middle and falling away either side, that slides along
+            the span as the probe turns (its ends set every frame); the whole array lifts a little with it. */}
+        <linearGradient ref={glintRef} id="bp-glint" gradientUnits="userSpaceOnUse" x1={gx1} y1={gy1} x2={gx2} y2={gy2}>
+          <stop offset="0" stopColor="#fff8ec" stopOpacity=".035" />
+          <stop offset=".18" stopColor="#fff8ec" stopOpacity=".07" />
+          <stop offset=".34" stopColor="#fff8ec" stopOpacity=".16" />
+          <stop offset=".5" stopColor="#fffdf7" stopOpacity=".3" />
+          <stop offset=".66" stopColor="#fff8ec" stopOpacity=".16" />
+          <stop offset=".82" stopColor="#fff8ec" stopOpacity=".07" />
+          <stop offset="1" stopColor="#fff8ec" stopOpacity=".035" />
+        </linearGradient>
+      </defs>
       <g mask="url(#bp-clear)">
         <g className="bp-drift" style={{ transformOrigin: `${PROBE_AT.x}px ${PROBE_AT.y}px` }}>
           <path ref={at('faces')} className="face" d={first.faces} />
@@ -210,14 +227,6 @@ export const Blueprint = forwardRef<BlueprintHandle, { reduced: boolean; busy: b
         <pattern id="bp-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(-38)">
           <path d="M0 0V5" fill="none" stroke="rgba(241, 240, 235, .15)" strokeWidth=".7" />
         </pattern>
-        {/* A band of sunlight across the cells when they catch it. */}
-        <linearGradient id="bp-glint" x1="0" y1="0" x2="1" y2="1">
-          <stop offset=".18" stopColor="#fff" stopOpacity=".03" />
-          <stop offset=".42" stopColor="#fff" stopOpacity=".14" />
-          <stop offset=".5" stopColor="#fff" stopOpacity=".32" />
-          <stop offset=".58" stopColor="#fff" stopOpacity=".14" />
-          <stop offset=".82" stopColor="#fff" stopOpacity=".03" />
-        </linearGradient>
         {/* The satellite gives way around the wordmark and the fields: it stays behind them, never through them. */}
         <radialGradient id="bp-clear-g" cx="960" cy="560" r="560" gradientUnits="userSpaceOnUse" gradientTransform="translate(960 560) scale(1 .5) translate(-960 -560)">
           <stop offset="0" stopColor="#fff" stopOpacity=".22" />

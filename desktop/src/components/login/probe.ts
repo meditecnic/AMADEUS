@@ -159,8 +159,12 @@ const FIXED = (() => {
 export const PROBE_FIXED = FIXED;
 
 export type ProbeFrame = Record<'faces' | 'shade' | 'hidden' | 'body' | 'fine' | 'struts' | 'wings' | 'cells' | 'axis', string> & {
-  /** How squarely the cells' side catches the lamp, 0 to 1: the wings flash once a turn as they come round to it. */
+  /**
+   * The sun catching the cells, once a turn: how strong (0 to 1, easing in and out over a few seconds) and where on
+   * the wings, as a line across the span along which a soft band of light slides from one tip to the other.
+   */
   glint: number;
+  sweep: [number, number, number, number];
 };
 
 
@@ -181,10 +185,14 @@ const FACES: { n: V3; c: V3[] }[] = ([0, 1, 2] as const).flatMap((ax) => [-1, 1]
 }));
 
 /**
- * The sun the cells catch (not the drafting lamp, which only decides the hatching): placed so the cells' side sends
- * it straight back to the eye when the probe has turned 55° past its resting yaw, a few seconds into the turn.
+ * The sun the cells catch (not the drafting lamp, which only decides the hatching): it sends the cells' light straight
+ * back to the eye when the probe has turned 55° past its resting yaw, a few seconds into the turn. Around that the
+ * catch fades in and out (a Gaussian of the turn, σ ≈ 11°, so about two seconds either side), and the bright band
+ * slides along the span: the arrays are not quite flat, so the reflection crosses them panel by panel.
  */
-const GLINT_N = view(PROBE_YAW0 + 55).rot(WING_N);
+const GLINT_YAW = PROBE_YAW0 + 55;
+const GLINT_SIGMA = 11;
+const GLINT_TRAVEL = 26;
 
 export function probeFrame(yawDeg: number): ProbeFrame {
   const v = view(yawDeg);
@@ -289,7 +297,12 @@ export function probeFrame(yawDeg: number): ProbeFrame {
     }
   }
   const axis = line([[-WOUT - 30, 0, 0], [WOUT + 30, 0, 0]]);
-  const [nx, ny, nz] = v.rot(WING_N);
-  const glint = front ? Math.max(0, nx * GLINT_N[0] + ny * GLINT_N[1] + nz * GLINT_N[2]) ** 40 : 0;
-  return { faces, shade, hidden, body, fine, struts, wings, cells, axis, glint: Math.round(glint * 1000) / 1000 };
+  const d = ((((yawDeg - GLINT_YAW) % 360) + 540) % 360) - 180;
+  const glint = front ? Math.exp(-((d / GLINT_SIGMA) ** 2)) : 0;
+  const [a0, a1] = [v.proj(wingPt(-WOUT, 0)), v.proj(wingPt(WOUT, 0))];
+  const at = Math.min(1.3, Math.max(-0.3, 0.5 + d / (2 * GLINT_TRAVEL)));
+  const [cx, cy] = [a0[0] + (a1[0] - a0[0]) * at, a0[1] + (a1[1] - a0[1]) * at];
+  const [hx, hy] = [(a1[0] - a0[0]) * 0.3, (a1[1] - a0[1]) * 0.3];
+  const sweep: ProbeFrame['sweep'] = [r1(cx - hx), r1(cy - hy), r1(cx + hx), r1(cy + hy)];
+  return { faces, shade, hidden, body, fine, struts, wings, cells, axis, glint: Math.round(glint * 1000) / 1000, sweep };
 }
