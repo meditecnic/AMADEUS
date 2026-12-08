@@ -485,7 +485,7 @@ async def test_r5_final_prompt_experience_whole_item_under_global_pressure(
     )
     # Persona and examples are never cut; budget scales with persona length so
     # remaining room only fits one or two whole experiences under 1.5x pressure.
-    monkeypatch.setattr(pc_module.prompt_compiler, "input_budget", 6500)
+    monkeypatch.setattr(pc_module.prompt_compiler, "input_budget", 8100)
 
     session = _session_obj(session_id)
     prompt = await compile_for_session(session, "秋葉原")
@@ -529,7 +529,7 @@ async def test_r5_final_prompt_core_facts_whole_item_under_global_pressure(
         lambda text: int(real_counter(text) * 1.5),
     )
     # Budget scales with persona length so remaining room only fits one or two whole facts.
-    monkeypatch.setattr(pc_module.prompt_compiler, "input_budget", 6500)
+    monkeypatch.setattr(pc_module.prompt_compiler, "input_budget", 8100)
 
     session = _session_obj(session_id)
     prompt = await compile_for_session(session, "このすば")

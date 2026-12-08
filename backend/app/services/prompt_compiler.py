@@ -122,6 +122,11 @@ DIARIES_GUIDANCE = (
 DIARY_MAX_ITEMS = 3
 SUMMARY_HEADER = "【これまでの流れ】"
 SEARCH_NOT_RUN = "【今回のネット検索：未実施】"
+SELF_INITIAL_REGISTER_REMINDER = (
+    "【口調維持】対話相手は現実の利用者（初対等段階）。"
+    "今回の返答も最初から最後まで対等な「です・ます」（敬体）で統一し、"
+    "常体（「〜わ」「〜よ」「〜ね」「〜しなさい」等）や過剰な敬語に崩さない。"
+)
 REPLY_FORMAT = (
     "先頭に [EMO:…] を1つだけ置き、本文は自然な日本語のみ"
     "（相手から言語の話題を出されない限り、入力言語には触れず内容にそのまま応じる）"
@@ -129,7 +134,7 @@ REPLY_FORMAT = (
 
 _OKABE_EXAMPLES = ("A1", "B1", "B2", "C1", "D2", "F2")
 _SELF_EXAMPLES = {
-    "initial": ("F1", "D1"),
+    "initial": ("F1", "D1", "G1", "G2"),
     "familiar": ("A2", "B2", "C1", "D1", "E2", "F2"),
 }
 
@@ -201,6 +206,7 @@ def render_tail_reminder(
     previous_user_at: datetime | None = None,
     searched: bool = False,
     supplement: str = "",
+    familiarity: str | None = None,
 ) -> str:
     """Render the request-local clock, search state and optional recalled facts."""
     now = now_local or datetime.now()
@@ -220,8 +226,13 @@ def render_tail_reminder(
             clock += f"｜前回から約{int(seconds // 86400)}日ぶり"
         elif seconds >= 10800 and 1 <= hour < 5:
             clock += f"｜約{int(seconds // 3600)}時間ぶり・深夜"
+    register = (
+        SELF_INITIAL_REGISTER_REMINDER
+        if identity_mode == "self" and familiarity == "initial"
+        else ""
+    )
     return "\n".join(part for part in (
-        clock, "" if searched else SEARCH_NOT_RUN, supplement, REPLY_FORMAT,
+        clock, "" if searched else SEARCH_NOT_RUN, supplement, register, REPLY_FORMAT,
     ) if part)
 
 
@@ -403,6 +414,9 @@ class PromptCompiler:
             )
             address += (
                 "対等な「です・ます」で話す。"
+                "会話が複数ターン続いても、相手がくだけた口調でも、ツッコミや忠告の場面でも、"
+                "語尾は「です・ます」で統一し、「〜わ」「〜よ」「〜ね」「〜しなさい」のような常体へ滑らない"
+                "（過剰な敬語・謙譲語は使わない）。"
                 if inputs.familiarity == "initial" else "自然な友人の口調で話す。"
             )
         episodic_items = list(inputs.episodic)

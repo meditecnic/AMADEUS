@@ -18,9 +18,9 @@ def _digest(text: str) -> str:
 _SIGNED_BIOGRAPHY = "4a30ab2bcf3695c8799c9cd37eabe1a4c43e46618b4efbe9d6138bed85405e2c"
 _SIGNED_SITUATIONS = {
     ("steins_gate", "okabe"): "fe828001ec32056aa563253af3cb72f3a3768bd6d68af8860b953395dc29bd70",
-    ("steins_gate", "self"): "70631c4518092dd93f60ef2a95e7f194270d34c2780dacfba9cae0e8a30de9ee",
+    ("steins_gate", "self"): "5170bd3a96046d11487220618ac9fa7f715fdd73066694fa4a527dc46480f43d",
     ("beta", "okabe"): "1cf54edd632d1c84fcd1333c555374e5d7c199245671bb8f25b391792c706221",
-    ("beta", "self"): "d382d4830fb36aa168cdd8951feaaaa4814c1b143f5f5b2a7000f9d7681bd987",
+    ("beta", "self"): "d16a5e69f5ab77ac5ccb7d1903288f4435e296a62b486f03fe8a2de33e526799",
 }
 
 

@@ -1180,7 +1180,7 @@ async def test_8_cross_window_self_familiarity_counts_worldline_utterances_and_d
     neg_state = chat_ws.SessionState(neg_session)
     neg_state.worldline, neg_state.identity_mode = "steins_gate", "self"
     neg_prompt = await compile_for_session(neg_state, "こんにちは")
-    assert "対等な「です・ます」で話す。" in neg_prompt and neg_prompt.count("<example>") == 2
+    assert "対等な「です・ます」で話す。" in neg_prompt and neg_prompt.count("<example>") == 4
 
 
 @pytest.mark.asyncio
