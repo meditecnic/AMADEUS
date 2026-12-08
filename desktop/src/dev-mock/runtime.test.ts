@@ -52,9 +52,9 @@ describe('dev mock REST contracts', () => {
   });
 
   it.each([
-    ['glm', ['glm-5.2']],
-    ['openai', ['gpt-5.6-luna']],
-    ['gemini', ['gemini-3.6-flash', 'gemini-3.5-flash']],
+    ['glm', ['glm-5.3']],
+    ['openai', ['gpt-6-luna']],
+    ['gemini', ['gemini-4-hydrogen', 'gemini-4-neon']],
   ] as const)('uses the built-in %s default and models from the backend catalog', (provider, models) => {
     const mock = createMockRuntime();
     expect(mock.rest(url('/api/providers'), 'GET').body).toEqual(expect.arrayContaining([
@@ -82,7 +82,7 @@ describe('dev mock REST contracts', () => {
     expect(list(scope.replace('test-session', 'another'))).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: created.id })]));
     expect(list(scope.replace('steins_gate', 'beta'))).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: created.id })]));
     expect(list(`${scope}&scenario=empty`)).toEqual([]);
-    expect(mock.rest(url(`/api/conversations/${created.id}${scope}`), 'DELETE', {}, 'browser-a').status).toBe(200);
+    expect(mock.rest(url(`/api/conversations/${created.id}${scope}`), 'DELETE', {}, 'browser-a').status).toBe(204);
   });
 
   it('deletes a conversation with or without forget_long_term', () => {
@@ -90,8 +90,8 @@ describe('dev mock REST contracts', () => {
     const create = () => (mock.rest(url('/api/conversations'), 'POST', { session_id: 'test-session', worldline: 'steins_gate' }).body as { id: string }).id;
     const plain = create();
     const forgetting = create();
-    expect(mock.rest(url(`/api/conversations/${plain}${scope}`), 'DELETE')).toEqual({ status: 200, body: { ok: true, forget_long_term: false } });
-    expect(mock.rest(url(`/api/conversations/${forgetting}${scope}&forget_long_term=true`), 'DELETE')).toEqual({ status: 200, body: { ok: true, forget_long_term: true } });
+    expect(mock.rest(url(`/api/conversations/${plain}${scope}`), 'DELETE')).toEqual({ status: 204, body: null });
+    expect(mock.rest(url(`/api/conversations/${forgetting}${scope}&forget_long_term=true`), 'DELETE')).toEqual({ status: 204, body: null });
     const ids = (mock.rest(url(`/api/conversations${scope}`), 'GET').body as Array<{ id: string }>).map(row => row.id);
     expect(ids).not.toContain(plain);
     expect(ids).not.toContain(forgetting);
@@ -322,7 +322,7 @@ describe('dev mock protocol v2', () => {
     failed.receive({ type: 'auth', worldline: 'steins_gate' });
     failed.receive({ type: 'worldline.switch', request_id: 'fail-1', target_worldline: 'beta' });
     vi.runAllTimers();
-    expect(frames.at(-1)).toMatchObject({ type: 'worldline.switch_error', request_id: 'fail-1', worldline: 'beta' });
+    expect(frames.at(-1)).toMatchObject({ type: 'worldline.switch_error', request_id: 'fail-1', code: 'worldline_switch_failed' });
     failed.close();
     const slow = mock.connect(url('/ws?scenario=shift-slow'), frame => frames.push(frame));
     slow.receive({ type: 'auth', worldline: 'steins_gate' });
@@ -337,8 +337,9 @@ describe('dev mock protocol v2', () => {
     vi.runAllTimers();
     expect(frames).toHaveLength(length);
     expect(frames.slice(-2).map((frame) => frame.type)).toEqual(['turn.cancelled', 'turn.history_saved']);
+    const countBeforePing = frames.length;
     slow.receive({ type: 'ping' });
-    expect(frames.at(-1)?.type).toBe('pong');
+    expect(frames).toHaveLength(countBeforePing);
     slow.close();
   });
 
@@ -449,9 +450,14 @@ describe('dev mock protocol v2', () => {
 
     expect(
       mock.rest(url('/api/memory/observations/obs-1/confirm?session_id=test-session&worldline=steins_gate&identity_mode=self'), 'POST'),
-    ).toEqual({
+    ).toMatchObject({
       status: 200,
-      body: { ok: true, scope: { session_id: 'test-session', worldline: 'steins_gate', identity_mode: 'self' } },
+      body: {
+        fact_id: 'fact-obs-1',
+        display_text: expect.any(String),
+        resident: true,
+        scope: { session_id: 'test-session', worldline: 'steins_gate', identity_mode: 'self' },
+      },
     });
     expect(
       mock.rest(url('/api/memory/observations?session_id=test-session&worldline=steins_gate&identity_mode=self'), 'GET').body,
