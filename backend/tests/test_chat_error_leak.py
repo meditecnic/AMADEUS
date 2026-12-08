@@ -134,7 +134,9 @@ async def test_search_error_keeps_fixed_domain_message(monkeypatch):
 
 async def test_debug_tts_hides_exception(monkeypatch, capsys):
     session = chat_ws.SessionState("debug-error")
-    monkeypatch.setattr(chat_ws, "_dispatch_tts_sentences", AsyncMock(side_effect=RuntimeError(SECRET)))
+    monkeypatch.setattr(
+        type(chat_ws.tts_manager), "reset_sequence", Mock(side_effect=RuntimeError(SECRET)),
+    )
     queue = asyncio.Queue()
     await chat_ws.run_tts_pipeline(session, "こんにちは。", "neutral", queue, 0)
     assert _frames(queue)[-1] == {"type": "error", "message": "TTS debug error"}
@@ -142,20 +144,37 @@ async def test_debug_tts_hides_exception(monkeypatch, capsys):
     _assert_logged(capsys, "[TTS Debug Error]")
 
 
-async def test_streaming_tts_hides_exception_and_continues(monkeypatch, capsys):
-    async def broken_stream(*args, **kwargs):
+def test_streaming_tts_hides_exception_and_continues(app_client, monkeypatch, capsys):
+    async def broken_stream(self, *args, **kwargs):
         raise RuntimeError(SECRET)
         yield  # pragma: no cover
 
+    async def scripted_reply(self, *args, **kwargs):
+        yield {"content": "[EMO:neutral] こんにちは。", "tool_calls": None}
+
+    monkeypatch.setattr(type(speech_service), "transcribe_pcm", AsyncMock(return_value=("おはよう", "neutral", 0.9)))
+    monkeypatch.setattr(type(chat_ws.deepseek_service), "get_chat_stream", scripted_reply)
+    monkeypatch.setattr(type(chat_ws.deepseek_service), "translate_to_zh", AsyncMock(return_value="你好。"))
     monkeypatch.setattr(type(chat_ws.tts_manager), "stream_pcm", broken_stream)
-    session = chat_ws.SessionState("stream-error")
-    queue = asyncio.Queue()
-    assert await chat_ws._dispatch_streaming_voice_tts(session, "こんにちは。", "neutral", queue, 0) == "こんにちは。"
-    assert _frames(queue) == [
-        {"type": "text_chunk", "sentence_id": 0, "content": "こんにちは。", "emotion": "neutral"},
-        {"type": "voice.audio_degraded", "sentence_id": 0, "reason": "service_error"},
-    ]
-    assert not session.active_streams
+
+    with app_client.websocket_connect(f"/ws/voice?session_id=stream-error-{uuid4()}") as ws:
+        ws.send_json({"type": "auth"})
+        assert ws.receive_json()["type"] == "voice.ready"
+        ws.send_json({"type": "voice.start", "sample_rate": 16000, "channels": 1})
+        ws.send_bytes((10000).to_bytes(2, "little", signed=True) * 4000)
+        ws.send_json({"type": "voice.commit"})
+        frames = []
+        while True:
+            frame = ws.receive_json()
+            frames.append(frame)
+            if frame.get("type") == "status" and frame.get("state") == "done":
+                break
+        assert any(f.get("type") == "llm.text" and "こんにちは。" in f.get("content", "") for f in frames), frames
+        assert any(
+            f.get("type") == "voice.audio_degraded" and f.get("reason") == "service_error"
+            for f in frames
+        ), frames
+        assert all(SECRET not in str(f) for f in frames)
     _assert_logged(capsys, "[Voice TTS Error]", include_text=False)
 
 
@@ -228,3 +247,42 @@ def test_stt_hides_exception_and_keeps_connection(app_client, monkeypatch, capsy
         ws.send_json({"type": "ping"})
         assert ws.receive_json() == {"type": "pong"}
     _assert_logged(capsys, "[STT Error]", include_text=False)
+
+
+def test_turn_logs_exclude_credentials_and_user_content(
+    app_client, isolated_provider_credentials, monkeypatch, capsys, caplog,
+):
+    from app.security import local_transport
+
+    key = "sk-test-216-private-provider-value"
+    token = "216-private-local-token"
+    message = "216-private-user-message こんにちは"
+    isolated_provider_credentials.set("deepseek", key)
+    monkeypatch.setattr(local_transport, "LOCAL_API_TOKEN", token.encode("utf-8"))
+
+    async def scripted_reply(self, *args, **kwargs):
+        yield {"content": "[EMO:tsundere] あんたなんか、頼んでないわよ！", "tool_calls": None}
+
+    monkeypatch.setattr(type(chat_ws.deepseek_service), "get_chat_stream", scripted_reply)
+    monkeypatch.setattr(type(chat_ws.deepseek_service), "translate_to_zh", AsyncMock(return_value="才没求你呢。"))
+    monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_async", AsyncMock(return_value=b"mock-audio"))
+
+    with app_client.websocket_connect(
+        f"/ws/chat?session_id=log-privacy-{uuid4()}",
+        subprotocols=[local_transport.LOCAL_WS_PROTOCOL, f"amadeus.token.{token}"],
+    ) as ws:
+        ws.send_json({"type": "auth", "protocol_version": 2, "client": "desktop", "enable_tts": False})
+        assert ws.receive_json()["type"] == "session.ready"
+        ws.send_json({"type": "chat.send", "content": message})
+        events = []
+        while True:
+            event = ws.receive_json()
+            events.append(event["type"])
+            if event["type"] in {"turn.completed", "error"}:
+                break
+        assert "turn.completed" in events and "segment.ready" in events
+    captured = capsys.readouterr()
+    logs = captured.out + captured.err + caplog.text
+    assert "[DEBUG]" in logs
+    for private in (key, token, message, "Authorization"):
+        assert private not in logs

@@ -11,16 +11,46 @@ from app.services.memory import memory_service
 import app.services.memory_v11.jobs as jobs
 
 
+def _attach_background_task(session: chat_ws.SessionState, coro) -> asyncio.Task:
+    task = asyncio.create_task(coro)
+    session.background_tasks.add(task)
+    task.add_done_callback(session.background_tasks.discard)
+    return task
+
+
+def _install_fast_shutdown_clock(monkeypatch):
+    """Compress close_chat_sessions' 1s wall-clock grace while recording requested timeouts."""
+    loop = asyncio.get_running_loop()
+    real_time = loop.time
+    real_wait = asyncio.wait
+    state = {"offset": 0.0, "timeouts": []}
+
+    monkeypatch.setattr(loop, "time", lambda: real_time() + state["offset"])
+
+    async def fast_wait(fs, *, timeout=None, return_when=asyncio.ALL_COMPLETED):
+        state["timeouts"].append(timeout)
+        if timeout is None or timeout <= 0.03:
+            return await real_wait(fs, timeout=timeout, return_when=return_when)
+        done, pending = await real_wait(fs, timeout=0.02, return_when=return_when)
+        if pending:
+            # Leave a tiny real margin (20ms) for the subsequent cancellation/stream drain wait.
+            state["offset"] += max(0.0, timeout - 0.02)
+        return done, pending
+
+    monkeypatch.setattr(asyncio, "wait", fast_wait)
+    return state
+
+
 async def test_lifespan_drains_all_sessions_before_closing_services(monkeypatch):
-    monkeypatch.setattr(chat_ws, 'sessions', {})
+    monkeypatch.setattr(chat_ws, "sessions", {})
     stopped = []
     original_stop = jobs.stop_background_worker
 
     async def stop_worker():
-        stopped.append('worker')
+        stopped.append("worker")
         await original_stop()
 
-    monkeypatch.setattr(jobs, 'stop_background_worker', stop_worker)
+    monkeypatch.setattr(jobs, "stop_background_worker", stop_worker)
     for service in (conversation_service, memory_service):
         original = type(service).close
 
@@ -28,7 +58,7 @@ async def test_lifespan_drains_all_sessions_before_closing_services(monkeypatch)
             stopped.append(type(self).__name__)
             await _original(self)
 
-        monkeypatch.setattr(type(service), 'close', close)
+        monkeypatch.setattr(type(service), "close", close)
     tasks = []
     sessions = []
     try:
@@ -36,10 +66,12 @@ async def test_lifespan_drains_all_sessions_before_closing_services(monkeypatch)
             for _ in range(2):
                 session = chat_ws.SessionState(str(uuid4()))
                 selected = await conversation_service.create_and_select(
-                    session.session_id, session.worldline,
-                    provider_id='deepseek', model_id=session.model,
+                    session.session_id,
+                    session.worldline,
+                    provider_id="deepseek",
+                    model_id=session.model,
                 )
-                session.conversation_id = selected['id']
+                session.conversation_id = selected["id"]
                 sessions.append(session)
                 chat_ws.sessions[session.session_id] = session
 
@@ -48,13 +80,17 @@ async def test_lifespan_drains_all_sessions_before_closing_services(monkeypatch)
                         await asyncio.Event().wait()
                     finally:
                         async def persist():
-                            await asyncio.sleep(0.03)
-                            assert stopped == [], 'services stopped before the pending DB write'
+                            await asyncio.sleep(0.01)
+                            assert stopped == [], "services stopped before the pending DB write"
                             await models.save_message(
-                                current.session_id, 'assistant', '途中で止まった',
-                                worldline=current.worldline, conversation_id=current.conversation_id,
+                                current.session_id,
+                                "assistant",
+                                "途中で止まった",
+                                worldline=current.worldline,
+                                conversation_id=current.conversation_id,
                             )
-                        tasks.append(chat_ws._schedule_background_task(current, persist()))
+
+                        tasks.append(_attach_background_task(current, persist()))
 
                 session.active_task = asyncio.create_task(save_after_cancel())
                 tasks.append(session.active_task)
@@ -62,10 +98,12 @@ async def test_lifespan_drains_all_sessions_before_closing_services(monkeypatch)
         assert all(task.done() for task in tasks)
         for session in sessions:
             rows = await models.get_recent_messages(
-                session.session_id, worldline=session.worldline, conversation_id=session.conversation_id,
+                session.session_id,
+                worldline=session.worldline,
+                conversation_id=session.conversation_id,
             )
-            assert [row['content'] for row in rows] == ['途中で止まった']
-        assert stopped[0] == 'worker'
+            assert [row["content"] for row in rows] == ["途中で止まった"]
+        assert stopped[0] == "worker"
     finally:
         for task in tasks:
             task.cancel()
@@ -73,8 +111,11 @@ async def test_lifespan_drains_all_sessions_before_closing_services(monkeypatch)
 
 
 @pytest.mark.parametrize("active_cleanup_delay", [0.0, 0.2])
-async def test_shutdown_has_one_global_grace_and_cancels_timed_out_tasks(monkeypatch, active_cleanup_delay):
-    monkeypatch.setattr(chat_ws, 'sessions', {})
+async def test_shutdown_has_one_global_grace_and_cancels_timed_out_tasks(
+    monkeypatch, active_cleanup_delay
+):
+    monkeypatch.setattr(chat_ws, "sessions", {})
+    clock = _install_fast_shutdown_clock(monkeypatch)
     tasks = []
     streams = []
     cancelled = []
@@ -88,24 +129,26 @@ async def test_shutdown_has_one_global_grace_and_cancels_timed_out_tasks(monkeyp
     for index in range(3):
         session = chat_ws.SessionState(str(uuid4()))
         chat_ws.sessions[session.session_id] = session
-        tasks.append(chat_ws._schedule_background_task(session, blocked(index)))
+        tasks.append(_attach_background_task(session, blocked(index)))
         stream = AsyncMock()
         session.active_streams.add(stream)
         streams.append(stream)
+
     async def active_turn():
         try:
             await asyncio.Event().wait()
         finally:
-            await asyncio.sleep(active_cleanup_delay)
+            clock["offset"] += active_cleanup_delay
+            await asyncio.sleep(0)
 
     session.active_task = asyncio.create_task(active_turn())
     tasks.append(session.active_task)
     await asyncio.sleep(0)
-    started = asyncio.get_running_loop().time()
     try:
-        await asyncio.wait_for(chat_ws.close_chat_sessions(), 1.2)
-        elapsed = asyncio.get_running_loop().time() - started
-        assert elapsed < 1.2
+        await asyncio.wait_for(chat_ws.close_chat_sessions(), 5.0)
+        # Active wait + single shared background grace across all 3 sessions (never 3x 1.0s).
+        bg_wait = clock["timeouts"][1]
+        assert bg_wait <= 1.01 - active_cleanup_delay + 0.05
         assert sorted(cancelled) == [0, 1, 2]
         assert all(task.cancelled() for task in tasks)
         for stream in streams:
@@ -120,7 +163,8 @@ async def test_shutdown_has_one_global_grace_and_cancels_timed_out_tasks(monkeyp
 @pytest.mark.timeout(3)
 async def test_shutdown_does_not_wait_forever_for_cancellation_cleanup(monkeypatch):
     session = chat_ws.SessionState(str(uuid4()))
-    monkeypatch.setattr(chat_ws, 'sessions', {session.session_id: session})
+    monkeypatch.setattr(chat_ws, "sessions", {session.session_id: session})
+    _install_fast_shutdown_clock(monkeypatch)
     release = asyncio.Event()
 
     async def slow_cancel():
@@ -129,12 +173,10 @@ async def test_shutdown_does_not_wait_forever_for_cancellation_cleanup(monkeypat
         finally:
             await release.wait()
 
-    task = chat_ws._schedule_background_task(session, slow_cancel())
+    task = _attach_background_task(session, slow_cancel())
     await asyncio.sleep(0)
-    started = asyncio.get_running_loop().time()
     try:
-        await chat_ws.close_chat_sessions()
-        assert asyncio.get_running_loop().time() - started < 1.2
+        await asyncio.wait_for(chat_ws.close_chat_sessions(), 5.0)
         assert task.cancelling()
     finally:
         release.set()

@@ -2,8 +2,17 @@
 
 import pytest
 
+from app.db import init_db, reset_initialization_cache
 from app.services.conversations import conversation_service
-from test_working_summary import isolated_store  # noqa: F401
+
+
+@pytest.fixture
+async def isolated_store(tmp_path, monkeypatch):
+    monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    reset_initialization_cache()
+    await init_db()
+    return tmp_path
 
 
 @pytest.mark.asyncio
