@@ -173,9 +173,9 @@ export function handleData(url: URL, method: string, body: Frame, store: DataSto
     if (!store.available || store.status === 'corrupt') return fail(500, 'backup_failed');
     const now = new Date();
     const id = `${now.toISOString().replace(/[-:]/g, '').replace(/\.(\d{3})Z$/, '$1000Z')}-manual`;
-    const backup = toBackup({ id, size: 18_903_040, app_version: '0.1.1' });
+    const backup = toBackup({ id, size: 18_903_040, app_version: '0.1.2' });
     store.backups.unshift(backup);
-    return { ...ok({ format: 1, id, created_at: backup.time, app_version: '0.1.1', reason: 'manual', files: [], unreadable: [] }), delayMs: 1400 };
+    return { ...ok({ format: 1, id, created_at: backup.time, app_version: '0.1.2', reason: 'manual', files: [], unreadable: [] }), delayMs: 1400 };
   }
   const restore = /^\/api\/data\/backups\/([^/]+)\/restore$/.exec(path);
   if (restore && method === 'POST') {
