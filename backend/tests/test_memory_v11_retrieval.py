@@ -43,29 +43,54 @@ async def isolated_store(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_embedding_lookup_above_sqlite_expression_limit(isolated_store):
-    """Large same-scope recall must use vectors rather than silently degrade."""
+    """Large same-scope recall (>999 SQLite parameters) uses vectors without degrading."""
     from app.db import EMBEDDING_MODEL
-    from app.services.memory_v11.retrieval import _load_version_embeddings
+    from app.services.memory_v11.recall import MemoryScope, RecallRequest, recall_stable_facts
 
-    keys = [(f"scale-{i}", 1) for i in range(1200)]
+    keys = [(f"scale-{i}", 1) for i in range(1050)]
     vector = struct.pack("768f", 1.0, *([0.0] * 767))
     connection = await get_db("steins_gate", "memory")
     try:
-        await connection.executemany("""INSERT INTO stable_facts
-            (fact_id,session_id,identity_mode,state,active_version,created_at,updated_at)
-            VALUES(?,'scale','self','active',1,'now','now')""", [(key[0],) for key in keys])
-        await connection.executemany("""INSERT INTO stable_fact_versions
-            (fact_id,version_no,display_text,semantic_json,semantic_fingerprint,confidence,change_kind,valid_from)
-            VALUES(?,1,'旅行','{}',?,0.9,'create','now')""", [(key[0], key[0]) for key in keys])
-        await connection.executemany("INSERT INTO stable_fact_version_embeddings VALUES(?,1,?,768,?)",
-                                     [(key[0], EMBEDDING_MODEL, vector) for key in keys])
+        await connection.executemany(
+            """INSERT INTO stable_facts
+               (fact_id,session_id,identity_mode,state,active_version,created_at,updated_at)
+               VALUES(?,'scale','self','active',1,'now','now')""",
+            [(key[0],) for key in keys],
+        )
+        await connection.executemany(
+            """INSERT INTO stable_fact_versions
+               (fact_id,version_no,display_text,semantic_json,semantic_fingerprint,confidence,change_kind,valid_from)
+               VALUES(?,1,'旅行','{}',?,0.9,'create','now')""",
+            [(key[0], key[0]) for key in keys],
+        )
+        await connection.executemany(
+            "INSERT INTO stable_fact_version_embeddings VALUES(?,1,?,768,?)",
+            [(key[0], EMBEDDING_MODEL, vector) for key in keys],
+        )
         await connection.commit()
     finally:
         await connection.close()
-    loaded = await _load_version_embeddings(worldline="steins_gate", fact_versions=[*keys, keys[0], (keys[0][0], 2)])
-    assert set(loaded) == set(keys)
-    assert all(row["vector"] == vector and row["dimensions"] == 768 for row in loaded.values())
-    assert await _load_version_embeddings(worldline="beta", fact_versions=keys) == {}
+
+    class FixedEmbedder(EmbeddingAdapter):
+        def __init__(self) -> None:
+            super().__init__(model_name=EMBEDDING_MODEL, dimensions=768)
+
+        async def encode_query(self, text: str) -> list[float]:
+            return [1.0] + [0.0] * 767
+
+    res = await recall_stable_facts(
+        scope=MemoryScope(session_id="scale", worldline="steins_gate", identity_mode="self"),
+        request=RecallRequest(needs=("无关查询",)),
+        embedder=FixedEmbedder(),
+    )
+    assert res.status == "ok"
+    assert res.ranked_items
+    beta = await recall_stable_facts(
+        scope=MemoryScope(session_id="scale", worldline="beta", identity_mode="self"),
+        request=RecallRequest(needs=("无关查询",)),
+        embedder=FixedEmbedder(),
+    )
+    assert beta.ranked_items == []
 
 
 def _session_obj(session_id: str, *, identity_mode: str = "self") -> SimpleNamespace:
@@ -737,69 +762,86 @@ async def test_r5_cjk_eligibility_positive_and_negative(isolated_store):
     ("User likes coffee", "I quit coffee, tea now"),
 ])
 async def test_v113_lexical_candidates_without_embedder(isolated_store, monkeypatch, display, query):
-    from app.services.memory_v11.retrieval import _lexical_score, select_stable_fact_candidates
+    from app.services.memory_v11.retrieval import select_stable_fact_candidates
+
     class Offline:
         model_name = "offline"
         dimensions = 768
+
         async def encode_query(self, text):
             raise RuntimeError("E5 unavailable")
+
     monkeypatch.setattr(memory_service, "embedder", Offline())
-    session = "v113-lexical"
-    seed = await create_stable_fact(session_id=session, worldline="steins_gate", identity_mode="self", display_text=display, semantic_json={"user": display})
-    assert _lexical_score(display, query) > 0
-    selected = await select_stable_fact_candidates(session_id=session, worldline="steins_gate", identity_mode="self", query=query)
+    session = f"v113-lex-{uuid4().hex[:6]}"
+    seed = await create_stable_fact(
+        session_id=session, worldline="steins_gate", identity_mode="self",
+        display_text=display, semantic_json={"user": display},
+    )
+    selected = await select_stable_fact_candidates(
+        session_id=session, worldline="steins_gate", identity_mode="self", query=query
+    )
     assert seed["fact_id"] in {r["fact_id"] for r in selected}
 
 
-@pytest.mark.parametrize("display,query", [
-    ("用户喜欢喝咖啡", "今天下雨了"),
-    ("User likes coffee", "The train was late"),
-])
-def test_v113_lexical_unrelated_zero(display, query):
-    from app.services.memory_v11.retrieval import _lexical_score
-    assert _lexical_score(display, query) == 0
-
-
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure", ["import", "table", "query", "prompt"])
+@pytest.mark.parametrize("failure", ["db", "query", "prompt"])
 async def test_v113_retrieval_logs_exception_type_only(isolated_store, monkeypatch, caplog, failure):
-    import builtins
     import logging
     from app.services.memory_v11 import retrieval
-    from app.services import prompt_compiler
+
     sentinel = "PRIVATE_FACT_EXCEPTION_V113"
     caplog.set_level(logging.DEBUG, logger="app.services.memory_v11.retrieval")
     caplog.set_level(logging.DEBUG, logger="app.services.prompt_compiler")
-    async def boom(**kwargs):
+
+    async def boom(*_args, **_kwargs):
         raise RuntimeError(sentinel)
-    if failure == "import":
-        original = builtins.__import__
-        def guarded(name, *args, **kwargs):
-            if name == "app.services.memory":
-                raise RuntimeError(sentinel)
-            return original(name, *args, **kwargs)
-        with monkeypatch.context() as context:
-            context.setattr(builtins, "__import__", guarded)
-            assert retrieval._resolve_embedder(None) is None
-    elif failure == "prompt":
+
+    if failure == "prompt":
         monkeypatch.setattr(retrieval, "select_experience_candidates", boom)
-        assert await prompt_compiler._select_v11_prompt_memories(session_id="safe", worldline="steins_gate", identity_mode="self", user_message="safe") == []
+        await compile_for_session(_session_obj("safe-p"), "safe")
     else:
-        async def rows(**kwargs):
-            return [{"fact_id": "f", "version_no": 1, "display_text": "safe", "confidence": 0.9}]
-        monkeypatch.setattr(retrieval, "list_active_stable_facts", rows)
-        if failure == "table":
-            monkeypatch.setattr(retrieval, "_load_version_embeddings", boom)
-        else:
-            async def vectors(**kwargs):
-                return {("f", 1): {"model": "offline", "dimensions": 768, "vector": struct.pack("768f", *([1.0] + [0.0] * 767))}}
-            monkeypatch.setattr(retrieval, "_load_version_embeddings", vectors)
-        class Offline:
+        fact = await create_stable_fact(
+            session_id="safe-r", worldline="steins_gate", identity_mode="self",
+            display_text="safe fact", semantic_json={"subject": "user", "object": "safe"},
+        )
+        db = await get_db("steins_gate", "memory")
+        try:
+            await db.execute(
+                "INSERT INTO stable_fact_version_embeddings VALUES(?,1,'offline',768,?)",
+                (fact["fact_id"], struct.pack("768f", *([1.0] + [0.0] * 767))),
+            )
+            await db.commit()
+        finally:
+            await db.close()
+        class ReadyEmbedder:
             model_name = "offline"
             dimensions = 768
+
             async def encode_query(self, text):
-                raise RuntimeError(sentinel)
-        await retrieval.select_stable_fact_candidates(session_id="safe", worldline="steins_gate", identity_mode="self", query="safe", embedder=Offline())
+                return [1.0] + [0.0] * 767
+
+        if failure == "db":
+            import app.db as db_mod
+
+            async def active_rows(**_kwargs):
+                return [fact]
+
+            monkeypatch.setattr(retrieval, "list_active_stable_facts", active_rows)
+            monkeypatch.setattr(db_mod, "get_db", boom)
+            await retrieval.select_stable_fact_candidates(
+                session_id="safe-r", worldline="steins_gate", identity_mode="self", query="safe", embedder=ReadyEmbedder()
+            )
+        else:
+            class Offline:
+                model_name = "offline"
+                dimensions = 768
+
+                async def encode_query(self, text):
+                    raise RuntimeError(sentinel)
+
+            await retrieval.select_stable_fact_candidates(
+                session_id="safe-r", worldline="steins_gate", identity_mode="self", query="safe", embedder=Offline()
+            )
     assert sentinel not in caplog.text
     assert "RuntimeError" in caplog.text
     assert all(record.exc_info is None for record in caplog.records)

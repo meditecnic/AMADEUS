@@ -1724,7 +1724,8 @@
             }
           }
         },
-        "error_statuses": [404, 409, 422, 500]
+        "error_statuses": [400, 404, 409, 422, 500],
+        "error_codes": ["invalid_backup", "invalid_backup_id", "backup_not_found"]
       },
       "DELETE /api/data/backups/{backup_id}": {
         "method": "DELETE",
@@ -1743,7 +1744,8 @@
             }
           }
         },
-        "error_statuses": [404, 409, 500]
+        "error_statuses": [400, 404, 409, 500],
+        "error_codes": ["invalid_backup_id", "backup_not_found", "restore_pending"]
       },
       "DELETE /api/data/restore": {
         "method": "DELETE",

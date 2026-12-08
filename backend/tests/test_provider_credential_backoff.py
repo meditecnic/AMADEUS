@@ -32,22 +32,22 @@ async def test_reload_resets_backoff_only_when_credentials_change(monkeypatch, l
     )
 
 
-@pytest.mark.parametrize('change', ['provider', 'key', 'unchanged'])
-def test_auth_direct_credentials_reset_backoff(app_client, monkeypatch, change):
-    session = chat_ws.SessionState(str(uuid4()))
-    session.api_key = 'old-test-credential' if change == 'key' else 'test-provider-credential'
-    session.compression_failures, session.compression_skip_turns = 3, 4
-    chat_ws.sessions[session.session_id] = session
+def test_auth_direct_credentials_reset_backoff(app_client, monkeypatch):
     # Keep loaders out of the way: exercise the direct auth assignments.
     monkeypatch.setattr(chat_ws.SessionState, 'enter_draft', AsyncMock())
     chat_ws.credential_store.set('glm', 'test-provider-credential')
-    try:
-        with app_client.websocket_connect(f'/ws/chat?session_id={session.session_id}') as ws:
-            ws.send_json({'type': 'auth', 'protocol_version': 2, 'conversation_mode': 'draft',
-                          'provider_id': 'glm' if change == 'provider' else 'deepseek'})
-            assert ws.receive_json()['type'] == 'session.ready'
-            assert (session.compression_failures, session.compression_skip_turns) == (
-                (3, 4) if change == 'unchanged' else (0, 0)
-            )
-    finally:
-        chat_ws.sessions.pop(session.session_id, None)
+    for change in ('provider', 'key', 'unchanged'):
+        session = chat_ws.SessionState(str(uuid4()))
+        session.api_key = 'old-test-credential' if change == 'key' else 'test-provider-credential'
+        session.compression_failures, session.compression_skip_turns = 3, 4
+        chat_ws.sessions[session.session_id] = session
+        try:
+            with app_client.websocket_connect(f'/ws/chat?session_id={session.session_id}') as ws:
+                ws.send_json({'type': 'auth', 'protocol_version': 2, 'conversation_mode': 'draft',
+                              'provider_id': 'glm' if change == 'provider' else 'deepseek'})
+                assert ws.receive_json()['type'] == 'session.ready'
+                assert (session.compression_failures, session.compression_skip_turns) == (
+                    (3, 4) if change == 'unchanged' else (0, 0)
+                )
+        finally:
+            chat_ws.sessions.pop(session.session_id, None)

@@ -28,21 +28,22 @@ def test_retired_salieri_route_is_gone(app_client):
     assert app_client.post('/api/auth/salieri', json={'password': 'Gott würfelt nicht'}).status_code == 404
 
 
-@pytest.mark.parametrize('content', ['{', 'null', '[]', '{"algorithm":"other"}'])
-def test_bad_record_does_not_lock_out(app_client, content):
+def test_bad_record_does_not_lock_out(app_client):
     path = passcode.passcode_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding='utf-8')
-    assert app_client.get('/api/auth/state').json()['passcode_error']
-    assert app_client.post('/api/auth/login', json={}).status_code == 200
-    path.unlink()
-    assert app_client.get('/api/auth/state').json() == {'passcode_set': False}
+    for content in ('{', 'null', '[]', '{"algorithm":"other"}'):
+        path.write_text(content, encoding='utf-8')
+        assert app_client.get('/api/auth/state').json()['passcode_error']
+        assert app_client.post('/api/auth/login', json={}).status_code == 200
+        path.unlink()
+        assert app_client.get('/api/auth/state').json() == {'passcode_set': False}
 
 
 async def test_backoff_and_atomic_failure(tmp_path, monkeypatch):
     monkeypatch.setenv('AMADEUS_DATA_DIR', str(tmp_path))
     await passcode.change(None, 'test-only-phrase')
-    monkeypatch.setattr(passcode, '_failures', 0)
+    # Successful login guarantees the process-local failure counter starts at 0.
+    await passcode.login('test-only-phrase')
     sleep = AsyncMock()
     monkeypatch.setattr(passcode.asyncio, 'sleep', sleep)
     for _ in range(6):
@@ -50,8 +51,17 @@ async def test_backoff_and_atomic_failure(tmp_path, monkeypatch):
             await passcode.login('incorrect')
         assert error.value.status_code == 401
     assert [call.args[0] for call in sleep.call_args_list] == [1, 2]
+
+    # A valid login resets backoff so the next 4 failures do not sleep.
     await passcode.login('test-only-phrase')
-    assert passcode._failures == 0
+    sleep.reset_mock()
+    for _ in range(4):
+        with pytest.raises(Exception) as error:
+            await passcode.login('incorrect')
+        assert error.value.status_code == 401
+    assert sleep.call_count == 0
+    await passcode.login('test-only-phrase')
+
     old = passcode.passcode_path().read_bytes()
 
     def fail(*args):
@@ -70,26 +80,27 @@ def test_unreadable_file_does_not_lock_out(app_client):
     assert app_client.post('/api/auth/login', json={}).status_code == 200
 
 
-@pytest.mark.parametrize('method,path,body', [
-    ('get', '/api/auth/state', None),
-    ('post', '/api/auth/login', {}),
-    ('put', '/api/auth/passcode', {'new': None}),
-])
-def test_new_auth_routes_require_local_token(app_client, monkeypatch, method, path, body):
+def test_new_auth_routes_require_local_token(app_client, monkeypatch):
     from app.security import local_transport
 
     monkeypatch.setattr(local_transport, 'LOCAL_API_TOKEN', b'test-local-token')
-    assert app_client.request(method, path, json=body).status_code == 401
-    assert app_client.request(method, path, json=body,
-        headers={'authorization': 'Bearer test-local-token'}).status_code == 200
+    for method, path, body in (
+        ('get', '/api/auth/state', None),
+        ('post', '/api/auth/login', {}),
+        ('put', '/api/auth/passcode', {'new': None}),
+    ):
+        assert app_client.request(method, path, json=body).status_code == 401
+        assert app_client.request(
+            method, path, json=body, headers={'authorization': 'Bearer test-local-token'},
+        ).status_code == 200
 
 
-@pytest.mark.parametrize('value', ['', '   ', '\t\r\n', '\u3000', '\u00a0'])
-def test_empty_passcode_is_rejected_without_creating_file(app_client, value):
-    response = app_client.put('/api/auth/passcode', json={'new': value})
-    assert response.status_code == 422
-    assert response.json()['detail']['code'] == 'empty_passcode'
-    assert not passcode.passcode_path().exists()
+def test_empty_passcode_is_rejected_without_creating_file(app_client):
+    for value in ('', '   ', '\t\r\n', '\u3000', '\u00a0'):
+        response = app_client.put('/api/auth/passcode', json={'new': value})
+        assert response.status_code == 422
+        assert response.json()['detail']['code'] == 'empty_passcode'
+        assert not passcode.passcode_path().exists()
 
 
 def test_empty_replacement_keeps_existing_passcode_and_null_disables(app_client):

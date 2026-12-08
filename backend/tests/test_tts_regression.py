@@ -1,69 +1,53 @@
-import pytest
+from __future__ import annotations
+
 import json
-import asyncio
+import os
+import subprocess
+import sys
+import uuid
 from pathlib import Path
-from unittest.mock import patch, MagicMock, AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from app import config
 from app.domain.segments import AudioErrorCode
-from app.services.tts_queue import TTSQueueManager, TTSServiceError, EMOTION_REF_MAP
+from app.routers import chat_ws
+from app.services.tts_queue import EMOTION_REF_MAP, TTSQueueManager, TTSServiceError
+
+
+def _fake_http_client(response):
+    client = MagicMock()
+    client.is_closed = False
+    client.post = AsyncMock(return_value=response)
+    client.get = AsyncMock(return_value=response)
+    return client
 
 
 @pytest.mark.asyncio
-async def test_synthesize_async_returns_bytes(tmp_path, monkeypatch):
-    monkeypatch.setenv("AMADEUS_DB_PATH", str(tmp_path / "test.db"))
-    from app.db import init_db
-    await init_db()
-
+async def test_synthesize_async_returns_bytes_with_v2pro_json_contract():
     tts = TTSQueueManager()
     tts.emotion_ref_map = {
-        "neutral": {
-            "ref_audio_path": "/fake/neutral.wav",
-            "prompt_text": "test prompt"
-        }
+        "embarrassed": {"ref_audio_path": "/fake/embarrassed.wav", "prompt_text": "test prompt"},
     }
 
     class FakeResponse:
         status_code = 200
         content = b"\x00\x01\x02WAV"
+        text = ""
 
-    mock_client = MagicMock()
-    mock_client.is_closed = False
-    mock_client.post = AsyncMock(return_value=FakeResponse())
+    mock_client = _fake_http_client(FakeResponse())
     tts.client = mock_client
 
-    result = await tts.synthesize_async("こんにちは", "neutral")
+    result = await tts.synthesize_async("ち、違うんだからね！", "embarrassed")
     assert result == b"\x00\x01\x02WAV"
 
-    # Verify payload uses media_type, not format
-    call_kwargs = mock_client.post.call_args
-    assert call_kwargs is not None
-    payload = call_kwargs[1].get("json") or call_kwargs[1].get("data") or {}
-    assert "media_type" in payload
+    payload = mock_client.post.await_args.kwargs["json"]
     assert payload["media_type"] == "wav"
     assert "format" not in payload
     assert "text_language" not in payload
     assert "refer_wav_path" not in payload
     assert "prompt_language" not in payload
-
-
-@pytest.mark.asyncio
-async def test_v2pro_request_uses_production_anti_repetition_tuning():
-    tts = TTSQueueManager()
-
-    class FakeResponse:
-        status_code = 200
-        content = b"RIFF....WAVE"
-        text = ""
-
-    mock_client = MagicMock()
-    mock_client.post = AsyncMock(return_value=FakeResponse())
-    tts.client = mock_client
-
-    await tts._async_tts_call(
-        "ち、違うんだからね！",
-        {"ref_audio_path": "/fake/embarrassed.wav", "prompt_text": "prompt"},
-    )
-
-    payload = mock_client.post.await_args.kwargs["json"]
     assert payload["repetition_penalty"] == 1.5
     assert payload["top_k"] == 10
     assert payload["top_p"] == 0.9
@@ -74,13 +58,10 @@ async def test_v2pro_request_uses_production_anti_repetition_tuning():
 
 
 @pytest.mark.asyncio
-async def test_queue_worker_prepares_text_and_delivers_real_audio_payload():
+async def test_queue_prepares_text_and_delivers_real_audio_payload():
     tts = TTSQueueManager()
     tts.emotion_ref_map = {
-        "embarrassed": {
-            "ref_audio_path": "/fake/embarrassed.wav",
-            "prompt_text": "prompt",
-        }
+        "embarrassed": {"ref_audio_path": "/fake/embarrassed.wav", "prompt_text": "prompt"},
     }
 
     class FakeResponse:
@@ -88,9 +69,7 @@ async def test_queue_worker_prepares_text_and_delivers_real_audio_payload():
         content = b"RIFF....WAVE"
         text = ""
 
-    mock_client = MagicMock()
-    mock_client.is_closed = False
-    mock_client.post = AsyncMock(return_value=FakeResponse())
+    mock_client = _fake_http_client(FakeResponse())
     tts.client = mock_client
     delivered = []
 
@@ -98,12 +77,8 @@ async def test_queue_worker_prepares_text_and_delivers_real_audio_payload():
         delivered.append((seq, payload))
 
     tts.reset_sequence("queue-worker", capture)
-    await tts._synthesize_worker(
-        "queue-worker",
-        0,
-        " **ち、違うんだからね！** ",
-        "embarrassed",
-    )
+    await tts.synthesize_and_queue("queue-worker", " **ち、違うんだからね！** ", "embarrassed")
+    await tts.gather_pending("queue-worker")
 
     assert mock_client.post.await_args.kwargs["json"]["text"] == "ち、違うんだからね！"
     assert delivered[0][1]["audio"].startswith(b"RIFF")
@@ -111,28 +86,15 @@ async def test_queue_worker_prepares_text_and_delivers_real_audio_payload():
 
 
 @pytest.mark.asyncio
-async def test_synthesize_async_raises_on_500(tmp_path, monkeypatch):
-    monkeypatch.setenv("AMADEUS_DB_PATH", str(tmp_path / "test.db"))
-    from app.db import init_db
-    await init_db()
-
+async def test_synthesize_async_raises_on_500():
     tts = TTSQueueManager()
-    tts.emotion_ref_map = {
-        "neutral": {
-            "ref_audio_path": "/fake/neutral.wav",
-            "prompt_text": "test prompt"
-        }
-    }
+    tts.emotion_ref_map = {"neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "test prompt"}}
 
     class FakeErrorResponse:
         status_code = 500
+        text = "server error"
 
-    mock_client = MagicMock()
-    mock_client.is_closed = False
-    mock_client.post = AsyncMock(return_value=FakeErrorResponse())
-    mock_client.get = AsyncMock(return_value=FakeErrorResponse())
-    tts.client = mock_client
-
+    tts.client = _fake_http_client(FakeErrorResponse())
     with pytest.raises(TTSServiceError) as exc:
         await tts.synthesize_async("テスト", "neutral")
     assert "synthesis failed" in str(exc.value).lower()
@@ -141,23 +103,18 @@ async def test_synthesize_async_raises_on_500(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_json_validation_failure_never_falls_back_to_form_or_get():
     tts = TTSQueueManager()
+    tts.emotion_ref_map = {"neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "prompt"}}
 
     class FakeErrorResponse:
         status_code = 400
         text = '{"message":"tts failed","Exception":"请输入有效文本"}'
         content = text.encode("utf-8")
 
-    mock_client = MagicMock()
-    mock_client.is_closed = False
-    mock_client.post = AsyncMock(return_value=FakeErrorResponse())
-    mock_client.get = AsyncMock()
+    mock_client = _fake_http_client(FakeErrorResponse())
     tts.client = mock_client
 
     with pytest.raises(TTSServiceError) as exc:
-        await tts._async_tts_call(
-            "テスト",
-            {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "prompt"},
-        )
+        await tts.synthesize_async("テスト", "neutral")
 
     assert exc.value.code is AudioErrorCode.EMPTY_TEXT
     assert mock_client.post.await_count == 1
@@ -169,23 +126,18 @@ async def test_json_validation_failure_never_falls_back_to_form_or_get():
 @pytest.mark.asyncio
 async def test_endpoint_contract_failure_is_sanitized_and_not_retried():
     tts = TTSQueueManager()
+    tts.emotion_ref_map = {"neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "prompt"}}
 
     class FakeErrorResponse:
         status_code = 405
         text = "internal sidecar path and stack trace"
         content = text.encode("utf-8")
 
-    mock_client = MagicMock()
-    mock_client.is_closed = False
-    mock_client.post = AsyncMock(return_value=FakeErrorResponse())
-    mock_client.get = AsyncMock()
+    mock_client = _fake_http_client(FakeErrorResponse())
     tts.client = mock_client
 
     with pytest.raises(TTSServiceError) as exc:
-        await tts._async_tts_call(
-            "テスト",
-            {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "prompt"},
-        )
+        await tts.synthesize_async("テスト", "neutral")
 
     assert exc.value.code is AudioErrorCode.SYNTHESIS_FAILED
     assert exc.value.diagnostic == "endpoint_contract_mismatch"
@@ -197,12 +149,8 @@ async def test_endpoint_contract_failure_is_sanitized_and_not_retried():
 @pytest.mark.asyncio
 async def test_empty_text_is_rejected_before_any_http_request():
     tts = TTSQueueManager()
-    tts.emotion_ref_map = {
-        "neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "prompt"}
-    }
-    mock_client = MagicMock()
-    mock_client.is_closed = False
-    mock_client.post = AsyncMock()
+    tts.emotion_ref_map = {"neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "prompt"}}
+    mock_client = _fake_http_client(MagicMock(status_code=200, content=b""))
     tts.client = mock_client
 
     with pytest.raises(TTSServiceError) as exc:
@@ -213,127 +161,131 @@ async def test_empty_text_is_rejected_before_any_http_request():
 
 
 @pytest.mark.asyncio
-async def test_synthesize_async_raises_on_missing_ref(tmp_path, monkeypatch):
-    monkeypatch.setenv("AMADEUS_DB_PATH", str(tmp_path / "test.db"))
-    from app.db import init_db
-    await init_db()
-
+async def test_synthesize_async_raises_on_missing_or_unknown_ref():
     tts = TTSQueueManager()
-    tts.emotion_ref_map = {
-        "neutral": None
-    }
-
+    tts.emotion_ref_map = {"neutral": None}
     with pytest.raises(TTSServiceError) as exc:
         await tts.synthesize_async("テスト", "neutral")
     assert "reference audio" in str(exc.value).lower()
 
-
-@pytest.mark.asyncio
-async def test_synthesize_async_unknown_emotion_falls_to_config(tmp_path, monkeypatch):
-    monkeypatch.setenv("AMADEUS_DB_PATH", str(tmp_path / "test.db"))
-    from app.db import init_db
-    await init_db()
-
-    tts = TTSQueueManager()
     tts.emotion_ref_map = {"neutral": {"ref_audio_path": "/f/n.wav", "prompt_text": "p"}}
-
-    with pytest.raises(TTSServiceError) as exc:
+    with pytest.raises(TTSServiceError) as exc2:
         await tts.synthesize_async("テスト", "nonexistent")
-    assert "reference audio" in str(exc.value).lower()
+    assert "reference audio" in str(exc2.value).lower()
 
 
 def test_emotion_ref_map_built_9_emotions():
     """Missing or extra emotion keys change which reference audio can be selected."""
-    expected = {"neutral", "tsundere", "embarrassed", "intellectual",
-                "happy", "surprised", "annoyed", "disappointed", "sad"}
+    expected = {
+        "neutral", "tsundere", "embarrassed", "intellectual",
+        "happy", "surprised", "annoyed", "disappointed", "sad",
+    }
     assert set(EMOTION_REF_MAP) == expected
 
 
-def test_missing_reference_audio_reports_one_warning(tmp_path, monkeypatch, capsys):
-    from app import config
-    from app.services.tts_queue import _build_emotion_ref_map
-
-    for emotion in EMOTION_REF_MAP:
-        monkeypatch.setattr(config, f"REF_AUDIO_{emotion.upper()}", str(tmp_path / f"{emotion}.wav"))
-
-    assert _build_emotion_ref_map() == dict.fromkeys(EMOTION_REF_MAP)
-    lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == 1
-    assert "TTS reference audio not found" in lines[0]
-    assert "AMADEUS_REF_NEUTRAL" in lines[0]
-
-
-def test_embarrassed_reference_prompt_matches_supplied_recording(tmp_path, monkeypatch):
-    # EMOTION_REF_MAP is built at import from files under the user's data
-    # root, which tests never see. Build the map again against a placeholder
-    # file at the default name (only its existence is checked).
-    from app import config
-    from app.services.tts_queue import _build_emotion_ref_map
-
+def test_emotion_ref_map_startup_warning_and_embarrassed_prompt_binding(tmp_path):
+    """Importing tts_queue emits one summary warning for missing refs and binds ref_embarrassed.wav."""
     assert Path(config.REF_AUDIO_EMBARRASSED).name == "ref_embarrassed.wav"
     placeholder = tmp_path / "voice-pack" / "ref" / "ref_embarrassed.wav"
     placeholder.parent.mkdir(parents=True)
     placeholder.write_bytes(b"")
-    monkeypatch.setattr(config, "REF_AUDIO_EMBARRASSED", str(placeholder))
 
-    entry = _build_emotion_ref_map()["embarrassed"]
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith("AMADEUS_REF_") and k != "AMADEUS_DB_PATH"
+    }
+    env.update(
+        {
+            "AMADEUS_DATA_DIR": str(tmp_path),
+            "PYTHON_DOTENV_DISABLED": "1",
+            "AMADEUS_CREDENTIAL_BACKEND": "memory",
+            "PYTHONIOENCODING": "utf-8",
+            "AMADEUS_REF_EMBARRASSED": str(placeholder),
+        }
+    )
+    code = (
+        "import json; from app.services.tts_queue import EMOTION_REF_MAP; "
+        "print('JSON:' + json.dumps(EMOTION_REF_MAP, ensure_ascii=False))"
+    )
+    backend_dir = Path(__file__).resolve().parents[1]
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=str(backend_dir),
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    lines = proc.stdout.splitlines()
+    warn_lines = [line for line in lines if "TTS reference audio not found" in line]
+    assert len(warn_lines) == 1
+    assert "AMADEUS_REF_NEUTRAL" in warn_lines[0]
+    assert "AMADEUS_REF_EMBARRASSED" not in warn_lines[0]
+
+    json_line = next(line[5:] for line in lines if line.startswith("JSON:"))
+    ref_map = json.loads(json_line)
+    entry = ref_map["embarrassed"]
     assert entry["prompt_text"] == "別に確信があって言ったわけじゃない。単に…"
     assert entry["ref_audio_path"].endswith("ref_embarrassed.wav")
+    assert ref_map["neutral"] is None
 
 
-@pytest.mark.asyncio
-async def test_legacy_dispatch_merges_short_fragment_without_duplicating_history(
-    monkeypatch,
-):
-    from app.routers import chat_ws
+def test_legacy_v1_dispatch_merges_short_fragment_without_duplicating_history(app_client):
+    text = "て。違うんだからね！"
+
+    class FakeProvider:
+        async def get_chat_stream(self, **_kwargs):
+            yield {"content": f"[EMO:embarrassed] {text}", "tool_calls": None}
+
+        async def translate_to_zh(self, _text, api_key=None, **_kwargs):
+            return "才、才不是呢！"
+
+        async def compress_history(self, history, api_key=None, old_summary=""):
+            return old_summary
 
     class FakeTTSManager:
         def __init__(self):
             self.callback = None
-            self.calls = []
+            self.calls: list[str] = []
 
         def reset_sequence(self, _key, callback):
             self.callback = callback
 
-        async def synthesize_and_queue(self, _key, text, emotion, sovits_url=None):
-            self.calls.append(text)
-            await self.callback(0, {
-                "audio": b"wav",
-                "text": text,
-                "emotion": emotion,
-            })
+        def cancel_pending(self, _key):
+            return None
 
-        async def queue_silent(self, _key, text, emotion, reason):
-            await self.callback(0, {
-                "audio": None,
-                "text": text,
-                "emotion": emotion,
-                "error": reason,
-            })
+        async def synthesize_and_queue(self, _key, seg_text, emotion, sovits_url=None):
+            self.calls.append(seg_text)
+            await self.callback(0, {"audio": b"wav", "text": seg_text, "emotion": emotion})
+
+        async def queue_silent(self, _key, seg_text, emotion, reason):
+            await self.callback(0, {"audio": None, "text": seg_text, "emotion": emotion, "error": reason})
 
         async def gather_pending(self, _key):
             return None
 
-    class FakeSession:
-        tts_key = "legacy-short-fragment"
-        enable_tts = True
-        sovits_url = "http://127.0.0.1:9880"
-        client_type = "desktop"
-
     fake_tts = FakeTTSManager()
-    monkeypatch.setattr(chat_ws, "tts_manager", fake_tts)
+    session_id = f"legacy-short-{uuid.uuid4().hex[:8]}"
+    with patch("app.routers.chat_ws.deepseek_service", FakeProvider()), patch(
+        "app.routers.chat_ws.tts_manager", fake_tts
+    ):
+        with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
+            ws.send_json({"type": "auth", "api_key": "test-key", "protocol_version": 1, "enable_tts": True})
+            ws.send_json({"type": "chat", "content": "どうしたの"})
+            while True:
+                frame = ws.receive_json()
+                assert frame.get("type") != "error", frame
+                if frame.get("type") == "status" and frame.get("dsk") == "idle":
+                    break
 
-    text = "て。違うんだからね！"
-    returned = await chat_ws._dispatch_tts_sentences(
-        FakeSession(),
-        text,
-        "embarrassed",
-        asyncio.Queue(),
-        1,
-    )
-
-    assert returned == text
     assert fake_tts.calls == [text]
+    assistant_rows = [
+        row["content"] for row in chat_ws.sessions[session_id].history if row["role"] == "assistant"
+    ]
+    assert assistant_rows and assistant_rows[-1].endswith(text)
+    assert assistant_rows[-1].count(text) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -347,30 +299,27 @@ LEXICON_CANONICAL_TOKENS = ("牧瀬紅莉栖", "鳳凰院凶真", "岡部倫太�
 
 @pytest.mark.asyncio
 async def test_http_payload_text_uses_pronunciation_surface_direct_call():
-    """_async_tts_call (shared by synthesize_async + queue) converts payload text only."""
+    """synthesize_async converts only the sidecar-bound target text."""
     tts = TTSQueueManager()
+    tts.emotion_ref_map = {
+        "neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "参照プロンプトはそのまま"},
+    }
 
     class FakeResponse:
         status_code = 200
         content = b"RIFF....WAVE"
         text = ""
 
-    mock_client = MagicMock()
-    mock_client.is_closed = False
-    mock_client.post = AsyncMock(return_value=FakeResponse())
+    mock_client = _fake_http_client(FakeResponse())
     tts.client = mock_client
 
-    await tts._async_tts_call(
-        LEXICON_SOURCE_SENTENCE,
-        {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "参照プロンプトはそのまま"},
-    )
+    await tts.synthesize_async(LEXICON_SOURCE_SENTENCE, "neutral")
 
     payload = mock_client.post.await_args.kwargs["json"]
     for token in LEXICON_SPOKEN_TOKENS:
         assert token in payload["text"], token
     for token in LEXICON_CANONICAL_TOKENS:
         assert token not in payload["text"], token
-    # Reference prompt text and generation params must stay untouched.
     assert payload["prompt_text"] == "参照プロンプトはそのまま"
     assert payload["text_lang"] == "ja"
     assert payload["repetition_penalty"] == 1.5
@@ -379,33 +328,34 @@ async def test_http_payload_text_uses_pronunciation_surface_direct_call():
 @pytest.mark.asyncio
 async def test_quoted_chinese_from_user_uses_one_mixed_language_request():
     tts = TTSQueueManager()
+    tts.emotion_ref_map = {
+        "neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "参照プロンプト"},
+    }
     response = MagicMock(status_code=200, content=b"RIFF....WAVE")
-    client = MagicMock()
-    client.post = AsyncMock(return_value=response)
+    client = _fake_http_client(response)
     tts.client = client
-    ref = {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "参照プロンプト"}
 
     for spoken, user, quoted in (
         ("中国語の「早上好」の音写でしょ。", "你说的是早上好的意思", "早上好"),
         ("その「喵」は余計よ。", "哈哈，猜对了喵", "喵"),
     ):
-        await tts._async_tts_call(spoken, ref, quoted_source=user)
+        await tts.synthesize_async(spoken, "neutral", quoted_source=user)
         payload = client.post.await_args.kwargs["json"]
         assert payload["text_lang"] == "auto"
         assert f"「\u200b{quoted}\u200b」" in payload["text"]
 
-    await tts._async_tts_call("その「了解」は余計よ。", ref, quoted_source="今日は了解した")
+    await tts.synthesize_async("その「了解」は余計よ。", "neutral", quoted_source="今日は了解した")
     payload = client.post.await_args.kwargs["json"]
     assert payload["text_lang"] == "ja"
     assert "\u200b" not in payload["text"]
 
 
 @pytest.mark.asyncio
-async def test_queue_worker_converts_http_text_but_delivers_canonical_payload():
+async def test_queue_converts_http_text_but_delivers_canonical_payload():
     """Queue path: sidecar sees spoken surface; client payload keeps canonical text."""
     tts = TTSQueueManager()
     tts.emotion_ref_map = {
-        "neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "prompt"}
+        "neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "prompt"},
     }
 
     class FakeResponse:
@@ -413,9 +363,7 @@ async def test_queue_worker_converts_http_text_but_delivers_canonical_payload():
         content = b"RIFF....WAVE"
         text = ""
 
-    mock_client = MagicMock()
-    mock_client.is_closed = False
-    mock_client.post = AsyncMock(return_value=FakeResponse())
+    mock_client = _fake_http_client(FakeResponse())
     tts.client = mock_client
     delivered = []
 
@@ -423,14 +371,14 @@ async def test_queue_worker_converts_http_text_but_delivers_canonical_payload():
         delivered.append((seq, payload))
 
     tts.reset_sequence("lexicon-queue", capture)
-    await tts._synthesize_worker("lexicon-queue", 0, LEXICON_SOURCE_SENTENCE, "neutral")
+    await tts.synthesize_and_queue("lexicon-queue", LEXICON_SOURCE_SENTENCE, "neutral")
+    await tts.gather_pending("lexicon-queue")
 
     http_text = mock_client.post.await_args.kwargs["json"]["text"]
     for token in LEXICON_SPOKEN_TOKENS:
         assert token in http_text, token
     for token in LEXICON_CANONICAL_TOKENS:
         assert token not in http_text, token
-    # The ordered-dispatch payload back to the client keeps the canonical text.
     assert delivered[0][1]["text"] == LEXICON_SOURCE_SENTENCE
     assert delivered[0][1]["error"] is None
 
@@ -440,7 +388,7 @@ async def test_stream_pcm_payload_text_uses_pronunciation_surface():
     """stream_pcm builds its own payload and must not miss the conversion."""
     tts = TTSQueueManager()
     tts.emotion_ref_map = {
-        "neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "prompt"}
+        "neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "prompt"},
     }
     captured = {}
 

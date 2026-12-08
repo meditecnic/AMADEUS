@@ -8,18 +8,15 @@ import httpx
 from app.services.credentials import InMemoryCredentialStore, scrub_dotenv_key
 
 
-def test_settings_response_never_contains_api_key(app_client):
-    response = app_client.get("/api/settings")
-
-    assert response.status_code == 200
-    assert "api_key" not in response.json()
-    assert "deepseek" not in json.dumps(response.json()).lower()
-
-
-def test_provider_credentials_are_write_only_and_list_is_secret_free(
+def test_provider_credentials_crud_is_write_only_and_secret_free(
     app_client,
     monkeypatch,
 ):
+    settings = app_client.get("/api/settings")
+    assert settings.status_code == 200
+    assert "api_key" not in settings.json()
+    assert "deepseek" not in json.dumps(settings.json()).lower()
+
     store = InMemoryCredentialStore()
     monkeypatch.setattr("app.routers.providers.credential_store", store)
     secret = "sk-super-secret-provider-value"
@@ -39,6 +36,17 @@ def test_provider_credentials_are_write_only_and_list_is_secret_free(
     assert "api_key" not in serialized
     deepseek = next(row for row in listed.json() if row["id"] == "deepseek")
     assert deepseek["configured"] is True
+
+    deleted = app_client.delete("/api/providers/deepseek/credentials")
+    assert deleted.status_code == 200
+    assert deleted.json() == {"provider_id": "deepseek", "configured": False}
+    assert store.get("deepseek") is None
+
+    missing = app_client.post(
+        "/api/providers/missing/credentials",
+        json={"api_key": "secret"},
+    )
+    assert missing.status_code == 404
 
 
 def test_custom_provider_configuration_is_validated_and_replaces_future_snapshots(
@@ -91,75 +99,33 @@ def test_custom_provider_configuration_is_validated_and_replaces_future_snapshot
         providers.configure_custom_provider(**original)
 
 
-def test_provider_credential_delete_returns_no_secret(app_client, monkeypatch):
-    store = InMemoryCredentialStore()
-    store.set("deepseek", "secret")
-    monkeypatch.setattr("app.routers.providers.credential_store", store)
-
-    response = app_client.delete("/api/providers/deepseek/credentials")
-
-    assert response.status_code == 200
-    assert response.json() == {"provider_id": "deepseek", "configured": False}
-    assert store.get("deepseek") is None
-
-
-def test_unknown_provider_cannot_create_a_credential(app_client):
-    response = app_client.post(
-        "/api/providers/missing/credentials",
-        json={"api_key": "secret"},
-    )
-
-    assert response.status_code == 404
-
-
-def test_websocket_auth_reads_credential_store_without_key_frame(
+def test_websocket_auth_reads_store_ignores_key_frame_and_allows_local_custom(
     app_client,
+    isolated_provider_credentials,
     monkeypatch,
 ):
+    from app.routers.chat_ws import sessions
+
     store = InMemoryCredentialStore()
     store.set("deepseek", "stored-provider-secret")
     monkeypatch.setattr("app.routers.chat_ws.credential_store", store)
 
-    with app_client.websocket_connect(
-        "/ws/chat?session_id=credential-auth"
-    ) as websocket:
+    with app_client.websocket_connect("/ws/chat?session_id=credential-auth") as websocket:
         websocket.send_json({"type": "auth", "protocol_version": 2})
         websocket.send_json({"type": "auth"})
         assert websocket.receive_json()["type"] == "session.ready"
         response = websocket.receive_json()
-
     assert response["type"] == "error"
-    from app.routers.chat_ws import sessions
-
     assert sessions["credential-auth"].api_key == "stored-provider-secret"
 
-
-def test_websocket_key_frame_cannot_override_stored_credential(
-    app_client,
-    monkeypatch,
-):
-    store = InMemoryCredentialStore()
-    store.set("deepseek", "stored-provider-secret")
-    monkeypatch.setattr("app.routers.chat_ws.credential_store", store)
-
-    with app_client.websocket_connect(
-        "/ws/chat?session_id=credential-frame-is-ignored"
-    ) as websocket:
+    with app_client.websocket_connect("/ws/chat?session_id=credential-frame-is-ignored") as websocket:
         websocket.send_json({"type": "auth", "api_key": "untrusted-frame-secret"})
         websocket.send_json({"type": "auth"})
         assert websocket.receive_json()["type"] == "session.ready"
         assert websocket.receive_json()["type"] == "error"
-
     assert store.get("deepseek") == "stored-provider-secret"
-    from app.routers.chat_ws import sessions
-
     assert sessions["credential-frame-is-ignored"].api_key == "stored-provider-secret"
 
-
-def test_custom_local_provider_can_authenticate_without_a_credential(
-    app_client,
-    isolated_provider_credentials,
-):
     session_id = "custom-no-credential"
     isolated_provider_credentials.delete("custom")
     created = app_client.post(
@@ -172,7 +138,6 @@ def test_custom_local_provider_can_authenticate_without_a_credential(
         },
     )
     conversation_id = created.json()["id"]
-
     with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as websocket:
         websocket.send_json({
             "type": "auth",
@@ -182,7 +147,6 @@ def test_custom_local_provider_can_authenticate_without_a_credential(
         websocket.send_json({"type": "auth"})
         assert websocket.receive_json()["type"] == "session.ready"
         response = websocket.receive_json()
-
     assert response["type"] == "error"
     assert "已完成认证" in response["message"]
 
@@ -206,20 +170,24 @@ def test_scrub_dotenv_key_removes_only_legacy_secret(tmp_path):
     assert scrub_dotenv_key(env_file, "DEEPSEEK_API_KEY") is False
 
 
-def test_provider_models_are_cached_and_refreshable(app_client, monkeypatch):
+def test_provider_models_caching_fallback_error_redaction_and_missing_credential(
+    app_client,
+    isolated_provider_credentials,
+    monkeypatch,
+):
     from app.routers import providers
     from app.services.model_catalog import model_catalog
     from app.services.provider_runtime import deepseek_service
 
-    providers.provider_model_cache.clear("deepseek")
-    discover = AsyncMock(return_value=["deepseek-reasoner", "deepseek-chat"])
-    monkeypatch.setattr(type(deepseek_service), "list_models", staticmethod(discover))
-
     try:
-        first = app_client.get("/api/providers/deepseek/models")
-        cached = app_client.get("/api/providers/deepseek/models")
-        refreshed = app_client.get("/api/providers/deepseek/models?refresh=true")
-
+        # 1. Live discovery -> cache hit -> explicit refresh.
+        providers.provider_model_cache.clear("deepseek")
+        discover = AsyncMock(return_value=["deepseek-reasoner", "deepseek-chat"])
+        with monkeypatch.context() as m:
+            m.setattr(type(deepseek_service), "list_models", staticmethod(discover))
+            first = app_client.get("/api/providers/deepseek/models")
+            cached = app_client.get("/api/providers/deepseek/models")
+            refreshed = app_client.get("/api/providers/deepseek/models?refresh=true")
         assert first.status_code == 200
         assert first.json()["provider_id"] == "deepseek"
         assert first.json()["models"] == ["deepseek-chat", "deepseek-reasoner"]
@@ -231,74 +199,46 @@ def test_provider_models_are_cached_and_refreshable(app_client, monkeypatch):
         assert refreshed.json()["cache_hit"] is False
         assert refreshed.json()["discovery_status"] == "live"
         assert discover.await_count == 2
-    finally:
-        model_catalog.clear_discovery("deepseek")
 
-
-def test_refresh_failure_keeps_last_discovery_cache(app_client, monkeypatch):
-    from app.routers import providers
-    from app.services.model_catalog import model_catalog
-    from app.services.provider_runtime import deepseek_service
-
-    providers.provider_model_cache.clear("deepseek")
-    discover = AsyncMock(
-        side_effect=[
-            ["deepseek-flash"],
-            RuntimeError("upstream-timeout"),
-        ]
-    )
-    monkeypatch.setattr(type(deepseek_service), "list_models", staticmethod(discover))
-    try:
-        first = app_client.get("/api/providers/deepseek/models?refresh=true")
-        failed = app_client.get("/api/providers/deepseek/models?refresh=true")
-
-        assert first.status_code == 200
-        assert first.json()["discovery_status"] == "live"
+        # 2. Refresh failure keeps last discovery cache without leaking error details.
+        providers.provider_model_cache.clear("deepseek")
+        flaky = AsyncMock(side_effect=[["deepseek-flash"], RuntimeError("upstream-timeout")])
+        with monkeypatch.context() as m:
+            m.setattr(type(deepseek_service), "list_models", staticmethod(flaky))
+            ok = app_client.get("/api/providers/deepseek/models?refresh=true")
+            failed = app_client.get("/api/providers/deepseek/models?refresh=true")
+        assert ok.status_code == 200
+        assert ok.json()["discovery_status"] == "live"
         assert failed.status_code == 200
         assert failed.json()["discovery_status"] == "failed_using_cache"
         assert failed.json()["cache_hit"] is True
         assert failed.json()["models"] == ["deepseek-flash"]
         assert "upstream-timeout" not in json.dumps(failed.json())
+
+        # 3. /test endpoint normalizes upstream errors without leaking secrets.
+        providers.provider_model_cache.clear("deepseek")
+        secret = "secret-that-must-not-escape"
+        with monkeypatch.context() as m:
+            m.setattr(
+                type(deepseek_service),
+                "list_models",
+                staticmethod(AsyncMock(side_effect=RuntimeError(secret))),
+            )
+            test_resp = app_client.post("/api/providers/deepseek/test")
+        assert test_resp.status_code == 502
+        assert secret not in json.dumps(test_resp.json())
+        assert test_resp.json()["detail"]["code"] == "provider_unavailable"
+
+        # 4. Models endpoint requires local credential for builtin providers.
+        isolated_provider_credentials.delete("deepseek")
+        missing_cred = app_client.get("/api/providers/deepseek/models")
+        assert missing_cred.status_code == 409
+        assert missing_cred.json()["detail"]["code"] == "credential_missing"
     finally:
         model_catalog.clear_discovery("deepseek")
 
 
-def test_provider_test_is_secret_free_and_normalizes_upstream_errors(
-    app_client,
-    monkeypatch,
-):
-    from app.routers import providers
-    from app.services.provider_runtime import deepseek_service
-
-    providers.provider_model_cache.clear("deepseek")
-    secret = "secret-that-must-not-escape"
-    monkeypatch.setattr(
-        type(deepseek_service),
-        "list_models",
-        staticmethod(AsyncMock(side_effect=RuntimeError(secret))),
-    )
-
-    response = app_client.post("/api/providers/deepseek/test")
-
-    assert response.status_code == 502
-    serialized = json.dumps(response.json())
-    assert secret not in serialized
-    assert response.json()["detail"]["code"] == "provider_unavailable"
-
-
-def test_provider_models_require_a_local_credential(
-    app_client,
-    isolated_provider_credentials,
-):
-    isolated_provider_credentials.delete("deepseek")
-
-    response = app_client.get("/api/providers/deepseek/models")
-
-    assert response.status_code == 409
-    assert response.json()["detail"]["code"] == "credential_missing"
-
-
-def test_selected_model_chat_check_uses_bounded_isolated_request(app_client, monkeypatch):
+def test_selected_model_chat_check_isolation_and_error_redaction(app_client, monkeypatch):
     from app.routers import providers
     from app.services.provider_adapters import OpenAICompatibleAdapter
     from app.services.provider_registry import (
@@ -333,15 +273,15 @@ def test_selected_model_chat_check_uses_bounded_isolated_request(app_client, mon
         adapter=adapter,
         credential_required=False,
     )
-    monkeypatch.setattr(
-        type(providers.provider_registry),
-        "snapshot",
-        staticmethod(lambda provider_id, model_id=None, **_kwargs: snapshot),
-    )
-
-    response = app_client.post(
-        "/api/providers/custom/chat-check", json={"model_id": "selected-model"}
-    )
+    with monkeypatch.context() as m:
+        m.setattr(
+            type(providers.provider_registry),
+            "snapshot",
+            staticmethod(lambda provider_id, model_id=None, **_kwargs: snapshot),
+        )
+        response = app_client.post(
+            "/api/providers/custom/chat-check", json={"model_id": "selected-model"}
+        )
 
     assert response.status_code == 200
     assert response.json() == {
@@ -355,19 +295,9 @@ def test_selected_model_chat_check_uses_bounded_isolated_request(app_client, mon
     assert requests[0]["max_tokens"] == 512
     assert "tools" not in requests[0]
 
-
-def test_chat_check_does_not_expose_upstream_error_or_secret(app_client, monkeypatch):
-    from app.routers import providers
-    from app.services.provider_adapters import OpenAICompatibleAdapter
-    from app.services.provider_registry import (
-        ProviderCapabilities,
-        ProviderSnapshot,
-        ProviderTask,
-    )
-
     secret = "sk-private-check-value"
     providers.credential_store.set("custom", secret)
-    adapter = OpenAICompatibleAdapter(
+    err_adapter = OpenAICompatibleAdapter(
         provider_id="custom",
         base_url="http://127.0.0.1:1234/v1",
         default_model="selected-model",
@@ -376,22 +306,22 @@ def test_chat_check_does_not_expose_upstream_error_or_secret(app_client, monkeyp
             lambda _request: httpx.Response(401, text=f"invalid {secret}")
         ),
     )
-    snapshot = ProviderSnapshot(
+    err_snapshot = ProviderSnapshot(
         provider_id="custom",
         model_id="selected-model",
         capabilities=ProviderCapabilities(tasks=frozenset({ProviderTask.CHAT})),
-        adapter=adapter,
+        adapter=err_adapter,
     )
-    monkeypatch.setattr(
-        type(providers.provider_registry),
-        "snapshot",
-        staticmethod(lambda provider_id, model_id=None, **_kwargs: snapshot),
-    )
+    with monkeypatch.context() as m:
+        m.setattr(
+            type(providers.provider_registry),
+            "snapshot",
+            staticmethod(lambda provider_id, model_id=None, **_kwargs: err_snapshot),
+        )
+        err_resp = app_client.post(
+            "/api/providers/custom/chat-check", json={"model_id": "selected-model"}
+        )
 
-    response = app_client.post(
-        "/api/providers/custom/chat-check", json={"model_id": "selected-model"}
-    )
-
-    assert response.status_code == 401
-    assert response.json()["detail"]["code"] == "credential_rejected"
-    assert secret not in json.dumps(response.json())
+    assert err_resp.status_code == 401
+    assert err_resp.json()["detail"]["code"] == "credential_rejected"
+    assert secret not in json.dumps(err_resp.json())

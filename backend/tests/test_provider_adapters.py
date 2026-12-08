@@ -19,22 +19,25 @@ from app.services.provider_runtime import deepseek_service, provider_registry
 
 
 def test_model_pool_reuses_client_across_requests_but_not_across_event_loops(monkeypatch):
-    clients = []
-    requests = []
+    seen_transports: list[httpx.AsyncHTTPTransport] = []
+    closed_transports: set[httpx.AsyncHTTPTransport] = set()
+    requests: list[httpx.Request] = []
+    original_aclose = httpx.AsyncHTTPTransport.aclose
 
-    def respond(request):
+    async def handle(self, request: httpx.Request) -> httpx.Response:
+        if self not in seen_transports:
+            seen_transports.append(self)
         requests.append(request)
         if request.method == "GET":
             return httpx.Response(200, json={"data": [{"id": "offline-model"}]})
         return httpx.Response(200, json={"choices": [{"message": {"content": '{"ok": true}'}}]})
 
-    class OfflineClient(httpx.AsyncClient):
-        def __init__(self, **kwargs):
-            super().__init__(transport=httpx.MockTransport(respond), **kwargs)
-            clients.append(self)
+    async def track_aclose(self) -> None:
+        closed_transports.add(self)
+        await original_aclose(self)
 
-    monkeypatch.setattr(provider_adapters, "_HTTP_CLIENT_TYPE", OfflineClient)
-    monkeypatch.setattr(httpx, "AsyncClient", OfflineClient)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "aclose", track_aclose)
     adapters = [
         DeepSeekService(),
         OpenAICompatibleAdapter(
@@ -50,32 +53,27 @@ def test_model_pool_reuses_client_across_requests_but_not_across_event_loops(mon
             assert result == {"ok": True}
 
     asyncio.run(run_turns())
-    assert len(clients) == 2
-    assert all(not client.is_closed for client in clients)
+    assert len(seen_transports) == 2
+    assert not (set(seen_transports) & closed_transports)
     assert [item.extensions["timeout"]["read"] for item in requests] == [20, 30, 20, 30]
 
     async def run_next_loop():
         await run_turns()
         await provider_adapters.close_model_http_clients()
-        assert all(client.is_closed for client in clients[2:])
+        assert set(seen_transports[2:]).issubset(closed_transports)
         await run_turns()
         await provider_adapters.close_model_http_clients()
 
     asyncio.run(run_next_loop())
-    assert len(clients) == 6
-    assert all(client.is_closed for client in clients[2:])
+    assert len(seen_transports) == 6
+    assert set(seen_transports[2:]).issubset(closed_transports)
 
 
 async def test_model_pool_does_not_retain_a_replaced_adapter(monkeypatch):
-    class OfflineClient(httpx.AsyncClient):
-        def __init__(self, **kwargs):
-            transport = httpx.MockTransport(
-                lambda request: httpx.Response(200, json={"data": [{"id": "offline-model"}]})
-            )
-            super().__init__(transport=transport, **kwargs)
+    async def handle(self, request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": [{"id": "offline-model"}]})
 
-    monkeypatch.setattr(provider_adapters, "_HTTP_CLIENT_TYPE", OfflineClient)
-    monkeypatch.setattr(httpx, "AsyncClient", OfflineClient)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", handle)
 
     async def discover_models():
         adapter = OpenAICompatibleAdapter(
@@ -737,27 +735,6 @@ async def test_native_auxiliary_thinking_stays_at_lowest_tier(
 # ---------------------------------------------------------------------------
 
 
-def test_compression_messages_identity_self_vs_okabe():
-    from app.services.provider_adapters import _compression_messages
-
-    history = [{"role": "user", "content": "こんにちは"}]
-    self_msgs = _compression_messages(history, "", "self")
-    sys_self = self_msgs[0]["content"]
-    assert "利用者を岡部と決めつけない" in sys_self
-    assert "ユーザーは岡部と呼ぶ" not in sys_self
-    assert "NO_WORKING_CONTEXT" in sys_self
-    assert "紅莉栖の会話メモ" in sys_self
-    assert "比較中" not in sys_self
-
-    okabe_msgs = _compression_messages(history, "", "okabe")
-    assert "ユーザーは岡部と呼ぶ" in okabe_msgs[0]["content"]
-
-    with_old = _compression_messages(history, "比較中、候補Bの確認待ち", "self")
-    user_content = with_old[1]["content"]
-    assert "比較中、候補Bの確認待ち" in user_content
-    assert "これまでの作業コンテキスト" in user_content
-
-
 @pytest.mark.asyncio
 async def test_openai_compatible_compression_uses_d38_identity_contract():
     requests: list[httpx.Request] = []
@@ -776,17 +753,41 @@ async def test_openai_compatible_compression_uses_d38_identity_contract():
         message_builder=deepseek_service.build_persona_messages,
         transport=httpx.MockTransport(handler),
     )
+    history = [{"role": "user", "content": "こんにちは"}]
     result = await adapter.compress_history(
-        history=[{"role": "user", "content": "こんにちは"}],
+        history=history,
         api_key="provider-secret",
         old_summary="",
         model="fake-chat",
         identity_mode="self",
     )
     assert result == "比較中、候補Bの確認待ち"
-    payload = json.loads(requests[0].content)
-    system = payload["messages"][0]["content"]
-    assert "利用者を岡部と決めつけない" in system
-    assert "ユーザーは岡部と呼ぶ" not in system
-    assert "NO_WORKING_CONTEXT" in system
-    assert "紅莉栖の会話メモ" in system
+    self_payload = json.loads(requests[0].content)
+    sys_self = self_payload["messages"][0]["content"]
+    assert "利用者を岡部と決めつけない" in sys_self
+    assert "ユーザーは岡部と呼ぶ" not in sys_self
+    assert "NO_WORKING_CONTEXT" in sys_self
+    assert "紅莉栖の会話メモ" in sys_self
+    assert "比較中" not in sys_self
+
+    await adapter.compress_history(
+        history=history,
+        api_key="provider-secret",
+        old_summary="",
+        model="fake-chat",
+        identity_mode="okabe",
+    )
+    okabe_payload = json.loads(requests[1].content)
+    assert "ユーザーは岡部と呼ぶ" in okabe_payload["messages"][0]["content"]
+
+    await adapter.compress_history(
+        history=history,
+        api_key="provider-secret",
+        old_summary="比較中、候補Bの確認待ち",
+        model="fake-chat",
+        identity_mode="self",
+    )
+    with_old_payload = json.loads(requests[2].content)
+    user_content = with_old_payload["messages"][1]["content"]
+    assert "比較中、候補Bの確認待ち" in user_content
+    assert "これまでの作業コンテキスト" in user_content
