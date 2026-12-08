@@ -17,20 +17,20 @@ def pack_dir(tmp_path, monkeypatch):
     return root
 
 
-@pytest.mark.parametrize("filename, content, media_type", [
-    ("images/portrait.png", b"png-content", "image/png"),
-    ("audio/theme.ogg", b"OggS0123456789", "audio/ogg"),
-    ("manifest.json", b'{"format":1}', "application/json"),
-    ("README.md", b"# Asset pack", "text/markdown"),
-])
-def test_plain_get_returns_file_without_credentials(app_client, pack_dir, filename, content, media_type):
-    target = pack_dir / filename
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(content)
-    response = app_client.get(f"/api/asset-pack/{filename}")
-    assert response.status_code == 200
-    assert response.content == content
-    assert response.headers["content-type"].split(";")[0] == media_type
+def test_plain_get_returns_file_without_credentials(app_client, pack_dir):
+    for filename, content, media_type in (
+        ("images/portrait.png", b"png-content", "image/png"),
+        ("audio/theme.ogg", b"OggS0123456789", "audio/ogg"),
+        ("manifest.json", b'{"format":1}', "application/json"),
+        ("README.md", b"# Asset pack", "text/markdown"),
+    ):
+        target = pack_dir / filename
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        response = app_client.get(f"/api/asset-pack/{filename}")
+        assert response.status_code == 200
+        assert response.content == content
+        assert response.headers["content-type"].split(";")[0] == media_type
 
 
 def test_default_pack_directory(app_client, pack_dir, monkeypatch):
@@ -49,13 +49,13 @@ def test_missing_root_file_and_directory_are_404(app_client, pack_dir, monkeypat
     assert app_client.get("/api/asset-pack/manifest.json").json() == {"installed": False}
 
 
-@pytest.mark.parametrize("path", [
-    "%2e%2e/secret.txt", "%2e%2e%5csecret.txt", "nested/%2e%2e/%2e%2e/secret.txt",
-    "%2fsecret.txt", "C:%5csecret.txt", "C:secret.txt", "%5c%5cserver%5csecret.txt", "%00",
-])
-def test_traversal_and_absolute_paths_are_404(app_client, pack_dir, path):
+def test_traversal_and_absolute_paths_are_404(app_client, pack_dir):
     (pack_dir.parent / "secret.txt").write_text("outside", encoding="utf-8")
-    assert app_client.get(f"/api/asset-pack/{path}").status_code == 404
+    for path in (
+        "%2e%2e/secret.txt", "%2e%2e%5csecret.txt", "nested/%2e%2e/%2e%2e/secret.txt",
+        "%2fsecret.txt", "C:%5csecret.txt", "C:secret.txt", "%5c%5cserver%5csecret.txt", "%00",
+    ):
+        assert app_client.get(f"/api/asset-pack/{path}").status_code == 404
 
 
 def test_symlink_escape_is_404(app_client, pack_dir):

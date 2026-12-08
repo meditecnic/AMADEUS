@@ -555,26 +555,32 @@ async def test_v1_history_migration_backfills_one_default_per_session(tmp_path, 
     assert summaries[0]["conversation_id"] == by_session["okabe"]
 
 
-def test_v1_backfill_rolls_back_all_data_changes_on_failure(tmp_path):
-    history_path = tmp_path / "history.sqlite3"
+@pytest.mark.asyncio
+async def test_v1_history_migration_rolls_back_all_data_changes_on_failure(tmp_path, monkeypatch):
+    monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    history_path = tmp_path / "worldlines" / "sg" / "history.sqlite3"
     _create_v1_history(history_path)
     connection = sqlite3.connect(history_path)
     try:
-        connection.execute("PRAGMA foreign_keys=ON")
-        db_module._prepare_history_v2_ddl(connection)
         connection.executescript(
             """
             CREATE TRIGGER fail_conversation_backfill
-            BEFORE UPDATE OF conversation_id ON messages BEGIN
+            BEFORE UPDATE ON messages BEGIN
               SELECT RAISE(ABORT, 'forced backfill failure');
             END;
             """
         )
         connection.commit()
+    finally:
+        connection.close()
 
-        with pytest.raises(sqlite3.IntegrityError, match="forced backfill failure"):
-            db_module._backfill_history_v2(connection, "steins_gate")
+    reset_initialization_cache()
+    with pytest.raises(sqlite3.IntegrityError, match="forced backfill failure"):
+        await init_db()
 
+    connection = sqlite3.connect(history_path)
+    try:
         assert connection.execute("SELECT COUNT(*) FROM conversations").fetchone()[0] == 0
         assert connection.execute(
             "SELECT COUNT(*) FROM messages WHERE conversation_id IS NULL"
@@ -586,75 +592,24 @@ def test_v1_backfill_rolls_back_all_data_changes_on_failure(tmp_path):
         connection.close()
 
 
-def test_v4_identity_mode_backfill_rejects_non_enum_and_rolls_back(tmp_path, monkeypatch):
-    history_path = tmp_path / "history_v3_bad.sqlite3"
-    history_path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(history_path)
+def _create_v4_memory(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(path)
     try:
         connection.executescript(
             """
             CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            INSERT INTO schema_meta(key,value) VALUES('schema_version','3');
-            CREATE TABLE conversations (
-                id TEXT PRIMARY KEY,
-                session_id TEXT NOT NULL,
-                title TEXT NOT NULL,
-                title_source TEXT NOT NULL DEFAULT 'auto',
-                is_default INTEGER NOT NULL DEFAULT 0,
-                is_pinned INTEGER NOT NULL DEFAULT 0
+            INSERT INTO schema_meta(key,value) VALUES('schema_version','4');
+            CREATE TABLE emotion_states (
+                session_id TEXT PRIMARY KEY,
+                trust REAL NOT NULL,
+                attachment REAL NOT NULL,
+                irritation REAL NOT NULL,
+                anxiety REAL NOT NULL,
+                jealousy REAL NOT NULL,
+                volatility REAL NOT NULL,
+                updated_at_utc TEXT NOT NULL
             );
-            INSERT INTO conversations(id,session_id,title,title_source,is_default,is_pinned)
-            VALUES('c1','s1','T','auto',1,0);
-            """
-        )
-        connection.commit()
-        db_module._prepare_history_v4_ddl(connection)
-
-        def sabotaged_backfill(conn):
-            try:
-                conn.execute("BEGIN IMMEDIATE")
-                conn.execute("UPDATE conversations SET identity_mode='garbage'")
-                bad = conn.execute(
-                    """SELECT COUNT(*) FROM conversations
-                        WHERE identity_mode IS NULL OR identity_mode NOT IN ('okabe','self')"""
-                ).fetchone()[0]
-                if bad:
-                    raise RuntimeError(
-                        f"identity_mode backfill incomplete: invalid_rows={bad}"
-                    )
-                conn.execute(
-                    "INSERT OR REPLACE INTO schema_meta(key,value) VALUES('schema_version',?)",
-                    ("4",),
-                )
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-
-        monkeypatch.setattr(db_module, "_backfill_history_v4", sabotaged_backfill)
-        with pytest.raises(RuntimeError, match="identity_mode backfill incomplete"):
-            db_module._backfill_history_v4(connection)
-        assert connection.execute(
-            "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()[0] == "3"
-        # Rolled back garbage write: column still okabe from ADD DEFAULT
-        assert connection.execute(
-            "SELECT identity_mode FROM conversations WHERE id='c1'"
-        ).fetchone()[0] == "okabe"
-    finally:
-        connection.close()
-
-
-def test_v6_memory_identity_mode_backfill_okabe_and_rolls_back_on_failure(tmp_path, monkeypatch):
-    """P2-S6: legacy core/episodic rows → okabe; failed migration does not advance version."""
-    memory_path = tmp_path / "memory_v5.sqlite3"
-    memory_path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(memory_path)
-    try:
-        connection.executescript(
-            """
-            CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            INSERT INTO schema_meta(key,value) VALUES('schema_version','5');
             CREATE TABLE episodic_memories (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 session_id TEXT NOT NULL,
@@ -676,6 +631,9 @@ def test_v6_memory_identity_mode_backfill_okabe_and_rolls_back_on_failure(tmp_pa
                 source_message_ids TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
+            INSERT INTO emotion_states(
+                session_id,trust,attachment,irritation,anxiety,jealousy,volatility,updated_at_utc
+            ) VALUES ('legacy',0.8,0.7,0.1,0.1,0.1,0.2,'2026-07-16T00:00:00+00:00');
             INSERT INTO episodic_memories(
                 session_id,content,confidence,importance,source_message_ids,created_at
             ) VALUES ('legacy','promise',0.9,0.8,'[1]','2026-07-16T00:00:00+00:00');
@@ -686,108 +644,31 @@ def test_v6_memory_identity_mode_backfill_okabe_and_rolls_back_on_failure(tmp_pa
             """
         )
         connection.commit()
-
-        db_module._backfill_memory_v6(connection)
-
-        assert connection.execute(
-            "SELECT identity_mode FROM core_facts WHERE session_id='legacy'"
-        ).fetchone()[0] == "okabe"
-        assert connection.execute(
-            "SELECT identity_mode FROM episodic_memories WHERE session_id='legacy'"
-        ).fetchone()[0] == "okabe"
-        assert connection.execute(
-            "SELECT COUNT(*) FROM core_facts WHERE identity_mode='self'"
-        ).fetchone()[0] == 0
-        assert connection.execute(
-            "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()[0] == "6"
-    finally:
-        connection.close()
-
-    memory_bad = tmp_path / "memory_v5_bad.sqlite3"
-    connection = sqlite3.connect(memory_bad)
-    try:
-        connection.executescript(
-            """
-            CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            INSERT INTO schema_meta(key,value) VALUES('schema_version','5');
-            CREATE TABLE core_facts (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                session_id TEXT NOT NULL,
-                fact_key TEXT NOT NULL,
-                fact_value TEXT NOT NULL,
-                confidence REAL NOT NULL,
-                importance REAL NOT NULL,
-                is_current INTEGER NOT NULL DEFAULT 1,
-                is_pinned INTEGER NOT NULL DEFAULT 0,
-                source_message_ids TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            );
-            INSERT INTO core_facts(
-                session_id,fact_key,fact_value,confidence,importance,is_current,is_pinned,
-                source_message_ids,created_at
-            ) VALUES ('x','k','v',0.5,0.5,1,0,'[1]','2026-07-16T00:00:00+00:00');
-            """
-        )
-        connection.commit()
-
-        def sabotaged(conn):
-            try:
-                conn.execute("BEGIN IMMEDIATE")
-                db_module._prepare_memory_v6_identity_scope(conn)
-                raise RuntimeError(
-                    "core_facts identity_mode backfill incomplete: invalid_rows=1"
-                )
-            except Exception:
-                conn.rollback()
-                raise
-
-        monkeypatch.setattr(db_module, "_backfill_memory_v6", sabotaged)
-        with pytest.raises(RuntimeError, match="identity_mode backfill incomplete"):
-            db_module._backfill_memory_v6(connection)
-        assert connection.execute(
-            "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()[0] == "5"
-        cols = {r[1] for r in connection.execute("PRAGMA table_info(core_facts)")}
-        assert "identity_mode" not in cols
     finally:
         connection.close()
 
 
-def test_v5_emotion_states_backfill_okabe_and_rolls_back_on_failure(tmp_path, monkeypatch):
-    """P2-S5: legacy emotion_states rows → okabe; failed migration does not advance version."""
-    memory_path = tmp_path / "memory_v4.sqlite3"
-    memory_path.parent.mkdir(parents=True, exist_ok=True)
+@pytest.mark.asyncio
+async def test_v4_memory_migration_backfills_okabe_and_composite_pk_via_init_db(
+    tmp_path, monkeypatch
+):
+    """P2-S5/S6: legacy emotion_states, core_facts, episodic_memories migrate to okabe."""
+    monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    memory_path = tmp_path / "worldlines" / "sg" / "memory.sqlite3"
+    _create_v4_memory(memory_path)
+    reset_initialization_cache()
+
+    await init_db()
+
     connection = sqlite3.connect(memory_path)
     try:
-        connection.executescript(
-            """
-            CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            INSERT INTO schema_meta(key,value) VALUES('schema_version','4');
-            CREATE TABLE emotion_states (
-                session_id TEXT PRIMARY KEY,
-                trust REAL NOT NULL,
-                attachment REAL NOT NULL,
-                irritation REAL NOT NULL,
-                anxiety REAL NOT NULL,
-                jealousy REAL NOT NULL,
-                volatility REAL NOT NULL,
-                updated_at_utc TEXT NOT NULL
-            );
-            INSERT INTO emotion_states(
-                session_id,trust,attachment,irritation,anxiety,jealousy,volatility,updated_at_utc
-            ) VALUES
-                ('legacy',0.8,0.7,0.1,0.1,0.1,0.2,'2026-07-16T00:00:00+00:00');
-            """
-        )
-        connection.commit()
-
-        db_module._backfill_memory_v5(connection)
-
-        row = connection.execute(
-            "SELECT session_id, identity_mode, trust FROM emotion_states"
-        ).fetchone()
-        assert row == ("legacy", "okabe", 0.8)
+        assert connection.execute(
+            "SELECT value FROM schema_meta WHERE key='schema_version'"
+        ).fetchone()[0] == str(db_module.SCHEMA_VERSION)
+        assert connection.execute(
+            "SELECT session_id, identity_mode, trust FROM emotion_states WHERE session_id='legacy'"
+        ).fetchone() == ("legacy", "okabe", 0.8)
         pk = [
             r[1]
             for r in connection.execute("PRAGMA table_info(emotion_states)")
@@ -795,61 +676,51 @@ def test_v5_emotion_states_backfill_okabe_and_rolls_back_on_failure(tmp_path, mo
         ]
         assert pk == ["session_id", "identity_mode"]
         assert connection.execute(
-            "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()[0] == "5"
-
-        # No self row was cloned from okabe.
-        assert (
-            connection.execute(
-                "SELECT COUNT(*) FROM emotion_states WHERE identity_mode='self'"
-            ).fetchone()[0]
-            == 0
-        )
+            "SELECT identity_mode FROM core_facts WHERE session_id='legacy'"
+        ).fetchone()[0] == "okabe"
+        assert connection.execute(
+            "SELECT identity_mode FROM episodic_memories WHERE session_id='legacy'"
+        ).fetchone()[0] == "okabe"
+        assert connection.execute(
+            "SELECT COUNT(*) FROM emotion_states WHERE identity_mode='self'"
+        ).fetchone()[0] == 0
+        assert connection.execute(
+            "SELECT COUNT(*) FROM core_facts WHERE identity_mode='self'"
+        ).fetchone()[0] == 0
     finally:
         connection.close()
 
-    # Failure path: sabotage after rebuild would roll back version.
-    memory_bad = tmp_path / "memory_v4_bad.sqlite3"
-    connection = sqlite3.connect(memory_bad)
+
+@pytest.mark.asyncio
+async def test_v4_memory_migration_rolls_back_on_failure_via_init_db(tmp_path, monkeypatch):
+    monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    memory_path = tmp_path / "worldlines" / "sg" / "memory.sqlite3"
+    _create_v4_memory(memory_path)
+    connection = sqlite3.connect(memory_path)
     try:
         connection.executescript(
             """
-            CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            INSERT INTO schema_meta(key,value) VALUES('schema_version','4');
-            CREATE TABLE emotion_states (
-                session_id TEXT PRIMARY KEY,
-                trust REAL NOT NULL,
-                attachment REAL NOT NULL,
-                irritation REAL NOT NULL,
-                anxiety REAL NOT NULL,
-                jealousy REAL NOT NULL,
-                volatility REAL NOT NULL,
-                updated_at_utc TEXT NOT NULL
-            );
-            INSERT INTO emotion_states(
-                session_id,trust,attachment,irritation,anxiety,jealousy,volatility,updated_at_utc
-            ) VALUES
-                ('x',0.5,0.5,0.5,0.5,0.5,0.5,'2026-07-16T00:00:00+00:00');
+            CREATE TRIGGER fail_v5_bump
+            BEFORE INSERT ON schema_meta
+            WHEN NEW.key = 'schema_version' AND NEW.value = '5' BEGIN
+              SELECT RAISE(ABORT, 'forced v5 migration failure');
+            END;
             """
         )
         connection.commit()
+    finally:
+        connection.close()
 
-        def sabotaged(conn):
-            try:
-                conn.execute("BEGIN IMMEDIATE")
-                db_module._prepare_memory_v5_emotion_rebuild(conn)
-                raise RuntimeError("emotion_states identity_mode backfill incomplete: invalid_rows=1")
-            except Exception:
-                conn.rollback()
-                raise
+    reset_initialization_cache()
+    with pytest.raises(sqlite3.IntegrityError, match="forced v5 migration failure"):
+        await init_db()
 
-        monkeypatch.setattr(db_module, "_backfill_memory_v5", sabotaged)
-        with pytest.raises(RuntimeError, match="emotion_states identity_mode backfill incomplete"):
-            db_module._backfill_memory_v5(connection)
+    connection = sqlite3.connect(memory_path)
+    try:
         assert connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
         ).fetchone()[0] == "4"
-        # Rolled back: original single-column PK table still present
         cols = {r[1] for r in connection.execute("PRAGMA table_info(emotion_states)")}
         assert "identity_mode" not in cols
         assert connection.execute("SELECT COUNT(*) FROM emotion_states").fetchone()[0] == 1

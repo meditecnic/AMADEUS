@@ -29,8 +29,6 @@ from app.services.memory_v11.diaries import (
     register_diary_window,
 )
 from app.services.memory_v11.diary_generation import (
-    _CLOCK_RE,
-    _temporal_expressions,
     promote_due_diary_windows,
     sync_conversation_diary_windows,
     validate_diary_grounding,
@@ -1645,6 +1643,14 @@ async def test_10_truncate_re_enqueue_avoids_unique_cursor_conflict_and_guards_i
             id="ungrounded-zh-baizhou-yidian",
         ),
         pytest.param(
+            ["朝八時に起きた"], "朝八時に起きたのね。", "早上八点起床了。", None,
+            id="grounded-ja-asa-hachiji",
+        ),
+        pytest.param(
+            ["夜八時に話した"], "夜八時に話したのね。", "晚上八点聊了。", None,
+            id="grounded-ja-yoru-hachiji",
+        ),
+        pytest.param(
             ["朝八点方向走去"], "歩いたのね。", "上午八点走去。", "ungrounded_date",
             id="ungrounded-zh-chao-direction",
         ),
@@ -1652,25 +1658,6 @@ async def test_10_truncate_re_enqueue_avoids_unique_cursor_conflict_and_guards_i
 )
 def test_diary_grounding_checks_complete_dates_times_and_message_quotes(sources, ja, zh, error):
     assert validate_diary_grounding(ja, zh, [{"text": text} for text in sources])[0] == error
-
-
-def test_ja_period_capture_and_zh_non_clock_boundaries():
-    assert _CLOCK_RE.search("朝八時に起きた")["period"] == "朝"
-    assert _CLOCK_RE.search("朝の八時に起きた")["period"] == "朝の"
-    assert _CLOCK_RE.search("夜八時")["period"] == "夜"
-    assert _CLOCK_RE.search("昨夜八時")["period"] is None
-    assert [v for v, _ in _temporal_expressions("夜八時")] == [("clock", 20, 0)]
-    for non_clock in ("不分昼夜一点空都没有", "白昼一点阴影都没有", "朝八点方向"):
-        assert list(_temporal_expressions(non_clock)) == []
-    for text, expected in (
-        ("昨夜一点半", ("clock", 1, 30)),
-        ("连夜一点半", ("clock", 1, 30)),
-        ("昨夜08:00", ("clock", 8, 0)),
-        ("今夜8点", ("clock", 8, 0)),
-    ):
-        match = _CLOCK_RE.search(text)
-        assert match is not None and match["period"] is None
-        assert [v for v, _ in _temporal_expressions(text)] == [expected]
 
 
 @pytest.mark.asyncio

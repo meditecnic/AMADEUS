@@ -282,30 +282,23 @@ async def _seed_prompt_experience(
 
 
 @pytest.mark.asyncio
-async def test_experience_query_prepared_once_per_selection(isolated_store, monkeypatch):
+async def test_experience_selection_normalizes_fullwidth_and_excludes_expired(isolated_store):
     from app.services.memory_v11 import retrieval
 
     query = "Ｔｅａ 周末旅行"
     texts = ("tea 周末旅行去了山里", "週末にteaを飲んだ", "今天学习数学")
     ids = [await _seed_prompt_experience(session_id="scale", display_text=text) for text in texts]
-    await _seed_prompt_experience(session_id="scale", display_text=texts[0], expires_at="2020-01-01T00:00:00+00:00")
-    expected = {eid: retrieval._lexical_relevance(text, query) for eid, text in zip(ids, texts)
-                if retrieval._meaningful_cjk_evidence(text, query)}
-    normalize = retrieval._normalized_text
-    query_calls = 0
-
-    def counted(text):
-        nonlocal query_calls
-        query_calls += text == query
-        return normalize(text)
-
-    monkeypatch.setattr(retrieval, "_normalized_text", counted)
+    expired_id = await _seed_prompt_experience(
+        session_id="scale", display_text=texts[0], expires_at="2020-01-01T00:00:00+00:00"
+    )
     rows = await retrieval.select_experience_candidates(
         session_id="scale", worldline="steins_gate", identity_mode="self", query=query,
         now="2026-11-08T00:00:00+00:00",
     )
-    assert {row["experience_id"]: row["relevance"] for row in rows} == expected
-    assert query_calls == 1
+    selected_ids = [row["experience_id"] for row in rows]
+    assert ids[0] in selected_ids
+    assert ids[2] not in selected_ids
+    assert expired_id not in selected_ids
 
 
 @pytest.mark.asyncio

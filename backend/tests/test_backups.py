@@ -109,17 +109,18 @@ def test_backup_completes_when_wal_disappears_during_estimate(data_root, monkeyp
 def test_failed_snapshot_and_space_leave_no_partial(data_root, monkeypatch):
     make_database(data_root)
     make_database(data_root, 'worldlines/sg/history.sqlite3')
-    original = backups._snapshot
+    real_connect = sqlite3.connect
     calls = 0
 
-    def fail_second(*args):
+    def fail_second_snapshot(*args, **kwargs):
         nonlocal calls
-        calls += 1
-        if calls == 2:
-            raise OSError('injected snapshot failure')
-        return original(*args)
+        if kwargs.get('uri') and args and 'mode=ro' in str(args[0]):
+            calls += 1
+            if calls == 2:
+                raise OSError('injected snapshot failure')
+        return real_connect(*args, **kwargs)
 
-    monkeypatch.setattr(backups, '_snapshot', fail_second)
+    monkeypatch.setattr(sqlite3, 'connect', fail_second_snapshot)
     with pytest.raises(backups.BackupError, match='injected snapshot failure'):
         backups.create_backup()
     assert list((data_root / 'backups').iterdir()) == []
@@ -171,13 +172,14 @@ def test_restore_failure_rolls_back_all_originals(data_root, monkeypatch):
         connection.commit()
     original_bytes = path.read_bytes()
     backups.schedule_restore(manifest['id'])
-    restore = backups._restore_files
+    real_copyfile = backups.shutil.copyfile
 
-    def broken_restore(*args):
-        restore(*args)
-        raise OSError('injected install failure')
+    def broken_copyfile(src, dst, *args, **kwargs):
+        real_copyfile(src, dst, *args, **kwargs)
+        if Path(dst) == path:
+            raise OSError('injected install failure')
 
-    monkeypatch.setattr(backups, '_restore_files', broken_restore)
+    monkeypatch.setattr(backups.shutil, 'copyfile', broken_copyfile)
     assert 'injected install failure' in backups.apply_pending_restore()
     assert path.read_bytes() == original_bytes
     result = json.loads((data_root / 'restore-result.json').read_text(encoding='utf-8'))

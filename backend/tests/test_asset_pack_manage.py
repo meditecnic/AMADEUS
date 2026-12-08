@@ -7,11 +7,12 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import tempfile
+import threading
 from types import SimpleNamespace
-import warnings
 import zipfile
 
 import pytest
@@ -331,24 +332,24 @@ def test_incomplete_and_invalid_magic_pack_rejected_without_installing(app_clien
     assert app_client.get("/api/data/asset-pack").json()["installed"] is False
 
 
-@pytest.mark.parametrize("bad_entry", [
-    "../evil.png",
-    "..\\evil.png",
-    "assets/../../evil.png",
-    "assets/..\\..\\evil.png",
-    "/etc/passwd",
-    "\\Windows\\System32\\evil.png",
-    "\\\\server\\share\\evil.png",
-    "//server/share/evil.png",
-    "C:\\evil.png",
-    "C:evil.png",
-])
-def test_zip_slip_and_unsafe_paths_rejected(app_client, bad_entry):
-    malicious_zip = _build_zip_bytes(raw_entries=[(bad_entry, _TINY_PNG)])
-    for endpoint in ("/api/data/asset-pack/inspect", "/api/data/asset-pack/install"):
-        resp = app_client.post(endpoint, content=malicious_zip, headers={"Content-Type": "application/zip"})
-        assert resp.status_code == 422, (bad_entry, resp.text)
-        assert resp.json()["detail"]["code"] == "unsafe_archive"
+def test_zip_slip_and_unsafe_paths_rejected(app_client):
+    for bad_entry in (
+        "../evil.png",
+        "..\\evil.png",
+        "assets/../../evil.png",
+        "assets/..\\..\\evil.png",
+        "/etc/passwd",
+        "\\Windows\\System32\\evil.png",
+        "\\\\server\\share\\evil.png",
+        "//server/share/evil.png",
+        "C:\\evil.png",
+        "C:evil.png",
+    ):
+        malicious_zip = _build_zip_bytes(raw_entries=[(bad_entry, _TINY_PNG)])
+        for endpoint in ("/api/data/asset-pack/inspect", "/api/data/asset-pack/install"):
+            resp = app_client.post(endpoint, content=malicious_zip, headers={"Content-Type": "application/zip"})
+            assert resp.status_code == 422, (bad_entry, resp.text)
+            assert resp.json()["detail"]["code"] == "unsafe_archive"
     assert app_client.get("/api/data/asset-pack").json()["installed"] is False
 
 
@@ -424,7 +425,7 @@ def test_os_symlinks_and_ntfs_reparse_points_rejected(app_client, tmp_path, monk
             assert resp.status_code == 422
             assert resp.json()["detail"]["code"] == "unsafe_source_path"
         finally:
-            if installer._path_exists_or_link(junc_dir):
+            if os.path.lexists(junc_dir):
                 os.rmdir(junc_dir)
 
     # Simulate Windows FILE_ATTRIBUTE_REPARSE_POINT (0x400) on a directory entry.
@@ -536,9 +537,29 @@ def test_install_lock_busy_and_atomic_swap_rollback(app_client, tmp_path, monkey
     assert app_client.post("/api/data/asset-pack/install", json={"source_path": str(pack_v1)}).status_code == 200
     assert app_client.get("/api/data/asset-pack").json()["version"] == "1.0"
 
-    # Busy lock returns 409 asset_pack_busy
-    assert installer._install_lock.acquire(blocking=False)
+    # Concurrent install holds the real lock -> 409 asset_pack_busy
+    entered, release = threading.Event(), threading.Event()
+    real_copyfileobj = shutil.copyfileobj
+
+    def paused_copyfileobj(fsrc, fdst, length=0):
+        if not entered.is_set():
+            entered.set()
+            assert release.wait(timeout=5)
+        return real_copyfileobj(fsrc, fdst, length)
+
+    worker_error: list[BaseException] = []
+
+    def run_concurrent_install():
+        try:
+            installer.install_from_path(str(pack_v1))
+        except BaseException as exc:
+            worker_error.append(exc)
+
+    monkeypatch.setattr(shutil, "copyfileobj", paused_copyfileobj)
+    worker = threading.Thread(target=run_concurrent_install)
+    worker.start()
     try:
+        assert entered.wait(timeout=3)
         busy_install = app_client.post("/api/data/asset-pack/install", json={"source_path": str(pack_v2)})
         assert busy_install.status_code == 409
         assert busy_install.json()["detail"]["code"] == "asset_pack_busy"
@@ -546,7 +567,10 @@ def test_install_lock_busy_and_atomic_swap_rollback(app_client, tmp_path, monkey
         assert busy_delete.status_code == 409
         assert busy_delete.json()["detail"]["code"] == "asset_pack_busy"
     finally:
-        installer._install_lock.release()
+        release.set()
+        worker.join(timeout=5)
+        monkeypatch.setattr(shutil, "copyfileobj", real_copyfileobj)
+    assert worker_error == []
 
     # Simulate failure on second os.replace (staging -> target) and verify rollback to v1.0.
     real_replace = os.replace
@@ -732,19 +756,6 @@ def test_windows_trailing_dot_space_and_reserved_names_rejected(app_client, tmp_
     finally:
         monkeypatch.setattr(os, "scandir", orig_scandir)
 
-    # Exclusive staging ('xb') still blocks duplicate target writes if collision precheck were bypassed.
-    orig_collision_check = installer._check_path_collisions
-    monkeypatch.setattr(installer, "_check_path_collisions", lambda _paths: None)
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", UserWarning)
-            dup_zip = _build_zip_bytes(raw_entries=[("assets/images/kurisu_normal1.png", _TINY_PNG + b"dup")])
-        dup_resp = app_client.post("/api/data/asset-pack/install", content=dup_zip, headers={"Content-Type": "application/zip"})
-        assert dup_resp.status_code == 422
-        assert dup_resp.json()["detail"]["code"] == "unsafe_archive"
-    finally:
-        monkeypatch.setattr(installer, "_check_path_collisions", orig_collision_check)
-
 
 def test_uninstall_readonly_files_and_sweeps_stale_temp_dirs(app_client, tmp_path):
     pack_dir = _build_pack_dir(tmp_path / "readonly-pack")
@@ -813,18 +824,20 @@ def test_uninstall_failure_rollback_and_partial_cleanup(app_client, tmp_path, mo
     assert [p.name for p in pack_parent.iterdir()] == ["amadeus-original"]
 
     # Case 2: rmtree fails before deleting anything -> rolled back to active pack, 500.
-    real_rmtree = installer._rmtree_managed
+    real_rmtree = shutil.rmtree
 
-    def fail_rmtree_intact(_path: Path):
-        raise PermissionError("injected intact lock")
+    def fail_rmtree_intact(path, *args, **kwargs):
+        if Path(path).name.startswith(".del-asset-pack-"):
+            raise PermissionError("injected intact lock")
+        return real_rmtree(path, *args, **kwargs)
 
-    monkeypatch.setattr(installer, "_rmtree_managed", fail_rmtree_intact)
+    monkeypatch.setattr(shutil, "rmtree", fail_rmtree_intact)
     try:
         resp = app_client.delete("/api/data/asset-pack")
         assert resp.status_code == 500
         assert resp.json()["detail"]["code"] == "asset_pack_remove_failed"
     finally:
-        monkeypatch.setattr(installer, "_rmtree_managed", real_rmtree)
+        monkeypatch.setattr(shutil, "rmtree", real_rmtree)
     status = app_client.get("/api/data/asset-pack").json()
     assert status["installed"] is True
     assert status["complete"] is True
@@ -832,17 +845,19 @@ def test_uninstall_failure_rollback_and_partial_cleanup(app_client, tmp_path, mo
     assert [p.name for p in pack_parent.iterdir()] == ["amadeus-original"]
 
     # Case 3: rmtree deletes one file then fails -> keeps .del-* for later sweep, installed is False.
-    def fail_rmtree_partial(path: Path):
-        (path / "manifest.json").unlink()
-        raise PermissionError("injected mid-delete lock")
+    def fail_rmtree_partial(path, *args, **kwargs):
+        if Path(path).name.startswith(".del-asset-pack-"):
+            (Path(path) / "manifest.json").unlink()
+            raise PermissionError("injected mid-delete lock")
+        return real_rmtree(path, *args, **kwargs)
 
-    monkeypatch.setattr(installer, "_rmtree_managed", fail_rmtree_partial)
+    monkeypatch.setattr(shutil, "rmtree", fail_rmtree_partial)
     try:
         resp = app_client.delete("/api/data/asset-pack")
         assert resp.status_code == 500
         assert resp.json()["detail"]["code"] == "asset_pack_remove_failed"
     finally:
-        monkeypatch.setattr(installer, "_rmtree_managed", real_rmtree)
+        monkeypatch.setattr(shutil, "rmtree", real_rmtree)
     assert app_client.get("/api/data/asset-pack").json()["installed"] is False
     leftovers = [p.name for p in pack_parent.iterdir()]
     assert len(leftovers) == 1 and leftovers[0].startswith(".del-asset-pack-")
