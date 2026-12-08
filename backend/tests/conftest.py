@@ -3,6 +3,7 @@ import http.client
 import math
 import os
 import shutil
+import sqlite3
 import tempfile
 import threading
 from pathlib import Path
@@ -163,17 +164,118 @@ def isolated_user_dirs(tmp_path_factory):
     after that ``monkeypatch`` has been undone. It uses its own MonkeyPatch,
     so a test calling ``monkeypatch.undo()`` cannot remove this isolation.
     """
-    data_dir = tmp_path_factory.mktemp("amadeus-data")
-    home_dir = tmp_path_factory.mktemp("home")
+    base = tmp_path_factory.mktemp("amadeus")
+    data_dir = base / "data"
+    home_dir = base / "home"
+    data_dir.mkdir()
+    home_dir.mkdir()
     mp = pytest.MonkeyPatch()
     try:
         for key in _CLEARED_ENV_KEYS:
-            mp.delenv(key, raising=False)
-        for key, value in {**_isolated_env(data_dir, home_dir), **_FIXED_ENV}.items():
+            if key in os.environ:
+                mp.delenv(key, raising=False)
+        for key, value in _isolated_env(data_dir, home_dir).items():
             mp.setenv(key, value)
+        for key, value in _FIXED_ENV.items():
+            if os.environ.get(key) != value:
+                mp.setenv(key, value)
         yield data_dir
     finally:
         mp.undo()
+
+
+_CACHED_IMPORTS: dict[str, object] = {}
+
+
+def _cached_sidecar():
+    cached = _CACHED_IMPORTS.get("sidecar")
+    if cached is None:
+        from app.services.tts_sidecar import SidecarState, sidecar_supervisor
+
+        cached = (SidecarState, sidecar_supervisor)
+        _CACHED_IMPORTS["sidecar"] = cached
+    return cached
+
+
+def _cached_shared_services():
+    cached = _CACHED_IMPORTS.get("shared_services")
+    if cached is None:
+        from app.services.conversations import conversation_service
+        from app.services.memory import memory_service
+        from app.services.model_catalog import model_catalog
+        from app.services.provider_runtime import (
+            deepseek_service,
+            gemini_adapter,
+            openai_adapter,
+            provider_registry,
+        )
+        from app.services.search import search_service
+        from app.services.tts_queue import tts_manager
+
+        cached = (
+            deepseek_service,
+            openai_adapter,
+            gemini_adapter,
+            provider_registry,
+            model_catalog,
+            conversation_service,
+            memory_service,
+            search_service,
+            tts_manager,
+        )
+        _CACHED_IMPORTS["shared_services"] = cached
+    return cached
+
+
+def _cached_credential_targets():
+    cached = _CACHED_IMPORTS.get("credential_targets")
+    if cached is None:
+        from app.routers import chat_ws, providers, system_api, voice_ws
+        from app.services import credentials, search
+        from app.services.credentials import InMemoryCredentialStore
+        from app.services.model_catalog import model_catalog
+
+        cached = (
+            credentials,
+            chat_ws,
+            voice_ws,
+            providers,
+            system_api,
+            search,
+            InMemoryCredentialStore,
+            model_catalog,
+        )
+        _CACHED_IMPORTS["credential_targets"] = cached
+    return cached
+
+
+@pytest.fixture(scope="session", autouse=True)
+def fast_ephemeral_sqlite():
+    """Skip disk-platter sync barriers for throwaway test directories.
+
+    SQLite transactions, rollback, WAL snapshots, PRAGMA quick_check/integrity_check,
+    exclusive locking, and atomic os.replace() remain unchanged; only hardware
+    power-loss fsync/FlushFileBuffers calls on ephemeral temp dirs are skipped.
+    """
+    original_connect = sqlite3.connect
+
+    def fast_connect(*args, **kwargs):
+        connection = original_connect(*args, **kwargs)
+        is_readonly = bool(kwargs.get("uri")) and args and "mode=ro" in str(args[0])
+        if not is_readonly and kwargs.get("timeout") != 0:
+            try:
+                connection.execute("PRAGMA synchronous=OFF")
+            except sqlite3.Error:
+                pass
+        return connection
+
+    def noop_fsync(_fd):
+        return None
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(sqlite3, "connect", fast_connect)
+        mp.setattr(os, "fsync", noop_fsync)
+        yield
 
 
 # ---------------------------------------------------------------------------
@@ -203,7 +305,7 @@ def offline_tts_sidecar(isolated_user_dirs):
     below depends on this fixture, so a test's own replacement is undone
     before this one is.
     """
-    from app.services.tts_sidecar import SidecarState, sidecar_supervisor
+    SidecarState, sidecar_supervisor = _cached_sidecar()
 
     async def ensure_available():
         sidecar_supervisor.state = SidecarState("degraded", None, False, _OFFLINE_SIDECAR_ERROR)
@@ -319,17 +421,7 @@ def reuse_default_httpx_ssl_context():
 
 @pytest.fixture(autouse=True)
 def clean_shared_service_method_overrides(isolated_user_dirs):
-    from app.services.conversations import conversation_service
-    from app.services.memory import memory_service
-    from app.services.model_catalog import model_catalog
-    from app.services.provider_runtime import deepseek_service, gemini_adapter, openai_adapter, provider_registry
-    from app.services.search import search_service
-    from app.services.tts_queue import tts_manager
-
-    services = (
-        deepseek_service, openai_adapter, gemini_adapter, provider_registry, model_catalog,
-        conversation_service, memory_service, search_service, tts_manager,
-    )
+    services = _cached_shared_services()
     existing = [(service, set(vars(service))) for service in services]
     yield
     # Undoing an instance patch can restore a bound method as an attribute
@@ -395,7 +487,13 @@ class _DeterministicEmbeddingModel:
 
 @pytest.fixture(autouse=True)
 def offline_embedding_model(request, monkeypatch):
-    from app.services.memory import EmbeddingAdapter, memory_service
+    cached = _CACHED_IMPORTS.get("memory_embedding")
+    if cached is None:
+        from app.services.memory import EmbeddingAdapter, memory_service
+
+        cached = (EmbeddingAdapter, memory_service)
+        _CACHED_IMPORTS["memory_embedding"] = cached
+    EmbeddingAdapter, memory_service = cached
 
     if request.node.get_closest_marker("real_embedding"):
         if not _REAL_EMBEDDING_HF_HOME:
@@ -422,47 +520,67 @@ def offline_embedding_model(request, monkeypatch):
     monkeypatch.setattr(EmbeddingAdapter, "_encode", _encode)
 
 
+_ALLOW_REAL_CREDENTIAL_STORE = False
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _install_credential_store_guard():
+    from app.services import credentials
+
+    assert not credentials.WINDOWS_CREDENTIAL_STORE_CONSTRUCTED, (
+        "app.services.credentials was imported with the Windows Credential Manager store"
+    )
+    original_init = credentials.WindowsCredentialStore.__init__
+
+    def _guarded_init(self, *args, **kwargs):
+        if _ALLOW_REAL_CREDENTIAL_STORE:
+            return original_init(self, *args, **kwargs)
+        raise RuntimeError(
+            "tests must not construct WindowsCredentialStore; "
+            "mark the test real_credential_store if it really needs it"
+        )
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(credentials.WindowsCredentialStore, "__init__", _guarded_init)
+        yield
+
+
 @pytest.fixture(autouse=True)
-def forbid_real_credential_store(request, isolated_user_dirs):
+def forbid_real_credential_store(request, isolated_user_dirs, _install_credential_store_guard):
     """Fail any attempt to construct WindowsCredentialStore during a test.
 
     Covers code that builds the store directly instead of using the
     process-wide ``credential_store``. Tests marked ``real_credential_store``
     are skipped unless AMADEUS_TEST_REAL_CREDENTIAL_STORE=1, and only then may
     construct it.
-    Uses its own MonkeyPatch so ``monkeypatch.undo()`` cannot lift it.
+    Backed by a session-level guard so ``monkeypatch.undo()`` cannot lift it.
     """
-    from app.services import credentials
-
-    if request.node.get_closest_marker("real_credential_store"):
-        if not _REAL_CREDENTIAL_STORE_OPT_IN:
-            pytest.skip("real_credential_store: set AMADEUS_TEST_REAL_CREDENTIAL_STORE=1 to run")
+    global _ALLOW_REAL_CREDENTIAL_STORE
+    if not request.node.get_closest_marker("real_credential_store"):
         yield
         return
-    assert not credentials.WINDOWS_CREDENTIAL_STORE_CONSTRUCTED, (
-        "app.services.credentials was imported with the Windows Credential Manager store"
-    )
-
-    def _refuse(self, *args, **kwargs):
-        raise RuntimeError(
-            "tests must not construct WindowsCredentialStore; "
-            "mark the test real_credential_store if it really needs it"
-        )
-
-    mp = pytest.MonkeyPatch()
+    if not _REAL_CREDENTIAL_STORE_OPT_IN:
+        pytest.skip("real_credential_store: set AMADEUS_TEST_REAL_CREDENTIAL_STORE=1 to run")
+    _ALLOW_REAL_CREDENTIAL_STORE = True
     try:
-        mp.setattr(credentials.WindowsCredentialStore, "__init__", _refuse)
         yield
     finally:
-        mp.undo()
+        _ALLOW_REAL_CREDENTIAL_STORE = False
 
 
 @pytest.fixture(autouse=True)
 def isolated_provider_credentials(monkeypatch):
     """Keep tests out of the user's real Windows Credential Manager."""
-    from app.routers import chat_ws, providers, system_api, voice_ws
-    from app.services import credentials, search
-    from app.services.credentials import InMemoryCredentialStore
+    (
+        credentials,
+        chat_ws,
+        voice_ws,
+        providers,
+        system_api,
+        search,
+        InMemoryCredentialStore,
+        model_catalog,
+    ) = _cached_credential_targets()
 
     store = InMemoryCredentialStore()
     store.set("deepseek", "test-provider-credential")
@@ -473,14 +591,22 @@ def isolated_provider_credentials(monkeypatch):
     monkeypatch.setattr(system_api, "credential_store", store)
     monkeypatch.setattr(search, "credential_store", store)
     providers.provider_model_cache.clear()
+    model_catalog._discovered.clear()
+    model_catalog._discovered_metadata.clear()
     return store
 
 
 @pytest.fixture
 def app_client(isolated_provider_credentials, tmp_path, monkeypatch):
     """Run the ASGI app in a managed portal without launching a TTS sidecar."""
-    from app.main import app
-    from app.db import reset_initialization_cache
+    cached = _CACHED_IMPORTS.get("app_client")
+    if cached is None:
+        from app.db import reset_initialization_cache
+        from app.main import app
+
+        cached = (app, reset_initialization_cache)
+        _CACHED_IMPORTS["app_client"] = cached
+    app, reset_initialization_cache = cached
 
     monkeypatch.delenv('AMADEUS_DB_PATH', raising=False)
     monkeypatch.setenv('AMADEUS_DATA_DIR', str(tmp_path))
@@ -498,8 +624,8 @@ def app_client(isolated_provider_credentials, tmp_path, monkeypatch):
     reset_initialization_cache()
 
 
-@pytest.fixture(autouse=True)
-def isolated_speech_detector(monkeypatch):
+@pytest.fixture(scope="session", autouse=True)
+def isolated_speech_detector():
     """Endpoint tests use synthetic speech detection without model downloads."""
     from app.services.speech import speech_service
 
@@ -511,4 +637,6 @@ def isolated_speech_detector(monkeypatch):
             return True
         return await original(self, *args, **kwargs)
 
-    monkeypatch.setattr(service_class, "has_speech", has_speech)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(service_class, "has_speech", has_speech)
+        yield

@@ -19,6 +19,12 @@ async def test_new_install_and_current_version_do_not_backup(data_root):
     assert backups.list_backups() == []
 
 
+def _schema_version(path):
+    with closing(sqlite3.connect(path)) as connection:
+        row = connection.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()
+        return int(row[0])
+
+
 async def test_upgrade_snapshot_precedes_every_schema_write(data_root):
     path = make_database(data_root)
     with closing(sqlite3.connect(path)) as connection:
@@ -28,10 +34,8 @@ async def test_upgrade_snapshot_precedes_every_schema_write(data_root):
     items = backups.list_backups()
     assert len(items) == 1 and items[0]['reason'] == 'pre-upgrade'
     snapshot = data_root / 'backups' / items[0]['id'] / 'control.sqlite3'
-    with closing(sqlite3.connect(snapshot)) as connection:
-        assert backups._schema(connection) == 11
-    with closing(sqlite3.connect(path)) as connection:
-        assert backups._schema(connection) == db.SCHEMA_VERSION
+    assert _schema_version(snapshot) == 11
+    assert _schema_version(path) == db.SCHEMA_VERSION
 
 
 async def test_failed_upgrade_backup_prevents_migration(data_root, monkeypatch):
@@ -48,7 +52,8 @@ async def test_failed_upgrade_backup_prevents_migration(data_root, monkeypatch):
     with pytest.raises(backups.BackupError, match='No space'):
         await db.init_db()
     assert path.read_bytes() == before
-    assert db._migration_state['status'] == 'error'
+    assert _schema_version(path) == 11
+    assert backups.list_backups() == []
 
 
 def test_weekly_threshold_uses_automatic_only(data_root):

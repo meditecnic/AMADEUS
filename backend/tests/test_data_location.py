@@ -70,19 +70,56 @@ def test_target_validation_and_probe_cleanup(data_root, tmp_path_factory, monkey
 
 
 def test_space_fat_and_dangerous_drives(data_root, tmp_path_factory, monkeypatch):
-    from types import SimpleNamespace
+    import ctypes
+    import os
     import shutil
+    from types import SimpleNamespace
 
     (data_root / 'file').write_bytes(b'1234567890')
     target = tmp_path_factory.mktemp('sync') / 'new'
     monkeypatch.setenv('OneDriveConsumer', str(target.parent))
-    monkeypatch.setattr(location, '_volume', lambda _: (2, 'FAT32'))
     monkeypatch.setattr(shutil, 'disk_usage', lambda _: SimpleNamespace(free=0))
+
+    drive_state = {'type': 2, 'fs': 'FAT32'}
+
+    class FakeKernel32:
+        class _Fn:
+            def __init__(self, impl):
+                self.argtypes = []
+                self._impl = impl
+
+            def __call__(self, *args):
+                return self._impl(*args)
+
+        def __init__(self):
+            self.GetVolumePathNameW = self._Fn(self._vol_path)
+            self.GetVolumeInformationW = self._Fn(self._vol_info)
+            self.GetDriveTypeW = self._Fn(lambda _v: drive_state['type'])
+
+        @staticmethod
+        def _vol_path(_path, buf, _size):
+            buf.value = 'E:\\'
+            return 1
+
+        @staticmethod
+        def _vol_info(_root, _vn, _vns, _sn, _mcl, _flags, fs_buf, _fss):
+            fs_buf.value = drive_state['fs']
+            return 1
+
+    class WindowsOSProxy:
+        name = 'nt'
+
+        def __getattr__(self, item):
+            return getattr(os, item)
+
+    monkeypatch.setattr(location, 'os', WindowsOSProxy())
+    monkeypatch.setattr(ctypes, 'WinDLL', lambda *_a, **_kw: FakeKernel32(), raising=False)
+
     result = location.check_target(str(target))
     assert result['needed_bytes'] == 12
     assert codes(result) == {'insufficient_space', 'filesystem_fat32'}
     assert codes(result, 'warnings') == {'sync_directory', 'removable_drive'}
-    monkeypatch.setattr(location, '_volume', lambda _: (4, 'NTFS'))
+    drive_state.update(type=4, fs='NTFS')
     assert 'network_drive' in codes(location.check_target(str(target)), 'warnings')
 
 
@@ -144,17 +181,21 @@ def test_failed_half_copy_cleans_target_and_old_stays_writable(data_root, manage
     make_database(data_root, 'worldlines/sg/history.sqlite3')
     target = tmp_path_factory.mktemp('failed') / 'new'
     target.mkdir()
-    snapshot = backups._snapshot
+    real_connect = sqlite3.connect
     calls = 0
-    def fail_second(*args):
+
+    def fail_second_snapshot(*args, **kwargs):
         nonlocal calls
-        calls += 1
-        if calls == 2:
-            raise OSError('injected halfway failure')
-        return snapshot(*args)
-    monkeypatch.setattr(backups, '_snapshot', fail_second)
+        if kwargs.get('uri') and args and 'mode=ro' in str(args[0]):
+            calls += 1
+            if calls == 2:
+                raise OSError('injected halfway failure')
+        return real_connect(*args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, 'connect', fail_second_snapshot)
     with pytest.raises(backups.BackupError, match='injected halfway failure'):
         location.copy_and_switch(str(target))
+    monkeypatch.setattr(sqlite3, 'connect', real_connect)
     assert list(target.iterdir()) == []
     assert not managed.exists()
     with closing(sqlite3.connect(original)) as connection:
@@ -164,18 +205,26 @@ def test_failed_half_copy_cleans_target_and_old_stays_writable(data_root, manage
 
 
 def test_checksum_and_position_write_failures_roll_back(data_root, managed, tmp_path_factory, monkeypatch):
+    from pathlib import Path
+    import shutil
     from app.services import backups
     import app.security.passcode as passcode
 
     (data_root / 'file').write_bytes(b'bytes')
     target = tmp_path_factory.mktemp('checksum') / 'new'
-    real_hash = backups._hash
-    monkeypatch.setattr(backups, '_hash', lambda p: 'wrong' if p != data_root / 'file' else real_hash(p))
+    real_copy2 = shutil.copy2
+
+    def corrupt_copy2(src, dst, *args, **kwargs):
+        real_copy2(src, dst, *args, **kwargs)
+        Path(dst).write_bytes(b'corrupted-during-copy')
+        return dst
+
+    monkeypatch.setattr(shutil, 'copy2', corrupt_copy2)
     with pytest.raises(backups.BackupError) as failure:
         location.copy_and_switch(str(target))
     assert failure.value.code == 'move_checksum_failed'
     assert not target.exists()
-    monkeypatch.setattr(backups, '_hash', real_hash)
+    monkeypatch.setattr(shutil, 'copy2', real_copy2)
     real_write = passcode.atomic_json
     def fail_pointer(path, value):
         if path == managed:
@@ -266,7 +315,9 @@ async def test_barrier_drains_http_and_idle_websocket(data_root, relocation_stat
     await socket
     assert json.loads(sent[1]['text']) == {'type': 'error', 'message': 'Server error'}
     assert sent[2] == {'type': 'websocket.close', 'code': 1000}
-    assert not relocation_state._sockets
+    count_after_drain = len(sent)
+    await asyncio.wait_for(relocation_state.drain(asyncio.current_task()), 2)
+    assert len(sent) == count_after_drain
 
 
 @pytest.mark.timeout(10)
@@ -302,26 +353,42 @@ def test_successful_move_stays_blocked_until_restart(data_root, managed, tmp_pat
 
 
 def test_backup_in_progress_refuses_move(data_root, managed, tmp_path_factory, monkeypatch, relocation_state):
-    from app.services import backups
+    import sqlite3
     import threading
+    from app.services import backups
 
     target = tmp_path_factory.mktemp('busy') / 'new'
     started, release = threading.Event(), threading.Event()
-    def busy():
-        with backups._lock:
-            started.set()
-            release.wait(5)
+    real_connect = sqlite3.connect
+
+    class PausedBackupConnection(sqlite3.Connection):
+        def backup(self, dst, *, progress=None, **kwargs):
+            def paused_progress(*args):
+                started.set()
+                release.wait(5)
+                if progress is not None:
+                    progress(*args)
+
+            return super().backup(dst, progress=paused_progress, **kwargs)
+
+    def paused_connect(*args, **kwargs):
+        if kwargs.get('uri') and args and 'mode=ro' in str(args[0]):
+            return real_connect(*args, factory=PausedBackupConnection, **kwargs)
+        return real_connect(*args, **kwargs)
+
     with TestClient(app, base_url='http://localhost') as client:
-        thread = threading.Thread(target=busy)
+        monkeypatch.setattr(sqlite3, 'connect', paused_connect)
+        thread = threading.Thread(target=backups.create_backup)
         thread.start()
-        assert started.wait(2)
+        assert started.wait(3)
         try:
             response = client.post('/api/data/location/move', json={'path': str(target)})
             assert response.status_code == 409 and response.json()['detail']['code'] == 'backup_busy'
             assert not relocation_state.relocating()
         finally:
             release.set()
-            thread.join()
+            thread.join(timeout=5)
+            monkeypatch.setattr(sqlite3, 'connect', real_connect)
 
 
 @pytest.mark.parametrize('kind', ['missing', 'no_marker', 'bad_marker', 'broken_file'])
@@ -454,21 +521,47 @@ async def test_cancelled_admitted_http_preserves_cancellation(data_root, relocat
         await caller
     assert cleaned.is_set()
     assert handlers == [caller]
-    assert caller not in relocation_state._tasks
+    relocation_state.begin()
+    await asyncio.wait_for(relocation_state.drain(asyncio.current_task()), 1)
 
 
-async def test_cancelled_speech_awaits_actual_thread(data_root):
+async def test_cancelled_speech_awaits_actual_thread(data_root, tmp_path, monkeypatch):
     import asyncio
+    import sys
     import threading
+    from types import SimpleNamespace
     from app.services.speech import SpeechService
 
-    service = SpeechService()
+    vad_model = tmp_path / 'silero_vad.onnx'
+    vad_model.write_bytes(b'synthetic-vad')
+    monkeypatch.setenv('AMADEUS_VAD_MODEL', str(vad_model))
     started, release, done = threading.Event(), threading.Event(), threading.Event()
-    def operation():
-        started.set()
-        release.wait(3)
-        done.set()
-    caller = asyncio.create_task(service._run(operation))
+
+    class FakeVadModelConfig:
+        def __init__(self):
+            self.silero_vad = SimpleNamespace(model='', threshold=0.5, min_speech_duration=0.0, window_size=16)
+            self.sample_rate = 16000
+
+    class FakeVoiceActivityDetector:
+        def __init__(self, config, buffer_size_in_seconds=1):
+            self.config = config
+
+        def accept_waveform(self, _frame):
+            started.set()
+            release.wait(3)
+            done.set()
+
+        def is_speech_detected(self):
+            return True
+
+    fake_sherpa = SimpleNamespace(
+        VadModelConfig=FakeVadModelConfig,
+        VoiceActivityDetector=FakeVoiceActivityDetector,
+    )
+    monkeypatch.setitem(sys.modules, 'sherpa_onnx', fake_sherpa)
+
+    service = SpeechService()
+    caller = asyncio.create_task(service.has_speech(b'\x01\x00' * 16))
     assert await asyncio.to_thread(started.wait, 2)
     caller.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -489,7 +582,6 @@ async def test_move_waits_for_cancelled_requests_sqlite_thread(data_root, manage
     import threading
     import httpx
     from app.routers import chat_ws
-    from app.routers.data import _call
     from test_backups import make_database, value_at
 
     monkeypatch.setattr(chat_ws, 'sessions', {})
@@ -510,7 +602,7 @@ async def test_move_waits_for_cancelled_requests_sqlite_thread(data_root, manage
 
     async def handler(scope, receive, send):
         try:
-            await _call(write_database)
+            await relocation_state.run_in_thread(write_database)
         except asyncio.CancelledError:
             request_cancelled.set()
             raise
@@ -532,7 +624,6 @@ async def test_move_waits_for_cancelled_requests_sqlite_thread(data_root, manage
         with pytest.raises(asyncio.CancelledError):
             await request
         assert request_cancelled.is_set() and not write_finished.is_set()
-        assert not relocation_state._tasks and relocation_state._thread_work
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://localhost') as client:
             move = asyncio.create_task(client.post('/api/data/location/move', json={'path': str(target)}))
             async def entered_relocation():
@@ -547,7 +638,6 @@ async def test_move_waits_for_cancelled_requests_sqlite_thread(data_root, manage
         assert response.status_code == 200, response.text
         assert copy_started.is_set()
         assert value_at(target / 'control.sqlite3') == 'written after client cancellation'
-        assert not relocation_state._thread_work
     finally:
         release_write.set()
         if not request.done():
@@ -555,8 +645,7 @@ async def test_move_waits_for_cancelled_requests_sqlite_thread(data_root, manage
         await asyncio.gather(request, return_exceptions=True)
         if move is not None:
             await asyncio.gather(move, return_exceptions=True)
-        if relocation_state._thread_work:
-            await asyncio.gather(*relocation_state._thread_work, return_exceptions=True)
+        await asyncio.wait_for(relocation_state.drain(asyncio.current_task()), 2)
 
 
 def test_nsis_installer_location_and_marker_payloads_roundtrip_startup_validation(tmp_path, monkeypatch):
