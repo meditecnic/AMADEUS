@@ -300,6 +300,8 @@ def test_chat_ws_v2_and_v1_forward_context_and_support_legacy_two_arg_adapter(ap
     assert ctx0 is not None and ctx1 is not None
     assert ctx0["emotion_tag"] == "embarrassed" and ctx0["user_turn"] == "テスト送信"
     assert "prior_ja" not in ctx0
+    assert ctx1["emotion_tag"] == "embarrassed"
+    assert ctx1["user_turn"] == "テスト送信"
     assert ctx1["prior_ja"] == ["第一文テスト。"]
 
     # 2. Legacy 2-arg mock adapter remains compatible.
