@@ -418,6 +418,7 @@ def _assert_frame_and_whole_memories(
         session.worldline,
         identity_mode=session.identity_mode,
         year=compiled.inputs.local_year,
+        familiarity=compiled.inputs.familiarity,
     )
     expected_principles = (
         pc_module.persona_bible.guidance["interval"]

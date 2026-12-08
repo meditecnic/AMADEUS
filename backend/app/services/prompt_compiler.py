@@ -456,6 +456,7 @@ class PromptCompiler:
             "identity": self._fit(inputs.base_identity, self.BUDGETS["identity"], keep_tail=False),
             "persona": persona_bible.render_prompt(
                 inputs.worldline, identity_mode=mode, year=inputs.local_year,
+                familiarity=inputs.familiarity,
             ) + "\n\n" + address,
             "core": render_core(),
             "episodic": self._render_whole_items(
