@@ -7,7 +7,8 @@ from persona_eval_v2 import quantiles
 
 TRACKS = ("single", "two_step")
 IDENTITIES = ("self", "okabe")
-PROTOCOL_ISSUES = {"bad_delimiters", "control_in_speech", "emo_in_board"}
+# A reply the service did not finish normally (output limit or other stop) is a structure failure.
+PROTOCOL_ISSUES = {"bad_delimiters", "control_in_speech", "emo_in_board", "truncated", "incomplete"}
 SPEECH_ISSUES = {"no_spoken_japanese", "artifact_markup_in_speech", "artifact_in_speech", "control_in_speech"}
 JOINT = ("independent_speech", "clean_speech", "appropriate_board")
 

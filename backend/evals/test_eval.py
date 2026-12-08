@@ -164,7 +164,7 @@ class Tracks(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res["issues"], ["no_spoken_japanese"])
 
         # Negative replay 1: [484] D12 okabe s1 — hallucinated <AMADEUS_SHEET> leaks before marker.
-        # Must fail closed on delimiters without fabricating fake no_spoken_japanese/missing_board.
+        # Fails closed on delimiters; the publisher clears that sheet, so it is a missing board too.
         d12_pseudo = (
             "[EMO:intellectual] 私は甲に賭けるわ。\n\n"
             "<AMADEUS_SHEET>\n"
@@ -173,13 +173,13 @@ class Tracks(unittest.IsolatedAsyncioTestCase):
             f"{SHEET_END}"
         )
         res, _ = await self.track("table", "single", [d12_pseudo], identity="okabe")
-        self.assertEqual(res["issues"], ["bad_delimiters"])
+        self.assertEqual(res["issues"], ["bad_delimiters", "missing_board"])
         self.assertEqual((res["speech"], res["board"], res["tts_input"]), ("", "", ""))
 
         # Negative replay 2: genuinely Chinese speech + genuinely broken delimiter keeps BOTH issues.
         zh_bad = f"[EMO:intellectual] 结论是甲。\n{SHEET_START}\n| 列 |\n{SHEET_END}\n多余尾巴"
         res, _ = await self.track("table", "single", [zh_bad], identity="self")
-        self.assertEqual(set(res["issues"]), {"bad_delimiters", "no_spoken_japanese"})
+        self.assertEqual(set(res["issues"]), {"bad_delimiters", "no_spoken_japanese", "missing_board"})
         self.assertEqual((res["speech"], res["board"]), ("", ""))
 
         # Negative replay 3: [484] D15 self s1 — genuine missing_board when model omits marker.
@@ -500,13 +500,14 @@ class Selection(unittest.TestCase):
                 replayed = asyncio.run(replay_samples())
 
         self.assertEqual([r["issues"] for r in replayed], [
-            ["missing_board"], ["missing_board"], ["missing_board"], ["bad_delimiters"], ["bad_delimiters"],
+            ["missing_board"], ["missing_board"], ["missing_board"],
+            ["bad_delimiters", "missing_board"], ["bad_delimiters", "missing_board"],
         ])
 
         def build_panel(judge_fails, speech_fails):
             rows = [row for row in self.panel() if row["track"] == "single"]
             self_board = [row for row in rows if row["identity"] == "self" and row["kind"] != "chat"]
-            # 5 unjudged non-speech rows (3 missing_board <= 5, 2 bad_delimiters <= 3 -> other gates pass).
+            # 5 unjudged non-speech rows (5 missing_board <= 5, 2 bad_delimiters <= 3 -> other gates pass).
             for row, res in zip(self_board[:5], replayed, strict=True):
                 row.update(status="fail", issues=res["issues"], speech=res["speech"], board=res["board"])
                 row.pop("judgment")
@@ -552,6 +553,128 @@ class Selection(unittest.TestCase):
         self.assertIsNone(zero_self["rate"])
         self.assertEqual((zero_self["total"], zero_self["unjudged_non_speech"], zero_self["total_panel"]), (0, 72, 72))
         self.assertFalse(zero_res["tracks"]["single"]["gate"]["persona"])
+
+
+class SingleTrackGateReplays(unittest.TestCase):
+    """[508] Every broken single-track turn reaches the frozen gates as the user would see it."""
+
+    def setUp(self):
+        self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        env = isolated_environ(run_root=self.temp, candidate=self.temp / "data",
+                               backend_port=18484, frontend_port=18485)
+        self.enterContext(patch.dict(os.environ, env, clear=True))
+
+    @staticmethod
+    def replay(kind, text, complete=None):
+        async def scripted(_messages, _limit, visible):
+            return Completion(text, 10 if visible(text) else None)
+
+        case = {"user": "u", "material": "m", "kind": kind, "rubric": "r"}
+        return asyncio.run(evaluate(case, "single", "p", complete or scripted, identity="self"))
+
+    def streamed(self, kind, text, finish):
+        """Replay through the budgeted client; the scripted service ends with ``finish``."""
+        def handler(_request):
+            payload = {"choices": [{"delta": {"content": text}, "finish_reason": finish}]}
+            return httpx.Response(200, text="data: " + json.dumps(payload) + "\n"
+                                  'data: {"usage":{"prompt_tokens":100,"completion_tokens":20}}\n'
+                                  "data: [DONE]\n")
+
+        rate = {"input": 0.3, "output": 1.2, "cached_input": 0}
+        price = {**rate, "currency": "USD", "schedule": {"peak": rate, "off_peak": rate}}
+        client = DeepSeek("fixture-token", NetworkGuard(), price, Decimal(1), True,
+                          self.temp / f"usage-{finish}.jsonl", "dual")
+        http_client = httpx.Client
+        with patch("transport.httpx.Client", side_effect=lambda **kw:
+                   http_client(transport=httpx.MockTransport(handler), **kw)):
+            return self.replay(kind, text, client.complete)
+
+    @staticmethod
+    def panel():
+        return [row for row in Selection.panel() if row["track"] == "single"]
+
+    @staticmethod
+    def place(row, result):
+        row.update(issues=result["issues"], speech=result["speech"], board=result["board"])
+        if result["issues"]:
+            row.update(status="fail")
+            row.pop("judgment")
+
+    def test_bad_delimiters_still_record_spoken_markup_and_missing_board(self):
+        # Sol P1-1: a Markdown list line in speech, then only two consecutive start markers.
+        broken = (
+            "[EMO:intellectual] 結論から言うと、甲を先に試すのが安全です。\n"
+            "- 次の条件も確認します。\n"
+            f"{SHEET_START}\n{SHEET_START}"
+        )
+        result = self.replay("table", broken)
+        self.assertEqual(set(result["issues"]), {"bad_delimiters", "artifact_markup_in_speech", "missing_board"})
+        self.assertEqual((result["board"], result["tts_input"]), ("", ""))
+
+        # Markers alone are not a chat sheet; real text after a broken marker is.
+        only_markers = self.replay("chat", f"{SPEECH}\n{SHEET_START}\n{SHEET_START}")
+        self.assertEqual(only_markers["issues"], ["bad_delimiters"])
+        with_body = self.replay("chat", f"{SPEECH}\n{SHEET_START}\n{SHEET_START}\n| 列 |")
+        self.assertEqual(with_body["issues"], ["bad_delimiters", "unexpected_board"])
+
+        rows = self.panel()
+        self_board = [row for row in rows if row["identity"] == "self" and row["kind"] != "chat"]
+        self.place(self_board[0], result)
+        for row in self_board[1:6]:
+            self.place(row, {"issues": ["missing_board"], "speech": "条件を確かめます。", "board": ""})
+        for row in [row for row in rows if row["identity"] == "self" and row not in self_board[:6]][:13]:
+            row["judgment"]["checks"]["persona"] = False
+            row["status"] = "fail"
+        gated = selection(rows)
+        single = gated["tracks"]["single"]
+        self.assertEqual(single["missing_board"]["count"], 6)
+        self.assertEqual((single["persona_by_identity"]["self"]["count"],
+                          single["persona_by_identity"]["self"]["total"]), (14, 67))
+        self.assertFalse(single["gate"]["missing_board"])
+        self.assertFalse(single["gate"]["persona"])
+        self.assertEqual((gated["selected"], gated["reason"]), (None, "single_track_failed_gate"))
+
+    def test_partial_marker_on_any_line_is_caught_like_the_stream(self):
+        # Sol P1-2: the stream stops at a standalone partial marker that is not the last line.
+        chat_sheet = "[EMO:neutral] まず条件を確かめます。\n[[AMADEUS_SHEE\n建议先休息。"
+        self.assertEqual(speech_prefix(chat_sheet), "まず条件を確かめます。")
+        result = self.replay("chat", chat_sheet)
+        self.assertEqual(result["issues"], ["bad_delimiters", "unexpected_board"])
+        self.assertNotIn("[[AMADEUS_SHEE", result["tts_input"])
+        self.assertNotIn("建议先休息", result["tts_input"])
+        self.assertFalse(split_single(chat_sheet)[2])
+        self.assertFalse(split_two_step_speech(f"{SPEECH}\n[[NEED_SHE\n続けます。")[2])
+
+        no_body = self.replay("chat", "[EMO:neutral] まず条件を確かめます。\n[[AMADEUS_SHEE\n[[AMADEUS_SHEET]]")
+        self.assertEqual(no_body["issues"], ["bad_delimiters"])
+        board = self.replay("table", "[EMO:neutral] まず条件を確かめます。\n[[AMADEUS_SHEE\n| 温度 |")
+        self.assertEqual(board["issues"], ["bad_delimiters", "missing_board"])
+        self.assertEqual(board["tts_input"], "")
+
+        rows = self.panel()
+        for row in [row for row in rows if row["kind"] == "chat"][:3]:
+            self.place(row, result)
+        gated = selection(rows)
+        self.assertEqual(gated["tracks"]["single"]["unexpected_board"]["count"], 3)
+        self.assertFalse(gated["tracks"]["single"]["gate"]["unexpected_board"])
+        self.assertEqual((gated["selected"], gated["reason"]), (None, "single_track_failed_gate"))
+
+    def test_unfinished_stream_counts_as_structure_failure(self):
+        # Sol P1-3: the service stops at the output limit (or for another reason) inside the table.
+        cut = f"[EMO:intellectual] 温度の条件を先に揃えましょう。\n{SHEET_START}\n| 温度 |"
+        for finish, issue in (("length", "truncated"), ("content_filter", "incomplete")):
+            with self.subTest(finish=finish):
+                result = self.streamed("table", cut, finish)
+                self.assertIn(issue, result["issues"])
+                rows = self.panel()
+                for row in [row for row in rows if row["kind"] != "chat"][:4]:
+                    self.place(row, result)
+                gated = selection(rows)
+                self.assertEqual(gated["tracks"]["single"]["protocol"]["count"], 4)
+                self.assertFalse(gated["tracks"]["single"]["gate"]["protocol"])
+                self.assertEqual((gated["selected"], gated["reason"]), (None, "single_track_failed_gate"))
+        finished = self.streamed("table", cut, "stop")
+        self.assertEqual(finished["issues"], [])
 
 
 class BaselineContract(unittest.TestCase):

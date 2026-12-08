@@ -135,15 +135,14 @@ def _control_cut_index(line):
     return earliest
 
 
+def _control_line(line):
+    """Where speech_prefix() would stop on this line; trailing spaces do not hide a partial marker."""
+    return _control_cut_index(line.rstrip())
+
+
 def contains_control(text):
-    if PSEUDO_SHEET_TAG.search(text):
-        return True
-    tail = text.rstrip().rpartition("\n")[-1].lstrip()
-    if any(marker in text or (tail.startswith("[[") and marker.startswith(tail)) for marker in CONTROLS):
-        return True
-    # Catch inline trailing partial markers such as "気づけたんだから。[[AMADE".
-    last_line = text.rstrip().rpartition("\n")[-1]
-    return _control_cut_index(last_line) is not None
+    """Any line with a full, pseudo or partial marker, standalone or inline, like the stream check."""
+    return any(_control_line(line) is not None for line in text.replace("\r\n", "\n").split("\n"))
 
 
 def speech_prefix(text):
@@ -207,25 +206,37 @@ def split_two_step_speech(text):
     return speech, True, True
 
 
-def _raw_speech_before_control(text):
-    """Best-effort pre-delimiter speech slice for non-cascading language diagnostics."""
-    normalized = text.replace("\r\n", "\n")
-    earliest = len(normalized)
-    for marker in (*CONTROLS, *PSEUDO_CONTROLS):
-        idx = normalized.upper().find(marker.upper()) if marker.startswith("<") else normalized.find(marker)
-        if 0 <= idx < earliest:
-            earliest = idx
-    return normalized[:earliest].strip()
+def _split_at_control(text):
+    """Split a broken output where the stream stops: recognizable speech, then everything after."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    for index, line in enumerate(lines):
+        cut = _control_line(line)
+        if cut is not None:
+            return "\n".join([*lines[:index], line[:cut]]), "\n".join([line[cut:], *lines[index + 1:]])
+    return "\n".join(lines), ""
 
 
-def _raw_board_after_control(text, *, single):
-    """Best-effort post-delimiter board slice so bad_delimiters does not fabricate missing_board."""
-    normalized = text.replace("\r\n", "\n")
-    marker = SHEET_START if single else NEED_SHEET
-    if marker not in normalized:
-        return ""
-    _, _, after = normalized.partition(marker)
-    return after.replace(SHEET_END, "").strip()
+def _sheet_body(text):
+    """Sheet text after a broken delimiter, without markers or lines holding only a partial marker."""
+    kept = []
+    for line in PSEUDO_SHEET_TAG.sub("", text).split("\n"):
+        for marker in CONTROLS:
+            line = line.replace(marker, "")
+        line = line.strip()
+        if line and _control_line(line) != 0:
+            kept.append(line)
+    return "\n".join(kept)
+
+
+def _speech_issues(speech):
+    issues = []
+    if not KANA.search(speech):
+        issues.append("no_spoken_japanese")
+    if SPOKEN_MARKUP.search(speech):
+        issues.append("artifact_markup_in_speech")
+    if re.search(r"\[EMO[:=]", speech, re.IGNORECASE) or contains_control(speech):
+        issues.append("control_in_speech")
+    return issues
 
 
 def user_with_material(case):
@@ -273,19 +284,18 @@ async def evaluate(case, track, persona, complete, *, identity=None, tail=""):
     chat = case["kind"] == "chat"
     if not valid:
         issues.append("bad_delimiters")
-        raw_speech = speech_raw or _raw_speech_before_control(first.text)
-        raw_board = board or (raw[1] if len(raw) > 1 else _raw_board_after_control(first.text, single=single))
-        if not KANA.search(strip_emotion_tags(raw_speech).strip()):
-            issues.append("no_spoken_japanese")
-        if bool(raw_board.strip()) == chat:
-            issues.append("unexpected_board" if chat else "missing_board")
+        if speech_raw:  # two-step speech was valid; only its second-step sheet broke
+            spoken, after = speech_raw, raw[1] if len(raw) > 1 else ""
+        else:
+            spoken, after = _split_at_control(first.text)
+        issues += _speech_issues(strip_emotion_tags(spoken).strip())
+        # The publisher clears a sheet whose delimiters failed, so a board task shows no sheet.
+        if not chat:
+            issues.append("missing_board")
+        elif _sheet_body(after):
+            issues.append("unexpected_board")
     else:
-        if not KANA.search(speech):
-            issues.append("no_spoken_japanese")
-        if SPOKEN_MARKUP.search(speech):
-            issues.append("artifact_markup_in_speech")
-        if re.search(r"\[EMO[:=]", speech, re.IGNORECASE) or contains_control(speech):
-            issues.append("control_in_speech")
+        issues += _speech_issues(speech)
         if board.strip() and board.strip() in speech:
             issues.append("artifact_in_speech")
         if EMO_TAG.search(board):
@@ -332,6 +342,7 @@ def contract_self_check():
         one_way.replace("| 列 |", ""),
         f"{body}\n<AMADEUS_SHEET>\n{SHEET_START}\n| 列 |",
         f"{body}\n{SHEET_START} | 列 |",
+        f"{body}\n[[AMADEUS_SHEE\n| 列 |",
     ):
         if split_single(invalid)[2]:
             raise RuntimeError("single format accepted malformed text")
