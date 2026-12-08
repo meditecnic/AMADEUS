@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -355,39 +356,131 @@ def test_v2_voice_stop_mid_turn_keeps_segment_text_and_suppresses_audio(app_clie
 
 
 @pytest.mark.timeout(10)
-def test_v2_emits_first_segment_before_model_stream_finishes(app_client, monkeypatch):
-    release_second = threading.Event()
+def test_v2_emits_first_segment_before_model_stream_finishes(
+    isolated_provider_credentials, tmp_path, monkeypatch,
+):
+    from app.db import init_db, reset_initialization_cache
+    from app.main import app
 
-    class _TwoStageProvider:
-        async def get_chat_stream(self, *args, **kwargs):
-            yield {"content": "[EMO:neutral] 一文目。", "tool_calls": None}
-            await asyncio.to_thread(release_second.wait, 5.0)
-            yield {"content": "二文目。", "tool_calls": None}
+    monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    reset_initialization_cache()
 
-        async def translate_to_zh(self, text, api_key=None, **kwargs):
-            return f"译:{text}"
+    async def _run() -> None:
+        await init_db()
+        release_second = asyncio.Event()
+        second_yielded = asyncio.Event()
 
-        async def compress_history(self, history, api_key=None, old_summary="", **kwargs):
-            return ""
+        class _TwoStageProvider:
+            async def get_chat_stream(self, *args, **kwargs):
+                yield {"content": "[EMO:neutral] 一文目。", "tool_calls": None}
+                # Gate has no timeout fallback: it is released ONLY after segment.ready(0)
+                # is observed on the wire (or during finally teardown after failure).
+                await release_second.wait()
+                second_yielded.set()
+                yield {"content": "二文目。", "tool_calls": None}
 
-    monkeypatch.setattr(chat_ws, "deepseek_service", _TwoStageProvider())
-    monkeypatch.setattr(chat_ws, "tts_manager", _ScriptedTTS())
-    try:
-        with app_client.websocket_connect(f"/ws/chat?session_id=v2-inc-{uuid4()}") as ws:
-            ws.send_json({"type": "auth", "client": "desktop", "protocol_version": 2, "enable_tts": False})
-            assert ws.receive_json()["type"] == "session.ready"
-            ws.send_json({"type": "chat.send", "content": "Stream"})
-            before_release = []
+            async def translate_to_zh(self, text, api_key=None, **kwargs):
+                return f"译:{text}"
+
+            async def compress_history(self, history, api_key=None, old_summary="", **kwargs):
+                return ""
+
+        monkeypatch.setattr(chat_ws, "deepseek_service", _TwoStageProvider())
+        monkeypatch.setattr(chat_ws, "tts_manager", _ScriptedTTS())
+
+        session_id = f"v2-inc-{uuid4()}"
+        ws_scope = {
+            "type": "websocket",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "scheme": "ws",
+            "path": "/ws/chat",
+            "raw_path": b"/ws/chat",
+            "query_string": f"session_id={session_id}".encode("utf-8"),
+            "root_path": "",
+            "headers": [
+                (b"host", b"localhost"),
+                (b"origin", b"http://localhost:1420"),
+            ],
+            "client": ("127.0.0.1", 50165),
+            "server": ("localhost", 80),
+            "subprotocols": [],
+        }
+        inbound: asyncio.Queue[dict] = asyncio.Queue()
+        outbound: asyncio.Queue[dict] = asyncio.Queue()
+
+        async def receive() -> dict:
+            return await inbound.get()
+
+        async def send(message: dict) -> None:
+            if message.get("type") == "websocket.send" and message.get("text"):
+                await outbound.put(json.loads(message["text"]))
+
+        async def send_frame(payload: dict) -> None:
+            await inbound.put({"type": "websocket.receive", "text": json.dumps(payload)})
+
+        async def recv_until_deadline(deadline: float) -> dict:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                raise asyncio.TimeoutError
+            return await asyncio.wait_for(outbound.get(), timeout=remaining)
+
+        await inbound.put({"type": "websocket.connect"})
+        ws_task = asyncio.create_task(app(ws_scope, receive, send))
+        try:
+            await send_frame({"type": "auth", "client": "desktop", "protocol_version": 2, "enable_tts": False})
+            ready = await recv_until_deadline(asyncio.get_running_loop().time() + 3.0)
+            assert ready["type"] == "session.ready"
+
+            await send_frame({"type": "chat.send", "content": "Stream"})
+            before_release: list[dict] = []
+            first_deadline = asyncio.get_running_loop().time() + 2.5
             while True:
-                frame = ws.receive_json()
+                try:
+                    frame = await recv_until_deadline(first_deadline)
+                except asyncio.TimeoutError:
+                    pytest.fail(
+                        "first segment.ready was not emitted before model stream finished; "
+                        f"frames seen={[f.get('type') for f in before_release]}"
+                    )
                 before_release.append(frame)
                 if frame.get("type") == "segment.ready":
                     break
+
             assert before_release[-1]["segment_id"] == 0
+            assert not second_yielded.is_set()
             assert not any(f.get("type") == "turn.completed" for f in before_release)
 
+            # Release the second half of the stream only after observing segment 0.
             release_second.set()
-            after_release = _drain_v2(ws)
+            after_release: list[dict] = []
+            finish_deadline = asyncio.get_running_loop().time() + 3.0
+            while True:
+                try:
+                    frame = await recv_until_deadline(finish_deadline)
+                except asyncio.TimeoutError:
+                    pytest.fail(
+                        "turn did not complete after releasing second stream chunk; "
+                        f"frames seen={[f.get('type') for f in after_release]}"
+                    )
+                after_release.append(frame)
+                if frame.get("type") in {"turn.completed", "turn.cancelled", "error"}:
+                    break
+
+            assert after_release[-1]["type"] == "turn.completed"
+            assert second_yielded.is_set()
             assert [f["segment_id"] for f in after_release if f.get("type") == "segment.ready"] == [1]
+        finally:
+            release_second.set()
+            await inbound.put({"type": "websocket.disconnect", "code": 1000})
+            try:
+                await asyncio.wait_for(ws_task, timeout=2.0)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                ws_task.cancel()
+                await asyncio.gather(ws_task, return_exceptions=True)
+
+    try:
+        asyncio.run(_run())
     finally:
-        release_second.set()
+        reset_initialization_cache()
