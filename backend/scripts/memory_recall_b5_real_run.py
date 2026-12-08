@@ -986,7 +986,7 @@ async def product_turn(plan: dict, entry: dict, directory: Path) -> dict:
             elif turn.web_results:
                 second_history = build_v11_web_evidence_context(history, list(extra_web))
             else:
-                second_history = build_tool_result_context(history, [])
+                second_history = build_tool_result_context(history)
             capture.phase = "tool_answer"
             answer, _, _, _ = await clean(active_history=second_history,
                 memory_summary="", session=session, tools=None, tool_choice=None, provider_snapshot=provider,
