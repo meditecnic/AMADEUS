@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from itertools import groupby
 from typing import Any
 
-from app.db import get_db
+from app.db import checkpoint_erased, get_db
 
 
 async def sources_erased(db: Any, *, session_id: str, identity_mode: str,
@@ -430,6 +430,8 @@ async def _finish_erasure(request: dict, worldline: str) -> dict[str, int]:
         await db.commit()
     finally:
         await db.close()
+    # Delete, forget and truncate (edit-and-resend, rollback) all end here.
+    await checkpoint_erased(worldline, 'history', 'memory')
     return counts
 
 
