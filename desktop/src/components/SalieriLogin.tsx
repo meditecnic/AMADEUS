@@ -9,7 +9,6 @@ import { prewarmWorkstation } from '../workstation/prewarm';
 import { Blueprint, type BlueprintHandle } from './login/Blueprint';
 import { BetaScope } from './login/BetaScope';
 import { Wordmark, type WordmarkHandle } from './login/Wordmark';
-import { DIVERGENCE } from '../workstation/Nixie';
 import { KeyGlyph, Plate, PressFilter, Ruler } from './drafting/parts';
 
 /**
@@ -69,6 +68,8 @@ function Peek({ open }: { open: boolean }) {
       <path className="lash" d="M8 12.1l-1.1 2.3M13 13v2.6M18 12.1l1.1 2.3" />
       <circle className="iris" cx="13" cy="9" r="3.9" />
       <circle className="pupil" cx="13" cy="9" r="1.7" />
+      {/* β only (CSS): the open iris read as a reticle */}
+      <path className="ret" d="M13 2.9v1.7M13 13.4v1.7M6.9 9h1.7M17.4 9h1.7" />
     </svg>
   );
 }
@@ -541,21 +542,17 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({ onLoginSuccess, onEn
         <div ref={backdropInRef} className="sl-backdrop-in">
         {beta ? (
           <>
-            <div className="sl-texture is-metal" aria-hidden="true" />
+            <div className="sl-texture is-wall" aria-hidden="true" />
+            <BetaScope ref={plateRef} reduced={reduced} busy={busy} admitted={admitted} />
+            {verse}
             <div className="sl-vignette" aria-hidden="true" />
-            <div className="sl-scope">
-              <BetaScope ref={plateRef} reduced={reduced} busy={busy} />
-              {/* the worldline the terminal opens on */}
-              <p className="sl-read" aria-hidden="true">{DIVERGENCE.beta}</p>
-              {verse}
-            </div>
           </>
         ) : (
           <>
             <div className="sl-grid" aria-hidden="true" />
             <div className="sl-texture has-image" aria-hidden="true" />
             <div className="sl-sheen" aria-hidden="true" />
-            <div className="sl-plate"><Blueprint ref={plateRef} reduced={reduced} busy={busy} divergence={DIVERGENCE.steins_gate} /></div>
+            <div className="sl-plate"><Blueprint ref={plateRef} reduced={reduced} busy={busy} /></div>
             {/* the drawing's border, its zones ticked off without letters or numbers */}
             <div className="sl-frame" aria-hidden="true">
               {(['top', 'bottom'] as const).map((side) => <div key={side} className={`zones ${side}`}>{Array.from({ length: 8 }, (_, n) => <span key={n} />)}</div>)}

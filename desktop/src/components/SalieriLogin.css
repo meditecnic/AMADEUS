@@ -1,15 +1,16 @@
 /* Salieri login — a drafting sheet ([480] direction B).
  * Steins;Gate (.wl-sg): black paper ruled in a fine grid, a satellite, a drive train and a protractor drawn on it,
  * open to the edges, and a pen that drafts the AMADEUS wordmark at the centre: construction lines, outline, then ink.
- * β (.wl-beta): a terminal's glass sunk into a dark metal case behind an amber double rule; the wordmark and the form
- * in the middle of the glass, columns of ones and zeros with light running down its sides. No captions on either:
- * the figures speak for themselves.
+ * β (.wl-beta): a specimen sheet on a damp teal wall, open to the edges as well: a faint drawing of old instruments,
+ * amber butterflies and equations about the word and the form, and ones and zeros raining over all of it
+ * (login/BetaScope). No captions on either: the figures speak for themselves.
  * After the password is accepted the same pen crosses the whole sheet, the workstation is drafted in behind it, and the
  * wordmark docks onto the header's. Reduced motion: the finished sheet, still, and a short fade on success.
  */
 
 .sl-root {
   --ink: #f1f0eb;
+  --wm-fill: #fdfcfa;
   --ink-2: rgba(241, 240, 235, .66);
   --ink-3: rgba(241, 240, 235, .38);
   --line: rgba(241, 240, 235, .13);
@@ -20,8 +21,12 @@
   --err: #ff6b5e;
   --err-ink: #ff9a90;
   --rose: #e7a4b2;
-  --fr-r: rgba(255, 46, 96, .62);
-  --fr-b: rgba(70, 150, 255, .56);
+  /* The wordmark's white splits at its edges, red up and to the right, blue down and to the left. The filter works
+     in the wordmark's own units (a glyph is 1000 to the em), so the split grows with the word: under a pixel each
+     way on a typical window, a tint at the edge rather than a second outline. */
+  --fr-r: rgba(255, 56, 88, .8);
+  --fr-b: rgba(74, 122, 255, .8);
+  --fx: 7.5px;
   --serif: 'EB Garamond', 'Garamond', Georgia, 'Noto Serif SC', serif;
   --mono: var(--font-mono, 'IBM Plex Mono', ui-monospace, monospace);
   --ease-out: cubic-bezier(.2, .8, .2, 1);
@@ -94,7 +99,6 @@
 .bp-plate .bp-probe .face { fill: url(#bp-mesh); stroke: none; }
 .bp-plate .bp-probe .shade { fill: url(#bp-hatch); stroke: none; }
 .bp-plate .bp-probe .glint { fill: url(#bp-glint); stroke: none; mix-blend-mode: screen; }
-.bp-plate .cap.val { font-family: var(--serif); font-size: 30px; letter-spacing: .12em; fill: rgba(241, 240, 235, .42); }
 .bp-drift { transform-box: view-box; animation: bp-drift 14s ease-in-out infinite alternate; }
 @keyframes bp-drift { 0% { transform: translate(-3px, 2px) rotate(-.5deg); } 50% { transform: translate(2px, -4px) rotate(.2deg); } 100% { transform: translate(4px, 1px) rotate(.6deg); } }
 
@@ -186,9 +190,9 @@
 .wm-guides .g-base { opacity: .1; }
 .wm-guides .g-cap { opacity: .06; }
 .wm-guides .g-side { opacity: 0; }
-.wm-ink { filter: drop-shadow(-1.3px 0 0 var(--fr-r)) drop-shadow(1.3px 0 0 var(--fr-b)); }
+.wm-ink { filter: drop-shadow(var(--fx) calc(var(--fx) * -1) 0 var(--fr-r)) drop-shadow(calc(var(--fx) * -1) var(--fx) 0 var(--fr-b)); }
 .wm-glyph .o { fill: none; stroke: var(--ink); stroke-width: 1.3px; vector-effect: non-scaling-stroke; opacity: 0; }
-.wm-glyph .f { fill: var(--ink); }
+.wm-glyph .f { fill: var(--wm-fill, var(--ink)); }
 .wm-tag { font-family: 'Noto Serif JP', var(--serif); font-weight: 400; font-size: 150px; letter-spacing: 34px; fill: var(--rose); opacity: .92; }
 .wm-pen { opacity: 0; }
 .wm-pen line { stroke: var(--ink); stroke-width: 1.2; }
@@ -203,7 +207,7 @@
 .wm.is-intro .wm-glyph .f { animation: wm-fill .42s ease calc(var(--t) + .38s) both; }
 .wm.is-intro .wm-pen { animation: wm-pen var(--pen-dur) linear var(--pen-start) both; }
 .wm.is-intro .wm-tag { animation: wm-tag .7s var(--ease-out) 1.6s both; }
-.wm.is-intro .wm-ink { animation: wm-fringe 1.6s ease .4s both; }
+.wm.is-intro .wm-ink { animation: wm-fringe 1s ease 1.8s both; }
 @keyframes wm-guide { from { transform: scaleX(0); opacity: .75; } to { transform: scaleX(1); opacity: .75; } }
 @keyframes wm-guide-rest { from { opacity: .75; } to { opacity: .1; } }
 @keyframes wm-guide-rest-cap { from { opacity: .75; } to { opacity: .06; } }
@@ -212,7 +216,8 @@
 @keyframes wm-fill { from { opacity: 0; } to { opacity: 1; } }
 @keyframes wm-pen { 0% { opacity: 0; transform: translateX(var(--pen-from)); } 5% { opacity: 1; } 92% { opacity: 1; } 100% { opacity: 0; transform: translateX(var(--pen-to)); } }
 @keyframes wm-tag { from { opacity: 0; transform: translateX(-60px); } }
-@keyframes wm-fringe { from { filter: drop-shadow(-4px 0 0 var(--fr-r)) drop-shadow(4px 0 0 var(--fr-b)); } }
+/* drafted in plain white; the split comes in last, once the ink is down */
+@keyframes wm-fringe { from { filter: drop-shadow(0 0 0 transparent) drop-shadow(0 0 0 transparent); } }
 
 /* Checking: the pen scans the word. Refused: the ink jumps its registration. Accepted: one bright pulse. */
 .wm.is-busy .wm-pen { animation: wm-scan .8s cubic-bezier(.5, 0, .5, 1) infinite alternate; }
@@ -331,6 +336,7 @@
 .sl-peek-eye .lash { transition: opacity .14s ease .06s; }
 .sl-peek-eye :is(.iris, .pupil) { transform-origin: 13px 9px; transform: scaleY(0); opacity: 0; transition: transform .2s cubic-bezier(.5, 0, .3, 1), opacity .12s ease; }
 .sl-peek-eye .pupil { fill: currentColor; stroke: none; }
+.sl-peek-eye .ret { display: none; }
 .sl-peek.is-open .sl-peek-eye .lash { opacity: 0; transition-delay: 0s; }
 .sl-peek.is-open .sl-peek-eye :is(.iris, .pupil) { transform: none; opacity: 1; transition-delay: .08s; }
 .sl-row.is-error .sl-peek.is-open { color: var(--err); }
@@ -353,6 +359,7 @@
 .sl-go .disc { fill: var(--ink); opacity: 0; transform-origin: 32px 32px; transform: scale(.6); transition: opacity .2s ease, transform .3s var(--ease-out); }
 .sl-go .arrow { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-linecap: square; transition: transform .25s var(--ease-out), stroke .2s ease; }
 .sl-go .check { fill: none; stroke: var(--blade-ink); stroke-width: 2; stroke-dasharray: 1; stroke-dashoffset: 1; }
+.sl-go .nodes { display: none; }
 .sl-go:not(:disabled):hover .ticks { transform: rotate(15deg); stroke: var(--ink-2); }
 .sl-go:not(:disabled):hover .ring { stroke: var(--ink); }
 .sl-go:not(:disabled):hover .arrow { transform: translateX(2px); }
@@ -470,7 +477,7 @@
   .sl-verse { display: none; }
 }
 
-/* ---------- β: a terminal's glass in a dark metal case ([480] direction B, recomposed after U 12-08) ---------- */
+/* ---------- β: a specimen sheet on a damp teal wall (U 12-08, from U's two boards) ---------- */
 .sl-root.wl-beta {
   --ink: #f6e0c4;
   --ink-2: rgba(246, 214, 178, .7);
@@ -480,49 +487,54 @@
   --blade: #eda865;
   --blade-ink: #170d05;
   --rose: #ffb47c;
-  --fr-r: rgba(255, 120, 40, .45);
-  --fr-b: rgba(255, 214, 160, .35);
+  /* the word's misconvergence, orange up and teal down, a little wider than the Steins;Gate white's */
+  --fr-r: rgba(255, 104, 36, .92);
+  --fr-b: rgba(64, 214, 206, .62);
+  --fx: 11px;
   --amber: #ffcf96;
-  /* the viewport's inset from the window; the word and the form a little smaller than on the open sheet */
-  --sx: clamp(28px, 4.2vw, 80px);
-  --sy: clamp(26px, 6.4vh, 72px);
+  /* the word a little smaller than on the Steins;Gate sheet, the fields longer (U 12-08: they were cramped) */
   --ww: clamp(420px, min(40vw, 70vh), 860px);
-  --field: clamp(290px, calc(var(--ww) * .46), 430px);
+  --field: clamp(350px, calc(var(--ww) * .72), 580px);
 }
-.wl-beta .sl-backdrop { background: rgb(5 8 9 / .996); }
-/* the case: the β workstation's dark metal, lit softly from above */
-.sl-texture.is-metal {
-  opacity: 1; mix-blend-mode: normal;
-  background:
-    radial-gradient(ellipse 90% 60% at 50% -12%, rgba(255, 236, 210, .075), transparent 62%),
-    linear-gradient(rgba(6, 8, 9, .46), rgba(6, 8, 9, .7)),
-    url('/assets/sheet/grain.webp') 0 0 / 1024px 1024px,
-    url('/assets/sheet/beta-metal.webp') center / cover;
-  background-blend-mode: normal, normal, overlay, normal;
+.wl-beta .sl-backdrop { background: rgb(5 7 7 / .996); }
+/* The wall: the repository's generated plaster (beta-wall.webp), the same wall as the β workbench's and set to the
+   same muted slate as it shows there, a little darker (U 12-08), so that entering the workbench is no drop; its
+   grain on top; then banks of smoke over it, drawn here from noise. All of it still. */
+.sl-texture.is-wall {
+  opacity: .58; mix-blend-mode: normal;
+  background-image: url('/assets/sheet/grain.webp'), linear-gradient(rgb(36, 54, 48), rgb(36, 54, 48)), url('/assets/sheet/beta-wall.webp');
+  background-size: 1024px 1024px, cover, cover; background-position: 0 0, center, center; background-repeat: repeat, no-repeat, no-repeat;
+  background-blend-mode: overlay, color, normal;
 }
-.wl-beta .sl-vignette { background: radial-gradient(ellipse 85% 80% at 50% 50%, transparent 45%, rgba(0, 0, 0, .55) 100%); }
-.sl-scope { position: absolute; inset: var(--sy) var(--sx); }
+.sl-texture.is-wall::after {
+  content: ''; position: absolute; inset: 0; mix-blend-mode: screen; opacity: .2;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='900' height='900'%3E%3Cfilter id='d' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.0042' numOctaves='5' seed='29' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5  0 0 0 0 .62  0 0 0 0 .58  0 0 0 2.2 -1.02'/%3E%3C/filter%3E%3Crect width='900' height='900' filter='url(%23d)'/%3E%3C/svg%3E");
+  background-size: 1500px 1500px; background-position: 30% 40%;
+}
+.wl-beta .sl-vignette { background: radial-gradient(ellipse 82% 78% at 50% 48%, transparent 34%, rgba(1, 2, 2, .74) 100%); }
+.wl-beta .sl-verse { color: rgba(240, 190, 140, .34); border-right-color: rgba(233, 150, 80, .2); }
+.wl-beta .sl-verse p:first-child { color: rgba(255, 206, 156, .56); }
+.wl-beta .sl-verse p::after { background: rgba(233, 150, 80, .36); }
 
-/* the worldline's figure, lower left in the frame; the verse sits opposite it, lower right */
-.sl-read {
-  position: absolute; left: clamp(22px, 2.4vw, 40px); bottom: clamp(18px, 2.8vh, 32px); margin: 0;
-  font-family: var(--serif); font-size: clamp(18px, 1.35vw, 25px); letter-spacing: .16em; line-height: 1;
-  color: rgba(255, 196, 140, .62); text-shadow: 0 0 10px rgba(255, 150, 70, .45);
-  font-variant-numeric: lining-nums tabular-nums;
-}
-.wl-beta .sl-verse { right: clamp(22px, 2.4vw, 40px); bottom: clamp(18px, 2.8vh, 32px); color: rgba(240, 190, 140, .3); }
-.wl-beta .sl-verse p:first-child { color: rgba(255, 206, 156, .5); }
-
-/* the wordmark and the form, in the middle of the screen */
-.wl-beta .sl-center { inset: var(--sy) var(--sx); padding-bottom: 1vh; }
-/* The pen drafts the word inside the frame: no construction lines across the wall, and its stroke (while drafting or
-   checking) stays on the screen. Clipping ends once the entrance starts, so the word can fly to the header. */
+/* The pen drafts the word without construction lines across the sheet. */
 .wl-beta .wm-guides { display: none; }
-.sl-root.wl-beta:not(.exiting) .sl-center { clip-path: inset(0); }
 .wl-beta .wm-glyph .f { fill: #f8e3c7; }
-.wl-beta .wm-ink { filter: drop-shadow(0 0 1px rgba(255, 170, 90, .6)) drop-shadow(0 0 10px rgba(255, 150, 70, .26)); }
-.wl-beta .wm.is-intro .wm-ink { animation-name: wm-warm; }
-@keyframes wm-warm { from { filter: drop-shadow(0 0 4px rgba(255, 190, 120, .9)) drop-shadow(0 0 26px rgba(255, 140, 60, .6)); } }
+.wl-beta .wm-ink {
+  filter: drop-shadow(var(--fx) calc(var(--fx) * -.6) 0 var(--fr-r)) drop-shadow(calc(var(--fx) * -1) calc(var(--fx) * .6) 0 var(--fr-b))
+    drop-shadow(0 0 110px rgba(255, 150, 70, .3));
+}
+.wl-beta .wm.is-intro .wm-ink { animation: wm-warm 1.6s ease .4s both; }
+@keyframes wm-warm {
+  from { filter: drop-shadow(calc(var(--fx) * 5) 0 0 var(--fr-r)) drop-shadow(calc(var(--fx) * -5) 0 0 var(--fr-b)) drop-shadow(0 0 260px rgba(255, 140, 60, .6)); }
+}
+/* a raster runs through the letters, the one trace of the old terminal */
+.wl-beta .sl-word { position: relative; }
+.wl-beta .sl-word::after {
+  content: ''; position: absolute; inset: -6% -1%; pointer-events: none;
+  background: repeating-linear-gradient(180deg, rgba(3, 4, 5, .15) 0 1px, transparent 1px 3px);
+  mix-blend-mode: multiply;
+}
+.sl-root.wl-beta.exiting .sl-word::after { opacity: 0; transition: opacity .2s ease; }
 .wl-beta .wm.is-flying .wm-ink { filter: none; }
 .wl-beta .wm-tag { fill: rgba(255, 186, 128, .86); }
 
@@ -532,51 +544,112 @@
 .wl-beta .sl-dim i:first-child::after { left: -4px; }
 .wl-beta .sl-dim i:last-child::after { right: -4px; }
 
-/* labels in the screen's amber, the field a recessed slot ruled with a double amber line */
-.wl-beta .sl-label { color: #f2b67a; text-shadow: 0 0 9px rgba(240, 140, 60, .45); }
-.wl-beta .sl-label.is-on { color: var(--blade-ink); text-shadow: none; }
-.wl-beta .sl-label.is-on span { text-shadow: none; }
-.wl-beta .lp-ghost { stroke: rgba(233, 150, 80, .22); }
-.wl-beta .lp-reg { display: none; }
+/* The form in the wordmark's light too (U 12-08): labels in a small mono, split orange and teal at the edges like the
+   word; focused, the nameplate lights as a translucent tab with a raster instead of inking solid. The fields are
+   half frames, longer than on the Steins;Gate sheet: a rule along the foot and two short sides fading upwards, open
+   at the top, over a smoked fill; focused, the frame lights and a sweep of light crosses the field once. */
+.wl-beta .sl-label {
+  padding: 10px 14px 9px 18px; margin-right: 20px;
+  font-family: var(--mono); font-weight: 500; font-size: clamp(15px, 1.05vw, 18.5px); letter-spacing: .26em;
+  color: rgba(240, 198, 152, .74);
+  text-shadow: 1px 0 rgba(255, 104, 36, .42), -1px 0 rgba(64, 214, 206, .34);
+  --pl: rgba(255, 184, 112, .9);
+}
+.wl-beta .sl-label.is-on { color: #ffe8c8; transition: color .14s ease .12s; }
+.wl-beta .sl-label.is-on span { text-shadow: 1px 0 rgba(255, 104, 36, .62), -1px 0 rgba(64, 214, 206, .5), 0 0 10px rgba(255, 160, 80, .55); transition-delay: .12s; }
+.wl-beta .sl-label::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .18s ease;
+  clip-path: polygon(9px 0, 100% 0, 100% 100%, 0 100%, 0 9px);
+  background: repeating-linear-gradient(180deg, rgba(255, 196, 130, .2) 0 1px, transparent 1px 3px);
+}
+.wl-beta .sl-label.is-on::before { opacity: 1; transition-delay: .14s; }
+.wl-beta .lp-ghost { stroke: rgba(233, 150, 80, .2); }
+.wl-beta .lp-fill { fill: rgba(255, 170, 92, .1); }
+.wl-beta .lp-inner { stroke: rgba(255, 206, 150, .22); }
+.wl-beta .lp-reg.r { fill: rgba(255, 104, 36, .2); }
+.wl-beta .lp-reg.b { fill: rgba(64, 214, 206, .16); }
+.wl-beta .sl-row.is-error .lp-fill { fill: rgba(255, 107, 94, .16); }
+
 .wl-beta .sl-slot {
-  background: linear-gradient(180deg, rgba(0, 0, 0, .66), rgba(10, 14, 14, .52));
-  border: 1px solid rgba(233, 150, 80, .36);
-  box-shadow: inset 0 0 0 3px rgba(5, 8, 9, .92), inset 0 0 0 4px rgba(233, 150, 80, .13), inset 0 10px 18px rgba(0, 0, 0, .55);
+  --br: rgba(240, 172, 108, .62);
+  height: clamp(48px, 5.8vh, 58px);
+  border: 0;
+  /* a half frame: the rule along the foot and two short sides rising from it, fading out half way up, no top; a
+     smoked fill that thins upwards; a faint raster */
+  background:
+    linear-gradient(var(--br), var(--br)) 0 100% / 100% 1px no-repeat,
+    linear-gradient(to top, var(--br), transparent) 0 100% / 1px 62% no-repeat,
+    linear-gradient(to top, var(--br), transparent) 100% 100% / 1px 62% no-repeat,
+    repeating-linear-gradient(180deg, rgba(255, 196, 130, .03) 0 1px, transparent 1px 3px),
+    linear-gradient(to top, rgba(4, 5, 6, .66), rgba(4, 5, 6, .14));
+  box-shadow: none;
+  transition: box-shadow .25s ease;
 }
-.wl-beta .sl-slot::before, .wl-beta .sl-slot::after { display: none; }
-.wl-beta .sl-slot:focus-within {
-  background: linear-gradient(180deg, rgba(0, 0, 0, .7), rgba(26, 18, 10, .5));
-  border-color: rgba(255, 190, 120, .78);
-  box-shadow: inset 0 0 0 3px rgba(5, 8, 9, .92), inset 0 0 0 4px rgba(255, 170, 90, .3), inset 0 10px 18px rgba(0, 0, 0, .5), 0 0 16px rgba(240, 140, 60, .16);
+.wl-beta .sl-slot:focus-within { --br: rgba(255, 220, 178, .95); box-shadow: 0 12px 22px -14px rgba(240, 140, 60, .35); }
+.wl-beta .sl-row.is-error .sl-slot { --br: rgba(255, 128, 108, .92); box-shadow: 0 12px 22px -14px rgba(255, 90, 70, .35); }
+.wl-beta .sl-ul { bottom: 0; }
+.wl-beta .sl-slot::before { display: none; }
+.wl-beta .sl-slot::after, .wl-beta .sl-slot:focus-within::after {
+  display: block; inset: 0; width: auto; height: auto; pointer-events: none; opacity: 0; transition: none;
+  background: linear-gradient(90deg, transparent, rgba(255, 214, 170, .15) 50%, transparent) -70% 0 / 36% 100% no-repeat;
 }
+.wl-beta .sl-slot:focus-within::after { animation: bt-sweep .85s cubic-bezier(.4, 0, .2, 1); }
+@keyframes bt-sweep { from { opacity: 1; background-position: -70% 0; } to { opacity: 1; background-position: 170% 0; } }
 .wl-beta .sl-ul { box-shadow: 0 0 8px rgba(255, 160, 80, .6); }
-.wl-beta .sl-input { font-family: var(--mono); font-weight: 400; letter-spacing: .1em; caret-color: var(--amber); }
+.wl-beta .sl-input {
+  font-family: var(--mono); font-weight: 400; letter-spacing: .1em; caret-color: var(--amber); padding-left: 18px;
+  text-shadow: .8px 0 rgba(255, 104, 36, .34), -.8px 0 rgba(64, 214, 206, .28);
+}
 .wl-beta .sl-input.user-id-input { font-size: clamp(18px, 1.2vw, 22px); letter-spacing: .1em; }
-.wl-beta .sl-ruler { left: 14px; bottom: -8px; }
-.wl-beta .sl-go .ring { stroke: rgba(255, 196, 140, .75); }
+.wl-beta .sl-ruler { left: 18px; bottom: -8px; }
+
+/* The peek: the eye in the word's light; opened, its iris is a reticle, as on the drawing behind. */
+.wl-beta .sl-peek { color: rgba(240, 198, 152, .6); }
+.wl-beta .sl-peek::before { background: rgba(233, 150, 80, .2); }
+.wl-beta .sl-peek:hover, .wl-beta .sl-peek.is-open { color: #ffe4c0; }
+.wl-beta .sl-peek-eye { filter: drop-shadow(.8px -.4px 0 rgba(255, 104, 36, .55)) drop-shadow(-.8px .4px 0 rgba(64, 214, 206, .45)); }
+.wl-beta .sl-peek-eye .ret { display: inline; stroke-width: .8; transform-origin: 13px 9px; transform: scale(.3) rotate(-60deg); opacity: 0; transition: transform .26s cubic-bezier(.5, 0, .3, 1), opacity .14s ease; }
+.wl-beta .sl-peek.is-open .sl-peek-eye .ret { transform: none; opacity: 1; transition-delay: .1s; }
+
+/* The key: a small astrolabe. A dotted orbit with four nodes turns slowly about it, in the drawing's silver; the ring
+   and the arrow are amber light, split at the edges like the word. */
+.wl-beta .sl-go svg { filter: drop-shadow(.9px -.5px 0 rgba(255, 104, 36, .5)) drop-shadow(-.9px .5px 0 rgba(64, 214, 206, .42)); }
+.wl-beta .sl-go :is(.halo, .nodes) { transform-origin: 32px 32px; animation: bt-orbit 48s linear infinite; }
+.wl-beta .sl-go .halo { stroke: rgba(200, 208, 216, .36); stroke-dasharray: 1.4 3.3; }
+.wl-beta .sl-go .nodes { display: inline; fill: rgba(222, 228, 234, .85); }
+@keyframes bt-orbit { to { transform: rotate(360deg); } }
+.wl-beta .sl-go .ticks { stroke: rgba(200, 208, 216, .5); }
+.wl-beta .sl-go:not(:disabled):hover .ticks { stroke: rgba(226, 232, 238, .8); }
+.wl-beta .sl-go .ring { stroke: rgba(255, 196, 140, .78); }
+.wl-beta .sl-go .arrow { stroke: #ffe2bd; }
 .wl-beta .sl-go .trail.t1 { stroke: rgba(255, 180, 110, .35); }
 .wl-beta .sl-go .trail.t2 { stroke: rgba(255, 200, 140, .75); }
 .wl-beta .sl-go .disc { fill: var(--amber); }
 .wl-beta .sl-go:not(:disabled):hover .ring { filter: drop-shadow(0 0 4px rgba(255, 160, 80, .7)); }
+.wl-beta .sl-go:focus-visible .halo { stroke: rgba(255, 220, 178, .8); }
 
 /* the pen comes through as a warm double line */
 .wl-beta .sl-pen { background: var(--amber); box-shadow: 0 0 10px rgba(255, 170, 90, .8), 0 0 30px rgba(255, 140, 60, .3); }
 .wl-beta .sl-pen::after { content: ''; position: absolute; top: 0; bottom: 0; left: -8px; width: 1px; background: rgba(255, 196, 140, .55); }
 .wl-beta .sl-pen i { background: var(--amber); }
 
-/* β drawn in: the rule and the screws are there, the glass comes on from a line, then the rain begins */
-.sl-root.intro .bt-screen { animation: bt-on .95s cubic-bezier(.7, 0, .2, 1) .1s backwards; }
-@keyframes bt-on {
-  0% { clip-path: inset(49.7% 0 49.7% 0); filter: brightness(2.4); }
-  55% { clip-path: inset(0 0 0 0); filter: brightness(1.5); }
-  100% { clip-path: inset(0 0 0 0); filter: none; }
+/* β drawn in, while the word is drafted: the drawing surfaces on the wall, the butterflies are projected in one by
+   one, top to bottom behind a scan line, the equations are written left to right, then the rain begins. All of it
+   inside the intro's 3.4 s. */
+.sl-root.intro .bt-diagram { animation: sl-fade 2.2s ease .1s backwards; }
+.sl-root.intro .bt-pin { animation: bt-project 1s cubic-bezier(.35, 0, .25, 1) var(--in) backwards; }
+@keyframes bt-project { from { clip-path: inset(-20% -20% 100% -20%); } to { clip-path: inset(-20% -20% -20% -20%); } }
+.sl-root.intro .bt-pin::after {
+  content: ''; position: absolute; left: -8%; right: -8%; top: 0; height: 1px; pointer-events: none;
+  background: rgba(255, 228, 192, .9); box-shadow: 0 0 8px rgba(255, 170, 90, .8);
+  animation: bt-beam 1s cubic-bezier(.35, 0, .25, 1) var(--in) both;
 }
-.sl-root.intro :is(.bt-rule, .bt-screw, .sl-read) { animation: sl-fade .6s ease .05s backwards; }
+@keyframes bt-beam { 0% { top: 0; opacity: 0; } 4% { opacity: 1; } 94% { top: 100%; opacity: 1; } 100% { top: 100%; opacity: 0; } }
+.sl-root.intro .bt-eq .ln { animation: bt-write .75s linear calc(var(--at) + var(--k) * .16s) backwards; }
+@keyframes bt-write { from { clip-path: inset(-30% 100% -30% -4%); } to { clip-path: inset(-30% -4% -30% -4%); } }
 .sl-root.intro :is(.bt-rain, .bt-residue) { animation: sl-fade 1.4s ease 1.1s backwards; }
-/* accepted: the rain brightens and the rule warms as the terminal lets the user in */
+/* accepted: the rain brightens as the terminal lets the user in */
 .sl-root.handover .bt-rain { filter: brightness(1.6); }
-.bt-rule, .bt-rule::after { transition: border-color .5s ease; }
-.sl-root.handover .bt-rule::after { border-color: rgba(255, 200, 140, .9); }
 
 /* Reduced motion: the finished sheet, nothing moving. */
 .sl-root.reduced *, .sl-root.reduced *::before, .sl-root.reduced *::after { animation: none !important; transition: none !important; }

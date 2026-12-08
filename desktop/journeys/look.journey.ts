@@ -114,8 +114,8 @@ test.describe('look and motion in the real browser', () => {
   });
 
   for (const worldline of ['steins_gate', 'beta'] as const) test(`${worldline}, reduced motion: the login sheet is a still picture`, async ({ page, app }) => {
-    // Nothing turns, drifts, flickers or runs: the satellite, gears and lamp (SG), the rain of bits down the sides of
-    // the glass and its scan band (β) are drawn once, finished.
+    // Nothing turns, drifts, flickers or runs: the satellite, gears and lamp (SG), the rain of bits, the turning
+    // instruments and the butterflies' scans (β) are drawn once, finished.
     expect(await loginOverTime(page, app, worldline, 6000)).toBeLessThan(40);
   });
 

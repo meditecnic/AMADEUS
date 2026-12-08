@@ -260,15 +260,12 @@ it('renders all six original verse lines on the login terminal', async () => {
   }
 });
 
-it.each([
-  ['steins_gate', '1.048596', '1.129848'],
-  ['beta', '1.129848', '1.048596'],
-] as const)('%s: the sheet shows its own divergence and the verse, and no captions or margin notes (U 12-08)', async (worldline, own, other) => {
+it.each(['steins_gate', 'beta'] as const)('%s: the sheet shows the verse, and no readouts, captions or margin notes (U 12-08)', async (worldline) => {
   vi.useFakeTimers();
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ passcode_set: true }) }));
   const { container } = await renderLogin({ worldline });
-  expect(screen.getByText(own, { exact: true })).toBeInTheDocument();
-  expect(screen.queryByText(other, { exact: true })).toBeNull();
+  // no divergence readout on either line any more
+  expect(container).not.toHaveTextContent(/1\.048596|1\.129848/);
   expect(screen.getByText('There is no end though there is a start in space.—Infinity.', { exact: true })).toBeInTheDocument();
   expect(container).not.toHaveTextContent(/FIG\.|LOCAL LINK|VIKTOR CHONDRIA|AKIHABARA|ESCAPEMENT|DIVERGENCE|ARTIFICIAL SATELLITE/);
   // The form is the same on both lines: the same fields, the same key.

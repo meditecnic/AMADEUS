@@ -1,68 +1,94 @@
-/* The β terminal (BetaScope.tsx), inside .sl-scope: the amber double rule, the glass (its tint, the residue and the
- * rain of bits, the raster, the recess's shadow and a reflection), and the four screws of the case. The metal plate
- * itself is the backdrop (.sl-texture.is-metal). Amber is the β sheet's own (workstation sheet.css: 233, 150, 80). */
+/* The β sheet (BetaScope.tsx), open to the window's edges: the pale silver drawing, the rain, the
+ * projected specimens and the equations. The wall itself is the backdrop (.sl-texture.is-wall). Amber is the β sheet's
+ * own (workstation sheet.css: 233, 150, 80); the drawing is in a cold silver. */
 
-.bt { position: absolute; inset: 0; pointer-events: none; }
+.bt { position: absolute; inset: 0; pointer-events: none; overflow: hidden; --u: min(1vw, 1.6vh); }
 
-/* The double rule: the outer line a step out on the metal, the inner one at the glass's edge, the way the β
-   workstation rules its cards. */
-.bt-rule { position: absolute; inset: -9px; border: 1px solid rgba(233, 150, 80, .3); }
-.bt-rule::after { content: ''; position: absolute; inset: 7px; border: 1px solid rgba(240, 165, 100, .62); box-shadow: 0 0 12px rgba(233, 150, 80, .1); }
+/* ---------- the drawing under everything ---------- */
+.bt-diagram { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-linecap: round; }
+.bt-diagram :is(path, circle) { vector-effect: non-scaling-stroke; }
+.bt-diagram .d-line { stroke: rgba(198, 206, 214, .32); stroke-width: 1; }
+.bt-diagram .d-faint { stroke: rgba(198, 206, 214, .19); stroke-width: 1; }
+.bt-diagram .d-tick { stroke: rgba(198, 206, 214, .3); stroke-width: 1; }
+.bt-diagram .d-dash { stroke: rgba(198, 206, 214, .24); stroke-width: 1; stroke-dasharray: 3 6; }
+.bt-diagram .d-dot { stroke: rgba(198, 206, 214, .24); stroke-width: 1; stroke-dasharray: 1 5; }
+.bt-diagram .d-link { stroke: rgba(198, 206, 214, .22); stroke-width: 1; }
+.bt-diagram .d-span { stroke: rgba(198, 206, 214, .1); stroke-width: 1; }
+.bt-diagram .d-fill { fill: rgba(198, 206, 214, .12); stroke: none; }
+.bt-diagram .d-node { fill: rgba(226, 232, 238, .82); stroke: none; filter: drop-shadow(0 0 5px rgba(190, 206, 222, .6)); }
+.bt-diagram .d-turn { transform-box: fill-box; transform-origin: center; animation: bt-turn 240s linear infinite; }
+.bt-diagram .d-turn.slow { animation-duration: 160s; }
+.bt-diagram .d-turn.back { animation-duration: 360s; animation-direction: reverse; }
+@keyframes bt-turn { to { transform: rotate(360deg); } }
 
-/* The glass, sunk into the plate: the lip below it catches a little light, the recess shades its top. */
-.bt-screen {
-  position: absolute; inset: 0; overflow: hidden; background: #040607;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, .9), 0 2px 0 0 rgba(255, 226, 192, .05);
-}
-.bt-glass {
-  position: absolute; inset: 0;
-  background:
-    radial-gradient(ellipse 50% 44% at 50% 54%, rgba(60, 36, 18, .22), transparent 72%),
-    radial-gradient(ellipse 120% 100% at 50% 45%, #070b0c 0%, #040708 55%, #020304 100%);
-}
-.bt-glass::after {
-  content: ''; position: absolute; inset: 0; opacity: .06; mix-blend-mode: screen;
-  background: url('/assets/sheet/grain.webp') 0 0 / 1024px 1024px;
-}
-
-/* the rain of bits (betaFlow.ts): a still residue and the moving light */
+/* ---------- the rain of bits (betaFlow.ts): a still residue and the moving light ---------- */
 .bt-residue, .bt-rain { position: absolute; inset: 0; width: 100%; height: 100%; display: block; font-family: var(--mono); }
 .bt-rain { transition: filter .5s ease; }
 
-/* The raster, and a faint brighter band rolling down the glass now and then. */
-.bt-scan {
-  position: absolute; inset: 0; overflow: hidden;
-  background: repeating-linear-gradient(180deg, rgba(0, 0, 0, .18) 0 1px, transparent 1px 3px);
-  mix-blend-mode: multiply; opacity: .5;
+/* ---------- the specimens (BetaSpecimens.tsx): holograms in the wordmark's light ---------- */
+/* The layer is light, not ink: only where it is brighter than the wall does it show, so the raster's dark lines and
+   the prints' dark markings are the wall showing through. */
+.bt-pins { position: absolute; inset: 0; mix-blend-mode: lighten; }
+/* a little parallax with the pointer (SalieriLogin sets --px, --py): the projections stand off the wall, the
+   drawing is on it */
+.bt-diagram, .bt-pins, .bt-eqs { transition: transform 1.1s cubic-bezier(.2, .8, .2, 1); }
+.bt-diagram { transform: translate3d(calc(var(--px, 0) * -4px), calc(var(--py, 0) * -3px), 0); }
+.bt-pins { transform: translate3d(calc(var(--px, 0) * -14px), calc(var(--py, 0) * -10px), 0); }
+/* Split at the edges as the wordmark is, orange up and to the right, teal down and to the left, with a soft bloom. */
+.bt-pin {
+  position: absolute; width: calc(var(--u) * var(--w)); aspect-ratio: var(--ar);
+  transform: translate(-50%, -50%) rotate(var(--r)); opacity: var(--o);
+  filter: drop-shadow(1.1px -.6px 0 rgba(255, 104, 36, .42)) drop-shadow(-1.1px .6px 0 rgba(64, 214, 206, .3)) drop-shadow(0 0 calc(var(--u) * .9) rgba(255, 150, 70, .18));
 }
-.bt-scan::after {
-  content: ''; position: absolute; left: 0; right: 0; top: -30%; height: 30%;
-  background: linear-gradient(180deg, transparent, rgba(255, 214, 170, .03) 45%, rgba(255, 214, 170, .045) 55%, transparent);
-  mix-blend-mode: screen; animation: bt-roll 12s linear 2.4s infinite;
+.bt-pin.dim { filter: blur(var(--blur)) drop-shadow(1px -.6px 0 rgba(255, 104, 36, .4)) drop-shadow(-1px .6px 0 rgba(64, 214, 206, .32)); }
+/* the print as a mask over its light; a raster across it, level on the screen whatever the print's turn */
+.bt-pin :is(i, b) {
+  position: absolute; inset: 0; display: block;
+  -webkit-mask: var(--src) center / 100% 100% no-repeat; mask: var(--src) center / 100% 100% no-repeat;
 }
-@keyframes bt-roll { 0% { transform: translateY(0); } 70%, 100% { transform: translateY(440%); } }
+.bt-pin i {
+  --raster: repeating-linear-gradient(calc(180deg - var(--r)), rgba(4, 8, 9, .4) 0 1px, transparent 1px 3px);
+  --wear-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='360'%3E%3Cfilter id='w' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.016 .021' numOctaves='4' seed='5' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 .93  0 0 0 0 .8  0 0 0 4.2 -2.3'/%3E%3C/filter%3E%3Crect width='520' height='360' filter='url(%23w)'/%3E%3C/svg%3E");
+  background: var(--raster), var(--wear-img) var(--wear) / 170% 170%,
+    radial-gradient(ellipse 50% 64% at 50% 46%, #f0d3a8 0%, #e0a86a 22%, #c98545 50%, #a5652f 80%, #7c4620 100%);
+}
+.bt-pin.dim i { background: var(--raster), linear-gradient(180deg, #bd8248, #93592c); }
+/* the refresh scan: a band of light down the print, now and then on its own clock */
+.bt-pin b {
+  background: linear-gradient(180deg, transparent 38%, rgba(255, 236, 206, .5) 48%, rgba(255, 246, 228, .85) 50%, rgba(255, 236, 206, .2) 54%, transparent 64%) 0 100% / 100% 300% no-repeat;
+  animation: bt-scan var(--scan) linear var(--at) infinite;
+}
+@keyframes bt-scan { 0%, 88% { background-position-y: 100%; } 100% { background-position-y: 0%; } }
 
-/* The glass's own falloff, the shadow the plate casts into the recess, and the room's light caught on the glass
-   across its upper left. */
-.bt-crt {
-  position: absolute; inset: 0;
-  background:
-    linear-gradient(158deg, rgba(255, 240, 222, .05) 0%, rgba(255, 240, 222, .016) 20%, transparent 36%),
-    radial-gradient(ellipse 94% 88% at 50% 50%, transparent 60%, rgba(0, 0, 0, .55) 100%);
-  box-shadow: inset 0 14px 28px rgba(0, 0, 0, .72), inset 0 -3px 8px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(0, 0, 0, .85);
+/* ---------- the equations (BetaFormulas.tsx) ---------- */
+/* Set as text, inline: fractions and radicals are small inline boxes on the math axis. A dark halo under the ink
+   keeps them readable where the rain runs behind. */
+.bt-eqs { position: absolute; inset: 0; transform: translate3d(calc(var(--px, 0) * -8px), calc(var(--py, 0) * -6px), 0); }
+.bt-eq {
+  position: absolute; display: flex; flex-direction: column; gap: .55em;
+  font-family: 'EB Garamond', var(--serif); font-size: calc(var(--u) * var(--fs)); line-height: 1.2; white-space: nowrap;
+  font-variant-numeric: lining-nums; color: rgba(226, 170, 112, .68);
+  filter: drop-shadow(.9px -.5px 0 rgba(255, 104, 36, .36)) drop-shadow(-.9px .5px 0 rgba(64, 214, 206, .3)) drop-shadow(0 0 calc(var(--u) * .25) rgba(5, 10, 11, .9));
 }
-
-/* The case's screws, one in each corner of the plate, their slots set every which way. */
-.bt-screw {
-  position: absolute; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; border-radius: 50%;
-  background: radial-gradient(circle at 36% 30%, #77716a 0%, #3a3632 42%, #1a1816 78%, #0e0d0c 100%);
-  box-shadow: 0 1px 0 rgba(255, 230, 200, .07), 0 0 0 1px rgba(0, 0, 0, .6), inset 0 -1px 1px rgba(0, 0, 0, .55);
+/* the one written larger, a little brighter, with the word's warm bloom */
+.bt-eq.lit {
+  color: rgba(238, 196, 144, .88); gap: .4em;
+  filter: drop-shadow(1.1px -.6px 0 rgba(255, 104, 36, .45)) drop-shadow(-1.1px .6px 0 rgba(64, 214, 206, .36)) drop-shadow(0 0 calc(var(--u) * .25) rgba(5, 10, 11, .9)) drop-shadow(0 0 calc(var(--u) * .6) rgba(255, 150, 60, .26));
 }
-.bt-screw::after {
-  content: ''; position: absolute; left: 1.5px; right: 1.5px; top: 4.8px; height: 1.4px;
-  background: #0b0a09; box-shadow: 0 1px 0 rgba(255, 230, 200, .12); transform: rotate(var(--turn));
-}
-.bt-screw.tl { left: calc(var(--sx) * -.5); top: calc(var(--sy) * -.5); --turn: 24deg; }
-.bt-screw.tr { left: calc(100% + var(--sx) * .5); top: calc(var(--sy) * -.5); --turn: -41deg; }
-.bt-screw.bl { left: calc(var(--sx) * -.5); top: calc(100% + var(--sy) * .5); --turn: 67deg; }
-.bt-screw.br { left: calc(100% + var(--sx) * .5); top: calc(100% + var(--sy) * .5); --turn: -12deg; }
+.bt-eq .ln { display: block; }
+.bt-eq i { font-style: italic; }
+.bt-eq .pr { margin-left: .04em; }
+.bt-eq sup, .bt-eq sub { font-size: .62em; line-height: 0; }
+.bt-eq sup { vertical-align: .62em; margin-left: .04em; }
+.bt-eq sub { vertical-align: -.28em; }
+.bt-eq .small { font-size: .78em; opacity: .9; }
+.bt-eq .bar { text-decoration: overline; text-decoration-thickness: .05em; }
+.bt-eq .fr { display: inline-flex; flex-direction: column; align-items: stretch; vertical-align: middle; margin: 0 .1em; }
+.bt-eq .fr > span { display: block; text-align: center; padding: 0 .14em; }
+.bt-eq .fr > .nu { padding-bottom: .1em; }
+.bt-eq .fr > .de { border-top: max(1px, .055em) solid currentColor; padding-top: .2em; }
+.bt-eq .fr.s { font-size: .72em; margin: 0 .06em; }
+.bt-eq .fr.s > .de { padding-top: .06em; }
+.bt-eq .rad { display: inline-flex; align-items: stretch; vertical-align: middle; }
+.bt-eq .rad .rs { flex: none; width: .66em; height: auto; overflow: visible; fill: none; stroke: currentColor; stroke-width: max(1px, .06em); stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.bt-eq .rad .ri { display: inline-block; border-top: max(1px, .055em) solid currentColor; padding: .16em .1em 0 .08em; }

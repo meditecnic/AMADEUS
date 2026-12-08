@@ -7,7 +7,7 @@ import { PROBE_AT, PROBE_FIXED, PROBE_SPIN, PROBE_YAW0, probeFrame } from './pro
  * a protractor with a working compass arm, joined by a construction line. Drawn here, not traced from anything.
  * The gears are the terminal's escapement: they tick while idle, ratchet one tooth per keystroke, spin while the
  * password is checked and jam when it is refused. The drawing carries no captions (U 12-08): the figures speak for
- * themselves; the one figure written on the sheet is the worldline's divergence.
+ * themselves; nothing is written on the sheet.
  */
 export interface BlueprintHandle {
   /** Advance the drive train by n teeth of the large gear (negative turns it back). */
@@ -173,7 +173,7 @@ const Probe = memo(function Probe({ spin }: { spin: boolean }) {
   );
 });
 
-export const Blueprint = forwardRef<BlueprintHandle, { reduced: boolean; busy: boolean; divergence: string }>(function Blueprint({ reduced, busy, divergence }, ref) {
+export const Blueprint = forwardRef<BlueprintHandle, { reduced: boolean; busy: boolean }>(function Blueprint({ reduced, busy }, ref) {
   const gears = useRef<(SVGGElement | null)[]>([]);
   const teeth = useRef(0);
 
@@ -275,8 +275,6 @@ export const Blueprint = forwardRef<BlueprintHandle, { reduced: boolean; busy: b
           <circle r={5} className="pivot" />
         </g>
       </g>
-      {/* the worldline the terminal opens on (1.048596 for Steins;Gate) */}
-      <text className="cap val" x={PC.x + PC.r + 60} y={PC.y - 22}>{divergence}</text>
 
       {/* drive train */}
       <g className="bp-train">

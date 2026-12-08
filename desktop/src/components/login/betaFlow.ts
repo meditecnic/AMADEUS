@@ -1,18 +1,23 @@
 /**
- * The data on the β screen (BetaScope.tsx): columns of ones and zeros down the glass, as on a terminal reading a
- * memory out. Every column is a fixed line of cells; what moves is light. Drops of it run down each column, hot at
+ * The data over the β sheet (BetaScope.tsx): columns of ones and zeros down the whole of it, as on a terminal reading
+ * a memory out. Every column is a fixed line of cells; what moves is light. Drops of it run down each column, hot at
  * the head and cooling behind, and the bits they pass flip as they go, so the glyphs themselves stay sharp while the
- * data flows. The columns keep to the sides of the glass, thinning out towards the word and the form, and fade out
- * above the figures in the lower corners; the far ones are smaller, dimmer and slower than the near ones.
+ * data flows. The rain covers the sheet edge to edge in sparse columns (U 12-08: the sheet was too crowded), much
+ * thinner over the word and the form in the middle; the far columns are smaller, dimmer and slower than the near
+ * ones.
  *
- * Two canvases: a still one with the faint residue every column leaves on the phosphor (redrawn only when it changes)
- * and one for the drops, drawn at up to 30 frames a second. The terminal drives it: a key sends one fast drop down a
- * near column, checking speeds the rain up, a refusal stalls it red for a moment. Reduced motion draws one still frame.
- * Without a 2-D context (tests) there is no engine and the glass stays dark.
+ * Two canvases: a still one with the faint residue every column leaves (redrawn only when it changes) and one for
+ * the drops, drawn at up to 30 frames a second. The sheet drives it: typing quickens the rain while the keys keep
+ * coming (each key also sends one fast drop down a near column), checking speeds it up further, a refusal stalls it
+ * red for a moment. Reduced motion draws one still frame. Without a
+ * 2-D context (tests) there is no engine and the sheet has no rain.
  */
 
+/** A part of the sheet the rain keeps mostly clear of (the equations), in the sheet's px. */
+export interface Quiet { x: number; y: number; w: number; h: number }
+
 export interface Flow {
-  layout: (w: number, h: number) => void;
+  layout: (w: number, h: number, quiet?: Quiet[]) => void;
   busy: (on: boolean) => void;
   key: () => void;
   jam: () => void;
@@ -30,7 +35,7 @@ const TINTS: Record<Tint, { fill: string; glow: string; blur: number }> = {
 };
 
 interface Drop { head: number; v: number; len: number; key: boolean }
-interface Column { x: number; near: boolean; size: number; rows: number; lh: number; a: number; bits: number[]; drops: Drop[]; rest: number }
+interface Column { x: number; near: boolean; size: number; rows: number; lh: number; a: number; bits: number[]; drops: Drop[]; rest: number; w: Float32Array }
 
 const FPS = 30;
 
@@ -90,20 +95,29 @@ export function createFlow(still: HTMLCanvasElement, live: HTMLCanvasElement, re
 
   let W = 0, H = 0;
   let cols: Column[] = [];
+  let quiet: Quiet[] = [];
   let speed = 1, target = 1;
+  /** typing: the rain runs quicker until this time */
+  let surgeUntil = 0;
   let stallUntil = 0, redUntil = 0;
   let now = 0, raf = 0, last = 0, drawn = 0, flipAt = 0;
   let residueDirty = true;
 
-  /** How much of the rain a point of the glass carries: none round the word and the form, none low in the corners. */
+  /** How much of the rain a point of the sheet carries: all of it everywhere, about a fifth over the word and the
+   *  form in the middle, a fifth behind the verse in the lower right and a quarter behind the equations, fading in at
+   *  the top and out at the foot. Worked out once per cell when the sheet is laid out. */
   const weight = (x: number, y: number) => {
-    // The clear band is at least 300 px each side of the middle, so a small window keeps its form out of the rain.
-    const dx = Math.abs(x - W / 2) / (W / 2);
-    const inner = Math.max(0.42, 300 / (W / 2));
-    const side = smooth(inner, Math.min(0.96, inner + 0.32), dx);
-    const top = smooth(0, 0.08, y / H);
-    const foot = 1 - smooth(0.7, 0.86, y / H);
-    return side * top * foot;
+    const dx = (x - W / 2) / Math.max(300, W * 0.27), dy = (y - H * 0.47) / (H * 0.24);
+    const middle = Math.exp(-(dx * dx + dy * dy) * 1.1);
+    const vf = Math.min(13, Math.max(10, W * 0.0054)); // the verse's type size (SalieriLogin.css .sl-verse)
+    const verse = smooth(W - 90 - vf * 66, W - 50 - vf * 60, x) * smooth(H - 70 - vf * 7.4, H - 44 - vf * 7, y);
+    let still = 1;
+    for (const q of quiet) {
+      const inX = smooth(q.x - 14, q.x + 4, x) * (1 - smooth(q.x + q.w - 4, q.x + q.w + 14, x));
+      const inY = smooth(q.y - 14, q.y + 4, y) * (1 - smooth(q.y + q.h - 4, q.y + q.h + 14, y));
+      still *= 1 - 0.75 * inX * inY;
+    }
+    return (1 - 0.8 * middle) * (1 - 0.8 * verse) * still * smooth(0, 0.05, y / H) * (1 - smooth(0.9, 1, y / H));
   };
 
   const drop = (c: Column, head: number, key = false): Drop => ({
@@ -112,14 +126,14 @@ export function createFlow(still: HTMLCanvasElement, live: HTMLCanvasElement, re
     len: key ? 14 : 10 + Math.floor(rnd() * (c.near ? 22 : 16)),
   });
 
-  const layout = (w: number, h: number) => {
-    W = w; H = h;
+  const layout = (w: number, h: number, q: Quiet[] = []) => {
+    W = w; H = h; quiet = q;
     for (const c of [still, live]) {
       c.width = Math.max(1, Math.round(w * dpr));
       c.height = Math.max(1, Math.round(h * dpr));
     }
     cols = [];
-    /* near and far columns interleaved across the glass, the far ones a step smaller */
+    /* near and far columns interleaved across the sheet, the far ones a step smaller */
     for (let x = 9; x < w - 6;) {
       const near = rnd() < 0.4;
       const size = near ? 10.5 : 8;
@@ -127,24 +141,25 @@ export function createFlow(still: HTMLCanvasElement, live: HTMLCanvasElement, re
       const rows = Math.ceil(h / lh) + 1;
       const col: Column = {
         x, near, size, lh, rows,
-        a: near ? 0.7 : 0.34,
+        a: near ? 0.48 : 0.24,
         bits: Array.from({ length: rows }, () => (rnd() < 0.5 ? 0 : 1)),
         drops: [], rest: rnd() * 6,
+        w: new Float32Array(rows),
       };
-      if (weight(x, h * 0.4) > 0.02) {
-        /* already raining when the screen comes on */
-        const n = rnd() < 0.7 ? 1 : 2;
-        for (let i = 0; i < n; i++) col.drops.push(drop(col, rnd() * rows * 1.2));
-        cols.push(col);
-      }
-      x += size * (near ? 1.45 : 1.3) + rnd() * 3;
+      for (let r = 0; r < rows; r++) col.w[r] = weight(x, (r + 0.5) * lh);
+      /* already raining when the sheet comes up */
+      const n = rnd() < 0.7 ? 1 : 2;
+      for (let i = 0; i < n; i++) col.drops.push(drop(col, rnd() * rows * 1.2));
+      cols.push(col);
+      x += size * (near ? 2.7 : 2.5) + rnd() * 10;
     }
     residueDirty = true;
     draw();
   };
 
   const advance = (dt: number) => {
-    speed += (target - speed) * Math.min(1, dt * 3);
+    const goal = Math.max(target, now < surgeUntil ? 2.3 : 1);
+    speed += (goal - speed) * Math.min(1, dt * (goal > speed ? 5 : 1.6));
     const k = now < stallUntil ? 0 : speed;
     for (const c of cols) {
       for (const d of c.drops) d.head += d.v * dt * (d.key ? 1 : k);
@@ -183,7 +198,7 @@ export function createFlow(still: HTMLCanvasElement, live: HTMLCanvasElement, re
       for (const c of cols) {
         for (let r = 0; r < c.rows; r++) {
           const y = (r + 0.5) * c.lh;
-          stamp(S, c.bits[r], 'faint', c.size, c.x, y, 0.06 * c.a * weight(c.x, y));
+          stamp(S, c.bits[r], 'faint', c.size, c.x, y, 0.06 * c.a * c.w[r]);
         }
       }
       S.globalAlpha = 1;
@@ -196,7 +211,7 @@ export function createFlow(still: HTMLCanvasElement, live: HTMLCanvasElement, re
         const bottom = Math.min(c.rows - 1, Math.floor(d.head));
         for (let r = bottom; r >= top; r--) {
           const y = (r + 0.5) * c.lh;
-          const wgt = weight(c.x, y);
+          const wgt = c.w[r];
           if (wgt <= 0.01) continue;
           const behind = (d.head - r) / d.len;
           const head = r === bottom;
@@ -232,6 +247,7 @@ export function createFlow(still: HTMLCanvasElement, live: HTMLCanvasElement, re
       if (!near.length) return;
       const c = near[Math.floor(rnd() * near.length)];
       c.drops.push(drop(c, -1, true));
+      surgeUntil = now + 650;
     },
     jam: () => {
       if (reduced) return;
