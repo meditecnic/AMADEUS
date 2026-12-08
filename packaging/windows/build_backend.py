@@ -19,6 +19,14 @@ REPO = HERE.parents[1]
 PYTHON_VERSION = "3.14.10"
 VENV_NAME = f"venv-{PYTHON_VERSION}"
 TEST_ONLY = {"pytest", "pytest-asyncio", "pytest-timeout", "ruff", "iniconfig", "pluggy", "pygments"}
+# Dev/legacy packages never imported in the packaged Windows runtime (all leaf or
+# self-contained trees; none are required by any remaining runtime distribution).
+FROZEN_UNUSED = {
+    "beautifulsoup4", "soupsieve",
+    "ddgs", "primp", "lxml", "fake-useragent",
+    "brotli", "h2", "hpack", "hyperframe",
+    "tavily-python", "tiktoken", "regex",
+}
 EMBEDDING_CACHE_MODEL = "models--jinaai--jina-embeddings-v5-text-nano-retrieval"
 EMBEDDING_REVISION = "ac5d898c8d382b17167c33e5c8af644a3519b47d"
 EMBEDDING_FILES = {
@@ -44,12 +52,13 @@ def sha256(path: Path) -> str:
 
 
 def runtime_lock(source: Path) -> str:
-    """Retain the repository's pins, markers and hashes, excluding test-only blocks."""
+    """Retain the repository's pins, markers and hashes, excluding test/unused blocks."""
+    excluded = TEST_ONLY | FROZEN_UNUSED
     blocks = re.split(r"(?=^[a-zA-Z0-9_.-]+==)", source.read_text(encoding="utf-8"), flags=re.M)
-    selected = ["# Derived from backend/requirements-dev.lock; test-only distributions excluded.\n"]
+    selected = ["# Derived from backend/requirements-dev.lock; test-only and unused distributions excluded.\n"]
     for block in blocks:
         match = re.match(r"([a-zA-Z0-9_.-]+)==", block)
-        if match and match[1].lower().replace("_", "-") not in TEST_ONLY:
+        if match and match[1].lower().replace("_", "-") not in excluded:
             selected.append(block)
     return "".join(selected)
 

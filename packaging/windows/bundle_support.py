@@ -59,9 +59,7 @@ def sanitized_build_environment() -> dict[str, str]:
 
 
 def collect_inputs(config: dict) -> tuple[list, list, list, list]:
-    from PyInstaller.utils.hooks import (
-        collect_all, collect_data_files,
-    )
+    from PyInstaller.utils.hooks import collect_all
 
     repo = Path(config["repo"])
     datas = [(str(repo / "backend" / relative), str(Path(relative).parent))
@@ -73,7 +71,7 @@ def collect_inputs(config: dict) -> tuple[list, list, list, list]:
         "uvicorn.protocols.websockets.websockets_impl", "uvicorn.lifespan.on",
         "sherpa_onnx.lib._sherpa_onnx",
     ]
-    for package in ("sqlite_vec", "sherpa_onnx", "onnxruntime", "tokenizers", "ddgs"):
+    for package in ("sqlite_vec", "sherpa_onnx", "onnxruntime", "tokenizers"):
         data, binary, imports = collect_all(
             package, include_py_files=False,
             filter_submodules=lambda name: ".tests" not in name and ".test_" not in name,
@@ -82,12 +80,15 @@ def collect_inputs(config: dict) -> tuple[list, list, list, list]:
         datas.extend(data)
         binaries.extend(binary)
         hidden.extend(imports)
-    datas.extend(collect_data_files("fake_useragent"))
     excludes = [
         "pytest", "_pytest", "pytest_asyncio", "pytest_timeout", "ruff",
         "tkinter", "IPython", "notebook", "matplotlib", "pandas", "tensorflow",
         "jax", "flax", "librosa", "numba", "llvmlite", "numpy.tests",
         "pythonwin", "win32ui", "win32uiole",
+        # Legacy/unused search & scraping dependencies never invoked by packaged chat.
+        "ddgs", "duckduckgo_search", "primp", "lxml", "fake_useragent",
+        "bs4", "soupsieve", "tavily", "tiktoken", "regex",
+        "brotli", "_brotli", "h2", "hpack", "hyperframe",
     ]
     return datas, binaries, sorted(set(hidden)), excludes
 
