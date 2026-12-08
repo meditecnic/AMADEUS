@@ -58,12 +58,12 @@ def _assert_type_only_recall_warning(records: list[logging.LogRecord], expected:
 
 @pytest.mark.asyncio
 async def test_scoped_fact_load_failure_logs_type_name_only(isolated_store, monkeypatch, caplog):
-    """_load_scoped_facts raising -> unavailable/db, warning without content."""
+    """get_db raising during recall -> unavailable/db, warning without content."""
 
-    async def broken(_scope):
+    async def broken(*_args, **_kwargs):
         raise RuntimeError(MARKER)
 
-    monkeypatch.setattr(recall_module, "_load_scoped_facts", broken)
+    monkeypatch.setattr(recall_module, "get_db", broken)
     with caplog.at_level(logging.DEBUG):
         result = await recall_stable_facts(
             scope=_scope(f"log-db-{uuid4()}"),
@@ -80,15 +80,19 @@ async def test_scoped_fact_load_failure_logs_type_name_only(isolated_store, monk
 
 @pytest.mark.asyncio
 async def test_unexpected_recall_failure_logs_type_name_only(isolated_store, monkeypatch, caplog):
-    """_recall_body raising -> unavailable/error, warning without content."""
+    """Unexpected failure inside recall -> unavailable/error, warning without content."""
+    from tests.test_memory_v11_resident_profile import seed_fact
 
-    async def broken(**_kwargs):
+    sid = f"log-error-{uuid4()}"
+    await seed_fact(session_id=sid, text="紅茶が好き")
+
+    def broken(*_args, **_kwargs):
         raise RuntimeError(MARKER)
 
-    monkeypatch.setattr(recall_module, "_recall_body", broken)
+    monkeypatch.setattr(recall_module, "structured_score", broken)
     with caplog.at_level(logging.DEBUG):
         result = await recall_stable_facts(
-            scope=_scope(f"log-error-{uuid4()}"),
+            scope=_scope(sid),
             request=RecallRequest(needs=("紅茶",)),
         )
     assert result.status == "unavailable"
@@ -104,23 +108,26 @@ async def test_compile_for_session_scoped_load_failure_logs_no_content(
 ):
     """End to end (v11, 40 facts, partial profile): supplement load fails.
 
-    The resident loader has its own query (load_resident_fact_candidates),
-    so CORE FACTS still carries 32 facts; MEMORY CANDIDATES is omitted and
-    no log record from any logger carries the marker.
+    The resident loader runs first before supplement recall, so failing the
+    supplement's get_db call leaves CORE FACTS with 32 facts, omits MEMORY
+    CANDIDATES, and logs no fact content.
     """
     sid = f"log-e2e-{uuid4()}"
     await seed_forty(sid)
+    real_get_db = recall_module.get_db
     load_calls = {"n": 0}
 
-    async def broken(_scope):
+    async def broken_second(worldline: str = WORLDLINE, kind: str = "memory"):
         load_calls["n"] += 1
-        raise RuntimeError(MARKER)
+        if load_calls["n"] >= 2:
+            raise RuntimeError(MARKER)
+        return await real_get_db(worldline, kind)
 
-    monkeypatch.setattr(recall_module, "_load_scoped_facts", broken)
+    monkeypatch.setattr(recall_module, "get_db", broken_second)
     session = _v11_session(sid)
     with caplog.at_level(logging.DEBUG):
         prompt = await compile_for_session(session, SUPPLEMENT_QUERY, provider=_deepseek_provider())
-    assert load_calls["n"] == 1  # the supplement really went through the broken loader
+    assert load_calls["n"] >= 2
     assert "MEMORY CANDIDATES" not in prompt
     assert len(_fact_lines(prompt)) == 32
     assert len(session.turn_injected_fact_ids) == 32

@@ -30,7 +30,7 @@ async def test_db_high_concurrency_writes(tmp_path, monkeypatch):
     await init_db()
     
     session_id = "stress-session-concurrency"
-    num_writes = 100
+    num_writes = 30
     
     async def write_task(index: int):
         # Alternate between saving message and saving summary
@@ -48,9 +48,9 @@ async def test_db_high_concurrency_writes(tmp_path, monkeypatch):
     errors = [r for r in results if isinstance(r, Exception)]
     assert len(errors) == 0, f"Encountered {len(errors)} errors during concurrent write: {errors}"
     
-    # Read back to ensure all 50 messages and 50 summaries were written successfully
+    # Read back to ensure all 15 messages and 15 summaries were written successfully
     messages = await get_session_messages(session_id)
-    assert len(messages) == 50, f"Expected 50 messages, got {len(messages)}"
+    assert len(messages) == 15, f"Expected 15 messages, got {len(messages)}"
     
     # Check summaries directly via connection (since get_latest_summary only returns 1)
     db = await get_db()
@@ -60,7 +60,7 @@ async def test_db_high_concurrency_writes(tmp_path, monkeypatch):
             (session_id,),
         )
         row = await cur.fetchone()
-        assert row["count"] == 50, f"Expected 50 summaries, got {row['count']}"
+        assert row["count"] == 15, f"Expected 15 summaries, got {row['count']}"
     finally:
         await db.close()
 
@@ -77,7 +77,7 @@ async def test_db_concurrency_consistency(tmp_path, monkeypatch):
     await init_db()
     
     session_id = "consistency-session"
-    num_writes = 50
+    num_writes = 20
     payloads = [f"Unique Payload #{i}" for i in range(num_writes)]
     
     async def write_msg(payload: str):

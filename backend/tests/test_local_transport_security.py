@@ -29,28 +29,28 @@ def isolated_transport_app(tmp_path, monkeypatch):
     monkeypatch.setattr('app.services.search.SearchService.close', staticmethod(AsyncMock()))
 
 
-@pytest.mark.parametrize('endpoint', ['chat', 'voice'])
-@pytest.mark.parametrize('origin', [None, 'null', 'https://evil.example', 'http://localhost:1420.evil.example'])
-def test_websocket_rejects_untrusted_origin_before_session(endpoint, origin, monkeypatch):
+def test_websocket_rejects_untrusted_origin_before_session(monkeypatch):
     monkeypatch.delenv('AMADEUS_ALLOW_MISSING_WS_ORIGIN', raising=False)
-    sid = f'origin-reject-{uuid4().hex}'
-    headers = {'host': 'localhost'} if origin is None else {'host': 'localhost', 'origin': origin}
     with TestClient(app, base_url='http://localhost') as client:
-        with client.websocket_connect(f'/ws/{endpoint}?session_id={sid}', headers=headers) as ws:
-            ws.send_json({'type': 'ping'})
-            with pytest.raises(WebSocketDisconnect) as rejected:
-                ws.receive_json()
-    assert rejected.value.code == 4403
-    assert sid not in sessions
+        for endpoint in ('chat', 'voice'):
+            for origin in (None, 'null', 'https://evil.example', 'http://localhost:1420.evil.example'):
+                sid = f'origin-reject-{uuid4().hex}'
+                headers = {'host': 'localhost'} if origin is None else {'host': 'localhost', 'origin': origin}
+                with client.websocket_connect(f'/ws/{endpoint}?session_id={sid}', headers=headers) as ws:
+                    ws.send_json({'type': 'ping'})
+                    with pytest.raises(WebSocketDisconnect) as rejected:
+                        ws.receive_json()
+                assert rejected.value.code == 4403
+                assert sid not in sessions
 
 
-@pytest.mark.parametrize('endpoint', ['chat', 'voice'])
-@pytest.mark.parametrize('origin', ['http://localhost:1420', 'http://127.0.0.1:1420'])
-def test_websocket_accepts_local_origins(endpoint, origin):
-    sid = f'origin-allow-{uuid4().hex}'
+def test_websocket_accepts_local_origins():
     with TestClient(app, base_url='http://localhost') as client:
-        with client.websocket_connect(f'/ws/{endpoint}?session_id={sid}', headers={'host': 'localhost', 'origin': origin}):
-            pass
+        for endpoint in ('chat', 'voice'):
+            for origin in ('http://localhost:1420', 'http://127.0.0.1:1420'):
+                sid = f'origin-allow-{uuid4().hex}'
+                with client.websocket_connect(f'/ws/{endpoint}?session_id={sid}', headers={'host': 'localhost', 'origin': origin}):
+                    pass
 
 
 def test_http_rejects_foreign_host():
@@ -59,16 +59,16 @@ def test_http_rejects_foreign_host():
     assert response.status_code == 400
 
 
-@pytest.mark.parametrize('origin', [None, 'https://evil.example'])
-def test_missing_origin_opt_in_does_not_allow_foreign_origin(origin, monkeypatch):
+def test_missing_origin_opt_in_does_not_allow_foreign_origin(monkeypatch):
     monkeypatch.setenv('AMADEUS_ALLOW_MISSING_WS_ORIGIN', '1')
-    headers = {'host': 'localhost'} if origin is None else {'host': 'localhost', 'origin': origin}
     with TestClient(app, base_url='http://localhost') as client:
-        with client.websocket_connect(f'/ws/chat?session_id={uuid4().hex}', headers=headers) as ws:
-            if origin is not None:
-                with pytest.raises(WebSocketDisconnect) as rejected:
-                    ws.receive_json()
-                assert rejected.value.code == 4403
+        for origin in (None, 'https://evil.example'):
+            headers = {'host': 'localhost'} if origin is None else {'host': 'localhost', 'origin': origin}
+            with client.websocket_connect(f'/ws/chat?session_id={uuid4().hex}', headers=headers) as ws:
+                if origin is not None:
+                    with pytest.raises(WebSocketDisconnect) as rejected:
+                        ws.receive_json()
+                    assert rejected.value.code == 4403
 
 
 REF = {'ref_audio_path': 'synthetic.wav', 'prompt_text': 'こんにちは'}
@@ -86,7 +86,7 @@ async def test_tts_rejects_unsafe_urls_before_request(url, streaming, monkeypatc
             async for _ in manager.stream_pcm('こんにちは。', 'neutral', sovits_url=url):
                 pass
         else:
-            await manager._async_tts_call('こんにちは。', REF, sovits_url=url)
+            await manager.synthesize_async('こんにちは。', 'neutral', sovits_url=url)
     manager.client.post.assert_not_awaited()
     manager.client.stream.assert_not_called()
 
@@ -95,6 +95,7 @@ async def test_tts_rejects_unsafe_urls_before_request(url, streaming, monkeypatc
 async def test_tts_local_and_explicit_remote_control(url, remote, monkeypatch):
     monkeypatch.setenv('AMADEUS_ALLOW_REMOTE_SOVITS', '1' if remote else '0')
     manager = TTSQueueManager()
-    manager.client = SimpleNamespace(post=AsyncMock(return_value=SimpleNamespace(status_code=200, content=b'audio')))
-    assert await manager._async_tts_call('こんにちは。', REF, sovits_url=url) == b'audio'
+    manager.emotion_ref_map = {'neutral': REF}
+    manager.client = SimpleNamespace(is_closed=False, post=AsyncMock(return_value=SimpleNamespace(status_code=200, content=b'audio')))
+    assert await manager.synthesize_async('こんにちは。', 'neutral', sovits_url=url) == b'audio'
     assert str(manager.client.post.call_args.args[0]) == url + '/tts'

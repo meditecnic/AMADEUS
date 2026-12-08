@@ -186,17 +186,18 @@ def test_mixed_peak_off_peak_calls_aggregate_in_one_group(usage_store):
 ])
 def test_invalid_price_schedules_are_rejected(patch):
     from app.services.model_catalog import ModelCatalog, model_catalog
-    price = model_catalog.pricing_for('deepseek', 'deepseek-flash')
-    price['schedule'].update(patch)
+    manifest = model_catalog.manifest
+    flash = next(row for row in manifest['providers']['deepseek']['models'] if row['id'] == 'deepseek-flash')
+    flash['pricing']['schedule'].update(patch)
     with pytest.raises(ValueError):
-        ModelCatalog._parse_pricing(price)
+        ModelCatalog.from_mapping(manifest)
 
 
 def test_conversation_usage_api_filters_durable_id_and_removes_old_names(app_client):
     from contextlib import closing
     import sqlite3
     from app import db
-    with closing(sqlite3.connect(db._resolve_path('sg', 'control'))) as conn:
+    with closing(sqlite3.connect(db.get_data_root() / 'control.sqlite3')) as conn:
         conn.executemany('''INSERT INTO model_usage
             (time_utc,conversation_id,category,source,provider_id,model_id,input_tokens,output_tokens,reported)
             VALUES('2026-11-02T01:00:00+00:00',?,'chat','chat','custom','model',?,10,1)''',

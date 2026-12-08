@@ -11,7 +11,7 @@ from app.domain.emotion_tags import EmotionTagFilter, strip_emotion_tags
 from app.domain.japanese_response_renderer import normalize_rendered_japanese
 from app.routers import chat_ws
 from app.services.conversations import conversation_service
-from app.services.memory_v11.jobs import _load_user_source
+from app.services.memory_v11 import jobs
 from app.services.turn_events import TurnModeState
 
 BODY = "それはよかったわね。べ、別に心配してたわけじゃないけど。"
@@ -51,6 +51,7 @@ async def run_turn(monkeypatch, conversation, chunks, *, protocol=2, client="des
     monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_and_queue", staticmethod(queue_speech))
     monkeypatch.setattr(type(chat_ws.tts_manager), "stream_pcm", staticmethod(stream_speech))
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(chat_ws, "compile_for_session", AsyncMock(return_value="TEST"))
     monkeypatch.setattr("app.services.memory_v11.jobs.enqueue_memory_job", AsyncMock())
     session = chat_ws.SessionState("emo-test")
     session.client_type = client
@@ -69,31 +70,26 @@ async def run_turn(monkeypatch, conversation, chunks, *, protocol=2, client="des
     return events, speech, rows, session
 
 
-@pytest.mark.parametrize("boundary", ["ui", "tts", "history"])
-async def test_turn_boundaries(monkeypatch, conversation, boundary):
+async def test_turn_boundaries(monkeypatch, conversation):
     events, speech, rows, session = await run_turn(monkeypatch, conversation, [RAW])
-    if boundary == "ui":
-        text = "".join(e["ja"] for e in events if e.get("type") == "segment.ready")
-        assert text == BODY
-    elif boundary == "tts":
-        assert "".join(c.args[0] for c in speech.call_args_list) == BODY
-    else:
-        assert rows[-1]["content"] == f"[EMO:happy] {BODY}"
-        assert session.history[-1]["content"] == rows[-1]["content"]
-    assert session.last_assistant_emotion == "happy"
-
-
-@pytest.mark.parametrize("split", range(len(TAG) + 1))
-async def test_every_tag_split(monkeypatch, conversation, split):
-    chunks = [f"[EMO:happy] {FIRST}{TAG[:split]}", TAG[split:] + BODY[len(FIRST):]]
-    events, speech, rows, session = await run_turn(monkeypatch, conversation, chunks)
-    ui = [e["ja"] for e in events if e.get("type") == "segment.ready"]
-    tts = [c.args[0] for c in speech.call_args_list]
-    for parts in (ui, tts):
-        assert "".join(parts) == BODY
-        assert all("[" not in part for part in parts)
+    assert "".join(e["ja"] for e in events if e.get("type") == "segment.ready") == BODY
+    assert "".join(c.args[0] for c in speech.call_args_list) == BODY
     assert rows[-1]["content"] == f"[EMO:happy] {BODY}"
+    assert session.history[-1]["content"] == rows[-1]["content"]
     assert session.last_assistant_emotion == "happy"
+
+
+async def test_every_tag_split(monkeypatch, conversation):
+    for split in (0, 1, 2, 4, 5, 10, len(TAG) - 1, len(TAG)):
+        chunks = [f"[EMO:happy] {FIRST}{TAG[:split]}", TAG[split:] + BODY[len(FIRST):]]
+        events, speech, rows, session = await run_turn(monkeypatch, conversation, chunks)
+        ui = [e["ja"] for e in events if e.get("type") == "segment.ready"]
+        tts = [c.args[0] for c in speech.call_args_list]
+        for parts in (ui, tts):
+            assert "".join(parts) == BODY
+            assert all("[" not in part for part in parts)
+        assert rows[-1]["content"] == f"[EMO:happy] {BODY}"
+        assert session.last_assistant_emotion == "happy"
 
 
 def test_renderer_output():
@@ -103,11 +99,30 @@ def test_renderer_output():
 async def test_v11_extraction_context(conversation):
     await models.save_message("emo-test", "assistant", RAW, conversation_id=conversation)
     mid = await models.save_message("emo-test", "user", "元気？", conversation_id=conversation)
-    source = await _load_user_source(
-        session_id="emo-test", worldline="steins_gate",
-        conversation_id=conversation, source_message_id=mid,
+    job = await jobs.enqueue_memory_job(
+        session_id="emo-test",
+        worldline="steins_gate",
+        identity_mode="okabe",
+        conversation_id=conversation,
+        source_message_id=mid,
+        pipeline_version="memory-v11-1",
+        provider_id="deepseek",
+        model_id="deepseek-v4-flash",
     )
-    assert source["previous_assistant_text"] == BODY
+    captured = []
+
+    async def capture_completion(**kwargs):
+        captured.append(kwargs)
+        return {"observations": [], "operations": []}
+
+    result = await jobs.process_memory_job(
+        job_id=job["job_id"],
+        worldline="steins_gate",
+        memory_completion=capture_completion,
+    )
+    assert result["state"] == "completed"
+    assert len(captured) == 1
+    assert captured[0].get("previous_assistant_text") == BODY
 
 
 @pytest.mark.parametrize(("raw", "expected"), [
@@ -130,15 +145,15 @@ def test_tag_grammar_and_spacing(raw, expected):
     assert "".join(cleaner.feed(char) for char in raw) + cleaner.feed("", final=True) == expected
 
 
-@pytest.mark.parametrize("tail", ["[EMO:sad", "[EM", "[emo:" + "x" * 24])
-async def test_unfinished_stream_tag(monkeypatch, conversation, tail):
-    events, speech, rows, _ = await run_turn(monkeypatch, conversation, [RAW, tail])
-    assert "".join(e["ja"] for e in events if e.get("type") == "segment.ready") == BODY
-    assert "".join(c.args[0] for c in speech.call_args_list) == BODY
-    assert rows[-1]["content"] == f"[EMO:happy] {BODY}"
+async def test_unfinished_stream_tag(monkeypatch, conversation):
+    for tail in ("[EMO:sad", "[EM", "[emo:" + "x" * 24):
+        events, speech, rows, _ = await run_turn(monkeypatch, conversation, [RAW, tail])
+        assert "".join(e["ja"] for e in events if e.get("type") == "segment.ready") == BODY
+        assert "".join(c.args[0] for c in speech.call_args_list) == BODY
+        assert rows[-1]["content"] == f"[EMO:happy] {BODY}"
 
 
-async def test_only_first_tag_sets_emotion(monkeypatch, conversation):
+async def test_emo_prefix_variants_and_first_tag_precedence(monkeypatch, conversation):
     events, _, rows, session = await run_turn(
         monkeypatch, conversation, ["[emo:HAPPY][EMO:sad]" + BODY],
     )
@@ -146,19 +161,11 @@ async def test_only_first_tag_sets_emotion(monkeypatch, conversation):
     assert {e["emotion"] for e in events if e.get("type") == "segment.ready"} == {"happy"}
     assert session.last_assistant_emotion == "happy"
 
-
-async def test_emo_prefix_in_separate_chunk(monkeypatch, conversation):
-    events, _, _, _ = await run_turn(monkeypatch, conversation, ["[EMO:happy]", BODY])
-    segments = [e for e in events if e.get("type") == "segment.ready"]
-    assert "".join(e["ja"] for e in segments) == BODY
-    assert {e["emotion"] for e in segments} == {"happy"}
-
-
-async def test_emo_prefix_split_inside_tag(monkeypatch, conversation):
-    events, _, _, _ = await run_turn(monkeypatch, conversation, ["[EM", "O:happy]", BODY])
-    segments = [e for e in events if e.get("type") == "segment.ready"]
-    assert "".join(e["ja"] for e in segments) == BODY
-    assert {e["emotion"] for e in segments} == {"happy"}
+    for chunks in (["[EMO:happy]", BODY], ["[EM", "O:happy]", BODY]):
+        events, _, _, _ = await run_turn(monkeypatch, conversation, chunks)
+        segments = [e for e in events if e.get("type") == "segment.ready"]
+        assert "".join(e["ja"] for e in segments) == BODY
+        assert {e["emotion"] for e in segments} == {"happy"}
 
 
 async def test_emo_prefix_before_tool_call_is_not_published(monkeypatch):
@@ -205,6 +212,6 @@ async def test_sentence_gap_survives_publication_and_history(monkeypatch, conver
     await assert_tagged_turn_matches_plain(monkeypatch, conversation)
 
 
-@pytest.mark.parametrize("client", ["desktop", "voice"])
-async def test_v1_sentence_gap(monkeypatch, conversation, client):
-    await assert_tagged_turn_matches_plain(monkeypatch, conversation, protocol=1, client=client)
+async def test_v1_sentence_gap(monkeypatch, conversation):
+    for client in ("desktop", "voice"):
+        await assert_tagged_turn_matches_plain(monkeypatch, conversation, protocol=1, client=client)

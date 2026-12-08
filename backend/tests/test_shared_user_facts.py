@@ -11,6 +11,7 @@ import pytest
 
 from app import db as db_module
 from app.db import (
+    get_data_root,
     init_db,
     reset_initialization_cache,
     validate_schema,
@@ -27,7 +28,7 @@ async def isolated_store(tmp_path, monkeypatch):
 
 
 def _control_connection() -> sqlite3.Connection:
-    connection = sqlite3.connect(db_module._resolve_path("steins_gate", "control"))
+    connection = sqlite3.connect(get_data_root() / "control.sqlite3")
     connection.row_factory = sqlite3.Row
     return connection
 
@@ -98,9 +99,13 @@ async def test_validate_schema_flags_incomplete_control_schema(isolated_store):
     assert result["ok"] is False
 
 
-def test_migration_v7_to_v8_is_atomic_on_failure(tmp_path):
+@pytest.mark.asyncio
+async def test_migration_v7_to_v8_is_atomic_on_failure(tmp_path, monkeypatch):
     """Table, indexes and version bump share one transaction: all or nothing."""
-    control_path = tmp_path / "control_v7.sqlite3"
+    monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    reset_initialization_cache()
+    control_path = tmp_path / "control.sqlite3"
     connection = sqlite3.connect(control_path)
     try:
         connection.executescript(
@@ -112,10 +117,14 @@ def test_migration_v7_to_v8_is_atomic_on_failure(tmp_path):
             """
         )
         connection.commit()
+    finally:
+        connection.close()
 
-        with pytest.raises(sqlite3.OperationalError):
-            db_module._migrate_v7_to_v8(connection, "control")
+    with pytest.raises(sqlite3.OperationalError):
+        await init_db()
 
+    connection = sqlite3.connect(control_path)
+    try:
         has_table = connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='shared_user_facts'"
         ).fetchone()
@@ -233,12 +242,15 @@ async def test_legacy_v7_stores_migrate_to_v8_preserving_data(tmp_path, monkeypa
     assert fact == "読書"
 
 
-def test_amadeus_db_path_compat_still_resolves_control_via_existing_rule(tmp_path, monkeypatch):
+@pytest.mark.asyncio
+async def test_amadeus_db_path_compat_still_resolves_control_via_existing_rule(tmp_path, monkeypatch):
     """Regression: the legacy AMADEUS_DB_PATH override rule stays untouched."""
     base = tmp_path / "compat.sqlite3"
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("AMADEUS_DB_PATH", str(base))
-    resolved = db_module._resolve_path("steins_gate", "control")
-    assert resolved == str(base.with_name("compat.sg.control.sqlite3"))
+    reset_initialization_cache()
+    await init_db()
+    assert base.with_name("compat.sg.control.sqlite3").is_file()
 
 
 @pytest.mark.asyncio

@@ -294,21 +294,20 @@ def test_provider_metadata_exposes_default_model_control_schema_and_no_kimi(app_
     ]
 
 
-@pytest.mark.parametrize(("provider", "current", "previous"), [
-    ("openai", "gpt-6-luna", "gpt-5.6-luna"),
-    ("gemini", "gemini-4-hydrogen", "gemini-3.6-flash"),
-    ("glm", "glm-5.3", "glm-5.2"),
-])
-def test_builtins_offer_new_defaults_and_still_accept_previous_selections(
-    app_client, provider, current, previous,
-):
+def test_builtins_offer_new_defaults_and_still_accept_previous_selections(app_client):
     response = app_client.get("/api/providers")
     assert response.is_success
-    row = next(row for row in response.json() if row["id"] == provider)
-    assert row["default_model"] == row["preferred_model_id"] == current
-    assert row["default_model_capability"]["id"] == current
-    assert next(model for model in row["catalog"] if model["id"] == previous)["callable"]
-    assert provider_registry.snapshot(provider, previous).model_id == previous
+    by_id = {row["id"]: row for row in response.json()}
+    for provider, current, previous in (
+        ("openai", "gpt-6-luna", "gpt-5.6-luna"),
+        ("gemini", "gemini-4-hydrogen", "gemini-3.6-flash"),
+        ("glm", "glm-5.3", "glm-5.2"),
+    ):
+        row = by_id[provider]
+        assert row["default_model"] == row["preferred_model_id"] == current
+        assert row["default_model_capability"]["id"] == current
+        assert next(model for model in row["catalog"] if model["id"] == previous)["callable"]
+        assert provider_registry.snapshot(provider, previous).model_id == previous
 
 
 def test_models_endpoint_keeps_legacy_ids_and_adds_reconciled_catalog(
@@ -530,41 +529,35 @@ def test_websocket_blocks_model_that_disappeared_before_any_provider_call(
         model_catalog.clear_discovery("deepseek")
 
 
-@pytest.mark.parametrize(
-    ("model_id", "requested", "expected"),
-    [
-        ("deepseek-flash", None, "high"),
-        ("deepseek-flash", "low", "low"),
-        ("deepseek-v4-flash", None, "high"),
-        ("deepseek-v4-flash", "low", "low"),
-        ("deepseek-v4-pro", None, "low"),
-    ],
-)
 def test_websocket_flash_defaults_to_high_without_overwriting_saved_low(
     app_client,
     monkeypatch,
-    model_id: str,
-    requested: str | None,
-    expected: str,
 ):
     from app.routers import chat_ws
 
     store = InMemoryCredentialStore()
     store.set("deepseek", "test-deepseek-secret")
     monkeypatch.setattr(chat_ws, "credential_store", store)
-    session_id = f"q337-{model_id}-{requested or 'unset'}"
-    auth_frame = {
-        "type": "auth",
-        "client": "desktop",
-        "protocol_version": 2,
-        "conversation_mode": "draft",
-        "provider_id": "deepseek",
-        "model": model_id,
-    }
-    if requested is not None:
-        auth_frame["reasoning_effort"] = requested
+    for model_id, requested, expected in (
+        ("deepseek-flash", None, "high"),
+        ("deepseek-flash", "low", "low"),
+        ("deepseek-v4-flash", None, "high"),
+        ("deepseek-v4-flash", "low", "low"),
+        ("deepseek-v4-pro", None, "low"),
+    ):
+        session_id = f"q337-{model_id}-{requested or 'unset'}"
+        auth_frame = {
+            "type": "auth",
+            "client": "desktop",
+            "protocol_version": 2,
+            "conversation_mode": "draft",
+            "provider_id": "deepseek",
+            "model": model_id,
+        }
+        if requested is not None:
+            auth_frame["reasoning_effort"] = requested
 
-    with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as websocket:
-        websocket.send_json(auth_frame)
-        assert websocket.receive_json()["type"] == "session.ready"
-    assert chat_ws.sessions[session_id].reasoning_effort == expected
+        with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as websocket:
+            websocket.send_json(auth_frame)
+            assert websocket.receive_json()["type"] == "session.ready"
+        assert chat_ws.sessions[session_id].reasoning_effort == expected

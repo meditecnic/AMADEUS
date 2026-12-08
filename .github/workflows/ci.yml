@@ -194,7 +194,7 @@ jobs:
         run: New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP '测试 临时') -Force | Out-Null
       - id: tests
         name: Run backend tests (shard ${{ matrix.shard }}/2)
-        run: python ../.github/scripts/backend_shards.py run --files "$env:RUNNER_TEMP\backend-shard-files.txt" -- -q -rfEsx --durations=30 --basetemp "$env:RUNNER_TEMP\测试 临时\run" --junitxml "$env:RUNNER_TEMP\junit-backend-shard-${{ matrix.shard }}.xml"
+        run: python ../.github/scripts/backend_shards.py run --workers 2 --files "$env:RUNNER_TEMP\backend-shard-files.txt" -- -q -rfEsx --durations=30 --basetemp "$env:RUNNER_TEMP\测试 临时\run" --junitxml "$env:RUNNER_TEMP\junit-backend-shard-${{ matrix.shard }}.xml"
       - name: Summarize test results
         if: ${{ !cancelled() }}
         run: python ../.github/scripts/test_summary.py --label "backend-py314-shard-${{ matrix.shard }}-of-2" --junit "$env:RUNNER_TEMP\junit-backend-shard-${{ matrix.shard }}.xml" --outcome "${{ steps.tests.outcome }}"

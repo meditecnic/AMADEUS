@@ -252,3 +252,15 @@ def test_conversation_forget_defaults_to_messages_only(app_client):
         "episodic_deleted": 0,
         "core_facts_deleted": 0,
     }
+
+
+def test_removed_default_conversation_history_returns_404(app_client, monkeypatch):
+    from unittest.mock import AsyncMock
+    from app.services.conversations import ConversationNotFound
+
+    monkeypatch.setattr(
+        "app.models.get_session_messages",
+        AsyncMock(side_effect=ConversationNotFound("default conversation was removed")),
+    )
+    response = app_client.get("/api/history/removed-default")
+    assert response.status_code == 404

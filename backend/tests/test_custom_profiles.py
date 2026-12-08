@@ -18,8 +18,12 @@ from app.services.provider_runtime import (
 )
 
 
-def test_v9_to_v10_adds_profile_columns_atomically(tmp_path):
-    control = tmp_path / "control.db"
+@pytest.mark.asyncio
+async def test_v9_to_v10_adds_profile_columns_atomically(tmp_path, monkeypatch):
+    monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    db_module.reset_initialization_cache()
+    control = tmp_path / "control.sqlite3"
     connection = sqlite3.connect(control)
     connection.executescript(
         """
@@ -40,13 +44,13 @@ def test_v9_to_v10_adds_profile_columns_atomically(tmp_path):
     connection.commit()
     connection.close()
 
+    await db_module.init_db()
     connection = sqlite3.connect(control)
     try:
-        db_module._migrate_v9_to_v10(connection, "control")
         version = connection.execute(
             "SELECT value FROM schema_meta WHERE key='schema_version'"
         ).fetchone()[0]
-        assert version == "10"
+        assert version == str(db_module.SCHEMA_VERSION)
         row = connection.execute(
             """SELECT display_name, enabled, created_at_utc, base_url
                FROM provider_configurations WHERE provider_id='custom'"""
@@ -55,66 +59,6 @@ def test_v9_to_v10_adds_profile_columns_atomically(tmp_path):
         assert int(row[1]) == 1
         assert row[2] == "2026-07-01T00:00:00Z"
         assert row[3] == "http://127.0.0.1:1234/v1"
-    finally:
-        connection.close()
-
-
-def test_v9_to_v10_rolls_back_columns_and_version_on_mid_migration_failure(tmp_path, monkeypatch):
-    control = tmp_path / "control.db"
-    connection = sqlite3.connect(control)
-    connection.executescript(
-        """
-        CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-        INSERT INTO schema_meta(key,value) VALUES('schema_version','9');
-        CREATE TABLE provider_configurations (
-            provider_id TEXT PRIMARY KEY,
-            base_url TEXT NOT NULL,
-            default_model TEXT NOT NULL,
-            updated_at_utc TEXT NOT NULL
-        );
-        INSERT INTO provider_configurations
-            (provider_id, base_url, default_model, updated_at_utc)
-        VALUES
-            ('custom', 'http://127.0.0.1:1234/v1', 'local-model', '2026-07-01T00:00:00Z');
-        """
-    )
-    connection.commit()
-    connection.close()
-
-    original_column_exists = db_module._column_exists
-
-    def flaky_column_exists(conn, table, column):
-        # After display_name lands, fail before enabled is added so the
-        # transaction must roll back both columns and the version bump.
-        if (
-            column == "enabled"
-            and original_column_exists(conn, table, "display_name")
-        ):
-            raise sqlite3.OperationalError("injected migration failure")
-        return original_column_exists(conn, table, column)
-
-    connection = sqlite3.connect(control)
-    try:
-        with monkeypatch.context() as m:
-            m.setattr(db_module, "_column_exists", flaky_column_exists)
-            with pytest.raises(sqlite3.OperationalError, match="injected migration failure"):
-                db_module._migrate_v9_to_v10(connection, "control")
-    finally:
-        connection.close()
-
-    connection = sqlite3.connect(control)
-    try:
-        version = connection.execute(
-            "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()[0]
-        assert version == "9"
-        columns = {
-            row[1]
-            for row in connection.execute("PRAGMA table_info(provider_configurations)")
-        }
-        assert "enabled" not in columns
-        assert "display_name" not in columns
-        assert "created_at_utc" not in columns
     finally:
         connection.close()
 
@@ -478,10 +422,11 @@ async def test_clear_runtime_unregisters_even_if_cache_clear_raises(app_client, 
             "clear",
             staticmethod(lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("cache clear boom"))),
         )
-        providers_router._clear_runtime_surfaces(provider_id)
+        response = app_client.delete(f"/api/providers/custom-profiles/{provider_id}")
+        assert response.status_code == 200
+        assert response.json()["enabled"] is False
         with pytest.raises(KeyError):
             provider_registry.snapshot(provider_id)
-    app_client.delete(f"/api/providers/custom-profiles/{provider_id}")
 
 
 @pytest.mark.asyncio

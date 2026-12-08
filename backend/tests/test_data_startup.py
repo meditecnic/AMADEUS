@@ -121,23 +121,28 @@ async def test_quick_check_failure_even_when_database_opens(data_root):
     assert 'quick_check' in data_startup.current_status()['detail']
 
 
+def _schema_version(path):
+    with closing(sqlite3.connect(path)) as connection:
+        row = connection.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()
+        return int(row[0])
+
+
 async def test_migration_failure_rolls_back_and_stays_in_recovery(data_root, monkeypatch):
     path = make_database(data_root)
     with closing(sqlite3.connect(path)) as connection:
         connection.execute("UPDATE schema_meta SET value='11'")
         connection.commit()
-    initialize = db._initialize_sync
+    real_init_db = db.init_db
 
-    def fail_after_migration(*args, **kwargs):
-        initialize(*args, **kwargs)
+    async def fail_after_migration():
+        await real_init_db()
         raise RuntimeError('injected failure after schema commit')
 
-    monkeypatch.setattr(db, '_initialize_sync', fail_after_migration)
+    monkeypatch.setattr(db, 'init_db', fail_after_migration)
     assert await data_startup.initialize() == (False, True)
     assert data_startup.current_status()['status'] == 'corrupt'
     assert 'restored pre-upgrade backup' in data_startup.current_status()['detail']
-    with closing(sqlite3.connect(path)) as connection:
-        assert backups._schema(connection) == 11
+    assert _schema_version(path) == 11
     assert value_at(path) == 'before'
 
 
@@ -262,8 +267,7 @@ asyncio.run(data_startup.initialize())
     result = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, encoding='utf-8')
     assert result.returncode != 0
     assert 'No space for pre-upgrade backup' in result.stderr
-    with closing(sqlite3.connect(path)) as connection:
-        assert backups._schema(connection) == 11
+    assert _schema_version(path) == 11
 
 
 @pytest.mark.parametrize("status", ["ok", "restore_failed"])
