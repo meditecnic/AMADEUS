@@ -1,18 +1,28 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
+from app.db import init_db, reset_initialization_cache
 from app.services.credentials import InMemoryCredentialStore
 from app.services.search import (
     SEARCH_ACTIVE_PROVIDER_ID,
     SEARCH_CREDENTIAL_BY_PROVIDER,
     SEARCH_CREDENTIAL_ID,
-    SearchResponse,
     SearchService,
 )
+
+
+def _mock_async_client(monkeypatch, handler):
+    transport = httpx.MockTransport(handler)
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda *args, **kwargs: original_client(*args, **{**kwargs, "transport": transport}),
+    )
 
 
 def test_search_credential_is_write_only_and_blank_preserves_existing(
@@ -102,92 +112,134 @@ def test_delete_active_provider_falls_back_to_other_configured(app_client, monke
     assert store.get(SEARCH_CREDENTIAL_BY_PROVIDER["firecrawl"]) == "fc-secret"
 
 
-def test_search_credential_change_invalidates_cached_failures():
-    service = SearchService()
-    service._cache["tavily::same query"] = (
-        float("inf"),
-        SearchResponse("same query", "none", "unavailable", "tavily_key_missing"),
+@pytest.mark.asyncio
+async def test_search_credential_change_invalidates_cached_failures(tmp_path, monkeypatch):
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    reset_initialization_cache()
+    await init_db()
+    store = InMemoryCredentialStore()
+    monkeypatch.setattr("app.services.search.credential_store", store)
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
+    _mock_async_client(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"answer": "fresh verified evidence"}),
     )
-    service._usage_cache = (float("inf"), {"usage": 1})
 
-    service.credentials_changed()
+    service = SearchService()
+    try:
+        first = await service.search("same query")
+        second = await service.search("same query")
+        assert first.source == "none" and first.cached is False
+        assert second.source == "none" and second.cached is True
 
-    assert service._cache == {}
-    assert service._usage_cache is None
+        store.set(SEARCH_CREDENTIAL_ID, "tvly-fresh")
+        service.credentials_changed()
+        recovered = await service.search("same query")
+        assert recovered.cached is False
+        assert recovered.source == "tavily"
+        assert "fresh verified evidence" in recovered.evidence
+    finally:
+        await service.close()
 
 
 @pytest.mark.asyncio
-async def test_search_reads_latest_stored_tavily_key_without_restart(monkeypatch):
+async def test_search_reads_latest_stored_tavily_key_without_restart(tmp_path, monkeypatch):
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    reset_initialization_cache()
+    await init_db()
     store = InMemoryCredentialStore()
     store.set(SEARCH_CREDENTIAL_ID, "tvly-latest")
     store.set(SEARCH_ACTIVE_PROVIDER_ID, "tavily")
     monkeypatch.setattr("app.services.search.credential_store", store)
     monkeypatch.delenv("TAVILY_API_KEY", raising=False)
     monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
-    service = SearchService()
-    service._consume_search_credit = AsyncMock(return_value=(True, None))
-    service._tavily = AsyncMock(
-        return_value=SearchResponse("query", "tavily", "verified evidence")
-    )
 
-    response = await service.search("query")
+    requests: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"answer": "verified evidence"})
+
+    _mock_async_client(monkeypatch, handle)
+    service = SearchService()
+    try:
+        response = await service.search("query")
+    finally:
+        await service.close()
 
     assert response.source == "tavily"
-    service._tavily.assert_awaited_once_with("query", "tvly-latest")
+    assert "verified evidence" in response.evidence
+    assert len(requests) == 1
+    assert str(requests[0].url) == "https://api.tavily.com/search"
+    assert requests[0].headers["Authorization"] == "Bearer tvly-latest"
+    assert "api_key" not in json.loads(requests[0].content)
 
 
 @pytest.mark.asyncio
-async def test_search_uses_active_firecrawl_provider(monkeypatch):
+async def test_search_uses_active_firecrawl_provider_and_formats_web_hits(tmp_path, monkeypatch):
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    reset_initialization_cache()
+    await init_db()
     store = InMemoryCredentialStore()
     store.set(SEARCH_CREDENTIAL_BY_PROVIDER["firecrawl"], "fc-latest")
     store.set(SEARCH_ACTIVE_PROVIDER_ID, "firecrawl")
     monkeypatch.setattr("app.services.search.credential_store", store)
     monkeypatch.delenv("TAVILY_API_KEY", raising=False)
     monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
-    service = SearchService()
-    service._consume_search_credit = AsyncMock(return_value=(True, None))
-    service._firecrawl = AsyncMock(
-        return_value=SearchResponse("query", "firecrawl", "fc evidence")
-    )
-    service._tavily = AsyncMock()
 
-    response = await service.search("query")
+    requests: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "data": {
+                    "web": [
+                        {
+                            "title": "Spain win",
+                            "url": "https://example.test/final",
+                            "description": "Spain defeated Argentina.",
+                        }
+                    ]
+                },
+            },
+        )
+
+    _mock_async_client(monkeypatch, handle)
+    service = SearchService()
+    try:
+        response = await service.search("query")
+    finally:
+        await service.close()
 
     assert response.source == "firecrawl"
-    service._firecrawl.assert_awaited_once_with("query", "fc-latest")
-    service._tavily.assert_not_awaited()
+    assert "Spain win" in response.evidence
+    assert "https://example.test/final" in response.evidence
+    assert "Spain defeated Argentina" in response.evidence
+    assert len(requests) == 1
+    assert str(requests[0].url) == "https://api.firecrawl.dev/v2/search"
+    assert requests[0].headers["Authorization"] == "Bearer fc-latest"
 
 
 @pytest.mark.asyncio
-async def test_keyless_search_does_not_consume_tavily_credit(monkeypatch):
+async def test_keyless_search_does_not_consume_tavily_credit(tmp_path, monkeypatch):
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    reset_initialization_cache()
+    await init_db()
     store = InMemoryCredentialStore()
     monkeypatch.setattr("app.services.search.credential_store", store)
     monkeypatch.delenv("TAVILY_API_KEY", raising=False)
     monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
     service = SearchService()
-    service._consume_search_credit = AsyncMock()
+    try:
+        response = await service.search("query")
+        health = await service.health()
+    finally:
+        await service.close()
 
-    response = await service.search("query")
-
-    service._consume_search_credit.assert_not_awaited()
+    assert health["local_daily_used"] == 0
     assert response.source == "none"
     assert response.failure_code == "unavailable"
-
-
-def test_format_firecrawl_evidence_web_hits():
-    payload = {
-        "success": True,
-        "data": {
-            "web": [
-                {
-                    "title": "Spain win",
-                    "url": "https://example.test/final",
-                    "description": "Spain defeated Argentina.",
-                }
-            ]
-        },
-    }
-    text = SearchService._format_firecrawl_evidence(payload)
-    assert "Spain win" in text
-    assert "https://example.test/final" in text
-    assert "Spain defeated Argentina" in text

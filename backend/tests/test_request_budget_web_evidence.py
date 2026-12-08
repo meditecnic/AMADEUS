@@ -10,7 +10,7 @@ import pytest
 from app.routers import chat_ws
 from app.services import deepseek, turn_tool_orchestrator
 from app.services.turn_tool_orchestrator import ToolBatchOutcome
-from test_chat_ws_background_tasks import _new_session, _suppress_auto_title, isolated_store  # noqa: F401
+from test_request_budget import isolated_store, new_session, suppress_auto_title  # noqa: F401
 
 FORCED = "FORCED_EVIDENCE_182_R1"
 FRESH = "FRESH_EVIDENCE_182_R1"
@@ -23,7 +23,7 @@ def frame(delta):
 @pytest.mark.parametrize(("forced", "extra"), [(True, True), (False, True), (True, False)],
                          ids=["forced_and_new", "new_only", "forced_no_extra"])
 async def test_web_second_round_preserves_each_evidence_once(isolated_store, monkeypatch, forced, extra):
-    session = await _new_session()
+    session = await new_session()
     session.protocol_version = 2
     session.append_message({"role": "user", "content": "今日の天気を教えて。", "id": None})
     captured, event_types, buffered = [], [], []
@@ -49,7 +49,7 @@ async def test_web_second_round_preserves_each_evidence_once(isolated_store, mon
             return httpx.Response(200, content=frame(delta) + b"data: [DONE]\n\n")
         return httpx.Response(200, stream=ReplyStream())
 
-    _suppress_auto_title(monkeypatch)
+    suppress_auto_title(monkeypatch)
     monkeypatch.setattr(chat_ws, "compile_for_session", AsyncMock(return_value="PERSONA BIBLE v1\n天気の確認"))
     monkeypatch.setattr(chat_ws, "should_force_search", lambda text: forced)
     monkeypatch.setattr(type(chat_ws.model_catalog), "uses_native_reasoning", staticmethod(lambda *_args: False))
