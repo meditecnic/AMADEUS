@@ -349,3 +349,67 @@ async def test_no_command_keeps_probing_without_launching(managed_sidecar, monke
     state["compatible_ports"].add(9880)
     assert (await supervisor.health())["ok"] is True
     spawn.assert_not_awaited()
+
+
+def test_lifespan_does_not_block_on_slow_sidecar_probe_and_cancels_on_shutdown(monkeypatch, tmp_path):
+    import time
+    from fastapi.testclient import TestClient
+    import app.main as main
+    from app.db import reset_initialization_cache
+
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    reset_initialization_cache()
+    probe_started = asyncio.Event()
+    probe_cancelled = False
+
+    async def slow_probe():
+        nonlocal probe_cancelled
+        probe_started.set()
+        try:
+            await asyncio.sleep(30.0)
+        except asyncio.CancelledError:
+            probe_cancelled = True
+            raise
+        return SidecarState("degraded", None, False, "slow")
+
+    monkeypatch.setattr(main.sidecar_supervisor, "ensure_available", slow_probe)
+    monkeypatch.setattr(main.sidecar_supervisor, "close", AsyncMock())
+    t0 = time.monotonic()
+    with TestClient(main.app, base_url="http://localhost") as client:
+        resp = client.get("/health")
+        assert resp.status_code == 200
+        assert time.monotonic() - t0 < 5.0
+    assert probe_started.is_set()
+    assert probe_cancelled is True
+
+
+@pytest.mark.asyncio
+async def test_first_tts_call_resolves_deferred_sidecar_url(monkeypatch):
+    from app.services import tts_sidecar
+    from app.services.tts_queue import TTSQueueManager
+
+    manager = TTSQueueManager()
+    manager.sovits_url = "http://127.0.0.1:9880"
+    manager.emotion_ref_map = {"neutral": {"ref_audio_path": "ref.wav", "prompt_text": "test"}}
+    posted_urls: list[str] = []
+
+    class FakeClient:
+        is_closed = False
+
+        async def post(self, url, json=None):
+            posted_urls.append(url)
+            return httpx.Response(200, content=b"RIFF\x00\x00\x00\x00WAVE")
+
+    manager.client = FakeClient()
+    monkeypatch.setattr(tts_sidecar.sidecar_supervisor, "state", SidecarState("not_probed"))
+
+    async def discover():
+        discovered = SidecarState("ready", "http://127.0.0.1:9881", True, None)
+        tts_sidecar.sidecar_supervisor.state = discovered
+        return discovered
+
+    monkeypatch.setattr(tts_sidecar.sidecar_supervisor, "ensure_available", discover)
+    audio = await manager.synthesize_async("こんにちは。", "neutral")
+    assert audio.startswith(b"RIFF")
+    assert posted_urls == ["http://127.0.0.1:9881/tts"]
+    assert manager.sovits_url == "http://127.0.0.1:9881"

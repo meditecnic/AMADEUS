@@ -88,12 +88,9 @@ async def lifespan(app: FastAPI):
     print("[Database] SQLite initialized.")
     print(f"History Compress Threshold: {config.HISTORY_COMPRESS_THRESHOLD} rounds")
     
-    # Initialize async TTS client (health check per-request, not at startup)
-    await tts_manager.init_client()
-    await search_service.start()
-    sidecar_state = await sidecar_supervisor.ensure_available()
-    if sidecar_state.url:
-        tts_manager.sovits_url = sidecar_state.url
+    # Defer TTS/search HTTP client creation and GPT-SoVITS loopback probing off the
+    # startup critical path; clients initialize lazily on first use and the sidecar
+    # probe warms up in the background immediately after the server becomes ready.
     print("[GPT-SoVITS] TTS will be attempted per request.")
 
     from app.services.memory_v11.jobs import (
@@ -105,6 +102,18 @@ async def lifespan(app: FastAPI):
     print("[MemoryV11] worker started")
     print("--------------------------------------------------")
 
+    async def _warm_tts_sidecar() -> None:
+        try:
+            sidecar_state = await sidecar_supervisor.ensure_available()
+            discovered_url = getattr(sidecar_state, "url", None)
+            if isinstance(discovered_url, str) and discovered_url:
+                tts_manager.sovits_url = discovered_url
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logging.getLogger(__name__).debug("Background TTS sidecar probe failed", exc_info=True)
+
+    sidecar_warmup = asyncio.create_task(_warm_tts_sidecar())
     diagnostics_stop = asyncio.Event()
     diagnostics_sweep = asyncio.create_task(_diagnostics_sweep_loop(diagnostics_stop))
     weekly_backup_stop = threading.Event()
@@ -133,12 +142,14 @@ async def lifespan(app: FastAPI):
         try:
             data_relocation.pause_background = data_relocation.resume_background = None
             weekly_backup_stop.set()
+            sidecar_warmup.cancel()
             await chat_ws.close_chat_sessions()
             if weekly_backup is not None:
                 await weekly_backup
             print("Amadeus Backend shutting down, cleaning resources...")
             diagnostics_sweep.cancel()
             await stop_background_worker()
+            await asyncio.gather(sidecar_warmup, diagnostics_sweep, return_exceptions=True)
             await tts_manager.close_client()
             await search_service.close()
             await sidecar_supervisor.close()
@@ -146,7 +157,6 @@ async def lifespan(app: FastAPI):
             await memory_service.close()
             from app.services.conversations import conversation_service
             await conversation_service.close()
-            await asyncio.gather(diagnostics_sweep, return_exceptions=True)
         finally:
             await close_model_http_clients()
 
