@@ -1,105 +1,68 @@
-/* The β terminal's viewport (BetaScope.tsx). Inside .sl-scope: the screen (clipped to the frame: glass, deep field,
- * buses and the data on them, raster), the amber double frame and its corners. Amber is the β sheet's own
- * (workstation sheet.css: 233, 150, 80). */
+/* The β terminal (BetaScope.tsx), inside .sl-scope: the amber double rule, the glass (its tint, the residue and the
+ * rain of bits, the raster, the recess's shadow and a reflection), and the four screws of the case. The metal plate
+ * itself is the backdrop (.sl-texture.is-metal). Amber is the β sheet's own (workstation sheet.css: 233, 150, 80). */
 
 .bt { position: absolute; inset: 0; pointer-events: none; }
-.bt-screen { position: absolute; inset: 0; overflow: hidden; background: #050809; }
 
-/* The screen: a deep teal-black, a touch of the wall's mottling through it, a little warmth where the form sits, a fine
- * grid and a CRT's falloff. */
+/* The double rule: the outer line a step out on the metal, the inner one at the glass's edge, the way the β
+   workstation rules its cards. */
+.bt-rule { position: absolute; inset: -9px; border: 1px solid rgba(233, 150, 80, .3); }
+.bt-rule::after { content: ''; position: absolute; inset: 7px; border: 1px solid rgba(240, 165, 100, .62); box-shadow: 0 0 12px rgba(233, 150, 80, .1); }
+
+/* The glass, sunk into the plate: the lip below it catches a little light, the recess shades its top. */
+.bt-screen {
+  position: absolute; inset: 0; overflow: hidden; background: #040607;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .9), 0 2px 0 0 rgba(255, 226, 192, .05);
+}
 .bt-glass {
   position: absolute; inset: 0;
   background:
-    radial-gradient(ellipse 46% 40% at 50% 58%, rgba(70, 42, 22, .26), transparent 72%),
-    radial-gradient(ellipse 120% 100% at 50% 45%, #0b1213 0%, #070b0c 55%, #030506 100%);
+    radial-gradient(ellipse 50% 44% at 50% 54%, rgba(60, 36, 18, .22), transparent 72%),
+    radial-gradient(ellipse 120% 100% at 50% 45%, #070b0c 0%, #040708 55%, #020304 100%);
 }
 .bt-glass::after {
-  content: ''; position: absolute; inset: 0; opacity: .22; mix-blend-mode: screen;
-  background: url('/assets/sheet/grain.webp') 0 0 / 1024px 1024px, url('/assets/sheet/beta-wall.webp') center / cover;
-  background-blend-mode: overlay, normal;
-}
-.bt-grid {
-  position: absolute; inset: 0;
-  background:
-    linear-gradient(90deg, rgba(232, 214, 190, .045) 1px, transparent 1px) -1px -1px / 90px 90px,
-    linear-gradient(rgba(232, 214, 190, .045) 1px, transparent 1px) -1px -1px / 90px 90px,
-    linear-gradient(90deg, rgba(232, 214, 190, .02) 1px, transparent 1px) -1px -1px / 18px 18px,
-    linear-gradient(rgba(232, 214, 190, .02) 1px, transparent 1px) -1px -1px / 18px 18px;
-  -webkit-mask-image: radial-gradient(ellipse 80% 90% at 50% 52%, #000 30%, rgba(0, 0, 0, .35) 100%);
-  mask-image: radial-gradient(ellipse 80% 90% at 50% 52%, #000 30%, rgba(0, 0, 0, .35) 100%);
+  content: ''; position: absolute; inset: 0; opacity: .06; mix-blend-mode: screen;
+  background: url('/assets/sheet/grain.webp') 0 0 / 1024px 1024px;
 }
 
-/* The deep field (betaFlow.ts): far behind the glass, softened, kept off the word and the form and away from the
-   figures in the lower corners. */
-.bt-deep, .bt-flow, .bt-bus { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
-.bt-deep, .bt-flow { font-family: var(--mono); }
-.bt-deep {
-  filter: blur(.35px);
-  -webkit-mask-image: radial-gradient(ellipse 46% 40% at 50% 50%, transparent 50%, #000 100%), linear-gradient(#000 74%, transparent 96%);
-  -webkit-mask-composite: source-in;
-  mask-image: radial-gradient(ellipse 46% 40% at 50% 50%, transparent 50%, #000 100%), linear-gradient(#000 74%, transparent 96%);
-  mask-composite: intersect;
-}
+/* the rain of bits (betaFlow.ts): a still residue and the moving light */
+.bt-residue, .bt-rain { position: absolute; inset: 0; width: 100%; height: 100%; display: block; font-family: var(--mono); }
+.bt-rain { transition: filter .5s ease; }
 
-/* ---------- the buses ---------- */
-.bt-bus { overflow: visible; fill: none; }
-.bt-bus .runs path { stroke: rgba(233, 150, 80, .2); stroke-width: 1; }
-.bt-bus .stubs path { stroke: rgba(233, 150, 80, .16); stroke-width: 1; }
-.bt-bus .via { fill: #090c0c; stroke: rgba(246, 176, 112, .62); stroke-width: 1; }
-.bt-bus .stubs .via { stroke: rgba(240, 165, 100, .4); }
-.bt-socket .bar { stroke: rgba(246, 176, 112, .58); stroke-width: 1; }
-.bt-socket .ring { stroke: rgba(240, 165, 100, .3); stroke-width: 1; }
-.bt-socket .scale { stroke: rgba(240, 165, 100, .26); stroke-width: .8; }
-/* the outer arc's dashes creep towards the field, faster while the terminal checks */
-.bt-socket .creep { stroke: rgba(246, 176, 112, .42); stroke-width: 1.2; stroke-dasharray: 2 5; animation: bt-creep 3.2s linear infinite; }
-.bt-socket .creep.rev { animation-direction: reverse; }
-.bt.is-busy .bt-socket .creep { animation-duration: .7s; stroke: rgba(255, 200, 140, .8); }
-@keyframes bt-creep { to { stroke-dashoffset: -14; } }
-/* accepted: the buses and their sockets light up as the terminal lets the user in */
-.bt-bus :is(.runs path, .bar, .ring) { transition: stroke .5s ease; }
-.sl-root.handover .bt-bus .runs path { stroke: rgba(255, 190, 120, .5); }
-.sl-root.handover .bt-socket :is(.bar, .ring) { stroke: rgba(255, 214, 170, .85); }
-
-/* The CRT: a fine raster, and a faint brighter band rolling down the glass now and then. */
+/* The raster, and a faint brighter band rolling down the glass now and then. */
 .bt-scan {
-  position: absolute; inset: 0; overflow: hidden; pointer-events: none;
-  background: repeating-linear-gradient(180deg, rgba(0, 0, 0, .16) 0 1px, transparent 1px 3px);
-  mix-blend-mode: multiply; opacity: .55;
+  position: absolute; inset: 0; overflow: hidden;
+  background: repeating-linear-gradient(180deg, rgba(0, 0, 0, .18) 0 1px, transparent 1px 3px);
+  mix-blend-mode: multiply; opacity: .5;
 }
 .bt-scan::after {
   content: ''; position: absolute; left: 0; right: 0; top: -30%; height: 30%;
-  background: linear-gradient(180deg, transparent, rgba(255, 214, 170, .035) 45%, rgba(255, 214, 170, .05) 55%, transparent);
-  mix-blend-mode: screen; animation: bt-roll 11s linear 2.4s infinite;
+  background: linear-gradient(180deg, transparent, rgba(255, 214, 170, .03) 45%, rgba(255, 214, 170, .045) 55%, transparent);
+  mix-blend-mode: screen; animation: bt-roll 12s linear 2.4s infinite;
 }
 @keyframes bt-roll { 0% { transform: translateY(0); } 70%, 100% { transform: translateY(440%); } }
 
-/* The CRT's own falloff, over everything on the screen. */
+/* The glass's own falloff, the shadow the plate casts into the recess, and the room's light caught on the glass
+   across its upper left. */
 .bt-crt {
   position: absolute; inset: 0;
   background:
-    radial-gradient(ellipse 92% 86% at 50% 50%, transparent 58%, rgba(0, 0, 0, .5) 100%),
-    linear-gradient(180deg, rgba(255, 220, 180, .018), transparent 30%);
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .8), inset 0 0 40px rgba(0, 0, 0, .55);
+    linear-gradient(158deg, rgba(255, 240, 222, .05) 0%, rgba(255, 240, 222, .016) 20%, transparent 36%),
+    radial-gradient(ellipse 94% 88% at 50% 50%, transparent 60%, rgba(0, 0, 0, .55) 100%);
+  box-shadow: inset 0 14px 28px rgba(0, 0, 0, .72), inset 0 -3px 8px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(0, 0, 0, .85);
 }
 
-/* ---------- the frame ---------- */
-/* Amber double lines: the outer one bright, the inner one quiet, and a little of their light on the wall. */
-.bt-frame { position: absolute; inset: 0; border: 1px solid rgba(240, 160, 90, .62); box-shadow: 0 0 22px rgba(233, 150, 80, .1), inset 0 0 14px rgba(233, 150, 80, .06); }
-.bt-frame::after { content: ''; position: absolute; inset: 5px; border: 1px solid rgba(233, 150, 80, .26); }
-
-.bt-corner { position: absolute; width: 180px; height: 150px; }
-.bt-corner svg { display: block; width: 100%; height: 100%; overflow: visible; fill: none; }
-.bt-corner .run { stroke: rgba(233, 150, 80, .34); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.bt-corner .via { stroke: rgba(240, 165, 100, .55); stroke-width: 1; fill: #070a0b; }
-.bt-corner.tl { left: -90px; top: -70px; }
-.bt-corner.tr { right: -90px; top: -70px; transform: scaleX(-1); }
-.bt-corner.bl { left: -90px; bottom: -70px; transform: scaleY(-1); }
-.bt-corner.br { right: -90px; bottom: -70px; transform: scale(-1, -1); }
-/* The locating bracket: a small L of dark metal hugging the corner, lit along one edge. */
-.bt-corner .bracket {
-  position: absolute; left: 81px; top: 61px; width: 26px; height: 26px;
-  background:
-    linear-gradient(90deg, #7a6450, #3a2e24 40%, #5c4a3a) 0 0 / 100% 3px no-repeat,
-    linear-gradient(180deg, #7a6450, #3a2e24 40%, #5c4a3a) 0 0 / 3px 100% no-repeat;
-  filter: drop-shadow(0 0 1px rgba(0, 0, 0, .9)) drop-shadow(0 0 3px rgba(233, 150, 80, .18));
+/* The case's screws, one in each corner of the plate, their slots set every which way. */
+.bt-screw {
+  position: absolute; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; border-radius: 50%;
+  background: radial-gradient(circle at 36% 30%, #77716a 0%, #3a3632 42%, #1a1816 78%, #0e0d0c 100%);
+  box-shadow: 0 1px 0 rgba(255, 230, 200, .07), 0 0 0 1px rgba(0, 0, 0, .6), inset 0 -1px 1px rgba(0, 0, 0, .55);
 }
+.bt-screw::after {
+  content: ''; position: absolute; left: 1.5px; right: 1.5px; top: 4.8px; height: 1.4px;
+  background: #0b0a09; box-shadow: 0 1px 0 rgba(255, 230, 200, .12); transform: rotate(var(--turn));
+}
+.bt-screw.tl { left: calc(var(--sx) * -.5); top: calc(var(--sy) * -.5); --turn: 24deg; }
+.bt-screw.tr { left: calc(100% + var(--sx) * .5); top: calc(var(--sy) * -.5); --turn: -41deg; }
+.bt-screw.bl { left: calc(var(--sx) * -.5); top: calc(100% + var(--sy) * .5); --turn: 67deg; }
+.bt-screw.br { left: calc(100% + var(--sx) * .5); top: calc(100% + var(--sy) * .5); --turn: -12deg; }

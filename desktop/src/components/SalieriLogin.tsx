@@ -23,8 +23,8 @@ interface SalieriLoginProps {
   onLoginSuccess: (result?: { easterEgg: boolean }) => void;
   /**
    * The worldline the terminal opens on, and so its sheet ([480] direction B): Steins;Gate is an open engineering
-   * drawing, the form at its centre; β is a dark terminal seen through an amber double frame, the form at its centre
-   * with data buses running into it from both sides.
+   * drawing, the form at its centre; β is a terminal's glass set in a dark metal case, the form at its centre and
+   * bits raining down the glass's sides.
    */
   worldline?: 'steins_gate' | 'beta';
   onEntranceCue?: (cue: EntranceCue) => void;
@@ -541,7 +541,7 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({ onLoginSuccess, onEn
         <div ref={backdropInRef} className="sl-backdrop-in">
         {beta ? (
           <>
-            <div className="sl-texture is-wall" aria-hidden="true" />
+            <div className="sl-texture is-metal" aria-hidden="true" />
             <div className="sl-vignette" aria-hidden="true" />
             <div className="sl-scope">
               <BetaScope ref={plateRef} reduced={reduced} busy={busy} />

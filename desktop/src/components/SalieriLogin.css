@@ -1,9 +1,9 @@
 /* Salieri login — a drafting sheet ([480] direction B).
  * Steins;Gate (.wl-sg): black paper ruled in a fine grid, a satellite, a drive train and a protractor drawn on it,
  * open to the edges, and a pen that drafts the AMADEUS wordmark at the centre: construction lines, outline, then ink.
- * β (.wl-beta): a dark terminal seen through an amber double frame on a darkroom wall; the wordmark and the form in
- * its middle, data buses from both sides running into the form with ones and zeros flowing along them. No captions
- * on either: the figures speak for themselves.
+ * β (.wl-beta): a terminal's glass sunk into a dark metal case behind an amber double rule; the wordmark and the form
+ * in the middle of the glass, columns of ones and zeros with light running down its sides. No captions on either:
+ * the figures speak for themselves.
  * After the password is accepted the same pen crosses the whole sheet, the workstation is drafted in behind it, and the
  * wordmark docks onto the header's. Reduced motion: the finished sheet, still, and a short fade on success.
  */
@@ -470,7 +470,7 @@
   .sl-verse { display: none; }
 }
 
-/* ---------- β: a dark terminal seen through an amber double frame ([480] direction B, centred after U 12-08) ---------- */
+/* ---------- β: a terminal's glass in a dark metal case ([480] direction B, recomposed after U 12-08) ---------- */
 .sl-root.wl-beta {
   --ink: #f6e0c4;
   --ink-2: rgba(246, 214, 178, .7);
@@ -490,14 +490,17 @@
   --field: clamp(290px, calc(var(--ww) * .46), 430px);
 }
 .wl-beta .sl-backdrop { background: rgb(5 8 9 / .996); }
-/* the darkroom wall round the screen */
-.sl-texture.is-wall {
-  opacity: .5;
-  background-image: url('/assets/sheet/grain.webp'), url('/assets/sheet/beta-wall.webp');
-  background-size: 1024px 1024px, cover; background-position: 0 0, center; background-repeat: repeat, no-repeat;
-  background-blend-mode: overlay, normal;
+/* the case: the β workstation's dark metal, lit softly from above */
+.sl-texture.is-metal {
+  opacity: 1; mix-blend-mode: normal;
+  background:
+    radial-gradient(ellipse 90% 60% at 50% -12%, rgba(255, 236, 210, .075), transparent 62%),
+    linear-gradient(rgba(6, 8, 9, .46), rgba(6, 8, 9, .7)),
+    url('/assets/sheet/grain.webp') 0 0 / 1024px 1024px,
+    url('/assets/sheet/beta-metal.webp') center / cover;
+  background-blend-mode: normal, normal, overlay, normal;
 }
-.wl-beta .sl-vignette { background: radial-gradient(ellipse 80% 75% at 50% 50%, transparent 35%, rgba(0, 0, 0, .7) 100%); }
+.wl-beta .sl-vignette { background: radial-gradient(ellipse 85% 80% at 50% 50%, transparent 45%, rgba(0, 0, 0, .55) 100%); }
 .sl-scope { position: absolute; inset: var(--sy) var(--sx); }
 
 /* the worldline's figure, lower left in the frame; the verse sits opposite it, lower right */
@@ -561,24 +564,19 @@
 .wl-beta .sl-pen::after { content: ''; position: absolute; top: 0; bottom: 0; left: -8px; width: 1px; background: rgba(255, 196, 140, .55); }
 .wl-beta .sl-pen i { background: var(--amber); }
 
-/* β drawn in: the screen comes on from a line, its frame's runs are traced out, then the buses are run in from the
-   screen's edges to the form, their vias set and their sockets drawn, and the data starts to flow */
+/* β drawn in: the rule and the screws are there, the glass comes on from a line, then the rain begins */
 .sl-root.intro .bt-screen { animation: bt-on .95s cubic-bezier(.7, 0, .2, 1) .1s backwards; }
 @keyframes bt-on {
   0% { clip-path: inset(49.7% 0 49.7% 0); filter: brightness(2.4); }
   55% { clip-path: inset(0 0 0 0); filter: brightness(1.5); }
   100% { clip-path: inset(0 0 0 0); filter: none; }
 }
-.sl-root.intro :is(.bt-frame, .bt-corner .bracket, .sl-read) { animation: sl-fade .6s ease .05s backwards; }
-.sl-root.intro .bt-corner .run { stroke-dasharray: 1; stroke-dashoffset: 1; animation: bp-draw .7s cubic-bezier(.5, 0, .3, 1) calc(.35s + var(--k) * 70ms) forwards; }
-.sl-root.intro .bt-corner .via { animation: sl-fade .3s ease calc(.95s + var(--k) * 70ms) backwards; }
-.sl-root.intro .bt-bus .runs path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: bp-draw 1.15s cubic-bezier(.55, 0, .25, 1) calc(.55s + var(--k) * 60ms) forwards; }
-.sl-root.intro .bt-bus :is(.vias, .stubs) { animation: bt-set .5s steps(4, end) 1.55s backwards; }
-.sl-root.intro .bt-socket .ring { stroke-dasharray: 1; stroke-dashoffset: 1; animation: bp-draw .6s cubic-bezier(.5, 0, .3, 1) calc(1.6s + var(--k) * 50ms) forwards; }
-.sl-root.intro .bt-socket :is(.bar, .scale, .creep) { animation: bt-set .45s steps(3, end) calc(1.7s + var(--k) * 50ms) backwards; }
-.sl-root.intro .bt-flow { animation: sl-fade .9s ease 1.9s backwards; }
-.sl-root.intro .bt-deep { animation: sl-fade 1.6s ease 1.2s backwards; }
-@keyframes bt-set { from { opacity: 0; } }
+.sl-root.intro :is(.bt-rule, .bt-screw, .sl-read) { animation: sl-fade .6s ease .05s backwards; }
+.sl-root.intro :is(.bt-rain, .bt-residue) { animation: sl-fade 1.4s ease 1.1s backwards; }
+/* accepted: the rain brightens and the rule warms as the terminal lets the user in */
+.sl-root.handover .bt-rain { filter: brightness(1.6); }
+.bt-rule, .bt-rule::after { transition: border-color .5s ease; }
+.sl-root.handover .bt-rule::after { border-color: rgba(255, 200, 140, .9); }
 
 /* Reduced motion: the finished sheet, nothing moving. */
 .sl-root.reduced *, .sl-root.reduced *::before, .sl-root.reduced *::after { animation: none !important; transition: none !important; }
