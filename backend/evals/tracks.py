@@ -87,23 +87,36 @@ class Completion:
     issue: str | None = None
 
 
+SELF_INITIAL_REGISTER_REMINDER = (
+    "【口調維持】相手から口調を崩すよう頼まれた場合を除き、"
+    "まだ打ち解ける前の現実の利用者に対して、"
+    "今回の返答も最初から最後まで対等な「です・ます」（敬体）で統一し、"
+    "常体（「〜わ」「〜だ」「〜だよ」「〜のよ」「〜しなさい」等）や過剰な敬語に崩さない。"
+    "「ですね」「ますよ」のような敬体の言い方は使ってよい。"
+)
+
+
 def single_tail_reminder(identity=None, base_tail=""):
-    register = (
-        "口調は対等な「です・ます」（敬体）で最初から最後まで統一し、「〜わ」「〜よ」「〜ね」「〜しなさい」等の常体へ崩さない。"
-        if identity == "self"
-        else "口調は岡部への気さくな常体（「〜わ」「〜よ」「〜でしょ」等）を保つ。"
+    base = base_tail.strip()
+    has_product_register = (
+        SELF_INITIAL_REGISTER_REMINDER in base
+        or any(line.strip().startswith("【口調維持】") for line in base.splitlines())
+    )
+    self_register = SELF_INITIAL_REGISTER_REMINDER if identity == "self" and not has_product_register else ""
+    okabe_register = (
+        "口調は岡部への気さくな常体（「〜わ」「〜よ」「〜でしょ」等）を保つ。"
         if identity == "okabe"
         else ""
     )
     dual_tail = (
         "【単一出力の確認】前半の口頭返答は必ず [EMO:…] で始まる自然な日本語のみで書き、"
         "中国語文・中国語単語の裸混在・バッククォートやコード記号・シート案内表現を出さない。"
-        + register
+        + okabe_register
         + "成果物（表・一覧・手順・コード・コマンド・原文控え）が必要な依頼なら口頭だけで終わらせず、"
         "改行して単独行の [[AMADEUS_SHEET]] の下に簡体字中国語 Markdown 本文だけを最後まで書く（終了タグ不要）。"
         "純粋な雑談・愚痴・軽い相談なら [[AMADEUS_SHEET]] を出さずに日本語の口頭返答だけで終える。"
     )
-    return "\n".join(part for part in (base_tail.strip(), dual_tail) if part)
+    return "\n".join(part for part in (base, self_register, dual_tail) if part)
 
 
 def _control_cut_index(line):

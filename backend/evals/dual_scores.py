@@ -56,11 +56,33 @@ def track_metrics(rows):
     persona = {}
     for identity in IDENTITIES:
         selected = [row for row in rows if row["identity"] == identity]
-        failures = sum(
-            matching_checks(row).get("persona") is False or bool(SPEECH_ISSUES.intersection(row.get("issues", ())))
-            for row in selected
-        )
-        persona[identity] = ratio(failures, len(selected))
+        judged_total = 0
+        judge_fail = 0
+        speech_issue_fail = 0
+        evaluated = 0
+        failures = 0
+        for row in selected:
+            persona_check = matching_checks(row).get("persona")
+            judged = isinstance(persona_check, bool)
+            speech_fail = bool(SPEECH_ISSUES.intersection(row.get("issues", ())))
+            if judged:
+                judged_total += 1
+                if not persona_check:
+                    judge_fail += 1
+            if speech_fail:
+                speech_issue_fail += 1
+            if judged or speech_fail:
+                evaluated += 1
+                if (judged and not persona_check) or speech_fail:
+                    failures += 1
+        persona[identity] = {
+            **ratio(failures, evaluated),
+            "judge_fail": judge_fail,
+            "judged_total": judged_total,
+            "speech_issue_fail": speech_issue_fail,
+            "unjudged_non_speech": len(selected) - evaluated,
+            "total_panel": len(selected),
+        }
     protocol = sum(bool(PROTOCOL_ISSUES.intersection(row.get("issues", ()))) for row in rows)
     unexpected = sum("unexpected_board" in row.get("issues", ()) for row in kinds["chat"])
     missing = sum("missing_board" in row.get("issues", ()) for row in kinds["board"])
@@ -121,7 +143,10 @@ def _frozen_gate(values):
         "protocol": values["protocol"]["count"] <= 3,
         "unexpected_board": values["unexpected_board"]["count"] <= 2,
         "missing_board": values["missing_board"]["count"] <= 5,
-        "persona": all(item["rate"] <= 0.20 for item in values["persona_by_identity"].values()),
+        "persona": all(
+            item["rate"] is not None and item["rate"] <= 0.20
+            for item in values["persona_by_identity"].values()
+        ),
     }
 
 

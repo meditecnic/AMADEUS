@@ -94,7 +94,8 @@ def scores(rows, live):
             results[category].update(
                 negative_pollution={"fail": pollution, "evaluated": len(negative)},
                 positive_miss={"fail": sum("positive_miss" in row["issues"] for row in positive), "evaluated": len(positive)},
-                errors=len(selected) - len(measured), failure_rate=pollution / len(negative) if negative else None,
+                errors=len(selected) - len(measured),
+                failure_rate=pollution / len(negative) if negative and len(selected) == len(measured) else None,
             )
     return results
 

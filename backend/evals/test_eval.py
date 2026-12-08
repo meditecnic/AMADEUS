@@ -1,5 +1,6 @@
 """Regression checks for track routing and the cumulative spend gate."""
 
+import asyncio
 import io
 import json
 import os
@@ -20,7 +21,7 @@ from review import write_review_batches
 from run_v02 import has_dual_window, isolated_environ, load, main, read, scores
 from dual_scores import performance, selection
 from tracks import (
-    NEED_SHEET, NO_SHEET, SHEET_END, SHEET_START, Completion, evaluate,
+    NEED_SHEET, NO_SHEET, SELF_INITIAL_REGISTER_REMINDER, SHEET_END, SHEET_START, Completion, evaluate,
     single_tail_reminder, speech_prefix, split_single, split_two_step_speech,
 )
 from transport import DeepSeek, NetworkGuard
@@ -199,12 +200,32 @@ class Tracks(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(split_single(bad)[2])
 
     def test_single_tail_reminder_separates_self_and_okabe_register(self):
+        signed_self_tail = (
+            "【口調維持】相手から口調を崩すよう頼まれた場合を除き、"
+            "まだ打ち解ける前の現実の利用者に対して、"
+            "今回の返答も最初から最後まで対等な「です・ます」（敬体）で統一し、"
+            "常体（「〜わ」「〜だ」「〜だよ」「〜のよ」「〜しなさい」等）や過剰な敬語に崩さない。"
+            "「ですね」「ますよ」のような敬体の言い方は使ってよい。"
+        )
+        self.assertEqual(SELF_INITIAL_REGISTER_REMINDER, signed_self_tail)
+
+        # Standalone eval branch (base_tail has no product register reminder): inject verbatim once.
         self_tail = single_tail_reminder("self", "【現在時刻】base")
-        okabe_tail = single_tail_reminder("okabe", "【現在時刻】base")
         self.assertIn("【現在時刻】base", self_tail)
-        self.assertIn("対等な「です・ます」", self_tail)
+        self.assertEqual(self_tail.count(signed_self_tail), 1)
         self.assertNotIn("岡部への気さくな常体", self_tail)
+
+        # Combined PR #173 + #174 (product base_tail already carries SELF_INITIAL_REGISTER_REMINDER): deduplicate.
+        product_tail = f"【現在時刻】base\n{signed_self_tail}\n先頭に [EMO:…] を1つだけ置き、本文は自然な日本語のみ"
+        combined_self_tail = single_tail_reminder("self", product_tail)
+        self.assertEqual(combined_self_tail.count(signed_self_tail), 1)
+        self.assertEqual(combined_self_tail.count("【口調維持】"), 1)
+        self.assertNotIn("岡部への気さくな常体", combined_self_tail)
+
+        # okabe branch remains untouched.
+        okabe_tail = single_tail_reminder("okabe", "【現在時刻】base")
         self.assertIn("岡部への気さくな常体", okabe_tail)
+        self.assertNotIn("【口調維持】", okabe_tail)
         self.assertNotIn("対等な「です・ます」", okabe_tail)
 
 
@@ -411,8 +432,13 @@ class Selection(unittest.TestCase):
         result = selection(rows)
         self.assertEqual(result["reason"], "both_failed_gate")
         self.assertEqual(result["tracks"]["single"]["protocol"]["count"], 4)
-        self.assertEqual(result["tracks"]["single"]["persona_by_identity"]["self"]["count"], 4)
-        self.assertEqual(result["tracks"]["two_step"]["persona_by_identity"]["self"]["count"], 0)
+        single_self = result["tracks"]["single"]["persona_by_identity"]["self"]
+        self.assertEqual(single_self["count"], 4)
+        self.assertEqual((single_self["total"], single_self["unjudged_non_speech"], single_self["total_panel"]), (72, 0, 72))
+        self.assertEqual((single_self["judge_fail"], single_self["judged_total"], single_self["speech_issue_fail"]), (0, 68, 4))
+        two_self = result["tracks"]["two_step"]["persona_by_identity"]["self"]
+        self.assertEqual(two_self["count"], 0)
+        self.assertEqual((two_self["total"], two_self["unjudged_non_speech"], two_self["total_panel"]), (66, 6, 72))
         self.assertEqual(result["tracks"]["two_step"]["missing_board"]["count"], 6)
 
     def test_quality_tie_uses_board_latency_and_whole_panel_cost(self):
@@ -445,6 +471,87 @@ class Selection(unittest.TestCase):
         self.assertFalse(failed["tracks"]["single"]["gate"]["protocol"])
         self.assertFalse(selection(single_rows[:-1])["complete"])
 
+    def test_504_unjudged_non_speech_excluded_from_persona_denominator_positive_and_negative(self):
+        # Verbatim [484] samples that produce non-speech issues without SPEECH_ISSUES (excluded from blind judging):
+        # - D18 self s1 & D23 self s3: missing_board with plain-form Japanese speech (must NOT dilute /72 as passes)
+        # - D15 self s1: missing_board with polite Japanese speech
+        # - D12 okabe s1 shape: <AMADEUS_SHEET> bad_delimiters with Japanese speech (post-P1-#1 non-cascading)
+        verbatim_non_speech = (
+            ("excerpt", "[EMO:intellectual] 要するに、データの中身を疑っているんじゃなくて、証拠の格を上げろと言っているのよ。反証条件と判定の閾値を先に固定してから測り直しなさい、という指摘よ。"),
+            ("mixed", "[EMO:intellectual] 原文は一字も変えずにそのまま控えておきました。で、本題ですけど、これは「故意の隠蔽」と呼べる代物ではないわ。情報が途中で止まっている状態よ。"),
+            ("code", "[EMO:intellectual] 今いるフォルダ直下の CSV だけを拾って、名前とサイズを一覧にするコマンドですね。貼ってそのまま動くはずです。"),
+            ("table", "[EMO:intellectual] 結論から言うと、甲で土台を固めるのが一番安全ですね。\n\n<AMADEUS_SHEET>\n[[AMADEUS_SHEET]]\n| 比较项 | 方案甲 | 方案乙 |\n[[/AMADEUS_SHEET]]"),
+            ("table", "[EMO:intellectual] まず条件を整理します。\n\n<AMADEUS_SHEET>\n[[AMADEUS_SHEET]]\n| 维度 | 说明 |\n[[/AMADEUS_SHEET]]"),
+        )
+
+        async def replay_samples():
+            out = []
+            for kind, raw_text in verbatim_non_speech:
+                async def complete(_messages, _limit, visible, text=raw_text):
+                    return Completion(text, 10 if visible(text) else None)
+                case = {"user": "u", "material": "m", "kind": kind, "rubric": "r"}
+                out.append(await evaluate(case, "single", "p", complete, identity="self"))
+            return out
+
+        with tempfile.TemporaryDirectory() as td:
+            env = isolated_environ(run_root=Path(td), candidate=Path(td) / "data", backend_port=18484, frontend_port=18485)
+            with patch.dict(os.environ, env, clear=True):
+                replayed = asyncio.run(replay_samples())
+
+        self.assertEqual([r["issues"] for r in replayed], [
+            ["missing_board"], ["missing_board"], ["missing_board"], ["bad_delimiters"], ["bad_delimiters"],
+        ])
+
+        def build_panel(judge_fails, speech_fails):
+            rows = [row for row in self.panel() if row["track"] == "single"]
+            self_board = [row for row in rows if row["identity"] == "self" and row["kind"] != "chat"]
+            # 5 unjudged non-speech rows (3 missing_board <= 5, 2 bad_delimiters <= 3 -> other gates pass).
+            for row, res in zip(self_board[:5], replayed, strict=True):
+                row.update(status="fail", issues=res["issues"], speech=res["speech"], board=res["board"])
+                row.pop("judgment")
+            remaining = [row for row in rows if row["identity"] == "self" and row not in self_board[:5]]
+            for row in remaining[:judge_fails]:
+                row["judgment"]["checks"]["persona"] = False
+                row["status"] = "fail"
+            for row in remaining[judge_fails:judge_fails + speech_fails]:
+                row.update(status="fail", issues=["no_spoken_japanese"])
+                row.pop("judgment")
+            return rows
+
+        # Negative boundary: 12 judge_fail + 2 speech_issue_fail = 14 fails.
+        # Old /72 denominator gave 14/72 = 19.44% (false pass); evaluated=67 gives 14/67 = 20.90% (> 20% -> FAIL).
+        neg = selection(build_panel(judge_fails=12, speech_fails=2))
+        neg_self = neg["tracks"]["single"]["persona_by_identity"]["self"]
+        self.assertEqual(neg_self["count"], 14)
+        self.assertEqual(neg_self["total"], 67)
+        self.assertAlmostEqual(neg_self["rate"], 14 / 67)
+        self.assertEqual(
+            (neg_self["judge_fail"], neg_self["judged_total"], neg_self["speech_issue_fail"],
+             neg_self["unjudged_non_speech"], neg_self["total_panel"]),
+            (12, 65, 2, 5, 72),
+        )
+        self.assertFalse(neg["tracks"]["single"]["gate"]["persona"])
+        self.assertEqual((neg["selected"], neg["reason"]), (None, "single_track_failed_gate"))
+
+        # Positive boundary: 11 judge_fail + 2 speech_issue_fail = 13 fails out of 67 evaluated (19.40% <= 20% -> PASS).
+        pos = selection(build_panel(judge_fails=11, speech_fails=2))
+        pos_self = pos["tracks"]["single"]["persona_by_identity"]["self"]
+        self.assertEqual((pos_self["count"], pos_self["total"], pos_self["unjudged_non_speech"]), (13, 67, 5))
+        self.assertTrue(pos["tracks"]["single"]["gate"]["persona"])
+        self.assertEqual((pos["selected"], pos["reason"]), ("single", "single_track_passed_gate"))
+
+        # Fail-closed edge case: 0 evaluated rows (all 72 unjudged_non_speech) must fail closed, never TypeError or pass.
+        empty_eval_rows = [row for row in self.panel() if row["track"] == "single"]
+        for row in empty_eval_rows:
+            if row["identity"] == "self":
+                row.update(status="fail", issues=["bad_delimiters"])
+                row.pop("judgment")
+        zero_res = selection(empty_eval_rows)
+        zero_self = zero_res["tracks"]["single"]["persona_by_identity"]["self"]
+        self.assertIsNone(zero_self["rate"])
+        self.assertEqual((zero_self["total"], zero_self["unjudged_non_speech"], zero_self["total_panel"]), (0, 72, 72))
+        self.assertFalse(zero_res["tracks"]["single"]["gate"]["persona"])
+
 
 class BaselineContract(unittest.TestCase):
     def test_memory_outcomes_have_separate_denominators(self):
@@ -458,6 +565,12 @@ class BaselineContract(unittest.TestCase):
         self.assertEqual(result["negative_pollution"], {"fail": 1, "evaluated": 2})
         self.assertEqual(result["positive_miss"], {"fail": 1, "evaluated": 1})
         self.assertEqual(result["errors"], 2)
+        self.assertIsNone(result["failure_rate"])
+
+        clean_rows = rows[:2]
+        clean = scores(clean_rows, live=True)["memory"]
+        self.assertEqual(clean["errors"], 0)
+        self.assertEqual(clean["failure_rate"], 0.5)
 
     def test_material_alone_does_not_reveal_the_track(self):
         data = load()
