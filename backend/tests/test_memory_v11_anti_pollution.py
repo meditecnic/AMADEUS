@@ -115,7 +115,19 @@ async def test_266_default_completion_wires_anti_pollution_system_prompt_and_ass
     system_prompt = seen_messages[0][0]["content"]
     assert "Anti-pollution" in system_prompt
     assert "assistant_reply_text" in system_prompt
+    # 1. Exclude hypotheticals / jokes while preserving independent genuine facts.
+    assert "NEVER extract claims, settings, or requests belonging to these five" in system_prompt
+    assert "Exclude ONLY the affected clause/claim/request" in system_prompt
+    assert 'Jokes, absurd boasts, sarcasm, or hypotheticals / "what if" scenarios' in system_prompt
+    # 2. Exclude assistant-refused requests / address demands.
+    assert "refused, rejected, or pushed back against in assistant_reply_text" in system_prompt
+    assert "ONLY when assistant_reply_text did NOT refuse or reject that" in system_prompt
+    # 3. External / non-user material never stored: only user_text establishes facts.
+    assert "Only user_text establishes facts; prefer empty over invention." in system_prompt
+    assert "Never remember an assistant claim the user has not confirmed." in system_prompt
+    assert "Never extract facts from assistant_reply_text" in system_prompt
     assert "evidence still comes ONLY from user_text" in system_prompt
+    assert "unresolved_observations are OLD context, NOT new evidence." in system_prompt
     assert "绝对不叫你主人。" in seen_messages[0][1]["content"]
 
 
