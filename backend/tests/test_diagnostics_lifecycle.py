@@ -34,11 +34,15 @@ def test_broken_diagnostics_store_does_not_block_application_startup(
     tmp_path,
     monkeypatch,
 ):
-    from app.services.diagnostics import diagnostic_runtime
-    from app.main import app
+    from app import main
+    from app.routers import system_api
+    from app.services import diagnostics
 
     monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(diagnostic_runtime, "_store_factory", _BrokenStore)
+    broken_runtime = DiagnosticRuntime(store_factory=_BrokenStore)
+    monkeypatch.setattr(diagnostics, "diagnostic_runtime", broken_runtime)
+    monkeypatch.setattr(main, "diagnostic_runtime", broken_runtime)
+    monkeypatch.setattr(system_api, "diagnostic_runtime", broken_runtime)
     with patch(
         "app.main.sidecar_supervisor.ensure_available",
         new=AsyncMock(return_value=SimpleNamespace(url=None)),
@@ -46,7 +50,7 @@ def test_broken_diagnostics_store_does_not_block_application_startup(
         "app.main.sidecar_supervisor.close",
         new=AsyncMock(),
     ):
-        with TestClient(app, base_url="http://localhost", headers={"host": "localhost", "origin": "http://localhost:1420"}) as client:
+        with TestClient(app=main.app, base_url="http://localhost", headers={"host": "localhost", "origin": "http://localhost:1420"}) as client:
             response = client.get("/health/dependencies")
     assert response.status_code == 200
     body = response.json()
@@ -64,18 +68,30 @@ def test_broken_diagnostics_store_does_not_block_application_startup(
 
 
 @pytest.mark.asyncio
-async def test_diagnostics_sweep_loop_runs_immediately_then_waits_one_day(monkeypatch):
-    from app.main import _diagnostics_sweep_loop
+async def test_diagnostics_sweep_loop_runs_immediately_then_waits_one_day(tmp_path, monkeypatch):
+    from app import main
     from app.services.diagnostics import diagnostic_runtime
 
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
     calls = []
-    monkeypatch.setattr(type(diagnostic_runtime), "sweep_best_effort", staticmethod(lambda: calls.append("sweep")))
+    swept = asyncio.Event()
+    observed_timeouts = []
+    real_wait_for = asyncio.wait_for
 
-    async def stop_after_first_interval(seconds):
-        assert seconds == 24 * 60 * 60
-        raise asyncio.CancelledError
+    def record_sweep():
+        calls.append("sweep")
+        swept.set()
 
-    monkeypatch.setattr(asyncio, "sleep", stop_after_first_interval)
-    with pytest.raises(asyncio.CancelledError):
-        await _diagnostics_sweep_loop()
+    async def spy_wait_for(awaitable, timeout):
+        observed_timeouts.append(timeout)
+        return await real_wait_for(awaitable, timeout)
+
+    monkeypatch.setattr(type(diagnostic_runtime), "sweep_best_effort", staticmethod(record_sweep))
+    monkeypatch.setattr(main.asyncio, "wait_for", spy_wait_for)
+    async with main.lifespan(main.app):
+        await real_wait_for(swept.wait(), timeout=2.0)
+        # Allow the sweep loop to yield into its daily wait.
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
     assert calls == ["sweep"]
+    assert 24 * 60 * 60 in observed_timeouts

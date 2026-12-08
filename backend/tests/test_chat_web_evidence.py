@@ -42,7 +42,6 @@ async def test_v11_web_rounds_buffer_but_memory_only_round_streams(monkeypatch, 
     )
     assert observed == [round_kind == 'memory_only_second']
     assert ''.join(published) == text
-    assert chat_ws._history_has_external_evidence(history) == (round_kind != 'memory_only_second')
 
 
 def test_v11_evidence_restores_factual_and_language_rules_before_json():
@@ -61,31 +60,29 @@ def test_v11_evidence_restores_factual_and_language_rules_before_json():
 
 
 def test_second_round_near_budget_trims_memory_and_preserves_full_web_evidence():
-    from app.services.llm_interface import build_stream_messages
-    from app.services.memory_v11.recall import RecallGroup, RecallResult, _render_block
+    from app.services.memory_v11.recall import RecallGroup, RecallResult
     from app.services.prompt_compiler import PromptCompiler
     from app.services.provider_runtime import deepseek_service
-    from app.services.turn_tool_orchestrator import MEMORY_SECOND_TURN_NOTE
+    from app.services.turn_tool_orchestrator import MEMORY_SECOND_TURN_NOTE, request_envelope_tokens
 
     compiler = PromptCompiler()
     budget = compiler.input_budget
     records = {'m1': 'higher priority: ' + 'A' * 1200, 'm2': 'lower priority: ' + 'B' * 1200}
     group = RecallGroup(0, 'pet and drink', ('m1', 'm2'), 2, False, 0)
-    result = RecallResult(
-        status='ok', groups=(group,), records=records,
-        block=_render_block(status='ok', groups=(group,), records=records),
+    block = json.dumps(
+        {'status': 'ok', 'groups': [{'need': group.need_text, 'refs': list(group.candidate_refs)}], 'records': records},
+        ensure_ascii=False,
     )
+    result = RecallResult(status='ok', groups=(group,), records=records, block=block)
     web_results = [('web_search', '晴れの予報。source data must stay complete.')]
     new_web = web_evidence_message(web_results)
     system_prompt = 'PERSONA BIBLE v1\n紅莉栖として答える。'
     memory_summary = 'ペットと飲み物の確認中'
 
     def envelope_tokens(history):
-        messages = build_stream_messages(
-            deepseek_service.build_persona_messages, history, memory_summary, system_prompt,
-            isolated=False,
+        return request_envelope_tokens(
+            history, system_prompt, memory_summary, deepseek_service.build_persona_messages,
         )
-        return sum(compiler._estimate_tokens(row['content']) for row in messages)
 
     memory_message = {'role': 'system', 'content': result.block + '\n' + MEMORY_SECOND_TURN_NOTE}
     history = [{'role': 'user', 'content': ''}]

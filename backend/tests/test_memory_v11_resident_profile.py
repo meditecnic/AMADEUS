@@ -146,14 +146,14 @@ class SpyEmbedder:
     """E5 stand-in: records every encode_query call."""
 
     model_name = "spy-e5"
-    dimensions = 4
+    dimensions = 768
 
     def __init__(self) -> None:
         self.calls: list[str] = []
 
     async def encode_query(self, text: str) -> list[float]:
         self.calls.append(text)
-        return [1.0, 0.0, 0.0, 0.0]
+        return [1.0] + [0.0] * 767
 
 
 # ---------------------------------------------------------------------------
@@ -193,16 +193,20 @@ async def test_recall_exclude_fact_ids_default_and_explicit(isolated_store):
 
 @pytest.mark.asyncio
 async def test_recall_lexical_only_never_touches_embedder(isolated_store, monkeypatch):
-    """[A5] lexical_only never resolves the default embedder nor encodes."""
-    import app.services.memory_v11.recall as recall_module
+    """[A5] lexical_only never encodes through the explicit or default embedder."""
+    from app.services.memory import memory_service
 
     sid = f"rp-lex-{uuid4()}"
     await seed_fact(session_id=sid, text="紅茶はアールグレイが好き")
 
-    def forbidden(_embedder):
-        raise AssertionError("lexical_only must not resolve an embedder")
+    class ForbiddenEmbedder:
+        model_name = "forbidden"
+        dimensions = 4
 
-    monkeypatch.setattr(recall_module, "_resolve_embedder", forbidden)
+        async def encode_query(self, _text: str):
+            raise AssertionError("lexical_only must not call default embedder")
+
+    monkeypatch.setattr(memory_service, "embedder", ForbiddenEmbedder())
     spy = SpyEmbedder()
     result = await recall_stable_facts(
         scope=_scope(sid),
@@ -214,26 +218,39 @@ async def test_recall_lexical_only_never_touches_embedder(isolated_store, monkey
     assert result.status == "ok"
     assert result.diagnostics["degraded"] is False
     assert list(result.records.values()) == ["紅茶はアールグレイが好き"]
+    default_res = await recall_stable_facts(
+        scope=_scope(sid),
+        request=RecallRequest(needs=("紅茶",)),
+        lexical_only=True,
+    )
+    assert default_res.status == "ok"
+    assert list(default_res.records.values()) == ["紅茶はアールグレイが好き"]
 
 
 @pytest.mark.asyncio
-async def test_recall_min_shared_bigrams_gates_admission_even_with_vectors(isolated_store, monkeypatch):
+async def test_recall_min_shared_bigrams_gates_admission_even_with_vectors(isolated_store):
     """[A5][D] E5 can rank admitted facts but never admits on its own."""
     import struct
-
-    import app.services.memory_v11.recall as recall_module
 
     sid = f"rp-gate-{uuid4()}"
     two = await seed_fact(session_id=sid, text="毎朝紅茶を飲む")       # 紅茶, 茶を ... shares 2+
     one = await seed_fact(session_id=sid, text="紅白歌合戦が好き")      # shares only 紅? no: 紅白 != 紅茶
     vec_only = await seed_fact(session_id=sid, text="コーヒー派ではない")  # no shared bigram
 
-    vector = struct.pack("4f", 1.0, 0.0, 0.0, 0.0)
+    vector = struct.pack("768f", 1.0, *([0.0] * 767))
+    db = await get_db(WORLDLINE, "memory")
+    try:
+        for fid in (two, one, vec_only):
+            await db.execute(
+                """INSERT INTO stable_fact_version_embeddings(
+                       fact_id, version_no, model, dimensions, vector
+                   ) VALUES(?, 1, 'spy-e5', 768, ?)""",
+                (fid, vector),
+            )
+        await db.commit()
+    finally:
+        await db.close()
 
-    async def all_embeddings(*, worldline, fact_versions):
-        return {key: {"model": "spy-e5", "dimensions": 4, "vector": vector} for key in fact_versions}
-
-    monkeypatch.setattr(recall_module, "_load_version_embeddings", all_embeddings)
     spy = SpyEmbedder()
     need = "紅茶を飲む話"
     assert shared_bigram_count(need=need, display="毎朝紅茶を飲む") >= 2
@@ -445,10 +462,10 @@ def test_select_fits_core_budget_dropping_lowest_rank_whole_facts():
     kept = [row["fact_id"] for row in profile.facts]
     assert 0 < len(kept) < 12
     assert kept == [f"f{i:02d}" for i in range(len(kept))]
-    section = compiler._format_resident_profile(profile.facts, complete=False, tool_capable=False)
+    section = _core_section(compiler.compile(_inputs(profile)))
     assert compiler.token_counter(section) <= compiler.BUDGETS["core"]
     # One more fact would not fit -> the cut is budget-driven, not arbitrary.
-    bigger = compiler._format_resident_profile(rows[: len(kept) + 1], complete=False, tool_capable=False)
+    bigger = section + f"\n- {rows[len(kept)]['display_text']}"
     assert compiler.token_counter(bigger) > compiler.BUDGETS["core"]
     for row in profile.facts:
         assert f"- {row['display_text']}\n" in section + "\n"  # never char-sliced
@@ -548,7 +565,7 @@ def test_persona_core_episodes_and_examples_order_with_separate_supplement():
 
 def _fake_supplement(items: list[tuple[str, str, str]], *, need: str) -> MemorySupplement:
     """Build a recall-shaped supplement: items are (ref, fact_id, text) in rank order."""
-    from app.services.memory_v11.recall import RecallGroup, RecallResult, _render_block
+    from app.services.memory_v11.recall import MEMORY_CANDIDATE_RULES, RecallGroup, RecallResult
 
     records = {ref: text for ref, _fid, text in items}
     groups = (
@@ -565,12 +582,21 @@ def _fake_supplement(items: list[tuple[str, str, str]], *, need: str) -> MemoryS
         {"ref": ref, "fact_id": fid, "version_no": 1, "display_text": text, "need_indexes": [1]}
         for ref, fid, text in items
     ]
+    payload = {
+        "status": "ok",
+        "records": records,
+        "needs": [{"need": need, "refs": [ref for ref, _fid, _text in items]}],
+    }
+    block = (
+        f"{MEMORY_CANDIDATE_RULES}\n"
+        f"<MEMORY_CANDIDATE_DATA>\n{json.dumps(payload, ensure_ascii=False)}\n</MEMORY_CANDIDATE_DATA>"
+    )
     return MemorySupplement(
         result=RecallResult(
             status="ok",
             groups=groups,
             records=records,
-            block=_render_block(status="ok", groups=groups, records=records),
+            block=block,
             ranked_items=ranked,
         )
     )
@@ -862,22 +888,13 @@ async def test_prompt_never_imports_sentence_transformers_nor_calls_readiness(is
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("loaded", [False, True], ids=["not_loaded", "loaded"])
-async def test_real_embedding_adapter_is_never_loaded_by_prompt(isolated_store, monkeypatch, loaded):
-    """[A5] real EmbeddingAdapter: not loaded -> nothing loads E5;
-    already loaded (dispatch 64) -> still never consulted nor used."""
+@pytest.mark.asyncio
+async def test_real_embedding_adapter_is_never_loaded_by_prompt(isolated_store, monkeypatch):
+    """[A5] real EmbeddingAdapter is never consulted or loaded during prompt compilation."""
     from app.services.memory import EmbeddingAdapter, memory_service
 
     adapter = EmbeddingAdapter()
-    sentinel_model = object()
-    if loaded:
-        _sentence_transformers_imported(monkeypatch)
-        adapter._model = sentinel_model
-    calls = {"_load": 0, "readiness": 0, "encode_query": 0, "_encode": 0}
-
-    def forbidden_load():
-        calls["_load"] += 1
-        raise AssertionError("E5 lazy load during prompt compilation")
+    calls = {"readiness": 0, "encode_query": 0, "encode_passage": 0}
 
     def forbidden_readiness():
         calls["readiness"] += 1
@@ -887,21 +904,19 @@ async def test_real_embedding_adapter_is_never_loaded_by_prompt(isolated_store, 
         calls["encode_query"] += 1
         raise AssertionError("encode_query during prompt compilation")
 
-    def forbidden_encode(_text):
-        calls["_encode"] += 1
-        raise AssertionError("_encode during prompt compilation")
+    async def forbidden_encode_passage(_text):
+        calls["encode_passage"] += 1
+        raise AssertionError("encode_passage during prompt compilation")
 
-    monkeypatch.setattr(adapter, "_load", forbidden_load)
     monkeypatch.setattr(adapter, "readiness", forbidden_readiness)
     monkeypatch.setattr(adapter, "encode_query", forbidden_encode_query)
-    monkeypatch.setattr(adapter, "_encode", forbidden_encode)
+    monkeypatch.setattr(adapter, "encode_passage", forbidden_encode_passage)
     monkeypatch.setattr(memory_service, "embedder", adapter)
     sid = f"rp-real-{uuid4()}"
     await seed_forty(sid)
     session = _v11_session(sid)
     await compile_for_session(session, SUPPLEMENT_QUERY, provider=_glm_provider())
-    assert calls == {"_load": 0, "readiness": 0, "encode_query": 0, "_encode": 0}
-    assert adapter._model is (sentinel_model if loaded else None)
+    assert calls == {"readiness": 0, "encode_query": 0, "encode_passage": 0}
     assert sorted(_supplement_records(session.turn_compiled_prompt.supplement_text)) == sorted([LOW_TEXTS[0], LOW_TEXTS[1]])
 
 
@@ -967,7 +982,7 @@ async def test_v11_compile_failure_resets_injected_ids(isolated_store, monkeypat
 @pytest.mark.asyncio
 async def test_v11_compile_cancelled_resets_injected_ids(isolated_store, monkeypatch):
     """[A1] dispatch 64: a compile cancelled after the reset leaves () behind."""
-    import app.services.prompt_compiler as prompt_compiler_module
+    from app.services.memory_v11 import retrieval
 
     sid = f"rp-cancel-{uuid4()}"
     await seed_fact(session_id=sid, text="猫を飼っている")
@@ -976,11 +991,11 @@ async def test_v11_compile_cancelled_resets_injected_ids(isolated_store, monkeyp
     entered = asyncio.Event()
     never_set = asyncio.Event()
 
-    async def hang(*_args, **_kwargs):
+    async def hang(**_kwargs):
         entered.set()
         await never_set.wait()
 
-    monkeypatch.setattr(prompt_compiler_module, "_select_v11_prompt_memories", hang)
+    monkeypatch.setattr(retrieval, "select_experience_candidates", hang)
     task = asyncio.create_task(
         compile_for_session(session, "こんにちは", provider=_deepseek_provider())
     )

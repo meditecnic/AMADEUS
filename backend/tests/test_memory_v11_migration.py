@@ -12,8 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from app import db as db_module
-from app.db import init_db, reset_initialization_cache
+from app.db import get_data_root, init_db, reset_initialization_cache
 from tests.legacy_memory_rows import insert_legacy_core_fact
 
 
@@ -42,14 +41,22 @@ async def isolated_store(tmp_path, monkeypatch):
     return tmp_path
 
 
+def _db_path(worldline: str = "steins_gate", kind: str = "memory") -> Path:
+    root = get_data_root()
+    if kind == "control":
+        return root / "control.sqlite3"
+    ns = "sg" if worldline == "steins_gate" else "beta"
+    return root / "worldlines" / ns / f"{kind}.sqlite3"
+
+
 def _control_conn() -> sqlite3.Connection:
-    connection = sqlite3.connect(db_module._resolve_path("steins_gate", "control"))
+    connection = sqlite3.connect(_db_path("steins_gate", "control"))
     connection.row_factory = sqlite3.Row
     return connection
 
 
 def _memory_conn(worldline: str = "steins_gate") -> sqlite3.Connection:
-    connection = sqlite3.connect(db_module._resolve_path(worldline, "memory"))
+    connection = sqlite3.connect(_db_path(worldline, "memory"))
     connection.row_factory = sqlite3.Row
     return connection
 
@@ -94,7 +101,7 @@ def _snapshot_owner_content(owner: str, worldline: str = "steins_gate") -> dict[
 
 
 def _seed_sources(owner, worldline="steins_gate", ids=(4151, 4152)):
-    conn = sqlite3.connect(db_module._resolve_path(worldline, "history"))
+    conn = sqlite3.connect(_db_path(worldline, "history"))
     try:
         conn.execute("INSERT INTO conversations(id,session_id,identity_mode,title,created_at,updated_at) VALUES(?,?,'self','migration test','2026-08-01','2026-08-01')", ("conv-" + owner, owner))
         for mid in ids:

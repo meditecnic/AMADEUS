@@ -1,7 +1,9 @@
 """Select credential backends without constructing a real Windows store."""
 
+import ctypes
 import os
-from types import SimpleNamespace
+import runpy
+import sys
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -36,21 +38,26 @@ def test_credential_store_selection(monkeypatch, backend, platform, frozen, wind
         monkeypatch.delenv("AMADEUS_CREDENTIAL_BACKEND", raising=False)
     else:
         monkeypatch.setenv("AMADEUS_CREDENTIAL_BACKEND", backend)
-    runtime = SimpleNamespace(platform=platform)
+    monkeypatch.setattr(sys, "platform", platform)
     if frozen:
-        runtime.frozen = True
-    monkeypatch.setattr(credentials, "sys", runtime)
-    windows_factory = Mock(return_value=object())
-    monkeypatch.setattr(credentials, "WindowsCredentialStore", windows_factory)
+        monkeypatch.setattr(sys, "frozen", True, raising=False)
+    else:
+        monkeypatch.delattr(sys, "frozen", raising=False)
+    fake_advapi = Mock()
+    windll_factory = Mock(return_value=fake_advapi)
+    monkeypatch.setattr(ctypes, "WinDLL", windll_factory, raising=False)
 
-    store = credentials._select_credential_store()
+    namespace = runpy.run_path(credentials.__file__)
+    store = namespace["credential_store"]
 
     if windows:
-        assert store is windows_factory.return_value
-        windows_factory.assert_called_once_with()
+        assert namespace["WINDOWS_CREDENTIAL_STORE_CONSTRUCTED"] is True
+        assert isinstance(store, namespace["WindowsCredentialStore"])
+        windll_factory.assert_called_once_with("Advapi32.dll", use_last_error=True)
     else:
-        assert isinstance(store, credentials.InMemoryCredentialStore)
-        windows_factory.assert_not_called()
+        assert namespace["WINDOWS_CREDENTIAL_STORE_CONSTRUCTED"] is False
+        assert isinstance(store, namespace["InMemoryCredentialStore"])
+        windll_factory.assert_not_called()
 
 
 @pytest.mark.parametrize("persistent", [False, True], ids=["memory-restart", "persistent"])

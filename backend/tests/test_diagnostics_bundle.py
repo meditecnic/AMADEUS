@@ -77,6 +77,7 @@ def test_runtime_logs_outside_moved_data_and_read_limit(app_client, monkeypatch,
     logs = runtime / "logs"
     logs.mkdir(parents=True)
     monkeypatch.setenv("AMADEUS_LOCATION_FILE", str(runtime / "data-location.json"))
+    monkeypatch.setattr(bundle, "MAX_LOG_BYTES", 2048)
     # No current startup file: include all three historical runs instead.
     for suffix in (".1", ".2", ".3"):
         (logs / ("backend-startup.log" + suffix)).write_text("historical", encoding="utf-8")
@@ -108,7 +109,7 @@ def test_recovery_bundle_redacts_unregistered_provider_keys(data_root, isolated_
         connection.execute("CREATE TABLE provider_configurations(provider_id TEXT, enabled INTEGER)")
         connection.executemany("INSERT INTO provider_configurations VALUES (?, ?)", zip(keys, (0, 1)))
         connection.commit()
-    history = Path(db._resolve_path("steins_gate", "history"))
+    history = data_root / "worldlines" / "sg" / "history.sqlite3"
     history.parent.mkdir(parents=True)
     history.write_bytes(b"not a SQLite database")
     logs = data_root / "logs"
@@ -168,24 +169,25 @@ def test_concurrent_packages_are_complete_and_retained(app_client):
             assert archive.testzip() is None
 
 
-@pytest.mark.parametrize("directory_link", [False, True])
-def test_linked_logs_are_excluded(app_client, tmp_path, directory_link):
+def test_linked_logs_are_excluded(app_client, tmp_path):
     logs = db.get_data_root() / "logs"
     outside = tmp_path / "outside"
     outside.mkdir()
     (outside / "backend-stdout.log").write_text("private-linked-content", encoding="utf-8")
     try:
-        if directory_link:
-            logs.symlink_to(outside, target_is_directory=True)
-        else:
-            logs.mkdir()
-            (logs / "backend-stdout.log").symlink_to(outside / "backend-stdout.log")
+        logs.mkdir()
+        link = logs / "backend-stdout.log"
+        link.symlink_to(outside / "backend-stdout.log")
     except OSError:
         pytest.skip("symlinks unavailable")
     assert read_bundle(app_client.post("/api/diagnostics/bundle")).keys() == {"summary.json"}
+    link.unlink()
+    logs.rmdir()
+    logs.symlink_to(outside, target_is_directory=True)
+    assert read_bundle(app_client.post("/api/diagnostics/bundle")).keys() == {"summary.json"}
 
 
-def test_redact_all_supported_provider_key_formats(monkeypatch):
+def test_redact_all_supported_provider_key_formats(tmp_path, monkeypatch):
     samples = {
         "deepseek": "sk-" + "deepseek0123456789abcdef",
         "openai_proj": "sk-proj-" + "0123456789abcdef_ghij-klmn",
@@ -226,7 +228,15 @@ def test_redact_all_supported_provider_key_formats(monkeypatch):
     assert "gemini_aq failed with [REDACTED]." in redacted
     assert "keep AQ. prefix, AQ.short, tp-link, ms-windows-store, fooAQ.Ab8RN6abcdef0123456789_xyz, v1.2.3" in redacted
 
-    # Env-configured unprefixed key (e.g. Volcano/Mistral) is also collected by _secrets().
+    # Env-configured unprefixed key (e.g. Volcano/Mistral) is redacted in generated bundles.
     env_secret = "unprefixed-env-provider-secret-477"
     monkeypatch.setenv("OPENAI_API_KEY", env_secret)
-    assert env_secret in bundle._secrets()
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    logs = tmp_path / "logs"
+    logs.mkdir(exist_ok=True)
+    (logs / "backend-stdout.log").write_text(f"env leak {env_secret}\n", encoding="utf-8")
+    created = bundle.create_bundle({})
+    with ZipFile(created["path"]) as archive:
+        log_text = archive.read("logs/backend-stdout.log").decode("utf-8")
+    assert env_secret not in log_text
+    assert "env leak [REDACTED]" in log_text

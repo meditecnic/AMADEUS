@@ -19,14 +19,6 @@ from app.security import local_transport
 REQUIRED = {'detail': {'code': 'local_auth_required'}}
 
 
-@pytest.fixture(autouse=True)
-def isolated_model_discovery(monkeypatch):
-    from app.services.model_catalog import model_catalog
-
-    monkeypatch.setattr(model_catalog, '_discovered', {})
-    monkeypatch.setattr(model_catalog, '_discovered_metadata', {})
-
-
 @pytest.fixture
 def local_token(monkeypatch):
     token = secrets.token_urlsafe(32)
@@ -69,15 +61,15 @@ def test_unknown_paths_and_methods_require_token(token_client):
             assert token_client.request(method, path).status_code == 401
 
 
-@pytest.mark.parametrize('headers', [
-    {}, {'authorization': 'Bearer wrong'}, {'authorization': 'Basic wrong'},
-    [('authorization', 'Bearer wrong'), ('authorization', 'Bearer wrong')],
-])
-def test_invalid_http_auth_is_generic(token_client, headers):
-    response = token_client.get('/health', headers=headers)
-    assert response.status_code == 401
-    assert response.json() == REQUIRED
-    assert response.headers['www-authenticate'] == 'Bearer'
+def test_invalid_http_auth_is_generic(token_client):
+    for headers in (
+        {}, {'authorization': 'Bearer wrong'}, {'authorization': 'Basic wrong'},
+        [('authorization', 'Bearer wrong'), ('authorization', 'Bearer wrong')],
+    ):
+        response = token_client.get('/health', headers=headers)
+        assert response.status_code == 401
+        assert response.json() == REQUIRED
+        assert response.headers['www-authenticate'] == 'Bearer'
 
 
 def test_duplicate_correct_tokens_rejected(token_client, local_token):
@@ -190,14 +182,14 @@ def test_http_rejection_prevents_database_network_and_process_effects(token_clie
     create.assert_awaited()
 
 
-@pytest.mark.parametrize('endpoint', ['chat', 'voice'])
-@pytest.mark.parametrize('offered', ['missing', 'wrong', 'no-version'])
-def test_ws_requires_token_before_session_or_database(token_client, local_token, monkeypatch, endpoint, offered):
+def test_ws_requires_token_before_session_or_database(token_client, local_token, monkeypatch):
     from app.routers.chat_ws import sessions
 
-    protocols = {'missing': [], 'wrong': ['amadeus.local.v1', 'amadeus.token.wrong'],
-                 'no-version': [f'amadeus.token.{local_token}']}[offered]
-    sid = 'token-reject-' + uuid4().hex
+    offered_protocols = {
+        'missing': [],
+        'wrong': ['amadeus.local.v1', 'amadeus.token.wrong'],
+        'no-version': [f'amadeus.token.{local_token}'],
+    }
     with monkeypatch.context() as mp:
         session = MagicMock(side_effect=AssertionError('unauthorized session'))
         db = AsyncMock(side_effect=AssertionError('unauthorized database read'))
@@ -206,36 +198,39 @@ def test_ws_requires_token_before_session_or_database(token_client, local_token,
         mp.setattr('app.db.get_db', db)
         mp.setattr('app.models.get_db', db)
         mp.setattr('app.services.session_manager.SessionCoordinator.acquire_lease', staticmethod(lease))
-        with token_client.websocket_connect(f'/ws/{endpoint}?session_id={sid}', subprotocols=protocols) as ws:
-            with pytest.raises(WebSocketDisconnect) as rejected:
-                ws.receive_json()
-        assert rejected.value.code == 4401
-        assert sid not in sessions
+        for endpoint in ('chat', 'voice'):
+            for protocols in offered_protocols.values():
+                sid = 'token-reject-' + uuid4().hex
+                with token_client.websocket_connect(f'/ws/{endpoint}?session_id={sid}', subprotocols=protocols) as ws:
+                    with pytest.raises(WebSocketDisconnect) as rejected:
+                        ws.receive_json()
+                assert rejected.value.code == 4401
+                assert sid not in sessions
         session.assert_not_called()
         db.assert_not_awaited()
         lease.assert_not_awaited()
 
 
-@pytest.mark.parametrize('endpoint', ['chat', 'voice'])
-def test_ws_origin_still_rejected_first(token_client, endpoint):
-    with token_client.websocket_connect(f'/ws/{endpoint}', headers={'origin': 'https://evil.example'}) as ws:
-        with pytest.raises(WebSocketDisconnect) as rejected:
-            ws.receive_json()
-    assert rejected.value.code == 4403
+def test_ws_origin_still_rejected_first(token_client):
+    for endpoint in ('chat', 'voice'):
+        with token_client.websocket_connect(f'/ws/{endpoint}', headers={'origin': 'https://evil.example'}) as ws:
+            with pytest.raises(WebSocketDisconnect) as rejected:
+                ws.receive_json()
+        assert rejected.value.code == 4403
 
 
-@pytest.mark.parametrize('endpoint', ['chat', 'voice'])
-def test_ws_echoes_public_protocol_and_exchanges_messages(token_client, local_token, endpoint, monkeypatch):
+def test_ws_echoes_public_protocol_and_exchanges_messages(token_client, local_token, monkeypatch):
     monkeypatch.setattr('app.config.DEEPSEEK_MODEL', 'deepseek-v4-flash')
-    with token_client.websocket_connect(f'/ws/{endpoint}?session_id={uuid4().hex}', subprotocols=[
-        'amadeus.local.v1', f'amadeus.token.{local_token}',
-    ]) as ws:
-        assert ws.accepted_subprotocol == 'amadeus.local.v1'
-        ws.send_json({'type': 'auth', 'protocol_version': 2, 'conversation_mode': 'draft',
-                      'model': 'deepseek-v4-flash', 'enable_tts': False})
-        assert ws.receive_json()['type'] == ('session.ready' if endpoint == 'chat' else 'voice.ready')
-        ws.send_json({'type': 'voice.stop' if endpoint == 'chat' else 'ping'})
-        assert ws.receive_json()['type'] == ('status' if endpoint == 'chat' else 'pong')
+    for endpoint in ('chat', 'voice'):
+        with token_client.websocket_connect(f'/ws/{endpoint}?session_id={uuid4().hex}', subprotocols=[
+            'amadeus.local.v1', f'amadeus.token.{local_token}',
+        ]) as ws:
+            assert ws.accepted_subprotocol == 'amadeus.local.v1'
+            ws.send_json({'type': 'auth', 'protocol_version': 2, 'conversation_mode': 'draft',
+                          'model': 'deepseek-v4-flash', 'enable_tts': False})
+            assert ws.receive_json()['type'] == ('session.ready' if endpoint == 'chat' else 'voice.ready')
+            ws.send_json({'type': 'voice.stop' if endpoint == 'chat' else 'ping'})
+            assert ws.receive_json()['type'] == ('status' if endpoint == 'chat' else 'pong')
 
 
 @pytest.mark.parametrize('configured', [False, True])
@@ -246,14 +241,11 @@ def test_startup_consumes_environment_and_never_logs_token(tmp_path, configured)
     env.pop('AMADEUS_DB_PATH', None)
     code = '''
 import os
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 from app.main import app
 assert 'AMADEUS_LOCAL_API_TOKEN' not in os.environ
-with patch('app.main.sidecar_supervisor.ensure_available', AsyncMock(return_value=SimpleNamespace(url=None))), patch('app.main.sidecar_supervisor.close', AsyncMock()):
-    with TestClient(app, base_url='http://localhost') as client:
-        assert client.get('/health').status_code == EXPECTED
+client = TestClient(app, base_url='http://localhost')
+assert client.get('/health').status_code == EXPECTED
 '''.replace('EXPECTED', '401' if configured else '200')
     result = subprocess.run([sys.executable, '-c', code], env=env, capture_output=True, text=True,
                             encoding='utf-8', timeout=30)
@@ -272,15 +264,15 @@ def test_rejections_never_disclose_token(token_client, local_token, caplog, caps
     assert local_token not in response.text + output.out + output.err + caplog.text + str(rejected.value)
 
 
-@pytest.mark.parametrize('protocols', [[], ['amadeus.local.v1', 'amadeus.token.ignored']])
-def test_unconfigured_preserves_http_and_ws(app_client, monkeypatch, protocols):
+def test_unconfigured_preserves_http_and_ws(app_client, monkeypatch):
     monkeypatch.setattr(local_transport, 'LOCAL_API_TOKEN', b'')
     assert app_client.get('/health', headers={'authorization': 'Basic ignored'}).status_code == 200
-    with app_client.websocket_connect('/ws/chat?session_id=' + uuid4().hex, subprotocols=protocols) as ws:
-        assert ws.accepted_subprotocol == ('amadeus.local.v1' if protocols else None)
-        ws.send_json({'type': 'auth', 'protocol_version': 2, 'conversation_mode': 'draft',
-                      'model': 'deepseek-v4-flash', 'enable_tts': False})
-        assert ws.receive_json()['type'] == 'session.ready'
+    for protocols in ([], ['amadeus.local.v1', 'amadeus.token.ignored']):
+        with app_client.websocket_connect('/ws/chat?session_id=' + uuid4().hex, subprotocols=protocols) as ws:
+            assert ws.accepted_subprotocol == ('amadeus.local.v1' if protocols else None)
+            ws.send_json({'type': 'auth', 'protocol_version': 2, 'conversation_mode': 'draft',
+                          'model': 'deepseek-v4-flash', 'enable_tts': False})
+            assert ws.receive_json()['type'] == 'session.ready'
 
 
 async def test_http_rejects_before_reading_body(local_token):

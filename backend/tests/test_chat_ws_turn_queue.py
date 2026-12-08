@@ -1,11 +1,12 @@
 import asyncio
 from contextlib import ExitStack, closing
 from dataclasses import dataclass, field
-import json
+import io
 import sqlite3
 from threading import Event
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
+import wave
 
 import pytest
 
@@ -15,7 +16,24 @@ from app.services import voice_cache
 from app.services.conversations import conversation_service
 from app.services.memory_v11 import jobs
 from app.services.model_usage import usage_call
-from test_voice_cache_replay import _wav
+
+
+def _wav(duration_ms: int = 53, sample_rate: int = 16000) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(b"\x00\x00" * int(sample_rate * duration_ms / 1000))
+    return buf.getvalue()
+
+
+def _db_file(worldline: str, kind: str):
+    root = db.get_data_root()
+    if kind == "control":
+        return root / "control.sqlite3"
+    namespace = "sg" if worldline == SG else "beta"
+    return root / "worldlines" / namespace / f"{kind}.sqlite3"
 
 
 pytestmark = pytest.mark.timeout(45)
@@ -106,21 +124,18 @@ def history(client, owner, cid, worldline=SG):
 
 
 def receive(ws, kind, **fields):
-    async def read():
-        async with asyncio.timeout(7):
-            while True:
-                message = await ws._send_rx.receive()
-                assert message["type"] == "websocket.send", message
-                frame = json.loads(message["text"])
-                assert frame["type"] != "error", frame
-                frames.append(frame)
-                if frame["type"] == kind and all(
-                    frame.get(key) == value for key, value in fields.items()
-                ):
-                    return frames
-
     frames = []
-    return ws.portal.call(read)
+    for _ in range(200):
+        frame = ws.receive_json()
+        assert frame["type"] != "error", frame
+        frames.append(frame)
+        if frame["type"] == kind and all(
+            frame.get(key) == value for key, value in fields.items()
+        ):
+            return frames
+    raise AssertionError(
+        f"Did not receive {kind!r} matching {fields!r}; got {[f.get('type') for f in frames]}"
+    )
 
 
 def auth(ws, cid, *, tts=False, worldline=SG, reasoning_effort=None):
@@ -165,37 +180,39 @@ def set_runtime(ws, *, reply="session.runtime_updated", **fields):
     return receive(ws, reply, request_id=request_id)[-1]
 
 
-@pytest.mark.parametrize("worldline", [SG, BETA], ids=["SG", "beta"])
-def test_runtime_provider_switch_keeps_other_conversations_running_and_queued(
-    chat, worldline
-):
-    client, owner, provider, *_ = chat
-    running, queued, selected = [conv(client, owner, worldline) for _ in range(3)]
-    first, second = map(provider.gate, ("進行中の質問", "待機中の質問"))
-    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
-        ws = auth(socket, running, worldline=worldline)
-        submit(ws, "進行中の質問")
-        assert first.started.wait(5)
-        select(ws, queued)
-        submit(ws, "待機中の質問", queued=True)
-        select(ws, selected)
+def test_runtime_provider_switch_keeps_other_conversations_running_and_queued(chat):
+    client, _default_owner, provider, *_ = chat
+    for worldline in (SG, BETA):
+        owner = f"queue-rt-wl-{worldline}-{uuid4()}"
+        running, queued, selected = [conv(client, owner, worldline) for _ in range(3)]
+        first, second = map(provider.gate, (f"進行中の質問-{worldline}", f"待機中の質問-{worldline}"))
+        try:
+            with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+                ws = auth(socket, running, worldline=worldline)
+                submit(ws, f"進行中の質問-{worldline}")
+                assert first.started.wait(5)
+                select(ws, queued)
+                submit(ws, f"待機中の質問-{worldline}", queued=True)
+                select(ws, selected)
 
-        applied = set_runtime(ws, provider_id=" custom ")
-        assert (applied["provider_id"], applied["model"], applied["reasoning_effort"]) == (
-            "custom", "local-model", None
-        )
-        assert applied["effective"] == "immediate"
-        row = client.get(f"/api/conversations/{selected}", params=params(owner, worldline)).json()
-        assert (row["provider_id"], row["model_id"]) == ("custom", "local-model")
+                applied = set_runtime(ws, provider_id=" custom ")
+                assert (applied["provider_id"], applied["model"], applied["reasoning_effort"]) == (
+                    "custom", "local-model", None
+                )
+                assert applied["effective"] == "immediate"
+                row = client.get(f"/api/conversations/{selected}", params=params(owner, worldline)).json()
+                assert (row["provider_id"], row["model_id"]) == ("custom", "local-model")
 
-        assert not first.cancelled.is_set() and not second.started.is_set()
-        first.finish.set()
-        receive(ws, "turn.history_saved", conversation_id=running)
-        assert second.started.wait(5)
-        second.finish.set()
-        receive(ws, "turn.history_saved", conversation_id=queued)
-        for cid in (running, queued):
-            assert history(client, owner, cid, worldline)[-1]["content"].endswith(REPLY)
+                assert not first.cancelled.is_set() and not second.started.is_set()
+                first.finish.set()
+                receive(ws, "turn.history_saved", conversation_id=running)
+                assert second.started.wait(5)
+                second.finish.set()
+                receive(ws, "turn.history_saved", conversation_id=queued)
+                for cid in (running, queued):
+                    assert history(client, owner, cid, worldline)[-1]["content"].endswith(REPLY)
+        finally:
+            chat_ws.sessions.pop(owner, None)
 
 
 def test_runtime_errors_preserve_history_and_socket_state(chat):
@@ -207,7 +224,7 @@ def test_runtime_errors_preserve_history_and_socket_state(chat):
         url = f"/api/conversations/{cid}"
         original_row = client.get(url, params=params(owner)).json()
         original = (session.provider_id, session.model, session.reasoning_effort, session.api_key)
-        with closing(sqlite3.connect(db._resolve_path(SG, "history"))) as database:
+        with closing(sqlite3.connect(_db_file(SG, "history"))) as database:
             database.execute("""
                 CREATE TRIGGER reject_runtime BEFORE UPDATE OF model_id ON conversations
                 BEGIN SELECT RAISE(ABORT, 'test write failure'); END
@@ -286,44 +303,50 @@ def test_replacement_auth_keeps_its_runtime_during_old_socket_write(chat, monkey
         )
 
 
-@pytest.mark.parametrize("leave_conversation", [False, True], ids=["visible", "background"])
 def test_runtime_during_reply_rejects_provider_and_applies_model_to_next_turn(
-    chat, isolated_provider_credentials, leave_conversation
+    chat, isolated_provider_credentials
 ):
-    client, owner, provider, *_ = chat
-    cid = conv(client, owner, model_id="deepseek-flash")
-    other = conv(client, owner, model_id="deepseek-flash")
-    first, second = map(provider.gate, ("変更前の質問", "変更後の質問"))
-    isolated_provider_credentials.set("deepseek", "old-stub")
-    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
-        ws = auth(socket, cid, reasoning_effort="low")
-        submit(ws, "変更前の質問")
-        assert first.started.wait(5)
-        submit(ws, "変更後の質問", queued=True)
-        error = set_runtime(ws, reply="session.runtime_error", provider_id="custom")
-        assert error["code"] == "provider_busy"
-        assert chat_ws.sessions[owner].provider_id == "deepseek"
-        assert client.get(f"/api/conversations/{cid}", params=params(owner)).json()["provider_id"] == "deepseek"
+    client, _default_owner, provider, *_ = chat
+    for leave_conversation in (False, True):
+        owner = f"queue-rt-reply-{leave_conversation}-{uuid4()}"
+        cid = conv(client, owner, model_id="deepseek-flash")
+        other = conv(client, owner, model_id="deepseek-flash")
+        q1, q2 = f"変更前の質問-{leave_conversation}", f"変更後の質問-{leave_conversation}"
+        first, second = map(provider.gate, (q1, q2))
+        provider.translator.reset_mock()
+        isolated_provider_credentials.set("deepseek", "old-stub")
+        try:
+            with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+                ws = auth(socket, cid, reasoning_effort="low")
+                submit(ws, q1)
+                assert first.started.wait(5)
+                submit(ws, q2, queued=True)
+                error = set_runtime(ws, reply="session.runtime_error", provider_id="custom")
+                assert error["code"] == "provider_busy"
+                assert chat_ws.sessions[owner].provider_id == "deepseek"
+                assert client.get(f"/api/conversations/{cid}", params=params(owner)).json()["provider_id"] == "deepseek"
 
-        isolated_provider_credentials.set("deepseek", "new-stub")
-        applied = set_runtime(ws, model="deepseek-v4-pro", reasoning_effort="xhigh")
-        assert (applied["model"], applied["reasoning_effort"], applied["effective"]) == (
-            "deepseek-v4-pro", "high", "next_turn"
-        )
-        if leave_conversation:
-            ws.send_json({"type": "conversation.switch", "conversation_id": other, "reasoning_effort": "low"})
-            receive(ws, "conversation.switched", conversation_id=other)
-        assert not second.started.is_set()
-        first.finish.set()
-        if leave_conversation:
-            receive(ws, "turn.history_saved", conversation_id=cid)
-        assert second.started.wait(5)
-        second.finish.set()
-        receive(ws, "turn.history_saved" if leave_conversation else "turn.completed", conversation_id=cid)
+                isolated_provider_credentials.set("deepseek", "new-stub")
+                applied = set_runtime(ws, model="deepseek-v4-pro", reasoning_effort="xhigh")
+                assert (applied["model"], applied["reasoning_effort"], applied["effective"]) == (
+                    "deepseek-v4-pro", "high", "next_turn"
+                )
+                if leave_conversation:
+                    ws.send_json({"type": "conversation.switch", "conversation_id": other, "reasoning_effort": "low"})
+                    receive(ws, "conversation.switched", conversation_id=other)
+                assert not second.started.is_set()
+                first.finish.set()
+                if leave_conversation:
+                    receive(ws, "turn.history_saved", conversation_id=cid)
+                assert second.started.wait(5)
+                second.finish.set()
+                receive(ws, "turn.history_saved" if leave_conversation else "turn.completed", conversation_id=cid)
+        finally:
+            chat_ws.sessions.pop(owner, None)
 
-    assert (first.model, first.key, first.reasoning_effort) == ("deepseek-flash", "old-stub", "low")
-    assert (second.model, second.key, second.reasoning_effort) == ("deepseek-v4-pro", "new-stub", "high")
-    assert provider.translator.await_args_list[0].args[1] == "old-stub"
+        assert (first.model, first.key, first.reasoning_effort) == ("deepseek-flash", "old-stub", "low")
+        assert (second.model, second.key, second.reasoning_effort) == ("deepseek-v4-pro", "new-stub", "high")
+        assert provider.translator.await_args_list[0].args[1] == "old-stub"
 
 
 def test_config_update_effort_reaches_queued_turn_in_background(chat):
@@ -753,32 +776,37 @@ def test_switch_back_to_running_turn_gets_one_complete_saved_reply(chat):
         assert rows[-1]["content"].endswith(REPLY)
 
 
-@pytest.mark.parametrize("operation", ["delete", "forget"])
-def test_erase_cancels_target_running_and_queued_turns(chat, operation):
-    client, owner, provider, *_ = chat
-    a, b = conv(client, owner), conv(client, owner)
-    running, queued = provider.gate("消す文"), provider.gate("待機する文")
-    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
-        ws = auth(socket, a)
-        submit(ws, "消す文")
-        assert running.started.wait(5)
-        submit(ws, "待機する文", queued=True)
-        select(ws, b)
-        target = f"/api/conversations/{a}"
-        if operation == "delete":
-            result = client.delete(target, params=params(owner))
-            assert result.status_code == 204
-            assert client.get(f"{target}/messages", params=params(owner)).status_code == 404
-        else:
-            result = client.post(
-                f"{target}/forget", params=params(owner), json={"forget_long_term": True}
-            )
-            assert result.status_code == 200, result.text
-        assert running.cancelled.wait(5) and not queued.started.is_set()
-        with closing(sqlite3.connect(db._resolve_path(SG, "history"))) as database:
-            assert database.execute(
-                "SELECT COUNT(*) FROM messages WHERE conversation_id = ?", (a,)
-            ).fetchone() == (0,)
+def test_erase_cancels_target_running_and_queued_turns(chat):
+    client, _default_owner, provider, *_ = chat
+    for operation in ("delete", "forget"):
+        owner = f"queue-erase-{operation}-{uuid4()}"
+        a, b = conv(client, owner), conv(client, owner)
+        q1, q2 = f"消す文-{operation}", f"待機する文-{operation}"
+        running, queued = provider.gate(q1), provider.gate(q2)
+        try:
+            with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+                ws = auth(socket, a)
+                submit(ws, q1)
+                assert running.started.wait(5)
+                submit(ws, q2, queued=True)
+                select(ws, b)
+                target = f"/api/conversations/{a}"
+                if operation == "delete":
+                    result = client.delete(target, params=params(owner))
+                    assert result.status_code == 204
+                    assert client.get(f"{target}/messages", params=params(owner)).status_code == 404
+                else:
+                    result = client.post(
+                        f"{target}/forget", params=params(owner), json={"forget_long_term": True}
+                    )
+                    assert result.status_code == 200, result.text
+                assert running.cancelled.wait(5) and not queued.started.is_set()
+                with closing(sqlite3.connect(_db_file(SG, "history"))) as database:
+                    assert database.execute(
+                        "SELECT COUNT(*) FROM messages WHERE conversation_id = ?", (a,)
+                    ).fetchone() == (0,)
+        finally:
+            chat_ws.sessions.pop(owner, None)
 
 
 def test_running_turn_freezes_model_and_credentials_until_translation_finishes(
@@ -820,7 +848,7 @@ def test_background_usage_is_persisted_to_its_frozen_conversation(chat):
         shift(ws, BETA)
         gate.finish.set()
         receive(ws, "turn.history_saved", conversation_id=a)
-        with closing(sqlite3.connect(db._resolve_path(SG, "control"))) as database:
+        with closing(sqlite3.connect(_db_file(SG, "control"))) as database:
             row = database.execute(
                 "SELECT worldline, conversation_id, category, input_tokens FROM model_usage"
             ).fetchone()
@@ -920,106 +948,119 @@ def test_completion_keeps_summary_invalidation_during_reply(chat, monkeypatch):
         assert summaries == [("", view.content_epoch)]
 
 
-@pytest.mark.parametrize(("worldline", "operation"), [(SG, "forget"), (BETA, "delete")])
-def test_erasing_visible_conversation_keeps_other_queued_turn(chat, monkeypatch, worldline, operation):
+def test_erasing_visible_conversation_keeps_other_queued_turn(chat, monkeypatch):
     from app.routers import conversations
 
-    client, owner, provider, *_ = chat
-    visible = conv(client, owner)
-    first, queued = conv(client, owner, worldline), conv(client, owner, worldline)
-    earlier, later = provider.gate("先の観測"), provider.gate("残す観測")
-    erasing, release = Event(), asyncio.Event()
+    client, _default_owner, provider, *_ = chat
     service_type = type(conversation_service)
-    original = getattr(service_type, operation)
+    for worldline, operation in ((SG, "forget"), (BETA, "delete")):
+        owner = f"queue-vis-erase-{worldline}-{operation}-{uuid4()}"
+        visible = conv(client, owner)
+        first, queued = conv(client, owner, worldline), conv(client, owner, worldline)
+        q1, q2 = f"先の観測-{worldline}", f"残す観測-{worldline}"
+        earlier, later = provider.gate(q1), provider.gate(q2)
+        erasing, release = Event(), asyncio.Event()
+        original = getattr(service_type, operation)
 
-    async def hold_erasure(service, *args, **kwargs):
-        erasing.set()
-        await release.wait()
-        return await original(service, *args, **kwargs)
+        async def hold_erasure(service, *args, _orig=original, _erasing=erasing, _release=release, **kwargs):
+            _erasing.set()
+            await _release.wait()
+            return await _orig(service, *args, **kwargs)
 
-    monkeypatch.setattr(service_type, operation, hold_erasure)
-    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
-        ws = auth(socket, visible)
-        if worldline == BETA:
-            shift(ws, BETA)
-        select(ws, first)
-        submit(ws, "先の観測")
-        assert earlier.started.wait(5)
-        select(ws, queued)
-        submit(ws, "残す観測", queued=True)
-        if worldline == BETA:
-            shift(ws, SG)
-        select(ws, visible)
-        if operation == "forget":
-            erasure = client.portal.start_task_soon(
-                conversations.forget_conversation, visible, conversations.ConversationForget(), owner, SG,
-            )
-        else:
-            erasure = client.portal.start_task_soon(
-                conversations.delete_conversation, visible, owner, SG, False,
-            )
         try:
-            assert erasing.wait(5)
-            earlier.finish.set()
-            assert later.started.wait(5)
-            later.finish.set()
-            receive(ws, "turn.history_saved", conversation_id=queued)
+            with monkeypatch.context() as mp:
+                mp.setattr(service_type, operation, hold_erasure)
+                with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+                    ws = auth(socket, visible)
+                    if worldline == BETA:
+                        shift(ws, BETA)
+                    select(ws, first)
+                    submit(ws, q1)
+                    assert earlier.started.wait(5)
+                    select(ws, queued)
+                    submit(ws, q2, queued=True)
+                    if worldline == BETA:
+                        shift(ws, SG)
+                    select(ws, visible)
+                    if operation == "forget":
+                        erasure = client.portal.start_task_soon(
+                            conversations.forget_conversation, visible, conversations.ConversationForget(), owner, SG,
+                        )
+                    else:
+                        erasure = client.portal.start_task_soon(
+                            conversations.delete_conversation, visible, owner, SG, False,
+                        )
+                    try:
+                        assert erasing.wait(5)
+                        earlier.finish.set()
+                        assert later.started.wait(5)
+                        later.finish.set()
+                        receive(ws, "turn.history_saved", conversation_id=queued)
+                    finally:
+                        earlier.finish.set()
+                        later.finish.set()
+                        client.portal.call(release.set)
+                        erasure.result(timeout=7)
+                    assert [row["role"] for row in history(client, owner, queued, worldline)] == ["user", "assistant"]
         finally:
-            earlier.finish.set()
-            later.finish.set()
-            client.portal.call(release.set)
-            erasure.result(timeout=7)
-        assert [row["role"] for row in history(client, owner, queued, worldline)] == ["user", "assistant"]
+            chat_ws.sessions.pop(owner, None)
 
 
-@pytest.mark.parametrize("action", ["turn.cancel", "turn.withdraw"])
-def test_queued_head_can_be_stopped_during_snapshot(chat, monkeypatch, action):
-    client, owner, provider, *_ = chat
-    a, b = conv(client, owner), conv(client, owner)
-    active, later = provider.gate("先に答える"), provider.gate("待機中に止める")
-    entered, withdrawing = Event(), Event()
-    release = asyncio.Event()
+def test_queued_head_can_be_stopped_during_snapshot(chat, monkeypatch):
+    client, _default_owner, provider, *_ = chat
     original_snapshot = chat_ws.ChatTurnQueue.snapshot
     original_withdraw = chat_ws.ChatTurnQueue.withdraw
+    for action in ("turn.cancel", "turn.withdraw"):
+        owner = f"queue-snap-stop-{action}-{uuid4()}"
+        a, b = conv(client, owner), conv(client, owner)
+        q1, q2 = f"先に答える-{action}", f"待機中に止める-{action}"
+        active, later = provider.gate(q1), provider.gate(q2)
+        entered, withdrawing = Event(), Event()
+        release = asyncio.Event()
 
-    async def pause_snapshot(queue, turn, record):
-        if turn.conversation_id == b:
-            entered.set()
-            await release.wait()
-        return await original_snapshot(queue, turn, record)
+        async def pause_snapshot(queue, turn, record, _b=b, _entered=entered, _release=release):
+            if turn.conversation_id == _b:
+                _entered.set()
+                await _release.wait()
+            return await original_snapshot(queue, turn, record)
 
-    async def observe_withdraw(*args):
-        withdrawing.set()
-        await original_withdraw(*args)
+        async def observe_withdraw(*args, _withdrawing=withdrawing):
+            _withdrawing.set()
+            await original_withdraw(*args)
 
-    monkeypatch.setattr(chat_ws.ChatTurnQueue, "snapshot", pause_snapshot)
-    monkeypatch.setattr(chat_ws.ChatTurnQueue, "withdraw", observe_withdraw)
-    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
-        ws = auth(socket, a)
-        submit(ws, "先に答える")
-        assert active.started.wait(5)
-        select(ws, b)
-        queued = submit(ws, "待機中に止める", queued=True)
-        runner = chat_ws.sessions[owner].turn_queue.runners[SG]
-        async def resume_snapshot():
-            release.set()
-            await runner
-
-        active.finish.set()
         try:
-            assert entered.wait(5)
-            if action == "turn.cancel":
-                ws.send_json({"type": action})
-                receive(ws, "status", state="cancelled")
-            else:
-                ws.send_json({"type": action, "task_id": queued["task_id"]})
-                assert withdrawing.wait(5)
+            with monkeypatch.context() as mp:
+                mp.setattr(chat_ws.ChatTurnQueue, "snapshot", pause_snapshot)
+                mp.setattr(chat_ws.ChatTurnQueue, "withdraw", observe_withdraw)
+                with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+                    ws = auth(socket, a)
+                    submit(ws, q1)
+                    assert active.started.wait(5)
+                    select(ws, b)
+                    queued = submit(ws, q2, queued=True)
+                    runner = chat_ws.sessions[owner].turn_queue.runners[SG]
+
+                    async def resume_snapshot(_release=release, _runner=runner):
+                        _release.set()
+                        await _runner
+
+                    active.finish.set()
+                    try:
+                        assert entered.wait(5)
+                        if action == "turn.cancel":
+                            ws.send_json({"type": action})
+                            receive(ws, "status", state="cancelled")
+                        else:
+                            ws.send_json({"type": action, "task_id": queued["task_id"]})
+                            assert withdrawing.wait(5)
+                    finally:
+                        later.finish.set()
+                        client.portal.call(resume_snapshot)
+                    receive(ws, "conversation.turn_state", conversation_id=b, running=False, queued=[])
+                    assert not later.started.is_set()
+                    assert history(client, owner, b) == []
         finally:
-            later.finish.set()
-            client.portal.call(resume_snapshot)
-        receive(ws, "conversation.turn_state", conversation_id=b, running=False, queued=[])
-        assert not later.started.is_set()
-        assert history(client, owner, b) == []
+            chat_ws.sessions.pop(owner, None)
 
 
 def test_turn_starting_in_background_uses_target_identity_and_stays_silent(chat):

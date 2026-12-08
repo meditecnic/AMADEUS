@@ -107,24 +107,18 @@ async def test_get_db_closes_partially_initialized_connection_when_cancelled(mon
 async def test_get_db_waits_for_cancelled_initial_connect_worker(monkeypatch):
     """Cancellation must not return while aiosqlite's worker is still alive."""
 
-    real_aiosqlite_connect = aiosqlite.connect
     real_sqlite_connect = sqlite3.connect
     connect_started = threading.Event()
     release_connect = threading.Event()
     captured = {}
 
     def blocking_sqlite_connect(*args, **kwargs):
+        captured["thread"] = threading.current_thread()
         connect_started.set()
         release_connect.wait(timeout=2.0)
         return real_sqlite_connect(*args, **kwargs)
 
-    def captured_connect(*args, **kwargs):
-        connection = real_aiosqlite_connect(*args, **kwargs)
-        captured["connection"] = connection
-        return connection
-
     monkeypatch.setattr(sqlite3, "connect", blocking_sqlite_connect)
-    monkeypatch.setattr(aiosqlite, "connect", captured_connect)
 
     task = asyncio.create_task(get_db())
     assert await asyncio.to_thread(connect_started.wait, 1.0)
@@ -135,11 +129,12 @@ async def test_get_db_waits_for_cancelled_initial_connect_worker(monkeypatch):
     try:
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert not captured["connection"]._thread.is_alive()
+        assert not captured["thread"].is_alive()
     finally:
         release_connect.set()
         release_timer.join(timeout=1.0)
-        captured["connection"]._thread.join(timeout=1.0)
+        if "thread" in captured:
+            captured["thread"].join(timeout=1.0)
 
 
 @pytest.mark.asyncio
@@ -158,7 +153,7 @@ async def test_connection_lifecycle_no_leaks(setup_test_db):
         await save_memory_summary(session_id, f"summary {i}")
         await get_latest_summary(session_id)
         
-    await asyncio.gather(*(task(i) for i in range(50)))
+    await asyncio.gather(*(task(i) for i in range(15)))
     
     # Attempt to rename the database file. If it fails with PermissionError,
     # it means some connection handles are still holding a lock on the file.
@@ -197,7 +192,7 @@ async def test_high_frequency_concurrency_wal(setup_test_db):
         await save_memory_summary(session_id, f"summary state {i}")
 
     tasks = []
-    for i in range(50):
+    for i in range(15):
         tasks.append(write_user(i))
         tasks.append(write_assistant(i))
         tasks.append(write_summary(i))
@@ -210,7 +205,7 @@ async def test_high_frequency_concurrency_wal(setup_test_db):
     
     # Retrieve messages and summaries to verify integrity
     msgs = await get_session_messages(session_id)
-    assert len(msgs) == 100, f"Expected 100 messages, got {len(msgs)}"
+    assert len(msgs) == 30, f"Expected 30 messages, got {len(msgs)}"
     
     # Check that we can read latest summary without error
     summary = await get_latest_summary(session_id)

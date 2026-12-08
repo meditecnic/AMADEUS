@@ -184,8 +184,21 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       const accepted = !scenario.login.forceFailure && (data.passcode === null || value === data.passcode);
       return accepted ? ok({ status: 'success', easter_egg: egg }) : ok({ detail: { code: 'invalid_passcode' } }, 401);
     }
-    if (path === '/health') return ok({ ok: true, mode: 'dev-mock' });
-    if (path === '/health/dependencies') return ok({ dependencies: { tts: { ok: false } } });
+    if (path === '/health') return ok({ status: 'ok' });
+    if (path === '/health/dependencies') {
+      return ok({
+        status: 'degraded',
+        dependencies: {
+          database: { ok: true },
+          soul: { ok: true },
+          embedding: { ok: true },
+          search: { ok: false },
+          stt: { ok: false },
+          tts: { ok: false },
+          diagnostics: { state: 'ready', ok: true },
+        },
+      });
+    }
     if (path.startsWith('/api/providers')) {
       const reply = handleProviders(path, method, body, state(name, client).providers, scenario.models);
       if (reply) return reply;
@@ -194,12 +207,52 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       const search = state(name, client).search;
       if (method === 'PATCH' && (body.active_provider === 'tavily' || body.active_provider === 'firecrawl')) {
         search.active_provider = body.active_provider;
+        search.provider = body.active_provider;
       }
       return method === 'GET' || method === 'PATCH' ? ok(structuredClone(search)) : fail(405, 'method_not_allowed');
     }
     // Credentials are never retained, echoed, or sent to a real service.
-    if (path === '/api/search/credential' && ['PUT', 'DELETE'].includes(method)) {
-      return ok(structuredClone(state(name, client).search));
+    if (path === '/api/search/credential' && (method === 'PUT' || method === 'DELETE')) {
+      const search = state(name, client).search;
+      const rawProv = method === 'PUT' ? body.provider : url.searchParams.get('provider');
+      const provider = rawProv === 'firecrawl' ? 'firecrawl' : 'tavily';
+      if (method === 'PUT') {
+        if (typeof body.api_key === 'string' && body.api_key.trim()) {
+          search.providers[provider].configured = true;
+          // Mirror backend/app/routers/system_api.py:74-75: promote the newly configured
+          // provider to active when the current active provider has no key.
+          if (!search.providers[search.active_provider].configured) {
+            search.active_provider = provider;
+            search.provider = provider;
+          }
+        }
+        search.configured = search.providers.tavily.configured || search.providers.firecrawl.configured;
+        return ok({
+          provider,
+          active_provider: search.active_provider,
+          configured: search.providers[provider].configured,
+          providers: structuredClone(search.providers),
+        });
+      }
+      search.providers[provider].configured = false;
+      // Mirror backend/app/routers/system_api.py:94-98: if the active provider lost its
+      // key, switch to the first other provider that is still configured.
+      if (search.active_provider === provider) {
+        for (const candidate of ['tavily', 'firecrawl'] as const) {
+          if (candidate !== provider && search.providers[candidate].configured) {
+            search.active_provider = candidate;
+            search.provider = candidate;
+            break;
+          }
+        }
+      }
+      search.configured = search.providers.tavily.configured || search.providers.firecrawl.configured;
+      return ok({
+        provider,
+        active_provider: search.active_provider,
+        configured: false,
+        providers: structuredClone(search.providers),
+      });
     }
     if (path === '/api/worldlines/summary') {
       if (method !== 'GET') return fail(405, 'method_not_allowed');
@@ -285,9 +338,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       }
     };
     if (match[2] === 'forget' && method === 'POST') {
+      const messagesDeleted = conversation.messages.length;
       conversation.messages = [];
       if (body.forget_long_term === true) eraseConversationDiaries(conversation.id);
-      return ok({ ok: true });
+      return ok({ messages_deleted: messagesDeleted, summaries_deleted: 0 });
     }
     if (!match[2] && method === 'PATCH') {
       for (const key of ['title', 'provider_id', 'model_id'] as const) {
@@ -299,8 +353,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     if (!match[2] && method === 'DELETE') {
       rows.splice(rows.indexOf(conversation), 1);
       eraseConversationDiaries(conversation.id);
-      // Optional query flag (backend default false); echoed so the delete dialog's choice is visible in the mock.
-      return ok({ ok: true, forget_long_term: url.searchParams.get('forget_long_term') === 'true' });
+      return { status: 204, body: null };
     }
     return fail(405, 'method_not_allowed');
   }
@@ -452,7 +505,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         } else {
           if (memory.referenced) emit({ type: 'memory.referenced', ...scope(turn), items: memory.referenced });
           clientState.replayCache.set(`${turn.conversation.id}:${assistant.id}`, 'original');
-          emit({ type: 'turn.completed', ...scope(turn) });
+          emit({ type: 'turn.completed', ...scope(turn), segment_count: scenario.dialogue.sentences.length });
         }
         remove(turn);
         if (memory.recorded) {
@@ -469,7 +522,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
 
     function receive(frame: Frame) {
       if (closed) return;
-      if (frame.type === 'ping') { emit({ type: 'pong' }); return; }
+      // Real backend /ws/chat treats ping as a silent keep-alive (no pong frame).
+      if (frame.type === 'ping') return;
       if (frame.type === 'auth') {
         if (authPending || authenticated) return;
         if (scenario.authError) { emit({ type: 'error', message: scenario.authError, recoverable: false }); return; }
@@ -499,6 +553,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           emit({
             type: 'session.ready', conversation_mode: conversationId ? 'history' : 'draft',
             conversation_id: conversationId, worldline, generation: ++generation,
+            emotion: 'neutral',
             provider_id: selectedProviderId, model: selectedModel, reasoning_effort: selectedReasoningEffort,
           });
           if (scenario.transport.closeAfterReadyMs !== null) schedule(scenario.transport.closeAfterReadyMs, () => {
@@ -627,9 +682,15 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         if (frame.default_identity_mode === 'self' || frame.default_identity_mode === 'okabe') identityMode = frame.default_identity_mode;
         emit({ type: 'config_applied', reasoning_effort: frame.reasoning_effort ?? null });
       } else if (frame.type === 'conversation.switch') {
+        const requestId = typeof frame.request_id === 'string' ? frame.request_id : '';
         const target = currentRows().find(row => row.id === frame.conversation_id);
         if (!target) {
-          emit({ type: 'conversation.switch_error', request_id: frame.request_id, conversation_id: frame.conversation_id, code: 'conversation_not_found' });
+          emit({
+            type: 'conversation.switch_error',
+            request_id: requestId,
+            code: 'conversation_not_found',
+            message: '请求的会话不存在或不属于当前世界线。',
+          });
         } else {
           hide();
           conversationId = target.id;
@@ -643,14 +704,16 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           if ('reasoning_effort' in frame) selectedReasoningEffort = effectiveEffort;
           emit({
             type: 'conversation.switched',
-            request_id: frame.request_id,
+            request_id: requestId,
             conversation_id: conversationId,
             worldline,
             generation: ++generation,
+            emotion: 'neutral',
             reasoning_effort: effectiveEffort,
           });
         }
       } else if (frame.type === 'worldline.switch') {
+        const requestId = typeof frame.request_id === 'string' ? frame.request_id : '';
         const target = worldlineOf(frame.target_worldline);
         const requestedEffort = 'reasoning_effort' in frame
           ? (typeof frame.reasoning_effort === 'string' && frame.reasoning_effort.trim() ? frame.reasoning_effort.trim() : null)
@@ -658,7 +721,12 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         const hasExplicitEffort = 'reasoning_effort' in frame;
         schedule(scenario.shift.delayMs, () => {
           if (scenario.shift.fail) {
-            emit({ type: 'worldline.switch_error', request_id: frame.request_id, worldline: target, code: scenario.shift.code, message: scenario.shift.message });
+            emit({
+              type: 'worldline.switch_error',
+              request_id: requestId,
+              code: scenario.shift.code,
+              message: scenario.shift.message,
+            });
           } else {
             hide();
             worldline = target;
@@ -675,9 +743,12 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
             if (hasExplicitEffort) selectedReasoningEffort = effectiveEffort;
             emit({
               type: 'worldline.switched',
-              request_id: frame.request_id,
+              request_id: requestId,
               worldline,
+              conversation_mode: conversationId ? 'history' : 'draft',
+              conversation_id: conversationId,
               generation: ++generation,
+              emotion: 'neutral',
               provider_id: selectedProviderId,
               model: selectedModel,
               reasoning_effort: effectiveEffort,

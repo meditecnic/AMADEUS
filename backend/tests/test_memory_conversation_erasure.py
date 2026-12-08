@@ -189,30 +189,37 @@ def test_erasure_resumes_after_history_failure_without_resurrecting_memory(isola
     from app.services import conversation_erasure as erasure
     client, owner = isolated_client, 'recovery-owner'
     conversation, source, fact, _ = _source(client, owner, 'erase after failure')
-    original = erasure._erase_history
-    async def fail(*args, **kwargs):
-        raise OSError('isolated injected history failure')
-    monkeypatch.setattr(erasure, '_erase_history', fail)
-    with pytest.raises(OSError):
-        client.post(f'/api/conversations/{conversation}/forget',
-                    params={'session_id':owner,'worldline':'steins_gate'},json={'forget_long_term':True})
-    assert client.get(f'/api/memory/facts/{fact}/details',params=_facts_scope(owner)).status_code == 404
-    assert _db_rows("SELECT state FROM conversation_erasure_requests WHERE session_id=?", (owner,)) == [{'state':'pending'}]
+    real_get_db = erasure.get_db
+    history_calls = 0
+
+    async def fail_history_erase(worldline='steins_gate', kind='history'):
+        nonlocal history_calls
+        if kind == 'history':
+            history_calls += 1
+            if history_calls >= 2:
+                raise OSError('isolated injected history failure')
+        return await real_get_db(worldline, kind)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(erasure, 'get_db', fail_history_erase)
+        with pytest.raises(OSError):
+            client.post(f'/api/conversations/{conversation}/forget',
+                        params={'session_id': owner, 'worldline': 'steins_gate'}, json={'forget_long_term': True})
+    assert client.get(f'/api/memory/facts/{fact}/details', params=_facts_scope(owner)).status_code == 404
+    assert _db_rows("SELECT state FROM conversation_erasure_requests WHERE session_id=?", (owner,)) == [{'state': 'pending'}]
     # Even a differently-versioned late provider result cannot create new content.
     from app.services.memory_v11.contracts import MemoryValidationError
     with pytest.raises(MemoryValidationError, match='source history has been erased'):
         _seed_fact_via_reconciler(session_id=owner, display_text='late result', source_message_id=source, conversation_id=conversation, pipeline_version='older-pending-pipeline')
-    monkeypatch.setattr(erasure, '_erase_history', original)
-    monkeypatch.setattr(erasure, '_commit_erasure_memory', fail)
     asyncio.run(erasure.resume_erasures(worldline='steins_gate'))
     asyncio.run(erasure.resume_erasures(worldline='steins_gate'))
-    assert _db_rows("SELECT state FROM conversation_erasure_requests WHERE session_id=?", (owner,)) == [{'state':'completed'}]
-    assert client.get(f'/api/conversations/{conversation}/messages',params={'session_id':owner,'worldline':'steins_gate'}).json() == []
+    assert _db_rows("SELECT state FROM conversation_erasure_requests WHERE session_id=?", (owner,)) == [{'state': 'completed'}]
+    assert client.get(f'/api/conversations/{conversation}/messages', params={'session_id': owner, 'worldline': 'steins_gate'}).json() == []
     # Explicit new evidence remains allowed after forgetting.
     from app.models import save_message
-    new_source = asyncio.run(save_message(owner,'user','new explicit statement',conversation_id=conversation))
-    new_fact, _ = _seed_fact_via_reconciler(session_id=owner, display_text='new explicit statement',source_message_id=new_source,conversation_id=conversation)
-    assert client.get(f'/api/memory/facts/{new_fact}/details',params=_facts_scope(owner)).status_code == 200
+    new_source = asyncio.run(save_message(owner, 'user', 'new explicit statement', conversation_id=conversation))
+    new_fact, _ = _seed_fact_via_reconciler(session_id=owner, display_text='new explicit statement', source_message_id=new_source, conversation_id=conversation)
+    assert client.get(f'/api/memory/facts/{new_fact}/details', params=_facts_scope(owner)).status_code == 200
 
 
 def test_rest_forget_invalidates_matching_live_conversation(isolated_client):
@@ -536,13 +543,24 @@ def test_erasure_transaction_boundaries(isolated_client, monkeypatch, fail_at):
         await remove_legacy(*args, **kwargs)
         await fail()
 
+    real_get_db = erasure.get_db
+    history_calls = 0
+
+    async def fail_history_erase(worldline="steins_gate", kind="history"):
+        nonlocal history_calls
+        if kind == "history":
+            history_calls += 1
+            if history_calls >= 2:
+                raise RuntimeError("injected erasure interruption")
+        return await real_get_db(worldline, kind)
+
     with monkeypatch.context() as fault:
         if fail_at == "prepare":
             fault.setattr(indexing, "prepare_passage_embedding", fail)
         elif fail_at == "memory_commit":
             fault.setattr(memory_service, "forget_exclusive_sources", fail_after_legacy)
         else:
-            fault.setattr(erasure, "_erase_history", fail)
+            fault.setattr(erasure, "get_db", fail_history_erase)
         with pytest.raises(RuntimeError, match="injected erasure interruption"):
             _forget(client, owner, b)
     messages = f"/api/conversations/{b}/messages"
@@ -558,7 +576,6 @@ def test_erasure_transaction_boundaries(isolated_client, monkeypatch, fail_at):
     assert _db_rows("SELECT state FROM memory_ingest_jobs") == [{"state": "cancelled"}]
     assert not _db_rows("SELECT * FROM core_facts")
     monkeypatch.setattr(indexing, "prepare_passage_embedding", fail)
-    monkeypatch.setattr(erasure, "_plan_recompute", fail)
     state = {table: _db_rows(f"SELECT * FROM {table}") for table in tables[1:]}
     for _ in range(2):
         asyncio.run(erasure.resume_erasures(worldline="steins_gate"))

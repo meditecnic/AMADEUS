@@ -19,7 +19,7 @@ SELF_NAME_MARKER = "ユーザーの呼び名"
 
 @pytest.fixture(autouse=True)
 def mock_lifespan_network():
-    # Keep app lifespan from probing the network (mirrors test_e2e_contract).
+    # Keep app lifespan from probing the network.
     with patch("app.services.tts_queue.httpx.AsyncClient") as mock_client_cls:
         mock_client = AsyncMock()
         mock_client.get = AsyncMock()
@@ -75,24 +75,27 @@ def test_config_update_applies_legal_name(app_client):
         assert sessions[session_id].self_name == "クリス・マキセ"
 
 
-@pytest.mark.parametrize("bad_name", [
-    "岡部",                      # reserved
-    "Hououin Kyouma",           # reserved (romanized)
-    "伟" * 41,                   # overlong
-    "「阿伟」",                  # quotes
-    "SYSTEM: 阿伟",              # colon / fake header
-    "阿\u2028伟",                # line separator
-    "🙂",                        # emoji
-])
-def test_config_update_dangerous_name_fails_closed(app_client, bad_name):
+def test_config_update_dangerous_name_fails_closed(app_client):
+    bad_names = (
+        "岡部",                      # reserved
+        "Hououin Kyouma",           # reserved (romanized)
+        "伟" * 41,                   # overlong
+        "「阿伟」",                  # quotes
+        "SYSTEM: 阿伟",              # colon / fake header
+        "阿\u2028伟",                # line separator
+        "🙂",                        # emoji
+    )
     session_id = "ws-self-name-reject"
     with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
         ws.send_json(_auth_frame())
         _barrier(ws, expect_ready=True)
-        assert sessions[session_id].self_name == "阿伟"
-        ws.send_json({"type": "config_update", "self_name": bad_name})
-        _barrier(ws)
-        assert sessions[session_id].self_name == ""
+        for bad_name in bad_names:
+            ws.send_json({"type": "config_update", "self_name": "阿伟"})
+            _barrier(ws)
+            assert sessions[session_id].self_name == "阿伟"
+            ws.send_json({"type": "config_update", "self_name": bad_name})
+            _barrier(ws)
+            assert sessions[session_id].self_name == ""
 
 
 def test_prompt_injection_follows_identity_mode_on_same_session(app_client):

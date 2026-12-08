@@ -4,22 +4,25 @@ from uuid import uuid4
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
-from app.services.session_manager import SessionCoordinator
+from app.services.session_manager import SessionCoordinator, session_coordinator
 
 
 @pytest.mark.parametrize("kind", ["chat", "voice"])
 async def test_same_worldline_replaces_connection_without_closing_itself(kind):
     coordinator = SessionCoordinator()
-    old, new = AsyncMock(), AsyncMock()
+    old, new, third = AsyncMock(), AsyncMock(), AsyncMock()
     await coordinator.acquire_lease("same", "steins_gate", old, kind=kind)
     await coordinator.acquire_lease("same", "steins_gate", old, kind=kind)
     old.close.assert_not_awaited()
     await coordinator.acquire_lease("same", "steins_gate", new, kind=kind)
     old.close.assert_awaited_once_with(code=4409, reason="session connection replaced")
+    # Releasing the already-replaced socket must leave `new` holding the lease.
     await coordinator.release_lease("same", "steins_gate", old, kind=kind)
-    assert coordinator._leases[("same", kind, "steins_gate")] is new
     await coordinator.acquire_lease("same", "steins_gate", new, kind=kind)
     new.close.assert_not_awaited()
+    await coordinator.acquire_lease("same", "steins_gate", third, kind=kind)
+    new.close.assert_awaited_once_with(code=4409, reason="session connection replaced")
+    assert old.close.await_count == 1
 
 
 @pytest.mark.timeout(10)
@@ -40,20 +43,20 @@ def test_voice_connect_does_not_kick_chat(app_client):
             assert voice.receive_json() == {"type": "pong"}
 
 
-@pytest.mark.timeout(10)
-@pytest.mark.parametrize("kind", ["chat", "voice"])
-def test_second_socket_replaces_only_same_kind(app_client, kind):
-    session_id = f"replace-{kind}-{uuid4()}"
-    with app_client.websocket_connect(f"/ws/{kind}?session_id={session_id}") as old:
-        old.send_json({"type": "auth", "enable_tts": False})
-        assert old.receive_json()["type"] == ("session.ready" if kind == "chat" else "voice.ready")
-        with app_client.websocket_connect(f"/ws/{kind}?session_id={session_id}") as new:
-            new.send_json({"type": "auth", "enable_tts": False})
-            assert new.receive_json()["type"] == ("session.ready" if kind == "chat" else "voice.ready")
-            with pytest.raises(WebSocketDisconnect) as replaced:
-                old.receive_json()
-            assert replaced.value.code == 4409
-            assert replaced.value.reason == "session connection replaced"
+@pytest.mark.timeout(15)
+def test_second_socket_replaces_only_same_kind(app_client):
+    for kind in ("chat", "voice"):
+        session_id = f"replace-{kind}-{uuid4()}"
+        with app_client.websocket_connect(f"/ws/{kind}?session_id={session_id}") as old:
+            old.send_json({"type": "auth", "enable_tts": False})
+            assert old.receive_json()["type"] == ("session.ready" if kind == "chat" else "voice.ready")
+            with app_client.websocket_connect(f"/ws/{kind}?session_id={session_id}") as new:
+                new.send_json({"type": "auth", "enable_tts": False})
+                assert new.receive_json()["type"] == ("session.ready" if kind == "chat" else "voice.ready")
+                with pytest.raises(WebSocketDisconnect) as replaced:
+                    old.receive_json()
+                assert replaced.value.code == 4409
+                assert replaced.value.reason == "session connection replaced"
 
 
 @pytest.mark.parametrize("kind", ["chat", "voice"])
@@ -66,6 +69,88 @@ async def test_worldline_replacement_keeps_other_kind_lease(kind):
     await coordinator.acquire_lease("same", "beta", new, kind=kind)
     old.close.assert_awaited_once_with(code=4409, reason="session connection replaced")
     other.close.assert_not_awaited()
-    assert coordinator._leases == {
-        ("same", kind, "beta"): new, ("same", other_kind, "steins_gate"): other,
-    }
+    # Confirm each kind's active lease independently via replacement behavior.
+    replacement_other, replacement_kind = AsyncMock(), AsyncMock()
+    await coordinator.acquire_lease("same", "steins_gate", replacement_other, kind=other_kind)
+    other.close.assert_awaited_once_with(code=4409, reason="session connection replaced")
+    new.close.assert_not_awaited()
+    await coordinator.acquire_lease("same", "beta", replacement_kind, kind=kind)
+    new.close.assert_awaited_once_with(code=4409, reason="session connection replaced")
+
+
+@pytest.mark.timeout(10)
+def test_worldline_switch_runtime_failure_is_correlated_and_keeps_old_lease(
+    app_client, monkeypatch,
+):
+    session_id = f"wl-switch-fail-{uuid4()}"
+    with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as websocket:
+        websocket.send_json({
+            "type": "auth",
+            "client": "desktop",
+            "protocol_version": 2,
+            "worldline": "steins_gate",
+            "enable_tts": False,
+        })
+        assert websocket.receive_json()["type"] == "session.ready"
+        monkeypatch.setattr(
+            type(session_coordinator),
+            "switch",
+            staticmethod(AsyncMock(side_effect=RuntimeError("private switch details"))),
+        )
+        websocket.send_json({
+            "type": "worldline.switch",
+            "request_id": "worldline-runtime-failure",
+            "target_worldline": "beta",
+            "conversation_mode": "draft",
+        })
+        error = websocket.receive_json()
+        assert error["type"] == "worldline.switch_error"
+        assert error["request_id"] == "worldline-runtime-failure"
+        assert error["code"] == "worldline_switch_failed"
+        assert "private switch details" not in error["message"]
+
+        # Black-box lease check: a replacement socket on steins_gate kicks this socket with 4409.
+        with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as replacement:
+            replacement.send_json({
+                "type": "auth",
+                "client": "desktop",
+                "protocol_version": 2,
+                "worldline": "steins_gate",
+                "enable_tts": False,
+            })
+            assert replacement.receive_json()["type"] == "session.ready"
+            with pytest.raises(WebSocketDisconnect) as replaced:
+                websocket.receive_json()
+            assert replaced.value.code == 4409
+
+
+@pytest.mark.timeout(15)
+def test_unauthenticated_worldline_switch_is_correlated_without_switching(
+    app_client, isolated_provider_credentials, monkeypatch,
+):
+    for auth_rejected in (False, True):
+        session_id = f"unauth-switch-{auth_rejected}-{uuid4()}"
+        switch = AsyncMock()
+        with monkeypatch.context() as mp:
+            mp.setattr(type(session_coordinator), "switch", staticmethod(switch))
+            with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as websocket:
+                if auth_rejected:
+                    isolated_provider_credentials.delete("deepseek")
+                    websocket.send_json({
+                        "type": "auth",
+                        "protocol_version": 2,
+                        "worldline": "steins_gate",
+                        "conversation_mode": "draft",
+                    })
+                    assert websocket.receive_json()["type"] == "error"
+                websocket.send_json({
+                    "type": "worldline.switch",
+                    "request_id": "switch-before-auth",
+                    "target_worldline": "beta",
+                    "conversation_mode": "draft",
+                })
+                error = websocket.receive_json()
+                assert error["type"] == "worldline.switch_error"
+                assert error["request_id"] == "switch-before-auth"
+                assert error["code"] == "unauthenticated"
+                switch.assert_not_awaited()

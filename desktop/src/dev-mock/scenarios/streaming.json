@@ -82,5 +82,5 @@
   "pauseAfterFirstTrigger": "[MOCK_PAUSE]",
   "pauseAfterFirstMs": 10000,
   "authError": null,
-  "shift": { "delayMs": 150, "fail": false, "code": "mock_shift_failed", "message": "目标世界线暂时无法确认。" }
+  "shift": { "delayMs": 150, "fail": false, "code": "worldline_switch_failed", "message": "目标世界线暂时无法确认。" }
 }

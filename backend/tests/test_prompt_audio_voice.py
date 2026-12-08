@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import struct
 
-import pytest
-
 from app.services.audio_stream import WavStreamDemuxer
 from app.services.prompt_compiler import PromptCompiler, PromptInputs, ResidentProfile
 from app.services.soul_engine import soul_engine
@@ -31,7 +29,7 @@ def test_prompt_budget_preserves_identity_and_persona():
 
     persona = persona_bible.render_prompt("steins_gate", identity_mode="okabe")
     examples = render_persona_examples("okabe")
-    fixed = PromptCompiler._estimate_tokens(
+    fixed = PromptCompiler().token_counter(
         "\n\n".join(["IDENTITY AND SECURITY\nIMMUTABLE IDENTITY", persona, examples])
     )
     # Persona and examples are never cut; everything else must fit in 800 more.

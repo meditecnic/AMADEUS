@@ -86,7 +86,8 @@ async def test_keepalives_do_not_extend_progress_budget(streaming_adapter, line,
     assert stream.closed
 
 
-async def test_silent_stream_is_cancelled_and_closed(streaming_adapter):
+async def test_silent_stream_is_cancelled_and_closed(streaming_adapter, monkeypatch):
+    monkeypatch.setattr(provider_adapters, "PROVIDER_STALL_TIMEOUT_SECONDS", 0.02)
     stream = StubSSE([], silent=True)
     with pytest.raises(ProviderStallError):
         await asyncio.wait_for(collect(streaming_adapter(stream)), timeout=1)
