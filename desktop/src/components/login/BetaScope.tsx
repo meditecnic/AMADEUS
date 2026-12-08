@@ -1,190 +1,67 @@
-import { forwardRef, memo, useImperativeHandle, useState, type CSSProperties } from 'react';
+import { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { BlueprintHandle } from './Blueprint';
+import { createFlow, type Flow } from './betaFlow';
+import { buildNet, fallbackBox, polyline, type FormBox, type Net, type Port } from './betaNet';
 import './BetaScope.css';
 
 /**
- * The β terminal's viewport (design [480] direction B, with direction C's light cone on its right half): a dark
- * screen behind an amber double frame, seen through a darkroom wall. On the right half, a light cone cut along its
- * axis opens from an event low in the frame; one warm worldline runs up through it and out of the window, and the
- * branch that split from it, the other worldline's, is rubbed out with an eraser. A warm beam of tungsten light comes
- * out of the event along the cone. Faint columns of ones and zeros stand behind it, as on a terminal's screen.
- * On the left edge a filament scale lights one division per key (the β counterpart of the Steins;Gate escapement).
- * Drawn here, not traced from anything; the eraser marks are the repository's own texture (assets/PROVENANCE.md).
- *
- * User space: 1600 × 900, sliced to the viewport and kept to its right, so the cone always stays clear of the form.
+ * The β terminal's viewport ([480] direction B, centred after U 12-08): a dark screen behind an amber double frame,
+ * seen on a darkroom wall. The wordmark and the form sit in the middle of it; from both sides of the screen two data
+ * buses fan in and plug into the form, one at each field, and ones and zeros run along them into it. Far behind the
+ * glass, faint rows of bits drift in from the edges. A key sends a packet in (the β counterpart of the Steins;Gate
+ * escapement), checking speeds every bus up, a refused password stalls them red. Everything here is drawn by this
+ * code; nothing is traced from anything.
  */
 
-const W = 1600, H = 900;
-const DEG = Math.PI / 180;
 const f1 = (v: number) => Math.round(v * 10) / 10;
 
-/* The event the cone opens from, its axis and its half-angle. */
-const V = { x: 812, y: 812 };
-const AXIS = -54 * DEG;
-const HALF = 21 * DEG;
-const A: [number, number] = [Math.cos(AXIS), Math.sin(AXIS)];
-const N: [number, number] = [Math.cos(AXIS + 90 * DEG), Math.sin(AXIS + 90 * DEG)];
-const TAN = Math.tan(HALF);
-const FORE = 0.2;
-const REACH = 1500;
-
-/** A point at distance t along the axis, offset across it by f of the cone's half-width there (f in −1…1). */
-const at = (t: number, f: number): [number, number] => {
-  const w = t * TAN * f;
-  return [V.x + A[0] * t + N[0] * w, V.y + A[1] * t + N[1] * w];
+/** An arc about (cx, cy) from a to b degrees. */
+const arc = (cx: number, cy: number, r: number, a: number, b: number) => {
+  const p = (d: number) => `${f1(cx + r * Math.cos((d * Math.PI) / 180))} ${f1(cy + r * Math.sin((d * Math.PI) / 180))}`;
+  return `M${p(a)}A${r} ${r} 0 0 1 ${p(b)}`;
 };
-const pts = (ps: [number, number][]) => ps.map(([x, y], i) => `${i ? 'L' : 'M'}${f1(x)} ${f1(y)}`).join('');
+const ticks = (cx: number, cy: number, r: number, a: number, b: number, n: number, len: number) => Array.from({ length: n + 1 }, (_, i) => {
+  const d = ((a + ((b - a) * i) / n) * Math.PI) / 180;
+  const l = i % 3 === 0 ? len * 1.8 : len;
+  return `M${f1(cx + r * Math.cos(d))} ${f1(cy + r * Math.sin(d))}L${f1(cx + (r + l) * Math.cos(d))} ${f1(cy + (r + l) * Math.sin(d))}`;
+}).join('');
 
-/** The cone's rim at distance t: the near half (u from 0 to π) and the far half. */
-const rimPt = (t: number, u: number): [number, number] => {
-  const w = t * TAN;
-  const [cx, cy] = [V.x + A[0] * t, V.y + A[1] * t];
-  return [cx + N[0] * w * Math.cos(u) + A[0] * w * FORE * Math.sin(u), cy + N[1] * w * Math.cos(u) + A[1] * w * FORE * Math.sin(u)];
-};
-const RIMS = [120, 250, 400, 570, 760, 980, 1230];
-const rimHalf = (t: number, from: number) => pts(Array.from({ length: 33 }, (_, i) => rimPt(t, from + (Math.PI * i) / 32)));
-const RIM_NEAR = RIMS.map((t) => rimHalf(t, 0)).join('');
-const RIM_FAR = RIMS.map((t) => rimHalf(t, Math.PI)).join('');
-const EDGES = pts([at(REACH, -1), [V.x, V.y], at(REACH, 1)]);
-/* generatrices: lines of the cone's surface, from the event to its far rim */
-const GEN_NEAR = Array.from({ length: 7 }, (_, i) => pts([[V.x, V.y], rimPt(REACH, (Math.PI * (i + 1)) / 8)])).join('');
-const GEN_FAR = Array.from({ length: 7 }, (_, i) => pts([[V.x, V.y], rimPt(REACH, Math.PI + (Math.PI * (i + 1)) / 8)])).join('');
-
-/* Worldlines: a lateral wander f(t) inside the cone, sampled along the axis. */
-const line = (f: (t: number) => number, t0: number, t1: number, step = 6) => {
-  const ps: [number, number][] = [];
-  for (let t = t0; t <= t1; t += step) ps.push(at(Math.max(t, 0.001), f(t)));
-  return pts(ps);
-};
-const main = (t: number) => 0.1 * Math.sin(t / 190 + 0.4) + 0.05 * Math.sin(t / 61) - 0.04;
-const SPLIT = 236;
-const silver = (t: number) => main(SPLIT) - 0.78 * Math.pow(Math.max(0, t - SPLIT) / 900, 0.82) + 0.03 * Math.sin(t / 47);
-const MAIN = line(main, 0, REACH);
-const SILVER = line(silver, SPLIT, REACH);
-const SPLIT_AT = at(SPLIT, main(SPLIT));
-/* the faint bundle of worldlines not taken, each ending where it was given up */
-const BUNDLE = [
-  { f: (t: number) => 0.62 * Math.pow(t / 900, 0.7) + 0.04 * Math.sin(t / 37), end: 520 },
-  { f: (t: number) => 0.34 + 0.12 * Math.sin(t / 140), end: 760 },
-  { f: (t: number) => -0.28 + 0.1 * Math.sin(t / 90 + 1), end: 430 },
-  { f: (t: number) => 0.82 * Math.pow(t / 1400, 0.5), end: 980 },
-  { f: (t: number) => -0.5 * Math.pow(t / 700, 0.9) + 0.05 * Math.sin(t / 29), end: 320 },
-  { f: (t: number) => 0.18 - 0.2 * Math.sin(t / 220), end: 1180 },
-];
-const BUNDLE_D = BUNDLE.map(({ f, end }) => line(f, 0, end, 8)).join('');
-const BUNDLE_ENDS = BUNDLE.map(({ f, end }) => at(end, f(end)));
-/* the eraser's work runs along the silver branch, from a little past the split */
-const ERASE_FROM = at(SPLIT + 120, silver(SPLIT + 120));
-const ERASE_TO = at(SPLIT + 760, silver(SPLIT + 760));
-const RUB = (() => {
-  const [cx, cy] = at(SPLIT + 420, silver(SPLIT + 420));
-  const ang = (Math.atan2(ERASE_TO[1] - ERASE_FROM[1], ERASE_TO[0] - ERASE_FROM[0]) * 180) / Math.PI;
-  const w = 820, h = 462;
-  return { x: f1(cx - w / 2), y: f1(cy - h / 2), w, h, transform: `rotate(${f1(ang)} ${f1(cx)} ${f1(cy)})` };
-})();
-
-/* Seeded dust in the beam. */
-function seeded(seed: number) {
-  let s = seed >>> 0;
-  return () => { s = (Math.imul(s ^ (s >>> 15), 2246822507) + 0x9e3779b9) >>> 0; return s / 4294967296; };
-}
-const MOTES = (() => {
-  const rnd = seeded(1129848);
-  return Array.from({ length: 64 }, () => {
-    const t = 60 + Math.pow(rnd(), 0.7) * 1100;
-    const [x, y] = at(t, (rnd() * 2 - 1) * 1.25);
-    return { x: f1(x), y: f1(y), r: f1(0.5 + rnd() * 1.3), o: f1(0.18 + rnd() * 0.5) };
-  });
-})();
-/* Columns of the data curtain. */
-const RAIN = (() => {
-  const rnd = seeded(48596);
-  return Array.from({ length: 16 }, () => Array.from({ length: 64 }, () => (rnd() < 0.5 ? '0' : '1')).join(''));
-})();
-/** Divisions of the filament scale: one lights for each key. */
-const FILAMENTS = 28;
-
-const Figure = memo(function Figure() {
+/**
+ * Where a bus meets the form: the vias, a clamp bar across the bus, and round it, facing out, a socket's two arcs: an
+ * inner one ticked like a scale, an outer one whose dashes creep towards the field.
+ */
+function Socket({ p, k }: { p: Port; k: number }) {
+  const out = p.side < 0 ? 180 : 0;
+  const r1 = p.half + 11;
+  const r2 = r1 + 7;
   return (
-    <svg className="bt-fig" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMaxYMid slice" aria-hidden="true" focusable="false">
-      <defs>
-        <radialGradient id="bt-beam" cx={V.x} cy={V.y} r="1300" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#ffcf96" stopOpacity=".5" />
-          <stop offset=".18" stopColor="#f0a060" stopOpacity=".2" />
-          <stop offset=".5" stopColor="#c87a3e" stopOpacity=".07" />
-          <stop offset="1" stopColor="#a85f2c" stopOpacity="0" />
-        </radialGradient>
-        <radialGradient id="bt-core" cx={V.x} cy={V.y} r="150" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#fff1dc" stopOpacity=".95" />
-          <stop offset=".12" stopColor="#ffc685" stopOpacity=".55" />
-          <stop offset=".45" stopColor="#e88a45" stopOpacity=".14" />
-          <stop offset="1" stopColor="#e88a45" stopOpacity="0" />
-        </radialGradient>
-        <filter id="bt-soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="26" /></filter>
-        <filter id="bt-softer" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="60" /></filter>
-        <filter id="bt-glow" x="-20%" y="-20%" width="140%" height="140%">
-          <feGaussianBlur stdDeviation="3.2" result="b" />
-          <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
-        </filter>
-        {/* The eraser: its marks, turned to black ink, rub the silver branch out of a white mask; the rubbing starts
-            a little past the split, so the branch is seen leaving before it is gone. */}
-        <filter id="bt-ink" colorInterpolationFilters="sRGB">
-          <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 3.2 -.25" />
-        </filter>
-        <linearGradient id="bt-fade" gradientUnits="userSpaceOnUse" x1={ERASE_FROM[0]} y1={ERASE_FROM[1]} x2={ERASE_TO[0]} y2={ERASE_TO[1]}>
-          <stop offset="0" stopColor="#fff" />
-          <stop offset=".42" stopColor="#c8c8c8" />
-          <stop offset=".78" stopColor="#2a2a2a" />
-          <stop offset="1" stopColor="#000" />
-        </linearGradient>
-        <mask id="bt-erase" maskUnits="userSpaceOnUse" x="0" y="0" width={W} height={H}>
-          <rect width={W} height={H} fill="url(#bt-fade)" />
-          <image href="/assets/sheet/eraser.webp" x={RUB.x} y={RUB.y} width={RUB.w} height={RUB.h} filter="url(#bt-ink)" transform={RUB.transform} />
-        </mask>
-      </defs>
+    <g className="bt-socket" style={{ '--k': k } as CSSProperties}>
+      <path className="bar" d={`M${p.bar} ${f1(p.y - p.half)}V${f1(p.y + p.half)}M${p.bar - 3} ${f1(p.y - p.half)}h6M${p.bar - 3} ${f1(p.y + p.half)}h6`} />
+      <path className="ring" pathLength={1} d={arc(p.bar, p.y, r1, out - 52, out + 52)} />
+      <path className="scale" d={ticks(p.bar, p.y, r1, out - 48, out + 48, 12, 2.5)} />
+      <path className={`creep${p.side < 0 ? '' : ' rev'}`} d={arc(p.bar, p.y, r2, out - 40, out + 40)} />
+    </g>
+  );
+}
 
-      {/* the beam: a wide soft wash, then the cone's own light, then the hot point it comes from */}
-      <g className="bt-beam">
-        <path d={pts([[V.x, V.y], at(REACH, -2.1), at(REACH, 2.1)])} fill="url(#bt-beam)" filter="url(#bt-softer)" opacity=".75" />
-        <path d={pts([[V.x, V.y], at(REACH, -1.05), at(REACH, 1.05)])} fill="url(#bt-beam)" filter="url(#bt-soft)" />
-        <circle cx={V.x} cy={V.y} r="150" fill="url(#bt-core)" />
+const Bus = memo(function Bus({ net }: { net: Net }) {
+  return (
+    <svg className="bt-bus" viewBox={`0 0 ${f1(net.w)} ${f1(net.h)}`} preserveAspectRatio="none" focusable="false">
+      <g className="runs">
+        {net.traces.map((t, i) => (
+          <path key={i} pathLength={1} d={polyline(t.pts)} style={{ '--k': (i % 4) + t.row * 2 } as CSSProperties} />
+        ))}
       </g>
-      <g className="bt-motes">
-        {MOTES.map((m, i) => <circle key={i} cx={m.x} cy={m.y} r={m.r} style={{ opacity: m.o }} />)}
+      <g className="stubs">
+        {net.stubs.map((s, i) => <path key={i} d={polyline(s)} />)}
+        {net.stubs.map((s, i) => <circle key={`v${i}`} className="via" cx={s[s.length - 1][0]} cy={s[s.length - 1][1]} r="2.2" />)}
       </g>
-
-      {/* the cone: rims (near half solid, far half hidden), edges and generatrices */}
-      <g className="bt-cone">
-        <path className="far" d={RIM_FAR + GEN_FAR} />
-        <path className="gen" d={GEN_NEAR} />
-        <path className="rim" pathLength={1} d={RIM_NEAR} />
-        <path className="edge" pathLength={1} d={EDGES} />
-      </g>
-
-      {/* the worldlines not taken, faint, each given up at a small mark */}
-      <g className="bt-bundle">
-        <path d={BUNDLE_D} />
-        {BUNDLE_ENDS.map(([x, y], i) => <path key={i} className="end" d={`M${f1(x - 3)} ${f1(y)}H${f1(x + 3)}M${f1(x)} ${f1(y - 3)}V${f1(y + 3)}`} />)}
-      </g>
-
-      {/* the other worldline's branch, rubbed out, and the graphite the rubbing left */}
-      <g className="bt-erased">
-        <image className="smear" href="/assets/sheet/eraser.webp" x={RUB.x} y={RUB.y} width={RUB.w} height={RUB.h} transform={RUB.transform} />
-        <path className="silver" mask="url(#bt-erase)" d={SILVER} />
-      </g>
-
-      {/* this worldline: warm, unbroken, out of the window */}
-      <g className="bt-main">
-        <path className="glow" d={MAIN} filter="url(#bt-glow)" />
-        <path className="ink" pathLength={1} d={MAIN} />
-        <path className="pulse" pathLength={1} d={MAIN} />
-      </g>
-      <g className="bt-nodes">
-        <circle className="ring" cx={f1(SPLIT_AT[0])} cy={f1(SPLIT_AT[1])} r="6.5" />
-        <circle className="dot" cx={f1(SPLIT_AT[0])} cy={f1(SPLIT_AT[1])} r="2" />
-        <circle className="ring" cx={V.x} cy={V.y} r="9" />
-        <path className="cross" d={`M${V.x - 22} ${V.y}H${V.x - 12}M${V.x + 12} ${V.y}H${V.x + 22}M${V.x} ${V.y - 22}V${V.y - 12}M${V.x} ${V.y + 12}V${V.y + 22}`} />
-        <circle className="origin" cx={V.x} cy={V.y} r="2.6" />
+      {net.ports.map((p, i) => <Socket key={i} p={p} k={i} />)}
+      <g className="vias">
+        {net.traces.map((t, i) => {
+          const [x, y] = t.pts[t.pts.length - 1];
+          return <circle key={i} className="via" cx={x} cy={y} r="2.3" />;
+        })}
       </g>
     </svg>
   );
@@ -212,30 +89,74 @@ const Corner = memo(function Corner({ at: where }: { at: 'tl' | 'tr' | 'bl' | 'b
   );
 });
 
+/**
+ * The form's two rows (and the top of the verse), in the screen's pixels; the centred layout's proportions when they
+ * cannot be measured. Read
+ * from the document rather than through refs: this runs in the screen's layout effect, before the form's own refs
+ * (later in the tree) are attached, and the buses have to be in place for the first frame.
+ */
+function measure(screen: HTMLElement | null): Net {
+  const sr = screen?.getBoundingClientRect();
+  const w = sr && sr.width > 1 ? sr.width : 1600;
+  const h = sr && sr.height > 1 ? sr.height : 900;
+  const form = screen?.closest('.sl-root')?.querySelector('.salieri-login-form');
+  const a = form?.querySelector('.sl-row.user')?.getBoundingClientRect();
+  const b = form?.querySelector('.sl-row.pwd')?.getBoundingClientRect();
+  const verse = screen?.closest('.sl-root')?.querySelector('.sl-verse')?.getBoundingClientRect();
+  let box: FormBox = fallbackBox(w, h);
+  if (sr && a && b && a.width > 1 && b.width > 1) {
+    box = {
+      left: Math.min(a.left, b.left) - sr.left,
+      right: Math.max(a.right, b.right) - sr.left,
+      rows: [a.top + a.height / 2 - sr.top, b.top + b.height / 2 - sr.top],
+      floor: verse && verse.height > 1 ? verse.top - sr.top - 14 : undefined,
+    };
+  }
+  return buildNet(w, h, box);
+}
+
 export const BetaScope = forwardRef<BlueprintHandle, { reduced: boolean; busy: boolean }>(function BetaScope({ reduced, busy }, ref) {
-  const [lit, setLit] = useState(0);
-  const [jammed, setJammed] = useState(0);
+  const [net, setNet] = useState<Net>(() => buildNet(1600, 900, fallbackBox(1600, 900)));
+  const screenRef = useRef<HTMLDivElement>(null);
+  const deepRef = useRef<HTMLCanvasElement>(null);
+  const flowRef = useRef<HTMLCanvasElement>(null);
+  const engine = useRef<Flow | null>(null);
+
   useImperativeHandle(ref, () => ({
-    tick: (n = 1) => setLit((c) => (((c + n) % (FILAMENTS + 1)) + FILAMENTS + 1) % (FILAMENTS + 1)),
-    jam: () => {
-      setLit((c) => Math.max(0, c - 1));
-      if (!reduced) setJammed((k) => k + 1);
-    },
-  }), [reduced]);
+    tick: (n = 1) => { for (let i = 0; i < n; i++) engine.current?.key(); },
+    jam: () => { engine.current?.jam(); },
+  }), []);
+
+  /* lay the buses out to the form as it stands, and again whenever the window changes size */
+  useLayoutEffect(() => {
+    let raf = 0;
+    const lay = () => { raf = 0; setNet(measure(screenRef.current)); };
+    lay();
+    const onResize = () => { if (!raf) raf = requestAnimationFrame(lay); };
+    window.addEventListener('resize', onResize);
+    return () => { window.removeEventListener('resize', onResize); if (raf) cancelAnimationFrame(raf); };
+  }, []);
+
+  useEffect(() => {
+    const deep = deepRef.current, flow = flowRef.current;
+    if (!deep || !flow) return undefined;
+    const fl = createFlow(deep, flow, reduced);
+    engine.current = fl;
+    return () => { fl?.dispose(); engine.current = null; };
+  }, [reduced]);
+  useEffect(() => { engine.current?.layout(net); }, [net, reduced]);
+  useEffect(() => { engine.current?.busy(busy); }, [busy, reduced]);
 
   return (
     <div className={`bt${busy ? ' is-busy' : ''}`} aria-hidden="true">
-      <div className="bt-screen">
+      <div ref={screenRef} className="bt-screen">
         <div className="bt-glass" />
         <div className="bt-grid" />
-        <div className="bt-rain">
-          {RAIN.map((col, i) => <span key={i} style={{ '--i': i } as CSSProperties}>{col}{col}</span>)}
-        </div>
-        <Figure />
+        <canvas ref={deepRef} className="bt-deep" />
+        <Bus net={net} />
+        <canvas ref={flowRef} className="bt-flow" />
+        <div className="bt-scan" />
         <div className="bt-crt" />
-      </div>
-      <div key={jammed} className={`bt-filament${jammed ? ' is-jam' : ''}`}>
-        {Array.from({ length: FILAMENTS }, (_, i) => <i key={i} className={i < lit ? 'on' : undefined} />)}
       </div>
       <span className="bt-frame" />
       <Corner at="tl" /><Corner at="tr" /><Corner at="bl" /><Corner at="br" />

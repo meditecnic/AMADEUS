@@ -114,8 +114,8 @@ test.describe('look and motion in the real browser', () => {
   });
 
   for (const worldline of ['steins_gate', 'beta'] as const) test(`${worldline}, reduced motion: the login sheet is a still picture`, async ({ page, app }) => {
-    // Nothing turns, drifts, flickers or runs: the satellite and gears (SG), the beam, the signal and the data
-    // curtain (β) are drawn once, finished.
+    // Nothing turns, drifts, flickers or runs: the satellite, gears and lamp (SG), the data on the buses and the
+    // rows of bits behind them (β) are drawn once, finished.
     expect(await loginOverTime(page, app, worldline, 6000)).toBeLessThan(40);
   });
 
@@ -131,8 +131,8 @@ test.describe('look and motion in the real browser', () => {
   test.describe('with full motion', () => {
     test.use({ reducedMotion: 'no-preference' });
 
-    test('steins_gate: the login sheet is alive (the still check above can see motion)', async ({ page, app }) => {
-      expect(await loginOverTime(page, app, 'steins_gate', 6000)).toBeGreaterThan(400);
+    for (const worldline of ['steins_gate', 'beta'] as const) test(`${worldline}: the login sheet is alive (the still check above can see motion)`, async ({ page, app }) => {
+      expect(await loginOverTime(page, app, worldline, 6000)).toBeGreaterThan(400);
     });
 
     test('a slow start: the waiting dot only breathes in opacity, then the login takes over', async ({ page, app }) => {

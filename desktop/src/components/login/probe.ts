@@ -45,7 +45,7 @@ function view(yawDeg: number) {
   const line = (vs: V3[], close = false) => `M${vs.map((v) => fmt(proj(v))).join('L')}${close ? 'Z' : ''}`;
   const facing = (n: V3) => rot(n)[2] > 1e-6;
   const lit = (n: V3) => { const [a, b, c] = rot(n); return a * LIGHT[0] + b * LIGHT[1] + c * LIGHT[2] > 0.12; };
-  return { proj, line, facing, lit };
+  return { proj, line, facing, lit, rot };
 }
 type View = ReturnType<typeof view>;
 const ring = (f: (t: number) => V3, n = 48, from = 0, to = 360) =>
@@ -158,7 +158,11 @@ const FIXED = (() => {
 })();
 export const PROBE_FIXED = FIXED;
 
-export type ProbeFrame = Record<'faces' | 'shade' | 'hidden' | 'body' | 'fine' | 'struts' | 'wings' | 'axis', string>;
+export type ProbeFrame = Record<'faces' | 'shade' | 'hidden' | 'body' | 'fine' | 'struts' | 'wings' | 'cells' | 'axis', string> & {
+  /** How squarely the cells' side catches the lamp, 0 to 1: the wings flash once a turn as they come round to it. */
+  glint: number;
+};
+
 
 /* The bus's six faces (outward normal, four corners). */
 const FACES: { n: V3; c: V3[] }[] = ([0, 1, 2] as const).flatMap((ax) => [-1, 1].map((s) => {
@@ -175,6 +179,12 @@ const FACES: { n: V3; c: V3[] }[] = ([0, 1, 2] as const).flatMap((ax) => [-1, 1]
   };
   return { n, c: [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)] };
 }));
+
+/**
+ * The sun the cells catch (not the drafting lamp, which only decides the hatching): placed so the cells' side sends
+ * it straight back to the eye when the probe has turned 55° past its resting yaw, a few seconds into the turn.
+ */
+const GLINT_N = view(PROBE_YAW0 + 55).rot(WING_N);
 
 export function probeFrame(yawDeg: number): ProbeFrame {
   const v = view(yawDeg);
@@ -244,6 +254,7 @@ export function probeFrame(yawDeg: number): ProbeFrame {
 
   /* the wings: drive, yoke, then four panels each, with their cells in front and their bracing behind */
   let wings = '';
+  let cells = '';
   const front = facing(WING_N);
   for (const s of [-1, 1]) {
     struts += cylinder(v, [s * BW, 0, 0], [s * (BW + 6), 0, 0], 6.5, 6.5, 24);
@@ -254,7 +265,7 @@ export function probeFrame(yawDeg: number): ProbeFrame {
       const x0 = s * (WIN + p * (PW + GAP)), x1 = s * (WIN + p * (PW + GAP) + PW);
       const rect = line([wingPt(x0, -WH), wingPt(x1, -WH), wingPt(x1, WH), wingPt(x0, WH)], true);
       wings += rect;
-      if (!front) shade += rect;
+      if (!front) shade += rect; else cells += rect;
       const ix0 = x0 + s * 1.6, ix1 = x1 - s * 1.6;
       fine += line([wingPt(ix0, -WH + 1.6), wingPt(ix1, -WH + 1.6), wingPt(ix1, WH - 1.6), wingPt(ix0, WH - 1.6)], true);
       if (front) {
@@ -278,5 +289,7 @@ export function probeFrame(yawDeg: number): ProbeFrame {
     }
   }
   const axis = line([[-WOUT - 30, 0, 0], [WOUT + 30, 0, 0]]);
-  return { faces, shade, hidden, body, fine, struts, wings, axis };
+  const [nx, ny, nz] = v.rot(WING_N);
+  const glint = front ? Math.max(0, nx * GLINT_N[0] + ny * GLINT_N[1] + nz * GLINT_N[2]) ** 40 : 0;
+  return { faces, shade, hidden, body, fine, struts, wings, cells, axis, glint: Math.round(glint * 1000) / 1000 };
 }

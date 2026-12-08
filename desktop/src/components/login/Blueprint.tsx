@@ -1,5 +1,5 @@
 import { forwardRef, memo, useEffect, useImperativeHandle, useMemo, useRef, type CSSProperties } from 'react';
-import { PROBE_AT, PROBE_FIXED, PROBE_SPIN, PROBE_YAW0, probeFrame, type ProbeFrame } from './probe';
+import { PROBE_AT, PROBE_FIXED, PROBE_SPIN, PROBE_YAW0, probeFrame } from './probe';
 
 /**
  * The Steins;Gate drafting plate behind the terminal (1920 × 1080 user space, sliced to the window). The main figure
@@ -95,13 +95,13 @@ const dly = (ms: number) => ({ '--d': `${ms}ms` }) as CSSProperties;
  * solids of revolution are re-projected about 30 times a second, straight into the paths (no React render per
  * frame). Around the form it is masked down so the fields stay legible. Reduced motion keeps the still drawing.
  */
-const FRAME_KEYS = ['faces', 'shade', 'hidden', 'body', 'fine', 'struts', 'wings', 'axis'] as const;
+const FRAME_KEYS = ['faces', 'shade', 'hidden', 'body', 'fine', 'struts', 'wings', 'cells', 'axis'] as const;
 const SPIN_DELAY = 1600;
 const SPIN_RAMP = 2400;
 
 const Probe = memo(function Probe({ spin }: { spin: boolean }) {
   const first = useMemo(() => probeFrame(PROBE_YAW0), []);
-  const els = useRef<Partial<Record<keyof ProbeFrame, SVGPathElement | null>>>({});
+  const els = useRef<Partial<Record<(typeof FRAME_KEYS)[number], SVGPathElement | null>>>({});
 
   useEffect(() => {
     if (!spin || typeof requestAnimationFrame !== 'function') return;
@@ -122,12 +122,13 @@ const Probe = memo(function Probe({ spin }: { spin: boolean }) {
       yaw %= 360;
       const fr = probeFrame(yaw);
       for (const key of FRAME_KEYS) els.current[key]?.setAttribute('d', fr[key]);
+      els.current.cells?.style.setProperty('opacity', String(fr.glint));
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
   }, [spin]);
 
-  const at = (key: keyof ProbeFrame) => (el: SVGPathElement | null) => { els.current[key] = el; };
+  const at = (key: (typeof FRAME_KEYS)[number]) => (el: SVGPathElement | null) => { els.current[key] = el; };
   const F = PROBE_FIXED;
   return (
     <g className="bp-probe">
@@ -142,6 +143,8 @@ const Probe = memo(function Probe({ spin }: { spin: boolean }) {
           <path className="fine" d={F.rings} />
           <path ref={at('body')} className="ln" pathLength={1} style={dly(300)} d={first.body} />
           <path ref={at('wings')} className="ln" pathLength={1} style={dly(420)} d={first.wings} />
+          {/* once a turn the cells come round to the sun and flash */}
+          <path ref={at('cells')} className="glint" d={first.cells} style={{ opacity: first.glint }} />
           <path className="ln" pathLength={1} style={dly(380)} d={F.mast + F.dish} />
           <path className="ln" pathLength={1} style={dly(440)} d={F.rim} />
           <path ref={at('struts')} className="ln" pathLength={1} style={dly(640)} d={first.struts} />
@@ -207,6 +210,14 @@ export const Blueprint = forwardRef<BlueprintHandle, { reduced: boolean; busy: b
         <pattern id="bp-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(-38)">
           <path d="M0 0V5" fill="none" stroke="rgba(241, 240, 235, .15)" strokeWidth=".7" />
         </pattern>
+        {/* A band of sunlight across the cells when they catch it. */}
+        <linearGradient id="bp-glint" x1="0" y1="0" x2="1" y2="1">
+          <stop offset=".18" stopColor="#fff" stopOpacity=".03" />
+          <stop offset=".42" stopColor="#fff" stopOpacity=".14" />
+          <stop offset=".5" stopColor="#fff" stopOpacity=".32" />
+          <stop offset=".58" stopColor="#fff" stopOpacity=".14" />
+          <stop offset=".82" stopColor="#fff" stopOpacity=".03" />
+        </linearGradient>
         {/* The satellite gives way around the wordmark and the fields: it stays behind them, never through them. */}
         <radialGradient id="bp-clear-g" cx="960" cy="560" r="560" gradientUnits="userSpaceOnUse" gradientTransform="translate(960 560) scale(1 .5) translate(-960 -560)">
           <stop offset="0" stopColor="#fff" stopOpacity=".22" />

@@ -23,8 +23,8 @@ interface SalieriLoginProps {
   onLoginSuccess: (result?: { easterEgg: boolean }) => void;
   /**
    * The worldline the terminal opens on, and so its sheet ([480] direction B): Steins;Gate is an open engineering
-   * drawing, the form at its centre; β is a dark terminal seen through an amber double frame, the form on its left
-   * half and a light cone on its right.
+   * drawing, the form at its centre; β is a dark terminal seen through an amber double frame, the form at its centre
+   * with data buses running into it from both sides.
    */
   worldline?: 'steins_gate' | 'beta';
   onEntranceCue?: (cue: EntranceCue) => void;
@@ -554,6 +554,7 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({ onLoginSuccess, onEn
           <>
             <div className="sl-grid" aria-hidden="true" />
             <div className="sl-texture has-image" aria-hidden="true" />
+            <div className="sl-sheen" aria-hidden="true" />
             <div className="sl-plate"><Blueprint ref={plateRef} reduced={reduced} busy={busy} divergence={DIVERGENCE.steins_gate} /></div>
             {/* the drawing's border, its zones ticked off without letters or numbers */}
             <div className="sl-frame" aria-hidden="true">
