@@ -1,0 +1,107 @@
+import { expect, test } from './support/fixtures';
+
+test.describe('worldline shift', () => {
+  test('streaming: shifting to β confirms, then shows β\'s own sessions', async ({ page, app }) => {
+    await app.enter('streaming');
+    await page.getByRole('button', { name: /^世界线 STEINS;GATE/ }).click();
+    const beta = page.getByRole('article', { name: 'β 世界线' });
+    await expect(page.getByRole('article', { name: 'STEINS;GATE 世界线（当前）' })).toContainText('当前所在');
+    await beta.getByRole('button', { name: '跃迁至 β' }).click();
+    await expect(page.getByRole('button', { name: /^世界线 β/ })).toBeVisible();
+    await expect(app.session('观测笔记')).toBeVisible();
+    await expect(app.session('实验记录')).toHaveCount(0);
+    await expect(app.composer()).toBeEnabled();
+  });
+
+  test('shift-failure: a refused shift keeps the source worldline and says so', async ({ page, app }) => {
+    await app.enter('shift-failure');
+    await page.getByRole('button', { name: /^世界线 STEINS;GATE/ }).click();
+    await page.getByRole('button', { name: '跃迁至 β' }).click();
+    await expect(page.getByRole('status', { name: '世界线跃迁：β' })).toBeVisible();
+    const notice = page.getByRole('status').filter({ hasText: '世界线切换失败，已留在原来的世界线。请稍后再试。' });
+    await expect(notice).toBeVisible();
+    await expect(page.getByRole('button', { name: /^世界线 STEINS;GATE/ })).toBeVisible();
+    await expect(app.session('实验记录')).toBeVisible();
+    await notice.getByRole('button', { name: '知道了' }).click();
+    await expect(notice).toHaveCount(0);
+    await expect(app.composer()).toBeEnabled();
+  });
+
+  test('shift-slow: the shift waits for the target to confirm, with the composer closed', async ({ page, app }) => {
+    await app.enter('shift-slow');
+    await page.getByRole('button', { name: /^世界线 STEINS;GATE/ }).click();
+    await page.getByRole('button', { name: '跃迁至 β' }).click();
+    const shift = page.getByRole('status', { name: '世界线跃迁：β' });
+    // The confirmation is held for 20 s on purpose; the waiting gate is the destination.
+    await expect(shift).toContainText('SYNC · 等待目标世界线确认');
+    await expect(shift).toContainText('WORLDLINE · STEINS;GATE → β');
+    await expect(app.composer()).toBeDisabled();
+    await expect(page.getByRole('button', { name: '模型', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: /^世界线 STEINS;GATE/ })).toBeVisible();
+  });
+});
+
+test.describe('system pages', () => {
+  test('update-available: the header flags the update, and About downloads and installs it', async ({ page, app }) => {
+    await app.enter('update-available');
+    await expect(page.getByRole('button', { name: '系统设置（有新版本）' })).toBeVisible();
+    await app.openSystemPage(/^关于/);
+    const update = page.getByRole('region', { name: '更新' });
+    await expect(update).toContainText('新版本 0.2.0');
+    await expect(update.getByRole('listitem')).toHaveCount(3);
+    await update.getByRole('button', { name: '下载并安装' }).click();
+    await expect(update.getByRole('status')).toHaveText('正在安装。AMADEUS 马上会关闭，装好后再打开即可。');
+  });
+
+  test('update-broken: a download that breaks says so and offers to try again', async ({ page, app }) => {
+    await app.enter('update-broken');
+    await app.openSystemPage(/^关于/);
+    const update = page.getByRole('region', { name: '更新' });
+    await update.getByRole('button', { name: '下载并安装' }).click();
+    await expect(update.getByRole('alert')).toHaveText('下载没有完成。可以再试一次。');
+    await expect(update.getByRole('button', { name: '重新下载' })).toBeEnabled();
+  });
+
+  test('05 data: backups, a new manual backup, export choices and where the data lives', async ({ page, app }) => {
+    await app.enter('streaming');
+    await app.openSystemPage(/^数据/);
+    await expect(page.getByRole('heading', { name: '数据', level: 2 })).toBeVisible();
+    const backups = page.getByRole('list', { name: '备份' }).getByRole('listitem');
+    await expect(backups).toHaveCount(5);
+    await expect(backups.last()).toContainText('不能用来恢复，可直接删除');
+    await page.getByRole('button', { name: '立即备份' }).click();
+    await expect(backups).toHaveCount(6);
+    await expect(backups.first()).toContainText('手动');
+    const kind = page.getByRole('radiogroup', { name: '导出内容' });
+    await kind.getByRole('radio', { name: '记忆' }).check();
+    await expect(kind.getByRole('radio', { name: '记忆' })).toBeChecked();
+    const line = page.getByRole('radiogroup', { name: '导出哪条世界线' });
+    await line.getByRole('radio', { name: 'β 线' }).check();
+    await expect(line.getByRole('radio', { name: 'β 线' })).toBeChecked();
+    await expect(page.getByRole('list', { name: '占用' }).getByRole('listitem').filter({ hasText: '合计' })).toContainText('1.80 GB');
+    await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: /^返回对话/ }).click();
+    await expect(page.getByRole('navigation', { name: '系统菜单' })).toHaveCount(0);
+  });
+
+  test('model settings: the composer\'s model picker switches the model, and Connections lists the providers', async ({ page, app }) => {
+    await app.enter('streaming');
+    const picker = page.getByRole('button', { name: '模型', exact: true });
+    await expect(picker).toContainText('deepseek-flash');
+    await picker.click();
+    const models = page.getByRole('listbox', { name: '模型' });
+    await expect(models).toBeVisible();
+    await models.getByRole('option', { name: 'Mock Chat' }).click();
+    await expect(models).toHaveCount(0);
+    await expect(picker).toContainText('Mock Chat');
+    await app.send('换了模型以后');
+    await expect(page.getByRole('article').filter({ hasText: 'KURISU' }).last()).toContainText('别急着下结论，等下一次结果。');
+    await expect(picker).toContainText('Mock Chat');
+
+    await app.openSystemPage(/^连接/);
+    const connected = page.getByRole('region', { name: /^已接入/ });
+    await expect(connected.getByRole('listitem')).toHaveCount(1);
+    await expect(connected).toContainText('当前');
+    await expect(page.getByRole('region', { name: '添加' }).getByRole('button', { name: /^智谱 GLM/ })).toBeVisible();
+    await expect(page.getByRole('radiogroup', { name: '搜索服务' }).getByRole('radio', { name: 'Tavily' })).toBeChecked();
+  });
+});

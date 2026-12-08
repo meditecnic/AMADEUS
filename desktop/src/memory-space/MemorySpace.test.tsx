@@ -230,6 +230,17 @@ describe('MemorySpace sheet', () => {
     await waitFor(() => expect(calls.some((call) => call.startsWith('GET /api/memory/chart?') && call.includes('worldline=beta'))).toBe(true));
   });
 
+  it('resets its own steins_gate worldline boundary when opened from a β workstation and browsing SG', async () => {
+    serve('normal');
+    render(<MemorySpace sessionId="s" chatWorldline="beta" chatIdentityMode="okabe" onClose={vi.fn()} />);
+    await plateReady();
+    expect(screen.getByTestId('memory-space')).toHaveAttribute('data-worldline', 'beta');
+    fireEvent.click(screen.getByTestId('memory-scope'));
+    const menu = screen.getByTestId('memory-scope-menu');
+    fireEvent.click(within(menu).getByRole('option', { name: 'OKABE · SG' }));
+    await waitFor(() => expect(screen.getByTestId('memory-space')).toHaveAttribute('data-worldline', 'steins_gate'));
+  });
+
   it('marks what was recorded since the last visit and remembers this visit', async () => {
     localStorage.setItem('amadeus_memory_last_open', JSON.stringify({ 's|steins_gate|okabe': Date.parse('2026-10-30T15:02:00Z') }));
     serve('normal');

@@ -1435,6 +1435,29 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     assert r.status_code == 200
     _assert_http(r, "DELETE", "/api/data/backups/{backup_id}", observed_http)
 
+    # Live 400 validation for malformed backup_id and corrupt backup restore (backed by backups.py).
+    r_bad_restore = app_client.post("/api/data/backups/invalid-backup-id/restore")
+    assert r_bad_restore.status_code == 400, r_bad_restore.text
+    bad_restore_body = _assert_http(r_bad_restore, "POST", "/api/data/backups/{backup_id}/restore")
+    assert bad_restore_body["detail"]["code"] == "invalid_backup_id"
+
+    r_bad_delete = app_client.delete("/api/data/backups/invalid-backup-id")
+    assert r_bad_delete.status_code == 400, r_bad_delete.text
+    bad_delete_body = _assert_http(r_bad_delete, "DELETE", "/api/data/backups/{backup_id}")
+    assert bad_delete_body["detail"]["code"] == "invalid_backup_id"
+
+    corrupt_backup_id = "20260101T000000000000Z-manual"
+    corrupt_dir = tmp_path / "http-data" / "backups" / corrupt_backup_id
+    corrupt_dir.mkdir(parents=True, exist_ok=True)
+    r_corrupt_restore = app_client.post(f"/api/data/backups/{corrupt_backup_id}/restore")
+    assert r_corrupt_restore.status_code == 400, r_corrupt_restore.text
+    corrupt_restore_body = _assert_http(
+        r_corrupt_restore,
+        "POST",
+        "/api/data/backups/{backup_id}/restore",
+    )
+    assert corrupt_restore_body["detail"]["code"] == "invalid_backup"
+
     check_loc = {"path": "relative/invalid"}
     validate_http_request("POST", "/api/data/location/check", check_loc)
     r = app_client.post("/api/data/location/check", json=check_loc)
@@ -1760,3 +1783,51 @@ def test_http_all_frontend_endpoints_conform_to_contract(isolated_provider_crede
         f"HTTP frontend endpoint live coverage mismatch: "
         f"missing={sorted(expected_http - observed_http)}, extra={sorted(observed_http - expected_http)}"
     )
+
+
+def test_contract_validator_cross_language_boundary_samples():
+    """Shared boundary samples mirrored in desktop/src/dev-mock/contract.test.ts."""
+    from tests.contract_validator import validate_schema
+
+    contract = load_contract()
+    definitions = contract["definitions"]
+
+    # 1. JSON integer semantics: `1.0` decoded from raw JSON is float -> rejected for integer, accepted for number.
+    float_frame = json.loads(
+        '{"type":"turn.started","conversation_id":"c1","turn_id":"t1","generation":1.0}'
+    )
+    with pytest.raises(ContractViolationError):
+        validate_ws_frame("/ws/chat", "server_to_client", float_frame, contract=contract)
+
+    int_frame = json.loads(
+        '{"type":"turn.started","conversation_id":"c1","turn_id":"t1","generation":1}'
+    )
+    validate_ws_frame("/ws/chat", "server_to_client", int_frame, contract=contract)
+
+    validate_schema(json.loads("1.0"), {"type": "number", "minimum": 0}, definitions)
+    with pytest.raises(ContractViolationError):
+        validate_schema(True, {"type": "integer"}, definitions)
+    with pytest.raises(ContractViolationError):
+        validate_schema(False, {"type": "number"}, definitions)
+
+    # 2. Whitespace semantics: Python str.strip() rejects U+0085 (NEL), U+001C (FS), and U+00A0 (NBSP).
+    for ws_only in ("\u0085", "\u001c", "\u00a0", " \t\r\n"):
+        with pytest.raises(ContractViolationError):
+            validate_http_query(
+                "GET",
+                "/api/data/usage",
+                {"range": "conversation", "conversation_id": ws_only},
+                contract=contract,
+            )
+    validate_http_query(
+        "GET",
+        "/api/data/usage",
+        {"range": "conversation", "conversation_id": "\u0085conv-1\u0085"},
+        contract=contract,
+    )
+
+    # 3. String minLength counts Unicode code points (emoji "😀" is 1 code point, not 2 UTF-16 units).
+    validate_schema("😀", {"type": "string", "minLength": 1}, definitions)
+    with pytest.raises(ContractViolationError):
+        validate_schema("😀", {"type": "string", "minLength": 2}, definitions)
+    validate_schema("😀😀", {"type": "string", "minLength": 2}, definitions)

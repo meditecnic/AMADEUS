@@ -7,9 +7,23 @@ import { MemorySpace } from './MemorySpace';
 import type { MemoryChart } from './types';
 
 vi.mock('../design-system/useReducedMotion', () => ({ useReducedMotion: () => true }));
+vi.mock('./cone/coneRenderer', () => ({ createConeRenderer: () => ({ ok: false, reason: 'nogl', error: 'unused' }) }));
+
+const FIXED_TODAY = Date.parse('2026-11-04T04:00:00Z');
+const fixtureCache = new Map<string, { store: ReturnType<typeof createMemoryStore>; chart: MemoryChart; model: ChartModel }>();
+function fixtureFor(preset: string) {
+  let cached = fixtureCache.get(preset);
+  if (!cached) {
+    const store = createMemoryStore({ facts: [], topics: [], preset });
+    const chart = handleMemory(new URL('http://mock/api/memory/chart?session_id=s&worldline=steins_gate&identity_mode=okabe'), 'GET', {}, store)!.body as MemoryChart;
+    cached = { store, chart, model: buildChartModel(chart, { today: FIXED_TODAY, lastOpen: null }) };
+    fixtureCache.set(preset, cached);
+  }
+  return cached;
+}
 
 function serve(preset: string) {
-  const store = createMemoryStore({ facts: [], topics: [], preset });
+  const { store, chart, model } = fixtureFor(preset);
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://mock');
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {};
@@ -17,8 +31,7 @@ function serve(preset: string) {
     if (!result) throw new Error(`unexpected fetch ${url.pathname}`);
     return new Response(JSON.stringify(result.body), { status: result.status, headers: { 'Content-Type': 'application/json' } });
   }));
-  const chart = handleMemory(new URL('http://mock/api/memory/chart?session_id=s&worldline=steins_gate&identity_mode=okabe'), 'GET', {}, store)!.body as MemoryChart;
-  return { chart, model: buildChartModel(chart, { today: Date.now(), lastOpen: null }) };
+  return { chart, model };
 }
 const mount = () => render(<MemorySpace sessionId="s" chatWorldline="steins_gate" chatIdentityMode="okabe" onClose={vi.fn()} />);
 const ready = () => waitFor(() => expect(document.querySelectorAll('.p-ribbon, .p-star').length).toBeGreaterThan(0));

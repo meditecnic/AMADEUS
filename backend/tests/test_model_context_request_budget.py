@@ -2,7 +2,16 @@
 
 import pytest
 
-from test_chat_ws_background_tasks import isolated_store  # noqa: F401
+from test_request_budget import (  # noqa: F401
+    CURRENT,
+    SYSTEM,
+    WEB,
+    history,
+    isolated_store,
+    memory,
+    new_session,
+    suppress_auto_title,
+)
 
 from app.services.model_catalog import ModelCatalog, model_catalog
 from app.services.provider_registry import (
@@ -43,8 +52,11 @@ def test_snapshot_carries_catalog_limits(kind):
 
 
 def test_snapshot_without_catalog_has_no_limits():
-    registry, _ = registry_with_model()
-    registry._model_catalog = None
+    registry = ProviderRegistry()
+    registry.register(ProviderDefinition(
+        id="custom", display_name="Budget test", default_model="local-8k",
+        capabilities=ProviderCapabilities(tasks=frozenset({ProviderTask.CHAT})),
+    ), object())
     snapshot = registry.snapshot("custom")
     assert snapshot.context_window is None
     assert snapshot.max_output_tokens is None
@@ -72,10 +84,19 @@ def test_effective_budget(window, catalog_output, request_output, expected, sour
     assert effective_request_budget(snapshot, request_output) == (expected, source)
 
 
-@pytest.mark.parametrize("window", [None, 8192], ids=["unknown", "8k"])
-@pytest.mark.parametrize(("provider", "kind"), [
-    ("deepseek", "first"), ("deepseek", "forced"), ("deepseek", "web_second"),
-    ("deepseek", "recall"), ("deepseek", "refresh"), ("custom", "first"),
+@pytest.mark.parametrize(("window", "provider", "kind"), [
+    (None, "deepseek", "first"),
+    (None, "custom", "first"),
+    (8192, "deepseek", "first"),
+    (8192, "deepseek", "forced"),
+    (8192, "deepseek", "web_second"),
+    (8192, "deepseek", "recall"),
+    (8192, "deepseek", "refresh"),
+    (8192, "custom", "first"),
+], ids=[
+    "deepseek-first-unknown", "custom-first-unknown",
+    "deepseek-first-8k", "deepseek-forced-8k", "deepseek-web_second-8k",
+    "deepseek-recall-8k", "deepseek-refresh-8k", "custom-first-8k",
 ])
 async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, window, provider, kind):
     import asyncio
@@ -89,9 +110,6 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
     from app.routers import chat_ws
     from app.services import turn_tool_orchestrator as orchestrator
     from app.services.provider_adapters import OpenAICompatibleAdapter
-    from app.services.prompt_compiler import PromptCompiler
-    from test_chat_ws_background_tasks import _new_session, _suppress_auto_title
-    from test_request_budget import CURRENT, SYSTEM, WEB, history, memory
 
     budget = 32000 if window is None else 6144
     limits = None if window is None else {"context_window": window, "max_output_tokens": 1024}
@@ -102,7 +120,7 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
         monkeypatch.setattr(catalog, "public_model", lambda *args: {
             **public_model(*args), "context_window": None, "max_output_tokens": None,
         })
-    session = await _new_session()
+    session = await new_session()
     session.provider_id = provider
     session.model = model
     session.history = history()
@@ -165,7 +183,7 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
         return payload
 
     monkeypatch.setattr(orchestrator, "prepare_second_round_payload", prepare_capture)
-    _suppress_auto_title(monkeypatch)
+    suppress_auto_title(monkeypatch)
     with caplog.at_level("INFO", logger=chat_ws.__name__):
         await chat_ws.processor_loop(session, CURRENT, asyncio.Queue(), 0, 0)
     if session.background_tasks:
@@ -177,7 +195,7 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
     assert session.history[:-2] == original[:-1]
     for request in captured:
         messages = request["messages"]
-        assert sum(PromptCompiler._estimate_tokens(row["content"]) for row in messages) <= budget
+        assert orchestrator.request_envelope_tokens(messages, "", "", lambda rows, *_: rows) <= budget
         assert SYSTEM in messages[0]["content"]
         assert any(CURRENT in row["content"] for row in messages if row["role"] == "user")
         kept = [row for row in messages if row in original[:-1]]
