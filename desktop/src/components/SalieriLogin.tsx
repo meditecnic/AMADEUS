@@ -211,10 +211,10 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({ onLoginSuccess, onEn
     if (!reduced) setGlitch((n) => n + 1);
     const row = field === 'user' ? userRowRef.current : pwdRowRef.current;
     if (!reduced && typeof row?.animate === 'function') {
-      // A damped refusal: the row is pushed back and settles, it does not wobble forever.
+      // A damped refusal: the row shakes sideways where it stands, each swing smaller, and settles back in place.
       row.animate(
-        [{ transform: 'none' }, { transform: 'translateX(-9px)' }, { transform: 'translateX(7px)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(2px)' }, { transform: 'none' }],
-        { duration: 420, easing: 'cubic-bezier(.36, .07, .19, .97)' },
+        [{ transform: 'none' }, { transform: 'translateX(-8px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(2px)' }, { transform: 'translateX(-1px)' }, { transform: 'none' }],
+        { duration: 380, easing: 'cubic-bezier(.36, .07, .19, .97)' },
       );
     }
     errTimeoutRef.current = window.setTimeout(() => {

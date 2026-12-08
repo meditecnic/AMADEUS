@@ -371,7 +371,10 @@
 .sl-go.is-ok .check { animation: bp-draw .3s ease .08s forwards; }
 .sl-go.is-ok .ticks { transform: rotate(45deg); stroke: var(--ink); }
 
-.sl-msg-line { grid-column: 2; display: flex; flex-direction: column; gap: 6px; min-height: 26px; margin-top: 2px; }
+/* The message line keeps one line's height whatever it says: a refusal and its hint hang below it, over empty sheet,
+   and never push the form (centred in the window) up. */
+.sl-msg-line { grid-column: 2; display: flex; flex-direction: column; gap: 6px; height: 26px; margin-top: 2px; }
+.sl-msg-line > * { flex: none; }
 .sl-msg { display: flex; align-items: center; gap: 10px; margin: 0; font-family: var(--serif); font-size: clamp(16px, 1.05vw, 19px); letter-spacing: .08em; color: var(--ink-2); }
 .sl-msg i { flex: none; width: 9px; height: 9px; background: var(--ink-2); clip-path: polygon(3px 0, 100% 0, 100% 100%, 0 100%, 0 3px); }
 .sl-msg.backend-status-banner { font-family: var(--mono); font-size: 12px; letter-spacing: .14em; }
