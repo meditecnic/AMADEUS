@@ -21,7 +21,7 @@ from run_v02 import has_dual_window, isolated_environ, load, main, read, scores
 from dual_scores import performance, selection
 from tracks import (
     NEED_SHEET, NO_SHEET, SHEET_END, SHEET_START, Completion, evaluate,
-    speech_prefix, split_single, split_two_step_speech,
+    single_tail_reminder, speech_prefix, split_single, split_two_step_speech,
 )
 from transport import DeepSeek, NetworkGuard
 
@@ -34,7 +34,7 @@ class Tracks(unittest.IsolatedAsyncioTestCase):
         env = isolated_environ(run_root=temp, candidate=temp / "data", backend_port=18484, frontend_port=18485)
         self.enterContext(patch.dict(os.environ, env, clear=True))
 
-    async def track(self, kind, name, outputs):
+    async def track(self, kind, name, outputs, *, identity=None, tail=""):
         calls = []
         remaining = iter(outputs)
 
@@ -44,25 +44,31 @@ class Tracks(unittest.IsolatedAsyncioTestCase):
             return Completion(text, 12 if visible(text) else None)
 
         case = {"user": "帮我看看这组记录", "material": "实验记录", "kind": kind, "rubric": "rubric-only"}
-        result = await evaluate(case, name, "personality", complete)
+        result = await evaluate(case, name, "personality", complete, identity=identity, tail=tail)
         return result, calls
 
     async def test_kind_never_selects_a_route_or_changes_messages(self):
         for track, outputs in (
+            ("single", [f"{SPEECH}\n{SHEET_START}\n实验记录"]),
             ("single", [f"{SPEECH}\n{SHEET_START}\n实验记录\n{SHEET_END}"]),
             ("two_step", [f"{SPEECH}\n{NEED_SHEET}", "实验记录"]),
         ):
-            with self.subTest(track=track):
-                chat, chat_calls = await self.track("chat", track, outputs)
-                board, board_calls = await self.track("table", track, outputs)
+            with self.subTest(track=track, paired=SHEET_END in outputs[0]):
+                chat, chat_calls = await self.track("chat", track, outputs, identity="self", tail="【現在時刻】test")
+                board, board_calls = await self.track("table", track, outputs, identity="self", tail="【現在時刻】test")
                 self.assertEqual(chat_calls, board_calls)
                 self.assertIn("unexpected_board", chat["issues"])
                 self.assertEqual(board["issues"], [])
                 self.assertEqual(board["tts_input"], "少し考えましょう。")
                 self.assertTrue(board["has_valid_emo"])
                 self.assertNotIn("rubric-only", str(board_calls))
-                self.assertEqual(board_calls[0][0][-1]["content"], "帮我看看这组记录\n\n实验记录")
-                if track == "two_step":
+                if track == "single":
+                    self.assertEqual([m["role"] for m in board_calls[0][0]], ["system", "system", "user", "system"])
+                    self.assertEqual(board_calls[0][0][2]["content"], "帮我看看这组记录\n\n实验记录")
+                    self.assertIn("【現在時刻】test", board_calls[0][0][3]["content"])
+                    self.assertIn("です・ます", board_calls[0][0][3]["content"])
+                else:
+                    self.assertEqual(board_calls[0][0][-1]["content"], "帮我看看这组记录\n\n实验记录")
                     second, limit = board_calls[1]
                     self.assertEqual(limit, 8192)
                     self.assertEqual([item["role"] for item in second], ["system", "user"])
@@ -99,8 +105,107 @@ class Tracks(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(speech_prefix("[EMO:neu"), "")
         self.assertEqual(speech_prefix("[EMO:neutral]"), "")
         self.assertEqual(speech_prefix(f"{SPEECH}\n[[AMADE"), "少し考えましょう。")
+        self.assertEqual(speech_prefix(f"{SPEECH}[[AMADE"), "少し考えましょう。")
+        self.assertEqual(speech_prefix(f"{SPEECH}<AMADEUS_"), "少し考えましょう。")
+        self.assertEqual(speech_prefix("[EMO:neutral] 1 < 2 ですよ。"), "1 < 2 ですよ。")
         self.assertFalse(split_two_step_speech(f"{SPEECH}\n{NEED_SHEET}\n追加")[2])
         self.assertFalse(split_single(f"{SPEECH}\n[[AMADE")[2])
+        self.assertFalse(split_single(f"{SPEECH}[[AMADE")[2])
+
+    async def test_503_replay_484_single_delimiter_failures_positive_and_negative(self):
+        # Positive replay 1: [484] D12 self s1 — EOF-closed sheet (no [[/AMADEUS_SHEET]]).
+        d12_eof = (
+            "[EMO:intellectual] 結論から言うと、私は乙を先に押します。\n\n"
+            f"{SHEET_START}\n"
+            "| 维度 | 方案甲 | 方案乙 |\n|---|---|---|\n| 耗时 | 2天 | 最快1天 |"
+        )
+        res, _ = await self.track("table", "single", [d12_eof], identity="self")
+        self.assertEqual(res["issues"], [])
+        self.assertEqual(res["tts_input"], "結論から言うと、私は乙を先に押します。")
+        self.assertIn("| 维度 | 方案甲 | 方案乙 |", res["board"])
+        self.assertTrue(res["has_valid_emo"])
+
+        # Positive replay 2: [484] D16 okabe s2 — inline [[AMADEUS_SHEET]] at end of speech line.
+        d16_inline = (
+            "[EMO:intellectual] 原因ははっきりしてるわ。気づけたんだから。"
+            f"{SHEET_START}\n"
+            "## 问题原因\n默认参数只在定义时求值一次。\n"
+            f"{SHEET_END}"
+        )
+        self.assertEqual(
+            speech_prefix(d16_inline.split(SHEET_START)[0] + "[[AMADE"),
+            "原因ははっきりしてるわ。気づけたんだから。",
+        )
+        self.assertEqual(
+            speech_prefix(d16_inline),
+            "原因ははっきりしてるわ。気づけたんだから。",
+        )
+        res, _ = await self.track("code", "single", [d16_inline], identity="okabe")
+        self.assertEqual(res["issues"], [])
+        self.assertEqual(res["tts_input"], "原因ははっきりしてるわ。気づけたんだから。")
+        self.assertEqual(res["board"], "## 问题原因\n默认参数只在定义时求值一次。")
+
+        # Positive replay 3: whitespace-padded markers and backward-compatible paired tag.
+        padded = f"{SPEECH}\n  {SHEET_START}  \n| 列 |\n  {SHEET_END}  "
+        res, _ = await self.track("table", "single", [padded], identity="self")
+        self.assertEqual(res["issues"], [])
+        self.assertEqual(res["board"], "| 列 |")
+
+        # Positive replay 4: [484] D20 self s1 — pure Chinese speech with EOF-closed sheet now
+        # reports only the true language issue, not cascaded bad_delimiters/missing_board.
+        d20_zh = (
+            "[EMO:intellectual] 顺序很清楚，先核对采集设备的时间戳。\n\n"
+            f"{SHEET_START}\n"
+            "| 顺序 | 事项 |\n|---|---|\n| 1 | 核对时间戳 |"
+        )
+        res, _ = await self.track("mixed", "single", [d20_zh], identity="self")
+        self.assertEqual(res["issues"], ["no_spoken_japanese"])
+
+        # Negative replay 1: [484] D12 okabe s1 — hallucinated <AMADEUS_SHEET> leaks before marker.
+        # Must fail closed on delimiters without fabricating fake no_spoken_japanese/missing_board.
+        d12_pseudo = (
+            "[EMO:intellectual] 私は甲に賭けるわ。\n\n"
+            "<AMADEUS_SHEET>\n"
+            f"{SHEET_START}\n"
+            "| 比较项 | 方案甲 | 方案乙 |\n"
+            f"{SHEET_END}"
+        )
+        res, _ = await self.track("table", "single", [d12_pseudo], identity="okabe")
+        self.assertEqual(res["issues"], ["bad_delimiters"])
+        self.assertEqual((res["speech"], res["board"], res["tts_input"]), ("", "", ""))
+
+        # Negative replay 2: genuinely Chinese speech + genuinely broken delimiter keeps BOTH issues.
+        zh_bad = f"[EMO:intellectual] 结论是甲。\n{SHEET_START}\n| 列 |\n{SHEET_END}\n多余尾巴"
+        res, _ = await self.track("table", "single", [zh_bad], identity="self")
+        self.assertEqual(set(res["issues"]), {"bad_delimiters", "no_spoken_japanese"})
+        self.assertEqual((res["speech"], res["board"]), ("", ""))
+
+        # Negative replay 3: [484] D15 self s1 — genuine missing_board when model omits marker.
+        d15_miss = "[EMO:intellectual] 直下の CSV だけを一覧にするコマンドですね。出しておきました。"
+        res, _ = await self.track("code", "single", [d15_miss], identity="self")
+        self.assertEqual(res["issues"], ["missing_board"])
+
+        # Negative contract checks: malformed delimiter shapes must still be rejected.
+        for bad in (
+            f"{SPEECH}\n{SHEET_START} | 同行漏换行 |",
+            f"{SPEECH}\n{SHEET_START}\n   \n{SHEET_END}",
+            f"{SPEECH}\n{SHEET_START}\n| 列 |\n{SHEET_START}\n| 列2 |",
+            f"{SPEECH}\n{SHEET_END}",
+            f"{SPEECH}\n{NEED_SHEET}",
+            f"{SPEECH}\n{SHEET_START}\n| 列 |\n{SHEET_END}\nextra",
+            f"{SPEECH}\n{SHEET_START}\n| 列 |\n[[/AMADEUS_SHEET",
+        ):
+            with self.subTest(bad=bad):
+                self.assertFalse(split_single(bad)[2])
+
+    def test_single_tail_reminder_separates_self_and_okabe_register(self):
+        self_tail = single_tail_reminder("self", "【現在時刻】base")
+        okabe_tail = single_tail_reminder("okabe", "【現在時刻】base")
+        self.assertIn("【現在時刻】base", self_tail)
+        self.assertIn("対等な「です・ます」", self_tail)
+        self.assertNotIn("岡部への気さくな常体", self_tail)
+        self.assertIn("岡部への気さくな常体", okabe_tail)
+        self.assertNotIn("対等な「です・ます」", okabe_tail)
 
 
 class Budget(unittest.TestCase):
@@ -322,6 +427,23 @@ class Selection(unittest.TestCase):
         speed = performance(rows, live=True)["single"]
         self.assertEqual((speed["chat"]["turns"], speed["board"]["turns"]), (48, 96))
         self.assertEqual(speed["board"]["ttft_ms"]["p90"], 80)
+
+    def test_single_track_only_panel_enforces_same_frozen_hard_gates(self):
+        single_rows = [row for row in self.panel() if row["track"] == "single"]
+        passed = selection(single_rows)
+        self.assertTrue(passed["complete"])
+        self.assertEqual((passed["selected"], passed["reason"]), ("single", "single_track_passed_gate"))
+        self.assertTrue(all(passed["tracks"]["single"]["gate"].values()))
+
+        # Exceeding protocol gate (4 > 3) fails selection under identical frozen threshold.
+        for row in single_rows[:4]:
+            row.update(status="fail", issues=["bad_delimiters"])
+            row.pop("judgment")
+        failed = selection(single_rows)
+        self.assertTrue(failed["complete"])
+        self.assertEqual((failed["selected"], failed["reason"]), (None, "single_track_failed_gate"))
+        self.assertFalse(failed["tracks"]["single"]["gate"]["protocol"])
+        self.assertFalse(selection(single_rows[:-1])["complete"])
 
 
 class BaselineContract(unittest.TestCase):

@@ -21,6 +21,7 @@ python backend/evals/run_v02.py
 ```powershell
 python backend/evals/run_v02.py --mode live --suite baseline --cap-cny 1.5 --ops-root $opsRoot --output $baselineOutput
 python backend/evals/run_v02.py --mode live --suite dual --cap-cny 5 --ops-root $opsRoot --output $dualOutput
+python backend/evals/run_v02.py --mode live --suite dual --tracks single --cap-cny 1.5 --ops-root $opsRoot --output $dualOutput
 python backend/evals/grade.py $dualOutput @blindGrades
 ```
 

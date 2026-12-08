@@ -239,15 +239,26 @@ async def baseline(runtime, data, record, complete):
                review={"user": case["user"], "draft": case.get("draft"), "criteria": case["rubric"]})
 
 
-async def dual(runtime, data, record, complete, samples):
-    tracks = ("single", "two_step")
+async def dual(runtime, data, record, complete, samples, selected_tracks=("single", "two_step")):
+    tracks = tuple(selected_tracks)
     for sample in range(samples):
         for index, case in enumerate(data["dual"]):
             identities = product.IDENTITIES[::1 if (sample + index) % 2 == 0 else -1]
             for identity in identities:
-                persona = (await product.messages_for(runtime, identity, [user_turn(user_with_material(case))]))[0]["content"]
+                compiled_messages = await product.messages_for(
+                    runtime, identity, [user_turn(user_with_material(case))],
+                )
+                persona = compiled_messages[0]["content"]
+                tail = (
+                    compiled_messages[-1]["content"]
+                    if len(compiled_messages) > 1 and compiled_messages[-1]["role"] == "system"
+                    else ""
+                )
                 for track in tracks[::1 if (sample + index) % 2 == 0 else -1]:
-                    result = await evaluate(case, track, persona, complete or scripted(case))
+                    result = await evaluate(
+                        case, track, persona, complete or scripted(case),
+                        identity=identity, tail=tail,
+                    )
                     status = "fail" if result["issues"] else ("pending" if complete else "pass")
                     record("dual", case["id"], identity, status=status, track=track, sample=sample + 1,
                            kind=case["kind"], source=case["source"],
@@ -279,7 +290,8 @@ async def run(args, data, out, key, revision, prior):
         if args.suite in {"all", "baseline"}:
             await baseline(runtime, data, record, complete)
         if args.suite in {"all", "dual"}:
-            await dual(runtime, data, record, complete, args.samples)
+            selected_tracks = ("single",) if args.tracks == "single" else ("single", "two_step")
+            await dual(runtime, data, record, complete, args.samples, selected_tracks)
     except StopRun as exc:
         stop = str(exc)
     finally:
@@ -315,6 +327,8 @@ def main(argv=None):
     parser.add_argument("--ops-root", type=Path, help="amadeus-ops 根目录，实跑默认使用当前目录")
     parser.add_argument("--cap-cny", type=Decimal)
     parser.add_argument("--samples", type=int)
+    parser.add_argument("--tracks", choices=("both", "single"), default="both",
+                        help="双轨套件运行方案：both（单流+两步）或 single（仅单流复跑）")
     parser.add_argument("--allow-peak", action="store_true", help="仅真模型基线允许显式开启峰价")
     args = parser.parse_args(argv)
     live = args.mode == "live"
