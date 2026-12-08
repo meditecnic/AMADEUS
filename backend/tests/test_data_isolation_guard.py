@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 
 import pytest
 
-from app.db import SCHEMA_VERSION
+from app.db import CONTROL_SCHEMA, HISTORY_SCHEMA, MEMORY_SCHEMA, SCHEMA_VERSION
+from app.services.memory_v11 import migration as memory_migration
 
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -55,17 +57,38 @@ def _assert_refused(result, appdata):
     assert REFUSAL in result.stderr
 
 
-@pytest.mark.parametrize("configured", [None, "", " \t"])
-@pytest.mark.parametrize("has_appdata", [True, False])
-def test_source_data_root_requires_explicit_directory(child_environment, configured, has_appdata):
+@pytest.mark.parametrize("frozen", [False, True], ids=["source", "frozen"])
+def test_data_root_requires_explicit_directory(child_environment, frozen):
     env, appdata = child_environment
-    if configured is not None:
-        env["AMADEUS_DATA_DIR"] = configured
-    if not has_appdata:
-        env.pop("APPDATA")
-    result = _run_python(["-c", "from app.db import get_data_root; print(get_data_root())"], env)
-    _assert_refused(result, appdata)
-    assert not (Path(env["HOME"]) / ".amadeus").exists()
+    home = Path(env["HOME"])
+    before = set(home.rglob("*"))
+    code = f"""
+import os, sys
+sys.frozen = {frozen!r}
+from app.db import get_data_root
+appdata = os.environ.get("APPDATA")
+for has_appdata in (True, False):
+    if has_appdata and appdata is not None:
+        os.environ["APPDATA"] = appdata
+    else:
+        os.environ.pop("APPDATA", None)
+    for configured in (None, "", " \\t"):
+        if configured is None:
+            os.environ.pop("AMADEUS_DATA_DIR", None)
+        else:
+            os.environ["AMADEUS_DATA_DIR"] = configured
+        try:
+            get_data_root()
+        except RuntimeError as exc:
+            assert {REFUSAL!r} in str(exc), str(exc)
+        else:
+            raise AssertionError((has_appdata, configured))
+"""
+    result = _run_python(["-c", code], env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [path for path in home.rglob("*") if path.is_file()] == []
+    assert set(home.rglob("*")) == before
+    assert not (home / ".amadeus").exists()
 
 
 def test_backend_startup_requires_data_directory(child_environment):
@@ -89,56 +112,58 @@ def test_source_script_requires_data_directory(child_environment, args):
     _assert_refused(_run_python(args, env), appdata)
 
 
-@pytest.mark.parametrize("operation", [
-    "async def probe():\n    connection = await db.get_db()\n    await connection.close()\n"
-    "asyncio.run(probe())",
-    "asyncio.run(db.init_db())",
-], ids=["connection", "migration"])
-def test_database_override_requires_data_directory(child_environment, operation):
+def test_database_override_requires_data_directory(child_environment):
     env, appdata = child_environment
     env["AMADEUS_DB_PATH"] = str(appdata / "Amadeus" / "legacy.sqlite3")
-    result = _run_python(["-c", "import asyncio\nfrom app import db\n" + operation], env)
-    _assert_refused(result, appdata)
+    code = f"""
+import asyncio
+from app import db
+for coro_factory in (db.get_db, db.init_db):
+    try:
+        asyncio.run(coro_factory())
+    except RuntimeError as exc:
+        assert {REFUSAL!r} in str(exc), str(exc)
+    else:
+        raise AssertionError(coro_factory)
+"""
+    result = _run_python(["-c", code], env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert [path for path in appdata.parent.parent.rglob("*") if path.is_file()] == []
 
 
-@pytest.mark.parametrize("configured", [None, "", " \t"])
-@pytest.mark.parametrize("has_appdata", [True, False])
-def test_frozen_data_root_requires_explicit_directory(child_environment, configured, has_appdata):
-    env, appdata = child_environment
-    if configured is not None:
-        env["AMADEUS_DATA_DIR"] = configured
-    if not has_appdata:
-        env.pop("APPDATA")
-    home = Path(env["HOME"])
-    before = set(home.rglob("*"))
-    result = _run_python(["-c", "import sys; sys.frozen = True; "
-                          "from app.db import get_data_root; get_data_root()"], env)
-    _assert_refused(result, appdata)
-    assert set(home.rglob("*")) == before
-
-
-@pytest.mark.parametrize("args", [[], ["--self-check"]], ids=["service", "self-check"])
-@pytest.mark.parametrize("configured", [None, "", " \t"])
-def test_packaged_entry_requires_data_directory(child_environment, configured, args):
+def test_packaged_entry_requires_data_directory(child_environment):
     env, appdata = child_environment
     env["AMADEUS_LOCAL_API_TOKEN"] = "synthetic-data-guard"
-    if configured is not None:
-        env["AMADEUS_DATA_DIR"] = configured
     home = Path(env["HOME"])
     before = set(home.rglob("*"))
     entry = BACKEND.parent / "packaging/windows/backend_entry.py"
-    code = ("import runpy, sys; sys.frozen = True; "
-            f"sys._MEIPASS = {str(home)!r}; sys.argv = {[str(entry), *args]!r}; "
-            f"namespace = runpy.run_path({str(entry)!r})\n"
-            "def forbid_configuration():\n"
-            "    raise AssertionError('must refuse before configuration or app imports')\n"
-            "namespace['main'].__globals__['configure_environment'] = forbid_configuration\n"
-            "sys.exit(namespace['main']())")
+    code = f"""
+import contextlib, io, os, runpy, sys
+sys.frozen = True
+sys._MEIPASS = {str(home)!r}
+namespace = runpy.run_path({str(entry)!r})
+def forbid_configuration():
+    raise AssertionError('must refuse before configuration or app imports')
+namespace['main'].__globals__['configure_environment'] = forbid_configuration
+for args in ([], ['--self-check']):
+    for configured in (None, '', ' \\t'):
+        if configured is None:
+            os.environ.pop('AMADEUS_DATA_DIR', None)
+        else:
+            os.environ['AMADEUS_DATA_DIR'] = configured
+        sys.argv = [{str(entry)!r}, *args]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = namespace['main']()
+        assert rc == 1, (args, configured, rc)
+        assert out.getvalue() == ''
+        err_text = err.getvalue()
+        assert {REFUSAL!r} in err_text
+        assert len(err_text.splitlines()) == 1
+        assert 'Traceback' not in err_text
+"""
     result = _run_python(["-c", code], env)
-    _assert_refused(result, appdata)
-    assert result.stdout == ""
-    assert len(result.stderr.splitlines()) == 1
-    assert "Traceback" not in result.stderr
+    assert result.returncode == 0, result.stdout + result.stderr
     assert set(home.rglob("*")) == before
 
 
@@ -186,16 +211,71 @@ print(json.dumps([str(db.get_data_root()), db._resolve_path()]))
     assert list(appdata.rglob("*")) == []
 
 
-def test_offline_builder_without_data_directory(child_environment, tmp_path):
-    from tests.test_memory_candidate_builder import _make_preview, _make_snapshot
+def _make_minimal_snapshot(root: Path, *, include_control: bool, schema_version: int) -> Path:
+    snapshot = root / "snapshot"
+    dbs: list[tuple[Path, str]] = []
+    if include_control:
+        dbs.append((snapshot / "control.sqlite3", CONTROL_SCHEMA))
+    for ns in ("sg", "beta"):
+        dbs.append((snapshot / "worldlines" / ns / "history.sqlite3", HISTORY_SCHEMA))
+        dbs.append((snapshot / "worldlines" / ns / "memory.sqlite3", MEMORY_SCHEMA))
+    for path, schema in dbs:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(path))
+        try:
+            conn.executescript(schema)
+            conn.execute(
+                "INSERT OR REPLACE INTO schema_meta(key,value) VALUES('schema_version',?)",
+                (str(schema_version),),
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
+    for ns, owner, conv, identity, key, val, msg in (
+        ("sg", "ownerA", "conv-a", "self", "likes_anime", "喜欢看动漫", "私はアニメが好きです。"),
+        ("beta", "ownerBeta", "conv-b", "okabe", "beta_fact", "β事实", "ベータ世界線の内容です。"),
+    ):
+        hist = sqlite3.connect(str(snapshot / "worldlines" / ns / "history.sqlite3"))
+        try:
+            hist.execute(
+                "INSERT INTO conversations(id,session_id,title,title_source,is_default,identity_mode)"
+                " VALUES(?,?,?,'auto',0,?)",
+                (conv, owner, "Conversation", identity),
+            )
+            hist.execute(
+                "INSERT INTO messages(id,session_id,conversation_id,role,content)"
+                " VALUES(101,?,?,'user',?)",
+                (owner, conv, msg),
+            )
+            hist.commit()
+        finally:
+            hist.close()
+        mem = sqlite3.connect(str(snapshot / "worldlines" / ns / "memory.sqlite3"))
+        try:
+            mem.execute(
+                "INSERT INTO core_facts(session_id,identity_mode,fact_key,fact_value,confidence,"
+                "importance,is_current,is_pinned,is_dismissed,source_message_ids,created_at)"
+                " VALUES(?,?,?,?,0.9,0.85,1,0,0,'[101]','2026-08-02T00:00:00+00:00')",
+                (owner, identity, key, val),
+            )
+            mem.commit()
+        finally:
+            mem.close()
+    return snapshot
+
+
+def test_offline_builder_without_data_directory(child_environment, tmp_path):
     env, appdata = child_environment
-    snapshot = _make_snapshot(tmp_path)
-    preview = _make_preview(snapshot, tmp_path / "inputs")
+    snapshot = _make_minimal_snapshot(tmp_path, include_control=True, schema_version=SCHEMA_VERSION)
+    preview_path = tmp_path / "inputs" / "preview.json"
+    preview_path.parent.mkdir(parents=True, exist_ok=True)
+    preview_data = memory_migration.build_legacy_core_facts_preview(snapshot)
+    preview_path.write_text(json.dumps(preview_data, ensure_ascii=False), encoding="utf-8")
     output = tmp_path / "candidate"
     result = _run_python([
         "scripts/build_memory_candidate.py", "--snapshot", str(snapshot),
-        "--preview", str(preview), "--out", str(output),
+        "--preview", str(preview_path), "--out", str(output),
     ], env)
     assert list(appdata.rglob("*")) == []
     assert result.returncode == 0, result.stdout + result.stderr
@@ -204,10 +284,8 @@ def test_offline_builder_without_data_directory(child_environment, tmp_path):
 
 
 def test_offline_rehearsal_without_data_directory(child_environment, tmp_path):
-    from tests.test_legacy_core_facts_rehearsal import _base_source
-
     env, appdata = child_environment
-    source = _base_source(tmp_path)
+    source = _make_minimal_snapshot(tmp_path, include_control=False, schema_version=11)
     preview = tmp_path / "preview.json"
     result = _run_python([
         "scripts/legacy_core_facts_rehearsal.py", "preview", "--source", str(source),

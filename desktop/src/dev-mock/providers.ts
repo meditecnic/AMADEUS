@@ -14,20 +14,32 @@ export type ProviderStore = { rows: Row[]; refused: Set<string>; versions: numbe
 const ok = (body: unknown, status = 200): Reply => ({ status, body });
 const fail = (status: number, code: string): Reply => ok({ detail: { code } }, status);
 
-const builtin = (id: string, name: string, defaultModel: string): Row => ({
-  id, display_name: name, default_model: defaultModel, configured: false, credential_required: true, model_discovery: true,
-  parameters: ['temperature'], base_url_configurable: false, catalog_version: 1, catalog_verified_at: fixedTime,
-  default_model_capability: { ...model, id: defaultModel, display_name: defaultModel }, catalog: [], enabled: true,
-  selector_admission: 'admitted', source: 'builtin', configuration_version: null,
+const FULL_TASKS = ['chat', 'compression', 'memory', 'models', 'title', 'translation'];
+const RESPONSES_PARAMETERS = ['reasoning_effort', 'tool_choice', 'tools'];
+const COMPATIBLE_REASONING_PARAMETERS = ['reasoning_effort', 'temperature', 'tool_choice', 'tools'];
+const COMPATIBLE_PARAMETERS = ['temperature', 'tool_choice', 'tools'];
+
+const builtin = (
+  id: string,
+  name: string,
+  defaultModel: string,
+  parameters: string[] = COMPATIBLE_PARAMETERS,
+): Row => ({
+  id, display_name: name, default_model: defaultModel, source: 'builtin', configured: false, credential_required: true,
+  model_discovery: true, tasks: [...FULL_TASKS], parameters: [...parameters], structured_output: true, tools: true,
+  base_url_configurable: false, base_url: null, catalog_version: 1, catalog_verified_at: fixedTime,
+  default_model_capability: { ...model, id: defaultModel, request_id: defaultModel, display_name: defaultModel },
+  preferred_model_id: defaultModel, catalog: [], enabled: true, selector_admission: 'admitted',
+  configuration_version: null, catalog_id: null, visible_models: null,
 });
 
 export function createProviderStore(): ProviderStore {
   return {
     rows: [
       ...structuredClone(fixtureProviders).map((row) => ({ ...row, source: 'builtin', configuration_version: null }) as Row),
-      builtin('glm', 'GLM', 'glm-5.2'),
-      builtin('openai', 'OpenAI', 'gpt-5.6-luna'),
-      builtin('gemini', 'Gemini', 'gemini-3.6-flash'),
+      builtin('glm', 'GLM', 'glm-5.3', COMPATIBLE_REASONING_PARAMETERS),
+      builtin('openai', 'OpenAI', 'gpt-6-luna', RESPONSES_PARAMETERS),
+      builtin('gemini', 'Gemini', 'gemini-4-hydrogen', RESPONSES_PARAMETERS),
     ],
     refused: new Set(),
     versions: 0,
@@ -38,12 +50,12 @@ export function createProviderStore(): ProviderStore {
 export function modelsFor(row: Row): string[] {
   const url = String(row.base_url ?? '');
   if (row.id === 'glm' || row.id === 'openai') return [row.default_model];
-  if (row.id === 'gemini') return [row.default_model, 'gemini-3.5-flash'];
-  if (/moonshot/.test(url)) return ['kimi-k2-turbo-preview', 'kimi-k2-0905-preview', 'kimi-latest', 'moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k'];
-  if (/dashscope/.test(url)) return ['qwen-plus', 'qwen-max', 'qwen-turbo', 'qwen3-coder-plus', 'text-embedding-v4'];
-  if (/siliconflow/.test(url)) return ['deepseek-ai/DeepSeek-V3.2', 'Qwen/Qwen3-235B-A22B', 'zai-org/GLM-4.6', 'moonshotai/Kimi-K2-Instruct', 'BAAI/bge-m3'];
-  if (/openrouter/.test(url)) return ['anthropic/claude-sonnet-4.5', 'openai/gpt-5.1', 'google/gemini-3-pro', 'deepseek/deepseek-chat', 'qwen/qwen3-max', 'x-ai/grok-4', 'meta-llama/llama-4-maverick', 'mistralai/mistral-large'];
-  if (/11434|1234/.test(url)) return ['qwen3:8b', 'llama3.2:3b'];
+  if (row.id === 'gemini') return [row.default_model, 'gemini-4-neon'];
+  if (/moonshot/.test(url)) return ['kimi-k3.1-pro', 'kimi-k3.1-pro-highspeed', 'kimi-k3'];
+  if (/dashscope/.test(url)) return ['qwen4-max', 'qwen3.8-flash', 'qwen3.7-plus', 'text-embedding-v4'];
+  if (/siliconflow/.test(url)) return ['deepseek-ai/DeepSeek-V3.2', 'Qwen/Qwen3.6-27B', 'zai-org/GLM-5.1', 'moonshotai/Kimi-K2.6', 'BAAI/bge-m3'];
+  if (/openrouter/.test(url)) return ['anthropic/claude-sonnet-5.5', 'openai/gpt-6.2-astra', 'google/gemini-4-neon', 'deepseek/deepseek-v4.1-flash', 'qwen/qwen4-max', 'x-ai/grok-4.7', 'meta-llama/llama-4-maverick', 'mistralai/mistral-large-4-0'];
+  if (/11434|1234/.test(url)) return ['qwen3.8', 'gemma4'];
   return ['model-a', 'model-b'];
 }
 
@@ -127,7 +139,7 @@ export function handleProviders(path: string, method: string, body: Record<strin
   if (profile) {
     const row = find(profile[1]);
     if (!row || row.enabled === false) return fail(404, 'unknown_profile');
-    if (method === 'DELETE') { row.enabled = false; return ok({ provider_id: row.id, enabled: false }); }
+    if (method === 'DELETE') { row.enabled = false; row.configured = false; store.refused.delete(row.id); return ok({ provider_id: row.id, enabled: false, configured: false }); }
     if (method === 'PATCH') {
       // As the backend does: the admission goes with the expected version and nothing else; name, address and
       // model go on their own. A request mixing the two is refused.
@@ -165,11 +177,34 @@ export function handleProviders(path: string, method: string, body: Record<strin
   if (models && method === 'GET') {
     const row = find(models[1]);
     if (!row) return fail(404, 'provider_not_found');
-    if (row.id === 'deepseek') return ok({ catalog, discovery_status: 'live', id_only: false });
+    if (row.id === 'deepseek') {
+      const ids = (catalog as Array<{ id: string }>).map((entry) => entry.id);
+      return ok({
+        provider_id: row.id,
+        models: ids,
+        catalog_version: Number(row.catalog_version ?? 1),
+        catalog_verified_at: String(row.catalog_verified_at ?? fixedTime),
+        catalog,
+        cache_hit: false,
+        discovery_status: 'live',
+        preferred_model_id: (row.preferred_model_id as string | null) ?? ids[0] ?? null,
+        id_only: false,
+      });
+    }
     if (row.credential_required && !row.configured) return fail(409, 'credential_missing');
     if (store.refused.has(row.id)) return fail(502, 'provider_unavailable');
     const ids = modelsFor(row);
-    return ok({ provider_id: row.id, models: ids, catalog: ids.map((id) => ({ ...model, id, display_name: id, callable: true })), discovery_status: 'live', id_only: true });
+    return ok({
+      provider_id: row.id,
+      models: ids,
+      catalog_version: Number(row.catalog_version ?? 1),
+      catalog_verified_at: String(row.catalog_verified_at ?? fixedTime),
+      catalog: ids.map((id) => ({ ...model, id, request_id: id, display_name: id, callable: true })),
+      cache_hit: false,
+      discovery_status: 'live',
+      preferred_model_id: (row.preferred_model_id as string | null) ?? ids[0] ?? null,
+      id_only: true,
+    });
   }
   const check = /^\/api\/providers\/([^/]+)\/chat-check$/.exec(path);
   if (check && method === 'POST') {

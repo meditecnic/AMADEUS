@@ -11,12 +11,17 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.db import HISTORY_SCHEMA, MEMORY_SCHEMA, _resolve_path
+from app.db import HISTORY_SCHEMA, MEMORY_SCHEMA, get_data_root
 from app.routers.system_api import router
 
 SCOPE = {"session_id": "chart-session", "worldline": "steins_gate", "identity_mode": "self"}
 FIRST = "2026-01-01T00:00:00Z"
 LATER = "2026-02-01T00:00:00Z"
+
+
+def _store_path(worldline: str = "steins_gate", kind: str = "memory") -> Path:
+    ns = "sg" if worldline == "steins_gate" else "beta"
+    return get_data_root() / "worldlines" / ns / f"{kind}.sqlite3"
 
 
 @pytest.fixture
@@ -25,7 +30,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
     for worldline in ("steins_gate", "beta"):
         for kind, schema in (("memory", MEMORY_SCHEMA), ("history", HISTORY_SCHEMA)):
-            path = Path(_resolve_path(worldline, kind))
+            path = _store_path(worldline, kind)
             path.parent.mkdir(parents=True, exist_ok=True)
             with sqlite3.connect(path) as db:
                 db.executescript(schema)
@@ -36,7 +41,7 @@ def client(tmp_path, monkeypatch):
 
 
 def _memory(worldline="steins_gate"):
-    db = sqlite3.connect(_resolve_path(worldline, "memory"))
+    db = sqlite3.connect(_store_path(worldline, "memory"))
     db.execute("PRAGMA foreign_keys=ON")
     return db
 
@@ -90,7 +95,7 @@ def _experience(db, eid, *, mode="self", session="chart-session", created=FIRST,
 
 
 def _message(mid, created, *, mode="self", session="chart-session", worldline="steins_gate"):
-    with sqlite3.connect(_resolve_path(worldline, "history")) as db:
+    with sqlite3.connect(_store_path(worldline, "history")) as db:
         db.execute(
             """INSERT INTO conversations(id,session_id,title,identity_mode,created_at)
                VALUES(?,?,'chart conversation',?,?)""", (mid, session, mode, FIRST),
@@ -276,22 +281,17 @@ def test_chart_validation_envelope(client, field, value, code):
 def test_chart_unavailable_store_is_503(client, monkeypatch, tmp_path, kind, failure):
     import aiosqlite
 
-    from app.services.memory_v11 import chart
+    path = _store_path("steins_gate", kind)
+    connect = aiosqlite.connect
 
-    path = Path(_resolve_path("steins_gate", kind))
     if failure == "open":
-        # Windows cannot delete a store the app still holds open, so point the
-        # chart at a directory instead: SQLite cannot open it as a database.
-        path = tmp_path / f"blocked-{kind}"
-        path.mkdir()
-        resolve = chart._resolve_path
-        monkeypatch.setattr(
-            chart, "_resolve_path",
-            lambda worldline, store: str(path) if store == kind else resolve(worldline, store),
-        )
-    else:
-        connect = aiosqlite.connect
+        async def failing_open(database, *args, **kwargs):
+            if kind in str(database):
+                raise sqlite3.OperationalError(f"unable to open database file: {path} private")
+            return await connect(database, *args, **kwargs)
 
+        monkeypatch.setattr(aiosqlite, "connect", failing_open)
+    else:
         async def failing_connect(database, *args, **kwargs):
             db = await connect(database, *args, **kwargs)
             if kind in str(database):

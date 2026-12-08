@@ -2,7 +2,25 @@ import logging
 
 from app.routers import chat_ws
 from app.security.log_privacy import configure_logging
-from test_language_gate_publication_retire04 import _SequencedStreamProvider
+
+
+class _SequencedStreamProvider:
+    def __init__(self, outputs: list[str]):
+        self.outputs = outputs
+        self.call_count = 0
+
+    async def get_chat_stream(self, **kwargs):
+        self.call_count += 1
+        output = self.outputs[min(self.call_count - 1, len(self.outputs) - 1)]
+        midpoint = max(1, len(output) // 2)
+        yield {"content": output[:midpoint], "tool_calls": None}
+        yield {"content": output[midpoint:], "tool_calls": None}
+
+    async def translate_to_zh(self, text, api_key=None):
+        return f"译:{text}"
+
+    async def compress_history(self, history, api_key=None, old_summary=""):
+        return old_summary
 
 
 def test_server_tracebacks_and_client_urls_do_not_reach_logs(caplog):

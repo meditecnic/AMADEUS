@@ -181,20 +181,13 @@ def assert_fields(payload, mode, tier, temperature):
     assert actual == expected
 
 
-@pytest.fixture(params=[
-    pytest.param((provider, url, model, spec), id=f"{provider}-{url or 'builtin'}-{model}")
-    for provider, url, model, spec in AUXILIARY_STREAM_CASES
-])
-def auxiliary_stream_case(request, outbound):
-    provider, url, model, spec = request.param
-    captured, build = outbound
-    snapshot = ProviderSnapshot(
+def _build_auxiliary_snapshot(build, provider, url, model):
+    return ProviderSnapshot(
         provider_id=provider,
         model_id=model,
         capabilities=ProviderCapabilities(tasks=frozenset({ProviderTask.CHAT})),
         adapter=build(provider, url, model),
     )
-    return captured, snapshot, spec
 
 
 def assert_stream_minimum(payload, spec, temperature):
@@ -208,56 +201,111 @@ def assert_stream_minimum(payload, spec, temperature):
 
 
 def test_chat_check_stream_uses_protocol_minimum_and_token_limit(
-    app_client, auxiliary_stream_case, isolated_provider_credentials, monkeypatch,
+    app_client, outbound, isolated_provider_credentials, monkeypatch,
 ):
-    captured, snapshot, spec = auxiliary_stream_case
-    provider = snapshot.provider_id
-    isolated_provider_credentials.set(provider, "test-key")
-    monkeypatch.setattr(providers.provider_registry, "snapshot", lambda *_args, **_kwargs: snapshot)
-    response = app_client.post(
-        f"/api/providers/{provider}/chat-check", json={"model_id": snapshot.model_id},
-    )
-    assert response.status_code == 200, response.json()
-    (request_url, payload), = captured
-    assert_stream_minimum(payload, spec, 0.75)
-    if spec in (GPT_REQUIRED, LUNA):
-        assert str(request_url) == "https://api.openai.com/v1/chat/completions"
-        assert payload["max_completion_tokens"] == 512
-        assert "max_tokens" not in payload
-    elif provider == "openai":
-        assert request_url.path.endswith("/responses")
-        assert payload["max_output_tokens"] == 512
-    elif provider == "gemini":
-        assert payload["generationConfig"]["maxOutputTokens"] == 512
-    else:
-        assert payload["max_tokens"] == 512
-        assert "max_completion_tokens" not in payload
+    captured, build = outbound
+    for provider, url, model, spec in AUXILIARY_STREAM_CASES:
+        captured.clear()
+        snapshot = _build_auxiliary_snapshot(build, provider, url, model)
+        isolated_provider_credentials.set(provider, "test-key")
+        with monkeypatch.context() as m:
+            m.setattr(providers.provider_registry, "snapshot", lambda *_args, _s=snapshot, **_kwargs: _s)
+            response = app_client.post(
+                f"/api/providers/{provider}/chat-check", json={"model_id": snapshot.model_id},
+            )
+        assert response.status_code == 200, (provider, model, response.json())
+        (request_url, payload), = captured
+        assert_stream_minimum(payload, spec, 0.75)
+        if spec in (GPT_REQUIRED, LUNA):
+            assert str(request_url) == "https://api.openai.com/v1/chat/completions"
+            assert payload["max_completion_tokens"] == 512
+            assert "max_tokens" not in payload
+        elif provider == "openai":
+            assert request_url.path.endswith("/responses")
+            assert payload["max_output_tokens"] == 512
+        elif provider == "gemini":
+            assert payload["generationConfig"]["maxOutputTokens"] == 512
+        else:
+            assert payload["max_tokens"] == 512
+            assert "max_completion_tokens" not in payload
 
 
 @pytest.mark.asyncio
-async def test_japanese_renderer_stream_prefers_low_tier(auxiliary_stream_case):
-    captured, snapshot, spec = auxiliary_stream_case
-    session = chat_ws.SessionState("thinking-protocol-renderer")
-    session.api_key = "test-key"
-    session.provider_id = snapshot.provider_id
-    session.model = snapshot.model_id
-    rendered = await chat_ws._render_foreign_speech_to_japanese(
-        provider=snapshot.adapter,
-        provider_snapshot=None if snapshot.provider_id == "deepseek" else snapshot,
-        session=session,
-        source_text="This result checks out.",
-    )
-    assert rendered == MESSAGES[0]["content"]
-    (_, payload), = captured
-    if spec is None:
-        assert_fields(payload, None, None, 0.0)
-        return
-    mode, tiers, _, _ = spec
-    expected_tier = "low" if "low" in tiers else tiers[0]
-    retains_temperature = expected_tier == "disabled" or (
-        mode == "openai_reasoning_effort" and expected_tier == "none"
-    )
-    assert_fields(payload, mode, expected_tier, 0.0 if retains_temperature else None)
+async def test_japanese_renderer_stream_prefers_low_tier(monkeypatch):
+    from app.domain.japanese_response_renderer import JAPANESE_RENDERER_SYSTEM_PROMPT
+
+    captured = []
+
+    def handle(request):
+        payload = json.loads(request.content)
+        captured.append((request.url, payload))
+        system_texts = [
+            str(payload.get("instructions") or ""),
+            *(str(m.get("content") or "") for m in payload.get("messages") or [] if m.get("role") == "system"),
+            *(str(p.get("text") or "") for p in (payload.get("systemInstruction") or {}).get("parts") or []),
+        ]
+        is_renderer = any(JAPANESE_RENDERER_SYSTEM_PROMPT in text for text in system_texts)
+        reply = MESSAGES[0]["content"] if is_renderer else "[EMO:neutral] This result checks out."
+        if request.url.path.endswith(":streamGenerateContent"):
+            event = {"candidates": [{"content": {"parts": [{"text": reply}]}}]}
+        elif request.url.path.endswith("/responses"):
+            event = {"type": "response.output_text.delta", "delta": reply}
+        else:
+            event = {"choices": [{"delta": {"content": reply}}]}
+        return httpx.Response(200, text=f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n")
+
+    transport = httpx.MockTransport(handle)
+
+    @asynccontextmanager
+    async def deepseek_client(owner, client_type, *, timeout):
+        async with httpx.AsyncClient(transport=transport, timeout=timeout) as client:
+            yield client, {}
+
+    monkeypatch.setattr(deepseek, "model_http_client", deepseek_client)
+
+    def build(provider, url, model):
+        args = {"message_builder": deepseek_service.build_persona_messages, "transport": transport}
+        if provider == "deepseek":
+            return deepseek.DeepSeekService()
+        if provider == "openai":
+            return OpenAIResponsesAdapter(**args)
+        if provider == "gemini":
+            return GeminiAdapter(**args)
+        return OpenAICompatibleAdapter(
+            provider_id=provider,
+            base_url=url or "https://open.bigmodel.cn/api/paas/v4",
+            default_model=model,
+            **args,
+        )
+
+    for provider, url, model, spec in AUXILIARY_STREAM_CASES:
+        captured.clear()
+        snapshot = _build_auxiliary_snapshot(build, provider, url, model)
+        session = chat_ws.SessionState("thinking-protocol-renderer")
+        session.api_key = "test-key"
+        session.provider_id = snapshot.provider_id
+        session.model = snapshot.model_id
+        with monkeypatch.context() as m:
+            if snapshot.provider_id == "deepseek":
+                m.setattr(chat_ws, "deepseek_service", snapshot.adapter)
+            rendered, _, _, _ = await chat_ws.get_clean_text_stream(
+                active_history=MESSAGES,
+                memory_summary="",
+                session=session,
+                provider_snapshot=None if snapshot.provider_id == "deepseek" else snapshot,
+            )
+        assert rendered == MESSAGES[0]["content"], (provider, model)
+        assert len(captured) == 2, (provider, model)
+        _, payload = captured[1]
+        if spec is None:
+            assert_fields(payload, None, None, 0.0)
+            continue
+        mode, tiers, _, _ = spec
+        expected_tier = "low" if "low" in tiers else tiers[0]
+        retains_temperature = expected_tier == "disabled" or (
+            mode == "openai_reasoning_effort" and expected_tier == "none"
+        )
+        assert_fields(payload, mode, expected_tier, 0.0 if retains_temperature else None)
 
 
 @pytest.mark.asyncio

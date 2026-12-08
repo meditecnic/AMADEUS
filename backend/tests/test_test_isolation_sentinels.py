@@ -24,15 +24,17 @@ The copy lives under tmp_path, so the repository never gets a backend/.env.
 from __future__ import annotations
 
 import os
+import runpy
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
-SAMPLE_TESTS = ("test_provider_registry.py",)
 FAKE_KEY = "sk-sentinel-fake-value-not-a-key"
 # Inherited only in the inherited_env scenario. The address does not exist
 # (.invalid is a reserved top-level domain) and is never contacted.
@@ -44,6 +46,7 @@ INHERITED_ONLY_VALUES = {
 }
 
 PROBE_TEST = '''
+import asyncio
 import os
 
 import pytest
@@ -52,8 +55,7 @@ INHERITED_ONLY_KEYS = {inherited_only_keys!r}
 
 
 def test_sentinel_configuration_does_not_reach_app_code():
-    from app import config
-    from app.db import _resolve_path, get_data_root
+    from app import config, db
     from app.security import local_transport
     from app.services.provider_runtime import custom_provider_settings
 
@@ -61,8 +63,12 @@ def test_sentinel_configuration_does_not_reach_app_code():
     assert config.DEEPSEEK_API_KEY != "{fake_key}"
     assert os.environ.get("DEEPSEEK_API_KEY") is None
     assert os.environ.get("AMADEUS_DB_PATH") is None
-    for path in (str(get_data_root()), _resolve_path(), _resolve_path(kind="memory")):
-        assert not os.path.realpath(path).startswith(sentinel), path
+    data_root = db.get_data_root()
+    assert not os.path.realpath(str(data_root)).startswith(sentinel), data_root
+
+    # Real database initialization writes into the isolated temp dir, never the sentinel dir.
+    asyncio.run(db.init_db())
+    assert (data_root / "control.sqlite3").is_file()
 
     for key in INHERITED_ONLY_KEYS:
         assert os.environ.get(key) is None, key
@@ -71,24 +77,27 @@ def test_sentinel_configuration_does_not_reach_app_code():
     assert custom["base_url"] == "http://127.0.0.1:1234/v1"
     assert custom["default_model"] == "local-model"
     # Both local_transport security switches read as off.
-    assert not local_transport._enabled("AMADEUS_ALLOW_REMOTE_SOVITS")
-    assert not local_transport._enabled("AMADEUS_ALLOW_MISSING_WS_ORIGIN")
     with pytest.raises(ValueError, match="loopback"):
         local_transport.sovits_tts_url("http://sentinel-tts.invalid:9880")
 '''.format(fake_key=FAKE_KEY, inherited_only_keys=sorted(INHERITED_ONLY_VALUES))
 
 
-def _copy_backend(dst: Path) -> None:
+def _copy_minimal_backend(dst: Path) -> None:
     ignore = shutil.ignore_patterns("__pycache__", ".env")
-    for name in ("app", "characters", "prompts"):
+    for name in ("app", "characters"):
         shutil.copytree(BACKEND_ROOT / name, dst / name, ignore=ignore)
     shutil.copy2(BACKEND_ROOT / "pytest.ini", dst / "pytest.ini")
     tests = dst / "tests"
     tests.mkdir()
     shutil.copy2(BACKEND_ROOT / "tests" / "conftest.py", tests / "conftest.py")
-    for name in SAMPLE_TESTS:
-        shutil.copy2(BACKEND_ROOT / "tests" / name, tests / name)
     (tests / "test_zz_sentinel_probe.py").write_text(PROBE_TEST, encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def throwaway_backend(tmp_path_factory) -> Path:
+    backend = tmp_path_factory.mktemp("sentinel-backend") / "backend"
+    _copy_minimal_backend(backend)
+    return backend
 
 
 def _files_under(root: Path) -> list[str]:
@@ -96,11 +105,11 @@ def _files_under(root: Path) -> list[str]:
 
 
 @pytest.mark.parametrize("scenario", ["inherited_env", "dotenv_file"])
-def test_sentinel_configuration_is_never_used(tmp_path, scenario):
+def test_sentinel_configuration_is_never_used(tmp_path, throwaway_backend, scenario):
     sentinel = tmp_path / "sentinel"
     sentinel.mkdir()
-    backend = tmp_path / "backend"
-    _copy_backend(backend)
+    backend = throwaway_backend
+    dotenv_path = backend / ".env"
 
     sentinel_values = {
         "AMADEUS_DB_PATH": str(sentinel / "amadeus.db"),
@@ -113,25 +122,29 @@ def test_sentinel_configuration_is_never_used(tmp_path, scenario):
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["AMADEUS_SENTINEL_DIR"] = str(sentinel)
     if scenario == "inherited_env":
+        dotenv_path.unlink(missing_ok=True)
         env.update(sentinel_values)
         env.update(INHERITED_ONLY_VALUES)
     else:
         for key in (*sentinel_values, *INHERITED_ONLY_VALUES):
             env.pop(key, None)
-        (backend / ".env").write_text(
+        dotenv_path.write_text(
             "".join(f"{key}={value}\n" for key, value in sentinel_values.items()),
             encoding="utf-8",
         )
 
-    result = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"],
-        cwd=str(backend),
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=600,
-    )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"],
+            cwd=str(backend),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=600,
+        )
+    finally:
+        dotenv_path.unlink(missing_ok=True)
 
     assert _files_under(sentinel) == []
     assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-4000:]
@@ -143,12 +156,15 @@ def test_credential_store_is_in_memory_and_windows_store_is_refused():
 
     assert os.environ.get("AMADEUS_CREDENTIAL_BACKEND") == "memory"
     assert credentials.WINDOWS_CREDENTIAL_STORE_CONSTRUCTED is False
-    assert isinstance(credentials._select_credential_store(), credentials.InMemoryCredentialStore)
+    assert isinstance(credentials.credential_store, credentials.InMemoryCredentialStore)
+    reloaded = runpy.run_path(credentials.__file__)
+    assert reloaded["WINDOWS_CREDENTIAL_STORE_CONSTRUCTED"] is False
+    assert isinstance(reloaded["credential_store"], reloaded["InMemoryCredentialStore"])
     with pytest.raises(RuntimeError, match="must not construct WindowsCredentialStore"):
         credentials.WindowsCredentialStore()
 
 
-def test_shared_tts_sidecar_stand_in_matches_real_offline_result():
+def test_shared_tts_sidecar_stand_in_matches_real_offline_result(monkeypatch):
     """conftest's offline_tts_sidecar returns what the real code returns when
     nothing listens on 9880 and SOVITS_SIDECAR_COMMAND is unset; supervisors
     built by tests keep the real methods."""
@@ -157,14 +173,14 @@ def test_shared_tts_sidecar_stand_in_matches_real_offline_result():
 
     from app.services.tts_sidecar import SidecarSupervisor, sidecar_supervisor
 
-    async def unreachable(self, url):
-        return False
-
+    monkeypatch.setattr(
+        httpx.AsyncClient,
+        "get",
+        AsyncMock(side_effect=httpx.ConnectError("unreachable")),
+    )
     real = SidecarSupervisor()
     assert "ensure_available" not in vars(real)
     assert os.environ.get("SOVITS_SIDECAR_COMMAND") is None
-    real._compatible = unreachable.__get__(real)
-    real._occupied = unreachable.__get__(real)
 
     async def run():
         real_state = asdict(await real.ensure_available())

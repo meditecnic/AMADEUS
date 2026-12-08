@@ -86,26 +86,45 @@ def test_only_current_runtime_origins_work(origin_client):
     assert client.post('/write').status_code == 200
 
 
-@pytest.mark.parametrize('value', [None, '1420', '1422', '1', '65535',
-                                       ' 8 ', '+5', '1_0', '-1', '65536', '', '0', '8\n'])
-@pytest.mark.parametrize('frozen', [False, True])
-def test_frontend_port_import_validation(tmp_path, value, frozen):
+def test_frontend_port_import_validation(tmp_path):
     env = dict(os.environ, AMADEUS_DATA_DIR=str(tmp_path / 'data'), PYTHON_DOTENV_DISABLED='1',
                FRONTEND_PORT='1499')
     env.pop('AMADEUS_DB_PATH', None)
     env.pop('AMADEUS_FRONTEND_PORT', None)
-    if value is not None:
-        env['AMADEUS_FRONTEND_PORT'] = value
-    code = ('import sys, json; sys.frozen = ' + repr(frozen) + '; '
-            'from app import config; from app.security.local_transport import LOCAL_ORIGINS; '
-            'print(json.dumps([config.FRONTEND_PORT, sorted(LOCAL_ORIGINS)]))')
+    cases = [None, '1420', '1422', '1', '65535', ' 8 ', '+5', '1_0', '-1', '65536', '', '0', '8\n']
+    valid = (None, '1420', '1422', '1', '65535')
+    code = f"""
+import importlib, json, os, sys
+results = []
+for frozen in (False, True):
+    sys.frozen = frozen
+    for value in {cases!r}:
+        if value is None:
+            os.environ.pop('AMADEUS_FRONTEND_PORT', None)
+        else:
+            os.environ['AMADEUS_FRONTEND_PORT'] = value
+        sys.modules.pop('app.config', None)
+        sys.modules.pop('app.security.local_transport', None)
+        try:
+            config = importlib.import_module('app.config')
+            lt = importlib.import_module('app.security.local_transport')
+            results.append([frozen, value, 'ok', config.FRONTEND_PORT, sorted(lt.LOCAL_ORIGINS)])
+        except ValueError as exc:
+            results.append([frozen, value, 'error', str(exc)])
+print(json.dumps(results))
+"""
     result = subprocess.run([sys.executable, '-c', code], env=env,
                             cwd=Path(__file__).resolve().parents[1],
                             capture_output=True, text=True, encoding='utf-8', timeout=20)
-    if value in (None, '1420', '1422', '1', '65535'):
-        assert result.returncode == 0, result.stderr
-        port = int(value) if value is not None else 1420
-        assert json.loads(result.stdout) == [port, sorted(transport.local_origins(frozen, port))]
-    else:
-        assert result.returncode != 0
-        assert 'ValueError: AMADEUS_FRONTEND_PORT' in result.stderr
+    assert result.returncode == 0, result.stderr
+    rows = json.loads(result.stdout)
+    assert len(rows) == len(cases) * 2
+    for row in rows:
+        frozen, value, kind = row[0], row[1], row[2]
+        if value in valid:
+            assert kind == 'ok', row
+            port = int(value) if value is not None else 1420
+            assert row[3:] == [port, sorted(transport.local_origins(frozen, port))]
+        else:
+            assert kind == 'error', row
+            assert 'AMADEUS_FRONTEND_PORT' in row[3]

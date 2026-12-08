@@ -37,83 +37,88 @@ def probe(http_client, monkeypatch):
     return SimpleNamespace(client=http_client, calls=calls, path=route.path)
 
 
-@pytest.mark.parametrize('method', WRITE_METHODS)
-@pytest.mark.parametrize('origin', [None, *ALLOWED_ORIGINS])
-def test_write_allows_local_and_missing_origin(probe, method, origin):
-    headers = {} if origin is None else {'origin': origin}
-    response = probe.client.request(method, probe.path, headers=headers)
+def test_write_allows_local_and_missing_origin(probe):
+    for method in WRITE_METHODS:
+        for origin in (None, *ALLOWED_ORIGINS):
+            probe.calls.clear()
+            headers = {} if origin is None else {'origin': origin}
+            response = probe.client.request(method, probe.path, headers=headers)
 
-    assert response.status_code == 200
-    assert response.json() == {'ok': True}
-    assert probe.calls == [method]
-    if origin is not None:
-        assert response.headers['access-control-allow-origin'] == origin
-        assert response.headers['access-control-allow-credentials'] == 'true'
+            assert response.status_code == 200
+            assert response.json() == {'ok': True}
+            assert probe.calls == [method]
+            if origin is not None:
+                assert response.headers['access-control-allow-origin'] == origin
+                assert response.headers['access-control-allow-credentials'] == 'true'
 
 
-@pytest.mark.parametrize('method', WRITE_METHODS)
-@pytest.mark.parametrize('headers', [
-    [('origin', 'https://evil.example')],
-    [('origin', 'null')],
-    [('origin', '')],
-    [('origin', ' http://localhost:1420')],
-    [('origin', 'http://127.0.0.1:1420.evil.example')],
-    [('origin', 'http://localhost:1420, https://evil.example')],
-    [('origin', 'http://localhost:1420 https://evil.example')],
-    [('origin', 'http://localhost:1420'), ('origin', 'http://localhost:1420')],
-    [('origin', 'http://localhost:1420'), ('origin', 'https://evil.example')],
-    [('origin', 'https://evil.example'), ('origin', 'http://localhost:1420')],
-], ids=['evil', 'null', 'empty', 'whitespace', 'suffix', 'combined-comma',
-        'combined-space', 'duplicate-local', 'local-then-evil', 'evil-then-local'])
-def test_write_rejects_untrusted_origin_before_route(probe, method, headers):
-    response = probe.client.request(method, probe.path, headers=headers)
+def test_write_rejects_untrusted_origin_before_route(probe):
+    untrusted = (
+        [('origin', 'https://evil.example')],
+        [('origin', 'null')],
+        [('origin', '')],
+        [('origin', ' http://localhost:1420')],
+        [('origin', 'http://127.0.0.1:1420.evil.example')],
+        [('origin', 'http://localhost:1420, https://evil.example')],
+        [('origin', 'http://localhost:1420 https://evil.example')],
+        [('origin', 'http://localhost:1420'), ('origin', 'http://localhost:1420')],
+        [('origin', 'http://localhost:1420'), ('origin', 'https://evil.example')],
+        [('origin', 'https://evil.example'), ('origin', 'http://localhost:1420')],
+    )
+    for method in WRITE_METHODS:
+        for headers in untrusted:
+            probe.calls.clear()
+            response = probe.client.request(method, probe.path, headers=headers)
 
-    assert probe.calls == []
-    assert response.status_code == 403
-    assert response.json() == FORBIDDEN
-    if headers[0][1] not in ALLOWED_ORIGINS:
+            assert probe.calls == []
+            assert response.status_code == 403
+            assert response.json() == FORBIDDEN
+            if headers[0][1] not in ALLOWED_ORIGINS:
+                assert 'access-control-allow-origin' not in response.headers
+
+
+def test_simple_post_content_types_cannot_bypass_guard(probe):
+    for content_type in (
+        'text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=probe',
+    ):
+        probe.calls.clear()
+        response = probe.client.post(probe.path, content=b'ignored', headers={
+            'origin': 'https://evil.example', 'content-type': content_type,
+        })
+
+        assert probe.calls == []
+        assert response.status_code == 403
+        assert response.json() == FORBIDDEN
+
+
+def test_safe_methods_reach_route_with_foreign_origin(probe):
+    for method in ('GET', 'HEAD', 'OPTIONS'):
+        probe.calls.clear()
+        response = probe.client.request(method, probe.path, headers={'origin': 'https://evil.example'})
+
+        assert response.status_code == 200
+        assert probe.calls == [method]
         assert 'access-control-allow-origin' not in response.headers
 
 
-@pytest.mark.parametrize('content_type', [
-    'text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=probe',
-])
-def test_simple_post_content_types_cannot_bypass_guard(probe, content_type):
-    response = probe.client.post(probe.path, content=b'ignored', headers={
-        'origin': 'https://evil.example', 'content-type': content_type,
-    })
+def test_allowed_preflight_keeps_cors_headers(probe):
+    for origin in ALLOWED_ORIGINS:
+        probe.calls.clear()
+        response = probe.client.options(probe.path, headers={
+            'origin': origin,
+            'access-control-request-method': 'POST',
+            'access-control-request-headers': 'content-type,x-probe',
+        })
 
-    assert probe.calls == []
-    assert response.status_code == 403
-    assert response.json() == FORBIDDEN
-
-
-@pytest.mark.parametrize('method', ['GET', 'HEAD', 'OPTIONS'])
-def test_safe_methods_reach_route_with_foreign_origin(probe, method):
-    response = probe.client.request(method, probe.path, headers={'origin': 'https://evil.example'})
-
-    assert response.status_code == 200
-    assert probe.calls == [method]
-    assert 'access-control-allow-origin' not in response.headers
-
-
-@pytest.mark.parametrize('origin', ALLOWED_ORIGINS)
-def test_allowed_preflight_keeps_cors_headers(probe, origin):
-    response = probe.client.options(probe.path, headers={
-        'origin': origin,
-        'access-control-request-method': 'POST',
-        'access-control-request-headers': 'content-type,x-probe',
-    })
-
-    assert response.status_code == 200
-    assert response.text == 'OK'
-    assert response.headers['access-control-allow-origin'] == origin
-    assert response.headers['access-control-allow-credentials'] == 'true'
-    assert response.headers['access-control-allow-headers'] == 'content-type,x-probe'
-    assert response.headers['access-control-allow-methods'] == ', '.join(ALL_METHODS)
-    assert response.headers['access-control-max-age'] == '600'
-    assert 'Origin' in response.headers['vary']
-    assert probe.calls == []
+        assert response.status_code == 200
+        assert response.text == 'OK'
+        assert response.headers['access-control-allow-origin'] == origin
+        assert response.headers['access-control-allow-credentials'] == 'true'
+        assert response.headers['access-control-allow-headers'] == 'content-type,x-probe'
+        assert response.headers['access-control-allow-methods'] == ', '.join(ALL_METHODS)
+        assert response.headers['access-control-max-age'] == '600'
+        assert 'Origin' in response.headers['vary']
+        assert probe.calls == []
 
 
 def test_provider_test_blocks_outbound_request(http_client, monkeypatch):

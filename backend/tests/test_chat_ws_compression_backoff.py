@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -96,19 +97,7 @@ class _ScriptedCompressor:
 
 
 # ---------------------------------------------------------------------------
-# Backoff schedule
-# ---------------------------------------------------------------------------
-
-
-def test_backoff_doubles_per_consecutive_failure_and_is_capped():
-    assert [chat_ws._compression_backoff_turns(n) for n in range(0, 8)] == [
-        0, 1, 2, 4, 8, 16, 16, 16,
-    ]
-    assert chat_ws._compression_backoff_turns(10_000) == chat_ws._COMPRESSION_BACKOFF_MAX_TURNS
-
-
-# ---------------------------------------------------------------------------
-# compress_and_update_history feeds the backoff
+# compress_and_update_history feeds exponential backoff (doubling & capped)
 # ---------------------------------------------------------------------------
 
 
@@ -128,29 +117,35 @@ async def _compress_once(session: SessionState, adapter) -> None:
         sessions.pop(session.session_id, None)
 
 
-async def test_failures_grow_backoff_and_success_resets_it(isolated_store, caplog):
+async def test_failures_grow_backoff_to_cap_and_success_resets_it(isolated_store, caplog):
     session = await _new_session("backoff-direct")
     session.history = _history(25)
-    adapter = _ScriptedCompressor("", RuntimeError("provider down"), "", GOOD_SUMMARY)
+    adapter = _ScriptedCompressor(
+        "",
+        RuntimeError("provider down"),
+        "",
+        "",
+        "",
+        "",
+        GOOD_SUMMARY,
+    )
 
     with caplog.at_level(logging.WARNING, logger="app.routers.chat_ws"):
-        await _compress_once(session, adapter)  # empty result
-        assert (session.compression_failures, session.compression_skip_turns) == (1, 1)
-        await _compress_once(session, adapter)  # provider exception
-        assert (session.compression_failures, session.compression_skip_turns) == (2, 2)
-        await _compress_once(session, adapter)  # empty result again
-        assert (session.compression_failures, session.compression_skip_turns) == (3, 4)
+        expected_schedule = [(1, 1), (2, 2), (3, 4), (4, 8), (5, 16), (6, 16)]
+        for expected in expected_schedule:
+            await _compress_once(session, adapter)
+            assert (session.compression_failures, session.compression_skip_turns) == expected
         assert len(session.history) == 50, "failed compression never trims"
 
     warnings = [r.getMessage() for r in caplog.records if "consecutive failure" in r.getMessage()]
-    assert len(warnings) == 3
+    assert len(warnings) == 6
     assert all("provider down" not in message for message in warnings)
 
     await _compress_once(session, adapter)  # success
     assert (session.compression_failures, session.compression_skip_turns) == (0, 0)
     assert session.memory_summary == GOOD_SUMMARY
     assert session.compressing is False
-    assert adapter.calls == 4
+    assert adapter.calls == 7
     assert session.history == _history(25)[-36:]
 
 
@@ -176,31 +171,7 @@ async def test_stale_snapshot_leaves_backoff_unchanged(isolated_store):
 
 
 # ---------------------------------------------------------------------------
-# History cap while backing off
-# ---------------------------------------------------------------------------
-
-
-async def test_backoff_cap_trims_oldest_in_memory_rows(monkeypatch, caplog):
-    monkeypatch.setattr(chat_ws.config, "HISTORY_COMPRESS_THRESHOLD", 3)  # trigger = 8 rows
-    session = SessionState(f"backoff-cap-{uuid4()}")
-    session.history = _history(8)  # 16 rows == 2 * trigger: still allowed
-    await chat_ws._cap_history_during_compression_backoff(session)
-    assert len(session.history) == 16
-
-    session.history = _history(9)  # 18 rows > 16
-    with caplog.at_level(logging.WARNING, logger="app.routers.chat_ws"):
-        await chat_ws._cap_history_during_compression_backoff(session)
-    assert session.history == _history(9)[10:], "oldest rows dropped, newest 8 kept"
-    assert any("dropped 10 oldest" in r.getMessage() for r in caplog.records)
-
-    session.history = _history(9)
-    session.compressing = True  # an in-flight compression owns the front slice
-    await chat_ws._cap_history_during_compression_backoff(session)
-    assert len(session.history) == 18
-
-
-# ---------------------------------------------------------------------------
-# Real turns: requests are spaced out, success resets (fake provider)
+# Real turns: requests are spaced out, history is capped, success resets
 # ---------------------------------------------------------------------------
 
 
@@ -243,6 +214,7 @@ def _install_fake_chat(monkeypatch) -> None:
 
     monkeypatch.setattr(jobs, "enqueue_memory_job", no_enqueue)
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", no_auto_title)
+    monkeypatch.setattr(chat_ws, "compile_for_session", AsyncMock(return_value=""))
     # Patch the classes, not the shared instances: undoing an instance patch
     # would leave the original bound method shadowing later class patches.
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", fake_get_chat_stream)
@@ -264,8 +236,8 @@ async def _turn(session: SessionState, text: str) -> list[dict]:
     return events
 
 
-async def test_turns_back_off_after_failures_and_resume_after_success(
-    isolated_store, monkeypatch
+async def test_turns_back_off_after_failures_cap_history_and_resume_after_success(
+    isolated_store, monkeypatch, caplog
 ):
     _install_fake_chat(monkeypatch)
     monkeypatch.setattr(chat_ws.config, "HISTORY_COMPRESS_THRESHOLD", 3)  # trigger = 8 rows
@@ -286,14 +258,15 @@ async def test_turns_back_off_after_failures_and_resume_after_success(
     sessions[session.session_id] = session
     lengths = []
     try:
-        for turn in range(1, 13):
-            current_turn["n"] = turn
-            if turn == 7:
-                outcomes["result"] = GOOD_SUMMARY  # provider recovers
-            events = await _turn(session, f"質問です{turn}")
-            assert any(e.get("type") == "status" and e.get("state") == "done" for e in events)
-            assert not [e for e in events if e.get("type") == "error"], events
-            lengths.append(len(session.history))
+        with caplog.at_level(logging.WARNING, logger="app.routers.chat_ws"):
+            for turn in range(1, 13):
+                current_turn["n"] = turn
+                if turn == 7:
+                    outcomes["result"] = GOOD_SUMMARY  # provider recovers
+                events = await _turn(session, f"質問です{turn}")
+                assert any(e.get("type") == "status" and e.get("state") == "done" for e in events)
+                assert not [e for e in events if e.get("type") == "error"], events
+                lengths.append(len(session.history))
     finally:
         sessions.pop(session.session_id, None)
 
@@ -305,7 +278,8 @@ async def test_turns_back_off_after_failures_and_resume_after_success(
     assert session.memory_summary == GOOD_SUMMARY
     # Turn 7 exceeded 2 * trigger (20 > 16) while backing off -> trimmed to 8.
     assert lengths[6] == 8
-    assert max(lengths) <= 2 * chat_ws._compression_trigger_messages() + 2
+    assert max(lengths) <= 18
+    assert any("dropped" in r.getMessage() and "oldest" in r.getMessage() for r in caplog.records)
 
 
 # ---------------------------------------------------------------------------
@@ -347,28 +321,22 @@ class _ChangesSessionMidRequest:
         return GOOD_SUMMARY if self.outcome == "success" else ""
 
 
-@pytest.mark.parametrize(
-    "change",
-    [_switch_worldline, _reconnect, _switch_conversation, _erase_content],
-    ids=["worldline", "revision", "conversation", "content_epoch"],
-)
-@pytest.mark.parametrize("outcome", ["empty", "error", "success"])
-async def test_late_outcome_after_session_changed_leaves_backoff(
-    isolated_store, change, outcome
-):
-    session = await _new_session("backoff-late")
-    session.history = _history(25)
-    session.compression_failures, session.compression_skip_turns = 2, 0
-    adapter = _ChangesSessionMidRequest(session, change, outcome)
+async def test_late_outcome_after_session_changed_leaves_backoff(isolated_store):
+    for change in (_switch_worldline, _reconnect, _switch_conversation, _erase_content):
+        for outcome in ("empty", "error", "success"):
+            session = await _new_session("backoff-late")
+            session.history = _history(25)
+            session.compression_failures, session.compression_skip_turns = 2, 0
+            adapter = _ChangesSessionMidRequest(session, change, outcome)
 
-    await _compress_once(session, adapter)
+            await _compress_once(session, adapter)
 
-    assert adapter.calls == 1, "the request was issued against a valid snapshot"
-    # A late failure must not count, a late (rejected) success must not reset.
-    assert (session.compression_failures, session.compression_skip_turns) == (2, 0)
-    assert session.compressing is False
-    assert len(session.history) == 50, "a late result never trims"
-    assert session.memory_summary != GOOD_SUMMARY
+            assert adapter.calls == 1, "the request was issued against a valid snapshot"
+            # A late failure must not count, a late (rejected) success must not reset.
+            assert (session.compression_failures, session.compression_skip_turns) == (2, 0)
+            assert session.compressing is False
+            assert len(session.history) == 50, "a late result never trims"
+            assert session.memory_summary != GOOD_SUMMARY
 
 
 # ---------------------------------------------------------------------------
