@@ -287,3 +287,46 @@ def test_ack_restore_result_endpoint_is_idempotent(app_client):
     for _ in range(2):
         assert app_client.post("/api/data/restore-result/ack").json() == {"acknowledged": True}
     assert app_client.get("/api/data/status").json()["detail"] is None
+
+
+async def test_fresh_init_db_initializes_each_database_once_and_daily_fast_path_recovers_missing_table(
+    data_root, monkeypatch
+):
+    calls: list[str] = []
+    real_init_sync = db._initialize_sync
+
+    def spy_init_sync(path, schema, kind, worldline="steins_gate"):
+        calls.append(f"{worldline}:{kind}")
+        return real_init_sync(path, schema, kind, worldline)
+
+    monkeypatch.setattr(db, "_initialize_sync", spy_init_sync)
+    await db.init_db()
+    assert calls == [
+        "steins_gate:control",
+        "steins_gate:history",
+        "steins_gate:memory",
+        "beta:history",
+        "beta:memory",
+    ]
+    assert (data_root / f".migration-v{db.SCHEMA_VERSION}.complete").is_file()
+
+    # Dropping a required table forces the daily fast-path to fall back and recreate it.
+    memory_path = data_root / "worldlines" / "sg" / "memory.sqlite3"
+    with closing(sqlite3.connect(memory_path)) as conn:
+        conn.execute("DROP TABLE memory_deleted_sources")
+        conn.commit()
+    db.reset_initialization_cache()
+    await db.init_db()
+    with closing(sqlite3.connect(memory_path)) as conn:
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_deleted_sources'"
+        ).fetchone()
+    assert exists is not None
+
+    # Embedding model mismatch is still rejected even when schema_version is current.
+    with closing(sqlite3.connect(memory_path)) as conn:
+        conn.execute("UPDATE schema_meta SET value='wrong/model' WHERE key='embedding_model'")
+        conn.commit()
+    db.reset_initialization_cache()
+    with pytest.raises(RuntimeError, match="embedding model mismatch"):
+        await db.init_db()

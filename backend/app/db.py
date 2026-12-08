@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
 import uuid
@@ -1294,21 +1296,73 @@ async def _initialize_one(worldline: str, kind: DatabaseKind, schema: str) -> No
     _initialized_paths.add(path)
 
 
-def _initialize_vec0(path: str) -> None:
-    """Create the dimension-locked vec0 table when sqlite-vec is installed."""
+_CREATE_TABLE_RE = re.compile(r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([A-Za-z_][A-Za-z0-9_]*)", re.IGNORECASE)
+_SCHEMA_TABLES_CACHE: dict[str, frozenset[str]] = {}
+
+
+def _expected_schema_tables(schema: str) -> frozenset[str]:
+    cached = _SCHEMA_TABLES_CACHE.get(schema)
+    if cached is None:
+        cached = frozenset(_CREATE_TABLE_RE.findall(schema))
+        _SCHEMA_TABLES_CACHE[schema] = cached
+    return cached
+
+
+def _ensure_vec0_tables(connection: sqlite3.Connection) -> None:
+    """Create the dimension-locked vec0 tables on an open connection when sqlite-vec is installed."""
     try:
         import sqlite_vec
     except ImportError:
         return
+    connection.enable_load_extension(True)
+    sqlite_vec.load(connection)
+    connection.execute("CREATE VIRTUAL TABLE IF NOT EXISTS episodic_vec USING vec0(embedding float[384])")
+    connection.execute("CREATE VIRTUAL TABLE IF NOT EXISTS core_vec USING vec0(embedding float[384])")
+    connection.commit()
+
+
+def _initialize_vec0(path: str) -> None:
+    """Create the dimension-locked vec0 table when sqlite-vec is installed."""
     connection = sqlite3.connect(path)
     try:
-        connection.enable_load_extension(True)
-        sqlite_vec.load(connection)
-        connection.execute("CREATE VIRTUAL TABLE IF NOT EXISTS episodic_vec USING vec0(embedding float[384])")
-        connection.execute("CREATE VIRTUAL TABLE IF NOT EXISTS core_vec USING vec0(embedding float[384])")
-        connection.commit()
+        _ensure_vec0_tables(connection)
     finally:
         connection.close()
+
+
+def _is_current_schema_ready(
+    connection: sqlite3.Connection,
+    schema: str,
+    kind: DatabaseKind,
+) -> bool:
+    """Read-only verification that an already-current database needs no DDL writes."""
+    journal = connection.execute("PRAGMA journal_mode").fetchone()
+    if not journal or str(journal[0]).lower() != "wal":
+        return False
+    existing_tables = {
+        str(row[0])
+        for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    if not _expected_schema_tables(schema).issubset(existing_tables):
+        return False
+    if kind == "control":
+        return _column_exists(connection, "provider_configurations", "selector_admission")
+    if kind == "memory":
+        if "memory_deleted_sources" not in existing_tables:
+            return False
+        if not _column_exists(connection, "experiences", "is_pinned"):
+            return False
+        if connection.execute("SELECT 1 FROM experiences WHERE is_pinned IS NULL LIMIT 1").fetchone() is not None:
+            return False
+        if not _column_exists(connection, "memory_ingest_jobs", "retryable"):
+            return False
+        for table, column in MEMORY_V17_COLUMNS.items():
+            if not _column_exists(connection, table, column):
+                return False
+        if importlib.util.find_spec("sqlite_vec") is not None:
+            if not {"episodic_vec", "core_vec"}.issubset(existing_tables):
+                return False
+    return True
 
 
 def _ensure_provider_selector_admission(connection: sqlite3.Connection) -> None:
@@ -1456,12 +1510,35 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
     db_path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path, timeout=30.0)
     try:
-        connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA foreign_keys=ON")
         embeddings_ready = True
         current = _read_schema_version(connection)
         if current is not None and current > SCHEMA_VERSION:
             raise RuntimeError(f"unsupported {kind} schema version at {path}: {current}")
+        if current == SCHEMA_VERSION:
+            if kind == "memory":
+                model, dimension = _embedding_metadata(connection)
+                legacy = (model, dimension) == _LEGACY_EMBEDDING
+                if not legacy:
+                    if model is not None and model != EMBEDDING_MODEL:
+                        raise RuntimeError(f"embedding model mismatch at {path}: {model}")
+                    if dimension is not None and dimension != str(EMBEDDING_DIMENSION):
+                        raise RuntimeError(f"embedding dimension mismatch at {path}: {dimension}")
+                table = connection.execute(
+                    "SELECT sql FROM sqlite_master WHERE name='stable_fact_version_embeddings'"
+                ).fetchone()
+                has_current_embedding_meta = (
+                    model == EMBEDDING_MODEL
+                    and dimension == str(EMBEDDING_DIMENSION)
+                    and not (table and "dimensions=384" in table[0])
+                )
+            else:
+                has_current_embedding_meta = True
+            if has_current_embedding_meta and _is_current_schema_ready(connection, schema, kind):
+                return True
+
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA synchronous=NORMAL")
         if current == 1:
             _migrate_v1_to_v2(connection, kind, worldline)
             current = 2
@@ -1564,10 +1641,10 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
             connection.execute("INSERT OR IGNORE INTO schema_meta(key,value) VALUES('embedding_model',?)", (EMBEDDING_MODEL,))
             connection.execute("INSERT OR IGNORE INTO schema_meta(key,value) VALUES('embedding_dimension',?)", (str(EMBEDDING_DIMENSION),))
         connection.commit()
+        if kind == "memory":
+            _ensure_vec0_tables(connection)
     finally:
         connection.close()
-    if kind == "memory":
-        _initialize_vec0(path)
     return embeddings_ready
 
 
@@ -1590,15 +1667,19 @@ def _run_migration_locked() -> None:
             if not override and legacy.exists():
                 stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
                 shutil.copy2(legacy, root / f"amadeus.legacy.{stamp}.db")
-            _initialize_sync(_resolve_path("steins_gate", "control"), CONTROL_SCHEMA, "control", "steins_gate")
+            control_path = _resolve_path("steins_gate", "control")
+            _initialize_sync(control_path, CONTROL_SCHEMA, "control", "steins_gate")
+            _initialized_paths.add(control_path)
             embeddings_ready = True
             for worldline in ("steins_gate", "beta"):
-                _initialize_sync(_resolve_path(worldline, "history"), HISTORY_SCHEMA, "history", worldline)
+                history_path = _resolve_path(worldline, "history")
+                _initialize_sync(history_path, HISTORY_SCHEMA, "history", worldline)
+                _initialized_paths.add(history_path)
                 memory_path = _resolve_path(worldline, "memory")
                 if not _initialize_sync(memory_path, MEMORY_SCHEMA, "memory", worldline):
                     # Do not repeat a failed model load again in this startup.
-                    _initialized_paths.add(memory_path)
                     embeddings_ready = False
+                _initialized_paths.add(memory_path)
             if embeddings_ready:
                 marker.write_text(json.dumps({"schema_version": SCHEMA_VERSION, "completed_at_utc": datetime.now(timezone.utc).isoformat()}), encoding="utf-8")
                 with marker.open("r+b") as handle:
@@ -1618,7 +1699,6 @@ async def init_db() -> None:
             for wl in ("steins_gate", "beta"):
                 await _initialize_one(wl, "history", HISTORY_SCHEMA)
                 await _initialize_one(wl, "memory", MEMORY_SCHEMA)
-                await asyncio.to_thread(_initialize_vec0, _resolve_path(wl, "memory"))
             _migration_state = {"status": "ready", "error": None}
         except Exception as exc:
             # Broad on purpose: record any init failure for status, then re-raise.
