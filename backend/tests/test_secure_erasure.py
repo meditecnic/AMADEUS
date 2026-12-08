@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from test_archive_gate2_seams import _seed_experience
 from test_backups import data_root as data_root
 from test_backups import make_database
+from legacy_memory_rows import insert_legacy_episode
 from test_memory_v11_api import _ApiDeterministicEmbedder, _create_conversation, _facts_scope, _seed_fact_via_reconciler
 
 from app import db, models
@@ -30,7 +31,8 @@ STORES = ("worldlines/sg/history.sqlite3", "worldlines/sg/memory.sqlite3")
 
 
 def _marker() -> str:
-    return f"erase-marker-{uuid4().hex}"
+    # One word to a full-text tokenizer, so an index entry holds it whole.
+    return f"erasemarker{uuid4().hex}"
 
 
 def _files_holding(root: Path, text: str) -> list[str]:
@@ -113,6 +115,27 @@ def test_erased_conversation_leaves_no_copy_on_disk_or_in_a_later_backup(client,
     with _idle_connections(tmp_path):
         conversation, message = _seed_conversation(client, owner, marker)
         assert _files_holding(tmp_path, marker), "precondition: the text reached the disk"
+
+        response = _erase(client, action, owner, conversation, message)
+        assert response.status_code in (200, 204), response.text
+        assert _files_holding(tmp_path, marker) == []
+
+        backup = client.post("/api/data/backups")
+        assert backup.status_code == 200, backup.text
+        assert _files_holding(tmp_path, marker) == []
+
+
+@pytest.mark.parametrize("action", ["delete", "forget", "truncate"])
+def test_erased_upgraded_memory_leaves_no_copy_in_its_search_index(client, tmp_path, action):
+    """A memory written before v11 is indexed for full-text search; erasing it must reach the index too."""
+    owner, marker = f"secure-legacy-{action}", _marker()
+    with _idle_connections(tmp_path):
+        conversation = _create_conversation(client, owner, "neutral title")
+        _save(owner, conversation, "kept opener")
+        message = _save(owner, conversation, "my locker code is private")
+        asyncio.run(insert_legacy_episode(owner, "steins_gate", f"Locker code {marker}",
+                                          identity_mode="self", source_message_ids=[message]))
+        assert _files_holding(tmp_path, marker), "precondition: the memory reached the disk"
 
         response = _erase(client, action, owner, conversation, message)
         assert response.status_code in (200, 204), response.text
