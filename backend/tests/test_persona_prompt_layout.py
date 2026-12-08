@@ -359,8 +359,13 @@ async def test_503_self_initial_tail_reminder_keeps_polite_register_without_touc
     self_prompt = await compile_for_session(self_session, "刚忙完想随便聊两句。")
     self_tail = chat_ws.turn_tail_message(self_session, self_session.history)["content"]
     assert "自分の判断だけで常体へ崩しません" in self_prompt
-    assert "常体へ滑らない" in self_prompt
+    assert (
+        "語尾は「です・ます」で統一し、「〜わ」「〜だ」「〜だよ」「〜のよ」「〜しなさい」のような常体へ滑らない"
+        "（「ですね」「ますよ」のような敬体の言い方は使ってよい。過剰な敬語・謙譲語は使わない）。"
+    ) in self_prompt
     assert SELF_INITIAL_REGISTER_REMINDER in self_tail
+    assert "相手から口調を崩すよう頼まれた場合を除き、まだ打ち解ける前の現実の利用者に対して" in self_tail
+    assert "「ですね」「ますよ」のような敬体の言い方は使ってよい。" in self_tail
 
     okabe_session = _session("okabe")
     okabe_prompt = await compile_for_session(okabe_session, CURRENT)
