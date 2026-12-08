@@ -82,6 +82,15 @@ import {
   type TruncateTarget,
 } from '../workstation/MessageMenu';
 import { hearKeystroke } from '../workstation/voiceEnvelope';
+import { Composer, type ComposerPreview } from '../workstation/composer/Composer';
+import { SentExtras } from '../workstation/composer/SentExtras';
+import { useComposerTray } from '../workstation/composer/tray';
+import { useStage2 } from '../workstation/stage2/source';
+import { SheetSlip } from '../workstation/sheets/SheetSlip';
+import { SheetDesk, SheetIndex } from '../workstation/sheets/SheetDesk';
+import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
+import { useFreshSheets } from '../workstation/sheets/useFreshSheets';
+import '../workstation/sheets/sheets.css';
 import { wsTransition } from '../workstation/motionTokens';
 import { MotionConfig, animate } from 'motion/react';
 import { ForgetConversationModal } from './ForgetConversationModal';
@@ -1570,6 +1579,24 @@ export const Workstation: React.FC<WorkstationProps> = ({
       }
       return true;
     });
+  // [511] v0.2 Stage 2 preview (workstation/stage2): drafting sheets, attachments and the web switch. Only the dev-mock's
+  // side channel feeds it; in a build there is no source, and none of it is drawn.
+  const stage2 = useStage2(
+    activeConversationId,
+    visibleMessages.map((msg) => `${msg.turnId ?? ''}${msg.streaming ? '~' : ''}`).join(','),
+  );
+  const tray = useComposerTray();
+  const [webOn, setWebOn] = useState(false);
+  const abilities = stage2.abilitiesOf(activeModelId);
+  const sheetsOf = (msg: Message) => (msg.role === 'assistant' && !msg.streaming && msg.turnId
+    ? stage2.turns[msg.turnId]?.sheets ?? [] : []);
+  const conversationSheets = stage2.enabled ? visibleMessages.flatMap(sheetsOf) : [];
+  const freshSheets = useFreshSheets(activeConversationId, conversationSheets.map((sheet) => sheet.id), stage2.loadedFor === activeConversationId);
+  const trayItems = stage2.enabled ? tray.items : [];
+  const trayBlind = !abilities.vision && trayItems.some((item) => item.kind === 'image');
+  const trayHeld = trayBlind || (stage2.enabled && tray.reading);
+  const { clear: clearTray } = tray;
+  useEffect(() => { clearTray(); }, [activeConversationId, worldline, clearTray]);
   // Drawn ahead under the login it shows what it will show the moment it is unlocked: connecting.
   const sessionConnecting = locked || status === 'CONNECTING' || (status === 'READY' && sessionState === 'unknown');
   // Between automatic attempts the socket is closed but the app is still trying; once they run out only the user can.
@@ -1738,7 +1765,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputText.trim() || messageTooLong || submitBlocked) return;
+    const attached = stage2.enabled ? tray.items : [];
+    if ((!inputText.trim() && !attached.length) || messageTooLong || submitBlocked || trayHeld) return;
     // Draft materialize (no conversation_id) always stamps okabe on the backend.
     // When the settings default is self, pre-create via API so mode is correct.
     // Okabe default keeps the existing draft path (zero regression for most sessions).
@@ -1752,7 +1780,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
       }
       if (replyRunningRef.current || queuedTurnsLengthRef.current > 0 || relocatingRef.current) return;
     }
-    const textToSend = inputTextRef.current.trim();
+    // [511] With only attachments, the line names them (chat.send needs words; the files go by the side channel).
+    const textToSend = inputTextRef.current.trim()
+      || (attached.length ? attached.map((item) => (item.kind === 'paste' ? '（一段粘贴的文字）' : `「${item.name}」`)).join('') : '');
     if (!textToSend) return;
     // Only a send that is certain to go out may stop voice or play the cue. voice.stop must
     // still precede chat.send, so the gate is checked first and sendChat runs last.
@@ -1773,7 +1803,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
         y: box.top + (parseFloat(cs.paddingTop) || 0) - composer.scrollTop,
       };
     }
+    // [511] What goes with the line reaches the dev-mock before the line itself does.
+    if (stage2.enabled && !(await stage2.compose({ attachments: tray.forSend(), web: webOn && abilities.web !== 'unsupported' }))) return;
     if (!sendChat(textToSend)) return;
+    if (stage2.enabled) tray.clear();
     draftsByScopeRef.current.delete(`${latestWorldlineRef.current}:${activeConversationIdRef.current ?? 'draft'}`);
     scrollTranscriptToLatest();
     setInputText('');
@@ -2672,7 +2705,40 @@ export const Workstation: React.FC<WorkstationProps> = ({
     || conversationBusy || conversationReconnectEpoch !== null || providerGone || relocating;
   const submitBlocked = typingBlocked || replyRunning || queuedTurns.length > 0;
   const stopMode = Boolean(turnActive || isSynthesizing || showRunningNotice);
-  const sendKeyDisabled = stopMode ? relocating : (submitBlocked || !inputText.trim());
+  const sendKeyDisabled = stopMode ? relocating : (submitBlocked || trayHeld || (!inputText.trim() && !trayItems.length));
+  const desk = useSheetDesk({
+    sheets: conversationSheets,
+    regions: () => [
+      transcriptViewportRef.current,
+      document.querySelector<HTMLElement>('.ws2 [data-desk-body]'),
+      composerRef.current,
+    ],
+    replyStoppable: stopMode,
+    blocked: isSettingsOpen || isMemoryOpen,
+  });
+  const jumpToSheet = (sheetId: string) => {
+    const slip = document.querySelector<HTMLElement>(`.ws2-transcript [data-sheet-id="${CSS.escape(sheetId)}"]`);
+    if (!slip) return;
+    slip.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'auto' : 'smooth' });
+    slip.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
+  };
+  const visionModel = stage2.enabled
+    ? availableModels.find((row) => row.callable && row.id !== activeModelId && stage2.abilitiesOf(row.id).vision) ?? null
+    : null;
+  const composerPreview: ComposerPreview | null = stage2.enabled ? {
+    tray,
+    web: webOn,
+    onWeb: setWebOn,
+    abilities,
+    modelName: availableModels.find((row) => row.id === activeModelId)?.display_name ?? activeModelId,
+    visionModel: visionModel ? { id: visionModel.id, name: visionModel.display_name } : null,
+    onSwitchModel: changeModel,
+    onRestorePaste: (text) => {
+      setInputText((current) => (current.trim() ? `${current.replace(/\s+$/, '')}\n${text}` : text));
+      composerRef.current?.focus({ preventScroll: true });
+    },
+    dropOff: isSettingsOpen || isMemoryOpen,
+  } : null;
   replyRunningRef.current = replyRunning;
   queuedTurnsLengthRef.current = queuedTurns.length;
   const handleCancelTurnRef = useRef(handleCancelTurn);
@@ -2993,6 +3059,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
             <>
               {activeConversationNo ? <span className="no">{conversationNo(activeConversationNo)}</span> : null}
               <span className="t">{activeConversation.title}</span>
+              <SheetIndex
+                sheets={conversationSheets}
+                canPin={desk.canPin}
+                onJump={(sheet) => jumpToSheet(sheet.id)}
+                onPin={(sheet) => desk.pin(sheet)}
+              />
             </>
           ) : null}
         </span>
@@ -3201,6 +3273,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
                       >
                         {msg.content}
                       </p>
+                      {msg.turnId && <SentExtras extras={stage2.turns[msg.turnId]} />}
                       <RecordedMarks messageId={msg.id} changes={msg.memoryRecorded} onOpen={openMemoryFromMark} />
                     </article>
                   ) : (
@@ -3231,6 +3304,16 @@ export const Workstation: React.FC<WorkstationProps> = ({
                         speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === lastAssistantId ? speakingId : null}
                         arriving={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
                       />
+                      {sheetsOf(msg).map((sheet) => (
+                        <SheetSlip
+                          key={sheet.id}
+                          sheet={sheet}
+                          pinned={desk.sheet?.id === sheet.id}
+                          canPin={desk.canPin}
+                          arriving={freshSheets.has(sheet.id)}
+                          onPin={desk.pin}
+                        />
+                      ))}
                       {replayStatus?.messageId === msg.id && (
                         <div className="ws2-replay-bar" data-testid="replay-status-bar" role="status">
                           {replayStatus.phase === 'loading' ? (
@@ -3292,6 +3375,24 @@ export const Workstation: React.FC<WorkstationProps> = ({
             )}
           </div>
           </SelectionCopyMenu>
+          {/* Back to the latest entry: a pencil arrow in the log's lower right corner, over the faded band, never over a line. */}
+          {showJumpToLatest && (
+            <button
+              type="button"
+              className="ws2-to-latest"
+              data-testid="jump-to-latest"
+              aria-label="跳到最新"
+              onClick={handleJumpToLatest}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  handleJumpToLatest();
+                }
+              }}
+            >
+              回到最新
+            </button>
+          )}
         </div>
 
         {/* One notice line over the composer: whatever stands highest is said, the rest wait their turn. Order: data
@@ -3358,28 +3459,89 @@ export const Workstation: React.FC<WorkstationProps> = ({
             node: <RestoreNotice onOpen={() => openMenu('data')} onDismiss={restoreFailure.dismiss} />,
           },
         ]} />
-        {/* The composer under the log, in its text column: what she is running on over the slot, the slot, and the
-            sheet's own send key in your margin (SG a clock hand, β a Nixie filament; workstation/SendKey.tsx). */}
-        <form className="ws2-composer" onSubmit={handleSend}>
-          <div className="ws2-entry-head">
-            {/* Back to the latest entry, on the head before its leader: it never covers a line of the log. */}
-            {showJumpToLatest && (
-              <button
-                type="button"
-                className="ws2-to-latest"
-                data-testid="jump-to-latest"
-                aria-label="跳到最新"
-                onClick={handleJumpToLatest}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    handleJumpToLatest();
+        {/* The composer: one console under the log (workstation/composer/Composer.tsx, v0.2 C2) — the text, a tray for what
+            goes with it, one bar holding every capability and the model, closed at its right end by the sheet's own send
+            key (SG a clock hand, β a Nixie filament; workstation/SendKey.tsx). */}
+        <Composer
+          worldline={worldline}
+          onSubmit={handleSend}
+          preview={composerPreview}
+          field={(
+            <TextFieldMenu fieldRef={composerRef}>
+            <textarea
+              id="ws2-composer-input"
+              ref={composerRef}
+              rows={2}
+              value={inputText}
+              onChange={(e) => { if (!stopMode) windRef.current += 1; setInputText(e.target.value); hearKeystroke(); }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                  if (e.key === 'Enter' || e.key === 'Escape') e.stopPropagation();
+                  return;
+                }
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  if (!submitBlocked) e.currentTarget.form?.requestSubmit();
+                }
+              }}
+              className="chat-input-field"
+              placeholder="对红莉栖说点什么……"
+              aria-label="输入消息"
+              disabled={typingBlocked}
+            />
+            </TextFieldMenu>
+          )}
+          // In stop mode the key says how to stop without it: Esc.
+          sendKey={(
+            <Tip label={stopMode ? '停止回复（Esc）' : undefined} side="top">
+            <button
+              type="button"
+              className={`ws2-send${stopMode ? ' is-stop' : ''}`}
+              disabled={sendKeyDisabled}
+              aria-label={stopMode ? '停止回复（Esc）' : '发送'}
+              onPointerDown={() => {
+                sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'pointer' };
+              }}
+              onMouseDown={() => {
+                if (sendKeyPressRef.current?.source === 'pointer') return;
+                sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'mouse' };
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  if (e.repeat) {
+                    e.preventDefault();
+                    return;
                   }
-                }}
-              >
-                回到最新
-              </button>
-            )}
+                  sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'key' };
+                }
+              }}
+              onPointerCancel={() => { sendKeyPressRef.current = null; }}
+              onBlur={() => { sendKeyPressRef.current = null; }}
+              onClick={(e) => {
+                const pressedMode = sendKeyPressRef.current?.mode ?? null;
+                sendKeyPressRef.current = null;
+                const currentMode = stopMode ? 'stop' : 'send';
+                if (pressedMode !== null && pressedMode !== currentMode) {
+                  e.preventDefault();
+                  return;
+                }
+                if (currentMode === 'stop') {
+                  handleCancelTurn();
+                } else {
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
+            >
+              <SendKey
+                worldline={worldline}
+                wound={windRef.current}
+                length={[...inputText].length}
+                mode={stopMode ? 'stop' : 'send'}
+              />
+            </button>
+            </Tip>
+          )}
+          model={(compact) => (
             <div className="ws2-model">
               <ProviderControls
                 providers={providers.filter((row) => (
@@ -3405,89 +3567,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
                 onThinkingChange={changeThinking}
                 onRefreshModels={() => { void loadProviderModels(activeProviderId, true); }}
                 onConfigureCredential={(providerId) => openConnectionRow(providerId, 'key')}
+                abilitiesOf={stage2.enabled ? stage2.abilitiesOf : undefined}
+                compact={compact}
               />
             </div>
-          </div>
-          <div className="ws2-field">
-          <div className="ws2-slot">
-          <TextFieldMenu fieldRef={composerRef}>
-          <textarea
-            id="ws2-composer-input"
-            ref={composerRef}
-            rows={2}
-            value={inputText}
-            onChange={(e) => { if (!stopMode) windRef.current += 1; setInputText(e.target.value); hearKeystroke(); }}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) {
-                if (e.key === 'Enter' || e.key === 'Escape') e.stopPropagation();
-                return;
-              }
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                if (!submitBlocked) e.currentTarget.form?.requestSubmit();
-              }
-            }}
-            className="chat-input-field"
-            placeholder="对红莉栖说点什么……"
-            aria-label="输入消息"
-            disabled={typingBlocked}
-          />
-          </TextFieldMenu>
-          <i className="ws2-ul" aria-hidden="true" />
-          </div>
-          {/* In stop mode the key says how to stop without it: Esc. */}
-          <Tip label={stopMode ? '停止回复（Esc）' : undefined} side="top">
-          <button
-            type="button"
-            className={`ws2-send${stopMode ? ' is-stop' : ''}`}
-            disabled={sendKeyDisabled}
-            aria-label={stopMode ? '停止回复（Esc）' : '发送'}
-            onPointerDown={() => {
-              sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'pointer' };
-            }}
-            onMouseDown={() => {
-              if (sendKeyPressRef.current?.source === 'pointer') return;
-              sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'mouse' };
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                if (e.repeat) {
-                  e.preventDefault();
-                  return;
-                }
-                sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'key' };
-              }
-            }}
-            onPointerCancel={() => { sendKeyPressRef.current = null; }}
-            onBlur={() => { sendKeyPressRef.current = null; }}
-            onClick={(e) => {
-              const pressedMode = sendKeyPressRef.current?.mode ?? null;
-              sendKeyPressRef.current = null;
-              const currentMode = stopMode ? 'stop' : 'send';
-              if (pressedMode !== null && pressedMode !== currentMode) {
-                e.preventDefault();
-                return;
-              }
-              if (currentMode === 'stop') {
-                handleCancelTurn();
-              } else {
-                e.currentTarget.form?.requestSubmit();
-              }
-            }}
-          >
-            <SendKey
-              worldline={worldline}
-              wound={windRef.current}
-              length={[...inputText].length}
-              mode={stopMode ? 'stop' : 'send'}
-            />
-          </button>
-          </Tip>
-          </div>
-        </form>
+          )}
+        />
       </section>
 
-      <section className={`ws2-stage presence-${presence}`} inert={isMemoryOpen || undefined}>
+      <section className={`ws2-stage presence-${presence}${desk.sheet ? ' has-desk' : ''}`} inert={isMemoryOpen || undefined}>
         <div className="ws2-seam" aria-hidden="true" />
         {/* The link is down: the sheet's clock has stopped, and the sheet says so in red. */}
         {linkState === 'down' && (
@@ -3571,7 +3659,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         />
         {/* The sheet's title block, in the frame's lower-right corner as on a drawing: whom the figure is of, how she
             is now, and her voice. */}
-        <div className="ws2-plate" data-presence={presence}>
+        <div className="ws2-plate" data-presence={presence} inert={desk.sheet ? true : undefined}>
           <div className="ws2-plate-name" aria-hidden="true"><span lang="ja">牧瀬紅莉栖</span><i>Amadeus</i></div>
           <div className="ws2-plate-row">
             <span className="ws2-plate-key" aria-hidden="true">STATE</span>
@@ -3598,6 +3686,17 @@ export const Workstation: React.FC<WorkstationProps> = ({
             </button>
           )}
         </div>
+        {/* [511] A drafting sheet laid on the desk over the stage (v0.2 S3); 回舞台 or Esc gives the stage back. */}
+        {desk.sheet && !isSettingsOpen && (
+          <SheetDesk
+            sheet={desk.sheet}
+            sheets={conversationSheets}
+            presence={presence}
+            speaking={isPlaying}
+            onSelect={desk.select}
+            onClose={() => desk.close()}
+          />
+        )}
         {isSettingsOpen && (() => {
           const latest = visibleMessages.find((msg) => msg.id === lastAssistantId);
           const zh = latest

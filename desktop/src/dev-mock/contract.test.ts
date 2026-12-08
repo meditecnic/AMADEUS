@@ -46,7 +46,8 @@ const UNIMPLEMENTED_IN_DEV_MOCK = new Set(['PATCH /api/providers/custom/configur
 /**
  * All 18 server_to_client frame types on /ws/chat that dev-mock emits (excluding audio/TTS
  * streaming frames, heartbeat, translation repair, status, and legacy v1 frames that the
- * silent v2 mock intentionally never emits).
+ * silent v2 mock intentionally never emits). The one exception to `status` is the drafting
+ * scenario's web look-up, which this sweep never switches on; stage2.test.ts validates it.
  */
 const EXPECTED_DEV_MOCK_WS_S2C = new Set([
   'session.ready',
@@ -756,9 +757,9 @@ describe('contract validator negative self-tests', () => {
   });
 });
 
-describe('dev-mock 28-scenario contract validation against contracts/protocol.v1.json', () => {
-  it('covers exactly 28 dev-mock scenarios', () => {
-    expect(ALL_SCENARIO_NAMES).toHaveLength(28);
+describe('dev-mock 29-scenario contract validation against contracts/protocol.v1.json', () => {
+  it('covers exactly 29 dev-mock scenarios', () => {
+    expect(ALL_SCENARIO_NAMES).toHaveLength(29);
   });
 
   it.each(ALL_SCENARIO_NAMES)('scenario %s produces contract-valid /ws/chat frames and /api/* responses', (scenarioName) => {
@@ -766,7 +767,7 @@ describe('dev-mock 28-scenario contract validation against contracts/protocol.v1
     expect(frames.length).toBeGreaterThan(0);
   });
 
-  it('achieves complete 2xx HTTP endpoint (69/70) and /ws/chat frame coverage across all 28 scenarios', () => {
+  it('achieves complete 2xx HTTP endpoint (69/70) and /ws/chat frame coverage across all 29 scenarios', () => {
     const observedHttpSuccess = new Set<string>();
     const observedWsS2c = new Set<string>();
     for (const name of ALL_SCENARIO_NAMES) {

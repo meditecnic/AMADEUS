@@ -5,6 +5,8 @@ import { fixedTime, model, searchSettings } from './fixtures';
 import { createMemoryStore, handleMemory } from './memory';
 import { createProviderStore, handleProviders, modelsFor } from './providers';
 import { scenarios, selectScenario, type Scenario } from './scenarios';
+import { createStage2Store, type Script } from './stage2';
+import { draftingSeed } from './drafting-fixture';
 
 export type Frame = Record<string, unknown>;
 const RECORDED_DELAY_MS = 1500;
@@ -23,6 +25,8 @@ type MockTurn = {
   generation?: number;
   hidden?: boolean;
   reported?: boolean;
+  /** [511] drafting: her reply, picked when the line arrived (dev-mock/stage2.ts). */
+  script?: Script;
 };
 const ok = (body: unknown, status = 200): Reply => ({ status, body });
 const fail = (status: number, code: string): Reply => ok({ detail: { code } }, status);
@@ -80,6 +84,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     busyConversations: Set<string>;
     replayCache: Map<string, 'original' | 'synthesized'>;
     nextMessageId: number;
+    stage2: ReturnType<typeof createStage2Store>;
   }>();
   let counter = 0;
 
@@ -99,6 +104,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         busyConversations: new Set(),
         replayCache: new Map(),
         nextMessageId: 100,
+        stage2: createStage2Store(scenarios[name].stage2 ? draftingSeed : {}),
       };
       clients.set(key, current);
     }
@@ -483,7 +489,16 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       let elapsed = scenario.slowReplyTrigger && turn.content.includes(scenario.slowReplyTrigger) ? scenario.slowReplyMs ?? 0 : 0;
       const pause = scenario.pauseAfterFirstTrigger && turn.content.includes(scenario.pauseAfterFirstTrigger)
         ? scenario.pauseAfterFirstMs ?? 0 : 0;
-      scenario.dialogue.sentences.forEach((sentence, segmentId) => {
+      const sentences = turn.script?.sentences ?? scenario.dialogue.sentences;
+      if (turn.script?.searchMs) {
+        // A lookup is said with the contract's own status frame (tool web_search), then cleared before her first line.
+        if (!turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking', tool: 'web_search' });
+        elapsed += turn.script.searchMs;
+        schedule(elapsed, () => {
+          if (running() && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking' });
+        });
+      }
+      sentences.forEach((sentence, segmentId) => {
         elapsed += sentence.delayMs + (segmentId === 1 ? pause : 0);
         schedule(elapsed, () => {
           if (!running()) return;
@@ -505,8 +520,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         } else {
           if (memory.referenced) emit({ type: 'memory.referenced', ...scope(turn), items: memory.referenced });
           clientState.replayCache.set(`${turn.conversation.id}:${assistant.id}`, 'original');
-          emit({ type: 'turn.completed', ...scope(turn), segment_count: scenario.dialogue.sentences.length });
+          emit({ type: 'turn.completed', ...scope(turn), segment_count: sentences.length });
         }
+        if (turn.script) clientState.stage2.settle(turn.conversation.id, turn.id, true);
         remove(turn);
         if (memory.recorded) {
           schedule(RECORDED_DELAY_MS, () => {
@@ -766,6 +782,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         turn.conversation.last_active_at = new Date().toISOString();
         emit({ type: 'turn.cancelled', ...scope(turn) });
         emit({ type: 'turn.history_saved', ...scope(turn) });
+        if (turn.script) state(name, client).stage2.settle(turn.conversation.id, turn.id, false);
         remove(turn);
       } else if (frame.type === 'turn.withdraw') {
         for (const lane of lanes.values()) {
@@ -789,7 +806,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         const lane = lanes.get(worldline) ?? [];
         lanes.set(worldline, lane);
         const queued = lane.length > 0;
-        const turn = { id: `mock-turn-${++counter}`, worldline, conversation, content: frame.content.trim(), queued };
+        const turn: MockTurn = { id: `mock-turn-${++counter}`, worldline, conversation, content: frame.content.trim(), queued };
+        if (scenario.stage2) turn.script = state(name, client).stage2.begin(conversation.id, turn.id, turn.content);
         lane.push(turn);
         if (queued) {
           emit({ type: 'turn.accepted', task_id: turn.id, conversation_id: conversation.id, worldline, queued });
@@ -803,5 +821,11 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     return { receive, close };
   }
 
-  return { rest, connect, dispose() { clients.clear(); } };
+  /** [511] The prototype's side channel (dev-mock/stage2.ts): never /api, never a contract frame. */
+  function stage2(url: URL, method: string, body: unknown, client = 'default', cookies = ''): Reply {
+    const name = selectScenario(url, cookies);
+    return state(name, client).stage2.handle(url, method, body, Boolean(scenarios[name].stage2));
+  }
+
+  return { rest, stage2, connect, dispose() { clients.clear(); } };
 }

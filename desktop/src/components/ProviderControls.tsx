@@ -3,6 +3,7 @@ import { SalieriSelect } from './SalieriSelect';
 import { ModelPicker } from '../workstation/ModelPicker';
 import { ProviderMark } from '../workstation/ProviderMark';
 import { Tip } from '../workstation/Tip';
+import type { ModelAbilities } from '../workstation/stage2/types';
 
 export type ModelLifecycle =
   | 'stable'
@@ -115,6 +116,10 @@ interface ProviderControlsProps {
   onRefreshModels: () => void;
   /** A connection without a key, chosen from「其他连接」: go to where its key is filled in. */
   onConfigureCredential: (providerId: string) => void;
+  /** v0.2 Stage 2 preview: what each model can do, marked in the menu. Absent, the menu lists names only. */
+  abilitiesOf?: (modelId: string) => ModelAbilities;
+  /** The composer is narrow: the thinking level folds into the model's panel. */
+  compact?: boolean;
 }
 
 export function resolveThinkingValue(
@@ -239,6 +244,8 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
   onThinkingChange,
   onRefreshModels,
   onConfigureCredential,
+  abilitiesOf,
+  compact = false,
 }) => {
   const activeProvider = providers.find((provider) => provider.id === activeProviderId);
   const modelOptions = mergeModels(activeModelId, activeProvider, models)
@@ -262,15 +269,40 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
   const activeHint = activeModel ? modelRequestHint(activeModel) : undefined;
   const triggerTitle = activeModel ? [activeModel.display_name, activeHint].filter(Boolean).join('\n') : undefined;
 
+  const thinkingDisabled = disabled || !activeModel?.callable || !thinkingOptions.length;
+  // Narrow: the level is chosen inside the model's panel, as a row of keys.
+  const foldedThinking = compact && selectedThinking && thinkingControl ? (
+    <div className="ws2-picker-think" role="radiogroup" aria-label="思考">
+      <span aria-hidden="true">思考</span>
+      {visibleThinkingOptions.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          role="radio"
+          aria-checked={option.value === selectedThinking}
+          disabled={thinkingDisabled}
+          onClick={() => { if (option.value !== selectedThinking) onThinkingChange(option.value); }}
+        >
+          {option.label}
+        </button>
+      ))}
+    </div>
+  ) : null;
+  const marksOf = (model: ModelCatalogEntry) => {
+    if (!abilitiesOf) return undefined;
+    const can = abilitiesOf(model.id);
+    return { vision: can.vision, web: can.web !== 'unsupported', thinking: Boolean(model.thinking_control) };
+  };
+
   return (
     <div className="provider-controls" aria-label="对话模型配置">
-      {selectedThinking && thinkingControl ? (
+      {!compact && selectedThinking && thinkingControl ? (
         <SalieriSelect
           aria-label="思考"
           className="reasoning-compact"
           triggerClassName="reasoning-compact-trigger"
           value={selectedThinking}
-          disabled={disabled || !activeModel?.callable || !thinkingOptions.length}
+          disabled={thinkingDisabled}
           triggerPrefix="思考："
           title={
             thinkingControl.native
@@ -325,7 +357,9 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
               triggerLabel: model.display_name,
               disabled: !model.callable,
               hint: modelRequestHint(model),
+              marks: marksOf(model),
             }))}
+            head={foldedThinking}
             title={triggerTitle}
             onChange={onModelChange}
             sourceName={activeSourceName}

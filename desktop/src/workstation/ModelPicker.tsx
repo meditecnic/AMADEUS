@@ -2,12 +2,24 @@ import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type R
 import { useReducedMotion } from '../design-system/useReducedMotion';
 import { useExitPresence } from './useExitPresence';
 import { Tip } from './Tip';
+import { AbilityGlyph } from './composer/glyphs';
 
 /** Options past this index enter together, so a long catalog finishes its cascade promptly. */
 export const PICKER_CASCADE_CAP = 8;
 
-/** `hint` is the request ID when it differs from the name: a weak second line, never part of the name. */
-export interface PickerOption { value: string; label: string; triggerLabel?: string; disabled?: boolean; hint?: string }
+/** `hint` is the request ID when it differs from the name: a weak second line, never part of the name. `marks` are what
+ *  the model can do (v0.2 Stage 2 preview): engraved beside the name and read out with it — a capability, never a verdict
+ *  on the model (U 12-08: the menu lists the vendor's models alike, nothing folded, nothing marked「未评估」). */
+export interface PickerOption {
+  value: string; label: string; triggerLabel?: string; disabled?: boolean; hint?: string;
+  marks?: { vision: boolean; web: boolean; thinking: boolean };
+}
+
+export function marksDescription(marks: PickerOption['marks']): string | undefined {
+  if (!marks) return undefined;
+  const can = [marks.vision && '看图', marks.web && '联网', marks.thinking && '思考'].filter(Boolean);
+  return can.length ? `能${can.join('、')}` : '只读文字';
+}
 /** Another connection. A ready one is listed as its own group with the model it would answer with; one without a
  *  key goes under「其他连接」and leads to the place where the key is filled in. */
 export interface PickerSource { id: string; name: string; model?: string; mark?: ReactNode; needsKey?: boolean; locked?: boolean }
@@ -19,7 +31,7 @@ export interface PickerRefresh { onRefresh: () => void; loading: boolean; disabl
  *  that can answer, those still missing a key, and「管理连接…」. */
 export function ModelPicker({
   value, options, onChange, disabled = false, sourceName, sourceMark, otherSources = [], onSource, onNeedsKey,
-  onManage, title, refresh,
+  onManage, title, refresh, head,
 }: {
   value: string;
   options: PickerOption[];
@@ -33,6 +45,8 @@ export function ModelPicker({
   onManage?: () => void;
   title?: string;
   refresh?: PickerRefresh;
+  /** Folded into the panel's top when the composer is narrow (the thinking level). */
+  head?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -143,6 +157,7 @@ export function ModelPicker({
             )}
           </div>
           {refresh?.failure && <p className="ws2-picker-note" role="status">{refresh.failure}</p>}
+          {head}
           <div className="ws2-picker-body">
             <div className="ws2-picker-group">{sourceMark}{sourceName}</div>
             <ul id={presence.leaving ? undefined : listId} role="listbox" aria-label="模型" className="ws2-picker-list" tabIndex={-1}>
@@ -154,12 +169,19 @@ export function ModelPicker({
                   role="option"
                   aria-selected={option.value === value}
                   aria-disabled={option.disabled ? 'true' : undefined}
-                  aria-description={option.hint}
+                  aria-description={[option.hint, marksDescription(option.marks)].filter(Boolean).join(' · ') || undefined}
                   className={`${i === active ? 'active' : ''}${option.disabled ? ' disabled' : ''}`}
                   onMouseEnter={() => setActive(i)}
                   onClick={() => choose(option)}
                 >
                   <span className="label">{option.label}</span>
+                  {option.marks && (
+                    <span className="marks" aria-hidden="true">
+                      <AbilityGlyph kind="vision" on={option.marks.vision} />
+                      <AbilityGlyph kind="web" on={option.marks.web} />
+                      <AbilityGlyph kind="thinking" on={option.marks.thinking} />
+                    </span>
+                  )}
                   {option.hint && <small className="hint" aria-hidden="true">{option.hint}</small>}
                   {option.value === value && <span className="check" aria-hidden="true" />}
                 </li>
