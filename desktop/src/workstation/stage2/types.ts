@@ -1,11 +1,11 @@
 /*
- * What v0.2 Stage 2 will carry beside a turn: the drafting sheets she hands over (code, a table, the sources of a
- * lookup), what you attached, and whether the turn could look things up. None of it is on the wire yet
+ * What v0.2 Stage 2 will carry beside a turn: the drafting sheets she hands over (code, a table, formulas, a diagram,
+ * the sources of a lookup), what you attached, and whether the turn could look things up. None of it is on the wire yet
  * (contracts/protocol.v1.json is frozen through Stage 1); the dev-mock prototype ([511]) feeds these shapes over its
  * own side channel (dev-mock/stage2.ts), and the Stage 2 contract PR decides the real fields.
  */
 
-export type SheetKind = 'code' | 'table' | 'sources';
+export type SheetKind = 'code' | 'table' | 'math' | 'diagram' | 'sources';
 
 interface SheetBase {
   /** Stable within a conversation. */
@@ -31,6 +31,20 @@ export interface TableSheet extends SheetBase {
   note?: string;
 }
 
+/** Display formulas, LaTeX; a blank line between two starts the next one. */
+export interface MathSheet extends SheetBase {
+  kind: 'math';
+  tex: string;
+  note?: string;
+}
+
+/** A diagram in Mermaid's text form (flowchart, sequence …), drawn on the sheet. */
+export interface DiagramSheet extends SheetBase {
+  kind: 'diagram';
+  syntax: 'mermaid';
+  source: string;
+}
+
 export interface SourceItem {
   title: string;
   site: string;
@@ -47,7 +61,7 @@ export interface SourcesSheet extends SheetBase {
   items: SourceItem[];
 }
 
-export type Sheet = CodeSheet | TableSheet | SourcesSheet;
+export type Sheet = CodeSheet | TableSheet | MathSheet | DiagramSheet | SourcesSheet;
 
 export type AttachmentKind = 'image' | 'file' | 'paste';
 

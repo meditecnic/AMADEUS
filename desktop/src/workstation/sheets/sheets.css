@@ -13,6 +13,10 @@
   --sheet-str: #e58f8a;
   --sheet-num: #9fd3ec;
   --sheet-com: var(--ws-ink-3);
+  /* a diagram's boxes and arrows (read by markdown/SheetMarkdown.tsx when it draws) */
+  --sheet-node: #12161a;
+  --sheet-node-edge: #9fd3ec;
+  --sheet-line: #e58f8a;
 }
 .ws2[data-wl='beta'] {
   --sheet-edge: rgba(233, 150, 80, .42);
@@ -21,6 +25,9 @@
   --sheet-kw: #ffc58a;
   --sheet-str: #e9a36c;
   --sheet-num: #c9a063;
+  --sheet-node: #17120d;
+  --sheet-node-edge: #e98a4f;
+  --sheet-line: #e9a36c;
 }
 
 /* ---------- what a sheet holds ---------- */
@@ -36,10 +43,7 @@
 .ws2 .ws2-code .tx { white-space: pre; padding-right: 16px; }
 .ws2 .ws2-code.is-wrap { grid-template-columns: var(--ln, 3ch) minmax(0, 1fr); }
 .ws2 .ws2-code.is-wrap .tx { white-space: pre-wrap; overflow-wrap: anywhere; }
-.ws2 .ws2-code .kw { color: var(--sheet-kw); font-weight: 500; }
-.ws2 .ws2-code .str { color: var(--sheet-str); }
-.ws2 .ws2-code .num { color: var(--sheet-num); }
-.ws2 .ws2-code .com { color: var(--sheet-com); font-style: italic; }
+.ws2 .ws2-sheet-plain { padding: 10px 14px 12px; display: block; }
 
 .ws2 .ws2-sheet-table { border-collapse: collapse; min-width: 100%; font-family: var(--ws-sans); font-size: 12.5px; line-height: 1.5; color: var(--ws-ink-2); }
 .ws2 .ws2-sheet-table :is(th, td) { padding: 6px 14px 6px 0; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--ws-line); }
@@ -88,6 +92,10 @@
 .ws2 .ws2-slip-body { position: relative; border-top: 1px solid var(--ws-line); }
 .ws2 .ws2-slip.is-code .ws2-slip-body { padding-left: 12px; }
 /* more below: the last line fades into the frame */
+.ws2 .ws2-slip.is-math .ws2-slip-body.is-cut { max-height: 176px; overflow: hidden; }
+/* A height, not a max-height: Streamdown shrinks a diagram to fit the nearest max-height above it, and folded the
+   slip should show the top of the diagram at its own size, not all of it shrunk to a strip. */
+.ws2 .ws2-slip.is-diagram .ws2-slip-body.is-cut { height: 176px; overflow: hidden; }
 .ws2 .ws2-slip-body.is-cut { -webkit-mask: linear-gradient(#000 calc(100% - 34px), transparent); mask: linear-gradient(#000 calc(100% - 34px), transparent); }
 .ws2 .ws2-slip.is-open .ws2-slip-body { max-height: min(62vh, 560px); overflow-y: auto; }
 .ws2 .ws2-slip.is-open .ws2-sheet-scroll { overflow-y: visible; }

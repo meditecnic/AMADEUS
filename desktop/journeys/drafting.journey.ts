@@ -195,6 +195,24 @@ test.describe('drafting', () => {
     await expect(page.getByText('「readings.csv」')).toHaveCount(0);
   });
 
+  test('formulas come back set as mathematics, and a flowchart is drawn on the desk', async ({ page, app }) => {
+    await app.enter('drafting');
+    await app.session('图纸样张').click();
+    await expect(page.getByRole('region', { name: /^图纸 01：/ })).toBeVisible();
+    await app.send('把跳变的判据写成公式。');
+    // Folded, the slip shows the first two of three formulas; opened, all of them.
+    const formulas = page.getByRole('region', { name: /^图纸 03：/ });
+    await expect(formulas.getByRole('group', { name: '公式：读数跳变的判据' }).getByRole('math')).toHaveCount(2);
+    await formulas.getByRole('button', { name: '展开图纸 03' }).click();
+    await expect(formulas.getByRole('math')).toHaveCount(3);
+
+    await app.send('再画个流程图。');
+    await page.getByRole('region', { name: /^图纸 04：/ }).getByRole('button', { name: '图纸 04 铺到右侧' }).click();
+    const desk = page.getByRole('complementary', { name: /^图纸 04：/ });
+    await expect(desk.getByLabel('流程图', { exact: true }).locator('svg')).toBeVisible();
+    await expect(desk.getByText('记下时刻和前后读数')).toBeVisible();
+  });
+
   test('narrowed below 1240, the desk gives the stage back and a sheet opens in place instead', async ({ page, app }) => {
     await app.enter('drafting');
     await app.session('图纸样张').click();

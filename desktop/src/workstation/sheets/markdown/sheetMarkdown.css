@@ -1,0 +1,94 @@
+/*
+ * Streamdown's output, set as a drafting sheet. No Tailwind: Streamdown's own utility classes (prefixed `sd:`) do
+ * nothing here, and everything hangs on its data-streamdown hooks. Colours are the sheet palette from sheets.css
+ * (--sheet-kw, --sheet-str, --sheet-num, --sheet-com, --sheet-node …), so SG and β share every rule below.
+ */
+
+.ws2 .ws2-md { color: var(--ws-ink-2); }
+.ws2 .ws2-md > div > * { margin: 0; }
+
+/* ---------- code: the same margin of line numbers as before, now with Shiki's tokens ---------- */
+
+.ws2 .ws2-md {
+  --shiki-foreground: var(--ws-ink-2);
+  --shiki-background: transparent;
+  --shiki-token-keyword: var(--sheet-kw);
+  --shiki-token-string: var(--sheet-str);
+  --shiki-token-string-expression: var(--sheet-str);
+  --shiki-token-constant: var(--sheet-num);
+  --shiki-token-comment: var(--sheet-com);
+  --shiki-token-function: var(--ws-ink);
+  --shiki-token-parameter: var(--ws-ink-2);
+  --shiki-token-punctuation: var(--ws-ink-3);
+  --shiki-token-link: var(--ws-accent);
+}
+.ws2 .ws2-md [data-streamdown='code-block-header'],
+.ws2 .ws2-md [data-streamdown='code-block-actions'] { display: none; }
+.ws2 .ws2-md [data-streamdown='code-block-body'] pre {
+  margin: 0; padding: 10px 0 12px; background: none;
+  font-family: var(--ws-mono); font-size: 12.5px; line-height: 1.62; tab-size: 4;
+}
+.ws2 .ws2-md [data-streamdown='code-block-body'] code { display: block; counter-reset: line; }
+.ws2 .ws2-md [data-streamdown='code-block-body'] code > span {
+  display: block; position: relative; min-height: 1.62em; padding: 0 16px 0 calc(var(--ln, 3ch) + 14px); white-space: pre;
+  counter-increment: line;
+}
+.ws2 .ws2-md [data-streamdown='code-block-body'] code > span::before {
+  content: counter(line); position: absolute; left: 0; width: var(--ln, 3ch); text-align: right;
+  color: var(--ws-ink-3); opacity: .6; user-select: none; font-variant-numeric: tabular-nums;
+}
+.ws2 .ws2-md [data-streamdown='code-block-body'] code span[style] { color: var(--sdm-c, inherit); }
+.ws2 .ws2-md.is-wrap [data-streamdown='code-block-body'] code > span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ws2 .ws2-desk .ws2-md [data-streamdown='code-block-body'] pre { font-size: 13px; }
+
+/* ---------- tables: as the hand-set table was, cells may now carry bold, links and `code` ---------- */
+
+.ws2 .ws2-md-table { border-collapse: collapse; min-width: 100%; font-family: var(--ws-sans); font-size: 12.5px; line-height: 1.5; color: var(--ws-ink-2); }
+.ws2 .ws2-md-table :is(th, td) { padding: 6px 14px 6px 0; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--ws-line); }
+.ws2 .ws2-md-table :is(th, td):first-child { padding-left: 14px; }
+.ws2 .ws2-md-table thead th { padding-top: 8px; font-weight: 400; font-size: 11px; letter-spacing: .12em; color: var(--ws-ink-3); border-bottom-color: var(--sheet-edge); }
+.ws2 .ws2-md-table tbody td:first-child { font-weight: 500; color: var(--ws-ink); }
+.ws2 .ws2-md-table :is(th, td)[style*='right'] { text-align: right; }
+.ws2 .ws2-md-table td[style*='right'] { font-family: var(--ws-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ws2 .ws2-desk .ws2-md-table { font-size: 13px; }
+
+/* ---------- inline marks, wherever they turn up ---------- */
+
+.ws2 .ws2-md [data-streamdown='strong'] { font-weight: 600; color: var(--sheet-kw); }
+.ws2 .ws2-md [data-streamdown='inline-code'] {
+  padding: 0 4px; border: 1px solid var(--sheet-edge); font-family: var(--ws-mono); font-size: .9em; color: var(--sheet-kw);
+}
+.ws2 .ws2-md a[data-streamdown='link'] {
+  color: var(--ws-ink); text-decoration: underline; text-decoration-color: var(--ws-line-2); text-underline-offset: 4px;
+}
+.ws2 .ws2-md a[data-streamdown='link']:is(:hover, :focus-visible) { text-decoration-color: var(--log-pencil, var(--ws-accent)); outline: none; }
+
+/* ---------- formulas: one per display block, a dashed rule between ---------- */
+
+.ws2 .ws2-md.is-math { padding: 6px 14px 4px; }
+.ws2 .ws2-md .katex { color: var(--ws-ink); font-size: 1.12em; }
+.ws2 .ws2-md .katex-display { margin: 0; padding: 12px 0; overflow-x: auto; overflow-y: hidden; }
+.ws2 .ws2-md .katex-display + .katex-display,
+.ws2 .ws2-md p + p .katex-display { border-top: 1px dashed var(--sheet-edge); }
+.ws2 .ws2-md.is-math > div > * + * { border-top: 1px dashed var(--sheet-edge); }
+
+/* ---------- diagrams ---------- */
+
+.ws2 .ws2-md.is-diagram { padding: 12px 14px; }
+.ws2 .ws2-md [data-streamdown='mermaid-block'] { display: grid; justify-items: center; }
+.ws2 .ws2-md [data-streamdown='mermaid-block'] > div:first-child:not([data-streamdown]) { display: none; }
+.ws2 .ws2-md [data-streamdown='mermaid'] { display: grid; justify-items: center; width: 100%; }
+.ws2 .ws2-md [data-streamdown='mermaid'] > div { position: relative; display: flex; flex-direction: column; width: 100%; overflow: hidden; }
+/* the pan/zoom stage Streamdown scales a tall diagram in: centred, as its Tailwind classes would have it */
+.ws2 .ws2-md [data-streamdown='mermaid'] [role='application'] {
+  display: flex; flex: 1 1 auto; width: 100%; height: 100%; align-items: center; justify-content: center; cursor: default;
+}
+.ws2 .ws2-slip-body.is-cut .ws2-md [data-streamdown='mermaid'] [role='application'] { align-items: flex-start; }
+/* Streamdown's "Loading diagram..." is fixed English; the sheet says it in its own words. */
+.ws2 .ws2-md [data-streamdown='mermaid-block'] [class~='sd:animate-spin'] { display: none; }
+.ws2 .ws2-md [data-streamdown='mermaid-block'] [class~='sd:animate-spin'] + span { font-size: 0; }
+.ws2 .ws2-md [data-streamdown='mermaid-block'] [class~='sd:animate-spin'] + span::after {
+  content: '画图中…'; font-family: var(--ws-mono); font-size: 11px; letter-spacing: .14em; color: var(--ws-ink-3);
+}
+.ws2 .ws2-md-diagram-error p { margin: 0 0 6px; font-size: 12px; color: var(--ws-ink-3); }
+.ws2 .ws2-md-diagram-error pre { margin: 0; font-family: var(--ws-mono); font-size: 12px; line-height: 1.6; color: var(--ws-ink-2); white-space: pre-wrap; }

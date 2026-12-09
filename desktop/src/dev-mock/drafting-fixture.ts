@@ -1,5 +1,5 @@
 import { model } from './fixtures';
-import type { CodeSheet, ModelAbilities, SourcesSheet, TableSheet, TurnExtras } from '../workstation/stage2/types';
+import type { CodeSheet, DiagramSheet, MathSheet, ModelAbilities, SourcesSheet, TableSheet, TurnExtras } from '../workstation/stage2/types';
 
 /*
  * The `drafting` scenario ([511]): the v0.2 composer and drafting sheets to touch in the dev-mock. Three models on the
@@ -107,6 +107,30 @@ export function monitorTable(no: number, id = `sheet-${no}`): TableSheet {
     ],
     note: '功耗为同一亮度下的实测；价格是上周的报价。',
   };
+}
+
+const JUMP_TEX = String.raw`\left| x_t - x_{t-1} \right| \ge \varepsilon, \qquad \varepsilon = 10^{-6}
+
+\bar{x}_k = \frac{1}{k}\sum_{i=1}^{k} x_i, \qquad
+\sigma_k = \sqrt{\frac{1}{k-1}\sum_{i=1}^{k}\left(x_i - \bar{x}_k\right)^2}
+
+\text{跳变可信} \iff \left| x_t - \bar{x}_k \right| > 3\,\sigma_k`;
+
+export function mathSheet(no: number, id = `sheet-${no}`): MathSheet {
+  return { kind: 'math', id, no, title: '读数跳变的判据', tex: JUMP_TEX, note: 'k 取跳变前最近 30 个读数。' };
+}
+
+const JUMP_FLOW = `flowchart TD
+  A[按时刻读日志] --> B{和上一行相差 ≥ ε？}
+  B -- 否 --> A
+  B -- 是 --> C[记下时刻和前后读数]
+  C --> D{超出 3σ？}
+  D -- 否 --> E[当作噪声]
+  D -- 是 --> F[对照气温和气压]
+  F --> G[写进读数表]`;
+
+export function flowSheet(no: number, id = `sheet-${no}`): DiagramSheet {
+  return { kind: 'diagram', id, no, title: '跳变排查的流程', syntax: 'mermaid', source: JUMP_FLOW };
 }
 
 export function readingsTable(no: number, name = 'readings.csv', id = `sheet-${no}`): TableSheet {

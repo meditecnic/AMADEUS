@@ -85,6 +85,18 @@ describe('[511] drafting scenario: turns on /ws/chat, extras on /__mock/stage2',
     expect(extras.sheets[0]).toMatchObject({ kind: 'sources' });
   });
 
+  it('answers a request for the formulas with a math sheet, and for a flowchart with a diagram sheet', () => {
+    const chat = open('drafting-sg', 'steins_gate');
+    const asked = chat.say('把跳变的判据写成公式。');
+    const math = chat.turns()[asked.turnId].sheets[0];
+    expect(math).toMatchObject({ kind: 'math', no: 3 });
+    expect(math.kind === 'math' && math.tex).toContain('\\varepsilon');
+    const drawn = chat.say('再画个流程图。');
+    const flow = chat.turns()[drawn.turnId].sheets[0];
+    expect(flow).toMatchObject({ kind: 'diagram', syntax: 'mermaid', no: 4 });
+    expect(flow.kind === 'diagram' && flow.source).toMatch(/^flowchart /);
+  });
+
   it('carries a file attachment beside the turn and answers it with a table', () => {
     const chat = open('drafting-sg', 'steins_gate');
     const turn = chat.say('「readings.csv」', { attachments: [{ kind: 'file', name: 'readings.csv', size: 18_000 }] });

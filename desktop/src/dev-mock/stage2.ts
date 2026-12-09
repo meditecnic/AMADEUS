@@ -1,4 +1,4 @@
-import { codeSheet, draftingAbilities, monitorTable, readingsTable, sourcesSheet } from './drafting-fixture';
+import { codeSheet, draftingAbilities, flowSheet, mathSheet, monitorTable, readingsTable, sourcesSheet } from './drafting-fixture';
 import type { Reply } from './data';
 import type { ComposeRequest, SearchPool, SearchPoolChange, SearchService, SearchServiceId, SentAttachment, Sheet, TurnExtras } from '../workstation/stage2/types';
 import { SEARCH_SERVICE_IDS, routeLookup } from '../workstation/stage2/searchPool';
@@ -33,6 +33,8 @@ const CODE = /代码|脚本|程序|函数|正则|报错|bug|code|python|shell|cr
 const TABLE = /表格|列个表|列表|对比|比较|参数|清单|整理成表/;
 const LOOKUP = /查|搜|最新|最近|新闻|报道|出处|资料|网上|官网/;
 const LONG_THOUGHT = /慢慢想|仔细想|好好想|想清楚|想一想/;
+const MATH = /公式|推导|方程|判据|数学/;
+const DIAGRAM = /流程图|示意图|画个图|画张图|画一下|关系图|时序图/;
 
 /** The pool a fresh drafting session starts with: every state a row can be in, on made-up usage. */
 export function seedSearchPool(now = new Date()): SearchPool {
@@ -115,6 +117,18 @@ export function createStage2Store(seed: Record<string, Record<string, TurnExtras
         s('ファイルは読んだわ。数字だけ表に起こしておいた。', '文件读过了，把数字整理成表了。', 'intellectual', 700),
         s('二十三時半に一度跳ねて、零時半に戻ってる。', '二十三点半跳了一次，零点半又回落了。', 'surprised', 1200),
         s('気温の下がり方とは関係なさそうね。', '看起来和气温下降没有关系。', 'neutral', 1100),
+      ] };
+    } else if (DIAGRAM.test(content)) {
+      sheets = [flowSheet(no)];
+      script = { searchMs: 0, acts: [{ ms: 900 }, { tool: 'draft_sheet', ms: 1400 }], sentences: [
+        s('流れを図にしたわ。', '把流程画成图了。', 'intellectual', 650),
+        s('二段目の判定で、ほとんどの跳ねは落ちるはず。', '大多数跳变到第二道判断就会被筛掉。', 'neutral', 1200),
+      ] };
+    } else if (MATH.test(content)) {
+      sheets = [mathSheet(no)];
+      script = { searchMs: 0, acts: [{ ms: 1100 }, { tool: 'draft_sheet', ms: 1200 }], sentences: [
+        s('判定の式を書いておいたわ。', '把判断用的式子写下来了。', 'intellectual', 650),
+        s('閾値だけだと拾いすぎるから、三シグマで絞るの。', '只靠阈值会拣太多，所以再用三倍标准差筛一遍。', 'neutral', 1300),
       ] };
     } else if (CODE.test(content)) {
       codeTurns += 1;
