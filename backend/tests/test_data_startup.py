@@ -330,3 +330,74 @@ async def test_fresh_init_db_initializes_each_database_once_and_daily_fast_path_
     db.reset_initialization_cache()
     with pytest.raises(RuntimeError, match="embedding model mismatch"):
         await db.init_db()
+
+
+async def test_startup_repairs_missing_index_trigger_and_fts_on_current_v17_db(data_root):
+    """P2-1 regression: daily fast-path must rebuild missing triggers, indexes, and FTS tables."""
+    assert await data_startup.initialize() == (True, False)
+
+    history_path = data_root / "worldlines" / "sg" / "history.sqlite3"
+    memory_path = data_root / "worldlines" / "sg" / "memory.sqlite3"
+    control_path = data_root / "control.sqlite3"
+
+    with closing(sqlite3.connect(history_path)) as conn:
+        conn.execute("DROP TRIGGER messages_touch_conversation")
+        conn.execute("DROP INDEX idx_conversations_one_default")
+        conn.commit()
+    with closing(sqlite3.connect(memory_path)) as conn:
+        conn.execute("DROP TRIGGER episodic_ai")
+        conn.execute("DROP TABLE episodic_fts")
+        conn.commit()
+    with closing(sqlite3.connect(control_path)) as conn:
+        conn.execute("DROP INDEX idx_model_usage_time")
+        conn.commit()
+
+    db.reset_initialization_cache()
+    assert await data_startup.initialize() == (True, True)
+
+    with closing(sqlite3.connect(history_path)) as conn:
+        history_objects = {
+            (row[0], row[1])
+            for row in conn.execute("SELECT type, name FROM sqlite_master")
+        }
+    with closing(sqlite3.connect(memory_path)) as conn:
+        memory_objects = {
+            (row[0], row[1])
+            for row in conn.execute("SELECT type, name FROM sqlite_master")
+        }
+    with closing(sqlite3.connect(control_path)) as conn:
+        control_objects = {
+            (row[0], row[1])
+            for row in conn.execute("SELECT type, name FROM sqlite_master")
+        }
+
+    assert ("trigger", "messages_touch_conversation") in history_objects
+    assert ("index", "idx_conversations_one_default") in history_objects
+    assert ("trigger", "episodic_ai") in memory_objects
+    assert ("table", "episodic_fts") in memory_objects
+    assert ("index", "idx_model_usage_time") in control_objects
+
+
+async def test_startup_fast_path_rebuilds_when_schema_adds_index_or_trigger_without_version_bump(
+    data_root, monkeypatch
+):
+    """P2-1 regression: fast-path object checks derive from schema text, not a hardcoded list."""
+    assert await data_startup.initialize() == (True, False)
+
+    extended_history_schema = (
+        db.HISTORY_SCHEMA
+        + "\nCREATE INDEX IF NOT EXISTS idx_messages_p21_probe ON messages(conversation_id);\n"
+        + "CREATE TRIGGER IF NOT EXISTS messages_p21_probe AFTER INSERT ON messages BEGIN SELECT 1; END;\n"
+    )
+    monkeypatch.setattr(db, "HISTORY_SCHEMA", extended_history_schema)
+    db.reset_initialization_cache()
+    assert await data_startup.initialize() == (True, True)
+
+    history_path = data_root / "worldlines" / "sg" / "history.sqlite3"
+    with closing(sqlite3.connect(history_path)) as conn:
+        history_objects = {
+            (row[0], row[1])
+            for row in conn.execute("SELECT type, name FROM sqlite_master")
+        }
+    assert ("index", "idx_messages_p21_probe") in history_objects
+    assert ("trigger", "messages_p21_probe") in history_objects

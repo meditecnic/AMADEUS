@@ -1296,15 +1296,24 @@ async def _initialize_one(worldline: str, kind: DatabaseKind, schema: str) -> No
     _initialized_paths.add(path)
 
 
-_CREATE_TABLE_RE = re.compile(r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([A-Za-z_][A-Za-z0-9_]*)", re.IGNORECASE)
-_SCHEMA_TABLES_CACHE: dict[str, frozenset[str]] = {}
+_SQL_COMMENT_RE = re.compile(r"--[^\n]*|/\*.*?\*/", re.DOTALL)
+_CREATE_OBJECT_RE = re.compile(
+    r"\bCREATE\s+(?:UNIQUE\s+|VIRTUAL\s+)?(TABLE|INDEX|TRIGGER)\s+(?:IF\s+NOT\s+EXISTS\s+)?"
+    r"(?:\"([^\"]+)\"|`([^`]+)`|([A-Za-z_][A-Za-z0-9_]*))",
+    re.IGNORECASE,
+)
+_SCHEMA_OBJECTS_CACHE: dict[str, frozenset[tuple[str, str]]] = {}
 
 
-def _expected_schema_tables(schema: str) -> frozenset[str]:
-    cached = _SCHEMA_TABLES_CACHE.get(schema)
+def _expected_schema_objects(schema: str) -> frozenset[tuple[str, str]]:
+    cached = _SCHEMA_OBJECTS_CACHE.get(schema)
     if cached is None:
-        cached = frozenset(_CREATE_TABLE_RE.findall(schema))
-        _SCHEMA_TABLES_CACHE[schema] = cached
+        cleaned = _SQL_COMMENT_RE.sub(" ", schema)
+        cached = frozenset(
+            (match.group(1).lower(), (match.group(2) or match.group(3) or match.group(4)).lower())
+            for match in _CREATE_OBJECT_RE.finditer(cleaned)
+        )
+        _SCHEMA_OBJECTS_CACHE[schema] = cached
     return cached
 
 
@@ -1339,16 +1348,18 @@ def _is_current_schema_ready(
     journal = connection.execute("PRAGMA journal_mode").fetchone()
     if not journal or str(journal[0]).lower() != "wal":
         return False
-    existing_tables = {
-        str(row[0])
-        for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    existing_objects = {
+        (str(row[0]).lower(), str(row[1]).lower())
+        for row in connection.execute(
+            "SELECT type, name FROM sqlite_master WHERE type IN ('table', 'index', 'trigger')"
+        )
     }
-    if not _expected_schema_tables(schema).issubset(existing_tables):
+    if not _expected_schema_objects(schema).issubset(existing_objects):
         return False
     if kind == "control":
         return _column_exists(connection, "provider_configurations", "selector_admission")
     if kind == "memory":
-        if "memory_deleted_sources" not in existing_tables:
+        if ("table", "memory_deleted_sources") not in existing_objects:
             return False
         if not _column_exists(connection, "experiences", "is_pinned"):
             return False
@@ -1360,7 +1371,7 @@ def _is_current_schema_ready(
             if not _column_exists(connection, table, column):
                 return False
         if importlib.util.find_spec("sqlite_vec") is not None:
-            if not {"episodic_vec", "core_vec"}.issubset(existing_tables):
+            if not {("table", "episodic_vec"), ("table", "core_vec")}.issubset(existing_objects):
                 return False
     return True
 
