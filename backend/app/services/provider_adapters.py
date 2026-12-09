@@ -99,6 +99,7 @@ def apply_thinking_and_effort(payload: dict[str, Any], effort: str) -> None:
     payload["thinking"] = {"type": "enabled" if enabled else "disabled"}
     if enabled and effort != "enabled":
         payload["reasoning_effort"] = effort
+        payload.pop("temperature", None)
 
 
 def _openai_text_models(rows: list, *, chat_completions: bool = False) -> list[dict[str, Any]]:
@@ -185,8 +186,6 @@ class OpenAICompatibleAdapter(LLMInterface):
             apply_thinking_and_effort(payload, effort)
             if provider.startswith("minimax") and effort == "enabled":
                 payload["thinking"]["type"] = "adaptive"
-            if provider == "deepseek" and effort != "disabled":
-                payload.pop("temperature", None)
         elif provider == "openrouter":
             payload["reasoning"] = {"effort": effort}
         elif provider == "xai":

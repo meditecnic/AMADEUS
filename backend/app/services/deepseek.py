@@ -61,8 +61,6 @@ def build_chat_payload(
     )
     if effort is not None:
         apply_thinking_and_effort(payload, "disabled" if has_tools else effort)
-        if not has_tools and effort != "disabled":
-            payload.pop("temperature", None)
 
     if has_tools:
         payload["tools"] = shape_chat_tools(tools, "deepseek")
