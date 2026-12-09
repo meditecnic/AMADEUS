@@ -1,6 +1,8 @@
 import gzip
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from threading import Event, get_ident
 from unittest.mock import AsyncMock, Mock
 
 import httpx
@@ -105,7 +107,7 @@ def mock_upstream(monkeypatch):
 @pytest.mark.parametrize(("base_url", "model_id", "mode", "default"), [
     ("https://api.moonshot.cn/v1", "kimi-k3", "openai_reasoning_effort", "max"),
     ("https://api.kimi.ai/coding/v1", "k3.1-pro", "openai_reasoning_effort", "high"),
-    ("https://api.kimi.ai/coding/v1", "kimi-k3.1", None, None),
+    ("https://api.kimi.ai/coding/v1", "kimi-k3.1", "openai_reasoning_effort", "max"),
     ("https://api.minimax.cn/v1", "MiniMax-M3", "thinking_and_effort", "enabled"),
     ("https://api.minimax.io/v1", "MiniMax-M4", "openai_reasoning_effort", "max"),
     ("https://api.minimax.io/v1", "MiniMax-M3.1-Flash", "openai_reasoning_effort", "max"),
@@ -151,15 +153,46 @@ def test_custom_connection_metadata_for_discovered_model(app_client, mock_upstre
             assert control["aliases"]["none"] == control["aliases"]["minimal"] == "low"
 
 
-def test_public_catalog_refresh_changes_capabilities_only_on_request(app_client, mock_upstream):
+def catalog_fixture():
+    with gzip.open(config.CHARACTERS_DIR / "models-dev-v2.json.gz", "rb") as stream:
+        catalog = json.load(stream)["providers"]
+    return {key: catalog[key] for key in (
+        "minimax", "minimax-coding-plan", "deepseek", "google", "openai", "zhipuai",
+    )}
+
+
+@pytest.mark.parametrize("failure", ["invalid-root", "connected-effort", "connected-missing-field", "connected-builtin"])
+def test_public_catalog_refresh_changes_capabilities_only_on_request(
+    app_client, mock_upstream, tmp_path, caplog, failure,
+):
     client = app_client
     downloads = []
-    source = config.CHARACTERS_DIR / "models-dev-v2.json.gz"
-    with gzip.open(source, "rb") as stream:
-        catalog = json.load(stream)["providers"]
-    fixture = {key: catalog[key] for key in ("minimax", "deepseek", "google", "openai", "zhipuai")}
-    fixture["minimax"]["models"]["MiniMax-M4"]["capabilities"]["reasoning"]["effort"] = ["low", "high"]
-    published = json.dumps(fixture).encode()
+    fixture = catalog_fixture()
+    model = fixture["minimax"]["models"]["MiniMax-M4"]
+    model["capabilities"]["reasoning"]["effort"] = ["low", "high"]
+    fixture["302ai"] = {"models": {
+        "bad-effort": {
+            **model,
+            "id": "bad-effort",
+            "api": {"chat-completions": {"base_url": "https://api.302.ai/v1"}},
+            "capabilities": {"reasoning": {"effort": ["ultra"]}},
+        },
+        "missing-modalities": {**model, "id": "missing-modalities", "api": {}},
+    }}
+    del fixture["302ai"]["models"]["missing-modalities"]["modalities"]
+    del next(iter(fixture["zhipuai"]["models"].values()))["modalities"]
+    pending = [json.dumps(fixture).encode()]
+    if failure == "invalid-root":
+        pending.append(b'{"error": "incomplete"}')
+    else:
+        if failure == "connected-effort":
+            model["capabilities"]["reasoning"]["effort"] = ["ultra"]
+        elif failure == "connected-missing-field":
+            del model["modalities"]
+            del model["api"]
+        else:
+            del next(iter(fixture["deepseek"]["models"].values()))["modalities"]
+        pending.append(json.dumps(fixture).encode())
 
     def respond(request):
         if request.url.host == "models.dev":
@@ -168,8 +201,7 @@ def test_public_catalog_refresh_changes_capabilities_only_on_request(app_client,
             assert str(request.url) == "https://models.dev/experimental/v2.0/api.json"
             assert not request.content
             assert not {"authorization", "cookie", "referer", "x-amadeus-token"} & request.headers.keys()
-            content = published if len(downloads) == 1 else b'{"error": "incomplete"}'
-            return httpx.Response(200, stream=httpx.ByteStream(content))
+            return httpx.Response(200, stream=httpx.ByteStream(pending.pop(0)))
         assert str(request.url) == "https://api.minimax.io/v1/models"
         assert request.headers["Authorization"] == "Bearer fake"
         return httpx.Response(200, json={"data": [{"id": "MiniMax-M4"}, {"id": "new-chat"}]})
@@ -191,11 +223,93 @@ def test_public_catalog_refresh_changes_capabilities_only_on_request(app_client,
     response = client.post("/api/providers/model-catalog/refresh")
     assert response.status_code == 200
     assert capabilities() == ["low", "high"]
+    assert "Skipped 3 invalid models.dev catalog rows" in caplog.text
+    cache = tmp_path / "models-dev-v2.json.gz"
+    cached = cache.read_bytes()
     failed = client.post("/api/providers/model-catalog/refresh")
     assert failed.status_code == 502
     assert failed.json()["detail"]["code"] == "model_catalog_refresh_failed"
     assert capabilities() == ["low", "high"]
+    assert cache.read_bytes() == cached
     assert len(downloads) == 2
+
+
+def test_catalog_refresh_uses_https_proxy_without_origin_credentials(app_client, monkeypatch):
+    for name in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid:8888")
+    payload = json.dumps(catalog_fixture()).encode()
+
+    initialize_transport = httpx.AsyncHTTPTransport.__init__
+    proxy_hosts = {}
+
+    def initialize(self, **kwargs):
+        initialize_transport(self, **kwargs)
+        if proxy := kwargs.get("proxy"):
+            proxy_hosts[self] = proxy.url.host
+
+    async def respond(self, request):
+        if proxy_hosts.get(self) != "proxy.invalid":
+            return httpx.Response(503)
+        assert request.url.host == "models.dev"
+        assert not {"authorization", "proxy-authorization", "cookie", "referer", "x-amadeus-token"} & request.headers.keys()
+        return httpx.Response(200, stream=httpx.ByteStream(payload))
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "__init__", initialize)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    assert app_client.post("/api/providers/model-catalog/refresh").status_code == 200
+
+
+def test_catalog_refresh_keeps_event_loop_responsive(app_client, mock_upstream, monkeypatch, tmp_path):
+    payload = json.dumps(catalog_fixture()).encode()
+    mock_upstream(lambda request: httpx.Response(200, stream=httpx.ByteStream(payload)))
+    writing = Event()
+    resume = Event()
+    open_gzip = gzip.open
+    cache_reads = []
+
+    def blocked_write(path, mode):
+        if mode == "rb" and path == tmp_path / "models-dev-v2.json.gz":
+            cache_reads.append(path)
+        if mode == "wb":
+            writing.set()
+            assert resume.wait(timeout=10)
+        return open_gzip(path, mode)
+
+    monkeypatch.setattr(gzip, "open", blocked_write)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        refresh = pool.submit(app_client.post, "/api/providers/model-catalog/refresh")
+        try:
+            assert writing.wait(timeout=10)
+            health = pool.submit(app_client.get, "/health")
+            assert health.result(timeout=2).status_code == 200
+        finally:
+            resume.set()
+        assert refresh.result(timeout=10).status_code == 200
+    assert app_client.get("/api/providers").status_code == 200
+    assert not cache_reads
+
+
+def test_startup_reads_catalog_before_serving_requests(request, monkeypatch, tmp_path):
+    cached = tmp_path / "models-dev-v2.json.gz"
+    with gzip.open(cached, "wt", encoding="utf-8") as stream:
+        json.dump({"schema": 2, "verified_at": "2099-01-01T00:00:00+00:00", "providers": catalog_fixture()}, stream)
+
+    reads = []
+    open_gzip = gzip.open
+
+    def record_open(path, mode):
+        if path == cached:
+            reads.append(get_ident())
+        return open_gzip(path, mode)
+
+    monkeypatch.setattr(gzip, "open", record_open)
+    client = request.getfixturevalue("app_client")
+    loop_thread = client.portal.call(get_ident)
+    assert reads and loop_thread not in reads
+    reads.clear()
+    assert client.get("/api/providers").status_code == 200
+    assert not reads
 
 
 @pytest.mark.parametrize("reuse", [False, True])

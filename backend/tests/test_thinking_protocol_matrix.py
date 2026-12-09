@@ -63,15 +63,17 @@ CUSTOM_CASES = [
     (url, model, spec)
     for urls, models, spec in [
         (("https://api.moonshot.cn/v1", "https://api.moonshot.ai/v1"),
-         ("kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"), KIMI),
+         ("kimi-k3", "kimi-k3.1", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"), KIMI),
         # Kimi Code has distinct request IDs and defaults on its own API.
         (("https://api.kimi.com/coding/v1", "https://api.kimi.ai/coding/v1"), ("k3", "k3-256k"), KIMI_CODE_K3),
         (("https://api.kimi.com/coding/v1", "https://api.kimi.ai/coding/v1"),
          ("k3.1-pro", "k3.1-pro-highspeed"), KIMI_CODE_31),
+        (("https://api.kimi.com/coding/v1", "https://api.kimi.ai/coding/v1"),
+         ("kimi-k3", "kimi-k3.1", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"), KIMI),
         (("https://api.z.ai/api/paas/v4", "https://open.bigmodel.cn/api/paas/v4"), ("glm-5.2",), GLM_52),
         (("https://api.z.ai/api/paas/v4", "https://open.bigmodel.cn/api/paas/v4"),
          ("glm-5.3", "glm-5.3-flash", "glm-5.3-flashx"), GLM_53),
-        (("https://api.x.ai/v1",), ("grok-4.7",), GROK),
+        (("https://api.x.ai/v1",), ("grok-4.7", "grok-4.7-fast"), GROK),
         ((OPENAI_URL,), ("gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra"), GPT_REQUIRED),
         ((OPENAI_URL,), ("gpt-5.6-luna", "gpt-6-luna", "gpt-6-sol", "gpt-6.1-terra"), LUNA),
         (("https://api.deepseek.com", "https://api.deepseek.com/v1"), DEEPSEEK_FLASH_MODELS, DEEPSEEK_FLASH),
@@ -420,7 +422,7 @@ async def test_new_builtin_models_send_native_tools(outbound, provider, model, e
 @pytest.mark.parametrize(("url", "model"), [
     *[(url, model)
       for url in ("https://openrouter.ai/api/v1", "http://127.0.0.1:1234/v1")
-      for model in ("kimi-k3.1-pro", "glm-5.3", "grok-4.7")],
+      for model in ("kimi-k3", "kimi-k3.1", "kimi-k3.1-pro", "glm-5.3", "grok-4.7", "grok-4.7-fast")],
     ("https://api.moonshot.cn/v2", "kimi-k3.1-pro"),
     ("https://api.moonshot.cn/v1", "glm-5.3"),
     ("https://api.moonshot.cn.example/v1", "kimi-k3.1-pro"),

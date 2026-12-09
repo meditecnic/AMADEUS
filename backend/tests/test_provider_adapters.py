@@ -135,6 +135,41 @@ async def test_openai_compatible_stream_preserves_canonical_persona_and_tools():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("base_url", "model"), [
+    ("http://127.0.0.1:11434/v1", "qwen3:8b"),
+    ("https://api.siliconflow.cn/v1", "uncataloged-chat"),
+])
+async def test_custom_model_discovery_keeps_tools_without_catalog_metadata(base_url, model):
+    provider_id = "custom:2bf5a98b-0468-4d54-af93-2d8991f1405d"
+    tools = [{"type": "function", "function": {"name": "web_search"}}]
+
+    def handler(request):
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": model}]})
+        payload = json.loads(request.content)
+        assert payload["model"] == model
+        assert payload.get("tools") == tools
+        assert payload.get("tool_choice") == "auto"
+        return httpx.Response(200, text="data: [DONE]\n\n")
+
+    adapter = OpenAICompatibleAdapter(
+        provider_id=provider_id,
+        base_url=base_url,
+        default_model=model,
+        message_builder=deepseek_service.build_persona_messages,
+        transport=httpx.MockTransport(handler),
+    )
+    discovered = await adapter.list_models(api_key="fake")
+    assert [row["id"] for row in discovered] == [model]
+    model_catalog.reconcile(provider_id, [model], discovered, base_url=base_url)
+    async for _ in adapter.get_chat_stream(
+        active_history=[{"role": "user", "content": "hello"}],
+        api_key="fake", tools=tools, tool_choice="auto",
+    ):
+        pass
+
+
+@pytest.mark.asyncio
 async def test_openai_compatible_isolated_stream_bypasses_persona_envelope():
     requests: list[httpx.Request] = []
 

@@ -673,7 +673,11 @@ class ModelCatalog:
                 if model_id in _RESPONSES_TOOLS_ONLY:
                     return False
             return metadata.tools is not False and metadata.text_chat
-        return (provider_id, model_id) in self._models or model_id not in self._discovered.get(provider_id, ())
+        return (
+            provider_id not in _BUILTIN_DISCOVERY_PROVIDERS
+            or (provider_id, model_id) in self._models
+            or model_id not in self._discovered.get(provider_id, ())
+        )
 
     def control_for(
         self, provider_id: str, model_id: str, base_url: str | None = None

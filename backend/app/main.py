@@ -82,6 +82,8 @@ async def lifespan(app: FastAPI):
     from app.services.voice_cache import cleanup_orphan_voice_cache
     await cleanup_orphan_voice_cache()
     from app.services.provider_runtime import restore_custom_provider_configuration
+    from app.services.public_model_catalog import current_catalog
+    await asyncio.to_thread(current_catalog)
     await restore_custom_provider_configuration()
     soul_engine.load_profiles()
     await asyncio.to_thread(diagnostic_runtime.start)

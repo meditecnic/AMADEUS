@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from contextlib import aclosing
 from dataclasses import replace
 from typing import Any
@@ -805,8 +806,21 @@ async def _discover_models(provider_id: str, *, refresh: bool, allow_stale: bool
 
 @router.post("/model-catalog/refresh")
 async def refresh_public_model_catalog():
+    definitions = provider_registry.list_definitions()
+    active_providers = {
+        item.id for item in definitions
+        if not item.base_url_configurable and _credential_configured(item.id)
+    }
+    active_endpoints = {
+        str(row["base_url"]) for row in await list_provider_configurations(enabled_only=True)
+    }
+    if any(item.id == "custom" for item in definitions) and (
+        _credential_configured("custom") or provider_model_cache.peek("custom") is not None
+        or os.getenv("AMADEUS_CUSTOM_PROVIDER_BASE_URL")
+    ):
+        active_endpoints.add(str(_definition("custom").adapter.base_url))
     try:
-        catalog = await refresh_catalog()
+        catalog = await refresh_catalog(active_providers, active_endpoints)
     except (httpx.HTTPError, TimeoutError, OSError, ValueError, KeyError, TypeError, AttributeError):
         raise HTTPException(502, detail={"code": "model_catalog_refresh_failed"}) from None
     return {"catalog_version": catalog.version, "catalog_verified_at": catalog.verified_at}

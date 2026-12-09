@@ -1236,7 +1236,7 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     from app.routers import providers
     from app.services.public_model_catalog import current_catalog
 
-    async def refresh_catalog():
+    async def refresh_catalog(active_providers, active_endpoints):
         return current_catalog()
 
     monkeypatch.setattr(providers, "refresh_catalog", refresh_catalog)
