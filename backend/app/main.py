@@ -102,18 +102,12 @@ async def lifespan(app: FastAPI):
     print("[MemoryV11] worker started")
     print("--------------------------------------------------")
 
-    async def _warm_tts_sidecar() -> None:
-        try:
-            sidecar_state = await sidecar_supervisor.ensure_available()
-            discovered_url = getattr(sidecar_state, "url", None)
-            if isinstance(discovered_url, str) and discovered_url:
-                tts_manager.sovits_url = discovered_url
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logging.getLogger(__name__).debug("Background TTS sidecar probe failed", exc_info=True)
+    def _apply_discovered_sidecar_url(sidecar_state: object) -> None:
+        discovered_url = getattr(sidecar_state, "url", None)
+        if isinstance(discovered_url, str) and discovered_url:
+            tts_manager.sovits_url = discovered_url
 
-    sidecar_warmup = asyncio.create_task(_warm_tts_sidecar())
+    sidecar_warmup = sidecar_supervisor.start_background_warmup(on_ready=_apply_discovered_sidecar_url)
     diagnostics_stop = asyncio.Event()
     diagnostics_sweep = asyncio.create_task(_diagnostics_sweep_loop(diagnostics_stop))
     weekly_backup_stop = threading.Event()

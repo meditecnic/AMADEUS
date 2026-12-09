@@ -384,11 +384,71 @@ def test_lifespan_does_not_block_on_slow_sidecar_probe_and_cancels_on_shutdown(m
 
 
 @pytest.mark.asyncio
-async def test_first_tts_call_resolves_deferred_sidecar_url(monkeypatch):
-    from app.services import tts_sidecar
-    from app.services.tts_queue import TTSQueueManager
+async def test_tts_and_replay_do_not_spawn_sidecar_after_health_resets_not_probed(
+    monkeypatch, tmp_path
+):
+    """P2-2 regression: after health() resets state to not_probed, neither TTS nor replay spawns a sidecar."""
+    from app import db, models
+    from app.services import tts_queue, voice_cache
+    from app.services.conversations import conversation_service
 
-    manager = TTSQueueManager()
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
+    monkeypatch.setenv("SOVITS_SIDECAR_COMMAND", "python fake_sidecar.py --port {port}")
+    db.reset_initialization_cache()
+    await db.init_db()
+
+    compatible_ports: set[int] = set()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/openapi.json" and request.url.port in compatible_ports:
+            return _openapi_ok()
+        raise httpx.ConnectError("down", request=request)
+
+    _install_http(monkeypatch, handler)
+    supervisor = SidecarSupervisor()
+    process = MagicMock(returncode=None)
+    process.wait = AsyncMock()
+    process.terminate.side_effect = lambda: setattr(process, "returncode", -15)
+
+    async def launch(*args, **kwargs):
+        compatible_ports.add(int(args[-1]))
+        return process
+
+    spawn = AsyncMock(side_effect=launch)
+    monkeypatch.setattr("app.services.tts_sidecar.asyncio.create_subprocess_exec", spawn)
+    monkeypatch.setattr("app.services.tts_sidecar.asyncio.sleep", AsyncMock())
+    monkeypatch.setattr(tts_sidecar, "sidecar_supervisor", supervisor)
+
+    # 1. Initial health() launches the sidecar once and marks it ready.
+    first = await supervisor.health()
+    assert first["ok"] is True
+    assert spawn.await_count == 1
+
+    # 2. Sidecar stops; health() detects it and resets state to not_probed before reprobing.
+    compatible_ports.clear()
+    reprobe_reached = asyncio.Event()
+    real_ensure = supervisor.ensure_available
+
+    never_set = asyncio.Event()
+
+    async def pause_on_reprobe():
+        reprobe_reached.set()
+        await never_set.wait()
+        return await real_ensure()
+
+    monkeypatch.setattr(supervisor, "ensure_available", pause_on_reprobe)
+    health_task = asyncio.create_task(supervisor.health())
+    await reprobe_reached.wait()
+    health_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await health_task
+    monkeypatch.setattr(supervisor, "ensure_available", real_ensure)
+    assert supervisor.state.status == "not_probed"
+    assert spawn.await_count == 1
+
+    # 3. With state == not_probed and no active startup warmup, TTS and replay must NOT spawn a sidecar.
+    manager = tts_queue.TTSQueueManager()
     manager.sovits_url = "http://127.0.0.1:9880"
     manager.emotion_ref_map = {"neutral": {"ref_audio_path": "ref.wav", "prompt_text": "test"}}
     posted_urls: list[str] = []
@@ -400,16 +460,135 @@ async def test_first_tts_call_resolves_deferred_sidecar_url(monkeypatch):
             posted_urls.append(url)
             return httpx.Response(200, content=b"RIFF\x00\x00\x00\x00WAVE")
 
+        async def aclose(self):
+            self.is_closed = True
+
     manager.client = FakeClient()
-    monkeypatch.setattr(tts_sidecar.sidecar_supervisor, "state", SidecarState("not_probed"))
+    monkeypatch.setattr(tts_queue, "tts_manager", manager)
 
-    async def discover():
-        discovered = SidecarState("ready", "http://127.0.0.1:9881", True, None)
-        tts_sidecar.sidecar_supervisor.state = discovered
-        return discovered
-
-    monkeypatch.setattr(tts_sidecar.sidecar_supervisor, "ensure_available", discover)
     audio = await manager.synthesize_async("こんにちは。", "neutral")
     assert audio.startswith(b"RIFF")
-    assert posted_urls == ["http://127.0.0.1:9881/tts"]
-    assert manager.sovits_url == "http://127.0.0.1:9881"
+    assert posted_urls == ["http://127.0.0.1:9880/tts"]
+    assert spawn.await_count == 1
+
+    conv = await conversation_service.get_or_create_default("p22-owner", "steins_gate")
+    cid = conv["id"]
+    mid = int(
+        await models.save_message(
+            "p22-owner",
+            "assistant",
+            "[emotion:neutral] こんにちは。",
+            worldline="steins_gate",
+            conversation_id=cid,
+        )
+    )
+    assert supervisor.state.status == "not_probed"
+    replayed = await voice_cache.replay_message_audio(
+        worldline="steins_gate",
+        session_id="p22-owner",
+        conversation_id=cid,
+        message_id=mid,
+    )
+    assert replayed["cached"] is False
+    assert supervisor.state.status == "not_probed"
+    assert posted_urls == ["http://127.0.0.1:9880/tts", "http://127.0.0.1:9880/tts"]
+    assert spawn.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_cancelling_waiting_tts_during_lifespan_warmup_keeps_warmup_alive_and_spawns_once(
+    monkeypatch, tmp_path
+):
+    """P2-2 regression: cancelling a TTS caller waiting on startup warmup must not cancel warmup or double-spawn."""
+    import app.main as main
+    from app import db
+    from app.services import tts_queue
+
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
+    monkeypatch.setenv("SOVITS_SIDECAR_COMMAND", "python fake_sidecar.py --port {port}")
+    db.reset_initialization_cache()
+
+    real_sleep = asyncio.sleep
+    compatible_ports: set[int] = set()
+    occupied_ports: set[int] = {9880}
+    spawn_started = asyncio.Event()
+    allow_ready = asyncio.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        port = request.url.port
+        if request.url.path == "/openapi.json":
+            if port in compatible_ports:
+                return _openapi_ok()
+            raise httpx.ConnectError("not ready", request=request)
+        if port in occupied_ports:
+            return httpx.Response(200, text="other service")
+        raise httpx.ConnectError("unused", request=request)
+
+    _install_http(monkeypatch, handler)
+    supervisor = SidecarSupervisor()
+    process = MagicMock(returncode=None)
+    process.wait = AsyncMock()
+    process.terminate.side_effect = lambda: setattr(process, "returncode", -15)
+
+    async def launch(*args, **kwargs):
+        port = int(args[-1])
+        spawn_started.set()
+
+        async def _mark_ready():
+            await allow_ready.wait()
+            compatible_ports.add(port)
+
+        asyncio.create_task(_mark_ready())
+        return process
+
+    async def fast_sleep(_delay):
+        await real_sleep(0.01)
+
+    spawn = AsyncMock(side_effect=launch)
+    monkeypatch.setattr("app.services.tts_sidecar.asyncio.create_subprocess_exec", spawn)
+    monkeypatch.setattr("app.services.tts_sidecar.asyncio.sleep", fast_sleep)
+    monkeypatch.setattr(tts_sidecar, "sidecar_supervisor", supervisor)
+    monkeypatch.setattr(main, "sidecar_supervisor", supervisor)
+
+    manager = tts_queue.TTSQueueManager()
+    manager.sovits_url = "http://127.0.0.1:9880"
+    manager.emotion_ref_map = {"neutral": {"ref_audio_path": "ref.wav", "prompt_text": "test"}}
+    posted_urls: list[str] = []
+
+    class FakeClient:
+        is_closed = False
+
+        async def post(self, url, json=None):
+            posted_urls.append(url)
+            return httpx.Response(200, content=b"RIFF\x00\x00\x00\x00WAVE")
+
+        async def aclose(self):
+            self.is_closed = True
+
+    manager.client = FakeClient()
+    monkeypatch.setattr(tts_queue, "tts_manager", manager)
+    monkeypatch.setattr(main, "tts_manager", manager)
+
+    async with main.lifespan(main.app):
+        await asyncio.wait_for(spawn_started.wait(), timeout=2.0)
+        assert spawn.await_count == 1
+        assert supervisor.state.status == "not_probed"
+
+        # A TTS call arrives mid-warmup and is cancelled by a user interrupt.
+        interrupted_tts = asyncio.create_task(manager.synthesize_async("こんにちは。", "neutral"))
+        await real_sleep(0.03)
+        assert not interrupted_tts.done()
+        interrupted_tts.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await interrupted_tts
+
+        # Shared warmup must still complete uninterrupted and reach port 9881 with spawn count == 1.
+        allow_ready.set()
+        audio = await asyncio.wait_for(manager.synthesize_async("こんにちは。", "neutral"), timeout=2.0)
+        assert audio.startswith(b"RIFF")
+        assert supervisor.state.status == "ready"
+        assert supervisor.state.url == "http://127.0.0.1:9881"
+        assert manager.sovits_url == "http://127.0.0.1:9881"
+        assert posted_urls == ["http://127.0.0.1:9881/tts"]
+        assert spawn.await_count == 1

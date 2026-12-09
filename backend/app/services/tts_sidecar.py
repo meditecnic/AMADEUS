@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import shlex
+from collections.abc import Callable
 from dataclasses import dataclass
 from time import monotonic
 
@@ -26,6 +28,7 @@ class SidecarSupervisor:
         self._weights_ready_url: str | None = None
         self._availability_lock = asyncio.Lock()
         self._last_start_failure: float | None = None
+        self._warmup_task: asyncio.Task[SidecarState] | None = None
 
     @staticmethod
     def _command_args(command: str, port: int) -> list[str]:
@@ -67,6 +70,53 @@ class SidecarSupervisor:
             return False
         self._weights_ready_url = url
         return True
+
+    def start_background_warmup(
+        self,
+        on_ready: Callable[[SidecarState], None] | None = None,
+    ) -> asyncio.Task[SidecarState]:
+        """Start or reuse the shared startup sidecar warmup task."""
+        existing = self._warmup_task
+        if (
+            existing is not None
+            and not existing.done()
+            and existing.get_loop() is asyncio.get_running_loop()
+        ):
+            return existing
+
+        async def _run() -> SidecarState:
+            try:
+                state = await self.ensure_available()
+                if on_ready is not None:
+                    on_ready(state)
+                return state
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logging.getLogger(__name__).debug("Background TTS sidecar probe failed", exc_info=True)
+                return self.state
+            finally:
+                if self._warmup_task is task:
+                    self._warmup_task = None
+
+        task = asyncio.create_task(_run())
+        self._warmup_task = task
+        return task
+
+    async def wait_for_warmup(self) -> SidecarState:
+        """Await an in-flight startup warmup without starting a new probe.
+
+        Uses ``asyncio.shield`` so cancelling a TTS caller does not cancel the
+        shared warmup task.
+        """
+        task = self._warmup_task
+        if (
+            task is not None
+            and not task.done()
+            and task.get_loop() is asyncio.get_running_loop()
+        ):
+            await asyncio.shield(task)
+        return self.state
 
     async def ensure_available(self) -> SidecarState:
         async with self._availability_lock:

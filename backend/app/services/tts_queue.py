@@ -295,18 +295,15 @@ class TTSQueueManager:
             await self.client.aclose()
 
     async def _ensure_sidecar_url(self, sovits_url: str | None) -> str | None:
-        """Ensure deferred sidecar discovery has completed before the first TTS call."""
+        """Wait for an in-flight startup warmup without starting a new sidecar probe."""
         if sovits_url:
             return sovits_url
         from app.services.tts_sidecar import sidecar_supervisor
 
-        if sidecar_supervisor.state.status == "not_probed":
-            state = await sidecar_supervisor.ensure_available()
-            discovered_url = getattr(state, "url", None)
-            if isinstance(discovered_url, str) and discovered_url:
-                self.sovits_url = discovered_url
-        elif isinstance(sidecar_supervisor.state.url, str) and sidecar_supervisor.state.url:
-            self.sovits_url = sidecar_supervisor.state.url
+        state = await sidecar_supervisor.wait_for_warmup()
+        discovered_url = getattr(state, "url", None)
+        if isinstance(discovered_url, str) and discovered_url:
+            self.sovits_url = discovered_url
         return self.sovits_url
 
     async def _async_tts_call(
