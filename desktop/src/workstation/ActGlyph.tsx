@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useReducedMotion } from '../design-system/useReducedMotion';
 import './actGlyph.css';
 
@@ -48,12 +48,18 @@ export function actOf(tool: string | null | undefined, thinking: boolean): Act |
 const SIZE = 24;
 const R = 10;
 
-type Paint = (c: CanvasRenderingContext2D, t: number) => void;
+/** `t`: seconds this act has run; `age`: seconds she has been at work on this reply, which deepens the thinking. */
+type Paint = (c: CanvasRenderingContext2D, t: number, age: number) => void;
+
+const ramp = (a: number, b: number, u: number) => { const k = Math.min(1, Math.max(0, (u - a) / (b - a))); return k * k * (3 - 2 * k); };
+/** The longer she thinks, the more the globe does: a second orbit, then links between them, then a third and a halo. */
+const depthOf = (age: number) => [ramp(3, 5, age), ramp(8, 11, age), ramp(16, 20, age)] as const;
+const sparkHash = (a: number, b: number) => { const v = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return v - Math.floor(v); };
 
 function chalk(act: Act): Paint {
   const ink = (a: number) => `rgba(236,235,231,${Math.max(0, Math.min(1, a)).toFixed(3)})`;
   const cyan = (a: number) => `rgba(143,220,255,${Math.max(0, Math.min(1, a)).toFixed(3)})`;
-  return (c, t) => {
+  return (c, t, age) => {
     c.lineWidth = 1;
     c.lineCap = 'round';
     const rim = () => { c.strokeStyle = ink(0.42); c.beginPath(); c.arc(0, 0, R, 0, Math.PI * 2); c.stroke(); };
@@ -73,14 +79,59 @@ function chalk(act: Act): Paint {
     };
     const lats = [-0.95, -0.5, 0, 0.5, 0.95];
     if (act === 'thinking') {
+      const [d1, d2, d3] = depthOf(age);
+      if (d3 > 0) {
+        // deep: a dashed halo turns outside the rim
+        c.save();
+        c.setLineDash([1.5, 2.5]); c.lineDashOffset = -t * 6;
+        c.strokeStyle = cyan(0.4 * d3 * (0.75 + 0.25 * Math.sin(t * 2.4)));
+        c.beginPath(); c.arc(0, 0, R + 1.6, 0, Math.PI * 2); c.stroke();
+        c.restore();
+      }
       rim();
-      meridians(t * 0.7, () => 0.7);
-      lats.forEach((lat) => parallel(lat, -1, 1, 0.18));
-      const a = t * 2.1;
-      const x = Math.cos(a) * R * 0.98;
-      const front = Math.sin(a) > 0;
-      c.fillStyle = front ? cyan(1) : ink(0.3);
-      c.beginPath(); c.arc(x, 0, front ? 1.7 : 1.1, 0, Math.PI * 2); c.fill();
+      meridians(t * (0.7 + 0.5 * d1), () => 0.7);
+      if (d2 > 0) meridians(t * (0.7 + 0.5 * d1) + Math.PI / 12, () => 0.45 * d2);
+      lats.forEach((lat) => parallel(lat, -1, 1, 0.18 + 0.17 * d2));
+      // satellites: one from the start, a tilted second, then a third the other way
+      const orbits = [
+        { speed: 2.1, tilt: 0, phase: 0, on: 1, color: cyan },
+        { speed: -1.6, tilt: 1.05, phase: 1.9, on: d1, color: ink },
+        { speed: 1.3, tilt: -0.9, phase: 4.1, on: d3, color: cyan },
+      ];
+      const at = orbits.map((o) => {
+        const a = t * o.speed + o.phase;
+        const ox = Math.cos(a) * R * 0.98;
+        const oy = Math.sin(a) * R * 0.3;
+        return { x: ox * Math.cos(o.tilt) - oy * Math.sin(o.tilt), y: ox * Math.sin(o.tilt) + oy * Math.cos(o.tilt), front: Math.sin(a) > 0, o };
+      });
+      if (d2 > 0) {
+        // links between the satellites: the ideas meeting (faint while one of them is round the back)
+        for (let i = 0; i < at.length; i += 1) {
+          for (let j = i + 1; j < at.length; j += 1) {
+            const on = Math.min(at[i].o.on, at[j].o.on);
+            if (on <= 0.05) continue;
+            c.strokeStyle = cyan((at[i].front && at[j].front ? 0.75 : 0.3) * d2 * on);
+            c.beginPath(); c.moveTo(at[i].x, at[i].y); c.lineTo(at[j].x, at[j].y); c.stroke();
+          }
+        }
+      }
+      at.forEach(({ x, y, front, o }) => {
+        if (o.on <= 0.02) return;
+        c.globalAlpha = o.on;
+        c.fillStyle = front ? o.color(1) : ink(0.3);
+        c.beginPath(); c.arc(x, y, front ? 1.6 : 1, 0, Math.PI * 2); c.fill();
+      });
+      c.globalAlpha = 1;
+      if (d3 > 0) {
+        // now and then a crossing of the grid lights up
+        const k = Math.floor(t * 5);
+        if (sparkHash(k, 3) < 0.45 * d3) {
+          const lat = lats[Math.floor(sparkHash(k, 7) * lats.length)];
+          const lon = (sparkHash(k, 11) - 0.5) * 2 * Math.cos(lat) * R * 0.9;
+          c.fillStyle = cyan(1 - ((t * 5) % 1));
+          c.beginPath(); c.arc(lon, Math.sin(lat) * R, 1.1, 0, Math.PI * 2); c.fill();
+        }
+      }
     } else if (act === 'searching') {
       rim();
       const sweep = Math.sin(t * 2.2);
@@ -138,7 +189,11 @@ function chalk(act: Act): Paint {
 function matrix(act: Act): Paint {
   const N = 9;
   const cell = (2 * R) / N;
-  return (c, t) => {
+  return (c, t, age) => {
+    const [deep1, deep2, deep3] = depthOf(age);
+    const breath = 1 - 0.18 * deep3 * (0.5 + 0.5 * Math.sin(t * 2.2));
+    const chase = (t * 1.4) % 1;
+    const spark = Math.floor(t * 8);
     for (let i = 0; i < N; i += 1) {
       for (let j = 0; j < N; j += 1) {
         const x = ((i + 0.5) / N) * 2 - 1;
@@ -149,9 +204,22 @@ function matrix(act: Act): Paint {
         const d = Math.sqrt(d2);
         let v: number;
         if (act === 'thinking') {
-          const rot = t * 0.9;
+          const rot = t * (0.9 + 0.5 * deep1);
           v = 0.5 + 0.5 * Math.sin(4 * (x * Math.cos(rot) + z * Math.sin(rot)) + y * 1.5);
           v = v * v;
+          if (deep1 > 0) {
+            // a second wave across the first: the stripes start to interfere
+            const rot2 = -t * 0.7 + 1.3;
+            const w = 0.5 + 0.5 * Math.sin(5 * (y * Math.cos(rot2) + z * Math.sin(rot2)) - x * 1.2);
+            v = Math.max(v, w * w * 0.8 * deep1);
+          }
+          if (deep2 > 0 && sparkHash(spark, i * N + j) < 0.07 * deep2) v = 1;
+          if (deep3 > 0 && d > 0.72) {
+            const ang = (Math.atan2(y, x) / (Math.PI * 2) + 1) % 1;
+            const gap = Math.min(Math.abs(ang - chase), 1 - Math.abs(ang - chase));
+            v = Math.max(v, (gap < 0.12 ? 1 - gap / 0.12 : 0) * deep3);
+          }
+          v *= breath;
         } else if (act === 'searching') {
           const sweep = Math.sin(t * 2.4) * 1.1;
           v = Math.exp(-((x - sweep) ** 2) * 14) + 0.12;
@@ -179,7 +247,7 @@ function matrix(act: Act): Paint {
 }
 
 /** The globe alone; the words beside it are the caller's (ActStatus). */
-export function ActGlyph({ act, worldline }: { act: Act; worldline: 'steins_gate' | 'beta' }) {
+export function ActGlyph({ act, worldline, since }: { act: Act; worldline: 'steins_gate' | 'beta'; since?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const reduced = useReducedMotion();
   useEffect(() => {
@@ -194,24 +262,27 @@ export function ActGlyph({ act, worldline }: { act: Act; worldline: 'steins_gate
     const paint = worldline === 'beta' ? matrix(act) : chalk(act);
     let raf = 0;
     const start = performance.now();
+    const from = since ?? start;
     const frame = (now: number) => {
       ctx.setTransform(dpr, 0, 0, dpr, (SIZE / 2) * dpr, (SIZE / 2) * dpr);
       ctx.clearRect(-SIZE / 2, -SIZE / 2, SIZE, SIZE);
-      paint(ctx, reduced ? 0.6 : (now - start) / 1000);
+      paint(ctx, reduced ? 0.6 : (now - start) / 1000, (now - from) / 1000);
       if (!reduced) raf = requestAnimationFrame(frame);
     };
     frame(start);
     return () => cancelAnimationFrame(raf);
-  }, [act, worldline, reduced]);
+  }, [act, worldline, reduced, since]);
   return <canvas ref={ref} key={act} className="ws2-act-glyph" width={SIZE} height={SIZE} aria-hidden="true" />;
 }
 
 /** The act under way: the globe and its word in English, read out in Chinese. */
 export function ActStatus({ act, worldline, testId }: { act: Act; worldline: 'steins_gate' | 'beta'; testId?: string }) {
   const words = ACT_WORDS[act];
+  // From the moment she set to work on this reply: what the thinking deepens with, across her other acts.
+  const [since] = useState(() => performance.now());
   return (
     <>
-      <ActGlyph act={act} worldline={worldline} />
+      <ActGlyph act={act} worldline={worldline} since={since} />
       <span className="ws2-thinking-label ws2-act-label" data-testid={testId} data-act={act}>
         <span className="en" key={act} aria-hidden="true">{words.en}</span>
         <span className="ws2-vh">{words.zh}</span>

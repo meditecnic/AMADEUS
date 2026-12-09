@@ -29,6 +29,7 @@ const s = (ja: string, zh: string, emotion: string, delayMs: number): Sentence =
 const CODE = /代码|脚本|程序|函数|正则|报错|bug|code|python|shell|crontab|定时|写个|写一个/i;
 const TABLE = /表格|列个表|列表|对比|比较|参数|清单|整理成表/;
 const LOOKUP = /查|搜|最新|最近|新闻|报道|出处|资料|网上|官网/;
+const LONG_THOUGHT = /慢慢想|仔细想|好好想|想清楚|想一想/;
 
 export function createStage2Store(seed: Record<string, Record<string, TurnExtras>> = {}) {
   let pending: ComposeRequest | null = null;
@@ -94,6 +95,12 @@ export function createStage2Store(seed: Record<string, Record<string, TurnExtras
         s('比較表にまとめたわ。', '整理成对比表了。', 'intellectual', 650),
         s('消費電力は実測、価格は先週の見積もりよ。', '功耗是实测的，价格是上周的报价。', 'neutral', 1100),
         s('結論だけ言うなら、B で十分。', '只说结论的话，B 就够了。', 'happy', 1100),
+      ] };
+    } else if (LONG_THOUGHT.test(content)) {
+      // A long think, so the thinking can be watched deepening (ActGlyph.tsx).
+      script = { searchMs: 0, acts: [{ ms: 24_000 }], sentences: [
+        s('……待たせたわね。考え直したら、前提が一つ違ってた。', '……久等了。重新想了一遍，有一个前提不对。', 'intellectual', 700),
+        s('順番に話すわ。', '我按顺序说。', 'neutral', 900),
       ] };
     } else if (image) {
       script = { searchMs: 0, sentences: [
