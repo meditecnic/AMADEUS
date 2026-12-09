@@ -565,6 +565,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           || (typeof frame.provider_id === 'string' && frame.provider_id.trim() ? frame.provider_id.trim() : 'deepseek');
         selectedModel = existingConv?.model_id
           || (typeof frame.model === 'string' && frame.model.trim() ? frame.model.trim() : model.id);
+        // [511] The drafting scenario's mock connection only knows its own three models: a placeholder the page
+        // starts with (a real DeepSeek knows it) would leave the composer without the model's thinking steps.
+        if (scenario.stage2 && selectedProviderId === 'deepseek' && scenario.models
+          && !scenario.models.some((row) => row.id === selectedModel)) selectedModel = model.id;
         selectedReasoningEffort = normalizeReasoningEffort(
           selectedProviderId,
           selectedModel,

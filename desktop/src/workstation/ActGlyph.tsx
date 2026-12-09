@@ -9,14 +9,16 @@ import './actGlyph.css';
  *
  * - SG draws a chalk globe on the slate — meridians and parallels — and acts on its lines: it turns while thinking,
  *   a lens sweeps it while searching, its parallels are read off line by line, rings draw in to its centre while
- *   recalling, a pen writes across it, two points weigh each other until one holds.
+ *   recalling, a pen writes across it.
  * - β lights the same globe as an amber dot matrix and plays each act as a field over its cells.
  *
- * Tool names from the backend are free strings (contract: ws_status_frame.tool): only the known ones are mapped, and
- * an unknown tool reads as thinking — a raw tool name is never shown (Q14).
+ * Every act stands for something she is really doing (U 12-09: no state without a signal behind it). Tool names from
+ * the backend are free strings (contract: ws_status_frame.tool); today it sends web_search and recall_memory, and Stage
+ * 2 adds web_fetch and draft_sheet. Only the known ones are mapped; an unknown tool reads as thinking, and a raw tool
+ * name is never shown (Q14).
  */
 
-export type Act = 'thinking' | 'searching' | 'reading' | 'recalling' | 'writing' | 'deciding';
+export type Act = 'thinking' | 'searching' | 'reading' | 'recalling' | 'writing';
 
 export const ACT_WORDS: Record<Act, { en: string; zh: string }> = {
   thinking: { en: 'Thinking', zh: '思考中' },
@@ -24,15 +26,13 @@ export const ACT_WORDS: Record<Act, { en: string; zh: string }> = {
   reading: { en: 'Reading', zh: '正在阅读' },
   recalling: { en: 'Recalling', zh: '正在回想' },
   writing: { en: 'Writing', zh: '正在起草' },
-  deciding: { en: 'Deciding', zh: '正在斟酌' },
 };
 
 const TOOLS: Record<string, Act> = {
-  web_search: 'searching', search: 'searching',
-  web_fetch: 'reading', fetch: 'reading', read_url: 'reading', read_file: 'reading',
-  memory_search: 'recalling', recall: 'recalling',
-  draft_sheet: 'writing', write_sheet: 'writing',
-  decide: 'deciding', plan: 'deciding',
+  web_search: 'searching',
+  web_fetch: 'reading',
+  recall_memory: 'recalling',
+  draft_sheet: 'writing',
 };
 
 /** The act a known tool stands for; null for none or an unknown one. */
@@ -113,7 +113,7 @@ function chalk(act: Act): Paint {
         c.beginPath(); c.arc(0, 0, Math.max(0.4, r), 0, Math.PI * 2); c.stroke();
       }
       c.fillStyle = cyan(0.6 + 0.4 * Math.sin(t * 5)); c.beginPath(); c.arc(0, 0, 1.2, 0, Math.PI * 2); c.fill();
-    } else if (act === 'writing') {
+    } else {
       rim();
       lats.forEach((lat) => parallel(lat, -1, 1, 0.12));
       const span = 1.6;
@@ -131,21 +131,6 @@ function chalk(act: Act): Paint {
       const u = head;
       c.fillStyle = cyan(1);
       c.beginPath(); c.arc(-R * 0.8 + u * R * 1.6, Math.sin(u * Math.PI * 5) * R * 0.28 + Math.sin(u * 11) * 0.8, 1.5, 0, Math.PI * 2); c.fill();
-    } else {
-      rim();
-      meridians(0, () => 0.2);
-      const cycle = t % 2.4;
-      const locked = cycle > 1.8;
-      const flip = Math.floor(t * (3 + cycle * 3)) % 2 === 0;
-      [-1, 1].forEach((side) => {
-        const on = locked ? side === 1 : (side === 1) === flip;
-        c.fillStyle = on ? cyan(1) : ink(0.3);
-        c.beginPath(); c.arc(side * R * 0.45, 0, on ? 2 : 1.4, 0, Math.PI * 2); c.fill();
-      });
-      if (locked) {
-        const k = (cycle - 1.8) / 0.6;
-        c.strokeStyle = cyan(1 - k); c.beginPath(); c.arc(R * 0.45, 0, 2 + k * 5, 0, Math.PI * 2); c.stroke();
-      }
     }
   };
 }
@@ -176,18 +161,12 @@ function matrix(act: Act): Paint {
         } else if (act === 'recalling') {
           const ring = 1 - ((t * 0.7) % 1);
           v = Math.exp(-((d - ring) ** 2) * 36) + (d < 0.2 ? 0.6 + 0.4 * Math.sin(t * 6) : 0.06);
-        } else if (act === 'writing') {
+        } else {
           const order = j % 2 === 0 ? i : N - 1 - i;
           const k = j * N + order;
           const head = (t * 22) % (N * N + 12);
           const age = head - k;
           v = age >= 0 && age < 14 ? 1 - age / 14 : 0.06;
-        } else {
-          const cycle = t % 2.4;
-          const flip = Math.floor(t * (3 + cycle * 3)) % 2 === 0;
-          const side = x < -0.08 ? -1 : x > 0.08 ? 1 : 0;
-          const on = cycle > 1.8 ? side === 1 : side !== 0 && (side === 1) === flip;
-          v = on ? 0.95 : 0.1;
         }
         const lit = Math.max(0, Math.min(1, v)) * (0.35 + 0.65 * z);
         if (lit < 0.04) continue;

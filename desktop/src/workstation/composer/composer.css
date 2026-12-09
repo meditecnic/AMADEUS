@@ -118,8 +118,10 @@
 /* the thinking level and the model, right-anchored; the model slot is narrower here than on the old head */
 .ws2 .ws2-c2 .ws2-bar-model { flex: 0 1 auto; min-width: 0; display: flex; }
 .ws2 .ws2-c2 .ws2-bar-model > .ws2-model { min-width: 0; }
-.ws2 .ws2-c2 .ws2-model-slot { --model-slot: clamp(128px, 28cqi, 196px); }
-.ws2 .ws2-c2 .ws2-model .ws2-think-slot { --think-slot: 72px; }
+/* In the capsule the model hugs its name: the bar's own leader takes the slack, so a model without thinking leaves no
+ * empty, dotted room inside the frame (U 12-09). */
+.ws2 .ws2-c2 .ws2-model-slot { width: auto; max-width: clamp(128px, 30cqi, 220px); }
+.ws2 .ws2-c2 .ws2-model-slot::before { display: none; }
 .ws2 .ws2-c2 .ws2-model :is(.ws2-picker-trigger, .salieri-select-trigger) { height: 24px; }
 .ws2 .ws2-c2 .ws2-model .ws2-picker-pop { bottom: calc(100% + 12px); right: -4px; }
 

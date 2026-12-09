@@ -5,7 +5,7 @@ import { keepImeEscape } from '../menus';
 import type { ModelAbilities } from '../stage2/types';
 import { PASTE_CHIP_CHARS, formatChars, formatSize, type Tray, type TrayItem } from './tray';
 import { useTranscriber } from './voice';
-import { VoiceKey, VoiceStage, useVoiceCapture } from './VoiceCapture';
+import { VoiceKey, VoiceStage, useStageGrowth, useVoiceCapture } from './VoiceCapture';
 import './composer.css';
 
 /*
@@ -61,6 +61,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview }
   const dropping = useFileDrop(Boolean(preview && !preview.dropOff), preview?.tray.addFiles);
   const transcriber = useTranscriber();
   const voice = useVoiceCapture(preview ? transcriber : null, worldline, (text) => preview?.onVoiceText?.(text));
+  useStageGrowth(formRef, voice.phase);
 
   useEffect(() => {
     const bar = barRef.current;
@@ -95,7 +96,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview }
   return (
     <form
       ref={formRef}
-      className={`ws2-composer ws2-c2${compact ? ' is-compact' : ''}${dropping ? ' is-dropping' : ''}${voice.phase !== 'idle' ? ' is-listening' : ''}`}
+      className={`ws2-composer ws2-c2${compact ? ' is-compact' : ''}${dropping ? ' is-dropping' : ''}${voice.phase !== 'idle' ? ' is-listening' : ''}${voice.handed ? ' is-handed' : ''}`}
       data-wl={worldline}
       onSubmit={onSubmit}
       onPaste={onPaste}

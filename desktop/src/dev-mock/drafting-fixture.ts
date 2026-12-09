@@ -5,9 +5,16 @@ import type { CodeSheet, ModelAbilities, SourcesSheet, TableSheet, TurnExtras } 
  * The `drafting` scenario ([511]): the v0.2 composer and drafting sheets to touch in the dev-mock. Three models on the
  * one mock connection, so every state of the composer's capability switches can be reached without a key: Mock Chat
  * (text, looks things up itself), Mock Vision (sees images; its lookups run through DeepSeek) and Mock Reasoner
- * (thinking levels, text only, no lookup). The sheets below are invented samples: the code is written here, the
- * figures and the sites (.example, a reserved domain) are made up.
+ * (text only, no lookup). All three think, as the models people actually pick do: Mock Chat has DeepSeek's four steps
+ * from off to max (the capability manifest's deepseek-flash shape), so the composer's normal state shows its level.
+ * The sheets below are invented samples: the code is written here, the figures and the sites (.example, a reserved
+ * domain) are made up.
  */
+
+const steps = (values: string[], fallback: string, mode: string) => ({
+  kind: 'effort', label: '推理强度', native: true, default: fallback, request_mode: mode,
+  options: values.map((value) => ({ value, label: value === 'disabled' ? 'OFF' : value.toUpperCase() })),
+});
 
 const reasoner = {
   ...model,
@@ -21,8 +28,8 @@ const reasoner = {
 };
 
 export const draftingModels = [
-  { ...model, context_window: 128_000 },
-  { ...model, id: 'mock-vision', request_id: 'mock-vision', display_name: 'Mock Vision', context_window: 64_000 },
+  { ...model, context_window: 128_000, thinking_control: steps(['disabled', 'low', 'high', 'max'], 'high', 'thinking_and_effort') },
+  { ...model, id: 'mock-vision', request_id: 'mock-vision', display_name: 'Mock Vision', context_window: 64_000, thinking_control: steps(['low', 'medium', 'high'], 'medium', 'openai_reasoning_effort') },
   { ...reasoner, context_window: 128_000 },
 ];
 
