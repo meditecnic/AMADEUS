@@ -31,6 +31,7 @@ from app.services.model_catalog import (
 )
 from app.services.provider_adapters import ProviderRequestError
 from app.services.provider_registry import ProviderTask
+from app.services.public_model_catalog import refresh_catalog
 from app.services.provider_runtime import (
     configure_custom_provider,
     is_custom_profile_id,
@@ -788,6 +789,15 @@ async def _discover_models(provider_id: str, *, refresh: bool, allow_stale: bool
         if allow_stale and stale is not None:
             return stale
         raise _request_failure(exc, listing=True) from exc
+
+
+@router.post("/model-catalog/refresh")
+async def refresh_public_model_catalog():
+    try:
+        catalog = await refresh_catalog()
+    except (httpx.HTTPError, TimeoutError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        raise HTTPException(502, detail={"code": "model_catalog_refresh_failed"}) from None
+    return {"catalog_version": catalog.version, "catalog_verified_at": catalog.verified_at}
 
 
 @router.get("/{provider_id}/models")

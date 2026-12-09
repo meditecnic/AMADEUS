@@ -309,6 +309,15 @@ def generate(config: dict, backend: Path, work: Path, output: Path, cargo: Path,
     cpython_notices(bundle, config, pins)
     rust_notices(bundle, cargo, pins)
     frontend_notices(bundle, node_modules, pins)
+    for name, revision, source, installed in (
+        ("models-dev", "3472c6cf78acd35e94b7af2654441cff51ba82ee", "anomalyco/models.dev",
+         "backend/_internal/characters/models-dev-v2.json.gz"),
+        ("magpie", "639629cbf746905c34929546a8e878d9e986ed84", "yetone/magpie",
+         "backend/amadeus-backend.exe"),
+    ):
+        notice = bundle.copy(REPO / "backend/vendor" / name / "LICENSE", f"backend/{name}/LICENSE")
+        bundle.add("backend", name, revision, f"https://github.com/{source}/tree/{revision}",
+                   "MIT", [installed], [notice])
     native_notices(bundle, config, pins, python, version or application_version())
     model = json.loads((backend / "THIRD_PARTY_LICENSES/embedding-model.json").read_text(encoding="utf-8"))
     card = embedding_model_card(backend / "_internal/hf_cache")

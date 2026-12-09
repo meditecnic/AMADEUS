@@ -2437,6 +2437,26 @@
         },
         "error_statuses": [404]
       },
+      "POST /api/providers/model-catalog/refresh": {
+        "method": "POST",
+        "path": "/api/providers/model-catalog/refresh",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["catalog_version", "catalog_verified_at"],
+              "properties": {
+                "catalog_version": { "type": "integer", "minimum": 1 },
+                "catalog_verified_at": { "type": "string", "minLength": 1 }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [502]
+      },
       "GET /api/providers/{provider_id}/models": {
         "method": "GET",
         "path": "/api/providers/{provider_id}/models",

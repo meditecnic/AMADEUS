@@ -30,6 +30,7 @@ EMBEDDING_FILES = {
 APP_FILES = (
     "characters/amadeus_sg.json", "characters/amadeus_beta.json",
     "characters/persona_bible_v1.json", "characters/model_capability_manifest_v1.json",
+    "characters/models-dev-v2.json.gz",
     "characters/tts_pronunciation_lexicon_v1.json", "prompts/kurisu_fewshot.json",
 )
 
