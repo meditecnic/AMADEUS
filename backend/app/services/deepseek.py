@@ -7,7 +7,7 @@ from app.services.llm_interface import LLMInterface, build_stream_messages
 from app.services.model_catalog import model_catalog
 from app.services.model_usage import usage_call
 from app.services.model_headers import model_headers
-from app.services.model_response import visible_model_stream, visible_model_text
+from app.services.model_response import visible_model_text
 from app.services.persona_bible import persona_bible
 from app.services.provider_adapters import (
     ProviderRequestError,
@@ -138,7 +138,6 @@ class DeepSeekService(LLMInterface):
         messages.extend(active_history)
         return messages
 
-    @visible_model_stream
     async def get_chat_stream(
         self,
         active_history: list,
@@ -392,7 +391,7 @@ class DeepSeekService(LLMInterface):
             response.raise_for_status()
             result = response.json()
             usage.observe(result)
-            raw = visible_model_text(result["choices"][0]["message"]["content"], structured=True)
+            raw = visible_model_text(result["choices"][0]["message"]["content"])
         if raw.startswith("```"):
             raw = raw.split("\n", 1)[1].rsplit("```", 1)[0]
         result = json.loads(raw)

@@ -269,7 +269,7 @@ class OpenAICompatibleAdapter(LLMInterface):
             raise ProviderRequestError(self.provider_id, response.status_code)
         data = response.json()
         return visible_model_text(
-            str(data["choices"][0]["message"]["content"]), structured=response_format is not None,
+            str(data["choices"][0]["message"]["content"]),
         )
 
     async def complete_json(
@@ -450,7 +450,6 @@ class OpenAIResponsesAdapter(LLMInterface):
             )
         return converted
 
-    @visible_model_stream
     async def get_chat_stream(
         self,
         active_history: list,
@@ -599,7 +598,7 @@ class OpenAIResponsesAdapter(LLMInterface):
             usage.observe(response.json() if response.status_code == 200 else {})
         if response.status_code != 200:
             raise ProviderRequestError(self.provider_id, response.status_code)
-        return visible_model_text(self._output_text(response.json()), structured=json_mode)
+        return visible_model_text(self._output_text(response.json()))
 
     async def complete_json(
         self,
@@ -719,7 +718,6 @@ class GeminiAdapter(LLMInterface):
             )
         return [{"functionDeclarations": declarations}]
 
-    @visible_model_stream
     async def get_chat_stream(
         self,
         active_history: list,
@@ -788,8 +786,10 @@ class GeminiAdapter(LLMInterface):
 
                     parts = candidates[0].get("content", {}).get("parts", [])
                     if parts:
-                        yield coalesce_gemini_parts(parts, stream_seq=event_seq)
+                        chunk = coalesce_gemini_parts(parts, stream_seq=event_seq)
                         event_seq += 1
+                        if chunk["content"] or chunk["tool_calls"]:
+                            yield chunk
 
     @staticmethod
     def _response_text(payload: dict) -> str:
@@ -829,7 +829,7 @@ class GeminiAdapter(LLMInterface):
             usage.observe(response.json() if response.status_code == 200 else {})
         if response.status_code != 200:
             raise ProviderRequestError(self.provider_id, response.status_code)
-        return visible_model_text(self._response_text(response.json()), structured=json_mode)
+        return visible_model_text(self._response_text(response.json()))
 
     async def complete_json(
         self,

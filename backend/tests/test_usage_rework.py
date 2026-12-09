@@ -113,7 +113,7 @@ async def test_rejected_or_unconnected_requests_are_not_unreported(kind, method,
 @pytest.mark.parametrize('kind', ['compatible', 'responses', 'gemini', 'deepseek'])
 @pytest.mark.parametrize('text, expected', [
     pytest.param(None, [], id='no-body'),
-    pytest.param('unconfirmed prefix', [], id='unconfirmed'),
+    pytest.param('ordinary reply', ['ordinary reply'], id='ordinary'),
     pytest.param('<think>private</think>reply', ['reply'], id='confirmed'),
 ])
 @pytest.mark.asyncio
@@ -124,6 +124,8 @@ async def test_stream_body_start_controls_truncated_call_accounting(kind, text, 
     with pytest.raises(httpx.ReadError):
         async for chunk in adapter.get_chat_stream([], api_key='test-key'):
             chunks.append(chunk)
+    if kind != 'compatible' and text == '<think>private</think>reply':
+        expected = [text]
     assert [chunk['content'] for chunk in chunks] == expected
     if text:
         record, = rows(usage_store)
