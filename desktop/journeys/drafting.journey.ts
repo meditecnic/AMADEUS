@@ -114,7 +114,7 @@ test.describe('drafting', () => {
     await app.openSystemPage(/^连接/);
     const pool = page.getByRole('list', { name: '搜索服务（按顺序使用）' });
     const order = () => pool.getByRole('button', { name: /^调整顺序：/ }).evaluateAll((grips) => grips.map((grip) => grip.getAttribute('aria-label')));
-    await expect(pool.getByRole('listitem')).toHaveCount(5);
+    await expect(pool.getByRole('listitem')).toHaveCount(4);
     // The next look-up's service is marked; a spent one says when it renews; one without a key asks for it.
     await expect(pool.locator('[aria-current="true"]')).toContainText('TinyFish');
     await expect(pool.getByRole('meter', { name: 'Exa 本月剩余免费次数' })).toHaveAttribute('aria-valuetext', /^剩 0 次/);
@@ -130,17 +130,17 @@ test.describe('drafting', () => {
     await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: /^世界线/ }).click();
     await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: /^连接/ }).click();
     expect((await order())[0]).toBe('调整顺序：Firecrawl，第 1 位');
-    const baidu = pool.getByRole('meter', { name: 'Baidu 今天剩余免费次数' });
-    const left = Number((await baidu.getAttribute('aria-valuenow')) ?? 'NaN');
+    const firecrawl = pool.getByRole('meter', { name: 'Firecrawl 本月剩余免费次数' });
+    const left = Number((await firecrawl.getAttribute('aria-valuenow')) ?? 'NaN');
 
-    // A question in Chinese goes to the service marked for Chinese, whatever the order, and uses one of its look-ups.
+    // The next look-up goes to the service now first, and uses one of its look-ups.
     await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: /^返回对话/ }).click();
     await app.session('图纸样张').click();
     await expect(page.getByRole('region', { name: /^图纸 01：/ })).toBeVisible();
     await app.send('查一下最近关于时间晶体的报道。');
-    await expect(page.getByRole('button', { name: /^查了 \d+ 个来源.*经 Baidu/ }).last()).toBeVisible();
+    await expect(page.getByRole('button', { name: /^查了 \d+ 个来源.*经 Firecrawl/ }).last()).toBeVisible();
     await app.openSystemPage(/^连接/);
-    await expect(baidu).toHaveAttribute('aria-valuenow', String(left - 1));
+    await expect(firecrawl).toHaveAttribute('aria-valuenow', String(left - 1));
   });
 
   test('an image the model cannot see holds the line, with the switch to a model that can, one step away', async ({ page, app }) => {

@@ -97,7 +97,7 @@ export interface ComposeRequest {
  * (design/20261209-511-stage2-asks.md §1.4), fed here by the dev-mock only.
  */
 
-export type SearchServiceId = 'tinyfish' | 'exa' | 'baidu_qianfan' | 'tavily' | 'firecrawl';
+export type SearchServiceId = 'tinyfish' | 'exa' | 'tavily' | 'firecrawl';
 
 export interface SearchService {
   id: SearchServiceId;
@@ -111,8 +111,6 @@ export interface SearchService {
   used: number;
   /** When the allowance next renews (ISO 8601). */
   renews_at: string;
-  /** Questions in Chinese go to this one first. */
-  chinese_first?: boolean;
   docs_url?: string;
 }
 
@@ -131,7 +129,6 @@ export type SearchPoolChange =
   | { enabled: boolean }
   | { order: SearchServiceId[] }
   | { paid_fallback: boolean }
-  | { chinese_first: { id: SearchServiceId; on: boolean } }
   | { key: { id: SearchServiceId; value: string | null } };
 
 /** The prototype's side channel. Production has none: every Stage 2 control stays out of the page. */

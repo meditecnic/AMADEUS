@@ -172,13 +172,6 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
               ) : <span className="ws2-sp-no">{String(index + 1).padStart(2, '0')}</span>}
               <span className="ws2-sp-name">
                 <b>{service.label}</b>
-                {id === 'baidu_qianfan' ? (
-                  <Tip label={service.chinese_first ? '中文问题先用它' : '中文问题也按顺序'}>
-                    <button type="button" className={`ws2-sp-zh${service.chinese_first ? ' on' : ''}`} aria-pressed={Boolean(service.chinese_first)}
-                      aria-label={`中文问题先用 ${service.label}`} disabled={locked}
-                      onClick={() => { void run({ chinese_first: { id, on: !service.chinese_first } }); }}>中</button>
-                  </Tip>
-                ) : null}
               </span>
               <span
                 className="ws2-sp-meter" role="meter" aria-label={`${service.label} ${service.period === 'day' ? '今天' : '本月'}剩余免费次数`}

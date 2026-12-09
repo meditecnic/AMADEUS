@@ -46,12 +46,6 @@
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-weight: 400; font-family: var(--ws-serif-cjk); font-size: 14px; letter-spacing: .06em; color: var(--ws-ink);
 }
-.ws2 .ws2-sp-zh {
-  flex: none; width: 20px; height: 20px; padding: 0; border: 1px solid var(--ws-line-2); background: none;
-  font-size: 11px; line-height: 18px; color: var(--ws-ink-3); transition: color 120ms, border-color 120ms, background 120ms;
-}
-.ws2 .ws2-sp-zh.on { border-color: var(--ws-ink-2); color: var(--ws-ink); background: rgba(255, 255, 255, .06); }
-.ws2 .ws2-sp-zh:is(:hover, :focus-visible):not(:disabled) { border-color: var(--ws-ink); color: var(--ws-ink); outline: none; }
 
 /* the gauge: what is left of this period's free allowance, drawn down from the right as it is used */
 .ws2-sp-meter {

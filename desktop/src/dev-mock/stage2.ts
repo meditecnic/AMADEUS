@@ -1,7 +1,7 @@
 import { codeSheet, draftingAbilities, monitorTable, readingsTable, sourcesSheet } from './drafting-fixture';
 import type { Reply } from './data';
 import type { ComposeRequest, SearchPool, SearchPoolChange, SearchService, SearchServiceId, SentAttachment, Sheet, TurnExtras } from '../workstation/stage2/types';
-import { SEARCH_SERVICE_IDS, isChinese, routeLookup } from '../workstation/stage2/searchPool';
+import { SEARCH_SERVICE_IDS, routeLookup } from '../workstation/stage2/searchPool';
 
 /*
  * The [511] prototype's side channel: drafting sheets, attachments and the web switch, which have no protocol yet.
@@ -38,8 +38,8 @@ const LONG_THOUGHT = /慢慢想|仔细想|好好想|想清楚|想一想/;
 export function seedSearchPool(now = new Date()): SearchPool {
   const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString();
   const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1).toISOString();
-  const row = (id: SearchServiceId, label: string, period: 'day' | 'month', quota: number, used: number, configured: boolean, docs: string, extra: Partial<SearchService> = {}): SearchService => ({
-    id, label, configured, period, quota, used, renews_at: period === 'day' ? tomorrow : nextMonth, docs_url: docs, ...extra,
+  const row = (id: SearchServiceId, label: string, period: 'day' | 'month', quota: number, used: number, configured: boolean, docs: string): SearchService => ({
+    id, label, configured, period, quota, used, renews_at: period === 'day' ? tomorrow : nextMonth, docs_url: docs,
   });
   return {
     enabled: true,
@@ -47,7 +47,6 @@ export function seedSearchPool(now = new Date()): SearchPool {
     services: {
       tinyfish: row('tinyfish', 'TinyFish', 'day', 12_000, 3_140, true, 'https://www.tinyfish.ai/'),
       exa: row('exa', 'Exa', 'month', 2_500, 2_500, true, 'https://exa.ai/'),
-      baidu_qianfan: row('baidu_qianfan', 'Baidu', 'day', 50, 12, true, 'https://cloud.baidu.com/product/qianfan', { chinese_first: true }),
       tavily: row('tavily', 'Tavily', 'month', 1_000, 0, false, 'https://tavily.com/'),
       firecrawl: row('firecrawl', 'Firecrawl', 'month', 500, 120, true, 'https://www.firecrawl.dev/'),
     },
@@ -83,7 +82,7 @@ export function createStage2Store(seed: Record<string, Record<string, TurnExtras
     const paste = composed.attachments.find((item) => item.kind === 'paste');
     let sheets: Sheet[] = [];
     let script: Script;
-    const route = composed.web && LOOKUP.test(content) ? routeLookup(pool, isChinese(content)) : { kind: 'none' as const };
+    const route = composed.web && LOOKUP.test(content) ? routeLookup(pool) : { kind: 'none' as const };
     if (route.kind === 'service') route.service.used += 1;
     if (route.kind !== 'none') {
       const via = route.kind === 'service' ? route.service.label : route.kind === 'keyless' ? 'Tavily 免密钥' : '模型自带搜索';
@@ -216,10 +215,6 @@ function readPoolChange(body: unknown): SearchPoolChange | null {
     if (order.length !== SEARCH_SERVICE_IDS.length || !order.every(isServiceId) || new Set(order).size !== order.length) return null;
     return { order };
   }
-  if (row.chinese_first && typeof row.chinese_first === 'object') {
-    const { id, on } = row.chinese_first as Record<string, unknown>;
-    return isServiceId(id) && typeof on === 'boolean' ? { chinese_first: { id, on } } : null;
-  }
   if (row.key && typeof row.key === 'object') {
     const { id, value } = row.key as Record<string, unknown>;
     if (!isServiceId(id)) return null;
@@ -233,7 +228,6 @@ function applyPoolChange(pool: SearchPool, change: SearchPoolChange) {
   if ('enabled' in change) pool.enabled = change.enabled;
   else if ('paid_fallback' in change) pool.paid_fallback = change.paid_fallback;
   else if ('order' in change) pool.order = [...change.order];
-  else if ('chinese_first' in change) pool.services[change.chinese_first.id].chinese_first = change.chinese_first.on;
   // The mock keeps no key, only that one was saved: nothing it was given is ever sent back.
   else pool.services[change.key.id].configured = change.key.value !== null;
 }
