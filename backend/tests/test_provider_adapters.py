@@ -534,6 +534,56 @@ async def test_custom_openai_gpt62_chat_completions_uses_supported_effort_withou
     assert not {"tools", "tool_choice", "temperature", "reasoning"} & payload.keys()
 
 
+@pytest.mark.parametrize(("url", "model", "effort", "want"), [
+    ("https://api.minimax.io/v1", "MiniMax-M3", "enabled", {"thinking": {"type": "adaptive"}, "reasoning_split": True}),
+    ("https://api.minimax.cn/v1", "MiniMax-M3", "disabled", {"thinking": {"type": "disabled"}, "reasoning_split": True}),
+    ("https://api.minimax.io/v1", "MiniMax-M4", "xhigh", {"reasoning_effort": "xhigh", "reasoning_split": True}),
+    ("https://api.minimax.io/v1", "MiniMax-M3.1-Flash", "low", {"reasoning_effort": "low", "reasoning_split": True}),
+    ("https://api.kimi.ai/coding/v1", "k3.1-pro", "high", {"reasoning_effort": "high"}),
+    ("https://api.z.ai/api/paas/v4", "glm-5.4", "low", {"thinking": {"type": "enabled"}, "reasoning_effort": "low"}),
+    ("https://api.x.ai/v1", "grok-4.7", "medium", {"reasoning_effort": "medium"}),
+    ("https://api.openai.com/v1", "gpt-6-luna", "high", {"reasoning_effort": "none"}),
+])
+async def test_official_chat_payload_and_visible_text(url, model, effort, want):
+    payloads = []
+
+    def handle(request):
+        payloads.append(json.loads(request.content))
+        parts = [
+            {"type": "reasoning", "text": "PRIVATE"},
+            {"type": "text", "text": "OK"},
+        ]
+        chunk = {"choices": [{"delta": {"content": parts, "reasoning_content": "PRIVATE"}}]}
+        return httpx.Response(200, text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
+
+    adapter = OpenAICompatibleAdapter(
+        provider_id="custom", base_url=url, default_model=model,
+        message_builder=deepseek_service.build_persona_messages, transport=httpx.MockTransport(handle),
+    )
+    tools = [{"type": "function", "function": {"name": "lookup", "parameters": {
+        "type": "object", "properties": {"id": {"enum": ["a", "b"], "pattern": "[[a]"}},
+    }}}]
+    chunks = [item async for item in adapter.get_chat_stream(
+        [{"role": "user", "content": "Hello"}], api_key="fake", isolated=True,
+        tools=tools, tool_choice="auto", reasoning_effort=effort,
+    )]
+    assert [item["content"] for item in chunks] == ["OK"]
+    payload, = payloads
+    assert payload["model"] == model
+    assert {key: payload[key] for key in ("thinking", "reasoning_effort", "reasoning_split") if key in payload} == want
+    schema = payload["tools"][0]["function"]["parameters"]
+    if model == "k3.1-pro":
+        assert "temperature" not in payload
+        assert schema["properties"]["id"]["type"] == "string"
+    if model == "grok-4.7":
+        assert schema["required"] == []
+        assert schema["properties"]["id"]["pattern"] == r"[\[a]"
+    if model == "glm-5.4":
+        assert payload["tool_stream"] is True
+    if model == "gpt-6-luna":
+        assert payload["tool_choice"] == "auto"
+
+
 async def test_openai_gpt62_responses_retains_functions_and_uses_low_effort_for_auxiliary_work():
     payloads = []
 

@@ -1,3 +1,4 @@
+import gzip
 import json
 from dataclasses import replace
 from unittest.mock import AsyncMock, Mock
@@ -5,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 
-from app import db
+from app import config, db
 from app.routers import providers
 from app.services.credentials import InMemoryCredentialStore
 from app.services.model_catalog import model_catalog
@@ -103,7 +104,11 @@ def mock_upstream(monkeypatch):
 
 @pytest.mark.parametrize(("base_url", "model_id", "mode", "default"), [
     ("https://api.moonshot.cn/v1", "kimi-k3", "openai_reasoning_effort", "max"),
-    ("https://api.kimi.ai/coding/v1", "kimi-k3.1", "openai_reasoning_effort", "max"),
+    ("https://api.kimi.ai/coding/v1", "k3.1-pro", "openai_reasoning_effort", "high"),
+    ("https://api.kimi.ai/coding/v1", "kimi-k3.1", None, None),
+    ("https://api.minimax.cn/v1", "MiniMax-M3", "thinking_and_effort", "enabled"),
+    ("https://api.minimax.io/v1", "MiniMax-M4", "openai_reasoning_effort", "max"),
+    ("https://api.minimax.io/v1", "MiniMax-M3.1-Flash", "openai_reasoning_effort", "max"),
     ("https://api.z.ai/api/paas/v4", "glm-5.3", "thinking_and_effort", "max"),
     ("https://api.x.ai/v1", "grok-4.7", "openai_reasoning_effort", "high"),
     ("https://api.openai.com/v1", "gpt-6.2-astra", "openai_reasoning_effort", "medium"),
@@ -136,9 +141,61 @@ def test_custom_connection_metadata_for_discovered_model(app_client, mock_upstre
         control = row["thinking_control"]
         assert control["request_mode"] == mode and control["default"] == default
         assert row["thinking_base_url"] == base_url
+        options = [option["value"] for option in control["options"]]
+        if model_id == "MiniMax-M3":
+            assert options == ["disabled", "enabled"]
+        elif model_id.startswith("MiniMax-"):
+            assert options == ["low", "medium", "high", "xhigh", "max"]
         if model_id.startswith("gpt-6.2-"):
             assert [option["value"] for option in control["options"]] == ["low", "medium", "high", "xhigh", "max"]
             assert control["aliases"]["none"] == control["aliases"]["minimal"] == "low"
+
+
+def test_public_catalog_refresh_changes_capabilities_only_on_request(app_client, mock_upstream):
+    client = app_client
+    downloads = []
+    source = config.CHARACTERS_DIR / "models-dev-v2.json.gz"
+    with gzip.open(source, "rb") as stream:
+        catalog = json.load(stream)["providers"]
+    fixture = {key: catalog[key] for key in ("minimax", "deepseek", "google", "openai", "zhipuai")}
+    fixture["minimax"]["models"]["MiniMax-M4"]["capabilities"]["reasoning"]["effort"] = ["low", "high"]
+    published = json.dumps(fixture).encode()
+
+    def respond(request):
+        if request.url.host == "models.dev":
+            downloads.append(request)
+            assert request.method == "GET"
+            assert str(request.url) == "https://models.dev/experimental/v2.0/api.json"
+            assert not request.content
+            assert not {"authorization", "cookie", "referer", "x-amadeus-token"} & request.headers.keys()
+            content = published if len(downloads) == 1 else b'{"error": "incomplete"}'
+            return httpx.Response(200, stream=httpx.ByteStream(content))
+        assert str(request.url) == "https://api.minimax.io/v1/models"
+        assert request.headers["Authorization"] == "Bearer fake"
+        return httpx.Response(200, json={"data": [{"id": "MiniMax-M4"}, {"id": "new-chat"}]})
+
+    mock_upstream(respond)
+    profile = submit(client, base_url="https://api.minimax.io/v1", api_key="fake")
+    assert profile.status_code == 200
+    provider_id = profile.json()["provider_id"]
+
+    def capabilities():
+        response = client.get(f"/api/providers/{provider_id}/models")
+        response.raise_for_status()
+        rows = {row["id"]: row for row in response.json()["catalog"]}
+        assert rows["new-chat"]["callable"] and rows["new-chat"]["thinking_control"] is None
+        return [item["value"] for item in rows["MiniMax-M4"]["thinking_control"]["options"]]
+
+    assert capabilities() == ["low", "medium", "high", "xhigh", "max"]
+    assert not downloads
+    response = client.post("/api/providers/model-catalog/refresh")
+    assert response.status_code == 200
+    assert capabilities() == ["low", "high"]
+    failed = client.post("/api/providers/model-catalog/refresh")
+    assert failed.status_code == 502
+    assert failed.json()["detail"]["code"] == "model_catalog_refresh_failed"
+    assert capabilities() == ["low", "high"]
+    assert len(downloads) == 2
 
 
 @pytest.mark.parametrize("reuse", [False, True])

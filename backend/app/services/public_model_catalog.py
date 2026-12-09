@@ -10,6 +10,7 @@ import gzip
 import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+import zlib
 
 import httpx
 
@@ -47,11 +48,22 @@ class PublicModel:
     temperature: bool | None
     structured_output: bool | None
     reasoning_field: str | None
+    max_tokens_field: str | None
     budget: int | None
 
 
 def _positive_int(value):
     return value if type(value) is int and value > 0 else None
+
+
+_ENDPOINT_ALIASES = {
+    "https://api.deepseek.com/v1": "https://api.deepseek.com",
+    "https://api.minimaxi.com/v1": "https://api.minimax.cn/v1",
+}
+
+
+def catalog_endpoint(base_url: str) -> str:
+    return _ENDPOINT_ALIASES.get(base_url, base_url)
 
 
 class PublicCatalog:
@@ -101,6 +113,7 @@ class PublicCatalog:
                 local.get("temperature", caps.get("temperature")),
                 local.get("structured_output", caps.get("structured_output")),
                 actual.get("compatibility", {}).get("reasoning_field"),
+                actual.get("compatibility", {}).get("max_tokens_field"),
                 _positive_int(reasoning.get("budget", {}).get("min")),
             )
             self.models[f"{provider}/{model_id}", protocol] = result
@@ -114,7 +127,7 @@ class PublicCatalog:
             provider, protocol = BUILTINS[provider_id]
             return self.models.get((f"{provider}/{model_id}", protocol))
         if base_url:
-            return self.endpoints.get((base_url, model_id))
+            return self.endpoints.get((catalog_endpoint(base_url), model_id))
         return None
 
 
@@ -139,7 +152,7 @@ def _current(path: Path) -> PublicCatalog:
     baseline = _bundled()
     try:
         saved = _read(path)
-    except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError, zlib.error):
         return baseline
     return saved if saved.version >= baseline.version else baseline
 

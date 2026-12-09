@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from app import config
+from app.services.public_model_catalog import EFFORTS, PublicModel, catalog_endpoint, current_catalog
 
 
 _LIFECYCLES = {
@@ -31,18 +32,14 @@ _REQUEST_MODES = {
 }
 _COMPATIBILITY_SCOPES = {"official_direct"}
 _LIVE_DISPLAY_KEYS = ("name", "display_name")
-_CUSTOM_ENDPOINTS = {
-    "https://api.moonshot.cn/v1": "moonshot",
-    "https://api.moonshot.ai/v1": "moonshot",
-    "https://api.kimi.com/coding/v1": "moonshot",
-    "https://api.kimi.ai/coding/v1": "moonshot",
-    "https://api.z.ai/api/paas/v4": "glm",
-    "https://open.bigmodel.cn/api/paas/v4": "glm",
-    "https://api.x.ai/v1": "xai",
-    "https://api.openai.com/v1": "openai",
-    "https://api.deepseek.com": "deepseek",
-    "https://api.deepseek.com/v1": "deepseek",
-}
+# Chat effort encodings in magpie internal/gateway/chat.go, decide.go and gemini_level_body.go @ 639629c.
+_THINKING_OBJECT = ("deepseek", "zhipuai", "zai", "minimax", "moonshotai", "xiaomi")
+_DIRECT_EFFORT = ("openai", "xai", "kimi-code-plan", "moonshotai", "minimax", "deepseek", "zhipuai", "zai", "xiaomi", "openrouter")
+_REQUIRED_OPENAI = {"gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"}
+# OpenAI's model cards distinguish Responses tool support from Chat Completions.
+_RESPONSES_TOOLS_ONLY = _REQUIRED_OPENAI | {"gpt-6.1-terra"}
+_CHAT_TOOLS_WITHOUT_REASONING = {"gpt-6-luna", "gpt-6-sol"}
+_OFF_LABELS = {"none": "OFF", "disabled": "OFF", "enabled": "ON"}
 
 
 class ModelUnavailableError(ValueError):
@@ -55,7 +52,9 @@ def is_user_custom_provider(provider_id: str) -> bool:
 
 
 def supports_custom_reasoning(base_url: str) -> bool:
-    return base_url in _CUSTOM_ENDPOINTS
+    target = catalog_endpoint(base_url)
+    return any(endpoint == target and model.provider.startswith(_DIRECT_EFFORT)
+               for (endpoint, _), model in current_catalog().endpoints.items())
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,38 +95,6 @@ class ModelControl:
         }
 
 
-def _required_effort(
-    mode: str, values: tuple[str, ...], default: str, **aliases: str
-) -> ModelControl:
-    return ModelControl(
-        kind="effort",
-        label="推理强度",
-        native=True,
-        default=default,
-        request_mode=mode,
-        options=tuple((value, value.upper()) for value in values),
-        aliases=tuple((dict.fromkeys(("none", "minimal", "disabled"), "low") | aliases).items()),
-    )
-
-
-_KIMI_CONTROL = _required_effort(
-    "openai_reasoning_effort", ("low", "high", "max"), "max", medium="high", xhigh="max",
-)
-_GLM_53_CONTROL = replace(_KIMI_CONTROL, request_mode="thinking_and_effort")
-_GROK_CONTROL = _required_effort(
-    "openai_reasoning_effort", ("low", "medium", "high", "xhigh"), "high", max="xhigh",
-)
-_OPENAI_REQUIRED_EFFORT_CONTROL = _required_effort(
-    "openai_reasoning_effort", ("low", "medium", "high", "xhigh", "max"), "medium",
-)
-_OPENAI_CHAT_REQUIRED_EFFORT_CONTROL = replace(
-    _OPENAI_REQUIRED_EFFORT_CONTROL, supports_chat_completions_tools=False,
-)
-_OPENAI_RESPONSES_REQUIRED_EFFORT_CONTROL = replace(
-    _OPENAI_REQUIRED_EFFORT_CONTROL, request_mode="reasoning_effort",
-)
-
-
 @dataclass(frozen=True, slots=True)
 class CatalogModel:
     provider_id: str
@@ -149,8 +116,9 @@ class CatalogModel:
 class ModelCatalog:
     """Static manifest plus successful live-discovery availability."""
 
-    def __init__(self, manifest: dict[str, Any]) -> None:
+    def __init__(self, manifest: dict[str, Any], *, use_public_catalog: bool = False) -> None:
         self._manifest = deepcopy(manifest)
+        self._use_public_catalog = use_public_catalog
         self._models: dict[tuple[str, str], CatalogModel] = {}
         self._providers: dict[str, tuple[str, ...]] = {}
         self._allow_undiscovered: dict[str, bool] = {}
@@ -166,12 +134,12 @@ class ModelCatalog:
         return cls(payload)
 
     @classmethod
-    def load(cls, path: Path) -> "ModelCatalog":
+    def load(cls, path: Path, *, use_public_catalog: bool = False) -> "ModelCatalog":
         with path.open("r", encoding="utf-8") as handle:
             payload = json.load(handle)
         if not isinstance(payload, dict):
             raise ValueError("model catalog manifest must be a JSON object")
-        return cls(payload)
+        return cls(payload, use_public_catalog=use_public_catalog)
 
     @property
     def version(self) -> int:
@@ -536,22 +504,24 @@ class ModelCatalog:
         lifecycle = self._effective_lifecycle(model)
         live = self._live_metadata(model.provider_id, model.id)
         control = self.control_for(model.provider_id, model.id)
+        metadata = self.metadata_for(model.provider_id, model.id)
+        live_name = self._live_display_name(live, model.id)
         return dict(self._public_row(
             provider_id=model.provider_id,
             model_id=model.id,
-            display_name=model.display_name,
-            display_source="manifest",
+            display_name=live_name or model.display_name,
+            display_source="live_name" if live_name else "manifest",
             lifecycle=lifecycle,
             source="manifest",
             context_window=self._live_positive_int(
                 live,
                 "context_window",
-                model.context_window,
+                model.context_window or (metadata.context if metadata else None),
             ),
             max_output_tokens=self._live_positive_int(
                 live,
                 "max_output_tokens",
-                model.max_output_tokens,
+                model.max_output_tokens or (metadata.output if metadata else None),
             ),
             persona_certification=model.persona_certification,
             evidence=list(model.evidence),
@@ -576,17 +546,16 @@ class ModelCatalog:
         lifecycle = "unverified" if available else "unavailable"
         live_name = self._live_display_name(live, model_id)
         control = self.control_for(provider_id, model_id, base_url)
+        metadata = self.metadata_for(provider_id, model_id, base_url)
         row = self._public_row(
             provider_id=provider_id,
             model_id=model_id,
-            display_name=live_name or model_id,
-            display_source="live_name" if live_name else "request_id",
+            display_name=live_name or (metadata.name if metadata else model_id),
+            display_source="live_name" if live_name else ("catalog" if metadata else "request_id"),
             lifecycle=lifecycle,
             source="dynamic",
-            context_window=self._live_positive_int(live, "context_window", None),
-            max_output_tokens=self._live_positive_int(
-                live, "max_output_tokens", None
-            ),
+            context_window=self._live_positive_int(live, "context_window", metadata.context if metadata else None),
+            max_output_tokens=self._live_positive_int(live, "max_output_tokens", metadata.output if metadata else None),
             persona_certification="not_evaluated",
             evidence=[],
             live=live,
@@ -684,59 +653,96 @@ class ModelCatalog:
             and control.request_mode != "gemini_thinking_level"
         )
 
+    def metadata_for(
+        self, provider_id: str, model_id: str, base_url: str | None = None
+    ) -> PublicModel | None:
+        if self._use_public_catalog:
+            return current_catalog().lookup(provider_id, self.request_id(provider_id, model_id), base_url)
+        return None
+
+    def is_chat_model(self, provider_id: str, model_id: str, base_url: str | None = None) -> bool:
+        metadata = self.metadata_for(provider_id, model_id, base_url)
+        return metadata is None or metadata.text_chat
+
     def supports_tools(
         self, provider_id: str, model_id: str, base_url: str | None = None,
     ) -> bool:
-        if provider_id in _BUILTIN_DISCOVERY_PROVIDERS:
-            # Apply the text-only fallback to catalog-external models admitted by discovery.
-            return (
-                (provider_id, model_id) in self._models
-                or (provider_id == "openai" and model_id.startswith("gpt-6.2-"))
-                or model_id not in self._discovered.get(provider_id, ())
-            )
-        control = self.control_for(provider_id, model_id, base_url)
-        return control is None or control.supports_chat_completions_tools
+        metadata = self.metadata_for(provider_id, model_id, base_url)
+        if metadata is not None:
+            if base_url == "https://api.openai.com/v1" and is_user_custom_provider(provider_id):
+                if model_id in _RESPONSES_TOOLS_ONLY:
+                    return False
+            return metadata.tools is not False and metadata.text_chat
+        return (provider_id, model_id) in self._models or model_id not in self._discovered.get(provider_id, ())
 
     def control_for(
         self, provider_id: str, model_id: str, base_url: str | None = None
     ) -> ModelControl | None:
-        if is_user_custom_provider(provider_id):
-            return self._custom_control(base_url, model_id)
-        model_id = self.request_id(provider_id, model_id)
-        model = self._models.get((provider_id, model_id))
-        if model is not None:
-            return model.thinking_control
-        if provider_id == "openai" and model_id.startswith("gpt-6.2-"):
-            return _OPENAI_RESPONSES_REQUIRED_EFFORT_CONTROL
-        return None
+        request_id = self.request_id(provider_id, model_id)
+        known = self._models.get((provider_id, request_id))
+        fallback = known.thinking_control if known else None
+        meta = self.metadata_for(provider_id, model_id, base_url)
+        if meta is None or not meta.text_chat:
+            return fallback
+        mode = self._request_mode(provider_id, meta)
+        if mode is None:
+            return fallback
+        levels = list(meta.levels)
+        if meta.provider == "xai" and model_id == "grok-4.5":
+            levels = [level for level in levels if level != "xhigh"]
+        live = self._live_metadata(provider_id, request_id)
+        default = meta.default
+        if meta.provider == "deepseek" and isinstance(live.get("effort"), dict):
+            supported = live["effort"].get("supported_levels")
+            if isinstance(supported, list) and supported and all(x in EFFORTS and x != "none" for x in supported):
+                levels = list(dict.fromkeys(supported))
+                default = live["effort"].get("default", default)
+        toggle = meta.toggle and (mode == "thinking_and_effort" or (mode == "gemini_thinking_level" and meta.budget is not None))
+        aliases = dict(fallback.aliases) if fallback else {}
+        if toggle:
+            aliases.setdefault("none", "disabled")
+            levels = ["disabled", *(levels or ["enabled"])]
+        if not levels:
+            return None
+        if default is False:
+            default = "disabled"
+        if default is True:
+            default = "enabled"
+        if meta.provider.startswith("minimax") and toggle:
+            default = "enabled"
+        if fallback and fallback.default in levels:
+            default = fallback.default
+        if default not in levels:
+            default = next((level for level in ("medium", "high", *levels) if level in levels), levels[0])
+        if "none" in levels:
+            aliases.setdefault("disabled", "none")
+        if meta.provider == "openai" and request_id in _REQUIRED_OPENAI:
+            aliases.update(none=levels[0], disabled=levels[0], minimal=levels[0])
+        if meta.provider == "deepseek":
+            aliases.update(minimal="low", medium="high", xhigh="high", ultra="max")
+        if meta.provider.startswith(("zai", "zhipuai")) and "disabled" in levels and "high" in levels:
+            aliases.update(minimal="disabled", low="high", medium="high", xhigh="max")
+        return ModelControl(
+            kind="level" if provider_id == "gemini" else "effort",
+            label="思考" if levels == ["disabled", "enabled"] else (fallback.label if fallback else "推理强度"),
+            native=True, default=default, request_mode=mode,
+            options=tuple((level, _OFF_LABELS.get(level, level.upper())) for level in levels),
+            aliases=tuple((alias, value) for alias, value in aliases.items() if value in levels and alias not in levels),
+            disable_with_tools=meta.provider == "deepseek" or (
+                meta.provider == "openai" and is_user_custom_provider(provider_id)
+                and request_id in _CHAT_TOOLS_WITHOUT_REASONING and "none" in levels
+            ),
+            supports_chat_completions_tools=self.supports_tools(provider_id, model_id, base_url),
+        )
 
-    def _custom_control(self, base_url: str | None, model_id: str) -> ModelControl | None:
-        family = _CUSTOM_ENDPOINTS.get(base_url) if base_url is not None else None
-        if family == "moonshot" and (model_id == "kimi-k3" or model_id.startswith("kimi-k3.1")):
-            return _KIMI_CONTROL
-        if family == "glm":
-            if model_id.startswith("glm-5.3"):
-                return _GLM_53_CONTROL
-            return self.control_for("glm", model_id)
-        if family == "xai" and model_id.startswith("grok-4.7"):
-            return _GROK_CONTROL
-        if family == "openai":
-            if model_id.startswith(("gpt-6.2-", "gpt-6-astra", "gpt-6.1-sol")):
-                return _OPENAI_CHAT_REQUIRED_EFFORT_CONTROL
-            if model_id == "gpt-5.6-luna" or model_id.startswith(("gpt-6-", "gpt-6.1-")):
-                catalog_id = "gpt-5.6-luna" if model_id == "gpt-5.6-luna" else "gpt-6-luna"
-                control = self.control_for("openai", catalog_id)
-                if control is not None:
-                    return replace(
-                        control,
-                        request_mode="openai_reasoning_effort",
-                        disable_with_tools=model_id.startswith("gpt-6-"),
-                        supports_chat_completions_tools=not model_id.startswith("gpt-6.1-"),
-                    )
-        if family == "deepseek":
-            control = self.control_for("deepseek", model_id)
-            if control is not None:
-                return replace(control, disable_with_tools=True)
+    @staticmethod
+    def _request_mode(provider_id: str, meta: PublicModel) -> str | None:
+        if provider_id in ("openai", "gemini"):
+            return "reasoning_effort" if provider_id == "openai" else "gemini_thinking_level"
+        if meta.provider.startswith(_THINKING_OBJECT) and (meta.toggle or meta.provider.startswith(("deepseek", "zai", "zhipuai"))):
+            return "thinking_and_effort"
+        if meta.provider.startswith(_DIRECT_EFFORT):
+            return "openai_reasoning_effort"
         return None
 
     def normalize_control(
@@ -762,5 +768,5 @@ class ModelCatalog:
 
 
 model_catalog = ModelCatalog.load(
-    config.CHARACTERS_DIR / "model_capability_manifest_v1.json"
+    config.CHARACTERS_DIR / "model_capability_manifest_v1.json", use_public_catalog=True,
 )
