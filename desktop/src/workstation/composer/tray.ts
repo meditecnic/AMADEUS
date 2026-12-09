@@ -44,6 +44,8 @@ export interface Tray {
   /** Takes a paste back off the tray and returns its text. */
   unpaste: (id: string) => string;
   clear: () => void;
+  /** Empties the tray once the line went out, handing over the images' previews instead of letting them go. */
+  release: () => Array<{ name: string; size: number; preview: string }>;
   forSend: () => SentAttachment[];
 }
 
@@ -57,6 +59,11 @@ export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/** chat.send needs words: a line that is only attachments names them this way, and shows them instead of the words. */
+export function attachmentsLine(items: Array<{ kind: SentAttachment['kind']; name: string }>): string {
+  return items.map((item) => (item.kind === 'paste' ? '（一段粘贴的文字）' : `「${item.name}」`)).join('');
 }
 
 export function formatChars(chars: number): string {
@@ -153,6 +160,14 @@ export function useComposerTray(): Tray {
     setSaid('');
   }, []);
 
+  const release = useCallback(() => {
+    const kept = itemsRef.current.flatMap(({ name, size, preview }) => (preview ? [{ name, size, preview }] : []));
+    itemsRef.current = [];
+    setItems([]);
+    setSaid('');
+    return kept;
+  }, []);
+
   const forSend = useCallback(() => itemsRef.current.map(({ kind, name, size, chars }) => ({
     kind, name, size, ...(chars !== undefined ? { chars } : {}),
   })), []);
@@ -162,5 +177,5 @@ export function useComposerTray(): Tray {
     itemsRef.current.forEach((item) => { if (item.preview) URL.revokeObjectURL(item.preview); });
   }, []);
 
-  return { items, said, again, reading: items.some((item) => item.phase === 'reading'), addFiles, addPaste, remove, unpaste, clear, forSend };
+  return { items, said, again, reading: items.some((item) => item.phase === 'reading'), addFiles, addPaste, remove, unpaste, clear, release, forSend };
 }

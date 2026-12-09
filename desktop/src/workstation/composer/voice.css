@@ -1,0 +1,49 @@
+/* Speaking a line (VoiceCapture.tsx): the text area gives way to the heap of sound and the words lifting out of it. */
+
+.ws2 .ws2-c2 .ws2-field-box { transition: min-height var(--dur-base) var(--ease-main); }
+.ws2 .ws2-c2.is-listening .ws2-field-box { min-height: 118px; }
+.ws2 .ws2-c2.is-listening .ws2-field-box textarea.chat-input-field { opacity: 0; }
+.ws2 .ws2-voice-stage { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.ws2 .ws2-voice-pile { position: absolute; left: 14px; bottom: 6px; width: calc(100% - 28px); height: 66px; }
+.ws2 .ws2-voice-words {
+  position: absolute; inset: 0 0 auto 0; margin: 0; padding: 12px 14px 0 var(--text-in, 14px); box-sizing: border-box;
+  font-family: var(--ws-read); font-size: 15px; line-height: 1.6; letter-spacing: .02em; color: var(--ws-ink);
+}
+.ws2 .ws2-voice-words span {
+  display: inline-block; transform-origin: 50% 100%;
+  animation: ws2-word-lift 560ms cubic-bezier(.16, .84, .24, 1) var(--d, 0ms) both;
+}
+@keyframes ws2-word-lift {
+  from { opacity: 0; transform: translateY(46px) scale(.82); filter: blur(7px); color: #8fdcff; }
+  55% { opacity: 1; filter: blur(1.5px); }
+  to { opacity: 1; transform: none; filter: none; }
+}
+.ws2[data-wl='beta'] .ws2-voice-words { color: #ffe2c2; }
+.ws2[data-wl='beta'] .ws2-voice-words span { animation-name: ws2-word-lift-b; }
+@keyframes ws2-word-lift-b {
+  from { opacity: 0; transform: translateY(46px) scale(.82); filter: blur(7px); color: #ffb06e; text-shadow: 0 0 12px rgba(255, 154, 74, .9); }
+  55% { opacity: 1; filter: blur(1.5px); }
+  to { opacity: 1; transform: none; filter: none; text-shadow: 0 0 6px rgba(255, 154, 74, .25); }
+}
+.ws2 .ws2-voice-caret {
+  display: inline-block; width: 2px; height: 1.05em; margin-left: 2px; vertical-align: -.12em; background: var(--ws-accent);
+  animation: ws2-voice-caret 1s steps(1) infinite;
+}
+@keyframes ws2-voice-caret { 50% { opacity: 0; } }
+.ws2 .ws2-voice-stage.is-settling .ws2-voice-words { animation: ws2-voice-land 700ms var(--ease-main) both; }
+@keyframes ws2-voice-land { 60% { opacity: 1; } to { opacity: .9; } }
+
+/* the mic key, live in the prototype: a ring that breathes while it hears */
+.ws2 .ws2-c2 .ws2-voice.is-live { cursor: pointer; color: var(--ws-ink-2); }
+.ws2 .ws2-c2 .ws2-voice.is-live .hole { stroke-dasharray: none; opacity: .35; }
+.ws2 .ws2-c2 .ws2-voice.is-live .mic { opacity: 1; }
+.ws2 .ws2-c2 .ws2-voice.is-on { color: #8fdcff; }
+.ws2 .ws2-c2 .ws2-voice.is-on .hole { opacity: 1; transform-origin: 50% 50%; animation: ws2-voice-ring 1.2s var(--ease-main) infinite; }
+@keyframes ws2-voice-ring { 0% { transform: scale(.85); opacity: 1; } 100% { transform: scale(1.12); opacity: .2; } }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-voice.is-on { color: #ffb06e; filter: drop-shadow(0 0 4px rgba(255, 154, 74, .7)); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ws2 .ws2-voice-words span, .ws2 .ws2-voice-stage.is-settling .ws2-voice-words { animation: none; }
+  .ws2 .ws2-c2 .ws2-voice.is-on .hole, .ws2 .ws2-voice-caret { animation: none; }
+  .ws2 .ws2-c2 .ws2-field-box { transition: none; }
+}

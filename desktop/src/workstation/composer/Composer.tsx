@@ -4,6 +4,8 @@ import { Tip, useOverlayRoot } from '../Tip';
 import { keepImeEscape } from '../menus';
 import type { ModelAbilities } from '../stage2/types';
 import { PASTE_CHIP_CHARS, formatChars, formatSize, type Tray, type TrayItem } from './tray';
+import { useTranscriber } from './voice';
+import { VoiceKey, VoiceStage, useVoiceCapture } from './VoiceCapture';
 import './composer.css';
 
 /*
@@ -32,6 +34,8 @@ export interface ComposerPreview {
   onRestorePaste: (text: string) => void;
   /** Ignore drags and drops (a page is open over the conversation). */
   dropOff?: boolean;
+  /** A spoken line, heard to its end (prototype only: voice.ts). */
+  onVoiceText?: (text: string) => void;
 }
 
 /*
@@ -55,6 +59,8 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview }
   const [compact, setCompact] = useState(false);
   const plain = !preview;
   const dropping = useFileDrop(Boolean(preview && !preview.dropOff), preview?.tray.addFiles);
+  const transcriber = useTranscriber();
+  const voice = useVoiceCapture(preview ? transcriber : null, worldline, (text) => preview?.onVoiceText?.(text));
 
   useEffect(() => {
     const bar = barRef.current;
@@ -89,7 +95,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview }
   return (
     <form
       ref={formRef}
-      className={`ws2-composer ws2-c2${compact ? ' is-compact' : ''}${dropping ? ' is-dropping' : ''}`}
+      className={`ws2-composer ws2-c2${compact ? ' is-compact' : ''}${dropping ? ' is-dropping' : ''}${voice.phase !== 'idle' ? ' is-listening' : ''}`}
       data-wl={worldline}
       onSubmit={onSubmit}
       onPaste={onPaste}
@@ -123,6 +129,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview }
       )}
       <div className="ws2-field-box">
         {field}
+        <VoiceStage voice={voice} />
         <i className="ws2-ul" aria-hidden="true" />
       </div>
       <div className="ws2-send-box">{sendKey}</div>
@@ -130,9 +137,10 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview }
         {preview && <AttachMenu preview={preview} />}
         <span className="ws2-bar-leader" aria-hidden="true" />
         <div className="ws2-bar-model">{model(compact)}</div>
-        <VoiceSlot />
+        <VoiceKey voice={voice} />
       </div>
       {tray && <span className="ws2-vh" aria-live="polite">{tray.said}</span>}
+      {voice.available && <span className="ws2-vh" role="status">{voice.phase === 'listening' ? '正在听' : ''}</span>}
       {dropping && (
         <div className="ws2-drop" aria-hidden="true"><span>松手附到这条消息</span></div>
       )}
@@ -215,21 +223,6 @@ function AttachMenu({ preview }: { preview: ComposerPreview }) {
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
     </>
-  );
-}
-
-/** Stage 2's voice input has its place cut in the bar already; it does nothing yet and does not pretend to. */
-function VoiceSlot() {
-  return (
-    <Tip label="语音输入 · 阶段 2 开放" side="top">
-      <button type="button" className="ws2-bar-key ws2-voice" aria-label="语音输入" aria-disabled="true" data-bar-item="">
-        <svg viewBox="0 0 20 20" aria-hidden="true">
-          <circle className="hole" cx="10" cy="10" r="8.5" />
-          <rect className="mic" x="8" y="5" width="4" height="7" rx="2" />
-          <path className="mic" d="M6.4 10.2a3.6 3.6 0 0 0 7.2 0M10 13.8v1.7" />
-        </svg>
-      </button>
-    </Tip>
   );
 }
 

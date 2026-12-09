@@ -62,7 +62,8 @@ import { RestoreNotice, useRestoreFailure } from '../workstation/RestoreNotice';
 import { NoticeSlot } from '../workstation/NoticeSlot';
 import { createErrorText, openErrorText, runtimeErrorText, sessionErrorText } from '../workstation/errorCopy';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
-import { PresenceIndicator, ThinkingMark, PRESENCE_LABELS } from '../workstation/PresenceIndicator';
+import { PresenceIndicator, PRESENCE_LABELS } from '../workstation/PresenceIndicator';
+import { ACT_WORDS, ActStatus, actOf, knownAct } from '../workstation/ActGlyph';
 import { ErrorText } from '../workstation/logParts';
 import { SendKey } from '../workstation/SendKey';
 import { Engram, GearDial, OpenSwitch, PencilRing } from '../workstation/TitleStrip';
@@ -83,9 +84,12 @@ import {
 } from '../workstation/MessageMenu';
 import { hearKeystroke } from '../workstation/voiceEnvelope';
 import { Composer, type ComposerPreview } from '../workstation/composer/Composer';
-import { SentExtras } from '../workstation/composer/SentExtras';
+import { SentExtras, onlyAttachments } from '../workstation/composer/SentExtras';
+import { keepPreviews } from '../workstation/composer/sentPreviews';
+import { attachmentsLine } from '../workstation/composer/tray';
 import { useComposerTray } from '../workstation/composer/tray';
 import { useStage2 } from '../workstation/stage2/source';
+import type { TurnExtras } from '../workstation/stage2/types';
 import { SheetSlip } from '../workstation/sheets/SheetSlip';
 import { SourcesNote } from '../workstation/sheets/SourcesNote';
 import { SheetDesk, SheetIndex } from '../workstation/sheets/SheetDesk';
@@ -168,9 +172,9 @@ export function contentHasJapaneseKana(text: string): boolean {
 
 /** Q14: map known tool ids to Title Case labels; never render raw unknown tool names. */
 function activityOperationLabel(activeTool: string | null | undefined): string | null {
-  if (!activeTool) return null;
-  if (activeTool === 'web_search') return '正在搜索网页';
-  return null;
+  // Known tools are said by their act (ActGlyph.tsx); an unknown one is never said by its raw name.
+  const act = knownAct(activeTool);
+  return act ? ACT_WORDS[act].zh : null;
 }
 
 function readStoredThinking(providerId: string, modelId: string): string | null {
@@ -1587,6 +1591,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
     visibleMessages.map((msg) => `${msg.turnId ?? ''}${msg.streaming ? '~' : ''}`).join(','),
   );
   const tray = useComposerTray();
+  // [511] What just went with your line, until the dev-mock's turn record says so itself.
+  const sentNowRef = useRef<{ content: string; extras: TurnExtras } | null>(null);
+  const lastUserLineId = visibleMessages.reduce<string | null>((found, msg) => (msg.role === 'user' && !msg.systemError ? msg.id : found), null);
+  const extrasOf = (msg: (typeof visibleMessages)[number]): TurnExtras | undefined => {
+    const recorded = msg.turnId ? stage2.turns[msg.turnId] : undefined;
+    if (recorded) return recorded;
+    const now = sentNowRef.current;
+    return now && msg.id === lastUserLineId && msg.content === now.content ? now.extras : undefined;
+  };
   const abilities = stage2.abilitiesOf(activeModelId);
   const sheetsOf = (msg: Message) => (msg.role === 'assistant' && !msg.streaming && msg.turnId
     ? stage2.turns[msg.turnId]?.sheets ?? [] : []);
@@ -1782,8 +1795,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       if (replyRunningRef.current || queuedTurnsLengthRef.current > 0 || relocatingRef.current) return;
     }
     // [511] With only attachments, the line names them (chat.send needs words; the files go by the side channel).
-    const textToSend = inputTextRef.current.trim()
-      || (attached.length ? attached.map((item) => (item.kind === 'paste' ? '（一段粘贴的文字）' : `「${item.name}」`)).join('') : '');
+    const textToSend = inputTextRef.current.trim() || attachmentsLine(attached);
     if (!textToSend) return;
     // Only a send that is certain to go out may stop voice or play the cue. voice.stop must
     // still precede chat.send, so the gate is checked first and sendChat runs last.
@@ -1805,9 +1817,14 @@ export const Workstation: React.FC<WorkstationProps> = ({
       };
     }
     // [511] What goes with the line reaches the dev-mock before the line itself does.
-    if (stage2.enabled && !(await stage2.compose({ attachments: tray.forSend(), web: webSearchConfigured && abilities.web !== 'unsupported' }))) return;
+    const going = stage2.enabled ? tray.forSend() : [];
+    if (stage2.enabled && !(await stage2.compose({ attachments: going, web: webSearchConfigured && abilities.web !== 'unsupported' }))) return;
     if (!sendChat(textToSend)) return;
-    if (stage2.enabled) tray.clear();
+    if (stage2.enabled) {
+      // The line shows what went with it at once, before the dev-mock has the turn to say so.
+      sentNowRef.current = going.length ? { content: textToSend, extras: { attachments: going, web: false, sheets: [] } } : null;
+      keepPreviews(tray.release());
+    }
     draftsByScopeRef.current.delete(`${latestWorldlineRef.current}:${activeConversationIdRef.current ?? 'draft'}`);
     scrollTranscriptToLatest();
     setInputText('');
@@ -2737,6 +2754,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
       composerRef.current?.focus({ preventScroll: true });
     },
     dropOff: isSettingsOpen || isMemoryOpen,
+    onVoiceText: (text) => {
+      setInputText((current) => (current.trim() ? `${current.replace(/\s+$/, '')}${text}` : text));
+      composerRef.current?.focus({ preventScroll: true });
+    },
   } : null;
   replyRunningRef.current = replyRunning;
   queuedTurnsLengthRef.current = queuedTurns.length;
@@ -3266,13 +3287,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
                         onCopy={handleCopyMessage}
                         onTruncateRequest={(target) => { setTruncateError(null); setTruncateTarget(target); }}
                       />
-                      <p
-                        className="ws2-user-text"
-                        {...(contentHasJapaneseKana(msg.content) ? { lang: 'ja' as const } : {})}
-                      >
-                        {msg.content}
-                      </p>
-                      {msg.turnId && <SentExtras extras={stage2.turns[msg.turnId]} />}
+                      <SentExtras extras={extrasOf(msg)} />
+                      {!onlyAttachments(msg.content, extrasOf(msg)) && (
+                        <p
+                          className="ws2-user-text"
+                          {...(contentHasJapaneseKana(msg.content) ? { lang: 'ja' as const } : {})}
+                        >
+                          {msg.content}
+                        </p>
+                      )}
                       <RecordedMarks messageId={msg.id} changes={msg.memoryRecorded} onOpen={openMemoryFromMark} />
                     </article>
                   ) : (
@@ -3333,8 +3356,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
                       ) : null}
                       {msg.streaming && isThinking && operationLabel && (
                         <div className="ws2-thinking" aria-busy={activityBusy}>
-                          <ThinkingMark worldline={worldline} />
-                          <span className="ws2-thinking-label" data-testid="activity-operation-label">{operationLabel}</span>
+                          <ActStatus act={actOf(activeTool, isThinking) ?? 'thinking'} worldline={worldline} testId="activity-operation-label" />
                         </div>
                       )}
                       {msg.streaming && isSynthesizing && !isThinking && (

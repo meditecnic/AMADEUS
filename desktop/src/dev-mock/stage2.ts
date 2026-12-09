@@ -16,7 +16,8 @@ import type { ComposeRequest, SentAttachment, Sheet, TurnExtras } from '../works
  */
 
 export type Sentence = { ja: string; zh: string; emotion: string; delayMs: number };
-export type Script = { sentences: Sentence[]; searchMs: number };
+/** `acts`: what she does before her first line, in order (status frames naming a tool; none for plain thinking). */
+export type Script = { sentences: Sentence[]; searchMs: number; acts?: Array<{ tool?: string; ms: number }> };
 
 type Kept = { extras: TurnExtras; done: boolean };
 
@@ -57,7 +58,7 @@ export function createStage2Store(seed: Record<string, Record<string, TurnExtras
     let script: Script;
     if (composed.web && LOOKUP.test(content)) {
       sheets = [sourcesSheet(no, content)];
-      script = { searchMs: 1800, sentences: [
+      script = { searchMs: 1800, acts: [{ tool: 'web_search', ms: 1500 }, { tool: 'web_fetch', ms: 1300 }, { tool: 'decide', ms: 800 }], sentences: [
         s('調べてきたわ。出典はこの下に。', '查过了，出处在这句下面。', 'intellectual', 500),
         s('一次資料に近いものを選んだけど、日付には気をつけて。', '尽量挑了接近一手的资料，不过要留意日期。', 'neutral', 1100),
         s('二つ目の記事は、数字が少し古いわ。', '第二篇的数字有点旧了。', 'annoyed', 1100),
@@ -70,7 +71,7 @@ export function createStage2Store(seed: Record<string, Record<string, TurnExtras
       ] };
     } else if (file) {
       sheets = [readingsTable(no, file.name)];
-      script = { searchMs: 0, sentences: [
+      script = { searchMs: 0, acts: [{ tool: 'read_file', ms: 1300 }, { tool: 'draft_sheet', ms: 1000 }], sentences: [
         s('ファイルは読んだわ。数字だけ表に起こしておいた。', '文件读过了，把数字整理成表了。', 'intellectual', 700),
         s('二十三時半に一度跳ねて、零時半に戻ってる。', '二十三点半跳了一次，零点半又回落了。', 'surprised', 1200),
         s('気温の下がり方とは関係なさそうね。', '看起来和气温下降没有关系。', 'neutral', 1100),
@@ -79,7 +80,7 @@ export function createStage2Store(seed: Record<string, Record<string, TurnExtras
       codeTurns += 1;
       const short = codeTurns % 2 === 0;
       sheets = [codeSheet(no, short)];
-      script = { searchMs: 0, sentences: short ? [
+      script = { searchMs: 0, acts: [{ ms: 900 }, { tool: 'draft_sheet', ms: 1500 }], sentences: short ? [
         s('二行で済むわ。下の図面をそのまま crontab に貼って。', '两行就够了，把下面这张直接贴进 crontab。', 'neutral', 650),
         s('古い方から消すから、四十八個より増えないの。', '从旧的删起，所以不会超过四十八份。', 'intellectual', 1100),
       ] : [
@@ -89,7 +90,7 @@ export function createStage2Store(seed: Record<string, Record<string, TurnExtras
       ] };
     } else if (TABLE.test(content)) {
       sheets = [monitorTable(no)];
-      script = { searchMs: 0, sentences: [
+      script = { searchMs: 0, acts: [{ tool: 'memory_search', ms: 1200 }, { tool: 'draft_sheet', ms: 1000 }], sentences: [
         s('比較表にまとめたわ。', '整理成对比表了。', 'intellectual', 650),
         s('消費電力は実測、価格は先週の見積もりよ。', '功耗是实测的，价格是上周的报价。', 'neutral', 1100),
         s('結論だけ言うなら、B で十分。', '只说结论的话，B 就够了。', 'happy', 1100),

@@ -497,10 +497,17 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       const pause = scenario.pauseAfterFirstTrigger && turn.content.includes(scenario.pauseAfterFirstTrigger)
         ? scenario.pauseAfterFirstMs ?? 0 : 0;
       const sentences = turn.script?.sentences ?? scenario.dialogue.sentences;
-      if (turn.script?.searchMs) {
-        // A lookup is said with the contract's own status frame (tool web_search), then cleared before her first line.
-        if (!turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking', tool: 'web_search' });
-        elapsed += turn.script.searchMs;
+      // What she does before her first line is said with the contract's own status frame (its `tool` is a free
+      // string), one act after another, then cleared: a lookup searches, reads and weighs; a sheet is drafted.
+      const acts = turn.script?.acts ?? (turn.script?.searchMs ? [{ tool: 'web_search', ms: turn.script.searchMs }] : []);
+      acts.forEach((act, i) => {
+        const say = () => {
+          if (running() && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking', ...(act.tool ? { tool: act.tool } : {}) });
+        };
+        if (i === 0 && elapsed === 0) say(); else schedule(elapsed, say);
+        elapsed += act.ms;
+      });
+      if (acts.length) {
         schedule(elapsed, () => {
           if (running() && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking' });
         });

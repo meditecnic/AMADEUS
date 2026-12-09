@@ -112,6 +112,8 @@ test.describe('drafting', () => {
   test('an image the model cannot see holds the line, with the switch to a model that can, one step away', async ({ page, app }) => {
     await app.enter('drafting');
     await app.session('图纸样张').click();
+    // Typing before the conversation has opened would leave the words in the draft it left.
+    await expect(page.getByRole('region', { name: /^图纸 01：/ })).toBeVisible();
     await app.composer().fill('看看这块板子');
     await attach(page, /^文件/, { name: 'bench.png', mimeType: 'image/png', buffer: PNG_1PX });
     const tray = page.getByRole('list', { name: '附件' });
@@ -123,9 +125,19 @@ test.describe('drafting', () => {
     await expect(page.getByRole('button', { name: '模型', exact: true })).toContainText('Mock Vision');
     await expect(page.getByRole('button', { name: '发送' })).toBeEnabled();
     await page.getByRole('button', { name: '发送' }).click();
-    await expect(app.line('看看这块板子').getByRole('list', { name: '随这句发出' })).toContainText('bench.png');
+    // The picture goes up with the line as itself, not as its filename (U 12-09), and opens whole on a light table.
+    const shot = app.line('看看这块板子').getByRole('list', { name: '随这句发出' }).getByRole('img', { name: 'bench.png' });
+    await expect(shot).toBeVisible();
     await expect(tray).toHaveCount(0);
     await expect(page.getByText('图我看过了。')).toBeVisible();
+    const look = page.getByRole('button', { name: '查看 bench.png' });
+    await look.click();
+    const table = page.getByRole('dialog', { name: 'bench.png' });
+    await expect(table.getByRole('img', { name: 'bench.png' })).toBeVisible();
+    await expect(table.getByRole('button', { name: '关闭' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(table).toHaveCount(0);
+    await expect(look).toBeFocused();
   });
 
   test('a file goes in the tray once, comes out again, and a table comes back for it', async ({ page, app }, testInfo) => {
@@ -144,7 +156,9 @@ test.describe('drafting', () => {
     await page.getByRole('button', { name: '发送' }).click();
     const sheet = page.getByRole('region', { name: /^图纸 03：/ });
     await expect(sheet.getByRole('table')).toBeVisible();
-    await expect(app.line('「readings.csv」').getByRole('list', { name: '随这句发出' })).toContainText('readings.csv');
+    // A line that is only a file shows the file, not stand-in words.
+    await expect(page.getByRole('list', { name: '随这句发出' }).last()).toContainText('readings.csv');
+    await expect(page.getByText('「readings.csv」')).toHaveCount(0);
   });
 
   test('narrowed below 1240, the desk gives the stage back and a sheet opens in place instead', async ({ page, app }) => {
@@ -159,5 +173,21 @@ test.describe('drafting', () => {
     await expect(slip.getByRole('button', { name: /铺到右侧/ })).toHaveCount(0);
     await slip.getByRole('button', { name: '展开图纸 01' }).click();
     await expect(slip.getByRole('button', { name: '收起图纸 01' })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  test('the prototype mic hears a line out of the heap of sound and leaves it in the field, ready to send', async ({ page, app }) => {
+    await app.enter('drafting');
+    await app.session('图纸样张').click();
+    const mic = page.getByRole('button', { name: '语音输入' });
+    await expect(mic).toHaveAttribute('aria-pressed', 'false');
+    await mic.click();
+    await expect(mic).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('status').filter({ hasText: '正在听' })).toHaveCount(1);
+    // The dev-mock's stand-in transcriber hands the line over piece by piece.
+    await expect(page.getByText('时间晶体', { exact: true })).toBeVisible({ timeout: 8000 });
+    await mic.click();
+    await expect(mic).toHaveAttribute('aria-pressed', 'false');
+    await expect(app.composer()).toHaveValue(/^帮我查一下/);
+    await expect(app.composer()).toBeFocused();
   });
 });
