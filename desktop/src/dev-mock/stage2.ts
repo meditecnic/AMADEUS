@@ -47,7 +47,7 @@ export function seedSearchPool(now = new Date()): SearchPool {
     services: {
       tinyfish: row('tinyfish', 'TinyFish', 'day', 12_000, 3_140, true, 'https://www.tinyfish.ai/'),
       exa: row('exa', 'Exa', 'month', 2_500, 2_500, true, 'https://exa.ai/'),
-      baidu_qianfan: row('baidu_qianfan', '百度千帆', 'day', 50, 12, true, 'https://cloud.baidu.com/product/qianfan', { chinese_first: true }),
+      baidu_qianfan: row('baidu_qianfan', 'Baidu', 'day', 50, 12, true, 'https://cloud.baidu.com/product/qianfan', { chinese_first: true }),
       tavily: row('tavily', 'Tavily', 'month', 1_000, 0, false, 'https://tavily.com/'),
       firecrawl: row('firecrawl', 'Firecrawl', 'month', 500, 120, true, 'https://www.firecrawl.dev/'),
     },

@@ -52,7 +52,7 @@ export function SheetDesk({ sheet, sheets, presence, speaking, onSelect, onClose
         <h2 id={headId} ref={titleRef} className="ws2-desk-title" tabIndex={-1}>
           <span className="ws2-vh">图纸 {no}：</span>{sheet.title}
         </h2>
-        <span className="ws2-desk-meta">{sheetMeta(sheet)}{sheet.kind === 'sources' && sheet.via ? ` · 经 ${sheet.via} 处理` : ''}</span>
+        <span className="ws2-desk-meta">{sheetMeta(sheet)}{sheet.kind === 'sources' && sheet.via ? ` · 经 ${sheet.via}` : ''}</span>
         {sheet.kind === 'code' && (
           <button type="button" className="ws2-desk-wrap" aria-label="自动换行" aria-pressed={wrap} onClick={() => setWrap((on) => !on)}>
             换行

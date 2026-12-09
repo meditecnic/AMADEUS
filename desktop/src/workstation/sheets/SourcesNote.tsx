@@ -24,7 +24,7 @@ export function SourcesNote({ sheet }: { sheet: SourcesSheet }) {
       >
         <svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5.2" /><ellipse cx="7" cy="7" rx="2.2" ry="5.2" /><path d="M1.9 5.3h10.2M1.9 8.7h10.2" /></svg>
         <span>查了 {n} 个来源</span>
-        {sheet.via && <small>经 {sheet.via} 处理</small>}
+        {sheet.via && <small>经 {sheet.via}</small>}
         <span className="caret" aria-hidden="true">▾</span>
       </button>
       <ol id={listId} className="ws2-sources-list" hidden={!open} aria-label={`查到的来源：${sheet.query}`}>

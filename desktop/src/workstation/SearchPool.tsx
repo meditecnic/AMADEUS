@@ -175,7 +175,7 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
                 {id === 'baidu_qianfan' ? (
                   <Tip label={service.chinese_first ? '中文问题先用它' : '中文问题也按顺序'}>
                     <button type="button" className={`ws2-sp-zh${service.chinese_first ? ' on' : ''}`} aria-pressed={Boolean(service.chinese_first)}
-                      aria-label={`中文问题先用${service.label}`} disabled={locked}
+                      aria-label={`中文问题先用 ${service.label}`} disabled={locked}
                       onClick={() => { void run({ chinese_first: { id, on: !service.chinese_first } }); }}>中</button>
                   </Tip>
                 ) : null}

@@ -42,7 +42,7 @@ export interface SourceItem {
 export interface SourcesSheet extends SheetBase {
   kind: 'sources';
   query: string;
-  /** The service that ran the lookup when it is not the conversation's own (「经 DeepSeek 处理」). */
+  /** The service that ran the lookup when it is not the conversation's own (「经 DeepSeek」). */
   via?: string;
   items: SourceItem[];
 }

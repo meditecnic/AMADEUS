@@ -115,7 +115,7 @@ describe('[511] drafting scenario: turns on /ws/chat, extras on /__mock/stage2',
     // A question in Chinese goes to the service marked for Chinese, and uses one of its lookups.
     const before = pool().services.baidu_qianfan.used;
     const zh = chat.say('查一下最近关于时间晶体的报道。', { web: true });
-    expect(via(zh.turnId)).toBe('百度千帆');
+    expect(via(zh.turnId)).toBe('Baidu');
     expect(pool().services.baidu_qianfan.used).toBe(before + 1);
 
     // Unmarked, the order decides; a key is kept only as saved, never sent back.

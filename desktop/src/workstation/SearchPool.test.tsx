@@ -16,7 +16,7 @@ const seed = (): SearchPool => ({
   services: {
     tinyfish: service('tinyfish', 'TinyFish', { period: 'day', quota: 12_000, used: 3_140, renews_at: '2026-12-10T00:00:00' }),
     exa: service('exa', 'Exa', { quota: 2_500, used: 2_500 }),
-    baidu_qianfan: service('baidu_qianfan', '百度千帆', { period: 'day', quota: 50, used: 12, chinese_first: true }),
+    baidu_qianfan: service('baidu_qianfan', 'Baidu', { period: 'day', quota: 50, used: 12, chinese_first: true }),
     tavily: service('tavily', 'Tavily', { configured: false, docs_url: 'https://tavily.com/' }),
     firecrawl: service('firecrawl', 'Firecrawl', { quota: 500, used: 120 }),
   },
@@ -53,13 +53,13 @@ describe('search pool', () => {
   it('lists the services in order with what each has left, and marks the one the next lookup will use', () => {
     render(<Harness onChange={vi.fn()} />);
     expect(names()).toEqual([
-      '调整顺序：TinyFish，第 1 位', '调整顺序：Exa，第 2 位', '调整顺序：百度千帆，第 3 位', '调整顺序：Tavily，第 4 位', '调整顺序：Firecrawl，第 5 位',
+      '调整顺序：TinyFish，第 1 位', '调整顺序：Exa，第 2 位', '调整顺序：Baidu，第 3 位', '调整顺序：Tavily，第 4 位', '调整顺序：Firecrawl，第 5 位',
     ]);
     expect(screen.getByRole('meter', { name: 'TinyFish 今天剩余免费次数' })).toHaveAttribute('aria-valuetext', '剩 8,860 次，共 12,000 次');
     expect(screen.getByRole('meter', { name: 'Exa 本月剩余免费次数' })).toHaveAttribute('aria-valuetext', '剩 0 次，共 2,500 次');
     expect(screen.getByRole('meter', { name: 'Tavily 本月剩余免费次数' })).toHaveAttribute('aria-valuetext', '没有密钥');
     expect(within(current()!).getByText('TinyFish')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '中文问题先用百度千帆' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '中文问题先用 Baidu' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('moves a service with the arrow keys on its grip, says where it went, and keeps the grip in hand', async () => {

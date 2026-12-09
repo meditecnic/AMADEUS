@@ -51,7 +51,7 @@ export function SheetSlip({ sheet, pinned, canPin, arriving, onPin }: {
           <span className="ws2-vh">图纸 {no}：</span>{sheet.title}
         </h3>
         <span className="ws2-slip-meta">{sheetMeta(sheet)}</span>
-        {sheet.kind === 'sources' && sheet.via && <span className="ws2-slip-via">经 {sheet.via} 处理</span>}
+        {sheet.kind === 'sources' && sheet.via && <span className="ws2-slip-via">经 {sheet.via}</span>}
       </header>
       <div id={bodyId} className={`ws2-slip-body${!fits && !open ? ' is-cut' : ''}`}>
         <SheetBody sheet={sheet} limit={open ? undefined : SLIP_LINES} />
