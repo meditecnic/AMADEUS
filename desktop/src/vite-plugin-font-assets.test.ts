@@ -1,9 +1,27 @@
-import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   fontsourceWoff2OnlyPlugin,
   isFontsourceCss,
+  pruneRedundantS4DsBuildFiles,
   stripWoffFontFallbacks,
 } from './vite-plugin-font-assets';
+
+const tempDirs: string[] = [];
+
+function makeTempOutDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'amadeus-font-plugin-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length) {
+    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
 
 describe('fontsourceWoff2OnlyPlugin', () => {
   it('matches @fontsource CSS module ids on Windows and POSIX paths', () => {
@@ -46,5 +64,42 @@ describe('fontsourceWoff2OnlyPlugin', () => {
     const transformed = transform!.call({} as never, css, '/node_modules/@fontsource/eb-garamond/latin-400.css');
     expect(transformed).toEqual({ code: "src: url(./a.woff2) format('woff2');", map: null });
     expect(transform!.call({} as never, css, '/src/App.css')).toBeNull();
+  });
+});
+
+describe('pruneRedundantS4DsBuildFiles', () => {
+  it('prunes inlined font-faces.generated.css and manifest.json while preserving license, provenance, and woff2 files', () => {
+    const outDir = makeTempOutDir();
+    const s4Dir = path.join(outDir, 'assets', 'fonts', 's4-ds');
+    fs.mkdirSync(s4Dir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, 'assets', 'index-abc.css'), "@font-face{src:url('/assets/fonts/s4-ds/oxanium.woff2') format('woff2')}");
+    fs.writeFileSync(path.join(s4Dir, 'font-faces.generated.css'), '/* generated */');
+    fs.writeFileSync(path.join(s4Dir, 'manifest.json'), '{}');
+    fs.writeFileSync(path.join(s4Dir, 'OFL.txt'), 'OFL 1.1');
+    fs.writeFileSync(path.join(s4Dir, 'PROVENANCE.txt'), 'provenance');
+    fs.writeFileSync(path.join(s4Dir, 'oxanium.woff2'), 'woff2');
+
+    const removed = pruneRedundantS4DsBuildFiles(outDir);
+    expect(removed).toEqual([
+      'assets/fonts/s4-ds/font-faces.generated.css',
+      'assets/fonts/s4-ds/manifest.json',
+    ]);
+    expect(fs.existsSync(path.join(s4Dir, 'font-faces.generated.css'))).toBe(false);
+    expect(fs.existsSync(path.join(s4Dir, 'manifest.json'))).toBe(false);
+    expect(fs.existsSync(path.join(s4Dir, 'OFL.txt'))).toBe(true);
+    expect(fs.existsSync(path.join(s4Dir, 'PROVENANCE.txt'))).toBe(true);
+    expect(fs.existsSync(path.join(s4Dir, 'oxanium.woff2'))).toBe(true);
+  });
+
+  it('keeps font-faces.generated.css when not inlined into the bundled CSS', () => {
+    const outDir = makeTempOutDir();
+    const s4Dir = path.join(outDir, 'assets', 'fonts', 's4-ds');
+    fs.mkdirSync(s4Dir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, 'assets', 'index-abc.css'), "@import url('/assets/fonts/s4-ds/font-faces.generated.css');");
+    fs.writeFileSync(path.join(s4Dir, 'font-faces.generated.css'), '/* generated */');
+
+    const removed = pruneRedundantS4DsBuildFiles(outDir);
+    expect(removed).toEqual([]);
+    expect(fs.existsSync(path.join(s4Dir, 'font-faces.generated.css'))).toBe(true);
   });
 });
