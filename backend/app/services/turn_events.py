@@ -160,7 +160,7 @@ def coalesce_gemini_parts(parts: list[dict[str, Any]], *, stream_seq: int) -> di
     for offset, part in enumerate(parts):
         if not isinstance(part, dict):
             continue
-        if part.get("text"):
+        if part.get("text") and not part.get("thought"):
             texts.append(str(part["text"]))
         call = part.get("functionCall")
         if isinstance(call, dict):

@@ -7,6 +7,7 @@ from app.services.llm_interface import LLMInterface, build_stream_messages
 from app.services.model_catalog import model_catalog
 from app.services.model_usage import usage_call
 from app.services.model_headers import model_headers
+from app.services.model_response import visible_model_stream, visible_model_text
 from app.services.persona_bible import persona_bible
 from app.services.provider_adapters import (
     ProviderRequestError,
@@ -137,6 +138,7 @@ class DeepSeekService(LLMInterface):
         messages.extend(active_history)
         return messages
 
+    @visible_model_stream
     async def get_chat_stream(
         self,
         active_history: list,
@@ -285,7 +287,7 @@ class DeepSeekService(LLMInterface):
                 response.raise_for_status()
                 result = response.json()
                 usage.observe(result)
-                return result["choices"][0]["message"]["content"].strip()
+                return visible_model_text(result["choices"][0]["message"]["content"])
             except Exception as e:
                 print(f"[DeepSeek] Failed to compress history: {type(e).__name__}")
                 return ""
@@ -337,7 +339,7 @@ class DeepSeekService(LLMInterface):
                 response.raise_for_status()
                 result = response.json()
                 usage.observe(result)
-                return result["choices"][0]["message"]["content"].strip()
+                return visible_model_text(result["choices"][0]["message"]["content"])
             except (httpx.TimeoutException, httpx.NetworkError) as e:
                 print(f"[DeepSeek] Translation failed: {type(e).__name__}", flush=True)
                 raise ConnectionError("translation_unavailable") from e
@@ -390,7 +392,7 @@ class DeepSeekService(LLMInterface):
             response.raise_for_status()
             result = response.json()
             usage.observe(result)
-            raw = result["choices"][0]["message"]["content"].strip()
+            raw = visible_model_text(result["choices"][0]["message"]["content"], structured=True)
         if raw.startswith("```"):
             raw = raw.split("\n", 1)[1].rsplit("```", 1)[0]
         result = json.loads(raw)

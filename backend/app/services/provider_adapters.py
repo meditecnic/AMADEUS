@@ -16,6 +16,7 @@ from app.security.prompt import compression_system_prompt
 from app.services.model_catalog import model_catalog
 from app.services.model_usage import usage_call
 from app.services.model_headers import model_headers
+from app.services.model_response import visible_model_stream, visible_model_text
 from app.services.llm_interface import LLMInterface, build_stream_messages, fold_tail_reminder
 
 
@@ -153,6 +154,7 @@ class OpenAICompatibleAdapter(LLMInterface):
             if effort != "none":
                 payload.pop("temperature", None)
 
+    @visible_model_stream
     async def get_chat_stream(
         self,
         active_history: list,
@@ -266,7 +268,9 @@ class OpenAICompatibleAdapter(LLMInterface):
         if response.status_code != 200:
             raise ProviderRequestError(self.provider_id, response.status_code)
         data = response.json()
-        return str(data["choices"][0]["message"]["content"]).strip()
+        return visible_model_text(
+            str(data["choices"][0]["message"]["content"]), structured=response_format is not None,
+        )
 
     async def complete_json(
         self,
@@ -446,6 +450,7 @@ class OpenAIResponsesAdapter(LLMInterface):
             )
         return converted
 
+    @visible_model_stream
     async def get_chat_stream(
         self,
         active_history: list,
@@ -552,14 +557,16 @@ class OpenAIResponsesAdapter(LLMInterface):
     def _output_text(payload: dict) -> str:
         direct = payload.get("output_text")
         if isinstance(direct, str):
-            return direct.strip()
+            return direct
         parts = []
         for item in payload.get("output", []):
+            if item.get("type") == "reasoning":
+                continue
             for content in item.get("content", []):
                 text = content.get("text")
                 if isinstance(text, str):
                     parts.append(text)
-        return "".join(parts).strip()
+        return "".join(parts)
 
     async def _complete_text(
         self,
@@ -592,7 +599,7 @@ class OpenAIResponsesAdapter(LLMInterface):
             usage.observe(response.json() if response.status_code == 200 else {})
         if response.status_code != 200:
             raise ProviderRequestError(self.provider_id, response.status_code)
-        return self._output_text(response.json())
+        return visible_model_text(self._output_text(response.json()), structured=json_mode)
 
     async def complete_json(
         self,
@@ -712,6 +719,7 @@ class GeminiAdapter(LLMInterface):
             )
         return [{"functionDeclarations": declarations}]
 
+    @visible_model_stream
     async def get_chat_stream(
         self,
         active_history: list,
@@ -787,8 +795,8 @@ class GeminiAdapter(LLMInterface):
     def _response_text(payload: dict) -> str:
         parts = payload.get("candidates", [{}])[0].get("content", {}).get("parts", [])
         return "".join(
-            part.get("text", "") for part in parts if isinstance(part, dict)
-        ).strip()
+            part.get("text", "") for part in parts if isinstance(part, dict) and not part.get("thought")
+        )
 
     async def _complete_text(
         self,
@@ -821,7 +829,7 @@ class GeminiAdapter(LLMInterface):
             usage.observe(response.json() if response.status_code == 200 else {})
         if response.status_code != 200:
             raise ProviderRequestError(self.provider_id, response.status_code)
-        return self._response_text(response.json())
+        return visible_model_text(self._response_text(response.json()), structured=json_mode)
 
     async def complete_json(
         self,
