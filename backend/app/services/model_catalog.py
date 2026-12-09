@@ -684,6 +684,9 @@ class ModelCatalog:
         meta = self.metadata_for(provider_id, model_id, base_url)
         if meta is None or not meta.text_chat:
             return fallback
+        if fallback is None and meta.provider == "deepseek":
+            local = self._models.get(("deepseek", request_id))
+            fallback = local.thinking_control if local else None
         mode = self._request_mode(provider_id, meta)
         if mode is None:
             return fallback
@@ -716,8 +719,15 @@ class ModelCatalog:
             default = next((level for level in ("medium", "high", *levels) if level in levels), levels[0])
         if "none" in levels:
             aliases.setdefault("disabled", "none")
-        if meta.provider == "openai" and request_id in _REQUIRED_OPENAI:
-            aliases.update(none=levels[0], disabled=levels[0], minimal=levels[0])
+        if "low" in levels:
+            aliases.setdefault("minimal", "low")
+            if "none" not in levels and not toggle:
+                aliases.setdefault("none", "low")
+                aliases.setdefault("disabled", "low")
+        if meta.provider.startswith(("moonshotai", "kimi-code-plan", "zai", "zhipuai")):
+            aliases.update(medium="high", xhigh="max")
+        if meta.provider == "xai":
+            aliases["max"] = "xhigh" if "xhigh" in levels else "high"
         if meta.provider == "deepseek":
             aliases.update(minimal="low", medium="high", xhigh="high", ultra="max")
         if meta.provider.startswith(("zai", "zhipuai")) and "disabled" in levels and "high" in levels:

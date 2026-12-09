@@ -188,12 +188,13 @@ class OpenAICompatibleAdapter(LLMInterface):
                 payload["thinking"]["type"] = "adaptive"
         elif provider == "openrouter":
             payload["reasoning"] = {"effort": effort}
-        elif provider == "xai":
-            payload["reasoning_effort"] = effort
-            for name in ("stop", "frequency_penalty", "presence_penalty"):
-                payload.pop(name, None)
         elif control.request_mode == "openai_reasoning_effort":
             payload["reasoning_effort"] = effort
+            if effort != "none" and provider in {"openai", "xai"}:
+                payload.pop("temperature", None)
+            if provider == "xai":
+                for name in ("stop", "frequency_penalty", "presence_penalty"):
+                    payload.pop(name, None)
 
     async def get_chat_stream(
         self,
@@ -235,7 +236,9 @@ class OpenAICompatibleAdapter(LLMInterface):
             metadata = model_catalog.metadata_for(self.provider_id, payload["model"], self.base_url)
             limit_field = metadata.max_tokens_field if metadata else None
             if limit_field not in {"max_tokens", "max_completion_tokens"}:
-                limit_field = "max_completion_tokens" if self.base_url == "https://api.openai.com/v1" else "max_tokens"
+                limit_field = "max_completion_tokens" if (
+                    metadata and metadata.levels and self.base_url == "https://api.openai.com/v1"
+                ) else "max_tokens"
             payload[limit_field] = max_output_tokens
         if tools is not None:
             payload["tools"] = tools
