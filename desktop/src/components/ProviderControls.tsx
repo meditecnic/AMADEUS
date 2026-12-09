@@ -241,7 +241,9 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
   onConfigureCredential,
 }) => {
   const activeProvider = providers.find((provider) => provider.id === activeProviderId);
-  const modelOptions = mergeModels(activeModelId, activeProvider, models)
+  const discovered = discoveryStatus === 'live' || discoveryStatus === 'cache'
+    || discoveryStatus === 'id_only' || discoveryStatus === 'failed_using_cache';
+  const modelOptions = mergeModels(activeModelId, discovered ? undefined : activeProvider, models)
     // The menu lists what can be called now; the model in use stays listed whatever its state.
     .filter((model) => model.callable || model.id === activeModelId);
   const activeModel = modelOptions.find((row) => row.id === activeModelId);

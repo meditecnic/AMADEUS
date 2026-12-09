@@ -77,15 +77,21 @@ def test_conversation_crud_search_pin_and_model_selection(app_client):
 
 
 def test_conversation_uses_explicit_model_when_provider_default_is_unavailable(app_client, monkeypatch):
-    from app.routers import conversations
+    from app.routers import providers
     from app.services.model_catalog import model_catalog
     from app.services.provider_registry import ProviderRegistry
 
-    definition = next(row for row in conversations.provider_registry.list_definitions() if row.id == "deepseek")
-    adapter = conversations.provider_registry.snapshot("deepseek", "deepseek-flash").adapter
+    definition = next(row for row in providers.provider_registry.list_definitions() if row.id == "deepseek")
+    adapter = providers.provider_registry.snapshot("deepseek", "deepseek-flash").adapter
     registry = ProviderRegistry(model_catalog=model_catalog)
     registry.register(replace(definition, default_model="missing-default-model"), adapter)
-    monkeypatch.setattr(conversations, "provider_registry", registry)
+    monkeypatch.setattr(providers, "provider_registry", registry)
+
+    async def discover(*, api_key):
+        return ["deepseek-flash"]
+
+    monkeypatch.setattr(adapter, "list_models", discover)
+    model_catalog.clear_discovery("deepseek")
 
     session_id = _session("selected-model")
     created = app_client.post(
@@ -109,6 +115,7 @@ def test_conversation_uses_explicit_model_when_provider_default_is_unavailable(a
     )
     assert unavailable.status_code == 422
     assert unavailable.json()["detail"]["code"] == "model_unavailable"
+    model_catalog.clear_discovery("deepseek")
 
 
 def test_conversation_identity_mode_default_explicit_and_immutable(app_client):

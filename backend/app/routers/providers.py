@@ -30,7 +30,7 @@ from app.services.model_catalog import (
     model_catalog,
 )
 from app.services.provider_adapters import ProviderRequestError
-from app.services.provider_registry import ProviderTask
+from app.services.provider_registry import ProviderSnapshot, ProviderTask
 from app.services.public_model_catalog import refresh_catalog
 from app.services.provider_runtime import (
     configure_custom_provider,
@@ -395,6 +395,7 @@ async def _connect_provider(body: ProviderConnect):
         if body.api_key is not None:
             credential_store.set(provider_id, body.api_key.get_secret_value())
         provider_model_cache.clear(provider_id)
+        model_catalog.clear_discovery(provider_id)
         step = "list"
         # Connect must prove live discovery; stale UI cache is not a success.
         # A service without a model list (its /models answers 404, or the adapter has no listing) still
@@ -411,6 +412,14 @@ async def _connect_provider(body: ProviderConnect):
         else:
             model_catalog.reconcile(provider_id, result.models, result.metadata)
             models = list(result.models)
+        # A newly added built-in key may be restricted to models other than the default.
+        # Return the list for the existing picker without changing the built-in default.
+        implicit_builtin_default_missing = (
+            is_builtin_id and existing is None and body.model_id is None and models_listed
+            and not model_catalog.public_model(provider_id, model)["callable"]
+        )
+        if implicit_builtin_default_missing:
+            model = ""
         # A new key with nothing to prove it against (no list was read) says one sentence with the kept model,
         # so a key the service refuses never replaces one that works. The model and its admission stay as they are.
         verify_kept = keep_selection and not models_listed and body.api_key is not None
@@ -765,12 +774,15 @@ async def _discover_models(provider_id: str, *, refresh: bool, allow_stale: bool
     async def load() -> list[str | dict[str, Any]]:
         models = await method(api_key=secret)
         # A response from an in-flight discovery must not repopulate the old
-        # model list after a custom connection changes address.
-        ensure_current_adapter()
+        # model list after a connection changes credential or address.
+        ensure_current_configuration()
         return models
 
-    def ensure_current_adapter() -> None:
-        if snapshot.base_url_configurable and _definition(provider_id).adapter is not snapshot.adapter:
+    def ensure_current_configuration() -> None:
+        if (
+            credential_store.get(provider_id) != secret
+            or (snapshot.base_url_configurable and _definition(provider_id).adapter is not snapshot.adapter)
+        ):
             raise HTTPException(409, detail={"code": "configuration_changed"})
 
     try:
@@ -779,12 +791,12 @@ async def _discover_models(provider_id: str, *, refresh: bool, allow_stale: bool
             load,
             refresh=refresh,
         )
-        ensure_current_adapter()
+        ensure_current_configuration()
         return result
     except HTTPException:
         raise
     except Exception as exc:
-        ensure_current_adapter()
+        ensure_current_configuration()
         stale = provider_model_cache.peek(provider_id)
         if allow_stale and stale is not None:
             return stale
@@ -842,15 +854,29 @@ async def test_provider(provider_id: str):
     }
 
 
+async def snapshot_with_model_discovery(provider_id: str, model_id: str | None) -> ProviderSnapshot:
+    # A saved catalog-external built-in model may be used before the menu has loaded.
+    try:
+        return provider_registry.snapshot(provider_id, model_id)
+    except ModelUnavailableError:
+        snapshot = provider_registry.snapshot(provider_id, model_id, allow_unavailable=True)
+        if not model_catalog.needs_discovery(provider_id, snapshot.model_id):
+            raise
+    try:
+        await list_provider_models(provider_id)
+    except HTTPException:
+        # Fall through to the catalog's availability check on discovery failure.
+        pass
+    return provider_registry.snapshot(provider_id, model_id)
+
+
 @router.post("/{provider_id}/chat-check")
 async def check_selected_model_chat(provider_id: str, request: ChatCheckRequest):
     model_id = request.model_id.strip()
     if not model_id:
         raise HTTPException(status_code=422, detail={"code": "model_id_required"})
     try:
-        snapshot = provider_registry.snapshot(provider_id, model_id).require(
-            ProviderTask.CHAT
-        )
+        snapshot = (await snapshot_with_model_discovery(provider_id, model_id)).require(ProviderTask.CHAT)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail={"code": "provider_not_found"}) from exc
     except ModelUnavailableError as exc:

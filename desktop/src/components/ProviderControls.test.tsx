@@ -496,6 +496,7 @@ describe('ProviderControls', () => {
             ...providers[0],
             default_model: 'deepseek-flash',
             default_model_capability: currentFlash,
+            catalog: [{ ...unverified, id: 'deepseek-old', display_name: 'deepseek-old', callable: true }],
             preferred_model_id: 'deepseek-flash',
           },
           { ...providers[1], configured: true },
@@ -532,6 +533,7 @@ describe('ProviderControls', () => {
     const compatible = screen.getByRole('option', { name: 'deepseek-v4-flash（即将停用）' });
     expect(compatible).toBeEnabled();
     expect(screen.queryByRole('option', { name: /deepseek-next/ })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'deepseek-old' })).toBeNull();
     expect(screen.queryByText(/兼容 ID|人格未评估|GET \/models|请求 ID/)).toBeNull();
     fireEvent.click(compatible);
     expect(onModelChange).toHaveBeenCalledWith('deepseek-v4-flash');

@@ -58,7 +58,7 @@ export type ConnectionsPanelProps = {
   onRelocating?: () => void;
   checkFor: (providerId: string, modelId: string) => ChatCheckState | undefined;
   onCheck: (providerId: string, modelId: string) => Promise<ChatCheckState | null>;
-  onUse: (providerId: string) => void;
+  onUse: (providerId: string, modelId?: string) => void;
   onAdmit: (providerId: string, modelId: string, version: string | null | undefined, admission?: 'admitted' | 'manual') => Promise<void>;
   onReload: () => Promise<unknown>;
   /** A key, address or model changed: earlier test results for it no longer count. */
@@ -248,7 +248,7 @@ function ConnectedRow({
   const custom = isCustom(row);
   const entry = entryFor(row);
   const detailId = useId();
-  const [models, setModels] = useState<string[] | null | 'loading' | 'failed'>(null);
+  const [models, setModels] = useState<string[] | null | 'loading' | 'failed' | 'unlisted'>(null);
   const [filter, setFilter] = useState('');
   const [keyEdit, setKeyEdit] = useState<string | null>(active && row.credential_required && !row.configured ? '' : null);
   const [urlEdit, setUrlEdit] = useState<string | null>(null);
@@ -259,7 +259,7 @@ function ConnectedRow({
   useEffect(() => {
     if (relocating || !open || models !== null || !row.model_discovery || (row.credential_required && !row.configured)) return;
     setModels('loading');
-    listModels(row.id).then((ids) => setModels(ids ? chatModels(ids) : null)).catch(() => setModels('failed'));
+    listModels(row.id).then((ids) => setModels(ids ? chatModels(ids) : 'unlisted')).catch(() => setModels('failed'));
   }, [relocating, open, models, row]);
 
   const test = async () => {
@@ -433,7 +433,7 @@ function ConnectedRow({
                 <small>
                   {models === 'loading' ? '正在读取模型列表…'
                     : models === 'failed' ? '没能读到模型列表。'
-                      : models === null ? (row.credential_required && !row.configured ? '先填密钥才能读到模型列表。' : '这个服务不提供模型列表。')
+                      : models === null || models === 'unlisted' ? (row.credential_required && !row.configured ? '先填密钥才能读到模型列表。' : '这个服务不提供模型列表。')
                         : `勾选的会出现在对话的模型菜单里 · 已选 ${kept?.length ? list.filter(shown).length : list.length} / 共 ${list.length}`}
                 </small>
               </div>
@@ -711,7 +711,11 @@ function KeySheet({ anchor, entry, existing, providers, leaving = false, onExite
       });
       const chat = got.models_listed === false ? null : chatModels(got.models);
       setModels(chat);
-      setModel((current) => current || got.model_id || (chat ? suggestModel(entry, chat) : existing?.default_model ?? ''));
+      setModel((current) => {
+        const saved = current || got.model_id;
+        if (chat) return saved && chat.includes(saved) ? saved : suggestModel(entry, chat);
+        return saved || existing?.default_model || '';
+      });
       mark('list', { state: 'done', note: chat ? `${chat.length} 个对话模型` : '这家不提供列表，请手动填写模型名' });
       setPhase('pick');
     } catch (problem) {
@@ -870,7 +874,7 @@ function KeySheet({ anchor, entry, existing, providers, leaving = false, onExite
           {phase === 'done' ? (
             <>
               <button type="button" className="ws2-m-link" onClick={onClose}>完成</button>
-              <button type="button" className="ws2-m-btn" disabled={locked} onClick={() => { onUse(providerId()); onClose(); }}>现在就用它</button>
+              <button type="button" className="ws2-m-btn" disabled={locked} onClick={() => { onUse(providerId(), model.trim()); onClose(); }}>现在就用它</button>
             </>
           ) : (
             <>
