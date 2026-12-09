@@ -1,6 +1,7 @@
 import { codeSheet, draftingAbilities, monitorTable, readingsTable, sourcesSheet } from './drafting-fixture';
 import type { Reply } from './data';
-import type { ComposeRequest, SentAttachment, Sheet, TurnExtras } from '../workstation/stage2/types';
+import type { ComposeRequest, SearchPool, SearchPoolChange, SearchService, SearchServiceId, SentAttachment, Sheet, TurnExtras } from '../workstation/stage2/types';
+import { SEARCH_SERVICE_IDS, isChinese, routeLookup } from '../workstation/stage2/searchPool';
 
 /*
  * The [511] prototype's side channel: drafting sheets, attachments and the web switch, which have no protocol yet.
@@ -11,6 +12,8 @@ import type { ComposeRequest, SentAttachment, Sheet, TurnExtras } from '../works
  *   GET  /__mock/stage2/state                  → { enabled, abilities }   capabilities per model
  *   POST /__mock/stage2/compose                → { ok }                   what goes with the next chat.send
  *   GET  /__mock/stage2/turns?conversation_id= → { turns }                attachments, web and sheets per turn_id
+ *   GET  /__mock/stage2/search                 → { pool }                 the lookup pool (stage2/types.ts)
+ *   POST /__mock/stage2/search                 → { pool }                 one change to it; a key is kept as "saved" only
  *
  * Only scenarios that set `stage2: true` (drafting) answer; elsewhere the page shows today's composer.
  */
@@ -31,8 +34,31 @@ const TABLE = /表格|列个表|列表|对比|比较|参数|清单|整理成表/
 const LOOKUP = /查|搜|最新|最近|新闻|报道|出处|资料|网上|官网/;
 const LONG_THOUGHT = /慢慢想|仔细想|好好想|想清楚|想一想/;
 
+/** The pool a fresh drafting session starts with: every state a row can be in, on made-up usage. */
+export function seedSearchPool(now = new Date()): SearchPool {
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString();
+  const nextMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1).toISOString();
+  const row = (id: SearchServiceId, label: string, period: 'day' | 'month', quota: number, used: number, configured: boolean, docs: string, extra: Partial<SearchService> = {}): SearchService => ({
+    id, label, configured, period, quota, used, renews_at: period === 'day' ? tomorrow : nextMonth, docs_url: docs, ...extra,
+  });
+  return {
+    enabled: true,
+    order: [...SEARCH_SERVICE_IDS],
+    services: {
+      tinyfish: row('tinyfish', 'TinyFish', 'day', 12_000, 3_140, true, 'https://www.tinyfish.ai/'),
+      exa: row('exa', 'Exa', 'month', 2_500, 2_500, true, 'https://exa.ai/'),
+      baidu_qianfan: row('baidu_qianfan', '百度千帆', 'day', 50, 12, true, 'https://cloud.baidu.com/product/qianfan', { chinese_first: true }),
+      tavily: row('tavily', 'Tavily', 'month', 1_000, 0, false, 'https://tavily.com/'),
+      firecrawl: row('firecrawl', 'Firecrawl', 'month', 500, 120, true, 'https://www.firecrawl.dev/'),
+    },
+    paid_fallback: false,
+    keyless_fallback: true,
+  };
+}
+
 export function createStage2Store(seed: Record<string, Record<string, TurnExtras>> = {}) {
   let pending: ComposeRequest | null = null;
+  const pool = seedSearchPool();
   const conversations = new Map<string, Map<string, Kept>>();
   let codeTurns = 0;
 
@@ -57,14 +83,28 @@ export function createStage2Store(seed: Record<string, Record<string, TurnExtras
     const paste = composed.attachments.find((item) => item.kind === 'paste');
     let sheets: Sheet[] = [];
     let script: Script;
-    if (composed.web && LOOKUP.test(content)) {
-      sheets = [sourcesSheet(no, content)];
+    const route = composed.web && LOOKUP.test(content) ? routeLookup(pool, isChinese(content)) : { kind: 'none' as const };
+    if (route.kind === 'service') route.service.used += 1;
+    if (route.kind !== 'none') {
+      const via = route.kind === 'service' ? route.service.label : route.kind === 'keyless' ? 'Tavily 免密钥' : '模型自带搜索';
+      sheets = [sourcesSheet(no, content, via)];
       script = { searchMs: 1800, acts: [{ tool: 'web_search', ms: 1500 }, { tool: 'web_fetch', ms: 1300 }, { ms: 700 }], sentences: [
         s('調べてきたわ。出典はこの下に。', '查过了，出处在这句下面。', 'intellectual', 500),
         s('一次資料に近いものを選んだけど、日付には気をつけて。', '尽量挑了接近一手的资料，不过要留意日期。', 'neutral', 1100),
         s('二つ目の記事は、数字が少し古いわ。', '第二篇的数字有点旧了。', 'annoyed', 1100),
       ] };
-    } else if (!composed.web && LOOKUP.test(content) && !CODE.test(content) && !TABLE.test(content) && !file) {
+    } else if (composed.web && LOOKUP.test(content) && !CODE.test(content) && !TABLE.test(content) && !file && !pool.enabled) {
+      script = { searchMs: 0, sentences: [
+        s('ネット検索は切ってあるわね。', '联网搜索是关着的。', 'neutral', 650),
+        s('設定の「接続」で開けば、自分で調べるわ。', '在设置的「连接」里打开，我就会自己去查。', 'intellectual', 1100),
+      ] };
+    } else if (composed.web && LOOKUP.test(content) && !CODE.test(content) && !TABLE.test(content) && !file
+      && pool.order.some((id) => pool.services[id].configured)) {
+      script = { searchMs: 0, sentences: [
+        s('今日の無料枠は使い切ったわ。', '免费额度用完了。', 'annoyed', 650),
+        s('リセットされたらまた調べに行ける。待てないなら、設定で有料の検索を許可して。', '重置后就能再查。等不及的话，可以在设置里允许按次计费的搜索。', 'neutral', 1300),
+      ] };
+    } else if (LOOKUP.test(content) && !CODE.test(content) && !TABLE.test(content) && !file) {
       script = { searchMs: 0, sentences: [
         s('今は調べに行けないわ。検索サービスがつながってないもの。', '现在没法去查——还没接上搜索服务。', 'annoyed', 650),
         s('記憶にあることなら話せるけど、出典は付けられない。', '凭记得的可以说，但给不了出处。', 'neutral', 1200),
@@ -148,10 +188,54 @@ export function createStage2Store(seed: Record<string, Record<string, TurnExtras
       ]));
       return { status: 200, body: { turns } };
     }
+    if (route === 'search' && method === 'GET') return { status: 200, body: { pool } };
+    if (route === 'search' && method === 'POST') {
+      const change = readPoolChange(body);
+      if (!change) return { status: 422, body: { detail: { code: 'invalid_search_change' } } };
+      applyPoolChange(pool, change);
+      return { status: 200, body: { pool } };
+    }
     return { status: 404, body: { detail: { code: 'not_found' } } };
   }
 
   return { begin, settle, handle };
+}
+
+const KEY_LIMIT = 400;
+const isServiceId = (value: unknown): value is SearchServiceId => typeof value === 'string' && (SEARCH_SERVICE_IDS as string[]).includes(value);
+
+function readPoolChange(body: unknown): SearchPoolChange | null {
+  if (!body || typeof body !== 'object') return null;
+  const row = body as Record<string, unknown>;
+  const keys = Object.keys(row);
+  if (keys.length !== 1) return null;
+  if (typeof row.enabled === 'boolean') return { enabled: row.enabled };
+  if (typeof row.paid_fallback === 'boolean') return { paid_fallback: row.paid_fallback };
+  if (Array.isArray(row.order)) {
+    const order = row.order;
+    if (order.length !== SEARCH_SERVICE_IDS.length || !order.every(isServiceId) || new Set(order).size !== order.length) return null;
+    return { order };
+  }
+  if (row.chinese_first && typeof row.chinese_first === 'object') {
+    const { id, on } = row.chinese_first as Record<string, unknown>;
+    return isServiceId(id) && typeof on === 'boolean' ? { chinese_first: { id, on } } : null;
+  }
+  if (row.key && typeof row.key === 'object') {
+    const { id, value } = row.key as Record<string, unknown>;
+    if (!isServiceId(id)) return null;
+    if (value === null) return { key: { id, value: null } };
+    return typeof value === 'string' && value.trim() && value.length <= KEY_LIMIT ? { key: { id, value: value.trim() } } : null;
+  }
+  return null;
+}
+
+function applyPoolChange(pool: SearchPool, change: SearchPoolChange) {
+  if ('enabled' in change) pool.enabled = change.enabled;
+  else if ('paid_fallback' in change) pool.paid_fallback = change.paid_fallback;
+  else if ('order' in change) pool.order = [...change.order];
+  else if ('chinese_first' in change) pool.services[change.chinese_first.id].chinese_first = change.chinese_first.on;
+  // The mock keeps no key, only that one was saved: nothing it was given is ever sent back.
+  else pool.services[change.key.id].configured = change.key.value !== null;
 }
 
 function readCompose(body: unknown): ComposeRequest | null {

@@ -1818,7 +1818,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
     // [511] What goes with the line reaches the dev-mock before the line itself does.
     const going = stage2.enabled ? tray.forSend() : [];
-    if (stage2.enabled && !(await stage2.compose({ attachments: going, web: webSearchConfigured && abilities.web !== 'unsupported' }))) return;
+    // With the lookup pool (dev-mock) the backend picks the way through it, or says why there is none; else today's one service.
+    const canLook = stage2.pool ? true : webSearchConfigured;
+    if (stage2.enabled && !(await stage2.compose({ attachments: going, web: canLook && abilities.web !== 'unsupported' }))) return;
     if (!sendChat(textToSend)) return;
     if (stage2.enabled) {
       // The line shows what went with it at once, before the dev-mock has the turn to say so.
@@ -4036,6 +4038,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
               onSaveKey: handleSaveWebSearchKey,
               onClear: handleClearWebSearchCredential,
             }}
+            pool={stage2.pool ? { pool: stage2.pool, update: stage2.updatePool } : undefined}
           />
         </SystemMenu.Pane>
         <SystemMenu.Pane section="sound">

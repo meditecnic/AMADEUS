@@ -89,10 +89,58 @@ export interface ComposeRequest {
   web: boolean;
 }
 
+/*
+ * The lookup pool (U 12-09): several search services with free allowances, tried in the order you set. Each one's
+ * allowance renews by the day or the month; one that has run out is passed over until it renews. When every free
+ * allowance is spent, her model's own search may take over (it costs per lookup, so only if you allow it); with no key
+ * at all, Tavily's keyless mode stands in at a limited rate. Draft fields for the Stage 2 contract
+ * (design/20261209-511-stage2-asks.md §1.4), fed here by the dev-mock only.
+ */
+
+export type SearchServiceId = 'tinyfish' | 'exa' | 'baidu_qianfan' | 'tavily' | 'firecrawl';
+
+export interface SearchService {
+  id: SearchServiceId;
+  label: string;
+  /** A key is saved (it is never sent back). */
+  configured: boolean;
+  /** How often the free allowance renews. */
+  period: 'day' | 'month';
+  /** Free lookups per period, and how many this period has used. */
+  quota: number;
+  used: number;
+  /** When the allowance next renews (ISO 8601). */
+  renews_at: string;
+  /** Questions in Chinese go to this one first. */
+  chinese_first?: boolean;
+  docs_url?: string;
+}
+
+export interface SearchPool {
+  /** Looking things up at all. */
+  enabled: boolean;
+  order: SearchServiceId[];
+  services: Record<SearchServiceId, SearchService>;
+  /** When every free allowance is spent: the model's own search, charged per lookup. */
+  paid_fallback: boolean;
+  /** With no key saved anywhere: Tavily's keyless mode, at a limited rate. */
+  keyless_fallback: boolean;
+}
+
+export type SearchPoolChange =
+  | { enabled: boolean }
+  | { order: SearchServiceId[] }
+  | { paid_fallback: boolean }
+  | { chinese_first: { id: SearchServiceId; on: boolean } }
+  | { key: { id: SearchServiceId; value: string | null } };
+
 /** The prototype's side channel. Production has none: every Stage 2 control stays out of the page. */
 export interface Stage2Source {
   state(): Promise<Stage2State>;
   /** Sent just before chat.send: what goes with the next line. */
   compose(request: ComposeRequest): Promise<boolean>;
   turns(conversationId: string): Promise<Record<string, TurnExtras>>;
+  /** The lookup pool, and a change to it (answered with the pool as it now stands, or null if refused). */
+  searchPool?(): Promise<SearchPool | null>;
+  updateSearchPool?(change: SearchPoolChange): Promise<SearchPool | null>;
 }

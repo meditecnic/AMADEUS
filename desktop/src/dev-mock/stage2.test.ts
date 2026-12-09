@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type ProtocolContract, validateWsFrame, validateWsFrameJson } from './contractValidator';
 import { createMockRuntime, type Frame } from './runtime';
 import type { Reply } from './data';
-import type { TurnExtras } from '../workstation/stage2/types';
+import type { SearchPool, SourcesSheet, TurnExtras } from '../workstation/stage2/types';
 
 /*
  * [511] The drafting scenario: her turns still travel as contract frames on /ws/chat (validated here frame by frame,
@@ -105,6 +105,45 @@ describe('[511] drafting scenario: turns on /ws/chat, extras on /__mock/stage2',
     expect(chat.turns()[started?.turn_id as string]?.sheets ?? []).toEqual([]);
   });
 
+  it('routes look-ups through the search pool: by its order, Chinese first where marked, spending the allowance used', () => {
+    const chat = open('drafting-sg', 'steins_gate');
+    const pool = () => (chat.side('search').body as { pool: SearchPool }).pool;
+    const change = (body: unknown) => chat.side('search', 'POST', body);
+    const via = (turnId: string) => (chat.turns()[turnId].sheets[0] as SourcesSheet).via;
+    expect(pool().order).toEqual(['tinyfish', 'exa', 'baidu_qianfan', 'tavily', 'firecrawl']);
+
+    // A question in Chinese goes to the service marked for Chinese, and uses one of its lookups.
+    const before = pool().services.baidu_qianfan.used;
+    const zh = chat.say('查一下最近关于时间晶体的报道。', { web: true });
+    expect(via(zh.turnId)).toBe('百度千帆');
+    expect(pool().services.baidu_qianfan.used).toBe(before + 1);
+
+    // Unmarked, the order decides; a key is kept only as saved, never sent back.
+    expect(change({ chinese_first: { id: 'baidu_qianfan', on: false } }).status).toBe(200);
+    expect(change({ order: ['firecrawl', 'tinyfish', 'exa', 'baidu_qianfan', 'tavily'] }).status).toBe(200);
+    expect(via(chat.say('再查查时间晶体的最新新闻。', { web: true }).turnId)).toBe('Firecrawl');
+    expect(change({ key: { id: 'tavily', value: 'tvly-secret' } }).status).toBe(200);
+    expect(JSON.stringify(chat.side('search').body)).not.toContain('tvly-secret');
+    expect(pool().services.tavily.configured).toBe(true);
+
+    // With no key anywhere, Tavily's keyless mode; with keys but every allowance spent, the paid fallback if allowed.
+    for (const id of ['tinyfish', 'exa', 'baidu_qianfan', 'tavily', 'firecrawl']) change({ key: { id, value: null } });
+    expect(via(chat.say('查一下时间晶体的出处。', { web: true }).turnId)).toBe('Tavily 免密钥');
+    change({ key: { id: 'exa', value: 'exa-key' } });
+    expect(chat.say('查一下时间晶体的资料。', { web: true }).zh).toContain('免费额度用完了');
+    change({ paid_fallback: true });
+    expect(via(chat.say('查一下时间晶体的官网。', { web: true }).turnId)).toBe('模型自带搜索');
+
+    // Switched off, nothing is looked up.
+    change({ enabled: false });
+    expect(chat.say('查一下时间晶体的报道。', { web: true }).zh).toContain('联网搜索是关着的');
+
+    for (const bad of [{}, { order: ['exa'] }, { order: ['exa', 'exa', 'tavily', 'tinyfish', 'firecrawl'] }, { key: { id: 'bing', value: 'x' } },
+      { key: { id: 'exa', value: '   ' } }, { enabled: 'yes' }, { enabled: true, paid_fallback: true }]) {
+      expect(change(bad).status).toBe(422);
+    }
+  });
+
   it('refuses malformed compose requests and stays off outside the drafting scenario', () => {
     const chat = open('drafting-sg', 'steins_gate');
     expect(chat.side('compose', 'POST', { attachments: 'x', web: false }).status).toBe(422);
@@ -116,5 +155,6 @@ describe('[511] drafting scenario: turns on /ws/chat, extras on /__mock/stage2',
     const plain = open('lab-notes', 'steins_gate', 'streaming');
     expect(plain.side('state').body).toEqual({ enabled: false, abilities: {} });
     expect(plain.side('turns?conversation_id=lab-notes').status).toBe(404);
+    expect(plain.side('search').status).toBe(404);
   });
 });

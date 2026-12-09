@@ -1,0 +1,134 @@
+/* 02 连接 · 联网搜索 as the lookup pool (SearchPool.tsx): ruled rows in the order she tries them, each with a gauge of
+ * what its free allowance has left, then the rest of the route — the model's own search, and no lookup — on a line. */
+
+.ws2-sp .ws2-m-group { display: flex; align-items: center; }
+.ws2-sp .ws2-m-group .aside { display: flex; align-items: center; }
+.ws2-sp .ws2-led { height: 26px; font-size: 12.5px; letter-spacing: .12em; }
+
+.ws2-sp-list { position: relative; margin: 4px 0 0; padding: 0; list-style: none; }
+.ws2-sp.is-off .ws2-sp-list { opacity: .42; }
+
+.ws2-sp-row {
+  position: relative; display: grid; align-items: center;
+  grid-template-columns: 20px 26px minmax(96px, 150px) minmax(60px, 1fr) 74px 104px;
+  grid-template-areas: 'grip no name meter count act' 'key key key key key key';
+  column-gap: 10px; min-height: 54px; padding: 0 0 0 6px;
+  border-bottom: 1px solid var(--ws-rule); background: transparent;
+  transition: transform 180ms var(--ease-main), background 120ms, opacity 160ms;
+}
+.ws2-sp-row:hover { background: rgba(255, 255, 255, .025); }
+.ws2-sp.is-sorting .ws2-sp-row { user-select: none; }
+.ws2-sp-row.is-dragged {
+  z-index: 2; transition: background 120ms, box-shadow 120ms; cursor: grabbing;
+  background: color-mix(in srgb, var(--ws-bg) 82%, var(--ws-ink) 6%); box-shadow: 0 10px 26px rgba(0, 0, 0, .45), 0 0 0 1px var(--ws-line-2);
+}
+
+/* the one that takes the next lookup: an inked bar at its edge, as the connection in use above */
+.ws2-sp-row.is-next::before {
+  content: ''; position: absolute; left: -14px; top: 10px; bottom: 10px; width: 2px; background: var(--ws-accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--ws-accent) 60%, transparent);
+}
+.ws2-sp-row.is-next .ws2-sp-no { color: var(--ws-accent); }
+
+.ws2 .ws2-sp-grip {
+  grid-area: grip; display: grid; place-items: center; width: 20px; height: 30px; padding: 0; border: 0; background: none;
+  color: var(--ws-ink-3); cursor: grab; touch-action: none; opacity: .55; transition: opacity 120ms, color 120ms;
+}
+.ws2 .ws2-sp-grip svg { width: 8px; height: 14px; fill: currentColor; }
+.ws2-sp-row:hover .ws2-sp-grip, .ws2 .ws2-sp-grip:focus-visible { opacity: 1; color: var(--ws-ink-2); }
+.ws2 .ws2-sp-grip:focus-visible { outline: 1px dashed var(--ws-ink-2); outline-offset: 1px; }
+.ws2-sp-row.is-dragged .ws2-sp-grip { cursor: grabbing; opacity: 1; color: var(--ws-ink); }
+
+.ws2-sp-no { grid-area: no; font-family: var(--ws-mono); font-size: 11px; letter-spacing: .12em; color: var(--ws-ink-3); outline: none; }
+
+.ws2-sp-name { grid-area: name; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ws2-sp-name b {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: 400; font-family: var(--ws-serif-cjk); font-size: 14px; letter-spacing: .06em; color: var(--ws-ink);
+}
+.ws2 .ws2-sp-zh {
+  flex: none; width: 20px; height: 20px; padding: 0; border: 1px solid var(--ws-line-2); background: none;
+  font-size: 11px; line-height: 18px; color: var(--ws-ink-3); transition: color 120ms, border-color 120ms, background 120ms;
+}
+.ws2 .ws2-sp-zh.on { border-color: var(--ws-ink-2); color: var(--ws-ink); background: rgba(255, 255, 255, .06); }
+.ws2 .ws2-sp-zh:is(:hover, :focus-visible):not(:disabled) { border-color: var(--ws-ink); color: var(--ws-ink); outline: none; }
+
+/* the gauge: what is left of this period's free allowance, drawn down from the right as it is used */
+.ws2-sp-meter {
+  grid-area: meter; position: relative; height: 4px; overflow: hidden;
+  background: repeating-linear-gradient(90deg, var(--ws-line-2) 0 1px, transparent 1px 6px);
+}
+.ws2-sp-meter i {
+  position: absolute; inset: 0 auto 0 0; width: calc(var(--left, 0) * 100%); background: var(--ws-ink-2);
+  transition: width 420ms var(--ease-main);
+}
+.ws2-sp-row.is-next .ws2-sp-meter i { background: var(--ws-accent); box-shadow: 0 0 6px color-mix(in srgb, var(--ws-accent) 55%, transparent); }
+.ws2-sp-row.is-bare .ws2-sp-meter { background: repeating-linear-gradient(90deg, var(--ws-rule) 0 2px, transparent 2px 5px); }
+
+.ws2-sp-count { grid-area: count; display: flex; flex-direction: column; align-items: flex-end; gap: 1px; outline: none; }
+.ws2-sp-count b { font-weight: 400; font-family: var(--ws-mono); font-size: 13px; letter-spacing: .04em; color: var(--ws-ink); font-variant-numeric: tabular-nums; }
+.ws2-sp-count b.dim { color: var(--ws-ink-3); font-family: var(--ws-sans); font-size: 12px; letter-spacing: .1em; }
+.ws2-sp-count small { font-family: var(--ws-mono); font-size: 10px; letter-spacing: .08em; color: var(--ws-ink-3); }
+
+/* spent: everything but when it renews steps back */
+.ws2-sp-row.is-spent :is(.ws2-sp-name b, .ws2-sp-count b) { color: var(--ws-ink-3); }
+.ws2-sp-row.is-spent .ws2-sp-count small { color: var(--ws-ink-2); }
+
+.ws2-sp-act { grid-area: act; display: flex; justify-content: flex-end; padding-right: 2px; }
+.ws2 .ws2-sp-act .ws2-sp-fill { height: 30px; min-height: 0; padding: 0 12px; font-size: 12.5px; letter-spacing: .1em; white-space: nowrap; }
+
+.ws2-sp-key { grid-area: key; display: flex; align-items: center; gap: 14px; padding: 2px 0 14px 62px; animation: ws2-sp-open 200ms var(--ease-main) both; }
+.ws2-sp-key .ws2-cx-field { flex: 1 1 220px; min-width: 0; }
+@keyframes ws2-sp-open { from { opacity: 0; transform: translateY(-4px); } }
+
+/* the rest of the route, hung from the list on a dotted line */
+.ws2-sp-chain { position: relative; margin: 0 0 4px; padding: 6px 0 0 6px; }
+.ws2-sp-chain::before {
+  content: ''; position: absolute; left: 15px; top: 0; bottom: 20px; width: 1px;
+  background: repeating-linear-gradient(180deg, var(--ws-ink-3) 0 2px, transparent 2px 5px); opacity: .7;
+}
+.ws2-sp-link { position: relative; display: flex; align-items: center; gap: 12px; min-height: 42px; padding-left: 30px; }
+.ws2-sp-link .node {
+  position: absolute; left: 5px; top: 50%; width: 9px; height: 9px; margin-top: -4.5px;
+  border: 1px solid var(--ws-ink-3); background: var(--ws-bg); transform: rotate(45deg);
+}
+.ws2-sp-link.is-end .node { border-radius: 50%; transform: none; }
+.ws2-sp-link b { font-weight: 400; font-size: 13.5px; letter-spacing: .06em; color: var(--ws-ink-2); }
+.ws2-sp-link .ws2-led { margin-left: auto; }
+.ws2-sp-cost {
+  padding: 2px 7px; border: 1px solid color-mix(in srgb, var(--ws-bad) 45%, transparent);
+  font-size: 11px; letter-spacing: .12em; color: color-mix(in srgb, var(--ws-bad) 80%, var(--ws-ink-2)); outline: none;
+}
+.ws2-sp-link.is-skipped b { color: var(--ws-ink-3); }
+.ws2-sp-link.is-skipped .ws2-sp-cost { opacity: .55; }
+.ws2-sp-link.is-next .node { border-color: var(--ws-accent); background: var(--ws-accent); box-shadow: 0 0 8px var(--ws-accent); }
+.ws2-sp-link.is-next b { color: var(--ws-ink); }
+
+.ws2[data-wl='beta'] .ws2-sp-row.is-next .ws2-sp-meter i { background: #ffb06e; box-shadow: 0 0 7px rgba(255, 154, 74, .7); }
+
+/* a narrow column (the settings page beside the stage on a small window): name and key on one line, gauge and count
+ * under them */
+.ws2-sp { container-type: inline-size; }
+@container (max-width: 540px) {
+  .ws2-sp-row {
+    grid-template-columns: 18px 24px minmax(0, 1fr) auto;
+    grid-template-areas: 'grip no name act' 'grip no meter count' 'key key key key';
+    row-gap: 4px; padding-block: 9px;
+  }
+  .ws2-sp-count { flex-direction: row; align-items: baseline; gap: 8px; }
+  .ws2-sp-meter { align-self: center; }
+  .ws2-sp-key { flex-wrap: wrap; gap: 10px 14px; padding: 6px 0 12px 48px; }
+  .ws2-sp-key .ws2-cx-field { flex: 1 1 100%; width: 100%; }
+  .ws2-sp-link { flex-wrap: wrap; row-gap: 4px; }
+  .ws2-sp-link b { white-space: nowrap; }
+}
+@container (max-width: 300px) {
+  .ws2-sp-row { grid-template-columns: 16px 20px minmax(0, 1fr) auto; column-gap: 6px; }
+  .ws2 .ws2-sp-act .ws2-sp-fill { padding: 0 8px; letter-spacing: .04em; }
+  .ws2-sp-key { padding-left: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws2-sp-row, .ws2-sp-meter i { transition: none; }
+  .ws2-sp-key { animation: none; }
+}

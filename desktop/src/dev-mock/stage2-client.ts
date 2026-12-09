@@ -1,4 +1,4 @@
-import type { Stage2Source, Stage2State, TurnExtras } from '../workstation/stage2/types';
+import type { SearchPool, Stage2Source, Stage2State, TurnExtras } from '../workstation/stage2/types';
 
 /*
  * The page's end of the [511] side channel (dev-mock/stage2.ts). Loaded only by workstation/stage2/source.ts behind
@@ -40,6 +40,23 @@ export const devStage2Source: Stage2Source = {
       return body?.turns ?? {};
     } catch {
       return {};
+    }
+  },
+  async searchPool() {
+    try {
+      return (await json<{ pool: SearchPool }>(await fetch('/__mock/stage2/search', { cache: 'no-store' })))?.pool ?? null;
+    } catch {
+      return null;
+    }
+  },
+  async updateSearchPool(change) {
+    try {
+      const response = await fetch('/__mock/stage2/search', {
+        method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change),
+      });
+      return (await json<{ pool: SearchPool }>(response))?.pool ?? null;
+    } catch {
+      return null;
     }
   },
 };

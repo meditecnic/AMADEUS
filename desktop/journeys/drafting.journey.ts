@@ -109,6 +109,39 @@ test.describe('drafting', () => {
     await expect(app.line(/查一下最近关于时间晶体的报道/).getByRole('list', { name: '随这句发出' })).toHaveCount(0);
   });
 
+  test('the search services are tried in the order you set; a look-up spends one from the service that ran it', async ({ page, app }) => {
+    await app.enter('drafting');
+    await app.openSystemPage(/^连接/);
+    const pool = page.getByRole('list', { name: '搜索服务（按顺序使用）' });
+    const order = () => pool.getByRole('button', { name: /^调整顺序：/ }).evaluateAll((grips) => grips.map((grip) => grip.getAttribute('aria-label')));
+    await expect(pool.getByRole('listitem')).toHaveCount(5);
+    // The next look-up's service is marked; a spent one says when it renews; one without a key asks for it.
+    await expect(pool.locator('[aria-current="true"]')).toContainText('TinyFish');
+    await expect(pool.getByRole('meter', { name: 'Exa 本月剩余免费次数' })).toHaveAttribute('aria-valuetext', /^剩 0 次/);
+    await expect(pool.getByRole('button', { name: '填写密钥' })).toBeVisible();
+
+    const grip = pool.getByRole('button', { name: /^调整顺序：Firecrawl/ });
+    await grip.focus();
+    await page.keyboard.press('Home');
+    await expect(pool.getByRole('button', { name: '调整顺序：Firecrawl，第 1 位' })).toBeFocused();
+    await expect(pool.locator('[aria-current="true"]')).toContainText('Firecrawl');
+
+    // The order is kept: away and back, it is still yours.
+    await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: /^世界线/ }).click();
+    await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: /^连接/ }).click();
+    expect((await order())[0]).toBe('调整顺序：Firecrawl，第 1 位');
+    const baidu = pool.getByRole('meter', { name: '百度千帆 今天剩余免费次数' });
+    const left = Number((await baidu.getAttribute('aria-valuenow')) ?? 'NaN');
+
+    // A question in Chinese goes to the service marked for Chinese, whatever the order, and uses one of its look-ups.
+    await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: /^返回对话/ }).click();
+    await app.session('图纸样张').click();
+    await app.send('查一下最近关于时间晶体的报道。');
+    await expect(page.getByRole('button', { name: /^查了 \d+ 个来源.*经 百度千帆 处理/ }).last()).toBeVisible();
+    await app.openSystemPage(/^连接/);
+    await expect(baidu).toHaveAttribute('aria-valuenow', String(left - 1));
+  });
+
   test('an image the model cannot see holds the line, with the switch to a model that can, one step away', async ({ page, app }) => {
     await app.enter('drafting');
     await app.session('图纸样张').click();

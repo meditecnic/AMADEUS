@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ComposeRequest, ModelAbilities, Stage2Source, Stage2State, TurnExtras } from './types';
+import type { ComposeRequest, ModelAbilities, SearchPool, SearchPoolChange, Stage2Source, Stage2State, TurnExtras } from './types';
 
 /*
  * Where the page gets what Stage 2 will carry beside a turn. Until the Stage 2 contract lands there is no source in a
@@ -37,6 +37,11 @@ export interface Stage2 {
   compose: (request: ComposeRequest) => Promise<boolean>;
   /** Ask again for the open conversation's turns (a turn started or finished). */
   refresh: () => void;
+  /** The lookup pool (null where the source has none), and a change to it: false if it was refused. */
+  pool: SearchPool | null;
+  updatePool: (change: SearchPoolChange) => Promise<boolean>;
+  /** Ask again for the pool (a lookup has used some of an allowance). */
+  refreshPool: () => void;
 }
 
 /**
@@ -49,6 +54,8 @@ export function useStage2(conversationId: string | null, revision: string): Stag
   const [turns, setTurns] = useState<{ of: string | null; rows: Record<string, TurnExtras> }>({ of: null, rows: {} });
   const [tick, setTick] = useState(0);
   const asked = useRef(0);
+  const [pool, setPool] = useState<SearchPool | null>(null);
+  const [poolTick, setPoolTick] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -74,6 +81,21 @@ export function useStage2(conversationId: string | null, revision: string): Stag
     return undefined;
   }, [source, state.enabled, conversationId, revision, tick]);
 
+  useEffect(() => {
+    if (!source?.searchPool || !state.enabled) return undefined;
+    let live = true;
+    void source.searchPool().then((next) => { if (live && next) setPool(next); });
+    return () => { live = false; };
+  }, [source, state.enabled, poolTick, revision]);
+
+  const updatePool = useCallback(async (change: SearchPoolChange) => {
+    if (!source?.updateSearchPool || !state.enabled) return false;
+    const next = await source.updateSearchPool(change);
+    if (next) setPool(next);
+    return Boolean(next);
+  }, [source, state.enabled]);
+  const refreshPool = useCallback(() => setPoolTick((value) => value + 1), []);
+
   const abilitiesOf = useCallback((modelId: string) => state.abilities[modelId] ?? TEXT_ONLY, [state.abilities]);
   const compose = useCallback(
     (request: ComposeRequest) => (source && state.enabled ? source.compose(request) : Promise.resolve(false)),
@@ -82,5 +104,9 @@ export function useStage2(conversationId: string | null, revision: string): Stag
   const refresh = useCallback(() => setTick((value) => value + 1), []);
 
   const shown = turns.of === conversationId ? turns.rows : EMPTY;
-  return { enabled: Boolean(source && state.enabled), abilitiesOf, turns: shown, loadedFor: turns.of, compose, refresh };
+  const enabled = Boolean(source && state.enabled);
+  return {
+    enabled, abilitiesOf, turns: shown, loadedFor: turns.of, compose, refresh,
+    pool: enabled ? pool : null, updatePool, refreshPool,
+  };
 }

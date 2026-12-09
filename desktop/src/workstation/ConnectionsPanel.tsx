@@ -15,6 +15,7 @@ import {
   suggestModel, type CatalogEntry, type CatalogGroup,
 } from './providerCatalog';
 import { ProviderMark } from './ProviderMark';
+import { SearchPoolGroup, type SearchPoolPreview } from './SearchPool';
 import { openExternal } from './shell';
 import { focusableTarget } from './focusHandoff';
 import { useSystemMenuSectionActive } from './SystemMenu';
@@ -70,6 +71,8 @@ export type ConnectionsPanelProps = {
     onSaveKey: (id: WebSearchProviderId, key: string) => Promise<void>;
     onClear: (id: WebSearchProviderId) => Promise<void>;
   };
+  /** [511] The Stage 2 lookup pool, fed only by the dev-mock; without it, today's single search service. */
+  pool?: SearchPoolPreview;
 };
 
 export function ConnectionsPanel(props: ConnectionsPanelProps) {
@@ -151,7 +154,9 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
         </div>
       </section>
 
-      <SearchGroup {...props.search} relocating={props.relocating} onRelocating={props.onRelocating} />
+      {props.pool
+        ? <SearchPoolGroup {...props.pool} relocating={props.relocating} />
+        : <SearchGroup {...props.search} relocating={props.relocating} onRelocating={props.onRelocating} />}
 
       {sectionActive ? (
         <>
