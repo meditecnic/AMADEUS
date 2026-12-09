@@ -10,7 +10,8 @@ import './actGlyph.css';
  * - SG draws a chalk globe on the slate — meridians and parallels — and acts on its lines: it turns while thinking,
  *   a lens sweeps it while searching, its parallels are read off line by line, rings draw in to its centre while
  *   recalling, a pen writes across it.
- * - β lights the same globe as an amber dot matrix and plays each act as a field over its cells.
+ * - β lights the same globe as an amber dot matrix and plays each act as a field over its cells; a long think also
+ *   makes the matrix finer.
  *
  * Every act stands for something she is really doing (U 12-09: no state without a signal behind it). Tool names from
  * the backend are free strings (contract: ws_status_frame.tool); today it sends web_search and recall_memory, and Stage
@@ -187,13 +188,19 @@ function chalk(act: Act): Paint {
 }
 
 function matrix(act: Act): Paint {
-  const N = 9;
-  const cell = (2 * R) / N;
   return (c, t, age) => {
     const [deep1, deep2, deep3] = depthOf(age);
     const breath = 1 - 0.18 * deep3 * (0.5 + 0.5 * Math.sin(t * 2.2));
     const chase = (t * 1.4) % 1;
     const spark = Math.floor(t * 8);
+    // The longer she thinks, the finer the matrix: 9 cells across, then 11, then 13, each fading into the next.
+    const layers: Array<[number, number]> = act === 'thinking'
+      ? [[9, 1 - deep2], [11, deep2 * (1 - deep3)], [13, deep3]]
+      : [[9, 1]];
+    layers.forEach(([N, weight]) => { if (weight > 0.01) layer(N, weight); });
+    function layer(N: number, weight: number) {
+    const cell = (2 * R) / N;
+    const gap = Math.min(0.35, cell * 0.16);
     for (let i = 0; i < N; i += 1) {
       for (let j = 0; j < N; j += 1) {
         const x = ((i + 0.5) / N) * 2 - 1;
@@ -233,15 +240,16 @@ function matrix(act: Act): Paint {
           const order = j % 2 === 0 ? i : N - 1 - i;
           const k = j * N + order;
           const head = (t * 22) % (N * N + 12);
-          const age = head - k;
-          v = age >= 0 && age < 14 ? 1 - age / 14 : 0.06;
+          const lag = head - k;
+          v = lag >= 0 && lag < 14 ? 1 - lag / 14 : 0.06;
         }
-        const lit = Math.max(0, Math.min(1, v)) * (0.35 + 0.65 * z);
+        const lit = Math.max(0, Math.min(1, v)) * (0.35 + 0.65 * z) * weight;
         if (lit < 0.04) continue;
         const hot = lit > 0.85;
         c.fillStyle = hot ? `rgba(255,236,206,${lit.toFixed(3)})` : `rgba(255,${(150 + 40 * lit) | 0},${(80 + 30 * lit) | 0},${lit.toFixed(3)})`;
-        c.fillRect(-R + i * cell + 0.35, -R + j * cell + 0.35, cell - 0.7, cell - 0.7);
+        c.fillRect(-R + i * cell + gap, -R + j * cell + gap, cell - 2 * gap, cell - 2 * gap);
       }
+    }
     }
   };
 }
