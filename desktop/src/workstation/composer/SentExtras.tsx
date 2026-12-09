@@ -1,12 +1,12 @@
 import type { TurnExtras } from '../stage2/types';
 import { formatChars, formatSize } from './tray';
 
-/** Under a line of yours: what went with it — files, images, a long paste — and whether it could look things up. */
+/** Under a line of yours: what went with it — files, images, a long paste. Whether she looks anything up is hers to
+ *  decide (U 12-09), so it is said under her reply (SourcesNote), not here. */
 export function SentExtras({ extras }: { extras: TurnExtras | undefined }) {
-  if (!extras || (!extras.attachments.length && !extras.web)) return null;
+  if (!extras || !extras.attachments.length) return null;
   return (
     <ul className="ws2-sent" aria-label="随这句发出">
-      {extras.web && <li className="web"><span className="k" aria-hidden="true">WEB</span>联网</li>}
       {extras.attachments.map((item, i) => (
         <li key={`${item.name}-${i}`}>
           <span className="k" aria-hidden="true">{item.kind === 'image' ? 'IMG' : item.kind === 'paste' ? '¶' : 'FILE'}</span>

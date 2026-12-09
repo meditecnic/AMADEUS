@@ -87,6 +87,7 @@ import { SentExtras } from '../workstation/composer/SentExtras';
 import { useComposerTray } from '../workstation/composer/tray';
 import { useStage2 } from '../workstation/stage2/source';
 import { SheetSlip } from '../workstation/sheets/SheetSlip';
+import { SourcesNote } from '../workstation/sheets/SourcesNote';
 import { SheetDesk, SheetIndex } from '../workstation/sheets/SheetDesk';
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
 import { useFreshSheets } from '../workstation/sheets/useFreshSheets';
@@ -1586,11 +1587,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
     visibleMessages.map((msg) => `${msg.turnId ?? ''}${msg.streaming ? '~' : ''}`).join(','),
   );
   const tray = useComposerTray();
-  const [webOn, setWebOn] = useState(false);
   const abilities = stage2.abilitiesOf(activeModelId);
   const sheetsOf = (msg: Message) => (msg.role === 'assistant' && !msg.streaming && msg.turnId
     ? stage2.turns[msg.turnId]?.sheets ?? [] : []);
-  const conversationSheets = stage2.enabled ? visibleMessages.flatMap(sheetsOf) : [];
+  // What she looked up is a footnote under the reply (SourcesNote), not a sheet for the desk.
+  const conversationSheets = stage2.enabled ? visibleMessages.flatMap(sheetsOf).filter((sheet) => sheet.kind !== 'sources') : [];
   const freshSheets = useFreshSheets(activeConversationId, conversationSheets.map((sheet) => sheet.id), stage2.loadedFor === activeConversationId);
   const trayItems = stage2.enabled ? tray.items : [];
   const trayBlind = !abilities.vision && trayItems.some((item) => item.kind === 'image');
@@ -1804,7 +1805,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       };
     }
     // [511] What goes with the line reaches the dev-mock before the line itself does.
-    if (stage2.enabled && !(await stage2.compose({ attachments: tray.forSend(), web: webOn && abilities.web !== 'unsupported' }))) return;
+    if (stage2.enabled && !(await stage2.compose({ attachments: tray.forSend(), web: webSearchConfigured && abilities.web !== 'unsupported' }))) return;
     if (!sendChat(textToSend)) return;
     if (stage2.enabled) tray.clear();
     draftsByScopeRef.current.delete(`${latestWorldlineRef.current}:${activeConversationIdRef.current ?? 'draft'}`);
@@ -2110,8 +2111,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
   };
 
-  const changeProvider = (providerId: string) => {
-    void applyRuntimeChange('provider', { providerId });
+  const changeProvider = (providerId: string, model?: string) => {
+    void applyRuntimeChange('provider', model ? { providerId, model } : { providerId });
   };
 
   const changeModel = (modelId: string) => {
@@ -2727,8 +2728,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     : null;
   const composerPreview: ComposerPreview | null = stage2.enabled ? {
     tray,
-    web: webOn,
-    onWeb: setWebOn,
     abilities,
     modelName: availableModels.find((row) => row.id === activeModelId)?.display_name ?? activeModelId,
     visionModel: visionModel ? { id: visionModel.id, name: visionModel.display_name } : null,
@@ -3304,7 +3303,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
                         speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === lastAssistantId ? speakingId : null}
                         arriving={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
                       />
-                      {sheetsOf(msg).map((sheet) => (
+                      {sheetsOf(msg).map((sheet) => (sheet.kind === 'sources' ? (
+                        <SourcesNote key={sheet.id} sheet={sheet} />
+                      ) : (
                         <SheetSlip
                           key={sheet.id}
                           sheet={sheet}
@@ -3313,7 +3314,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
                           arriving={freshSheets.has(sheet.id)}
                           onPin={desk.pin}
                         />
-                      ))}
+                      )))}
                       {replayStatus?.messageId === msg.id && (
                         <div className="ws2-replay-bar" data-testid="replay-status-bar" role="status">
                           {replayStatus.phase === 'loading' ? (

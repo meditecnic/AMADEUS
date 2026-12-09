@@ -5,7 +5,7 @@ import { expect, test } from './support/fixtures';
 /*
  * [511] The v0.2 prototype in the `drafting` scenario: the composer's console (C2) and the drafting sheets (S3).
  * Casual lines leave the log bare; code, a table or sources come back as a folded sheet under her line, which lays
- * onto the desk and goes back again. Sheets, attachments and the web switch travel on the dev-mock's side channel.
+ * onto the desk and goes back again. Sheets, attachments and look-ups travel on the dev-mock's side channel.
  */
 
 const PNG_1PX = Buffer.from(
@@ -89,26 +89,24 @@ test.describe('drafting', () => {
     await expect(page.getByRole('button', { name: '收起图纸 01' })).toHaveAttribute('aria-expanded', 'true');
   });
 
-  test('β: with 联网 off she says so; switched on, she looks it up and lists her sources', async ({ page, app }) => {
+  test('β: with a search service set up she looks things up herself and footnotes her sources', async ({ page, app }) => {
     await app.enter('drafting', { worldline: 'beta' });
     await app.session('β 图纸样张').click();
-    const web = page.getByRole('switch', { name: '联网' });
-    await expect(web).toHaveAttribute('aria-checked', 'false');
+    // U 12-09: no web switch on the composer.
+    await expect(page.getByRole('switch', { name: '联网' })).toHaveCount(0);
 
     await app.send('查一下最近关于时间晶体的报道。');
-    await expect(page.getByText('现在没法去查——联网是关着的吧？')).toBeVisible();
-    await expect(page.getByText('需要的话，打开下面的「联网」再问一次。')).toBeVisible();
-    await expect(page.getByRole('region', { name: /^图纸 03：/ })).toHaveCount(0);
-
-    await web.click();
-    await expect(web).toHaveAttribute('aria-checked', 'true');
-    await app.send('再查一次最近的报道。');
     await expect(page.getByText('正在搜索网页')).toBeVisible();
-    const sources = page.getByRole('region', { name: /^图纸 03：/ });
-    await expect(sources).toBeVisible();
+    // The seeded first turn carries one already; the new reply's is the last.
+    const note = page.getByRole('button', { name: /^查了 \d+ 个来源/ }).last();
+    await expect(note).toBeVisible();
+    await expect(note).toHaveAttribute('aria-expanded', 'false');
+    await note.click();
+    const sources = page.getByRole('list', { name: /^查到的来源：/ }).last();
     await expect(sources.getByRole('link').first()).toBeVisible();
-    // Her line says it went out with the web switch on.
-    await expect(app.line(/再查一次最近的报道/).getByRole('list', { name: '随这句发出' })).toContainText('联网');
+    // A look-up is hers, not a sheet for the desk, and not something your line claims.
+    await expect(page.getByRole('region', { name: /检索：/ })).toHaveCount(0);
+    await expect(app.line(/查一下最近关于时间晶体的报道/).getByRole('list', { name: '随这句发出' })).toHaveCount(0);
   });
 
   test('an image the model cannot see holds the line, with the switch to a model that can, one step away', async ({ page, app }) => {

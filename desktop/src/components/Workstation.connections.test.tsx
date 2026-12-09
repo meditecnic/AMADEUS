@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Workstation } from './Workstation';
 import type { SetRuntimeResult } from '../hooks/useAmadeusWS';
+import { chooseConnection } from '../test/modelDeck';
 
 /* Failure modes guarded here (slice 3):
  * 1. A newly created connection whose first chat-check fails must stay out of the chat selector
@@ -156,7 +157,7 @@ async function createConnection() {
 function providerOptions() {
   fireEvent.click(screen.getByRole('button', { name: '模型' }));
   const current = document.querySelector('.ws2-picker-group')?.textContent?.trim() || '';
-  const others = Array.from(document.querySelectorAll('.ws2-picker-sources button .name')).map((el) => el.textContent || '');
+  const others = Array.from(document.querySelectorAll('.ws2-deck-tile:not(.is-current):not(.needs-key)')).map((el) => el.getAttribute('aria-label') || '');
   fireEvent.keyDown(screen.getByRole('listbox', { name: '模型' }), { key: 'Escape' });
   return [current, ...others].filter(Boolean);
 }
@@ -294,8 +295,10 @@ describe('[427] one notice slot over the composer', () => {
 describe('[427] rework: a missing key lands on its own connection, found by provider ID', () => {
   async function chooseNeedsKey(index: number) {
     fireEvent.click(await screen.findByRole('button', { name: '模型' }));
-    const needsKey = Array.from(document.querySelectorAll<HTMLButtonElement>('.ws2-picker-sources.is-other button.needs-key'));
+    // A tile without its key on the deck's rail, then its one way forward.
+    const needsKey = Array.from(document.querySelectorAll<HTMLButtonElement>('.ws2-deck-tile.needs-key'));
     fireEvent.click(needsKey[index]);
+    fireEvent.click(screen.getByRole('button', { name: '填写密钥' }));
   }
 
   it('a built-in service without its key, not in use, opens its connect window at the key field', async () => {
@@ -487,7 +490,7 @@ describe('Workstation connection admission and next-turn model', () => {
     await act(async () => { params.onTurnStarted?.('conversation-one'); });
 
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    fireEvent.click(await screen.findByRole('button', { name: /Local/ }));
+    chooseConnection(/Local/);
 
     // A restart starts from these two keys; a mismatched pair is rejected by the backend.
     await waitFor(() => expect(localStorage.getItem('amadeus_pc_model')).toBe('l1'));
@@ -566,7 +569,7 @@ describe('Workstation connection admission and next-turn model', () => {
     await act(async () => { params.onTurnCompleted?.(); });
     await waitFor(() => expect(releaseList).not.toBeNull());
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    fireEvent.click(await screen.findByRole('button', { name: /Local/ }));
+    chooseConnection(/Local/);
     await waitFor(() => expect(localStorage.getItem('amadeus_pc_provider')).toBe('local'));
 
     await act(async () => { releaseList?.(); });
@@ -658,7 +661,7 @@ describe('PR #16 follow-ups (dispatch 61)', () => {
   }
   const chooseProvider = async (name: string) => {
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    fireEvent.click(await screen.findByRole('button', { name: new RegExp(name) }));
+    chooseConnection(new RegExp(name));
   };
 
   it('3b: a failed connection change says so in the apply-error slot, with display names, and can be dismissed', async () => {
@@ -695,7 +698,7 @@ describe('PR #16 follow-ups (dispatch 61)', () => {
     await act(async () => { params.onTurnStarted?.('conversation-one'); });
     runtimeResponse = () => runtimeFailure;
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    fireEvent.click(await screen.findByRole('button', { name: /local/ }));
+    chooseConnection(/local/);
     await screen.findByText('没能切换到 local，这段对话仍在使用 DeepSeek。请稍后再试。');
   });
 

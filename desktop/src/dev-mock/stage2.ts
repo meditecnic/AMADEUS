@@ -58,15 +58,15 @@ export function createStage2Store(seed: Record<string, Record<string, TurnExtras
     if (composed.web && LOOKUP.test(content)) {
       sheets = [sourcesSheet(no, content)];
       script = { searchMs: 1800, sentences: [
-        s('調べてきたわ。出典は下にまとめてある。', '查过了，出处都列在下面。', 'intellectual', 500),
+        s('調べてきたわ。出典はこの下に。', '查过了，出处在这句下面。', 'intellectual', 500),
         s('一次資料に近いものを選んだけど、日付には気をつけて。', '尽量挑了接近一手的资料，不过要留意日期。', 'neutral', 1100),
         s('二つ目の記事は、数字が少し古いわ。', '第二篇的数字有点旧了。', 'annoyed', 1100),
       ] };
     } else if (!composed.web && LOOKUP.test(content) && !CODE.test(content) && !TABLE.test(content) && !file) {
       script = { searchMs: 0, sentences: [
-        s('今は調べに行けないわ。ネット接続、切ってあるでしょう？', '现在没法去查——联网是关着的吧？', 'annoyed', 650),
+        s('今は調べに行けないわ。検索サービスがつながってないもの。', '现在没法去查——还没接上搜索服务。', 'annoyed', 650),
         s('記憶にあることなら話せるけど、出典は付けられない。', '凭记得的可以说，但给不了出处。', 'neutral', 1200),
-        s('必要なら、下の「联网」を入れてもう一度聞いて。', '需要的话，打开下面的「联网」再问一次。', 'intellectual', 1100),
+        s('設定の「接続」で検索を入れてくれたら、自分で調べるわ。', '在设置的「连接」里接上搜索，我就会自己去查。', 'intellectual', 1100),
       ] };
     } else if (file) {
       sheets = [readingsTable(no, file.name)];

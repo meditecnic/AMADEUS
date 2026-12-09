@@ -4,27 +4,25 @@ import { Tip, useOverlayRoot } from '../Tip';
 import { keepImeEscape } from '../menus';
 import type { ModelAbilities } from '../stage2/types';
 import { PASTE_CHIP_CHARS, formatChars, formatSize, type Tray, type TrayItem } from './tray';
-import { AbilityGlyph } from './glyphs';
 import './composer.css';
 
 /*
- * The composer as one instrument (v0.2 direction C2, amadeus-ops design/v02-drafting-sheet-composer-directions.md):
- * a low console under the log, its text in the middle, a tray over it for what goes with the line, and one 32px bar
- * along its foot that holds every capability — attach, look things up, the voice slot (Stage 2), the thinking level
- * and the model, closed at its right end by the send key, which stays the sheet's own.
+ * The composer as one instrument (v0.2 direction C2, amadeus-ops design/v02-drafting-sheet-composer-directions.md;
+ * reworked in the design session of 12-09): a low console under the log, its text in the middle, a tray over it for
+ * what goes with the line, and one bar along its foot: ＋ at the left; at the right the capsule of thinking level and
+ * model (ThinkingSlider.tsx, ModelPicker.tsx), the voice slot, and the send key, which stays the sheet's own. There is
+ * no web switch (U 12-09): with a search service set up she decides for herself, and her reply footnotes what she read.
  *
  * DOM order is field → send key → bar, so Tab goes from writing to sending in one step; the bar is a single tab stop
  * and its controls are walked with ← →. SG draws it as a cut-corner drafting frame on the slate; β as an amber
  * double-ruled terminal box on dark metal.
  *
- * Attach and look-up come from the Stage 2 preview (workstation/stage2): without it (every build until the Stage 2
- * contract) they are not drawn at all, and the bar carries only what works today.
+ * Attaching comes from the Stage 2 preview (workstation/stage2): without it (every build until the Stage 2 contract)
+ * ＋ is not drawn at all, and the bar carries only what works today.
  */
 
 export interface ComposerPreview {
   tray: Tray;
-  web: boolean;
-  onWeb: (on: boolean) => void;
   abilities: ModelAbilities;
   modelName: string;
   /** The first model on this connection that can see images, for the one-step switch. */
@@ -37,12 +35,11 @@ export interface ComposerPreview {
 }
 
 /*
- * The bar folds in two steps as it narrows, measured on the bar itself: first the thinking level moves into the
- * model's panel (and the capability marks go), then, only when the bar is really narrow, 联网 moves into ＋.
+ * The bar folds once as it narrows, measured on the bar itself: the thinking key moves into the model's panel, whose
+ * foot carries the same slider.
  */
-const FOLD_THINKING_PX = 400;
-const FOLD_WEB_PX = 260;
-/** Today's bar (no ＋ or 联网) holds the voice slot, the model and the thinking level: it folds only when really narrow. */
+const FOLD_THINKING_PX = 330;
+/** Today's bar (no ＋) holds the model capsule and the voice slot: it folds only when really narrow. */
 const FOLD_THINKING_PLAIN_PX = 300;
 
 export function Composer({ worldline, onSubmit, field, sendKey, model, preview }: {
@@ -55,8 +52,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview }
 }) {
   const formRef = useRef<HTMLFormElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
-  const [fold, setFold] = useState<{ thinking: boolean; web: boolean }>({ thinking: false, web: false });
-  const compact = fold.thinking;
+  const [compact, setCompact] = useState(false);
   const plain = !preview;
   const dropping = useFileDrop(Boolean(preview && !preview.dropOff), preview?.tray.addFiles);
 
@@ -64,9 +60,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview }
     const bar = barRef.current;
     if (!bar || typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(([entry]) => {
-      const width = entry.contentRect.width;
-      const next = { thinking: width < (plain ? FOLD_THINKING_PLAIN_PX : FOLD_THINKING_PX), web: width < FOLD_WEB_PX };
-      setFold((was) => (was.thinking === next.thinking && was.web === next.web ? was : next));
+      setCompact(entry.contentRect.width < (plain ? FOLD_THINKING_PLAIN_PX : FOLD_THINKING_PX));
     });
     observer.observe(bar);
     return () => observer.disconnect();
@@ -133,12 +127,10 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview }
       </div>
       <div className="ws2-send-box">{sendKey}</div>
       <div ref={barRef} className="ws2-bar" role="toolbar" aria-label="输入工具" aria-orientation="horizontal">
-        {preview && <AttachMenu preview={preview} compact={fold.web} />}
-        {preview && !fold.web && <WebSwitch preview={preview} />}
-        <VoiceSlot />
+        {preview && <AttachMenu preview={preview} />}
         <span className="ws2-bar-leader" aria-hidden="true" />
-        {preview && <Abilities abilities={preview.abilities} />}
         <div className="ws2-bar-model">{model(compact)}</div>
+        <VoiceSlot />
       </div>
       {tray && <span className="ws2-vh" aria-live="polite">{tray.said}</span>}
       {dropping && (
@@ -180,9 +172,8 @@ function TrayChip({ item, blind, again, onRemove, onRestore }: {
   );
 }
 
-/** ＋: images and files; folded, the look-up switch too. A model that cannot see keeps 图片 greyed, says why, and
- *  offers the model that can. */
-function AttachMenu({ preview, compact }: { preview: ComposerPreview; compact: boolean }) {
+/** ＋: images and files. A model that cannot see keeps 图片 greyed, says why, and offers the model that can. */
+function AttachMenu({ preview }: { preview: ComposerPreview }) {
   const container = useOverlayRoot();
   const imageInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -220,63 +211,10 @@ function AttachMenu({ preview, compact }: { preview: ComposerPreview; compact: b
               <span className="main">文件…</span>
               <small>文本 · 表格 · 代码</small>
             </DropdownMenu.Item>
-            {compact && (
-              <>
-                <DropdownMenu.Separator className="ws2-menu-sep" />
-                <DropdownMenu.CheckboxItem
-                  className="ws2-menu-item"
-                  checked={preview.web && abilities.web !== 'unsupported'}
-                  disabled={abilities.web === 'unsupported'}
-                  onCheckedChange={(on) => preview.onWeb(on === true)}
-                  onSelect={(event) => event.preventDefault()}
-                >
-                  <span className="main">联网</span>
-                  <small>{webNote(abilities, modelName) ?? (preview.web ? '已打开' : '已关闭')}</small>
-                </DropdownMenu.CheckboxItem>
-              </>
-            )}
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
     </>
-  );
-}
-
-function webNote(abilities: ModelAbilities, modelName: string): string | null {
-  if (abilities.web === 'unsupported') return `「${modelName}」不能联网查资料`;
-  if (abilities.web === 'via') return `经 ${abilities.via ?? '其他服务'} 处理`;
-  return null;
-}
-
-/** The look-up lever: on or off at a glance. A model that cannot look things up keeps it locked and says so. */
-function WebSwitch({ preview }: { preview: ComposerPreview }) {
-  const { abilities, modelName } = preview;
-  const locked = abilities.web === 'unsupported';
-  const on = preview.web && !locked;
-  const note = webNote(abilities, modelName);
-  return (
-    <span className="ws2-web">
-      <Tip label={locked ? `${note}，换个模型就能用` : on ? '联网已打开：这条可以去查资料' : '联网已关闭：只凭她记得的回答'} side="top">
-        <button
-          type="button"
-          role="switch"
-          className={`ws2-bar-key ws2-web-key${on ? ' is-on' : ''}${locked ? ' is-locked' : ''}`}
-          aria-checked={on}
-          aria-label="联网"
-          aria-disabled={locked || undefined}
-          aria-description={note ?? undefined}
-          data-bar-item=""
-          onClick={() => { if (!locked) preview.onWeb(!preview.web); }}
-        >
-          <span className="lever" aria-hidden="true"><i /></span>
-          <span className="word">联网</span>
-          {locked && (
-            <svg className="lock" viewBox="0 0 10 12" aria-hidden="true"><rect x="1.5" y="5" width="7" height="6" /><path d="M3 5V3.4a2 2 0 0 1 4 0V5" /></svg>
-          )}
-        </button>
-      </Tip>
-      {on && abilities.web === 'via' && <small className="ws2-web-via" aria-hidden="true">{note}</small>}
-    </span>
   );
 }
 
@@ -292,16 +230,6 @@ function VoiceSlot() {
         </svg>
       </button>
     </Tip>
-  );
-}
-
-/** What the model in use can do, engraved beside its name; read out with the switches themselves. */
-function Abilities({ abilities }: { abilities: ModelAbilities }) {
-  return (
-    <span className="ws2-abilities" aria-hidden="true">
-      <AbilityGlyph kind="vision" on={abilities.vision} />
-      <AbilityGlyph kind="web" on={abilities.web !== 'unsupported'} />
-    </span>
   );
 }
 

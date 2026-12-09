@@ -71,11 +71,11 @@ describe('[511] drafting scenario: turns on /ws/chat, extras on /__mock/stage2',
     expect(Object.values(chat.turns()).flatMap((row) => row.sheets.map((sheet) => sheet.no)).sort()).toEqual([1, 2, 3]);
   });
 
-  it('sends a web look-up as a status frame naming web_search, then a sources sheet, only when the switch was on', () => {
+  it('sends a web look-up as a status frame naming web_search, then a sources sheet, only when a search service is set up', () => {
     const chat = open('drafting-beta', 'beta');
     const off = chat.say('查一下最近关于时间晶体的报道。', { web: false });
     expect(off.out.some((frame) => frame.type === 'status')).toBe(false);
-    expect(off.zh).toContain('联网是关着的');
+    expect(off.zh).toContain('还没接上搜索服务');
     expect(chat.turns()[off.turnId]?.sheets ?? []).toEqual([]);
 
     const on = chat.say('查一下最近关于时间晶体的报道。', { web: true });

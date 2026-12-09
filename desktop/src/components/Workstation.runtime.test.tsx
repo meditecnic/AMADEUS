@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Workstation } from './Workstation';
 import { audioService } from '../services/AudioService';
+import { chooseConnection } from '../test/modelDeck';
 
 
 const wsSpies = vi.hoisted(() => ({
@@ -309,7 +310,7 @@ describe('Workstation provider runtime changes', () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     wsSpies.reconnect.mockClear();
     fireEvent.click(modelTrigger);
-    fireEvent.click(await screen.findByRole('button', { name: /OpenAI-compatible/ }));
+    chooseConnection(/OpenAI-compatible/);
 
     await waitFor(() => {
       const calls = wsSpies.useAmadeusWS.mock.calls;
@@ -505,7 +506,7 @@ describe('Workstation provider runtime changes', () => {
     const modelTrigger = await waitFor(() => screen.getByRole('button', { name: '模型' }));
     await waitFor(() => expect(modelTrigger).toBeEnabled());
     fireEvent.click(modelTrigger);
-    fireEvent.click(await screen.findByRole('button', { name: /OpenAI-compatible/ }));
+    chooseConnection(/OpenAI-compatible/);
 
     await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('custom-model'));
     fireEvent.click(screen.getByRole('button', { name: '模型' }));

@@ -33,13 +33,17 @@ const builtin = (
   configuration_version: null, catalog_id: null, visible_models: null,
 });
 
-export function createProviderStore(): ProviderStore {
+/** `ready`: built-ins that start with a key and this catalog (the drafting scenario's second connection). */
+export function createProviderStore(ready: Record<string, unknown[]> = {}): ProviderStore {
+  const withKey = (row: Row): Row => (ready[row.id]
+    ? { ...row, configured: true, catalog: structuredClone(ready[row.id]), default_model_capability: structuredClone(ready[row.id][0]) }
+    : row);
   return {
     rows: [
       ...structuredClone(fixtureProviders).map((row) => ({ ...row, source: 'builtin', configuration_version: null }) as Row),
       builtin('glm', 'GLM', 'glm-5.3', COMPATIBLE_REASONING_PARAMETERS),
       builtin('openai', 'OpenAI', 'gpt-6-luna', RESPONSES_PARAMETERS),
-      builtin('gemini', 'Gemini', 'gemini-4-hydrogen', RESPONSES_PARAMETERS),
+      withKey(builtin('gemini', 'Gemini', 'gemini-4-hydrogen', RESPONSES_PARAMETERS)),
     ],
     refused: new Set(),
     versions: 0,
@@ -194,16 +198,18 @@ export function handleProviders(path: string, method: string, body: Record<strin
     if (row.credential_required && !row.configured) return fail(409, 'credential_missing');
     if (store.refused.has(row.id)) return fail(502, 'provider_unavailable');
     const ids = modelsFor(row);
+    // A built-in given a catalog of its own (the drafting scenario's Gemini) answers with it.
+    const own = Array.isArray(row.catalog) ? row.catalog as unknown[] : [];
     return ok({
       provider_id: row.id,
       models: ids,
       catalog_version: Number(row.catalog_version ?? 1),
       catalog_verified_at: String(row.catalog_verified_at ?? fixedTime),
-      catalog: ids.map((id) => ({ ...model, id, request_id: id, display_name: id, callable: true })),
+      catalog: own.length ? own : ids.map((id) => ({ ...model, id, request_id: id, display_name: id, callable: true })),
       cache_hit: false,
       discovery_status: 'live',
       preferred_model_id: (row.preferred_model_id as string | null) ?? ids[0] ?? null,
-      id_only: true,
+      id_only: !own.length,
     });
   }
   const check = /^\/api\/providers\/([^/]+)\/chat-check$/.exec(path);

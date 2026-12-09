@@ -1,0 +1,138 @@
+/*
+ * The thinking level (ThinkingSlider.tsx): the key on the bar, its slip, and the slider in the model's panel.
+ * SG shades in chalk on the slate (cyan at the high end, divergence pink at the top); β burns an amber matrix that
+ * runs white-hot at the top. The texture itself is painted by thinkingFill.ts; this sheet holds the frame.
+ */
+
+.ws2 {
+  --think-track: rgba(236, 235, 231, .05);
+  --think-edge: var(--ws-line-2);
+  --think-word: var(--ws-ink-2);
+  --think-hi: #8fdcff;
+  --think-top: #ff9cc3;
+  --think-knob: #ecebe7;
+  --think-knob-ink: #0a0b0d;
+}
+.ws2[data-wl='beta'] {
+  --think-track: rgba(233, 138, 79, .06);
+  --think-edge: rgba(233, 150, 80, .34);
+  --think-word: #e9a06a;
+  --think-hi: #ffba70;
+  --think-top: #fff0d6;
+  --think-knob: #ffd6b0;
+  --think-knob-ink: #1a0f08;
+}
+
+/* ---------- the slider ---------- */
+
+.ws2 .ws2-think { --knob: 20px; display: grid; gap: 7px; user-select: none; -webkit-user-select: none; }
+.ws2 .ws2-think-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 12px; line-height: 16px; }
+.ws2 .ws2-think-head span { color: var(--ws-ink-2); letter-spacing: .12em; }
+.ws2 .ws2-think-head b {
+  font-weight: 500; letter-spacing: .08em; color: var(--think-word);
+  animation: ws2-think-word var(--dur-quick) var(--ease-main) both;
+}
+.ws2 .ws2-think[data-level='high'] .ws2-think-head b,
+.ws2 .ws2-think[data-level='xhigh'] .ws2-think-head b { color: var(--think-hi); }
+.ws2 .ws2-think.is-top .ws2-think-head b { color: var(--think-top); }
+.ws2[data-wl='beta'] .ws2-think.is-top .ws2-think-head b { text-shadow: 0 0 8px rgba(255, 186, 112, .7); }
+@keyframes ws2-think-word { from { opacity: 0; transform: translateY(3px); } }
+
+/* SG: a cut-corner slot ruled on the slate; β: an amber double-ruled tube. */
+.ws2 .ws2-think-track {
+  position: relative; height: 26px; cursor: pointer; touch-action: none;
+  background: var(--think-track); box-shadow: inset 0 0 0 1px var(--think-edge);
+  clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+}
+.ws2[data-wl='beta'] .ws2-think-track {
+  clip-path: none; border-radius: 2px;
+  box-shadow: inset 0 0 0 1px var(--think-edge), inset 0 0 0 3px rgba(8, 7, 6, .9), inset 0 0 0 4px rgba(233, 150, 80, .14);
+}
+.ws2 .ws2-think.is-disabled .ws2-think-track { cursor: default; opacity: .5; }
+.ws2 .ws2-think-fill { position: absolute; inset: 3px; width: calc(100% - 6px); height: calc(100% - 6px); pointer-events: none; }
+
+/* The stops: listbox options laid along the track; a dot marks each one still ahead of the knob. */
+.ws2 .ws2-think-stops { position: absolute; inset: 0; margin: 0; padding: 0; list-style: none; outline: none; }
+.ws2 .ws2-think-stops li {
+  position: absolute; top: 0; bottom: 0; width: 18px; margin-left: -9px;
+  left: calc(13px + var(--i) * (100% - 26px));
+}
+.ws2 .ws2-think-stops li::before {
+  content: ''; position: absolute; left: 50%; top: 50%; width: 3px; height: 3px; margin: -1.5px 0 0 -1.5px;
+  background: var(--ws-ink-3); opacity: .7; transition: opacity var(--dur-quick) var(--ease-press);
+}
+.ws2[data-wl='beta'] .ws2-think-stops li::before { border-radius: 50%; background: rgba(233, 150, 80, .55); }
+.ws2 .ws2-think-stops li.is-under::before { opacity: 0; }
+.ws2 .ws2-think-stops li:hover::before { opacity: 1; }
+
+/* The knob: SG a chalk tab with an ink tick, β a lit amber cap. It snaps to a stop on release. */
+.ws2 .ws2-think-knob {
+  position: absolute; top: 50%; left: calc(13px + var(--at) * (100% - 26px));
+  width: var(--knob); height: var(--knob); margin: calc(var(--knob) / -2) 0 0 calc(var(--knob) / -2);
+  display: grid; place-items: center; pointer-events: none;
+  background: var(--think-knob); box-shadow: 0 0 0 1px rgba(10, 11, 13, .6), 0 2px 6px rgba(0, 0, 0, .45);
+  clip-path: polygon(4px 0, 100% 0, 100% 100%, 0 100%, 0 4px);
+  /* settling on a level overshoots a hair and knocks into place */
+  transition: left 260ms cubic-bezier(.3, 1.45, .55, 1), background-color var(--dur-quick) var(--ease-press);
+}
+.ws2 .ws2-think-knob i { width: 2px; height: 8px; background: var(--think-knob-ink); opacity: .75; }
+.ws2[data-wl='beta'] .ws2-think-knob { clip-path: none; border-radius: 4px; box-shadow: 0 0 0 1px rgba(26, 15, 8, .7), 0 0 10px rgba(255, 154, 74, .45); }
+.ws2 .ws2-think.is-top .ws2-think-knob { background: var(--think-top); }
+.ws2[data-wl='beta'] .ws2-think.is-top .ws2-think-knob { box-shadow: 0 0 0 1px rgba(26, 15, 8, .7), 0 0 14px rgba(255, 220, 170, .8); }
+.ws2 .ws2-think.is-dragging .ws2-think-knob { transition: left 70ms linear, background-color var(--dur-quick) var(--ease-press); }
+.ws2 .ws2-think-stops:focus-visible ~ .ws2-think-knob { box-shadow: 0 0 0 1px rgba(10, 11, 13, .6), 0 0 0 3px var(--ws-accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ws2 .ws2-think-knob, .ws2 .ws2-think.is-dragging .ws2-think-knob { transition: none; }
+  .ws2 .ws2-think-head b { animation: none; }
+}
+
+/* ---------- the key on the bar ---------- */
+
+.ws2 .ws2-think-slot { position: relative; flex: none; display: flex; align-items: center; width: var(--think-slot, 72px); }
+.ws2 .ws2-think-key {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 0; border-radius: 0; background: none; cursor: pointer;
+  font-family: var(--ws-sans); font-size: 12px; color: var(--ws-ink-2); white-space: nowrap;
+  transition: color var(--dur-quick) var(--ease-press), background-color var(--dur-quick) var(--ease-press);
+}
+.ws2 .ws2-think-key:hover:not(:disabled), .ws2 .ws2-think-slot.open .ws2-think-key { color: var(--ws-ink); background: rgba(255, 255, 255, .055); }
+.ws2 .ws2-think-key:focus-visible { outline: 1.5px solid var(--ws-accent); outline-offset: 1px; }
+.ws2 .ws2-think-key:disabled { opacity: .5; cursor: default; }
+
+/* The gauge: short rising marks, lit up to the level. */
+.ws2 .ws2-gauge { display: inline-flex; align-items: flex-end; gap: 2px; height: 11px; }
+.ws2 .ws2-gauge i { width: 2px; background: var(--ws-ink-3); opacity: .45; }
+.ws2 .ws2-gauge i:nth-child(1) { height: 4px; }
+.ws2 .ws2-gauge i:nth-child(2) { height: 5.5px; }
+.ws2 .ws2-gauge i:nth-child(3) { height: 7px; }
+.ws2 .ws2-gauge i:nth-child(4) { height: 8.5px; }
+.ws2 .ws2-gauge i:nth-child(5) { height: 10px; }
+.ws2 .ws2-gauge i:nth-child(6) { height: 11px; }
+.ws2 .ws2-gauge i.on { background: var(--ws-ink); opacity: 1; }
+.ws2[data-wl='beta'] .ws2-gauge i { background: rgba(233, 150, 80, .5); }
+.ws2[data-wl='beta'] .ws2-gauge i.on { background: #ffb06e; box-shadow: 0 0 4px rgba(255, 154, 74, .55); }
+.ws2 .ws2-gauge[data-top] i.on { background: var(--think-top); }
+
+/* Its slip: the slider alone, laid above the key. */
+.ws2 .ws2-think-pop {
+  position: absolute; left: -6px; bottom: calc(100% + 12px); z-index: 30; width: 256px; padding: 12px 14px 14px;
+  border: 1px solid var(--slip-edge); background: var(--slip-bg); backdrop-filter: blur(8px); box-shadow: var(--slip-shadow);
+  transform-origin: 0 100%; animation: ws2-pick-in var(--dur-base) backwards;
+}
+.ws2 .ws2-think-pop.leaving { pointer-events: none; animation: ws2-pick-out var(--dur-quick) var(--ease-sg) forwards; }
+@media (prefers-reduced-motion: reduce) { .ws2 .ws2-think-pop, .ws2 .ws2-think-pop.leaving { animation: none; } }
+
+/* In the model's panel: a strip along its foot. */
+.ws2 .ws2-picker-think { flex: none; display: block; padding: 10px 14px 13px; border-top: 1px solid var(--slip-edge); }
+
+/* ---------- the capsule: level and model in one frame on the bar ---------- */
+
+.ws2 .ws2-c2 .ws2-model .provider-controls { position: relative; gap: 0; padding: 0 1px; }
+.ws2 .ws2-c2 .ws2-model .provider-controls::before {
+  content: ''; position: absolute; inset: -2px 0; pointer-events: none;
+  box-shadow: inset 0 0 0 1px var(--ws-line-2);
+  clip-path: polygon(5px 0, 100% 0, 100% 100%, 0 100%, 0 5px);
+}
+.ws2[data-wl='beta'] .ws2-c2 .ws2-model .provider-controls::before { clip-path: none; border-radius: 2px; box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .36); }
+.ws2 .ws2-c2 .ws2-model .ws2-think-slot + .ws2-model-slot { box-shadow: inset 1px 0 0 var(--ws-line-2); }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-model .ws2-think-slot + .ws2-model-slot { box-shadow: inset 1px 0 0 rgba(233, 150, 80, .28); }

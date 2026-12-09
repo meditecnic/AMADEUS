@@ -6,7 +6,7 @@ import { createMemoryStore, handleMemory } from './memory';
 import { createProviderStore, handleProviders, modelsFor } from './providers';
 import { scenarios, selectScenario, type Scenario } from './scenarios';
 import { createStage2Store, type Script } from './stage2';
-import { draftingSeed } from './drafting-fixture';
+import { draftingGemini, draftingSeed } from './drafting-fixture';
 
 export type Frame = Record<string, unknown>;
 const RECORDED_DELAY_MS = 1500;
@@ -88,6 +88,12 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
   }>();
   let counter = 0;
 
+  const searchReady = () => {
+    const ready = structuredClone(searchSettings);
+    ready.providers.tavily.configured = true;
+    ready.configured = true;
+    return ready;
+  };
   function state(name: string, client: string) {
     const key = JSON.stringify([client, name]);
     let current = clients.get(key);
@@ -96,8 +102,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         memory: createMemoryStore(scenarios[name].memory),
         conversations: new Map(),
         selectedConversations: new Map(),
-        search: structuredClone(searchSettings),
-        providers: createProviderStore(),
+        // The drafting scenario starts with a search service set up, so she can decide to look things up.
+        search: scenarios[name].stage2 ? searchReady() : structuredClone(searchSettings),
+        providers: createProviderStore(scenarios[name].stage2 ? { gemini: draftingGemini } : undefined),
         assetPack: createAssetPackStore(options.assetPackMovable ?? true),
         // [210] the passcode lives with the client, so setting one on the system page holds at the next login
         data: createDataStore(scenarios[name].data, scenarios[name].login.passcodeSet ? scenarios[name].login.password : null),

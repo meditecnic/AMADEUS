@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workstation } from './Workstation';
+import { chooseConnection } from '../test/modelDeck';
 
 // Keep the real Workstation, ProviderControls, ModelPicker, SendKey, HistorySidebar and useAmadeusWS.
 const playback = vi.hoisted(() => ({ playing: false }));
@@ -561,7 +562,7 @@ function selectModel(name: string) {
 
 function selectLocal() {
   fireEvent.click(screen.getByRole('button', { name: '模型' }));
-  fireEvent.click(screen.getByRole('button', { name: /Local/ }));
+  chooseConnection(/Local/);
 }
 
 function expectModel(name: string) {
@@ -616,7 +617,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     // Switching provider triggers exactly 1 /models fetch (for new provider), 0 /api/providers, 0 reconnects.
     fetchLog = [];
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    fireEvent.click(screen.getByRole('button', { name: /Local/ }));
+    chooseConnection(/Local/);
     await flush(50);
 
     expect(FakeWebSocket.instances).toHaveLength(socketCountBefore);
@@ -647,10 +648,12 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     // Mid-reply provider buttons in ModelPicker are directly disabled (no doomed set_runtime sent).
     const sentBeforeLockedClick = socket.sent.length;
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    const localBtn = screen.getByRole('button', { name: /Local/ });
-    expect(localBtn).toBeDisabled();
-    expect(localBtn).toHaveTextContent('回复中暂不可切换');
-    fireEvent.click(localBtn);
+    // Its models can be looked at on the rail, not chosen.
+    fireEvent.click(within(screen.getByRole('group', { name: '连接' })).getByRole('button', { name: /Local/ }));
+    const localModel = within(screen.getByRole('listbox', { name: '模型' })).getAllByRole('option')[0];
+    expect(localModel).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('回复中暂不可切换')).toBeInTheDocument();
+    fireEvent.click(localModel);
     await flush(50);
     expect(socket.sent.slice(sentBeforeLockedClick).filter((f) => f.type === 'session.set_runtime' && !f.read_only)).toHaveLength(0);
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Flash');
@@ -697,7 +700,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
       }));
     };
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    fireEvent.click(screen.getByRole('button', { name: /Local/ }));
+    chooseConnection(/Local/);
     await flush(50);
     expect(screen.getByRole('alert')).toHaveTextContent('当前正在回复，暂时不能切换服务商');
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Flash');
@@ -1169,10 +1172,10 @@ describe('[411] rework 1: runtime/connection alignment, worldline effort, pin se
 
     // Rapidly switch draft deepseek -> local (req1), then before ACK -> openai (req2).
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    fireEvent.click(screen.getByRole('button', { name: /Local/ }));
+    chooseConnection(/Local/);
     await flush(10);
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    fireEvent.click(screen.getByRole('button', { name: /OpenAI/ }));
+    chooseConnection(/OpenAI/);
     await flush(10);
     expect(pending).toHaveLength(2);
 

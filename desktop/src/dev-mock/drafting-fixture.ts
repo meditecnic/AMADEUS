@@ -21,15 +21,28 @@ const reasoner = {
 };
 
 export const draftingModels = [
-  model,
-  { ...model, id: 'mock-vision', request_id: 'mock-vision', display_name: 'Mock Vision' },
-  reasoner,
+  { ...model, context_window: 128_000 },
+  { ...model, id: 'mock-vision', request_id: 'mock-vision', display_name: 'Mock Vision', context_window: 64_000 },
+  { ...reasoner, context_window: 128_000 },
+];
+
+/** A second connection with its key, so the model deck's rail and its one-step switch can be touched. The IDs are
+ *  the dev-mock's own Gemini placeholders (providers.ts); nothing here is a real model's name or figure. */
+const levels = (values: string[], fallback: string) => ({
+  kind: 'level', label: '思考等级', native: true, default: fallback, request_mode: 'gemini_thinking_level',
+  options: values.map((value) => ({ value, label: value.toUpperCase() })),
+});
+export const draftingGemini = [
+  { ...model, id: 'gemini-4-hydrogen', request_id: 'gemini-4-hydrogen', display_name: 'Gemini Hydrogen', context_window: 1_000_000, thinking_control: levels(['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], 'high') },
+  { ...model, id: 'gemini-4-neon', request_id: 'gemini-4-neon', display_name: 'Gemini Neon', context_window: 1_000_000, thinking_control: levels(['low', 'medium', 'high'], 'medium') },
 ];
 
 export const draftingAbilities: Record<string, ModelAbilities> = {
   [model.id]: { vision: false, web: 'ready' },
   'mock-vision': { vision: true, web: 'via', via: 'DeepSeek' },
   'mock-reasoner': { vision: false, web: 'unsupported' },
+  'gemini-4-hydrogen': { vision: true, web: 'ready' },
+  'gemini-4-neon': { vision: true, web: 'ready' },
 };
 
 const JUMPS_PY = `"""Find the moments a lab log's divergence reading jumps."""
