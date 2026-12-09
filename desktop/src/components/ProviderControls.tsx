@@ -108,6 +108,7 @@ interface ProviderControlsProps {
   discoveryStatus?: ModelDiscoveryStatus;
   thinkingValue: string | null;
   thinkingConfirmed?: boolean;
+  lastEnabledThinking?: string | null;
   alert?: ModelAlert | null;
   onProviderChange: (providerId: string) => void;
   onModelChange: (modelId: string) => void;
@@ -134,7 +135,7 @@ export function resolveThinkingValue(
 
 /** The catalog names thinking levels by their request values (LOW / HIGH ...); the composer says them in words. */
 const THINKING_WORDS: Record<string, string> = {
-  disabled: '关', none: '关', off: '关', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高',
+  disabled: '关', none: '关', off: '关', enabled: '开', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高',
 };
 
 export function thinkingOptionLabel(option: ModelThinkingOption): string {
@@ -233,6 +234,7 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
   discoveryStatus,
   thinkingValue,
   thinkingConfirmed,
+  lastEnabledThinking,
   alert,
   onProviderChange,
   onModelChange,
@@ -254,9 +256,17 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
   const selectedThinking = thinkingConfirmed
     ? thinkingValue : resolveThinkingValue(thinkingControl, thinkingValue, thinkingValue);
   const thinkingOptions = (thinkingControl?.options ?? []).map((option) => ({ value: option.value, label: thinkingOptionLabel(option) }));
-  const visibleThinkingOptions = selectedThinking && !thinkingOptions.some(option => option.value === selectedThinking)
+  const visibleThinkingOptions = thinkingConfirmed && selectedThinking
+    && !thinkingOptions.some(option => option.value === selectedThinking)
     ? [...thinkingOptions, { value: selectedThinking, label: THINKING_WORDS[selectedThinking] ?? selectedThinking }]
     : thinkingOptions;
+  const toggleOnly = thinkingOptions.length === 2 && thinkingOptions[0].value === 'disabled'
+    && thinkingOptions[1].value === 'enabled';
+  const canRestore = (selectedThinking === 'none' || selectedThinking === 'disabled')
+    && lastEnabledThinking && thinkingOptions.some(option => option.value === lastEnabledThinking);
+  const pickerOptions = canRestore
+    ? [...visibleThinkingOptions, { value: 'restore-last', label: '恢复上次档位' }]
+    : visibleThinkingOptions;
   const activeSourceLabel = activeProvider?.display_name || activeProviderId;
   const activeSourceName = activeProvider?.enabled === false
     ? `${activeSourceLabel}（已停用/不可用）`
@@ -266,7 +276,13 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
 
   return (
     <div className="provider-controls" aria-label="对话模型配置">
-      {selectedThinking && thinkingControl ? (
+      {toggleOnly ? (
+        <button type="button" role="switch" aria-label="思考" aria-checked={selectedThinking === 'enabled'}
+          className="reasoning-compact reasoning-compact-trigger" disabled={disabled || !activeModel?.callable}
+          onClick={() => onThinkingChange(selectedThinking === 'enabled' ? 'disabled' : 'enabled')}>
+          思考：{selectedThinking === 'enabled' ? '开' : '关'}
+        </button>
+      ) : selectedThinking && thinkingControl && visibleThinkingOptions.length > 1 ? (
         <SalieriSelect
           aria-label="思考"
           className="reasoning-compact"
@@ -279,8 +295,8 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
               ? '回答前想多久：档位越高越仔细，也越慢。'
               : '回答前想多久。这个模型没有原生档位，用提示词引导，效果因模型而异。'
           }
-          options={visibleThinkingOptions}
-          onChange={onThinkingChange}
+          options={pickerOptions}
+          onChange={value => onThinkingChange(value === 'restore-last' && lastEnabledThinking ? lastEnabledThinking : value)}
         />
       ) : null}
       <div className="ws2-model-slot">

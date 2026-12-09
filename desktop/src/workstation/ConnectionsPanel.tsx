@@ -7,7 +7,7 @@ import { PresenceModal } from '../design-system/PresenceModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { chatCheckMessage, type ChatCheckState } from './ConnectionCheck';
 import { connectionLamp, type ConnectionLamp } from './ConnectionList';
-import { clearKey, connect, ConnectFailure, connectError, listModels, removeProfile, saveKey, updateProfile } from './connectApi';
+import { clearKey, connect, ConnectFailure, connectError, listModels, refreshModelCatalog, removeProfile, saveKey, updateProfile } from './connectApi';
 import { ApiError } from './dataApi';
 import { setShelf, useModelShelf } from './modelShelf';
 import {
@@ -60,7 +60,7 @@ export type ConnectionsPanelProps = {
   onCheck: (providerId: string, modelId: string) => Promise<ChatCheckState | null>;
   onUse: (providerId: string, modelId?: string) => void;
   onAdmit: (providerId: string, modelId: string, version: string | null | undefined, admission?: 'admitted' | 'manual') => Promise<void>;
-  onReload: () => Promise<unknown>;
+  onReload: (refreshCapabilities?: boolean) => Promise<unknown>;
   /** A key, address or model changed: earlier test results for it no longer count. */
   onConfigChanged: (providerId: string) => void;
   search: {
@@ -92,6 +92,9 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
     run: () => Promise<boolean>;
   } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [catalogStatus, setCatalogStatus] = useState('');
+  const [catalogDate, setCatalogDate] = useState('');
   const sectionActive = useSystemMenuSectionActive('connections');
 
   if (!sectionActive && (catalogOpen !== null || connecting !== null || (confirmTarget !== null && !confirmBusy))) {
@@ -106,10 +109,32 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
   const taken = new Set(rows.map((row) => entryFor(row)?.id).filter(Boolean));
   const addable = CATALOG.filter((entry) => entry.popular && !taken.has(entry.id));
 
+  const refreshCatalog = async () => {
+    if (refreshing || props.relocating || props.locked) return;
+    setRefreshing(true);
+    setCatalogStatus('正在刷新型号信息…');
+    try {
+      const { catalog_verified_at } = await refreshModelCatalog();
+      setCatalogDate(new Date(catalog_verified_at).toLocaleString());
+      const updated = await props.onReload(true).then(() => true, () => false);
+      setCatalogStatus(updated ? '型号信息已刷新' : '型号信息已刷新，菜单暂未更新。');
+    } catch {
+      setCatalogStatus('刷新失败，继续使用上次型号信息。');
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   return (
     <div className="ws2-cx" ref={anchor}>
       <section className="ws2-m-sec" aria-labelledby="ws2-cx-on">
         <div className="ws2-m-group" id="ws2-cx-on">已接入 <small>{rows.length}</small></div>
+        <div className="ws2-m-foot">
+          <button type="button" className="ws2-m-link" disabled={refreshing || props.relocating || props.locked} onClick={() => void refreshCatalog()}>
+            刷新型号信息
+          </button>
+          <span className="ws2-m-note" role="status">{catalogStatus}{catalogDate && !refreshing ? ` · ${catalogDate}` : ''}</span>
+        </div>
         {rows.length ? (
           <ul className="ws2-cx-list">
             {rows.map((row) => (

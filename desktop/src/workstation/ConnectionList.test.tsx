@@ -78,6 +78,26 @@ describe('normalizeCustomBaseUrl', () => {
 });
 
 describe('ConnectionsPanel custom service onboarding', () => {
+  it('only refreshes public model information on click and keeps the old list on failure', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(json(200, { catalog_verified_at: '2026-12-09T06:00:00Z' }))
+      .mockResolvedValueOnce(json(502, { detail: { code: 'model_catalog_refresh_failed' } }));
+    vi.stubGlobal('fetch', fetcher);
+    const onReload = vi.fn(async () => undefined);
+    render(<ConnectionsPanel {...makePanelProps({ onReload })} />);
+    expect(fetcher).not.toHaveBeenCalled();
+    const refresh = screen.getByRole('button', { name: '刷新型号信息' });
+    fireEvent.click(refresh);
+    expect(refresh).toBeDisabled();
+    expect(await screen.findByText(/型号信息已刷新/)).toBeInTheDocument();
+    expect(onReload).toHaveBeenCalledWith(true);
+    expect(fetcher.mock.calls[0][0]).toMatch(/\/api\/providers\/model-catalog\/refresh$/);
+    expect(fetcher.mock.calls[0][1]).toMatchObject({ method: 'POST' });
+    fireEvent.click(refresh);
+    expect(await screen.findByText(/刷新失败，继续使用上次型号信息。/)).toBeInTheDocument();
+    expect(onReload).toHaveBeenCalledTimes(1);
+  });
+
   it('uses the checked model when a built-in key cannot access the default', async () => {
     const onUse = vi.fn();
     const onCheck = vi.fn(async () => ({ status: 'ok' as const, at: 1 }));

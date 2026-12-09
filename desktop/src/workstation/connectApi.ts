@@ -97,6 +97,9 @@ export async function listModels(providerId: string): Promise<string[] | null> {
   }
 }
 
+export const refreshModelCatalog = () =>
+  call<{ catalog_verified_at: string }>('/api/providers/model-catalog/refresh', { method: 'POST' });
+
 export const chatCheck = (providerId: string, modelId: string) =>
   call<{ ok: boolean }>(`/api/providers/${encodeURIComponent(providerId)}/chat-check`, json('POST', { model_id: modelId }));
 
