@@ -1,7 +1,9 @@
 """Provider-specific transport for the ordinary v0.2 comparison panel."""
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from decimal import Decimal
+from email.utils import parsedate_to_datetime
 import math
 import os
 from pathlib import Path
@@ -21,6 +23,9 @@ COMMAND = "https://api.commandcode.ai/provider/v1"
 PRESET_KEYS = {"meta": "META_API_KEY", "commandcode": "COMMANDCODE_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}
 DEFAULT_LIMIT = Decimal("2")
 META_LIMIT = Decimal("5")
+MAX_RETRIES = 3
+MAX_RETRY_WAIT_SECONDS = 60.0
+RETRYABLE_EXCEPTIONS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 # Explicit IDs keep new/unreviewed fixture families out of this panel.
 PANEL = {
     "dual": {f"D{i:02}" for i in range(1, 25)},
@@ -133,6 +138,31 @@ def numeric_usage(value, secret):
     return None
 
 
+def _is_retryable_status(status_code):
+    return status_code == 429 or 500 <= status_code < 600
+
+
+def _retry_delay(response, attempt):
+    if response is not None:
+        raw = (response.headers.get("retry-after") or "").strip()
+        if raw:
+            try:
+                seconds = float(raw)
+                if math.isfinite(seconds):
+                    return min(max(0.0, seconds), MAX_RETRY_WAIT_SECONDS)
+            except ValueError:
+                try:
+                    target = parsedate_to_datetime(raw)
+                except (TypeError, ValueError):
+                    target = None
+                if target is not None:
+                    if target.tzinfo is None:
+                        target = target.replace(tzinfo=timezone.utc)
+                    delta = (target - datetime.now(timezone.utc)).total_seconds()
+                    return min(max(0.0, delta), MAX_RETRY_WAIT_SECONDS)
+    return min(0.5 * (2 ** attempt), 4.0)
+
+
 def _describe_error(exc, secret):
     """Return a concise, credential-free error summary for stop_reason and usage ledger."""
     if isinstance(exc, httpx.HTTPStatusError):
@@ -169,18 +199,40 @@ class Compatible(DeepSeek):
                            "input_usd_per_million": str(p.input_rate), "output_usd_per_million": str(p.output_rate),
                            "usd_cny": str(USD_CNY)})
         self.record_call("reserved")
-        started = time.perf_counter()
-        try:
-            with httpx.Client(transport=self.transport, trust_env=False, follow_redirects=False, timeout=90) as client:
-                with client.stream("POST", p.endpoint, json=payload,
-                                   headers={"Authorization": "Bearer " + self._key}) as response:
-                    response.raise_for_status()
-                    text, ttft, raw, finish = read_stream(response.iter_lines(), visible, started)
-        except (httpx.HTTPError, ValueError, TypeError, PermissionError, AttributeError, KeyError) as exc:
-            detail = _describe_error(exc, self._key)
-            self.calls[-1]["error"] = detail
-            self.record_call("failed")
-            raise StopRun(f"transport: {detail}; reservation retained") from None
+        for attempt in range(MAX_RETRIES + 1):
+            started = time.perf_counter()
+            retry_wait = None
+            try:
+                with httpx.Client(transport=self.transport, trust_env=False, follow_redirects=False, timeout=90) as client:
+                    with client.stream("POST", p.endpoint, json=payload,
+                                       headers={"Authorization": "Bearer " + self._key}) as response:
+                        if _is_retryable_status(response.status_code) and attempt < MAX_RETRIES:
+                            retry_wait = _retry_delay(response, attempt)
+                        else:
+                            response.raise_for_status()
+                            text, ttft, raw, finish = read_stream(response.iter_lines(), visible, started)
+                if retry_wait is None:
+                    if attempt:
+                        self.calls[-1]["retries"] = attempt
+                    break
+            except RETRYABLE_EXCEPTIONS as exc:
+                if attempt < MAX_RETRIES:
+                    retry_wait = _retry_delay(None, attempt)
+                else:
+                    detail = _describe_error(exc, self._key)
+                    if attempt:
+                        self.calls[-1]["retries"] = attempt
+                    self.calls[-1]["error"] = detail
+                    self.record_call("failed")
+                    raise StopRun(f"transport: {detail}; reservation retained") from None
+            except (httpx.HTTPError, ValueError, TypeError, PermissionError, AttributeError, KeyError) as exc:
+                detail = _describe_error(exc, self._key)
+                if attempt:
+                    self.calls[-1]["retries"] = attempt
+                self.calls[-1]["error"] = detail
+                self.record_call("failed")
+                raise StopRun(f"transport: {detail}; reservation retained") from None
+            time.sleep(retry_wait)
         if not isinstance(raw, dict):
             self.calls[-1]["error"] = "usage_missing"
             self.record_call("failed")

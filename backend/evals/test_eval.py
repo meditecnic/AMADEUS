@@ -1114,6 +1114,38 @@ class CompatiblePanel(unittest.TestCase):
         self.assertNotIn("fictional-only-no-network", (err_out / "summary.json").read_text(encoding="utf-8"))
         self.assertNotIn("fictional-only-no-network", err_res.stderr)
 
+    def test_cli_retries_unbilled_prestream_errors_without_duplicate_reservation(self):
+        for scenario, retries in (
+            ("retry-429-then-ok", 2),
+            ("retry-503-max-ok", 3),
+            ("retry-connect-then-ok", 2),
+        ):
+            with self.subTest(scenario=scenario):
+                result, out = self.invoke(scenario, scenario)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                summary = read(out / "summary.json")
+                self.assertEqual(summary["network"]["requests_sent"], 2)
+                self.assertEqual(summary["network"]["requests_priced"], 2)
+                events = [json.loads(line) for line in (out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+                self.assertEqual([x["state"] for x in events], ["reserved", "settled"] * 2)
+                self.assertEqual(events[1]["retries"], retries)
+                (out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
+
+        for scenario, expected_error in (
+            ("retry-503-exhausted", "HTTP 503"),
+            ("no-retry-midstream", "ValueError: stream ended without DONE"),
+        ):
+            with self.subTest(scenario=scenario):
+                result, out = self.invoke(scenario, scenario)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                summary = read(out / "summary.json")
+                self.assertIn(expected_error, summary["stop_reason"])
+                self.assertEqual(summary["network"]["requests_sent"], 1)
+                self.assertEqual(summary["network"]["requests_priced"], 0)
+                events = [json.loads(line) for line in (out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+                self.assertEqual([x["state"] for x in events], ["reserved", "failed"])
+                (out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
+
     def test_cli_rejects_linked_run_directory(self):
         target = self.temp / "outside"
         target.mkdir()

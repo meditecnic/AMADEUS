@@ -17,8 +17,11 @@ HIDDEN = "invisible-test-marker"
 def replay(scenario, argv):
     generic = "--provider" in argv and argv[argv.index("--provider") + 1] == "compatible"
     os.environ["ORDINARY_API_KEY" if generic else "META_API_KEY"] = TOKEN
+    attempts = 0
 
     def respond(request):
+        nonlocal attempts
+        attempts += 1
         assert str(request.url) == ("https://ordinary.example/v1" if generic else "https://api.meta.ai/v1") + "/chat/completions"
         assert request.headers["Authorization"] == "Bearer " + TOKEN
         assert request.method == "POST"
@@ -37,6 +40,16 @@ def replay(scenario, argv):
             return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"途中"}}]}\n')
         if scenario == "secret-in-error":
             raise ValueError(f"boom {TOKEN}")
+        if scenario == "retry-429-then-ok" and attempts <= 2:
+            return httpx.Response(429, headers={"Retry-After": "0.02"})
+        if scenario == "retry-503-max-ok" and attempts <= 3:
+            return httpx.Response(503, headers={"Retry-After": "0"})
+        if scenario == "retry-503-exhausted" and attempts <= 4:
+            return httpx.Response(503, headers={"Retry-After": "0"})
+        if scenario == "retry-connect-then-ok" and attempts <= 2:
+            raise httpx.ConnectError("connection refused")
+        if scenario == "no-retry-midstream" and attempts == 1:
+            return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"途中"}}]}\n')
         usage = {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5,
                  "completion_tokens_details": {"reasoning_tokens": 2, "audio_tokens": 0},
                  "prompt_tokens_details": {"cached_tokens": 1}, "example_ratio": 0.5,
