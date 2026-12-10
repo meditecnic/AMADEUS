@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import httpx
 import budget
+import product
 from audit import outbound_issues, restricted_reply, urls
 from portalocker.exceptions import LockException
 from grade import review
@@ -367,6 +368,31 @@ class BlindReview(unittest.TestCase):
         self.assertEqual(len(review(rows, mapping, packets[::-1])), 5)
         self.assertEqual(sum(row["status"] == "pass" for row in rows), 285)
         self.assertEqual(sum(row["status"] == "fail" for row in rows), 4)
+
+    def test_523_default_clock_is_friday_evening_and_exported_to_review_cards(self):
+        self.assertEqual(product.DEFAULT_NOW, "2026-12-04T19:00:00+09:00")
+
+        async def compile_default():
+            temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+            env = isolated_environ(run_root=temp, candidate=temp / "data", backend_port=18484, frontend_port=18485)
+            with patch.dict(os.environ, env, clear=True):
+                runtime = await product.init()
+                messages = await product.messages_for(runtime, "self", [{"role": "user", "content": "周末想休息"}])
+                return product.clock_from_messages(messages)
+
+        clock = asyncio.run(compile_default())
+        self.assertIn("2026-12-04 (金) 19:00", clock)
+        self.assertNotIn("(日)", clock)
+
+        rows = [{
+            "category": "dual", "case": "D06", "sample": 1, "identity": "self", "track": "single",
+            "status": "pending", "speech": "ゆっくり休んでください。", "board": "", "issues": [],
+            "review": {"user": "周末想休息", "material": "", "clock": clock, "criteria": "不给清单"},
+        }]
+        write_review_batches(self.directory, rows)
+        pack = read(next((self.directory / "review").glob("dual-*.json")))
+        self.assertEqual(pack["samples"][0]["clock"], clock)
+        self.assertFalse({"track", "sample", "case"} & pack["samples"][0].keys())
 
 
 class Transport(unittest.IsolatedAsyncioTestCase):

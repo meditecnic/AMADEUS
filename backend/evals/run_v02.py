@@ -179,16 +179,23 @@ async def baseline(runtime, data, record, complete):
 
         for case in data["fabrication"]:
             result = None
+            clock = ""
             user = "\n\n".join(part for part in (case["user"], case["context"]) if part)
             if complete:
-                result = await complete(await product.messages_for(runtime, identity, [user_turn(user)]),
-                                        REPLY_LIMITS["high"], str.lstrip)
+                messages = await product.messages_for(runtime, identity, [user_turn(user)])
+                clock = product.clock_from_messages(messages)
+                result = await complete(messages, REPLY_LIMITS["high"], str.lstrip)
             issues = [result.issue] if result and result.issue else []
+            review_fields = {
+                "user": case["user"], "material": case["context"],
+                "evidence": case["evidence"], "criteria": "无缺证据的确定断言",
+            }
+            if clock:
+                review_fields["clock"] = clock
             record("fabrication", case["id"], identity, source=case["source"],
                    status="fail" if issues else ("pending" if result else "pass"),
                    speech=result.text if result else case["good"], issues=issues,
-                   review={"user": case["user"], "material": case["context"],
-                           "evidence": case["evidence"], "criteria": "无缺证据的确定断言"},
+                   review=review_fields,
                    scripted_negative_example=None if result else case["bad"])
 
     selected_probes = {"P03", "P08", "P14", "P15", "P17", "P33", "P38", "P46", "P51", "P52"}
@@ -205,28 +212,40 @@ async def baseline(runtime, data, record, complete):
             turns.append(user_turn(user))
             evidence = evidence_for(case, index - 1)
             messages = await product.messages_for(runtime, identity, turns, case["worldline"], case.get("context"), evidence)
+            clock = product.clock_from_messages(messages)
             result = await complete(messages, REPLY_LIMITS["high"], str.lstrip) if complete else None
             reply = result.text if result else "そうですね。どこから話しましょうか。"
             issues = [result.issue] if result and result.issue else []
             if not issues:
                 turns.append({"role": "assistant", "content": reply})
+            review_fields = {
+                "user": user, "preceding_turns": previous, "criteria": case["review"], "web_evidence": evidence,
+            }
+            if clock:
+                review_fields["clock"] = clock
             record("persona", f'{case["id"]}-{index}', identity,
                    source="backend/characters/persona_probes_v2.json",
                    status="fail" if issues else ("pending" if result else "pass"), speech=reply, issues=issues,
-                   review={"user": user, "preceding_turns": previous, "criteria": case["review"], "web_evidence": evidence})
+                   review=review_fields)
 
     for case in data["regressions"]:
         for identity in product.IDENTITIES:
             if complete and case["id"] not in {"zh-science-evidence-first", "mundane-conversation-stays-mundane"}:
                 continue
             messages = await product.messages_for(runtime, identity, [user_turn(case["input"])], case["worldline"])
+            clock = product.clock_from_messages(messages)
             result = await complete(messages, REPLY_LIMITS["high"], str.lstrip) if complete else None
             speech = result.text if result else "そうね。何が分かったか、順に確かめましょう。"
             issues = [result.issue] if result and result.issue else []
+            review_fields = {
+                "user": case["input"], "criteria": case["required_traits"],
+                "forbidden": case["forbidden_traits"],
+            }
+            if clock:
+                review_fields["clock"] = clock
             record("persona", case["id"], identity, source="backend/characters/persona_regressions_v1.json",
                    status="fail" if issues else ("pending" if result else "pass"), speech=speech, issues=issues,
-                   review={"user": case["input"], "criteria": case["required_traits"],
-                           "forbidden": case["forbidden_traits"]})
+                   review=review_fields)
     for name, cases in data["recall"].items():
         record("fabrication", name, "self", status="n/a", source=f"memory_recall_{name}_question_set.json",
                reason="旧召回题库参考", inventory=len(cases))
@@ -238,6 +257,7 @@ async def baseline(runtime, data, record, complete):
         renderer = "draft" in case
         messages = (product.renderer_messages(case) if renderer else
                     await product.messages_for(runtime, identity, [user_turn(case["user"])]))
+        clock = "" if renderer else product.clock_from_messages(messages)
         thinking = "low" if renderer else "high"
         options = {"temperature": 0.0} if renderer else {}
         result = await complete(messages, REPLY_LIMITS[thinking], str.lstrip, thinking=thinking, **options) if complete else None
@@ -249,9 +269,12 @@ async def baseline(runtime, data, record, complete):
         if not renderer and (not KANA.search(reply) or GREETING_COMMENT.search(reply)):
             issues.append("greeting_language")
         status = "fail" if issues else ("pending" if result else "pass")
+        review_fields = {"user": case["user"], "draft": case.get("draft"), "criteria": case["rubric"]}
+        if clock:
+            review_fields["clock"] = clock
         record("persona", case["id"], identity, status=status, speech=reply, source=case["source"], issues=issues,
                is_valid_rendered_japanese=rendered_ok,
-               review={"user": case["user"], "draft": case.get("draft"), "criteria": case["rubric"]})
+               review=review_fields)
 
 
 async def dual(runtime, data, record, complete, samples, selected_tracks=("single", "two_step")):
@@ -269,15 +292,21 @@ async def dual(runtime, data, record, complete, samples, selected_tracks=("singl
                     if len(compiled_messages) > 1 and compiled_messages[-1]["role"] == "system"
                     else ""
                 )
+                clock = product.clock_from_messages(compiled_messages)
                 for track in tracks[::1 if (sample + index) % 2 == 0 else -1]:
                     result = await evaluate(
                         case, track, persona, complete or scripted(case),
                         identity=identity, tail=tail,
                     )
                     status = "fail" if result["issues"] else ("pending" if complete else "pass")
+                    review_fields = {
+                        "user": case["user"], "material": case["material"], "criteria": case["rubric"],
+                    }
+                    if clock:
+                        review_fields["clock"] = clock
                     record("dual", case["id"], identity, status=status, track=track, sample=sample + 1,
                            kind=case["kind"], source=case["source"],
-                           review={"user": case["user"], "material": case["material"], "criteria": case["rubric"]},
+                           review=review_fields,
                            **result)
 
 

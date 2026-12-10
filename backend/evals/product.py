@@ -17,6 +17,8 @@ from transport import MODEL
 
 IDENTITIES = ("self", "okabe")
 WORLD = "steins_gate"
+# Friday evening so weekend-looking prompts (e.g. D06) never collide with Sunday night.
+DEFAULT_NOW = "2026-12-04T19:00:00+09:00"
 
 
 async def init():
@@ -29,10 +31,22 @@ async def init():
     return runtime
 
 
+def clock_from_messages(messages):
+    """Extract the exact clock line shown to the model in the trailing system reminder."""
+    from app.services.llm_interface import TAIL_REMINDER_HEADER
+
+    if not messages or messages[-1].get("role") != "system":
+        return ""
+    for line in str(messages[-1].get("content", "")).splitlines():
+        if line.startswith(TAIL_REMINDER_HEADER):
+            return line
+    return ""
+
+
 async def messages_for(runtime, identity, turns, worldline=WORLD, context=None, evidence=None):
     context = context or {}
     session = await runtime.session(worldline, identity, context=context)
-    first_turn = datetime.fromisoformat(context.get("now", "2026-12-06T19:00:00+09:00"))
+    first_turn = datetime.fromisoformat(context.get("now", DEFAULT_NOW))
     offset = sum(turn["role"] == "user" for turn in turns) - 1
     now = first_turn + timedelta(minutes=offset)
     session.turn_now_local = now if now.tzinfo else now.astimezone()
