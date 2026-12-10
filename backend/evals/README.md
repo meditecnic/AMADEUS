@@ -35,6 +35,8 @@ python backend/evals/grade.py $dualOutput @blindGrades
 
 - `--provider meta` 选用 `https://api.meta.ai/v1`、`muse-ember-1.1`、进程环境变量 `META_API_KEY`、标价 $0.07/$0.35 每百万输入/输出 token。高/低→顶层 high/low，disabled→minimal（不传 none），default 不显式覆盖。无 DeepSeek 的 thinking 对象。请求开启流式用量；计一个总输出数，不重复加推理 token。只用可见内容，不存推理文本、不回送。
 - `--provider commandcode --model MODEL --input-usd INPUT --output-usd OUTPUT` 选 `https://api.commandcode.ai/provider/v1` 和 `COMMANDCODE_API_KEY`；需另核实际型号、能力及**标价**。其他 Chat Completions 服务用 `--provider compatible --base-url https://your-host.example/v1 --key-env YOUR_API_KEY` 并显式指定同样的型号和价格。这里只填环境变量名，不传值。非 Meta 默认省略服务专有思考参数，确认协议支持才加 `--send-effort`。均使用 Bearer、SSE final usage、既有 JSON 请求和 max_tokens；不伪装不支持这些协议的服务。
-- 一次进程只放行选定主机的 443；禁环境代理、跳转。不改产品凭据。新服务的账本固定为 ops 下 `_local-artifacts/530-eval/<host>/<新运行名>/usage.jsonl`，同主机的模型、套件、重启共享锁和上限。按 UTF-8 保守预留，结算仅用返回的 prompt_tokens、completion_tokens 和固定汇率；无用量/断流保留预留。不会读写 484 的用量。指定的 cap 是该主机**含历史在内**的累计上限，绝不超过 ¥2；全项目总账仍由负责人核对。
-- `billing.json` 的 `actual_charge_cny: null` 表示**未知**，不能按优惠推断为零。操作者凭后台账单填入实际人民币金额及核验依据（不填账户信息），与标价估算分开。相同主机上笔有请求但实际账单未对账，不能再发起下一轮；Meta 已有非零扣费也拒绝续跑。运行中看到真实扣费立即中止；本脚本没有计费后台权限，也无法保证账单实时可见。
+- 一次进程只放行选定主机的 443；禁环境代理、跳转。不改产品凭据。新服务的账本固定为 ops 下 `_local-artifacts/530-eval/<host>/<新运行名>/usage.jsonl`，同主机的模型、套件、重启共享锁和上限。按 UTF-8 保守预留，结算按 prompt_tokens、completion_tokens 和固定汇率 **1 USD = 7.25 CNY** 估算（不是实时汇率）。账本保存数值型 usage 及明细；推理数大于总输出或 total_tokens 对不上输入加输出时停跑，和无用量、断流一样保留预留。不会读写 484 的用量。指定的 cap 是该主机**含历史在内**的累计上限，Meta 上限 **¥5**，其他兼容主机仍为 ¥2。此门禁只覆盖同一个 ops 根目录和同一主机，不跨主机/目录汇总；不得换根目录续跑。负责人核对 v0.2 ¥50 总账。
+- `billing.json` 的 `actual_charge_cny: null` 表示**未知**，不能按优惠推断为零。操作者凭后台账单填入实际人民币金额及核验依据（不填账户信息），与标价估算分开。相同主机上笔有请求但实际账单未对账，不能再发起下一轮；Meta 已有非零扣费也拒绝续跑。账单门禁仅在两次运行之间生效，不会在同一轮中轮询账单。运行中操作者看到真实扣费须立即中止；脚本没有计费后台权限，无法保证账单实时可见。
 - 离线：`python backend/evals/run_v02.py --provider meta --mode offline --suite all`。盲评包只在有模型响应（含单元测试的假响应）时生成，review-key、账本、summary 不属于盲评包。
+
+- 运行前由负责人核对 Meta 当前标价、优惠和 max_tokens 是否包含推理成本；不明即不启动。预算中止仅按已完成题号、身份、轨道和次序与 DeepSeek 对照，不补跑、不换目录。记忆集少 4 个 mixed，不能比较总通过率；Meta minimal 不等于 DeepSeek 关闭思考。实际账户对 minimal、response_format、stream_options 的支持及扣费须在获准后的独立实跑回执记录，模拟不证明真实服务接受这些参数。

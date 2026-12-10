@@ -420,9 +420,10 @@ def main(argv=None, *, compatible_transport=None):
     if args.samples < min_samples or (live and args.selected_cases and args.samples > 3):
         parser.error("live dual requires at least three samples per case, track and identity (or 1-3 with --cases)")
     if live and profile:
+        cap_limit = compatible.META_LIMIT if profile.provider == "meta" else compatible.DEFAULT_LIMIT
         if (not args.output or args.cap_cny is None or not args.cap_cny.is_finite()
-                or not 0 < args.cap_cny <= compatible.LIMIT):
-            parser.error("compatible live requires --output and 0 < --cap-cny <= 2")
+                or not 0 < args.cap_cny <= cap_limit):
+            parser.error(f"compatible live requires --output and 0 < --cap-cny <= {cap_limit}")
         if args.suite in {"dual", "all"} and not args.selected_cases and args.samples != 3:
             parser.error("full live dual panel requires exactly three samples")
     elif live:

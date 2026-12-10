@@ -1094,6 +1094,15 @@ class CompatiblePanel(unittest.TestCase):
         self.assertIn("无法核实累计用量", result.stderr)
         self.assertFalse(out.exists())
 
+    def test_cli_meta_approved_ceiling_is_not_a_generic_raise(self):
+        accepted, out = self.invoke("ok", cap="5")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertEqual(read(out / "summary.json")["network"]["cap_cny"], 5)
+        for cap, generic, limit in (("5.01", False, "5"), ("2.01", True, "2")):
+            result, _ = self.invoke("must-not-send", "over-cap", cap=cap, generic=generic)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("--cap-cny <= " + limit, result.stderr)
+
     def test_cli_cap_stops_before_http(self):
         result, out = self.invoke("must-not-send", cap=".00000001")
         self.assertEqual(result.returncode, 1, result.stderr)

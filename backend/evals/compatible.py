@@ -19,7 +19,8 @@ from transport import DeepSeek, read_stream
 META = "https://api.meta.ai/v1"
 COMMAND = "https://api.commandcode.ai/provider/v1"
 PRESET_KEYS = {"meta": "META_API_KEY", "commandcode": "COMMANDCODE_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}
-LIMIT = Decimal("2")
+DEFAULT_LIMIT = Decimal("2")
+META_LIMIT = Decimal("5")
 # Explicit IDs keep new/unreviewed fixture families out of this panel.
 PANEL = {
     "dual": {f"D{i:02}" for i in range(1, 25)},
