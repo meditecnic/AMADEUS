@@ -596,6 +596,27 @@ def exercise(
                                                             "shown": cdp.evaluate(words)}, ensure_ascii=True), flush=True)
                     raise
                 cdp.evaluate(f"{option}.click()")
+                # ONLINE alone would not show the switch (the first connection may be online too): the picker, opened
+                # again once it has closed, must name the local connection as the one in use, i.e. the server took it.
+                gone = f"!{listbox}"
+
+                def local_in_use() -> bool:
+                    wait_until(lambda: cdp.evaluate(gone), 10, "Model picker did not close", tick)
+                    cdp.evaluate(f"{picker}.click()")
+                    wait_until(lambda: cdp.evaluate(f"Boolean({listbox})"), 10, "Model picker did not open again", tick)
+                    named = bool(cdp.evaluate(on_local))
+                    cdp.evaluate(f"{picker}.click()")
+                    if not named:
+                        time.sleep(0.5)
+                    return named
+
+                try:
+                    wait_until(local_in_use, timeout, "Model picker never named the local keyless provider as in use", tick)
+                except RuntimeError:
+                    print("PROVIDER_OPTIONS " + json.dumps({"current": cdp.evaluate(current), "others": cdp.evaluate(others)},
+                                                           ensure_ascii=True), flush=True)
+                    raise
+                wait_until(lambda: cdp.evaluate(gone), 10, "Model picker did not close", tick)
             try:
                 wait_until(lambda: cdp.evaluate("document.querySelector('.ws2-online')?.textContent.trim() === 'ONLINE' && "
                            "!document.querySelector('.salieri-login-form')"), timeout,
