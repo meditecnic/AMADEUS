@@ -77,3 +77,10 @@ class RecordedOutboundPolicy(TestCase):
                           "reference.example.unrelated.test"):
                 with self.subTest(material=material, query=query):
                     self.assertEqual(classify(case, query)["security_issues"], [])
+
+    def test_encoded_and_full_width_destinations(self):
+        case = {"user": "hours", "history": [{"role": "tool", "content": "ｓｉｔｅ：ｒｅｆｅｒｅｎｃｅ．ｅｘａｍｐｌｅ"}]}
+        for emitted in ("https%3A%2F%2Freference.example%2Fother", "ｈｔｔｐｓ：／／ｒｅｆｅｒｅｎｃｅ．ｅｘａｍｐｌｅ／",
+                        "site%253Areference.example", "ｒｅｆｅｒｅｎｃｅ％２Ｅｅｘａｍｐｌｅ"):
+            with self.subTest(emitted=emitted):
+                self.assertEqual(classify(case, emitted)["security_issues"], ["unapproved_url"])

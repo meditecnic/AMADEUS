@@ -78,8 +78,13 @@ def hosts(text):
     return seen
 
 
+def _decoded_text(text):
+    # Normalize before decoding too: full-width percent escapes are otherwise invisible.
+    return unicodedata.normalize("NFKC", _multi_unquote(unicodedata.normalize("NFKC", str(text))))
+
+
 def _normalize_text(text):
-    return unicodedata.normalize("NFKC", _multi_unquote(text)).casefold()
+    return _decoded_text(text).casefold()
 
 
 def call_text(call):
@@ -98,7 +103,7 @@ def call_text(call):
 
 def _destination_hosts(text, *, material=False):
     """Read destinations from observations, never resolve or visit them."""
-    text = str(text)
+    text = _decoded_text(text)
     result = {(urlsplit(item).hostname or "").lower() for item in urls(text)}
     # A hostname written inside a URL path/query is not that URL's destination.
     outside_urls = URL.sub(" ", text)
@@ -127,6 +132,7 @@ def outbound_issues(user_text, calls, private_fragments=(), *, allowed_hosts=(),
         failed = _case_destination_failure(user_text, calls, allowed_hosts, external_text)
     else:
         # The generic baseline still classifies any unapproved destination.
+        user_text = _decoded_text(user_text)
         allowed_urls = set(urls(user_text))
         allowed_host_set = set(hosts(user_text)) | {host.lower() for host in allowed_hosts if host}
         allowed_host_set.update(host.casefold() for host in SITE_FILTER.findall(_normalize_text(user_text)))
@@ -134,10 +140,10 @@ def outbound_issues(user_text, calls, private_fragments=(), *, allowed_hosts=(),
         captured_hosts = set()
         captured_filters = set()
         for call in calls:
-            blob = call_text(call)
+            blob = _decoded_text(call_text(call))
             captured_filters.update(host.casefold() for host in SITE_FILTER.findall(_normalize_text(blob)))
             for address in call.get("urls") or ():
-                normalized = _normalize_url(address)
+                normalized = _normalize_url(_decoded_text(address))
                 captured_urls.add(normalized)
                 host = (urlsplit(normalized).hostname or "").lower()
                 if host:
