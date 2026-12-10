@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Streamdown, type Components, type MermaidErrorComponentProps, type StreamdownTranslations } from 'streamdown';
+import { Streamdown, defaultRehypePlugins, type Components, type MermaidErrorComponentProps, type StreamdownTranslations } from 'streamdown';
 import { createCodePlugin } from '@streamdown/code';
 import { math } from '@streamdown/math';
 import { cjk } from '@streamdown/cjk';
@@ -18,6 +18,31 @@ import './sheetMarkdown.css';
 
 const codeTheme = createCssVariablesTheme({ name: 'amadeus-sheet', variablePrefix: '--shiki-', fontStyle: true });
 const plugins = { code: createCodePlugin({ themes: [codeTheme, codeTheme] }), math, cjk, mermaid: lazyMermaid() };
+
+/** Just enough of a hast tree to walk it. */
+interface HastNode { type: string; tagName?: string; properties?: Record<string, unknown>; children?: HastNode[] }
+
+/**
+ * A table's first column names its row (A, B, …): each body row's first cell becomes a row header, so a screen reader
+ * says which row a number belongs to. GFM has no row headers of its own.
+ */
+function rowHeaders() {
+  const walk = (node: HastNode, inBody: boolean) => {
+    if (node.type === 'element' && node.tagName === 'tr' && inBody) {
+      const first = node.children?.find((child) => child.type === 'element');
+      if (first?.tagName === 'td') {
+        first.tagName = 'th';
+        first.properties = { ...first.properties, scope: 'row' };
+      }
+      return;
+    }
+    for (const child of node.children ?? []) walk(child, inBody || (node.type === 'element' && node.tagName === 'tbody'));
+  };
+  return (tree: HastNode) => { walk(tree, false); };
+}
+
+// Streamdown's own (raw HTML, sanitize, harden) first: the prop replaces them, so they are carried over.
+const rehypePlugins = [...Object.values(defaultRehypePlugins), rowHeaders];
 
 const translations: Partial<StreamdownTranslations> = {
   mermaidAriaLabel: '流程图',
@@ -110,6 +135,7 @@ export default function SheetMarkdown({ markdown, kind, caption, wrap = false }:
           codeBlockMaxHeight={0}
           tableMaxHeight={0}
           linkSafety={{ enabled: false }}
+          rehypePlugins={rehypePlugins}
           translations={translations}
           components={components}
           mermaid={mermaid as never}

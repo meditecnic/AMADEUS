@@ -34,10 +34,12 @@ describe('[511] SheetBody drawn by Streamdown', () => {
     expect(sheetText(math)).toBe(math.tex);
   });
 
-  it('names a table by its title and keeps the bold and code inside its cells', async () => {
+  it('names a table by its title and each row by its first cell, and keeps the bold and code inside its cells', async () => {
     render(<SheetBody sheet={table} />);
     const grid = await screen.findByRole('table', { name: '两台候选' });
     expect(within(grid).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['候选', '功耗', '结论']);
+    // Each row is named by its first cell, so a number is read out with the row it belongs to.
+    expect(within(grid).getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual(['A', 'B']);
     const verdict = within(grid).getByText('首选');
     expect(verdict.closest('td')?.textContent).toBe('首选，用 HDR 模式');
     expect(within(grid).queryByText(/\*\*/)).toBeNull();

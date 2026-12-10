@@ -47,7 +47,7 @@
 .ws2 .ws2-md-table :is(th, td) { padding: 6px 14px 6px 0; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--ws-line); }
 .ws2 .ws2-md-table :is(th, td):first-child { padding-left: 14px; }
 .ws2 .ws2-md-table thead th { padding-top: 8px; font-weight: 400; font-size: 11px; letter-spacing: .12em; color: var(--ws-ink-3); border-bottom-color: var(--sheet-edge); }
-.ws2 .ws2-md-table tbody td:first-child { font-weight: 500; color: var(--ws-ink); }
+.ws2 .ws2-md-table tbody th { font-weight: 500; color: var(--ws-ink); }
 .ws2 .ws2-md-table :is(th, td)[style*='right'] { text-align: right; }
 .ws2 .ws2-md-table td[style*='right'] { font-family: var(--ws-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
 .ws2 .ws2-desk .ws2-md-table { font-size: 13px; }
