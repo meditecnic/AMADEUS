@@ -95,29 +95,31 @@ def test_v1_database_is_incrementally_migrated_without_rewriting_history(tmp_pat
     assert legacy == (1, "legacy", None, None, None, None)
 
 
-def test_v1_migration_rolls_back_all_columns_when_an_alter_fails(tmp_path):
-    path = tmp_path / "diagnostics.sqlite3"
-    connection = sqlite3.connect(path)
-    connection.executescript(
-        """
-        PRAGMA user_version=1;
-        CREATE TABLE diagnostic_events (
-            row_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            schema_version INTEGER NOT NULL,
-            event_id TEXT NOT NULL UNIQUE,
-            turn_id TEXT NOT NULL,
-            segment_id TEXT,
-            stage TEXT,
-            observed_at TEXT NOT NULL,
-            source TEXT NOT NULL,
-            status TEXT NOT NULL,
-            error_summary TEXT,
-            reason_code TEXT,
-            attempt_no INTEGER NOT NULL,
-            server_seq INTEGER
-        );
-        """
-    )
+def test_v1_migration_rolls_back_all_columns_when_an_alter_fails(tmp_path, monkeypatch):
+    store = _store(tmp_path)
+    store.data_root.mkdir(parents=True)
+    with sqlite3.connect(store.path) as connection:
+        connection.executescript(
+            """
+            PRAGMA user_version=1;
+            CREATE TABLE diagnostic_events (
+                row_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                schema_version INTEGER NOT NULL,
+                event_id TEXT NOT NULL UNIQUE,
+                turn_id TEXT NOT NULL,
+                segment_id TEXT,
+                stage TEXT,
+                observed_at TEXT NOT NULL,
+                source TEXT NOT NULL,
+                status TEXT NOT NULL,
+                error_summary TEXT,
+                reason_code TEXT,
+                attempt_no INTEGER NOT NULL,
+                server_seq INTEGER
+            );
+            """
+        )
+
     alter_count = 0
 
     def deny_second_alter(action, _arg1, _arg2, _database, _trigger):
@@ -128,13 +130,22 @@ def test_v1_migration_rolls_back_all_columns_when_an_alter_fails(tmp_path):
                 return sqlite3.SQLITE_DENY
         return sqlite3.SQLITE_OK
 
-    connection.set_authorizer(deny_second_alter)
-    with pytest.raises(sqlite3.DatabaseError):
-        DiagnosticStore._migrate_storage(connection)
-    connection.set_authorizer(None)
-    columns = {row[1] for row in connection.execute("PRAGMA table_info(diagnostic_events)")}
-    version = connection.execute("PRAGMA user_version").fetchone()[0]
-    connection.close()
+    real_connect = sqlite3.connect
+
+    def connect_with_authorizer(database, *args, **kwargs):
+        conn = real_connect(database, *args, **kwargs)
+        if Path(str(database)) == store.path:
+            conn.set_authorizer(deny_second_alter)
+        return conn
+
+    with monkeypatch.context() as mp:
+        mp.setattr(sqlite3, "connect", connect_with_authorizer)
+        with pytest.raises(sqlite3.DatabaseError):
+            store.initialize()
+
+    with sqlite3.connect(store.path) as connection:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(diagnostic_events)")}
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
 
     assert not {"source_hash", "source_length", "language", "audio_bytes"} & columns
     assert version == 1

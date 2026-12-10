@@ -32,6 +32,7 @@ python backend/evals/run_v02.py --mode live --suite baseline --baseline-group se
 
 # 双轨对照与盲评计分：
 python backend/evals/run_v02.py --mode live --suite dual --cap-cny 5 --ops-root $opsRoot --output $dualOutput
+python backend/evals/run_v02.py --mode live --suite dual --tracks single --cap-cny 1.5 --ops-root $opsRoot --output $dualOutput
 python backend/evals/grade.py $dualOutput @blindGrades
 ```
 

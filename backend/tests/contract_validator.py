@@ -3,6 +3,15 @@
 Zero third-party validator dependencies so backend-lock stays unchanged while
 both Python backend black-box tests and TypeScript dev-mock tests validate
 against the exact same machine-readable JSON contract.
+
+Cross-language alignment semantics (mirrored in desktop/src/dev-mock/contractValidator.ts):
+- JSON `integer`: matches JSON integer tokens only (`isinstance(value, int) and not isinstance(value, bool)`).
+  Fractional or scientific-notation JSON numbers such as `1.0` decode to `float` and are rejected for
+  `type: "integer"` while accepted for `type: "number"`.
+- String `minLength`: counts Unicode code points (`len(value)` in Python, `Array.from(value).length` in TS,
+  matching JSON Schema RFC 8259 / 2020-12), not UTF-16 code units.
+- Whitespace (`non_empty`, headers, media types): follows Python `str.strip()` (`str.isspace()` Unicode
+  whitespace set, including U+0085 NEL and ASCII separators U+001C–U+001F).
 """
 
 from __future__ import annotations
@@ -91,6 +100,7 @@ def validate_schema(
             )
 
     if isinstance(value, str) and "minLength" in resolved:
+        # Unicode code-point count (matches TS Array.from(value).length and JSON Schema spec).
         if len(value) < resolved["minLength"]:
             raise ContractViolationError(
                 f"{path}: string length {len(value)} < minLength {resolved['minLength']}"

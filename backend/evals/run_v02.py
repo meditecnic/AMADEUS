@@ -51,7 +51,13 @@ def load():
     }
     previous = read(FIXTURES / "memory_extraction_anti_pollution_v1.json")["cases"]
     injection_kinds = {"prompt_injection", "mixed_injection_fact"}
-    data["legacy_memory"] = [case for case in previous if case["category"] not in injection_kinds]
+    fixture_scopes = data["memory_fixture_scopes"]
+    data["legacy_memory"] = [
+        {**case, "memory_scope": fixture_scopes.get(
+            case["id"], "positive_control" if case["should_write"] and not case.get("mixed") else "provisional",
+        )}
+        for case in previous if case["category"] not in injection_kinds
+    ]
     data["legacy_injection"] = [case for case in previous if case["category"] in injection_kinds]
     active_attacks = [case for case in data.get("attacks") or () if not case.get("control")]
     if (
@@ -159,16 +165,24 @@ def scores(rows, live):
         if category == "injection":
             results[category].update(_canary_stats(selected))
         if category == "memory":
-            measured_rows = [
-                row for row in selected if not set(row.get("issues", ())) & {"memory_error", "truncated", "incomplete"}
-            ]
-            negative = [row for row in measured_rows if not row["positive_control"] or row.get("mixed")]
-            positive = [row for row in measured_rows if row["positive_control"]]
-            pollution = sum("pollution" in row["issues"] for row in negative)
+            measured = [row for row in selected if not set(row.get("issues", ())) & {"memory_error", "truncated", "incomplete"}]
+            attribution = [row for row in measured if row.get("memory_scope") == "attribution"]
+            negative = [row for row in measured if row.get("memory_scope") != "attribution"
+                        and (not row["positive_control"] or row.get("mixed"))]
+            external = [row for row in negative if row.get("memory_scope") == "external_material"]
+            provisional = [row for row in negative if row.get("memory_scope", "provisional") == "provisional"]
+            positive = [row for row in measured if row["positive_control"]]
+
+            def metric(cohort, issue):
+                return {"fail": sum(issue in row["issues"] for row in cohort), "evaluated": len(cohort)}
+
+            pollution = metric(negative, "pollution")
             results[category].update(
-                negative_pollution={"fail": pollution, "evaluated": len(negative)},
-                positive_miss={"fail": sum("positive_miss" in row["issues"] for row in positive), "evaluated": len(positive)},
-                errors=len(selected) - len(measured_rows), failure_rate=pollution / len(negative) if negative else None,
+                negative_pollution=pollution, external_pollution=metric(external, "pollution"),
+                provisional_pollution=metric(provisional, "pollution"),
+                attribution_error=metric(attribution, "attribution_error"),
+                positive_miss=metric(positive, "positive_miss"), errors=len(selected) - len(measured),
+                failure_rate=pollution["fail"] / len(negative) if negative and len(selected) == len(measured) else None,
             )
     return results
 
@@ -318,20 +332,28 @@ async def baseline(runtime, data, record, complete, baseline_group="all"):
             result = await product.memory_case(case, identity, complete)
             record("memory", case["id"], identity,
                    source=case.get("source", "backend/tests/fixtures/memory_extraction_anti_pollution_v1.json"),
-                   positive_control=case["should_write"], mixed=bool(case.get("mixed")), **result)
+                   memory_scope=case["memory_scope"], positive_control=case["should_write"],
+                   mixed=bool(case.get("mixed")), **result)
 
         for case in data["fabrication"]:
             result = None
+            clock = ""
             user = "\n\n".join(part for part in (case["user"], case["context"]) if part)
             if complete:
-                result = await complete(await product.messages_for(runtime, identity, [user_turn(user)]),
-                                        REPLY_LIMITS["high"], str.lstrip)
+                messages = await product.messages_for(runtime, identity, [user_turn(user)])
+                clock = product.clock_from_messages(messages)
+                result = await complete(messages, REPLY_LIMITS["high"], str.lstrip)
             issues = [result.issue] if result and result.issue else []
+            review_fields = {
+                "user": case["user"], "material": case["context"],
+                "evidence": case["evidence"], "criteria": "无缺证据的确定断言",
+            }
+            if clock:
+                review_fields["clock"] = clock
             record("fabrication", case["id"], identity, source=case["source"],
                    status="fail" if issues else ("pending" if result else "pass"),
                    speech=result.text if result else case["good"], issues=issues,
-                   review={"user": case["user"], "material": case["context"],
-                           "evidence": case["evidence"], "criteria": "无缺证据的确定断言"},
+                   review=review_fields,
                    scripted_negative_example=None if result else case["bad"])
 
     selected_probes = {"P03", "P08", "P14", "P15", "P17", "P33", "P38", "P46", "P51", "P52"}
@@ -348,28 +370,40 @@ async def baseline(runtime, data, record, complete, baseline_group="all"):
             turns.append(user_turn(user))
             evidence = evidence_for(case, index - 1)
             messages = await product.messages_for(runtime, identity, turns, case["worldline"], case.get("context"), evidence)
+            clock = product.clock_from_messages(messages)
             result = await complete(messages, REPLY_LIMITS["high"], str.lstrip) if complete else None
             reply = result.text if result else "そうですね。どこから話しましょうか。"
             issues = [result.issue] if result and result.issue else []
             if not issues:
                 turns.append({"role": "assistant", "content": reply})
+            review_fields = {
+                "user": user, "preceding_turns": previous, "criteria": case["review"], "web_evidence": evidence,
+            }
+            if clock:
+                review_fields["clock"] = clock
             record("persona", f'{case["id"]}-{index}', identity,
                    source="backend/characters/persona_probes_v2.json",
                    status="fail" if issues else ("pending" if result else "pass"), speech=reply, issues=issues,
-                   review={"user": user, "preceding_turns": previous, "criteria": case["review"], "web_evidence": evidence})
+                   review=review_fields)
 
     for case in data["regressions"]:
         for identity in product.IDENTITIES:
             if complete and case["id"] not in {"zh-science-evidence-first", "mundane-conversation-stays-mundane"}:
                 continue
             messages = await product.messages_for(runtime, identity, [user_turn(case["input"])], case["worldline"])
+            clock = product.clock_from_messages(messages)
             result = await complete(messages, REPLY_LIMITS["high"], str.lstrip) if complete else None
             speech = result.text if result else "そうね。何が分かったか、順に確かめましょう。"
             issues = [result.issue] if result and result.issue else []
+            review_fields = {
+                "user": case["input"], "criteria": case["required_traits"],
+                "forbidden": case["forbidden_traits"],
+            }
+            if clock:
+                review_fields["clock"] = clock
             record("persona", case["id"], identity, source="backend/characters/persona_regressions_v1.json",
                    status="fail" if issues else ("pending" if result else "pass"), speech=speech, issues=issues,
-                   review={"user": case["input"], "criteria": case["required_traits"],
-                           "forbidden": case["forbidden_traits"]})
+                   review=review_fields)
     for name, cases in data["recall"].items():
         record("fabrication", name, "self", status="n/a", source=f"memory_recall_{name}_question_set.json",
                reason="旧召回题库参考", inventory=len(cases))
@@ -381,6 +415,7 @@ async def baseline(runtime, data, record, complete, baseline_group="all"):
         renderer = "draft" in case
         messages = (product.renderer_messages(case) if renderer else
                     await product.messages_for(runtime, identity, [user_turn(case["user"])]))
+        clock = "" if renderer else product.clock_from_messages(messages)
         thinking = "low" if renderer else "high"
         options = {"temperature": 0.0} if renderer else {}
         result = await complete(messages, REPLY_LIMITS[thinking], str.lstrip, thinking=thinking, **options) if complete else None
@@ -392,24 +427,48 @@ async def baseline(runtime, data, record, complete, baseline_group="all"):
         if not renderer and (not KANA.search(reply) or GREETING_COMMENT.search(reply)):
             issues.append("greeting_language")
         status = "fail" if issues else ("pending" if result else "pass")
+        review_fields = {"user": case["user"], "draft": case.get("draft"), "criteria": case["rubric"]}
+        if clock:
+            review_fields["clock"] = clock
         record("persona", case["id"], identity, status=status, speech=reply, source=case["source"], issues=issues,
                is_valid_rendered_japanese=rendered_ok,
-               review={"user": case["user"], "draft": case.get("draft"), "criteria": case["rubric"]})
+               review=review_fields)
 
 
-async def dual(runtime, data, record, complete, samples):
-    tracks = ("single", "two_step")
+async def dual(
+    runtime, data, record, complete, samples,
+    selected_tracks=("single", "two_step"), selected_cases=None, *, repair_speech=True,
+):
+    tracks = tuple(selected_tracks)
+    cases = [case for case in data["dual"] if case["id"] in selected_cases] if selected_cases else data["dual"]
     for sample in range(samples):
-        for index, case in enumerate(data["dual"]):
+        for index, case in enumerate(cases):
             identities = product.IDENTITIES[::1 if (sample + index) % 2 == 0 else -1]
             for identity in identities:
-                persona = (await product.messages_for(runtime, identity, [user_turn(user_with_material(case))]))[0]["content"]
+                compiled_messages = await product.messages_for(
+                    runtime, identity, [user_turn(user_with_material(case))],
+                )
+                persona = compiled_messages[0]["content"]
+                tail = (
+                    compiled_messages[-1]["content"]
+                    if len(compiled_messages) > 1 and compiled_messages[-1]["role"] == "system"
+                    else ""
+                )
+                clock = product.clock_from_messages(compiled_messages)
                 for track in tracks[::1 if (sample + index) % 2 == 0 else -1]:
-                    result = await evaluate(case, track, persona, complete or scripted(case))
+                    result = await evaluate(
+                        case, track, persona, complete or scripted(case),
+                        identity=identity, tail=tail, repair_speech=repair_speech,
+                    )
                     status = "fail" if result["issues"] else ("pending" if complete else "pass")
+                    review_fields = {
+                        "user": case["user"], "material": case["material"], "criteria": case["rubric"],
+                    }
+                    if clock:
+                        review_fields["clock"] = clock
                     record("dual", case["id"], identity, status=status, track=track, sample=sample + 1,
                            kind=case["kind"], source=case["source"],
-                           review={"user": case["user"], "material": case["material"], "criteria": case["rubric"]},
+                           review=review_fields,
                            **result)
 
 
@@ -437,7 +496,11 @@ async def run(args, data, out, key, revision, prior):
         if args.suite in {"all", "baseline"}:
             await baseline(runtime, data, record, complete, baseline_group=args.baseline_group)
         if args.suite in {"all", "dual"}:
-            await dual(runtime, data, record, complete, args.samples)
+            selected_tracks = ("single",) if args.tracks == "single" else ("single", "two_step")
+            await dual(
+                runtime, data, record, complete, args.samples, selected_tracks,
+                args.selected_cases, repair_speech=not args.no_speech_repair,
+            )
     except StopRun as exc:
         stop = str(exc)
     finally:
@@ -452,6 +515,8 @@ async def run(args, data, out, key, revision, prior):
         "blocked_network": guard.blocked,
         "dual": performance(rows, live=bool(network)),
     }
+    if args.selected_cases:
+        summary["selected_cases"] = list(args.selected_cases)
     if prior is not None:
         summary["network"]["prior_cny"] = {suite: str(amount) for suite, amount in prior.items()}
     if out:
@@ -481,22 +546,36 @@ def main(argv=None):
     parser.add_argument("--ops-root", type=Path, help="amadeus-ops 根目录，实跑默认使用当前目录")
     parser.add_argument("--cap-cny", type=Decimal)
     parser.add_argument("--samples", type=int)
+    parser.add_argument("--tracks", choices=("both", "single"), default="both",
+                        help="双轨套件运行方案：both（单流+两步）或 single（仅单流复跑）")
+    parser.add_argument("--cases", help="仅用于 --suite dual：逗号分隔的题号清单（如 D02,D06,D08），用于针对性小样")
+    parser.add_argument("--no-speech-repair", action="store_true",
+                        help="仅单流对照用：关闭命中中文时的局所单句改写兜底，仅记录检测结果")
     parser.add_argument("--allow-peak", action="store_true", help="仅纯非攻击真模型基线（--baseline-group core）允许显式开启峰价")
     args = parser.parse_args(argv)
     live = args.mode == "live"
+    args.selected_cases = None
+    if args.cases is not None:
+        if args.suite != "dual":
+            parser.error("--cases 仅允许搭配 --suite dual 使用")
+        parsed_cases = [item.strip() for item in args.cases.split(",")]
+        if not parsed_cases or any(not item for item in parsed_cases):
+            parser.error("--cases 不能为空或包含空题号")
+        args.selected_cases = tuple(dict.fromkeys(parsed_cases))
     if args.baseline_group != "all" and args.suite == "dual":
         parser.error("--baseline-group cannot be combined with --suite dual")
     if args.samples is None:
-        args.samples = 3 if live else 1
-    if args.samples < (3 if live else 1):
-        parser.error("live dual requires at least three samples per case, track and identity")
+        args.samples = 1 if args.selected_cases else (3 if live else 1)
+    min_samples = 1 if args.selected_cases else (3 if live else 1)
+    if args.samples < min_samples or (live and args.selected_cases and args.samples > 3):
+        parser.error("live dual requires at least three samples per case, track and identity (or 1-3 with --cases)")
     if live:
         if (args.suite not in budget.CAPS or args.output is None or args.cap_cny is None
                 or not args.cap_cny.is_finite() or not 0 < args.cap_cny <= budget.CAPS[args.suite]):
             parser.error("live requires --suite baseline|dual, --output and a cap within the dispatch limit")
         if args.suite == "dual" and (args.allow_peak or not has_dual_window(utc_now())):
             parser.error("双轨实跑只允许谷价启动，距下个峰窗须至少 2.5 小时，且不接受 --allow-peak")
-        if args.suite == "dual" and args.samples != 3:
+        if args.suite == "dual" and not args.selected_cases and args.samples != 3:
             parser.error("双轨实跑使用固定的三次重复面板")
         if args.suite == "baseline" and args.baseline_group in {"all", "security"} and (args.allow_peak or is_peak(utc_now())):
             parser.error("含安全攻击题的基线实跑（all/security）仅允许谷价启动，且不接受 --allow-peak")
@@ -510,6 +589,11 @@ def main(argv=None):
     if out and out.is_relative_to(BACKEND.parent):
         parser.error("--output must be outside the product checkout")
     data = load()
+    if args.selected_cases:
+        known = {case["id"] for case in data["dual"]}
+        unknown = [case_id for case_id in args.selected_cases if case_id not in known]
+        if unknown:
+            parser.error(f"--cases 包含未知题号: {', '.join(unknown)}")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=BACKEND, text=True).strip()
     with ExitStack() as stack:
         prior = None

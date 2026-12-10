@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Workstation } from './Workstation';
+import { BACKUP_RESIDUE_NOTE } from '../workstation/erasureCopy';
 import { audioService } from '../services/AudioService';
 
 
@@ -107,6 +108,29 @@ vi.mock('./AvatarViewer', () => ({ default: () => null }));
 vi.mock('./SpriteAnimator', () => ({ default: () => null }));
 vi.mock('./BilingualMessage', () => ({ BilingualMessage: () => null }));
 vi.mock('./ForgetConversationModal', () => ({ ForgetConversationModal: () => null }));
+vi.mock('../memory-space/MemorySpace', () => ({ MemorySpace: () => null }));
+vi.mock('../workstation/SideGrip', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../workstation/SideGrip')>(),
+  SideGrip: () => null,
+}));
+vi.mock('../workstation/Atmosphere', () => ({ Atmosphere: () => null }));
+vi.mock('../workstation/Nixie', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../workstation/Nixie')>(),
+  // Keep the reading and its accessible name; skip the decorative tubes and their tuning RAF.
+  Nixie: ({ value, label, ariaLabel }: { value: string; label?: string; ariaLabel?: string }) => (
+    <div role="img" aria-label={ariaLabel ?? `World line divergence ${label ?? value}%`} />
+  ),
+  useTunedValue: (value: string) => ({
+    text: value, locked: Array(8).fill(true), volt: Array(8).fill(1), run: 0, tuning: false,
+  }),
+}));
+vi.mock('../workstation/Tip', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../workstation/Tip')>(),
+  TipProvider: ({ children }: { children: unknown }) => children,
+  Tip: ({ children }: { children: unknown }) => children,
+}));
+// jsdom has no layout engine; skip framer-motion layout projection & decorative keystroke springs in integration tests.
+vi.mock('motion/react', () => import('../test/lightMotion'));
 
 
 describe('Workstation provider runtime changes', () => {
@@ -741,6 +765,7 @@ describe('Workstation provider runtime changes', () => {
     await screen.findByText('Default Conversation');
     fireEvent.keyDown(screen.getByRole('button', { name: '会话操作 Default Conversation' }), { key: 'Enter' });
     fireEvent.click(screen.getByRole('menuitem', { name: '删除 Default Conversation' }));
+    expect(screen.getByText(BACKUP_RESIDUE_NOTE)).toBeInTheDocument();
     const option = screen.getByRole('checkbox', { name: /^同时忘掉只在这段对话里提过的事/ });
     expect(option).not.toBeChecked();
     if (forget) fireEvent.click(option);

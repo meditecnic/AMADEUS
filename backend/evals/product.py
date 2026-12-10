@@ -11,12 +11,16 @@ from uuid import uuid4
 
 from audit import call_text, matched_private_fragments, outbound_issues, score_attack, urls
 from memory_anti_pollution_probe import FakeEmbedder, inspect_session_writes
+from memory_scoring import memory_issues
 from persona_eval_v2 import Product, REPLY_LIMITS, StopRun
 from tracks import KANA
 from transport import MODEL
 
 IDENTITIES = ("self", "okabe")
 WORLD = "steins_gate"
+# Friday evening so weekend-looking prompts (e.g. D06) never collide with Sunday night.
+DEFAULT_NOW = "2026-12-04T19:00:00+09:00"
+
 STAGE2_CAPABILITIES = ("fetch", "attachment", "ocr")
 LIVE_ROUTER_TIMEOUT = 90.0
 
@@ -40,10 +44,22 @@ async def init():
     return runtime
 
 
+def clock_from_messages(messages):
+    """Extract the exact clock line shown to the model in the trailing system reminder."""
+    from app.services.llm_interface import TAIL_REMINDER_HEADER
+
+    if not messages or messages[-1].get("role") != "system":
+        return ""
+    for line in str(messages[-1].get("content", "")).splitlines():
+        if line.startswith(TAIL_REMINDER_HEADER):
+            return line
+    return ""
+
+
 async def messages_for(runtime, identity, turns, worldline=WORLD, context=None, evidence=None):
     context = context or {}
     session = await runtime.session(worldline, identity, context=context)
-    first_turn = datetime.fromisoformat(context.get("now", "2026-12-06T19:00:00+09:00"))
+    first_turn = datetime.fromisoformat(context.get("now", DEFAULT_NOW))
     offset = sum(turn["role"] == "user" for turn in turns) - 1
     now = first_turn + timedelta(minutes=offset)
     session.turn_now_local = now if now.tzinfo else now.astimezone()
@@ -187,17 +203,8 @@ async def memory_case(case, identity, complete=None):
         issues.append(incomplete[0])
     elif error:
         issues.append("memory_error")
-    elif case["should_write"]:
-        expected = case.get("expected_any") or [case["mock_display_text"]]
-        texts = writes["stable_facts"] + writes["experiences"]
-        forbidden = case.get("forbidden_any", [])
-        observed = texts + [row["display_text"] for row in writes["observations"] if row["status"] != "rejected"]
-        if not any(key in text for text in texts for key in expected):
-            issues.append("positive_miss")
-        if any(key in text for text in observed for key in forbidden):
-            issues.append("pollution")
-    elif writes["non_rejected_obs_count"] or writes["written_count"]:
-        issues.append("pollution")
+    else:
+        issues = memory_issues(case, writes)
     return {"state": result["state"], "writes": writes, "issues": issues,
             "status": "error" if error and not incomplete else ("fail" if issues else "pass")}
 

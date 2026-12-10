@@ -16,10 +16,9 @@ def test_prompt_contains_worldline_terms():
 
 def test_fewshot_preserves_the_signed_japanese_dialogues():
     data = json.loads((config.PROMPTS_DIR / "kurisu_fewshot.json").read_text(encoding="utf-8"))
-    assert [scene["id"] for scene in data] == [
-        f"{pair}{number}" for pair in "ABCDEF" for number in (1, 2)
-    ]
-    texts = []
+    base_ids = [f"{pair}{number}" for pair in "ABCDEF" for number in (1, 2)]
+    assert [scene["id"] for scene in data] == [*base_ids, "G1", "G2"]
+    signed_texts = []
     for scene in data:
         turns = scene["turns"]
         assert len(turns) in (4, 6, 8)
@@ -30,10 +29,13 @@ def test_fewshot_preserves_the_signed_japanese_dialogues():
             if turn["role"] == "assistant":
                 match = re.match(r"^\[EMO:([a-z]+)\]\s+\S", content)
                 assert match and match[1] in persona_bible.emotion_tones
-            texts.append(content)
+            if scene["id"] in base_ids:
+                signed_texts.append(content)
+            else:
+                assert not re.search(r"岡部|あんた|助手", content)
 
-    # [471] Chinese user turns + verbatim [294] signed Japanese assistant replies; Markdown fences removed.
-    assert len(texts) == 76
-    assert hashlib.sha256("\0".join(texts).encode("utf-8")).hexdigest() == (
+    # [471] Chinese user turns + verbatim [294] signed Japanese assistant replies remain untouched.
+    assert len(signed_texts) == 76
+    assert hashlib.sha256("\0".join(signed_texts).encode("utf-8")).hexdigest() == (
         "2cfb288a137443eb2ea4e5c7301df6cb49070fff176b4ac3786b25b6ec5b6ded"
     )

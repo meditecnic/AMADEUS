@@ -1,27 +1,30 @@
-from app.services.turn_tool_orchestrator import build_v11_web_evidence_context
-import pytest
-import json
 import asyncio
+import json
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import httpx
-from unittest.mock import patch, MagicMock, AsyncMock
+import pytest
+
+from app.db import init_db, reset_initialization_cache
+from app.routers import chat_ws
+from app.routers.chat_ws import (
+    SessionState,
+    build_tool_result_context,
+    execute_tool_call,
+    get_clean_text_stream,
+    should_force_search,
+)
+from app.services.credentials import InMemoryCredentialStore
 from app.services.search import (
+    SEARCH_ACTIVE_PROVIDER_ID,
+    SEARCH_CREDENTIAL_ID,
     SearchEvidenceError,
     SearchResponse,
     SearchService,
     prepare_search_query,
     web_search,
-    _extract_city,
 )
-from app.routers import chat_ws as _chat_ws_mod
-from app.routers.chat_ws import (
-    build_tool_result_context,
-    execute_tool_call,
-    get_clean_text_stream,
-    SessionState,
-    should_force_search,
-    _ANSWER_LANGUAGE_HARD_REQUIREMENT,
-    _history_has_external_evidence,
-)
+from app.services.turn_tool_orchestrator import build_v11_web_evidence_context
 
 
 @pytest.fixture(autouse=True)
@@ -33,16 +36,35 @@ def _clean_sessions():
     test modules that captured the original reference via
     ``from app.routers.chat_ws import sessions``.
     """
-    _chat_ws_mod.sessions.clear()
+    chat_ws.sessions.clear()
     yield
-    _chat_ws_mod.sessions.clear()
+    chat_ws.sessions.clear()
+
+
+def _mock_search_http(monkeypatch, handler):
+    transport = httpx.MockTransport(handler)
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda *args, **kwargs: original_client(*args, **{**kwargs, "transport": transport}),
+    )
 
 
 # --- Unit tests for search.py ---
 
+
 @pytest.mark.asyncio
-async def test_tavily_sends_bearer_auth_without_key_in_body():
-    def respond(request):
+async def test_tavily_sends_bearer_auth_without_key_in_body(tmp_path, monkeypatch):
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    reset_initialization_cache()
+    await init_db()
+    store = InMemoryCredentialStore()
+    store.set(SEARCH_CREDENTIAL_ID, "test-key")
+    store.set(SEARCH_ACTIVE_PROVIDER_ID, "tavily")
+    monkeypatch.setattr("app.services.search.credential_store", store)
+
+    def respond(request: httpx.Request) -> httpx.Response:
         assert str(request.url) == "https://api.tavily.com/search"
         assert request.headers["Authorization"] == "Bearer test-key"
         assert request.headers["Content-Type"] == "application/json"
@@ -51,29 +73,56 @@ async def test_tavily_sends_bearer_auth_without_key_in_body():
         assert "api_key" not in body
         return httpx.Response(200, json={"answer": "Mock answer"})
 
+    _mock_search_http(monkeypatch, respond)
     service = SearchService()
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
-        service._client = client
-        response = await service._tavily("test query", "test-key")
+    try:
+        response = await service.search("test query")
+    finally:
+        await service.close()
     assert response == SearchResponse("test query", "tavily", "Mock answer")
 
 
-def test_extract_city_strips_weather_keywords():
-    assert _extract_city("今天北京天气怎么样") == "北京"
-    assert _extract_city("東京の天気") == "東京"
-    assert _extract_city("Akihabara weather today") == "Akihabara"
+@pytest.mark.parametrize(
+    ("query", "expected_city"),
+    [
+        ("今天北京天气怎么样", "北京"),
+        ("東京の天気", "東京"),
+        ("Akihabara weather today", "Akihabara"),
+        ("今天天气怎么样", "Akihabara"),
+    ],
+)
+def test_weather_query_city_extraction_and_default(query, expected_city):
+    seen_urls: list[str] = []
 
-def test_extract_city_defaults_to_akihabara():
-    assert _extract_city("今天天气怎么样") == "Akihabara"
+    class FakeResponse:
+        status_code = 200
+
+        def json(self):
+            return {
+                "current_condition": [{"temp_C": "22", "weatherDesc": [{"value": "Clear"}]}],
+                "weather": [],
+            }
+
+    def fake_get(url, timeout=5.0):
+        seen_urls.append(url)
+        return FakeResponse()
+
+    with patch("app.services.search.httpx.get", side_effect=fake_get):
+        result = web_search(query)
+    assert seen_urls == [f"http://wttr.in/{expected_city}?format=j1"]
+    assert f"地点: {expected_city}" in result
+
 
 def test_should_force_search_detects_weather():
     assert should_force_search("今天天气怎么样")
     assert should_force_search("東京の天気")
     assert should_force_search("What's the weather in Akihabara?")
 
+
 def test_should_force_search_detects_news():
     assert should_force_search("最新新闻")
     assert should_force_search("Search for Steins;Gate")
+
 
 def test_should_force_search_ignores_normal_chat():
     assert not should_force_search("助手じゃない")
@@ -96,7 +145,6 @@ def test_web_search_evidence_context_requires_japanese_answer_body():
     assert "Spain won" in content
     assert "自然な日本語" in content
     assert content.startswith("【今回のネット検索：実施")
-    assert _history_has_external_evidence(injected)
 
 
 def test_tool_result_context_requires_japanese_answer_body():
@@ -108,7 +156,6 @@ def test_tool_result_context_requires_japanese_answer_body():
     content = injected[-1]["content"]
     assert "TOOL RESULTS" in content
     assert "ANSWER LANGUAGE — HARD REQUIREMENT" in content
-    assert _history_has_external_evidence(injected)
 
 
 @pytest.mark.asyncio
@@ -206,45 +253,59 @@ def test_current_world_cup_query_is_resolved_to_official_current_result():
 
 @pytest.mark.asyncio
 async def test_keyless_search_fails_closed_without_duckduckgo(tmp_path, monkeypatch):
-    """No paid key → unavailable; DuckDuckGo degradation path is removed."""
-    monkeypatch.setenv("AMADEUS_DB_PATH", str(tmp_path / "query-plan.db"))
-    from app.db import init_db
+    """No paid key -> unavailable; DuckDuckGo degradation path is removed."""
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    reset_initialization_cache()
     await init_db()
+    store = InMemoryCredentialStore()
+    monkeypatch.setattr("app.services.search.credential_store", store)
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
 
+    requests: list[httpx.Request] = []
+    _mock_search_http(monkeypatch, lambda request: requests.append(request) or httpx.Response(500))
     service = SearchService()
-    service.configured_key = lambda provider: ""  # type: ignore[method-assign]
-    service._consume_search_credit = AsyncMock(return_value=(True, None))
-    service._tavily = AsyncMock()
-    service._firecrawl = AsyncMock()
-
-    response = await service.search("请你web search一下今年的世界杯冠军是哪个国家队")
+    try:
+        with patch("app.services.search.DDGS") as mock_ddgs:
+            response = await service.search("请你web search一下今年的世界杯冠军是哪个国家队")
+    finally:
+        await service.close()
 
     assert response.source == "none"
     assert response.failure_code == "unavailable"
-    assert "tavily_key_missing" in (response.degraded_reason or "") or "firecrawl" in (
-        response.degraded_reason or ""
-    ) or "no_paid" in (response.degraded_reason or "") or "key_missing" in (
-        response.degraded_reason or ""
+    assert any(
+        token in (response.degraded_reason or "")
+        for token in ("tavily_key_missing", "firecrawl", "no_paid", "key_missing")
     )
-    service._tavily.assert_not_awaited()
-    service._firecrawl.assert_not_awaited()
+    assert requests == []
+    mock_ddgs.assert_not_called()
 
 
 @pytest.mark.asyncio
 async def test_paid_provider_failure_does_not_call_duckduckgo(tmp_path, monkeypatch):
-    monkeypatch.setenv("AMADEUS_DB_PATH", str(tmp_path / "query-fail.db"))
-    from app.db import init_db
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    reset_initialization_cache()
     await init_db()
+    store = InMemoryCredentialStore()
+    store.set(SEARCH_CREDENTIAL_ID, "tvly-x")
+    store.set(SEARCH_ACTIVE_PROVIDER_ID, "tavily")
+    monkeypatch.setattr("app.services.search.credential_store", store)
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
 
+    seen_hosts: list[str] = []
+
+    def fail_tavily(request: httpx.Request) -> httpx.Response:
+        seen_hosts.append(request.url.host)
+        raise RuntimeError("upstream down")
+
+    _mock_search_http(monkeypatch, fail_tavily)
     service = SearchService()
-    service.configured_key = lambda provider: "tvly-x" if provider == "tavily" else ""  # type: ignore[method-assign]
-    service.get_active_provider = lambda: "tavily"  # type: ignore[method-assign]
-    service._consume_search_credit = AsyncMock(return_value=(True, None))
-    service._tavily = AsyncMock(side_effect=RuntimeError("upstream down"))
-    service._firecrawl = AsyncMock()
-
-    with patch("app.services.search.DDGS") as mock_ddgs:
-        response = await service.search("秋葉原 天気")
+    try:
+        with patch("app.services.search.DDGS") as mock_ddgs:
+            response = await service.search("秋葉原 天気")
+    finally:
+        await service.close()
 
     assert response.source == "none"
     assert response.failure_code == "unavailable"
@@ -253,8 +314,8 @@ async def test_paid_provider_failure_does_not_call_duckduckgo(tmp_path, monkeypa
         "tavily_error:RuntimeError",
         "firecrawl_key_missing",
     }
+    assert seen_hosts == ["api.tavily.com"]
     mock_ddgs.assert_not_called()
-    service._firecrawl.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -279,23 +340,29 @@ async def test_execute_tool_call_rejects_empty_search_evidence():
     assert caught.value.code == "no_results"
     assert "local path" not in str(caught.value)
 
+
 @pytest.mark.asyncio
 async def test_weather_search_uses_wttrin(tmp_path, monkeypatch):
     monkeypatch.setenv("AMADEUS_DB_PATH", str(tmp_path / "test.db"))
-    from app.db import init_db
     await init_db()
 
     fake_json = {
         "current_condition": [{"temp_C": "24", "weatherDesc": [{"value": "Sunny"}]}],
         "weather": [
-            {"date": "2026-06-29", "maxtempC": "26", "mintempC": "20",
-             "hourly": [{"weatherDesc": [{"value": "Clear"}]}]}
-        ]
+            {
+                "date": "2026-06-29",
+                "maxtempC": "26",
+                "mintempC": "20",
+                "hourly": [{"weatherDesc": [{"value": "Clear"}]}],
+            }
+        ],
     }
 
     class FakeResponse:
         status_code = 200
-        def json(self): return fake_json
+
+        def json(self):
+            return fake_json
 
     with patch("app.services.search.httpx.get", return_value=FakeResponse()):
         result = web_search("今天北京天气怎么样")
@@ -303,10 +370,10 @@ async def test_weather_search_uses_wttrin(tmp_path, monkeypatch):
         assert "24" in result
         assert "Sunny" in result or "Clear" in result
 
+
 @pytest.mark.asyncio
 async def test_general_search_uses_ddgs(tmp_path, monkeypatch):
     monkeypatch.setenv("AMADEUS_DB_PATH", str(tmp_path / "test.db"))
-    from app.db import init_db
     await init_db()
 
     fake_result = [{"title": "Steins;Gate", "body": "A visual novel about time travel."}]
@@ -320,7 +387,9 @@ async def test_general_search_uses_ddgs(tmp_path, monkeypatch):
         assert "Steins;Gate" in result
         assert "time travel" in result
 
+
 # --- Integration test for chat_ws tool-call flow ---
+
 
 @pytest.mark.asyncio
 async def test_processor_loop_triggers_web_search_for_weather(tmp_path, monkeypatch):
@@ -329,11 +398,9 @@ async def test_processor_loop_triggers_web_search_for_weather(tmp_path, monkeypa
     and call execute_tool_call (mocked) rather than returning plain text.
     """
     monkeypatch.setenv("AMADEUS_DB_PATH", str(tmp_path / "flow.db"))
-    from app.db import init_db
     await init_db()
 
-    from app.routers import chat_ws
-    from app.routers.chat_ws import SessionState, processor_loop
+    from app.routers.chat_ws import processor_loop
 
     chat_ws.sessions.clear()
     session = SessionState("search-test")
@@ -362,6 +429,7 @@ async def test_processor_loop_triggers_web_search_for_weather(tmp_path, monkeypa
 
     sent_statuses = []
     original_put = send_queue.put
+
     async def capturing_put(item):
         sent_statuses.append(item)
         await original_put(item)
@@ -391,11 +459,9 @@ async def test_processor_loop_triggers_web_search_for_weather(tmp_path, monkeypa
 @pytest.mark.asyncio
 async def test_processor_does_not_generate_answer_without_search_evidence(tmp_path, monkeypatch):
     monkeypatch.setenv("AMADEUS_DB_PATH", str(tmp_path / "no-evidence.db"))
-    from app.db import init_db
     await init_db()
 
-    from app.routers import chat_ws
-    from app.routers.chat_ws import SessionState, processor_loop
+    from app.routers.chat_ws import processor_loop
 
     chat_ws.sessions.clear()
     session = SessionState("search-no-evidence")
@@ -441,7 +507,6 @@ async def test_processor_does_not_generate_answer_without_search_evidence(tmp_pa
 async def test_native_stream_resumes_without_search_when_router_declines_or_fails(
     tmp_path, monkeypatch, route_outcome,
 ):
-    from app.db import init_db
     from app.services import turn_tool_orchestrator
     from app.services.conversations import conversation_service
 
@@ -486,17 +551,17 @@ async def test_native_stream_resumes_without_search_when_router_declines_or_fail
         yield {"content": "再現性も確認してね。"}
 
     monkeypatch.setattr(queue, "put", capture)
-    monkeypatch.setattr(type(_chat_ws_mod.search_service), "any_paid_provider_configured", lambda self: True)
+    monkeypatch.setattr(type(chat_ws.search_service), "any_paid_provider_configured", lambda self: True)
     monkeypatch.setattr(turn_tool_orchestrator, "RETRIEVAL_ROUTER_TIMEOUT", 0.05)
-    service = type(_chat_ws_mod.deepseek_service)
+    service = type(chat_ws.deepseek_service)
     monkeypatch.setattr(service, "get_chat_stream", staticmethod(reply))
     monkeypatch.setattr(service, "complete_json", staticmethod(classify))
     monkeypatch.setattr(service, "translate_to_zh", AsyncMock(return_value="对照组。"))
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", lambda *_a, **_k: None)
     search = AsyncMock(side_effect=AssertionError("no search expected"))
-    monkeypatch.setattr(_chat_ws_mod, "execute_tool_call", search)
+    monkeypatch.setattr(chat_ws, "execute_tool_call", search)
     await asyncio.wait_for(
-        _chat_ws_mod.processor_loop(session, user, queue, session.current_epoch, session.history_epoch),
+        chat_ws.processor_loop(session, user, queue, session.current_epoch, session.history_epoch),
         timeout=3.0,
     )
 

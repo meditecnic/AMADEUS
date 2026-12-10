@@ -15,13 +15,22 @@ function chartFor(preset: string): MemoryChart {
   }
   return charts.get(preset)!;
 }
-const modelFor = (preset: string, lastOpen: number | null = null, wasCollapsed?: boolean) =>
-  buildChartModel(chartFor(preset), { today: TODAY, lastOpen, wasCollapsed });
+const models = new Map<string, ChartModel>();
+const modelFor = (preset: string, lastOpen: number | null = null, wasCollapsed?: boolean) => {
+  const key = `${preset}|${lastOpen}|${wasCollapsed}`;
+  let cached = models.get(key);
+  if (!cached) {
+    cached = buildChartModel(chartFor(preset), { today: TODAY, lastOpen, wasCollapsed });
+    models.set(key, cached);
+  }
+  return cached;
+};
 
 export function plate(overrides: Partial<MemoryPlateProps> = {}) {
+  const { model = modelFor('huge'), ...rest } = overrides;
   const props: MemoryPlateProps = {
-    model: modelFor('huge'), soul: 'ready', width: 1440, height: 832, selection: null, focusTopic: null, framedTopic: null,
-    reducedMotion: true, entering: false, onEntered: vi.fn(), onSelect: vi.fn(), onOverview: vi.fn(), ...overrides,
+    model, soul: 'ready', width: 1440, height: 832, selection: null, focusTopic: null, framedTopic: null,
+    reducedMotion: true, entering: false, onEntered: vi.fn(), onSelect: vi.fn(), onOverview: vi.fn(), ...rest,
   };
   const view = render(<MemoryPlate {...props} />);
   return { ...view, props };

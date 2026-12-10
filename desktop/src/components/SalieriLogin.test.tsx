@@ -1,7 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import fs from 'node:fs';
-import path from 'node:path';
 
 vi.mock('../services/AudioService', () => ({
   audioService: { playBGM: vi.fn(), stopBGM: vi.fn(), playSFX: vi.fn() },
@@ -246,13 +244,31 @@ it('prompts with 口令 wording when submitting empty passcode with passcode_set
   expect(screen.getByRole('button', { name: '显示口令', hidden: true })).toBeInTheDocument();
 });
 
-it('renders all 6 original verse lines and only hides .sl-verse below 1040x620 in CSS', async () => {
+it('renders all six original verse lines on the login terminal', async () => {
   vi.useFakeTimers();
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ passcode_set: true }) }));
-  const { container } = await renderLogin();
-  const lines = container.querySelectorAll('.sl-verse p');
-  expect(lines).toHaveLength(6);
-  const css = fs.readFileSync(path.resolve(__dirname, './SalieriLogin.css'), 'utf8');
-  expect(css).not.toMatch(/@media\s*\(max-height:\s*940px\),\s*\(max-width:\s*1500px\)\s*\{\s*\.sl-verse\s*\{\s*display:\s*none;/);
-  expect(css).toMatch(/@media\s*\(max-height:\s*619px\),\s*\(max-width:\s*1039px\)\s*\{\s*\.sl-verse\s*\{\s*display:\s*none;/);
+  await renderLogin();
+  for (const line of [
+    'There is no end though there is a start in space.—Infinity.',
+    'It has own power, it ruins, and it goes though there is a start also in the star.—Finite.',
+    'Only the person who has wisdom can read the most foolish one from the history.',
+    "The fish that lives in the sea doesn't know the world in the land.It also ruins and goes if they have wisdom.",
+    'It is funnier that exceeds the speed of light than fish start living in the land.',
+    'It can be said that this is an final ultimatum from the god to the people who can fight.',
+  ]) {
+    expect(screen.getByText(line, { exact: true })).toBeInTheDocument();
+  }
+});
+
+it.each(['steins_gate', 'beta'] as const)('%s: the sheet shows the verse, and no readouts, captions or margin notes (U 12-08)', async (worldline) => {
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ passcode_set: true }) }));
+  const { container } = await renderLogin({ worldline });
+  // no divergence readout on either line any more
+  expect(container).not.toHaveTextContent(/1\.048596|1\.129848/);
+  expect(screen.getByText('There is no end though there is a start in space.—Infinity.', { exact: true })).toBeInTheDocument();
+  expect(container).not.toHaveTextContent(/FIG\.|LOCAL LINK|VIKTOR CHONDRIA|AKIHABARA|ESCAPEMENT|DIVERGENCE|ARTIFICIAL SATELLITE/);
+  // The form is the same on both lines: the same fields, the same key.
+  expect(screen.getByLabelText('USER ID')).toHaveValue('Salieri');
+  expect(screen.getByRole('button', { name: '连接并进入' })).toBeInTheDocument();
 });

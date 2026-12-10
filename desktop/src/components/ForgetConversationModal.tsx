@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 
 import { ConfirmDialog } from '../workstation/ConfirmDialog';
 import { Stamp } from '../workstation/Stamp';
+import { BACKUP_RESIDUE_NOTE } from '../workstation/erasureCopy';
 
 interface ForgetConversationModalProps {
   title: string;
@@ -59,6 +60,7 @@ export const ForgetConversationModal: React.FC<ForgetConversationModalProps> = (
           ? '这段对话对应的手记也会一并删除，无法恢复。'
           : '她已写下的手记会保留；若勾选上方选项，这段对话的手记也会一并删除。'}
       </p>
+      <p className="ws2-dialog-hint">{BACKUP_RESIDUE_NOTE}</p>
     </ConfirmDialog>
   );
 };

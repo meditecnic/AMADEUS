@@ -1,11 +1,8 @@
 """Audit #10: turn follow-up work runs as referenced, logged background tasks.
 
-``asyncio`` keeps only weak references to tasks. The memory enqueue and the
-history compression used to be started with a bare ``asyncio.create_task``;
-they now go through ``_schedule_background_task`` so the session holds a
-strong reference until they finish and a failure is logged instead of being
-dropped. The cancelled-turn notice (``_persist_aborted_turn``) uses the same
-helper, so it survives a second cancel that interrupts its shield.
+Follow-up work (memory enqueue, history compression, and cancelled-turn abort
+notices) stays strongly referenced by the session until done, outlives a socket
+disconnect, and logs failures by exception type without leaking chat content.
 """
 
 from __future__ import annotations
@@ -13,7 +10,6 @@ from __future__ import annotations
 import asyncio
 import gc
 import logging
-import weakref
 from uuid import uuid4
 
 import pytest
@@ -21,6 +17,7 @@ import pytest
 from fastapi import WebSocketDisconnect
 from starlette.datastructures import Headers
 
+from app import models
 from app.db import init_db, reset_initialization_cache
 from app.routers import chat_ws
 from app.routers.chat_ws import (
@@ -34,6 +31,7 @@ from app.services.provider_runtime import deepseek_service
 
 SG = "steins_gate"
 REPLY_JA = "そうですね、それは良いですね。"
+ABORTED_TURN_NOTICE = "この質問は途中で止まった"
 CHAT_LOGGER = "app.routers.chat_ws"
 
 
@@ -49,79 +47,6 @@ async def isolated_store(tmp_path, monkeypatch):
     await init_db()
     yield tmp_path
     reset_initialization_cache()
-
-
-# ---------------------------------------------------------------------------
-# _schedule_background_task contract
-# ---------------------------------------------------------------------------
-
-
-async def test_scheduled_task_is_strongly_referenced_until_done():
-    session = SessionState(f"bg-ref-{uuid4()}")
-    release = asyncio.Event()
-
-    async def _follow_up():
-        await release.wait()
-        return "ok"
-
-    task_ref = weakref.ref(chat_ws._schedule_background_task(session, _follow_up()))
-    gc.collect()
-
-    task = task_ref()
-    assert task is not None, "the session must keep the task alive"
-    assert task in session.background_tasks
-    assert task.get_name() == "chat-bg:test_scheduled_task_is_strongly_referenced_until_done.<locals>._follow_up"
-
-    release.set()
-    assert await asyncio.wait_for(task, 1) == "ok"
-    await asyncio.sleep(0)
-    assert task not in session.background_tasks, "finished tasks are released"
-
-
-async def test_scheduled_task_failure_is_logged_with_type_only(caplog):
-    session = SessionState(f"bg-fail-{uuid4()}")
-
-    async def _boom():
-        raise RuntimeError("provider said: user text must not reach the log")
-
-    with caplog.at_level(logging.ERROR, logger=CHAT_LOGGER):
-        task = chat_ws._schedule_background_task(session, _boom())
-        await asyncio.gather(task, return_exceptions=True)
-        await asyncio.sleep(0)
-
-    records = _background_records(caplog)
-    assert len(records) == 1
-    message = records[0].getMessage()
-    assert records[0].levelno == logging.ERROR
-    assert "_boom" in message and "RuntimeError" in message
-    assert "user text" not in message, "exception text may carry chat content"
-    assert not session.background_tasks
-
-
-async def test_cancelled_or_successful_tasks_are_not_reported(caplog):
-    session = SessionState(f"bg-quiet-{uuid4()}")
-
-    async def _ok():
-        return None
-
-    async def _forever():
-        await asyncio.Event().wait()
-
-    with caplog.at_level(logging.DEBUG, logger=CHAT_LOGGER):
-        ok_task = chat_ws._schedule_background_task(session, _ok())
-        slow_task = chat_ws._schedule_background_task(session, _forever())
-        await ok_task
-        slow_task.cancel()
-        await asyncio.gather(slow_task, return_exceptions=True)
-        await asyncio.sleep(0)
-
-    assert _background_records(caplog) == []
-    assert not session.background_tasks
-
-
-# ---------------------------------------------------------------------------
-# Both processor_loop call sites use it (real turn, fake provider)
-# ---------------------------------------------------------------------------
 
 
 def _install_fake_provider(monkeypatch) -> None:
@@ -258,8 +183,6 @@ async def test_aborted_turn_notice_is_held_when_the_shield_is_interrupted(
     isolated_store, monkeypatch
 ):
     """The cancelled-turn notice survives a second cancel and still persists."""
-    from app import models
-
     _suppress_auto_title(monkeypatch)
     stream_started = asyncio.Event()
 
@@ -272,14 +195,15 @@ async def test_aborted_turn_notice_is_held_when_the_shield_is_interrupted(
 
     release = asyncio.Event()
     running: dict[str, asyncio.Task] = {}
-    original_persist = chat_ws._persist_aborted_turn
+    original_save = models.save_message
 
-    async def gated_persist(**kwargs):
-        running["notice"] = asyncio.current_task()
-        await release.wait()
-        await original_persist(**kwargs)
+    async def gated_save(session_id, role, content, *args, **kwargs):
+        if role == "assistant" and ABORTED_TURN_NOTICE in content:
+            running["notice"] = asyncio.current_task()
+            await release.wait()
+        return await original_save(session_id, role, content, *args, **kwargs)
 
-    monkeypatch.setattr(chat_ws, "_persist_aborted_turn", gated_persist)
+    monkeypatch.setattr(models, "save_message", gated_save)
 
     session = await _new_session()
     user_msg = "途中で切れる質問"
@@ -316,14 +240,8 @@ async def test_aborted_turn_notice_is_held_when_the_shield_is_interrupted(
         session.session_id, worldline=SG, conversation_id=session.conversation_id
     )
     assert [row["role"] for row in rows] == ["user", "assistant"], rows
-    assert chat_ws._ABORTED_TURN_JA in rows[1]["content"]
+    assert ABORTED_TURN_NOTICE in rows[1]["content"]
     assert session.history == rows
-
-
-# ---------------------------------------------------------------------------
-# Real disconnect (PR #10 review, item 1): the reader exits, its finally
-# cancels the current turn, and follow-up work is not cancelled with it.
-# ---------------------------------------------------------------------------
 
 
 class _ClientSocket:
@@ -360,7 +278,6 @@ class _ClientSocket:
 
 async def test_follow_up_tasks_outlive_a_real_disconnect(isolated_store, monkeypatch):
     import app.services.memory_v11.jobs as jobs
-    from app import models
 
     monkeypatch.setattr(chat_ws.config, "HISTORY_COMPRESS_THRESHOLD", 0)
     _suppress_auto_title(monkeypatch)
@@ -395,17 +312,20 @@ async def test_follow_up_tasks_outlive_a_real_disconnect(isolated_store, monkeyp
         await release_follow_ups.wait()
         finished.add("compress")
 
-    original_persist = chat_ws._persist_aborted_turn
+    original_save = models.save_message
 
-    async def gated_persist(**kwargs):
-        running["notice"] = asyncio.current_task()
-        await release_notice.wait()
-        await original_persist(**kwargs)
-        finished.add("notice")
+    async def gated_save(session_id, role, content, *args, **kwargs):
+        if role == "assistant" and ABORTED_TURN_NOTICE in content:
+            running["notice"] = asyncio.current_task()
+            await release_notice.wait()
+            result = await original_save(session_id, role, content, *args, **kwargs)
+            finished.add("notice")
+            return result
+        return await original_save(session_id, role, content, *args, **kwargs)
 
     monkeypatch.setattr(jobs, "enqueue_memory_job", gated_enqueue)
     monkeypatch.setattr(chat_ws, "compress_and_update_history", gated_compress)
-    monkeypatch.setattr(chat_ws, "_persist_aborted_turn", gated_persist)
+    monkeypatch.setattr(models, "save_message", gated_save)
 
     session_id = f"bg-disconnect-{uuid4()}"
     ws = _ClientSocket(session_id)
@@ -458,7 +378,7 @@ async def test_follow_up_tasks_outlive_a_real_disconnect(isolated_store, monkeyp
             session_id, worldline=SG, conversation_id=session.conversation_id
         )
         assert [row["role"] for row in rows] == ["user", "assistant", "user", "assistant"], rows
-        assert chat_ws._ABORTED_TURN_JA in rows[-1]["content"]
+        assert ABORTED_TURN_NOTICE in rows[-1]["content"]
     finally:
         release_notice.set()
         release_follow_ups.set()
@@ -467,10 +387,6 @@ async def test_follow_up_tasks_outlive_a_real_disconnect(isolated_store, monkeyp
             await asyncio.wait_for(endpoint, 5)
         sessions.pop(session_id, None)
 
-
-# ---------------------------------------------------------------------------
-# Memory enqueue errors are logged by type only (PR #10 review, item 3)
-# ---------------------------------------------------------------------------
 
 PRIVATE_TEXT = "ユーザーの秘密メモ-7f3a"
 

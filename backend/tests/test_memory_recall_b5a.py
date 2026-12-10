@@ -508,3 +508,448 @@ async def test_fake_provider_two_round_recall(isolated_store, monkeypatch):
     assert "MEMORY CANDIDATES" in second_hist
     assert "小白" not in second_hist
     assert "fact_id" not in second_hist.split("MEMORY_CANDIDATE_DATA")[-1]
+
+
+@pytest.mark.asyncio
+async def test_sse_tool_call_fragments_merge_across_openai_and_responses_adapters():
+    import httpx
+
+    from app.routers.chat_ws import get_clean_text_stream
+    from app.services.provider_adapters import OpenAICompatibleAdapter, OpenAIResponsesAdapter
+    from app.services.provider_runtime import deepseek_service
+
+    async def chat_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            text=(
+                'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"recall_memory","arguments":""}}]}}]}\n\n'
+                'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"needs\\":"}}]}}]}\n\n'
+                'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"[\\"pet\\"]}"}}]}}]}\n\n'
+                "data: [DONE]\n\n"
+            ),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    async def responses_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            text=(
+                'data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"item_99","call_id":"call_77","name":"recall_memory","arguments":""}}\n\n'
+                'data: {"type":"response.function_call_arguments.delta","output_index":0,"item_id":"item_99","delta":"{\\"needs\\":[\\"pet\\"]}"}\n\n'
+                "data: [DONE]\n\n"
+            ),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    adapters = [
+        OpenAICompatibleAdapter(
+            provider_id="deepseek",
+            base_url="https://probe.invalid/v1",
+            default_model="probe-model",
+            message_builder=deepseek_service.build_persona_messages,
+            transport=httpx.MockTransport(chat_handler),
+        ),
+        OpenAIResponsesAdapter(
+            message_builder=deepseek_service.build_persona_messages,
+            transport=httpx.MockTransport(responses_handler),
+        ),
+    ]
+    for adapter in adapters:
+        chunks = [
+            chunk
+            async for chunk in adapter.get_chat_stream(
+                active_history=[{"role": "user", "content": "pet"}],
+                api_key="offline",
+                system_prompt="probe",
+                tools=[],
+                tool_choice="auto",
+            )
+        ]
+
+        async def replay(**_kwargs):
+            for chunk in chunks:
+                yield chunk
+
+        fake_adapter = SimpleNamespace(
+            provider_id="deepseek",
+            model_id="probe-model",
+            temperature=0.7,
+            reasoning_effort=None,
+            get_chat_stream=replay,
+        )
+        session = SimpleNamespace(
+            session_id="frag-owner",
+            worldline="steins_gate",
+            conversation_id="frag-conv",
+            identity_mode="self",
+            revision=1,
+            content_epoch=1,
+            provider_id="deepseek",
+            model="probe-model",
+            erasure_pending=False,
+            client_type="desktop",
+            system_prompt="probe",
+            temperature=0.7,
+            api_key="offline",
+            reasoning_effort=None,
+            active_streams=set(),
+            protocol_version=1,
+            last_assistant_emotion="neutral",
+        )
+        _text, _emo, merged, _found = await get_clean_text_stream(
+            active_history=[{"role": "user", "content": "pet"}],
+            memory_summary="",
+            session=session,
+            tools=[],
+            tool_choice="auto",
+            provider_snapshot=SimpleNamespace(
+                provider_id="deepseek",
+                model_id="probe-model",
+                temperature=0.7,
+                reasoning_effort=None,
+                context_window=None,
+                max_output_tokens=None,
+                adapter=fake_adapter,
+            ),
+            mode_state=TurnModeState(),
+        )
+        assert len(merged) == 1
+        call = next(iter(merged.values()))
+        assert json.loads(call["function"]["arguments"]) == {"needs": ["pet"]}
+
+
+@pytest.mark.asyncio
+async def test_first_round_recall_envelope_carries_single_read_gate_rule_and_drops_it_on_second_round(
+    isolated_store, monkeypatch
+):
+    from app.agent_tools import MEMORY_RECALL_DECISION_RULE
+    from app.routers.chat_ws import SessionState, processor_loop
+    from app.services.conversations import conversation_service
+    from app.services.model_catalog import model_catalog
+    from app.services.provider_runtime import deepseek_service
+
+    monkeypatch.setattr(type(model_catalog), "uses_native_reasoning", staticmethod(lambda *_args: False))
+    owner = f"read-gate-{uuid4()}"
+    await _seed(owner, "cat", "我养了一只叫小白的猫。")
+    monkeypatch.setattr(memory_service, "embedder", _StubEmbedder())
+    seen: list[dict] = []
+
+    async def fake_stream(
+        active_history=None,
+        memory_summary="",
+        api_key=None,
+        system_prompt=None,
+        tools=None,
+        **kwargs,
+    ):
+        seen.append({"system_prompt": system_prompt or "", "tools": tools})
+        if tools:
+            yield {
+                "content": None,
+                "tool_calls": [
+                    {
+                        "index": 0,
+                        "id": "call-rg",
+                        "type": "function",
+                        "function": {"name": "recall_memory", "arguments": json.dumps({"needs": ["pet"]})},
+                    }
+                ],
+            }
+            return
+        yield {"content": "[EMO:neutral] 了解した。", "tool_calls": None}
+
+    async def fake_translate(text, api_key=None, model=None):
+        return "明白了"
+
+    def fake_title(*args, **kwargs):
+        async def _noop():
+            return None
+
+        return asyncio.get_running_loop().create_task(_noop())
+
+    monkeypatch.setattr(type(deepseek_service), "get_chat_stream", staticmethod(fake_stream))
+    monkeypatch.setattr(type(deepseek_service), "translate_to_zh", staticmethod(fake_translate))
+    monkeypatch.setattr(type(conversation_service), "schedule_auto_title", staticmethod(fake_title))
+
+    session = SessionState(owner)
+    session.worldline = "steins_gate"
+    session.identity_mode = "self"
+    session.enable_tts = False
+    session.api_key = "test"
+    selected = await conversation_service.create_and_select(
+        owner, "steins_gate", provider_id="deepseek", model_id="deepseek-v4-flash", identity_mode="self"
+    )
+    session.conversation_id = str(selected["id"])
+    session.append_message({"role": "user", "content": "我的宠物叫什么？", "id": None})
+    queue: asyncio.Queue = asyncio.Queue()
+    await processor_loop(session, "我的宠物叫什么？", queue, session.current_epoch, session.history_epoch)
+    assert len(seen) == 2
+    rule = MEMORY_RECALL_DECISION_RULE.strip()
+    assert seen[0]["system_prompt"].count(rule) == 1
+    assert seen[0]["tools"]
+    assert seen[1]["tools"] is None
+    assert rule not in seen[1]["system_prompt"]
+
+
+@pytest.mark.asyncio
+async def test_second_round_retry_drops_deleted_and_revised_candidates_and_keeps_live(
+    isolated_store, isolated_provider_credentials, monkeypatch
+):
+    """Black-box regression for [500] #167 P1 #2: deleting or revising recalled
+    candidates between second-round provider attempts must drop the stale
+    entries and retain surviving live candidates on the retry request."""
+    import httpx
+
+    from app.main import app
+    from app.routers import chat_ws
+    from app.services.conversations import conversation_service
+    from app.services.memory_v11.facts import delete_fact, user_edit_fact
+    from app.services.model_catalog import model_catalog
+    from app.services.provider_adapters import OpenAICompatibleAdapter
+    from app.services.provider_runtime import deepseek_service
+
+    monkeypatch.setattr(type(model_catalog), "uses_native_reasoning", staticmethod(lambda *_args: False))
+
+    owner = f"retry-bb-{uuid4().hex[:8]}"
+    cat_text = "我养了一只叫小白的猫。"
+    city_text = "我以前住在大阪。"
+    coffee_text = "我平时喜欢喝黑咖啡。"
+    embedder = _StubEmbedder(
+        {
+            "小白": "pet",
+            cat_text: "pet",
+            "大阪": "city",
+            city_text: "city",
+            "咖啡": "drink",
+            coffee_text: "drink",
+        }
+    )
+    monkeypatch.setattr(memory_service, "embedder", embedder)
+
+    # Fill the 32-fact resident cap with higher-confidence filler facts so our 3
+    # target facts enter strictly via recall_memory (not resident CORE FACTS).
+    for idx in range(32):
+        await create_stable_fact(
+            session_id=owner,
+            worldline="steins_gate",
+            identity_mode="self",
+            display_text=f"常驻档案占位条目{idx:02d}",
+            semantic_json={"subject": "user", "predicate": f"slot_{idx}", "object": f"val_{idx}"},
+            confidence=0.99,
+        )
+
+    async def _seed_candidate(key: str, text: str) -> dict:
+        fact = await create_stable_fact(
+            session_id=owner,
+            worldline="steins_gate",
+            identity_mode="self",
+            display_text=text,
+            semantic_json={"subject": "user", "predicate": key, "object": key},
+            confidence=0.75,
+        )
+        vec = await embedder.encode_passage(text)
+        db = await get_db("steins_gate", "memory")
+        try:
+            await db.execute(
+                """INSERT INTO stable_fact_version_embeddings(
+                       fact_id, version_no, model, dimensions, vector
+                   ) VALUES(?,?,?,?,?)""",
+                (
+                    fact["fact_id"],
+                    int(fact.get("version_no") or 1),
+                    embedder.model_name,
+                    768,
+                    struct.pack(f"{768}f", *vec),
+                ),
+            )
+            await db.commit()
+        finally:
+            await db.close()
+        return fact
+
+    cat_fact = await _seed_candidate("pet", cat_text)
+    city_fact = await _seed_candidate("city", city_text)
+    await _seed_candidate("drink", coffee_text)
+    conv = await conversation_service.create_and_select(
+        owner,
+        "steins_gate",
+        identity_mode="self",
+    )
+
+    chat_requests: list[dict] = []
+
+    def _sse_text(content: str) -> str:
+        payload = json.dumps({"choices": [{"delta": {"content": content}}]}, ensure_ascii=False)
+        return f"data: {payload}\n\ndata: [DONE]\n\n"
+
+    def _sse_recall(needs: list[str]) -> str:
+        payload = json.dumps(
+            {
+                "choices": [
+                    {
+                        "delta": {
+                            "tool_calls": [
+                                {
+                                    "index": 0,
+                                    "id": "call-recall-retry",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "recall_memory",
+                                        "arguments": json.dumps({"needs": needs}, ensure_ascii=False),
+                                    },
+                                }
+                            ]
+                        }
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+        return f"data: {payload}\n\ndata: [DONE]\n\n"
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8")) if request.content else {}
+        if not body.get("stream"):
+            # Subtitle translation / title helper call
+            return httpx.Response(200, json={"choices": [{"message": {"content": "明白了。"}}]})
+        chat_requests.append(body)
+        if len(chat_requests) == 1:
+            return httpx.Response(
+                200,
+                text=_sse_recall(["小白", "大阪", "咖啡"]),
+                headers={"content-type": "text/event-stream"},
+            )
+        if len(chat_requests) == 2:
+            # Mutate recalled candidates between attempt 0 and the leak-triggered retry:
+            # delete cat_fact, revise city_fact to v2, keep coffee_fact untouched.
+            await delete_fact(
+                session_id=owner,
+                worldline="steins_gate",
+                identity_mode="self",
+                fact_id=cat_fact["fact_id"],
+                expected_version=int(cat_fact.get("version_no") or 1),
+            )
+            await user_edit_fact(
+                session_id=owner,
+                worldline="steins_gate",
+                identity_mode="self",
+                fact_id=city_fact["fact_id"],
+                display_text="我现在住在京都。",
+                expected_version=int(city_fact.get("version_no") or 1),
+                embedder=_StubEmbedder(),
+            )
+            # Trigger persona-leak retry in get_clean_text_stream so before_send revalidates.
+            return httpx.Response(
+                200,
+                text=_sse_text("私はAIアシスタントです。"),
+                headers={"content-type": "text/event-stream"},
+            )
+        return httpx.Response(
+            200,
+            text=_sse_text("[EMO:neutral] 了解したわ。"),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    adapter = OpenAICompatibleAdapter(
+        provider_id="deepseek",
+        base_url="https://probe.invalid/v1",
+        default_model="deepseek-chat",
+        message_builder=deepseek_service.build_persona_messages,
+        transport=httpx.MockTransport(handler),
+    )
+
+    def _noop_title(*_args, **_kwargs):
+        async def _done():
+            return None
+
+        return asyncio.get_running_loop().create_task(_done())
+
+    monkeypatch.setattr(chat_ws, "deepseek_service", adapter)
+    monkeypatch.setattr(type(conversation_service), "schedule_auto_title", staticmethod(_noop_title))
+
+    ws_scope = {
+        "type": "websocket",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "scheme": "ws",
+        "path": "/ws/chat",
+        "raw_path": b"/ws/chat",
+        "query_string": f"session_id={owner}".encode("utf-8"),
+        "root_path": "",
+        "headers": [(b"host", b"localhost"), (b"origin", b"http://localhost:1420")],
+        "client": ("127.0.0.1", 50167),
+        "server": ("localhost", 80),
+        "subprotocols": [],
+    }
+    inbound: asyncio.Queue[dict] = asyncio.Queue()
+    outbound: asyncio.Queue[dict] = asyncio.Queue()
+
+    async def receive() -> dict:
+        return await inbound.get()
+
+    async def send(message: dict) -> None:
+        if message.get("type") == "websocket.send" and message.get("text"):
+            await outbound.put(json.loads(message["text"]))
+
+    async def send_frame(payload: dict) -> None:
+        await inbound.put({"type": "websocket.receive", "text": json.dumps(payload)})
+
+    await inbound.put({"type": "websocket.connect"})
+    ws_task = asyncio.create_task(app(ws_scope, receive, send))
+    try:
+        await send_frame(
+            {
+                "type": "auth",
+                "client": "desktop",
+                "protocol_version": 2,
+                "worldline": "steins_gate",
+                "conversation_mode": "history",
+                "conversation_id": str(conv["id"]),
+                "enable_tts": False,
+            }
+        )
+        ready = await asyncio.wait_for(outbound.get(), timeout=5.0)
+        assert ready["type"] == "session.ready", ready
+
+        await send_frame({"type": "chat.send", "content": "我的宠物、住址和咖啡偏好是什么？"})
+        frames: list[dict] = []
+        deadline = asyncio.get_running_loop().time() + 8.0
+        while True:
+            remaining = deadline - asyncio.get_running_loop().time()
+            assert remaining > 0, f"turn timed out; frames={[f.get('type') for f in frames]}"
+            frame = await asyncio.wait_for(outbound.get(), timeout=remaining)
+            frames.append(frame)
+            if frame.get("type") in {"turn.completed", "turn.cancelled", "error"}:
+                break
+        assert frames[-1]["type"] == "turn.completed", frames
+    finally:
+        await inbound.put({"type": "websocket.disconnect", "code": 1000})
+        try:
+            await asyncio.wait_for(ws_task, timeout=2.0)
+        except (asyncio.TimeoutError, asyncio.CancelledError):
+            ws_task.cancel()
+            await asyncio.gather(ws_task, return_exceptions=True)
+
+    assert len(chat_requests) == 3, f"expected 3 chat requests (round1 + round2 attempt0 + retry), got {len(chat_requests)}"
+    round1_blob = json.dumps(chat_requests[0], ensure_ascii=False)
+    attempt0_blob = json.dumps(chat_requests[1], ensure_ascii=False)
+    retry_blob = json.dumps(chat_requests[2], ensure_ascii=False)
+
+    assert chat_requests[0].get("tools")
+    assert cat_text not in round1_blob
+    assert city_text not in round1_blob
+    assert coffee_text not in round1_blob
+
+    assert chat_requests[1].get("tools") in (None, [])
+    assert "MEMORY CANDIDATES" in attempt0_blob
+    assert cat_text in attempt0_blob
+    assert city_text in attempt0_blob
+    assert coffee_text in attempt0_blob
+
+    assert chat_requests[2].get("tools") in (None, [])
+    assert "MEMORY CANDIDATES" in retry_blob
+    assert coffee_text in retry_blob
+    assert cat_text not in retry_blob
+    assert city_text not in retry_blob
+
+

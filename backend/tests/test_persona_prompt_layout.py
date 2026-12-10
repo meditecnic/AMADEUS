@@ -6,12 +6,14 @@ import json
 import re
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
 import pytest
 
 from app import config, models
+from app.db import init_db, reset_initialization_cache
 from app.routers import chat_ws
 from app.services import deepseek
 from app.services.conversations import conversation_service
@@ -19,6 +21,7 @@ from app.services.llm_interface import TAIL_REMINDER_HEADER
 from app.services.memory_v11.recall import unavailable_result
 from app.services.prompt_compiler import (
     PromptCompiler,
+    PromptInputs,
     compile_for_session,
     example_pool,
     render_persona_examples,
@@ -32,9 +35,7 @@ from app.services.provider_adapters import (
 from app.services.provider_runtime import deepseek_service
 from app.services.soul_engine import soul_engine
 from app.services.turn_tool_orchestrator import prepare_second_round_payload
-from test_working_summary import isolated_store  # noqa: F401
 
-OKABE_NAMES = ("岡部", "凶真", "オカリン")
 HISTORY = [
     {"role": "user", "content": "履歴U1：昨日の実験ノートを読んだ"},
     {"role": "assistant", "content": "[EMO:neutral] 履歴A1：ええ、条件の欄も見たわ。"},
@@ -50,6 +51,15 @@ SSE = {
     "gemini": 'data: {"candidates":[{"content":{"parts":[{"text":"[EMO:neutral] まずは温度からね。"}]}}]}\n\n',
 }
 ADAPTERS = ("deepseek_service", "compatible_deepseek", "compatible_custom", "responses", "gemini")
+
+
+@pytest.fixture
+async def isolated_store(tmp_path, monkeypatch):
+    monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    reset_initialization_cache()
+    await init_db()
+    return tmp_path
 
 
 def _transport(captured: list[dict], kind: str) -> httpx.MockTransport:
@@ -114,8 +124,14 @@ def _session(identity_mode: str = "self", self_name: str = "ミナ") -> chat_ws.
 
 
 async def _send(session, provider, active_history=None) -> None:
-    snapshot = SimpleNamespace(adapter=provider, model_id="layout-model", temperature=None, reasoning_effort=None,
-                               context_window=None, max_output_tokens=None)
+    snapshot = SimpleNamespace(
+        adapter=provider,
+        model_id="layout-model",
+        temperature=None,
+        reasoning_effort=None,
+        context_window=None,
+        max_output_tokens=None,
+    )
     await chat_ws.get_clean_text_stream(
         active_history=session.history if active_history is None else active_history,
         memory_summary="",
@@ -129,21 +145,36 @@ def _texts(payload: dict) -> list[str]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("adapter", ADAPTERS)
-async def test_history_and_current_message_are_sent_exactly_once(
-    isolated_store, monkeypatch, adapter
+async def test_history_current_message_and_tail_reminder_across_all_adapters(
+    isolated_store, monkeypatch
 ):
-    captured: list[dict] = []
-    session = _session()
-    session.system_prompt = await compile_for_session(session, CURRENT)
-    await _send(session, _provider(adapter, captured, monkeypatch))
+    for adapter in ADAPTERS:
+        with monkeypatch.context() as mp:
+            captured: list[dict] = []
+            session = _session()
+            before = list(session.history)
+            session.system_prompt = await compile_for_session(session, CURRENT)
+            await _send(session, _provider(adapter, captured, mp))
 
-    texts = _texts(captured[0])
-    for row in [*HISTORY, {"content": CURRENT}]:
-        assert sum(text.count(row["content"]) for text in texts) == 1, row["content"]
-    assert "RECENT DIALOGUE" not in texts[0]
-    assert "CURRENT USER MESSAGE" not in texts[0]
-    assert "要約：温度条件を比較中" in texts[0]
+            sent = _sent(captured[0])
+            texts = [text for _role, text in sent]
+            for row in [*HISTORY, {"content": CURRENT}]:
+                assert sum(text.count(row["content"]) for text in texts) == 1, (adapter, row["content"])
+            assert "RECENT DIALOGUE" not in texts[0]
+            assert "CURRENT USER MESSAGE" not in texts[0]
+            assert "要約：温度条件を比較中" in texts[0]
+
+            reminder = render_tail_reminder(
+                identity_mode="self", now_local=session.turn_now_local, familiarity="initial",
+            )
+            assert sum(text.count(TAIL_REMINDER_HEADER) for _role, text in sent) == 1
+            if adapter in {"deepseek_service", "compatible_deepseek"}:
+                assert sent[-1] == ("system", reminder)
+                assert sent[-2] == ("user", CURRENT)
+            else:
+                assert sent[-1] == ("user", f"{CURRENT}\n\n{reminder}")
+                assert TAIL_REMINDER_HEADER not in sent[0][1]
+            assert session.history == before
 
 
 @pytest.mark.asyncio
@@ -165,27 +196,6 @@ async def test_second_round_with_tool_evidence_sends_history_once(isolated_store
         assert sum(text.count(row["content"]) for text in texts) == 1, row["content"]
     assert sum(text.count("WEB BODY 温度") for text in texts) == 1
     assert sent[-1][1].startswith(TAIL_REMINDER_HEADER)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("adapter", ADAPTERS)
-async def test_tail_reminder_follows_last_user_message(isolated_store, monkeypatch, adapter):
-    captured: list[dict] = []
-    session = _session()
-    before = session.history
-    session.system_prompt = await compile_for_session(session, CURRENT)
-    await _send(session, _provider(adapter, captured, monkeypatch))
-
-    sent = _sent(captured[0])
-    reminder = render_tail_reminder(now_local=session.turn_now_local)
-    assert sum(text.count(TAIL_REMINDER_HEADER) for _role, text in sent) == 1
-    if adapter in {"deepseek_service", "compatible_deepseek"}:
-        assert sent[-1] == ("system", reminder)
-        assert sent[-2] == ("user", CURRENT)
-    else:
-        assert sent[-1] == ("user", f"{CURRENT}\n\n{reminder}")
-        assert TAIL_REMINDER_HEADER not in sent[0][1]
-    assert session.history == before
 
 
 @pytest.mark.asyncio
@@ -223,11 +233,17 @@ async def test_tail_reminder_is_never_stored(isolated_store, monkeypatch):
     assert [row["role"] for row in session.history] == ["user", "assistant"]
 
 
-
-@pytest.mark.parametrize(("hour", "gap", "expected"), [
-    (12, 23, None), (2, 2, None), (2, 3, "約3時間ぶり・深夜"),
-    (5, 5, None), (12, 24, "前回から約1日ぶり"), (12, 52, "前回から約2日ぶり"),
-])
+@pytest.mark.parametrize(
+    ("hour", "gap", "expected"),
+    [
+        (12, 23, None),
+        (2, 2, None),
+        (2, 3, "約3時間ぶり・深夜"),
+        (5, 5, None),
+        (12, 24, "前回から約1日ぶり"),
+        (12, 52, "前回から約2日ぶり"),
+    ],
+)
 def test_tail_clock_only_marks_meaningful_intervals(hour, gap, expected):
     now = datetime.fromisoformat("2026-11-17T02:40:00+09:00").replace(hour=hour)
     tail = render_tail_reminder(now_local=now, previous_user_at=now - timedelta(hours=gap))
@@ -237,13 +253,17 @@ def test_tail_clock_only_marks_meaningful_intervals(hour, gap, expected):
     assert not any(old in tail for old in ("一〜四文", "聞かれたことに答え", "短い質問", "60字以内", "不確かなら聞く"))
 
 
-@pytest.mark.parametrize(("worldline", "mode", "familiarity", "ids"), [
-    ("steins_gate", "okabe", "initial", "A1 B1 B2 C1 D2 F2"),
-    ("beta", "okabe", "initial", "A1 B1 B2 C1 D2 F2 E1"),
-    ("steins_gate", "self", "initial", "D1 F1"),
-    ("beta", "self", "familiar", "A2 B2 C1 D1 E2 F2"),
-])
+@pytest.mark.parametrize(
+    ("worldline", "mode", "familiarity", "ids"),
+    [
+        ("steins_gate", "okabe", "initial", "A1 B1 B2 C1 D2 F2"),
+        ("beta", "okabe", "initial", "A1 B1 B2 C1 D2 F2 E1"),
+        ("steins_gate", "self", "initial", "D1 F1 G1 G2"),
+        ("beta", "self", "familiar", "A2 B2 C1 D1 E2 F2"),
+    ],
+)
 def test_examples_are_whole_and_filtered(worldline, mode, familiarity, ids):
+    compiler = PromptCompiler()
     assert set(example_pool(worldline, mode, familiarity)) == set(ids.split())
     path = config.PROMPTS_DIR / "kurisu_fewshot.json"
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -259,7 +279,7 @@ def test_examples_are_whole_and_filtered(worldline, mode, familiarity, ids):
             assert all(turn["content"] in joined for turn in scene["turns"])
     if mode == "self":
         assert not re.search(r"岡部|あんた|助手", joined)
-    assert PromptCompiler._estimate_tokens(joined) <= PromptCompiler.BUDGETS["examples"]
+    assert compiler.token_counter(joined) <= PromptCompiler.BUDGETS["examples"]
 
 
 def test_beta_example_shows_the_current_year_in_both_turns():
@@ -289,8 +309,6 @@ async def test_prefix_is_stable_across_turn_clock_and_current_message(isolated_s
     assert "【これまでの流れ】" in first
 
 
-
-
 @pytest.mark.asyncio
 async def test_self_register_switches_at_six_turns_or_with_prior_history(isolated_store):
     session = _session()
@@ -312,7 +330,7 @@ async def test_self_register_switches_at_six_turns_or_with_prior_history(isolate
             await models.save_message(
                 session.session_id, "assistant", "前の返事です。", worldline=worldline, conversation_id=prior["id"],
             )
-        assert (await compile_for_session(session, "こんにちは")).count("<example>") == 2
+        assert (await compile_for_session(session, "こんにちは")).count("<example>") == 4
 
     sg_self = await conversation_service.create(session.session_id, "steins_gate", identity_mode="self")
     for turn in range(1, 6):
@@ -323,7 +341,44 @@ async def test_self_register_switches_at_six_turns_or_with_prior_history(isolate
             session.session_id, "assistant", f"前の返事{turn}です。", worldline="steins_gate", conversation_id=sg_self["id"],
         )
         compiled = await compile_for_session(session, "こんにちは")
-        assert compiled.count("<example>") == (6 if turn >= 5 else 2)
+        assert compiled.count("<example>") == (6 if turn >= 5 else 4)
+
+
+@pytest.mark.asyncio
+async def test_503_self_initial_tail_reminder_keeps_polite_register_without_touching_okabe(
+    isolated_store,
+):
+    from app.services.prompt_compiler import SELF_INITIAL_REGISTER_REMINDER
+
+    self_session = _session("self")
+    self_session.history = [
+        {"role": "user", "content": "你好"},
+        {"role": "assistant", "content": "[EMO:neutral] こんばんは。"},
+        {"role": "user", "content": "刚忙完想随便聊两句。"},
+    ]
+    self_prompt = await compile_for_session(self_session, "刚忙完想随便聊两句。")
+    self_tail = chat_ws.turn_tail_message(self_session, self_session.history)["content"]
+    assert "自分の判断だけで常体へ崩しません" in self_prompt
+    assert (
+        "語尾は「です・ます」で統一し、「〜わ」「〜だ」「〜だよ」「〜のよ」「〜しなさい」のような常体へ滑らない"
+        "（「ですね」「ますよ」のような敬体の言い方は使ってよい。過剰な敬語・謙譲語は使わない）。"
+    ) in self_prompt
+    assert SELF_INITIAL_REGISTER_REMINDER in self_tail
+    assert "相手から口調を崩すよう頼まれた場合を除き、まだ打ち解ける前の現実の利用者に対して" in self_tail
+    assert "「ですね」「ますよ」のような敬体の言い方は使ってよい。" in self_tail
+
+    okabe_session = _session("okabe")
+    okabe_prompt = await compile_for_session(okabe_session, CURRENT)
+    okabe_tail = chat_ws.turn_tail_message(okabe_session, okabe_session.history)["content"]
+    assert "常体へ滑らない" not in okabe_prompt
+    assert SELF_INITIAL_REGISTER_REMINDER not in okabe_tail
+    assert okabe_tail == render_tail_reminder(now_local=okabe_session.turn_now_local)
+
+    familiar_session = _session("self")
+    familiar_session.history = [{"role": "user", "content": f"質問{i}"} for i in range(6)]
+    await compile_for_session(familiar_session, "質問5")
+    familiar_tail = chat_ws.turn_tail_message(familiar_session, familiar_session.history)["content"]
+    assert SELF_INITIAL_REGISTER_REMINDER not in familiar_tail
 
 
 @pytest.mark.asyncio
@@ -332,7 +387,9 @@ async def test_resident_register_preference_skips_initial_examples(isolated_stor
 
     session = _session()
     await create_stable_fact(
-        session_id=session.session_id, worldline="steins_gate", identity_mode="self",
+        session_id=session.session_id,
+        worldline="steins_gate",
+        identity_mode="self",
         display_text="用户希望聊天不用敬语。",
         semantic_json={"subject": "user", "relation": "prefers", "object": "casual speech"},
     )
@@ -344,14 +401,15 @@ async def test_resident_register_preference_skips_initial_examples(isolated_stor
 async def test_normal_request_retains_all_raw_history_and_resident_facts(isolated_store, monkeypatch):
     from app.security.prompt import system_prompt_base
     from app.services.memory import MEMORY_INGEST_WINDOW_N
-    from app.services.prompt_compiler import PromptInputs
 
     session = _session("okabe")
     assert config.HISTORY_RAW_KEEP_MESSAGES == 36 and MEMORY_INGEST_WINDOW_N == 6
     assert config.HISTORY_COMPRESS_THRESHOLD == 24
     session.history = [
-        {"role": "user" if index % 2 == 0 else "assistant",
-         "content": f"発言{index:02d}：" + "温度と測定条件を記録する。" * 12}
+        {
+            "role": "user" if index % 2 == 0 else "assistant",
+            "content": f"発言{index:02d}：" + "温度と測定条件を記録する。" * 12,
+        }
         for index in range(36)
     ] + [{"role": "user", "content": CURRENT}]
     compiler = PromptCompiler()
@@ -359,24 +417,33 @@ async def test_normal_request_retains_all_raw_history_and_resident_facts(isolate
         f"測定 {index:02d}：私の実験ノートでは試料を低温で保管する。"
         for index in range(32)
     ]
-    profile = compiler.select_resident_profile([
-        {"fact_id": str(index), "display_text": text} for index, text in enumerate(facts)
-    ], tool_capable=False)
+    profile = compiler.select_resident_profile(
+        [{"fact_id": str(index), "display_text": text} for index, text in enumerate(facts)],
+        tool_capable=False,
+    )
     assert compiler.BUDGETS["core"] == 1200
     assert profile.complete and len(profile.facts) == 32
-    session.system_prompt = compiler.compile(PromptInputs(
-        worldline=session.worldline, base_identity=system_prompt_base("okabe"),
-        emotion=soul_engine.profile("steins_gate").baselines, episodic=[], web_evidence=[],
-        working_summary="私たちは次の測定条件を比較している。",
-        recent_history=session.history, current_user_message=CURRENT,
-        local_year=2026, resident_profile=profile,
-    ))
+    session.system_prompt = compiler.compile(
+        PromptInputs(
+            worldline=session.worldline,
+            base_identity=system_prompt_base("okabe"),
+            emotion=soul_engine.profile("steins_gate").baselines,
+            episodic=[],
+            web_evidence=[],
+            working_summary="私たちは次の測定条件を比較している。",
+            recent_history=session.history,
+            current_user_message=CURRENT,
+            local_year=2026,
+            resident_profile=profile,
+        )
+    )
     captured = []
     await _send(session, _provider("deepseek_service", captured, monkeypatch))
     sent = _sent(captured[0])
     assert sent[0][1].count("<example>") == 6 and "【わたしについて】" in sent[0][1]
     assert all(text in sent[0][1] for text in facts)
     assert sent[1:-1] == [(row["role"], row["content"]) for row in session.history]
+
 
 @pytest.mark.parametrize(
     ("text", "expected"),
@@ -392,14 +459,34 @@ async def test_normal_request_retains_all_raw_history_and_resident_facts(isolate
     ],
 )
 def test_token_estimate_counts_cjk_per_character(text, expected):
-    assert PromptCompiler._estimate_tokens(text) == expected
+    assert PromptCompiler().token_counter(text) == expected
 
 
-def test_fit_trims_cjk_to_the_token_budget():
-    compiler = PromptCompiler()
-    fitted = compiler._fit("あ" * 500, 100)
-    assert compiler.token_counter(fitted) <= 100
-    assert len(fitted) >= 99
+def test_compile_trims_oversized_cjk_identity_and_summary_to_section_budgets():
+    compiler = PromptCompiler(input_budget=40000)
+    oversized_identity = "先頭印" + "龍" * 2000 + "末尾印"
+    oversized_summary = "古い印" + "鳳" * 8000 + "最新印"
+    prompt = compiler.compile(
+        PromptInputs(
+            worldline="steins_gate",
+            base_identity=oversized_identity,
+            emotion=soul_engine.profile("steins_gate").baselines,
+            episodic=[],
+            web_evidence=[],
+            working_summary=oversized_summary,
+            recent_history=[],
+            current_user_message="確認",
+            local_year=2026,
+        )
+    )
+    # Identity keeps head and fits within BUDGETS["identity"] (1500 CJK chars).
+    assert "先頭印" in prompt and "末尾印" not in prompt
+    assert prompt.count("龍") <= PromptCompiler.BUDGETS["identity"]
+    assert prompt.count("龍") >= PromptCompiler.BUDGETS["identity"] - 10
+    # Working summary keeps tail and fits within BUDGETS["history"] (7600 CJK chars).
+    assert "最新印" in prompt and "古い印" not in prompt
+    assert prompt.count("鳳") <= PromptCompiler.BUDGETS["history"]
+    assert prompt.count("鳳") >= PromptCompiler.BUDGETS["history"] - 10
 
 
 def _long_history() -> list[dict]:
@@ -413,51 +500,50 @@ def _long_history() -> list[dict]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("with_web", [False, True])
-@pytest.mark.parametrize("adapter", ["deepseek_service", "compatible_custom"])
 async def test_second_round_request_budget_keeps_history_and_current_turn(
-    isolated_store, monkeypatch, adapter, with_web
+    isolated_store, monkeypatch
 ):
-    captured: list[dict] = []
-    session = _session()
     history = _long_history()
-    session.history = history
-    session.system_prompt = await compile_for_session(session, CURRENT)
-    payload = prepare_second_round_payload(
-        history,
-        unavailable_result("no_ranked_items"),
-        [("web_search", "WEB BODY 温度")] if with_web else None,
-        system_prompt=session.system_prompt,
-    )
+    for adapter in ("deepseek_service", "compatible_custom"):
+        for with_web in (False, True):
+            with monkeypatch.context() as mp:
+                captured: list[dict] = []
+                session = _session()
+                session.history = list(history)
+                session.system_prompt = await compile_for_session(session, CURRENT)
+                payload = prepare_second_round_payload(
+                    history,
+                    unavailable_result("no_ranked_items"),
+                    [("web_search", "WEB BODY 温度")] if with_web else None,
+                    system_prompt=session.system_prompt,
+                )
 
-    assert payload.reason == ""
-    assert payload.history[: len(history)] == history
-    assert len(payload.history) == len(history) + 1 + int(with_web)
-    assert payload.history[-1]["role"] == "system"
-    assert ("WEB BODY 温度" in json.dumps(payload.history, ensure_ascii=False)) == with_web
-    assert sum(row["content"].count(CURRENT) for row in payload.history) == 1
+                assert payload.reason == ""
+                assert payload.history[: len(history)] == history
+                assert len(payload.history) == len(history) + 1 + int(with_web)
+                assert payload.history[-1]["role"] == "system"
+                assert ("WEB BODY 温度" in json.dumps(payload.history, ensure_ascii=False)) == with_web
+                assert sum(row["content"].count(CURRENT) for row in payload.history) == 1
 
-    await _send(session, _provider(adapter, captured, monkeypatch), payload.history)
-    sent = _sent(captured[0])
-    assert sum(text.count(CURRENT) for _role, text in sent) == 1
-    assert sum(text.count(TAIL_REMINDER_HEADER) for _role, text in sent) == 1
-    reminder = render_tail_reminder(now_local=session.turn_now_local, searched=with_web)
-    assert sum(text.count("【今回のネット検索：実施") for _role, text in sent) == int(with_web)
-    if adapter == "deepseek_service":
-        assert sent[-1] == ("system", reminder)
-        assert sent[-3 - int(with_web)] == ("user", CURRENT)
-    else:
-        user_text = next(text for role, text in sent if role == "user" and CURRENT in text)
-        assert user_text.startswith(CURRENT + "\n\n") and user_text.endswith(reminder)
-        assert sent[-1][0] == "system" and TAIL_REMINDER_HEADER not in sent[-1][1]
+                await _send(session, _provider(adapter, captured, mp), payload.history)
+                sent = _sent(captured[0])
+                assert sum(text.count(CURRENT) for _role, text in sent) == 1
+                assert sum(text.count(TAIL_REMINDER_HEADER) for _role, text in sent) == 1
+                reminder = render_tail_reminder(now_local=session.turn_now_local, searched=with_web)
+                assert sum(text.count("【今回のネット検索：実施") for _role, text in sent) == int(with_web)
+                if adapter == "deepseek_service":
+                    assert sent[-1] == ("system", reminder)
+                    assert sent[-3 - int(with_web)] == ("user", CURRENT)
+                else:
+                    user_text = next(text for role, text in sent if role == "user" and CURRENT in text)
+                    assert user_text.startswith(CURRENT + "\n\n") and user_text.endswith(reminder)
+                    assert sent[-1][0] == "system" and TAIL_REMINDER_HEADER not in sent[-1][1]
 
 
 @pytest.mark.asyncio
 async def test_221_text_chat_skips_restore_emotion_while_voice_preserves_it(
     isolated_store, monkeypatch
 ):
-    from unittest.mock import AsyncMock
-
     owner = f"emo-gate-{uuid4().hex}"
     await conversation_service.create_and_select(owner, "steins_gate", identity_mode="okabe")
     baseline = soul_engine.profile("steins_gate").baselines.model_copy(deep=True)

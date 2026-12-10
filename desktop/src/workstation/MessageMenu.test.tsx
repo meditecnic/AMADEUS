@@ -4,6 +4,7 @@ import type { ConversationTurnState, Message, UseAmadeusWSParams } from '../hook
 import { Workstation } from '../components/Workstation';
 import { DataPanel } from './DataPanel';
 import { MessageMenu, resolveTruncateFromHistory, resolveTruncateTarget } from './MessageMenu';
+import { BACKUP_RESIDUE_NOTE } from './erasureCopy';
 import { deriveFactReadingArchive } from '../memory-space/readingDetails';
 
 const wsMock = vi.hoisted(() => ({
@@ -60,6 +61,38 @@ vi.mock('../components/BilingualMessage', () => ({
 }));
 vi.mock('../components/ForgetConversationModal', () => ({ ForgetConversationModal: () => null }));
 vi.mock('../memory-space/MemorySpace', () => ({ MemorySpace: () => null }));
+vi.mock('./SideGrip', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./SideGrip')>(),
+  SideGrip: () => null,
+}));
+vi.mock('./Atmosphere', () => ({ Atmosphere: () => null }));
+vi.mock('./Nixie', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./Nixie')>(),
+  Nixie: ({ value, label, ariaLabel }: { value: string; label?: string; ariaLabel?: string }) => (
+    <div role="img" aria-label={ariaLabel ?? `World line divergence ${label ?? value}%`} />
+  ),
+  useTunedValue: (value: string) => ({
+    text: value, locked: Array(8).fill(true), volt: Array(8).fill(1), run: 0, tuning: false,
+  }),
+}));
+vi.mock('./Tip', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./Tip')>(),
+  TipProvider: ({ children }: { children: unknown }) => children,
+  Tip: ({ children }: { children: unknown }) => children,
+}));
+vi.mock('motion/react', () => import('../test/lightMotion'));
+// These tests open one conversation, then exercise messages. Keep that selection contract without
+// mounting the sidebar's unrelated menus, motion and decorative rows on every case.
+vi.mock('../components/HistorySidebar', () => ({
+  HistorySidebar: ({ conversations, onSelect }: {
+    conversations: Array<{ id: string; title: string }>;
+    onSelect: (conversation: { id: string; title: string }) => void;
+  }) => (
+    <div>{conversations.map((conversation) => (
+      <button key={conversation.id} type="button" onClick={() => onSelect(conversation)}>{conversation.title}</button>
+    ))}</div>
+  ),
+}));
 
 const SAMPLE: Message[] = [
   { id: 'u1', dbId: 10, role: 'user', content: '第一轮问题' },
@@ -216,6 +249,7 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     const trigger = screen.getByTestId('message-menu-trigger-a1');
     trigger.focus(); fireEvent.keyDown(trigger, { key: 'Enter' });
     fireEvent.click(screen.getByRole('menuitem', { name: '回到这里…' }));
+    expect(screen.getByText(BACKUP_RESIDUE_NOTE)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '确认回到这里' }));
     await waitFor(() => expect(screen.getByText('她正在回复这一轮，请先停掉当前回复后再试。')).toBeInTheDocument());
     expect(wsMock.applyTruncate).not.toHaveBeenCalled();

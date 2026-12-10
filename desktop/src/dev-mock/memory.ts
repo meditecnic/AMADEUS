@@ -15,17 +15,28 @@ export type SeedDiary = {
   verified_phrases_json?: string;
 };
 
+export type SeedJob = {
+  job_id: string;
+  state: 'pending' | 'processing' | 'failed' | 'completed';
+  retryable?: boolean;
+  attempt_count?: number;
+  last_error_code?: string | null;
+  updated_at?: string;
+};
+
 export type MemorySeed = {
   facts: Array<{ fact_id: string; display_text: string; topic_id: string | null; is_pinned: boolean }>;
   topics: Array<{ topic_id: string; display_label: string; user_retained?: boolean }>;
   observations?: Array<{ observation_id: string; display_text: string; status?: string }>;
   diaries?: SeedDiary[];
+  jobs?: SeedJob[];
   /** Replaces facts/topics with a dated sample library (one per worldline). */
   preset?: string;
 };
 
 const FIXED_TIME = '2026-10-17T12:00:00.000Z';
 const RESIDENT_LIMIT = 32;
+const RESIDENT_TOKEN_LIMIT = 1200;
 const CHART_LIMIT = 2000;
 type Fact = MemorySeed['facts'][number] & {
   version_no: number;
@@ -66,12 +77,23 @@ type Observation = {
   status: 'candidate' | 'attached' | 'ignored';
   created_at: string;
 };
+type MemoryJob = {
+  job_id: string;
+  state: 'pending' | 'processing' | 'failed' | 'completed';
+  retryable: boolean;
+  attempt_count: number;
+  last_error_code: string | null;
+  updated_at: string;
+};
 type ScopeData = {
   facts: Fact[];
   topics: Topic[];
   experiences: Experience[];
   observations: Observation[];
   diaries: Diary[];
+  jobs: MemoryJob[];
+  deletedFactIds: Set<string>;
+  deletedExperienceIds: Set<string>;
   origin_at: string | null;
 };
 
@@ -142,6 +164,15 @@ const toObservation = (
   created_at: FIXED_TIME,
 });
 
+const toJob = (job: SeedJob): MemoryJob => ({
+  job_id: job.job_id,
+  state: job.state,
+  retryable: job.retryable ?? true,
+  attempt_count: job.attempt_count ?? 1,
+  last_error_code: job.last_error_code ?? null,
+  updated_at: job.updated_at ?? FIXED_TIME,
+});
+
 const iso = (at: string) => new Date(`${at.replace(' ', 'T')}${at.length <= 10 ? 'T12:00' : ''}:00+08:00`).toISOString();
 
 function version(versionNo: number, text: string, at = FIXED_TIME, kind?: string): FactVersionRow {
@@ -195,6 +226,9 @@ function presetData(preset: ChartPreset): ScopeData {
       source_count: d.sourceCount,
       verified_phrases_json: JSON.stringify(d.verifiedPhrases ?? []),
     }, i)),
+    jobs: [],
+    deletedFactIds: new Set<string>(),
+    deletedExperienceIds: new Set<string>(),
     origin_at: preset.origin ? iso(preset.origin) : null,
   };
 }
@@ -206,6 +240,7 @@ export function createMemoryStore(seed: MemorySeed) {
     topics: seed.topics.map(topic => ({ ...topic })),
     observations: seed.observations?.map(obs => ({ ...obs })),
     diaries: seed.diaries?.map(diary => ({ ...diary })),
+    jobs: seed.jobs?.map(job => ({ ...job })),
     preset: seed.preset,
   };
   const scopes = new Map<string, ScopeData>();
@@ -221,6 +256,9 @@ export function createMemoryStore(seed: MemorySeed) {
           if (snapshot.diaries) {
             data.diaries = snapshot.diaries.map(toDiary);
           }
+          if (snapshot.jobs) {
+            data.jobs = snapshot.jobs.map(toJob);
+          }
         } else {
           data = {
             facts: snapshot.facts.map(fact => ({
@@ -233,6 +271,9 @@ export function createMemoryStore(seed: MemorySeed) {
             experiences: [],
             observations: (snapshot.observations ?? []).map(toObservation),
             diaries: (snapshot.diaries ?? []).map(toDiary),
+            jobs: (snapshot.jobs ?? []).map(toJob),
+            deletedFactIds: new Set<string>(),
+            deletedExperienceIds: new Set<string>(),
             origin_at: null,
           };
         }
@@ -365,13 +406,44 @@ export function handleMemory(
   const data = store.scope(JSON.stringify([scope.session_id, scope.worldline, scope.identity_mode]), scope.worldline);
   method = method.toUpperCase();
   if (method === 'GET') {
-    if (path === '/status') return success({
-      ...scope, pending_count: 0, processing_count: 0, failed_count: 0, failed_jobs: [],
-    });
+    if (path === '/status') {
+      const pendingCount = data.jobs.filter(job => job.state === 'pending').length;
+      const processingCount = data.jobs.filter(job => job.state === 'processing').length;
+      const failedJobs = data.jobs
+        .filter(job => job.state === 'failed')
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at) || a.job_id.localeCompare(b.job_id))
+        .slice(0, 8)
+        .map(job => ({
+          job_id: job.job_id,
+          last_error_code: job.last_error_code,
+          attempt_count: job.attempt_count,
+          updated_at: job.updated_at,
+          retryable: job.retryable,
+        }));
+      return success({
+        ...scope,
+        pending_count: pendingCount,
+        processing_count: processingCount,
+        failed_count: data.jobs.filter(job => job.state === 'failed').length,
+        failed_jobs: failedJobs,
+        latest_completed_at: null,
+        diary_pending_count: 0,
+        diary_processing_count: 0,
+        diary_failed_count: 0,
+        diary_latest_completed_at: null,
+      });
+    }
     if (path === '/facts') {
       const facts = matchingFacts(data, criteriaFor(params));
       const page = pagination(params, facts.length);
-      return success({ scope, facts: facts.slice(page.offset, page.offset + page.limit).map(factRow), pagination: page });
+      return success({
+        facts: facts.slice(page.offset, page.offset + page.limit).map(factRow),
+        resident_count: Math.min(data.facts.length, RESIDENT_LIMIT),
+        resident_limit: RESIDENT_LIMIT,
+        resident_token_limit: RESIDENT_TOKEN_LIMIT,
+        scope,
+        pagination: page,
+      });
     }
     if (path === '/experiences') {
       const query = params.get('query')?.trim().toLocaleLowerCase();
@@ -459,11 +531,34 @@ export function handleMemory(
   if (factMatch) {
     let id: string;
     try { id = decodeURIComponent(factMatch[1]); } catch { return failure(422, 'invalid_fact_id'); }
+    const action = factMatch[2];
+    if (method === 'DELETE' && !action) {
+      const expected = Number(params.get('expected_version') ?? body.expected_version);
+      if (!Number.isSafeInteger(expected) || Number(expected) < 1) return failure(422, 'invalid_expected_version');
+      // Mirror backend/app/services/memory_v11/facts.py:221-236: already-deleted fact is idempotent
+      // regardless of expected_version.
+      if (data.deletedFactIds.has(id)) {
+        return success({ fact_id: id, scope, state: 'deleted', deleted: true, idempotent: true });
+      }
+      const fact = data.facts.find(item => item.fact_id === id);
+      if (!fact) return failure(404, 'fact_not_found');
+      if (expected !== fact.active_version) return failure(409, 'version_conflict');
+      data.facts = data.facts.filter(item => item !== fact);
+      data.deletedFactIds.add(id);
+      return success({ fact_id: id, scope, state: 'deleted', deleted: true, idempotent: false });
+    }
     const fact = data.facts.find(item => item.fact_id === id);
     if (!fact) return failure(404, 'fact_not_found');
-    const action = factMatch[2];
     if (method === 'GET' && (action === 'details' || !action)) return success({
-      scope, fact: factRow(fact), versions: fact.versions.map(row => ({ ...row })),
+      scope,
+      fact: {
+        fact_id: fact.fact_id,
+        topic_id: fact.topic_id,
+        is_pinned: fact.is_pinned,
+        active_version: fact.active_version,
+        display_text: fact.display_text,
+      },
+      versions: fact.versions.map(row => ({ ...row })),
       provenance: fact.provenance.map(row => ({ ...row })),
     });
     if (method === 'PATCH' && action === 'presentation') {
@@ -484,48 +579,62 @@ export function handleMemory(
           }
         }
       }
-      return success({ ok: true, scope, fact: factRow(fact) });
+      return success({ fact_id: fact.fact_id, is_pinned: fact.is_pinned, topic_id: fact.topic_id, scope });
     }
-    if ((method === 'PATCH' || method === 'DELETE') && !action) {
-      const expected = method === 'DELETE' ? Number(params.get('expected_version') ?? body.expected_version) : body.expected_version;
+    if (method === 'PATCH' && !action) {
+      const expected = body.expected_version;
       if (!Number.isSafeInteger(expected) || Number(expected) < 1) return failure(422, 'invalid_expected_version');
       if (expected !== fact.active_version) return failure(409, 'version_conflict');
-      if (method === 'DELETE') {
-        data.facts = data.facts.filter(item => item !== fact);
-        return success({ ok: true, scope, fact_id: id });
-      }
       if (typeof body.display_text !== 'string' || !body.display_text.trim()) return failure(422, 'invalid_display_text');
       fact.versions.forEach(row => { row.is_active = false; row.invalid_at = FIXED_TIME; });
       fact.display_text = body.display_text.trim();
       fact.active_version += 1;
       fact.version_no = fact.active_version;
       fact.versions.push(version(fact.active_version, fact.display_text));
-      return success({ ok: true, scope, fact: factRow(fact) });
+      return success({
+        fact_id: fact.fact_id,
+        version_no: fact.version_no,
+        active_version: fact.active_version,
+        display_text: fact.display_text,
+        change_kind: 'user_edit',
+        scope,
+      });
     }
   }
   const experienceMatch = path.match(/^\/experiences\/([^/]+)(?:\/(details|presentation))?$/);
   if (experienceMatch) {
     let id: string;
     try { id = decodeURIComponent(experienceMatch[1]); } catch { return failure(422, 'invalid_experience_id'); }
+    const action = experienceMatch[2];
+    if (method === 'DELETE' && !action) {
+      // Mirror backend/app/services/memory_v11/experiences.py:369-382: repeat delete is idempotent.
+      if (data.deletedExperienceIds.has(id)) {
+        return success({ experience_id: id, scope, state: 'deleted', deleted: true, idempotent: true });
+      }
+      const experience = data.experiences.find(item => item.experience_id === id);
+      if (!experience) return failure(404, 'experience_not_found');
+      data.experiences = data.experiences.filter(item => item !== experience);
+      data.deletedExperienceIds.add(id);
+      return success({ experience_id: id, scope, state: 'deleted', deleted: true, idempotent: false });
+    }
     const experience = data.experiences.find(item => item.experience_id === id);
     if (!experience) return failure(404, 'experience_not_found');
-    const action = experienceMatch[2];
-    if (method === 'GET' && action === 'details') return success({
-      scope, observation_id: `${id}-o1`,
-      experience: { ...experienceRow(experience), is_pinned: undefined, updated_at: undefined },
-      provenance: experience.said.map(([excerpt, at], i) => ({
-        source_message_id: i + 1, conversation_id: 'mock-conversation-1', source_created_at: iso(at),
-        source_state: 'present', excerpt,
-      })),
-    });
+    if (method === 'GET' && action === 'details') {
+      const { is_pinned: _pinned, updated_at: _updated, ...detailRow } = experienceRow(experience);
+      return success({
+        scope,
+        observation_id: `${id}-o1`,
+        experience: detailRow,
+        provenance: experience.said.map(([excerpt, at], i) => ({
+          source_message_id: i + 1, conversation_id: 'mock-conversation-1', source_created_at: iso(at),
+          source_state: 'present', excerpt,
+        })),
+      });
+    }
     if (method === 'PATCH' && action === 'presentation') {
       if (typeof body.is_pinned !== 'boolean') return failure(422, 'invalid_is_pinned');
       experience.is_pinned = body.is_pinned;
-      return success({ ok: true, scope, experience: experienceRow(experience) });
-    }
-    if (method === 'DELETE' && !action) {
-      data.experiences = data.experiences.filter(item => item !== experience);
-      return success({ ok: true, scope, experience_id: id });
+      return success({ experience_id: experience.experience_id, is_pinned: experience.is_pinned, scope });
     }
   }
   const topicMatch = path.match(/^\/topics\/([^/]+)$/);
@@ -552,9 +661,10 @@ export function handleMemory(
     }
     topic.display_label = prepared.display;
     return success({
-      ok: true,
+      topic_id: topic.topic_id,
+      display_label: topic.display_label,
+      normalized_label: topic.normalized_label,
       scope,
-      topic: { topic_id: topic.topic_id, display_label: topic.display_label },
     });
   }
   const obsMatch = path.match(/^\/observations\/([^/]+)\/(ignore|confirm)$/);
@@ -568,9 +678,10 @@ export function handleMemory(
       if (obs.status !== 'candidate') return failure(409, 'observation_not_confirmable');
       obs.status = 'attached';
       const factId = `fact-${id}`;
-      if (!data.facts.some(item => item.fact_id === factId)) {
+      let fact = data.facts.find(item => item.fact_id === factId);
+      if (!fact) {
         const now = new Date().toISOString();
-        data.facts.push({
+        fact = {
           fact_id: factId,
           display_text: obs.display_text,
           topic_id: null,
@@ -589,16 +700,41 @@ export function handleMemory(
             source_state: 'present',
             excerpt: obs.display_text,
           }],
-        });
+        };
+        data.deletedFactIds.delete(factId);
+        data.facts.push(fact);
       }
-    } else {
-      if (obs.status === 'attached') return failure(409, 'observation_state_conflict');
-      obs.status = 'ignored';
+      return success({
+        ...factRow(fact),
+        resident: data.facts.length <= RESIDENT_LIMIT,
+        scope,
+      });
     }
-    return success({ ok: true, scope });
+    if (obs.status === 'attached') return failure(409, 'observation_state_conflict');
+    const alreadyIgnored = obs.status === 'ignored';
+    obs.status = 'ignored';
+    return success({ observation_id: id, status: 'ignored', scope, idempotent: alreadyIgnored });
   }
-  if (method === 'POST' && /^\/jobs\/[^/]+\/retry$/.test(path)) {
-    return success({ ok: true, scope });
+  const jobRetryMatch = path.match(/^\/jobs\/([^/]+)\/retry$/);
+  if (method === 'POST' && jobRetryMatch) {
+    let jobId: string;
+    try { jobId = decodeURIComponent(jobRetryMatch[1]); } catch { return failure(422, 'invalid_job_id'); }
+    // Mirror backend/app/routers/system_api.py:176-180 & memory_v11/jobs.py:501-535:
+    // unknown jobs return 404 job_not_found; only retryable failed jobs move to pending.
+    const job = data.jobs.find(item => item.job_id === jobId);
+    if (!job) return failure(404, 'job_not_found');
+    if (job.state === 'failed' && job.retryable) {
+      job.state = 'pending';
+      job.last_error_code = null;
+      job.updated_at = new Date().toISOString();
+    }
+    return success({
+      job_id: job.job_id,
+      state: job.state,
+      ...scope,
+      attempt_count: job.attempt_count,
+      last_error_code: job.last_error_code,
+    });
   }
   return failure(404, 'memory_endpoint_not_found');
 }

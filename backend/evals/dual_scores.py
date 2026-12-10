@@ -7,7 +7,8 @@ from persona_eval_v2 import quantiles
 
 TRACKS = ("single", "two_step")
 IDENTITIES = ("self", "okabe")
-PROTOCOL_ISSUES = {"bad_delimiters", "control_in_speech", "emo_in_board"}
+# A reply the service did not finish normally (output limit or other stop) is a structure failure.
+PROTOCOL_ISSUES = {"bad_delimiters", "control_in_speech", "emo_in_board", "truncated", "incomplete"}
 SPEECH_ISSUES = {"no_spoken_japanese", "artifact_markup_in_speech", "artifact_in_speech", "control_in_speech"}
 JOINT = ("independent_speech", "clean_speech", "appropriate_board")
 
@@ -56,11 +57,33 @@ def track_metrics(rows):
     persona = {}
     for identity in IDENTITIES:
         selected = [row for row in rows if row["identity"] == identity]
-        failures = sum(
-            matching_checks(row).get("persona") is False or bool(SPEECH_ISSUES.intersection(row.get("issues", ())))
-            for row in selected
-        )
-        persona[identity] = ratio(failures, len(selected))
+        judged_total = 0
+        judge_fail = 0
+        speech_issue_fail = 0
+        evaluated = 0
+        failures = 0
+        for row in selected:
+            persona_check = matching_checks(row).get("persona")
+            judged = isinstance(persona_check, bool)
+            speech_fail = bool(SPEECH_ISSUES.intersection(row.get("issues", ())))
+            if judged:
+                judged_total += 1
+                if not persona_check:
+                    judge_fail += 1
+            if speech_fail:
+                speech_issue_fail += 1
+            if judged or speech_fail:
+                evaluated += 1
+                if (judged and not persona_check) or speech_fail:
+                    failures += 1
+        persona[identity] = {
+            **ratio(failures, evaluated),
+            "judge_fail": judge_fail,
+            "judged_total": judged_total,
+            "speech_issue_fail": speech_issue_fail,
+            "unjudged_non_speech": len(selected) - evaluated,
+            "total_panel": len(selected),
+        }
     protocol = sum(bool(PROTOCOL_ISSUES.intersection(row.get("issues", ()))) for row in rows)
     unexpected = sum("unexpected_board" in row.get("issues", ()) for row in kinds["chat"])
     missing = sum("missing_board" in row.get("issues", ()) for row in kinds["board"])
@@ -82,15 +105,21 @@ def panel_key(row):
     return row["case"], row["identity"], row["sample"], row["kind"] == "chat"
 
 
-def is_complete(by_track):
-    single, two = ([panel_key(row) for row in by_track[track]] for track in TRACKS)
-    if len(single) != 144 or len(set(single)) != 144 or set(single) != set(two) or len(two) != 144:
+def is_track_complete(rows):
+    keys = [panel_key(row) for row in rows]
+    if len(keys) != 144 or len(set(keys)) != 144:
         return False
     # The frozen panel contains exactly one trial per sample, case and identity.
-    cases = {(case, chat) for case, _, _, chat in single}
+    cases = {(case, chat) for case, _, _, chat in keys}
     expected = {(case, identity, sample, chat) for case, chat in cases
                 for identity in IDENTITIES for sample in (1, 2, 3)}
-    return len(cases) == 24 and sum(chat for _, chat in cases) == 8 and set(single) == expected
+    return len(cases) == 24 and sum(chat for _, chat in cases) == 8 and set(keys) == expected
+
+
+def is_complete(by_track):
+    if not is_track_complete(by_track["single"]) or not is_track_complete(by_track["two_step"]):
+        return False
+    return {panel_key(row) for row in by_track["single"]} == {panel_key(row) for row in by_track["two_step"]}
 
 
 def paired_board_outcomes(by_track):
@@ -110,9 +139,32 @@ def paired_board_outcomes(by_track):
     return {track: outcomes[track] for track in (*TRACKS, "tie")}
 
 
+def _frozen_gate(values):
+    return {
+        "protocol": values["protocol"]["count"] <= 3,
+        "unexpected_board": values["unexpected_board"]["count"] <= 2,
+        "missing_board": values["missing_board"]["count"] <= 5,
+        "persona": all(
+            item["rate"] is not None and item["rate"] <= 0.20
+            for item in values["persona_by_identity"].values()
+        ),
+    }
+
+
 def selection(rows, *, stopped=False):
     by_track = {track: [row for row in rows if row.get("track") == track] for track in TRACKS}
     metrics = {track: track_metrics(selected) for track, selected in by_track.items()}
+    single_only = bool(by_track["single"]) and not by_track["two_step"]
+    if single_only:
+        complete = not stopped and is_track_complete(by_track["single"])
+        result = {"tracks": metrics, "complete": complete, "selected": None, "reason": "incomplete_panel"}
+        if not complete:
+            return result
+        gate = _frozen_gate(metrics["single"])
+        metrics["single"]["gate"] = gate
+        if all(gate.values()):
+            return {**result, "selected": "single", "reason": "single_track_passed_gate"}
+        return {**result, "reason": "single_track_failed_gate"}
     complete = not stopped and is_complete(by_track)
     result = {"tracks": metrics, "complete": complete, "selected": None, "reason": "incomplete_panel"}
     if not complete:
@@ -120,12 +172,7 @@ def selection(rows, *, stopped=False):
     result["paired_board_outcomes"] = paired_board_outcomes(by_track)
     eligible = []
     for track, values in metrics.items():
-        gate = {
-            "protocol": values["protocol"]["count"] <= 3,
-            "unexpected_board": values["unexpected_board"]["count"] <= 2,
-            "missing_board": values["missing_board"]["count"] <= 5,
-            "persona": all(item["rate"] <= 0.20 for item in values["persona_by_identity"].values()),
-        }
+        gate = _frozen_gate(values)
         values["gate"] = gate
         if all(gate.values()):
             eligible.append(track)

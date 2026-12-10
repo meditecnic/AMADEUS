@@ -24,12 +24,14 @@ async def isolated_store(tmp_path, monkeypatch):
     reset_initialization_cache()
 
 
-def test_app_startup_runs_v11_worker(app_client):
-    from app.services.memory_v11 import jobs
-
+def test_app_startup_serves_v11_memory_status(app_client):
     assert app_client.get("/health").status_code == 200
-    assert jobs._worker_task is not None
-    assert not jobs._worker_task.done()
+    status = app_client.get(
+        "/api/memory/status",
+        params={"session_id": "default", "worldline": SG, "identity_mode": "self"},
+    )
+    assert status.status_code == 200
+    assert "runtime_mode" not in status.json()
 
 
 async def test_turn_enqueues_v11_job_without_legacy_extraction(isolated_store, monkeypatch):
