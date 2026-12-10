@@ -22,8 +22,8 @@ interface SalieriLoginProps {
   onLoginSuccess: (result?: { easterEgg: boolean }) => void;
   /**
    * The worldline the terminal opens on, and so its sheet ([480] direction B): Steins;Gate is an open engineering
-   * drawing, the form at its centre; β is a terminal's glass set in a dark metal case, the form at its centre and
-   * bits raining down the glass's sides.
+   * drawing, the form at its centre; β is a sheet open to the window's edges on a slate wall, the form at its centre
+   * and bits raining over it.
    */
   worldline?: 'steins_gate' | 'beta';
   onEntranceCue?: (cue: EntranceCue) => void;

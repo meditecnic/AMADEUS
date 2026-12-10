@@ -49,7 +49,7 @@ test.describe('login', () => {
     await expect(app.session('实验记录')).toHaveCount(0);
   });
 
-  for (const [worldline, layout] of [['steins_gate', 'an open drawing'], ['beta', 'a framed terminal']] as const) {
+  for (const [worldline, layout] of [['steins_gate', 'an open drawing'], ['beta', 'an open sheet on the wall']] as const) {
     test(`${worldline}: the login sheet is ${layout}, the wordmark and the form at its centre`, async ({ page, app }) => {
       await app.open('login-passcode', { worldline });
       await expect(page.getByRole('textbox', { name: 'USER ID' })).toHaveValue('Salieri');

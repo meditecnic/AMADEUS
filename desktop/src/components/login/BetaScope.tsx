@@ -7,7 +7,7 @@ import { BetaSpecimens, type SpecimensHandle } from './BetaSpecimens';
 import './BetaScope.css';
 
 /**
- * The β sheet ([480] direction B, recomposed after U 12-08 with U's two reference boards): open to the window's
+ * The β sheet ([480] direction B): open to the window's
  * edges like the Steins;Gate sheet, on the β workstation's slate wall. In layers, back to front: a faint drawing of
  * old astronomical instruments in pale silver (BetaDiagram); the rain of ones and zeros over all of it (betaFlow);
  * butterflies, the butterfly effect's own animal, projected about the word and the form in the wordmark's
