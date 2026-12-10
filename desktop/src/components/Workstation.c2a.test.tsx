@@ -634,6 +634,78 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：中');
   });
 
+  it('the last thinking level picked wins: 中 → 高 → 中 before the server answers ends on 中 (Sol on #178)', async () => {
+    await mountReady();
+    const socket = latest();
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    chooseConnection(/Local/);
+    await flush(50);
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：中');
+
+    // The server answers only when told to.
+    const pending: Array<{ ws: FakeWebSocket; frame: Frame }> = [];
+    FakeWebSocket.runtimeHandler = (ws, frame) => { pending.push({ ws, frame }); };
+    const answer = (i: number) => act(() => {
+      const { ws, frame } = pending[i];
+      ws.reasoningEffort = frame.reasoning_effort ?? null;
+      ws.emit({
+        type: 'session.runtime_updated', request_id: frame.request_id,
+        provider_id: ws.providerId, model: ws.model, reasoning_effort: frame.reasoning_effort, effective: 'immediate',
+      });
+    });
+    const efforts = () => socket.sent.filter((f) => f.type === 'session.set_runtime' && !f.read_only).map((f) => f.reasoning_effort);
+    const before = efforts().length;
+
+    fireEvent.click(screen.getByRole('button', { name: '思考' }));
+    fireEvent.click(screen.getByRole('option', { name: '高' }));
+    await flush(10);
+    // The pick shows at once, while the server has yet to answer; then back to 中 before it does.
+    expect(screen.getByRole('option', { name: '高' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('option', { name: '中' }));
+    await flush(10);
+    expect(screen.getByRole('option', { name: '中' })).toHaveAttribute('aria-selected', 'true');
+    expect(efforts().slice(before)).toEqual(['high']);
+
+    // 高 is answered: 中, picked since, goes out next.
+    answer(0);
+    await flush(20);
+    expect(efforts().slice(before)).toEqual(['high', 'medium']);
+    answer(1);
+    await flush(20);
+    expect(efforts().slice(before)).toEqual(['high', 'medium']);
+    expect(socket.reasoningEffort).toBe('medium');
+    expect(screen.getByRole('option', { name: '中' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：中');
+  });
+
+  it('picking a level and then another before the server answers sends only what is still wanted', async () => {
+    await mountReady();
+    const socket = latest();
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    chooseConnection(/Local/);
+    await flush(50);
+    const pending: Array<{ ws: FakeWebSocket; frame: Frame }> = [];
+    FakeWebSocket.runtimeHandler = (ws, frame) => { pending.push({ ws, frame }); };
+    const efforts = () => socket.sent.filter((f) => f.type === 'session.set_runtime' && !f.read_only).map((f) => f.reasoning_effort);
+    const before = efforts().length;
+
+    // 中 → 高 → 中 → 高 while 高 is out: nothing more needs sending once it is answered.
+    fireEvent.click(screen.getByRole('button', { name: '思考' }));
+    fireEvent.click(screen.getByRole('option', { name: '高' }));
+    await flush(10);
+    fireEvent.click(screen.getByRole('option', { name: '中' }));
+    fireEvent.click(screen.getByRole('option', { name: '高' }));
+    await flush(10);
+    act(() => {
+      const { ws, frame } = pending[0];
+      ws.reasoningEffort = frame.reasoning_effort;
+      ws.emit({ type: 'session.runtime_updated', request_id: frame.request_id, provider_id: ws.providerId, model: ws.model, reasoning_effort: frame.reasoning_effort, effective: 'immediate' });
+    });
+    await flush(20);
+    expect(efforts().slice(before)).toEqual(['high']);
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：高');
+  });
+
   it('item 2: mid-reply disables other providers in picker, handles racing provider_busy, and keeps accurate next_turn notice across double switch', async () => {
     await mountReady();
     await openHistory('conv-a');

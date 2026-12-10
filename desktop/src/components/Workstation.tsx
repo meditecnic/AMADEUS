@@ -467,6 +467,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [confirmedRuntime, setConfirmedRuntime] = useState<(SessionRuntime & { scope: string }) | null>(null);
   const confirmedRuntimeRef = useRef(confirmedRuntime);
   const runtimeRequestSeqRef = useRef(0);
+  // A thinking level picked and not yet confirmed (changeThinking): shown at once, sent once the one before is answered.
+  type ThinkingWant = { value: string; providerId: string; model: string };
+  const thinkingWantRef = useRef<ThinkingWant | null>(null);
+  const thinkingBusyRef = useRef(false);
+  const [thinkingWant, setThinkingWant] = useState<ThinkingWant | null>(null);
   const setRuntimeRef = useRef<((patch: SetRuntimeRequest) => Promise<SetRuntimeResult>) | undefined>(undefined);
   const pinOpsRef = useRef<Map<string, { chain: Promise<void>; committed: boolean; seq: number }>>(new Map());
   const [audioError, setAudioError] = useState<string | null>(null);
@@ -2030,19 +2035,23 @@ export const Workstation: React.FC<WorkstationProps> = ({
     return updated;
   };
 
+  /** Applies a runtime change; answers with the server's result, or null when nothing was sent or it no longer applies.
+   *  `queued`: a thinking level picked while an earlier one was still out (changeThinking), sent even if it equals the
+   *  level this render last saw confirmed, since a newer confirmation may not have rendered yet. */
   const applyRuntimeChange = async (
     kind: 'provider' | 'model' | 'thinking',
     target: { providerId?: string; model?: string; reasoningEffort?: string | null },
-  ) => {
-    if (relocating || conversationBusy || !setRuntime) return;
+    queued = false,
+  ): Promise<SetRuntimeResult | null> => {
+    if (relocating || conversationBusy || !setRuntime) return null;
     const originConversationId = activeConversationIdRef.current;
     const originConversationEpoch = conversationEpochRef.current;
     const originWorldline = worldline;
     const originProviderId = activeProviderId;
     const originModelId = activeModelId;
-    if (kind === 'provider' && (!target.providerId || target.providerId === originProviderId)) return;
-    if (kind === 'model' && (!target.model || target.model === originModelId)) return;
-    if (kind === 'thinking' && (target.reasoningEffort === undefined || target.reasoningEffort === reasoningEffort)) return;
+    if (kind === 'provider' && (!target.providerId || target.providerId === originProviderId)) return null;
+    if (kind === 'model' && (!target.model || target.model === originModelId)) return null;
+    if (kind === 'thinking' && (target.reasoningEffort === undefined || (!queued && target.reasoningEffort === reasoningEffort))) return null;
 
     const providerName = (id: string) => providersRef.current.find((row) => row.id === id)?.display_name || id;
     const modelName = (providerId: string, modelId: string) => {
@@ -2112,7 +2121,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       reasoningEffort: target.reasoningEffort !== undefined
         ? target.reasoningEffort : readStoredThinking(target.providerId ?? originProviderId, expectedModel),
     });
-    if (!workstationMountedRef.current || !sameScope()) return;
+    if (!workstationMountedRef.current || !sameScope()) return null;
 
     if (result.ok) {
       commitRuntime(result, originWorldline, activeConversationIdRef.current);
@@ -2120,7 +2129,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         writeStoredThinking(result.providerId, result.model, result.reasoningEffort);
       }
     }
-    if (runtimeRequestSeqRef.current !== reqSeq) return;
+    if (runtimeRequestSeqRef.current !== reqSeq) return result;
     if (result.ok) {
       clearConversationEntryErrors?.();
       setModelApplyError(null);
@@ -2128,7 +2137,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
     } else {
       surfaceRuntimeError(result.code, result.message);
     }
+    return result;
   };
+  const applyRuntimeChangeRef = useRef(applyRuntimeChange);
+  applyRuntimeChangeRef.current = applyRuntimeChange;
 
   const changeProvider = (providerId: string, model?: string) => {
     void applyRuntimeChange('provider', model ? { providerId, model } : { providerId });
@@ -2138,8 +2150,32 @@ export const Workstation: React.FC<WorkstationProps> = ({
     void applyRuntimeChange('model', { model: modelId });
   };
 
+  // The last thinking level picked wins (Sol on #178): a level picked while an earlier one is still waiting for the
+  // server is kept, shown at once, and sent as soon as the earlier one is answered, even when it is the level you
+  // started from. A pick for a model that is no longer in use is dropped.
   const changeThinking = (value: string) => {
-    void applyRuntimeChange('thinking', { reasoningEffort: value });
+    const want = { value, providerId: activeProviderIdRef.current, model: activeModelIdRef.current };
+    thinkingWantRef.current = want;
+    setThinkingWant(want);
+    if (thinkingBusyRef.current) return;
+    thinkingBusyRef.current = true;
+    void (async () => {
+      try {
+        let first = true;
+        for (;;) {
+          const want = thinkingWantRef.current;
+          if (!want || want.providerId !== activeProviderIdRef.current || want.model !== activeModelIdRef.current) break;
+          const result = await applyRuntimeChangeRef.current('thinking', { reasoningEffort: want.value }, !first);
+          first = false;
+          // Nothing newer was picked while it was out (or it failed, or no longer applies): done.
+          if (!result?.ok || thinkingWantRef.current?.value === want.value) break;
+        }
+      } finally {
+        thinkingBusyRef.current = false;
+        thinkingWantRef.current = null;
+        if (workstationMountedRef.current) setThinkingWant(null);
+      }
+    })();
   };
 
   /** Put a connection into the chat selector and select it for the draft, as creation used to do unconditionally. */
@@ -3584,7 +3620,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
                 providersLoaded={providerListLoaded}
                 onRetryProviders={() => { void loadProviders().catch(() => undefined); }}
                 discoveryStatus={modelsDiscoveryStatus}
-                thinkingValue={reasoningEffort}
+                thinkingValue={thinkingWant && thinkingWant.providerId === activeProviderId && thinkingWant.model === activeModelId
+                  ? thinkingWant.value : reasoningEffort}
                 thinkingConfirmed={Boolean(liveRuntime)}
                 alert={modelAlert}
                 onProviderChange={changeProvider}
