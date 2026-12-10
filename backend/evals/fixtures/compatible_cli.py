@@ -1,0 +1,55 @@
+"""Run the ordinary comparison CLI with an in-memory SSE server and fictional credentials."""
+
+import json
+import os
+from pathlib import Path
+import sys
+
+import httpx
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from run_v02 import main  # noqa: E402
+
+TOKEN = "fictional-only-no-network"
+HIDDEN = "invisible-test-marker"
+
+
+def replay(scenario, argv):
+    generic = "--provider" in argv and argv[argv.index("--provider") + 1] == "compatible"
+    os.environ["ORDINARY_API_KEY" if generic else "META_API_KEY"] = TOKEN
+
+    def respond(request):
+        assert str(request.url) == ("https://ordinary.example/v1" if generic else "https://api.meta.ai/v1") + "/chat/completions"
+        assert request.headers["Authorization"] == "Bearer " + TOKEN
+        assert request.method == "POST"
+        body = json.loads(request.content)
+        assert body["stream"] and body["stream_options"]["include_usage"]
+        assert "thinking" not in body and HIDDEN not in str(body)
+        if generic:
+            assert "reasoning_effort" not in body
+        else:
+            assert body["reasoning_effort"] == "high"
+        if scenario == "must-not-send":
+            raise AssertionError("unexpected request")
+        if scenario == "redirect":
+            return httpx.Response(302, headers={"location": "https://elsewhere.invalid"})
+        usage = {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5,
+                 "completion_tokens_details": {"reasoning_tokens": 2, "audio_tokens": 0},
+                 "prompt_tokens_details": {"cached_tokens": 1}, "example_ratio": 0.5,
+                 "irrelevant": TOKEN, "flag": True, TOKEN: 1}
+        if scenario == "wrong-total":
+            usage["total_tokens"] = 6
+        if scenario == "wrong-reasoning":
+            usage["completion_tokens_details"]["reasoning_tokens"] = 4
+        packets = [{"choices": [{"delta": {"reasoning_content": HIDDEN}}]},
+                   {"choices": [{"delta": {"content": "そうね。"}, "finish_reason": "stop"}]}]
+        if scenario != "missing":
+            packets.append({"usage": usage})
+        return httpx.Response(200, text="".join("data: " + json.dumps(p) + "\n" for p in packets)
+                              + "data: [DONE]\n")
+
+    return main(argv, compatible_transport=httpx.MockTransport(respond))
+
+
+if __name__ == "__main__":
+    raise SystemExit(replay(sys.argv[1], sys.argv[2:]))

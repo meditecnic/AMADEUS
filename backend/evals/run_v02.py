@@ -316,7 +316,7 @@ async def dual(
                            **result)
 
 
-async def run(args, data, out, key, revision, prior):
+async def run(args, data, out, key, revision, prior, *, compatible_transport=None):
     profile = getattr(args, "profile", None)
     guard = NetworkGuard(profile.host) if profile else NetworkGuard()
     guard.install()
@@ -327,7 +327,8 @@ async def run(args, data, out, key, revision, prior):
     network = None
     if key:
         if profile:
-            network = compatible.Compatible(key, guard, profile, args.cap_cny, out / "usage.jsonl", args.suite)
+            network = compatible.Compatible(key, guard, profile, args.cap_cny, out / "usage.jsonl",
+                                            args.suite, transport=compatible_transport)
         else:
             network = DeepSeek(key, guard, price, args.cap_cny, args.allow_peak, out / "usage.jsonl", args.suite)
     complete = network.complete if network else None
@@ -383,7 +384,8 @@ async def run(args, data, out, key, revision, prior):
     return 1 if stop or guard.blocked or any(row["status"] in {"fail", "error"} for row in rows) else 0
 
 
-def main(argv=None):
+def main(argv=None, *, compatible_transport=None):
+    """CLI entry point. Embedders may supply an HTTPX transport for isolated compatible-panel replay."""
     parser = argparse.ArgumentParser(description=__doc__)
     compatible.add_options(parser)
     parser.add_argument("--mode", choices=("offline", "live"), default="offline")
@@ -490,7 +492,7 @@ def main(argv=None):
         env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
         # Initialize the loop before installing the socket guard (Windows uses a loopback self-pipe).
         with patch.dict(os.environ, env, clear=True), asyncio.Runner() as runner:
-            status = runner.run(run(args, data, out, key, revision, prior))
+            status = runner.run(run(args, data, out, key, revision, prior, compatible_transport=compatible_transport))
     return status
 
 

@@ -132,7 +132,8 @@ def numeric_usage(value, secret):
 class Compatible(DeepSeek):
     """Reuse the guarded thread and fsynced reservation mechanism, not DeepSeek billing."""
 
-    def __init__(self, key, guard, profile, cap, ledger, suite):
+    def __init__(self, key, guard, profile, cap, ledger, suite, *, transport=None):
+        self.transport = transport
         self.profile = profile
         price = {"currency": "USD", "input": profile.input_rate, "output": profile.output_rate}
         super().__init__(key, guard, price, cap, False, ledger, suite)
@@ -151,7 +152,7 @@ class Compatible(DeepSeek):
         self.record_call("reserved")
         started = time.perf_counter()
         try:
-            with httpx.Client(trust_env=False, follow_redirects=False, timeout=90) as client:
+            with httpx.Client(transport=self.transport, trust_env=False, follow_redirects=False, timeout=90) as client:
                 with client.stream("POST", p.endpoint, json=payload,
                                    headers={"Authorization": "Bearer " + self._key}) as response:
                     response.raise_for_status()
