@@ -440,6 +440,14 @@ def main(argv=None, *, compatible_transport=None):
     if live and not key:
         parser.error(f"{key_env} is required in the process environment")
     original_local = os.environ.get("LOCALAPPDATA")
+    if live and profile:
+        raw_host = (args.ops_root or Path.cwd()) / "_local-artifacts" / "530-eval" / profile.host
+        try:
+            # Inspect unresolved components, including the lock, before path_guard resolves them.
+            compatible.reject_linked_path(raw_host.absolute() / ".usage.lock")
+            compatible.reject_linked_path(args.output.absolute())
+        except (ValueError, OSError):
+            parser.error("无法核实累计用量：账本路径不能包含符号链接或目录联接")
     out = path_guard(args.output) if args.output else None
     if out and out.is_relative_to(BACKEND.parent):
         parser.error("--output must be outside the product checkout")

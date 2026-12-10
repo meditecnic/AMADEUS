@@ -1067,6 +1067,33 @@ class CompatiblePanel(unittest.TestCase):
                     self.assertFalse(retry_out.exists())
                 receipt.write_text('{"currency":"CNY","actual_charge_cny":"0"}')
 
+    def test_cli_rejects_linked_run_directory(self):
+        target = self.temp / "outside"
+        target.mkdir()
+        self.root.mkdir(parents=True)
+        try:
+            (self.root / "linked").symlink_to(target, target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(f"symlinks unavailable: {exc}")
+        result, out = self.invoke("must-not-send")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("无法核实累计用量", result.stderr)
+        self.assertFalse(out.exists())
+
+    @unittest.skipUnless(os.name == "nt", "native Windows junction")
+    def test_cli_rejects_windows_junction(self):
+        target = self.temp / "outside"
+        target.mkdir()
+        self.root.mkdir(parents=True)
+        link = self.root / "linked"
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                       check=True, capture_output=True)
+        self.addCleanup(link.rmdir)
+        result, out = self.invoke("must-not-send")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("无法核实累计用量", result.stderr)
+        self.assertFalse(out.exists())
+
     def test_cli_cap_stops_before_http(self):
         result, out = self.invoke("must-not-send", cap=".00000001")
         self.assertEqual(result.returncode, 1, result.stderr)

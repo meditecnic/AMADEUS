@@ -3,6 +3,9 @@
 from dataclasses import dataclass
 from decimal import Decimal
 import math
+import os
+from pathlib import Path
+import stat
 import re
 import time
 from urllib.parse import urlsplit
@@ -190,22 +193,49 @@ class Compatible(DeepSeek):
         return {**super().report(), "allowed_hosts": [self.profile.host], "cost_basis": "list_price"}
 
 
-def prior_usage(root):
-    """One host cap for all panels, models and process restarts; fail closed on unreadable files."""
-    from budget import ledger_total
+def linked(path):
+    if path.is_symlink():
+        return True
+    if os.name != "nt":
+        return False
+    try:
+        attrs = path.lstat().st_file_attributes
+    except FileNotFoundError:
+        return False
+    # Junctions and other reparse points are not ordinary billing evidence.
+    return bool(attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def reject_linked_path(path):
+    if any(linked(part) for part in (path, *path.parents)):
+        raise ValueError("linked paths are not permitted in billing evidence")
+
+
+def ledger_directories(root):
+    """Reject links in both groups, before descending into any child."""
+    reject_linked_path(root)
 
     def unreadable(exc):
         raise exc
 
+    for dirname, dirs, files in os.walk(root, onerror=unreadable, followlinks=False):
+        directory = Path(dirname)
+        if any(linked(directory / name) for group in (dirs, files) for name in group):
+            raise ValueError("linked entries are not permitted in billing evidence")
+        yield directory, files
+
+
+def prior_usage(root):
+    """One host cap for all panels, models and process restarts; fail closed on unreadable files."""
+    from budget import ledger_total
+
     suites = ("all", "baseline", "dual")
     total = dict.fromkeys(suites, Decimal(0))
-    for directory, dirs, files in root.walk(on_error=unreadable):
-        if any((directory / d).is_symlink() for d in dirs):
-            raise ValueError("linked ledger directories are not permitted")
+    for directory, files in ledger_directories(root):
         if "usage.jsonl" not in files:
             continue
         path = directory / "usage.jsonl"
-        if path.is_symlink() or not path.resolve().is_relative_to(root):
+        if linked(path) or not path.resolve().is_relative_to(root):
             raise ValueError("invalid ledger path")
         suite, amount = ledger_total(path, suites, allow_rejected=True)
         if suite not in total:
@@ -219,14 +249,11 @@ def check_billing(root, *, promo):
     import json
     from budget import amount
 
-    def unreadable(exc):
-        raise exc
-
-    for directory, _, files in root.walk(on_error=unreadable):
+    for directory, files in ledger_directories(root):
         if "usage.jsonl" not in files:
             continue
         receipt = directory / "billing.json"
-        if receipt.is_symlink() or not receipt.resolve().is_relative_to(root):
+        if linked(receipt) or not receipt.resolve().is_relative_to(root):
             raise ValueError("invalid billing receipt")
         with receipt.open(encoding="utf-8") as stream:
             row = json.load(stream)
