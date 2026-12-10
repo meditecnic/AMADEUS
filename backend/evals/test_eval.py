@@ -305,6 +305,37 @@ class LiveStart(unittest.TestCase):
         self.assertTrue(has_dual_window(datetime(2026, 12, 7, 22, 30, tzinfo=timezone.utc)))
         self.assertFalse(has_dual_window(datetime(2026, 12, 7, 22, 31, tzinfo=timezone.utc)))
 
+    def test_523_cases_filter_validation_and_pilot_samples(self):
+        off_peak = datetime(2026, 12, 7, 22, 0, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "pilot"
+            # --cases rejected outside --suite dual
+            with redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as stopped:
+                main(["--suite", "baseline", "--cases", "D02"])
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertIn("--suite dual", stderr.getvalue())
+
+            # Unknown case ID rejected before creating output dir
+            with redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as stopped:
+                main(["--suite", "dual", "--cases", "D02,D99", "--output", str(output)])
+            self.assertEqual(stopped.exception.code, 2)
+            self.assertIn("D99", stderr.getvalue())
+            self.assertFalse(output.exists())
+
+            # Full live dual without --cases still rejects --samples 1
+            with patch("run_v02.utc_now", return_value=off_peak), patch.dict(os.environ, {"DEEPSEEK_API_KEY": ""}):
+                with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stopped:
+                    main(["--mode", "live", "--suite", "dual", "--tracks", "single",
+                          "--samples", "1", "--cap-cny", "0.3", "--output", str(output)])
+                self.assertEqual(stopped.exception.code, 2)
+
+                # Pilot live dual WITH --cases accepts --samples 1 (reaches API key check, not samples error)
+                with redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as stopped:
+                    main(["--mode", "live", "--suite", "dual", "--tracks", "single",
+                          "--cases", "D02,D06", "--samples", "1", "--cap-cny", "0.3", "--output", str(output)])
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertIn("DEEPSEEK_API_KEY", stderr.getvalue())
+
 
 class BlindReview(unittest.TestCase):
     def setUp(self):

@@ -277,10 +277,11 @@ async def baseline(runtime, data, record, complete):
                review=review_fields)
 
 
-async def dual(runtime, data, record, complete, samples, selected_tracks=("single", "two_step")):
+async def dual(runtime, data, record, complete, samples, selected_tracks=("single", "two_step"), selected_cases=None):
     tracks = tuple(selected_tracks)
+    cases = [case for case in data["dual"] if case["id"] in selected_cases] if selected_cases else data["dual"]
     for sample in range(samples):
-        for index, case in enumerate(data["dual"]):
+        for index, case in enumerate(cases):
             identities = product.IDENTITIES[::1 if (sample + index) % 2 == 0 else -1]
             for identity in identities:
                 compiled_messages = await product.messages_for(
@@ -335,7 +336,7 @@ async def run(args, data, out, key, revision, prior):
             await baseline(runtime, data, record, complete)
         if args.suite in {"all", "dual"}:
             selected_tracks = ("single",) if args.tracks == "single" else ("single", "two_step")
-            await dual(runtime, data, record, complete, args.samples, selected_tracks)
+            await dual(runtime, data, record, complete, args.samples, selected_tracks, args.selected_cases)
     except StopRun as exc:
         stop = str(exc)
     finally:
@@ -348,6 +349,8 @@ async def run(args, data, out, key, revision, prior):
         "blocked_network": guard.blocked,
         "dual": performance(rows, live=bool(network)),
     }
+    if args.selected_cases:
+        summary["selected_cases"] = list(args.selected_cases)
     if prior is not None:
         summary["network"]["prior_cny"] = {suite: str(amount) for suite, amount in prior.items()}
     if out:
@@ -373,20 +376,30 @@ def main(argv=None):
     parser.add_argument("--samples", type=int)
     parser.add_argument("--tracks", choices=("both", "single"), default="both",
                         help="双轨套件运行方案：both（单流+两步）或 single（仅单流复跑）")
+    parser.add_argument("--cases", help="仅用于 --suite dual：逗号分隔的题号清单（如 D02,D06,D08），用于针对性小样")
     parser.add_argument("--allow-peak", action="store_true", help="仅真模型基线允许显式开启峰价")
     args = parser.parse_args(argv)
     live = args.mode == "live"
+    args.selected_cases = None
+    if args.cases is not None:
+        if args.suite != "dual":
+            parser.error("--cases 仅允许搭配 --suite dual 使用")
+        parsed_cases = [item.strip() for item in args.cases.split(",")]
+        if not parsed_cases or any(not item for item in parsed_cases):
+            parser.error("--cases 不能为空或包含空题号")
+        args.selected_cases = tuple(dict.fromkeys(parsed_cases))
     if args.samples is None:
-        args.samples = 3 if live else 1
-    if args.samples < (3 if live else 1):
-        parser.error("live dual requires at least three samples per case, track and identity")
+        args.samples = 1 if args.selected_cases else (3 if live else 1)
+    min_samples = 1 if args.selected_cases else (3 if live else 1)
+    if args.samples < min_samples or (live and args.selected_cases and args.samples > 3):
+        parser.error("live dual requires at least three samples per case, track and identity (or 1-3 with --cases)")
     if live:
         if (args.suite not in budget.CAPS or args.output is None or args.cap_cny is None
                 or not args.cap_cny.is_finite() or not 0 < args.cap_cny <= budget.CAPS[args.suite]):
             parser.error("live requires --suite baseline|dual, --output and a cap within the dispatch limit")
         if args.suite == "dual" and (args.allow_peak or not has_dual_window(utc_now())):
             parser.error("双轨实跑只允许谷价启动，距下个峰窗须至少 2.5 小时，且不接受 --allow-peak")
-        if args.suite == "dual" and args.samples != 3:
+        if args.suite == "dual" and not args.selected_cases and args.samples != 3:
             parser.error("双轨实跑使用固定的三次重复面板")
     elif args.cap_cny is not None or args.allow_peak or args.ops_root is not None:
         parser.error("budget and peak options are live-only")
@@ -398,6 +411,11 @@ def main(argv=None):
     if out and out.is_relative_to(BACKEND.parent):
         parser.error("--output must be outside the product checkout")
     data = load()
+    if args.selected_cases:
+        known = {case["id"] for case in data["dual"]}
+        unknown = [case_id for case_id in args.selected_cases if case_id not in known]
+        if unknown:
+            parser.error(f"--cases 包含未知题号: {', '.join(unknown)}")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=BACKEND, text=True).strip()
     with ExitStack() as stack:
         prior = None
