@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Workstation } from './Workstation';
 import type { SetRuntimeResult } from '../hooks/useAmadeusWS';
-import { chooseConnection } from '../test/modelDeck';
+import { chooseConnection, deckConnections } from '../test/modelDeck';
 
 /* Failure modes guarded here (slice 3):
  * 1. A newly created connection whose first chat-check fails must stay out of the chat selector
@@ -154,17 +154,20 @@ async function createConnection() {
   });
 }
 
+/** The connections on the model deck's rail that are in use or can be switched to, the one in use first (by name). */
 function providerOptions() {
   fireEvent.click(screen.getByRole('button', { name: '模型' }));
-  const current = document.querySelector('.ws2-picker-group')?.textContent?.trim() || '';
-  const others = Array.from(document.querySelectorAll('.ws2-deck-tile:not(.is-current):not(.needs-key)')).map((el) => el.getAttribute('aria-label') || '');
+  const tiles = deckConnections();
+  const current = tiles.filter((tile) => tile.note === '正在使用').map((tile) => tile.name);
+  const others = tiles.filter((tile) => !tile.note).map((tile) => tile.name);
   fireEvent.keyDown(screen.getByRole('listbox', { name: '模型' }), { key: 'Escape' });
-  return [current, ...others].filter(Boolean);
+  return [...current, ...others];
 }
 
+/** The connection in use, as the model deck's rail says. */
 function activeProviderLabel() {
   fireEvent.click(screen.getByRole('button', { name: '模型' }));
-  const current = document.querySelector('.ws2-picker-group')?.textContent?.trim() || '';
+  const current = deckConnections().find((tile) => tile.note === '正在使用')?.name ?? '';
   fireEvent.keyDown(screen.getByRole('listbox', { name: '模型' }), { key: 'Escape' });
   return current;
 }
@@ -293,11 +296,11 @@ describe('[427] one notice slot over the composer', () => {
 });
 
 describe('[427] rework: a missing key lands on its own connection, found by provider ID', () => {
-  async function chooseNeedsKey(index: number) {
+  /** A connection without its key on the deck's rail, by name (the nth, when two share one), then its way forward. */
+  async function chooseNeedsKey(name: string, nth = 0) {
     fireEvent.click(await screen.findByRole('button', { name: '模型' }));
-    // A tile without its key on the deck's rail, then its one way forward.
-    const needsKey = Array.from(document.querySelectorAll<HTMLButtonElement>('.ws2-deck-tile.needs-key'));
-    fireEvent.click(needsKey[index]);
+    const needsKey = deckConnections().filter((tile) => tile.name === name && tile.note === '缺密钥');
+    fireEvent.click(needsKey[nth].tile);
     fireEvent.click(screen.getByRole('button', { name: '填写密钥' }));
   }
 
@@ -310,7 +313,7 @@ describe('[427] rework: a missing key lands on its own connection, found by prov
     hoisted.useAmadeusWS.mockImplementation(() => wsState({ setRuntime }));
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
 
-    await chooseNeedsKey(0);
+    await chooseNeedsKey('OpenAI');
     // OpenAI is listed under 添加, not 已接入: its entry opens the connect window, focus on the key.
     const sheet = await screen.findByRole('dialog', { name: '接入 OpenAI' });
     await waitFor(() => expect(document.activeElement).toBe(within(sheet).getByLabelText('API 密钥')));
@@ -335,7 +338,7 @@ describe('[427] rework: a missing key lands on its own connection, found by prov
     hoisted.useAmadeusWS.mockImplementation(() => wsState({ setRuntime }));
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
 
-    await chooseNeedsKey(1);
+    await chooseNeedsKey('Relay', 1);
     await waitFor(() => expect(row('custom:b')?.querySelector('.main')).toHaveAttribute('aria-expanded', 'true'));
     expect(row('custom:a')?.querySelector('.main')).toHaveAttribute('aria-expanded', 'false');
     await waitFor(() => expect(document.activeElement).toBe(within(row('custom:b')!).getByRole('button', { name: '填写' })));
@@ -352,7 +355,7 @@ describe('[427] rework: a missing key lands on its own connection, found by prov
     try {
       twoRelaysWithOneName();
       render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-      await chooseNeedsKey(1);
+      await chooseNeedsKey('Relay', 1);
       await waitFor(() => expect(row('custom:b')?.querySelector('.main')).toHaveAttribute('aria-expanded', 'true'));
       // One attempt only: the focus lands on the committed, no longer inert detail, or not at all.
       expect(row('custom:b')?.querySelector('.ws2-fold')).not.toHaveAttribute('inert');
@@ -444,7 +447,11 @@ describe('Workstation connection admission and next-turn model', () => {
 
     expect(localStorage.getItem('amadeus_pc_provider')).not.toBe('custom:new');
     expect(hoisted.reconnect.mock.calls.length).toBe(reconnectsBefore);
-    expect(activeProviderLabel()).toContain('DeepSeek');
+    // Still the one connection, and its model: no rail to switch from on the model deck.
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('deepseek-v4-flash');
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    expect(deckConnections()).toEqual([]);
+    fireEvent.keyDown(screen.getByRole('listbox', { name: '模型' }), { key: 'Escape' });
     expect(providerOptions().some((name) => name.includes('New One'))).toBe(false);
     expect(providers.find((p) => p.id === 'custom:new')).toMatchObject({ selector_admission: 'pending' });
   });
@@ -490,7 +497,7 @@ describe('Workstation connection admission and next-turn model', () => {
     await act(async () => { params.onTurnStarted?.('conversation-one'); });
 
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    chooseConnection(/Local/);
+    chooseConnection(/Local/, 'l1');
 
     // A restart starts from these two keys; a mismatched pair is rejected by the backend.
     await waitFor(() => expect(localStorage.getItem('amadeus_pc_model')).toBe('l1'));
@@ -569,7 +576,7 @@ describe('Workstation connection admission and next-turn model', () => {
     await act(async () => { params.onTurnCompleted?.(); });
     await waitFor(() => expect(releaseList).not.toBeNull());
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    chooseConnection(/Local/);
+    chooseConnection(/Local/, 'l1');
     await waitFor(() => expect(localStorage.getItem('amadeus_pc_provider')).toBe('local'));
 
     await act(async () => { releaseList?.(); });
@@ -661,7 +668,7 @@ describe('PR #16 follow-ups (dispatch 61)', () => {
   }
   const chooseProvider = async (name: string) => {
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    chooseConnection(new RegExp(name));
+    chooseConnection(new RegExp(name), 'l1');
   };
 
   it('3b: a failed connection change says so in the apply-error slot, with display names, and can be dismissed', async () => {
@@ -698,7 +705,7 @@ describe('PR #16 follow-ups (dispatch 61)', () => {
     await act(async () => { params.onTurnStarted?.('conversation-one'); });
     runtimeResponse = () => runtimeFailure;
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    chooseConnection(/local/);
+    chooseConnection(/local/, 'l1');
     await screen.findByText('没能切换到 local，这段对话仍在使用 DeepSeek。请稍后再试。');
   });
 

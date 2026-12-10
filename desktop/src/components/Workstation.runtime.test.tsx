@@ -310,7 +310,7 @@ describe('Workstation provider runtime changes', () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     wsSpies.reconnect.mockClear();
     fireEvent.click(modelTrigger);
-    chooseConnection(/OpenAI-compatible/);
+    chooseConnection(/OpenAI-compatible/, 'local-model');
 
     await waitFor(() => {
       const calls = wsSpies.useAmadeusWS.mock.calls;
@@ -506,7 +506,7 @@ describe('Workstation provider runtime changes', () => {
     const modelTrigger = await waitFor(() => screen.getByRole('button', { name: '模型' }));
     await waitFor(() => expect(modelTrigger).toBeEnabled());
     fireEvent.click(modelTrigger);
-    chooseConnection(/OpenAI-compatible/);
+    chooseConnection(/OpenAI-compatible/, 'custom-model');
 
     await waitFor(() => expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('custom-model'));
     fireEvent.click(screen.getByRole('button', { name: '模型' }));

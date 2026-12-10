@@ -562,7 +562,7 @@ function selectModel(name: string) {
 
 function selectLocal() {
   fireEvent.click(screen.getByRole('button', { name: '模型' }));
-  chooseConnection(/Local/);
+  chooseConnection(/Local/, 'Local Default');
 }
 
 function expectModel(name: string) {
@@ -617,7 +617,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     // Switching provider triggers exactly 1 /models fetch (for new provider), 0 /api/providers, 0 reconnects.
     fetchLog = [];
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    chooseConnection(/Local/);
+    chooseConnection(/Local/, 'Local Default');
     await flush(50);
 
     expect(FakeWebSocket.instances).toHaveLength(socketCountBefore);
@@ -638,7 +638,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     await mountReady();
     const socket = latest();
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    chooseConnection(/Local/);
+    chooseConnection(/Local/, 'Local Default');
     await flush(50);
     expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：中');
 
@@ -682,7 +682,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     await mountReady();
     const socket = latest();
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    chooseConnection(/Local/);
+    chooseConnection(/Local/, 'Local Default');
     await flush(50);
     const pending: Array<{ ws: FakeWebSocket; frame: Frame }> = [];
     FakeWebSocket.runtimeHandler = (ws, frame) => { pending.push({ ws, frame }); };
@@ -704,6 +704,39 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     await flush(20);
     expect(efforts().slice(before)).toEqual(['high']);
     expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：高');
+  });
+
+  it('another connection\'s non-default model goes out as that pair, and the next line is sent on it (Sol on #178)', async () => {
+    await mountReady();
+    await openHistory('conv-a');
+    const socket = latest();
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    chooseConnection(/Local/, 'Local Default');
+    await flush(50);
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('Local Default');
+    const before = socket.sent.length;
+    const runtimeFrames = (frames: Frame[]) => frames.filter((f) => f.type === 'session.set_runtime' && !f.read_only);
+
+    // From Local to DeepSeek's Pro, which is not DeepSeek's default (Flash): one frame naming both.
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    chooseConnection(/DeepSeek/, 'DeepSeek Pro');
+    await flush(50);
+    expect(runtimeFrames(socket.sent.slice(before))).toEqual([
+      expect.objectContaining({ conversation_id: 'conv-a', provider_id: 'deepseek', model: 'deepseek-pro' }),
+    ]);
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Pro');
+
+    // The next line goes out with no other change in between, so on DeepSeek Pro.
+    const input = screen.getByLabelText('输入消息') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: '换个模型试试' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await flush(30);
+    const after = socket.sent.slice(before);
+    const send = after.findIndex((f) => f.type === 'chat.send');
+    expect(after[send]).toMatchObject({ type: 'chat.send', content: '换个模型试试' });
+    expect(runtimeFrames(after.slice(0, send)).at(-1)).toMatchObject({ provider_id: 'deepseek', model: 'deepseek-pro' });
+    expect(runtimeFrames(after.slice(send))).toHaveLength(0);
+    expect({ provider: socket.providerId, model: socket.model }).toEqual({ provider: 'deepseek', model: 'deepseek-pro' });
   });
 
   it('item 2: mid-reply disables other providers in picker, handles racing provider_busy, and keeps accurate next_turn notice across double switch', async () => {
@@ -772,7 +805,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
       }));
     };
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    chooseConnection(/Local/);
+    chooseConnection(/Local/, 'Local Default');
     await flush(50);
     expect(screen.getByRole('alert')).toHaveTextContent('当前正在回复，暂时不能切换服务商');
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Flash');
@@ -1244,10 +1277,10 @@ describe('[411] rework 1: runtime/connection alignment, worldline effort, pin se
 
     // Rapidly switch draft deepseek -> local (req1), then before ACK -> openai (req2).
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    chooseConnection(/Local/);
+    chooseConnection(/Local/, 'Local Default');
     await flush(10);
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    chooseConnection(/OpenAI/);
+    chooseConnection(/OpenAI/, 'GPT-5.6');
     await flush(10);
     expect(pending).toHaveLength(2);
 

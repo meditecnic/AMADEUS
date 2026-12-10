@@ -122,7 +122,7 @@ describe('ProviderControls', () => {
     expect(screen.queryByRole('button', { name: '模型供应商' })).toBeNull();
     // A ready connection is its own group; one without a key goes under「其他连接」and leads to its key.
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    chooseConnection('OpenAI-compatible');
+    chooseConnection('OpenAI-compatible', 'local-model');
     // One without its key keeps a quiet tile on the rail; looked at, it offers the way to its key.
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     fireEvent.click(within(screen.getByRole('group', { name: '连接' })).getByRole('button', { name: 'OpenAI' }));
@@ -321,7 +321,9 @@ describe('ProviderControls', () => {
     expect(screen.getByRole('button', { name: '思考' })).toHaveAttribute('aria-description', '回答前想多久：档位越高越仔细，也越慢。');
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     // The menu lists what can be called now; catalog bookkeeping never reaches it.
-    expect(within(screen.getByRole('listbox', { name: '模型' })).getAllByRole('option').map((option) => option.querySelector('.label')?.textContent)).toEqual(['DeepSeek V4 Flash']);
+    const listed = within(screen.getByRole('listbox', { name: '模型' }));
+    expect(listed.getAllByRole('option')).toHaveLength(1);
+    expect(listed.getByRole('option', { name: 'DeepSeek V4 Flash' })).toBeInTheDocument();
     expect(screen.queryByText(/人格未评估|兼容 ID|不可用/)).toBeNull();
   });
 
