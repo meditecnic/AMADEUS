@@ -262,9 +262,12 @@ test.describe('drafting', () => {
     await page.getByRole('button', { name: '弹出图纸 01' }).click();
     await expect(page.getByRole('complementary', { name: /^图纸 01：/ })).toBeVisible();
 
+    // In the window when it goes, you land on its slip's title in the log, not nowhere (Sol on #178).
+    await expect(page.getByRole('complementary', { name: /^图纸 01：/ }).getByRole('heading', { name: /^图纸 01：/ })).toBeFocused();
     await page.setViewportSize({ width: 1180, height: 820 });
     await expect(page.getByRole('complementary', { name: /^图纸/ })).toHaveCount(0);
     const slip = page.getByRole('region', { name: /^图纸 01：/ });
+    await expect(slip.getByRole('heading', { name: /^图纸 01：/ })).toBeFocused();
     await expect(slip.getByRole('button', { name: /^弹出/ })).toHaveCount(0);
     await slip.getByRole('button', { name: '展开图纸 01' }).click();
     await expect(slip.getByRole('button', { name: '收起图纸 01' })).toHaveAttribute('aria-expanded', 'true');

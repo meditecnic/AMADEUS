@@ -75,8 +75,24 @@ export function useSheetDesk({ sheets, regions, replyStoppable, blocked }: {
   }, [deskId, close]);
 
   // The sheet left the conversation (another conversation, a rollback), or the window narrowed: it goes at once.
+  // Narrowed while you were in it, you are put on its slip's title in the log, where it now opens in place (its 弹出 key
+  // is gone at this width), rather than nowhere.
   useEffect(() => {
-    if (deskId && (!sheet || !canPin)) { window.clearTimeout(closeTimer.current); closeTimer.current = undefined; setClosing(false); setDeskId(null); }
+    if (!deskId || (sheet && canPin)) return;
+    const id = deskId;
+    const wasIn = Boolean(document.activeElement?.closest?.('[data-desk]'));
+    window.clearTimeout(closeTimer.current);
+    closeTimer.current = undefined;
+    setClosing(false);
+    setDeskId(null);
+    if (!wasIn || !sheet) return;
+    window.requestAnimationFrame(() => {
+      // Unless you have moved on meanwhile: the window may not have gone yet, or the focus already fell to the page.
+      const at = document.activeElement;
+      if (at && at !== document.body && !at.closest('[data-desk]')) return;
+      const slip = document.querySelector<HTMLElement>(`.ws2-transcript [data-sheet-id="${CSS.escape(id)}"]`);
+      slip?.querySelector<HTMLElement>('h3')?.focus({ preventScroll: false });
+    });
   }, [deskId, sheet, canPin]);
 
   useEffect(() => {
