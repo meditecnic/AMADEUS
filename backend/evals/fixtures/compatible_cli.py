@@ -45,6 +45,21 @@ def replay(scenario, argv):
             usage["total_tokens"] = 6
         if scenario == "wrong-reasoning":
             usage["completion_tokens_details"]["reasoning_tokens"] = 4
+        if scenario == "meta-sse-quirks":
+            lines = [
+                'data:{"choices":[{"delta":null,"finish_reason":null}]}',
+                'data: {"choices":[{"delta":{"reasoning_content":"' + HIDDEN + '","content":null}}]}',
+                'data: {"choices":[{"delta":{"content":[{"type":"text","text":"そうね。"}]}}]}',
+                'data: {"choices":[{"delta":null,"finish_reason":"stop"}],"usage":' + json.dumps(usage) + "}",
+                "data:[DONE]",
+            ]
+            return httpx.Response(200, text="\n".join(lines) + "\n")
+        if scenario == "sse-error":
+            lines = [
+                'data: {"error":{"code":"upstream_error","message":"' + TOKEN + '"}}',
+                "data: [DONE]",
+            ]
+            return httpx.Response(200, text="\n".join(lines) + "\n")
         packets = [{"choices": [{"delta": {"reasoning_content": HIDDEN}}]},
                    {"choices": [{"delta": {"content": "そうね。"}, "finish_reason": "stop"}]}]
         if scenario != "missing":

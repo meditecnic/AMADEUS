@@ -1094,6 +1094,26 @@ class CompatiblePanel(unittest.TestCase):
         self.assertEqual(limited.returncode, 2, limited.stderr)
         self.assertIn("累计预算已用尽", limited.stderr)
 
+    def test_cli_handles_sse_null_delta_compact_data_and_stream_error(self):
+        ok_res, ok_out = self.invoke("meta-sse-quirks", "sse-quirks")
+        self.assertEqual(ok_res.returncode, 0, ok_res.stderr)
+        self.assertEqual(read(ok_out / "summary.json")["network"]["requests_priced"], 2)
+        for path in ok_out.rglob("*"):
+            if path.is_file():
+                content = path.read_text(encoding="utf-8")
+                self.assertNotIn("invisible-test-marker", content)
+                self.assertNotIn("fictional-only-no-network", content)
+        (ok_out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
+
+        err_res, err_out = self.invoke("sse-error", "sse-error")
+        self.assertEqual(err_res.returncode, 1, err_res.stderr)
+        summary = read(err_out / "summary.json")
+        self.assertIn("stream error (upstream_error)", summary["stop_reason"])
+        events = [json.loads(line) for line in (err_out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([x["state"] for x in events], ["reserved", "failed"])
+        self.assertNotIn("fictional-only-no-network", (err_out / "summary.json").read_text(encoding="utf-8"))
+        self.assertNotIn("fictional-only-no-network", err_res.stderr)
+
     def test_cli_rejects_linked_run_directory(self):
         target = self.temp / "outside"
         target.mkdir()

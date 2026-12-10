@@ -142,14 +142,36 @@ class DeepSeek:
 def read_stream(lines, visible, started):
     text, ttft, usage, finish = "", None, None, None
     for line in lines:
-        if line == "data: [DONE]":
-            return text, ttft, usage, finish
-        if not line.startswith("data: "):
+        if not line.startswith("data:"):
             continue
-        packet = json.loads(line[6:])
+        payload = line[5:].lstrip(" ")
+        if payload == "[DONE]":
+            return text, ttft, usage, finish
+        if not payload:
+            continue
+        packet = json.loads(payload)
+        if not isinstance(packet, dict):
+            raise ValueError("unexpected SSE packet type")
+        if packet.get("error"):
+            err = packet["error"]
+            code = err.get("code") or err.get("type") if isinstance(err, dict) else None
+            raise ValueError(f"stream error ({code})" if code else "stream error")
         usage = packet.get("usage") or usage
         for choice in packet.get("choices") or []:
-            text += choice.get("delta", {}).get("content") or ""
+            if not isinstance(choice, dict):
+                continue
+            delta = choice.get("delta") or {}
+            if not isinstance(delta, dict):
+                raise TypeError("unexpected delta type")
+            content = delta.get("content")
+            if isinstance(content, list):
+                content = "".join(
+                    part.get("text", "") if isinstance(part, dict) else str(part)
+                    for part in content
+                )
+            elif content is not None and not isinstance(content, str):
+                raise TypeError("unexpected content type")
+            text += content or ""
             finish = choice.get("finish_reason") or finish
             if ttft is None and visible(text):
                 ttft = (time.perf_counter() - started) * 1000
