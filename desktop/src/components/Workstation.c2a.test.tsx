@@ -827,6 +827,75 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Pro');
   });
 
+  it('when a thinking change fails on its own, the level picked since still goes out (Sol on #178)', async () => {
+    await mountReady();
+    const socket = latest();
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    chooseConnection(/Local/, 'Local Default');
+    await flush(50);
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：中');
+
+    const pending: Array<{ ws: FakeWebSocket; frame: Frame }> = [];
+    FakeWebSocket.runtimeHandler = (ws, frame) => { pending.push({ ws, frame }); };
+    const confirm = (i: number) => act(() => {
+      const { ws, frame } = pending[i];
+      ws.reasoningEffort = frame.reasoning_effort ?? null;
+      ws.emit({
+        type: 'session.runtime_updated', request_id: frame.request_id,
+        provider_id: ws.providerId, model: ws.model, reasoning_effort: ws.reasoningEffort, effective: 'immediate',
+      });
+    });
+    const refuse = (i: number, code: string) => act(() => {
+      pending[i].ws.emit({ type: 'session.runtime_error', request_id: pending[i].frame.request_id, code, message: '无法更新会话设置。' });
+    });
+    const efforts = () => socket.sent.filter((f) => f.type === 'session.set_runtime' && !f.read_only).map((f) => f.reasoning_effort);
+    const pickThinking = (name: string) => {
+      if (!screen.queryByRole('listbox', { name: '思考' })) fireEvent.click(screen.getByRole('button', { name: '思考' }));
+      fireEvent.click(screen.getByRole('option', { name }));
+    };
+    let before = efforts().length;
+
+    // 中 → 高, then 低 before 高 is answered. 高 fails on its own: 低 goes out next, and only its answer is told.
+    pickThinking('高');
+    await flush(10);
+    pickThinking('低');
+    await flush(10);
+    expect(efforts().slice(before)).toEqual(['high']);
+    refuse(0, 'runtime_update_failed');
+    await flush(20);
+    expect(efforts().slice(before)).toEqual(['high', 'low']);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: '低' })).toHaveAttribute('aria-selected', 'true');
+    confirm(1);
+    await flush(20);
+    expect(socket.reasoningEffort).toBe('low');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
+
+    // 低 → 高 → 低 with 高 failing: 低 is already in effect, so nothing more is sent and nothing is wrong.
+    before = efforts().length;
+    pickThinking('高');
+    await flush(10);
+    pickThinking('低');
+    await flush(10);
+    refuse(2, 'invalid_request');
+    await flush(20);
+    expect(efforts().slice(before)).toEqual(['high']);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
+
+    // A failure about the model itself stops there: the newer pick is not sent, and the failure is said.
+    before = efforts().length;
+    pickThinking('高');
+    await flush(10);
+    pickThinking('中');
+    await flush(10);
+    refuse(3, 'model_unavailable');
+    await flush(20);
+    expect(efforts().slice(before)).toEqual(['high']);
+    expect(screen.getByRole('alert')).toHaveTextContent('没能切换思考档');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
+  });
+
   it('another connection\'s non-default model goes out as that pair, and the next line is sent on it (Sol on #178)', async () => {
     await mountReady();
     await openHistory('conv-a');

@@ -211,6 +211,9 @@ function buildProviderFallbackModels(provider: ProviderMetadata | undefined): Mo
 // Memory sessions opened in this run of the app. Kept outside the workstation, which is mounted afresh after a re-login.
 const memorySeenThisRun = new Set<string>();
 
+/** `session.runtime_error` codes that concern only the request that failed: a newer thinking level still goes out. */
+const THINKING_RETRY_CODES = new Set(['runtime_update_failed', 'invalid_request']);
+
 export const Workstation: React.FC<WorkstationProps> = ({
   worldline,
   onWorldlineChange,
@@ -2041,6 +2044,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
   /** Applies a runtime change; answers with the server's result, or null when nothing was sent or it no longer applies.
    *  `queued`: a thinking level picked while an earlier one was still out (changeThinking), sent even if it equals the
    *  level this render last saw confirmed, since a newer confirmation may not have rendered yet. */
+  /** After a thinking change failed: whether a newer level for the same model is still waiting and the failure was
+   *  about that one request (not the connection, the model or the conversation), so the newer level goes out next
+   *  instead of the failure being said (Sol on #178). */
+  const thinkingGoesOn = (code: string, sent: string | null | undefined) => {
+    const want = thinkingWantRef.current;
+    return THINKING_RETRY_CODES.has(code) && want !== null && want.value !== sent
+      && want.providerId === activeProviderIdRef.current && want.model === activeModelIdRef.current;
+  };
+
   const applyRuntimeChange = async (
     kind: 'provider' | 'model' | 'thinking',
     target: { providerId?: string; model?: string; reasoningEffort?: string | null },
@@ -2137,7 +2149,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       clearConversationEntryErrors?.();
       setModelApplyError(null);
       applyNextTurnNotice(result);
-    } else {
+    } else if (!(kind === 'thinking' && thinkingGoesOn(result.code, target.reasoningEffort))) {
       surfaceRuntimeError(result.code, result.message);
     }
     return result;
@@ -2176,15 +2188,19 @@ export const Workstation: React.FC<WorkstationProps> = ({
     thinkingBusyRef.current = true;
     void (async () => {
       try {
-        let first = true;
+        // Whether the last level sent was confirmed: the next one then goes out even if it is the level this render
+        // shows as confirmed, as the newer confirmation may not have rendered yet.
+        let afterConfirmed = false;
         for (;;) {
           while (switchesOutRef.current > 0) await switchesSettledRef.current;
           const want = thinkingWantRef.current;
           if (!want || want.providerId !== activeProviderIdRef.current || want.model !== activeModelIdRef.current) break;
-          const result = await applyRuntimeChangeRef.current('thinking', { reasoningEffort: want.value }, !first);
-          first = false;
-          // Nothing newer was picked while it was out (or it failed, or no longer applies): done.
-          if (!result?.ok || thinkingWantRef.current?.value === want.value) break;
+          const result = await applyRuntimeChangeRef.current('thinking', { reasoningEffort: want.value }, afterConfirmed);
+          // Not sent, or nothing newer picked while it was out: done. A failure stops here too, unless it was only
+          // about that request and a newer level is waiting.
+          if (!result || thinkingWantRef.current?.value === want.value) break;
+          if (!result.ok && !thinkingGoesOn(result.code, want.value)) break;
+          afterConfirmed = result.ok;
         }
       } finally {
         thinkingBusyRef.current = false;
