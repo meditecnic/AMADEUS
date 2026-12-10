@@ -5,7 +5,7 @@ Repo rules live in `AGENTS.md`. The canonical wire contract (WS frames, close co
 
 ## 1. Architecture Layers
 
-`Tauri Shell (Rust)` → launches loopback `FastAPI Backend (Python)` with per-launch `AMADEUS_LOCAL_API_TOKEN` + mandatory `AMADEUS_DATA_DIR` → `React Frontend (TS)` talks via `contracts/protocol.v1.json` (HTTP + `/ws/chat`, future `/ws/voice`) → `Local Storage` (`$AMADEUS_DATA_DIR`).
+`Tauri Shell (Rust)` → launches loopback `FastAPI Backend (Python)` with per-launch `AMADEUS_LOCAL_API_TOKEN` + mandatory `AMADEUS_DATA_DIR` → `React Frontend (TS)` talks via `contracts/protocol.v1.json` (HTTP + `/ws/chat`; `/ws/voice` is served and contracted but has no desktop client yet) → `Local Storage` (`$AMADEUS_DATA_DIR`).
 
 | Layer | Paths | Role |
 | --- | --- | --- |
@@ -60,7 +60,7 @@ Status reflects current `main` — never treat a v0.2 target as already enforced
 
 | # | Invariant | Current Status & Guard / v0.2 Stage |
 | --- | --- | --- |
-| R1 | **Wire contract first**: Never change WS frames, status enums, close codes, or frontend HTTP routes without updating `contracts/protocol.v1.json` first; frozen in Stages 0–1, Stage 2 additions land in a dedicated contract PR first. | Backend **Enforced** (`backend/tests/test_protocol_contract.py`); desktop `dev-mock` check **Gap → v0.2 Stage 0**. |
+| R1 | **Wire contract first**: Never change WS frames, status enums, close codes, or frontend HTTP routes without updating `contracts/protocol.v1.json` first; frozen in Stages 0–1, Stage 2 additions land in a dedicated contract PR first. | Backend **Enforced** (`backend/tests/test_protocol_contract.py`); desktop `dev-mock` **Enforced** (`desktop/src/dev-mock/contract.test.ts` validates every scenario against the contract). |
 | R2 | **Local transport, CSP, Tauri versions & write-only secrets**: Loopback-only backend; per-launch `AMADEUS_LOCAL_API_TOKEN` (except `GET`/`HEAD /api/asset-pack/*`) + Origin/Host guards; `tauri.conf.json` CSP permits dynamic `127.0.0.1:*` (never `:8000`); Tauri API/CLI/crate major.minor match; API keys write-only (Windows Credential Manager in frozen builds, never in responses/logs/diagnostics); SoVITS loopback-default. | **Enforced** (`backend/tests/test_local_api_token.py`, `test_packaged_local_token.py`, `test_http_origin_guard.py`, `test_local_transport_security.py`, `test_provider_credentials.py`, `test_log_privacy.py`, `desktop/src/localBackendCsp.test.ts`, `desktop/src/tauriVersions.test.ts`, `desktop/src-tauri/src/lib.rs` tests). |
 | R3 | **Explicit data root, startup recovery & relocation barrier**: `AMADEUS_DATA_DIR` required; single-instance lock precedes DB/WebView open; pre-upgrade backup gates migration (failure exits nonzero); corrupt DB / pending restore enters recovery-only 503 mode; relocation drains active work and locks until restart. | **Enforced** (`backend/tests/test_data_isolation_guard.py`, `test_data_startup.py`, `test_automatic_backups.py`, `test_data_location.py`, `desktop/src-tauri/src/instance.rs` tests). |
 | R4 | **Worldline/identity isolation, serialization & leases**: `sg` and `beta` use separate DB files; `okabe`/`self` memory & emotion stay isolated; per-conversation mutations serialize via `conversation_admission`; mid-stream memory delete must not swallow replies or leak heartbeats (`pr-101`); WS disconnect teardown releases lease under AnyIO cancellation (`pr-106`). | **Enforced** (`backend/tests/test_worldline_architecture.py`, `test_voice_ws_auth_and_leases.py`, `test_conversation_truncate.py`, `test_real_case_regressions.py`). |
