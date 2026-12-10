@@ -960,3 +960,142 @@ class SpeechPurityAndSurgicalRepair(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(res["speech_repair"]["applied"])
         self.assertAlmostEqual(res["cost_cny"], 0.006)
         self.assertIn("支架", res["speech"])
+
+
+class CompatiblePanel(unittest.TestCase):
+    def setUp(self):
+        from compatible import META, Profile
+        self.profile = Profile("meta", META, "muse-ember-1.1", "META_API_KEY",
+                               Decimal(".07"), Decimal(".35"), True)
+        self.temp = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+
+    def fake_http(self, handler):
+        constructor = httpx.Client
+
+        def build(**kwargs):
+            self.assertFalse(kwargs["trust_env"])
+            self.assertFalse(kwargs["follow_redirects"])
+            return constructor(transport=httpx.MockTransport(handler), **kwargs)
+
+        return patch("compatible.httpx.Client", side_effect=build)
+
+    def test_live_cli_fake_sse_and_blind_output(self):
+        from compatible import prior_usage
+        from persona_eval_v2 import USD_CNY
+        ops = self.temp / "ops"
+        (ops / "dispatch").mkdir(parents=True)
+        (ops / "dispatch" / "530-eval-openai-compatible-astra.md").touch()
+        root = ops / "_local-artifacts" / "530-eval" / self.profile.host
+        out = root / "trial"
+        token = "fictional-only-no-network"
+        visible = "そうね。"
+        packets = [{"choices": [{"delta": {"reasoning_content": "hidden-marker"}}]},
+                   {"choices": [{"delta": {"content": visible}, "finish_reason": "stop"}]},
+                   {"usage": {"prompt_tokens": 2, "completion_tokens": 3, "extra": token}}]
+
+        def handler(request):
+            self.assertEqual(str(request.url), self.profile.endpoint)
+            self.assertEqual(request.headers["Authorization"], f"Bearer {token}")
+            body = json.loads(request.content)
+            self.assertTrue(body["stream_options"]["include_usage"])
+            self.assertEqual(body["reasoning_effort"], "high")
+            self.assertNotIn("thinking", body)
+            self.assertNotIn("hidden-marker", str(body))
+            return httpx.Response(200, text="".join("data: " + json.dumps(x) + "\n" for x in packets)
+                                  + "data: [DONE]\n")
+
+        # Keep the process-wide socket audit hook out of the test runner; HTTP can only use MockTransport.
+        with (self.fake_http(handler), patch.dict(os.environ, {"META_API_KEY": token}),
+              patch.object(NetworkGuard, "install"), patch("run_v02.self_check"), patch("builtins.print")):
+            status = main(["--mode", "live", "--provider", "meta", "--suite", "dual", "--cases", "D02",
+                           "--ops-root", str(ops), "--output", str(out), "--cap-cny", "2"])
+        self.assertEqual(status, 0)
+        summary = read(out / "summary.json")
+        self.assertEqual(summary["network"]["requests_priced"], 2)
+        self.assertEqual(prior_usage(root)["dual"], 2 * (2 * Decimal(".07") + 3 * Decimal(".35")) * USD_CNY / 10**6)
+        self.assertIsNone(read(out / "billing.json")["actual_charge_cny"])
+        self.assertTrue(list((out / "review").glob("*.json")))
+        for path in out.rglob("*"):
+            if path.is_file():
+                content = path.read_text(encoding="utf-8")
+                self.assertNotIn(token, content)
+                self.assertNotIn("hidden-marker", content)
+                if path.parent.name == "review":
+                    self.assertNotIn(self.profile.model, content)
+
+    def test_missing_usage_and_redirect_stop_with_reservation_across_suites(self):
+        from compatible import Compatible, prior_usage
+        from persona_eval_v2 import StopRun
+        for status, name in ((200, "all"), (302, "baseline")):
+            ledger = self.temp / name / "usage.jsonl"
+            ledger.parent.mkdir()
+            net = Compatible("dummy", NetworkGuard(self.profile.host), self.profile, Decimal(2), ledger, name)
+            response = httpx.Response(status, headers={"Location": "https://elsewhere.invalid"},
+                                      text="data: [DONE]\n")
+            with self.fake_http(lambda _: response) as factory, self.assertRaises(StopRun):
+                net._complete([{"role": "user", "content": "Hello"}], 30, str.lstrip, "disabled", True, None)
+            self.assertGreater(net.pending, 0)
+            with self.assertRaises(StopRun):
+                net._complete([], 10, str.lstrip, "high", False, None)
+            self.assertEqual(factory.call_count, 1)
+            self.assertEqual(prior_usage(self.temp)[name], net.pending)
+
+    def test_cap_stops_before_http(self):
+        from compatible import Compatible
+        from persona_eval_v2 import StopRun
+        ledger = self.temp / "usage.jsonl"
+        net = Compatible("dummy", NetworkGuard(), self.profile, Decimal(".00000001"), ledger, "dual")
+        with patch("compatible.httpx.Client") as client, self.assertRaises(StopRun):
+            net._complete([], 64, str.lstrip, "high", False, None)
+        client.assert_not_called()
+        self.assertFalse(ledger.exists())
+
+    def test_protocol_and_fixed_scope(self):
+        from compatible import PANEL, panel, payload_for
+        msgs = [{"role": "assistant", "content": "はい。", "reasoning_content": "internal"}]
+        payload = payload_for(self.profile, msgs, 40, "disabled", True, None)
+        self.assertEqual(payload["reasoning_effort"], "minimal")
+        self.assertEqual(payload["response_format"], {"type": "json_object"})
+        self.assertEqual(payload["messages"], [{"role": "assistant", "content": "はい。"}])
+        data = load()
+        for key in PANEL:
+            data[key].append({"id": "future-unreviewed"})
+        subset = panel(data)
+        self.assertNotIn("outbound", subset)
+        for key, ids in PANEL.items():
+            self.assertEqual({c["id"] for c in subset[key]}, ids)
+
+    def test_guard_is_host_specific(self):
+        guard = NetworkGuard(self.profile.host)
+        guard.model_call(lambda: guard.audit("socket.getaddrinfo", (self.profile.host, 443)))
+        for host, port in (("api.deepseek.com", 443), (self.profile.host, 80)):
+            with self.assertRaises(PermissionError):
+                guard.model_call(lambda: guard.audit("socket.getaddrinfo", (host, port)))
+
+    def test_generic_profile_requires_prices_and_no_misdirected_credentials(self):
+        from argparse import ArgumentParser
+        from compatible import add_options, profile, payload_for
+        parser = ArgumentParser()
+        add_options(parser)
+        config = ["--provider", "compatible", "--base-url", "https://eval.example.org/v3",
+                  "--model", "sample", "--key-env", "EXAMPLE_API_KEY", "--input-usd", "1", "--output-usd", "2"]
+        generic = profile(parser.parse_args(config), parser.error)
+        self.assertEqual(generic.endpoint, "https://eval.example.org/v3/chat/completions")
+        self.assertNotIn("reasoning_effort", payload_for(generic, [], 10, "disabled", False, None))
+        with redirect_stderr(io.StringIO()):
+            for extra in (["--provider", "meta", "--base-url", "https://other.test"],
+                          ["--provider", "deepseek", "--model", "other"],
+                          ["--provider", "meta", "--input-usd", "0.001"], config[:-2]):
+                with self.assertRaises(SystemExit):
+                    profile(parser.parse_args(extra), parser.error)
+
+    def test_promo_receipt_requires_an_independent_bill_before_retry(self):
+        from compatible import check_billing
+        (self.temp / "usage.jsonl").touch()
+        receipt = self.temp / "billing.json"
+        for actual in (None, "-1", "not-a-number", ".01"):
+            receipt.write_text(json.dumps({"currency": "CNY", "actual_charge_cny": actual}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                check_billing(self.temp, promo=True)
+        receipt.write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
+        check_billing(self.temp, promo=True)

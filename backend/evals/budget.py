@@ -23,7 +23,7 @@ def amount(row, field):
     return value
 
 
-def ledger_total(path):
+def ledger_total(path, suites=CAPS):
     suite = UNKNOWN
     total = Decimal(0)
     pending = None
@@ -32,7 +32,7 @@ def ledger_total(path):
         for line in stream:
             row = json.loads(line, parse_float=Decimal)
             group = row.get("suite", UNKNOWN) if isinstance(row, dict) else None
-            if (group not in (*CAPS, UNKNOWN) or (call and group != suite)
+            if (group not in (*suites, UNKNOWN) or (call and group != suite)
                     or type(row.get("call")) is not int):
                 raise ValueError("账本批次格式无效")
             suite = group

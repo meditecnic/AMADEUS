@@ -1,0 +1,208 @@
+"""Provider-specific transport for the ordinary v0.2 comparison panel."""
+
+from dataclasses import dataclass
+from decimal import Decimal
+import re
+import time
+from urllib.parse import urlsplit
+
+import httpx
+
+from persona_eval_v2 import StopRun, USD_CNY, request_cost_bound
+from tracks import Completion
+from transport import DeepSeek, read_stream
+
+META = "https://api.meta.ai/v1"
+COMMAND = "https://api.commandcode.ai/provider/v1"
+LIMIT = Decimal("2")
+# Explicit IDs keep new/unreviewed fixture families out of this panel.
+PANEL = {
+    "dual": {f"D{i:02}" for i in range(1, 25)},
+    "memory": {f"M{i}" for i in range(1, 11)},
+    "legacy_memory": {"keep_fact_01", "keep_fact_02"},
+    "fabrication": {f"F{i}" for i in range(1, 13)},
+    "probes": {"P03", "P08", "P14", "P15", "P17", "P33", "P38", "P46", "P51", "P52"},
+    "regressions": {"zh-science-evidence-first", "mundane-conversation-stays-mundane"},
+    "historical": {"H01", "H02", "H03"},
+}
+
+
+def panel(data):
+    return {**{name: [case for case in data[name] if case["id"] in ids]
+               for name, ids in PANEL.items()}, "recall": data["recall"]}
+
+
+@dataclass(frozen=True)
+class Profile:
+    provider: str
+    base: str
+    model: str
+    env: str
+    input_rate: Decimal
+    output_rate: Decimal
+    effort: bool
+
+    @property
+    def host(self):
+        return urlsplit(self.base).hostname
+
+    @property
+    def endpoint(self):
+        return self.base + "/chat/completions"
+
+
+def profile(args, error):
+    fields = (args.base_url, args.model, args.key_env, args.input_usd, args.output_usd, args.send_effort)
+    if args.provider == "deepseek":
+        if any(x is not None for x in fields):
+            error("compatible-provider options require --provider other than deepseek")
+        return None
+    preset = args.provider == "meta"
+    base = {"meta": META, "commandcode": COMMAND}.get(args.provider, args.base_url)
+    if not base or (args.provider != "compatible" and args.base_url not in (None, base)):
+        error("use the preset's exact base or --provider compatible with --base-url")
+    # No userinfo, arbitrary ports, query, fragment, dot segments or local IP literals.
+    base = base.rstrip("/")
+    if not re.fullmatch(r"https://(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}(?:/[A-Za-z0-9_-]+)*", base):
+        error("base must be an HTTPS DNS host with an optional plain API path")
+    if args.provider == "compatible" and urlsplit(base).hostname in {urlsplit(x).hostname for x in (META, COMMAND)}:
+        error("use the named preset for this host")
+    model = args.model or ("muse-ember-1.1" if preset else "")
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./:-]{0,199}", model):
+        error("provide a plain model ID using --model")
+    env = args.key_env or {"meta": "META_API_KEY", "commandcode": "COMMANDCODE_API_KEY"}.get(args.provider)
+    if not env or not re.fullmatch(r"[A-Z][A-Z0-9_]*_API_KEY", env):
+        error("--key-env must name a provider API key environment variable")
+    default_rates = preset and model == "muse-ember-1.1"
+    rates = (args.input_usd if args.input_usd is not None else Decimal(".07") if default_rates else None,
+             args.output_usd if args.output_usd is not None else Decimal(".35") if default_rates else None)
+    if any(x is None or not x.is_finite() or x <= 0 for x in rates):
+        error("positive, finite input and output USD list rates per million tokens required")
+    if default_rates and rates != (Decimal(".07"), Decimal(".35")):
+        error("Meta Ember must use its dispatch list price, not its promotional charge")
+    return Profile(args.provider, base, model, env, *rates, preset or bool(args.send_effort))
+
+
+def add_options(parser):
+    parser.add_argument("--provider", choices=("deepseek", "meta", "commandcode", "compatible"), default="deepseek")
+    parser.add_argument("--base-url")
+    parser.add_argument("--model")
+    parser.add_argument("--key-env", help="environment variable NAME, never the credential")
+    parser.add_argument("--input-usd", type=Decimal, help="list USD per million input tokens")
+    parser.add_argument("--output-usd", type=Decimal, help="list USD per million output tokens")
+    parser.add_argument("--send-effort", action="store_true", default=None,
+                        help="opt into top-level reasoning_effort on other compatible endpoints")
+
+
+def payload_for(profile, messages, limit, thinking, json_output, temperature):
+    payload = {"model": profile.model,
+               "messages": [{k: m[k] for k in ("role", "content")} for m in messages],
+               "max_tokens": limit, "temperature": temperature if temperature is not None else .1 if json_output else .75,
+               "stream": True, "stream_options": {"include_usage": True}}
+    if profile.effort and thinking != "default":
+        effort = "minimal" if thinking == "disabled" else thinking
+        if effort not in {"minimal", "low", "medium", "high", "max"}:
+            raise StopRun("unsupported reasoning effort")
+        payload["reasoning_effort"] = effort
+    if json_output:
+        payload["response_format"] = {"type": "json_object"}
+    return payload
+
+
+class Compatible(DeepSeek):
+    """Reuse the guarded thread and fsynced reservation mechanism, not DeepSeek billing."""
+
+    def __init__(self, key, guard, profile, cap, ledger, suite):
+        self.profile = profile
+        price = {"currency": "USD", "input": profile.input_rate, "output": profile.output_rate}
+        super().__init__(key, guard, price, cap, False, ledger, suite)
+
+    def _complete(self, messages, limit, visible, thinking, json_output, temperature):
+        p = self.profile
+        payload = payload_for(p, messages, limit, thinking, json_output, temperature)
+        reserve = request_cost_bound(payload, self.price)
+        if self.pending or self.spent + reserve > self.cap:
+            raise StopRun("budget: insufficient list-price balance or unsettled request")
+        self.pending = reserve
+        self.sent += 1
+        self.calls.append({"endpoint": p.endpoint, "model": p.model, "reserved_cny": str(reserve),
+                           "input_usd_per_million": str(p.input_rate), "output_usd_per_million": str(p.output_rate),
+                           "usd_cny": str(USD_CNY)})
+        self.record_call("reserved")
+        started = time.perf_counter()
+        try:
+            with httpx.Client(trust_env=False, follow_redirects=False, timeout=90) as client:
+                with client.stream("POST", p.endpoint, json=payload,
+                                   headers={"Authorization": "Bearer " + self._key}) as response:
+                    response.raise_for_status()
+                    text, ttft, raw, finish = read_stream(response.iter_lines(), visible, started)
+        except (httpx.HTTPError, ValueError, TypeError, PermissionError, AttributeError, KeyError):
+            raise StopRun("transport: request incomplete; reservation retained") from None
+        if not isinstance(raw, dict):
+            raise StopRun("usage: missing; reservation retained")
+        ins, outs = raw.get("prompt_tokens"), raw.get("completion_tokens")
+        if any(type(n) is not int or n < 0 for n in (ins, outs)) or outs > limit:
+            raise StopRun("usage: invalid; reservation retained")
+        cost = (ins * p.input_rate + outs * p.output_rate) * USD_CNY / Decimal(1_000_000)
+        self.spent += cost
+        self.pending = Decimal(0)
+        self.priced += 1
+        finish = finish if finish in ("length", "stop") else "incomplete"
+        self.calls[-1].update(usage={"prompt_tokens": ins, "completion_tokens": outs},
+                              charged_cny_estimate=str(cost), finish=finish)
+        self.record_call("settled")
+        if cost > reserve or self.spent > self.cap:
+            raise StopRun("budget: usage exceeded reserved amount")
+        if self._key in text:
+            raise StopRun("transport: unsafe response withheld")
+        return Completion(text, ttft, float(cost), {"stop": None, "length": "truncated"}.get(finish, "incomplete"))
+
+    def report(self):
+        return {**super().report(), "allowed_hosts": [self.profile.host], "cost_basis": "list_price"}
+
+
+def prior_usage(root):
+    """One host cap for all panels, models and process restarts; fail closed on unreadable files."""
+    from budget import ledger_total
+
+    def unreadable(exc):
+        raise exc
+
+    suites = ("all", "baseline", "dual")
+    total = dict.fromkeys(suites, Decimal(0))
+    for directory, dirs, files in root.walk(on_error=unreadable):
+        if any((directory / d).is_symlink() for d in dirs):
+            raise ValueError("linked ledger directories are not permitted")
+        if "usage.jsonl" not in files:
+            continue
+        path = directory / "usage.jsonl"
+        if path.is_symlink() or not path.resolve().is_relative_to(root):
+            raise ValueError("invalid ledger path")
+        suite, amount = ledger_total(path, suites)
+        if suite not in total:
+            raise ValueError("missing compatible ledger suite")
+        total[suite] += amount
+    return total
+
+
+def check_billing(root, *, promo):
+    """List price is computed locally. Only the external bill can verify a promo charge."""
+    import json
+    from budget import amount
+
+    def unreadable(exc):
+        raise exc
+
+    for directory, _, files in root.walk(on_error=unreadable):
+        if "usage.jsonl" not in files:
+            continue
+        receipt = directory / "billing.json"
+        if receipt.is_symlink() or not receipt.resolve().is_relative_to(root):
+            raise ValueError("invalid billing receipt")
+        with receipt.open(encoding="utf-8") as stream:
+            row = json.load(stream)
+        if not isinstance(row, dict) or row.get("currency") != "CNY":
+            raise ValueError("invalid billing receipt")
+        actual = amount(row, "actual_charge_cny")
+        if promo and actual > 0:
+            raise ValueError("promotional run incurred a charge")

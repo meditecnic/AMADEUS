@@ -22,7 +22,8 @@ MODEL = "deepseek-flash"
 class NetworkGuard:
     """Install once in the CLI, after its asyncio loop is initialized."""
 
-    def __init__(self):
+    def __init__(self, host=HOST):
+        self.host = host
         self.blocked = []
         self._addresses = ContextVar("484_model_addresses", default=None)
 
@@ -47,7 +48,7 @@ class NetworkGuard:
             return
         addresses = self._addresses.get()
         if addresses is not None:
-            if event == "socket.getaddrinfo" and args[:2] == (HOST, 443):
+            if event == "socket.getaddrinfo" and args[:2] == (self.host, 443):
                 return
             if event == "socket.connect" and isinstance(args[1], tuple):
                 if args[1][0] in addresses and args[1][1] == 443:
