@@ -338,7 +338,12 @@ async def run(args, data, out, key, revision, prior):
         if args.suite in {"all", "baseline"}:
             await baseline(runtime, data, record, complete)
         if args.suite in {"all", "dual"}:
-            selected_tracks = ("single",) if args.tracks == "single" else ("single", "two_step")
+            if args.tracks == "single":
+                selected_tracks = ("single",)
+            elif args.tracks == "routed":
+                selected_tracks = ("routed",)
+            else:
+                selected_tracks = ("single", "two_step")
             await dual(
                 runtime, data, record, complete, args.samples, selected_tracks,
                 args.selected_cases, repair_speech=not args.no_speech_repair,
@@ -380,8 +385,8 @@ def main(argv=None):
     parser.add_argument("--ops-root", type=Path, help="amadeus-ops 根目录，实跑默认使用当前目录")
     parser.add_argument("--cap-cny", type=Decimal)
     parser.add_argument("--samples", type=int)
-    parser.add_argument("--tracks", choices=("both", "single"), default="both",
-                        help="双轨套件运行方案：both（单流+两步）或 single（仅单流复跑）")
+    parser.add_argument("--tracks", choices=("both", "single", "routed"), default="both",
+                        help="双轨套件运行方案：both（单流+两步）、single（仅单流）或 routed（路由隔离双轨）")
     parser.add_argument("--cases", help="仅用于 --suite dual：逗号分隔的题号清单（如 D02,D06,D08），用于针对性小样")
     parser.add_argument("--no-speech-repair", action="store_true",
                         help="仅单流对照用：关闭命中中文时的局所单句改写兜底，仅记录检测结果")

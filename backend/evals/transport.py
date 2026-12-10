@@ -105,7 +105,7 @@ class DeepSeek:
         self.record_call("reserved")
         started = time.perf_counter()
         try:
-            with httpx.Client(trust_env=False, follow_redirects=False, timeout=90) as client:
+            with httpx.Client(trust_env=False, follow_redirects=False, timeout=httpx.Timeout(180.0, connect=30.0)) as client:
                 with client.stream("POST", ENDPOINT, json=payload,
                                    headers={"Authorization": "Bearer " + self._key}) as response:
                     response.raise_for_status()
