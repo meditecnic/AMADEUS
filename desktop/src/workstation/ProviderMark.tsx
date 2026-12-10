@@ -16,6 +16,7 @@ import huggingface from '@lobehub/icons-static-svg/icons/huggingface.svg?raw';
 import kimi from '@lobehub/icons-static-svg/icons/kimi.svg?raw';
 import hunyuan from '@lobehub/icons-static-svg/icons/hunyuan.svg?raw';
 import lmstudio from '@lobehub/icons-static-svg/icons/lmstudio.svg?raw';
+import meta from '@lobehub/icons-static-svg/icons/meta.svg?raw';
 import minimax from '@lobehub/icons-static-svg/icons/minimax.svg?raw';
 import mistral from '@lobehub/icons-static-svg/icons/mistral.svg?raw';
 import modelscope from '@lobehub/icons-static-svg/icons/modelscope.svg?raw';
@@ -43,7 +44,7 @@ import zhipu from '@lobehub/icons-static-svg/icons/zhipu.svg?raw';
 /* Monochrome marks from Lobe Icons (MIT); they inherit `currentColor`, so the worldline decides the tint. */
 const ICONS: Record<string, string> = {
   ai302, aihubmix, anthropic, azure, baichuan, cerebras, cohere, commandcode, deepinfra, deepseek, doubao, fireworks, gemini,
-  groq, huggingface, hunyuan, kimi, lmstudio, minimax, mistral, modelscope, moonshot, novita, nvidia, ollama, openai, opencode,
+  groq, huggingface, hunyuan, kimi, lmstudio, meta, minimax, mistral, modelscope, moonshot, novita, nvidia, ollama, openai, opencode,
   openrouter, perplexity, ppio, qiniu, qwen, siliconcloud, stepfun, together, vercel, wenxin, xai, xiaomimimo, yi, zhipu,
 };
 
@@ -59,6 +60,7 @@ const HOSTS: Array<[RegExp, string]> = [
   [/(^|\.)siliconflow\.(cn|com)$/, 'siliconcloud'],
   [/(^|\.)openrouter\.ai$/, 'openrouter'],
   [/(^|\.)generativelanguage\.googleapis\.com$/, 'gemini'],
+  [/^api\.meta\.ai$/, 'meta'],
   [/(^|\.)x\.ai$/, 'xai'],
   [/(^|\.)mistral\.ai$/, 'mistral'],
   [/(^|\.)groq\.com$/, 'groq'],

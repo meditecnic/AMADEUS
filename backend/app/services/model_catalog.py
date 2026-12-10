@@ -34,7 +34,10 @@ _COMPATIBILITY_SCOPES = {"official_direct"}
 _LIVE_DISPLAY_KEYS = ("name", "display_name")
 # Chat effort encodings in magpie internal/gateway/chat.go, decide.go and gemini_level_body.go @ 639629c.
 _THINKING_OBJECT = ("deepseek", "zhipuai", "zai", "minimax", "moonshotai", "xiaomi")
-_DIRECT_EFFORT = ("openai", "xai", "kimi-code-plan", "moonshotai", "minimax", "deepseek", "zhipuai", "zai", "xiaomi", "openrouter")
+_DIRECT_EFFORT = (
+    "openai", "xai", "kimi-code-plan", "moonshotai", "minimax", "deepseek",
+    "zhipuai", "zai", "xiaomi", "openrouter", "meta",
+)
 _REQUIRED_OPENAI = {"gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"}
 # OpenAI's model cards distinguish Responses tool support from Chat Completions.
 _RESPONSES_TOOLS_ONLY = _REQUIRED_OPENAI | {"gpt-6.1-terra"}

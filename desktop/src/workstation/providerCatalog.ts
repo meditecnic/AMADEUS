@@ -118,6 +118,8 @@ export const CATALOG: CatalogEntry[] = [
   { id: 'anthropic', name: 'Anthropic Claude', blurb: 'Claude 系列的官方接口。', group: 'global',
     baseUrl: 'https://api.anthropic.com/v1', keyUrl: 'https://console.anthropic.com/settings/keys', aliases: 'claude anthropic',
     waiting: 'Claude 的官方接口用的是 Anthropic 协议，AMADEUS 还在接。OpenRouter 里也有 Claude。', instead: 'openrouter' },
+  { id: 'meta', name: 'Meta', blurb: 'Muse 系列模型，按量付费。', group: 'global',
+    baseUrl: 'https://api.meta.ai/v1', keyUrl: 'https://dev.meta.ai/api-keys', prefer: ['muse-ember-1.1'], aliases: 'meta muse ember' },
   { id: 'xai', name: 'xAI Grok', blurb: 'xAI 的 Grok 系列。', group: 'global',
     baseUrl: 'https://api.x.ai/v1', keyUrl: 'https://console.x.ai/', aliases: 'grok xai' },
   { id: 'zai', name: 'Z.AI', blurb: '智谱的海外站，GLM 系列，按量付费。', group: 'global',

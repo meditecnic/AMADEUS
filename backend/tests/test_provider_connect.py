@@ -153,6 +153,47 @@ def test_custom_connection_metadata_for_discovered_model(app_client, mock_upstre
             assert control["aliases"]["none"] == control["aliases"]["minimal"] == "low"
 
 
+def test_meta_connection_lists_chat_models_and_exposes_documented_efforts(app_client, mock_upstream):
+    model = "muse-ember-1.1"
+
+    def respond(request):
+        assert request.headers["authorization"] == "Bearer fake"
+        if request.method == "POST":
+            assert str(request.url) == "https://api.meta.ai/v1/chat/completions"
+            payload = json.loads(request.content)
+            assert payload["model"] == model
+            assert payload["reasoning_effort"] == "minimal"
+            return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n')
+        assert request.method == "GET"
+        assert str(request.url) == "https://api.meta.ai/v1/models"
+        return httpx.Response(200, json={
+            "object": "list",
+            "data": [
+                {"id": model, "object": "model", "created": 1796700000, "owned_by": "meta"},
+                *({"id": other} for other in ("muse-image-1.0", "muse-voice-transcribe-1.0", "sam-3-1")),
+            ],
+        })
+
+    mock_upstream(respond)
+    result = submit(app_client, base_url="https://api.meta.ai/v1", api_key="fake", catalog_id="meta")
+    assert result.status_code == 200
+    assert result.json()["models"] == [model]
+    provider_id = result.json()["provider_id"]
+    models = app_client.get(f"/api/providers/{provider_id}/models")
+    assert models.status_code == 200
+    row, = models.json()["catalog"]
+    assert row["id"] == model and row["callable"]
+    control = row["thinking_control"]
+    assert control["request_mode"] == "openai_reasoning_effort"
+    assert control["default"] == "max"
+    assert [option["value"] for option in control["options"]] == ["minimal", "low", "medium", "high", "xhigh", "max"]
+
+    checked = submit(app_client, base_url="https://api.meta.ai/v1", catalog_id="meta", model_id=model)
+    assert checked.status_code == 200
+    assert checked.json()["provider_id"] == provider_id
+    assert checked.json()["check"] == {"ok": True, "code": "ok"}
+
+
 def catalog_fixture():
     with gzip.open(config.CHARACTERS_DIR / "models-dev-v2.json.gz", "rb") as stream:
         catalog = json.load(stream)["providers"]

@@ -20,6 +20,7 @@ from app.services.provider_wire import chat_text, shape_chat_tools
 from app.services.llm_interface import LLMInterface, build_stream_messages, fold_tail_reminder
 
 
+_META_API_BASE_URL = "https://api.meta.ai/v1"
 _HTTP_CLIENT_TYPE = httpx.AsyncClient
 _model_http_clients: dict[asyncio.AbstractEventLoop, WeakKeyDictionary[object, httpx.AsyncClient]] = {}
 
@@ -228,9 +229,8 @@ class OpenAICompatibleAdapter(LLMInterface):
             "stream": True,
             "temperature": temperature,
         }
-        # Custom compatible endpoints may reject stream_options; do not risk the
-        # conversation just to collect usage. Missing metadata stays null.
-        if model_catalog.supports_stream_usage(self.provider_id):
+        # Meta's Chat Completions sends a final usage chunk when requested.
+        if self.base_url == _META_API_BASE_URL or model_catalog.supports_stream_usage(self.provider_id):
             payload["stream_options"] = {"include_usage": True}
         if max_output_tokens is not None:
             metadata = model_catalog.metadata_for(self.provider_id, payload["model"], self.base_url)
@@ -396,9 +396,13 @@ class OpenAICompatibleAdapter(LLMInterface):
         rows = payload.get("data", []) if isinstance(payload, dict) else []
         if self.base_url == "https://api.openai.com/v1":
             rows = _openai_text_models(rows, chat_completions=True)
+        non_chat_prefixes = (
+            ("muse-image-", "muse-voice-transcribe-", "sam-") if self.base_url == _META_API_BASE_URL else ()
+        )
         return [
             row for row in rows
             if isinstance(row, dict) and isinstance(row.get("id"), str)
+            and not row["id"].startswith(non_chat_prefixes)
             and model_catalog.is_chat_model(self.provider_id, row["id"], self.base_url)
         ]
 
