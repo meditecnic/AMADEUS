@@ -124,71 +124,75 @@
 @keyframes ws2-slip-land { from { opacity: 0; transform: translateY(6px); } }
 @keyframes ws2-slip-ink { to { opacity: 0; } }
 
-/* ---------- the desk over the stage ---------- */
+/* ---------- a sheet in its own window, floating over the conversation ---------- */
 
-.ws2 .ws2-desk {
-  position: absolute; z-index: 4; inset: 68px 16px 16px 14px; display: flex; flex-direction: column; min-height: 0;
-  box-shadow: inset 0 0 0 1px var(--sheet-edge), 0 20px 50px rgba(0, 0, 0, .45);
+.ws2 > .ws2-desk {
+  position: absolute; z-index: 7; display: flex; flex-direction: column; min-height: 0; min-width: 0;
+  box-shadow: inset 0 0 0 1px var(--sheet-edge), 0 24px 60px rgba(0, 0, 0, .55), 0 2px 0 rgba(0, 0, 0, .35);
   background:
     linear-gradient(var(--sheet-grid) 1px, transparent 1px) 0 0 / 100% 24px,
     linear-gradient(90deg, var(--sheet-grid) 1px, transparent 1px) 0 0 / 24px 100%,
-    rgba(12, 14, 16, .965);
-  animation: ws2-desk-in var(--dur-panel) var(--ease-enter) backwards;
+    rgba(12, 14, 16, .975);
+  transition: left var(--dur-base) var(--ease-move), top var(--dur-base) var(--ease-move),
+    width var(--dur-base) var(--ease-move), height var(--dur-base) var(--ease-move), max-height var(--dur-base) var(--ease-move);
 }
-.ws2[data-wl='beta'] .ws2-desk {
+.ws2 > .ws2-desk:is(.is-drag, .is-resize) { transition: none; user-select: none; }
+.ws2[data-wl='beta'] > .ws2-desk {
   outline: 1px solid rgba(233, 150, 80, .18); outline-offset: 4px;
   background:
     linear-gradient(var(--sheet-grid) 1px, transparent 1px) 0 0 / 100% 24px,
-    linear-gradient(rgba(9, 10, 11, .88), rgba(9, 10, 11, .93)),
+    linear-gradient(rgba(9, 10, 11, .9), rgba(9, 10, 11, .95)),
     url('/assets/sheet/beta-metal.webp') 70% 30% / 1800px auto;
 }
-@keyframes ws2-desk-in { from { opacity: 0; transform: translateX(22px); } }
-
-/* her presence, kept: 44px across the desk's head */
-.ws2 .ws2-desk-strip {
-  flex: none; display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--sheet-edge);
+/* β scans in: an amber line runs down the plate as it lands */
+.ws2[data-wl='beta'] > .ws2-desk.is-scanning::after {
+  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px; pointer-events: none;
+  background: #ffc58a; box-shadow: 0 0 12px rgba(255, 140, 60, .8), 0 0 2px #ffe2b0;
+  animation: ws2-desk-scan .5s var(--ease-enter) forwards;
 }
-.ws2 .ws2-desk-who { font-family: var(--ws-serif-jp); font-size: 14px; letter-spacing: .18em; color: var(--ws-ink); }
-.ws2[data-wl='beta'] .ws2-desk-who { color: var(--ws-accent); }
-.ws2 .ws2-desk-strip .ws2-presence { flex: none; }
-.ws2 .ws2-desk-trace { flex: 1 1 40px; min-width: 24px; max-width: 120px; height: 16px; fill: none; stroke: var(--ws-ink-3); stroke-width: 1; overflow: visible; }
-.ws2 .ws2-desk-trace .wave { opacity: 0; }
-.ws2 .ws2-desk-trace.is-speaking .base { opacity: 0; }
-.ws2 .ws2-desk-trace.is-speaking .wave { opacity: 1; stroke: var(--ws-ink-2); stroke-dasharray: 8 4; animation: ws2-desk-wave 1.1s linear infinite; }
-.ws2[data-wl='beta'] .ws2-desk-trace.is-speaking .wave { stroke: #ffc58a; }
-@keyframes ws2-desk-wave { to { stroke-dashoffset: -24; } }
-.ws2 .ws2-desk-back {
-  margin-left: auto; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px 0 10px; border: 0; border-radius: 0; background: none; cursor: pointer;
-  font-size: 12.5px; letter-spacing: .14em; color: var(--ws-ink); box-shadow: inset 0 0 0 1px var(--ws-line-2);
-  clip-path: polygon(6px 0, 100% 0, 100% 100%, 0 100%, 0 6px);
-}
-.ws2 .ws2-desk-back svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.3; }
-.ws2 .ws2-desk-back:is(:hover, :focus-visible) { background: rgba(255, 255, 255, .07); outline: none; }
-.ws2[data-wl='beta'] .ws2-desk-back { box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .5); clip-path: none; }
+@keyframes ws2-desk-scan { from { top: 0; opacity: 1; } 85% { opacity: 1; } to { top: 100%; opacity: 0; } }
 
-.ws2 .ws2-desk-head { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: 'no title wrap copy' 'no meta wrap copy'; align-items: center; column-gap: 16px; padding: 16px 16px 12px 18px; }
-.ws2 .ws2-desk-no { grid-area: no; font-family: var(--ws-mono); font-size: 11px; letter-spacing: .18em; color: var(--ws-ink-3); }
+/* the head is the handle: grab it to move, double-click it for 放大 / 还原 */
+.ws2 .ws2-desk-head {
+  flex: none; display: grid; grid-template-columns: 10px auto minmax(0, 1fr) auto; grid-template-areas: 'grip no title keys' 'grip no meta keys';
+  align-items: center; column-gap: 14px; padding: 12px 10px 10px 12px; cursor: grab; touch-action: none;
+}
+.ws2 > .ws2-desk.is-drag .ws2-desk-head { cursor: grabbing; }
+.ws2 > .ws2-desk.is-max .ws2-desk-head { cursor: default; }
+.ws2 .ws2-desk-grip {
+  grid-area: grip; align-self: stretch; width: 4px; margin-left: 2px;
+  background: radial-gradient(circle, var(--ws-ink-3) 1px, transparent 1.4px) 0 0 / 4px 5px; opacity: .55;
+}
+.ws2 .ws2-desk-head:hover .ws2-desk-grip { opacity: .9; }
+.ws2 > .ws2-desk.is-max .ws2-desk-grip { visibility: hidden; }
+.ws2 .ws2-desk-no { grid-area: no; font-family: var(--ws-mono); font-size: 11px; letter-spacing: .18em; color: var(--ws-ink-3); white-space: nowrap; }
 .ws2 .ws2-desk-no b { font-weight: 400; }
 .ws2 .ws2-desk-no .ring { position: relative; display: inline-block; margin-left: 4px; font-size: 15px; letter-spacing: .06em; color: var(--ws-ink); }
 .ws2[data-wl='beta'] .ws2-desk-no .ring { color: #ffc58a; text-shadow: 0 0 8px rgba(255, 140, 60, .55); }
-.ws2 .ws2-desk-title { grid-area: title; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ws-serif-cjk); font-weight: 500; font-size: 17px; letter-spacing: .06em; color: var(--ws-ink); outline: none; }
+.ws2 .ws2-desk-title { grid-area: title; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ws-serif-cjk); font-weight: 500; font-size: 16px; letter-spacing: .06em; color: var(--ws-ink); outline: none; }
 .ws2 .ws2-desk-title:focus-visible { text-decoration: underline; text-decoration-color: var(--log-pencil); text-underline-offset: 6px; }
-.ws2 .ws2-desk-meta { grid-area: meta; font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .06em; color: var(--ws-ink-3); }
-.ws2 .ws2-desk-wrap { grid-area: wrap; margin-right: -10px; }
-.ws2 .ws2-desk-copy { grid-area: copy; }
+.ws2 .ws2-desk-meta { grid-area: meta; font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .06em; color: var(--ws-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws2 .ws2-desk-keys { grid-area: keys; display: flex; align-items: center; gap: 6px; cursor: default; }
 .ws2 :is(.ws2-desk-copy, .ws2-desk-wrap) {
   height: 28px; padding: 0 12px; border: 0; border-radius: 0; background: none; cursor: pointer;
   font-size: 12px; letter-spacing: .14em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2);
 }
-.ws2 :is(.ws2-desk-copy, .ws2-desk-wrap):is(:hover, :focus-visible) { color: var(--ws-ink); background: rgba(255, 255, 255, .06); outline: none; }
-/* 换行 pressed: inked, with the pencil under it, as 铺到右侧 is while its sheet is on the desk */
+.ws2 :is(.ws2-desk-copy, .ws2-desk-wrap, .ws2-desk-icon):is(:hover, :focus-visible) { color: var(--ws-ink); background: rgba(255, 255, 255, .06); outline: none; }
+/* 换行 pressed: inked, with the pencil under it, as 弹出 is while its sheet is out */
 .ws2 .ws2-desk-wrap[aria-pressed='true'] { color: var(--ws-ink); box-shadow: inset 0 0 0 1px var(--ws-line-2), inset 0 -2px 0 var(--log-pencil); }
+.ws2 .ws2-desk-icon {
+  display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 0; background: none; cursor: pointer; color: var(--ws-ink-2);
+}
+.ws2 .ws2-desk-icon svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.3; }
+.ws2[data-wl='beta'] .ws2-desk-icon:is(:hover, :focus-visible) { color: #ffc58a; }
+
 .ws2 .ws2-desk-body { flex: 1 1 auto; min-height: 0; overflow: auto; margin: 0 10px; border-top: 1px solid var(--ws-line); }
 .ws2 .ws2-desk-body .ws2-sheet-scroll { overflow: visible; }
 .ws2 .ws2-desk.is-code .ws2-desk-body { padding-left: 8px; }
 .ws2 .ws2-desk .ws2-code { font-size: 13px; }
 .ws2 .ws2-desk .ws2-sheet-table { font-size: 13px; }
-.ws2 .ws2-desk-pages { flex: none; display: flex; align-items: center; gap: 2px; padding: 8px 14px 10px; border-top: 1px solid var(--ws-line); }
+.ws2 .ws2-desk-body .ws2-sheet-note { margin-bottom: 10px; }
+.ws2 .ws2-desk-pages { flex: none; display: flex; align-items: center; gap: 2px; padding: 6px 14px 8px; border-top: 1px solid var(--ws-line); }
 .ws2 .ws2-desk-pages::before { content: 'SHEETS'; margin-right: 10px; font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .24em; color: var(--ws-ink-3); }
 .ws2 .ws2-desk-pages button {
   position: relative; min-width: 30px; height: 24px; padding: 0 6px; border: 0; border-radius: 0; background: none; cursor: pointer;
@@ -197,8 +201,21 @@
 .ws2 .ws2-desk-pages button:is(:hover, :focus-visible) { color: var(--ws-ink); background: rgba(255, 255, 255, .06); outline: none; }
 .ws2 .ws2-desk-pages button[aria-current='page'] { color: var(--ws-ink); box-shadow: inset 0 -1.5px 0 var(--log-pencil); }
 
-/* the stage under the desk steps back; its plate is out of reach until the desk goes */
-.ws2 .ws2-stage.has-desk .ws2-plate { opacity: 0; }
+/* the corner to resize from: two short rules, like a drawing's trim mark */
+.ws2 .ws2-desk-resize {
+  position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; touch-action: none;
+  background:
+    linear-gradient(135deg, transparent 55%, var(--ws-ink-3) 55%, var(--ws-ink-3) 62%, transparent 62%),
+    linear-gradient(135deg, transparent 75%, var(--ws-ink-3) 75%, var(--ws-ink-3) 82%, transparent 82%);
+  opacity: .6;
+}
+.ws2 .ws2-desk-resize:hover, .ws2 > .ws2-desk.is-resize .ws2-desk-resize { opacity: 1; }
+.ws2[data-wl='beta'] .ws2-desk-resize { filter: sepia(1) saturate(3) hue-rotate(-12deg); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ws2 > .ws2-desk { transition: none; }
+  .ws2[data-wl='beta'] > .ws2-desk.is-scanning::after { display: none; }
+}
 
 /* ---------- the index by the title ---------- */
 
@@ -220,12 +237,11 @@
 .ws2 .ws2-sheet-index-row .is-pin::before { display: none; }
 
 
-/* ---------- narrow window: no desk; slips open in place ---------- */
+/* ---------- narrow window: no sheet window; slips open in place ---------- */
 
 @media (prefers-reduced-motion: reduce) {
-  .ws2 .ws2-slip.is-arriving, .ws2 .ws2-desk { animation: ws2-sheet-fade var(--dur-reduced-fade) ease-out backwards; }
+  .ws2 .ws2-slip.is-arriving { animation: ws2-sheet-fade var(--dur-reduced-fade) ease-out backwards; }
   .ws2 .ws2-slip.is-arriving::after { display: none; }
-  .ws2 .ws2-desk-trace.is-speaking .wave { animation: none; }
   .ws2 .ws2-slip-keys button { transition: none; }
 }
 @keyframes ws2-sheet-fade { from { opacity: 0; } }

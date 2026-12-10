@@ -1603,7 +1603,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const abilities = stage2.abilitiesOf(activeModelId);
   const sheetsOf = (msg: Message) => (msg.role === 'assistant' && !msg.streaming && msg.turnId
     ? stage2.turns[msg.turnId]?.sheets ?? [] : []);
-  // What she looked up is a footnote under the reply (SourcesNote), not a sheet for the desk.
+  // What she looked up is a footnote under the reply (SourcesNote), not a sheet for the sheet window.
   const conversationSheets = stage2.enabled ? visibleMessages.flatMap(sheetsOf).filter((sheet) => sheet.kind !== 'sources') : [];
   const freshSheets = useFreshSheets(activeConversationId, conversationSheets.map((sheet) => sheet.id), stage2.loadedFor === activeConversationId);
   const trayItems = stage2.enabled ? tray.items : [];
@@ -3600,7 +3600,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         />
       </section>
 
-      <section className={`ws2-stage presence-${presence}${desk.sheet ? ' has-desk' : ''}`} inert={isMemoryOpen || undefined}>
+      <section className={`ws2-stage presence-${presence}`} inert={isMemoryOpen || undefined}>
         <div className="ws2-seam" aria-hidden="true" />
         {/* The link is down: the sheet's clock has stopped, and the sheet says so in red. */}
         {linkState === 'down' && (
@@ -3684,7 +3684,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         />
         {/* The sheet's title block, in the frame's lower-right corner as on a drawing: whom the figure is of, how she
             is now, and her voice. */}
-        <div className="ws2-plate" data-presence={presence} inert={desk.sheet ? true : undefined}>
+        <div className="ws2-plate" data-presence={presence}>
           <div className="ws2-plate-name" aria-hidden="true"><span lang="ja">牧瀬紅莉栖</span><i>Amadeus</i></div>
           <div className="ws2-plate-row">
             <span className="ws2-plate-key" aria-hidden="true">STATE</span>
@@ -3711,17 +3711,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
             </button>
           )}
         </div>
-        {/* [511] A drafting sheet laid on the desk over the stage (v0.2 S3); 回舞台 or Esc gives the stage back. */}
-        {desk.sheet && !isSettingsOpen && (
-          <SheetDesk
-            sheet={desk.sheet}
-            sheets={conversationSheets}
-            presence={presence}
-            speaking={isPlaying}
-            onSelect={desk.select}
-            onClose={() => desk.close()}
-          />
-        )}
         {isSettingsOpen && (() => {
           const latest = visibleMessages.find((msg) => msg.id === lastAssistantId);
           const zh = latest
@@ -3738,6 +3727,17 @@ export const Workstation: React.FC<WorkstationProps> = ({
           );
         })()}
       </section>
+
+      {/* [511] A sheet out in its own window (U 12-09: non-modal, floating over the conversation; the stage stays clear). */}
+      {desk.sheet && !isSettingsOpen && !isMemoryOpen && (
+        <SheetDesk
+          sheet={desk.sheet}
+          sheets={conversationSheets}
+          closing={desk.closing}
+          onSelect={desk.select}
+          onClose={() => desk.close()}
+        />
+      )}
 
       <div className="ws2-toasts">
         <PresenceToast

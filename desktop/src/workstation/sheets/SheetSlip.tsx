@@ -5,7 +5,8 @@ import { SheetBody, pad2, sheetFits, sheetMeta, sheetText } from './SheetBody';
 /*
  * A drafting sheet as it first arrives (v0.2 direction S3): a folded slip pinned under the line of hers that handed it
  * over, showing its head — the first five lines, the table's first rows, the first sources — with three keys:
- * 复制, 展开 (in place, in the log) and 铺到右侧 (onto the desk over the stage, to read while you keep writing).
+ * 复制, 展开 (in place, in the log) and 弹出 (into a window of its own over the conversation, to read while you keep
+ * writing; the stage stays clear).
  * SG: a paper-white slip on the slate with a torn corner and its number in red pencil. β: an amber double-ruled plate
  * on dark metal. It sits in the log's own reading order, so a screen reader meets her words, then the sheet.
  */
@@ -69,13 +70,13 @@ export function SheetSlip({ sheet, pinned, canPin, arriving, onPin }: {
           <button
             type="button"
             className="is-pin"
-            aria-label={`图纸 ${no} 铺到右侧`}
+            aria-label={`弹出图纸 ${no}`}
             aria-pressed={pinned}
             data-sheet-pin={sheet.id}
             onClick={(event) => onPin(sheet, event.currentTarget)}
           >
-            铺到右侧
-            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h7.5M6.5 3l3 3-3 3" /></svg>
+            弹出
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M5 2.5H2.5v7h7V7M7 2.5h2.5V5M9.5 2.5 5.5 6.5" /></svg>
           </button>
         )}
         <span className="ws2-vh" aria-live="polite">{copied ? `图纸 ${no} 已复制` : ''}</span>

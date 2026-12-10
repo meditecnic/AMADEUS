@@ -43,7 +43,7 @@ describe('[511] SheetBody drawn by Streamdown', () => {
     expect(within(grid).queryByText(/\*\*/)).toBeNull();
   });
 
-  it('shows the whole of the code on the desk and only its head on a folded slip', async () => {
+  it('shows the whole of the code in the sheet window and only its head on a folded slip', async () => {
     const { unmount } = render(<SheetBody sheet={code} />);
     const full = screen.getByRole('group', { name: '代码：找出跳变' });
     expect(await within(full).findByText(/return \[r for r in rows if r\]/)).toBeInTheDocument();

@@ -1,71 +1,146 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { PresenceIndicator, type PresenceState } from '../PresenceIndicator';
 import { PencilRing } from '../TitleStrip';
 import { Tip, useOverlayRoot } from '../Tip';
 import { keepImeEscape } from '../menus';
 import type { Sheet } from '../stage2/types';
 import { SheetBody, pad2, sheetMeta, sheetText } from './SheetBody';
+import { useSheetWindow } from './useSheetWindow';
 
 /*
- * The desk (v0.2 S3, with S2's presence strip): a sheet laid over the stage at full height, to read while you keep
- * writing on the left. Its head is a 44px strip that keeps her there — name, state lamp, a trace of her voice — and the
- * way back to the stage; under the sheet, the conversation's other sheets by number. Esc or 回舞台 hands the stage
- * back at once and returns you to the slip you came from. SG lays it on the slate, paper-white with a red pencil ring
- * round the number; β on dark metal inside an amber double rule.
+ * A sheet taken out of the log into a window of its own (U 12-09: a non-modal floating window, so her figure on the
+ * stage is never covered): it floats over the conversation, which you can keep reading and writing in. Drag it by its
+ * head (it snaps to the columns and is held back at the stage's edge), resize it from its corner, 放大 lays it over
+ * the two left columns. It comes out of its slip and goes back into it; Esc or ✕ puts it away and returns you to the
+ * slip's 弹出 key. One window at a time: another sheet opens in the same window. SG: slate in a hairline frame, the
+ * number ringed in red pencil; β: dark metal in an amber double rule, scanned in.
  */
 
-export function SheetDesk({ sheet, sheets, presence, speaking, onSelect, onClose }: {
+const EASE = 'cubic-bezier(.22, 1, .36, 1)';
+
+function reduced() {
+  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+}
+
+/** Where the sheet's slip is, if it is on screen: the window comes out of it and goes back into it. */
+function slipRect(id: string): DOMRect | null {
+  const slip = document.querySelector<HTMLElement>(`.ws2-transcript [data-sheet-id="${CSS.escape(id)}"]`);
+  const r = slip?.getBoundingClientRect();
+  return r && r.width > 0 && r.bottom > 0 && r.top < window.innerHeight ? r : null;
+}
+
+function fromSlip(el: HTMLElement, slip: DOMRect, beta: boolean) {
+  const to = el.getBoundingClientRect();
+  const sx = slip.width / to.width;
+  const sy = Math.min(slip.height, to.height) / to.height;
+  return `translate(${slip.left - to.left}px, ${slip.top - to.top}px) scale(${sx}, ${sy})${beta ? '' : ' rotate(-0.8deg)'}`;
+}
+
+export function SheetDesk({ sheet, sheets, closing = false, onSelect, onClose }: {
   sheet: Sheet;
   sheets: Sheet[];
-  presence: PresenceState;
-  speaking: boolean;
+  /** Being put away: it goes back into its slip, then unmounts. */
+  closing?: boolean;
   onSelect: (sheet: Sheet) => void;
   onClose: () => void;
 }) {
   const headId = useId();
+  const ref = useRef<HTMLElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const win = useSheetWindow(ref);
   const [copied, setCopied] = useState(false);
   // Long lines read across by default, as code; wrapped on request, and the choice stays for the next sheet.
   const [wrap, setWrap] = useState(false);
+  const entered = useRef(false);
   const no = pad2(sheet.no);
+  const placed = win.rect !== null;
 
-  // A newly laid sheet takes the focus at its title, so it is read out by number and name.
-  useEffect(() => { titleRef.current?.focus({ preventScroll: true }); }, [sheet.id]);
+  // A newly opened sheet takes the focus at its title, so it is read out by number and name (once the window is in its
+  // place: until then it is hidden, and cannot take it).
+  useEffect(() => { if (placed) titleRef.current?.focus({ preventScroll: true }); }, [sheet.id, placed]);
   useEffect(() => { setCopied(false); }, [sheet.id]);
 
+  // Out of its slip, once it has its place.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !placed || entered.current) return;
+    entered.current = true;
+    if (reduced()) { el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'ease-out' }); return; }
+    const beta = el.closest('[data-wl]')?.getAttribute('data-wl') === 'beta';
+    const slip = slipRect(sheet.id);
+    const duration = beta ? 420 : 320;
+    el.animate(
+      slip
+        ? [{ transformOrigin: 'top left', transform: fromSlip(el, slip, beta), opacity: 0.4 }, { transformOrigin: 'top left', transform: 'none', opacity: 1 }]
+        : [{ transform: 'translateY(12px)', opacity: 0 }, { transform: 'none', opacity: 1 }],
+      { duration, easing: EASE },
+    );
+    if (beta) {
+      el.classList.add('is-scanning');
+      window.setTimeout(() => el.classList.remove('is-scanning'), duration + 120);
+    }
+  }, [placed, sheet.id]);
+
+  // Back into its slip.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !closing) return;
+    if (reduced()) { el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: 'forwards' }); return; }
+    const beta = el.closest('[data-wl]')?.getAttribute('data-wl') === 'beta';
+    const slip = slipRect(sheet.id);
+    el.animate(
+      slip
+        ? [{ transformOrigin: 'top left', transform: 'none', opacity: 1 }, { transformOrigin: 'top left', transform: fromSlip(el, slip, beta), opacity: 0 }]
+        : [{ opacity: 1 }, { transform: 'translateY(8px)', opacity: 0 }],
+      { duration: 170, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' },
+    );
+  }, [closing, sheet.id]);
+
+  const rect = win.rect;
   return (
-    <aside className={`ws2-desk is-${sheet.kind}`} aria-labelledby={headId} data-desk="">
-      <div className="ws2-desk-strip">
-        <span className="ws2-desk-who" lang="ja" aria-hidden="true">牧瀬紅莉栖</span>
-        <PresenceIndicator state={presence} />
-        <Trace speaking={speaking} />
-        <Tip label="回到完整舞台（Esc）" side="bottom" align="end">
-          <button type="button" className="ws2-desk-back" aria-label="回舞台" onClick={onClose}>
-            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M9.5 6H2.5M5.5 3 2.5 6l3 3" /></svg>
-            回舞台
-          </button>
-        </Tip>
-      </div>
-      <header className="ws2-desk-head">
+    <aside
+      ref={ref}
+      className={`ws2-desk is-${sheet.kind}${win.max ? ' is-max' : ''}${win.moving ? ` is-${win.moving}` : ''}`}
+      aria-labelledby={headId}
+      data-desk=""
+      style={rect
+        ? { left: rect.x, top: rect.y, width: rect.w, height: rect.h ?? undefined, maxHeight: rect.h === null ? win.limit : undefined }
+        : { visibility: 'hidden' }}
+    >
+      <header className="ws2-desk-head" {...win.dragHandle}>
+        <span className="ws2-desk-grip" aria-hidden="true" />
         <span className="ws2-desk-no" aria-hidden="true"><b>SHEET</b> <span className="ring">{no}<PencilRing seed={`desk-${sheet.id}`} rx={17} ry={12} /></span></span>
         <h2 id={headId} ref={titleRef} className="ws2-desk-title" tabIndex={-1}>
           <span className="ws2-vh">图纸 {no}：</span>{sheet.title}
         </h2>
         <span className="ws2-desk-meta">{sheetMeta(sheet)}{sheet.kind === 'sources' && sheet.via ? ` · 经 ${sheet.via}` : ''}</span>
-        {sheet.kind === 'code' && (
-          <button type="button" className="ws2-desk-wrap" aria-label="自动换行" aria-pressed={wrap} onClick={() => setWrap((on) => !on)}>
-            换行
+        <span className="ws2-desk-keys">
+          {sheet.kind === 'code' && (
+            <button type="button" className="ws2-desk-wrap" aria-label="自动换行" aria-pressed={wrap} onClick={() => setWrap((on) => !on)}>
+              换行
+            </button>
+          )}
+          <button
+            type="button"
+            className="ws2-desk-copy"
+            aria-label={`复制图纸 ${no}`}
+            onClick={() => { void navigator.clipboard?.writeText(sheetText(sheet)).catch(() => undefined); setCopied(true); }}
+          >
+            {copied ? '已复制' : '复制'}
           </button>
-        )}
-        <button
-          type="button"
-          className="ws2-desk-copy"
-          aria-label={`复制图纸 ${no}`}
-          onClick={() => { void navigator.clipboard?.writeText(sheetText(sheet)).catch(() => undefined); setCopied(true); }}
-        >
-          {copied ? '已复制' : '复制'}
-        </button>
+          <Tip label={win.max ? '还原' : '放大'} side="bottom">
+            <button type="button" className="ws2-desk-icon" aria-label={win.max ? '还原图纸' : '放大图纸'} onClick={win.toggleMax}>
+              {win.max
+                ? <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M4.5 2.5h7v7M2.5 4.5h7v7h-7z" /></svg>
+                : <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2.5 2.5h9v9h-9z" /></svg>}
+            </button>
+          </Tip>
+          <Tip label="关闭（Esc）" side="bottom" align="end">
+            <button type="button" className="ws2-desk-icon" aria-label="关闭图纸" onClick={onClose}>
+              <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8" /></svg>
+            </button>
+          </Tip>
+        </span>
       </header>
       <div className="ws2-desk-body" data-desk-body="">
         <SheetBody sheet={sheet} wrap={wrap} />
@@ -85,24 +160,14 @@ export function SheetDesk({ sheet, sheets, presence, speaking, onSelect, onClose
           ))}
         </nav>
       )}
+      {!win.max && <span className="ws2-desk-resize" aria-hidden="true" {...win.resizeHandle} />}
       <span className="ws2-vh" aria-live="polite">{copied ? `图纸 ${no} 已复制` : ''}</span>
     </aside>
   );
 }
 
-/** Her voice on the strip: a short trace that stirs while she speaks, flat while she is quiet. Decorative; the lamp
- *  beside it says the state. */
-function Trace({ speaking }: { speaking: boolean }) {
-  return (
-    <svg className={`ws2-desk-trace${speaking ? ' is-speaking' : ''}`} viewBox="0 0 64 16" aria-hidden="true" focusable="false">
-      <path className="base" d="M0 8H64" />
-      <path className="wave" d="M0 8 Q4 2 8 8 T16 8 T24 8 T32 8 T40 8 T48 8 T56 8 T64 8" />
-    </svg>
-  );
-}
-
 /** 图纸 N ▾ beside the conversation's title, only once it has a sheet: each sheet by number, to go to its slip in the
- *  log or to lay it on the desk. */
+ *  log or to open it in its own window. */
 export function SheetIndex({ sheets, canPin, onJump, onPin }: {
   sheets: Sheet[];
   canPin: boolean;
@@ -110,7 +175,7 @@ export function SheetIndex({ sheets, canPin, onJump, onPin }: {
   onPin: (sheet: Sheet) => void;
 }) {
   const container = useOverlayRoot();
-  // A chosen row moves the focus (to the slip, or the desk) once the menu has closed, instead of back to 图纸 N.
+  // A chosen row moves the focus (to the slip, or the window) once the menu has closed, instead of back to 图纸 N.
   const after = useRef<(() => void) | null>(null);
   if (!sheets.length) return null;
   return (
@@ -138,8 +203,8 @@ export function SheetIndex({ sheets, canPin, onJump, onPin }: {
                 <small>{sheetMeta(sheet)}</small>
               </DropdownMenu.Item>
               {canPin && (
-                <DropdownMenu.Item className="ws2-menu-item is-pin" onSelect={() => { after.current = () => onPin(sheet); }} aria-label={`图纸 ${pad2(sheet.no)} 铺到右侧`}>
-                  右铺
+                <DropdownMenu.Item className="ws2-menu-item is-pin" onSelect={() => { after.current = () => onPin(sheet); }} aria-label={`弹出图纸 ${pad2(sheet.no)}`}>
+                  弹出
                 </DropdownMenu.Item>
               )}
             </DropdownMenu.Group>
