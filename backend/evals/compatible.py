@@ -133,6 +133,21 @@ def numeric_usage(value, secret):
     return None
 
 
+def _describe_error(exc, secret):
+    """Return a concise, credential-free error summary for stop_reason and usage ledger."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP {exc.response.status_code}"
+    name = type(exc).__name__
+    detail = " ".join(str(exc).split())
+    if secret:
+        detail = detail.replace(secret, "[REDACTED]")
+    if not detail:
+        return name
+    if len(detail) > 120:
+        detail = detail[:117] + "..."
+    return f"{name}: {detail}"
+
+
 class Compatible(DeepSeek):
     """Reuse the guarded thread and fsynced reservation mechanism, not DeepSeek billing."""
 
@@ -161,9 +176,14 @@ class Compatible(DeepSeek):
                                    headers={"Authorization": "Bearer " + self._key}) as response:
                     response.raise_for_status()
                     text, ttft, raw, finish = read_stream(response.iter_lines(), visible, started)
-        except (httpx.HTTPError, ValueError, TypeError, PermissionError, AttributeError, KeyError):
-            raise StopRun("transport: request incomplete; reservation retained") from None
+        except (httpx.HTTPError, ValueError, TypeError, PermissionError, AttributeError, KeyError) as exc:
+            detail = _describe_error(exc, self._key)
+            self.calls[-1]["error"] = detail
+            self.record_call("failed")
+            raise StopRun(f"transport: {detail}; reservation retained") from None
         if not isinstance(raw, dict):
+            self.calls[-1]["error"] = "usage_missing"
+            self.record_call("failed")
             raise StopRun("usage: missing; reservation retained")
         ins, outs = raw.get("prompt_tokens"), raw.get("completion_tokens")
         self.calls[-1]["usage"] = numeric_usage(raw, self._key)

@@ -1067,6 +1067,33 @@ class CompatiblePanel(unittest.TestCase):
                     self.assertFalse(retry_out.exists())
                 receipt.write_text('{"currency":"CNY","actual_charge_cny":"0"}')
 
+    def test_cli_records_specific_transport_error_and_ledger_failure_without_secret(self):
+        cases = (
+            ("redirect", "HTTP 302"),
+            ("stream-eof", "ValueError: stream ended without DONE"),
+            ("secret-in-error", "ValueError: boom [REDACTED]"),
+        )
+        expected_prior = Decimal(0)
+        for scenario, expected_error in cases:
+            with self.subTest(scenario=scenario):
+                result, out = self.invoke(scenario, scenario)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                summary = read(out / "summary.json")
+                self.assertIn(expected_error, summary["stop_reason"])
+                events = [json.loads(line) for line in (out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+                self.assertEqual([x["state"] for x in events], ["reserved", "failed"])
+                self.assertEqual(events[-1]["error"], expected_error)
+                expected_prior += Decimal(events[0]["reserved_cny"])
+                for path in out.rglob("*"):
+                    if path.is_file():
+                        self.assertNotIn("fictional-only-no-network", path.read_text(encoding="utf-8"))
+                self.assertNotIn("fictional-only-no-network", result.stderr)
+                (out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
+        # Prior failed reservations remain counted on the host ledger.
+        limited, _ = self.invoke("must-not-send", "after-failures", cap=str(expected_prior))
+        self.assertEqual(limited.returncode, 2, limited.stderr)
+        self.assertIn("累计预算已用尽", limited.stderr)
+
     def test_cli_rejects_linked_run_directory(self):
         target = self.temp / "outside"
         target.mkdir()

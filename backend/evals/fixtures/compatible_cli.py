@@ -33,6 +33,10 @@ def replay(scenario, argv):
             raise AssertionError("unexpected request")
         if scenario == "redirect":
             return httpx.Response(302, headers={"location": "https://elsewhere.invalid"})
+        if scenario == "stream-eof":
+            return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"途中"}}]}\n')
+        if scenario == "secret-in-error":
+            raise ValueError(f"boom {TOKEN}")
         usage = {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5,
                  "completion_tokens_details": {"reasoning_tokens": 2, "audio_tokens": 0},
                  "prompt_tokens_details": {"cached_tokens": 1}, "example_ratio": 0.5,

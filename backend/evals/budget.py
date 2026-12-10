@@ -40,7 +40,7 @@ def ledger_total(path, suites=CAPS, *, allow_rejected=False):
             if row.get("state") == "reserved" and pending is None and row["call"] == call + 1:
                 call += 1
                 pending = amount(row, "reserved_cny")
-            elif (allow_rejected and row.get("state") == "usage_rejected"
+            elif (allow_rejected and row.get("state") in ("usage_rejected", "failed")
                   and pending is not None and row["call"] == call):
                 # Terminal observation, not a settlement: the preceding reservation is still owed.
                 rejected = True
