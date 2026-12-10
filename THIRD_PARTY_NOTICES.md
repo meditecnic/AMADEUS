@@ -33,3 +33,9 @@ Windows installers place the unified inventory in `licenses/manifest.json`. It r
 MPL 2.0 components include `certifi`, `tqdm`, `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext` and `selectors`. These licenses apply to the respective components. `r-efi` offers MIT or Apache 2.0 alternatives.
 
 The connection page uses [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). Vendor names and marks belong to their owners.
+
+## Evaluation lexicons
+
+- `backend/evals/lexicons/speech_purity_lexicon.zip` bundles derived character and Kanji-word lookup tables used exclusively by the offline/evaluation speech-purity detector (`backend/evals/speech_purity.py`), built from two pinned permissive upstream releases:
+  - [OpenCC](https://github.com/BYVoid/OpenCC) `ver.1.4.2` (`STCharacters.txt`, `TSCharacters.txt`, `JPShinjitaiCharacters.txt`), copyright BYVoid and contributors, licensed under Apache License 2.0.
+  - [SudachiDict](https://github.com/WorksApplications/SudachiDict) `v20261015` (`small_lex.csv`), copyright Works Applications Co., Ltd., licensed under Apache License 2.0. `small_lex.csv` incorporates a portion of [UniDic](https://unidic.ninjal.ac.jp/), copyright (c) 2011-2013, The UniDic Consortium, licensed under the BSD 3-Clause License (all rights reserved; redistribution in source/binary forms retains this copyright notice, conditions, and disclaimer without warranty).

@@ -22,9 +22,10 @@ from memory_scoring import memory_issues
 from review import write_review_batches
 from run_v02 import has_dual_window, isolated_environ, load, main, read, scores
 from dual_scores import performance, selection
+from speech_purity import analyze_speech, is_non_japanese_han, reassemble_sentences, split_sentences
 from tracks import (
     NEED_SHEET, NO_SHEET, SELF_INITIAL_REGISTER_REMINDER, SHEET_END, SHEET_START, Completion, evaluate,
-    single_tail_reminder, speech_prefix, split_single, split_two_step_speech,
+    single_instruction, single_tail_reminder, speech_prefix, split_single, split_two_step_speech,
 )
 from transport import DeepSeek, NetworkGuard
 
@@ -813,3 +814,149 @@ class BaselineContract(unittest.TestCase):
         self.assertTrue(any(case["material"] for case in data["dual"] if case["kind"] == "chat"))
         self.assertTrue(any(not case["material"] for case in data["dual"] if case["kind"] != "chat"))
         self.assertEqual(sum(bool(case.get("mixed")) for case in data["legacy_memory"]), 4)
+
+
+class SpeechPurityAndSurgicalRepair(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        env = isolated_environ(run_root=temp, candidate=temp / "data", backend_port=18484, frontend_port=18485)
+        self.enterContext(patch.dict(os.environ, env, clear=True))
+
+    def test_detector_catches_simplified_jis_chinese_and_false_friends_without_hurting_japanese(self):
+        # Non-cp932 and OpenCC CP932-L2 Simplified-only characters
+        for ch in ("达", "标", "读", "辩", "签", "颗", "丢", "卖", "档", "个", "桌"):
+            self.assertTrue(is_non_japanese_han(ch), ch)
+        for ch in ("読", "弁", "確", "認", "曖", "昧", "綺", "麗", "揉", "炒", "筐", "罠"):
+            self.assertFalse(is_non_japanese_han(ch), ch)
+
+        # Positive detections (must flag)
+        dirty_cases = (
+            ("二回とも全数达标で初めて合格よ。", "全数达标"),
+            ("4Kで昇降支架も付いているわ。", "升降支架"),
+            ("低い算力で再現性も見込めます。", "低算力"),
+            ("そこは参数からの判断として受け取ってください。", "外接显示器"),
+            ("家で静かにしているのも立派な放空ですしね。", "彻底放空一天"),
+            ("五分鐘巻き戻すたびに世界線が増えるわ。", "五分钟前"),
+            ("まず時間戳の照合と最終読数の再測定です。", "核对时间戳 最终读数"),
+            ("用途が写字と看文档なら丙を選びます。", "写字看文档"),
+            ("二批を繋げた長いリストでも大丈夫よ。", "合并两批接口数据"),
+            ("早班で再校准をしたか書かれていません。", "是否做过再校准"),
+            ("この記録ではまだ交接完了とは言えません。", "交接记录"),
+            ("締め切りが動かせない答弁前なら甲です。", "下周答辩前"),
+            ("B組だけ漂移がプラス1.4℃と突出してるわ。", "漂移 +1.4℃"),
+            ("一番高い単件と安い単件の差は八十五元よ。", "最贵和最便宜的单件"),
+        )
+        for speech, source in dirty_cases:
+            with self.subTest(speech=speech):
+                report = analyze_speech(speech, source)
+                self.assertFalse(report.clean, f"missed Chinese leak in: {speech}")
+
+        # Negative controls (legitimate Japanese — must stay clean)
+        clean_cases = (
+            "三回も作り直してるのに基準が口約束のままじゃ、そりゃ毎回揉めるわよ。",
+            "そこが曖昧なままなら、資料読みも一段落ちるし、五分戻しても同じ間違いを繰り返すわ。",
+            "深夜零時以降に更新されたファイルだけを一発で拾えます。卵二個で炒飯にして、片付けは後回しでいいですよ。",
+            "私ならまず方案甲に賭けます。公称分解能や費用対効果、合意文の条件は数分で確認待ちにできます。",
+            "二値の違いを比べるなら、一番筋が通っているのは再現性の検証です。筐体の扉が裏返るような罠も避けられます。",
+            "まず確認すべきは、独立サンプルの誤差と安定性、そして前回の記録ですね。几帳面に綺麗へ片付けるのは後です。",
+        )
+        for speech in clean_cases:
+            with self.subTest(speech=speech):
+                report = analyze_speech(speech, "方案甲 五分钟 揉 鸡蛋 两个")
+                self.assertTrue(report.clean, f"false positive on clean Japanese: {report.to_dict()}")
+                spans = split_sentences(speech)
+                self.assertEqual(reassemble_sentences(spans, {}), speech)
+
+    def test_single_instruction_includes_identity_matched_clean_examples(self):
+        self_inst = single_instruction("self")
+        okabe_inst = single_instruction("okabe")
+        self.assertIn("<examples>", self_inst)
+        self.assertIn("<examples>", okabe_inst)
+        self.assertIn("です。", self_inst)
+        self.assertIn("わ。", okabe_inst)
+        self.assertNotEqual(self_inst, okabe_inst)
+
+    async def test_surgical_repair_edits_only_dirty_sentences_and_tracks_cost_and_ttft(self):
+        # Sentence 0 is clean Japanese; sentence 1 contains Simplified Chinese 「达标」.
+        first_reply = (
+            "[EMO:intellectual] 結論から言うと、条件自体はかなり明確です。"
+            "二回とも全数达标して初めて通過になります。\n"
+            f"{SHEET_START}\n| 项 | 值 |\n| --- | --- |\n| 次数 | 2 |"
+        )
+        repair_reply = json.dumps(
+            {"rewrites": [{"index": 1, "text": "二回とも全項目で基準を満たして初めて通過になります。"}]},
+            ensure_ascii=False,
+        )
+        seen_calls = []
+
+        async def complete(messages, limit, visible, *, thinking="high", json_output=False, temperature=None):
+            seen_calls.append((messages, limit, thinking, json_output, temperature))
+            if len(seen_calls) == 1:
+                return Completion(first_reply, 120.0, 0.006)
+            return Completion(repair_reply, 45.0, 0.0015)
+
+        case = {"user": "验收标准", "material": "全数达标", "kind": "table", "rubric": "r"}
+        res = await evaluate(case, "single", "persona", complete, identity="self")
+        self.assertEqual(len(seen_calls), 2)
+        self.assertEqual(seen_calls[1][2], "disabled")
+        self.assertTrue(seen_calls[1][3])
+        repair_payload = json.loads(seen_calls[1][0][1]["content"])
+        self.assertEqual(repair_payload["register"], "polite")
+        self.assertEqual([item["index"] for item in repair_payload["items"]], [1])
+        self.assertEqual(res["issues"], [])
+        self.assertTrue(res["speech"].startswith("結論から言うと、条件自体はかなり明確です。"))
+        self.assertIn("全項目で基準を満たして", res["speech"])
+        self.assertNotIn("达标", res["speech"])
+        self.assertEqual(res["board"], "| 项 | 值 |\n| --- | --- |\n| 次数 | 2 |")
+        self.assertAlmostEqual(res["cost_cny"], 0.0075)
+        self.assertEqual(res["ttft_ms"], 120.0)  # Sentence 0 was clean, so streaming TTFT is unchanged
+        self.assertTrue(res["speech_repair"]["triggered"])
+        self.assertTrue(res["speech_repair"]["applied"])
+        self.assertFalse(res["speech_repair"]["first_sentence_dirty"])
+        self.assertFalse(res["speech_purity_initial"]["clean"])
+        self.assertTrue(res["speech_purity_final"]["clean"])
+
+    async def test_surgical_repair_updates_ttft_when_first_sentence_is_dirty_and_skips_when_disabled(self):
+        dirty_first = "[EMO:annoyed] それは丢人なことじゃありませんよ。次へ進みましょう。"
+        repair_reply = json.dumps(
+            {"rewrites": [{"index": 0, "text": "それは恥ずかしいことじゃありませんよ。"}]},
+            ensure_ascii=False,
+        )
+        outputs = iter((Completion(dirty_first, 100.0, 0.005), Completion(repair_reply, 55.0, 0.0012)))
+
+        async def complete(_messages, _limit, _visible):
+            return next(outputs)
+
+        case = {"user": "丢人", "material": "", "kind": "chat", "rubric": "r"}
+        repaired = await evaluate(case, "single", "persona", complete, identity="self")
+        self.assertTrue(repaired["speech_repair"]["first_sentence_dirty"])
+        self.assertGreaterEqual(repaired["ttft_ms"], 55.0)
+        self.assertEqual(repaired["ttft_ms"], repaired["speech_repair"]["buffered_ttft_ms"])
+        self.assertEqual(repaired["speech"], "それは恥ずかしいことじゃありませんよ。次へ進みましょう。")
+
+        # When repair_speech=False, no second call is issued and telemetry still records the hit.
+        calls = []
+
+        async def single_only(_messages, _limit, _visible):
+            calls.append(1)
+            return Completion(dirty_first, 100.0, 0.005)
+
+        unrepaired = await evaluate(case, "single", "persona", single_only, identity="self", repair_speech=False)
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(unrepaired["speech_repair"]["triggered"])
+        self.assertFalse(unrepaired["speech_purity_initial"]["clean"])
+        self.assertIn("丢人", unrepaired["speech"])
+
+    async def test_broken_or_truncated_repair_falls_back_safely_without_hiding_cost(self):
+        dirty = "[EMO:intellectual] 結論は甲です。4Kで昇降支架も付きます。"
+        outputs = iter((Completion(dirty, 90.0, 0.005), Completion("not-json", 30.0, 0.001, "truncated")))
+
+        async def complete(_messages, _limit, _visible):
+            return next(outputs)
+
+        case = {"user": "显示器", "material": "升降支架", "kind": "chat", "rubric": "r"}
+        res = await evaluate(case, "single", "persona", complete, identity="self")
+        self.assertTrue(res["speech_repair"]["triggered"])
+        self.assertFalse(res["speech_repair"]["applied"])
+        self.assertAlmostEqual(res["cost_cny"], 0.006)
+        self.assertIn("支架", res["speech"])

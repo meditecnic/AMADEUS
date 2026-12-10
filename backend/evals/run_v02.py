@@ -277,7 +277,10 @@ async def baseline(runtime, data, record, complete):
                review=review_fields)
 
 
-async def dual(runtime, data, record, complete, samples, selected_tracks=("single", "two_step"), selected_cases=None):
+async def dual(
+    runtime, data, record, complete, samples,
+    selected_tracks=("single", "two_step"), selected_cases=None, *, repair_speech=True,
+):
     tracks = tuple(selected_tracks)
     cases = [case for case in data["dual"] if case["id"] in selected_cases] if selected_cases else data["dual"]
     for sample in range(samples):
@@ -297,7 +300,7 @@ async def dual(runtime, data, record, complete, samples, selected_tracks=("singl
                 for track in tracks[::1 if (sample + index) % 2 == 0 else -1]:
                     result = await evaluate(
                         case, track, persona, complete or scripted(case),
-                        identity=identity, tail=tail,
+                        identity=identity, tail=tail, repair_speech=repair_speech,
                     )
                     status = "fail" if result["issues"] else ("pending" if complete else "pass")
                     review_fields = {
@@ -336,7 +339,10 @@ async def run(args, data, out, key, revision, prior):
             await baseline(runtime, data, record, complete)
         if args.suite in {"all", "dual"}:
             selected_tracks = ("single",) if args.tracks == "single" else ("single", "two_step")
-            await dual(runtime, data, record, complete, args.samples, selected_tracks, args.selected_cases)
+            await dual(
+                runtime, data, record, complete, args.samples, selected_tracks,
+                args.selected_cases, repair_speech=not args.no_speech_repair,
+            )
     except StopRun as exc:
         stop = str(exc)
     finally:
@@ -377,6 +383,8 @@ def main(argv=None):
     parser.add_argument("--tracks", choices=("both", "single"), default="both",
                         help="双轨套件运行方案：both（单流+两步）或 single（仅单流复跑）")
     parser.add_argument("--cases", help="仅用于 --suite dual：逗号分隔的题号清单（如 D02,D06,D08），用于针对性小样")
+    parser.add_argument("--no-speech-repair", action="store_true",
+                        help="仅单流对照用：关闭命中中文时的局所单句改写兜底，仅记录检测结果")
     parser.add_argument("--allow-peak", action="store_true", help="仅真模型基线允许显式开启峰价")
     args = parser.parse_args(argv)
     live = args.mode == "live"
