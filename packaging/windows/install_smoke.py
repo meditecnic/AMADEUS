@@ -547,28 +547,55 @@ def exercise(
             cdp.evaluate("document.querySelector('#salieri-pwd').focus()")
             cdp.call("Input.insertText", {"text": "Gott w\u00fcrfelt nicht"})
             cdp.evaluate("document.querySelector('.salieri-login-form button[type=submit]').click()")
-            # The composer's model key opens the picker: the current connection heads the list, every other ready
-            # connection is a group whose button is named "<connection> · <model>" ([427] C2b).
+            # The composer's model key opens the picker ([511] model panel). Found by role and name only: with more
+            # than one connection, a 连接 group holds a button per connection, named by it, the one in use described
+            # as 正在使用; choosing a connection there lists its models (the 模型 listbox) and choosing one switches to
+            # it. With a single connection there is no 连接 group, and the picker names that connection in a line of
+            # text above its models.
             picker = "document.querySelector('button[aria-label=\"模型\"]')"
             wait_until(lambda: cdp.evaluate(f"!document.querySelector('.salieri-login-form') && {picker}?.disabled === false"),
                        timeout, "Login did not reveal the workstation model picker", tick)
             cdp.evaluate(f"{picker}.click()")
-            # Group names exclude the provider mark ("O" initial).
-            current = ("[...(document.querySelector('.ws2-picker-pop .ws2-picker-group')?.childNodes ?? [])]"
-                       ".filter(n => !n.classList?.contains('ws2-pmark')).map(n => n.textContent).join('').trim()")
-            labels = ("[...document.querySelectorAll('.ws2-picker-pop .ws2-picker-sources button')]"
-                      ".map(e => e.getAttribute('aria-label') || (e.querySelector('.name')?.textContent.trim() + ' · needs key'))")
-            option = ("[...document.querySelectorAll('.ws2-picker-pop .ws2-picker-sources button')].find(e => "
-                      "(e.getAttribute('aria-label') || '').startsWith('OpenAI-compatible · '))")
+            local = "OpenAI-compatible"
+            rail = "document.querySelector('[role=\"group\"][aria-label=\"连接\"]')"
+            tiles = f"[...({rail}?.querySelectorAll('button') ?? [])]"
+            listbox = "document.querySelector('[role=\"listbox\"][aria-label=\"模型\"]')"
+            # The words shown in the picker outside its models and outside anything hidden from a screen reader.
+            words = ("(() => { let pop = " + listbox + "; "
+                     "while (pop && !pop.querySelector('input[aria-label=\"搜索模型\"]')) pop = pop.parentElement; "
+                     "if (!pop) return []; const out = []; const walk = document.createTreeWalker(pop, NodeFilter.SHOW_TEXT); "
+                     "for (let n = walk.nextNode(); n; n = walk.nextNode()) { const t = n.textContent.trim(); "
+                     "if (t && !n.parentElement.closest('[aria-hidden=\"true\"], [role=\"listbox\"]')) out.push(t); } "
+                     "return out; })()")
+            in_use = f"{tiles}.find(b => b.getAttribute('aria-description') === '正在使用')?.getAttribute('aria-label')"
+            current = f"({rail} ? ({in_use} ?? null) : ({words}[0] ?? null))"
+            on_local = f"({rail} ? ({in_use}) === '{local}' : {words}.includes('{local}'))"
+            target = f"{tiles}.find(b => b.getAttribute('aria-label') === '{local}')"
+            others = (f"{tiles}.map(b => b.getAttribute('aria-label') + "
+                      "(b.getAttribute('aria-description') ? ' · ' + b.getAttribute('aria-description') : ''))")
             try:
-                wait_until(lambda: cdp.evaluate(f"Boolean({option}) || ({current}) === 'OpenAI-compatible'"), 10,
+                wait_until(lambda: cdp.evaluate(f"Boolean({target}) || {on_local}"), 10,
                            "Local keyless provider option missing", tick)
             except RuntimeError:
-                print("PROVIDER_OPTIONS " + json.dumps({"current": cdp.evaluate(current), "others": cdp.evaluate(labels)},
+                print("PROVIDER_OPTIONS " + json.dumps({"current": cdp.evaluate(current), "others": cdp.evaluate(others)},
                                                        ensure_ascii=True), flush=True)
                 raise
-            # Already on it: close the picker; otherwise switch to it.
-            cdp.evaluate(f"({option} ?? {picker}).click()")
+            if cdp.evaluate(on_local):
+                # Already on it: close the picker.
+                cdp.evaluate(f"{picker}.click()")
+            else:
+                # Switch to it: its models, then the first one that can be chosen.
+                cdp.evaluate(f"{target}.click()")
+                option = (f"[...({listbox}?.querySelectorAll('[role=\"option\"]') ?? [])]"
+                          ".find(o => o.getAttribute('aria-disabled') !== 'true')")
+                try:
+                    wait_until(lambda: cdp.evaluate(f"{target}?.getAttribute('aria-pressed') === 'true' && Boolean({option})"),
+                               10, "Local keyless provider lists no model to choose", tick)
+                except RuntimeError:
+                    print("PROVIDER_OPTIONS " + json.dumps({"current": cdp.evaluate(current), "others": cdp.evaluate(others),
+                                                            "shown": cdp.evaluate(words)}, ensure_ascii=True), flush=True)
+                    raise
+                cdp.evaluate(f"{option}.click()")
             try:
                 wait_until(lambda: cdp.evaluate("document.querySelector('.ws2-online')?.textContent.trim() === 'ONLINE' && "
                            "!document.querySelector('.salieri-login-form')"), timeout,
