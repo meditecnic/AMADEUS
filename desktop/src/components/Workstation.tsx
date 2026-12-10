@@ -472,6 +472,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const thinkingWantRef = useRef<ThinkingWant | null>(null);
   const thinkingBusyRef = useRef(false);
   const [thinkingWant, setThinkingWant] = useState<ThinkingWant | null>(null);
+  // Model and connection switches still waiting for the server: a thinking level is only sent once they are answered.
+  const switchesOutRef = useRef(0);
+  const switchesSettledRef = useRef<Promise<unknown>>(Promise.resolve());
   const setRuntimeRef = useRef<((patch: SetRuntimeRequest) => Promise<SetRuntimeResult>) | undefined>(undefined);
   const pinOpsRef = useRef<Map<string, { chain: Promise<void>; committed: boolean; seq: number }>>(new Map());
   const [audioError, setAudioError] = useState<string | null>(null);
@@ -2142,17 +2145,29 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const applyRuntimeChangeRef = useRef(applyRuntimeChange);
   applyRuntimeChangeRef.current = applyRuntimeChange;
 
+  /** A model or connection switch: a thinking level picked for the model in use and not sent yet is void (Sol on
+   *  #178), and levels picked while the switch is out wait for its answer (changeThinking). */
+  const startSwitch = <T,>(run: Promise<T>): Promise<T> => {
+    thinkingWantRef.current = null;
+    setThinkingWant(null);
+    switchesOutRef.current += 1;
+    const settled = run.then(() => undefined, () => undefined).finally(() => { switchesOutRef.current -= 1; });
+    switchesSettledRef.current = Promise.all([switchesSettledRef.current, settled]);
+    return run;
+  };
+
   const changeProvider = (providerId: string, model?: string) => {
-    void applyRuntimeChange('provider', model ? { providerId, model } : { providerId });
+    void startSwitch(applyRuntimeChange('provider', model ? { providerId, model } : { providerId }));
   };
 
   const changeModel = (modelId: string) => {
-    void applyRuntimeChange('model', { model: modelId });
+    void startSwitch(applyRuntimeChange('model', { model: modelId }));
   };
 
   // The last thinking level picked wins (Sol on #178): a level picked while an earlier one is still waiting for the
   // server is kept, shown at once, and sent as soon as the earlier one is answered, even when it is the level you
-  // started from. A pick for a model that is no longer in use is dropped.
+  // started from. Nothing is sent while a model or connection switch is out, and a pick for a model that is no
+  // longer in use is dropped, so a late level never takes the conversation back to the model it came from.
   const changeThinking = (value: string) => {
     const want = { value, providerId: activeProviderIdRef.current, model: activeModelIdRef.current };
     thinkingWantRef.current = want;
@@ -2163,6 +2178,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       try {
         let first = true;
         for (;;) {
+          while (switchesOutRef.current > 0) await switchesSettledRef.current;
           const want = thinkingWantRef.current;
           if (!want || want.providerId !== activeProviderIdRef.current || want.model !== activeModelIdRef.current) break;
           const result = await applyRuntimeChangeRef.current('thinking', { reasoningEffort: want.value }, !first);
@@ -2568,7 +2584,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     if (newSettings.worldline === latestWorldlineRef.current && savedRuntimeScope === presentationScopeRef.current) {
       const changedEffort = newSettings.reasoningEffort !== reasoningEffort;
       if (newSettings.model && newSettings.model !== activeModelId) {
-        await applyRuntimeChange('model', { model: newSettings.model, reasoningEffort: newSettings.reasoningEffort });
+        await startSwitch(applyRuntimeChange('model', { model: newSettings.model, reasoningEffort: newSettings.reasoningEffort }));
       } else if (changedEffort) {
         await applyRuntimeChange('thinking', { reasoningEffort: newSettings.reasoningEffort });
       }

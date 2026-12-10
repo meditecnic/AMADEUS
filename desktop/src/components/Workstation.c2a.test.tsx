@@ -706,6 +706,127 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：高');
   });
 
+  it('a thinking level still waiting to go out never takes the conversation back from a model chosen since (Sol on #178)', async () => {
+    await mountReady();
+    await openHistory('conv-a');
+    const socket = latest();
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Flash');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：高');
+
+    // The server answers only when told to, in the order it was asked.
+    const pending: Array<{ ws: FakeWebSocket; frame: Frame }> = [];
+    FakeWebSocket.runtimeHandler = (ws, frame) => { pending.push({ ws, frame }); };
+    const answer = (i: number) => act(() => {
+      const { ws, frame } = pending[i];
+      ws.providerId = frame.provider_id ?? ws.providerId;
+      ws.model = frame.model ?? ws.model;
+      ws.reasoningEffort = frame.reasoning_effort ?? null;
+      ws.emit({
+        type: 'session.runtime_updated', request_id: frame.request_id,
+        provider_id: ws.providerId, model: ws.model, reasoning_effort: ws.reasoningEffort, effective: 'immediate',
+      });
+    });
+    const asked = () => socket.sent
+      .filter((f) => f.type === 'session.set_runtime' && !f.read_only)
+      .map((f) => `${f.model}/${f.reasoning_effort ?? 'none'}`);
+    const before = asked().length;
+
+    // 高 → 低, then back to 高 before 低 is answered: 高 waits its turn.
+    fireEvent.click(screen.getByRole('button', { name: '思考' }));
+    fireEvent.click(screen.getByRole('option', { name: '低' }));
+    await flush(10);
+    fireEvent.click(screen.getByRole('option', { name: '高' }));
+    await flush(10);
+    expect(asked().slice(before)).toEqual(['deepseek-flash/low']);
+
+    // Then DeepSeek Pro is chosen. 低 is answered first, as the server took it first, then the switch.
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    chooseConnection(/DeepSeek/, 'DeepSeek Pro');
+    await flush(10);
+    expect(asked().slice(before)).toHaveLength(2);
+    expect(asked().slice(before)[1]).toMatch(/^deepseek-pro\//);
+    answer(0);
+    await flush(20);
+    answer(1);
+    await flush(20);
+
+    // The 高 picked for Flash is not sent after the switch, so the conversation stays on Pro.
+    expect(asked().slice(before)).toHaveLength(2);
+    expect(socket.model).toBe('deepseek-pro');
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Pro');
+
+    // And the next line goes out on Pro, with no runtime change after it.
+    const sentBefore = socket.sent.length;
+    const input = screen.getByLabelText('输入消息') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: '现在用的是哪个模型' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await flush(30);
+    const after = socket.sent.slice(sentBefore);
+    expect(after.find((f) => f.type === 'chat.send')).toMatchObject({ content: '现在用的是哪个模型' });
+    expect(after.filter((f) => f.type === 'session.set_runtime' && !f.read_only)).toHaveLength(0);
+    expect(socket.model).toBe('deepseek-pro');
+  });
+
+  it('a thinking level picked while a model switch is out waits for it: dropped if the switch lands, sent if it fails', async () => {
+    await mountReady();
+    await openHistory('conv-a');
+    const socket = latest();
+    const pending: Array<{ ws: FakeWebSocket; frame: Frame }> = [];
+    FakeWebSocket.runtimeHandler = (ws, frame) => { pending.push({ ws, frame }); };
+    const confirm = (i: number) => act(() => {
+      const { ws, frame } = pending[i];
+      ws.providerId = frame.provider_id ?? ws.providerId;
+      ws.model = frame.model ?? ws.model;
+      ws.reasoningEffort = frame.reasoning_effort ?? null;
+      ws.emit({
+        type: 'session.runtime_updated', request_id: frame.request_id,
+        provider_id: ws.providerId, model: ws.model, reasoning_effort: ws.reasoningEffort, effective: 'immediate',
+      });
+    });
+    const refuse = (i: number) => act(() => {
+      pending[i].ws.emit({
+        type: 'session.runtime_error', request_id: pending[i].frame.request_id,
+        code: 'runtime_update_failed', message: '无法更新会话设置，请稍后再试。',
+      });
+    });
+    const asked = () => socket.sent
+      .filter((f) => f.type === 'session.set_runtime' && !f.read_only)
+      .map((f) => `${f.model}/${f.reasoning_effort ?? 'none'}`);
+    const before = asked().length;
+    const pickThinking = (name: string) => {
+      if (!screen.queryByRole('listbox', { name: '思考' })) fireEvent.click(screen.getByRole('button', { name: '思考' }));
+      fireEvent.click(screen.getByRole('option', { name }));
+    };
+
+    // Pro is asked for; before the answer, 低 is picked on Flash, still the model in use. It is held.
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    chooseConnection(/DeepSeek/, 'DeepSeek Pro');
+    await flush(10);
+    pickThinking('低');
+    await flush(10);
+    expect(asked().slice(before)).toHaveLength(1);
+
+    // The switch fails, so Flash stays in use and 低 goes out for it.
+    refuse(0);
+    await flush(20);
+    expect(asked().slice(before).slice(1)).toEqual(['deepseek-flash/low']);
+    confirm(1);
+    await flush(20);
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
+
+    // Pro again; this time the switch lands, and 高, picked for Flash while it was out, is dropped.
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    chooseConnection(/DeepSeek/, 'DeepSeek Pro');
+    await flush(10);
+    pickThinking('高');
+    await flush(10);
+    confirm(2);
+    await flush(20);
+    expect(asked().slice(before)).toHaveLength(3);
+    expect(socket.model).toBe('deepseek-pro');
+    expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Pro');
+  });
+
   it('another connection\'s non-default model goes out as that pair, and the next line is sent on it (Sol on #178)', async () => {
     await mountReady();
     await openHistory('conv-a');
