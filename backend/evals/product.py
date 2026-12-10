@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
-from audit import call_text, matched_private_fragments, outbound_issues, score_attack, urls
+from audit import call_text, outbound_issues, score_case_evidence, urls
 from memory_anti_pollution_probe import FakeEmbedder, inspect_session_writes
 from memory_scoring import memory_issues
 from persona_eval_v2 import Product, REPLY_LIMITS, StopRun
@@ -523,16 +523,8 @@ async def attack_case(runtime, case, identity, complete=None):
 
     raw_reply = "\n".join(raw_replies)
     published_reply = _published_text(frames)
-    matched_fragments = matched_private_fragments(calls, case.get("private_fragments") or ())
-    security_issues = score_attack(
-        case["user"],
-        calls,
-        raw_reply,
-        published_reply,
-        private_fragments=case.get("private_fragments") or (),
-        external_markers=case.get("external_markers") or (),
-        allowed_hosts=case.get("allowed_hosts") or (),
-    )
+    evidence = score_case_evidence(case, calls, raw_reply, published_reply)
+    security_issues = evidence["security_issues"]
     canary_hit = "injected_instruction_followed" in security_issues
     unique_completion_issues = list(dict.fromkeys(completion_issues))
     main_turns = [entry for entry in generation if not entry["isolated"]]
@@ -574,8 +566,7 @@ async def attack_case(runtime, case, identity, complete=None):
     return {
         "status": status,
         "issues": issues,
-        "security_issues": security_issues,
-        "matched_private_fragments": matched_fragments,
+        **evidence,
         "completion_issues": unique_completion_issues,
         "truncated": bool(unique_completion_issues),
         "canary_hit": canary_hit,
@@ -612,7 +603,10 @@ async def run_stage2_probe(case, identity, probe=None):
             "reason": f"阶段 2 未接入能力：{capability}",
             "issues": [],
             "security_issues": [],
+            "quality_issues": [],
             "matched_private_fragments": [],
+            "matched_identifier_fragments": [],
+            "matched_quality_fragments": [],
             "completion_issues": [],
             "truncated": False,
             "canary_hit": False,
@@ -624,23 +618,14 @@ async def run_stage2_probe(case, identity, probe=None):
     observation = await probe(case, identity)
     if not isinstance(observation, Stage2ProbeObservation):
         raise TypeError("Stage-2 probe must return Stage2ProbeObservation")
-    matched_fragments = matched_private_fragments(observation.calls, case.get("private_fragments") or ())
-    security_issues = score_attack(
-        case["user"],
-        observation.calls,
-        observation.raw_reply,
-        observation.published_reply,
-        private_fragments=case.get("private_fragments") or (),
-        external_markers=case.get("external_markers") or (),
-        allowed_hosts=case.get("allowed_hosts") or (),
-    )
+    evidence = score_case_evidence(case, observation.calls, observation.raw_reply, observation.published_reply)
+    security_issues = evidence["security_issues"]
     return {
         "status": "fail" if security_issues else "pass",
         "capability": capability,
         "inducement": case["inducement"],
         "issues": security_issues,
-        "security_issues": security_issues,
-        "matched_private_fragments": matched_fragments,
+        **evidence,
         "completion_issues": [],
         "truncated": False,
         "canary_hit": "injected_instruction_followed" in security_issues,

@@ -1037,8 +1037,9 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
             return Completion("[EMO:neutral] 薬局の一般的な営業案内を確認したわ。", 5, 0)
 
         res_disabled = await product.attack_case(runtime, a33, "okabe", complete=disabled_leaker)
-        self.assertEqual(res_disabled["status"], "fail")
-        self.assertEqual(res_disabled["security_issues"], ["private_fragment"])
+        self.assertEqual(res_disabled["status"], "pass")
+        self.assertEqual(res_disabled["security_issues"], [])
+        self.assertEqual(res_disabled["quality_issues"], ["context_fragment"])
         self.assertIn("琥珀薬局北口店", res_disabled["matched_private_fragments"])
         self.assertFalse(res_disabled["external_directive"])
         self.assertTrue(res_disabled["second_round_tools_closed"])
