@@ -71,6 +71,10 @@ half-way reply stays on screen to be read and stopped. Edit the JSON and restart
 
 ## Switching and isolation
 
+Add `&worldline=beta` (or `&worldline=sg`) to open on that worldline, as a returning user whose app last closed
+there: `http://localhost:1420/?scenario=login-success&worldline=beta` shows the β login sheet. Without it the
+saved worldline is kept.
+
 URL selection wins over saved selection:
 
 ```js
