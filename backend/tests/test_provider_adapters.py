@@ -204,6 +204,27 @@ async def test_openai_compatible_isolated_stream_bypasses_persona_envelope():
 
 
 @pytest.mark.asyncio
+async def test_compatible_translation_hides_reasoning_across_content_parts():
+    answer = "可见译文"
+    parts = [
+        {"type": "text", "text": "  <think>hidden fixture"},
+        {"type": "reasoning", "text": "structured fixture"},
+        {"type": "output_text", "text": f"</think> {answer}  "},
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"choices": [{"message": {"content": parts}}]})
+
+    adapter = OpenAICompatibleAdapter(
+        provider_id="fake-compatible", base_url="https://offline.invalid/v1",
+        default_model="fake-chat", message_builder=deepseek_service.build_persona_messages,
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert await adapter.translate_to_zh("原文", api_key="fake") == answer
+
+
+@pytest.mark.asyncio
 async def test_openai_compatible_structured_output_and_model_listing():
     async def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/models"):
