@@ -250,6 +250,36 @@ describe('ProviderControls', () => {
     expect(onThinkingChange).toHaveBeenCalledWith('max');
   });
 
+  it('carries the thinking slider for the model in use only while its own connection is looked at (Sol on #178)', () => {
+    const onThinkingChange = vi.fn();
+    render(
+      <ProviderControls
+        providers={providers}
+        activeProviderId="deepseek"
+        activeModelId="deepseek-v4-flash"
+        models={[flashModel]}
+        disabled={false}
+        loadingModels={false}
+        thinkingValue="high"
+        onProviderChange={vi.fn()}
+        onModelChange={vi.fn()}
+        onThinkingChange={onThinkingChange}
+        onRefreshModels={vi.fn()}
+        onConfigureCredential={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    const rail = screen.getByRole('group', { name: '连接' });
+    expect(screen.getByRole('listbox', { name: '思考' })).toBeInTheDocument();
+    // Looking at another connection's models: no slider that would still set the model in use.
+    fireEvent.click(within(rail).getByRole('button', { name: 'OpenAI-compatible' }));
+    expect(screen.queryByRole('listbox', { name: '思考' })).toBeNull();
+    // Back on the connection in use, it is there again.
+    fireEvent.click(within(rail).getByRole('button', { name: /DeepSeek/ }));
+    expect(screen.getByRole('listbox', { name: '思考' })).toBeInTheDocument();
+    expect(onThinkingChange).not.toHaveBeenCalled();
+  });
+
   it('labels native DeepSeek effort and blocks unavailable or unverified models', () => {
     render(
       <ProviderControls

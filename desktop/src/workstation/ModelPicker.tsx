@@ -48,7 +48,7 @@ const TILE = 44;
  *   one without its key keeps a quiet key on its tile and says so only when you look at it;
  * - the search and one-line rows on the right, for the browsed connection, or for every connection while you type —
  *   a model of another connection is chosen in one step (connection and model together);
- * - along the foot, the thinking slider for the model in use.
+ * - along the foot, the thinking slider for the model in use, shown only while that connection is the one looked at.
  *
  * It says as little as it can (U 12-09: "ui要做到不言自明，小字有些太多了"): no key legend, no spec line; the request
  * ID and what a model can do are read out with its row and drawn as marks. Keys: type to search; ↑ ↓ move; ↵ choose;
@@ -366,7 +366,8 @@ export function ModelPicker({
               )}
             </div>
           </div>
-          {foot}
+          {/* The slider is the model in use's: only under the connection in use, not while looking at another one. */}
+          {browsed.current && foot}
         </div>
       )}
     </div>
