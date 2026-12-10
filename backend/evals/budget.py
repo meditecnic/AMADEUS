@@ -23,22 +23,27 @@ def amount(row, field):
     return value
 
 
-def ledger_total(path, suites=CAPS):
+def ledger_total(path, suites=CAPS, *, allow_rejected=False):
     suite = UNKNOWN
     total = Decimal(0)
     pending = None
+    rejected = False
     call = 0
     with path.open(encoding="utf-8") as stream:
         for line in stream:
             row = json.loads(line, parse_float=Decimal)
             group = row.get("suite", UNKNOWN) if isinstance(row, dict) else None
-            if (group not in (*suites, UNKNOWN) or (call and group != suite)
+            if (rejected or group not in (*suites, UNKNOWN) or (call and group != suite)
                     or type(row.get("call")) is not int):
                 raise ValueError("账本批次格式无效")
             suite = group
             if row.get("state") == "reserved" and pending is None and row["call"] == call + 1:
                 call += 1
                 pending = amount(row, "reserved_cny")
+            elif (allow_rejected and row.get("state") == "usage_rejected"
+                  and pending is not None and row["call"] == call):
+                # Terminal observation, not a settlement: the preceding reservation is still owed.
+                rejected = True
             elif row.get("state") == "settled" and pending is not None and row["call"] == call:
                 total += amount(row, "charged_cny_estimate")
                 pending = None

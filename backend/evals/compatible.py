@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from decimal import Decimal
+import math
 import re
 import time
 from urllib.parse import urlsplit
@@ -116,6 +117,18 @@ def payload_for(profile, messages, limit, thinking, json_output, temperature):
     return payload
 
 
+def numeric_usage(value, secret):
+    """Keep numeric usage evidence, never arbitrary provider text or credentials."""
+    if type(value) is int or (type(value) is float and math.isfinite(value)):
+        return value
+    if isinstance(value, dict):
+        return {k: n for k, v in value.items()
+                if isinstance(k, str) and secret not in k and (n := numeric_usage(v, secret)) is not None}
+    if isinstance(value, list):
+        return [n for v in value if (n := numeric_usage(v, secret)) is not None]
+    return None
+
+
 class Compatible(DeepSeek):
     """Reuse the guarded thread and fsynced reservation mechanism, not DeepSeek billing."""
 
@@ -148,15 +161,23 @@ class Compatible(DeepSeek):
         if not isinstance(raw, dict):
             raise StopRun("usage: missing; reservation retained")
         ins, outs = raw.get("prompt_tokens"), raw.get("completion_tokens")
-        if any(type(n) is not int or n < 0 for n in (ins, outs)) or outs > limit:
-            raise StopRun("usage: invalid; reservation retained")
+        self.calls[-1]["usage"] = numeric_usage(raw, self._key)
+        details = raw.get("completion_tokens_details")
+        reasons = [raw[k] for k in ("reasoning_tokens",) if k in raw]
+        if isinstance(details, dict) and "reasoning_tokens" in details:
+            reasons.append(details["reasoning_tokens"])
+        total = raw.get("total_tokens", None)
+        if (any(type(n) is not int or n < 0 for n in (ins, outs)) or outs > limit
+                or ("total_tokens" in raw and (type(total) is not int or total != ins + outs))
+                or any(type(n) is not int or not 0 <= n <= outs for n in reasons)):
+            self.record_call("usage_rejected")
+            raise StopRun("usage: inconsistent; reservation retained")
         cost = (ins * p.input_rate + outs * p.output_rate) * USD_CNY / Decimal(1_000_000)
         self.spent += cost
         self.pending = Decimal(0)
         self.priced += 1
         finish = finish if finish in ("length", "stop") else "incomplete"
-        self.calls[-1].update(usage={"prompt_tokens": ins, "completion_tokens": outs},
-                              charged_cny_estimate=str(cost), finish=finish)
+        self.calls[-1].update(charged_cny_estimate=str(cost), finish=finish)
         self.record_call("settled")
         if cost > reserve or self.spent > self.cap:
             raise StopRun("budget: usage exceeded reserved amount")
@@ -185,7 +206,7 @@ def prior_usage(root):
         path = directory / "usage.jsonl"
         if path.is_symlink() or not path.resolve().is_relative_to(root):
             raise ValueError("invalid ledger path")
-        suite, amount = ledger_total(path, suites)
+        suite, amount = ledger_total(path, suites, allow_rejected=True)
         if suite not in total:
             raise ValueError("missing compatible ledger suite")
         total[suite] += amount
