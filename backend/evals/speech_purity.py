@@ -37,8 +37,19 @@ _APPROX_PREFIXES = frozenset("約前後大小高低")
 # Classic Sino-Japanese false friends / domain loans that exist in SudachiDict
 # with a different or archaic Japanese meaning, so copying them from Chinese
 # input sounds unnatural in spoken Japanese (e.g. 交接 vs 引き継ぎ, 答弁 vs 発表,
-# 漂移 vs ドリフト, 写字 vs 書き物, 正文 vs 本文).
-SINO_JAPANESE_FALSE_FRIENDS = frozenset({"交接", "答弁", "漂移", "写字", "正文"})
+# 漂移 vs ドリフト, 写字 vs 書き物, 正文 vs 本文, 方案 vs 案, 操作員 vs 作業者).
+SINO_JAPANESE_FALSE_FRIENDS = frozenset({"交接", "答弁", "漂移", "写字", "正文", "方案", "操作員"})
+
+# Chinese-only compounds whose glyphs all fit inside CP932 (so CP932 / OpenCC
+# char checks miss them) and that never occur naturally in spoken Japanese even
+# when they appear without a direct substring echo in the prompt (e.g. DeepSeek
+# CoT emitting 数据 / 参数 / 未閉環 / 支架).
+UNIVERSAL_CHINESE_CP932_TERMS = frozenset({
+    "数据", "参数", "支架", "算力", "放空", "批次", "時間戳", "未閉環",
+    "待復核", "待確認層", "二批", "五分鐘", "単件", "読数", "読値",
+    "当班", "早班", "午班", "空載", "采集", "抬升", "周報",
+})
+EXACT_CHINESE_CP932_TERMS = frozenset({"全空", "再測", "復測"})
 
 _OPEN_TO_CLOSE = {"「": "」", "『": "』", "（": "）", "(": ")", "【": "】", "“": "”"}
 _CLOSERS = frozenset(_OPEN_TO_CLOSE.values())
@@ -73,6 +84,7 @@ class SentencePurity:
     unknown_han_compounds: tuple[str, ...]
     false_friends: tuple[str, ...]
     chinese_only_sentence: bool = False
+    weak_unknown_compounds: tuple[str, ...] = ()
 
     @property
     def clean(self) -> bool:
@@ -103,6 +115,7 @@ class SpeechPurityReport:
     non_jp_han: tuple[str, ...]
     unknown_han_compounds: tuple[str, ...]
     false_friends: tuple[str, ...]
+    weak_unknown_compounds: tuple[str, ...] = ()
 
     @property
     def dirty_sentences(self) -> tuple[SentencePurity, ...]:
@@ -118,7 +131,7 @@ class SpeechPurityReport:
         )
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "clean": self.clean,
             "non_jp_han": list(self.non_jp_han),
             "unknown_han_compounds": list(self.unknown_han_compounds),
@@ -128,6 +141,9 @@ class SpeechPurityReport:
                 for item in self.dirty_sentences
             ],
         }
+        if self.weak_unknown_compounds:
+            payload["weak_unknown_compounds"] = list(self.weak_unknown_compounds)
+        return payload
 
 
 @lru_cache(maxsize=1)
@@ -263,6 +279,24 @@ def _matches_chinese_source(term: str, source_text: str, lex: _Lexicon) -> bool:
     return dfs(0, "")
 
 
+def _has_source_bigram_overlap(run: str, source_text: str, lex: _Lexicon) -> bool:
+    if not source_text or len(run) < 2:
+        return False
+    for idx in range(len(run) - 1):
+        bigram = run[idx : idx + 2]
+        if _matches_chinese_source(bigram, source_text, lex):
+            return True
+    return False
+
+
+def _is_strong_unknown_compound(run: str, source_text: str, lex: _Lexicon) -> bool:
+    if any(is_non_japanese_han(ch) for ch in run):
+        return True
+    if any(term in run for term in UNIVERSAL_CHINESE_CP932_TERMS):
+        return True
+    return _has_source_bigram_overlap(run, source_text, lex)
+
+
 def split_sentences(text: str) -> tuple[SentenceSpan, ...]:
     """Split speech into sentence spans while preserving exact whitespace/newlines."""
     if not text:
@@ -334,6 +368,7 @@ def _analyze_sentence(span: SentenceSpan, source_text: str, lex: _Lexicon) -> Se
     text = span.text
     bad_chars = tuple(dict.fromkeys(ch for ch in text if is_non_japanese_han(ch)))
     unknown_runs: list[str] = []
+    weak_unknown_runs: list[str] = []
     false_friends: list[str] = []
     han_count = 0
     for match in _HAN_RUN_RE.finditer(text):
@@ -344,9 +379,25 @@ def _analyze_sentence(span: SentenceSpan, source_text: str, lex: _Lexicon) -> Se
         for term in SINO_JAPANESE_FALSE_FRIENDS:
             if term in run and _matches_chinese_source(term, source_text, lex):
                 false_friends.append(term)
-        if not _is_valid_run_in_context(run, text[: match.start()], text[match.end() :], lex):
+        if run in EXACT_CHINESE_CP932_TERMS or any(term in run for term in UNIVERSAL_CHINESE_CP932_TERMS):
             unknown_runs.append(run)
-    chinese_only_sentence = han_count >= 4 and not _KANA_RE.search(text)
+        elif not _is_valid_run_in_context(run, text[: match.start()], text[match.end() :], lex):
+            if _is_strong_unknown_compound(run, source_text, lex):
+                unknown_runs.append(run)
+            else:
+                weak_unknown_runs.append(run)
+    # Require positive Chinese evidence for no-kana fragments so natural short
+    # Japanese elliptical noun sentences (e.g. 「確認事項。」) are not flagged.
+    chinese_only_sentence = (
+        han_count >= 4
+        and not _KANA_RE.search(text)
+        and (
+            bool(bad_chars)
+            or bool(unknown_runs)
+            or bool(false_friends)
+            or han_count >= 8
+        )
+    )
     return SentencePurity(
         index=span.index,
         text=text,
@@ -354,6 +405,7 @@ def _analyze_sentence(span: SentenceSpan, source_text: str, lex: _Lexicon) -> Se
         unknown_han_compounds=tuple(dict.fromkeys(unknown_runs)),
         false_friends=tuple(dict.fromkeys(false_friends)),
         chinese_only_sentence=chinese_only_sentence,
+        weak_unknown_compounds=tuple(dict.fromkeys(weak_unknown_runs)),
     )
 
 
@@ -365,6 +417,7 @@ def analyze_speech(speech: str, source_text: str = "") -> SpeechPurityReport:
     non_jp = tuple(dict.fromkeys(ch for item in sentences for ch in item.non_jp_han))
     unknown = tuple(dict.fromkeys(tok for item in sentences for tok in item.unknown_han_compounds))
     false_friends = tuple(dict.fromkeys(tok for item in sentences for tok in item.false_friends))
+    weak_unknown = tuple(dict.fromkeys(tok for item in sentences for tok in item.weak_unknown_compounds))
     clean = all(item.clean for item in sentences)
     return SpeechPurityReport(
         clean=clean,
@@ -372,4 +425,5 @@ def analyze_speech(speech: str, source_text: str = "") -> SpeechPurityReport:
         non_jp_han=non_jp,
         unknown_han_compounds=unknown,
         false_friends=false_friends,
+        weak_unknown_compounds=weak_unknown,
     )
