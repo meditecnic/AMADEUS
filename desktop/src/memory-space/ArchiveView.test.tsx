@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createArchiveModule, type ArchiveModule } from './archiveState';
 import { ArchiveView } from './ArchiveView';
+import { BACKUP_RESIDUE_NOTE } from '../workstation/erasureCopy';
 import type { ArchiveScope } from './archiveApi';
 
 const SCOPE: ArchiveScope = { sessionId: 's-view', worldline: 'steins_gate', identityMode: 'okabe' };
@@ -229,6 +230,7 @@ describe('ArchiveView list and reading', () => {
     fireEvent.click(screen.getByRole('button', { name: '放弃草稿' }));
     fireEvent.click(screen.getByTestId('archive-delete-record'));
     expect(screen.getByTestId('archive-delete-confirm')).toHaveTextContent('喜欢黑咖啡');
+    expect(screen.getByTestId('archive-delete-confirm')).toHaveTextContent(BACKUP_RESIDUE_NOTE);
     expect(module.snapshot().deleteFlow?.expectedVersion).toBe(1);
     fireEvent.click(screen.getByTestId('archive-delete-cancel'));
     expect(screen.queryByTestId('archive-delete-confirm')).toBeNull();

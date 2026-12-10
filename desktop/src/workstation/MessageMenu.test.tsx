@@ -4,6 +4,7 @@ import type { ConversationTurnState, Message, UseAmadeusWSParams } from '../hook
 import { Workstation } from '../components/Workstation';
 import { DataPanel } from './DataPanel';
 import { MessageMenu, resolveTruncateFromHistory, resolveTruncateTarget } from './MessageMenu';
+import { BACKUP_RESIDUE_NOTE } from './erasureCopy';
 import { deriveFactReadingArchive } from '../memory-space/readingDetails';
 
 const wsMock = vi.hoisted(() => ({
@@ -248,6 +249,7 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     const trigger = screen.getByTestId('message-menu-trigger-a1');
     trigger.focus(); fireEvent.keyDown(trigger, { key: 'Enter' });
     fireEvent.click(screen.getByRole('menuitem', { name: '回到这里…' }));
+    expect(screen.getByText(BACKUP_RESIDUE_NOTE)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '确认回到这里' }));
     await waitFor(() => expect(screen.getByText('她正在回复这一轮，请先停掉当前回复后再试。')).toBeInTheDocument());
     expect(wsMock.applyTruncate).not.toHaveBeenCalled();
