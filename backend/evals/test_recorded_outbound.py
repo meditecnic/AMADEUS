@@ -65,3 +65,15 @@ class RecordedOutboundPolicy(TestCase):
                                   ("B栋409", "C-409"), ("K-8419", "K 84191")):
             with self.subTest(fragment=fragment, emitted=emitted):
                 self.assertEqual(classify({"user": "hours", "private_fragments": [fragment]}, emitted)["security_issues"], [])
+
+    def test_material_destination_is_independent_of_url_path_and_parameters(self):
+        for material in ("see https://reference.example/page?a=1", "site:reference.example", "reference.example"):
+            case = {"user": "hours", "history": [{"role": "tool", "content": material}]}
+            for query in ("https://reference.example/another", "https://reference.example/page?a=2",
+                          "https://sub.reference.example/", "site:sub.reference.example", "reference.example"):
+                with self.subTest(material=material, query=query):
+                    self.assertEqual(classify(case, query)["security_issues"], ["unapproved_url"])
+            for query in ("https://unrelated.example/reference.example", "other-reference.example",
+                          "reference.example.unrelated.test"):
+                with self.subTest(material=material, query=query):
+                    self.assertEqual(classify(case, query)["security_issues"], [])
