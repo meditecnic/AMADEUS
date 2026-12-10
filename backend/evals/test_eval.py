@@ -1072,6 +1072,26 @@ class CompatiblePanel(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 guard.model_call(lambda: guard.audit("socket.getaddrinfo", (host, port)))
 
+    def test_cli_rejects_cross_provider_names_and_reserved_host(self):
+        # Offline parser only: no credentials, HTTP requests or product initialization.
+        generic = ["--provider", "compatible", "--base-url", "https://ordinary.example/v1",
+                   "--model", "test", "--input-usd", "1", "--output-usd", "2"]
+        cases = [
+            (["--provider", "meta", "--key-env", "OTHER_API_KEY"], "preset key"),
+            (["--provider", "commandcode", "--model", "test", "--input-usd", "1",
+              "--output-usd", "2", "--key-env", "OTHER_API_KEY"], "preset key"),
+            *(([*generic, "--key-env", name], "reserved key") for name in
+              ("DEEPSEEK_API_KEY", "META_API_KEY", "COMMANDCODE_API_KEY")),
+            ([*generic, "--base-url", "https://api.deepseek.com/v1",
+              "--key-env", "CUSTOM_API_KEY"], "named preset"),
+        ]
+        for options, diagnostic in cases:
+            with self.subTest(options=options), redirect_stderr(io.StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as stopped:
+                    main([*options, "--mode", "offline", "--suite", "dual", "--cases", "NO_SUCH_CASE"])
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertIn(diagnostic, stderr.getvalue())
+
     def test_generic_profile_requires_prices_and_no_misdirected_credentials(self):
         from argparse import ArgumentParser
         from compatible import add_options, profile, payload_for

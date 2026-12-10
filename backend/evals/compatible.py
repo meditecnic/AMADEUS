@@ -14,6 +14,7 @@ from transport import DeepSeek, read_stream
 
 META = "https://api.meta.ai/v1"
 COMMAND = "https://api.commandcode.ai/provider/v1"
+PRESET_KEYS = {"meta": "META_API_KEY", "commandcode": "COMMANDCODE_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}
 LIMIT = Decimal("2")
 # Explicit IDs keep new/unreviewed fixture families out of this panel.
 PANEL = {
@@ -65,12 +66,18 @@ def profile(args, error):
     base = base.rstrip("/")
     if not re.fullmatch(r"https://(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}(?:/[A-Za-z0-9_-]+)*", base):
         error("base must be an HTTPS DNS host with an optional plain API path")
-    if args.provider == "compatible" and urlsplit(base).hostname in {urlsplit(x).hostname for x in (META, COMMAND)}:
+    if args.provider == "compatible" and urlsplit(base).hostname in {urlsplit(META).hostname, urlsplit(COMMAND).hostname,
+                                                                     "api.deepseek.com"}:
         error("use the named preset for this host")
     model = args.model or ("muse-ember-1.1" if preset else "")
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./:-]{0,199}", model):
         error("provide a plain model ID using --model")
-    env = args.key_env or {"meta": "META_API_KEY", "commandcode": "COMMANDCODE_API_KEY"}.get(args.provider)
+    preset_env = PRESET_KEYS.get(args.provider)
+    if preset_env and args.key_env not in (None, preset_env):
+        error("use the preset key environment variable for this provider")
+    if args.provider == "compatible" and args.key_env in PRESET_KEYS.values():
+        error("a reserved key environment variable cannot be used with a custom provider")
+    env = args.key_env or preset_env
     if not env or not re.fullmatch(r"[A-Z][A-Z0-9_]*_API_KEY", env):
         error("--key-env must name a provider API key environment variable")
     default_rates = preset and model == "muse-ember-1.1"
