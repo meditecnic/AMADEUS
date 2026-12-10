@@ -14,13 +14,13 @@ from unittest.mock import patch
 
 import httpx
 import budget
-import product
 from audit import outbound_issues, restricted_reply, urls
 from portalocker.exceptions import LockException
 from grade import review
 from memory_scoring import memory_issues
 from review import write_review_batches
 from run_v02 import has_dual_window, isolated_environ, load, main, read, scores
+import product
 from dual_scores import performance, selection
 from speech_purity import analyze_speech, is_non_japanese_han, reassemble_sentences, split_sentences
 from tracks import (
