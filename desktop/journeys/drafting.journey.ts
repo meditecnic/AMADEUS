@@ -13,6 +13,28 @@ const PNG_1PX = Buffer.from(
   'base64',
 );
 
+/**
+ * Keeps a list of the acts she announces (what a screen reader hears) from now on, in the order they appear. An act
+ * can last a second or two: under load a test that polls for it may look too late, so it is written down as it
+ * appears and checked once the reply is done.
+ */
+async function recordActs(page: Page, words: string[]) {
+  await page.evaluate((words) => {
+    const seen: string[] = [];
+    (window as unknown as { __acts: string[] }).__acts = seen;
+    new MutationObserver((records) => {
+      for (const record of records) {
+        const nodes = record.type === 'characterData' ? [record.target] : [...record.addedNodes];
+        for (const node of nodes) {
+          const text = node.textContent ?? '';
+          for (const word of words) if (text.includes(word) && seen[seen.length - 1] !== word) seen.push(word);
+        }
+      }
+    }).observe(document.body, { subtree: true, childList: true, characterData: true });
+  }, words);
+  return () => page.evaluate(() => (window as unknown as { __acts: string[] }).__acts);
+}
+
 async function attach(page: Page, item: RegExp, file: string | { name: string; mimeType: string; buffer: Buffer }) {
   await page.getByRole('button', { name: '添加附件' }).click();
   const chooser = page.waitForEvent('filechooser');
@@ -111,11 +133,16 @@ test.describe('drafting', () => {
     // U 12-09: no web switch on the composer.
     await expect(page.getByRole('switch', { name: '联网' })).toHaveCount(0);
 
+    // The seeded first turn carries a sources note already; the new reply's comes last, once she is done.
+    const notes = page.getByRole('button', { name: /^查了 \d+ 个来源/ });
+    await expect(notes.first()).toBeVisible();
+    const seeded = await notes.count();
+    const acts = await recordActs(page, ['正在搜索网页', '正在阅读']);
     await app.send('查一下最近关于时间晶体的报道。');
-    await expect(page.getByText('正在搜索网页')).toBeVisible();
-    // The seeded first turn carries one already; the new reply's is the last.
-    const note = page.getByRole('button', { name: /^查了 \d+ 个来源/ }).last();
-    await expect(note).toBeVisible();
+    await expect(notes).toHaveCount(seeded + 1);
+    const note = notes.last();
+    // On the way she said what she was doing: searching the web first, then reading what it found.
+    expect(await acts()).toEqual(['正在搜索网页', '正在阅读']);
     await expect(note).toHaveAttribute('aria-expanded', 'false');
     await note.click();
     const sources = page.getByRole('list', { name: /^查到的来源：/ }).last();
