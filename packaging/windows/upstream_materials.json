@@ -357,5 +357,57 @@
     "verification": "Registry gitHead and v2.3.8 LICENSE URLs return 404; this license is from an available upstream commit and is not the matching version.",
     "version_correspondence": false,
     "sha256": "a79aae0c0f21990d9d963bb3c5a79cdcea9a46f8523ba55c58d7fe776b6ebc84"
+  },
+  {
+    "file": "fastdom-README.md",
+    "category": "npm-upstream",
+    "name": "fastdom",
+    "version": "1.0.12",
+    "license": "MIT",
+    "url": "https://raw.githubusercontent.com/wilsonpage/fastdom/2d86d20457cfe54b770d1855bca85699bf931ed0/README.md",
+    "ref": "2d86d20457cfe54b770d1855bca85699bf931ed0",
+    "package_ref": "a7b9044d58952b970c8b918dcf0e7c8824ba0ff5",
+    "verification": "The package and its repository have no license file; the MIT text and copyright are in README.md's License section. The 1.0.12 registry gitHead is not available upstream, so README.md is taken from the 1.0.11 registry gitHead; it is byte-identical to the README.md in the 1.0.12 npm package.",
+    "version_correspondence": false,
+    "sha256": "cc5669ab6f7741bb061c8a7244addc8e3af1f84ec7d2445744b59d0169a87d11"
+  },
+  {
+    "file": "strictdom-README.md",
+    "category": "npm-upstream",
+    "name": "strictdom",
+    "version": "1.0.1",
+    "license": "MIT",
+    "url": "https://raw.githubusercontent.com/wilsonpage/strictdom/a3bbf19013ecc9c9d165dd4ed89e94757161443e/README.md",
+    "ref": "a3bbf19013ecc9c9d165dd4ed89e94757161443e",
+    "package_ref": "a3bbf19013ecc9c9d165dd4ed89e94757161443e",
+    "verification": "Commit verified from npm registry gitHead. The package and its repository have no license file; the MIT text and copyright are in README.md's License section, byte-identical to the packaged README.md.",
+    "version_correspondence": true,
+    "sha256": "9280accadb9c4d0aa2de2b304da7f477eacb0823504964b71370eb7ab99c202d"
+  },
+  {
+    "file": "rehype-katex-license",
+    "category": "npm-upstream",
+    "name": "rehype-katex",
+    "version": "7.0.1",
+    "license": "MIT",
+    "url": "https://raw.githubusercontent.com/remarkjs/remark-math/88a9497e1ede93b958237c85edbf5651faeca7af/license",
+    "ref": "88a9497e1ede93b958237c85edbf5651faeca7af",
+    "package_ref": "88a9497e1ede93b958237c85edbf5651faeca7af",
+    "verification": "Commit verified from npm registry gitHead; the monorepo root license covers packages/rehype-katex.",
+    "version_correspondence": true,
+    "sha256": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9"
+  },
+  {
+    "file": "remark-math-license",
+    "category": "npm-upstream",
+    "name": "remark-math",
+    "version": "6.0.0",
+    "license": "MIT",
+    "url": "https://raw.githubusercontent.com/remarkjs/remark-math/d5d0660b150810a535bbb07eac6cc96a4510aa24/license",
+    "ref": "d5d0660b150810a535bbb07eac6cc96a4510aa24",
+    "package_ref": "d5d0660b150810a535bbb07eac6cc96a4510aa24",
+    "verification": "Commit verified from npm registry gitHead; the monorepo root license covers packages/remark-math.",
+    "version_correspondence": true,
+    "sha256": "cb992262f361a5359e6771c28740d33c7041e15332ae8537fae40538992591a9"
   }
 ]
