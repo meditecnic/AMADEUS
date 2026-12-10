@@ -118,6 +118,9 @@ async def get_db(worldline: str = "steins_gate", kind: DatabaseKind = "history")
         await db.execute("PRAGMA journal_mode=WAL")
         await db.execute("PRAGMA foreign_keys=ON")
         await db.execute("PRAGMA busy_timeout=30000")
+        # Overwrite freed cells and pages with zeros so deleted or cleared text
+        # does not linger in the main file, its WAL, or later backup snapshots.
+        await db.execute("PRAGMA secure_delete=ON")
         return db
     except BaseException:
         # A caller can be cancelled while the connection is still being
@@ -125,6 +128,49 @@ async def get_db(worldline: str = "steins_gate", kind: DatabaseKind = "history")
         # try/finally. Close here so aiosqlite's worker never outlives the loop.
         await db.close()
         raise
+
+
+# Short on purpose: the erasure has already committed, and a pinned WAL is
+# retried by the startup sweep instead of holding the user's request.
+ERASURE_CHECKPOINT_BUSY_MS = 3000
+
+
+async def checkpoint_erased(worldline: str, *kinds: DatabaseKind) -> bool:
+    """Fold each WAL into its main file and truncate it after a committed erasure.
+
+    Pre-erasure page images stay in the WAL until a checkpoint copies the
+    zeroed pages back and the WAL is cut to zero bytes. Best effort: returns
+    False when a reader or writer kept a WAL pinned, and never raises.
+    """
+    complete = True
+    for kind in kinds:
+        try:
+            connection = await get_db(worldline, kind)
+            try:
+                await connection.execute(f"PRAGMA busy_timeout={ERASURE_CHECKPOINT_BUSY_MS}")
+                row = await (await connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")).fetchone()
+            finally:
+                await connection.close()
+            if row is not None and row[0]:
+                complete = False
+                logging.getLogger(__name__).warning(
+                    "WAL checkpoint after erasure deferred: %s %s database busy",
+                    normalize_worldline(worldline), kind,
+                )
+        except Exception as exc:
+            complete = False
+            logging.getLogger(__name__).warning(
+                "WAL checkpoint after erasure failed: %s %s (%s)",
+                normalize_worldline(worldline), kind, type(exc).__name__,
+            )
+    return complete
+
+
+async def checkpoint_all_databases() -> bool:
+    """Startup sweep: truncate WALs left by a killed process or a busy erasure checkpoint."""
+    control = await checkpoint_erased("steins_gate", "control")
+    worldlines = [await checkpoint_erased(wl, "history", "memory") for wl in ("steins_gate", "beta")]
+    return control and all(worldlines)
 
 
 HISTORY_SCHEMA = """

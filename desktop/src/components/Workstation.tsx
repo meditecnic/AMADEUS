@@ -99,6 +99,7 @@ import '../workstation/sheets/sheets.css';
 import { wsTransition } from '../workstation/motionTokens';
 import { MotionConfig, animate } from 'motion/react';
 import { ForgetConversationModal } from './ForgetConversationModal';
+import { BACKUP_RESIDUE_NOTE } from '../workstation/erasureCopy';
 import { MemorySpace, type MemoryLink, type MemorySpaceControl } from '../memory-space/MemorySpace';
 import { RecordedMarks, ReferencedMarks, type MemoryOpenRequest } from '../memory-space/ChatMarks';
 import '../memory-space/MemorySpace.css';
@@ -4341,6 +4342,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
             <p className="ws2-dialog-hint" data-testid={leaving ? undefined : 'delete-diary-note'}>
               无论是否勾选，这段对话对应的手记都会随会话一并删除，无法恢复。
             </p>
+            <p className="ws2-dialog-hint">{BACKUP_RESIDUE_NOTE}</p>
           </ConfirmDialog>
         )}
       </PresenceModal>

@@ -4,6 +4,7 @@ import { Ellipsis } from 'lucide-react';
 import type { Message } from '../hooks/useAmadeusWS';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Stamp } from './Stamp';
+import { BACKUP_RESIDUE_NOTE } from './erasureCopy';
 import { useOverlayRoot } from './Tip';
 import { keepImeEscape } from './menus';
 
@@ -222,6 +223,7 @@ export function TruncateConfirmDialog({
       )}
       <p>她会忘掉只在这 {target.deletedTurns} 轮里说过的事，相关的手记与摘要也会同步清除。</p>
       <p className="ws2-dialog-hint">你置顶、手动确认或手动修改过的记忆会保留。此操作无法撤销。</p>
+      <p className="ws2-dialog-hint">{BACKUP_RESIDUE_NOTE}</p>
     </ConfirmDialog>
   );
 }

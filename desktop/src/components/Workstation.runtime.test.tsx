@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Workstation } from './Workstation';
+import { BACKUP_RESIDUE_NOTE } from '../workstation/erasureCopy';
 import { audioService } from '../services/AudioService';
 import { chooseConnection } from '../test/modelDeck';
 
@@ -765,6 +766,7 @@ describe('Workstation provider runtime changes', () => {
     await screen.findByText('Default Conversation');
     fireEvent.keyDown(screen.getByRole('button', { name: '会话操作 Default Conversation' }), { key: 'Enter' });
     fireEvent.click(screen.getByRole('menuitem', { name: '删除 Default Conversation' }));
+    expect(screen.getByText(BACKUP_RESIDUE_NOTE)).toBeInTheDocument();
     const option = screen.getByRole('checkbox', { name: /^同时忘掉只在这段对话里提过的事/ });
     expect(option).not.toBeChecked();
     if (forget) fireEvent.click(option);

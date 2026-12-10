@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState, useSyncExternalStore, type Animation
 import { SalieriSelect } from '../components/SalieriSelect';
 import { useExitPresence, type ExitPresence } from '../design-system/useExitPresence';
 import { wsTransition } from '../workstation/motionTokens';
+import { BACKUP_RESIDUE_NOTE } from '../workstation/erasureCopy';
 import { MemorySelect } from './MemorySelect';
 
 import type { ArchiveScope, DiaryBrowseRow } from './archiveApi';
@@ -922,6 +923,7 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                         ? '正文会永久删除，无法撤销；她从下一轮起不会再想起这件事，也不会为这段对话重新写一篇。'
                         : '删除由后端执行内容清除，没有撤销。'}
                     </p>
+                    <p>{BACKUP_RESIDUE_NOTE}</p>
                     <button
                       type="button"
                       data-testid={deleteFlow.leaving ? undefined : 'archive-delete-confirm-button'}

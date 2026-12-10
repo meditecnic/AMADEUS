@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from app.db import normalize_identity_mode, normalize_worldline, validate_schema
+from app.db import checkpoint_erased, normalize_identity_mode, normalize_worldline, validate_schema
 from app.services.memory import memory_service
 from app.services.session_manager import session_coordinator
 from app.services.soul_engine import soul_engine
@@ -522,6 +522,7 @@ async def delete_memory_fact(
         )
         from app.services.session_manager import clear_working_summaries
         await clear_working_summaries(sid, wl, mode)
+        await checkpoint_erased(wl, "memory")
         return result
     except MemoryValidationError as exc:
         raise _memory_error_response(exc) from exc
@@ -786,6 +787,7 @@ async def delete_memory_topic(topic_id: str, scope: dict = Depends(_memory_scope
 
     try:
         await delete_empty_topic(**scope, topic_id=topic_id)
+        await checkpoint_erased(scope["worldline"], "memory")
     except MemoryValidationError as exc:
         raise _memory_error_response(exc) from exc
     except Exception:
@@ -824,6 +826,7 @@ async def delete_memory_diary(diary_id: str, scope: dict = Depends(_memory_scope
 
     try:
         await delete_diary(**scope, diary_id=diary_id)
+        await checkpoint_erased(scope["worldline"], "memory")
     except MemoryValidationError as exc:
         raise _memory_error_response(exc) from exc
     except Exception:
@@ -1017,12 +1020,14 @@ async def delete_memory_experience(
     wl, mode = _validate_memory_scope(worldline, identity_mode)
     sid = _require_session_id(session_id)
     try:
-        return await delete_experience(
+        result = await delete_experience(
             session_id=sid,
             worldline=wl,
             identity_mode=mode,
             experience_id=experience_id,
         )
+        await checkpoint_erased(wl, "memory")
+        return result
     except MemoryValidationError as exc:
         raise _memory_error_response(exc) from exc
     except Exception:

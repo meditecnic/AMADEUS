@@ -7,8 +7,8 @@ import { useReducedMotion } from '../design-system/useReducedMotion';
 import { warmWorkstationFonts } from '../workstation/fontWarmup';
 import { prewarmWorkstation } from '../workstation/prewarm';
 import { Blueprint, type BlueprintHandle } from './login/Blueprint';
+import { BetaScope } from './login/BetaScope';
 import { Wordmark, type WordmarkHandle } from './login/Wordmark';
-import { DIVERGENCE } from '../workstation/Nixie';
 import { KeyGlyph, Plate, PressFilter, Ruler } from './drafting/parts';
 
 /**
@@ -20,7 +20,11 @@ export type EntranceCue = 'draft' | 'docked' | 'gone' | 'skip';
 interface SalieriLoginProps {
   /** easterEgg: the original's line was typed at the door ([210] says so only for a login it accepted). */
   onLoginSuccess: (result?: { easterEgg: boolean }) => void;
-  /** Kept for API stability: the terminal is one style on both worldlines. */
+  /**
+   * The worldline the terminal opens on, and so its sheet ([480] direction B): Steins;Gate is an open engineering
+   * drawing, the form at its centre; β is a sheet open to the window's edges on a slate wall, the form at its centre
+   * and bits raining over it.
+   */
   worldline?: 'steins_gate' | 'beta';
   onEntranceCue?: (cue: EntranceCue) => void;
   /** The workstation behind the terminal has drawn its first frames; the pen waits for it (STAGE_WAIT at most). */
@@ -64,6 +68,8 @@ function Peek({ open }: { open: boolean }) {
       <path className="lash" d="M8 12.1l-1.1 2.3M13 13v2.6M18 12.1l1.1 2.3" />
       <circle className="iris" cx="13" cy="9" r="3.9" />
       <circle className="pupil" cx="13" cy="9" r="1.7" />
+      {/* β only (CSS): the open iris read as a reticle */}
+      <path className="ret" d="M13 2.9v1.7M13 13.4v1.7M6.9 9h1.7M17.4 9h1.7" />
     </svg>
   );
 }
@@ -206,10 +212,10 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({ onLoginSuccess, onEn
     if (!reduced) setGlitch((n) => n + 1);
     const row = field === 'user' ? userRowRef.current : pwdRowRef.current;
     if (!reduced && typeof row?.animate === 'function') {
-      // A damped refusal: the row is pushed back and settles, it does not wobble forever.
+      // A damped refusal: the row shakes sideways where it stands, each swing smaller, and settles back in place.
       row.animate(
-        [{ transform: 'none' }, { transform: 'translateX(-9px)' }, { transform: 'translateX(7px)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(2px)' }, { transform: 'none' }],
-        { duration: 420, easing: 'cubic-bezier(.36, .07, .19, .97)' },
+        [{ transform: 'none' }, { transform: 'translateX(-8px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(2px)' }, { transform: 'translateX(-1px)' }, { transform: 'none' }],
+        { duration: 380, easing: 'cubic-bezier(.36, .07, .19, .97)' },
       );
     }
     errTimeoutRef.current = window.setTimeout(() => {
@@ -496,8 +502,17 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({ onLoginSuccess, onEn
   // Accepted: the loader stops and the key shows its tick at once; the form folds into the key (handover), whose dial
   // turns if the workstation behind it still has to be drawn, and then the pen sweeps.
   const busy = isAuthenticating && !admitted;
+  const beta = worldline === 'beta';
+  const verse = (
+    <div className="sl-verse" aria-hidden="true">
+      {VERSE.map((line, i) => (
+        <p key={i} style={{ '--n': line.length, '--t': `${VERSE_AT[i]}ms` } as React.CSSProperties}>{line}</p>
+      ))}
+    </div>
+  );
   const rootClass = [
     'sl-root',
+    beta ? 'wl-beta' : 'wl-sg',
     admitted && !reduced && 'handover',
     exiting && 'exiting',
     sweeping && 'sweeping',
@@ -525,24 +540,28 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({ onLoginSuccess, onEn
     >
       <div ref={backdropRef} className="sl-backdrop">
         <div ref={backdropInRef} className="sl-backdrop-in">
-        <div className="sl-grid" aria-hidden="true" />
-        <div className="sl-texture has-image" aria-hidden="true" />
-        <div className="sl-plate"><Blueprint ref={plateRef} reduced={reduced} busy={busy} divergence={DIVERGENCE[worldline]} /></div>
-        <div className="sl-frame" aria-hidden="true">
-          <div className="zones top">{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <span key={n}>{n}</span>)}</div>
-          <div className="zones bottom">{[1, 2, 3, 4, 5, 6, 7, 8].map((n) => <span key={n}>{n}</span>)}</div>
-          <div className="zones left">{['A', 'B', 'C', 'D', 'E', 'F'].map((n) => <span key={n}>{n}</span>)}</div>
-          <div className="zones right">{['A', 'B', 'C', 'D', 'E', 'F'].map((n) => <span key={n}>{n}</span>)}</div>
-        </div>
-        {/* Whose paper this is, printed in the margin outside the border the way drafting stock carries its maker. */}
-        <p className="sl-imprint" aria-hidden="true">VIKTOR CHONDRIA UNIV. · BRAIN SCIENCE INST.</p>
-        <div className="sl-verse" aria-hidden="true">
-          {VERSE.map((line, i) => (
-            <p key={i} style={{ '--n': line.length, '--t': `${VERSE_AT[i]}ms` } as React.CSSProperties}>{line}</p>
-          ))}
-        </div>
-        <p className="sl-note" aria-hidden="true">LOCAL LINK</p>
-        <div className="sl-vignette" aria-hidden="true" />
+        {beta ? (
+          <>
+            <div className="sl-texture is-wall" aria-hidden="true" />
+            <BetaScope ref={plateRef} reduced={reduced} busy={busy} admitted={admitted} />
+            {verse}
+            <div className="sl-vignette" aria-hidden="true" />
+          </>
+        ) : (
+          <>
+            <div className="sl-grid" aria-hidden="true" />
+            <div className="sl-texture has-image" aria-hidden="true" />
+            <div className="sl-sheen" aria-hidden="true" />
+            <div className="sl-plate"><Blueprint ref={plateRef} reduced={reduced} busy={busy} /></div>
+            {/* the drawing's border, its zones ticked off without letters or numbers */}
+            <div className="sl-frame" aria-hidden="true">
+              {(['top', 'bottom'] as const).map((side) => <div key={side} className={`zones ${side}`}>{Array.from({ length: 8 }, (_, n) => <span key={n} />)}</div>)}
+              {(['left', 'right'] as const).map((side) => <div key={side} className={`zones ${side}`}>{Array.from({ length: 6 }, (_, n) => <span key={n} />)}</div>)}
+            </div>
+            {verse}
+            <div className="sl-vignette" aria-hidden="true" />
+          </>
+        )}
         </div>
       </div>
 

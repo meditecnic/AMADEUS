@@ -82,6 +82,8 @@ export function KeyGlyph() {
       </span>
       <svg viewBox="0 0 64 64" aria-hidden="true">
         <circle cx="32" cy="32" r="30.5" className="halo" />
+        {/* β only (CSS): four nodes riding the halo */}
+        <g className="nodes">{[[32, 1.5], [62.5, 32], [32, 62.5], [1.5, 32]].map(([x, y]) => <circle key={`${x}-${y}`} cx={x} cy={y} r={1.4} />)}</g>
         <circle cx="32" cy="32" r="23" className="ring" pathLength={1} />
         <circle cx="32" cy="32" r="23" className="disc" />
         <path d="M23.5 32h16M34 26.5l5.5 5.5-5.5 5.5" className="arrow" />
