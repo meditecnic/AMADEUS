@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { Tip } from './Tip';
 import { openExternal } from './shell';
 import { routeLookup, hasAllowance } from './stage2/searchPool';
@@ -40,6 +40,7 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ bad?: boolean; text: string } | null>(null);
   const [said, setSaid] = useState('');
+  const whyId = useId();
   const rows = useRef(new Map<SearchServiceId, HTMLLIElement>());
   const grips = useRef(new Map<SearchServiceId, HTMLButtonElement>());
   const refocus = useRef<SearchServiceId | null>(null);
@@ -215,6 +216,17 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
       </ol>
 
       <div className="ws2-sp-chain">
+        {/* U 12-09: off until you turn it on, and it says beside the switch where the search words go. */}
+        <div className={`ws2-sp-link is-keyless${pool.enabled && keyless ? ' is-next' : ''}${pool.keyless_fallback ? '' : ' is-skipped'}`}
+          aria-current={pool.enabled && keyless ? 'true' : undefined}>
+          <i className="node" aria-hidden="true" />
+          <b>Tavily 免密钥</b>
+          <Tip label="一个密钥都没填时才用；有频率限制"><span className="ws2-sp-tag" tabIndex={-1}>限频</span></Tip>
+          <button type="button" className={`ws2-led${pool.keyless_fallback ? ' on' : ''}`} aria-pressed={pool.keyless_fallback}
+            aria-label="没有密钥时用 Tavily 免密钥搜索" aria-describedby={whyId} disabled={locked || !pool.enabled}
+            onClick={() => { void run({ keyless_fallback: !pool.keyless_fallback }); }}><i />开启</button>
+          <p className="ws2-sp-why" id={whyId}>搜索词会发给 Tavily，Tavily 可能保留这些搜索词，用于改进服务和训练模型。</p>
+        </div>
         <div className={`ws2-sp-link is-paid${pool.enabled && route.kind === 'paid' ? ' is-next' : ''}${pool.paid_fallback ? '' : ' is-skipped'}`}
           aria-current={pool.enabled && route.kind === 'paid' ? 'true' : undefined}>
           <i className="node" aria-hidden="true" />

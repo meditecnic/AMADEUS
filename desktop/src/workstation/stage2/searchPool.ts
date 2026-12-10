@@ -2,8 +2,8 @@ import type { SearchPool, SearchService, SearchServiceId } from './types';
 
 /*
  * Which way a lookup goes, given the pool (types.ts): the first service in your order that has a key and some free
- * allowance left; with no key anywhere, Tavily's keyless mode; with every allowance spent, the model's own search if
- * you allowed it; otherwise none. The page marks the next one with this, and the dev-mock routes its lookups by it,
+ * allowance left; with no key anywhere, Tavily's keyless mode if you turned it on; with every allowance spent, the
+ * model's own search if you allowed it; otherwise none. The page marks the next one with this, and the dev-mock routes its lookups by it,
  * so the two cannot disagree.
  */
 

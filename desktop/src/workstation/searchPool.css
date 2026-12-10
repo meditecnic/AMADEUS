@@ -93,6 +93,13 @@
   padding: 2px 7px; border: 1px solid color-mix(in srgb, var(--ws-bad) 45%, transparent);
   font-size: 11px; letter-spacing: .12em; color: color-mix(in srgb, var(--ws-bad) 80%, var(--ws-ink-2)); outline: none;
 }
+.ws2-sp-tag {
+  padding: 2px 7px; border: 1px solid var(--ws-line-2); font-size: 11px; letter-spacing: .12em; color: var(--ws-ink-3); outline: none;
+}
+/* the keyless row: what happens to the search words, under its switch */
+.ws2-sp-link.is-keyless { flex-wrap: wrap; row-gap: 0; }
+.ws2-sp-link.is-keyless .node { top: 13px; }
+.ws2-sp-why { flex: 1 0 100%; margin: -4px 0 10px; font-size: 12px; line-height: 1.6; letter-spacing: .02em; color: var(--ws-ink-3); }
 .ws2-sp-link.is-skipped b { color: var(--ws-ink-3); }
 .ws2-sp-link.is-skipped .ws2-sp-cost { opacity: .55; }
 .ws2-sp-link.is-next .node { border-color: var(--ws-accent); background: var(--ws-accent); box-shadow: 0 0 8px var(--ws-accent); }

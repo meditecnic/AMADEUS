@@ -20,7 +20,7 @@ const seed = (): SearchPool => ({
     firecrawl: service('firecrawl', 'Firecrawl', { quota: 500, used: 120 }),
   },
   paid_fallback: false,
-  keyless_fallback: true,
+  keyless_fallback: false,
 });
 
 /** A stand-in for the side channel: applies a change to its own copy and answers with it, unless told to refuse. */
@@ -34,6 +34,7 @@ function Harness({ refuse = false, onChange }: { refuse?: boolean; onChange: (ch
       if ('order' in change) next.order = change.order;
       if ('enabled' in change) next.enabled = change.enabled;
       if ('paid_fallback' in change) next.paid_fallback = change.paid_fallback;
+      if ('keyless_fallback' in change) next.keyless_fallback = change.keyless_fallback;
       if ('key' in change) next.services[change.key.id].configured = change.key.value !== null;
       return next;
     });
@@ -92,6 +93,17 @@ describe('search pool', () => {
     expect(await screen.findByText('密钥已保存。')).toBeInTheDocument();
     expect(screen.queryByLabelText('Tavily 密钥')).toBeNull();
     expect(screen.getByRole('meter', { name: 'Tavily 本月剩余免费次数' })).toHaveAttribute('aria-valuetext', '剩 1,000 次，共 1,000 次');
+  });
+
+  it('keeps Tavily\'s keyless mode off until you turn it on, and says beside the switch where the search words go', async () => {
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} />);
+    const keyless = screen.getByRole('button', { name: '没有密钥时用 Tavily 免密钥搜索' });
+    expect(keyless).toHaveAttribute('aria-pressed', 'false');
+    expect(keyless).toHaveAccessibleDescription('搜索词会发给 Tavily，Tavily 可能保留这些搜索词，用于改进服务和训练模型。');
+    fireEvent.click(keyless);
+    expect(onChange).toHaveBeenLastCalledWith({ keyless_fallback: true });
+    await waitFor(() => expect(keyless).toHaveAttribute('aria-pressed', 'true'));
   });
 
   it('switches lookups off, after which the route ends at no lookup; the paid fallback is a choice of its own', async () => {

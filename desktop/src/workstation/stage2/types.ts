@@ -135,7 +135,8 @@ export interface SearchPool {
   services: Record<SearchServiceId, SearchService>;
   /** When every free allowance is spent: the model's own search, charged per lookup. */
   paid_fallback: boolean;
-  /** With no key saved anywhere: Tavily's keyless mode, at a limited rate. */
+  /** With no key saved anywhere: Tavily's keyless mode, at a limited rate. Off until you turn it on: the search words
+   *  go to Tavily, which may keep them (U 12-09). */
   keyless_fallback: boolean;
 }
 
@@ -143,6 +144,7 @@ export type SearchPoolChange =
   | { enabled: boolean }
   | { order: SearchServiceId[] }
   | { paid_fallback: boolean }
+  | { keyless_fallback: boolean }
   | { key: { id: SearchServiceId; value: string | null } };
 
 /** The prototype's side channel. Production has none: every Stage 2 control stays out of the page. */

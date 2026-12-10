@@ -53,7 +53,7 @@ export function seedSearchPool(now = new Date()): SearchPool {
       firecrawl: row('firecrawl', 'Firecrawl', 'month', 500, 120, true, 'https://www.firecrawl.dev/'),
     },
     paid_fallback: false,
-    keyless_fallback: true,
+    keyless_fallback: false,
   };
 }
 
@@ -224,6 +224,7 @@ function readPoolChange(body: unknown): SearchPoolChange | null {
   if (keys.length !== 1) return null;
   if (typeof row.enabled === 'boolean') return { enabled: row.enabled };
   if (typeof row.paid_fallback === 'boolean') return { paid_fallback: row.paid_fallback };
+  if (typeof row.keyless_fallback === 'boolean') return { keyless_fallback: row.keyless_fallback };
   if (Array.isArray(row.order)) {
     const order = row.order;
     if (order.length !== SEARCH_SERVICE_IDS.length || !order.every(isServiceId) || new Set(order).size !== order.length) return null;
@@ -241,6 +242,7 @@ function readPoolChange(body: unknown): SearchPoolChange | null {
 function applyPoolChange(pool: SearchPool, change: SearchPoolChange) {
   if ('enabled' in change) pool.enabled = change.enabled;
   else if ('paid_fallback' in change) pool.paid_fallback = change.paid_fallback;
+  else if ('keyless_fallback' in change) pool.keyless_fallback = change.keyless_fallback;
   else if ('order' in change) pool.order = [...change.order];
   // The mock keeps no key, only that one was saved: nothing it was given is ever sent back.
   else pool.services[change.key.id].configured = change.key.value !== null;

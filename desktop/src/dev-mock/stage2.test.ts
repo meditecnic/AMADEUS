@@ -136,8 +136,12 @@ describe('[511] drafting scenario: turns on /ws/chat, extras on /__mock/stage2',
     expect(JSON.stringify(chat.side('search').body)).not.toContain('tvly-secret');
     expect(pool().services.tavily.configured).toBe(true);
 
-    // With no key anywhere, Tavily's keyless mode; with keys but every allowance spent, the paid fallback if allowed.
+    // With no key anywhere: nothing, until you turn Tavily's keyless mode on (off by default, U 12-09); then it.
+    // With keys but every allowance spent, the paid fallback if allowed.
     for (const id of ['tinyfish', 'exa', 'tavily', 'firecrawl']) change({ key: { id, value: null } });
+    expect(pool().keyless_fallback).toBe(false);
+    expect(chat.say('查一下时间晶体的来历。', { web: true }).zh).toContain('还没接上搜索服务');
+    expect(change({ keyless_fallback: true }).status).toBe(200);
     expect(via(chat.say('查一下时间晶体的出处。', { web: true }).turnId)).toBe('Tavily 免密钥');
     change({ key: { id: 'exa', value: 'exa-key' } });
     expect(chat.say('查一下时间晶体的资料。', { web: true }).zh).toContain('免费额度用完了');
@@ -149,7 +153,7 @@ describe('[511] drafting scenario: turns on /ws/chat, extras on /__mock/stage2',
     expect(chat.say('查一下时间晶体的报道。', { web: true }).zh).toContain('联网搜索是关着的');
 
     for (const bad of [{}, { order: ['exa'] }, { order: ['exa', 'exa', 'tavily', 'tinyfish'] }, { key: { id: 'baidu_qianfan', value: 'x' } },
-      { key: { id: 'exa', value: '   ' } }, { enabled: 'yes' }, { enabled: true, paid_fallback: true }]) {
+      { key: { id: 'exa', value: '   ' } }, { enabled: 'yes' }, { keyless_fallback: 'yes' }, { enabled: true, paid_fallback: true }]) {
       expect(change(bad).status).toBe(422);
     }
   });
