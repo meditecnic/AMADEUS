@@ -463,7 +463,7 @@ def main(argv=None):
                         help="盲评包每批题数（默认 12；16 题 --tracks ab 自动为 8，即 4 包×16 条）")
     parser.add_argument("--no-speech-repair", action="store_true",
                         help="仅单流对照用：关闭命中中文时的局所单句改写兜底，仅记录检测结果")
-    parser.add_argument("--allow-peak", action="store_true", help="仅真模型基线允许显式开启峰价")
+    parser.add_argument("--allow-peak", action="store_true", help="显式允许在峰价时段启动实跑（账本按峰价计价）")
     args = parser.parse_args(argv)
     live = args.mode == "live"
     args.selected_cases = None
@@ -490,8 +490,8 @@ def main(argv=None):
         if (args.suite not in budget.CAPS or args.output is None or args.cap_cny is None
                 or not args.cap_cny.is_finite() or not 0 < args.cap_cny <= budget.CAPS[args.suite]):
             parser.error("live requires --suite baseline|dual, --output and a cap within the dispatch limit")
-        if args.suite == "dual" and (args.allow_peak or not has_dual_window(utc_now())):
-            parser.error("双轨实跑只允许谷价启动，距下个峰窗须至少 2.5 小时，且不接受 --allow-peak")
+        if args.suite == "dual" and not args.allow_peak and not has_dual_window(utc_now()):
+            parser.error("双轨实跑默认只允许谷价启动，距下个峰窗须至少 2.5 小时；峰价运行须显式传入 --allow-peak")
         if args.suite == "dual" and not is_subset_or_external and args.samples != 3:
             parser.error("双轨实跑使用固定的三次重复面板")
     elif args.cap_cny is not None or args.allow_peak or args.ops_root is not None:

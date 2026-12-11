@@ -6,7 +6,7 @@ import json
 import os
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -291,7 +291,7 @@ class LiveStart(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "new-run"
             args = ["--mode", "live", "--suite", "dual", "--cap-cny", "5", "--output", str(output)]
-            for instant, extra in ((peak, []), (off_peak, []), (off_peak, ["--allow-peak"])):
+            for instant, extra in ((peak, []), (off_peak, [])):
                 with self.subTest(instant=instant), patch("run_v02.utc_now", return_value=instant):
                     with (patch("run_v02.load") as load, patch.dict(os.environ, {"DEEPSEEK_API_KEY": ""}),
                           redirect_stderr(io.StringIO()) as stderr):
@@ -301,6 +301,72 @@ class LiveStart(unittest.TestCase):
                     self.assertIn("双轨实跑", stderr.getvalue())
                     load.assert_not_called()
                     self.assertFalse(output.exists())
+
+    def test_532_dual_allow_peak_starts_from_cli_and_prices_at_peak_tier(self):
+        peak = datetime(2026, 12, 7, 1, 30, tzinfo=timezone.utc)
+        http_client = httpx.Client
+
+        def handler(_request):
+            payload = {
+                "choices": [{
+                    "delta": {"content": "[EMO:neutral] ゆっくり休んでください。"},
+                    "finish_reason": "stop",
+                }],
+            }
+            return httpx.Response(
+                200,
+                text=(
+                    "data: " + json.dumps(payload, ensure_ascii=False) + "\n"
+                    'data: {"usage":{"prompt_tokens":1000,"completion_tokens":200,"prompt_cache_hit_tokens":0}}\n'
+                    "data: [DONE]\n"
+                ),
+            )
+
+        with tempfile.TemporaryDirectory() as temp:
+            ops = Path(temp) / "ops"
+            (ops / "dispatch").mkdir(parents=True)
+            (ops / "dispatch" / "484-v02-eval-range-dual-track.md").write_text("# 484\n", encoding="utf-8")
+            output = ops / "_local-artifacts" / "484-eval" / "peak-cli"
+            argv = [
+                "--mode", "live", "--suite", "dual", "--allow-peak",
+                "--tracks", "single", "--cases", "D02", "--samples", "1",
+                "--cap-cny", "1", "--ops-root", str(ops), "--output", str(output),
+            ]
+            with (
+                patch("run_v02.utc_now", return_value=peak),
+                patch("transport.utc_now", return_value=peak),
+                patch("run_v02.NetworkGuard.install", return_value=None),
+                patch("run_v02.self_check", return_value=None),
+                patch("transport.httpx.Client", side_effect=lambda **kw:
+                      http_client(transport=httpx.MockTransport(handler), **kw)),
+                patch.dict(os.environ, {"DEEPSEEK_API_KEY": "fixture-token"}),
+                redirect_stdout(io.StringIO()),
+            ):
+                code = main(argv)
+
+            self.assertEqual(code, 0)
+            summary = read(output / "summary.json")
+            self.assertIsNone(summary["stop_reason"])
+            self.assertEqual(summary["evidence"], "live_deepseek")
+            ledger_rows = [
+                json.loads(line)
+                for line in (output / "usage.jsonl").read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            settled = [row for row in ledger_rows if row["state"] == "settled"]
+            self.assertEqual(len(settled), 2)
+            self.assertTrue(all(row["tier"] == "peak" for row in settled))
+
+            from app.services.model_catalog import model_catalog
+            from transport import MODEL, price_usage
+
+            price = model_catalog.pricing_for("deepseek", MODEL)
+            usage = {"prompt_tokens": 1000, "completion_tokens": 200, "prompt_cache_hit_tokens": 0}
+            peak_cost = price_usage(usage, price, "peak", 8192)
+            off_peak_cost = price_usage(usage, price, "off_peak", 8192)
+            self.assertGreater(peak_cost, off_peak_cost)
+            for row in settled:
+                self.assertEqual(Decimal(row["charged_cny_estimate"]), peak_cost)
 
     def test_exact_start_boundary(self):
         self.assertTrue(has_dual_window(datetime(2026, 12, 7, 22, 30, tzinfo=timezone.utc)))
