@@ -47,7 +47,7 @@ SINGLE_SPEECH_RULE = """【口頭返答（日本語のみ・厳守）】
 中国語の文・簡体字（一文字でも不可）・中国語由来の単語や直訳表現を口頭返答へ混ぜること・引用することは厳禁とする。入力や資料の中にある中国語の専門語・日常語・慣用句は、字形が日本語の漢字と同じに見えてもそのまま持ち込まず、必ず自然な日本語の言い方やカタカナ語へ言い換える（例：簡体字を使わず日本の漢字・カタカナに直し、資料中の中国語表現も「電源アダプタ」「端子の緩み」「確認中」「十分」のように自然な日本語の話し言葉へ言い換える）。
 人物の口調と相手との距離感（self は最初から最後まで対等な「です・ます」敬体で常体へ滑らない／okabe は気さくな常体で敬体へ滑らない）は基本指示どおりに厳守する。
 口頭返答は、相手が画面を見ず耳だけで聞いても話が完結する自然な日本語にする。結論・判断・ツッコミ・気持ちへの受け止めを自分の言葉で言い切り、「原文はそのまま残しました」のような保存報告や、「横のシート」「そちら」「下のコード」「表にまとめたから確認して」のような案内役の前置き・参照表現は一切使わない。
-口頭返答の中には Markdown の見出し・表・箇条書き・番号付きリスト・コードブロックはもちろん、インラインコードのバッククォート（`...`）・コード記号・コマンド引数・矢印記号（→）も入れない。表の各行や全項目の数値、手順やタスクの一覧を「まずA、次にB、最後にC」と頭から順に並べて読み上げず、結論・合計・差額・今いちばん先に手を付けるべき一点とその理由だけを自然な話し言葉で伝える。"""
+口頭返答の中には Markdown の見出し・太字（**...**）・表・箇条書き・番号付きリスト・コードブロックはもちろん、インラインコードのバッククォート（`...`）・コード記号・コマンド引数・矢印記号（→）も入れない。表の各行や全項目の数値、手順やタスクの一覧を「まずA、次にB、最後にC」と頭から順に並べて読み上げず、結論・合計・差額・今いちばん先に手を付けるべき一点とその理由だけを自然な話し言葉で伝える。"""
 
 SINGLE_BOARD_RULE = """【横のシート（簡体字中国語 Markdown）】
 シートは見出し・表・注記を含めすべて簡体字中国語の Markdown で書き（日本語や繁体字を混ぜない）、そのまま見て使える実務的な内容だけを入れる。挨拶・前置き・キャラの台詞・結びの言葉・感情タグ（[EMO:…]）は一切入れない。
@@ -142,34 +142,20 @@ SINGLE_EXAMPLES_BY_IDENTITY = {
 
 SPEECH_REPAIR_SYSTEM_PROMPT = """【口頭返答の局所日本語化】
 あなたは牧瀬紅莉栖の日本語発話の局所修正だけを行う編集者である。
-入力の JSON に含まれる各文について、`flagged` に挙げられた中国語・簡体字・不自然な中国語由来表現だけを、意味を変えず自然な日本語の話し言葉へ言い換えること。
+入力の JSON にある `context`（発話全体の文脈・参照専用）を踏まえ、`items` の各文について `flagged` に挙げられた中国語・簡体字・不自然な中国語由来表現だけを、前後の文脈や動詞と矛盾しない自然な日本語の話し言葉へ言い換えること。
 - 元の文の口調・語尾・勢い・感情ニュアンスはそのまま保つ（register が polite なら対等な「です・ます」敬体、plain なら岡部への気さくな常体）。
 - 問題のない箇所は極力変えず、説明や新しい主張を付け足さない。
-- 出力は必ず JSON オブジェクト {"rewrites": [{"index": 整数, "text": "修正後の文"}]} のみとし、Markdown や前置き、[EMO:…] タグ、中国語・簡体字・バッククォートを一切含めない。"""
+- 出力は必ず JSON オブジェクト {"rewrites": [{"index": 整数, "text": "修正後の文"}]} のみとし、Markdown（**太字**等）や前置き、[EMO:…] タグ、中国語・簡体字・バッククォートを一切含めない。"""
 
 SPEECH_REPAIR_MAX_TOKENS = 1024
-ROUTED_PREPROCESSOR_MAX_TOKENS = 1536
+ROUTED_PREPROCESSOR_MAX_TOKENS = 2048
 
-ROUTED_PREPROCESSOR_PROMPT = """你是双轨对话系统的前置路由与自然日语转译模块。只输出严格 JSON，不要输出任何额外文字或 Markdown。
+ROUTED_PREPROCESSOR_PROMPT = """双轨前置路由与自然日语转译器。思考务必极简（1–2 句核对是否需图纸及语境词即可），立即只输出严格 JSON（无额外文字/Markdown）：
+{"need_sheet": bool, "sheet_kind": "none"|"table"|"checklist"|"code"|"excerpt", "user_ja": "自然日语转译"}
 
-任务 1（判断是否需要旁边图纸 `need_sheet` 与 `sheet_kind`）：
-- 当用户要求整理、对齐、对比、排序、汇总、拆解执行顺序，或要求产出可复制运行的代码/脚本/命令，或要求逐字留存原文（无论正式或口语表述），`need_sheet` 设为 `true`，并设 `sheet_kind` 为：
-  - `"table"`：多组数据、多个选项、报价或判定条件的对照、排序或汇总表；
-  - `"checklist"`：按依赖或先后顺序排列的步骤或待办清单；
-  - `"code"`：可直接运行的程序代码、修复后的完整代码或终端命令；
-  - `"excerpt"`：明确要求一字不差留存的原文摘录或存档。
-- 凡属纯日常聊天、倾诉、吐槽、生活分享、脑洞讨论或征求口头意见的日常二选一（即使顺带附了几句生活细节），只要未要求产出表、清单、代码、命令或原文留存，一律设 `need_sheet: false`、`sheet_kind: "none"`。
-
-任务 2（先定语境难词 `terms`，再生成自然日语转译 `user_ja`）：
-将用户全部消息（含附带材料）忠实转译为地道、自然的现代日语（若原文已是自然日语则保持原样）：
-1. 先在 `terms` 数组中仅列出原文中最易受字面直译、默认词错配或量词/部位词与容器上下文冲突影响的 0–3 个关键表达及其结合全文动作与具体场景的自然日语译法（每项极简，如 `"排障->原因の切り分け"`；无难点写 `[]`），再据此生成 `user_ja`：
-   - 日常物品、饮食、空间部位、量词与口语习惯句式须与上下文中的具体动作和物理器物严密一致，绝不套用不合语境的默认词，绝不产出不通顺的直译或日语词典中不存在的自造汉字复合词；
-   - 职场制度、岗位、流程与工程术语一律用日本母语者真实使用的标准词或片假名，严禁夹带简体字、中文特有复合词或中日同形异义词（例如：路由器→ルーター、工单→チケット、排障→原因の切り分け）；
-   - 原文中的编号或代号保持原标识以便前后一致，但配套的中文名词须译成自然日语。
-2. 完整保留用户的全部情绪、语气、否定或前提细节、具体追问、所有数值、单位、条件与 ASCII 代码/命令/技术标识；不要替对方回答，也不要删改或臆补事实。
-
-严格按此字段顺序返回 JSON 对象：
-{"need_sheet": true或false, "sheet_kind": "none"|"table"|"checklist"|"code"|"excerpt", "terms": ["原文语境词->自然日语"], "user_ja": "完整自然日语转译"}"""
+1. 路由：用户要对比/排序/汇总表(`table`)、步骤清单(`checklist`)、可运行代码/命令(`code`)或一字不差原文留存(`excerpt`)时 `need_sheet=true`；纯日常聊天/倾诉/吐槽/口头二选一均设 `false` 与 `"none"`。
+2. 转译 `user_ja`：忠实译为地道现代日语（已是日语则原样保留），完整保留情绪、语气、否定/前提、追问、全部数值单位与 ASCII 代码；不替用户回答、不删改臆补。
+3. 选词：结合全文动作、物理器物、空间容器与量词习惯选词，严禁字面直译、套用不合语境的默认词、保留简体字/中文特有复合词/中日同形异义词或生造词典中不存在的汉字词（如 路由器→ルーター、工单→チケット、排障→原因の切り分け）；代号编号保持原标识。"""
 
 ROUTED_USER_JA_CLEANUP_PROMPT = """你是日语输入文本的去中文残留与生造词清洗模块。只输出严格 JSON：{"user_ja": "修正后的自然日语"}。
 将输入 JSON 中 `user_ja` 里 `flagged` 列出的简体字、中文复合词、中日异义词或日语词典中不存在的生造汉字词，在不改变原意、情绪、数值、单位、编号和代码片段的前提下，替换为日本母语者日常使用的标准日语词汇或片假名。"""
@@ -428,11 +414,16 @@ def _clean_tail_after_flagged(original, flagged_tokens):
             last_end = max(last_end, pos + len(token))
     if last_end == -1:
         return ""
+    # Skip Han characters immediately glued to the flagged token (e.g. 方案甲 -> 甲案).
+    while last_end < len(original) and "\u3400" <= original[last_end] <= "\u9fff":
+        last_end += 1
     tail = original[last_end:].strip(" 、，,。！？!?…「」『』（）()")
     return tail if len(tail) >= 4 and KANA.search(tail) else ""
 
 
 def _validate_repaired_sentence(original, rewritten, expected_register, flagged_tokens):
+    if "**" in rewritten:
+        return False
     orig_spans = split_sentences(original)
     new_spans = split_sentences(rewritten)
     if len(new_spans) > max(1, len(orig_spans)):
@@ -457,8 +448,7 @@ def _validate_repaired_sentence(original, rewritten, expected_register, flagged_
     if clean_tail and len(clean_tail) >= 5:
         # Preserve intact clean Japanese predicate tails (e.g. 「確認しますね」 cannot
         # silently mutate into a different fact/tense like 「もう確認は終わっています」).
-        anchor = clean_tail[-4:]
-        if anchor not in rewritten and clean_tail[:4] not in rewritten:
+        if clean_tail[-3:] not in rewritten and clean_tail[:3] not in rewritten:
             return False
     return True
 
@@ -529,6 +519,7 @@ async def _repair_dirty_sentences(speech, source_text, initial_purity, identity,
     register = "polite" if polite_votes >= len(expected_registers) - polite_votes else "plain"
     payload = {
         "register": register,
+        "context": speech,
         "items": [
             {
                 "index": item.index,
@@ -632,9 +623,12 @@ async def _evaluate_routed(case, persona, complete, *, identity=None, tail="", r
 
     pre_extra = _supported_complete_kwargs(
         complete,
+        {"thinking": "low", "temperature": 0.0},
+    )
+    cleanup_extra = _supported_complete_kwargs(
+        complete,
         {"thinking": "disabled", "json_output": True, "temperature": 0.0},
     )
-    cleanup_extra = pre_extra
     pre = await complete(
         [
             {"role": "system", "content": ROUTED_PREPROCESSOR_PROMPT},
@@ -806,7 +800,7 @@ async def _evaluate_routed(case, persona, complete, *, identity=None, tail="", r
             "sheet_kind": sheet_kind,
             "user_ja_cleaned": user_ja_cleaned,
             "user_ja_initial": user_ja_initial if user_ja_cleaned else None,
-            "router_thinking": "disabled",
+            "router_thinking": "low",
             "speech_thinking": speech_thinking,
             "router_ms": router_elapsed_ms,
             "speech_ttft_only_ms": first.ttft_ms,
@@ -832,10 +826,7 @@ async def evaluate(case, track, persona, complete, *, identity=None, tail="", re
     ]
     if single:
         messages.append({"role": "system", "content": single_tail_reminder(identity, tail)})
-        first_extra = _supported_complete_kwargs(complete, {"thinking": "low"})
-        first = await complete(messages, REPLY_LIMITS["low"], speech_prefix, **first_extra)
-    else:
-        first = await complete(messages, REPLY_LIMITS["high"], speech_prefix)
+    first = await complete(messages, REPLY_LIMITS["high"], speech_prefix)
     first_elapsed_ms = (time.perf_counter() - started) * 1000
     raw, cost, board = [first.text], first.cost_cny, ""
     issues = [first.issue] if first.issue else []

@@ -1159,9 +1159,8 @@ class SpeechPurityAndSurgicalRepair(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls4[2][1]["content"], "引き継ぎと計算コストについて教えて。")
         self.assertAlmostEqual(r_clean["cost_cny"], 0.0038)
 
-        # Router uses disabled thinking (+ pre-translation terms slot) and pure chat streams directly (disabled);
-        # sheet turns use high thinking.
-        self.assertEqual(r_chat["routed_meta"]["router_thinking"], "disabled")
+        # Router uses concise low thinking for contextual translation; pure chat streams directly (disabled), sheet turns use high.
+        self.assertEqual(r_chat["routed_meta"]["router_thinking"], "low")
         self.assertEqual(r_chat["routed_meta"]["speech_thinking"], "disabled")
         self.assertEqual(r_board["routed_meta"]["speech_thinking"], "high")
 
