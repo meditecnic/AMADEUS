@@ -121,17 +121,29 @@ class DeepSeek:
         self.sent += 1
         self.calls.append({"endpoint": ENDPOINT, "reserved_cny": str(reserve)})
         self.record_call("reserved")
-        started = time.perf_counter()
-        try:
-            client = self._client()
-            with client.stream("POST", ENDPOINT, json=payload,
-                               headers={"Authorization": "Bearer " + self._key}) as response:
-                response.raise_for_status()
-                text, ttft, usage, finish = read_stream(response.iter_lines(), visible, started)
-        except (httpx.HTTPError, ValueError, TypeError, PermissionError, AttributeError, KeyError) as exc:
-            self.calls[-1]["error"] = type(exc).__name__
-            self.close()
-            raise StopRun("transport: 请求未完成，保守预留费用后停止") from None
+        max_connect_attempts = 3
+        for attempt in range(max_connect_attempts):
+            started = time.perf_counter()
+            try:
+                client = self._client()
+                with client.stream("POST", ENDPOINT, json=payload,
+                                   headers={"Authorization": "Bearer " + self._key}) as response:
+                    response.raise_for_status()
+                    text, ttft, usage, finish = read_stream(response.iter_lines(), visible, started)
+                if attempt:
+                    self.calls[-1]["connect_retries"] = attempt
+                break
+            except (httpx.ConnectTimeout, httpx.ConnectError) as exc:
+                self.close()
+                if attempt + 1 < max_connect_attempts:
+                    time.sleep(2.0 * (attempt + 1))
+                    continue
+                self.calls[-1]["error"] = type(exc).__name__
+                raise StopRun("transport: 请求未完成，保守预留费用后停止") from None
+            except (httpx.HTTPError, ValueError, TypeError, PermissionError, AttributeError, KeyError) as exc:
+                self.calls[-1]["error"] = type(exc).__name__
+                self.close()
+                raise StopRun("transport: 请求未完成，保守预留费用后停止") from None
         tier = "peak" if peak or is_peak(utc_now()) else "off_peak"
         cost = price_usage(usage, self.price, tier, limit)
         self.spent += cost

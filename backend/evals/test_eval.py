@@ -520,6 +520,56 @@ class Transport(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(client.priced, 2)
             self.assertEqual(budget.ledger_total(ledger)[1], client.spent)
 
+    async def test_532_connect_timeout_retries_before_request_while_read_timeout_fails_closed(self):
+        attempts = 0
+
+        def retry_handler(request):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise httpx.ConnectTimeout("connect timed out", request=request)
+            payload = {"choices": [{"delta": {"content": "了解。"}, "finish_reason": "stop"}]}
+            return httpx.Response(
+                200,
+                text="data: " + json.dumps(payload) + "\n"
+                     'data: {"usage":{"prompt_tokens":100,"completion_tokens":2}}\n'
+                     "data: [DONE]\n",
+            )
+
+        def read_fail_handler(request):
+            raise httpx.ReadTimeout("read timed out", request=request)
+
+        rate = {"input": 0.3, "output": 1.2, "cached_input": 0}
+        price = {**rate, "currency": "USD", "schedule": {"peak": rate, "off_peak": rate}}
+        http_client = httpx.Client
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = Path(directory) / "usage.jsonl"
+            client = DeepSeek("fixture-token", NetworkGuard(), price, Decimal(1), True, ledger, "dual")
+            with (
+                patch("transport.time.sleep", return_value=None),
+                patch("transport.httpx.Client", side_effect=lambda **kw:
+                      http_client(transport=httpx.MockTransport(retry_handler), **kw)),
+            ):
+                res = await client.complete([{"role": "user", "content": "Hello"}], 2048, str.lstrip)
+            self.assertIsNone(res.issue)
+            self.assertEqual(attempts, 2)
+            self.assertEqual(client.sent, 1)
+            self.assertEqual(client.priced, 1)
+            self.assertEqual(client.calls[0]["connect_retries"], 1)
+
+            ledger2 = Path(directory) / "usage2.jsonl"
+            client2 = DeepSeek("fixture-token", NetworkGuard(), price, Decimal(1), True, ledger2, "dual")
+            from persona_eval_v2 import StopRun
+            with (
+                patch("transport.time.sleep", return_value=None),
+                patch("transport.httpx.Client", side_effect=lambda **kw:
+                      http_client(transport=httpx.MockTransport(read_fail_handler), **kw)),
+                self.assertRaises(StopRun),
+            ):
+                await client2.complete([{"role": "user", "content": "Hello"}], 2048, str.lstrip)
+            self.assertEqual(client2.calls[0]["error"], "ReadTimeout")
+            self.assertGreater(client2.pending, 0)
+
 
 class Selection(unittest.TestCase):
     @staticmethod
