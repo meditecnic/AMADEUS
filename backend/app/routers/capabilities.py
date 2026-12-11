@@ -31,7 +31,7 @@ class VoiceInputUpdate(BaseModel):
 
 @router.get("/api/capabilities")
 async def get_capabilities(provider_id: str = Query(..., min_length=1), model: str = Query(..., min_length=1)):
-    return capability_manifest(provider_id, model)
+    return await capability_manifest(provider_id, model)
 
 
 @router.patch("/api/capabilities/opt-in")

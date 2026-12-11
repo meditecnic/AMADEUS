@@ -390,9 +390,13 @@
     },
     "search_settings_snapshot": {
       "type": "object",
-      "required": ["enabled", "order", "providers", "keyless_fallback", "deepseek_search_fallback", "model_native_paid_fallback", "configured"],
+      "required": ["enabled", "order", "providers", "keyless_fallback", "deepseek_search_fallback", "model_native_paid_fallback", "configured", "active_provider", "provider", "fallback", "fallback_note"],
       "properties": {
         "enabled": { "type": "boolean" },
+        "active_provider": { "type": "string", "enum": ["tavily", "firecrawl"] },
+        "provider": { "type": "string", "enum": ["tinyfish", "exa", "tavily", "firecrawl"] },
+        "fallback": { "type": ["string", "null"] },
+        "fallback_note": { "type": "string" },
         "order": {
           "type": "array",
           "items": { "$ref": "#/definitions/search_provider_id" }
@@ -592,7 +596,10 @@
       "properties": {
         "state": { "type": "string", "enum": ["ready", "via", "off", "unavailable"] },
         "gate": { "type": "string", "enum": ["verified", "unverified", "not_applicable"] },
-        "sends_to": { "type": ["string", "null"] },
+        "sends_to": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
         "reason": { "type": ["string", "null"] },
         "opt_in": {
           "type": "object",
@@ -655,7 +662,7 @@
     },
     "search_provider_state": {
       "type": "object",
-      "required": ["id", "label", "configured", "available", "docs_url", "hint", "retains_queries", "sends_to", "search", "fetch"],
+      "required": ["id", "label", "configured", "available", "docs_url", "hint", "retains_queries", "shared_allowance", "sends_to", "search", "fetch"],
       "properties": {
         "id": { "$ref": "#/definitions/search_provider_id" },
         "label": { "type": "string", "minLength": 1 },
@@ -664,6 +671,7 @@
         "docs_url": { "type": "string" },
         "hint": { "type": "string" },
         "retains_queries": { "type": "boolean" },
+        "shared_allowance": { "type": "boolean" },
         "sends_to": { "type": ["string", "null"] },
         "search": {
           "oneOf": [
@@ -807,9 +815,19 @@
           "tier": "v2",
           "type": "object",
           "required": ["type", "content"],
+          "oneOf": [
+            { "properties": { "content": { "type": "string", "minLength": 1 } } },
+            {
+              "required": ["attachment_ids"],
+              "properties": {
+                "content": { "type": "string", "const": "" },
+                "attachment_ids": { "type": "array", "minItems": 1 }
+              }
+            }
+          ],
           "properties": {
             "type": { "type": "string", "const": "chat.send" },
-            "content": { "type": "string", "minLength": 1 },
+            "content": { "type": "string" },
             "conversation_id": { "type": "string", "minLength": 1 },
             "attachment_ids": {
               "type": "array",
@@ -2926,6 +2944,7 @@
               "type": "array",
               "items": { "$ref": "#/definitions/search_provider_id" }
             },
+            "active_provider": { "type": "string", "enum": ["tavily", "firecrawl"] },
             "keyless_fallback": { "type": "boolean" },
             "deepseek_search_fallback": { "type": "boolean" },
             "model_native_paid_fallback": { "type": "boolean" }
@@ -3696,7 +3715,8 @@
         "query": {
           "session_id": { "type": "string", "required": true },
           "worldline": { "$ref": "#/definitions/worldline", "required": false },
-          "name": { "type": "string", "required": true }
+          "name": { "type": "string", "required": true },
+          "kind": { "type": "string", "enum": ["file", "paste"], "required": false }
         },
         "request_content_types": ["image/png", "image/jpeg", "image/webp", "application/pdf", "text/plain", "text/markdown"],
         "responses": {

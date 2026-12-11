@@ -3807,7 +3807,7 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                     continue
                     
                 content = data.get("content", "").strip()
-                if not content:
+                if not content and not (frame_type == "chat.send" and data.get("attachment_ids")):
                     await send_queue.put((session.current_epoch, {"type": "error", "message": "发送的内容不能为空"}))
                     continue
                     

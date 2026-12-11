@@ -619,6 +619,14 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
             assert refused["code"] == code
             assert refused["recoverable"] is True
 
+        # A picture with no words is a valid send; it is refused only because attachments are not open yet.
+        _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "", "attachment_ids": ["a1"]})
+        assert _ws_recv(ws, "/ws/chat")["code"] == "not_open"
+        with pytest.raises(ContractViolationError):
+            _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": ""})
+        with pytest.raises(ContractViolationError):
+            _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "", "attachment_ids": []})
+
         # voice.stop emits status(state="voice_stopped").
         _ws_send(ws, "/ws/chat", {"type": "voice.stop"})
         stopped = _ws_recv(ws, "/ws/chat")
@@ -1840,7 +1848,7 @@ _PLANNED_SAMPLES: dict[str, dict[str, Any]] = {
         "json": {"provider_id": "deepseek", "model": "deepseek-chat", "capability": "vision", "enabled": True},
     },
     "POST /api/conversations/{conversation_id}/attachments": {
-        "params": {"session_id": "s", "name": "shot.png"}, "content": b"\x89PNG", "content_type": "image/png",
+        "params": {"session_id": "s", "name": "shot.png", "kind": "paste"}, "content": b"\x89PNG", "content_type": "image/png",
     },
     "DELETE /api/conversations/{conversation_id}/attachments/{attachment_id}": {"params": {"session_id": "s"}},
     "GET /api/conversations/{conversation_id}/attachments/{attachment_id}/thumbnail": {"params": {"session_id": "s"}},

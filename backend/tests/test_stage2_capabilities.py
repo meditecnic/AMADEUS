@@ -1,8 +1,12 @@
 """Black-box checks of the stage 2 capability and search pool HTTP surface."""
 
+import asyncio
+
+import httpx
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services.search import search_service
 from tests.contract_validator import validate_http_response
 
 
@@ -26,7 +30,7 @@ def test_web_search_capability_follows_the_search_pool(isolated_provider_credent
 
         assert web()["state"] == "off" and web()["reason"] == "no_search_key"
         client.put("/api/search/credential", json={"provider": "firecrawl", "api_key": "fc-placeholder"})
-        assert web() == {"state": "ready", "gate": "not_applicable", "sends_to": "firecrawl", "reason": None,
+        assert web() == {"state": "ready", "gate": "not_applicable", "sends_to": ["firecrawl"], "reason": None,
                          "opt_in": {"required": False, "enabled": False}}
         client.patch("/api/search/settings", json={"enabled": False})
         assert web()["reason"] == "search_disabled"
@@ -39,6 +43,7 @@ def test_unopened_abilities_say_so(isolated_provider_credentials, tmp_path, monk
         for name in ("vision", "ocr", "web_fetch", "voice_input", "sheets"):
             assert capabilities[name]["state"] == "unavailable"
             assert capabilities[name]["reason"] == "not_open"
+            assert capabilities[name]["sends_to"] == []
 
 
 def test_search_order_keeps_every_service_once(isolated_provider_credentials, tmp_path, monkeypatch):
@@ -62,3 +67,45 @@ def test_paid_and_keyless_fallbacks_stay_closed(isolated_provider_credentials, t
         assert not snapshot["keyless_fallback"]["enabled"]
         assert not snapshot["deepseek_search_fallback"]["enabled"]
         assert not snapshot["model_native_paid_fallback"]["enabled"]
+
+
+def test_web_search_names_every_service_a_query_can_fall_back_to(isolated_provider_credentials, tmp_path, monkeypatch):
+    reached: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        reached.append(request.url.host)
+        if request.url.host == "api.tavily.com":
+            return httpx.Response(500)
+        return httpx.Response(200, json={"data": {"web": [{"title": "t", "url": "https://example.org", "description": "d"}]}})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **k: original(*a, **{**k, "transport": httpx.MockTransport(handler)}))
+    with _client(tmp_path, monkeypatch) as client:
+        client.put("/api/search/credential", json={"provider": "tavily", "api_key": "tvly-placeholder"})
+        client.put("/api/search/credential", json={"provider": "firecrawl", "api_key": "fc-placeholder"})
+        client.patch("/api/search/settings", json={"order": ["tavily", "firecrawl", "tinyfish", "exa", "gemini_native"]})
+        disclosed = client.get("/api/capabilities", params={"provider_id": "deepseek", "model": "deepseek-chat"}
+                               ).json()["capabilities"]["web_search"]["sends_to"]
+        assert disclosed == ["tavily", "firecrawl"]
+
+        async def run():
+            search_service.credentials_changed()
+            try:
+                return await search_service.search("stage two disclosure check")
+            finally:
+                await search_service.close()
+
+        assert asyncio.run(run()).source == "firecrawl"
+    assert reached == ["api.tavily.com", "api.firecrawl.dev"]
+    assert {host.split(".")[1] for host in reached} == set(disclosed)
+
+
+def test_a_custom_service_is_looked_up_at_its_saved_endpoint(isolated_provider_credentials, tmp_path, monkeypatch):
+    with _client(tmp_path, monkeypatch) as client:
+        created = client.post("/api/providers/custom-profiles", json={
+            "display_name": "Catalogued endpoint", "base_url": "https://api.modular.com/v1",
+            "default_model": "meta-models/Muse-Glimmer-30B"})
+        assert created.status_code == 200, created.text
+        r = client.get("/api/capabilities", params={"provider_id": created.json()["provider_id"],
+                                                    "model": "meta-models/Muse-Glimmer-30B"})
+        assert r.json()["model_supports"] == {"image_input": True, "pdf_input": False, "source": "models_dev"}
