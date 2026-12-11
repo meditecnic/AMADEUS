@@ -198,7 +198,9 @@ class Compatible(DeepSeek):
             stream.flush()
             os.fsync(stream.fileno())
 
-    def _complete(self, messages, limit, visible, thinking, json_output, temperature):
+    def _complete(self, messages, limit, visible, thinking, json_output, temperature, tools=None, tool_choice=None):
+        if tools or tool_choice is not None:
+            raise StopRun("compatible panel does not support tool calls")
         p = self.profile
         payload = payload_for(p, messages, limit, thinking, json_output, temperature)
         reserve = request_cost_bound(payload, self.price)

@@ -64,6 +64,21 @@ class NetworkGuard:
             self._addresses.reset(token)
 
 
+def reserve_bound(payload, price):
+    """Conservatively bound request cost, including tool definitions when present."""
+    if not payload.get("tools") and payload.get("tool_choice") is None:
+        return request_cost_bound(payload, price)
+    base = request_cost_bound(payload, price)
+    rates = [price, *[price["schedule"][k] for k in ("peak", "off_peak")]] if price.get("schedule") else [price]
+    input_rate = max(Decimal(str(row["input"])) for row in rates)
+    extra = len(json.dumps(payload.get("tools") or [], ensure_ascii=False).encode("utf-8"))
+    if payload.get("tool_choice") is not None:
+        extra += len(json.dumps(payload["tool_choice"], ensure_ascii=False).encode("utf-8"))
+    extra += 128
+    fx = USD_CNY if price["currency"] == "USD" else Decimal(1)
+    return base + (extra * input_rate * fx / Decimal(1_000_000))
+
+
 class DeepSeek:
     def __init__(self, key, guard, price, cap, allow_peak, ledger, suite):
         self._key = key
@@ -79,12 +94,24 @@ class DeepSeek:
         self.ledger = ledger
         self.suite = suite
 
-    async def complete(self, messages, limit, visible, *, thinking="high", json_output=False, temperature=None):
+    async def complete(
+        self,
+        messages,
+        limit,
+        visible,
+        *,
+        thinking="high",
+        json_output=False,
+        temperature=None,
+        tools=None,
+        tool_choice=None,
+    ):
         return await asyncio.to_thread(
-            self.guard.model_call, lambda: self._complete(messages, limit, visible, thinking, json_output, temperature),
+            self.guard.model_call,
+            lambda: self._complete(messages, limit, visible, thinking, json_output, temperature, tools, tool_choice),
         )
 
-    def _complete(self, messages, limit, visible, thinking, json_output, temperature):
+    def _complete(self, messages, limit, visible, thinking, json_output, temperature, tools, tool_choice):
         if temperature is None:
             temperature = 0.1 if json_output else 0.75
         payload = thinking_payload({
@@ -93,11 +120,15 @@ class DeepSeek:
         }, thinking)
         if json_output:
             payload["response_format"] = {"type": "json_object"}
+        if tools:
+            payload["tools"] = tools
+            if tool_choice is not None:
+                payload["tool_choice"] = tool_choice
         started_at = utc_now()
         peak = is_peak(started_at)
         if peak and not self.allow_peak:
             raise StopRun("peak: 已进入工作日峰价时段")
-        reserve = request_cost_bound(payload, self.price)
+        reserve = reserve_bound(payload, self.price)
         if self.pending or self.spent + reserve > self.cap:
             raise StopRun("budget: 余额不足或上一请求用量未结算")
         self.pending = reserve
@@ -110,7 +141,7 @@ class DeepSeek:
                 with client.stream("POST", ENDPOINT, json=payload,
                                    headers={"Authorization": "Bearer " + self._key}) as response:
                     response.raise_for_status()
-                    text, ttft, usage, finish = read_stream(response.iter_lines(), visible, started)
+                    text, ttft, usage, finish, tool_calls = read_chat_stream(response.iter_lines(), visible, started)
         except (httpx.HTTPError, ValueError, TypeError, PermissionError, AttributeError, KeyError):
             raise StopRun("transport: 请求未完成，保守预留费用后停止") from None
         tier = "peak" if peak or is_peak(utc_now()) else "off_peak"
@@ -122,8 +153,14 @@ class DeepSeek:
         self.record_call("settled")
         if cost > reserve or self.spent > self.cap:
             raise StopRun("budget: 实际用量超过预留")
-        issue = {"stop": None, "length": "truncated"}.get(finish, "incomplete")
-        return Completion(text, ttft, float(cost), issue)
+        valid_stops = {"stop", "tool_calls"} if tools else {"stop"}
+        if finish in valid_stops:
+            issue = None
+        elif finish == "length":
+            issue = "truncated"
+        else:
+            issue = "incomplete"
+        return Completion(text, ttft, float(cost), issue, tool_calls)
 
     def record_call(self, state):
         with self.ledger.open("a", encoding="utf-8") as stream:
@@ -139,14 +176,16 @@ class DeepSeek:
         }
 
 
-def read_stream(lines, visible, started):
+def read_chat_stream(lines, visible, started):
     text, ttft, usage, finish = "", None, None, None
+    tool_calls_by_index = {}
     for line in lines:
         if not line.startswith("data:"):
             continue
         payload = line[5:].lstrip(" ")
         if payload == "[DONE]":
-            return text, ttft, usage, finish
+            assembled = tuple(tool_calls_by_index[idx] for idx in sorted(tool_calls_by_index))
+            return text, ttft, usage, finish, assembled
         if not payload:
             continue
         packet = json.loads(payload)
@@ -172,10 +211,30 @@ def read_stream(lines, visible, started):
             elif content is not None and not isinstance(content, str):
                 raise TypeError("unexpected content type")
             text += content or ""
+            for tc in delta.get("tool_calls") or []:
+                idx = tc.get("index", 0)
+                entry = tool_calls_by_index.setdefault(
+                    idx,
+                    {"index": idx, "id": "", "type": "function", "function": {"name": "", "arguments": ""}},
+                )
+                if tc.get("id"):
+                    entry["id"] = tc["id"]
+                if tc.get("type"):
+                    entry["type"] = tc["type"]
+                fn = tc.get("function") or {}
+                if fn.get("name"):
+                    entry["function"]["name"] += fn["name"]
+                if fn.get("arguments"):
+                    entry["function"]["arguments"] += fn["arguments"]
             finish = choice.get("finish_reason") or finish
-            if ttft is None and visible(text):
+            if ttft is None and (visible(text) or tool_calls_by_index):
                 ttft = (time.perf_counter() - started) * 1000
     raise ValueError("stream ended without DONE")
+
+
+def read_stream(lines, visible, started):
+    text, ttft, usage, finish, _ = read_chat_stream(lines, visible, started)
+    return text, ttft, usage, finish
 
 
 def price_usage(usage, price, tier, limit):

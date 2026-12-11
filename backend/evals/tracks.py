@@ -171,6 +171,7 @@ class Completion:
     ttft_ms: float | None
     cost_cny: float = 0
     issue: str | None = None
+    tool_calls: tuple = ()
 
 
 SELF_INITIAL_REGISTER_REMINDER = (
