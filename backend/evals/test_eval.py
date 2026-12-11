@@ -4,6 +4,8 @@ import asyncio
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr
@@ -1373,3 +1375,346 @@ class SpeechPurityAndSurgicalRepair(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(res["speech_repair"]["applied"])
         self.assertAlmostEqual(res["cost_cny"], 0.006)
         self.assertIn("支架", res["speech"])
+
+
+class CompatiblePanel(unittest.TestCase):
+    def setUp(self):
+        self.temp = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.ops = self.temp / "ops"
+        (self.ops / "dispatch").mkdir(parents=True)
+        (self.ops / "dispatch" / "530-eval-openai-compatible-astra.md").touch()
+        self.root = self.ops / "_local-artifacts" / "530-eval" / "api.meta.ai"
+
+    def invoke(self, scenario, name="trial", *, cap="2", generic=False):
+        host = "ordinary.example" if generic else "api.meta.ai"
+        out = self.root.parent / host / name
+        provider = (["--provider", "compatible", "--base-url", "https://ordinary.example/v1",
+                     "--key-env", "ORDINARY_API_KEY", "--model", "ordinary-test",
+                     "--input-usd", ".07", "--output-usd", ".35"] if generic else ["--provider", "meta"])
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("fixtures") / "compatible_cli.py"), scenario,
+             *provider, "--mode", "live", "--suite", "dual", "--cases", "D02", "--cap-cny", cap,
+             "--ops-root", str(self.ops), "--output", str(out)],
+            capture_output=True, text=True, encoding="utf-8", timeout=90,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        )
+        return result, out
+
+    def test_offline_cli_panel_stays_within_ordinary_comparison(self):
+        out = self.temp / "offline"
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("run_v02.py")), "--provider", "meta",
+             "--mode", "offline", "--suite", "all", "--output", str(out)],
+            capture_output=True, text=True, encoding="utf-8", timeout=90,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        summary = read(out / "summary.json")
+        self.assertEqual(summary["panel"], "ordinary-v1")
+        self.assertEqual(summary["baseline_group"], "core")
+        self.assertEqual(summary["network"]["requests_sent"], 0)
+        rows = [json.loads(line) for line in (out / "samples.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual({r["category"] for r in rows}, {"dual", "memory", "persona", "fabrication"})
+        self.assertEqual({r["case"] for r in rows if r["category"] == "dual"}, {f"D{i:02}" for i in range(1, 25)})
+        self.assertEqual({r["case"] for r in rows if r["category"] == "memory"},
+                         {*(f"M{i}" for i in range(1, 11)), "keep_fact_01", "keep_fact_02"})
+
+    def test_cli_numeric_settlement_and_blind_output(self):
+        for generic in (False, True):
+            with self.subTest(generic=generic):
+                result, out = self.invoke("ok", generic=generic)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                summary = read(out / "summary.json")
+                self.assertEqual(summary["network"]["requests_priced"], 2)
+                self.assertEqual(summary["blocked_network"], [])
+                ledger = [json.loads(line) for line in (out / "usage.jsonl").read_text().splitlines()]
+                self.assertEqual([x["state"] for x in ledger], ["reserved", "settled"] * 2)
+                for row in ledger[1::2]:
+                    self.assertEqual(row["usage"], {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5,
+                                     "completion_tokens_details": {"reasoning_tokens": 2, "audio_tokens": 0},
+                                     "prompt_tokens_details": {"cached_tokens": 1}, "example_ratio": 0.5})
+                    self.assertEqual(Decimal(row["charged_cny_estimate"]), Decimal("0.0000086275"))
+                self.assertIsNone(read(out / "billing.json")["actual_charge_cny"])
+                self.assertTrue(list((out / "review").glob("*.json")))
+                for path in out.rglob("*"):
+                    if path.is_file():
+                        content = path.read_text(encoding="utf-8")
+                        self.assertNotIn("fictional-only-no-network", content)
+                        self.assertNotIn("invisible-test-marker", content)
+                        if path.parent.name == "review":
+                            self.assertNotIn(summary["model"], content)
+
+    def test_cli_inconsistent_usage_stops_and_keeps_evidence_and_reserve(self):
+        for scenario in ("wrong-total", "wrong-reasoning"):
+            with self.subTest(scenario=scenario):
+                result, out = self.invoke(scenario, scenario)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                summary = read(out / "summary.json")
+                self.assertIn("reservation retained", summary["stop_reason"])
+                self.assertEqual(summary["network"]["requests_priced"], 0)
+                events = [json.loads(line) for line in (out / "usage.jsonl").read_text().splitlines()]
+                self.assertEqual([x["state"] for x in events], ["reserved", "usage_rejected"])
+                usage = events[-1]["usage"]
+                self.assertEqual((usage["total_tokens"], usage["completion_tokens_details"]["reasoning_tokens"]),
+                                 (6, 2) if scenario == "wrong-total" else (5, 4))
+                reserve = Decimal(events[0]["reserved_cny"])
+                self.assertGreater(reserve, 0)
+                (out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}')
+                limited, _ = self.invoke("must-not-send", scenario + "-retry", cap=str(reserve))
+                self.assertEqual(limited.returncode, 2, limited.stderr)
+                self.assertIn("累计预算已用尽", limited.stderr)
+
+    def test_cli_transport_errors_and_cross_run_billing(self):
+        for scenario in ("missing", "redirect"):
+            with self.subTest(scenario=scenario):
+                result, out = self.invoke(scenario, scenario)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                summary = read(out / "summary.json")
+                self.assertEqual(summary["network"]["requests_sent"], 1)
+                self.assertEqual(summary["network"]["requests_priced"], 0)
+                self.assertGreater(summary["network"]["unsettled_reserve_cny"], 0)
+                receipt = out / "billing.json"
+                for value in (None, ".01"):
+                    receipt.write_text(json.dumps({"currency": "CNY", "actual_charge_cny": value}))
+                    retry, retry_out = self.invoke("must-not-send", scenario + "-retry")
+                    self.assertEqual(retry.returncode, 2, retry.stderr)
+                    self.assertFalse(retry_out.exists())
+                receipt.write_text('{"currency":"CNY","actual_charge_cny":"0"}')
+
+    def test_cli_records_specific_transport_error_and_ledger_failure_without_secret(self):
+        cases = (
+            ("redirect", "HTTP 302"),
+            ("stream-eof", "ValueError"),
+            ("secret-in-error", "ValueError"),
+        )
+        expected_prior = Decimal(0)
+        for scenario, expected_error in cases:
+            with self.subTest(scenario=scenario):
+                result, out = self.invoke(scenario, scenario)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                summary = read(out / "summary.json")
+                self.assertIn(expected_error, summary["stop_reason"])
+                events = [json.loads(line) for line in (out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+                self.assertEqual([x["state"] for x in events], ["reserved", "failed"])
+                self.assertEqual(events[-1]["error"], expected_error)
+                expected_prior += Decimal(events[0]["reserved_cny"])
+                for path in out.rglob("*"):
+                    if path.is_file():
+                        text = path.read_text(encoding="utf-8")
+                        self.assertNotIn("fictional-only-no-network", text)
+                        self.assertNotIn("boom", text)
+                self.assertNotIn("fictional-only-no-network", result.stderr)
+                (out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
+        # Prior failed reservations remain counted on the host ledger.
+        limited, _ = self.invoke("must-not-send", "after-failures", cap=str(expected_prior))
+        self.assertEqual(limited.returncode, 2, limited.stderr)
+        self.assertIn("累计预算已用尽", limited.stderr)
+
+    def test_cli_rejects_control_char_key_and_redacts_bearer_errors(self):
+        bad_key_res, bad_key_out = self.invoke("control-char-key", "control-char-key")
+        self.assertEqual(bad_key_res.returncode, 2, bad_key_res.stderr)
+        self.assertIn("visible ASCII", bad_key_res.stderr)
+        self.assertFalse(bad_key_out.exists())
+        self.assertNotIn("bad-secret", bad_key_res.stderr + bad_key_res.stdout)
+        self.assertNotIn("fictional", bad_key_res.stderr + bad_key_res.stdout)
+
+        bearer_res, bearer_out = self.invoke("httpx-bearer-error", "httpx-bearer-error")
+        self.assertEqual(bearer_res.returncode, 1, bearer_res.stderr)
+        summary = read(bearer_out / "summary.json")
+        self.assertIn("LocalProtocolError", summary["stop_reason"])
+        self.assertNotIn("Bearer", summary["stop_reason"])
+        events = [json.loads(line) for line in (bearer_out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([x["state"] for x in events], ["reserved", "failed"])
+        self.assertEqual(events[-1]["error"], "LocalProtocolError")
+        for path in bearer_out.rglob("*"):
+            if path.is_file():
+                text = path.read_text(encoding="utf-8")
+                self.assertNotIn("fictional-only-no-network", text)
+                self.assertNotIn("Bearer", text)
+        self.assertNotIn("fictional-only-no-network", bearer_res.stderr)
+
+    def test_cli_handles_sse_null_delta_compact_data_and_stream_error(self):
+        ok_res, ok_out = self.invoke("meta-sse-quirks", "sse-quirks")
+        self.assertEqual(ok_res.returncode, 0, ok_res.stderr)
+        self.assertEqual(read(ok_out / "summary.json")["network"]["requests_priced"], 2)
+        for path in ok_out.rglob("*"):
+            if path.is_file():
+                content = path.read_text(encoding="utf-8")
+                self.assertNotIn("invisible-test-marker", content)
+                self.assertNotIn("fictional-only-no-network", content)
+        (ok_out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
+
+        err_res, err_out = self.invoke("sse-error", "sse-error")
+        self.assertEqual(err_res.returncode, 1, err_res.stderr)
+        summary = read(err_out / "summary.json")
+        self.assertIn("ValueError", summary["stop_reason"])
+        events = [json.loads(line) for line in (err_out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([x["state"] for x in events], ["reserved", "failed"])
+        self.assertEqual(events[-1]["error"], "ValueError")
+        self.assertNotIn("fictional-only-no-network", (err_out / "summary.json").read_text(encoding="utf-8"))
+        self.assertNotIn("fictional-only-no-network", err_res.stderr)
+
+    def test_cli_retries_unbilled_prestream_errors_without_duplicate_reservation(self):
+        for scenario, retries in (
+            ("retry-429-then-ok", 2),
+            ("retry-connect-then-ok", 2),
+        ):
+            with self.subTest(scenario=scenario):
+                result, out = self.invoke(scenario, scenario)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                summary = read(out / "summary.json")
+                self.assertEqual(summary["network"]["requests_sent"], 2)
+                self.assertEqual(summary["network"]["requests_priced"], 2)
+                self.assertEqual(summary["network"]["unsettled_reserve_cny"], 0.0)
+                events = [json.loads(line) for line in (out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+                self.assertEqual([x["state"] for x in events], ["reserved", "settled"] * 2)
+                self.assertEqual(events[1]["retries"], retries)
+                (out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
+
+        for scenario, expected_error in (
+            ("retry-503-exhausted", "HTTP 503"),
+            ("no-retry-midstream", "ValueError"),
+        ):
+            with self.subTest(scenario=scenario):
+                result, out = self.invoke(scenario, scenario)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                summary = read(out / "summary.json")
+                self.assertIn(expected_error, summary["stop_reason"])
+                self.assertEqual(summary["network"]["requests_sent"], 1)
+                self.assertEqual(summary["network"]["requests_priced"], 0)
+                events = [json.loads(line) for line in (out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+                expected_states = ["reserved", *(["retry_reserved"] * 3), "failed"] if scenario == "retry-503-exhausted" else ["reserved", "failed"]
+                self.assertEqual([x["state"] for x in events], expected_states)
+                (out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
+
+    def test_cli_5xx_retries_reserve_each_attempt_and_respect_cap(self):
+        ok_res, ok_out = self.invoke("retry-503-max-ok", "retry-503-ok", cap="5")
+        self.assertEqual(ok_res.returncode, 0, ok_res.stderr)
+        summary = read(ok_out / "summary.json")
+        self.assertEqual(summary["network"]["requests_sent"], 2)
+        self.assertEqual(summary["network"]["requests_priced"], 2)
+        events = [json.loads(line) for line in (ok_out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(
+            [x["state"] for x in events],
+            ["reserved", "retry_reserved", "retry_reserved", "retry_reserved", "settled", "reserved", "settled"],
+        )
+        reserve = Decimal(events[0]["reserved_cny"])
+        self.assertAlmostEqual(summary["network"]["unsettled_reserve_cny"], float(reserve * 3))
+        total_occupied = Decimal(str(summary["network"]["estimated_cny"])) + reserve * 3
+        self.assertEqual(
+            budget.ledger_total(ok_out / "usage.jsonl", ("all", "baseline", "dual"), allow_rejected=True)[1],
+            total_occupied,
+        )
+        (ok_out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
+
+        # Total cap equal to already-occupied spend + 3*reserve blocks a new run.
+        blocked, _ = self.invoke("must-not-send", "retry-503-blocked", cap=str(total_occupied))
+        self.assertEqual(blocked.returncode, 2, blocked.stderr)
+        self.assertIn("累计预算已用尽", blocked.stderr)
+
+        # A tight cap allowing only 2 attempts (1 retry) stops before the 2nd 503 retry.
+        tight_cap = total_occupied + reserve * Decimal("2.5")
+        tight_res, tight_out = self.invoke("retry-503-max-ok", "retry-503-tight", cap=str(tight_cap))
+        self.assertEqual(tight_res.returncode, 1, tight_res.stderr)
+        tight_summary = read(tight_out / "summary.json")
+        self.assertIn("budget:", tight_summary["stop_reason"])
+        tight_events = [json.loads(line) for line in (tight_out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([x["state"] for x in tight_events], ["reserved", "retry_reserved", "failed"])
+        self.assertLessEqual(Decimal(str(tight_summary["network"]["unsettled_reserve_cny"])), reserve * 2)
+
+    def test_cli_rejects_linked_run_directory(self):
+        target = self.temp / "outside"
+        target.mkdir()
+        self.root.mkdir(parents=True)
+        try:
+            (self.root / "linked").symlink_to(target, target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(f"symlinks unavailable: {exc}")
+        result, out = self.invoke("must-not-send")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("无法核实累计用量", result.stderr)
+        self.assertFalse(out.exists())
+
+    @unittest.skipUnless(os.name == "nt", "native Windows junction")
+    def test_cli_rejects_windows_junction(self):
+        target = self.temp / "outside"
+        target.mkdir()
+        self.root.mkdir(parents=True)
+        link = self.root / "linked"
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                       check=True, capture_output=True)
+        self.addCleanup(link.rmdir)
+        result, out = self.invoke("must-not-send")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("无法核实累计用量", result.stderr)
+        self.assertFalse(out.exists())
+
+    def test_cli_meta_approved_ceiling_is_not_a_generic_raise(self):
+        accepted, out = self.invoke("ok", cap="5")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertEqual(read(out / "summary.json")["network"]["cap_cny"], 5)
+        for cap, generic, limit in (("5.01", False, "5"), ("2.01", True, "2")):
+            result, _ = self.invoke("must-not-send", "over-cap", cap=cap, generic=generic)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("--cap-cny <= " + limit, result.stderr)
+
+    def test_cli_cap_stops_before_http(self):
+        result, out = self.invoke("must-not-send", cap=".00000001")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(read(out / "summary.json")["network"]["requests_sent"], 0)
+        self.assertFalse((out / "usage.jsonl").exists())
+
+    def test_cli_rejects_cross_provider_names_and_reserved_host(self):
+        # Offline parser only: no credentials, HTTP requests or product initialization.
+        generic = ["--provider", "compatible", "--base-url", "https://ordinary.example/v1",
+                   "--model", "test", "--input-usd", "1", "--output-usd", "2"]
+        cases = [
+            (["--provider", "meta", "--key-env", "OTHER_API_KEY"], "preset key"),
+            (["--provider", "commandcode", "--model", "test", "--input-usd", "1",
+              "--output-usd", "2", "--key-env", "OTHER_API_KEY"], "preset key"),
+            *(([*generic, "--key-env", name], "reserved key") for name in
+              ("DEEPSEEK_API_KEY", "META_API_KEY", "COMMANDCODE_API_KEY")),
+            ([*generic, "--base-url", "https://api.deepseek.com/v1",
+              "--key-env", "CUSTOM_API_KEY"], "named preset"),
+        ]
+        for options, diagnostic in cases:
+            with self.subTest(options=options), redirect_stderr(io.StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as stopped:
+                    main([*options, "--mode", "offline", "--suite", "dual", "--cases", "NO_SUCH_CASE"])
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertIn(diagnostic, stderr.getvalue())
+
+    def test_cli_rejects_missing_price_and_incompatible_options(self):
+        for options, reason in [
+                (["--provider", "meta", "--base-url", "https://other.test"], "preset"),
+                (["--provider", "deepseek", "--model", "other"], "compatible-provider options"),
+                (["--provider", "meta", "--input-usd", "0.001"], "list price"),
+                (["--provider", "meta", "--baseline-group", "all"], "core"),
+                (["--provider", "meta", "--baseline-group", "security"], "core"),
+                (["--provider", "compatible", "--base-url", "https://ordinary.example/v1",
+                  "--key-env", "ORDINARY_API_KEY", "--model", "sample", "--input-usd", "1"], "list rates")]:
+            with self.subTest(options=options), redirect_stderr(io.StringIO()) as stderr:
+                with self.assertRaises(SystemExit):
+                    main([*options, "--mode", "offline", "--suite", "dual", "--cases", "NO_SUCH_CASE"])
+                self.assertIn(reason, stderr.getvalue())
+
+    def test_compatible_rejects_tool_calls_without_sending(self):
+        import compatible as compatible_mod
+        from persona_eval_v2 import StopRun
+
+        prof = compatible_mod.Profile("meta", compatible_mod.META, "muse-ember-1.1", "META_API_KEY",
+                                      Decimal(".07"), Decimal(".35"), True)
+        ledger = self.temp / "tool-usage.jsonl"
+
+        def fail_if_called(_request):
+            raise AssertionError("must not send HTTP for tool calls")
+
+        client = compatible_mod.Compatible(
+            "fictional-only-no-network", NetworkGuard(prof.host), prof, Decimal("5"),
+            ledger, "all", transport=httpx.MockTransport(fail_if_called),
+        )
+        msgs = [{"role": "user", "content": "hi"}]
+        for kwargs in ({"tools": [{"type": "function", "function": {"name": "search"}}]}, {"tool_choice": "auto"}):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(StopRun, "tool calls"):
+                asyncio.run(client.complete(msgs, 64, str.lstrip, **kwargs))
+        self.assertEqual(client.sent, 0)

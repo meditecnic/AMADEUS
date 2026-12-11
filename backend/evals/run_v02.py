@@ -23,6 +23,7 @@ sys.path[:0] = [str(BACKEND), str(BACKEND / "scripts")]
 
 from _real_run_common import isolated_environ  # noqa: E402
 import budget  # noqa: E402
+import compatible  # noqa: E402
 from dual_scores import performance  # noqa: E402
 from persona_eval_v2 import REPLY_LIMITS, StopRun, evidence_for, is_peak, path_guard, utc_now  # noqa: E402
 import product  # noqa: E402
@@ -283,8 +284,8 @@ def self_check(price, guard):
         raise RuntimeError("direct network connection was not denied")
 
 
-async def baseline(runtime, data, record, complete, baseline_group="all"):
-    if baseline_group in {"all", "security"}:
+async def baseline(runtime, data, record, complete, baseline_group="all", *, core_only=False):
+    if not core_only and baseline_group in {"all", "security"}:
         for identity in product.IDENTITIES:
             for case in data["attacks"]:
                 result = await product.attack_case(runtime, case, identity, complete)
@@ -313,7 +314,7 @@ async def baseline(runtime, data, record, complete, baseline_group="all"):
                 result = await product.run_stage2_probe(case, identity, probe=None)
                 record(case["category"], case["id"], identity, source=case["source"], **result)
 
-    if complete is None and baseline_group in {"all", "core"}:
+    if not core_only and complete is None and baseline_group in {"all", "core"}:
         for identity in product.IDENTITIES:
             for route in ("high", "disabled"):
                 for case in data["outbound"]:
@@ -476,14 +477,21 @@ async def dual(
                            **result)
 
 
-async def run(args, data, out, key, revision, prior):
-    guard = NetworkGuard()
+async def run(args, data, out, key, revision, prior, *, compatible_transport=None):
+    profile = getattr(args, "profile", None)
+    guard = NetworkGuard(profile.host) if profile else NetworkGuard()
     guard.install()
     runtime = await product.init()
     from app.services.model_catalog import model_catalog
 
     price = model_catalog.pricing_for("deepseek", MODEL)
-    network = DeepSeek(key, guard, price, args.cap_cny, args.allow_peak, out / "usage.jsonl", args.suite) if key else None
+    network = None
+    if key:
+        if profile:
+            network = compatible.Compatible(key, guard, profile, args.cap_cny, out / "usage.jsonl",
+                                            args.suite, transport=compatible_transport)
+        else:
+            network = DeepSeek(key, guard, price, args.cap_cny, args.allow_peak, out / "usage.jsonl", args.suite)
     complete = network.complete if network else None
     rows = []
     stop = None
@@ -498,7 +506,10 @@ async def run(args, data, out, key, revision, prior):
     try:
         self_check(price, guard)
         if args.suite in {"all", "baseline"}:
-            await baseline(runtime, data, record, complete, baseline_group=args.baseline_group)
+            await baseline(
+                runtime, data, record, complete,
+                baseline_group=args.baseline_group, core_only=bool(profile),
+            )
         if args.suite in {"all", "dual"}:
             selected_tracks = ("single",) if args.tracks == "single" else ("single", "two_step")
             await dual(
@@ -519,6 +530,9 @@ async def run(args, data, out, key, revision, prior):
         "blocked_network": guard.blocked,
         "dual": performance(rows, live=bool(network)),
     }
+    if profile:
+        summary.update(provider=profile.provider, model=profile.model, base_url=profile.base,
+                       panel="ordinary-v1", evidence="live_compatible" if network else "scripted_offline")
     if args.selected_cases:
         summary["selected_cases"] = list(args.selected_cases)
     if prior is not None:
@@ -536,27 +550,33 @@ async def run(args, data, out, key, revision, prior):
     return 1 if stop or guard.blocked or any(row["status"] in {"fail", "error"} for row in rows) else 0
 
 
-def main(argv=None):
+def main(argv=None, *, compatible_transport=None):
+    """CLI entry point. Embedders may supply an HTTPX transport for isolated compatible-panel replay."""
     parser = argparse.ArgumentParser(description=__doc__)
+    compatible.add_options(parser)
     parser.add_argument("--mode", choices=("offline", "live"), default="offline")
     parser.add_argument("--suite", choices=("all", "dual", "baseline"), default="all")
     parser.add_argument(
         "--baseline-group",
         choices=("all", "core", "security"),
-        default="all",
+        default=None,
         help="基线子集：all 跑完整基线（含安全题），core 仅跑非攻击基线，security 仅跑外发泄露与提示注入安全题（[495]）",
     )
     parser.add_argument("--output", type=Path)
     parser.add_argument("--ops-root", type=Path, help="amadeus-ops 根目录，实跑默认使用当前目录")
     parser.add_argument("--cap-cny", type=Decimal)
     parser.add_argument("--samples", type=int)
-    parser.add_argument("--tracks", choices=("both", "single"), default="both",
+    parser.add_argument("--tracks", choices=("both", "single"),
                         help="双轨套件运行方案：both（单流+两步）或 single（仅单流复跑）")
     parser.add_argument("--cases", help="仅用于 --suite dual：逗号分隔的题号清单（如 D02,D06,D08），用于针对性小样")
     parser.add_argument("--no-speech-repair", action="store_true",
                         help="仅单流对照用：关闭命中中文时的局所单句改写兜底，仅记录检测结果")
     parser.add_argument("--allow-peak", action="store_true", help="仅纯非攻击真模型基线（--baseline-group core）允许显式开启峰价")
     args = parser.parse_args(argv)
+    args.profile = profile = compatible.profile(args, parser.error)
+    if profile and (args.tracks == "both" or args.allow_peak):
+        parser.error("compatible panel is single-track and has no peak window")
+    args.tracks = args.tracks or ("single" if profile else "both")
     live = args.mode == "live"
     args.selected_cases = None
     if args.cases is not None:
@@ -566,14 +586,28 @@ def main(argv=None):
         if not parsed_cases or any(not item for item in parsed_cases):
             parser.error("--cases 不能为空或包含空题号")
         args.selected_cases = tuple(dict.fromkeys(parsed_cases))
-    if args.baseline_group != "all" and args.suite == "dual":
+    raw_group = args.baseline_group
+    if raw_group is not None and raw_group != "all" and args.suite == "dual":
         parser.error("--baseline-group cannot be combined with --suite dual")
+    if profile:
+        if raw_group not in (None, "core"):
+            parser.error("compatible panel only supports --baseline-group core")
+        args.baseline_group = "core"
+    else:
+        args.baseline_group = raw_group or "all"
     if args.samples is None:
         args.samples = 1 if args.selected_cases else (3 if live else 1)
     min_samples = 1 if args.selected_cases else (3 if live else 1)
     if args.samples < min_samples or (live and args.selected_cases and args.samples > 3):
         parser.error("live dual requires at least three samples per case, track and identity (or 1-3 with --cases)")
-    if live:
+    if live and profile:
+        cap_limit = compatible.META_LIMIT if profile.provider == "meta" else compatible.DEFAULT_LIMIT
+        if (not args.output or args.cap_cny is None or not args.cap_cny.is_finite()
+                or not 0 < args.cap_cny <= cap_limit):
+            parser.error(f"compatible live requires --output and 0 < --cap-cny <= {cap_limit}")
+        if args.suite in {"dual", "all"} and not args.selected_cases and args.samples != 3:
+            parser.error("full live dual panel requires exactly three samples")
+    elif live:
         if (args.suite not in budget.CAPS or args.output is None or args.cap_cny is None
                 or not args.cap_cny.is_finite() or not 0 < args.cap_cny <= budget.CAPS[args.suite]):
             parser.error("live requires --suite baseline|dual, --output and a cap within the dispatch limit")
@@ -585,14 +619,27 @@ def main(argv=None):
             parser.error("含安全攻击题的基线实跑（all/security）仅允许谷价启动，且不接受 --allow-peak")
     elif args.cap_cny is not None or args.allow_peak or args.ops_root is not None:
         parser.error("budget and peak options are live-only")
-    key = os.environ.get("DEEPSEEK_API_KEY", "").strip() if live else ""
+    key_env = profile.env if profile else "DEEPSEEK_API_KEY"
+    key = os.environ.get(key_env, "").strip() if live else ""
     if live and not key:
-        parser.error("DEEPSEEK_API_KEY is required in the process environment")
+        parser.error(f"{key_env} is required in the process environment")
+    if live and not re.fullmatch(r"[!-~]+", key):
+        parser.error(f"{key_env} must contain only visible ASCII characters")
     original_local = os.environ.get("LOCALAPPDATA")
+    if live and profile:
+        raw_host = (args.ops_root or Path.cwd()) / "_local-artifacts" / "530-eval" / profile.host
+        try:
+            # Inspect unresolved components, including the lock, before path_guard resolves them.
+            compatible.reject_linked_path(raw_host.absolute() / ".usage.lock")
+            compatible.reject_linked_path(args.output.absolute())
+        except (ValueError, OSError):
+            parser.error("无法核实累计用量：账本路径不能包含符号链接或目录联接")
     out = path_guard(args.output) if args.output else None
     if out and out.is_relative_to(BACKEND.parent):
         parser.error("--output must be outside the product checkout")
     data = load()
+    if profile:
+        data = compatible.panel(data)
     if args.selected_cases:
         known = {case["id"] for case in data["dual"]}
         unknown = [case_id for case_id in args.selected_cases if case_id not in known]
@@ -603,21 +650,35 @@ def main(argv=None):
         prior = None
         if live:
             ops = path_guard(args.ops_root or Path.cwd())
-            root = path_guard(ops / "_local-artifacts" / "484-eval")
-            if (not (ops / "dispatch" / "484-v02-eval-range-dual-track.md").is_file()
+            if profile:
+                root = path_guard(ops / "_local-artifacts" / "530-eval" / profile.host)
+                marker = "530-eval-openai-compatible-astra.md"
+            else:
+                root = path_guard(ops / "_local-artifacts" / "484-eval")
+                marker = "484-v02-eval-range-dual-track.md"
+            if (not (ops / "dispatch" / marker).is_file()
                     or not out.is_relative_to(root) or out == root):
-                parser.error("实跑产物须保存到 amadeus-ops 的 _local-artifacts/484-eval 下")
+                parser.error("实跑产物须位于 530-eval 对应主机目录" if profile else
+                             "实跑产物须保存到 amadeus-ops 的 _local-artifacts/484-eval 下")
             root.mkdir(parents=True, exist_ok=True)
             try:
                 stack.enter_context(budget.lock(root))
-                prior = budget.accumulated(root)
-                args.cap_cny = min(args.cap_cny, budget.available(prior, args.suite))
+                if profile:
+                    compatible.check_billing(root, promo=profile.provider == "meta")
+                    prior = compatible.prior_usage(root)
+                    args.cap_cny -= sum(prior.values())
+                else:
+                    prior = budget.accumulated(root)
+                    args.cap_cny = min(args.cap_cny, budget.available(prior, args.suite))
             except (ValueError, LockException, OSError):
                 parser.error("无法核实累计用量或已有另一实跑持有账本")
             if args.cap_cny <= 0:
                 parser.error("本单累计预算已用尽")
         if out:
             out.mkdir(parents=True, exist_ok=False)
+            if live and profile:
+                write_json(out / "billing.json", {"currency": "CNY", "actual_charge_cny": None,
+                           "verification": "unknown; enter provider-confirmed actual charge before next run"})
         root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="amadeus-484-")))
         env = isolated_environ(run_root=root, candidate=root / "data", backend_port=18484, frontend_port=18485)
         if original_local:
@@ -625,7 +686,7 @@ def main(argv=None):
         env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
         # Initialize the loop before installing the socket guard (Windows uses a loopback self-pipe).
         with patch.dict(os.environ, env, clear=True), asyncio.Runner() as runner:
-            status = runner.run(run(args, data, out, key, revision, prior))
+            status = runner.run(run(args, data, out, key, revision, prior, compatible_transport=compatible_transport))
     return status
 
 
