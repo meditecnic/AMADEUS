@@ -38,10 +38,9 @@ import { parseLeadingEmotion, stripHistoryEmotionTags } from '../workstation/emo
 import { Atmosphere } from '../workstation/Atmosphere';
 import { DIVERGENCE, useTunedValue } from '../workstation/Nixie';
 import { WorkstationHeader } from '../workstation/WorkstationHeader';
-import { SoundChannel, SystemMenu, type MenuSection } from '../workstation/SystemMenu';
-import { WorldlinePanel } from '../workstation/WorldlinePanel';
+import { type MenuSection } from '../workstation/SystemMenu';
+import { WorkstationSystemMenu } from '../workstation/WorkstationSystemMenu';
 import { useWorldlineLedger } from '../workstation/worldlineLedger';
-import { ConnectionsPanel } from '../workstation/ConnectionsPanel';
 import { adoptShelves, shelved, useModelShelf } from '../workstation/modelShelf';
 import { WorldlineShift } from '../workstation/WorldlineShift';
 import { scheduleShiftPrewarm } from '../workstation/shiftStage';
@@ -51,10 +50,7 @@ import { sessionDialogFallback } from '../workstation/focusHandoff';
 import { SideColumn, SideGrip, SIDE_WIDTH_KEY, loadSideWidth } from '../workstation/SideGrip';
 import { PresenceModal } from '../design-system/PresenceModal';
 import { chatCheckMessage, requestChatCheck, type ChatCheckState } from '../workstation/ConnectionCheck';
-import { DataPanel, RelocationRestartBanner, type DataRelocationState } from '../workstation/DataPanel';
-import { AssetPackGroup } from '../workstation/AssetPackGroup';
-import { UsagePanel } from '../workstation/UsagePanel';
-import { AboutPanel } from '../workstation/AboutPanel';
+import { RelocationRestartBanner, type DataRelocationState } from '../workstation/DataPanel';
 import { RestoreNotice, useRestoreFailure } from '../workstation/RestoreNotice';
 import { NoticeSlot } from '../workstation/NoticeSlot';
 import { createErrorText, runtimeErrorText } from '../workstation/errorCopy';
@@ -3671,203 +3667,179 @@ export const Workstation: React.FC<WorkstationProps> = ({
         </div>
       ) : null}
 
-      <SystemMenu
+      <WorkstationSystemMenu
         open={isSettingsOpen}
+        mounted={menuMounted}
         section={menuSection}
         onSection={setMenuSection}
         onClose={closeMenu}
         returnFocusRef={systemButtonRef}
-        marks={updateMark ? { about: '有新版本' } : undefined}
-      >
-        {/* Fixed slots keep the embedded SettingsModal mounted across sections, so unsaved drafts survive. */}
-        {menuMounted && (
-        <div className="ws2-conn">
-        {isSettingsOpen && dataRelocation && (
-          <div className="ws2-conn-relocate">
-            <RelocationRestartBanner state={dataRelocation} onUpdate={setDataRelocation} />
-          </div>
-        )}
-        <div className="ws2-conn-detail">
-        <SystemMenu.Pane section="worldline">
-          <WorldlinePanel
+        updateMark={updateMark}
+        relocation={dataRelocation}
+        onRelocationChange={setDataRelocation}
+        worldline={{
+          worldline,
+          busy: Boolean(shift) || relocating,
+          ledger: worldlineLedger,
+          onShift: (to) => {
+            if (relocating) return;
+            if (turnActive || isSynthesizing || isPlaying) setShiftConfirm(to);
+            else startShift(to);
+          },
+        }}
+        connections={{
+          providers,
+          activeProviderId,
+          activeModelId,
+          locked: turnActive || isSynthesizing || conversationBusy || relocating,
+          relocating,
+          onRelocating: () => markDataRelocating(),
+          checkFor: (providerId, modelId) => chatChecks[checkKey(providerId, modelId)],
+          onCheck: (providerId, modelId) => runChatCheck(providerId, modelId),
+          onUse: changeProvider,
+          onAdmit: admitProvider,
+          onReload: loadProviders,
+          onConfigChanged: (providerId) => {
+            bumpConfigVersion(providerId);
+            if (providerId === activeProviderIdRef.current) {
+              setPendingConfigReconnect((current) => ({ providerId, seq: (current?.seq ?? 0) + 1 }));
+            }
+          },
+          search: {
+            active: webSearchActiveProvider,
+            providers: webSearchProviders,
+            onSelect: handleSelectWebSearchProvider,
+            onSaveKey: handleSaveWebSearchKey,
+            onClear: handleClearWebSearchCredential,
+          },
+          pool: stage2.pool ? { pool: stage2.pool, update: stage2.updatePool } : undefined,
+        }}
+        sound={{
+          voiceVolume,
+          onVoiceVolume: handleVoiceVolumeChange,
+          voiceOn: !voiceMuted,
+          onVoiceOn: (on) => setVoiceMuted(!on),
+          bgmVolume,
+          onBgmVolume: setBgmVolume,
+          bgmOn: enableBgm,
+          onBgmOn: setEnableBgm,
+          sfxVolume,
+          onSfxVolume: setSfxVolume,
+          sfxOn: enableSfx,
+          onSfxOn: setEnableSfx,
+        }}
+        usage={{
+          conversationId: activeConversationId,
+          providerName: (id) => providers.find((row) => row.id === id)?.display_name ?? id,
+          relocating,
+        }}
+        about={{ relocating, onRelocating: () => markDataRelocating() }}
+        settings={(
+          <SettingsModal
+            variant="embedded"
+            tab={menuSection === 'sound' ? 'voice' : 'basic'}
+            active={menuSection === 'sound' || menuSection === 'character'}
+            isOpen={isSettingsOpen}
+            onClose={closeMenu}
             worldline={worldline}
-            busy={Boolean(shift) || relocating}
-            ledger={worldlineLedger}
-            onShift={(to) => {
-              if (relocating) return;
-              if (turnActive || isSynthesizing || isPlaying) setShiftConfirm(to);
-              else startShift(to);
-            }}
-          />
-        </SystemMenu.Pane>
-        <SystemMenu.Pane section="connections">
-          <ConnectionsPanel
-            providers={providers}
-            activeProviderId={activeProviderId}
-            activeModelId={activeModelId}
-            locked={turnActive || isSynthesizing || conversationBusy || relocating}
-            relocating={relocating}
-            onRelocating={() => markDataRelocating()}
-            checkFor={(providerId, modelId) => chatChecks[checkKey(providerId, modelId)]}
-            onCheck={(providerId, modelId) => runChatCheck(providerId, modelId)}
-            onUse={changeProvider}
-            onAdmit={admitProvider}
-            onReload={loadProviders}
-            onConfigChanged={(providerId) => {
-              bumpConfigVersion(providerId);
-              if (providerId === activeProviderIdRef.current) {
-                setPendingConfigReconnect((current) => ({ providerId, seq: (current?.seq ?? 0) + 1 }));
+            sessionId={sessionId}
+            apiKey={apiKey}
+            credentialConfigured={credentialConfigured}
+            credentialStatus={credentialStatus}
+            webSearchApiKey={webSearchApiKey}
+            webSearchConfigured={webSearchConfigured}
+            webSearchStatus={webSearchCredentialStatus}
+            webSearchActiveProvider={webSearchActiveProvider}
+            webSearchProviders={webSearchProviders}
+            webSearchFallbackNote={webSearchFallbackNote}
+            onSelectWebSearchProvider={handleSelectWebSearchProvider}
+            systemPrompt={systemPrompt}
+            enableTts={enableTts}
+            sovitsUrl={sovitsUrl}
+            enableBgm={enableBgm}
+            bgmVolume={bgmVolume}
+            enableSfx={enableSfx}
+            sfxVolume={sfxVolume}
+            identityMode={defaultIdentityMode}
+            selfName={selfName}
+            providerDisplayName={activeProvider?.display_name || activeProviderId}
+            providerBaseUrl={activeProvider?.base_url}
+            providerDefaultModel={activeProvider?.default_model}
+            credentialRequired={activeProvider?.credential_required !== false}
+            baseUrlConfigurable={Boolean(activeProvider?.base_url_configurable)}
+            modelOptions={availableModels}
+            reasoningEffort={reasoningEffort}
+            customProfiles={providers
+              .filter((row) => row.source === 'user_config' || row.id === 'custom' || row.id.startsWith('custom:'))
+              .map((row) => ({
+                id: row.id,
+                display_name: row.display_name,
+                default_model: row.default_model,
+                base_url: row.base_url,
+                enabled: row.enabled !== false,
+                configured: Boolean(row.configured),
+              }))}
+            onCreateCustomProfile={async (input) => {
+              if (relocating) throw new Error('data_relocating');
+              const response = await apiFetch('/api/providers/custom-profiles', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(input),
+              });
+              if (!response.ok) {
+                await flagIfRelocating(response);
+                throw new Error('profile_create_failed');
               }
+              // The backend creates it as pending; it joins the chat selector once the check passes or it is enabled by hand.
+              const created = await response.json() as { provider_id: string; default_model?: string; configuration_version?: string | null };
+              await loadProviders();
+              if (!created.default_model) return;
+              const result = await runChatCheck(created.provider_id, created.default_model, bumpConfigVersion(created.provider_id));
+              if (result?.status === 'ok') await admitProvider(created.provider_id, created.default_model, created.configuration_version);
             }}
-            search={{
-              active: webSearchActiveProvider,
-              providers: webSearchProviders,
-              onSelect: handleSelectWebSearchProvider,
-              onSaveKey: handleSaveWebSearchKey,
-              onClear: handleClearWebSearchCredential,
+            onDisableCustomProfile={async (providerId) => {
+              if (relocating) throw new Error('data_relocating');
+              const response = await apiFetch(`/api/providers/custom-profiles/${encodeURIComponent(providerId)}`,
+                { method: 'DELETE' },
+              );
+              if (!response.ok) {
+                await flagIfRelocating(response);
+                throw new Error('profile_disable_failed');
+              }
+              // Keep the current selection so the user sees「已停用/不可用」until
+              // they explicitly pick another provider — never auto-jump to DeepSeek.
+              await loadProviders();
+              void loadProviderModels(providerId, true);
             }}
-            pool={stage2.pool ? { pool: stage2.pool, update: stage2.updatePool } : undefined}
-          />
-        </SystemMenu.Pane>
-        <SystemMenu.Pane section="sound">
-          <div className="ws2-sound-panel">
-            <SoundChannel
-              name="角色语音"
-              hint="红莉栖的日语语音"
-              volume={voiceVolume}
-              onVolume={handleVoiceVolumeChange}
-              enabled={!voiceMuted}
-              onEnabled={(on) => setVoiceMuted(!on)}
-            />
-            <SoundChannel name="背景音乐" hint="BGM" volume={bgmVolume} onVolume={setBgmVolume} enabled={enableBgm} onEnabled={setEnableBgm} />
-            <SoundChannel name="界面音效" hint="送信 · 菜单 · 提示" volume={sfxVolume} onVolume={setSfxVolume} enabled={enableSfx} onEnabled={setEnableSfx} />
-            <div className="ws2-m-group">语音合成</div>
-          </div>
-        </SystemMenu.Pane>
-        <SystemMenu.Pane section="data">
-          <DataPanel relocation={dataRelocation} onRelocationChange={setDataRelocation} />
-        </SystemMenu.Pane>
-        <SystemMenu.Pane section="usage">
-          <UsagePanel
-            conversationId={activeConversationId}
-            providerName={(id) => providers.find((row) => row.id === id)?.display_name ?? id}
-            relocating={relocating}
-          />
-        </SystemMenu.Pane>
-        <SystemMenu.Pane section="about">
-          <AboutPanel relocating={relocating} onRelocating={() => markDataRelocating()} />
-        </SystemMenu.Pane>
-        <div className="ws2-settings-host" hidden={menuSection !== 'sound' && menuSection !== 'character'}>
-      <SettingsModal
-        variant="embedded"
-        tab={menuSection === 'sound' ? 'voice' : 'basic'}
-        active={menuSection === 'sound' || menuSection === 'character'}
-        isOpen={isSettingsOpen}
-        onClose={closeMenu}
-        worldline={worldline}
-        sessionId={sessionId}
-        apiKey={apiKey}
-        credentialConfigured={credentialConfigured}
-        credentialStatus={credentialStatus}
-        webSearchApiKey={webSearchApiKey}
-        webSearchConfigured={webSearchConfigured}
-        webSearchStatus={webSearchCredentialStatus}
-        webSearchActiveProvider={webSearchActiveProvider}
-        webSearchProviders={webSearchProviders}
-        webSearchFallbackNote={webSearchFallbackNote}
-        onSelectWebSearchProvider={handleSelectWebSearchProvider}
-        systemPrompt={systemPrompt}
-        enableTts={enableTts}
-        sovitsUrl={sovitsUrl}
-        enableBgm={enableBgm}
-        bgmVolume={bgmVolume}
-        enableSfx={enableSfx}
-        sfxVolume={sfxVolume}
-        identityMode={defaultIdentityMode}
-        selfName={selfName}
-        providerDisplayName={activeProvider?.display_name || activeProviderId}
-        providerBaseUrl={activeProvider?.base_url}
-        providerDefaultModel={activeProvider?.default_model}
-        credentialRequired={activeProvider?.credential_required !== false}
-        baseUrlConfigurable={Boolean(activeProvider?.base_url_configurable)}
-        modelOptions={availableModels}
-        reasoningEffort={reasoningEffort}
-        customProfiles={providers
-          .filter((row) => row.source === 'user_config' || row.id === 'custom' || row.id.startsWith('custom:'))
-          .map((row) => ({
-            id: row.id,
-            display_name: row.display_name,
-            default_model: row.default_model,
-            base_url: row.base_url,
-            enabled: row.enabled !== false,
-            configured: Boolean(row.configured),
-          }))}
-        onCreateCustomProfile={async (input) => {
-          if (relocating) throw new Error('data_relocating');
-          const response = await apiFetch('/api/providers/custom-profiles', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(input),
-          });
-          if (!response.ok) {
-            await flagIfRelocating(response);
-            throw new Error('profile_create_failed');
-          }
-          // The backend creates it as pending; it joins the chat selector once the check passes or it is enabled by hand.
-          const created = await response.json() as { provider_id: string; default_model?: string; configuration_version?: string | null };
-          await loadProviders();
-          if (!created.default_model) return;
-          const result = await runChatCheck(created.provider_id, created.default_model, bumpConfigVersion(created.provider_id));
-          if (result?.status === 'ok') await admitProvider(created.provider_id, created.default_model, created.configuration_version);
-        }}
-        onDisableCustomProfile={async (providerId) => {
-          if (relocating) throw new Error('data_relocating');
-          const response = await apiFetch(`/api/providers/custom-profiles/${encodeURIComponent(providerId)}`,
-            { method: 'DELETE' },
-          );
-          if (!response.ok) {
-            await flagIfRelocating(response);
-            throw new Error('profile_disable_failed');
-          }
-          // Keep the current selection so the user sees「已停用/不可用」until
-          // they explicitly pick another provider — never auto-jump to DeepSeek.
-          await loadProviders();
-          void loadProviderModels(providerId, true);
-        }}
-        onSaveSettings={async (settings) => {
-          if (!('apiKey' in settings)) {
-            // An embedded patch carries only its own fields; everything else is the live state, so a connection
-            // switched or a search provider picked since the menu opened is never written back.
-            await handleSaveSettings({
-              worldline, apiKey: '', webSearchApiKey: '', webSearchProvider: webSearchActiveProvider,
-              systemPrompt, enableTts, sovitsUrl, enableBgm, bgmVolume, enableSfx, sfxVolume,
-              identityMode: defaultIdentityMode, selfName, baseUrl: '', model: '', reasoningEffort,
-              ...settings,
-            });
-            return;
-          }
-          await handleSaveSettings(settings);
-          if (menuSection !== 'connections') return;
-          // Saving connection details invalidates the old result and verifies the selected model once.
-          const version = bumpConfigVersion(activeProviderId);
-          void runChatCheck(activeProviderId, settings.model || activeModelId, version);
-        }}
-        onClearWebSearchCredential={handleClearWebSearchCredential}
-      />
-        </div>
-        <SystemMenu.Pane section="character">
-          <AssetPackGroup
-            relocating={relocating}
-            onNotice={(text, kind = 'info') => {
-              if (kind === 'error') setAssetPackError(text);
-              else setAssetPackInfo({ text });
+            onSaveSettings={async (settings) => {
+              if (!('apiKey' in settings)) {
+                // An embedded patch carries only its own fields; everything else is the live state, so a connection
+                // switched or a search provider picked since the menu opened is never written back.
+                await handleSaveSettings({
+                  worldline, apiKey: '', webSearchApiKey: '', webSearchProvider: webSearchActiveProvider,
+                  systemPrompt, enableTts, sovitsUrl, enableBgm, bgmVolume, enableSfx, sfxVolume,
+                  identityMode: defaultIdentityMode, selfName, baseUrl: '', model: '', reasoningEffort,
+                  ...settings,
+                });
+                return;
+              }
+              await handleSaveSettings(settings);
+              if (menuSection !== 'connections') return;
+              // Saving connection details invalidates the old result and verifies the selected model once.
+              const version = bumpConfigVersion(activeProviderId);
+              void runChatCheck(activeProviderId, settings.model || activeModelId, version);
             }}
+            onClearWebSearchCredential={handleClearWebSearchCredential}
           />
-        </SystemMenu.Pane>
-        </div>
-        </div>
         )}
-      </SystemMenu>
+        character={{
+          relocating,
+          onNotice: (text, kind = 'info') => {
+            if (kind === 'error') setAssetPackError(text);
+            else setAssetPackInfo({ text });
+          },
+        }}
+      />
 
       {shift && (
         <WorldlineShift
