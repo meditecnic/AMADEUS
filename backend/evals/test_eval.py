@@ -1748,3 +1748,104 @@ class SpeechPurityAndSurgicalRepair(unittest.IsolatedAsyncioTestCase):
         sel = selection(panel)
         self.assertTrue(sel["complete"])
         self.assertEqual((sel["selected"], sel["reason"]), ("routed", "routed_track_passed_gate"))
+
+        # 288-trial paired ("routed", "single") panel works cleanly in dual_scores.selection().
+        paired_ab = [
+            *panel,
+            *[
+                {
+                    **row, "track": "single", "ttft_ms": 1500.0, "cost_cny": 0.005,
+                    "judgment": {"checks": {"independent_speech": True, "clean_speech": True,
+                                            "appropriate_board": True, "persona": True}},
+                }
+                for row in panel
+            ],
+        ]
+        sel_ab = selection(paired_ab)
+        self.assertTrue(sel_ab["complete"])
+        self.assertEqual(sel_ab["paired_board_outcomes"], {"routed": 0, "single": 0, "tie": 32})
+        self.assertEqual((sel_ab["selected"], sel_ab["reason"]), ("single", "board_p90_within_cost"))
+
+    def test_546_ab_unblind_locked_rules_and_tiers(self):
+        from ab_unblind import classify_persona_tier, evaluate_locked_rules, uncertain_sensitivity
+
+        # Tier boundary checks (Rule 1)
+        self.assertEqual(
+            classify_persona_tier({"self": {"count": 3, "total": 15}, "okabe": {"count": 3, "total": 15}})["tier"],
+            "稳过",
+        )
+        self.assertEqual(
+            classify_persona_tier({"self": {"count": 4, "total": 15}, "okabe": {"count": 2, "total": 15}})["tier"],
+            "灰区",
+        )
+        self.assertEqual(
+            classify_persona_tier({"self": {"count": 4, "total": 15}, "okabe": {"count": 3, "total": 15}})["tier"],
+            "明确不过",  # 7/30 > 20%
+        )
+        self.assertEqual(
+            classify_persona_tier({"self": {"count": 5, "total": 16}, "okabe": {"count": 0, "total": 16}})["tier"],
+            "明确不过",  # single identity >= 5
+        )
+
+        # Synthetic 64-row panel testing Rule 3 (both clear pass -> A net >= 3 picks A; else B) and Rule 6.
+        orig = ("D02", "D06", "D08", "D12", "D17", "D19", "D20", "D23")
+        hold = ("H01", "H02", "H03", "H04", "H05", "H06", "H07", "H08")
+
+        def make_panel(a_fails, b_fails, *, a_missing=(), uncertain_ids=()):
+            rows = []
+            rid = 0
+            for case in (*orig, *hold):
+                kind = "chat" if case in {"D02", "D06", "D08", "H01", "H02", "H03"} else "table"
+                cohort = "orig8" if case in orig else "holdout8"
+                for ident in ("self", "okabe"):
+                    for track in ("routed", "single"):
+                        rid += 1
+                        if track == "routed" and (case, ident) in a_missing:
+                            rows.append({
+                                "id": rid, "batch": "dual-01", "category": "dual", "case": case,
+                                "cohort": cohort, "kind": kind, "identity": ident, "track": track,
+                                "sample": 1, "status": "fail", "issues": ["missing_board"],
+                                "judgment": {}, "uncertain": False,
+                                "persona_pass": None, "joint_board_pass": False,
+                            })
+                            continue
+                        p_ok = (case, ident) not in (a_fails if track == "routed" else b_fails)
+                        reason = "存疑：边界样本" if rid in uncertain_ids else "明确判断"
+                        rows.append({
+                            "id": rid, "batch": "dual-01", "category": "dual", "case": case,
+                            "cohort": cohort, "kind": kind, "identity": ident, "track": track,
+                            "sample": 1, "status": "pending", "issues": [],
+                            "judgment": {
+                                "checks": {
+                                    "independent_speech": True, "clean_speech": True,
+                                    "appropriate_board": True, "persona": p_ok,
+                                },
+                                "reason": reason,
+                            },
+                            "uncertain": "存疑" in reason,
+                            "persona_pass": p_ok,
+                            "joint_board_pass": True if kind != "chat" else None,
+                        })
+            return rows
+
+        # Both clear pass, A net wins == 3 -> selects routed.
+        p1 = make_panel(
+            a_fails=set(),
+            b_fails={("D02", "self"), ("D06", "self"), ("H01", "okabe")},
+            a_missing={("H07", "self"), ("H07", "okabe")},
+        )
+        res1 = evaluate_locked_rules(p1)
+        self.assertEqual((res1["branch"], res1["selected"]), ("rule2_both_clear_pass", "routed"))
+        self.assertEqual(res1["breakdown"]["total"]["paired_persona"]["total_common_pairs"], 30)
+        self.assertEqual(res1["breakdown"]["total"]["paired_persona"]["a_net_wins"], 3)
+
+        # Both clear fail -> original rule 3, uncertain sensitivity stays unchanged when fails are high.
+        p2 = make_panel(
+            a_fails={(c, "self") for c in orig},
+            b_fails={(c, "self") for c in orig} | {(c, "okabe") for c in hold},
+            uncertain_ids={1},
+        )
+        res2 = evaluate_locked_rules(p2)
+        self.assertEqual((res2["branch"], res2["selected"]), ("rule2_both_clear_fail", None))
+        sens2 = uncertain_sensitivity(p2, res2)
+        self.assertFalse(sens2["any_scenario_changes_branch"])

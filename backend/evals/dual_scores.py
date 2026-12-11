@@ -121,13 +121,15 @@ def is_track_complete(rows):
     return len(cases) == 24 and sum(chat for _, chat in cases) == 8 and set(keys) == expected
 
 
-def is_complete(by_track):
-    if not is_track_complete(by_track["single"]) or not is_track_complete(by_track["two_step"]):
+def is_complete(by_track, tracks=TRACKS):
+    first, second = tracks
+    if not is_track_complete(by_track[first]) or not is_track_complete(by_track[second]):
         return False
-    return {panel_key(row) for row in by_track["single"]} == {panel_key(row) for row in by_track["two_step"]}
+    return {panel_key(row) for row in by_track[first]} == {panel_key(row) for row in by_track[second]}
 
 
-def paired_board_outcomes(by_track):
+def paired_board_outcomes(by_track, tracks=TRACKS):
+    first, second = tracks
     scores = {}
     for track, rows in by_track.items():
         cells = Counter()
@@ -135,13 +137,13 @@ def paired_board_outcomes(by_track):
             key = row["case"], row["identity"]
             cells[key] += int(joint_pass(row))
         scores[track] = cells
-    paired = scores["single"].keys() & scores["two_step"].keys()
+    paired = scores[first].keys() & scores[second].keys()
     outcomes = Counter(
-        "single" if scores["single"][key] > scores["two_step"][key] else
-        "two_step" if scores["single"][key] < scores["two_step"][key] else "tie"
+        first if scores[first][key] > scores[second][key] else
+        second if scores[first][key] < scores[second][key] else "tie"
         for key in paired
     )
-    return {track: outcomes[track] for track in (*TRACKS, "tie")}
+    return {track: outcomes[track] for track in (*tracks, "tie")}
 
 
 def _frozen_gate(values):
@@ -176,13 +178,19 @@ def selection(rows, *, stopped=False):
         if all(gate.values()):
             return {**result, "selected": chosen, "reason": f"{chosen}_track_passed_gate"}
         return {**result, "reason": f"{chosen}_track_failed_gate"}
-    complete = not stopped and is_complete(by_track)
+    pair_tracks = (
+        ("routed", "single")
+        if set(active) == {"routed", "single"}
+        else TRACKS
+    )
+    complete = not stopped and is_complete(by_track, pair_tracks)
     result = {"tracks": metrics, "complete": complete, "selected": None, "reason": "incomplete_panel"}
     if not complete:
         return result
-    result["paired_board_outcomes"] = paired_board_outcomes(by_track)
+    result["paired_board_outcomes"] = paired_board_outcomes(by_track, pair_tracks)
     eligible = []
-    for track, values in metrics.items():
+    for track in pair_tracks:
+        values = metrics[track]
         gate = _frozen_gate(values)
         values["gate"] = gate
         if all(gate.values()):
@@ -192,14 +200,15 @@ def selection(rows, *, stopped=False):
     if not eligible:
         return {**result, "reason": "both_failed_gate"}
 
-    single, two = (metrics[track]["joint_board"]["rate"] for track in TRACKS)
-    gap = single - two
+    first_track, second_track = pair_tracks
+    first_rate, second_rate = (metrics[track]["joint_board"]["rate"] for track in pair_tracks)
+    gap = first_rate - second_rate
     if abs(gap) >= 0.08:
-        return {**result, "selected": "single" if gap > 0 else "two_step", "reason": "board_joint_rate"}
+        return {**result, "selected": first_track if gap > 0 else second_track, "reason": "board_joint_rate"}
     speed = performance(rows, live=True)
-    if any(speed[track]["board"]["ttft_ms"]["p90"] is None for track in TRACKS):
+    if any(speed[track]["board"]["ttft_ms"]["p90"] is None for track in pair_tracks):
         return {**result, "reason": "tied_missing_latency"}
-    faster, slower = sorted(TRACKS, key=lambda track: speed[track]["board"]["ttft_ms"]["p90"])
+    faster, slower = sorted(pair_tracks, key=lambda track: speed[track]["board"]["ttft_ms"]["p90"])
     fast_p90, slow_p90 = (speed[track]["board"]["ttft_ms"]["p90"] for track in (faster, slower))
     fast_cost, slow_cost = (fmean(row["cost_cny"] for row in by_track[track]) for track in (faster, slower))
     if slow_p90 > 0 and fast_p90 <= 0.85 * slow_p90 and fast_cost <= 1.10 * slow_cost:
