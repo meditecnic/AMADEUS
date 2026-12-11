@@ -73,5 +73,4 @@ Status reflects current `main` — never treat a v0.2 target as already enforced
 
 - **Monoliths (behavior-preserving split in v0.2 Stage 1 after cutting `release/v0.1`)**: `Workstation.tsx`, `chat_ws.py`, `useAmadeusWS.ts`, `db.py`, `workstation.css`, `system.css`.
 - **Duplicate provider abstraction (merge in v0.2 Stage 1)**: `LLMInterface` ABC (`llm_interface.py`) vs `ProviderAdapter` Protocol (`provider_registry.py` / `provider_adapters.py`).
-- **Dead code (delete in v0.2 Stage 1)**: `config.PI_AGENT_ENABLED` / `PI_AGENT_EXECUTABLE`, `services/pi_delegation.py`, `services/pi_agent.py`.
 - **Scope locks (never add without spec change)**: system tray/background daemon, cloud TTS/voice cloning, `pi`/code execution/MCP, D-Mail, multi-version regenerate pagination, English UI shell.
