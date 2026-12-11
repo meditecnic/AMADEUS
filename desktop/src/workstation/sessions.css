@@ -1,0 +1,169 @@
+/* ---------- sessions column (restyles HistorySidebar) ---------- */
+
+/* The session list is the sheet's index. Conversations hang on one worldline spine, the newest at the top, each a slot
+ * as the original's save screen sets them: its number and when, joined by a dot leader, over its title. The open
+ * one has its number ringed in red pencil; NEW marks a reply that landed after you last had it open. The column ends
+ * on the sheet's frame. */
+.ws2-side { grid-column: 1; grid-row: 2; position: relative; z-index: 2; min-height: 0; overflow: hidden; border-right: 1px solid var(--ws-rule); }
+/* The open list fills its column, so titles and leaders follow a drag; it never lays out narrower than the 200px minimum,
+ * and the column clips it while folding or springing back. The rail keeps a fixed width so its nodes never slide. */
+.ws2 .grid-history { display: flex; flex-direction: column; height: 100%; width: calc(100% + 1px); box-sizing: border-box; min-width: 200px; transition: none; padding: 10px 12px calc(var(--fr-foot) + 8px) 16px; background: none; border: 0; box-shadow: none; }
+.ws2 .grid-history.collapsed { width: 60px; min-width: 0; padding: 10px 0 calc(var(--fr-foot) + 8px); align-items: center; }
+/* Folding and opening (SideColumn): the list fades as one piece and, in a wide window, keeps the width it has open while
+ * the column moves over it, so the column clips it from the right and nothing in it reflows. The rail fades in once
+ * the column is down. */
+.ws2-side-pane { height: 100%; }
+.ws2-side[data-side-motion='open'] > .ws2-side-pane { animation: ws2-pane-in var(--ws-side-in) var(--ease-move) backwards; }
+.ws2-side[data-side-motion='fold'] > .ws2-side-pane { animation: ws2-pane-out var(--ws-side-out) var(--ease-exit) forwards; }
+.ws2-side[data-side-motion='rail'] > .ws2-side-pane { animation: ws2-rail-in var(--dur-quick) var(--ease-move) backwards; }
+@keyframes ws2-pane-in { from { opacity: 0; } }
+@keyframes ws2-pane-out { to { opacity: 0; } }
+@keyframes ws2-rail-in { from { opacity: 0; } }
+@media (min-width: 1240px) {
+  /* β's move overshoots its end by under a pixel: the list goes with the column past its open width rather than show a gap. */
+  .ws2 .ws2-side:is([data-side-motion='open'], [data-side-motion='fold']) .grid-history:not(.collapsed) { width: max(calc(100% + 1px), var(--ws-side-open)); }
+}
+/* Spine first, then nodes and rows in a sibling cascade capped at eight steps, so a long list lands promptly. */
+.ws2 .grid-history:not(.collapsed) > :is(.conversation-search-wrap, .history-new-btn) { animation: ws2-side-in var(--dur-panel) var(--ease-main) calc(var(--dur-instant) * .66) backwards; }
+.ws2 .grid-history:not(.collapsed) .history-session-list::before { transform-origin: top; animation: ws2-spine var(--dur-page) var(--ease-sg) backwards; }
+.ws2 .grid-history:not(.collapsed) .conversation-item::before { animation: ws2-node-in var(--dur-base) var(--ease-main) calc(var(--dur-instant) * (.66 + .5 * min(var(--i, 0), 8))) backwards; }
+.ws2 .grid-history:not(.collapsed) :is(.conversation-select, .conversation-actions) { animation: ws2-side-in var(--dur-base) var(--ease-main) calc(var(--dur-instant) * (1.16 + .5 * min(var(--i, 0), 8))) backwards; }
+.ws2 .history-sidebar-icon:not(.add) { animation: ws2-node-in .26s ease-out calc(90ms + min(var(--i, 0), 8) * 30ms) backwards; }
+@keyframes ws2-side-in { from { opacity: 0; transform: translateX(-10px); } }
+@keyframes ws2-node-in { from { opacity: 0; transform: scale(.2); } }
+@keyframes ws2-spine { from { transform: scaleY(0); } }
+.ws2 .history-sidebar-header { display: none; }
+
+/* Search: a slot like the composer's, a floor with end ticks that the pen sweeps in when you write. */
+.ws2 .conversation-search-wrap {
+  position: relative; margin: 0 0 10px 6px; padding: 0; border-bottom: 1px solid var(--ws-line-2);
+  background: linear-gradient(var(--ws-line-2), var(--ws-line-2)) 0 100% / 1px 7px no-repeat, linear-gradient(var(--ws-line-2), var(--ws-line-2)) 100% 100% / 1px 7px no-repeat;
+}
+.ws2 .conversation-search-wrap::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--ws-ink); pointer-events: none;
+  transform: scaleX(0); transform-origin: left; transition: transform .32s cubic-bezier(.6, 0, .2, 1);
+}
+.ws2 .conversation-search-wrap:focus-within::after { transform: none; }
+.ws2 .ws2-lens { position: absolute; left: 3px; top: 9px; width: 14px; height: 14px; fill: none; stroke: var(--ws-ink-3); stroke-width: 1.3; stroke-linecap: round; pointer-events: none; transition: stroke .15s; }
+.ws2 .conversation-search-wrap:focus-within .ws2-lens { stroke: var(--ws-ink); }
+.ws2 .conversation-search-wrap.has-query .conversation-search { padding-right: 28px; }
+.ws2 .conversation-search-clear {
+  position: absolute; right: 2px; top: 5px; display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0;
+  border: 0; border-radius: 0; background: none; color: var(--ws-ink-3); cursor: pointer;
+}
+.ws2 .conversation-search-clear:hover { color: var(--ws-ink); background: rgba(255, 255, 255, .06); }
+.ws2 .conversation-search-clear:focus-visible { color: var(--ws-ink); outline: 1.5px solid var(--ws-accent); outline-offset: 0; }
+.ws2 .conversation-search {
+  width: 100%; height: 32px; padding: 0 4px 0 25px; border-radius: 0; border: 0; background: none; box-shadow: none;
+  font-family: var(--ws-sans); font-size: 12.5px; letter-spacing: .04em; color: var(--ws-ink);
+}
+.ws2 .conversation-search::placeholder { color: var(--ws-ink-3); }
+.ws2 .conversation-search:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
+
+/* A new conversation is a new node at the head of the spine: a ring with a cross in it, the spine running on below. */
+.ws2 .history-new-btn {
+  position: relative; flex: none; display: flex; align-items: center; justify-content: flex-start; gap: 13px; width: auto; height: 36px; margin: 0; padding: 0 8px 0 4px;
+  border: 0; border-radius: 0; background: none; color: var(--ws-ink-2);
+  font-family: var(--ws-serif-cjk); font-size: 13.5px; letter-spacing: .18em; transition: color .15s;
+}
+.ws2 .history-new-btn::after { content: ''; position: absolute; left: 14px; top: 28px; bottom: 0; width: 1px; background: var(--ws-line-2); pointer-events: none; }
+.ws2 .ws2-new-node { flex: none; width: 20px; height: 20px; overflow: visible; fill: var(--ws-bg); stroke: var(--ws-ink-3); stroke-width: 1.1; transition: stroke .15s; }
+.ws2 .ws2-new-node path { fill: none; stroke-linecap: round; transform-box: fill-box; transform-origin: center; transition: transform .35s cubic-bezier(.3, 1.4, .5, 1); }
+.ws2 :is(.history-new-btn, .history-sidebar-icon.add):hover:not(:disabled) { color: var(--ws-ink); }
+.ws2 :is(.history-new-btn, .history-sidebar-icon.add):hover:not(:disabled) .ws2-new-node { stroke: var(--ws-ink); }
+.ws2 :is(.history-new-btn, .history-sidebar-icon.add):hover:not(:disabled) .ws2-new-node path { transform: rotate(90deg); }
+.ws2 :is(.history-new-btn, .history-sidebar-icon.add):disabled { opacity: .45; }
+
+/* the list and its spine */
+.ws2 .history-session-list { position: relative; flex: 1; min-height: 0; padding: 0 0 6px; overflow-y: auto; }
+.ws2 .history-session-list::before { content: ''; position: absolute; left: 14px; top: 0; bottom: 6px; width: 1px; background: linear-gradient(180deg, var(--ws-line-2), var(--ws-line) 70%, transparent); pointer-events: none; }
+.ws2 .conversation-item { position: relative; display: flex; align-items: flex-start; gap: 2px; margin: 0; padding: 0 2px 0 0; border: 0; border-radius: 0; background: none; transition: background var(--dur-compat-150) var(--ease-compat); }
+/* each conversation's node on the spine, level with its number */
+.ws2 .conversation-item::before {
+  content: ''; position: absolute; left: 11px; top: 12.5px; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--ws-bg); box-shadow: inset 0 0 0 1px var(--ws-ink-3); transition: box-shadow .2s, background .2s, transform .2s;
+}
+.ws2 .conversation-item:is(:hover, [data-state='open'], :has(.conversation-more[data-state='open'])) { background: linear-gradient(90deg, transparent 25px, rgba(255, 255, 255, .03) 25px); }
+.ws2 .conversation-item:is(:hover, [data-state='open'], :has(.conversation-more[data-state='open']))::before { box-shadow: inset 0 0 0 1px var(--ws-ink); }
+.ws2 .conversation-item.active { background: none; box-shadow: none; }
+.ws2 .conversation-active-plate { position: absolute; top: 0; right: 0; bottom: 0; left: 25px; background: rgba(var(--ws-accent-rgb), .05); pointer-events: none; }
+.ws2 .conversation-item > :not(.conversation-active-plate) { position: relative; }
+.ws2 .conversation-item.active::before { background: var(--ws-accent); box-shadow: 0 0 0 3px rgba(var(--ws-accent-rgb), .16), 0 0 9px var(--ws-accent); }
+/* A pinned conversation hangs on the spine as a diamond. */
+.ws2 .conversation-item.pinned::before { border-radius: 0; rotate: 45deg; width: 6px; height: 6px; left: 11.5px; top: 13px; }
+.ws2 .conversation-item.pinned:not(.active)::before { box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .7); }
+.ws2 .conversation-item.pinned:not(.active):is(:hover, [data-state='open'], :has(.conversation-more[data-state='open']))::before { box-shadow: inset 0 0 0 1px var(--ws-accent); }
+.ws2 .conversation-pin { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.ws2 .conversation-select { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 9px 2px 10px 33px; text-align: left; background: none; border: 0; }
+/* the slot's head: number, dot leader, who you are in it, when */
+.ws2 .conversation-slot {
+  display: flex; align-items: baseline; gap: 6px; min-width: 0; height: 14px;
+  font-family: var(--ws-mono); font-size: 10px; line-height: 14px; letter-spacing: .06em; color: var(--ws-ink-3); font-variant-numeric: tabular-nums;
+}
+.ws2 .conversation-no { position: relative; flex: none; letter-spacing: .08em; transition: color .15s; }
+.ws2 .conversation-no .ws2-ring path { stroke-width: 1.3; }
+.ws2 .conversation-leader { flex: 1; min-width: 10px; height: 1px; align-self: center; margin-top: 2px; background: repeating-linear-gradient(90deg, var(--ws-ink-3) 0 1px, transparent 1px 4px); opacity: .5; }
+.ws2 .identity-mode-badge { flex: none; padding: 0; border: 0; background: none; font-family: var(--ws-sans); font-size: 10.5px; letter-spacing: .1em; color: var(--ws-ink-3); }
+.ws2 .conversation-sep { flex: none; }
+.ws2 .conversation-slot time { flex: none; }
+.ws2 .conversation-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ws2 .conversation-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; line-height: 20px; color: var(--ws-ink-2); transition: color .15s; }
+.ws2 .conversation-item.active :is(.conversation-title, .conversation-no), .ws2 .conversation-item:is(:hover, [data-state='open'], :has(.conversation-more[data-state='open'])) .conversation-title { color: var(--ws-ink); }
+/* a reply you have not seen: a small stamped tag, as the original's tips mark a new entry */
+.ws2 .conversation-new { flex: none; padding: 2px 4px 2px 5px; font: 500 8.5px/1 var(--ws-mono); letter-spacing: .16em; color: var(--ws-accent); box-shadow: inset 0 0 0 1px var(--ws-accent); }
+.ws2 .conversation-activity { flex: none; font-size: 10px; color: var(--ws-accent); }
+/* Rename in place: the title becomes a line to write on (the composer's floor, small), its keys under it. Enter saves;
+   Esc or a click elsewhere restores. */
+.ws2 .conversation-select.is-editing { cursor: text; gap: 5px; padding: 9px 4px 10px 33px; }
+.ws2 .conversation-rename {
+  box-sizing: border-box; height: 26px; margin: 0; width: 100%; padding: 0 1px; border: 0; border-bottom: 1px solid var(--ws-ink-2); border-radius: 0;
+  background: linear-gradient(to top, color-mix(in srgb, var(--ws-ink) 6%, transparent), transparent 80%); box-shadow: none; outline: none;
+  font: inherit; font-size: 13.5px; line-height: 25px; color: var(--ws-ink);
+}
+.ws2 .conversation-rename:focus-visible { outline: none; border-bottom-color: var(--ws-ink); }
+.ws2 .conversation-rename::selection { background: color-mix(in srgb, var(--log-pencil) 34%, transparent); color: var(--ws-ink); }
+.ws2 .conversation-rename[readonly] { color: var(--ws-ink-2); }
+.ws2 .conversation-rename-error { font-size: 11px; letter-spacing: .04em; color: var(--ws-bad); }
+.ws2 .conversation-keys { display: flex; align-items: center; gap: 6px; font-family: var(--ws-sans); font-size: 11px; letter-spacing: .06em; color: var(--ws-ink-3); }
+.ws2 .conversation-keys kbd {
+  display: inline-grid; place-items: center; min-width: 22px; height: 16px; padding: 0 5px; border-radius: 8px;
+  font-family: var(--ws-mono); font-size: 9px; letter-spacing: .06em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2);
+}
+.ws2 .conversation-keys kbd:not(:first-child) { margin-left: 8px; }
+.ws2 .conversation-meta { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .04em; color: var(--ws-ink-3); }
+.ws2 .conversation-actions { position: relative; display: flex; gap: 0; margin-top: 5px; opacity: 0; transition: opacity .15s; }
+.ws2 .conversation-item:hover .conversation-actions, .ws2 .conversation-item:focus-within .conversation-actions,
+.ws2 .conversation-item.active .conversation-actions, .ws2 .conversation-actions:has([data-state='open']), .ws2 .conversation-item[data-state='open'] .conversation-actions { opacity: 1; }
+.ws2 .conversation-more { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 0; color: var(--ws-ink-3); background: none; border: 0; }
+.ws2 .conversation-more:hover, .ws2 .conversation-more[aria-expanded='true'] { color: var(--ws-ink); background: rgba(255, 255, 255, .06); }
+/* Menus, the model picker, the shared select and confirm dialogs are slips on the sheet (slips.css). */
+
+/* selected-model verification */
+.ws2-check { margin: 0 0 18px; padding-bottom: 6px; }
+.ws2-check .ws2-m-row { border-bottom: 0; min-height: 56px; }
+/* Hang the note under the label (lamp 8px + row gap 18px) with air below the status line. */
+.ws2-check > .ws2-m-note { margin-top: 8px; padding-left: 26px; }
+.ws2-check .ws2-m-label { flex: 1; min-width: 0; }
+.ws2-check .ws2-m-label b { overflow-wrap: anywhere; }
+.ws2-check-model { display: block; margin-top: 2px; font-family: var(--ws-mono); font-size: 12px; color: var(--ws-ink-2); }
+.ws2-check-failed .ws2-m-label small { color: var(--ws-bad); }
+.ws2-check-ok .ws2-m-label small { color: var(--ws-ok); }
+/* the check is an act: an outline plate */
+.ws2-check-btn {
+  --edge: var(--ws-ink-3);
+  flex: none; height: 32px; padding: 0 16px 0 18px; border: 0; border-radius: 0; font-size: 12.5px; letter-spacing: .1em; color: var(--ws-ink);
+  box-shadow: inset 0 0 0 1px var(--edge); clip-path: polygon(7px 0, 100% 0, 100% 100%, 0 100%, 0 7px);
+  background: linear-gradient(135deg, transparent 42.8%, var(--edge) 42.8% 52.8%, transparent 52.8%) 0 0 / 8px 8px no-repeat;
+}
+.ws2-check-btn:is(:hover, :focus-visible):not(:disabled) { --edge: var(--ws-ink-2); background-color: rgba(255, 255, 255, .05); outline: none; }
+.ws2-check-btn:disabled { --edge: var(--ws-line-2); color: var(--ws-ink-3); }
+.ws2-lamp { width: 8px; height: 8px; flex: none; border-radius: 50%; }
+.ws2-lamp.ok { background: var(--ws-ok); box-shadow: 0 0 8px var(--ws-ok); }
+.ws2-lamp.bad { background: var(--ws-bad); box-shadow: 0 0 8px var(--ws-bad); }
+.ws2-lamp.busy { background: var(--ws-accent); animation: ws2-pulse 1s ease-in-out infinite; }
+.ws2-lamp.idle { box-shadow: inset 0 0 0 1.5px var(--ws-ink-3); }
+.ws2-check-standing { margin-left: 8px; padding: 1px 7px; border-radius: 0; border: 1px dashed var(--ws-line-2); font-family: var(--ws-sans); font-size: 10.5px; font-weight: 400; color: var(--ws-ink-2); vertical-align: 1px; }
+.ws2-check.is-pending { padding: 4px 12px 8px; border: 1px dashed var(--ws-line-2); border-radius: 0; }
+.ws2-check-btn.ghost { --edge: var(--ws-line-2); color: var(--ws-ink-2); }
+.ws2-provider-gone { flex: none; padding: 9px 14px; border-left: 2px solid var(--ws-warn); background: color-mix(in srgb, var(--ws-warn) 7%, transparent); font-size: 12.5px; line-height: 1.7; color: var(--ws-ink); }
+

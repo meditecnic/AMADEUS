@@ -5,270 +5,59 @@ import {
   attachReferences,
   parseMemoryRecorded,
   parseMemoryReferenced,
-  type MemoryChange,
   type MemoryRefs,
 } from '../memory-space/chatMarkers';
 import {
   ALLOWED_EMOTIONS,
-  parseLeadingEmotion,
-  stripHistoryEmotionTags,
   resolveConversationEmotion,
   type AmadeusEmotion,
 } from '../workstation/emotion';
+import { createRequestId, getOrCreateAmadeusSessionId, runtimeFields } from './amadeusWS/session';
+import {
+  settleMessage,
+  settleStreaming,
+  truncatedFrom,
+  withAbortNotice,
+  withHistoryIds,
+  withLastTranslation,
+  withReplyStarted,
+  withSegment,
+  withTurnTranslation,
+} from './amadeusWS/transcript';
+import type {
+  PendingConversationTarget,
+  UseAmadeusWSParams,
+  WSStatus,
+  Message,
+  HistoryMessageRow,
+  ConversationTurnState,
+  ReconnectStopReason,
+  ReconnectState,
+  SessionRuntime,
+  SetRuntimeRequest,
+  SetRuntimeResult,
+  UseAmadeusWSReturn,
+} from './amadeusWS/types';
 
-/** Client-only selection intent. requestEpoch is never sent over the wire. */
-export interface PendingConversationTarget {
-  conversationId: string;
-  worldline: 'steins_gate' | 'beta';
-  requestEpoch: number;
-  history: Message[];
-  providerId: string;
-  model: string;
-}
-
-export interface UseAmadeusWSParams {
-  /** false keeps the socket closed (a workstation drawn ahead under the login terminal); default true. */
-  enabled?: boolean;
-  sessionId?: string;
-  conversationId?: string | null;
-  pendingConversation?: PendingConversationTarget | null;
-  systemPrompt: string;
-  worldline: 'steins_gate' | 'beta';
-  enableTts: boolean;
-  sovitsUrl: string;
-  providerId?: string;
-  model: string;
-  reasoningEffort: string | null;
-  /** Settings default for draft materialize / new conversation (never inferred). */
-  identityMode?: 'okabe' | 'self';
-  /** Slice B: app-level self-mode call name (empty = unset); resent on every auth. */
-  selfName?: string;
-  onAudioChunk?: (sentenceId: number, base64Data: string) => void;
-  onAudioDegraded?: (reason: string) => void;
-  onSessionReady?: (details: {
-    conversationMode?: 'draft' | 'history';
-    conversationId?: string | null;
-    worldline?: 'steins_gate' | 'beta';
-    generation?: number;
-    requestEpoch?: number;
-    runtime?: SessionRuntime;
-  }) => boolean | void;
-  onConversationSwitched?: (details: {
-    conversationId: string;
-    worldline?: 'steins_gate' | 'beta';
-    generation?: number;
-    requestEpoch?: number;
-    reasoningEffort?: string | null;
-    runtime?: SessionRuntime;
-  }) => boolean | void;
-  onConversationSwitchError?: (details: {
-    conversationId: string;
-    code: string;
-    message?: string;
-    requestEpoch?: number;
-    /** Client-only origin: a live switch failure and an auth rejection need different recovery. */
-    phase?: 'switch' | 'auth';
-  }) => boolean | void;
-  onWorldlineSwitched?: (details: {
-    worldline: 'steins_gate' | 'beta';
-    requestId?: string;
-    generation?: number;
-    providerId?: string;
-    model?: string;
-    reasoningEffort?: string | null;
-  }) => void;
-  onWorldlineSwitchError?: (details: {
-    worldline: 'steins_gate' | 'beta';
-    requestId?: string;
-    code: string;
-    message?: string;
-  }) => void;
-  onTurnStarted?: (conversationId?: string | null) => void;
-  onTurnCompleted?: (reconcileHistory?: boolean) => void;
-  onTurnHistorySaved?: (conversationId: string) => void;
-  onBackgroundHistorySaved?: (conversationId: string) => void;
-  /** Decorative cue after this client actually writes chat.send, never on history/ACK. */
-  onLocalSend?: (messageId: string) => void;
-  /** Backend-normalized config after config_update (e.g. reasoning_effort aliases). */
-  onConfigApplied?: (details: {
-    reasoningEffort?: string | null;
-  }) => void;
-  /** Optional live runtime getter read in ws.onopen when no pendingConversation target overrides it. */
-  getAuthRuntime?: () => {
-    providerId: string;
-    model: string;
-    reasoningEffort: string | null;
-  };
-}
-
-export type WSStatus = 'CONNECTING' | 'READY' | 'ERROR' | 'CLOSED';
-
-export interface Message {
-  id: string;
-  /** Persistent history DB primary key. */
-  dbId?: number;
-  role: 'user' | 'assistant';
-  content: string;
-  translation?: string;
-  translationScope?: 'turn';
-  emotion?: 'neutral' | 'tsundere' | 'embarrassed' | 'intellectual' | 'happy' | 'surprised' | 'annoyed' | 'disappointed' | 'sad';
-  turnId?: string;
-  segments?: Array<{ id: number; ja: string; zh: string; translationError?: string }>;
-  streaming?: boolean;
-  systemError?: boolean;
-  /** Local failed-entry notice: keep it visible after rolling back to another provider. */
-  conversationEntryError?: boolean;
-  /** memory.referenced for this assistant turn. In memory only: history reloads do not bring it back. */
-  memoryRefs?: MemoryRefs;
-  /** memory.recorded from this user line, merged by record id. In memory only. */
-  memoryRecorded?: MemoryChange[];
-}
-
-export interface HistoryMessageRow {
-  id?: number;
-  role: string;
-  turn_id?: string | null;
-  content: string;
-  translation?: string | null;
-}
-
-export interface ConversationTurnState {
-  running: boolean;
-  queued: string[];
-  queuedTexts?: Record<string, string>;
-}
+export { getOrCreateAmadeusSessionId };
+export type {
+  PendingConversationTarget,
+  UseAmadeusWSParams,
+  WSStatus,
+  Message,
+  HistoryMessageRow,
+  ConversationTurnState,
+  ReconnectStopReason,
+  ReconnectState,
+  SessionRuntime,
+  SetRuntimeRequest,
+  SetRuntimeResult,
+  UseAmadeusWSReturn,
+} from './amadeusWS/types';
 
 export const RECONNECT_ATTEMPTS = 5;
 // A rejected auth can leave a healthy transport open; short-lived sockets must still consume retries.
 const REJECTED_SESSION_STABLE_MS = 30_000;
-export type ReconnectStopReason = 'forbidden' | 'unauthorized' | 'replaced';
-export interface ReconnectState {
-  attempt: number;
-  max: number;
-  exhausted: boolean;
-}
-
-export interface SessionRuntime {
-  providerId: string;
-  model: string;
-  reasoningEffort: string | null;
-}
-
-function runtimeFields(patch: SetRuntimeRequest) {
-  return {
-    worldline: patch.worldline,
-    conversation_id: patch.conversationId,
-    provider_id: patch.providerId,
-    model: patch.model,
-    reasoning_effort: patch.reasoningEffort,
-    read_only: patch.readOnly,
-  };
-}
-
-export interface SetRuntimeRequest {
-  readOnly?: true;
-  worldline?: 'steins_gate' | 'beta';
-  conversationId?: string | null;
-  providerId?: string;
-  model?: string;
-  reasoningEffort?: string | null;
-}
-
-export type SetRuntimeResult =
-  | {
-      ok: true;
-      requestId: string;
-      providerId: string;
-      model: string;
-      reasoningEffort: string | null;
-      effective: 'immediate' | 'next_turn';
-    }
-  | {
-      ok: false;
-      requestId: string;
-      code: string;
-      message?: string;
-    };
-
-export interface UseAmadeusWSReturn {
-  status: WSStatus;
-  /** Optional so existing test doubles keep compiling; undefined is treated as usable. */
-  sessionState?: 'unknown' | 'ready' | 'rejected';
-  messages: Message[];
-  isThinking: boolean;
-  /** A reply turn is running from turn.started until it completes, is cancelled, errors or the link drops.
-   *  Unlike isThinking it stays true while sentences stream in. Optional so existing test doubles keep compiling. */
-  isTurnActive?: boolean;
-  isSynthesizing: boolean;
-  activeTool: string | null;
-  activeNotice: string | null;
-  emotion: 'neutral' | 'tsundere' | 'embarrassed' | 'intellectual' | 'happy' | 'surprised' | 'annoyed' | 'disappointed' | 'sad';
-  conversationTurns: Readonly<Record<string, ConversationTurnState>>;
-  withdrawTurn: (taskId: string) => boolean;
-  sendChat: (content: string, onAccepted?: () => void, onRejected?: () => void) => boolean;
-  /** Same gate sendChat uses, without side effects. Optional so existing test doubles keep compiling. */
-  canSendChat?: (content: string) => boolean;
-  stopVoice: () => void;
-  cancelTurn: () => void;
-  sendDebugTts: (emotion: string, text: string) => void;
-  updateConfig: (patch: Partial<Omit<UseAmadeusWSParams, 'onAudioChunk'>>) => void;
-  /** C1 in-place runtime switch (provider/model/reasoning_effort) without socket reconnect. */
-  setRuntime?: (patch: SetRuntimeRequest) => Promise<SetRuntimeResult>;
-  reconnect: () => void;
-  /** Automatic reconnection after an unexpected close: attempt n of max while it is still trying,
-   *  exhausted once every attempt has failed (only reconnect() starts over). null while connected or idle.
-   *  Optional so existing test doubles keep compiling. */
-  retry?: ReconnectState | null;
-  /** Server refusal or connection replacement stops automatic retry until a deliberate reconnect. */
-  reconnectStopReason?: ReconnectStopReason | null;
-  /** Optional so existing test doubles keep compiling. */
-  resetToDraft?: () => void;
-  /** Remove failed-entry notices (conversationEntryError) once a runtime change reconnects the source conversation. */
-  clearConversationEntryErrors?: () => void;
-  /** Attach backend numeric message IDs onto matching in-memory transcript rows without disrupting segments/marks. */
-  hydrateMessageIds?: (rows: ReadonlyArray<HistoryMessageRow>, reconcile?: boolean) => void;
-  /** Drop messages from the truncated point onward and restore emotion from the last retained assistant line. */
-  applyTruncate?: (fromDbId: number) => void;
-  switchConversation: (
-    conversationId: string,
-    history: Message[],
-    requestEpoch?: number,
-    reasoningEffort?: string | null,
-  ) => boolean;
-  switchWorldline: (
-    worldline: 'steins_gate' | 'beta',
-    requestId?: string,
-    reasoningEffort?: string | null,
-  ) => boolean;
-  wsRef: React.MutableRefObject<WebSocket | null>;
-}
-
-function createRequestId(prefix: string): string {
-  const suffix = typeof crypto !== 'undefined' && crypto.randomUUID
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  return `${prefix}-${suffix}`;
-}
-
-export function getOrCreateAmadeusSessionId(): string {
-  let sessionId = '';
-  try {
-    sessionId = localStorage.getItem('amadeus_pc_session_id') || '';
-  } catch (error) {
-    console.warn('LocalStorage access blocked:', error);
-  }
-  if (!sessionId) {
-    sessionId = typeof crypto !== 'undefined' && crypto.randomUUID
-      ? crypto.randomUUID()
-      : Math.random().toString(36).substring(2, 15);
-    try {
-      localStorage.setItem('amadeus_pc_session_id', sessionId);
-    } catch (error) {
-      console.warn('LocalStorage write failed:', error);
-    }
-  }
-  return sessionId;
-}
 
 export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const [status, setStatus] = useState<WSStatus>('CLOSED');
@@ -434,42 +223,11 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     }
   };
 
-  const ABORT_NOTICE = '这一问中断了，没有收到回复。请再发一次。';
-
   const surfaceAbortedTurn = () => {
     setIsThinking(false);
     setIsTurnActive(false);
     setIsSynthesizing(false);
-    setMessages((prev) => {
-      const lastUserIndex = prev.reduce(
-        (last, message, index) => message.role === 'user' ? index : last,
-        -1,
-      );
-      const currentTurnMessages = prev.slice(lastUserIndex + 1);
-      const hasReply = currentTurnMessages.some((message) => (
-        message.role === 'assistant'
-        && !message.systemError
-        && (
-          Boolean(message.content && message.content.trim())
-          || Boolean(message.segments && message.segments.length)
-        )
-      ));
-      const settled = prev.map((message) => (
-        message.streaming ? { ...message, streaming: false } : message
-      ));
-      if (hasReply || currentTurnMessages.some((message) => message.systemError && message.content === ABORT_NOTICE)) {
-        return settled;
-      }
-      return [
-        ...settled,
-        {
-          id: `err_abort_${Date.now()}`,
-          role: 'assistant' as const,
-          content: ABORT_NOTICE,
-          systemError: true,
-        },
-      ];
-    });
+    setMessages(withAbortNotice);
   };
 
   // Start 30s watchdog timer
@@ -533,9 +291,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     if (!preserveUnsentRuntime) rejectQueuedRuntimeRequests('socket_not_ready');
     setActiveTool(null);
     setActiveNotice(null);
-    setMessages((prev) => prev.map((message) =>
-      message.streaming ? { ...message, streaming: false } : message
-    ));
+    setMessages(settleStreaming);
   }, [rejectPendingRuntimeRequests, rejectQueuedRuntimeRequests]);
 
   const connect = useCallback(() => {
@@ -931,20 +687,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             audioDegradedV2Ref.current = { turnId: msg.turn_id, generation: msg.generation, notified: false };
             setIsThinking(true);
             setIsTurnActive(true);
-            setMessages((prev) => [
-              ...prev.map((message) => message.id === pendingSend?.id
-                ? { ...message, turnId: msg.turn_id } : message),
-              {
-                id: activeAssistantMessageId,
-                role: 'assistant',
-                content: '',
-                translation: '',
-                turnId: msg.turn_id,
-                segments: [],
-                streaming: true,
-                emotion: 'neutral',
-              },
-            ]);
+            setMessages((prev) => withReplyStarted(prev, pendingSend?.id, msg.turn_id, activeAssistantMessageId));
             pendingSend?.onAccepted?.();
             break;
           }
@@ -962,29 +705,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             if (msg.emotion && ALLOWED_EMOTIONS.has(msg.emotion)) {
               setEmotion(msg.emotion as UseAmadeusWSReturn['emotion']);
             }
-            setMessages((prev) => prev.map((message) => {
-              if (message.id !== activeAssistantMessageId) return message;
-              const segments = [...(message.segments || [])];
-              const index = segments.findIndex((segment) => segment.id === msg.segment_id);
-              const nextSegment = {
-                id: msg.segment_id,
-                ja: msg.ja || '',
-                zh: msg.zh || '',
-                translationError: msg.translation_error || undefined,
-              };
-              if (index >= 0) segments[index] = nextSegment;
-              else segments.push(nextSegment);
-              segments.sort((a, b) => a.id - b.id);
-              return {
-                ...message,
-                segments,
-                content: segments.map((segment) => segment.ja).join(''),
-                translation: segments.map((segment) => segment.zh).join(''),
-                emotion: msg.emotion && ALLOWED_EMOTIONS.has(msg.emotion)
-                  ? msg.emotion as Message['emotion']
-                  : message.emotion,
-              };
-            }));
+            setMessages((prev) => withSegment(prev, activeAssistantMessageId, msg));
             break;
           }
 
@@ -1039,19 +760,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               msg.turn_id !== activeTurnIdRef.current ||
               msg.generation !== activeGenerationRef.current
             ) break;
-            setMessages((prev) => prev.map((message) => {
-              if (message.id !== activeAssistantMessageId) return message;
-              const segments = (message.segments || []).map((segment) => ({
-                ...segment,
-                translationError: undefined,
-              }));
-              return {
-                ...message,
-                translation: msg.content || '',
-                translationScope: 'turn',
-                segments,
-              };
-            }));
+            setMessages((prev) => withTurnTranslation(prev, activeAssistantMessageId, msg.content || ''));
             break;
 
           case 'memory.referenced': {
@@ -1092,9 +801,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             setIsSynthesizing(false);
             setActiveTool(null);
             setActiveNotice(null);
-            setMessages((prev) => prev.map((message) =>
-              message.id === activeAssistantMessageId ? { ...message, streaming: false } : message
-            ));
+            setMessages((prev) => settleMessage(prev, activeAssistantMessageId));
             paramsRef.current.onTurnCompleted?.(activeTurnNeedsHistory);
             break;
 
@@ -1125,9 +832,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             setIsSynthesizing(false);
             setActiveTool(null);
             setActiveNotice(null);
-            setMessages((prev) => prev.map((message) =>
-              message.id === activeAssistantMessageId ? { ...message, streaming: false } : message
-            ));
+            setMessages((prev) => settleMessage(prev, activeAssistantMessageId));
             break;
 
           case 'config_applied': {
@@ -1254,16 +959,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             setIsSynthesizing(false);
             setActiveTool(null);
             setActiveNotice(null);
-            setMessages((prev) => {
-              const lastMsg = prev[prev.length - 1];
-              if (lastMsg && lastMsg.role === 'assistant') {
-                return [
-                  ...prev.slice(0, -1),
-                  { ...lastMsg, translation: msg.content }
-                ];
-              }
-              return prev;
-            });
+            setMessages((prev) => withLastTranslation(prev, msg.content));
             break;
 
           case 'error': {
@@ -1313,11 +1009,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             setStatus(msg.recoverable === true ? 'READY' : 'ERROR');
             setActiveTool(null);
             setActiveNotice(null);
-            setMessages((prev) => prev.map((message) =>
-              message.id === activeAssistantMessageId
-                ? { ...message, streaming: false }
-                : message
-            ));
+            setMessages((prev) => settleMessage(prev, activeAssistantMessageId));
             setMessages((prev) => [
               ...prev,
               {
@@ -1364,9 +1056,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       if (pendingWorldlineSwitchRef.current) {
         const pending = pendingWorldlineSwitchRef.current;
         pendingWorldlineSwitchRef.current = null;
-        setMessages(pending.transcriptSnapshot.map((message) => (
-          message.streaming ? { ...message, streaming: false } : message
-        )));
+        setMessages(settleStreaming(pending.transcriptSnapshot));
         setEmotion(pending.emotionSnapshot);
         paramsRef.current.onWorldlineSwitchError?.({
           worldline: pending.worldline,
@@ -1375,9 +1065,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       } else if (turnWasActive) {
         surfaceAbortedTurn();
       } else {
-        setMessages((prev) => prev.map((message) =>
-          message.streaming ? { ...message, streaming: false } : message
-        ));
+        setMessages(settleStreaming);
       }
       setActiveTool(null);
       setActiveNotice(null);
@@ -1572,54 +1260,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   }, []);
 
   const hydrateMessageIds = useCallback((rows: ReadonlyArray<HistoryMessageRow>, reconcile = false) => {
-    const byTurnAndRole = new Map<string, HistoryMessageRow | null>();
-    for (const row of rows) {
-      if (!row.turn_id || typeof row.id !== 'number' || row.id <= 0
-        || (row.role !== 'user' && row.role !== 'assistant')) continue;
-      const key = row.role + ':' + row.turn_id;
-      byTurnAndRole.set(key, byTurnAndRole.has(key) ? null : row);
-    }
     setMessages((prev) => {
-      let changed = false;
-      let next = prev.map((message) => {
-        if (message.systemError || message.streaming || message.dbId !== undefined || !message.turnId) return message;
-        const row = byTurnAndRole.get(message.role + ':' + message.turnId);
-        if (!row) return message;
-        changed = true;
-        const content = message.role === 'assistant' ? stripHistoryEmotionTags(row.content) : row.content;
-        if (message.content === content) return { ...message, dbId: row.id };
-        return {
-          ...message,
-          dbId: row.id,
-          content,
-          translation: row.translation ?? undefined,
-          segments: undefined,
-          emotion: message.role === 'assistant' ? parseLeadingEmotion(row.content) : undefined,
-        };
-      });
-      if (reconcile) {
-        const byId = new Map(next.map((message) => [message.dbId, message]));
-        const durable: Message[] = [];
-        for (const row of rows) {
-          if (typeof row.id !== 'number' || row.id <= 0 || (row.role !== 'user' && row.role !== 'assistant')) continue;
-          const existing = byId.get(row.id);
-          durable.push(existing ?? {
-            id: `history_${row.id}`,
-            dbId: row.id,
-            role: row.role,
-            content: row.role === 'assistant' ? stripHistoryEmotionTags(row.content) : row.content,
-            turnId: row.turn_id ?? undefined,
-            translation: row.translation ?? undefined,
-            emotion: row.role === 'assistant' ? parseLeadingEmotion(row.content) : undefined,
-          });
-          byId.delete(row.id);
-        }
-        next = [...durable, ...next.filter((message) => byId.has(message.dbId))];
-        if (durable.some((message) => message.role === 'assistant') && !next.some((message) => message.streaming)) {
-          setEmotion(resolveConversationEmotion(undefined, durable));
-        }
-        changed = true;
-      }
+      const { next, changed, emotionFrom } = withHistoryIds(prev, rows, reconcile);
+      if (emotionFrom) setEmotion(resolveConversationEmotion(undefined, emotionFrom));
       if (changed) messagesRef.current = next;
       return changed ? next : prev;
     });
@@ -1628,8 +1271,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   /** Remove truncated suffix messages (along with their in-memory marks) and refresh the portrait emotion. */
   const applyTruncate = useCallback((fromDbId: number) => {
     setMessages((prev) => {
-      const cutIndex = prev.findIndex((message) => message.dbId !== undefined && message.dbId >= fromDbId);
-      const retained = cutIndex >= 0 ? prev.slice(0, cutIndex) : prev;
+      const retained = truncatedFrom(prev, fromDbId);
       messagesRef.current = retained;
       setEmotion(resolveConversationEmotion(undefined, retained));
       return retained;

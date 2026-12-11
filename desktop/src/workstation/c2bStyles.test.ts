@@ -13,7 +13,7 @@ describe('[427] C2b temporary style guards', () => {
   // Temporary guard: remove in stage 1 once the 1240×1008 toast-wrapping fix replaces #159's
   // `test.fail` width check in `look.journey.ts` with a passing assertion ([494]).
   it('[405] a toast is never narrower than a sentence', () => {
-    const toasts = rule(read('./workstation.css'), '.ws2-toasts');
+    const toasts = rule(read('./notices.css'), '.ws2-toasts');
     // 1240×1008 with the list open leaves 1240 − 256 − 641 − 300 ≈ 43px of the old formula; a 300px floor wins there.
     expect(toasts).toMatch(/max-width: max\(min\(300px, calc\(100vw - 32px\)\), calc\(100vw - var\(--ws-side\) - var\(--ws-stage\) - 300px\)\);/);
   });

@@ -2,7 +2,7 @@ import type { CSSProperties, ReactNode } from 'react';
 
 /*
  * A rubber stamp on the sheet: a word in a double-ruled box, struck at a slant in pencil-red ink with the paper's pits
- * showing through (styles in workstation.css). Used where something has to read as a verdict on the whole sheet, such
+ * showing through (styles in notices.css). Used where something has to read as a verdict on the whole sheet, such
  * as the link being down, or as the weight of an act that cannot be undone. It only repeats what is said in words
  * elsewhere (the meter, a dialog's title), so assistive technology skips it.
  */

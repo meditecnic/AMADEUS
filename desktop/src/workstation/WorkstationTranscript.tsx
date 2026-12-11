@@ -1,0 +1,247 @@
+import { BilingualMessage } from '../components/BilingualMessage';
+import type { Message } from '../hooks/useAmadeusWS';
+import { RecordedMarks, ReferencedMarks, type MemoryOpenRequest } from '../memory-space/ChatMarks';
+import { ActStatus, type Act } from './ActGlyph';
+import type { SentenceArrivals } from './arrivalMemory';
+import { SentExtras, onlyAttachments } from './composer/SentExtras';
+import { ErrorText } from './logParts';
+import { MessageMenu, type ReplayStatus, type TruncateTarget } from './MessageMenu';
+import { DIVERGENCE } from './Nixie';
+import { SheetSlip } from './sheets/SheetSlip';
+import { SourcesNote } from './sheets/SourcesNote';
+import type { Sheet, TurnExtras } from './stage2/types';
+
+type Worldline = 'steins_gate' | 'beta';
+
+/** What an empty conversation says once the line is up (audit 4.2 #3): SG plainly, β as the line's operator would. */
+const EMPTY_INVITE = {
+  steins_gate: { head: '要聊点什么？', line: '随时开口就行。' },
+  beta: { head: '链路已接通', line: '随时可以开始。' },
+} as const;
+
+/**
+ * User message language tag: only when content includes real Japanese kana.
+ * Hiragana / Katakana (incl. halfwidth). Han-only CJK (e.g. Chinese) must NOT
+ * force lang="ja" — document root is zh-CN.
+ */
+export function contentHasJapaneseKana(text: string): boolean {
+  return /[぀-ゟ゠-ヿｦ-ﾝ]/.test(text);
+}
+
+/** An empty conversation is a note left on the sheet (SG: a scrap of notebook paper taped down; β: a framed slip).
+ *  When the line is up it simply invites you to start, in each worldline's own voice. */
+export function EmptyNote({
+  worldline, kind, dateLabel, dayLabel, setupPending, usable, connecting, needsApiKey, message, canReconnect,
+  onOpenConnections, onReconnect,
+}: {
+  worldline: Worldline;
+  kind: string;
+  dateLabel: string;
+  dayLabel: string;
+  setupPending: boolean;
+  usable: boolean;
+  connecting: boolean;
+  needsApiKey: boolean;
+  message: string;
+  canReconnect: boolean;
+  onOpenConnections: (at: 'key' | 'list') => void;
+  onReconnect: () => void;
+}) {
+  return (
+    <div className="ws2-empty">
+      <div className={`ws2-empty-card ${kind}`}>
+        <i className="ws2-empty-tape a" aria-hidden="true" /><i className="ws2-empty-tape b" aria-hidden="true" />
+        <small className="ws2-empty-kicker">{dateLabel} ({dayLabel})</small>
+        <h2 className="ws2-empty-head">
+          {setupPending ? '尚未接通' : usable ? EMPTY_INVITE[worldline].head : connecting ? '正在接通' : '暂时无法接通'}
+        </h2>
+        <p className={`ws2-empty-msg ${kind}`}>
+          {usable && !needsApiKey
+            ? EMPTY_INVITE[worldline].line
+            : message.replace(/^>\s*/, '')}
+        </p>
+        {needsApiKey && (
+          <div className="ws2-empty-actions">
+            <button type="button" className="ws2-empty-action" onClick={() => onOpenConnections('key')}>
+              填写密钥
+            </button>
+            <button type="button" className="ws2-empty-action is-quiet" onClick={() => onOpenConnections('list')}>
+              换一个接入
+            </button>
+          </div>
+        )}
+        {canReconnect && (
+          <div className="ws2-empty-actions">
+            <button type="button" className="ws2-empty-action" onClick={onReconnect}>重新连接</button>
+          </div>
+        )}
+        <div className="ws2-empty-rule" aria-hidden="true">
+          <i /><span>{worldline === 'beta' ? 'β' : 'STEINS;GATE'} · {DIVERGENCE[worldline]}%</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ErrorLine({ message }: { message: Message }) {
+  return (
+    <article className="ws2-line ws2-line-error">
+      <p className="system-error-content" role="alert"><ErrorText content={message.content} /></p>
+    </article>
+  );
+}
+
+export function UserLine({
+  message, messages, replay, disabled, speaker, extras, onCopy, onTruncateRequest, onOpenMemory,
+}: {
+  message: Message;
+  messages: readonly Message[];
+  replay: ReplayStatus | null;
+  disabled: boolean;
+  speaker: string;
+  extras: TurnExtras | undefined;
+  onCopy: (text: string, label: string) => void;
+  onTruncateRequest: (target: TruncateTarget) => void;
+  onOpenMemory: (request: MemoryOpenRequest) => void;
+}) {
+  return (
+    <article className="ws2-line ws2-line-user" data-message-id={message.id}>
+      <header><span className="ws2-who" data-testid="speaker-user" data-blank={speaker === '——' ? '' : undefined}>{speaker}</span></header>
+      <MessageMenu
+        message={message}
+        messages={messages}
+        replay={replay}
+        disabled={disabled}
+        onCopy={onCopy}
+        onTruncateRequest={onTruncateRequest}
+      />
+      <SentExtras extras={extras} />
+      {!onlyAttachments(message.content, extras) && (
+        <p
+          className="ws2-user-text"
+          {...(contentHasJapaneseKana(message.content) ? { lang: 'ja' as const } : {})}
+        >
+          {message.content}
+        </p>
+      )}
+      <RecordedMarks messageId={message.id} changes={message.memoryRecorded} onOpen={onOpenMemory} />
+    </article>
+  );
+}
+
+export function KurisuLine({
+  message, messages, replay, disabled, worldline, arriving, sentences, speakingId, sheets, pinnedSheetId, canPin,
+  freshSheets, act, activityBusy, voicing, canStopVoice, onPin, onReplay, onStopReplay, onStopVoice, onCopy,
+  onTruncateRequest, onOpenMemory,
+}: {
+  message: Message;
+  messages: readonly Message[];
+  replay: ReplayStatus | null;
+  disabled: boolean;
+  worldline: Worldline;
+  /** The reply has just come in: it fades in once. */
+  arriving: boolean;
+  sentences: SentenceArrivals;
+  speakingId: number | null;
+  sheets: Sheet[];
+  pinnedSheetId: string | undefined;
+  canPin: boolean;
+  freshSheets: ReadonlySet<string>;
+  /** What she is doing on this reply right now, said under it while it streams. */
+  act: Act | null;
+  activityBusy: boolean;
+  voicing: boolean;
+  canStopVoice: boolean;
+  onPin: (sheet: Sheet, from: HTMLElement) => void;
+  onReplay: (message: Message) => void;
+  onStopReplay: () => void;
+  onStopVoice: () => void;
+  onCopy: (text: string, label: string) => void;
+  onTruncateRequest: (target: TruncateTarget) => void;
+  onOpenMemory: (request: MemoryOpenRequest) => void;
+}) {
+  return (
+    <article className={`ws2-line ws2-line-kurisu${arriving ? ' ws2-arrive' : ''}`} data-message-id={message.id}>
+      <header>
+        <span className="ws2-who" data-testid="speaker-assistant">
+          <span className="ws2-who-name" data-testid="speaker-assistant-primary">KURISU</span>
+          <span className="ws2-who-sub" data-testid="speaker-assistant-secondary">Amadeus</span>
+        </span>
+      </header>
+      <MessageMenu
+        message={message}
+        messages={messages}
+        replay={replay}
+        disabled={disabled}
+        onReplay={onReplay}
+        onStopReplay={onStopReplay}
+        onCopy={onCopy}
+        onTruncateRequest={onTruncateRequest}
+      />
+      <BilingualMessage
+        layout="paragraph"
+        segments={message.segments || []}
+        streaming={Boolean(message.streaming)}
+        fallbackJa={message.content}
+        fallbackZh={message.translation}
+        translationScope={message.translationScope}
+        speakingId={speakingId}
+        arriving={sentences}
+      />
+      {sheets.map((sheet) => (sheet.kind === 'sources' ? (
+        <SourcesNote key={sheet.id} sheet={sheet} />
+      ) : (
+        <SheetSlip
+          key={sheet.id}
+          sheet={sheet}
+          pinned={pinnedSheetId === sheet.id}
+          canPin={canPin}
+          arriving={freshSheets.has(sheet.id)}
+          onPin={onPin}
+        />
+      )))}
+      {replay?.messageId === message.id && (
+        <div className="ws2-replay-bar" data-testid="replay-status-bar" role="status">
+          {replay.phase === 'loading' ? (
+            <span>正在准备语音…</span>
+          ) : (
+            <>
+              <span className="ws2-replay-tag">{replay.source === 'original' ? '原声' : '补合成'}</span>
+              <span>正在重播</span>
+            </>
+          )}
+          <button type="button" onClick={onStopReplay}>停止</button>
+        </div>
+      )}
+      {!message.streaming && message.memoryRefs ? (
+        <ReferencedMarks messageId={message.id} refs={message.memoryRefs} onOpen={onOpenMemory} />
+      ) : null}
+      {act && (
+        <div className="ws2-thinking" aria-busy={activityBusy}>
+          <ActStatus act={act} worldline={worldline} testId="activity-operation-label" />
+        </div>
+      )}
+      {voicing && (
+        <div className="ws2-voicing">正在合成语音…</div>
+      )}
+      {canStopVoice && (
+        <div className="ws2-actions is-latest" role="group" aria-label="Current response controls">
+          <button type="button" onClick={onStopVoice}>停止本句</button>
+        </div>
+      )}
+    </article>
+  );
+}
+
+export function QueuedTurnNotice({ taskId, text, onWithdraw }: { taskId: string; text: string | undefined; onWithdraw: () => void }) {
+  const previewId = text ? `queued-${taskId}` : undefined;
+  return (
+    <div className="ws2-turn-notice">
+      {text && <p id={previewId} className="ws2-queued-message">{text}</p>}
+      <div className="ws2-replay-bar">
+        <span role="status">她在等另一段回复结束。</span>
+        <button type="button" aria-describedby={previewId} onClick={onWithdraw}>撤回排队</button>
+      </div>
+    </div>
+  );
+}
