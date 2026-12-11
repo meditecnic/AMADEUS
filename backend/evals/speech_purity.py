@@ -42,7 +42,7 @@ _APPROX_PREFIXES = frozenset("約前後大小高低")
 # 漂移 vs ドリフト, 写字 vs 書き物, 正文 vs 本文, 方案 vs 案, 操作員 vs 作業者).
 SINO_JAPANESE_FALSE_FRIENDS = frozenset({
     "交接", "答弁", "漂移", "写字", "正文", "方案", "操作員",
-    "階段", "放心", "便宜", "勉強", "汽車", "大家", "小心", "地道", "手紙", "愛人", "丈夫",
+    "階段", "放心", "便宜", "勉強", "汽車", "大家", "小心", "地道", "手紙", "愛人", "丈夫", "半夜",
 })
 
 # Chinese-only compounds whose glyphs all fit inside CP932 (so CP932 / OpenCC

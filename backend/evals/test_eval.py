@@ -914,6 +914,7 @@ class SpeechPurityAndSurgicalRepair(unittest.IsolatedAsyncioTestCase):
             ("私ならまず方案甲に賭けます。", "方案甲：复现稳妥"),
             ("今のあんたの数据は偏っているわ。", "偏った主張"),
             ("次の階段へ進む前に確認しましょう。", "下一阶段"),
+            ("半夜に起きて麺を茹でたんですか。", "半夜饿醒"),
         )
         for speech, source in dirty_cases:
             with self.subTest(speech=speech):
@@ -1158,8 +1159,9 @@ class SpeechPurityAndSurgicalRepair(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls4[2][1]["content"], "引き継ぎと計算コストについて教えて。")
         self.assertAlmostEqual(r_clean["cost_cny"], 0.0038)
 
-        # Router uses low thinking for contextual translation; pure chat streams directly (disabled), sheet turns use high.
-        self.assertEqual(r_chat["routed_meta"]["router_thinking"], "low")
+        # Router uses disabled thinking (+ pre-translation terms slot) and pure chat streams directly (disabled);
+        # sheet turns use high thinking.
+        self.assertEqual(r_chat["routed_meta"]["router_thinking"], "disabled")
         self.assertEqual(r_chat["routed_meta"]["speech_thinking"], "disabled")
         self.assertEqual(r_board["routed_meta"]["speech_thinking"], "high")
 
