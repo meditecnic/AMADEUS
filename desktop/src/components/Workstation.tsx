@@ -29,7 +29,6 @@ import {
 } from './SettingsModal';
 import { HistorySidebar, type ConversationSummary } from './HistorySidebar';
 import { TtsDebugPanel } from './TtsDebugPanel';
-import AvatarViewer from './AvatarViewer';
 import * as assetPackMod from '../assetPack';
 import { useAudioPlayer, audioPlayer } from '../hooks/useAudioPlayer';
 import { audioService } from '../services/AudioService';
@@ -62,14 +61,13 @@ import { RestoreNotice, useRestoreFailure } from '../workstation/RestoreNotice';
 import { NoticeSlot } from '../workstation/NoticeSlot';
 import { createErrorText, openErrorText, runtimeErrorText, sessionErrorText } from '../workstation/errorCopy';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
-import { PresenceIndicator, PRESENCE_LABELS } from '../workstation/PresenceIndicator';
+import { StageColumn, type StagePreview } from '../workstation/StageColumn';
 import { ACT_WORDS, ActStatus, actOf, knownAct } from '../workstation/ActGlyph';
 import { ErrorText } from '../workstation/logParts';
 import { SendKey } from '../workstation/SendKey';
 import { Engram, GearDial, OpenSwitch, PencilRing } from '../workstation/TitleStrip';
 import { Stamp } from '../workstation/Stamp';
 import { conversationNo, conversationNumbers } from '../workstation/numbering';
-import { VoiceScope } from '../workstation/VoiceScope';
 import { OverlayRootContext, Tip, TipProvider } from '../workstation/Tip';
 import { SelectionCopyMenu, TextFieldMenu } from '../workstation/menus';
 import {
@@ -2788,7 +2786,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     : sessionRejected ? '未连接 · 会话被拒绝'
     : status === 'CONNECTING' || sessionPending ? '连接中…' : '未连接';
   const presence = isThinking ? 'thinking' : isPlaying ? 'speaking' : isSynthesizing ? 'voicing' : online ? 'listening' : sessionConnecting || reconnecting ? 'connecting' : 'offline';
-  const presenceLabel = PRESENCE_LABELS[presence];
   /** The sheet's own reading of the link: down (nothing is coming back) stamps the sheet and stops its clock. */
   const linkState = online ? 'up'
     : sessionConnecting || reconnecting ? 'connecting'
@@ -2796,6 +2793,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
     : awaitingWorldline || sessionPending ? 'connecting'
     : 'down';
   const lastAssistantId = [...visibleMessages].reverse().find((msg) => msg.role === 'assistant' && !msg.systemError)?.id;
+  const stagePreview = (): StagePreview => {
+    const latest = visibleMessages.find((msg) => msg.id === lastAssistantId);
+    const text = latest
+      ? ((latest.segments || []).map((segment) => segment.zh).join('') || latest.translation || latest.content)
+      : '';
+    return { text, thinking: isThinking, voicing: isPlaying || isSynthesizing };
+  };
   // An old conversation whose connection was removed keeps its history but must be re-pointed by the user.
   const providerGone = Boolean(activeConversation) && providers.length > 0 && (!activeProvider || activeProvider.enabled === false);
   const activeConversationTurns = activeConversationId ? conversationTurns?.[activeConversationId] : undefined;
@@ -3686,133 +3690,23 @@ export const Workstation: React.FC<WorkstationProps> = ({
         />
       </section>
 
-      <section className={`ws2-stage presence-${presence}`} inert={isMemoryOpen || undefined}>
-        <div className="ws2-seam" aria-hidden="true" />
-        {/* The link is down: the sheet's clock has stopped, and the sheet says so in red. */}
-        {linkState === 'down' && (
-          <Stamp className="ws2-link-stamp" sub="OFFLINE" tilt={-8}>未连接</Stamp>
-        )}
-        {/* Amadeus window: a dot-matrix field behind her that stirs while she thinks and pulses while she speaks. */}
-        <div className="ws2-matrix" aria-hidden="true" />
-        {/* Light from the screen side. On the lit edge (upper right) the figure's own colour is lifted toward the light
-            over a soft band — hair strands and cloth folds keep their grain, dark line work stays dark — with a narrower
-            glint on its brightest strands; cool on SG, warm on β. A soft shade sits on the far edge. No outline. */}
-        <svg className="ws2-rim-defs" width="0" height="0" aria-hidden="true" focusable="false">
-          <defs>
-            <filter id="ws2-rim-sg" x="-4%" y="-2%" width="108%" height="104%" colorInterpolationFilters="sRGB">
-              <feColorMatrix in="SourceGraphic" type="matrix" values=".965 0 0 0 0  0 .97 0 0 .004  0 0 .99 0 .014  0 0 0 1 0" result="tone" />
-              <feOffset in="SourceAlpha" dx="10" dy="0" result="farShift" />
-              <feComposite in="SourceAlpha" in2="farShift" operator="out" result="farEdge" />
-              <feGaussianBlur in="farEdge" stdDeviation="6" result="farSoft" />
-              <feComposite in="farSoft" in2="SourceAlpha" operator="in" result="farMask" />
-              <feFlood floodColor="rgb(16,20,34)" floodOpacity=".42" />
-              <feComposite in2="farMask" operator="in" result="shade" />
-              <feBlend in="shade" in2="tone" mode="multiply" result="toned" />
-              <feOffset in="SourceAlpha" dx="-16" dy="9" result="litShift" />
-              <feComposite in="SourceAlpha" in2="litShift" operator="out" result="litEdge" />
-              <feGaussianBlur in="litEdge" stdDeviation="9" result="litSoft" />
-              <feComposite in="litSoft" in2="SourceAlpha" operator="in" result="litMask" />
-              <feColorMatrix in="SourceGraphic" type="matrix" values=".858 0 0 0 .039  0 .99 0 0 .045  0 0 1.1 0 .05  0 0 0 0 1" result="bounce" />
-              <feComposite in="bounce" in2="litMask" operator="in" result="wash" />
-              <feBlend in="wash" in2="toned" mode="screen" result="washed" />
-              <feOffset in="SourceAlpha" dx="-3" dy="1.8" result="glintShift" />
-              <feComposite in="SourceAlpha" in2="glintShift" operator="out" result="glintEdge" />
-              <feGaussianBlur in="glintEdge" stdDeviation="1.4" result="glintSoft" />
-              <feComposite in="glintSoft" in2="SourceAlpha" operator="in" result="glintMask" />
-              <feColorMatrix in="SourceGraphic" type="matrix" values=".166 .558 .056 0 0  .191 .644 .065 0 0  .213 .715 .072 0 0  0 0 0 0 1" result="luma" />
-              <feComponentTransfer in="luma" result="sheen">
-                <feFuncR type="gamma" amplitude="1.3" exponent="1.8" />
-                <feFuncG type="gamma" amplitude="1.3" exponent="1.8" />
-                <feFuncB type="gamma" amplitude="1.3" exponent="1.8" />
-              </feComponentTransfer>
-              <feComposite in="sheen" in2="glintMask" operator="in" result="glintRaw" />
-              <feComponentTransfer in="glintRaw" result="glint"><feFuncA type="linear" slope=".8" /></feComponentTransfer>
-              <feBlend in="glint" in2="washed" mode="screen" />
-            </filter>
-            <filter id="ws2-rim-beta" x="-4%" y="-2%" width="108%" height="104%" colorInterpolationFilters="sRGB">
-              <feColorMatrix in="SourceGraphic" type="matrix" values=".99 0 0 0 .012  0 .965 0 0 .004  0 0 .93 0 0  0 0 0 1 0" result="tone" />
-              <feOffset in="SourceAlpha" dx="10" dy="0" result="farShift" />
-              <feComposite in="SourceAlpha" in2="farShift" operator="out" result="farEdge" />
-              <feGaussianBlur in="farEdge" stdDeviation="6" result="farSoft" />
-              <feComposite in="farSoft" in2="SourceAlpha" operator="in" result="farMask" />
-              <feFlood floodColor="rgb(34,20,12)" floodOpacity=".46" />
-              <feComposite in2="farMask" operator="in" result="shade" />
-              <feBlend in="shade" in2="tone" mode="multiply" result="toned" />
-              <feOffset in="SourceAlpha" dx="-16" dy="9" result="litShift" />
-              <feComposite in="SourceAlpha" in2="litShift" operator="out" result="litEdge" />
-              <feGaussianBlur in="litEdge" stdDeviation="9" result="litSoft" />
-              <feComposite in="litSoft" in2="SourceAlpha" operator="in" result="litMask" />
-              <feColorMatrix in="SourceGraphic" type="matrix" values="1.1 0 0 0 .05  0 .924 0 0 .042  0 0 .704 0 .032  0 0 0 0 1" result="bounce" />
-              <feComposite in="bounce" in2="litMask" operator="in" result="wash" />
-              <feBlend in="wash" in2="toned" mode="screen" result="washed" />
-              <feOffset in="SourceAlpha" dx="-3" dy="1.8" result="glintShift" />
-              <feComposite in="SourceAlpha" in2="glintShift" operator="out" result="glintEdge" />
-              <feGaussianBlur in="glintEdge" stdDeviation="1.4" result="glintSoft" />
-              <feComposite in="glintSoft" in2="SourceAlpha" operator="in" result="glintMask" />
-              <feColorMatrix in="SourceGraphic" type="matrix" values=".213 .715 .072 0 0  .179 .601 .061 0 0  .136 .458 .046 0 0  0 0 0 0 1" result="luma" />
-              <feComponentTransfer in="luma" result="sheen">
-                <feFuncR type="gamma" amplitude="1.3" exponent="1.8" />
-                <feFuncG type="gamma" amplitude="1.3" exponent="1.8" />
-                <feFuncB type="gamma" amplitude="1.3" exponent="1.8" />
-              </feComponentTransfer>
-              <feComposite in="sheen" in2="glintMask" operator="in" result="glintRaw" />
-              <feComponentTransfer in="glintRaw" result="glint"><feFuncA type="linear" slope=".8" /></feComponentTransfer>
-              <feBlend in="glint" in2="washed" mode="screen" />
-            </filter>
-          </defs>
-        </svg>
-
-        <AvatarViewer
-          variant="stage"
-          emotion={emotion}
-          isSpeaking={isPlaying}
-          glitchState={glitchState}
-        />
-        {/* The sheet's title block, in the frame's lower-right corner as on a drawing: whom the figure is of, how she
-            is now, and her voice. */}
-        <div className="ws2-plate" data-presence={presence}>
-          <div className="ws2-plate-name" aria-hidden="true"><span lang="ja">牧瀬紅莉栖</span><i>Amadeus</i></div>
-          <div className="ws2-plate-row">
-            <span className="ws2-plate-key" aria-hidden="true">STATE</span>
-            <PresenceIndicator state={presence} />
-          </div>
-          <div className="ws2-plate-row is-voice">
-            <span className="ws2-plate-key" aria-hidden="true">VOICE</span>
-            <VoiceScope
-              volume={voiceVolume}
-              muted={voiceMuted}
-              speaking={isPlaying}
-              onVolume={handleVoiceVolumeChange}
-              onToggleMute={() => setVoiceMuted((m) => !m)}
-              onStop={() => { audioService.playSFX('ui', sfxVolume); handleStopVoice(); }}
-            />
-          </div>
-          {!packInstalled && (
-            <button
-              type="button"
-              className="ws2-plate-pack"
-              onClick={() => openMenu('character')}
-            >
-              装素材包
-            </button>
-          )}
-        </div>
-        {isSettingsOpen && (() => {
-          const latest = visibleMessages.find((msg) => msg.id === lastAssistantId);
-          const zh = latest
-            ? ((latest.segments || []).map((segment) => segment.zh).join('') || latest.translation || latest.content)
-            : '';
-          return (
-            <div className="ws2-stage-preview">
-              <div className="head"><span className="who">KURISU</span><span className="state"><i aria-hidden="true" />{presenceLabel}</span></div>
-              <p>{isThinking ? '……' : zh || '……'}</p>
-              {(isPlaying || isSynthesizing) && (
-                <button type="button" onClick={handleStopVoice}>■ 停止本句</button>
-              )}
-            </div>
-          );
-        })()}
-      </section>
+      <StageColumn
+        presence={presence}
+        inert={isMemoryOpen}
+        offline={linkState === 'down'}
+        emotion={emotion}
+        speaking={isPlaying}
+        glitchState={glitchState}
+        voiceVolume={voiceVolume}
+        voiceMuted={voiceMuted}
+        onVoiceVolume={handleVoiceVolumeChange}
+        onToggleMute={() => setVoiceMuted((m) => !m)}
+        onScopeStop={() => { audioService.playSFX('ui', sfxVolume); handleStopVoice(); }}
+        packInstalled={packInstalled}
+        onInstallPack={() => openMenu('character')}
+        preview={isSettingsOpen ? stagePreview() : null}
+        onStopLine={handleStopVoice}
+      />
 
       {/* [511] A sheet out in its own window (U 12-09: non-modal, floating over the conversation; the stage stays clear). */}
       {desk.sheet && !isSettingsOpen && !isMemoryOpen && (
