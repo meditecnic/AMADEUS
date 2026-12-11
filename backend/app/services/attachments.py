@@ -189,11 +189,8 @@ async def sweep_pending_deletions(worldline: str) -> int:
 
 
 async def sweep_orphans(worldline: str, *, now: datetime | None = None) -> int:
-    """Erase drafts never sent once a day old, finish renames a crash cut short, and drop day-old `.part` files.
-
-    A file with a real name is never removed here: after a restore, files of later messages have no row
-    in the restored store, and rolling the restore back must find them again.
-    """
+    """Erase day-old unsent drafts and `.part` files, finish cut-short renames; never touch a named file,
+    which may belong to a message a restore rollback brings back."""
     now = now or datetime.now(timezone.utc)
     cutoff = now - DRAFT_TTL
     db = await get_db(worldline, "history")

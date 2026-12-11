@@ -1613,7 +1613,6 @@ MODEL_USAGE_V18_COLUMNS = {
 }
 
 
-# v17 counted every Tavily or Firecrawl search in one daily figure without saying which served it.
 V17_SEARCH_CREDITS_PER_CALL = {"tavily": 1, "firecrawl": 2}
 
 

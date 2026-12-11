@@ -475,8 +475,8 @@ def backup_before_upgrade() -> None:
         if version is None or version < target:
             needs_upgrade = True
     if needs_upgrade:
-        upgrade_backup_id = _upgrade_backup_id() if _reusable(_upgrade_backup_id()) else None
-        if upgrade_backup_id is None:
+        upgrade_backup_id = _upgrade_backup_id()
+        if not _reusable(upgrade_backup_id):
             upgrade_backup_id = create_backup("pre-upgrade")["id"]
             atomic_json(_root() / UPGRADE_JOURNAL, {"id": upgrade_backup_id, "schema_version": db.SCHEMA_VERSION})
 
