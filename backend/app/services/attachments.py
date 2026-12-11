@@ -34,14 +34,22 @@ def _absolute(relative: str) -> Path:
     return path
 
 
-def _write(path: Path, data: bytes) -> None:
+def _part(path: Path) -> Path:
+    return path.with_name(path.name + ".part")
+
+
+def _write_part(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".part")
-    with temporary.open("wb") as handle:
+    with _part(path).open("wb") as handle:
         handle.write(data)
         handle.flush()
         os.fsync(handle.fileno())
-    os.replace(temporary, path)
+
+
+def _settle(path: Path) -> None:
+    """Give a written file its real name once its row is committed."""
+    if _part(path).exists():
+        os.replace(_part(path), path)
 
 
 def _available(row) -> bool:
@@ -67,15 +75,17 @@ def describe(row) -> dict:
 async def store(worldline: str, session_id: str, conversation_id: str, *, kind: str, name: str, mime: str,
                 data: bytes, pages: int | None = None, chars: int | None = None,
                 thumbnail: bytes | None = None) -> dict:
-    """Write the file first, then its row: a crash in between leaves a file that the orphan sweep removes."""
+    """Write `.part` files, commit the row, then rename: a file with a real name always has a row behind it."""
     if mime not in EXTENSIONS:
         raise ValueError("unsupported attachment type")
     attachment_id = uuid.uuid4().hex
     file_path = f"{_folder(worldline)}/{attachment_id}{EXTENSIONS[mime]}"
     thumbnail_path = f"{_folder(worldline)}/{attachment_id}.thumb.webp" if thumbnail is not None else None
-    await asyncio.to_thread(_write, _absolute(file_path), data)
+    written = [(_absolute(file_path), data)]
     if thumbnail_path:
-        await asyncio.to_thread(_write, _absolute(thumbnail_path), thumbnail)
+        written.append((_absolute(thumbnail_path), thumbnail))
+    for path, content in written:
+        await asyncio.to_thread(_write_part, path, content)
     db = await get_db(worldline, "history")
     try:
         await db.execute(
@@ -88,6 +98,8 @@ async def store(worldline: str, session_id: str, conversation_id: str, *, kind: 
         row = await (await db.execute("SELECT * FROM attachments WHERE id=?", (attachment_id,))).fetchone()
     finally:
         await db.close()
+    for path, _ in written:
+        await asyncio.to_thread(_settle, path)
     return describe(row)
 
 
@@ -177,7 +189,11 @@ async def sweep_pending_deletions(worldline: str) -> int:
 
 
 async def sweep_orphans(worldline: str, *, now: datetime | None = None) -> int:
-    """Erase drafts never sent and files no row knows, once they are older than a day."""
+    """Erase drafts never sent once a day old, finish renames a crash cut short, and drop day-old `.part` files.
+
+    A file with a real name is never removed here: after a restore, files of later messages have no row
+    in the restored store, and rolling the restore back must find them again.
+    """
     now = now or datetime.now(timezone.utc)
     cutoff = now - DRAFT_TTL
     db = await get_db(worldline, "history")
@@ -189,19 +205,19 @@ async def sweep_orphans(worldline: str, *, now: datetime | None = None) -> int:
         await db.commit()
         known = {row[0] for row in await (await db.execute(
             "SELECT file_path FROM attachments UNION SELECT thumbnail_path FROM attachments "
-            "WHERE thumbnail_path IS NOT NULL UNION SELECT path FROM pending_file_deletions"
+            "WHERE thumbnail_path IS NOT NULL"
         )).fetchall()}
     finally:
         await db.close()
     folder = _folder(worldline)
     directory = get_data_root() / folder
     strays = 0
-    for path in directory.iterdir() if directory.is_dir() else []:
-        relative = f"{folder}/{path.name}"
-        if relative in known or not path.is_file():
-            continue
-        if datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) < cutoff and await asyncio.to_thread(
-            _unlink, relative
+    for path in directory.glob("*.part") if directory.is_dir() else []:
+        final = f"{folder}/{path.name.removesuffix('.part')}"
+        if final in known:
+            await asyncio.to_thread(_settle, _absolute(final))
+        elif datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) < cutoff and await asyncio.to_thread(
+            _unlink, f"{folder}/{path.name}"
         ):
             strays += 1
     return strays + await sweep_pending_deletions(worldline)

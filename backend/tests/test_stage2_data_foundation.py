@@ -9,13 +9,15 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import httpx
 import pytest
 from test_memory_v11_api import _create_conversation
 from test_secure_erasure import _erase, _files_holding, _marker, _running_app, _save
 
 from app import db
+from tests.contract_validator import validate_http_response
 from app.services import attachments, backups
-from app.services.search import SEARCH_POOL_INFO, SearchService
+from app.services.search import SEARCH_POOL_INFO, SearchService, search_service
 
 STORES = ("control.sqlite3", "worldlines/sg/history.sqlite3", "worldlines/sg/memory.sqlite3",
           "worldlines/beta/history.sqlite3", "worldlines/beta/memory.sqlite3")
@@ -73,26 +75,68 @@ def test_a_file_that_could_not_go_is_removed_at_the_next_start(tmp_path, monkeyp
         assert _tombstones(tmp_path) == []
 
 
-def test_unsent_drafts_and_unknown_files_go_after_a_day(tmp_path, monkeypatch):
+def test_unsent_drafts_and_cut_short_writes_go_after_a_day_and_named_files_stay(tmp_path, monkeypatch):
     owner = "attach-drafts"
     with _running_app(tmp_path, monkeypatch) as client:
         conversation = _create_conversation(client, owner, "title")
         message = _save(owner, conversation, "sent with a picture")
         sent = _attach(owner, conversation, _marker(), message)
         draft = _attach(owner, conversation, _marker(), None)
-        stray = tmp_path / "attachments/sg/left-by-a-crash.png"
-        stray.write_bytes(b"stray")
+        cut_short = tmp_path / "attachments/sg/left-by-a-crash.png.part"
+        cut_short.write_bytes(b"half written")
+        unknown = tmp_path / "attachments/sg/named-by-a-later-store.png"
+        unknown.write_bytes(b"a later message's picture")
 
         asyncio.run(attachments.sweep_orphans("steins_gate"))
-        assert stray.exists()
+        assert cut_short.exists()
         assert asyncio.run(attachments.for_messages("steins_gate", conversation)) == {message: [sent]}
 
         old = time.time() - 2 * 86400
-        os.utime(stray, (old, old))
+        for path in (cut_short, unknown):
+            os.utime(path, (old, old))
         later = datetime.now(timezone.utc) + timedelta(days=2)
         asyncio.run(attachments.sweep_orphans("steins_gate", now=later))
-        assert not stray.exists()
+        assert not cut_short.exists()
+        assert unknown.exists()
         assert not any(draft["id"] in path.name for path in (tmp_path / "attachments/sg").iterdir())
+        assert asyncio.run(attachments.for_messages("steins_gate", conversation)) == {message: [sent]}
+
+
+def test_a_rename_cut_short_after_the_row_was_saved_is_finished_at_the_next_start(tmp_path, monkeypatch):
+    owner = "attach-rename"
+    with _running_app(tmp_path, monkeypatch) as client:
+        conversation = _create_conversation(client, owner, "title")
+        message = _save(owner, conversation, "sent")
+        with monkeypatch.context() as crash:
+            crash.setattr(attachments.os, "replace", lambda *_: None)
+            sent = _attach(owner, conversation, _marker(), message)
+        assert not asyncio.run(attachments.for_messages("steins_gate", conversation))[message][0]["available"]
+
+    with _running_app(tmp_path, monkeypatch):
+        settled = {**sent, "available": True, "thumbnail": True}
+        assert asyncio.run(attachments.for_messages("steins_gate", conversation)) == {message: [settled]}
+        assert not list((tmp_path / "attachments/sg").glob("*.part"))
+
+
+def test_rolling_a_restore_back_finds_the_attachments_sent_after_that_backup(tmp_path, monkeypatch):
+    owner, marker = "attach-rollback", _marker()
+    with _running_app(tmp_path, monkeypatch) as client:
+        conversation = _create_conversation(client, owner, "title")
+        _save(owner, conversation, "said before the weekly backup")
+        weekly = backups.create_backup("weekly")["id"]
+        message = _save(owner, conversation, "sent the next day")
+        sent = _attach(owner, conversation, marker, message)
+        old = time.time() - 3 * 86400
+        for path in (tmp_path / "attachments/sg").iterdir():
+            os.utime(path, (old, old))
+        assert client.post(f"/api/data/backups/{weekly}/restore").status_code == 200
+
+    with _running_app(tmp_path, monkeypatch) as client:
+        assert len(_files_holding(tmp_path, marker)) == 2
+        rollback = next(b["id"] for b in client.get("/api/data/backups").json() if b["reason"] == "pre-restore")
+        assert client.post(f"/api/data/backups/{rollback}/restore").status_code == 200
+
+    with _running_app(tmp_path, monkeypatch):
         assert asyncio.run(attachments.for_messages("steins_gate", conversation)) == {message: [sent]}
 
 
@@ -123,6 +167,7 @@ def test_a_file_missing_after_a_restore_reads_as_unavailable(tmp_path, monkeypat
 
 def _as_v17(root: Path) -> None:
     """Turn freshly made stores back into what a v0.1 install left on disk."""
+    (root / f".migration-v{db.SCHEMA_VERSION}.complete").unlink(missing_ok=True)
     for relative in STORES:
         with closing(sqlite3.connect(root / relative)) as conn:
             conn.execute("UPDATE schema_meta SET value='17' WHERE key='schema_version'")
@@ -146,8 +191,13 @@ def _as_v17(root: Path) -> None:
                     [("2026-11-01T00:00:00+00:00", "chat", "chat"),
                      ("2026-11-01T00:01:00+00:00", "background", "memory")],
                 )
-                conn.execute("INSERT INTO search_usage(day_utc,tavily_credits) VALUES('2026-11-01',7)")
+                conn.executemany("INSERT INTO search_usage(day_utc,tavily_credits) VALUES(?,?)",
+                                 [("2026-11-01", 7), (f"{_this_month()}-01", 3), (f"{_this_month()}-02", 2)])
             conn.commit()
+
+
+def _this_month() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m")
 
 
 def _versions(root: Path) -> set[str]:
@@ -175,10 +225,70 @@ def test_a_v17_install_upgrades_every_store_once_and_keeps_its_data(tmp_path, mo
             usage = client.get("/api/data/usage", params={"range": "all", "tz": 0}).json()
             assert {(g["purpose"], g["billing_tier"], g["calls"]) for g in usage["groups"]} == {
                 ("chat", "unknown", 1), ("background", "unknown", 1)}
+            pool = client.get("/api/search/settings").json()["providers"]
+            assert pool["tavily"]["search"]["used_local"] == pool["tavily"]["fetch"]["used_local"] == 5
+            assert pool["firecrawl"]["search"]["used_local"] == 10
 
     assert [b["reason"] for b in backups.list_backups()] == ["pre-upgrade"]
     with closing(sqlite3.connect(tmp_path / "control.sqlite3")) as conn:
-        assert conn.execute("SELECT tavily_credits FROM search_usage").fetchone() == (7,)
+        assert conn.execute("SELECT SUM(tavily_credits) FROM search_usage").fetchone() == (12,)
+
+
+def _interrupt_upgrade_after_steins_gate(monkeypatch) -> None:
+    """Stop the upgrade the way a killed process does: SG stores done, β not started."""
+    migrate = db._initialize_sync
+
+    def killed_at_beta(path, schema, kind, worldline="steins_gate"):
+        if worldline == "beta":
+            raise SystemExit("killed")
+        return migrate(path, schema, kind, worldline)
+
+    with monkeypatch.context() as killed:
+        killed.setattr(db, "_initialize_sync", killed_at_beta)
+        with pytest.raises(SystemExit):
+            db._run_migration_locked()
+    db.reset_initialization_cache()
+
+
+def test_an_interrupted_upgrade_keeps_and_reuses_its_first_backup(tmp_path, monkeypatch):
+    owner = "upgrade-interrupted"
+    with _running_app(tmp_path, monkeypatch) as client:
+        conversation = _create_conversation(client, owner, "title")
+        _save(owner, conversation, "said before the upgrade")
+    _as_v17(tmp_path)
+
+    for _ in range(4):
+        _interrupt_upgrade_after_steins_gate(monkeypatch)
+        assert _versions(tmp_path) == {"17", str(db.SCHEMA_VERSION)}
+    first, = [b for b in backups.list_backups() if b["reason"] == "pre-upgrade"]
+    manifest = backups.load_manifest(first["id"])
+    assert {item["schema_version"] for item in manifest["files"] if item["path"] in STORES} == {17}
+
+    with _running_app(tmp_path, monkeypatch) as client:
+        assert _versions(tmp_path) == {str(db.SCHEMA_VERSION)}
+        assert [b["id"] for b in backups.list_backups() if b["reason"] == "pre-upgrade"] == [first["id"]]
+        cleared = client.post("/api/data/backups/clear-automatic").json()
+        assert first["id"] not in [kept["id"] for kept in cleared["kept"]]
+
+
+def test_clearing_automatic_backups_reports_what_it_could_not_remove(tmp_path, monkeypatch):
+    with _running_app(tmp_path, monkeypatch) as client:
+        weekly = [backups.create_backup("weekly")["id"] for _ in range(3)]
+        manual = backups.create_backup("manual")["id"]
+        remove = backups.shutil.rmtree
+
+        def held(path, *args, **kwargs):
+            if Path(path).name == weekly[1]:
+                raise PermissionError("held open by another program")
+            return remove(path, *args, **kwargs)
+
+        monkeypatch.setattr(backups.shutil, "rmtree", held)
+        response = client.post("/api/data/backups/clear-automatic")
+        assert response.status_code == 200
+        validate_http_response("POST", "/api/data/backups/clear-automatic", 200, response.json(),
+                               content_type=response.headers["content-type"])
+        assert response.json() == {"cleared": 2, "kept": [{"id": manual, "reason": "manual"}],
+                                   "failed": [{"id": weekly[1], "reason": "in_use"}]}
 
 
 @pytest.fixture
@@ -189,21 +299,118 @@ def ledger(tmp_path, monkeypatch):
         yield service
 
 
-def test_each_service_counts_its_own_allowance_and_stops_at_it(ledger, monkeypatch):
-    monkeypatch.setitem(SEARCH_POOL_INFO["firecrawl"]["search"], "quota", 4)
-    results = [asyncio.run(ledger._consume_search_credit("firecrawl")) for _ in range(3)]
-    assert results == [(True, None), (True, None), (False, "firecrawl_allowance_used")]
-    assert asyncio.run(ledger._consume_search_credit("tavily")) == (True, None)
+def test_tavily_and_firecrawl_spend_one_allowance_on_search_and_fetch(ledger, monkeypatch):
+    monkeypatch.setitem(SEARCH_POOL_INFO["firecrawl"]["search"], "quota", 5)
+    monkeypatch.setitem(SEARCH_POOL_INFO["firecrawl"]["fetch"], "quota", 5)
+    assert asyncio.run(ledger._consume_search_credit("firecrawl")) == (True, None)
+    assert asyncio.run(ledger._consume_search_credit("firecrawl", "fetch")) == (True, None)
+    assert asyncio.run(ledger._consume_search_credit("firecrawl", "fetch")) == (True, None)
+    assert asyncio.run(ledger._consume_search_credit("firecrawl")) == (False, "firecrawl_allowance_used")
+    assert asyncio.run(ledger._consume_search_credit("firecrawl", "fetch")) == (True, None)
+    assert asyncio.run(ledger._consume_search_credit("firecrawl", "fetch")) == (False, "firecrawl_allowance_used")
 
-    snapshot = asyncio.run(ledger.snapshot())
-    assert snapshot["providers"]["firecrawl"]["search"]["used_local"] == 4
-    assert snapshot["providers"]["tavily"]["search"]["used_local"] == 1
-    assert snapshot["providers"]["firecrawl"]["fetch"]["used_local"] == 0
-    assert snapshot["providers"]["tavily"]["search"]["resets_at"] > datetime.now(timezone.utc).isoformat()
+    firecrawl = asyncio.run(ledger.snapshot())["providers"]["firecrawl"]
+    assert firecrawl["shared_allowance"] is True
+    assert firecrawl["search"]["used_local"] == firecrawl["fetch"]["used_local"] == 5
+    assert asyncio.run(ledger.snapshot())["providers"]["tavily"]["search"]["resets_at"] > datetime.now(
+        timezone.utc).isoformat()
 
 
-def test_a_service_that_says_it_is_spent_is_passed_over_until_it_renews(ledger):
-    asyncio.run(ledger._mark_exhausted("tavily"))
-    assert asyncio.run(ledger._consume_search_credit("tavily")) == (False, "tavily_exhausted")
-    tavily = asyncio.run(ledger.snapshot())["providers"]["tavily"]["search"]
-    assert tavily["exhausted_until"] == tavily["resets_at"]
+def test_a_spent_answer_stops_both_uses_of_a_shared_allowance_only(ledger):
+    for provider in ("tavily", "firecrawl"):
+        asyncio.run(ledger._mark_exhausted(provider))
+        assert asyncio.run(ledger._consume_search_credit(provider)) == (False, f"{provider}_exhausted")
+        assert asyncio.run(ledger._consume_search_credit(provider, "fetch")) == (False, f"{provider}_exhausted")
+        state = asyncio.run(ledger.snapshot())["providers"][provider]
+        assert state["search"]["exhausted_until"] == state["fetch"]["exhausted_until"] == state["search"]["resets_at"]
+
+    asyncio.run(ledger._mark_exhausted("tinyfish"))
+    assert asyncio.run(ledger._consume_search_credit("tinyfish")) == (False, "tinyfish_exhausted")
+    assert asyncio.run(ledger._consume_search_credit("tinyfish", "fetch")) == (True, None)
+
+
+def _search_via(monkeypatch, statuses: dict[str, list[int]]) -> list[tuple[str, str]]:
+    """Answer each service with the next status in its list; record which key reached it."""
+    reached: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        reached.append((host, request.headers["Authorization"].removeprefix("Bearer ")))
+        status = statuses[host].pop(0) if statuses[host] else 200
+        if host == "api.tavily.com":
+            return httpx.Response(status, json={"answer": "found it"})
+        return httpx.Response(status, json={"data": {"web": [{"title": "t", "url": "https://example.org", "description": "d"}]}})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **k: original(*a, **{**k, "transport": httpx.MockTransport(handler)}))
+    monkeypatch.setattr(search_service, "minute_limit", 100)
+    for name in ("TAVILY_API_KEY", "FIRECRAWL_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    return reached
+
+
+def _run_search(query: str):
+    async def run():
+        search_service.credentials_changed()
+        try:
+            return await search_service.search(query)
+        finally:
+            await search_service.close()
+    return asyncio.run(run())
+
+
+@pytest.mark.parametrize("status", [402, 432, 433])
+def test_a_key_from_another_account_is_tried_after_the_old_one_was_spent(tmp_path, monkeypatch, status):
+    reached = _search_via(monkeypatch, {"api.tavily.com": [status]})
+    with _running_app(tmp_path, monkeypatch) as client:
+        client.put("/api/search/credential", json={"provider": "tavily", "api_key": "tvly-old-account"})
+        assert _run_search("first question").source == "none"
+        spent = client.get("/api/search/settings").json()["providers"]["tavily"]
+        assert spent["search"]["exhausted_until"] and spent["fetch"]["exhausted_until"]
+        assert _run_search("second question").source == "none"
+        assert reached == [("api.tavily.com", "tvly-old-account")]
+
+        client.put("/api/search/credential", json={"provider": "tavily", "api_key": "tvly-new-account"})
+        assert client.get("/api/search/settings").json()["providers"]["tavily"]["search"]["exhausted_until"] is None
+        assert _run_search("third question").source == "tavily"
+        assert reached[-1] == ("api.tavily.com", "tvly-new-account")
+        used = client.get("/api/search/settings").json()["providers"]["tavily"]["search"]["used_local"]
+        assert used == 2
+
+        client.put("/api/search/credential", json={"provider": "tavily", "api_key": "tvly-old-account"})
+        assert _run_search("fourth question").source == "none"
+        assert len(reached) == 2
+
+
+def test_restoring_a_backup_does_not_give_back_spent_searches(tmp_path, monkeypatch):
+    _search_via(monkeypatch, {"api.tavily.com": [200, 402]})
+    with _running_app(tmp_path, monkeypatch) as client:
+        client.put("/api/search/credential", json={"provider": "tavily", "api_key": "tvly-key"})
+        before = backups.create_backup("weekly")["id"]
+        assert _run_search("spent after the backup").source == "tavily"
+        assert _run_search("and then refused").source == "none"
+        spent = client.get("/api/search/settings").json()["providers"]["tavily"]["search"]
+        assert client.post(f"/api/data/backups/{before}/restore").status_code == 200
+
+    with _running_app(tmp_path, monkeypatch) as client:
+        restored = client.get("/api/search/settings").json()["providers"]["tavily"]["search"]
+        assert restored["used_local"] == spent["used_local"] == 2
+        assert restored["exhausted_until"] == spent["exhausted_until"] is not None
+
+
+def test_free_pool_usage_is_counted_but_never_priced(tmp_path, monkeypatch):
+    with _running_app(tmp_path, monkeypatch) as client:
+        with closing(sqlite3.connect(tmp_path / "control.sqlite3")) as conn:
+            conn.executemany(
+                "INSERT INTO model_usage(time_utc,category,source,provider_id,model_id,input_tokens,output_tokens,"
+                "cached_tokens,reported,purpose,billing_tier) VALUES(?,'chat','search','deepseek','deepseek-flash',"
+                "1000,500,0,1,'search',?)",
+                [(datetime.now(timezone.utc).isoformat(), tier) for tier in ("free_pool", "free_pool", "paid")],
+            )
+            conn.commit()
+        usage = client.get("/api/data/usage", params={"range": "all", "tz": 0}).json()
+        free, paid = sorted(usage["groups"], key=lambda group: group["billing_tier"])
+        assert (free["billing_tier"], free["calls"], free["estimated_cost"], free["unestimated_calls"]) == (
+            "free_pool", 2, None, 0)
+        assert paid["billing_tier"] == "paid" and paid["estimated_cost"] > 0
+        assert usage["totals_by_currency"] == {paid["pricing"]["currency"]: paid["estimated_cost"]}

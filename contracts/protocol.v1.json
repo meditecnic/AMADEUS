@@ -3800,7 +3800,7 @@
             "content_type": "application/json",
             "schema": {
               "type": "object",
-              "required": ["cleared", "kept"],
+              "required": ["cleared", "kept", "failed"],
               "properties": {
                 "cleared": { "type": "integer", "minimum": 0 },
                 "kept": {
@@ -3810,7 +3810,19 @@
                     "required": ["id", "reason"],
                     "properties": {
                       "id": { "type": "string", "minLength": 1 },
-                      "reason": { "type": "string", "enum": ["pending_restore", "manual"] }
+                      "reason": { "type": "string", "enum": ["pending_restore", "pending_upgrade", "manual"] }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "failed": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["id", "reason"],
+                    "properties": {
+                      "id": { "type": "string", "minLength": 1 },
+                      "reason": { "type": "string", "enum": ["in_use"] }
                     },
                     "additionalProperties": false
                   }

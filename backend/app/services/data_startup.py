@@ -76,6 +76,7 @@ async def initialize() -> tuple[bool, bool]:
             _state["status"] = "corrupt"
         _state["detail"] = detail
         return False, had_databases
+    await asyncio.to_thread(backups.upgrade_finished)
     _available = True
     return True, had_databases
 

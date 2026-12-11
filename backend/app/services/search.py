@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
@@ -125,6 +126,11 @@ def _period(period: str, moment: datetime) -> tuple[str, str]:
     start = moment.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     following = (start + timedelta(days=32)).replace(day=1)
     return start.strftime("%Y-%m"), following.isoformat()
+
+
+def _bucket(provider: str, capability: str) -> str:
+    """The ledger row an allowance is counted in: one row for both uses where the service shares them."""
+    return "shared" if SEARCH_POOL_INFO[provider]["shared_allowance"] else capability
 
 
 def normalize_search_provider(value: str | None) -> SearchProviderId:
@@ -312,17 +318,28 @@ class SearchService:
                     if allowance is None:
                         continue
                     period_key, resets_at = _period(allowance["period"], now)
-                    row = await (await db.execute(
-                        "SELECT units, exhausted_until FROM search_ledger "
-                        "WHERE provider_id=? AND capability=? AND period_key=?",
-                        (pool_id, capability, period_key),
-                    )).fetchone()
-                    allowance["used_local"] = int(row[0]) if row else 0
-                    allowance["resets_at"] = resets_at
-                    allowance["exhausted_until"] = row[1] if row and row[1] and row[1] > now.isoformat() else None
+                    used, exhausted_until = await self._ledger(db, pool_id, capability, period_key, now)
+                    allowance.update(used_local=used, resets_at=resets_at, exhausted_until=exhausted_until)
         finally:
             await db.close()
         return snapshot
+
+    def _key_tag(self, provider: str) -> str:
+        """Which key the service judged: a short digest, never the key itself."""
+        return hashlib.sha256(self.configured_key(provider).encode()).hexdigest()[:16]
+
+    async def _ledger(self, db, provider: str, capability: str, period_key: str,
+                      moment: datetime) -> tuple[int, str | None]:
+        """Units used this period, and until when the service refuses the key configured now."""
+        row = await (await db.execute(
+            "SELECT units, exhausted_until, exhausted_key FROM search_ledger "
+            "WHERE provider_id=? AND capability=? AND period_key=?",
+            (provider, _bucket(provider, capability), period_key),
+        )).fetchone()
+        if row is None:
+            return 0, None
+        spent = row[1] and row[1] > moment.isoformat() and row[2] == self._key_tag(provider)
+        return int(row[0]), row[1] if spent else None
 
     async def start(self) -> None:
         if self._client is None or self._client.is_closed:
@@ -417,13 +434,8 @@ class SearchService:
             period_key, _ = _period(allowance["period"], moment)
             db = await get_db("steins_gate", "control")
             try:
-                row = await (await db.execute(
-                    "SELECT units, exhausted_until FROM search_ledger "
-                    "WHERE provider_id=? AND capability=? AND period_key=?",
-                    (provider, capability, period_key),
-                )).fetchone()
-                used = int(row[0]) if row else 0
-                if row and row[1] and row[1] > moment.isoformat():
+                used, exhausted_until = await self._ledger(db, provider, capability, period_key, moment)
+                if exhausted_until:
                     return False, f"{provider}_exhausted"
                 cost = allowance["cost_per_call"]
                 if allowance["quota"] is not None and used + cost > allowance["quota"]:
@@ -432,7 +444,7 @@ class SearchService:
                     """INSERT INTO search_ledger(provider_id,capability,period_key,units,calls) VALUES(?,?,?,?,1)
                        ON CONFLICT(provider_id,capability,period_key)
                        DO UPDATE SET units=units+excluded.units, calls=calls+1""",
-                    (provider, capability, period_key, cost),
+                    (provider, _bucket(provider, capability), period_key, cost),
                 )
                 await db.commit()
             finally:
@@ -441,15 +453,17 @@ class SearchService:
             return True, None
 
     async def _mark_exhausted(self, provider: str, capability: str = "search") -> None:
-        """The service said the allowance is gone: pass it over until the period renews."""
+        """The service said this key's allowance is gone: pass it over until the period renews or the key changes."""
         allowance = SEARCH_POOL_INFO[provider][capability]
         period_key, resets_at = _period(allowance["period"], datetime.now(timezone.utc))
         db = await get_db("steins_gate", "control")
         try:
             await db.execute(
-                """INSERT INTO search_ledger(provider_id,capability,period_key,exhausted_until) VALUES(?,?,?,?)
-                   ON CONFLICT(provider_id,capability,period_key) DO UPDATE SET exhausted_until=excluded.exhausted_until""",
-                (provider, capability, period_key, resets_at),
+                """INSERT INTO search_ledger(provider_id,capability,period_key,exhausted_until,exhausted_key)
+                   VALUES(?,?,?,?,?)
+                   ON CONFLICT(provider_id,capability,period_key)
+                   DO UPDATE SET exhausted_until=excluded.exhausted_until, exhausted_key=excluded.exhausted_key""",
+                (provider, _bucket(provider, capability), period_key, resets_at, self._key_tag(provider)),
             )
             await db.commit()
         finally:

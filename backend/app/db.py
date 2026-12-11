@@ -705,6 +705,17 @@ CREATE INDEX IF NOT EXISTS idx_model_usage_conversation ON model_usage(conversat
 """
 
 
+CONTROL_SEARCH_LEDGER = """CREATE TABLE IF NOT EXISTS search_ledger (
+    provider_id TEXT NOT NULL,
+    capability TEXT NOT NULL CHECK(capability IN ('search','fetch','shared')),
+    period_key TEXT NOT NULL,
+    units INTEGER NOT NULL DEFAULT 0,
+    calls INTEGER NOT NULL DEFAULT 0,
+    exhausted_until TEXT,
+    exhausted_key TEXT,
+    PRIMARY KEY(provider_id, capability, period_key)
+)"""
+
 CONTROL_SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS session_worldlines (
@@ -724,15 +735,6 @@ CREATE TABLE IF NOT EXISTS search_usage (
     day_utc TEXT PRIMARY KEY,
     tavily_credits INTEGER NOT NULL DEFAULT 0
 );
-CREATE TABLE IF NOT EXISTS search_ledger (
-    provider_id TEXT NOT NULL,
-    capability TEXT NOT NULL CHECK(capability IN ('search','fetch')),
-    period_key TEXT NOT NULL,
-    units INTEGER NOT NULL DEFAULT 0,
-    calls INTEGER NOT NULL DEFAULT 0,
-    exhausted_until TEXT,
-    PRIMARY KEY(provider_id, capability, period_key)
-);
 CREATE TABLE IF NOT EXISTS provider_configurations (
     provider_id TEXT PRIMARY KEY,
     base_url TEXT NOT NULL,
@@ -745,7 +747,7 @@ CREATE TABLE IF NOT EXISTS provider_configurations (
     created_at_utc TEXT NOT NULL DEFAULT '',
     updated_at_utc TEXT NOT NULL
 );
-""" + SHARED_USER_FACTS_DDL + MODEL_USAGE_DDL + """
+""" + CONTROL_SEARCH_LEDGER + ";\n" + SHARED_USER_FACTS_DDL + MODEL_USAGE_DDL + """
 CREATE TABLE IF NOT EXISTS provider_settings (
     provider_id TEXT PRIMARY KEY,
     visible_models TEXT NOT NULL DEFAULT '[]'
@@ -1611,6 +1613,30 @@ MODEL_USAGE_V18_COLUMNS = {
 }
 
 
+# v17 counted every Tavily or Firecrawl search in one daily figure without saying which served it.
+V17_SEARCH_CREDITS_PER_CALL = {"tavily": 1, "firecrawl": 2}
+
+
+def _carry_v17_search_usage(connection: sqlite3.Connection) -> None:
+    """Charge this month's v17 searches to each service in full, since the old count cannot tell them apart."""
+    if not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='search_usage'").fetchone():
+        return
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    calls = connection.execute(
+        "SELECT COALESCE(SUM(tavily_credits), 0) FROM search_usage WHERE day_utc LIKE ?", (month + "-%",)
+    ).fetchone()[0]
+    if not calls:
+        return
+    connection.execute(CONTROL_SEARCH_LEDGER)
+    for provider, cost in V17_SEARCH_CREDITS_PER_CALL.items():
+        connection.execute(
+            """INSERT INTO search_ledger(provider_id,capability,period_key,units,calls) VALUES(?,'shared',?,?,?)
+               ON CONFLICT(provider_id,capability,period_key)
+               DO UPDATE SET units=MAX(units,excluded.units), calls=MAX(calls,excluded.calls)""",
+            (provider, month, calls * cost, calls),
+        )
+
+
 def _migrate_v17_to_v18(connection: sqlite3.Connection, kind: DatabaseKind) -> None:
     connection.execute("BEGIN IMMEDIATE")
     try:
@@ -1624,6 +1650,8 @@ def _migrate_v17_to_v18(connection: sqlite3.Connection, kind: DatabaseKind) -> N
                     added = added or column == "purpose"
             if added:
                 connection.execute("UPDATE model_usage SET purpose=category")
+        if kind == "control":
+            _carry_v17_search_usage(connection)
         connection.execute("UPDATE schema_meta SET value='18' WHERE key='schema_version'")
         connection.commit()
     except BaseException:
