@@ -916,6 +916,35 @@ describe('dev-mock 29-scenario contract validation against contracts/protocol.v1
     mock.dispose();
   });
 
+  it('answers an old client that switches by active_provider and reads provider/configured per key', () => {
+    const mock = createMockRuntime();
+    const call = (method: string, pathAndQuery: string, body: Frame = {}) => {
+      const [pathOnly] = pathAndQuery.split('?');
+      if (Object.keys(body).length) validateHttpRequest(CONTRACT, method, pathOnly, body);
+      const wire = wireSerialize(mock.rest(new URL(pathAndQuery, BASE_URL), method, body));
+      validateHttpResponse(CONTRACT, method, pathOnly, wire.status, wire.body, { contentType: wire.contentType, headers: wire.headers });
+      return wire;
+    };
+    expect(call('GET', '/api/search/settings').body).toMatchObject({ active_provider: 'tavily', provider: 'tavily', fallback: null });
+    expect(call('PUT', '/api/search/credential', { provider: 'tavily', api_key: 'tvly-1' }).body)
+      .toMatchObject({ provider: 'tavily', configured: true });
+    expect(call('PUT', '/api/search/credential', { provider: 'firecrawl', api_key: 'fc-1' }).body)
+      .toMatchObject({ provider: 'firecrawl', configured: true, active_provider: 'tavily' });
+    const switched = call('PATCH', '/api/search/settings', { active_provider: 'firecrawl' }).body as { order: string[] };
+    expect(switched).toMatchObject({ active_provider: 'firecrawl', provider: 'firecrawl' });
+    expect(switched.order.indexOf('firecrawl')).toBeLessThan(switched.order.indexOf('tavily'));
+    expect(call('PATCH', '/api/search/settings', {
+      order: ['tavily', 'firecrawl', 'tinyfish', 'exa', 'gemini_native'], active_provider: 'firecrawl',
+    }).status).toBe(422);
+    expect(call('DELETE', '/api/search/credential?provider=firecrawl').body)
+      .toMatchObject({ provider: 'firecrawl', configured: false, active_provider: 'tavily' });
+    const capabilities = call('GET', '/api/capabilities?provider_id=deepseek&model=deepseek-chat').body as {
+      capabilities: { web_search: { sends_to: string[] } };
+    };
+    expect(capabilities.capabilities.web_search.sends_to).toEqual(['tavily']);
+    mock.dispose();
+  });
+
   it('enforces real-backend semantics for memory job retry and idempotent repeated memory deletions', () => {
     const scopeQ = 'session_id=mem-behav&worldline=steins_gate&identity_mode=self';
     const store = createMemoryStore({

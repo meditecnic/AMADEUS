@@ -127,6 +127,9 @@ def validate_schema(
                 f"{path}: numeric value {value!r} > maximum {resolved['maximum']!r}"
             )
 
+    if isinstance(value, list) and "minItems" in resolved and len(value) < resolved["minItems"]:
+        raise ContractViolationError(f"{path}: array length {len(value)} < minItems {resolved['minItems']}")
+
     if isinstance(value, list) and "items" in resolved:
         item_schema = resolved["items"]
         for index, item in enumerate(value):

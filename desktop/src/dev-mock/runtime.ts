@@ -2,7 +2,10 @@ import { mockMemoryForTurn } from './chatMemory';
 import { createAssetPackStore, handleAssetPack, type AssetPackRequestMeta } from './assetPackMock';
 import { handleAttachments, type MockAttachment } from './attachments';
 import { createDataStore, dataUnavailable, handleData, type Reply } from './data';
-import { capabilityManifest, fixedTime, model, searchSettings, voiceInputSettings, type SearchPoolId } from './fixtures';
+import {
+  capabilityManifest, firstOpen, fixedTime, isOpen, model, promote, searchSettings, voiceInputSettings,
+  type OpenSearchId, type SearchPoolId,
+} from './fixtures';
 import { createMemoryStore, handleMemory } from './memory';
 import { createProviderStore, handleProviders, modelsFor } from './providers';
 import { scenarios, selectScenario, type Scenario } from './scenarios';
@@ -223,11 +226,15 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     if (path === '/api/search/settings') {
       const search = state(name, client).search;
       if (method === 'PATCH') {
+        const active = body.active_provider as OpenSearchId | undefined;
         if (Array.isArray(body.order)) {
           const order = body.order as SearchPoolId[];
           if ([...order].sort().join() !== [...searchSettings.order].sort().join()) return fail(422, 'invalid_order');
+          if (active && active !== firstOpen(order)) return fail(422, 'invalid_order');
           search.order = order;
+          search.active_provider = search.provider = firstOpen(order);
         }
+        if (active) promote(search, active);
         if (typeof body.enabled === 'boolean') search.enabled = body.enabled;
         for (const toggle of ['keyless_fallback', 'deepseek_search_fallback', 'model_native_paid_fallback'] as const) {
           if (typeof body[toggle] === 'boolean') search[toggle].enabled = body[toggle] as boolean;
@@ -240,10 +247,16 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       const search = state(name, client).search;
       const raw = method === 'PUT' ? body.provider : url.searchParams.get('provider');
       const provider = (['tinyfish', 'exa', 'tavily', 'firecrawl'] as const).find((id) => id === raw) ?? 'tavily';
-      if (method === 'DELETE') search.providers[provider].configured = false;
-      else if (typeof body.api_key === 'string' && body.api_key.trim()) search.providers[provider].configured = true;
+      if (method === 'DELETE') {
+        search.providers[provider].configured = false;
+        const next = search.order.find((id) => isOpen(id) && search.providers[id].configured);
+        if (search.active_provider === provider && next) promote(search, next as OpenSearchId);
+      } else if (typeof body.api_key === 'string' && body.api_key.trim()) {
+        search.providers[provider].configured = true;
+        if (isOpen(provider) && !search.providers[search.active_provider].configured) promote(search, provider);
+      }
       search.configured = Object.values(search.providers).some((row) => row.id !== 'gemini_native' && row.configured);
-      return ok(structuredClone(search));
+      return ok({ ...structuredClone(search), provider, configured: search.providers[provider].configured });
     }
     if (path === '/api/capabilities' && method === 'GET') {
       const providerId = url.searchParams.get('provider_id') ?? '';
@@ -815,6 +828,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         }
       } else if (frame.type === 'chat.send' && typeof frame.content === 'string' && frame.content.trim()) {
         const trimmed = frame.content.trim();
+        if (typeof frame.conversation_id === 'string' && frame.conversation_id !== conversationId) {
+          emit({ type: 'error', code: 'conversation_mismatch', recoverable: true, message: '这条消息属于另一个会话，没有发出。' });
+          return;
+        }
         if (scenario.chatError && (!scenario.chatErrorTrigger || trimmed.includes(scenario.chatErrorTrigger))) {
           emit({ type: 'error', message: scenario.chatError, recoverable: true });
           return;

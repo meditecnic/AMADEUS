@@ -121,7 +121,7 @@ export function UsagePanel({
           </thead>
           <tbody>
             {report.groups.map((group) => (
-              <tr key={`${group.provider_id}/${group.model_id}/${group.purpose}`}>
+              <tr key={`${group.provider_id}/${group.model_id}/${group.purpose}/${group.billing_tier}`}>
                 <th scope="row"><b>{group.model_id}</b><small>{providerName(group.provider_id)}{PURPOSE[group.purpose] ? ` · ${PURPOSE[group.purpose]}` : ''}</small></th>
                 <td>{group.calls}</td>
                 <td>{count(group.input_tokens)}</td>
