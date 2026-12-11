@@ -1,6 +1,6 @@
 # Windows 冻结后端与安装包
 
-构建目标为 Windows x64、官方 CPython 3.14.10、PyInstaller onedir。默认生成
+构建目标为 Windows x64、官方 CPython 3.14.11、PyInstaller onedir。默认生成
 `desktop/src-tauri/resources/backend/amadeus-backend.exe`，供 Tauri resources 使用。
 所有命令从仓库根执行。构建目录应放在空间充足的磁盘上，产物不提交。
 
@@ -41,7 +41,7 @@ $vcRedist = 'X:/BuildTools/VC/Redist/MSVC/14.51.36231/x64'
 ```
 
 `--python` 只用于建立专用 venv，默认是调用脚本的 Python。
-`--venv` 默认为 `WORK_DIR/venv-3.14.10`，必须位于工作目录内；不使用系统 site-packages。
+`--venv` 默认为 `WORK_DIR/venv-3.14.11`，必须位于工作目录内；不使用系统 site-packages。
 `--output` 可覆盖默认输出目录，目标必须不存在，且不能与工作目录互相包含。
 `--prepare-only` 只准备依赖，便于提前下载。`--clean` 清除 PyInstaller 分析缓存。
 venv、pip 缓存、临时目录、
@@ -138,7 +138,7 @@ $env:AMADEUS_LOCAL_API_TOKEN = 'self-check-only'
 新建的临时目录，清除 Python、HF 缓存、真实凭据和 sidecar 配置的继承影响。
 
 ```powershell
-& "$buildWork/venv-3.14.10/Scripts/python.exe" packaging/windows/smoke_frozen.py --exe desktop/src-tauri/resources/backend/amadeus-backend.exe --work-dir 'X:/build-artifacts/backend-smoke'
+& "$buildWork/venv-3.14.11/Scripts/python.exe" packaging/windows/smoke_frozen.py --exe desktop/src-tauri/resources/backend/amadeus-backend.exe --work-dir 'X:/build-artifacts/backend-smoke'
 ```
 
 验收自带 loopback 假 OpenAI 兼容服务，禁用 TTS，从后端 READY 行读取系统分配的端口；
@@ -194,7 +194,7 @@ TOC 的来源路径；`bundle-inventory.json` 保存版本、体积、最大文�
 
 先安装 VS 2026 Build Tools 的「使用 C++ 的桌面开发」工作负载。构建器通过
 `vswhere` 要求唯一的完整 VS 2026 实例，选择其最高版本的 Redist，核对文件版本
-至少为 14.51。`--vc-redist` 必须指向这个 x64 目录。Node、Rust 和 官方 CPython 3.14.10 x64
+至少为 14.51。`--vc-redist` 必须指向这个 x64 目录。Node、Rust 和 官方 CPython 3.14.11 x64
 需已可用；工具版本随产物保存。
 
 ```powershell
@@ -252,7 +252,7 @@ libquadmath 未在二进制中找到符号或字符串，LGPL 原文作为预防
 缺失或多余文件均拒绝；直接核对构建许可目录可调用 `verify(root, license_dir)`：
 
 ```powershell
-& 'X:/build-artifacts/installer/backend-build/venv-3.14.10/Scripts/python.exe' packaging/windows/license_bundle.py --verify 'X:/安装 测试'
+& 'X:/build-artifacts/installer/backend-build/venv-3.14.11/Scripts/python.exe' packaging/windows/license_bundle.py --verify 'X:/安装 测试'
 ```
 
 eSpeak NG、piper-phonemize 的归档地址和预期 SHA-256 从 sherpa v1.13.8 的固定 CMake
