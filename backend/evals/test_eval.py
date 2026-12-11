@@ -847,6 +847,7 @@ class SpeechPurityAndSurgicalRepair(unittest.IsolatedAsyncioTestCase):
             ("一番高い単件と安い単件の差は八十五元よ。", "最贵和最便宜的单件"),
             ("私ならまず方案甲に賭けます。", "方案甲：复现稳妥"),
             ("今のあんたの数据は偏っているわ。", "偏った主張"),
+            ("次の階段へ進む前に確認しましょう。", "下一阶段"),
         )
         for speech, source in dirty_cases:
             with self.subTest(speech=speech):
@@ -867,6 +868,7 @@ class SpeechPurityAndSurgicalRepair(unittest.IsolatedAsyncioTestCase):
             "確認事項。そこだけ決めましょう。",
             "丸一日寝て過ごすと体内時計が戻りにくくなります。",
             "未検証の前処理の工程を先に潰すのが筋です。",
+            "暗い階段をゆっくり降りてください。",
         )
         for speech in clean_cases:
             with self.subTest(speech=speech):
@@ -1120,6 +1122,21 @@ class SpeechPurityAndSurgicalRepair(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(res["speech_repair"]["applied"])
         self.assertIn("恥ずかしいことじゃありませんよ。", res["speech"])
         self.assertIn("昇降支架も付きます。", res["speech"])
+
+        # Bare-verb plain sentence must also reject polite flip during repair.
+        bare_plain = "[EMO:neutral] まずこの数据を見る。"
+        bare_flip = json.dumps({"rewrites": [{"index": 0, "text": "まずこのデータを見ます。"}]}, ensure_ascii=False)
+        seq_bare = iter((Completion(bare_plain, 40.0, 0.003), Completion(bare_flip, 20.0, 0.001)))
+
+        async def complete_bare(_m, _l, _v, **_kw):
+            return next(seq_bare)
+
+        res_bare = await evaluate(
+            {"user": "看数据", "material": "", "kind": "chat", "rubric": "r"},
+            "single", "p", complete_bare, identity="okabe",
+        )
+        self.assertFalse(res_bare["speech_repair"]["applied"])
+        self.assertEqual(res_bare["speech"], "まずこの数据を見る。")
 
         # 3. External holdout cases file + --cases combine cleanly and 16-case AB exports 4x16 mixed packs.
         with tempfile.TemporaryDirectory() as temp:

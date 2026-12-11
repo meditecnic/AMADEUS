@@ -40,7 +40,10 @@ _APPROX_PREFIXES = frozenset("約前後大小高低")
 # with a different or archaic Japanese meaning, so copying them from Chinese
 # input sounds unnatural in spoken Japanese (e.g. 交接 vs 引き継ぎ, 答弁 vs 発表,
 # 漂移 vs ドリフト, 写字 vs 書き物, 正文 vs 本文, 方案 vs 案, 操作員 vs 作業者).
-SINO_JAPANESE_FALSE_FRIENDS = frozenset({"交接", "答弁", "漂移", "写字", "正文", "方案", "操作員"})
+SINO_JAPANESE_FALSE_FRIENDS = frozenset({
+    "交接", "答弁", "漂移", "写字", "正文", "方案", "操作員",
+    "階段", "放心", "便宜", "勉強", "汽車", "大家", "小心", "地道", "手紙", "愛人", "丈夫",
+})
 
 # Chinese-only compounds whose glyphs all fit inside CP932 (so CP932 / OpenCC
 # char checks miss them) and that never occur naturally in spoken Japanese even
