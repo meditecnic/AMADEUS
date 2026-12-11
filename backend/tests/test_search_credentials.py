@@ -248,6 +248,6 @@ async def test_keyless_search_does_not_consume_tavily_credit(tmp_path, monkeypat
     finally:
         await service.close()
 
-    assert health["local_daily_used"] == 0
+    assert health["local_used"]["tavily"] == 0
     assert response.source == "none"
     assert response.failure_code == "unavailable"

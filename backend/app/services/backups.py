@@ -289,6 +289,29 @@ def delete_backup(backup_id: str) -> dict:
         return {"status": "success"}
 
 
+def clear_automatic_backups() -> dict:
+    """Delete every automatic backup except one a restore or rollback still needs; manual ones stay."""
+    with _lock:
+        request_path = _root() / "restore-request.json"
+        protected: set[str] = set()
+        if request_path.exists():
+            request = json.loads(request_path.read_text(encoding="utf-8"))
+            protected = {value for value in (request.get("id"), request.get("rollback_id")) if isinstance(value, str)}
+        base = _root() / "backups"
+        cleared, kept = 0, []
+        for directory in sorted(base.iterdir(), reverse=True) if base.exists() else []:
+            if not ID_PATTERN.fullmatch(directory.name) or not directory.is_dir() or directory.is_symlink():
+                continue
+            if directory.name in protected:
+                kept.append({"id": directory.name, "reason": "pending_restore"})
+            elif directory.name.endswith("-manual"):
+                kept.append({"id": directory.name, "reason": "manual"})
+            else:
+                shutil.rmtree(directory)
+                cleared += 1
+        return {"cleared": cleared, "kept": kept}
+
+
 def _restore_files(manifest: dict, source: Path) -> None:
     for item in manifest["files"]:
         relative = item["path"]

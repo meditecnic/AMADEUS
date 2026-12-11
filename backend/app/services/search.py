@@ -9,7 +9,7 @@ import re
 import time
 from collections import deque
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 import httpx
@@ -108,6 +108,19 @@ class SearchEvidenceError(RuntimeError):
         super().__init__(_SEARCH_FAILURE_MESSAGES[self.code])
 
 
+_ALLOWANCE_SPENT = {402, 432, 433}
+
+
+def _period(period: str, moment: datetime) -> tuple[str, str]:
+    """The ledger key of the period holding `moment`, and when the next one starts (UTC)."""
+    if period == "day":
+        start = moment.replace(hour=0, minute=0, second=0, microsecond=0)
+        return start.date().isoformat(), (start + timedelta(days=1)).isoformat()
+    start = moment.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    following = (start + timedelta(days=32)).replace(day=1)
+    return start.strftime("%Y-%m"), following.isoformat()
+
+
 def normalize_search_provider(value: str | None) -> SearchProviderId:
     candidate = (value or "").strip().lower()
     if candidate in SEARCH_PROVIDERS:
@@ -159,7 +172,6 @@ class SearchResponse:
 class SearchService:
     def __init__(self):
         self.minute_limit = 3
-        self.daily_limit = 50
         self._calls: deque[float] = deque()
         self._cache: dict[str, tuple[float, SearchResponse]] = {}
         self._lock = asyncio.Lock()
@@ -263,6 +275,30 @@ class SearchService:
             "configured": self.any_paid_provider_configured(),
         }
 
+    async def snapshot(self) -> dict[str, Any]:
+        """The settings with each service's allowance as counted on this machine this period."""
+        snapshot = self.settings_snapshot()
+        now = datetime.now(timezone.utc)
+        db = await get_db("steins_gate", "control")
+        try:
+            for pool_id, state in snapshot["providers"].items():
+                for capability in ("search", "fetch"):
+                    allowance = state[capability]
+                    if allowance is None:
+                        continue
+                    period_key, resets_at = _period(allowance["period"], now)
+                    row = await (await db.execute(
+                        "SELECT units, exhausted_until FROM search_ledger "
+                        "WHERE provider_id=? AND capability=? AND period_key=?",
+                        (pool_id, capability, period_key),
+                    )).fetchone()
+                    allowance["used_local"] = int(row[0]) if row else 0
+                    allowance["resets_at"] = resets_at
+                    allowance["exhausted_until"] = row[1] if row and row[1] and row[1] > now.isoformat() else None
+        finally:
+            await db.close()
+        return snapshot
+
     async def start(self) -> None:
         if self._client is None or self._client.is_closed:
             self._client = httpx.AsyncClient(timeout=20.0, follow_redirects=True)
@@ -307,7 +343,7 @@ class SearchService:
             if not api_key:
                 last_reason = f"{provider}_key_missing"
                 continue
-            allowed, reason = await self._consume_search_credit()
+            allowed, reason = await self._consume_search_credit(provider)
             if not allowed:
                 last_reason = reason or "rate_limited"
                 continue
@@ -328,6 +364,8 @@ class SearchService:
             except Exception as exc:
                 # Broad on purpose: HTTP/JSON/response-shape errors of any type
                 # fail closed to the next provider or a degraded response.
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in _ALLOWANCE_SPENT:
+                    await self._mark_exhausted(provider)
                 last_reason = f"{provider}_error:{type(exc).__name__}"
 
         # No DuckDuckGo (or other free HTML) degradation path — fail closed.
@@ -341,36 +379,56 @@ class SearchService:
         self._cache[key] = (time.monotonic() + 120, response)
         return response
 
-    async def _consume_search_credit(self) -> tuple[bool, str | None]:
-        """Shared local rate limit for all paid search providers."""
+    async def _consume_search_credit(self, provider: str, capability: str = "search") -> tuple[bool, str | None]:
+        """Local rate limit, then the service's own free allowance for this period, counted per service."""
         async with self._lock:
             now = time.monotonic()
             while self._calls and now - self._calls[0] >= 60:
                 self._calls.popleft()
             if len(self._calls) >= self.minute_limit:
                 return False, "minute_limit"
-            day = datetime.now(timezone.utc).date().isoformat()
+            allowance = SEARCH_POOL_INFO[provider][capability]
+            moment = datetime.now(timezone.utc)
+            period_key, _ = _period(allowance["period"], moment)
             db = await get_db("steins_gate", "control")
             try:
-                row = await (
-                    await db.execute(
-                        "SELECT tavily_credits FROM search_usage WHERE day_utc=?",
-                        (day,),
-                    )
-                ).fetchone()
+                row = await (await db.execute(
+                    "SELECT units, exhausted_until FROM search_ledger "
+                    "WHERE provider_id=? AND capability=? AND period_key=?",
+                    (provider, capability, period_key),
+                )).fetchone()
                 used = int(row[0]) if row else 0
-                if used >= self.daily_limit:
-                    return False, "daily_limit"
+                if row and row[1] and row[1] > moment.isoformat():
+                    return False, f"{provider}_exhausted"
+                cost = allowance["cost_per_call"]
+                if allowance["quota"] is not None and used + cost > allowance["quota"]:
+                    return False, f"{provider}_allowance_used"
                 await db.execute(
-                    "INSERT INTO search_usage(day_utc,tavily_credits) VALUES(?,1) "
-                    "ON CONFLICT(day_utc) DO UPDATE SET tavily_credits=tavily_credits+1",
-                    (day,),
+                    """INSERT INTO search_ledger(provider_id,capability,period_key,units,calls) VALUES(?,?,?,?,1)
+                       ON CONFLICT(provider_id,capability,period_key)
+                       DO UPDATE SET units=units+excluded.units, calls=calls+1""",
+                    (provider, capability, period_key, cost),
                 )
                 await db.commit()
             finally:
                 await db.close()
             self._calls.append(now)
             return True, None
+
+    async def _mark_exhausted(self, provider: str, capability: str = "search") -> None:
+        """The service said the allowance is gone: pass it over until the period renews."""
+        allowance = SEARCH_POOL_INFO[provider][capability]
+        period_key, resets_at = _period(allowance["period"], datetime.now(timezone.utc))
+        db = await get_db("steins_gate", "control")
+        try:
+            await db.execute(
+                """INSERT INTO search_ledger(provider_id,capability,period_key,exhausted_until) VALUES(?,?,?,?)
+                   ON CONFLICT(provider_id,capability,period_key) DO UPDATE SET exhausted_until=excluded.exhausted_until""",
+                (provider, capability, period_key, resets_at),
+            )
+            await db.commit()
+        finally:
+            await db.close()
 
     async def _tavily(self, query: str, api_key: str) -> SearchResponse:
         assert self._client is not None
@@ -443,18 +501,7 @@ class SearchService:
         return "\n\n".join(chunks)
 
     async def health(self) -> dict[str, object]:
-        day = datetime.now(timezone.utc).date().isoformat()
-        db = await get_db("steins_gate", "control")
-        try:
-            row = await (
-                await db.execute(
-                    "SELECT tavily_credits FROM search_usage WHERE day_utc=?",
-                    (day,),
-                )
-            ).fetchone()
-            used = int(row[0]) if row else 0
-        finally:
-            await db.close()
+        snapshot = await self.snapshot()
         active = self.get_active_provider()
         if self.provider_configured(active):
             primary = active
@@ -471,8 +518,9 @@ class SearchService:
             "tavily_configured": self.provider_configured("tavily"),
             "firecrawl_configured": self.provider_configured("firecrawl"),
             "fallback": None,
-            "local_daily_used": used,
-            "local_daily_limit": self.daily_limit,
+            "local_used": {
+                pool_id: state["search"]["used_local"] for pool_id, state in snapshot["providers"].items()
+            },
             "minute_limit": self.minute_limit,
         }
 

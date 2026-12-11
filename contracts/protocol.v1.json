@@ -3775,7 +3775,6 @@
         "method": "POST",
         "path": "/api/data/backups/clear-automatic",
         "frontend_used": true,
-        "availability": "planned",
         "responses": {
           "200": {
             "content_type": "application/json",
@@ -3801,8 +3800,8 @@
             }
           }
         },
-        "error_statuses": [409, 500, 501],
-        "error_codes": ["restore_pending", "not_open"]
+        "error_statuses": [500],
+        "error_codes": ["data_io_failed"]
       },
       "GET /api/voice/input": {
         "method": "GET",

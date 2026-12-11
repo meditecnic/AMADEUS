@@ -63,7 +63,7 @@ def _require_open(provider: str) -> None:
 
 @router.get("/api/search/settings")
 async def search_settings():
-    return search_service.settings_snapshot()
+    return await search_service.snapshot()
 
 
 @router.patch("/api/search/settings")
@@ -78,7 +78,7 @@ async def patch_search_settings(update: SearchSettingsUpdate):
     if update.enabled is not None:
         search_service.set_enabled(update.enabled)
     search_service.credentials_changed()
-    return search_service.settings_snapshot()
+    return await search_service.snapshot()
 
 
 @router.put("/api/search/credential")
@@ -88,7 +88,7 @@ async def save_search_credential(update: SearchCredentialUpdate):
     if secret:
         credential_store.set(SEARCH_CREDENTIAL_BY_PROVIDER[update.provider], secret)
         search_service.credentials_changed()
-    return search_service.settings_snapshot()
+    return await search_service.snapshot()
 
 
 @router.delete("/api/search/credential")
@@ -98,7 +98,7 @@ async def delete_search_credential(
     _require_open(provider)
     credential_store.delete(SEARCH_CREDENTIAL_BY_PROVIDER[provider])
     search_service.credentials_changed()
-    return search_service.settings_snapshot()
+    return await search_service.snapshot()
 
 
 @router.post("/api/worldline/switch")

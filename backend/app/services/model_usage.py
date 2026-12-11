@@ -88,11 +88,11 @@ class Usage:
                 conn.execute(
                     """INSERT INTO model_usage
                     (time_utc,worldline,conversation_id,category,source,provider_id,model_id,
-                     input_tokens,output_tokens,cached_tokens,reported)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                     input_tokens,output_tokens,cached_tokens,reported,purpose)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (self.time, *self.context, self.provider_id, self.model_id,
                      self.input, self.output, self.cached,
-                     int(self.input is not None and self.output is not None)),
+                     int(self.input is not None and self.output is not None), self.context[2]),
                 )
                 conn.commit()
         except Exception:

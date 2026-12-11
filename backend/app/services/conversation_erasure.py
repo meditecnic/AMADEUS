@@ -424,6 +424,9 @@ async def remove_truncated_audio(worldline: str, conversation_id: str, message_i
 async def _finish_erasure(request: dict, worldline: str) -> dict[str, int]:
     counts = await _erase_history(request, worldline)
     await remove_truncated_audio(worldline, request['conversation_id'], json.loads(request['source_message_ids']))
+    from app.services.attachments import sweep_pending_deletions
+
+    await sweep_pending_deletions(worldline)
     db = await get_db(worldline, 'memory')
     try:
         await db.execute("UPDATE conversation_erasure_requests SET state='completed' WHERE request_id=?", (request['request_id'],))

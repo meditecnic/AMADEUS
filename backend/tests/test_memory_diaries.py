@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.db import get_db, init_db
+from app.db import SCHEMA_VERSION, get_db, init_db
 from app.models import save_message, update_message_translation
 from app.routers.system_api import router
 from app.services.conversations import conversation_service
@@ -249,7 +249,7 @@ async def test_topics_keep_user_created_and_user_emptied_topics(memory_api):
 
 
 @pytest.mark.asyncio
-async def test_fresh_install_has_v17_in_all_databases():
+async def test_fresh_install_has_the_current_version_in_all_databases():
     await init_db()
     for worldline, kind in [("steins_gate", "control"), *(
         (wl, db_kind) for wl in ("steins_gate", "beta") for db_kind in ("history", "memory")
@@ -257,7 +257,7 @@ async def test_fresh_install_has_v17_in_all_databases():
         db = await get_db(worldline, kind)
         try:
             row = await (await db.execute("SELECT value FROM schema_meta WHERE key='schema_version'")).fetchone()
-            assert row["value"] == "17"
+            assert row["value"] == str(SCHEMA_VERSION)
         finally:
             await db.close()
 
