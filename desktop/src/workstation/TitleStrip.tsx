@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { gearOutline, pencilLoop } from './drafting';
 
 /*
- * Parts of the header band, the sheet's top margin (styles in workstation.css, "top bar").
+ * Parts of the header band, the sheet's top margin (styles in topbar.css).
  * MEMORY and SYSTEM are one pair of keys: a drawn glyph and a word. MEMORY keeps the approved engram; SYSTEM is the
  * original settings page's gear dial. The key whose page is open is ringed in pencil (PencilRing).
  */

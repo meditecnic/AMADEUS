@@ -1,0 +1,123 @@
+/* ---------- stamps ---------- */
+
+/* A rubber stamp (Stamp.tsx): a word in a double-ruled box, struck at a slant in pencil-red ink, the paper's pits
+   showing through; it lands with a short press. The link being down is stamped on the stage, over the figure. */
+.ws2-stamp {
+  --ink: #d8343b;
+  position: absolute; display: inline-flex; flex-direction: column; align-items: center; gap: 3px; padding: 7px 14px 6px;
+  border: 2px solid var(--ink); outline: 1px solid var(--ink); outline-offset: 2px; color: var(--ink);
+  rotate: var(--tilt, -7deg); opacity: .78; pointer-events: none;
+  -webkit-mask: url('/assets/sheet/tooth.webp') 0 0 / 256px 256px repeat; mask: url('/assets/sheet/tooth.webp') 0 0 / 256px 256px repeat;
+  animation: ws2-stamp-in .26s cubic-bezier(.3, 1.5, .6, 1) both;
+}
+.ws2[data-wl='beta'] .ws2-stamp { --ink: #e3542a; }
+.ws2-stamp-word { font-family: var(--ws-serif-cjk); font-weight: 700; font-size: var(--stamp-word, 26px); line-height: 1; letter-spacing: .3em; margin-right: -.3em; }
+.ws2-stamp-sub { font-family: var(--ws-mono); font-size: 9.5px; line-height: 1; letter-spacing: .4em; margin-right: -.4em; }
+@keyframes ws2-stamp-in { from { opacity: 0; scale: 1.25; } 70% { opacity: .9; scale: .97; } to { opacity: .78; scale: 1; } }
+.ws2-link-stamp { left: 34px; top: 118px; z-index: 2; }
+@media (prefers-reduced-motion: reduce) { .ws2-stamp { animation: none; } }
+/* the meter's tubes cool while the link is down */
+.ws2[data-link='down'] .ws2-meter { filter: saturate(.25) brightness(.6); transition: filter .6s ease; }
+
+/* ---------- toasts ---------- */
+
+/* Notices live in the header band, flush right against the stage: they may cover the session title for a moment,
+ * never the brand, date or dialogue, and stay visible while the system menu blurs the column. */
+.ws2-toasts {
+  position: absolute; top: 8px; z-index: 20; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none;
+  /* The stack keeps 30px of air round its notices for their shadows (it scrolls, so it would clip them). */
+  right: calc(var(--ws-stage) - 6px); padding: 0 30px 26px;
+  /* [405] Never narrower than a sentence: at 1240 wide with the list open the space left of the stage is only ~43px,
+   * so the floor wins and the notice may cover the date for a moment, never the brand or the composer. */
+  max-width: max(min(300px, calc(100vw - 32px)), calc(100vw - var(--ws-side) - var(--ws-stage) - 300px));
+  /* [397] Up to seven channels can stand at once: the stack stops above the composer's band and scrolls past that. */
+  max-height: calc(100vh - 8px - 26px - 240px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+.ws2 .ws2-toasts .audio-error-toast {
+  position: relative; transform: none; margin: 0; pointer-events: auto; display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 10px; max-width: min(520px, 100%); box-sizing: border-box; min-height: 34px;
+  padding: 6px 10px 6px 28px; border-radius: 0; border: 0; background: var(--ws-bg); line-height: 1.5;
+  box-shadow: inset 0 0 0 1px var(--ws-rule), 0 10px 30px color-mix(in srgb, var(--shadow-tone) 35%, transparent);
+  font-family: var(--ws-sans); font-size: 12.5px; letter-spacing: .02em; color: var(--ws-ink);
+  animation: amadeus-toast-in var(--dur-base) var(--ease-enter) both;
+}
+.ws2 .ws2-toasts .audio-error-toast.leaving {
+  pointer-events: none;
+  animation: amadeus-toast-out var(--dur-quick) var(--ease-exit) forwards;
+}
+/* the same cut square the log's notices carry: amber for a warning, red for a failure, grey for a note */
+.ws2 .ws2-toasts .audio-error-toast::before {
+  content: ''; position: absolute; left: 11px; top: 13px; width: 8px; height: 8px; background: var(--ws-warn);
+  clip-path: polygon(3px 0, 100% 0, 100% 100%, 0 100%, 0 3px);
+}
+.ws2 .ws2-toasts .audio-error-toast.info::before { background: var(--ws-ink-3); }
+.ws2 .ws2-toasts .session-error-toast::before { background: var(--ws-bad); }
+.ws2 .ws2-toasts .ws2-toast-body {
+  flex: 1 1 auto; min-width: 0; min-height: 22px;
+  display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 4px;
+}
+.ws2 .ws2-toasts .audio-error-msg { min-width: 0; overflow-wrap: anywhere; }
+.ws2 .ws2-toasts .audio-error-toast button {
+  height: 24px; padding: 0 10px; font-size: 12px; letter-spacing: .08em; color: var(--ws-ink-2);
+  box-shadow: inset 0 0 0 1px var(--ws-line-2);
+  transition: color var(--dur-quick) var(--ease-press), box-shadow var(--dur-quick) var(--ease-press);
+}
+.ws2 .ws2-toasts .audio-error-toast button:hover { color: var(--ws-ink); box-shadow: inset 0 0 0 1px var(--ws-ink-3); }
+.ws2 .ws2-toasts .audio-error-toast button.ws2-toast-dismiss {
+  flex: none; margin-left: auto; white-space: nowrap;
+}
+.ws2 .ws2-toasts .audio-error-toast button.ws2-toast-close {
+  flex: none; width: 22px; height: 22px; padding: 0; margin-left: auto; display: inline-grid; place-items: center;
+  font-size: 15px; line-height: 1; letter-spacing: 0; color: var(--ws-ink-3); box-shadow: none;
+}
+.ws2 .ws2-toasts .audio-error-toast button.ws2-toast-close:hover,
+.ws2 .ws2-toasts .audio-error-toast button.ws2-toast-close:focus-visible {
+  color: var(--ws-ink); box-shadow: inset 0 0 0 1px var(--ws-line-2);
+}
+.ws2-toast-code {
+  font-family: var(--ws-mono); font-size: 10px; letter-spacing: .08em; color: var(--ws-ink-3);
+  min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; word-break: break-word;
+}
+
+/* ==========================================================================
+   System menu — the conversation steps aside, she stays as the status preview
+   ========================================================================== */
+
+.ws2-talk, .ws2-side { transition: opacity .2s ease, filter .2s ease; }
+.ws2.menu-open .ws2-talk, .ws2.menu-open .ws2-side { opacity: .06; filter: blur(6px); pointer-events: none; }
+.ws2 .avatar-stage .avatar-sprite-wrapper { transition: filter .3s ease; }
+.ws2[data-wl='beta'] .avatar-stage .avatar-sprite-wrapper { --ws-portrait-light: url(#ws2-rim-beta); }
+.ws2.menu-open .avatar-stage .avatar-sprite-wrapper { filter: var(--ws-portrait-light) drop-shadow(-18px -10px 0 var(--ws-slab)) brightness(.7) saturate(.85); }
+.ws2-rim-defs { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
+/* the stage preview stands where the title block was */
+.ws2-plate { transition: opacity .2s ease; }
+.ws2.menu-open .ws2-plate { opacity: 0; pointer-events: none; }
+
+/* The system page (its index, rows, controls, the worldline instrument, the stage preview and the embedded
+   forms) is set in system.css. */
+
+
+/* Provider marks: monochrome vendor glyphs in a square nameplate; SG paper-white, β copper. */
+.ws2 .ws2-pmark {
+  flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; box-sizing: border-box;
+  border: 1px solid var(--ws-line-2); color: var(--ws-ink); font-family: var(--ws-mono); font-size: 10px; line-height: 1;
+}
+.ws2[data-wl='beta'] .ws2-pmark { color: var(--ws-accent); border-color: rgba(var(--ws-accent-rgb), .35); }
+.ws2 .ws2-pmark svg { display: block; width: 12px; height: 12px; }
+.ws2 .salieri-select-trigger .ws2-pmark, .ws2 .salieri-select-option .ws2-pmark { width: 18px; height: 18px; margin-right: 8px; }
+.ws2 .salieri-select-option.is-selected .ws2-pmark { color: inherit; border-color: currentColor; }
+.ws2 .ws2-picker-group .ws2-pmark { width: 16px; height: 16px; }
+.ws2 .ws2-picker-group .ws2-pmark svg { width: 10px; height: 10px; }
+.ws2 .ws2-picker-sources button { align-items: center; }
+.ws2 .ws2-picker-sources .needs-key small { font-family: var(--ws-sans); color: var(--ws-bad); }
+.ws2 .ws2-picker-sources .is-locked { opacity: .68; cursor: default; }
+.ws2 .ws2-picker-sources .is-locked small { font-family: var(--ws-sans); color: var(--ws-ink-3); }
+
+
+/* The notice slot above the composer (NoticeSlot.tsx) is styled with the log (log.css). */
+.ws2-empty-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.ws2-empty-action.is-quiet { color: var(--ws-ink-2); box-shadow: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ws2 *:not([data-reduced-fade]), .ws2 *::before, .ws2 *::after { animation: none !important; transition: none !important; }
+  .ws2 .ws2-wlc .fig [pathLength] { stroke-dashoffset: 0; }
+}

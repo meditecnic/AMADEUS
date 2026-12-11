@@ -1,0 +1,39 @@
+import type { SetRuntimeRequest } from './types';
+
+export function runtimeFields(patch: SetRuntimeRequest) {
+  return {
+    worldline: patch.worldline,
+    conversation_id: patch.conversationId,
+    provider_id: patch.providerId,
+    model: patch.model,
+    reasoning_effort: patch.reasoningEffort,
+    read_only: patch.readOnly,
+  };
+}
+
+export function createRequestId(prefix: string): string {
+  const suffix = typeof crypto !== 'undefined' && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `${prefix}-${suffix}`;
+}
+
+export function getOrCreateAmadeusSessionId(): string {
+  let sessionId = '';
+  try {
+    sessionId = localStorage.getItem('amadeus_pc_session_id') || '';
+  } catch (error) {
+    console.warn('LocalStorage access blocked:', error);
+  }
+  if (!sessionId) {
+    sessionId = typeof crypto !== 'undefined' && crypto.randomUUID
+      ? crypto.randomUUID()
+      : Math.random().toString(36).substring(2, 15);
+    try {
+      localStorage.setItem('amadeus_pc_session_id', sessionId);
+    } catch (error) {
+      console.warn('LocalStorage write failed:', error);
+    }
+  }
+  return sessionId;
+}

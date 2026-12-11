@@ -33,46 +33,37 @@ import { TtsDebugPanel } from './TtsDebugPanel';
 import * as assetPackMod from '../assetPack';
 import { useAudioPlayer, audioPlayer } from '../hooks/useAudioPlayer';
 import { audioService } from '../services/AudioService';
-import { BilingualMessage } from './BilingualMessage';
 import { sentenceArrivals, useArrivalMemory } from '../workstation/arrivalMemory';
 import { parseLeadingEmotion, stripHistoryEmotionTags } from '../workstation/emotion';
 import { Atmosphere } from '../workstation/Atmosphere';
-import { DraftWord } from '../workstation/DraftWord';
-import { DIVERGENCE, Nixie, WORLDLINE_NAME, useTunedValue } from '../workstation/Nixie';
-import { MENU_SECTIONS, SoundChannel, SystemMenu, type MenuSection } from '../workstation/SystemMenu';
-import { WorldlinePanel } from '../workstation/WorldlinePanel';
+import { DIVERGENCE, useTunedValue } from '../workstation/Nixie';
+import { WorkstationHeader } from '../workstation/WorkstationHeader';
+import { type MenuSection } from '../workstation/SystemMenu';
+import { WorkstationSystemMenu } from '../workstation/WorkstationSystemMenu';
+import { EmptyNote, ErrorLine, KurisuLine, QueuedTurnNotice, UserLine } from '../workstation/WorkstationTranscript';
 import { useWorldlineLedger } from '../workstation/worldlineLedger';
-import { ConnectionsPanel } from '../workstation/ConnectionsPanel';
 import { adoptShelves, shelved, useModelShelf } from '../workstation/modelShelf';
 import { WorldlineShift } from '../workstation/WorldlineShift';
 import { scheduleShiftPrewarm } from '../workstation/shiftStage';
 import { rememberWorkstationFonts } from '../workstation/fontWarmup';
 import { ShiftTransaction } from '../workstation/shiftTransaction';
-import { ConfirmDialog } from '../workstation/ConfirmDialog';
 import { sessionDialogFallback } from '../workstation/focusHandoff';
 import { SideColumn, SideGrip, SIDE_WIDTH_KEY, loadSideWidth } from '../workstation/SideGrip';
 import { PresenceModal } from '../design-system/PresenceModal';
 import { chatCheckMessage, requestChatCheck, type ChatCheckState } from '../workstation/ConnectionCheck';
-import { DataPanel, RelocationRestartBanner, type DataRelocationState } from '../workstation/DataPanel';
-import { AssetPackGroup } from '../workstation/AssetPackGroup';
-import { UsagePanel } from '../workstation/UsagePanel';
-import { AboutPanel } from '../workstation/AboutPanel';
+import { RelocationRestartBanner, type DataRelocationState } from '../workstation/DataPanel';
 import { RestoreNotice, useRestoreFailure } from '../workstation/RestoreNotice';
 import { NoticeSlot } from '../workstation/NoticeSlot';
 import { createErrorText, runtimeErrorText } from '../workstation/errorCopy';
 import { WorkstationToasts } from '../workstation/WorkstationToasts';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
 import { StageColumn, type StagePreview } from '../workstation/StageColumn';
-import { ACT_WORDS, ActStatus, actOf, knownAct } from '../workstation/ActGlyph';
-import { ErrorText } from '../workstation/logParts';
+import { ACT_WORDS, actOf, knownAct } from '../workstation/ActGlyph';
 import { SendKey } from '../workstation/SendKey';
-import { Engram, GearDial, OpenSwitch, PencilRing } from '../workstation/TitleStrip';
-import { Stamp } from '../workstation/Stamp';
 import { conversationNo, conversationNumbers } from '../workstation/numbering';
 import { OverlayRootContext, Tip, TipProvider } from '../workstation/Tip';
 import { SelectionCopyMenu, TextFieldMenu } from '../workstation/menus';
 import {
-  MessageMenu,
   TruncateConfirmDialog,
   copyText,
   formatReplayError,
@@ -83,24 +74,21 @@ import {
 } from '../workstation/MessageMenu';
 import { hearKeystroke } from '../workstation/voiceEnvelope';
 import { Composer, type ComposerPreview } from '../workstation/composer/Composer';
-import { SentExtras, onlyAttachments } from '../workstation/composer/SentExtras';
 import { keepPreviews } from '../workstation/composer/sentPreviews';
 import { attachmentsLine } from '../workstation/composer/tray';
 import { useComposerTray } from '../workstation/composer/tray';
 import { useStage2 } from '../workstation/stage2/source';
 import type { TurnExtras } from '../workstation/stage2/types';
-import { SheetSlip } from '../workstation/sheets/SheetSlip';
-import { SourcesNote } from '../workstation/sheets/SourcesNote';
-import { SheetDesk, SheetIndex } from '../workstation/sheets/SheetDesk';
+import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
 import { useFreshSheets } from '../workstation/sheets/useFreshSheets';
 import '../workstation/sheets/sheets.css';
 import { wsTransition } from '../workstation/motionTokens';
 import { MotionConfig, animate } from 'motion/react';
 import { ForgetConversationModal } from './ForgetConversationModal';
-import { BACKUP_RESIDUE_NOTE } from '../workstation/erasureCopy';
+import { DeleteConversationDialog, ShiftDialog, UnplugDialog } from '../workstation/WorkstationDialogs';
 import { MemorySpace, type MemoryLink, type MemorySpaceControl } from '../memory-space/MemorySpace';
-import { RecordedMarks, ReferencedMarks, type MemoryOpenRequest } from '../memory-space/ChatMarks';
+import { type MemoryOpenRequest } from '../memory-space/ChatMarks';
 import '../memory-space/MemorySpace.css';
 import {
   ProviderControls,
@@ -125,11 +113,6 @@ export type EntrancePhase = 'none' | 'locked' | 'hold' | 'draft' | 'docked' | 'd
 const MAX_USER_MESSAGE_LENGTH = 8000;
 const isUserMessageTooLong = (content: string) => Array.from(content.trim()).length > MAX_USER_MESSAGE_LENGTH;
 const AUDIO_INFO_REASONS = new Set(['action_only', 'tts_absent']);
-/** What an empty conversation says once the line is up (audit 4.2 #3): SG plainly, β as the line's operator would. */
-const EMPTY_INVITE = {
-  steins_gate: { head: '要聊点什么？', line: '随时开口就行。' },
-  beta: { head: '链路已接通', line: '随时可以开始。' },
-} as const;
 
 interface WorkstationProps {
   worldline: 'steins_gate' | 'beta';
@@ -154,15 +137,6 @@ type ConversationCreateResult = { status: 'failed' } | {
 };
 
 type ConversationEntryOptions = { deferPlaybackStop?: boolean };
-
-/**
- * User message language tag: only when content includes real Japanese kana.
- * Hiragana / Katakana (incl. halfwidth). Han-only CJK (e.g. Chinese) must NOT
- * force lang="ja" — document root is zh-CN.
- */
-export function contentHasJapaneseKana(text: string): boolean {
-  return /[\u3040-\u309F\u30A0-\u30FF\uFF66-\uFF9D]/.test(text);
-}
 
 /** Q14: map known tool ids to Title Case labels; never render raw unknown tool names. */
 function activityOperationLabel(activeTool: string | null | undefined): string | null {
@@ -3105,131 +3079,50 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
       {/* The header follows the page under it (U 11-09): on the conversation it carries the session list's toggle and
           the session's title; on the system page, a way back and where you are; the memory page has the whole sheet. */}
-      <header className="ws2-top" inert={isMemoryOpen || undefined}>
-        {isSettingsOpen ? (
-          <Tip label="回到对话（Esc）" side="bottom" align="start">
-          <button type="button" className="ws2-icon-btn ws2-back" onClick={() => { closeMenu(); systemButtonRef.current?.focus({ preventScroll: true }); }} aria-label="回到对话">
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13 8H3.5M7.5 3.8 3.3 8l4.2 4.2" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>
-          </button>
-          </Tip>
-        ) : (
-        <button
-          type="button"
-          ref={sideToggleRef}
-          className="ws2-icon-btn"
-          onClick={() => setIsHistoryCollapsed((v) => !v)}
-          aria-label={isHistoryCollapsed ? '展开会话列表' : '收起会话列表'}
-          aria-expanded={!isHistoryCollapsed}
-        >
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d="M6 2.5v11" stroke="currentColor" strokeWidth="1.2" /></svg>
-        </button>
-        )}
-        <div className="ws2-wordmark" aria-label="AMADEUS"><DraftWord key={worldline} text="AMADEUS" step={90} className={inkedLine.current === worldline ? 'is-inked' : ''} /></div>
-        <span className="ws2-date">
-          <span className="d">{dateLabel}</span><span className="dow">({dayLabel})</span>
-        </span>
-        <span className="ws2-title">
-          {isSettingsOpen ? (
-            <span className="ws2-crumb" key={menuSection}>
-              <span className="root">系统</span>
-              <i aria-hidden="true">/</i>
-              <span className="no">{String(Math.max(0, MENU_SECTIONS.findIndex((s) => s.key === menuSection)) + 1).padStart(2, '0')}</span>
-              <span className="here">{MENU_SECTIONS.find((s) => s.key === menuSection)?.zh}</span>
-            </span>
-          ) : activeConversation?.title ? (
-            <>
-              {activeConversationNo ? <span className="no">{conversationNo(activeConversationNo)}</span> : null}
-              <span className="t">{activeConversation.title}</span>
-              <SheetIndex
-                sheets={conversationSheets}
-                canPin={desk.canPin}
-                onJump={(sheet) => jumpToSheet(sheet.id)}
-                onPin={(sheet) => desk.pin(sheet)}
-              />
-            </>
-          ) : null}
-        </span>
-
-        <div className="ws2-top-right">
-          <Tip label={isMemoryOpen ? '回到对话（Esc）' : '记忆'}>
-          <button
-            type="button"
-            className={`ws2-tool is-memory${isMemoryOpen ? ' is-on' : ''}`}
-            aria-label="MEMORY"
-            aria-pressed={isMemoryOpen}
-            disabled={!isMemoryOpen && relocating}
-            onClick={() => {
-              if (isMemoryOpen) {
-                (memoryControlRef.current?.requestClose ?? closeMemory)();
-                return;
-              }
-              if (relocating) return;
-              openMemory('', null);
-            }}
-          >
-            <span className="glyph"><Engram />{isMemoryOpen ? <PencilRing seed="memory" /> : null}</span>
-            <span className="word" aria-hidden="true">记忆</span>
-          </button>
-          </Tip>
-          <div className="ws2-booth-mid">
-            {eggNote ? <span className="ws2-egg-note" aria-hidden="true">Gott würfelt nicht.</span> : null}
-            <Tip
-              className="is-meter"
-              side="bottom"
-              // Clears the ONLINE line under the meter, as the old plate did.
-              sideOffset={21}
-              label={(
-                <>
-                  <b>{worldline === 'beta' ? 'β WORLDLINE' : 'STEINS;GATE'}</b>
-                  <span>{DIVERGENCE[worldline]}%</span>
-                  <small>打开世界线面板</small>
-                </>
-              )}
-            >
-            <button
-              type="button"
-              className="ws2-meter"
-              aria-label={`世界线 ${WORLDLINE_NAME[worldline]} · ${DIVERGENCE[worldline]}%`}
-              aria-expanded={isSettingsOpen && menuSection === 'worldline'}
-              onClick={() => { if (isSettingsOpen && menuSection === 'worldline') closeMenu(); else openMenu('worldline'); }}
-            >
-              <span className="ws2-wl-tag" aria-hidden="true">{worldline === 'beta' ? 'β WORLDLINE' : 'STEINS;GATE'}</span>
-              <Nixie value={meter.text} state={meter} label={DIVERGENCE[worldline]} size="sm" />
-            </button>
-            </Tip>
-            <div
-              className={`ws2-online${online ? ' is-online' : ''}${awaitingWorldline ? ' is-sync' : linkState === 'connecting' ? ' is-pending' : ''}`}
-              role="status"
-              data-status={showSetupStatus ? 'SETUP' : awaitingWorldline ? 'SYNC' : sessionRejected ? 'REJECTED' : status}
-            >
-              <span className="ws2-online-dot" aria-hidden="true" />{connectionLabel}
-            </div>
-          </div>
-          <div className="ws2-booth-end">
-          <Tip label={isSettingsOpen ? '回到对话（Esc）' : updateMark && 'update' in updates && updates.update ? `系统设置 · 新版本 ${updates.update.version}` : '系统设置'}>
-          <button
-            type="button"
-            ref={systemButtonRef}
-            className={`ws2-tool is-system${isSettingsOpen ? ' is-on' : ''}`}
-            onClick={() => {
-              audioService.playSFX('ui', sfxVolume);
-              if (isSettingsOpen) closeMenu(); else openMenu();
-            }}
-            aria-label={updateMark ? '系统设置（有新版本）' : '系统设置'}
-            aria-expanded={isSettingsOpen}
-          >
-            <span className="glyph"><GearDial />{isSettingsOpen ? <PencilRing seed="system" /> : null}{updateMark ? <i className="ws2-news" aria-hidden="true" /> : null}</span>
-            <span className="word" aria-hidden="true">系统</span>
-          </button>
-          </Tip>
-          <Tip label="断开连接">
-          <button type="button" className="ws2-icon-btn ws2-unplug" onClick={() => setUnplugAsk(true)} aria-label="断开连接" aria-haspopup="dialog">
-            <OpenSwitch />
-          </button>
-          </Tip>
-          </div>
-        </div>
-      </header>
+      <WorkstationHeader
+        worldline={worldline}
+        inked={inkedLine.current === worldline}
+        dateLabel={dateLabel}
+        dayLabel={dayLabel}
+        menuOpen={isSettingsOpen}
+        menuSection={menuSection}
+        onBack={() => { closeMenu(); systemButtonRef.current?.focus({ preventScroll: true }); }}
+        sideCollapsed={isHistoryCollapsed}
+        onToggleSide={() => setIsHistoryCollapsed((v) => !v)}
+        sideToggleRef={sideToggleRef}
+        title={activeConversation?.title || undefined}
+        titleNo={activeConversationNo ? conversationNo(activeConversationNo) : undefined}
+        sheets={conversationSheets}
+        canPinSheet={desk.canPin}
+        onJumpSheet={(sheet) => jumpToSheet(sheet.id)}
+        onPinSheet={(sheet) => desk.pin(sheet)}
+        memoryOpen={isMemoryOpen}
+        relocating={relocating}
+        onMemory={() => {
+          if (isMemoryOpen) {
+            (memoryControlRef.current?.requestClose ?? closeMemory)();
+            return;
+          }
+          if (relocating) return;
+          openMemory('', null);
+        }}
+        eggNote={eggNote}
+        meter={meter}
+        onMeter={() => { if (isSettingsOpen && menuSection === 'worldline') closeMenu(); else openMenu('worldline'); }}
+        online={online}
+        awaitingWorldline={awaitingWorldline}
+        linkPending={linkState === 'connecting'}
+        linkStatus={showSetupStatus ? 'SETUP' : awaitingWorldline ? 'SYNC' : sessionRejected ? 'REJECTED' : status}
+        connectionLabel={connectionLabel}
+        updateMark={updateMark}
+        updateVersion={updateMark && 'update' in updates && updates.update ? updates.update.version : undefined}
+        onSystem={() => {
+          audioService.playSFX('ui', sfxVolume);
+          if (isSettingsOpen) closeMenu(); else openMenu();
+        }}
+        systemButtonRef={systemButtonRef}
+        onUnplug={() => setUnplugAsk(true)}
+      />
 
       {/* Folding and opening the list is one short move, whatever starts it (#467). */}
       <SideColumn collapsed={isHistoryCollapsed} reduced={reducedMotion} inert={isSettingsOpen || isMemoryOpen} list={(rail) => (
@@ -3296,160 +3189,84 @@ export const Workstation: React.FC<WorkstationProps> = ({
             data-scroll-end={transcriptScroll.atEnd}
           >
             {visibleMessages.length === 0 && queuedTurns.length === 0 ? (
-              // An empty conversation is a note left on the sheet (SG: a scrap of notebook paper taped down; β: a framed
-              // slip). When the line is up it simply invites you to start, in each worldline's own voice.
-              <div className="ws2-empty">
-                <div className={`ws2-empty-card ${emptyStateKind}`}>
-                  <i className="ws2-empty-tape a" aria-hidden="true" /><i className="ws2-empty-tape b" aria-hidden="true" />
-                  <small className="ws2-empty-kicker">{dateLabel} ({dayLabel})</small>
-                  <h2 className="ws2-empty-head">
-                    {showSetupStatus ? '尚未接通' : sessionUsable ? EMPTY_INVITE[worldline].head : sessionConnecting || reconnecting ? '正在接通' : '暂时无法接通'}
-                  </h2>
-                  <p className={`ws2-empty-msg ${emptyStateKind}`}>
-                    {sessionUsable && !needsApiKey
-                      ? EMPTY_INVITE[worldline].line
-                      : emptyStateMessage.replace(/^>\s*/, '')}
-                  </p>
-                  {needsApiKey && (
-                    <div className="ws2-empty-actions">
-                      <button type="button" className="ws2-empty-action" onClick={() => openConnectionsAt('key')}>
-                        填写密钥
-                      </button>
-                      <button type="button" className="ws2-empty-action is-quiet" onClick={() => openConnectionsAt('list')}>
-                        换一个接入
-                      </button>
-                    </div>
-                  )}
-                  {(reconnectStopped || linkLost) && (
-                    <div className="ws2-empty-actions">
-                      <button type="button" className="ws2-empty-action" onClick={handleReconnect}>重新连接</button>
-                    </div>
-                  )}
-                  <div className="ws2-empty-rule" aria-hidden="true">
-                    <i /><span>{worldline === 'beta' ? 'β' : 'STEINS;GATE'} · {DIVERGENCE[worldline]}%</span>
-                  </div>
-                </div>
-              </div>
+              <EmptyNote
+                worldline={worldline}
+                kind={emptyStateKind}
+                dateLabel={dateLabel}
+                dayLabel={dayLabel}
+                setupPending={showSetupStatus}
+                usable={sessionUsable}
+                connecting={sessionConnecting || reconnecting}
+                needsApiKey={needsApiKey}
+                message={emptyStateMessage}
+                canReconnect={reconnectStopped || linkLost}
+                onOpenConnections={openConnectionsAt}
+                onReconnect={handleReconnect}
+              />
             ) : (
               <div className="ws2-lines">
                 {visibleMessages.map((msg) => (
                   msg.systemError ? (
-                    <article key={msg.id} className="ws2-line ws2-line-error">
-                      <p className="system-error-content" role="alert"><ErrorText content={msg.content} /></p>
-                    </article>
+                    <ErrorLine key={msg.id} message={msg} />
                   ) : msg.role === 'user' ? (
-                    <article key={msg.id} className="ws2-line ws2-line-user" data-message-id={msg.id}>
-                      <header><span className="ws2-who" data-testid="speaker-user" data-blank={userHudLabel === '——' ? '' : undefined}>{userHudLabel}</span></header>
-                      <MessageMenu
-                        message={msg}
-                        messages={visibleMessages}
-                        replay={replayStatus}
-                        disabled={relocating}
-                        onCopy={handleCopyMessage}
-                        onTruncateRequest={(target) => { setTruncateError(null); setTruncateTarget(target); }}
-                      />
-                      <SentExtras extras={extrasOf(msg)} />
-                      {!onlyAttachments(msg.content, extrasOf(msg)) && (
-                        <p
-                          className="ws2-user-text"
-                          {...(contentHasJapaneseKana(msg.content) ? { lang: 'ja' as const } : {})}
-                        >
-                          {msg.content}
-                        </p>
-                      )}
-                      <RecordedMarks messageId={msg.id} changes={msg.memoryRecorded} onOpen={openMemoryFromMark} />
-                    </article>
+                    <UserLine
+                      key={msg.id}
+                      message={msg}
+                      messages={visibleMessages}
+                      replay={replayStatus}
+                      disabled={relocating}
+                      speaker={userHudLabel}
+                      extras={extrasOf(msg)}
+                      onCopy={handleCopyMessage}
+                      onTruncateRequest={(target) => { setTruncateError(null); setTruncateTarget(target); }}
+                      onOpenMemory={openMemoryFromMark}
+                    />
                   ) : (
-                    <article key={msg.id} className={`ws2-line ws2-line-kurisu${arrival.arriving(`m:${msg.id}`, Boolean(msg.streaming)) ? ' ws2-arrive' : ''}`} data-message-id={msg.id}>
-                      <header>
-                        <span className="ws2-who" data-testid="speaker-assistant">
-                          <span className="ws2-who-name" data-testid="speaker-assistant-primary">KURISU</span>
-                          <span className="ws2-who-sub" data-testid="speaker-assistant-secondary">Amadeus</span>
-                        </span>
-                      </header>
-                      <MessageMenu
-                        message={msg}
-                        messages={visibleMessages}
-                        replay={replayStatus}
-                        disabled={relocating}
-                        onReplay={(targetMsg) => { void handleReplayMessage(targetMsg); }}
-                        onStopReplay={() => stopReplay(true)}
-                        onCopy={handleCopyMessage}
-                        onTruncateRequest={(target) => { setTruncateError(null); setTruncateTarget(target); }}
-                      />
-                      <BilingualMessage
-                        layout="paragraph"
-                        segments={msg.segments || []}
-                        streaming={Boolean(msg.streaming)}
-                        fallbackJa={msg.content}
-                        fallbackZh={msg.translation}
-                        translationScope={msg.translationScope}
-                        speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === lastAssistantId ? speakingId : null}
-                        arriving={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
-                      />
-                      {sheetsOf(msg).map((sheet) => (sheet.kind === 'sources' ? (
-                        <SourcesNote key={sheet.id} sheet={sheet} />
-                      ) : (
-                        <SheetSlip
-                          key={sheet.id}
-                          sheet={sheet}
-                          pinned={desk.sheet?.id === sheet.id}
-                          canPin={desk.canPin}
-                          arriving={freshSheets.has(sheet.id)}
-                          onPin={desk.pin}
-                        />
-                      )))}
-                      {replayStatus?.messageId === msg.id && (
-                        <div className="ws2-replay-bar" data-testid="replay-status-bar" role="status">
-                          {replayStatus.phase === 'loading' ? (
-                            <span>正在准备语音…</span>
-                          ) : (
-                            <>
-                              <span className="ws2-replay-tag">{replayStatus.source === 'original' ? '原声' : '补合成'}</span>
-                              <span>正在重播</span>
-                            </>
-                          )}
-                          <button type="button" onClick={() => stopReplay(true)}>停止</button>
-                        </div>
-                      )}
-                      {!msg.streaming && msg.memoryRefs ? (
-                        <ReferencedMarks messageId={msg.id} refs={msg.memoryRefs} onOpen={openMemoryFromMark} />
-                      ) : null}
-                      {msg.streaming && isThinking && operationLabel && (
-                        <div className="ws2-thinking" aria-busy={activityBusy}>
-                          <ActStatus act={actOf(activeTool, isThinking) ?? 'thinking'} worldline={worldline} testId="activity-operation-label" />
-                        </div>
-                      )}
-                      {msg.streaming && isSynthesizing && !isThinking && (
-                        <div className="ws2-voicing">正在合成语音…</div>
-                      )}
-                      {msg.id === lastAssistantId && !showRunningNotice
-                        && (isSynthesizing || (isPlaying && replayStatus?.phase !== 'playing')) && (
-                        <div className="ws2-actions is-latest" role="group" aria-label="Current response controls">
-                          <button type="button" onClick={handleStopVoice}>停止本句</button>
-                        </div>
-                      )}
-                    </article>
+                    <KurisuLine
+                      key={msg.id}
+                      message={msg}
+                      messages={visibleMessages}
+                      replay={replayStatus}
+                      disabled={relocating}
+                      worldline={worldline}
+                      arriving={arrival.arriving(`m:${msg.id}`, Boolean(msg.streaming))}
+                      sentences={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
+                      speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === lastAssistantId ? speakingId : null}
+                      sheets={sheetsOf(msg)}
+                      pinnedSheetId={desk.sheet?.id}
+                      canPin={desk.canPin}
+                      freshSheets={freshSheets}
+                      act={msg.streaming && isThinking && operationLabel ? actOf(activeTool, isThinking) ?? 'thinking' : null}
+                      activityBusy={activityBusy}
+                      voicing={Boolean(msg.streaming && isSynthesizing && !isThinking)}
+                      canStopVoice={msg.id === lastAssistantId && !showRunningNotice
+                        && (isSynthesizing || (isPlaying && replayStatus?.phase !== 'playing'))}
+                      onPin={desk.pin}
+                      onReplay={(targetMsg) => { void handleReplayMessage(targetMsg); }}
+                      onStopReplay={() => stopReplay(true)}
+                      onStopVoice={handleStopVoice}
+                      onCopy={handleCopyMessage}
+                      onTruncateRequest={(target) => { setTruncateError(null); setTruncateTarget(target); }}
+                      onOpenMemory={openMemoryFromMark}
+                    />
                   )
                 ))}
               </div>
             )}
             {queuedTurns.map((taskId) => {
               const text = activeConversationTurns?.queuedTexts?.[taskId];
-              const previewId = text ? `queued-${taskId}` : undefined;
               return (
-                <div key={taskId} className="ws2-turn-notice">
-                  {text && <p id={previewId} className="ws2-queued-message">{text}</p>}
-                  <div className="ws2-replay-bar">
-                    <span role="status">她在等另一段回复结束。</span>
-                    <button type="button" aria-describedby={previewId} onClick={() => {
-                      if (withdrawTurn(taskId) && text) {
-                        composerHandoffUntil.current = Date.now() + 3000;
-                        preserveEditDraft(text);
-                      }
-                    }}>撤回排队</button>
-                  </div>
-                </div>
+                <QueuedTurnNotice
+                  key={taskId}
+                  taskId={taskId}
+                  text={text}
+                  onWithdraw={() => {
+                    if (withdrawTurn(taskId) && text) {
+                      composerHandoffUntil.current = Date.now() + 3000;
+                      preserveEditDraft(text);
+                    }
+                  }}
+                />
               );
             })}
             {showRunningNotice && (
@@ -3732,202 +3549,178 @@ export const Workstation: React.FC<WorkstationProps> = ({
         </div>
       ) : null}
 
-      <SystemMenu
+      <WorkstationSystemMenu
         open={isSettingsOpen}
+        mounted={menuMounted}
         section={menuSection}
         onSection={setMenuSection}
         onClose={closeMenu}
         returnFocusRef={systemButtonRef}
-        marks={updateMark ? { about: '有新版本' } : undefined}
-      >
-        {/* Fixed slots keep the embedded SettingsModal mounted across sections, so unsaved drafts survive. */}
-        {menuMounted && (
-        <div className="ws2-conn">
-        {isSettingsOpen && dataRelocation && (
-          <div className="ws2-conn-relocate">
-            <RelocationRestartBanner state={dataRelocation} onUpdate={setDataRelocation} />
-          </div>
-        )}
-        <div className="ws2-conn-detail">
-        <SystemMenu.Pane section="worldline">
-          <WorldlinePanel
+        updateMark={updateMark}
+        relocation={dataRelocation}
+        onRelocationChange={setDataRelocation}
+        worldline={{
+          worldline,
+          busy: Boolean(shift) || relocating,
+          ledger: worldlineLedger,
+          onShift: (to) => {
+            if (relocating) return;
+            if (turnActive || isSynthesizing || isPlaying) setShiftConfirm(to);
+            else startShift(to);
+          },
+        }}
+        connections={{
+          providers,
+          activeProviderId,
+          activeModelId,
+          locked: turnActive || isSynthesizing || conversationBusy || relocating,
+          relocating,
+          onRelocating: () => markDataRelocating(),
+          checkFor: (providerId, modelId) => chatChecks[checkKey(providerId, modelId)],
+          onCheck: (providerId, modelId) => runChatCheck(providerId, modelId),
+          onUse: changeProvider,
+          onAdmit: admitProvider,
+          onReload: loadProviders,
+          onConfigChanged: (providerId) => {
+            bumpConfigVersion(providerId);
+            if (providerId === activeProviderIdRef.current) {
+              setPendingConfigReconnect((current) => ({ providerId, seq: (current?.seq ?? 0) + 1 }));
+            }
+          },
+          search: {
+            active: webSearchActiveProvider,
+            providers: webSearchProviders,
+            onSelect: handleSelectWebSearchProvider,
+            onSaveKey: handleSaveWebSearchKey,
+            onClear: handleClearWebSearchCredential,
+          },
+          pool: stage2.pool ? { pool: stage2.pool, update: stage2.updatePool } : undefined,
+        }}
+        sound={{
+          voiceVolume,
+          onVoiceVolume: handleVoiceVolumeChange,
+          voiceOn: !voiceMuted,
+          onVoiceOn: (on) => setVoiceMuted(!on),
+          bgmVolume,
+          onBgmVolume: setBgmVolume,
+          bgmOn: enableBgm,
+          onBgmOn: setEnableBgm,
+          sfxVolume,
+          onSfxVolume: setSfxVolume,
+          sfxOn: enableSfx,
+          onSfxOn: setEnableSfx,
+        }}
+        usage={{
+          conversationId: activeConversationId,
+          providerName: (id) => providers.find((row) => row.id === id)?.display_name ?? id,
+          relocating,
+        }}
+        about={{ relocating, onRelocating: () => markDataRelocating() }}
+        settings={(
+          <SettingsModal
+            variant="embedded"
+            tab={menuSection === 'sound' ? 'voice' : 'basic'}
+            active={menuSection === 'sound' || menuSection === 'character'}
+            isOpen={isSettingsOpen}
+            onClose={closeMenu}
             worldline={worldline}
-            busy={Boolean(shift) || relocating}
-            ledger={worldlineLedger}
-            onShift={(to) => {
-              if (relocating) return;
-              if (turnActive || isSynthesizing || isPlaying) setShiftConfirm(to);
-              else startShift(to);
-            }}
-          />
-        </SystemMenu.Pane>
-        <SystemMenu.Pane section="connections">
-          <ConnectionsPanel
-            providers={providers}
-            activeProviderId={activeProviderId}
-            activeModelId={activeModelId}
-            locked={turnActive || isSynthesizing || conversationBusy || relocating}
-            relocating={relocating}
-            onRelocating={() => markDataRelocating()}
-            checkFor={(providerId, modelId) => chatChecks[checkKey(providerId, modelId)]}
-            onCheck={(providerId, modelId) => runChatCheck(providerId, modelId)}
-            onUse={changeProvider}
-            onAdmit={admitProvider}
-            onReload={loadProviders}
-            onConfigChanged={(providerId) => {
-              bumpConfigVersion(providerId);
-              if (providerId === activeProviderIdRef.current) {
-                setPendingConfigReconnect((current) => ({ providerId, seq: (current?.seq ?? 0) + 1 }));
+            sessionId={sessionId}
+            apiKey={apiKey}
+            credentialConfigured={credentialConfigured}
+            credentialStatus={credentialStatus}
+            webSearchApiKey={webSearchApiKey}
+            webSearchConfigured={webSearchConfigured}
+            webSearchStatus={webSearchCredentialStatus}
+            webSearchActiveProvider={webSearchActiveProvider}
+            webSearchProviders={webSearchProviders}
+            onSelectWebSearchProvider={handleSelectWebSearchProvider}
+            systemPrompt={systemPrompt}
+            enableTts={enableTts}
+            sovitsUrl={sovitsUrl}
+            enableBgm={enableBgm}
+            bgmVolume={bgmVolume}
+            enableSfx={enableSfx}
+            sfxVolume={sfxVolume}
+            identityMode={defaultIdentityMode}
+            selfName={selfName}
+            providerDisplayName={activeProvider?.display_name || activeProviderId}
+            providerBaseUrl={activeProvider?.base_url}
+            providerDefaultModel={activeProvider?.default_model}
+            credentialRequired={activeProvider?.credential_required !== false}
+            baseUrlConfigurable={Boolean(activeProvider?.base_url_configurable)}
+            modelOptions={availableModels}
+            reasoningEffort={reasoningEffort}
+            customProfiles={providers
+              .filter((row) => row.source === 'user_config' || row.id === 'custom' || row.id.startsWith('custom:'))
+              .map((row) => ({
+                id: row.id,
+                display_name: row.display_name,
+                default_model: row.default_model,
+                base_url: row.base_url,
+                enabled: row.enabled !== false,
+                configured: Boolean(row.configured),
+              }))}
+            onCreateCustomProfile={async (input) => {
+              if (relocating) throw new Error('data_relocating');
+              const response = await apiFetch('/api/providers/custom-profiles', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(input),
+              });
+              if (!response.ok) {
+                await flagIfRelocating(response);
+                throw new Error('profile_create_failed');
               }
+              // The backend creates it as pending; it joins the chat selector once the check passes or it is enabled by hand.
+              const created = await response.json() as { provider_id: string; default_model?: string; configuration_version?: string | null };
+              await loadProviders();
+              if (!created.default_model) return;
+              const result = await runChatCheck(created.provider_id, created.default_model, bumpConfigVersion(created.provider_id));
+              if (result?.status === 'ok') await admitProvider(created.provider_id, created.default_model, created.configuration_version);
             }}
-            search={{
-              active: webSearchActiveProvider,
-              providers: webSearchProviders,
-              onSelect: handleSelectWebSearchProvider,
-              onSaveKey: handleSaveWebSearchKey,
-              onClear: handleClearWebSearchCredential,
+            onDisableCustomProfile={async (providerId) => {
+              if (relocating) throw new Error('data_relocating');
+              const response = await apiFetch(`/api/providers/custom-profiles/${encodeURIComponent(providerId)}`,
+                { method: 'DELETE' },
+              );
+              if (!response.ok) {
+                await flagIfRelocating(response);
+                throw new Error('profile_disable_failed');
+              }
+              // Keep the current selection so the user sees「已停用/不可用」until
+              // they explicitly pick another provider — never auto-jump to DeepSeek.
+              await loadProviders();
+              void loadProviderModels(providerId, true);
             }}
-            pool={stage2.pool ? { pool: stage2.pool, update: stage2.updatePool } : undefined}
-          />
-        </SystemMenu.Pane>
-        <SystemMenu.Pane section="sound">
-          <div className="ws2-sound-panel">
-            <SoundChannel
-              name="角色语音"
-              hint="红莉栖的日语语音"
-              volume={voiceVolume}
-              onVolume={handleVoiceVolumeChange}
-              enabled={!voiceMuted}
-              onEnabled={(on) => setVoiceMuted(!on)}
-            />
-            <SoundChannel name="背景音乐" hint="BGM" volume={bgmVolume} onVolume={setBgmVolume} enabled={enableBgm} onEnabled={setEnableBgm} />
-            <SoundChannel name="界面音效" hint="送信 · 菜单 · 提示" volume={sfxVolume} onVolume={setSfxVolume} enabled={enableSfx} onEnabled={setEnableSfx} />
-            <div className="ws2-m-group">语音合成</div>
-          </div>
-        </SystemMenu.Pane>
-        <SystemMenu.Pane section="data">
-          <DataPanel relocation={dataRelocation} onRelocationChange={setDataRelocation} />
-        </SystemMenu.Pane>
-        <SystemMenu.Pane section="usage">
-          <UsagePanel
-            conversationId={activeConversationId}
-            providerName={(id) => providers.find((row) => row.id === id)?.display_name ?? id}
-            relocating={relocating}
-          />
-        </SystemMenu.Pane>
-        <SystemMenu.Pane section="about">
-          <AboutPanel relocating={relocating} onRelocating={() => markDataRelocating()} />
-        </SystemMenu.Pane>
-        <div className="ws2-settings-host" hidden={menuSection !== 'sound' && menuSection !== 'character'}>
-      <SettingsModal
-        variant="embedded"
-        tab={menuSection === 'sound' ? 'voice' : 'basic'}
-        active={menuSection === 'sound' || menuSection === 'character'}
-        isOpen={isSettingsOpen}
-        onClose={closeMenu}
-        worldline={worldline}
-        sessionId={sessionId}
-        apiKey={apiKey}
-        credentialConfigured={credentialConfigured}
-        credentialStatus={credentialStatus}
-        webSearchApiKey={webSearchApiKey}
-        webSearchConfigured={webSearchConfigured}
-        webSearchStatus={webSearchCredentialStatus}
-        webSearchActiveProvider={webSearchActiveProvider}
-        webSearchProviders={webSearchProviders}
-        onSelectWebSearchProvider={handleSelectWebSearchProvider}
-        systemPrompt={systemPrompt}
-        enableTts={enableTts}
-        sovitsUrl={sovitsUrl}
-        enableBgm={enableBgm}
-        bgmVolume={bgmVolume}
-        enableSfx={enableSfx}
-        sfxVolume={sfxVolume}
-        identityMode={defaultIdentityMode}
-        selfName={selfName}
-        providerDisplayName={activeProvider?.display_name || activeProviderId}
-        providerBaseUrl={activeProvider?.base_url}
-        providerDefaultModel={activeProvider?.default_model}
-        credentialRequired={activeProvider?.credential_required !== false}
-        baseUrlConfigurable={Boolean(activeProvider?.base_url_configurable)}
-        modelOptions={availableModels}
-        reasoningEffort={reasoningEffort}
-        customProfiles={providers
-          .filter((row) => row.source === 'user_config' || row.id === 'custom' || row.id.startsWith('custom:'))
-          .map((row) => ({
-            id: row.id,
-            display_name: row.display_name,
-            default_model: row.default_model,
-            base_url: row.base_url,
-            enabled: row.enabled !== false,
-            configured: Boolean(row.configured),
-          }))}
-        onCreateCustomProfile={async (input) => {
-          if (relocating) throw new Error('data_relocating');
-          const response = await apiFetch('/api/providers/custom-profiles', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(input),
-          });
-          if (!response.ok) {
-            await flagIfRelocating(response);
-            throw new Error('profile_create_failed');
-          }
-          // The backend creates it as pending; it joins the chat selector once the check passes or it is enabled by hand.
-          const created = await response.json() as { provider_id: string; default_model?: string; configuration_version?: string | null };
-          await loadProviders();
-          if (!created.default_model) return;
-          const result = await runChatCheck(created.provider_id, created.default_model, bumpConfigVersion(created.provider_id));
-          if (result?.status === 'ok') await admitProvider(created.provider_id, created.default_model, created.configuration_version);
-        }}
-        onDisableCustomProfile={async (providerId) => {
-          if (relocating) throw new Error('data_relocating');
-          const response = await apiFetch(`/api/providers/custom-profiles/${encodeURIComponent(providerId)}`,
-            { method: 'DELETE' },
-          );
-          if (!response.ok) {
-            await flagIfRelocating(response);
-            throw new Error('profile_disable_failed');
-          }
-          // Keep the current selection so the user sees「已停用/不可用」until
-          // they explicitly pick another provider — never auto-jump to DeepSeek.
-          await loadProviders();
-          void loadProviderModels(providerId, true);
-        }}
-        onSaveSettings={async (settings) => {
-          if (!('apiKey' in settings)) {
-            // An embedded patch carries only its own fields; everything else is the live state, so a connection
-            // switched or a search provider picked since the menu opened is never written back.
-            await handleSaveSettings({
-              worldline, apiKey: '', webSearchApiKey: '', webSearchProvider: webSearchActiveProvider,
-              systemPrompt, enableTts, sovitsUrl, enableBgm, bgmVolume, enableSfx, sfxVolume,
-              identityMode: defaultIdentityMode, selfName, baseUrl: '', model: '', reasoningEffort,
-              ...settings,
-            });
-            return;
-          }
-          await handleSaveSettings(settings);
-          if (menuSection !== 'connections') return;
-          // Saving connection details invalidates the old result and verifies the selected model once.
-          const version = bumpConfigVersion(activeProviderId);
-          void runChatCheck(activeProviderId, settings.model || activeModelId, version);
-        }}
-        onClearWebSearchCredential={handleClearWebSearchCredential}
-      />
-        </div>
-        <SystemMenu.Pane section="character">
-          <AssetPackGroup
-            relocating={relocating}
-            onNotice={(text, kind = 'info') => {
-              if (kind === 'error') setAssetPackError(text);
-              else setAssetPackInfo({ text });
+            onSaveSettings={async (settings) => {
+              if (!('apiKey' in settings)) {
+                // An embedded patch carries only its own fields; everything else is the live state, so a connection
+                // switched or a search provider picked since the menu opened is never written back.
+                await handleSaveSettings({
+                  worldline, apiKey: '', webSearchApiKey: '', webSearchProvider: webSearchActiveProvider,
+                  systemPrompt, enableTts, sovitsUrl, enableBgm, bgmVolume, enableSfx, sfxVolume,
+                  identityMode: defaultIdentityMode, selfName, baseUrl: '', model: '', reasoningEffort,
+                  ...settings,
+                });
+                return;
+              }
+              await handleSaveSettings(settings);
+              if (menuSection !== 'connections') return;
+              // Saving connection details invalidates the old result and verifies the selected model once.
+              const version = bumpConfigVersion(activeProviderId);
+              void runChatCheck(activeProviderId, settings.model || activeModelId, version);
             }}
+            onClearWebSearchCredential={handleClearWebSearchCredential}
           />
-        </SystemMenu.Pane>
-        </div>
-        </div>
         )}
-      </SystemMenu>
+        character={{
+          relocating,
+          onNotice: (text, kind = 'info') => {
+            if (kind === 'error') setAssetPackError(text);
+            else setAssetPackInfo({ text });
+          },
+        }}
+      />
 
       {shift && (
         <WorldlineShift
@@ -3948,82 +3741,38 @@ export const Workstation: React.FC<WorkstationProps> = ({
         />
       )}
 
-      <PresenceModal open={unplugAsk}>
-        {({ leaving, done }) => (
-          <ConfirmDialog
-            title="断开连接？"
-            confirmLabel="断开"
-            leaving={leaving}
-            onExited={done}
-            onConfirm={() => {
-              setUnplugAsk(false);
-              if (turnActive || isSynthesizing) handleCancelTurn();
-              else handleStopVoice();
-              onLogout();
-            }}
-            onCancel={() => setUnplugAsk(false)}
-          >
-            <p>回到登录页。对话都已存好，再次进入就能接着聊。</p>
-            {turnActive || isSynthesizing || isPlaying
-              ? <p className="ws2-dialog-hint">她还在回复，断开会停下这一轮。</p>
-              : null}
-          </ConfirmDialog>
-        )}
-      </PresenceModal>
+      <UnplugDialog
+        open={unplugAsk}
+        replying={turnActive || isSynthesizing || isPlaying}
+        onConfirm={() => {
+          setUnplugAsk(false);
+          if (turnActive || isSynthesizing) handleCancelTurn();
+          else handleStopVoice();
+          onLogout();
+        }}
+        onCancel={() => setUnplugAsk(false)}
+      />
 
-      <PresenceModal value={shiftConfirm} resetKey={shiftConfirm ?? undefined}>
-        {(to, { leaving, done }) => (
-          <ConfirmDialog
-            title="跃迁到另一条世界线？"
-            confirmLabel="跃迁"
-            leaving={leaving}
-            onExited={done}
-            onConfirm={() => {
-              setShiftConfirm(null);
-              startShift(to);
-            }}
-            onCancel={() => setShiftConfirm(null)}
-          >
-            <p>她会在原世界线继续回复。</p>
-          </ConfirmDialog>
-        )}
-      </PresenceModal>
+      <ShiftDialog
+        to={shiftConfirm}
+        onConfirm={(to) => {
+          setShiftConfirm(null);
+          startShift(to);
+        }}
+        onCancel={() => setShiftConfirm(null)}
+      />
 
-      <PresenceModal value={deleteTarget} resetKey={deleteTarget?.id}>
-        {(target, { leaving, done }) => (
-          <ConfirmDialog
-            title="删除这段对话？"
-            confirmLabel="删除会话"
-            danger
-            stamp={<Stamp sub={numberOf(target.id)}>不可撤回</Stamp>}
-            leaving={leaving}
-            onExited={done}
-            returnFocus={() => sessionDialogFallback(wsRootRef.current, target.id, activeConversationId === null)}
-            busy={deleteBusy}
-            error={deleteError}
-            onConfirm={() => { void confirmDeleteConversation(); }}
-            onCancel={() => { setDeleteTarget(null); setDeleteError(null); }}
-          >
-            <p>「{target.title}」的聊天记录以及这段对话对应的手记都将被永久删除。</p>
-            <label className="ws2-dialog-check">
-              <input
-                type="checkbox"
-                checked={deleteForgetLongTerm}
-                disabled={deleteBusy}
-                onChange={(event) => setDeleteForgetLongTerm(event.target.checked)}
-              />
-              <span>
-                同时忘掉只在这段对话里提过的事
-                <small>你手动确认、修改或置顶的记忆，以及其他对话也提过的事会保留。</small>
-              </span>
-            </label>
-            <p className="ws2-dialog-hint" data-testid={leaving ? undefined : 'delete-diary-note'}>
-              无论是否勾选，这段对话对应的手记都会随会话一并删除，无法恢复。
-            </p>
-            <p className="ws2-dialog-hint">{BACKUP_RESIDUE_NOTE}</p>
-          </ConfirmDialog>
-        )}
-      </PresenceModal>
+      <DeleteConversationDialog
+        target={deleteTarget}
+        numberOf={numberOf}
+        returnFocus={(id) => sessionDialogFallback(wsRootRef.current, id, activeConversationId === null)}
+        busy={deleteBusy}
+        error={deleteError}
+        forgetLongTerm={deleteForgetLongTerm}
+        onForgetLongTerm={setDeleteForgetLongTerm}
+        onConfirm={() => { void confirmDeleteConversation(); }}
+        onCancel={() => { setDeleteTarget(null); setDeleteError(null); }}
+      />
 
       <PresenceModal value={forgetTarget} resetKey={forgetTarget?.id}>
         {(target, { leaving, done }) => (

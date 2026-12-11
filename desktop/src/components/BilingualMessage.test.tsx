@@ -130,7 +130,7 @@ describe('BilingualMessage', () => {
   // Temporary guard: remove once #159's long-text Playwright journey adds an untranslated long
   // `.japanese-raw` message and asserts its real wrapping bounds ([494]).
   it('keeps overflow-wrap: anywhere on untranslated .japanese-raw paragraphs so unbroken originals wrap cleanly', () => {
-    const wsCss = fs.readFileSync(path.resolve(__dirname, '../workstation/workstation.css'), 'utf8');
+    const wsCss = fs.readFileSync(path.resolve(__dirname, '../workstation/conversation.css'), 'utf8');
     const appCss = fs.readFileSync(path.resolve(__dirname, '../App.css'), 'utf8');
     expect(wsCss).toMatch(/\.japanese-raw\s*\{[^}]*overflow-wrap:\s*anywhere/);
     expect(appCss).toMatch(/\.japanese-raw\s*\{[^}]*overflow-wrap:\s*anywhere/);

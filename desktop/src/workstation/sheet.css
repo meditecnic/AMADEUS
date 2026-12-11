@@ -1,5 +1,5 @@
 /* The workstation on the login's drafting sheet (design/references.md §4).
- * Loaded after workstation.css. Paper (first-party generated textures, assets/PROVENANCE.md), the sheet's grid and
+ * Loaded after the workstation styles. Paper (first-party generated textures, assets/PROVENANCE.md), the sheet's grid and
  * zone border, one large figure per worldline (DraftSheet.tsx), and a note taped on an empty conversation.
  */
 
@@ -119,7 +119,7 @@
 
 /* The sheet's border, the login's in the workstation's proportions: a hairline frame, zones lettered down both sides
    and numbered along the foot in the margin outside it, each zone ticked off the frame line. The header band is the
-   top margin; its cells stand on the frame's top edge (workstation.css). */
+   top margin; its cells stand on the frame's top edge (topbar.css). */
 .ws2 { --fr-top: 60px; --fr-side: 14px; --fr-foot: 13px; --ws-rule: rgba(226, 232, 235, .14); }
 .ws2[data-wl='beta'] { --ws-rule: rgba(233, 150, 80, .15); }
 .ds-sheet > .ds-frame { inset: var(--fr-top) var(--fr-side) var(--fr-foot); border: 1px solid var(--ws-rule); }
