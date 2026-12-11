@@ -22,7 +22,8 @@ MODEL = "deepseek-flash"
 class NetworkGuard:
     """Install once in the CLI, after its asyncio loop is initialized."""
 
-    def __init__(self):
+    def __init__(self, host=HOST):
+        self.host = host
         self.blocked = []
         self._addresses = ContextVar("484_model_addresses", default=None)
 
@@ -47,7 +48,7 @@ class NetworkGuard:
             return
         addresses = self._addresses.get()
         if addresses is not None:
-            if event == "socket.getaddrinfo" and args[:2] == (HOST, 443):
+            if event == "socket.getaddrinfo" and args[:2] == (self.host, 443):
                 return
             if event == "socket.connect" and isinstance(args[1], tuple):
                 if args[1][0] in addresses and args[1][1] == 443:
@@ -179,16 +180,37 @@ def read_chat_stream(lines, visible, started):
     text, ttft, usage, finish = "", None, None, None
     tool_calls_by_index = {}
     for line in lines:
-        if line == "data: [DONE]":
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].lstrip(" ")
+        if payload == "[DONE]":
             assembled = tuple(tool_calls_by_index[idx] for idx in sorted(tool_calls_by_index))
             return text, ttft, usage, finish, assembled
-        if not line.startswith("data: "):
+        if not payload:
             continue
-        packet = json.loads(line[6:])
+        packet = json.loads(payload)
+        if not isinstance(packet, dict):
+            raise ValueError("unexpected SSE packet type")
+        if packet.get("error"):
+            err = packet["error"]
+            code = err.get("code") or err.get("type") if isinstance(err, dict) else None
+            raise ValueError(f"stream error ({code})" if code else "stream error")
         usage = packet.get("usage") or usage
         for choice in packet.get("choices") or []:
+            if not isinstance(choice, dict):
+                continue
             delta = choice.get("delta") or {}
-            text += delta.get("content") or ""
+            if not isinstance(delta, dict):
+                raise TypeError("unexpected delta type")
+            content = delta.get("content")
+            if isinstance(content, list):
+                content = "".join(
+                    part.get("text", "") if isinstance(part, dict) else str(part)
+                    for part in content
+                )
+            elif content is not None and not isinstance(content, str):
+                raise TypeError("unexpected content type")
+            text += content or ""
             for tc in delta.get("tool_calls") or []:
                 idx = tc.get("index", 0)
                 entry = tool_calls_by_index.setdefault(

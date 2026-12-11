@@ -23,25 +23,38 @@ def amount(row, field):
     return value
 
 
-def ledger_total(path):
+def ledger_total(path, suites=CAPS, *, allow_rejected=False):
     suite = UNKNOWN
     total = Decimal(0)
     pending = None
+    retry_reserved = Decimal(0)
+    rejected = False
     call = 0
     with path.open(encoding="utf-8") as stream:
         for line in stream:
             row = json.loads(line, parse_float=Decimal)
             group = row.get("suite", UNKNOWN) if isinstance(row, dict) else None
-            if (group not in (*CAPS, UNKNOWN) or (call and group != suite)
+            if (rejected or group not in (*suites, UNKNOWN) or (call and group != suite)
                     or type(row.get("call")) is not int):
                 raise ValueError("账本批次格式无效")
             suite = group
             if row.get("state") == "reserved" and pending is None and row["call"] == call + 1:
                 call += 1
                 pending = amount(row, "reserved_cny")
+                retry_reserved = Decimal(0)
+            elif (allow_rejected and row.get("state") == "retry_reserved"
+                  and pending is not None and row["call"] == call):
+                delta = amount(row, "retry_reserved_cny")
+                pending += delta
+                retry_reserved += delta
+            elif (allow_rejected and row.get("state") in ("usage_rejected", "failed")
+                  and pending is not None and row["call"] == call):
+                # Terminal observation, not a settlement: the preceding reservation is still owed.
+                rejected = True
             elif row.get("state") == "settled" and pending is not None and row["call"] == call:
-                total += amount(row, "charged_cny_estimate")
+                total += amount(row, "charged_cny_estimate") + retry_reserved
                 pending = None
+                retry_reserved = Decimal(0)
             else:
                 raise ValueError("账本预留与结算顺序无效")
     return suite, total + (pending if pending is not None else Decimal(0))
