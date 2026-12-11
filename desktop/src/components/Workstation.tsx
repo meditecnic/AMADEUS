@@ -47,7 +47,6 @@ import { WorldlineShift } from '../workstation/WorldlineShift';
 import { scheduleShiftPrewarm } from '../workstation/shiftStage';
 import { rememberWorkstationFonts } from '../workstation/fontWarmup';
 import { ShiftTransaction } from '../workstation/shiftTransaction';
-import { ConfirmDialog } from '../workstation/ConfirmDialog';
 import { sessionDialogFallback } from '../workstation/focusHandoff';
 import { SideColumn, SideGrip, SIDE_WIDTH_KEY, loadSideWidth } from '../workstation/SideGrip';
 import { PresenceModal } from '../design-system/PresenceModal';
@@ -65,7 +64,6 @@ import { StageColumn, type StagePreview } from '../workstation/StageColumn';
 import { ACT_WORDS, ActStatus, actOf, knownAct } from '../workstation/ActGlyph';
 import { ErrorText } from '../workstation/logParts';
 import { SendKey } from '../workstation/SendKey';
-import { Stamp } from '../workstation/Stamp';
 import { conversationNo, conversationNumbers } from '../workstation/numbering';
 import { OverlayRootContext, Tip, TipProvider } from '../workstation/Tip';
 import { SelectionCopyMenu, TextFieldMenu } from '../workstation/menus';
@@ -96,7 +94,7 @@ import '../workstation/sheets/sheets.css';
 import { wsTransition } from '../workstation/motionTokens';
 import { MotionConfig, animate } from 'motion/react';
 import { ForgetConversationModal } from './ForgetConversationModal';
-import { BACKUP_RESIDUE_NOTE } from '../workstation/erasureCopy';
+import { DeleteConversationDialog, ShiftDialog, UnplugDialog } from '../workstation/WorkstationDialogs';
 import { MemorySpace, type MemoryLink, type MemorySpaceControl } from '../memory-space/MemorySpace';
 import { RecordedMarks, ReferencedMarks, type MemoryOpenRequest } from '../memory-space/ChatMarks';
 import '../memory-space/MemorySpace.css';
@@ -3890,82 +3888,38 @@ export const Workstation: React.FC<WorkstationProps> = ({
         />
       )}
 
-      <PresenceModal open={unplugAsk}>
-        {({ leaving, done }) => (
-          <ConfirmDialog
-            title="断开连接？"
-            confirmLabel="断开"
-            leaving={leaving}
-            onExited={done}
-            onConfirm={() => {
-              setUnplugAsk(false);
-              if (turnActive || isSynthesizing) handleCancelTurn();
-              else handleStopVoice();
-              onLogout();
-            }}
-            onCancel={() => setUnplugAsk(false)}
-          >
-            <p>回到登录页。对话都已存好，再次进入就能接着聊。</p>
-            {turnActive || isSynthesizing || isPlaying
-              ? <p className="ws2-dialog-hint">她还在回复，断开会停下这一轮。</p>
-              : null}
-          </ConfirmDialog>
-        )}
-      </PresenceModal>
+      <UnplugDialog
+        open={unplugAsk}
+        replying={turnActive || isSynthesizing || isPlaying}
+        onConfirm={() => {
+          setUnplugAsk(false);
+          if (turnActive || isSynthesizing) handleCancelTurn();
+          else handleStopVoice();
+          onLogout();
+        }}
+        onCancel={() => setUnplugAsk(false)}
+      />
 
-      <PresenceModal value={shiftConfirm} resetKey={shiftConfirm ?? undefined}>
-        {(to, { leaving, done }) => (
-          <ConfirmDialog
-            title="跃迁到另一条世界线？"
-            confirmLabel="跃迁"
-            leaving={leaving}
-            onExited={done}
-            onConfirm={() => {
-              setShiftConfirm(null);
-              startShift(to);
-            }}
-            onCancel={() => setShiftConfirm(null)}
-          >
-            <p>她会在原世界线继续回复。</p>
-          </ConfirmDialog>
-        )}
-      </PresenceModal>
+      <ShiftDialog
+        to={shiftConfirm}
+        onConfirm={(to) => {
+          setShiftConfirm(null);
+          startShift(to);
+        }}
+        onCancel={() => setShiftConfirm(null)}
+      />
 
-      <PresenceModal value={deleteTarget} resetKey={deleteTarget?.id}>
-        {(target, { leaving, done }) => (
-          <ConfirmDialog
-            title="删除这段对话？"
-            confirmLabel="删除会话"
-            danger
-            stamp={<Stamp sub={numberOf(target.id)}>不可撤回</Stamp>}
-            leaving={leaving}
-            onExited={done}
-            returnFocus={() => sessionDialogFallback(wsRootRef.current, target.id, activeConversationId === null)}
-            busy={deleteBusy}
-            error={deleteError}
-            onConfirm={() => { void confirmDeleteConversation(); }}
-            onCancel={() => { setDeleteTarget(null); setDeleteError(null); }}
-          >
-            <p>「{target.title}」的聊天记录以及这段对话对应的手记都将被永久删除。</p>
-            <label className="ws2-dialog-check">
-              <input
-                type="checkbox"
-                checked={deleteForgetLongTerm}
-                disabled={deleteBusy}
-                onChange={(event) => setDeleteForgetLongTerm(event.target.checked)}
-              />
-              <span>
-                同时忘掉只在这段对话里提过的事
-                <small>你手动确认、修改或置顶的记忆，以及其他对话也提过的事会保留。</small>
-              </span>
-            </label>
-            <p className="ws2-dialog-hint" data-testid={leaving ? undefined : 'delete-diary-note'}>
-              无论是否勾选，这段对话对应的手记都会随会话一并删除，无法恢复。
-            </p>
-            <p className="ws2-dialog-hint">{BACKUP_RESIDUE_NOTE}</p>
-          </ConfirmDialog>
-        )}
-      </PresenceModal>
+      <DeleteConversationDialog
+        target={deleteTarget}
+        numberOf={numberOf}
+        returnFocus={(id) => sessionDialogFallback(wsRootRef.current, id, activeConversationId === null)}
+        busy={deleteBusy}
+        error={deleteError}
+        forgetLongTerm={deleteForgetLongTerm}
+        onForgetLongTerm={setDeleteForgetLongTerm}
+        onConfirm={() => { void confirmDeleteConversation(); }}
+        onCancel={() => { setDeleteTarget(null); setDeleteError(null); }}
+      />
 
       <PresenceModal value={forgetTarget} resetKey={forgetTarget?.id}>
         {(target, { leaving, done }) => (
