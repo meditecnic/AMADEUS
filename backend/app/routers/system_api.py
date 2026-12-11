@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 router = APIRouter()
 
 SearchKeyedLiteral = Literal["tinyfish", "exa", "tavily", "firecrawl"]
+SearchOpenLiteral = Literal["tavily", "firecrawl"]
 SearchPoolLiteral = Literal["tinyfish", "exa", "tavily", "firecrawl", "gemini_native"]
 
 
@@ -47,6 +48,7 @@ class SearchSettingsUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool | None = None
     order: list[SearchPoolLiteral] | None = None
+    active_provider: SearchOpenLiteral | None = None
     keyless_fallback: bool | None = None
     deepseek_search_fallback: bool | None = None
     model_native_paid_fallback: bool | None = None
@@ -71,10 +73,15 @@ async def patch_search_settings(update: SearchSettingsUpdate):
     if update.keyless_fallback or update.deepseek_search_fallback or update.model_native_paid_fallback:
         raise _not_open()
     if update.order is not None:
+        first_open = next((item for item in update.order if item in SEARCH_PROVIDERS), None)
+        if update.active_provider is not None and update.active_provider != first_open:
+            raise HTTPException(status_code=422, detail="active_provider disagrees with order")
         try:
             search_service.set_order(list(update.order))
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if update.active_provider is not None:
+        search_service.promote(update.active_provider)
     if update.enabled is not None:
         search_service.set_enabled(update.enabled)
     search_service.credentials_changed()
@@ -87,8 +94,10 @@ async def save_search_credential(update: SearchCredentialUpdate):
     secret = update.api_key.get_secret_value().strip()
     if secret:
         credential_store.set(SEARCH_CREDENTIAL_BY_PROVIDER[update.provider], secret)
+        if not search_service.provider_configured(search_service.get_active_provider()):
+            search_service.promote(update.provider)
         search_service.credentials_changed()
-    return search_service.settings_snapshot()
+    return _credential_result(update.provider)
 
 
 @router.delete("/api/search/credential")
@@ -97,8 +106,18 @@ async def delete_search_credential(
 ):
     _require_open(provider)
     credential_store.delete(SEARCH_CREDENTIAL_BY_PROVIDER[provider])
+    if search_service.get_active_provider() == provider:
+        replacement = next(iter(search_service.fallback_candidates()), None)
+        if replacement is not None:
+            search_service.promote(replacement)
     search_service.credentials_changed()
-    return search_service.settings_snapshot()
+    return _credential_result(provider)
+
+
+def _credential_result(provider: str) -> dict:
+    """The settings, with `provider` and `configured` about the service this request changed."""
+    return {**search_service.settings_snapshot(), "provider": provider,
+            "configured": search_service.provider_configured(provider)}
 
 
 @router.post("/api/worldline/switch")

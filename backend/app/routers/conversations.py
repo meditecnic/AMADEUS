@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -327,7 +328,8 @@ def _not_open() -> HTTPException:
 
 
 @router.post("/{conversation_id}/attachments", status_code=status.HTTP_201_CREATED)
-async def upload_attachment(conversation_id: str, session_id: str, name: str, worldline: str = "steins_gate"):
+async def upload_attachment(conversation_id: str, session_id: str, name: str, worldline: str = "steins_gate",
+                            kind: Literal["file", "paste"] = "file"):
     raise _not_open()
 
 

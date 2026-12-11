@@ -48,30 +48,36 @@ def _allowance(unit: str, period: str, quota: int | None, cost: int = 1) -> dict
 SEARCH_POOL_INFO: dict[SearchPoolId, dict[str, Any]] = {
     "tinyfish": {
         "label": "TinyFish", "docs_url": "https://www.tinyfish.ai/", "retains_queries": False,
+        "shared_allowance": False,
         "hint": "TinySearch 另有每分钟 30 次、每小时 500 次的限速。",
         "search": _allowance("requests", "day", None), "fetch": _allowance("requests", "day", 1000),
     },
     "exa": {
         "label": "Exa", "docs_url": "https://dashboard.exa.ai/api-keys", "retains_queries": True,
+        "shared_allowance": False,
         "hint": "免费层没有零留存，查询可能被 Exa 保留；账户绑卡后超额会扣费。",
         "search": _allowance("requests", "month", 1400), "fetch": None,
     },
     "tavily": {
         "label": "Tavily", "docs_url": "https://app.tavily.com/home", "retains_queries": False,
-        "hint": "账户绑卡后超额会扣费；免费额度按官方控制台为准。",
+        "shared_allowance": True,
+        "hint": "搜索和读网页共用每月 1,000 credits；账户绑卡后超额会扣费，免费额度按官方控制台为准。",
         "search": _allowance("credits", "month", 1000), "fetch": _allowance("credits", "month", 1000),
     },
     "firecrawl": {
         "label": "Firecrawl", "docs_url": "https://www.firecrawl.dev/app/api-keys", "retains_queries": False,
-        "hint": "搜一次扣 2 credits，读一页扣 1 credit；免费额度按官方控制台为准。",
+        "shared_allowance": True,
+        "hint": "搜索和读网页共用每月 1,000 credits：搜一次扣 2，读一页扣 1；免费额度按官方控制台为准。",
         "search": _allowance("credits", "month", 1000, 2), "fetch": _allowance("credits", "month", 1000),
     },
     "gemini_native": {
         "label": "Gemini 自带搜索", "docs_url": "https://aistudio.google.com/apikey", "retains_queries": False,
+        "shared_allowance": False,
         "hint": "用 Gemini 的密钥，每月 5,000 次免费，用完就停在免费池。",
         "search": _allowance("requests", "month", 5000), "fetch": None,
     },
 }
+SEARCH_FALLBACK_NOTE = "按顺序试已配好的搜索服务，一家没结果或出错就换下一家。"
 SEARCH_ENV_KEYS: dict[str, str] = {
     "tinyfish": "TINYFISH_API_KEY",
     "exa": "EXA_API_KEY",
@@ -212,6 +218,19 @@ class SearchService:
     def get_active_provider(self) -> SearchProviderId:
         return self._provider_order()[0]
 
+    def promote(self, provider: SearchProviderId) -> None:
+        """Try `provider` before the other open services, leaving the rest of the order where it was."""
+        order = self.get_order()
+        slots = [index for index, item in enumerate(order) if item in SEARCH_PROVIDERS]
+        ranked = [provider, *(order[index] for index in slots if order[index] != provider)]
+        for index, item in zip(slots, ranked):
+            order[index] = item
+        self.set_order(order)
+
+    def fallback_candidates(self) -> list[SearchProviderId]:
+        """Every service one search may reach, in the order it tries them."""
+        return [provider for provider in self._provider_order() if self.provider_configured(provider)]
+
     def provider_configured(self, provider: str) -> bool:
         return bool(self.configured_key(provider))
 
@@ -247,12 +266,18 @@ class SearchService:
                 "docs_url": info["docs_url"],
                 "hint": info["hint"],
                 "retains_queries": info["retains_queries"],
+                "shared_allowance": info["shared_allowance"],
                 "sends_to": None,
                 "search": dict(info["search"]) if info["search"] else None,
                 "fetch": dict(info["fetch"]) if info["fetch"] else None,
             }
+        active = self.get_active_provider()
         return {
             "enabled": self.is_enabled(),
+            "active_provider": active,
+            "provider": active,
+            "fallback": None,
+            "fallback_note": SEARCH_FALLBACK_NOTE,
             "order": self.get_order(),
             "providers": providers,
             "keyless_fallback": {"enabled": False, "available": False, "scope": "no_key_only",

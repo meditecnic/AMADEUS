@@ -23,6 +23,7 @@ export interface JsonSchema {
   enum?: unknown[];
   oneOf?: JsonSchema[];
   minLength?: number;
+  minItems?: number;
   minimum?: number;
   maximum?: number;
   items?: JsonSchema;
@@ -302,6 +303,10 @@ export function validateSchema(
         `${path}: numeric value ${formatValue(value)} > maximum ${resolved.maximum}`,
       );
     }
+  }
+
+  if (Array.isArray(value) && resolved.minItems !== undefined && value.length < resolved.minItems) {
+    throw new ContractViolationError(`${path}: array length ${value.length} < minItems ${resolved.minItems}`);
   }
 
   if (Array.isArray(value) && resolved.items !== undefined) {

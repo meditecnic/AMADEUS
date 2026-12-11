@@ -120,6 +120,58 @@ def test_deleting_one_key_leaves_the_others(app_client, monkeypatch):
     assert store.get(SEARCH_CREDENTIAL_BY_PROVIDER["firecrawl"]) == "fc-secret"
 
 
+def test_an_old_client_still_switches_and_reads_the_active_search_service(app_client, monkeypatch):
+    store = InMemoryCredentialStore()
+    monkeypatch.setattr("app.routers.system_api.credential_store", store)
+    monkeypatch.setattr("app.services.search.credential_store", store)
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
+
+    tavily = app_client.put("/api/search/credential", json={"provider": "tavily", "api_key": "tvly-one"})
+    firecrawl = app_client.put("/api/search/credential", json={"provider": "firecrawl", "api_key": "fc-two"})
+    assert (tavily.json()["provider"], tavily.json()["configured"]) == ("tavily", True)
+    assert (firecrawl.json()["provider"], firecrawl.json()["configured"]) == ("firecrawl", True)
+    assert firecrawl.json()["active_provider"] == "tavily"
+
+    switched = app_client.patch("/api/search/settings", json={"active_provider": "firecrawl"})
+    assert switched.status_code == 200, switched.text
+    reopened = app_client.get("/api/search/settings").json()
+    assert reopened["active_provider"] == reopened["provider"] == "firecrawl"
+    assert reopened["fallback"] is None and reopened["fallback_note"]
+    assert reopened["order"].index("firecrawl") < reopened["order"].index("tavily")
+    assert reopened["providers"]["firecrawl"]["configured"] is True
+
+    removed = app_client.delete("/api/search/credential?provider=tavily").json()
+    assert (removed["provider"], removed["configured"]) == ("tavily", False)
+    assert removed["active_provider"] == "firecrawl"
+    removed = app_client.delete("/api/search/credential?provider=firecrawl").json()
+    assert (removed["provider"], removed["configured"]) == ("firecrawl", False)
+
+
+def test_saving_the_first_key_makes_it_active_and_deleting_the_active_one_moves_on(app_client, monkeypatch):
+    store = InMemoryCredentialStore()
+    store.set(SEARCH_CREDENTIAL_BY_PROVIDER["tavily"], "tvly-secret")
+    monkeypatch.setattr("app.routers.system_api.credential_store", store)
+    monkeypatch.setattr("app.services.search.credential_store", store)
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
+
+    app_client.patch("/api/search/settings", json={"active_provider": "firecrawl"})
+    saved = app_client.put("/api/search/credential", json={"provider": "firecrawl", "api_key": "fc-secret"}).json()
+    assert saved["active_provider"] == "firecrawl"
+
+    removed = app_client.delete("/api/search/credential?provider=firecrawl").json()
+    assert removed["active_provider"] == "tavily"
+    assert (removed["provider"], removed["configured"]) == ("firecrawl", False)
+
+
+def test_order_and_active_provider_must_agree(app_client):
+    order = ["tavily", "firecrawl", "tinyfish", "exa", "gemini_native"]
+    assert app_client.patch("/api/search/settings", json={"order": order, "active_provider": "firecrawl"}).status_code == 422
+    agreed = app_client.patch("/api/search/settings", json={"order": order, "active_provider": "tavily"})
+    assert agreed.json()["order"] == order
+
+
 @pytest.mark.asyncio
 async def test_search_credential_change_invalidates_cached_failures(tmp_path, monkeypatch):
     monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
