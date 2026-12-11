@@ -1,0 +1,56 @@
+/* ---------- drafted glyphs ---------- */
+
+.draft { --draft-ink: var(--ws-ink); position: relative; display: inline-flex; white-space: nowrap; }
+.draft::before, .draft::after { content: ''; position: absolute; left: -.6em; right: -.6em; height: 1px; background: var(--ws-ink-2); transform-origin: left; opacity: 0; pointer-events: none; }
+.draft::before { bottom: .2em; animation: ws2-guide-h calc(var(--len) * var(--step) + .7s) ease-out both; }
+.draft::after { top: .3em; animation: ws2-guide-h calc(var(--len) * var(--step) + .7s) ease-out .12s both; }
+@keyframes ws2-guide-h { 0% { opacity: 0; transform: scaleX(0); } 12% { opacity: .7; } 40% { transform: scaleX(1); } 75% { opacity: .5; } 100% { opacity: 0; transform: scaleX(1); } }
+.draft .ch { position: relative; color: var(--draft-ink); animation: ws2-ch-draw .5s ease calc(.18s + var(--i) * var(--step)) both; }
+@keyframes ws2-ch-draw {
+  0% { opacity: 0; color: transparent; -webkit-text-stroke: .6px transparent; }
+  1% { opacity: 1; color: transparent; -webkit-text-stroke: .6px var(--draft-ink); }
+  55% { color: transparent; -webkit-text-stroke: .6px var(--draft-ink); }
+  100% { color: var(--draft-ink); -webkit-text-stroke: .6px transparent; }
+}
+.draft .ch::after { content: ''; position: absolute; right: -1px; top: -.35em; bottom: -.3em; width: 1px; background: var(--ws-ink-2); opacity: 0; animation: ws2-guide-v .5s linear calc(.18s + var(--i) * var(--step)) both; }
+@keyframes ws2-guide-v { 0% { opacity: 0; } 4% { opacity: .9; } 70% { opacity: .6; } 100% { opacity: 0; } }
+
+/* ---------- nixie ---------- */
+/* One drawing for all three instruments (header, menu dial, shift fallback): amber single-line glass,
+   the engine's cathode outlines, blueprint construction at the larger sizes. Physical amber is the same
+   material on both worldlines. */
+.nixie {
+  --w: 14px; --env: .8px; --body: 1.6px; --wire: .6px; --ghost: .55px; --cons: .5px;
+  position: relative; display: inline-block; flex: none; vertical-align: middle;
+  width: calc(var(--w) * var(--vb-w) / 100); aspect-ratio: var(--vb-w) / var(--vb-h);
+  font-variant-numeric: tabular-nums;
+}
+.nixie > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.nixie svg path, .nixie svg circle { vector-effect: non-scaling-stroke; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.nixie-sm { --w: 12.5px; --env: .7px; --body: 1.25px; --wire: .5px; --ghost: .45px; }
+.nixie-md { --w: 18px; --env: .8px; --body: 1.55px; --wire: .6px; --ghost: .55px; }
+.nixie-lg { --w: 32px; --env: 1px; --body: 2.1px; --wire: .8px; --ghost: .7px; --cons: .6px; }
+.nixie-xl { --w: clamp(44px, 6vw, 76px); --env: 1.2px; --body: 2.9px; --wire: 1px; --ghost: .9px; --cons: .7px; }
+.nx-glass { stroke: rgba(255, 179, 107, .42); stroke-width: var(--env); }
+.nx-mica { stroke: rgba(255, 179, 107, .26); stroke-width: var(--env); }
+.nx-socket { stroke: rgba(255, 179, 107, .34); stroke-width: var(--env); }
+.nx-plinth { stroke: rgba(255, 179, 107, .3); stroke-width: var(--env); }
+.nx-stack path { stroke: rgba(255, 196, 150, .085); stroke-width: var(--ghost); }
+.nixie.is-tuning .nx-stack path { stroke: rgba(255, 196, 150, .13); }
+.nx-blueprint path { stroke: rgba(255, 210, 170, .15); stroke-width: var(--cons); }
+.nx-blueprint .nx-axis, .nx-blueprint .nx-datum { stroke-dasharray: 2 4; }
+.nx-blueprint text { fill: rgba(255, 210, 170, .34); font-family: var(--ws-mono); font-size: 21px; letter-spacing: .12em; text-anchor: middle; }
+.nx-blueprint .nx-fig { font-size: 22px; letter-spacing: .2em; text-anchor: start; }
+.nx-blueprint .nx-fig.end { text-anchor: end; }
+.nx-glow {
+  filter: drop-shadow(0 0 calc(var(--w) * .025) #fff1dc) drop-shadow(0 0 calc(var(--w) * .09) rgba(var(--nixie-glow, 255, 110, 20), .9))
+    drop-shadow(0 0 calc(var(--w) * .28) rgba(var(--nixie-glow, 255, 110, 20), .42));
+}
+.nx-body { stroke: var(--nixie, #ffb36b); stroke-width: var(--body); }
+.nx-core { stroke: #fff2da; stroke-width: calc(var(--body) * .4); opacity: .85; }
+.nx-wire { stroke: rgba(255, 170, 100, .42); stroke-width: var(--wire); }
+.nx-dot { fill: var(--nixie, #ffb36b) !important; stroke: #fff2da; stroke-width: calc(var(--body) * .4); }
+.nx-v.tuning .nx-core { opacity: .5; }
+.nx-v.lock { animation: nx-lock .36s ease-out both; }
+@keyframes nx-lock { 0% { opacity: .3; } 30% { opacity: 1; } 52% { opacity: .74; } 100% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .nx-v.lock { animation: none; } }

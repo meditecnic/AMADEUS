@@ -492,6 +492,14 @@ describe('Reduced-motion fade exemptions for SystemMenu and .ws2-fold (rework 1 
     const cssFiles = [
       path.resolve(__dirname, '../design-system/motion.css'),
       path.resolve(__dirname, './workstation.css'),
+      path.resolve(__dirname, './topbar.css'),
+      path.resolve(__dirname, './glyphs.css'),
+      path.resolve(__dirname, './sessions.css'),
+      path.resolve(__dirname, './entrance.css'),
+      path.resolve(__dirname, './conversation.css'),
+      path.resolve(__dirname, './stage.css'),
+      path.resolve(__dirname, './notices.css'),
+      path.resolve(__dirname, './pages.css'),
       path.resolve(__dirname, './system.css'),
     ];
     const styles: HTMLStyleElement[] = [];

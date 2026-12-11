@@ -1,0 +1,25 @@
+/* ---------- one page at a time: the header follows the page under it ---------- */
+/* The system page: the toggle's slot holds the way back, the title's slot says where you are. */
+.ws2-crumb { display: inline-flex; align-items: baseline; gap: 10px; min-width: 0; animation: ws2-crumb-in .24s ease-out both; }
+.ws2-crumb .root { font-family: var(--ws-serif-cjk); font-size: 15px; letter-spacing: .14em; color: var(--ws-ink-2); }
+.ws2-crumb i { font-style: normal; font-family: var(--ws-mono); font-size: 12px; color: var(--ws-ink-3); }
+.ws2-crumb .no { font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .1em; color: var(--ws-ink-3); }
+.ws2-crumb .here { font-family: var(--ws-serif-cjk); font-size: 15px; letter-spacing: .14em; color: var(--ws-ink); }
+@keyframes ws2-crumb-in { from { opacity: 0; translate: -4px 0; } }
+/* The memory page has the whole sheet: the header band lifts away and the frame closes up to the top margin. */
+.ws2-top { transition: opacity var(--ws-mem) var(--ease-enter), translate var(--ws-mem) var(--ease-enter), visibility 0s linear 0s; }
+.ws2.memory-space-open .ws2-top { opacity: 0; translate: 0 -8px; visibility: hidden; pointer-events: none;
+  transition: opacity var(--ws-mem) var(--ease-exit), translate var(--ws-mem) var(--ease-exit), visibility 0s linear var(--ws-mem); }
+/* Under reduced motion the frame stays where it is and only fades with the sheet (no 46px jump). */
+@media (prefers-reduced-motion: no-preference) { .ws2.memory-space-open { --fr-top: var(--fr-side); } }
+.ds-sheet > .ds-frame { transition: inset var(--ws-mem) var(--ease-enter); }
+.ds-zones :is(.left, .right) { transition: top var(--ws-mem) var(--ease-enter); }
+.ws2.memory-space-open .ds-sheet > .ds-frame { transition: inset var(--ws-mem) var(--ease-exit); }
+.ws2.memory-space-open .ds-zones :is(.left, .right) { transition: top var(--ws-mem) var(--ease-exit); }
+@media (prefers-reduced-motion: reduce) {
+  .ws2-crumb { animation: none; }
+  .ws2-top, .ds-sheet > .ds-frame, .ds-zones :is(.left, .right) { transition: none; }
+  /* The header still cross-fades (120 ms, opacity only) as the memory sheet comes and goes. */
+  .ws2.memory-space-open .ws2-top { translate: none; transition: opacity var(--dur-reduced-fade) ease-out, visibility 0s linear var(--dur-reduced-fade) !important; }
+  .ws2.memory-space-leaving .ws2-top { transition: opacity var(--dur-reduced-fade) ease-out !important; }
+}

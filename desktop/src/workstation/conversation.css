@@ -1,0 +1,134 @@
+/* ---------- conversation ---------- */
+
+.ws2-talk { --ws-talk-pad: clamp(20px, 2.6vw, 40px); grid-column: 2; grid-row: 2; position: relative; z-index: 2; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 0 var(--ws-talk-pad) 20px; container-type: inline-size; }
+.ws2-talk > * { width: 100%; max-width: 720px; }
+/* While the list folds or opens the reading column moves as one block at the narrower of its two widths (the one beside
+ * the open list), so the conversation re-wraps once, not on every frame: on opening as the move starts, on folding
+ * as it ends. A drag resizes it live, as before. */
+@media (min-width: 1240px) {
+  .ws2:has(> .ws2-side:is([data-side-motion='open'], [data-side-motion='fold'])):not([data-resizing]) .ws2-talk > * {
+    width: min(720px, max(440px, 100vw - var(--ws-side-open) - var(--ws-stage)) - 2 * var(--ws-talk-pad));
+  }
+}
+.ws2-transcript-wrap { position: relative; flex: 1; min-height: 0; }
+/* Edge fades are an alpha mask over the real theme surface, never a painted band. Each edge feathers only
+ * while content actually continues past it (seven-stop non-linear ramp), and settles to zero at the ends. */
+@property --ws-fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --ws-fade-bottom { syntax: '<length>'; inherits: false; initial-value: 0px; }
+.ws2-transcript {
+  box-sizing: border-box; height: 100%; overflow-y: auto; overflow-x: hidden; padding: 18px 12px 20px 0; background: none;
+  --ws-fade-top: 0px; --ws-fade-bottom: 0px;
+  mask-image: linear-gradient(180deg,
+    transparent 0, rgb(0 0 0 / .051) calc(var(--ws-fade-top) * .15), rgb(0 0 0 / .149) calc(var(--ws-fade-top) * .3),
+    rgb(0 0 0 / .302) calc(var(--ws-fade-top) * .45), rgb(0 0 0 / .502) calc(var(--ws-fade-top) * .6),
+    rgb(0 0 0 / .702) calc(var(--ws-fade-top) * .75), rgb(0 0 0 / .851) calc(var(--ws-fade-top) * .87), #000 var(--ws-fade-top),
+    #000 calc(100% - var(--ws-fade-bottom)), rgb(0 0 0 / .851) calc(100% - var(--ws-fade-bottom) * .87),
+    rgb(0 0 0 / .702) calc(100% - var(--ws-fade-bottom) * .75), rgb(0 0 0 / .502) calc(100% - var(--ws-fade-bottom) * .6),
+    rgb(0 0 0 / .302) calc(100% - var(--ws-fade-bottom) * .45), rgb(0 0 0 / .149) calc(100% - var(--ws-fade-bottom) * .3),
+    rgb(0 0 0 / .051) calc(100% - var(--ws-fade-bottom) * .15), transparent 100%);
+  transition: --ws-fade-top var(--dur-base) var(--ease-sg), --ws-fade-bottom var(--dur-base) var(--ease-sg);
+}
+/* Lines dissolve under the header once there is history above. */
+.ws2-transcript[data-scroll-overflow='true']:not([data-scroll-start='true']) { --ws-fade-top: 34px; }
+.ws2-transcript[data-scroll-overflow='true']:not([data-scroll-end='true']) { --ws-fade-bottom: 28px; }
+/* While the jump pill shows, the bottom band fades further so the pill never reads as a word inside a line. */
+.ws2-transcript-wrap:has(> .ws2-to-latest) > .ws2-transcript { --ws-fade-bottom: 64px; }
+
+.ws2 .bilingual-message { background: none; border: 0; padding: 0; }
+.ws2 .bilingual-message .chinese-main { margin: 0; font-family: var(--ws-read); font-synthesis: none; font-size: 17px; line-height: 1.85; color: var(--ws-ink); letter-spacing: .01em; font-weight: 400; text-shadow: none; overflow-wrap: anywhere; }
+/* Her original words are set in Mincho: the Chinese is the reading, the Japanese is the record. */
+.ws2 .bilingual-message .japanese-sub { margin: 12px 0 0; padding-left: 14px; border-left: 1px solid var(--ws-line-2); font-family: var(--ws-serif-jp); font-size: 14px; line-height: 1.85; color: var(--ws-ink-2); letter-spacing: .03em; overflow-wrap: anywhere; }
+.ws2 .bilingual-message .japanese-raw { margin: 0; font-family: var(--ws-serif-jp); font-size: 16px; line-height: 1.85; color: var(--ws-ink); overflow-wrap: anywhere; }
+/* tokens.css gives every [lang='ja'] the UI sans; the record keeps Mincho down to each sentence span. */
+.ws2 .bilingual-message :is(.japanese-sub, .japanese-raw) :is([lang='ja'], .s) { font-family: var(--ws-serif-jp); }
+.ws2 .bilingual-message .s { border-radius: 0; outline: none; transition: background var(--dur-compat-150) var(--ease-compat), color var(--dur-compat-150) var(--ease-compat), box-shadow var(--dur-compat-150) var(--ease-compat); }
+/* The sentence being heard: a quiet underline that travels with her voice, in both languages. */
+.ws2 .bilingual-message .s.speaking { color: var(--ws-ink); background: linear-gradient(0deg, rgba(var(--ws-accent-rgb), .22) 0 2px, transparent 2px) no-repeat; background-size: 100% 100%; }
+.ws2 .bilingual-message .japanese-sub .s.speaking { color: var(--ws-ink); }
+.ws2 .bilingual-message:has(.s.speaking) .s:not(.speaking):not(.hot) { color: var(--ws-ink-2); transition: color .3s; }
+.ws2 .bilingual-message .japanese-sub:has(.s.speaking) .s:not(.speaking):not(.hot) { color: var(--ws-ink-3); }
+/* Arrival (live only, once): the whole line settles; inline sentences only sharpen in place, Japanese a beat
+ * ahead of the Chinese reading line. No per-sentence travel, no brightness play; themes differ by duration/easing. */
+.ws2-line.ws2-arrive { animation: ws2-line-in var(--dur-panel) var(--ease-main) backwards; }
+@keyframes ws2-line-in { from { opacity: 0; transform: translateY(6px); } }
+.ws2 .bilingual-message .s.arrive { animation: ws2-sentence-in var(--dur-base) var(--ease-sg) backwards; }
+.ws2 .bilingual-message .chinese-main .s.arrive { animation-delay: var(--dur-instant); }
+@keyframes ws2-sentence-in { from { opacity: 0; filter: blur(3px); } }
+@media (prefers-reduced-motion: reduce) {
+  .ws2-line.ws2-arrive, .ws2 .bilingual-message .s.arrive { animation: none; }
+}
+/* Truthful but still: a genuinely late translation is a label, not another moving region beside the arriving sentence. */
+.ws2 .translation-pending { font-style: normal; font-size: 12px; letter-spacing: .12em; color: var(--ws-ink-3); }
+.ws2 .translation-scope { margin: 0 0 6px; font-family: var(--ws-mono); font-size: 10px; letter-spacing: .2em; color: var(--ws-ink-3); }
+.ws2 .translation-degraded { margin: 8px 0 0; font-size: 12px; color: var(--ws-ink-3); }
+@keyframes ws2-pulse { 50% { opacity: .25; } }
+
+
+.ws2-empty { display: grid; place-items: safe center; height: 100%; }
+/* The transcript scrolls, so it clips x: the card never outgrows it, and its rule and node share a slot inside the card, with room for the glow. */
+.ws2-empty-card { position: relative; display: grid; gap: 14px; box-sizing: border-box; width: min(477px, 100%); padding: 26px 0 22px 37px; background: linear-gradient(var(--ws-line-2), var(--ws-line-2)) 10px 0 / 1px 100% no-repeat; text-align: left; animation: ws2-in-up .6s cubic-bezier(.2, .7, .2, 1) both; }
+.ws2-empty-card::before { content: ''; position: absolute; left: 7px; top: 30px; width: 7px; height: 7px; border-radius: 50%; background: var(--ws-accent); box-shadow: 0 0 10px var(--ws-accent); }
+.ws2-empty-card:not(.ready)::before { background: var(--ws-ink-3); box-shadow: none; }
+.ws2-empty-card.setup::before, .ws2-empty-card.error::before { background: var(--ws-bad); box-shadow: 0 0 8px var(--ws-bad); }
+.ws2-empty-kicker { font-family: var(--ws-mono); font-size: 10px; letter-spacing: .3em; color: var(--ws-ink-3); }
+.ws2-empty-head { margin: 0; font-family: var(--ws-serif-cjk); font-size: 34px; font-weight: 400; letter-spacing: .14em; line-height: 1.2; color: var(--ws-ink); }
+.ws2-empty-msg { margin: 0; font-family: var(--ws-read); font-size: 14px; line-height: 1.8; letter-spacing: .02em; color: var(--ws-ink-2); }
+.ws2-empty-action { justify-self: start; height: 34px; padding: 0 18px; border-radius: 0; box-shadow: inset 0 0 0 1px var(--ws-line-2); color: var(--ws-ink); font-size: 13px; letter-spacing: .12em; }
+.ws2-empty-rule { display: flex; align-items: center; gap: 12px; margin-top: 8px; font-family: var(--ws-mono); font-size: 10px; letter-spacing: .26em; color: var(--ws-ink-3); }
+.ws2-empty-rule i { width: 48px; height: 1px; background: var(--ws-line-2); }
+
+
+.ws2 .ws2-model { min-width: 0; margin: 0; padding: 0; border: 0; background: none; }
+/* The model head, right-anchored after the leader: thinking (only when the model has it), then the model slot. */
+.ws2 .ws2-model .provider-controls { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; flex-wrap: nowrap; background: none; border: 0; padding: 0; }
+/* The thinking slot, only for a model that has thinking: one width for every level name (思考：中 … 思考：很高), so a
+ * new level moves neither the control nor anything beside it. The key hugs its words at the slot's left end; the
+ * dotted leader takes what a short level leaves, as in the model slot. */
+.ws2 .ws2-model .reasoning-compact {
+  --think-slot: 96px;
+  flex: none; display: flex; align-items: center; width: var(--think-slot); margin: 0;
+}
+.ws2 .ws2-model .reasoning-compact > .salieri-select-trigger { flex: 0 1 auto; min-width: 0; }
+.ws2 .ws2-model .reasoning-compact::after {
+  content: ''; flex: 1 1 0; min-width: 0; height: 1px; margin-left: 2px;
+  background: repeating-linear-gradient(90deg, var(--ws-line-2) 0 1px, transparent 1px 4px);
+}
+.ws2 .ws2-model .salieri-select-trigger {
+  height: 28px; width: auto; max-width: none; padding: 0 8px; border-radius: 0; border: 0 !important; background: none !important; box-shadow: none !important;
+  font-family: var(--ws-sans); font-size: 12.5px; color: var(--ws-ink-2); gap: 5px; justify-content: flex-start; white-space: nowrap;
+}
+.ws2 .ws2-model .salieri-select-trigger:hover:not(:disabled) { color: var(--ws-ink); background: rgba(255, 255, 255, .05) !important; }
+.ws2 .ws2-model .salieri-select-value { white-space: nowrap; }
+.ws2 .ws2-model .salieri-select-caret { flex: none; }
+/* The model slot holds one width for the column whatever the model, the connection or the exception in it, so
+ * nothing else on the row moves when one of them changes ([418]: no gap opens between the name and ▾, no hole is
+ * kept for a thinking level the model does not have). Its content hugs its right end; the sheet's dotted leader
+ * runs on up to the mark, so a short name leaves no gap either. */
+.ws2 .ws2-model-slot {
+  --model-slot: clamp(156px, 36cqi, 224px);
+  flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 4px; width: var(--model-slot); min-width: 0;
+}
+.ws2 .ws2-model-slot::before {
+  content: ''; flex: 1 1 0; min-width: 0; height: 1px; margin: 0 2px 0 4px;
+  background: repeating-linear-gradient(90deg, var(--ws-line-2) 0 1px, transparent 1px 4px);
+}
+.ws2 .ws2-model .ws2-picker { flex: 0 1 auto; min-width: 0; }
+.ws2 .ws2-model .ws2-picker-trigger {
+  width: auto; max-width: 100%; min-width: 0; justify-content: flex-start; gap: 6px; overflow: hidden; padding: 0 8px 0 6px;
+  font-family: var(--ws-sans); font-size: 12.5px; font-weight: 400; background: none; border: 0; box-shadow: none;
+}
+.ws2 .ws2-model .ws2-picker-trigger .ws2-pmark { width: 18px; height: 18px; }
+.ws2 .ws2-model .ws2-picker-trigger .ws2-pmark svg { width: 11px; height: 11px; }
+.ws2 .ws2-model .ws2-picker-trigger .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--ws-ink); }
+.ws2 .ws2-model .ws2-picker-trigger .caret { flex: none; }
+/* The composer's panel opens from the model key's right end, over the log. */
+.ws2 .ws2-model .ws2-picker-pop { left: auto; right: 0; transform-origin: 100% 100%; }
+/* The one exception the row speaks: a light red word by the model, a way to where it is put right. */
+.ws2 .ws2-model-alert {
+  flex: none; height: 22px; padding: 0 7px; border: 0; border-radius: 0; white-space: nowrap; cursor: pointer;
+  font-family: var(--ws-sans); font-size: 11.5px; letter-spacing: .08em; color: var(--ws-danger-ink);
+  background: color-mix(in srgb, var(--ws-danger-ink) 10%, transparent); box-shadow: none;
+  transition: background-color var(--dur-quick) var(--ease-press);
+}
+.ws2 .ws2-model-alert:is(:hover, :focus-visible):not(:disabled) { outline: none; background-color: color-mix(in srgb, var(--ws-danger-ink) 18%, transparent); }
+.ws2 .ws2-model-alert:disabled { opacity: .5; cursor: default; }
