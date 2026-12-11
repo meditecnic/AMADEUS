@@ -148,7 +148,7 @@ SPEECH_REPAIR_SYSTEM_PROMPT = """【口頭返答の局所日本語化】
 - 出力は必ず JSON オブジェクト {"rewrites": [{"index": 整数, "text": "修正後の文"}]} のみとし、Markdown や前置き、[EMO:…] タグ、中国語・簡体字・バッククォートを一切含めない。"""
 
 SPEECH_REPAIR_MAX_TOKENS = 1024
-ROUTED_PREPROCESSOR_MAX_TOKENS = 1536
+ROUTED_PREPROCESSOR_MAX_TOKENS = 3072
 
 ROUTED_PREPROCESSOR_PROMPT = """你是双轨对话系统的前置路由与自然日语转译模块。只输出严格 JSON，不要输出任何额外文字或 Markdown。
 
@@ -573,12 +573,26 @@ async def _repair_dirty_sentences(speech, source_text, initial_purity, identity,
     return candidate, final_purity, completion, elapsed_ms, True
 
 
-def _parse_routed_preprocessor(raw_text):
-    try:
-        payload = json.loads(_strip_json_fence(raw_text))
-    except (ValueError, TypeError):
+def _parse_json_object(raw_text):
+    text = _strip_json_fence(raw_text)
+    if not text:
         return None
-    if not isinstance(payload, dict):
+    try:
+        payload = json.loads(text)
+    except (ValueError, TypeError):
+        start = text.find("{")
+        if start == -1:
+            return None
+        try:
+            payload, _ = json.JSONDecoder().raw_decode(text, start)
+        except (ValueError, TypeError):
+            return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _parse_routed_preprocessor(raw_text):
+    payload = _parse_json_object(raw_text)
+    if payload is None:
         return None
     need_sheet = payload.get("need_sheet")
     sheet_kind = payload.get("sheet_kind", "none")
@@ -620,6 +634,10 @@ async def _evaluate_routed(case, persona, complete, *, identity=None, tail="", r
     issues = []
 
     pre_extra = _supported_complete_kwargs(
+        complete,
+        {"thinking": "low", "temperature": 0.0},
+    )
+    cleanup_extra = _supported_complete_kwargs(
         complete,
         {"thinking": "disabled", "json_output": True, "temperature": 0.0},
     )
@@ -668,15 +686,12 @@ async def _evaluate_routed(case, persona, complete, *, identity=None, tail="", r
             ],
             ROUTED_PREPROCESSOR_MAX_TOKENS,
             str.lstrip,
-            **pre_extra,
+            **cleanup_extra,
         )
         raw.append(clean_resp.text)
         cost += clean_resp.cost_cny
         if not clean_resp.issue:
-            try:
-                clean_payload = json.loads(_strip_json_fence(clean_resp.text))
-            except (ValueError, TypeError):
-                clean_payload = None
+            clean_payload = _parse_json_object(clean_resp.text)
             if isinstance(clean_payload, dict) and isinstance(clean_payload.get("user_ja"), str) and clean_payload["user_ja"].strip():
                 candidate_ja = clean_payload["user_ja"].strip()
                 cand_score = analyze_speech(candidate_ja, user).hit_count + len(calqued_compounds(candidate_ja, user))
@@ -686,7 +701,8 @@ async def _evaluate_routed(case, persona, complete, *, identity=None, tail="", r
 
     router_elapsed_ms = (time.perf_counter() - started) * 1000
 
-    # Pure chat receives zero sheet rules and uses low thinking to keep chat TTFT < 3s;
+    # Pure chat receives zero sheet rules and streams immediately with thinking disabled
+    # so Call 1 (thinking=low) + Call 2 (TTFT ~0.5s) stays under the 3s chat latency target;
     # sheet turns receive ROUTED_SPEECH_RULE and full high thinking.
     speech_messages = [{"role": "system", "content": persona}]
     if need_sheet:
@@ -696,7 +712,7 @@ async def _evaluate_routed(case, persona, complete, *, identity=None, tail="", r
     if effective_tail:
         speech_messages.append({"role": "system", "content": effective_tail})
 
-    speech_thinking = "high" if need_sheet else "low"
+    speech_thinking = "high" if need_sheet else "disabled"
     speech_extra = _supported_complete_kwargs(complete, {"thinking": speech_thinking})
     first = await complete(speech_messages, REPLY_LIMITS[speech_thinking], speech_prefix, **speech_extra)
     speech_done_ms = (time.perf_counter() - started) * 1000
@@ -796,6 +812,7 @@ async def _evaluate_routed(case, persona, complete, *, identity=None, tail="", r
             "sheet_kind": sheet_kind,
             "user_ja_cleaned": user_ja_cleaned,
             "user_ja_initial": user_ja_initial if user_ja_cleaned else None,
+            "router_thinking": "low",
             "speech_thinking": speech_thinking,
             "router_ms": router_elapsed_ms,
             "speech_ttft_only_ms": first.ttft_ms,

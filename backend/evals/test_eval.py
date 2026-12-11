@@ -1158,8 +1158,9 @@ class SpeechPurityAndSurgicalRepair(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls4[2][1]["content"], "引き継ぎと計算コストについて教えて。")
         self.assertAlmostEqual(r_clean["cost_cny"], 0.0038)
 
-        # Pure chat uses low thinking; sheet turn uses high thinking.
-        self.assertEqual(r_chat["routed_meta"]["speech_thinking"], "low")
+        # Router uses low thinking for contextual translation; pure chat streams directly (disabled), sheet turns use high.
+        self.assertEqual(r_chat["routed_meta"]["router_thinking"], "low")
+        self.assertEqual(r_chat["routed_meta"]["speech_thinking"], "disabled")
         self.assertEqual(r_board["routed_meta"]["speech_thinking"], "high")
 
     async def test_532_ab_calque_guard_per_sentence_fallback_and_holdout_batching(self):
