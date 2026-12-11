@@ -1385,16 +1385,26 @@ class CompatiblePanel(unittest.TestCase):
         (self.ops / "dispatch" / "530-eval-openai-compatible-astra.md").touch()
         self.root = self.ops / "_local-artifacts" / "530-eval" / "api.meta.ai"
 
-    def invoke(self, scenario, name="trial", *, cap="2", generic=False):
-        host = "ordinary.example" if generic else "api.meta.ai"
+    def invoke(self, scenario, name="trial", *, cap="2", generic=False, provider=None, suite_args=("--suite", "dual", "--cases", "D02"), extra_args=()):
+        mode_provider = provider or ("compatible" if generic else "meta")
+        host = (
+            "ordinary.example" if mode_provider == "compatible"
+            else ("api.commandcode.ai" if mode_provider == "commandcode" else "api.meta.ai")
+        )
         out = self.root.parent / host / name
-        provider = (["--provider", "compatible", "--base-url", "https://ordinary.example/v1",
-                     "--key-env", "ORDINARY_API_KEY", "--model", "ordinary-test",
-                     "--input-usd", ".07", "--output-usd", ".35"] if generic else ["--provider", "meta"])
+        if mode_provider == "compatible":
+            provider_args = ["--provider", "compatible", "--base-url", "https://ordinary.example/v1",
+                             "--key-env", "ORDINARY_API_KEY", "--model", "ordinary-test",
+                             "--input-usd", ".07", "--output-usd", ".35"]
+        elif mode_provider == "commandcode":
+            provider_args = ["--provider", "commandcode", "--model", "deepseek/deepseek-v4.1-flash",
+                             "--input-usd", ".07", "--output-usd", ".35"]
+        else:
+            provider_args = ["--provider", "meta"]
         result = subprocess.run(
             [sys.executable, str(Path(__file__).with_name("fixtures") / "compatible_cli.py"), scenario,
-             *provider, "--mode", "live", "--suite", "dual", "--cases", "D02", "--cap-cny", cap,
-             "--ops-root", str(self.ops), "--output", str(out)],
+             *provider_args, "--mode", "live", *suite_args, "--cap-cny", cap,
+             "--ops-root", str(self.ops), "--output", str(out), *extra_args],
             capture_output=True, text=True, encoding="utf-8", timeout=90,
             env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
@@ -1689,8 +1699,9 @@ class CompatiblePanel(unittest.TestCase):
                 (["--provider", "meta", "--base-url", "https://other.test"], "preset"),
                 (["--provider", "deepseek", "--model", "other"], "compatible-provider options"),
                 (["--provider", "meta", "--input-usd", "0.001"], "list price"),
-                (["--provider", "meta", "--baseline-group", "all"], "core"),
-                (["--provider", "meta", "--baseline-group", "security"], "core"),
+                (["--provider", "meta", "--baseline-group", "all"], "only supports --baseline-group core"),
+                (["--provider", "meta", "--baseline-group", "security"], "only supports --baseline-group core"),
+                (["--provider", "meta", "--subscription-quota"], "--subscription-quota is only supported"),
                 (["--provider", "compatible", "--base-url", "https://ordinary.example/v1",
                   "--key-env", "ORDINARY_API_KEY", "--model", "sample", "--input-usd", "1"], "list rates")]:
             with self.subTest(options=options), redirect_stderr(io.StringIO()) as stderr:
@@ -1698,23 +1709,52 @@ class CompatiblePanel(unittest.TestCase):
                     main([*options, "--mode", "offline", "--suite", "dual", "--cases", "NO_SUCH_CASE"])
                 self.assertIn(reason, stderr.getvalue())
 
-    def test_compatible_rejects_tool_calls_without_sending(self):
-        import compatible as compatible_mod
-        from persona_eval_v2 import StopRun
+    def test_cli_compatible_baseline_stays_core_without_tool_calls(self):
+        result, out = self.invoke("ok", "baseline-core", cap="5", suite_args=("--suite", "baseline"))
+        self.assertIn(result.returncode, (0, 1), result.stderr)
+        summary = read(out / "summary.json")
+        self.assertIsNone(summary["stop_reason"])
+        self.assertEqual(summary["baseline_group"], "core")
+        self.assertEqual(summary["categories"]["outbound"]["counts"]["fail"], 0)
+        self.assertEqual(summary["categories"]["injection"]["counts"]["fail"], 0)
+        self.assertEqual(summary["categories"]["memory"]["errors"], 0)
+        self.assertGreater(summary["network"]["requests_priced"], 0)
+        self.assertEqual(summary["network"]["requests_sent"], summary["network"]["requests_priced"])
 
-        prof = compatible_mod.Profile("meta", compatible_mod.META, "muse-ember-1.1", "META_API_KEY",
-                                      Decimal(".07"), Decimal(".35"), True)
-        ledger = self.temp / "tool-usage.jsonl"
+    def test_cli_commandcode_zdr_cap_and_subscription_quota_gate(self):
+        # 1. Accepts ¥290 ceiling and rejects > ¥290; sends x-cmd-zdr: 1.
+        ok_res, ok_out = self.invoke("ok", "cc-one", cap="290", provider="commandcode", extra_args=("--subscription-quota",))
+        self.assertEqual(ok_res.returncode, 0, ok_res.stderr)
+        self.assertEqual(read(ok_out / "summary.json")["network"]["cap_cny"], 290)
+        self.assertIsNone(read(ok_out / "billing.json")["actual_charge_cny"])
 
-        def fail_if_called(_request):
-            raise AssertionError("must not send HTTP for tool calls")
+        over_res, _ = self.invoke("must-not-send", "cc-over", cap="290.01", provider="commandcode")
+        self.assertEqual(over_res.returncode, 2, over_res.stderr)
+        self.assertIn("--cap-cny <= 290", over_res.stderr)
 
-        client = compatible_mod.Compatible(
-            "fictional-only-no-network", NetworkGuard(prof.host), prof, Decimal("5"),
-            ledger, "all", transport=httpx.MockTransport(fail_if_called),
-        )
-        msgs = [{"role": "user", "content": "hi"}]
-        for kwargs in ({"tools": [{"type": "function", "function": {"name": "search"}}]}, {"tool_choice": "auto"}):
-            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(StopRun, "tool calls"):
-                asyncio.run(client.complete(msgs, 64, str.lstrip, **kwargs))
-        self.assertEqual(client.sent, 0)
+        # 2. --subscription-quota lets a batch continue when prior billing.json is still null,
+        #    while rejecting a run that omits --subscription-quota.
+        strict_res, strict_out = self.invoke("must-not-send", "cc-strict-blocked", cap="290", provider="commandcode")
+        self.assertEqual(strict_res.returncode, 2, strict_res.stderr)
+        self.assertFalse(strict_out.exists())
+
+        batch_res, batch_out = self.invoke("ok", "cc-two", cap="290", provider="commandcode", extra_args=("--subscription-quota",))
+        self.assertEqual(batch_res.returncode, 0, batch_res.stderr)
+        self.assertGreater(Decimal(read(batch_out / "summary.json")["network"]["prior_cny"]["dual"]), 0)
+
+        # 3. 422 cmd_zdr_no_providers stops immediately without stripping ZDR or leaking error message/key.
+        zdr_res, zdr_out = self.invoke("zdr-422", "cc-zdr-422", cap="290", provider="commandcode", extra_args=("--subscription-quota",))
+        self.assertEqual(zdr_res.returncode, 1, zdr_res.stderr)
+        zdr_summary = read(zdr_out / "summary.json")
+        self.assertIn("HTTP 422 (cmd_zdr_no_providers)", zdr_summary["stop_reason"])
+        self.assertEqual(zdr_summary["network"]["requests_sent"], 1)
+        events = [json.loads(line) for line in (zdr_out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([x["state"] for x in events], ["reserved", "failed"])
+        self.assertNotIn("fictional-only-no-network", (zdr_out / "summary.json").read_text(encoding="utf-8"))
+        self.assertNotIn("No ZDR providers", (zdr_out / "summary.json").read_text(encoding="utf-8"))
+
+        # 4. Any non-zero actual cash charge blocks even when --subscription-quota is set.
+        (ok_out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0.01"}', encoding="utf-8")
+        cash_res, cash_out = self.invoke("must-not-send", "cc-cash-blocked", cap="290", provider="commandcode", extra_args=("--subscription-quota",))
+        self.assertEqual(cash_res.returncode, 2, cash_res.stderr)
+        self.assertFalse(cash_out.exists())

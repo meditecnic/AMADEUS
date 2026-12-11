@@ -24,6 +24,7 @@ COMMAND = "https://api.commandcode.ai/provider/v1"
 PRESET_KEYS = {"meta": "META_API_KEY", "commandcode": "COMMANDCODE_API_KEY", "deepseek": "DEEPSEEK_API_KEY"}
 DEFAULT_LIMIT = Decimal("2")
 META_LIMIT = Decimal("5")
+COMMANDCODE_LIMIT = Decimal("290")
 MAX_RETRIES = 3
 MAX_RETRY_WAIT_SECONDS = 60.0
 RETRYABLE_EXCEPTIONS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
@@ -164,6 +165,16 @@ def _retry_delay(response, attempt):
     return min(0.5 * (2 ** attempt), 4.0)
 
 
+def _zdr_422_detail(response):
+    try:
+        raw = response.read()[:4096].decode("utf-8", errors="replace")
+    except httpx.HTTPError:
+        return "HTTP 422"
+    if "cmd_zdr_no_providers" in raw:
+        return "HTTP 422 (cmd_zdr_no_providers)"
+    return "HTTP 422"
+
+
 def _describe_error(exc, secret):
     """Return a concise, credential-free error summary for stop_reason and usage ledger."""
     if isinstance(exc, httpx.HTTPStatusError):
@@ -218,9 +229,19 @@ class Compatible(DeepSeek):
             started = time.perf_counter()
             retry_wait = None
             try:
+                headers = {"Authorization": "Bearer " + self._key}
+                if p.provider == "commandcode":
+                    headers["x-cmd-zdr"] = "1"
                 with httpx.Client(transport=self.transport, trust_env=False, follow_redirects=False, timeout=90) as client:
-                    with client.stream("POST", p.endpoint, json=payload,
-                                       headers={"Authorization": "Bearer " + self._key}) as response:
+                    with client.stream("POST", p.endpoint, json=payload, headers=headers) as response:
+                        if response.status_code == 422:
+                            detail = _zdr_422_detail(response)
+                            if attempt:
+                                self.calls[-1]["retries"] = attempt
+                                self.calls[-1]["retry_reasons"] = retry_reasons
+                            self.calls[-1]["error"] = detail
+                            self.record_call("failed")
+                            raise StopRun(f"transport: {detail}; reservation retained")
                         if _is_retryable_status(response.status_code) and attempt < MAX_RETRIES:
                             reason = f"HTTP {response.status_code}"
                             if 500 <= response.status_code < 600:
@@ -355,8 +376,8 @@ def prior_usage(root):
     return total
 
 
-def check_billing(root, *, promo):
-    """List price is computed locally. Only the external bill can verify a promo charge."""
+def check_billing(root, *, promo, allow_pending=False):
+    """List price is computed locally. Only the external bill can verify a promo or quota charge."""
     import json
     from budget import amount
 
@@ -370,6 +391,8 @@ def check_billing(root, *, promo):
             row = json.load(stream)
         if not isinstance(row, dict) or row.get("currency") != "CNY":
             raise ValueError("invalid billing receipt")
+        if allow_pending and row.get("actual_charge_cny") is None:
+            continue
         actual = amount(row, "actual_charge_cny")
         if promo and actual > 0:
-            raise ValueError("promotional run incurred a charge")
+            raise ValueError("promotional or quota run incurred a cash charge")
