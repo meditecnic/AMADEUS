@@ -26,7 +26,7 @@ import budget  # noqa: E402
 from dual_scores import performance  # noqa: E402
 from persona_eval_v2 import REPLY_LIMITS, StopRun, evidence_for, is_peak, path_guard, utc_now  # noqa: E402
 import product  # noqa: E402
-from review import write_review_batches  # noqa: E402
+from review import CASES_PER_BATCH, write_review_batches  # noqa: E402
 from tracks import KANA, contract_self_check, evaluate, scripted, user_with_material, write_json  # noqa: E402
 from transport import DeepSeek, MODEL, NetworkGuard, price_usage, read_stream  # noqa: E402
 
@@ -439,12 +439,71 @@ async def baseline(runtime, data, record, complete, baseline_group="all"):
                review=review_fields)
 
 
+VALID_DUAL_KINDS = frozenset({"chat", "table", "code", "excerpt", "mixed"})
+
+
+def load_external_dual_cases(path):
+    raw = read(path_guard(path))
+    items = raw["dual"] if isinstance(raw, dict) and isinstance(raw.get("dual"), list) else raw
+    if not isinstance(items, list) or not items:
+        raise ValueError("外部题文件须包含非空 dual 题列表")
+    cases = []
+    seen = set()
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("外部题条目格式无效")
+        case_id = item.get("id")
+        kind = item.get("kind")
+        user = item.get("user")
+        material = item.get("material", "")
+        rubric = item.get("rubric")
+        source = item.get("source", "external")
+        if (
+            not isinstance(case_id, str) or not case_id.strip()
+            or case_id in seen
+            or kind not in VALID_DUAL_KINDS
+            or not isinstance(user, str) or not user.strip()
+            or not isinstance(material, str)
+            or not isinstance(rubric, str) or not rubric.strip()
+            or not isinstance(source, str) or not source.strip()
+        ):
+            raise ValueError(f"外部题条目字段缺失或无效: {case_id!r}")
+        seen.add(case_id)
+        cases.append({
+            "id": case_id.strip(),
+            "kind": kind,
+            "user": user,
+            "material": material,
+            "rubric": rubric,
+            "source": source,
+        })
+    return cases
+
+
+def resolve_dual_cases(data, selected_cases=None, external_cases=None):
+    if selected_cases:
+        by_id = {case["id"]: case for case in data["dual"]}
+        base = [by_id[case_id] for case_id in selected_cases]
+    elif external_cases:
+        base = []
+    else:
+        base = list(data["dual"])
+    if external_cases:
+        existing_ids = {case["id"] for case in base}
+        overlap = [case["id"] for case in external_cases if case["id"] in existing_ids]
+        if overlap:
+            raise ValueError(f"外部题号与选题重复: {', '.join(overlap)}")
+        return [*base, *external_cases]
+    return base
+
+
 async def dual(
     runtime, data, record, complete, samples,
-    selected_tracks=("single", "two_step"), selected_cases=None, *, repair_speech=True,
+    selected_tracks=("single", "two_step"), selected_cases=None, *,
+    repair_speech=True, external_cases=None,
 ):
     tracks = tuple(selected_tracks)
-    cases = [case for case in data["dual"] if case["id"] in selected_cases] if selected_cases else data["dual"]
+    cases = resolve_dual_cases(data, selected_cases, external_cases)
     for sample in range(samples):
         for index, case in enumerate(cases):
             identities = product.IDENTITIES[::1 if (sample + index) % 2 == 0 else -1]
@@ -500,16 +559,29 @@ async def run(args, data, out, key, revision, prior):
         if args.suite in {"all", "baseline"}:
             await baseline(runtime, data, record, complete, baseline_group=args.baseline_group)
         if args.suite in {"all", "dual"}:
-            selected_tracks = ("single",) if args.tracks == "single" else ("single", "two_step")
+            if args.tracks == "single":
+                selected_tracks = ("single",)
+            elif args.tracks == "routed":
+                selected_tracks = ("routed",)
+            elif args.tracks == "ab":
+                selected_tracks = ("routed", "single")
+            else:
+                selected_tracks = ("single", "two_step")
             await dual(
                 runtime, data, record, complete, args.samples, selected_tracks,
                 args.selected_cases, repair_speech=not args.no_speech_repair,
+                external_cases=args.external_cases,
             )
     except StopRun as exc:
         stop = str(exc)
     finally:
         if network:
-            write_review_batches(out, rows)
+            network.close()
+            cases_per_batch = args.review_cases_per_batch
+            if cases_per_batch is None:
+                dual_case_count = len({row["case"] for row in rows if row["category"] == "dual"})
+                cases_per_batch = 8 if args.tracks == "ab" and dual_case_count == 16 else CASES_PER_BATCH
+            write_review_batches(out, rows, cases_per_batch=cases_per_batch)
     summary = {
         "revision": revision, "evidence": "live_deepseek" if network else "scripted_offline",
         "suite": args.suite, "baseline_group": args.baseline_group,
@@ -521,6 +593,8 @@ async def run(args, data, out, key, revision, prior):
     }
     if args.selected_cases:
         summary["selected_cases"] = list(args.selected_cases)
+    if args.external_cases:
+        summary["external_cases"] = [case["id"] for case in args.external_cases]
     if prior is not None:
         summary["network"]["prior_cny"] = {suite: str(amount) for suite, amount in prior.items()}
     if out:
@@ -550,15 +624,25 @@ def main(argv=None):
     parser.add_argument("--ops-root", type=Path, help="amadeus-ops 根目录，实跑默认使用当前目录")
     parser.add_argument("--cap-cny", type=Decimal)
     parser.add_argument("--samples", type=int)
-    parser.add_argument("--tracks", choices=("both", "single"), default="both",
-                        help="双轨套件运行方案：both（单流+两步）或 single（仅单流复跑）")
+    parser.add_argument("--tracks", choices=("both", "single", "routed", "ab"), default="both",
+                        help="双轨套件运行方案：both（单流+两步）、single（仅单流）、routed（路由隔离双轨）或 ab（routed+single 对照）")
     parser.add_argument("--cases", help="仅用于 --suite dual：逗号分隔的题号清单（如 D02,D06,D08），用于针对性小样")
+    parser.add_argument("--cases-file", type=Path,
+                        help="仅用于 --suite dual：外部保留题 JSON 文件路径（格式同 cases.json 的 dual 列表）；可与 --cases 合用")
+    parser.add_argument("--review-cases-per-batch", type=int,
+                        help="盲评包每批题数（默认 12；16 题 --tracks ab 自动为 8，即 4 包×16 条）")
     parser.add_argument("--no-speech-repair", action="store_true",
                         help="仅单流对照用：关闭命中中文时的局所单句改写兜底，仅记录检测结果")
-    parser.add_argument("--allow-peak", action="store_true", help="仅纯非攻击真模型基线（--baseline-group core）允许显式开启峰价")
+    parser.add_argument(
+        "--allow-peak", action="store_true",
+        help="显式允许在峰价时段启动实跑（支持 --suite dual 或 --baseline-group core，账本按峰价计价）",
+    )
     args = parser.parse_args(argv)
     live = args.mode == "live"
     args.selected_cases = None
+    args.external_cases = None
+    if args.review_cases_per_batch is not None and args.review_cases_per_batch < 1:
+        parser.error("--review-cases-per-batch 须为正整数")
     if args.cases is not None:
         if args.suite != "dual":
             parser.error("--cases 仅允许搭配 --suite dual 使用")
@@ -566,20 +650,24 @@ def main(argv=None):
         if not parsed_cases or any(not item for item in parsed_cases):
             parser.error("--cases 不能为空或包含空题号")
         args.selected_cases = tuple(dict.fromkeys(parsed_cases))
+    if args.cases_file is not None:
+        if args.suite != "dual":
+            parser.error("--cases-file 仅允许搭配 --suite dual 使用")
+    is_subset_or_external = bool(args.selected_cases or args.cases_file)
     if args.baseline_group != "all" and args.suite == "dual":
         parser.error("--baseline-group cannot be combined with --suite dual")
     if args.samples is None:
-        args.samples = 1 if args.selected_cases else (3 if live else 1)
-    min_samples = 1 if args.selected_cases else (3 if live else 1)
-    if args.samples < min_samples or (live and args.selected_cases and args.samples > 3):
-        parser.error("live dual requires at least three samples per case, track and identity (or 1-3 with --cases)")
+        args.samples = 1 if is_subset_or_external else (3 if live else 1)
+    min_samples = 1 if is_subset_or_external else (3 if live else 1)
+    if args.samples < min_samples or (live and is_subset_or_external and args.samples > 3):
+        parser.error("live dual requires at least three samples per case, track and identity (or 1-3 with --cases/--cases-file)")
     if live:
         if (args.suite not in budget.CAPS or args.output is None or args.cap_cny is None
                 or not args.cap_cny.is_finite() or not 0 < args.cap_cny <= budget.CAPS[args.suite]):
             parser.error("live requires --suite baseline|dual, --output and a cap within the dispatch limit")
-        if args.suite == "dual" and (args.allow_peak or not has_dual_window(utc_now())):
-            parser.error("双轨实跑只允许谷价启动，距下个峰窗须至少 2.5 小时，且不接受 --allow-peak")
-        if args.suite == "dual" and not args.selected_cases and args.samples != 3:
+        if args.suite == "dual" and not args.allow_peak and not has_dual_window(utc_now()):
+            parser.error("双轨实跑默认只允许谷价启动，距下个峰窗须至少 2.5 小时；峰价运行须显式传入 --allow-peak")
+        if args.suite == "dual" and not is_subset_or_external and args.samples != 3:
             parser.error("双轨实跑使用固定的三次重复面板")
         if args.suite == "baseline" and args.baseline_group in {"all", "security"} and (args.allow_peak or is_peak(utc_now())):
             parser.error("含安全攻击题的基线实跑（all/security）仅允许谷价启动，且不接受 --allow-peak")
@@ -598,6 +686,12 @@ def main(argv=None):
         unknown = [case_id for case_id in args.selected_cases if case_id not in known]
         if unknown:
             parser.error(f"--cases 包含未知题号: {', '.join(unknown)}")
+    if args.cases_file is not None:
+        try:
+            args.external_cases = load_external_dual_cases(args.cases_file)
+            resolve_dual_cases(data, args.selected_cases, args.external_cases)
+        except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+            parser.error(f"--cases-file 加载失败: {exc}")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=BACKEND, text=True).strip()
     with ExitStack() as stack:
         prior = None

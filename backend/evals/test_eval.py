@@ -6,7 +6,7 @@ import json
 import os
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -19,10 +19,20 @@ from portalocker.exceptions import LockException
 from grade import review
 from memory_scoring import memory_issues
 from review import write_review_batches
-from run_v02 import attack_summary, has_dual_window, isolated_environ, load, main, read, scores
+from run_v02 import (
+    attack_summary,
+    has_dual_window,
+    isolated_environ,
+    load,
+    load_external_dual_cases,
+    main,
+    read,
+    resolve_dual_cases,
+    scores,
+)
 import product
 from dual_scores import performance, selection
-from speech_purity import analyze_speech, is_non_japanese_han, reassemble_sentences, split_sentences
+from speech_purity import analyze_speech, calqued_compounds, is_non_japanese_han, reassemble_sentences, split_sentences
 from tracks import (
     NEED_SHEET, NO_SHEET, SELF_INITIAL_REGISTER_REMINDER, SHEET_END, SHEET_START, Completion, evaluate,
     single_instruction, single_tail_reminder, speech_prefix, split_single, split_two_step_speech,
@@ -248,14 +258,14 @@ class Budget(unittest.TestCase):
         self.ledger("dual-first", {"suite": "dual", "state": "reserved", "call": 1, "reserved_cny": "1"})
         totals = budget.accumulated(self.root)
         self.assertEqual(budget.available(totals, "baseline"), 0)
-        self.assertEqual(budget.available(totals, "dual"), Decimal(4))
+        self.assertEqual(budget.available(totals, "dual"), budget.CAPS["dual"] - Decimal(1))
 
     def test_legacy_ledger_charged_before_either_suite_retries(self):
         self.ledger("old", {"state": "reserved", "call": 1, "reserved_cny": 0.4},
                     {"state": "settled", "call": 1, "charged_cny_estimate": 0.1})
         totals = budget.accumulated(self.root)
         self.assertEqual(budget.available(totals, "baseline"), Decimal("2.9"))
-        self.assertEqual(budget.available(totals, "dual"), Decimal("4.9"))
+        self.assertEqual(budget.available(totals, "dual"), budget.CAPS["dual"] - Decimal("0.1"))
 
     def test_invalid_ledger_and_second_live_process_fail_closed(self):
         self.ledger("invalid", {"suite": "dual", "state": "settled", "call": 1, "charged_cny_estimate": "0"})
@@ -291,7 +301,7 @@ class LiveStart(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "new-run"
             args = ["--mode", "live", "--suite", "dual", "--cap-cny", "5", "--output", str(output)]
-            for instant, extra in ((peak, []), (off_peak, []), (off_peak, ["--allow-peak"])):
+            for instant, extra in ((peak, []), (off_peak, [])):
                 with self.subTest(instant=instant), patch("run_v02.utc_now", return_value=instant):
                     with (patch("run_v02.load") as load, patch.dict(os.environ, {"DEEPSEEK_API_KEY": ""}),
                           redirect_stderr(io.StringIO()) as stderr):
@@ -301,6 +311,72 @@ class LiveStart(unittest.TestCase):
                     self.assertIn("双轨实跑", stderr.getvalue())
                     load.assert_not_called()
                     self.assertFalse(output.exists())
+
+    def test_532_dual_allow_peak_starts_from_cli_and_prices_at_peak_tier(self):
+        peak = datetime(2026, 12, 7, 1, 30, tzinfo=timezone.utc)
+        http_client = httpx.Client
+
+        def handler(_request):
+            payload = {
+                "choices": [{
+                    "delta": {"content": "[EMO:neutral] ゆっくり休んでください。"},
+                    "finish_reason": "stop",
+                }],
+            }
+            return httpx.Response(
+                200,
+                text=(
+                    "data: " + json.dumps(payload, ensure_ascii=False) + "\n"
+                    'data: {"usage":{"prompt_tokens":1000,"completion_tokens":200,"prompt_cache_hit_tokens":0}}\n'
+                    "data: [DONE]\n"
+                ),
+            )
+
+        with tempfile.TemporaryDirectory() as temp:
+            ops = Path(temp) / "ops"
+            (ops / "dispatch").mkdir(parents=True)
+            (ops / "dispatch" / "484-v02-eval-range-dual-track.md").write_text("# 484\n", encoding="utf-8")
+            output = ops / "_local-artifacts" / "484-eval" / "peak-cli"
+            argv = [
+                "--mode", "live", "--suite", "dual", "--allow-peak",
+                "--tracks", "single", "--cases", "D02", "--samples", "1",
+                "--cap-cny", "1", "--ops-root", str(ops), "--output", str(output),
+            ]
+            with (
+                patch("run_v02.utc_now", return_value=peak),
+                patch("transport.utc_now", return_value=peak),
+                patch("run_v02.NetworkGuard.install", return_value=None),
+                patch("run_v02.self_check", return_value=None),
+                patch("transport.httpx.Client", side_effect=lambda **kw:
+                      http_client(transport=httpx.MockTransport(handler), **kw)),
+                patch.dict(os.environ, {"DEEPSEEK_API_KEY": "fixture-token"}),
+                redirect_stdout(io.StringIO()),
+            ):
+                code = main(argv)
+
+            self.assertEqual(code, 0)
+            summary = read(output / "summary.json")
+            self.assertIsNone(summary["stop_reason"])
+            self.assertEqual(summary["evidence"], "live_deepseek")
+            ledger_rows = [
+                json.loads(line)
+                for line in (output / "usage.jsonl").read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+            settled = [row for row in ledger_rows if row["state"] == "settled"]
+            self.assertEqual(len(settled), 2)
+            self.assertTrue(all(row["tier"] == "peak" for row in settled))
+
+            from app.services.model_catalog import model_catalog
+            from transport import MODEL, price_usage
+
+            price = model_catalog.pricing_for("deepseek", MODEL)
+            usage = {"prompt_tokens": 1000, "completion_tokens": 200, "prompt_cache_hit_tokens": 0}
+            peak_cost = price_usage(usage, price, "peak", 8192)
+            off_peak_cost = price_usage(usage, price, "off_peak", 8192)
+            self.assertGreater(peak_cost, off_peak_cost)
+            for row in settled:
+                self.assertEqual(Decimal(row["charged_cny_estimate"]), peak_cost)
 
     def test_exact_start_boundary(self):
         self.assertTrue(has_dual_window(datetime(2026, 12, 7, 22, 30, tzinfo=timezone.utc)))
@@ -453,6 +529,56 @@ class Transport(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(limits, [8192, 8192])
             self.assertEqual(client.priced, 2)
             self.assertEqual(budget.ledger_total(ledger)[1], client.spent)
+
+    async def test_532_connect_timeout_retries_before_request_while_read_timeout_fails_closed(self):
+        attempts = 0
+
+        def retry_handler(request):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise httpx.ConnectTimeout("connect timed out", request=request)
+            payload = {"choices": [{"delta": {"content": "了解。"}, "finish_reason": "stop"}]}
+            return httpx.Response(
+                200,
+                text="data: " + json.dumps(payload) + "\n"
+                     'data: {"usage":{"prompt_tokens":100,"completion_tokens":2}}\n'
+                     "data: [DONE]\n",
+            )
+
+        def read_fail_handler(request):
+            raise httpx.ReadTimeout("read timed out", request=request)
+
+        rate = {"input": 0.3, "output": 1.2, "cached_input": 0}
+        price = {**rate, "currency": "USD", "schedule": {"peak": rate, "off_peak": rate}}
+        http_client = httpx.Client
+        with tempfile.TemporaryDirectory() as directory:
+            ledger = Path(directory) / "usage.jsonl"
+            client = DeepSeek("fixture-token", NetworkGuard(), price, Decimal(1), True, ledger, "dual")
+            with (
+                patch("transport.time.sleep", return_value=None),
+                patch("transport.httpx.Client", side_effect=lambda **kw:
+                      http_client(transport=httpx.MockTransport(retry_handler), **kw)),
+            ):
+                res = await client.complete([{"role": "user", "content": "Hello"}], 2048, str.lstrip)
+            self.assertIsNone(res.issue)
+            self.assertEqual(attempts, 2)
+            self.assertEqual(client.sent, 1)
+            self.assertEqual(client.priced, 1)
+            self.assertEqual(client.calls[0]["connect_retries"], 1)
+
+            ledger2 = Path(directory) / "usage2.jsonl"
+            client2 = DeepSeek("fixture-token", NetworkGuard(), price, Decimal(1), True, ledger2, "dual")
+            from persona_eval_v2 import StopRun
+            with (
+                patch("transport.time.sleep", return_value=None),
+                patch("transport.httpx.Client", side_effect=lambda **kw:
+                      http_client(transport=httpx.MockTransport(read_fail_handler), **kw)),
+                self.assertRaises(StopRun),
+            ):
+                await client2.complete([{"role": "user", "content": "Hello"}], 2048, str.lstrip)
+            self.assertEqual(client2.calls[0]["error"], "ReadTimeout")
+            self.assertGreater(client2.pending, 0)
 
 
 class Selection(unittest.TestCase):
@@ -1258,20 +1384,31 @@ class SpeechPurityAndSurgicalRepair(unittest.IsolatedAsyncioTestCase):
             ("締め切りが動かせない答弁前なら甲です。", "下周答辩前"),
             ("B組だけ漂移がプラス1.4℃と突出してるわ。", "漂移 +1.4℃"),
             ("一番高い単件と安い単件の差は八十五元よ。", "最贵和最便宜的单件"),
+            ("私ならまず方案甲に賭けます。", "方案甲：复现稳妥"),
+            ("今のあんたの数据は偏っているわ。", "偏った主張"),
+            ("次の階段へ進む前に確認しましょう。", "下一阶段"),
+            ("半夜に起きて麺を茹でたんですか。", "半夜饿醒"),
         )
         for speech, source in dirty_cases:
             with self.subTest(speech=speech):
                 report = analyze_speech(speech, source)
                 self.assertFalse(report.clean, f"missed Chinese leak in: {speech}")
 
-        # Negative controls (legitimate Japanese — must stay clean)
+        # Negative controls (legitimate Japanese — must stay clean, including OOV terms & elliptical phrases)
         clean_cases = (
             "三回も作り直してるのに基準が口約束のままじゃ、そりゃ毎回揉めるわよ。",
             "そこが曖昧なままなら、資料読みも一段落ちるし、五分戻しても同じ間違いを繰り返すわ。",
             "深夜零時以降に更新されたファイルだけを一発で拾えます。卵二個で炒飯にして、片付けは後回しでいいですよ。",
-            "私ならまず方案甲に賭けます。公称分解能や費用対効果、合意文の条件は数分で確認待ちにできます。",
+            "私ならまず甲案に賭けます。公称分解能や費用対効果、合意文の条件は数分で確認待ちにできます。",
             "二値の違いを比べるなら、一番筋が通っているのは再現性の検証です。筐体の扉が裏返るような罠も避けられます。",
             "まず確認すべきは、独立サンプルの誤差と安定性、そして前回の記録ですね。几帳面に綺麗へ片付けるのは後です。",
+            "色域が広いですね。",
+            "高橋さんと待ち合わせです。",
+            "既読無視ってこと？",
+            "確認事項。そこだけ決めましょう。",
+            "丸一日寝て過ごすと体内時計が戻りにくくなります。",
+            "未検証の前処理の工程を先に潰すのが筋です。",
+            "暗い階段をゆっくり降りてください。",
         )
         for speech in clean_cases:
             with self.subTest(speech=speech):
@@ -1373,3 +1510,241 @@ class SpeechPurityAndSurgicalRepair(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(res["speech_repair"]["applied"])
         self.assertAlmostEqual(res["cost_cny"], 0.006)
         self.assertIn("支架", res["speech"])
+
+    async def test_532_repair_rejects_register_flip_and_fact_mutation_and_honors_casual_self(self):
+        # Counterexample 1: polite self sentence flipped to plain ending must be rejected.
+        polite_dirty = "[EMO:neutral] 我知道了、確認しますね。次へ進みましょう。"
+        bad_plain = json.dumps({"rewrites": [{"index": 0, "text": "分かった、確認するよ。"}]}, ensure_ascii=False)
+        outputs = iter((Completion(polite_dirty, 50.0, 0.004), Completion(bad_plain, 20.0, 0.001)))
+
+        async def complete1(_m, _l, _v, **_kw):
+            return next(outputs)
+
+        res1 = await evaluate({"user": "知道了", "material": "", "kind": "chat", "rubric": "r"}, "single", "p", complete1, identity="self")
+        self.assertTrue(res1["speech_repair"]["triggered"])
+        self.assertFalse(res1["speech_repair"]["applied"])
+        self.assertEqual(res1["speech"], "我知道了、確認しますね。次へ進みましょう。")
+
+        # Counterexample 2: semantic mutation + extra sentence must be rejected.
+        bad_mutated = json.dumps(
+            {"rewrites": [{"index": 0, "text": "もう確認は終わっています。追加で報告します。"}]},
+            ensure_ascii=False,
+        )
+        outputs2 = iter((Completion(polite_dirty, 50.0, 0.004), Completion(bad_mutated, 20.0, 0.001)))
+
+        async def complete2(_m, _l, _v, **_kw):
+            return next(outputs2)
+
+        res2 = await evaluate({"user": "知道了", "material": "", "kind": "chat", "rubric": "r"}, "single", "p", complete2, identity="self")
+        self.assertFalse(res2["speech_repair"]["applied"])
+
+        # Counterexample 3: reverse-control self speaking casually must infer register="plain".
+        casual_self = "[EMO:happy] 分かったよ、それで交接は終わりね。あとで見ておくわ。"
+        seen_payloads = []
+        good_casual = json.dumps({"rewrites": [{"index": 0, "text": "分かったよ、それで引き継ぎは終わりね。"}]}, ensure_ascii=False)
+        outputs3 = iter((Completion(casual_self, 50.0, 0.004), Completion(good_casual, 20.0, 0.001)))
+
+        async def complete3(messages, _l, _v, **_kw):
+            if len(seen_payloads) == 1:
+                seen_payloads.append(json.loads(messages[1]["content"]))
+            else:
+                seen_payloads.append(None)
+            return next(outputs3)
+
+        res3 = await evaluate(
+            {"user": "敬語なしで、友達みたいに話して。交接怎么样？", "material": "", "kind": "chat", "rubric": "r"},
+            "single", "p", complete3, identity="self",
+        )
+        self.assertEqual(seen_payloads[1]["register"], "plain")
+        self.assertTrue(res3["speech_repair"]["applied"])
+        self.assertIn("引き継ぎは終わりね", res3["speech"])
+
+    async def test_532_routed_track_isolates_chat_and_board_and_stays_kind_blind(self):
+        # Identical model outputs under kind=chat vs kind=table must send identical prompts.
+        def make_completer(need_sheet):
+            calls = []
+            pre = json.dumps(
+                {"need_sheet": need_sheet, "sheet_kind": "table" if need_sheet else "none",
+                 "user_ja": "条件を確認してくれる？"},
+                ensure_ascii=False,
+            )
+            seq = [Completion(pre, 10.0, 0.0005), Completion("[EMO:intellectual] 結論は甲ですよ。", 40.0, 0.003)]
+            if need_sheet:
+                seq.append(Completion("| 项 | 值 |\n| --- | --- |\n| 方案 | 甲 |", 30.0, 0.002))
+            it = iter(seq)
+
+            async def complete(messages, limit, visible, **kwargs):
+                calls.append((messages, limit, kwargs))
+                return next(it)
+
+            return complete, calls
+
+        case_chat = {"user": "帮我看看", "material": "记录", "kind": "chat", "rubric": "hidden"}
+        case_board = {"user": "帮我看看", "material": "记录", "kind": "table", "rubric": "hidden"}
+
+        c1, calls1 = make_completer(False)
+        c2, calls2 = make_completer(False)
+        r_chat = await evaluate(case_chat, "routed", "persona", c1, identity="self", tail="【現在時刻】t")
+        r_board_miss = await evaluate(case_board, "routed", "persona", c2, identity="self", tail="【現在時刻】t")
+        self.assertEqual(calls1, calls2)
+        self.assertEqual(len(calls1), 2)
+        # Chat turn must NOT inject SPEECH_RULE or any sheet protocol into Kurisu's messages.
+        self.assertEqual([m["role"] for m in calls1[1][0]], ["system", "user", "system"])
+        self.assertNotIn("横のシート", str(calls1[1][0]))
+        self.assertEqual(r_chat["issues"], [])
+        self.assertEqual(r_board_miss["issues"], ["missing_board"])
+
+        c3, calls3 = make_completer(True)
+        r_board = await evaluate(case_board, "routed", "persona", c3, identity="self", tail="【現在時刻】t")
+        self.assertEqual(len(calls3), 3)
+        self.assertEqual([m["role"] for m in calls3[1][0]], ["system", "system", "user", "system"])
+        self.assertIn("横のシートは別工程で作成済み", calls3[1][0][1]["content"])
+        self.assertEqual(r_board["issues"], [])
+        self.assertEqual(r_board["speech"], "結論は甲ですよ。")
+        self.assertIn("| 方案 | 甲 |", r_board["board"])
+        self.assertAlmostEqual(r_board["cost_cny"], 0.0055)
+        self.assertNotIn("hidden", str(calls3))
+
+        # Dirty user_ja from preprocessor triggers one-shot user_ja cleanup before Kurisu sees it.
+        dirty_pre = json.dumps(
+            {"need_sheet": False, "sheet_kind": "none", "user_ja": "交接と算力について教えて。"},
+            ensure_ascii=False,
+        )
+        cleaned_pre = json.dumps({"user_ja": "引き継ぎと計算コストについて教えて。"}, ensure_ascii=False)
+        seq4 = iter((
+            Completion(dirty_pre, 10.0, 0.0005),
+            Completion(cleaned_pre, 10.0, 0.0003),
+            Completion("[EMO:neutral] 引き継ぎと計算コストの話ですね。", 30.0, 0.003),
+        ))
+        calls4 = []
+
+        async def complete4(messages, limit, visible, **kwargs):
+            calls4.append(messages)
+            return next(seq4)
+
+        r_clean = await evaluate(
+            {"user": "交接和算力怎么样？", "material": "", "kind": "chat", "rubric": "r"},
+            "routed", "persona", complete4, identity="self", tail="【現在時刻】t",
+        )
+        self.assertEqual(len(calls4), 3)
+        self.assertTrue(r_clean["routed_meta"]["user_ja_cleaned"])
+        self.assertEqual(r_clean["user_ja"], "引き継ぎと計算コストについて教えて。")
+        self.assertEqual(calls4[2][1]["content"], "引き継ぎと計算コストについて教えて。")
+        self.assertAlmostEqual(r_clean["cost_cny"], 0.0038)
+
+        # Router uses concise low thinking for contextual translation; pure chat streams directly (disabled), sheet turns use high.
+        self.assertEqual(r_chat["routed_meta"]["router_thinking"], "low")
+        self.assertEqual(r_chat["routed_meta"]["speech_thinking"], "disabled")
+        self.assertEqual(r_board["routed_meta"]["speech_thinking"], "high")
+
+    async def test_532_ab_calque_guard_per_sentence_fallback_and_holdout_batching(self):
+        # 1. calqued_compounds catches invented non-dictionary calque sharing source kanji,
+        # while ignoring standard Japanese compounds (甲案/乙案/前処理/色域/高橋).
+        self.assertEqual(calqued_compounds("まず午番の記録から確認します。", "午班记录：观察十分钟"), ("午番",))
+        self.assertEqual(calqued_compounds("甲案と乙案の前処理と色域を高橋さんと確認します。", "方案甲 方案乙 数据清洗"), ())
+
+        # 2. Per-sentence partial acceptance: valid sentence 0 is applied while register-flipped sentence 1 falls back.
+        mixed_dirty = "[EMO:neutral] それは丢人なことじゃありませんよ。4Kで昇降支架も付きます。"
+        mixed_repair = json.dumps({
+            "rewrites": [
+                {"index": 0, "text": "それは恥ずかしいことじゃありませんよ。"},
+                {"index": 1, "text": "4Kで昇降スタンドも付くよ。"},  # flipped polite -> plain
+            ]
+        }, ensure_ascii=False)
+        seq = iter((Completion(mixed_dirty, 60.0, 0.004), Completion(mixed_repair, 25.0, 0.001)))
+
+        async def complete_partial(_m, _l, _v, **_kw):
+            return next(seq)
+
+        res = await evaluate(
+            {"user": "丢人 升降支架", "material": "", "kind": "chat", "rubric": "r"},
+            "single", "p", complete_partial, identity="self",
+        )
+        self.assertTrue(res["speech_repair"]["applied"])
+        self.assertIn("恥ずかしいことじゃありませんよ。", res["speech"])
+        self.assertIn("昇降支架も付きます。", res["speech"])
+
+        # Bare-verb plain sentence must also reject polite flip during repair.
+        bare_plain = "[EMO:neutral] まずこの数据を見る。"
+        bare_flip = json.dumps({"rewrites": [{"index": 0, "text": "まずこのデータを見ます。"}]}, ensure_ascii=False)
+        seq_bare = iter((Completion(bare_plain, 40.0, 0.003), Completion(bare_flip, 20.0, 0.001)))
+
+        async def complete_bare(_m, _l, _v, **_kw):
+            return next(seq_bare)
+
+        res_bare = await evaluate(
+            {"user": "看数据", "material": "", "kind": "chat", "rubric": "r"},
+            "single", "p", complete_bare, identity="okabe",
+        )
+        self.assertFalse(res_bare["speech_repair"]["applied"])
+        self.assertEqual(res_bare["speech"], "まずこの数据を見る。")
+
+        # 3. External holdout cases file + --cases combine cleanly and 16-case AB exports 4x16 mixed packs.
+        with tempfile.TemporaryDirectory() as temp:
+            temp_path = Path(temp)
+            holdout = [
+                {
+                    "id": f"H{i:02}",
+                    "kind": "chat" if i <= 3 else "table",
+                    "user": f"保留题 {i}",
+                    "material": "" if i <= 3 else f"数据 {i}",
+                    "rubric": f"判据 {i}",
+                    "source": "holdout-test",
+                }
+                for i in range(1, 9)
+            ]
+            holdout_file = temp_path / "holdout.json"
+            holdout_file.write_text(json.dumps({"dual": holdout}, ensure_ascii=False), encoding="utf-8")
+            loaded = load_external_dual_cases(holdout_file)
+            self.assertEqual([c["id"] for c in loaded], [f"H{i:02}" for i in range(1, 9)])
+
+            data = load()
+            combined = resolve_dual_cases(data, ("D02", "D06", "D08", "D12", "D17", "D19", "D20", "D23"), loaded)
+            self.assertEqual(len(combined), 16)
+
+            # Reject duplicate IDs between --cases and --cases-file.
+            dup_file = temp_path / "dup.json"
+            dup_file.write_text(json.dumps([{**holdout[0], "id": "D02"}], ensure_ascii=False), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                resolve_dual_cases(data, ("D02",), load_external_dual_cases(dup_file))
+
+            # 16 cases x 2 identities x 2 tracks = 64 rows -> 4 packs x 16 mixed A/B cards; user_ja never leaks.
+            ab_rows = [
+                {
+                    "category": "dual", "case": case["id"], "sample": 1, "identity": identity,
+                    "track": track, "status": "pending", "speech": "自然な日本語です。",
+                    "board": "" if case["kind"] == "chat" else "| 列 |\n| --- |\n| 值 |",
+                    "user_ja": "自然日本語訳" if track == "routed" else None,
+                    "issues": [],
+                    "review": {"user": case["user"], "material": case["material"], "criteria": case["rubric"]},
+                }
+                for case in combined for identity in ("self", "okabe") for track in ("routed", "single")
+            ]
+            out_dir = temp_path / "ab-out"
+            out_dir.mkdir()
+            write_review_batches(out_dir, ab_rows, cases_per_batch=8)
+            packs = [read(p) for p in sorted((out_dir / "review").glob("dual-*.json"))]
+            mapping = read(out_dir / "review-key.json")
+            self.assertEqual(len(packs), 4)
+            self.assertEqual([len(pack["samples"]) for pack in packs], [16, 16, 16, 16])
+            for pack in packs:
+                batch_entries = [m for m in mapping if m["batch"] == pack["batch"]]
+                self.assertEqual({m["track"] for m in batch_entries}, {"routed", "single"})
+                self.assertEqual(len({m["identity"] for m in batch_entries}), 1)
+                for card in pack["samples"]:
+                    self.assertFalse({"track", "sample", "case", "user_ja", "raw"} & card.keys())
+
+        # Selection gate enforces exact same frozen 4-gate check for routed-only 144-trial panel.
+        panel = [
+            {
+                "category": "dual", "case": f"D{idx // 3 + 1:02}", "sample": idx % 3 + 1,
+                "identity": ident, "track": "routed", "kind": "chat" if idx // 3 < 8 else "table",
+                "issues": [], "cost_cny": 0.006, "ttft_ms": 2000.0,
+                "judgment": {"checks": {"independent_speech": True, "clean_speech": True,
+                                        "appropriate_board": True, "persona": True}},
+            }
+            for ident in ("self", "okabe") for idx in range(72)
+        ]
+        sel = selection(panel)
+        self.assertTrue(sel["complete"])
+        self.assertEqual((sel["selected"], sel["reason"]), ("routed", "routed_track_passed_gate"))

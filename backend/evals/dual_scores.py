@@ -22,7 +22,12 @@ def by_kind(rows):
 
 def performance(rows, *, live):
     result = {}
-    for track in TRACKS:
+    tracks = list(TRACKS)
+    for row in rows:
+        track = row.get("track")
+        if track and track not in tracks:
+            tracks.append(track)
+    for track in tracks:
         kinds = by_kind([row for row in rows if row.get("track") == track])
         result[track] = {}
         for kind, selected in kinds.items():
@@ -152,19 +157,25 @@ def _frozen_gate(values):
 
 
 def selection(rows, *, stopped=False):
-    by_track = {track: [row for row in rows if row.get("track") == track] for track in TRACKS}
+    tracks = list(TRACKS)
+    for row in rows:
+        track = row.get("track")
+        if track and track not in tracks:
+            tracks.append(track)
+    by_track = {track: [row for row in rows if row.get("track") == track] for track in tracks}
     metrics = {track: track_metrics(selected) for track, selected in by_track.items()}
-    single_only = bool(by_track["single"]) and not by_track["two_step"]
-    if single_only:
-        complete = not stopped and is_track_complete(by_track["single"])
+    active = [track for track, selected in by_track.items() if selected]
+    if len(active) == 1 and active[0] != "two_step":
+        chosen = active[0]
+        complete = not stopped and is_track_complete(by_track[chosen])
         result = {"tracks": metrics, "complete": complete, "selected": None, "reason": "incomplete_panel"}
         if not complete:
             return result
-        gate = _frozen_gate(metrics["single"])
-        metrics["single"]["gate"] = gate
+        gate = _frozen_gate(metrics[chosen])
+        metrics[chosen]["gate"] = gate
         if all(gate.values()):
-            return {**result, "selected": "single", "reason": "single_track_passed_gate"}
-        return {**result, "reason": "single_track_failed_gate"}
+            return {**result, "selected": chosen, "reason": f"{chosen}_track_passed_gate"}
+        return {**result, "reason": f"{chosen}_track_failed_gate"}
     complete = not stopped and is_complete(by_track)
     result = {"tracks": metrics, "complete": complete, "selected": None, "reason": "incomplete_panel"}
     if not complete:

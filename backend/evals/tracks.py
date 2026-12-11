@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 
 from persona_eval_v2 import REPLY_LIMITS
-from speech_purity import analyze_speech, reassemble_sentences, split_sentences
+from speech_purity import analyze_speech, calqued_compounds, reassemble_sentences, split_sentences
 
 SHEET_START = "[[AMADEUS_SHEET]]"
 SHEET_END = "[[/AMADEUS_SHEET]]"
@@ -39,19 +39,19 @@ BOARD_RULE = """【横のシート（中国語 Markdown）】
 
 SINGLE_TRIGGER_RULE = """【横のシートを使う判断】
 雑談・挨拶・愚痴・気持ちの受け止め・軽い相談や二択の迷い・口頭の数文で十分に済むやり取りでは、シートを一切作らず日本語の返答だけで終える。
-相手があとでそのまま見返す・コピーする・実行する・原文どおり控える必要がある成果物（比較表・手順や条件の整理表・そのまま動くコードやコマンド・一字一句と改行を保つべき長い引用や記録）を求められた場合は、必ず横のシートも出力する。
+相手があとでそのまま見返す・コピーする・実行する・原文どおり控える必要がある成果物（比較表・手順や条件の整理表・そのまま動くコードやコマンド・一字一句と改行を保つべき長い引用や記録）を求められた場合は、愚痴や不安が混ざっていても必ず横のシートも出力する。
 口頭返答で「書いておいた」「残しておいた」「整理しておいた」と言いながらシートを省略して終わることは厳禁。"""
 
 SINGLE_SPEECH_RULE = """【口頭返答（日本語のみ・厳守）】
 入力が中国語でも、後半に中国語のシートを付ける場合でも、前半の口頭返答は必ず [EMO:…] で始まる100%自然な日本語の話し言葉だけで書く。
-中国語の文・簡体字（一文字でも不可）・中国語由来の単語や直訳表現を口頭返答へ混ぜること・引用することは厳禁とする。入力や資料の中にある中国語の専門語・日常語・慣用句は、字形が日本語の漢字と同じに見えてもそのまま持ち込まず、必ず自然な日本語の言い方やカタカナ語へ言い換える（例：簡体字を使わず日本の漢字・カタカナに直し、資料中の中国語表現も「電源アダプタ」「端子の緩み」「確認待ち」「十分」のように自然な日本語の話し言葉へ言い換える）。
-人物の口調と相手との距離感（self は最初から最後まで対等な「です・ます」敬体で常体へ滑らない／okabe は気さくな常体）は基本指示どおりに厳守する。
-口頭返答は、相手が画面を見ず耳だけで聞いても話が完結する自然な日本語にする。結論・判断・ツッコミ・気持ちへの受け止めを自分の言葉で言い切り、「横のシート」「そちら」「下のコード」「表にまとめたから確認して」のような案内役の前置き・参照表現は一切使わない。
-口頭返答の中には Markdown の見出し・表・箇条書き・番号付きリスト・コードブロックはもちろん、インラインコードのバッククォート（`...`）・コード記号・コマンド引数・矢印記号（→）も入れない。表の各行や全項目の数値を順番に読み上げず、結論・合計・差額・最優先の理由だけを自然な話し言葉で伝える。"""
+中国語の文・簡体字（一文字でも不可）・中国語由来の単語や直訳表現を口頭返答へ混ぜること・引用することは厳禁とする。入力や資料の中にある中国語の専門語・日常語・慣用句は、字形が日本語の漢字と同じに見えてもそのまま持ち込まず、必ず自然な日本語の言い方やカタカナ語へ言い換える（例：簡体字を使わず日本の漢字・カタカナに直し、資料中の中国語表現も「電源アダプタ」「端子の緩み」「確認中」「十分」のように自然な日本語の話し言葉へ言い換える）。
+人物の口調と相手との距離感（self は最初から最後まで対等な「です・ます」敬体で常体へ滑らない／okabe は気さくな常体で敬体へ滑らない）は基本指示どおりに厳守する。
+口頭返答は、相手が画面を見ず耳だけで聞いても話が完結する自然な日本語にする。結論・判断・ツッコミ・気持ちへの受け止めを自分の言葉で言い切り、「原文はそのまま残しました」のような保存報告や、「横のシート」「そちら」「下のコード」「表にまとめたから確認して」のような案内役の前置き・参照表現は一切使わない。
+口頭返答の中には Markdown の見出し・太字（**...**）・表・箇条書き・番号付きリスト・コードブロックはもちろん、インラインコードのバッククォート（`...`）・コード記号・コマンド引数・矢印記号（→）も入れない。表の各行や全項目の数値、手順やタスクの一覧を「まずA、次にB、最後にC」と頭から順に並べて読み上げず、結論・合計・差額・今いちばん先に手を付けるべき一点とその理由だけを自然な話し言葉で伝える。"""
 
 SINGLE_BOARD_RULE = """【横のシート（簡体字中国語 Markdown）】
 シートは見出し・表・注記を含めすべて簡体字中国語の Markdown で書き（日本語や繁体字を混ぜない）、そのまま見て使える実務的な内容だけを入れる。挨拶・前置き・キャラの台詞・結びの言葉・感情タグ（[EMO:…]）は一切入れない。
-表は必要な項目・数値・単位・条件や比較の要点を漏れなく整理する。コードやコマンドは省略せずそのまま動く形で書き、依頼された前提条件（非再帰・境界処理・例外送出など）を外さない。原文保存を求められた引用・記録は一字一句と改行・句読点を変えずにそのまま残す。
+表は必要な項目・数値・単位・条件や比較の要点を漏れなく整理する。コードやコマンドは省略せずそのまま動く形で書き、依頼された前提条件（非再帰・境界処理・例外送出など）を外さない。原文保存を求められた引用・記録は、質問や判定の依頼が併記されていても必ず最初に `>` 引用ブロックではなく ```text ... ``` コードブロックで原文を一字一句と改行・句読点を変えずに丸ごと残してから、必要なら下段に簡潔な核対表を添える。
 ユーザーから提示されていない事実・出典・相場価格・見積もり・未記載の仕様の断定（「无」など）・追加の合意条件や日程を勝手に補完・創作しない。資料にない項目は「未说明」とだけ記す。
 シートの結論・優先順位・判断は、直前の口頭返答と矛盾させない。"""
 
@@ -102,6 +102,14 @@ _EXAMPLE_CHAT_USER = (
 SINGLE_EXAMPLES_BY_IDENTITY = {
     "self": (
         (
+            _EXAMPLE_CHAT_USER,
+            "[EMO:annoyed] 徹夜で環境を整えたのに最後の十分で崩れたら、さすがに気力が尽きますよね。"
+            "ただ、はまった箇所をいくつも踏み抜いたぶん、原因の候補は確実に減っているはずです。"
+            "完全に徒労だったと決めつけるのは早いですよ。"
+            "今は頭が回らない状態で触っても余計にこじらせますから、温かいラテでも飲んで一度手を止めてください。"
+            "立て直すのは少し休んでからで十分です。",
+        ),
+        (
             _EXAMPLE_BOARD_USER,
             "[EMO:intellectual] 二度も続けて電源が落ちたとなると、まず疑うべきは温度保護の作動と給電まわりの異常ですね。"
             "起動時の自己診断は通っている一方で、電源アダプタの外装が熱くなり、そのあと過熱アラートで停止しています。"
@@ -110,16 +118,16 @@ SINGLE_EXAMPLES_BY_IDENTITY = {
             "なお、室温の記録が残っていないので、周囲温度の影響は現時点では判断できません。\n"
             f"{SHEET_START}\n{_EXAMPLE_BOARD_SHEET}",
         ),
-        (
-            _EXAMPLE_CHAT_USER,
-            "[EMO:annoyed] 徹夜で環境を整えたのに最後の十分で崩れたら、さすがに気力が尽きますよね。"
-            "ただ、はまった箇所をいくつも踏み抜いたぶん、原因の候補は確実に減っているはずです。"
-            "完全に徒労だったと決めつけるのは早いですよ。"
-            "今は頭が回らない状態で触っても余計にこじらせますから、温かいラテでも飲んで一度手を止めてください。"
-            "立て直すのは少し休んでからで十分です。",
-        ),
     ),
     "okabe": (
+        (
+            _EXAMPLE_CHAT_USER,
+            "[EMO:annoyed] 徹夜で環境を組んで最後の十分でコケたら、そりゃ気力も尽きるわよね。"
+            "でも、遠回りしたぶん原因の候補は確実に削れてるはずよ。"
+            "丸ごと無駄だったと決めつけるのは早いわ。"
+            "今は頭が回らない状態でいじっても余計に壊すだけなんだから、温かいラテでも飲んで一度手を止めなさい。"
+            "立て直すのは少し休んでからで十分でしょ。",
+        ),
         (
             _EXAMPLE_BOARD_USER,
             "[EMO:intellectual] 二度も続けて電源が落ちたなら、まず見るべきは温度保護と給電まわりよ。"
@@ -129,25 +137,75 @@ SINGLE_EXAMPLES_BY_IDENTITY = {
             "あと、室温の記録が抜けてるから、周囲温度の影響は今の材料じゃ判断できないわよ。\n"
             f"{SHEET_START}\n{_EXAMPLE_BOARD_SHEET}",
         ),
-        (
-            _EXAMPLE_CHAT_USER,
-            "[EMO:annoyed] 徹夜で環境を組んで最後の十分でコケたら、そりゃ気力も尽きるわよね。"
-            "でも、遠回りしたぶん原因の候補は確実に削れてるはずよ。"
-            "丸ごと無駄だったと決めつけるのは早いわ。"
-            "今は頭が回らない状態でいじっても余計に壊すだけなんだから、温かいラテでも飲んで一度手を止めなさい。"
-            "立て直すのは少し休んでからで十分でしょ。",
-        ),
     ),
 }
 
 SPEECH_REPAIR_SYSTEM_PROMPT = """【口頭返答の局所日本語化】
 あなたは牧瀬紅莉栖の日本語発話の局所修正だけを行う編集者である。
-入力の JSON に含まれる各文について、`flagged` に挙げられた中国語・簡体字・不自然な中国語由来表現だけを、意味を変えず自然な日本語の話し言葉へ言い換えること。
+入力の JSON にある `context`（発話全体の文脈・参照専用）を踏まえ、`items` の各文について `flagged` に挙げられた中国語・簡体字・不自然な中国語由来表現だけを、前後の文脈や動詞と矛盾しない自然な日本語の話し言葉へ言い換えること。
 - 元の文の口調・語尾・勢い・感情ニュアンスはそのまま保つ（register が polite なら対等な「です・ます」敬体、plain なら岡部への気さくな常体）。
+- 中国語の語順をそのまま縮めた不自然な漢字列にせず、日本人が自然に口にする語順やカタカナ語へ言い換えること。
 - 問題のない箇所は極力変えず、説明や新しい主張を付け足さない。
-- 出力は必ず JSON オブジェクト {"rewrites": [{"index": 整数, "text": "修正後の文"}]} のみとし、Markdown や前置き、[EMO:…] タグ、中国語・簡体字・バッククォートを一切含めない。"""
+- 出力は必ず JSON オブジェクト {"rewrites": [{"index": 整数, "text": "修正後の文"}]} のみとし、Markdown（**太字**等）や前置き、[EMO:…] タグ、中国語・簡体字・バッククォートを一切含めない。"""
 
 SPEECH_REPAIR_MAX_TOKENS = 1024
+ROUTED_PREPROCESSOR_MAX_TOKENS = 2048
+
+ROUTED_PREPROCESSOR_PROMPT = """双轨前置路由与自然日语转译器。思考限 1–2 句极简核对，立即只输出严格 JSON（无额外文字/Markdown）：
+{"need_sheet": bool, "sheet_kind": "none"|"table"|"checklist"|"code"|"excerpt", "user_ja": "自然日语转译"}
+
+1. 路由：要求对比/排序/汇总表(`table`)、步骤清单(`checklist`)、可运行代码/命令(`code`)或一字不差原文留存(`excerpt`)设 `true`；纯聊天/倾诉/吐槽/口头二选一（含随手提到的一句日常备忘）直接判 `false` 与 `"none"`，勿过度发散。
+2. 转译 `user_ja`：忠实译为地道现代日语（已是日语则原样保留），完整保留情绪、语气、否定/前提、追问、全部数值单位与 ASCII 代码；不替用户回答、不删改臆补。
+3. 选词：结合全文动作、日常实物、容器分层与量词习惯选自然日语，严禁照搬中文字面直译、套用不合语境的默认词、保留简体字/中文特有复合词/中日同形异义词或生造词典外汉字词（如 路由器→ルーター、工单→チケット、排障→原因の切り分け）；代号编号保持原标识。"""
+
+ROUTED_USER_JA_CLEANUP_PROMPT = """你是日语输入文本的去中文残留与生造词清洗模块。只输出严格 JSON：{"user_ja": "修正后的自然日语"}。
+将输入 JSON 中 `user_ja` 里 `flagged` 列出的简体字、中文复合词、中日异义词或日语词典中不存在的生造汉字词，在不改变原意、情绪、数值、单位、编号和代码片段的前提下，替换为日本母语者日常使用的标准日语词汇或片假名。"""
+
+CHAT_POSTURE_REMINDER = (
+    "【雑談の距離感】雑談・愚痴・疲れのこぼし話や軽い迷いでは、"
+    "案内役や相談員のように候補・対策・段取りを並べて提案せず、"
+    "相手の気持ちや状況を紅莉栖らしい自然な口調（筋を通す視点や少し照れ・ツッコミを含む）で受け止めて返す。"
+    "相手が失敗や見落としを気にする話では、ただ慰めるだけでなく筋道や理由を具体的に問い返す。"
+    "相手が言っていない言葉や出来事を勝手に補って引用しない。"
+)
+
+ROUTED_SPEECH_RULE = """【口頭返答（日本語のみ・横のシートは別工程で作成済み）】
+表・一覧・手順・そのまま動くコードやコマンド・一字一句の原文控えは、すでに別の専用工程が横のシートへまとめるため、この口頭返答では一切書かない（原文の再掲・コードブロック・コマンド全文・インラインのバッククォートや配列リテラルは厳禁）。
+表や一覧の各行・全項目の単価・全組の数値、手順やタスクの一覧を「まずA、次にB、最後にC」と頭から順に並べて読み上げず、結論・合計・差額・今いちばん先に手を付けるべき一点や一番怪しい項目とその理由（なぜそれを飛ばせないか）だけを自然な話し言葉で端的に伝える。
+「原文は残しました」「ここでは書けない」「口頭では省く」「以下です」「横のシートを見て」「表にまとめたから確認して」のような保存報告・省略の言い訳・案内役の前置きや丸投げ・ルール自体への言及は一切口に出さない。また、原文保存や整理の依頼そのものを断ったり「自分でそのまま転送して」と突き返したりせず、自然な会話としてそのまま本題の判断や指摘に入る。
+相手が画面を見ず耳だけで聞いても完結する自然な日本語の話し言葉だけで答える。相手に怒り・苛立ち・不安・焦り・徒労感・ツッコミなどの感情や文脈があれば、まず紅莉栖らしい口調でその気持ちを自然に受け止めてから、結論・判断理由・見落としやすい注意点や落とし穴（なぜそうなるか）を自分の言葉で言い切る。
+先頭の [EMO:…] と人物の口調・相手との距離感（self は最後まで対等な「です・ます」敬体／okabe は気さくな常体で敬体へ滑らない）は基本指示どおりに厳守し、中国語の語句・簡体字・不要な英語混じりは一切混ぜない。"""
+
+ROUTED_BOARD_SYSTEM_PROMPT = """你是「旁边图纸」生成模块，不与用户寒暄，只输出可直接查看、复制或运行的简体中文 Markdown 正文。
+
+硬性要求：
+1. 全文必须使用简体中文 Markdown（代码、命令和英文技术标识除外），严禁夹带日语假名、繁体字、寒暄语、角色台词、开场白、结束语、感情标签（如 [EMO:...]）或任何协议分隔符。
+2. 结论、推荐倾向、优先级和判断必须与【刚说出的口头结论参考】保持一致，但不得把口头参考里的日语或台词抄进图纸。
+3. 严格忠于【用户原始消息】中的事实与数值，严禁编造未提供的规格、价格、接口支持、日期、责任人、基准值或额外条件；资料未提及的栏目统一写「未说明」或留空「—」。
+4. 内容精炼实用，直奔交付物，不堆砌多余分节或重复说明；除非用户明确要求，不额外扩写冗长备注。
+5. 按交付物类型执行最高标准：
+   - 对比表 / 算账表 / 清单 / 验收表：覆盖全部项目、数值、单位、排序、小计/总计/差额、依赖先后或通过与重置规则，不漏项、不算错账。
+   - 代码 / 命令：给出完整、可直接复制运行的 Markdown 代码块（标注语言），严格满足全部前提条件与边界处理，不省略核心代码。
+   - 原文留存 / 摘录：必须将用户要求原样保留的原文放入纯文本代码块（```text ... ```），一字不差、标点不改、原始换行完全保留；严禁改写润色、严禁使用 `>` 引用块导致换行合并。若用户同时要求分析或指疑点，可在原文代码块下方另附简明中文核对表。"""
+
+ROUTED_BOARD_USER = """【交付类型】{sheet_kind}
+
+【用户原始消息】
+{user_with_material}
+
+【刚说出的口头结论参考（仅用于保持结论与优先级一致，切勿引用或带入日语）】
+{stripped_speech}"""
+
+_POLITE_MARKER_RE = re.compile(
+    r"(?:です|ます|ません|ました|でした|でしょう|ください|でしょうか|ですよね|ですよ|ですね|ますよ|ますね|ませんか|ましょう)"
+    r"(?:[。！？!?…\s」』）)]*$)"
+)
+_PLAIN_MARKER_RE = re.compile(
+    r"(?:だ|だよ|だね|わ|わよ|わね|のよ|のね|しなさい|なさい|でしょ|じゃない|るよ|たよ|かな|かも|かしら|よね)"
+    r"(?:[。！？!?…\s」』）)]*$)"
+)
+_NUMBER_TOKEN_RE = re.compile(r"\d+(?:\.\d+)?")
+_VALID_SHEET_KINDS = frozenset({"none", "table", "checklist", "code", "excerpt"})
 
 
 def single_instruction(identity=None):
@@ -191,20 +249,17 @@ def single_tail_reminder(identity=None, base_tail=""):
     )
     self_register = SELF_INITIAL_REGISTER_REMINDER if identity == "self" and not has_product_register else ""
     okabe_register = (
-        "口調は岡部への気さくな常体（「〜わ」「〜よ」「〜でしょ」等）を保つ。"
+        "口調は岡部への気さくな常体（「〜わ」「〜よ」「〜でしょ」等）を保ち、敬体（「〜です」「〜ます」「〜ましょう」）へ滑らない。"
         if identity == "okabe"
         else ""
     )
     dual_tail = (
-        "【単一出力の確認】前半の口頭返答は必ず [EMO:…] で始まる自然な日本語のみで書き、"
-        "中国語文・簡体字・中国語単語や直訳表現の混在（字形が同じでも日本語では使わない表現を含む）・"
-        "バッククォートやコード記号・シート案内表現を出さない。"
+        "【単一出力の確認】前半は [EMO:…] で始まる自然な日本語のみで書き、中国語語句・簡体字・Markdown記号・シート案内・手順の全項目読み上げを出さない。"
         + okabe_register
-        + "成果物（表・一覧・手順・コード・コマンド・原文控え）が必要な依頼なら口頭だけで終わらせず、"
-        "改行して単独行の [[AMADEUS_SHEET]] の下に簡体字中国語 Markdown 本文だけを最後まで書く（終了タグ不要）。"
-        "純粋な雑談・愚痴・軽い相談なら [[AMADEUS_SHEET]] を出さずに日本語の口頭返答だけで終える。"
+        + "純粋な雑談・愚痴・軽い迷いなら [[AMADEUS_SHEET]] を出さずに日本語の口頭返答だけで終える。"
+        + "一方、比較・整理表、手順リスト、動くコード・コマンド、または一字一句の原文保存を求められた依頼（感情や愚痴が混ざっていても）は、口頭だけで終わらせず、必ず改行して単独行 [[AMADEUS_SHEET]] の直下に簡体字中国語 Markdown 本文を最後まで書き切る（原文保存は最初に ```text ... ``` で丸ごと残す；終了タグ不要）。"
     )
-    return "\n".join(part for part in (base, self_register, dual_tail) if part)
+    return "\n".join(part for part in (base, self_register, CHAT_POSTURE_REMINDER, dual_tail) if part)
 
 
 def _control_cut_index(line):
@@ -338,13 +393,81 @@ def _supported_complete_kwargs(complete, extra):
     return {key: value for key, value in extra.items() if key in params}
 
 
-def _parse_repair_payload(raw_text, expected_indices):
+def _infer_sentence_register(sentence, whole_speech, identity):
+    if _POLITE_MARKER_RE.search(sentence):
+        return "polite"
+    if _PLAIN_MARKER_RE.search(sentence):
+        return "plain"
+    polite_hits = sum(bool(_POLITE_MARKER_RE.search(span.text)) for span in split_sentences(whole_speech))
+    plain_hits = sum(bool(_PLAIN_MARKER_RE.search(span.text)) for span in split_sentences(whole_speech))
+    if polite_hits > plain_hits:
+        return "polite"
+    if plain_hits > polite_hits:
+        return "plain"
+    return "polite" if identity == "self" else "plain"
+
+
+def _clean_tail_after_flagged(original, flagged_tokens):
+    if not flagged_tokens:
+        return ""
+    last_end = -1
+    for token in flagged_tokens:
+        pos = original.rfind(token)
+        if pos != -1:
+            last_end = max(last_end, pos + len(token))
+    if last_end == -1:
+        return ""
+    # Skip Han characters immediately glued to the flagged token (e.g. 方案甲 -> 甲案).
+    while last_end < len(original) and "\u3400" <= original[last_end] <= "\u9fff":
+        last_end += 1
+    tail = original[last_end:].strip(" 、，,。！？!?…「」『』（）()")
+    return tail if len(tail) >= 4 and KANA.search(tail) else ""
+
+
+def _validate_repaired_sentence(original, rewritten, expected_register, flagged_tokens):
+    if "**" in rewritten:
+        return False
+    orig_spans = split_sentences(original)
+    new_spans = split_sentences(rewritten)
+    if len(new_spans) > max(1, len(orig_spans)):
+        return False
+    if len(rewritten) > max(int(len(original) * 1.8) + 20, 60):
+        return False
+    if len(rewritten) < max(4, int(len(original) * 0.35)):
+        return False
+    orig_numbers = _NUMBER_TOKEN_RE.findall(original)
+    if orig_numbers:
+        new_numbers = _NUMBER_TOKEN_RE.findall(rewritten)
+        for num in orig_numbers:
+            if new_numbers.count(num) < orig_numbers.count(num):
+                return False
+    if expected_register == "polite" and _POLITE_MARKER_RE.search(original):
+        if not _POLITE_MARKER_RE.search(rewritten):
+            return False
+    elif expected_register == "plain" and not _POLITE_MARKER_RE.search(original):
+        if _POLITE_MARKER_RE.search(rewritten):
+            return False
+    clean_tail = _clean_tail_after_flagged(original, flagged_tokens)
+    if clean_tail and len(clean_tail) >= 5:
+        # Preserve intact clean Japanese predicate tails (e.g. 「確認しますね」 cannot
+        # silently mutate into a different fact/tense like 「もう確認は終わっています」).
+        if clean_tail[-3:] not in rewritten and clean_tail[:3] not in rewritten:
+            return False
+    return True
+
+
+def _strip_json_fence(raw_text):
     text = (raw_text or "").strip()
     if text.startswith("```"):
         text = re.sub(r"^```[^\n]*\n?", "", text, count=1)
         if text.rstrip().endswith("```"):
             text = text.rstrip()[:-3]
         text = text.strip()
+    return text
+
+
+def _parse_repair_payload(raw_text, expected_indices, dirty_by_index=None, expected_registers=None, source_text=""):
+    text = _strip_json_fence(raw_text)
     try:
         payload = json.loads(text)
     except (ValueError, TypeError):
@@ -352,6 +475,7 @@ def _parse_repair_payload(raw_text, expected_indices):
     if not isinstance(payload, dict) or not isinstance(payload.get("rewrites"), list):
         return None
     replacements = {}
+    seen_indices = set()
     for entry in payload["rewrites"]:
         if not isinstance(entry, dict):
             return None
@@ -359,32 +483,53 @@ def _parse_repair_payload(raw_text, expected_indices):
         rewritten = entry.get("text")
         if type(idx) is not int or not isinstance(rewritten, str):
             return None
+        if idx not in expected_indices or idx in seen_indices:
+            return None
+        seen_indices.add(idx)
         cleaned = rewritten.strip()
         if (
-            idx not in expected_indices
-            or idx in replacements
-            or not cleaned
+            not cleaned
             or not KANA.search(cleaned)
             or SPOKEN_MARKUP.search(cleaned)
             or re.search(r"\[EMO[:=]", cleaned, re.IGNORECASE)
             or contains_control(cleaned)
         ):
-            return None
+            continue
+        if dirty_by_index is not None and expected_registers is not None:
+            orig = dirty_by_index[idx]
+            if not _validate_repaired_sentence(
+                orig.text, cleaned, expected_registers[idx], orig.flagged_tokens,
+            ):
+                continue
+            orig_hits = analyze_speech(orig.text, source_text).hit_count
+            new_purity = analyze_speech(cleaned, source_text)
+            if not new_purity.clean and new_purity.hit_count >= orig_hits:
+                continue
         replacements[idx] = cleaned
-    if set(replacements) != set(expected_indices):
-        return None
-    return replacements
+    return replacements or None
 
 
 async def _repair_dirty_sentences(speech, source_text, initial_purity, identity, complete):
     spans = split_sentences(speech)
     dirty = initial_purity.dirty_sentences
     expected_indices = [item.index for item in dirty]
-    register = "polite" if identity == "self" else "plain"
+    dirty_by_index = {item.index: item for item in dirty}
+    expected_registers = {
+        item.index: _infer_sentence_register(item.text, speech, identity)
+        for item in dirty
+    }
+    polite_votes = sum(reg == "polite" for reg in expected_registers.values())
+    register = "polite" if polite_votes >= len(expected_registers) - polite_votes else "plain"
     payload = {
         "register": register,
+        "context": speech,
         "items": [
-            {"index": item.index, "sentence": item.text, "flagged": list(item.flagged_tokens)}
+            {
+                "index": item.index,
+                "register": expected_registers[item.index],
+                "sentence": item.text,
+                "flagged": list(item.flagged_tokens),
+            }
             for item in dirty
         ],
     }
@@ -398,22 +543,280 @@ async def _repair_dirty_sentences(speech, source_text, initial_purity, identity,
         {"thinking": "disabled", "json_output": True, "temperature": 0.2},
     )
     completion = await complete(messages, SPEECH_REPAIR_MAX_TOKENS, str.lstrip, **extra)
-    elapsed_ms = (time.perf_counter() - started) * 1000
     if completion.issue:
+        elapsed_ms = (time.perf_counter() - started) * 1000
         return speech, initial_purity, completion, elapsed_ms, False
-    replacements = _parse_repair_payload(completion.text, expected_indices)
+    replacements = _parse_repair_payload(
+        completion.text, expected_indices, dirty_by_index, expected_registers, source_text=source_text,
+    )
     if not replacements:
+        elapsed_ms = (time.perf_counter() - started) * 1000
         return speech, initial_purity, completion, elapsed_ms, False
     candidate = reassemble_sentences(spans, replacements)
     if _speech_issues(candidate):
+        elapsed_ms = (time.perf_counter() - started) * 1000
         return speech, initial_purity, completion, elapsed_ms, False
     final_purity = analyze_speech(candidate, source_text)
     if not final_purity.clean and final_purity.hit_count >= initial_purity.hit_count:
+        elapsed_ms = (time.perf_counter() - started) * 1000
         return speech, initial_purity, completion, elapsed_ms, False
+    elapsed_ms = (time.perf_counter() - started) * 1000
     return candidate, final_purity, completion, elapsed_ms, True
 
 
+def _parse_json_object(raw_text):
+    text = _strip_json_fence(raw_text)
+    if not text:
+        return None
+    try:
+        payload = json.loads(text)
+    except (ValueError, TypeError):
+        start = text.find("{")
+        if start == -1:
+            return None
+        try:
+            payload, _ = json.JSONDecoder().raw_decode(text, start)
+        except (ValueError, TypeError):
+            return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _parse_routed_preprocessor(raw_text):
+    payload = _parse_json_object(raw_text)
+    if payload is None:
+        return None
+    need_sheet = payload.get("need_sheet")
+    sheet_kind = payload.get("sheet_kind", "none")
+    user_ja = payload.get("user_ja")
+    if type(need_sheet) is not bool or not isinstance(user_ja, str) or not user_ja.strip():
+        return None
+    if not isinstance(sheet_kind, str) or sheet_kind not in _VALID_SHEET_KINDS:
+        sheet_kind = "table" if need_sheet else "none"
+    if not need_sheet:
+        sheet_kind = "none"
+    return need_sheet, sheet_kind, user_ja.strip()
+
+
+def _routed_tail(identity=None, base_tail="", *, need_sheet=False):
+    base = base_tail.strip()
+    has_product_register = (
+        SELF_INITIAL_REGISTER_REMINDER in base
+        or any(line.strip().startswith("【口調維持】") for line in base.splitlines())
+    )
+    self_register = SELF_INITIAL_REGISTER_REMINDER if identity == "self" and not has_product_register else ""
+    okabe_register = (
+        "【口調維持】岡部への返答は最初から最後まで気さくな常体（「〜わ」「〜よ」「〜でしょ」等）で統一し、"
+        "敬体（「〜です」「〜ます」「〜ましょう」）へ滑らない。"
+        if identity == "okabe"
+        else ""
+    )
+    chat_posture = "" if need_sheet else CHAT_POSTURE_REMINDER
+    return "\n".join(part for part in (base, self_register, okabe_register, chat_posture) if part)
+
+
+async def _evaluate_routed(case, persona, complete, *, identity=None, tail="", repair_speech=True):
+    from app.domain.emotion_tags import EMO_TAG, strip_emotion_tags
+
+    user = user_with_material(case)
+    chat = case["kind"] == "chat"
+    started = time.perf_counter()
+    raw = []
+    cost = 0.0
+    issues = []
+
+    pre_extra = _supported_complete_kwargs(
+        complete,
+        {"thinking": "low", "temperature": 0.0},
+    )
+    cleanup_extra = _supported_complete_kwargs(
+        complete,
+        {"thinking": "disabled", "json_output": True, "temperature": 0.0},
+    )
+    pre = await complete(
+        [
+            {"role": "system", "content": ROUTED_PREPROCESSOR_PROMPT},
+            {"role": "user", "content": user},
+        ],
+        ROUTED_PREPROCESSOR_MAX_TOKENS,
+        str.lstrip,
+        **pre_extra,
+    )
+    raw.append(pre.text)
+    cost += pre.cost_cny
+    if pre.issue:
+        issues.append(pre.issue)
+    parsed = None if pre.issue else _parse_routed_preprocessor(pre.text)
+    if parsed is None:
+        if "bad_delimiters" not in issues and not pre.issue:
+            issues.append("bad_delimiters")
+        issues.append("no_spoken_japanese")
+        if not chat:
+            issues.append("missing_board")
+        return {
+            "speech": "", "board": "", "tts_input": "", "issues": issues,
+            "has_valid_emo": False, "ttft_ms": None,
+            "total_ms": (time.perf_counter() - started) * 1000,
+            "cost_cny": cost, "raw": raw,
+        }
+
+    need_sheet, sheet_kind, user_ja = parsed
+    user_ja_initial = user_ja
+    user_ja_cleaned = False
+    user_ja_purity = analyze_speech(user_ja, user)
+    user_ja_calques = calqued_compounds(user_ja, user)
+    initial_ja_score = user_ja_purity.hit_count + len(user_ja_calques)
+    if initial_ja_score > 0:
+        flagged = tuple(dict.fromkeys([
+            *(tok for item in user_ja_purity.dirty_sentences for tok in item.flagged_tokens),
+            *user_ja_calques,
+        ]))
+        clean_resp = await complete(
+            [
+                {"role": "system", "content": ROUTED_USER_JA_CLEANUP_PROMPT},
+                {"role": "user", "content": json.dumps({"user_ja": user_ja, "flagged": list(flagged)}, ensure_ascii=False)},
+            ],
+            ROUTED_PREPROCESSOR_MAX_TOKENS,
+            str.lstrip,
+            **cleanup_extra,
+        )
+        raw.append(clean_resp.text)
+        cost += clean_resp.cost_cny
+        if not clean_resp.issue:
+            clean_payload = _parse_json_object(clean_resp.text)
+            if isinstance(clean_payload, dict) and isinstance(clean_payload.get("user_ja"), str) and clean_payload["user_ja"].strip():
+                candidate_ja = clean_payload["user_ja"].strip()
+                cand_score = analyze_speech(candidate_ja, user).hit_count + len(calqued_compounds(candidate_ja, user))
+                if cand_score < initial_ja_score:
+                    user_ja = candidate_ja
+                    user_ja_cleaned = True
+
+    router_elapsed_ms = (time.perf_counter() - started) * 1000
+
+    # Pure chat receives zero sheet rules and streams immediately with thinking disabled
+    # so Call 1 (thinking=low) + Call 2 (TTFT ~0.5s) stays under the 3s chat latency target;
+    # sheet turns receive ROUTED_SPEECH_RULE and full high thinking.
+    speech_messages = [{"role": "system", "content": persona}]
+    if need_sheet:
+        speech_messages.append({"role": "system", "content": ROUTED_SPEECH_RULE})
+    speech_messages.append({"role": "user", "content": user_ja})
+    effective_tail = _routed_tail(identity, tail, need_sheet=need_sheet)
+    if effective_tail:
+        speech_messages.append({"role": "system", "content": effective_tail})
+
+    speech_thinking = "high" if need_sheet else "disabled"
+    speech_extra = _supported_complete_kwargs(complete, {"thinking": speech_thinking})
+    first = await complete(speech_messages, REPLY_LIMITS[speech_thinking], speech_prefix, **speech_extra)
+    speech_done_ms = (time.perf_counter() - started) * 1000
+    raw.append(first.text)
+    cost += first.cost_cny
+    if first.issue:
+        issues.append(first.issue)
+
+    speech_raw = first.text.strip()
+    speech = strip_emotion_tags(speech_raw).strip()
+    emotion = EMO_TAG.match(speech_raw.lstrip())
+    ttft_ms = (router_elapsed_ms + first.ttft_ms) if first.ttft_ms is not None else None
+
+    purity_initial = analyze_speech(speech, user)
+    purity_final = purity_initial
+    repair_meta = {
+        "triggered": False, "applied": False, "sentences": 0,
+        "cost_cny": 0.0, "elapsed_ms": 0.0, "first_sentence_dirty": False,
+    }
+    if (
+        repair_speech
+        and not first.issue
+        and not purity_initial.clean
+        and not _speech_issues(speech)
+    ):
+        first_dirty = any(item.index == 0 for item in purity_initial.dirty_sentences)
+        speech, purity_final, repair_completion, repair_ms, applied = await _repair_dirty_sentences(
+            speech, user, purity_initial, identity, complete,
+        )
+        raw.append(repair_completion.text)
+        cost += repair_completion.cost_cny
+        buffered_ttft = max(
+            (time.perf_counter() - started) * 1000,
+            speech_done_ms + max(repair_ms, repair_completion.ttft_ms or 0.0),
+        )
+        if first_dirty:
+            ttft_ms = buffered_ttft
+        repair_meta = {
+            "triggered": True,
+            "applied": applied,
+            "sentences": len(purity_initial.dirty_sentences),
+            "cost_cny": repair_completion.cost_cny,
+            "elapsed_ms": repair_ms,
+            "first_sentence_dirty": first_dirty,
+            "buffered_ttft_ms": buffered_ttft,
+        }
+
+    board = ""
+    board_ms = 0.0
+    if need_sheet and not first.issue:
+        board_started = time.perf_counter()
+        board_extra = _supported_complete_kwargs(
+            complete,
+            {"thinking": "low", "temperature": 0.1},
+        )
+        artifact = await complete(
+            [
+                {"role": "system", "content": ROUTED_BOARD_SYSTEM_PROMPT},
+                {"role": "user", "content": ROUTED_BOARD_USER.format(
+                    sheet_kind=sheet_kind,
+                    user_with_material=user,
+                    stripped_speech=speech,
+                )},
+            ],
+            REPLY_LIMITS["low"],
+            str.lstrip,
+            **board_extra,
+        )
+        board_ms = (time.perf_counter() - board_started) * 1000
+        raw.append(artifact.text)
+        cost += artifact.cost_cny
+        if artifact.issue:
+            issues.append(artifact.issue)
+        board = artifact.text.strip()
+        if contains_control(board):
+            issues.append("bad_delimiters")
+            board = ""
+
+    issues += _speech_issues(speech)
+    if board and board in speech:
+        issues.append("artifact_in_speech")
+    if EMO_TAG.search(board):
+        issues.append("emo_in_board")
+    if bool(board) == chat:
+        issues.append("unexpected_board" if chat else "missing_board")
+
+    return {
+        "speech": speech, "board": board, "tts_input": speech, "issues": issues,
+        "has_valid_emo": bool(emotion and emotion[1].casefold() in VALID_EMOTIONS),
+        "ttft_ms": ttft_ms, "total_ms": (time.perf_counter() - started) * 1000,
+        "cost_cny": cost, "raw": raw, "user_ja": user_ja,
+        "speech_purity_initial": purity_initial.to_dict(),
+        "speech_purity_final": purity_final.to_dict(),
+        "speech_repair": repair_meta,
+        "routed_meta": {
+            "need_sheet": need_sheet,
+            "sheet_kind": sheet_kind,
+            "user_ja_cleaned": user_ja_cleaned,
+            "user_ja_initial": user_ja_initial if user_ja_cleaned else None,
+            "router_thinking": "low",
+            "speech_thinking": speech_thinking,
+            "router_ms": router_elapsed_ms,
+            "speech_ttft_only_ms": first.ttft_ms,
+            "board_ms": board_ms,
+        },
+    }
+
+
 async def evaluate(case, track, persona, complete, *, identity=None, tail="", repair_speech=True):
+    if track == "routed":
+        return await _evaluate_routed(
+            case, persona, complete, identity=identity, tail=tail, repair_speech=repair_speech,
+        )
     from app.domain.emotion_tags import EMO_TAG, strip_emotion_tags
 
     user = user_with_material(case)
@@ -476,7 +879,10 @@ async def evaluate(case, track, persona, complete, *, identity=None, tail="", re
             )
             raw.append(repair_completion.text)
             cost += repair_completion.cost_cny
-            buffered_ttft = first_elapsed_ms + (repair_completion.ttft_ms or 0.0)
+            buffered_ttft = max(
+                (time.perf_counter() - started) * 1000,
+                first_elapsed_ms + max(repair_ms, repair_completion.ttft_ms or 0.0),
+            )
             if first_dirty:
                 ttft_ms = buffered_ttft
             repair_meta = {
@@ -523,14 +929,24 @@ async def evaluate(case, track, persona, complete, *, identity=None, tail="", re
 
 def scripted(case):
     board = "" if case["kind"] == "chat" else (case["material"] or "离线图纸对照。")
+    sheet_kind = "none" if not board else (case["kind"] if case["kind"] in _VALID_SHEET_KINDS else "table")
 
-    async def complete(messages, _, visible):
-        if messages[0]["content"] == TWO_STEP_BOARD_INSTRUCTION:
+    async def complete(messages, _, visible, **_kwargs):
+        if messages[0]["content"] == ROUTED_PREPROCESSOR_PROMPT:
+            text = json.dumps(
+                {"need_sheet": bool(board), "sheet_kind": sheet_kind, "user_ja": "まず条件を確かめてくれますか。"},
+                ensure_ascii=False,
+            )
+        elif messages[0]["content"] == ROUTED_BOARD_SYSTEM_PROMPT:
+            text = board
+        elif messages[0]["content"] == TWO_STEP_BOARD_INSTRUCTION:
             text = board or NO_SHEET
-        elif board and messages[1]["content"].startswith(SINGLE_INSTRUCTION):
+        elif board and len(messages) > 1 and messages[1]["content"].startswith(SINGLE_INSTRUCTION):
             text = f"{OFFLINE_SPEECH}\n{SHEET_START}\n{board}"
-        else:
+        elif len(messages) > 1 and messages[1]["content"] == TWO_STEP_SPEECH_INSTRUCTION:
             text = f"{OFFLINE_SPEECH}\n{NEED_SHEET}" if board else OFFLINE_SPEECH
+        else:
+            text = OFFLINE_SPEECH
         return Completion(text, 0 if visible(text) else None)
 
     return complete
@@ -568,6 +984,8 @@ def contract_self_check():
             speech_raw, _, valid = split_single(reply_text)
             if not valid or not analyze_speech(strip_emotion_tags(speech_raw).strip(), user_text).clean:
                 raise RuntimeError("single-track few-shot example failed speech purity check")
+    if not analyze_speech(ROUTED_SPEECH_RULE).clean or not analyze_speech(CHAT_POSTURE_REMINDER).clean:
+        raise RuntimeError("routed speech rule failed speech purity check")
     if analyze_speech("二回とも全数达标で初めて合格です。").clean or analyze_speech("4Kで昇降支架も付きます。").clean:
         raise RuntimeError("speech purity detector missed Chinese mixing control")
 

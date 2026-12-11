@@ -1,11 +1,12 @@
-"""Dispatch-wide usage accounting for the ¥3 baseline and ¥5 pilot."""
+"""Dispatch-wide usage accounting for the ¥3 baseline and ¥10.82 dual cumulative cap."""
 
 import json
 from decimal import Decimal, InvalidOperation
 
 import portalocker
 
-CAPS = {"baseline": Decimal(3), "dual": Decimal(5)}
+# [484] ¥5 + [532] U-approved ¥8 on top of ¥2.82808244325 prior dual spend (strictly <= ¥10.83).
+CAPS = {"baseline": Decimal(3), "dual": Decimal("10.82")}
 UNKNOWN = "unattributed"
 
 
