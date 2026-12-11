@@ -103,10 +103,10 @@
     "file": "OpenSSL-LICENSE.txt",
     "category": "cpython-native",
     "name": "OpenSSL",
-    "version": "3.5.9",
+    "version": "3.5.10",
     "license": "Apache-2.0",
-    "url": "https://raw.githubusercontent.com/openssl/openssl/openssl-3.5.9/LICENSE.txt",
-    "ref": "openssl-3.5.9",
+    "url": "https://raw.githubusercontent.com/openssl/openssl/openssl-3.5.10/LICENSE.txt",
+    "ref": "openssl-3.5.10",
     "sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a"
   },
   {
@@ -123,10 +123,10 @@
     "file": "zlib-ng-LICENSE.md",
     "category": "cpython-native",
     "name": "zlib-ng",
-    "version": "2.2.4",
+    "version": "2.2.5",
     "license": "Zlib",
-    "url": "https://raw.githubusercontent.com/zlib-ng/zlib-ng/2.2.4/LICENSE.md",
-    "ref": "2.2.4",
+    "url": "https://raw.githubusercontent.com/zlib-ng/zlib-ng/2.2.5/LICENSE.md",
+    "ref": "2.2.5",
     "sha256": "6c9f0d975b41afaa34d22f55bb8986ce69e5cb7ad327cb2b28820cd425edf5ee"
   },
   {
@@ -153,10 +153,10 @@
     "file": "zstd-LICENSE",
     "category": "cpython-native",
     "name": "Zstandard",
-    "version": "1.5.7",
+    "version": "1.6.0",
     "license": "BSD-3-Clause",
-    "url": "https://raw.githubusercontent.com/facebook/zstd/v1.5.7/LICENSE",
-    "ref": "v1.5.7",
+    "url": "https://raw.githubusercontent.com/facebook/zstd/v1.6.0/LICENSE",
+    "ref": "v1.6.0",
     "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8"
   },
   {

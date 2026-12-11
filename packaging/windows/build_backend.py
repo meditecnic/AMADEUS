@@ -1,4 +1,4 @@
-"""Build a Windows x64 onedir backend in an isolated CPython 3.14.10 venv."""
+"""Build a Windows x64 onedir backend in an isolated CPython 3.14.11 venv."""
 from __future__ import annotations
 
 import argparse
@@ -16,7 +16,7 @@ from bundle_support import sanitized_build_environment
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-PYTHON_VERSION = "3.14.10"
+PYTHON_VERSION = "3.14.11"
 VENV_NAME = f"venv-{PYTHON_VERSION}"
 TEST_ONLY = {"pytest", "pytest-asyncio", "pytest-timeout", "ruff", "iniconfig", "pluggy", "pygments"}
 # Dev/legacy packages never imported in the packaged Windows runtime (all leaf or

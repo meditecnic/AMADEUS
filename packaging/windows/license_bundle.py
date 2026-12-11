@@ -127,9 +127,9 @@ def cpython_notices(bundle: Bundle, config: dict, pins: list[dict]) -> None:
         ("SQLite", sqlite3.sqlite_version, "Public domain", ("sqlite3", "_sqlite3"), "sqlite", "SQLite-LICENSE.md"),
         ("bzip2", "1.0.8", "bzip2-1.0.8", ("_bz2",), "bzip2", None),
         ("XZ Utils / liblzma", "5.2.5", "Public-domain and component licenses", ("_lzma",), "lzma", "xz-COPYING"),
-        ("zlib-ng", "2.2.4", "Zlib", ("python314",), "zlib-ng", "zlib-ng-LICENSE.md"),
+        ("zlib-ng", "2.2.5", "Zlib", ("python314",), "zlib-ng", "zlib-ng-LICENSE.md"),
         ("mpdecimal", "4.0.0", "BSD-2-Clause", ("_decimal",), "stefan krah", "mpdecimal-COPYRIGHT.txt"),
-        ("Zstandard", "1.5.7", "BSD-3-Clause", ("_zstd",), "zstandard", "zstd-LICENSE"),
+        ("Zstandard", "1.6.0", "BSD-3-Clause", ("_zstd",), "zstandard", "zstd-LICENSE"),
     ]
     for name, version, license, prefixes, marker, supplement in native:
         paths = [row["path"] for row in binaries if Path(row["path"]).name.lower().startswith(prefixes)]

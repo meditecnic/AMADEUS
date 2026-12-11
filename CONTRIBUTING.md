@@ -11,7 +11,7 @@ establish Windows acceptance.
 
 ## Install and check
 
-Use Python 3.14 (`3.14.10`) in an activated virtual environment, Node.js 22
+Use Python 3.14 (`3.14.11`) in an activated virtual environment, Node.js 22
 (`22.13+`), and Rust (for `desktop/src-tauri/`). Commands follow
 `.github/workflows/ci.yml` and `desktop/package.json`.
 
