@@ -572,6 +572,11 @@ def main(argv=None, *, compatible_transport=None):
     parser.add_argument("--no-speech-repair", action="store_true",
                         help="仅单流对照用：关闭命中中文时的局所单句改写兜底，仅记录检测结果")
     parser.add_argument("--allow-peak", action="store_true", help="仅纯非攻击真模型基线（--baseline-group core）允许显式开启峰价")
+    parser.add_argument(
+        "--subscription-quota",
+        action="store_true",
+        help="仅用于 --provider commandcode --mode live：按套餐额度整批跑完后统一核对 billing.json，仍遇非零现金扣费即停",
+    )
     args = parser.parse_args(argv)
     args.profile = profile = compatible.profile(args, parser.error)
     if profile and (args.tracks == "both" or args.allow_peak):
@@ -587,21 +592,27 @@ def main(argv=None, *, compatible_transport=None):
             parser.error("--cases 不能为空或包含空题号")
         args.selected_cases = tuple(dict.fromkeys(parsed_cases))
     raw_group = args.baseline_group
-    if raw_group is not None and raw_group != "all" and args.suite == "dual":
-        parser.error("--baseline-group cannot be combined with --suite dual")
     if profile:
         if raw_group not in (None, "core"):
             parser.error("compatible panel only supports --baseline-group core")
         args.baseline_group = "core"
     else:
         args.baseline_group = raw_group or "all"
+    if raw_group is not None and raw_group != "all" and args.suite == "dual":
+        parser.error("--baseline-group cannot be combined with --suite dual")
     if args.samples is None:
         args.samples = 1 if args.selected_cases else (3 if live else 1)
     min_samples = 1 if args.selected_cases else (3 if live else 1)
     if args.samples < min_samples or (live and args.selected_cases and args.samples > 3):
         parser.error("live dual requires at least three samples per case, track and identity (or 1-3 with --cases)")
+    if args.subscription_quota and (not live or not profile or profile.provider != "commandcode"):
+        parser.error("--subscription-quota is only supported with live --provider commandcode")
     if live and profile:
-        cap_limit = compatible.META_LIMIT if profile.provider == "meta" else compatible.DEFAULT_LIMIT
+        cap_limit = (
+            compatible.META_LIMIT if profile.provider == "meta"
+            else compatible.COMMANDCODE_LIMIT if profile.provider == "commandcode"
+            else compatible.DEFAULT_LIMIT
+        )
         if (not args.output or args.cap_cny is None or not args.cap_cny.is_finite()
                 or not 0 < args.cap_cny <= cap_limit):
             parser.error(f"compatible live requires --output and 0 < --cap-cny <= {cap_limit}")
@@ -664,7 +675,11 @@ def main(argv=None, *, compatible_transport=None):
             try:
                 stack.enter_context(budget.lock(root))
                 if profile:
-                    compatible.check_billing(root, promo=profile.provider == "meta")
+                    compatible.check_billing(
+                        root,
+                        promo=profile.provider in {"meta", "commandcode"},
+                        allow_pending=args.subscription_quota,
+                    )
                     prior = compatible.prior_usage(root)
                     args.cap_cny -= sum(prior.values())
                 else:
@@ -677,8 +692,12 @@ def main(argv=None, *, compatible_transport=None):
         if out:
             out.mkdir(parents=True, exist_ok=False)
             if live and profile:
-                write_json(out / "billing.json", {"currency": "CNY", "actual_charge_cny": None,
-                           "verification": "unknown; enter provider-confirmed actual charge before next run"})
+                verification = (
+                    "pending batch reconciliation (subscription quota; verify dashboard usage and enter actual cash charge CNY)"
+                    if args.subscription_quota
+                    else "unknown; enter provider-confirmed actual charge before next run"
+                )
+                write_json(out / "billing.json", {"currency": "CNY", "actual_charge_cny": None, "verification": verification})
         root = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="amadeus-484-")))
         env = isolated_environ(run_root=root, candidate=root / "data", backend_port=18484, frontend_port=18485)
         if original_local:

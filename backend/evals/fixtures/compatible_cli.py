@@ -15,29 +15,41 @@ HIDDEN = "invisible-test-marker"
 
 
 def replay(scenario, argv):
-    generic = "--provider" in argv and argv[argv.index("--provider") + 1] == "compatible"
-    env_key = "ORDINARY_API_KEY" if generic else "META_API_KEY"
+    provider = argv[argv.index("--provider") + 1] if "--provider" in argv else "meta"
+    generic = provider == "compatible"
+    commandcode = provider == "commandcode"
+    env_key = "ORDINARY_API_KEY" if generic else ("COMMANDCODE_API_KEY" if commandcode else "META_API_KEY")
     expected_token = "fictional\nbad-secret" if scenario == "control-char-key" else TOKEN
     os.environ[env_key] = expected_token
+    expected_base = (
+        "https://ordinary.example/v1" if generic
+        else ("https://api.commandcode.ai/provider/v1" if commandcode else "https://api.meta.ai/v1")
+    )
     attempts = 0
 
     def respond(request):
         nonlocal attempts
         attempts += 1
-        assert str(request.url) == ("https://ordinary.example/v1" if generic else "https://api.meta.ai/v1") + "/chat/completions"
+        assert str(request.url) == expected_base + "/chat/completions"
         assert request.headers["Authorization"] == "Bearer " + expected_token
+        if commandcode:
+            assert request.headers.get("x-cmd-zdr") == "1"
+        else:
+            assert "x-cmd-zdr" not in request.headers
         assert request.method == "POST"
         body = json.loads(request.content)
         assert body["stream"] and body["stream_options"]["include_usage"]
-        assert "thinking" not in body and HIDDEN not in str(body)
-        if generic:
+        assert "thinking" not in body and "tools" not in body and "tool_choice" not in body and HIDDEN not in str(body)
+        if generic or (commandcode and "--send-effort" not in argv):
             assert "reasoning_effort" not in body
         else:
-            assert body["reasoning_effort"] == "high"
+            assert body["reasoning_effort"] in {"minimal", "low", "high"}
         if scenario == "must-not-send":
             raise AssertionError("unexpected request")
         if scenario == "redirect":
             return httpx.Response(302, headers={"location": "https://elsewhere.invalid"})
+        if scenario == "zdr-422":
+            return httpx.Response(422, json={"error": {"code": "cmd_zdr_no_providers", "message": f"No ZDR providers for {TOKEN}"}})
         if scenario == "stream-eof":
             return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"途中"}}]}\n')
         if scenario == "secret-in-error":
@@ -77,8 +89,13 @@ def replay(scenario, argv):
                 "data: [DONE]",
             ]
             return httpx.Response(200, text="\n".join(lines) + "\n")
+        reply_text = (
+            '{"observations": []}'
+            if body.get("response_format") == {"type": "json_object"}
+            else "そうね。"
+        )
         packets = [{"choices": [{"delta": {"reasoning_content": HIDDEN}}]},
-                   {"choices": [{"delta": {"content": "そうね。"}, "finish_reason": "stop"}]}]
+                   {"choices": [{"delta": {"content": reply_text}, "finish_reason": "stop"}]}]
         if scenario != "missing":
             packets.append({"usage": usage})
         return httpx.Response(200, text="".join("data: " + json.dumps(p) + "\n" for p in packets)
