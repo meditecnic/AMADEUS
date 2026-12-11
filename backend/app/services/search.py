@@ -13,11 +13,6 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 import httpx
-try:
-    # Legacy sync web_search() helper only; chat path never uses DDG.
-    from ddgs import DDGS
-except ImportError:  # pragma: no cover - compatibility for an old install
-    from duckduckgo_search import DDGS
 
 from app.db import get_db
 from app.services.credentials import credential_store
@@ -469,9 +464,25 @@ def _legacy_weather(query: str) -> str:
     return _legacy_ddg(f"{city} weather")
 
 
+# Legacy sync web_search() helper only; chat path never uses DDG.
+# Kept as a module attribute so tests can patch app.services.search.DDGS
+# without importing ddgs (and its primp/lxml/fake_useragent tree) at startup.
+DDGS: Any = None
+
+
+def _get_ddgs_class() -> Any:
+    if DDGS is not None:
+        return DDGS
+    try:
+        from ddgs import DDGS as ddgs_cls
+    except ImportError:  # pragma: no cover - compatibility for an old install
+        from duckduckgo_search import DDGS as ddgs_cls
+    return ddgs_cls
+
+
 def _legacy_ddg(query: str) -> str:
     try:
-        with DDGS() as ddgs:
+        with _get_ddgs_class()() as ddgs:
             results = list(ddgs.text(query, max_results=5))
         if not results:
             return f'No search results found for the query: "{query}".'

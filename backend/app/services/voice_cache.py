@@ -518,6 +518,10 @@ async def replay_message_audio(
                 "segments": [base64.b64encode(w).decode("ascii") for w in wavs],
             }
         emotion, chunks = _split_replay_chunks(str(row["content"] or ""))
+        state = await sidecar_supervisor.wait_for_warmup()
+        discovered_url = getattr(state, "url", None)
+        if isinstance(discovered_url, str) and discovered_url:
+            tts_manager.sovits_url = discovered_url
         sovits_url = sidecar_supervisor.state.url or tts_manager.sovits_url
         try:
             synthesized = [

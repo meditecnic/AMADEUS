@@ -189,6 +189,10 @@ def prune_unused_dlls(dist: Path, source: Path, report: Path, candidates: set[st
                       reviewed_loaders: dict[str, str] | None = None) -> dict:
     files = sorted(path for path in dist.rglob("*") if path.is_file())
     before = {"files": len(files), "bytes": sum(path.stat().st_size for path in files)}
+    package_root = dist / "_internal" / source.name
+    candidate_paths = [path for path in files
+                       if path.name.lower() in candidates and path.is_relative_to(package_root)]
+    candidate_dirs = {path.parent for path in candidate_paths}
     imports, references = [], []
     for path in files:
         if path.suffix.lower() not in PE_SUFFIXES:
@@ -197,8 +201,19 @@ def prune_unused_dlls(dist: Path, source: Path, report: Path, candidates: set[st
         row = {"bundle_path": path.relative_to(dist).as_posix(), **details}
         if source.name in path.parts:
             imports.append(row)
-        if path.name.lower() not in candidates and candidates.intersection(details["imports"]):
-            references.append(row)
+        matched = candidates.intersection(details["imports"])
+        if path.name.lower() not in candidates and matched:
+            if path.is_relative_to(package_root):
+                references.append(row)
+            else:
+                # An external PE that sits beside its own copy of the DLL (e.g. sherpa_onnx/lib/)
+                # loads that sibling copy rather than this package's candidate directory.
+                unresolved = {
+                    name for name in matched
+                    if not ((path.parent / name).is_file() and path.parent not in candidate_dirs)
+                }
+                if unresolved:
+                    references.append(row)
     python_sources, loader_calls = [], []
     for path in sorted(source.rglob("*.py")):
         content = path.read_text(encoding="utf-8")
@@ -215,11 +230,10 @@ def prune_unused_dlls(dist: Path, source: Path, report: Path, candidates: set[st
             loader_calls.append(row)
     removed = []
     if not references and not loader_calls:
-        for path in files:
-            if path.name.lower() in candidates:
-                removed.append({"bundle_path": path.relative_to(dist).as_posix(), "sha256": digest(path),
-                                "bytes": path.stat().st_size})
-                path.unlink()
+        for path in candidate_paths:
+            removed.append({"bundle_path": path.relative_to(dist).as_posix(), "sha256": digest(path),
+                            "bytes": path.stat().st_size})
+            path.unlink()
     payload = {"files": imports, "importers": references, "python_sources": python_sources,
                "python_loader_calls": loader_calls, "removed": removed, "before": before,
                "after": {"files": before["files"] - len(removed),

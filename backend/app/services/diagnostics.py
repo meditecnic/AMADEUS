@@ -552,20 +552,44 @@ class DiagnosticStore:
         self.data_root.mkdir(parents=True, exist_ok=True)
         self.control_path.parent.mkdir(parents=True, exist_ok=True)
         with self._control_connect() as connection:
-            connection.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS diagnostic_state (
-                    singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
-                    cumulative_failures INTEGER NOT NULL DEFAULT 0,
-                    last_failure_at TEXT,
-                    last_failure_category TEXT,
-                    degraded INTEGER NOT NULL DEFAULT 0
-                );
-                INSERT OR IGNORE INTO diagnostic_state(singleton) VALUES (1);
-                """
-            )
+            has_state = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='diagnostic_state'"
+            ).fetchone()
+            if has_state is None or connection.execute(
+                "SELECT 1 FROM diagnostic_state WHERE singleton=1"
+            ).fetchone() is None:
+                connection.execute("PRAGMA synchronous=NORMAL")
+                connection.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS diagnostic_state (
+                        singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+                        cumulative_failures INTEGER NOT NULL DEFAULT 0,
+                        last_failure_at TEXT,
+                        last_failure_category TEXT,
+                        degraded INTEGER NOT NULL DEFAULT 0
+                    );
+                    INSERT OR IGNORE INTO diagnostic_state(singleton) VALUES (1);
+                    """
+                )
         with self._connect() as connection:
+            journal = connection.execute("PRAGMA journal_mode").fetchone()
+            user_version = connection.execute("PRAGMA user_version").fetchone()
+            tables = {
+                str(row[0])
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            if (
+                journal
+                and str(journal[0]).lower() == "wal"
+                and user_version
+                and int(user_version[0]) == DIAGNOSTIC_STORAGE_VERSION
+                and {"diagnostic_events", "verbose_sessions", "diagnostic_verbose"}.issubset(tables)
+            ):
+                return
             connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("PRAGMA synchronous=NORMAL")
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS diagnostic_events (

@@ -38,6 +38,38 @@ class UnusedDllTests(unittest.TestCase):
         self.assertTrue(self.dll.exists())
         self.assertEqual(result["importers"][0]["bundle_path"], "consumer.pyd")
 
+    def test_external_package_with_own_sibling_dll_does_not_retain_or_lose_its_copy(self):
+        sherpa_dir = self.dist / "_internal/sherpa_onnx/lib"
+        sherpa_dir.mkdir(parents=True)
+        sherpa_dll = sherpa_dir / "onnxruntime.dll"
+        sherpa_dll.write_bytes(b"sherpa-ort")
+        sherpa_ext = sherpa_dir / "_sherpa_onnx.pyd"
+        sherpa_ext.write_bytes(b"sherpa-ext")
+        self.details.side_effect = lambda path: {
+            "imports": ["onnxruntime.dll"] if path == sherpa_ext else []
+        }
+        result = prune_onnxruntime_dll(self.dist, self.source, self.report)
+        self.assertFalse(self.dll.exists())
+        self.assertTrue(sherpa_dll.exists())
+        self.assertEqual(result["importers"], [])
+        self.assertEqual(
+            [row["bundle_path"] for row in result["removed"]],
+            ["_internal/onnxruntime/capi/onnxruntime.dll"],
+        )
+
+    def test_in_package_importer_retains_dll(self):
+        pybind = self.dll.parent / "onnxruntime_pybind11_state.pyd"
+        pybind.write_bytes(b"ort-pybind")
+        self.details.side_effect = lambda path: {
+            "imports": ["onnxruntime.dll"] if path == pybind else []
+        }
+        result = prune_onnxruntime_dll(self.dist, self.source, self.report)
+        self.assertTrue(self.dll.exists())
+        self.assertEqual(
+            result["importers"][0]["bundle_path"],
+            "_internal/onnxruntime/capi/onnxruntime_pybind11_state.pyd",
+        )
+
     def test_unreviewed_loader_or_explicit_reference_keeps_dll(self):
         for source in ('import ctypes; ctypes.CDLL(selected_path)', 'name = "onnxruntime.dll"'):
             with self.subTest(source=source):
