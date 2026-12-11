@@ -1,7 +1,8 @@
 import { mockMemoryForTurn } from './chatMemory';
 import { createAssetPackStore, handleAssetPack, type AssetPackRequestMeta } from './assetPackMock';
+import { handleAttachments, type MockAttachment } from './attachments';
 import { createDataStore, dataUnavailable, handleData, type Reply } from './data';
-import { fixedTime, model, searchSettings } from './fixtures';
+import { capabilityManifest, fixedTime, model, searchSettings, voiceInputSettings, type SearchPoolId } from './fixtures';
 import { createMemoryStore, handleMemory } from './memory';
 import { createProviderStore, handleProviders, modelsFor } from './providers';
 import { scenarios, selectScenario, type Scenario } from './scenarios';
@@ -73,6 +74,7 @@ function replayWavFor(durationSec?: number): string {
 }
 
 export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) {
+  const voiceInput = voiceInputSettings();
   const clients = new Map<string, {
     memory: ReturnType<typeof createMemoryStore>;
     conversations: Map<string, Conversation[]>;
@@ -83,6 +85,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     assetPack: ReturnType<typeof createAssetPackStore>;
     busyConversations: Set<string>;
     replayCache: Map<string, 'original' | 'synthesized'>;
+    attachments: Map<string, MockAttachment[]>;
     nextMessageId: number;
     stage2: ReturnType<typeof createStage2Store>;
   }>();
@@ -110,6 +113,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         data: createDataStore(scenarios[name].data, scenarios[name].login.passcodeSet ? scenarios[name].login.password : null),
         busyConversations: new Set(),
         replayCache: new Map(),
+        attachments: new Map(),
         nextMessageId: 100,
         stage2: createStage2Store(scenarios[name].stage2 ? draftingSeed : {}),
       };
@@ -218,54 +222,45 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     }
     if (path === '/api/search/settings') {
       const search = state(name, client).search;
-      if (method === 'PATCH' && (body.active_provider === 'tavily' || body.active_provider === 'firecrawl')) {
-        search.active_provider = body.active_provider;
-        search.provider = body.active_provider;
+      if (method === 'PATCH') {
+        if (Array.isArray(body.order)) {
+          const order = body.order as SearchPoolId[];
+          if ([...order].sort().join() !== [...searchSettings.order].sort().join()) return fail(422, 'invalid_order');
+          search.order = order;
+        }
+        if (typeof body.enabled === 'boolean') search.enabled = body.enabled;
+        for (const toggle of ['keyless_fallback', 'deepseek_search_fallback', 'model_native_paid_fallback'] as const) {
+          if (typeof body[toggle] === 'boolean') search[toggle].enabled = body[toggle] as boolean;
+        }
       }
       return method === 'GET' || method === 'PATCH' ? ok(structuredClone(search)) : fail(405, 'method_not_allowed');
     }
     // Credentials are never retained, echoed, or sent to a real service.
     if (path === '/api/search/credential' && (method === 'PUT' || method === 'DELETE')) {
       const search = state(name, client).search;
-      const rawProv = method === 'PUT' ? body.provider : url.searchParams.get('provider');
-      const provider = rawProv === 'firecrawl' ? 'firecrawl' : 'tavily';
-      if (method === 'PUT') {
-        if (typeof body.api_key === 'string' && body.api_key.trim()) {
-          search.providers[provider].configured = true;
-          // Mirror backend/app/routers/system_api.py:74-75: promote the newly configured
-          // provider to active when the current active provider has no key.
-          if (!search.providers[search.active_provider].configured) {
-            search.active_provider = provider;
-            search.provider = provider;
-          }
-        }
-        search.configured = search.providers.tavily.configured || search.providers.firecrawl.configured;
-        return ok({
-          provider,
-          active_provider: search.active_provider,
-          configured: search.providers[provider].configured,
-          providers: structuredClone(search.providers),
-        });
-      }
-      search.providers[provider].configured = false;
-      // Mirror backend/app/routers/system_api.py:94-98: if the active provider lost its
-      // key, switch to the first other provider that is still configured.
-      if (search.active_provider === provider) {
-        for (const candidate of ['tavily', 'firecrawl'] as const) {
-          if (candidate !== provider && search.providers[candidate].configured) {
-            search.active_provider = candidate;
-            search.provider = candidate;
-            break;
-          }
-        }
-      }
-      search.configured = search.providers.tavily.configured || search.providers.firecrawl.configured;
-      return ok({
-        provider,
-        active_provider: search.active_provider,
-        configured: false,
-        providers: structuredClone(search.providers),
-      });
+      const raw = method === 'PUT' ? body.provider : url.searchParams.get('provider');
+      const provider = (['tinyfish', 'exa', 'tavily', 'firecrawl'] as const).find((id) => id === raw) ?? 'tavily';
+      if (method === 'DELETE') search.providers[provider].configured = false;
+      else if (typeof body.api_key === 'string' && body.api_key.trim()) search.providers[provider].configured = true;
+      search.configured = Object.values(search.providers).some((row) => row.id !== 'gemini_native' && row.configured);
+      return ok(structuredClone(search));
+    }
+    if (path === '/api/capabilities' && method === 'GET') {
+      const providerId = url.searchParams.get('provider_id') ?? '';
+      const modelId = url.searchParams.get('model') ?? '';
+      if (!providerId || !modelId) return fail(422, 'provider_and_model_required');
+      return ok(capabilityManifest(providerId, modelId, state(name, client).search));
+    }
+    if (path === '/api/capabilities/opt-in' && method === 'PATCH') {
+      return ok(capabilityManifest(String(body.provider_id ?? ''), String(body.model ?? ''), state(name, client).search));
+    }
+    if (path === '/api/voice/input') {
+      if (method === 'PATCH' && typeof body.deepseek_asr_fallback === 'boolean') voiceInput.deepseek_asr_fallback.enabled = body.deepseek_asr_fallback;
+      return method === 'GET' || method === 'PATCH' ? ok(structuredClone(voiceInput)) : fail(405, 'method_not_allowed');
+    }
+    if (path === '/api/voice/input/model/download' && method === 'POST') {
+      voiceInput.local_model.state = 'downloading';
+      return ok(structuredClone(voiceInput), 202);
     }
     if (path === '/api/worldlines/summary') {
       if (method !== 'GET') return fail(405, 'method_not_allowed');
@@ -320,6 +315,17 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       }
       clientState.replayCache.set(cacheKey, 'synthesized');
       return { ...ok({ message_id: msgId, source: 'synthesized', cached: false, segments: [replayWav] }), delayMs: 120 };
+    }
+    const attachmentReply = handleAttachments(path, method, url, rows, clientState, meta);
+    if (attachmentReply) return attachmentReply;
+    const regenerate = path.match(/^\/api\/conversations\/([^/]+)\/regenerate$/);
+    if (regenerate && method === 'POST') {
+      const conversation = rows.find(row => row.id === regenerate[1]);
+      if (!conversation) return fail(404, 'conversation_not_found');
+      if (clientState.busyConversations.has(conversation.id)) return fail(409, 'conversation_busy');
+      const target = conversation.messages.find((msg) => msg.id === Number(body.message_id));
+      if (!target || target.role !== 'assistant') return fail(404, 'message_not_found');
+      return ok({ turn_id: `regen-${conversation.id}-${++counter}` }, 202);
     }
     const match = path.match(/^\/api\/conversations\/([^/]+)(?:\/(messages|forget|truncate))?$/);
     const conversation = rows.find(row => row.id === match?.[1]);

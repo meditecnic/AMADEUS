@@ -21,6 +21,7 @@ import {
   persistIdentityMode,
   persistSelfName,
   SettingsModal,
+  firstWebSearchProvider,
   type CredentialStatus,
   type IdentityMode,
   type WebSearchProviderId,
@@ -304,9 +305,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [webSearchCredentialStatus, setWebSearchCredentialStatus] = useState<CredentialStatus>('checking');
   const [webSearchActiveProvider, setWebSearchActiveProvider] = useState<WebSearchProviderId>('tavily');
   const [webSearchProviders, setWebSearchProviders] = useState<Partial<Record<WebSearchProviderId, WebSearchProviderInfo>>>({});
-  const [webSearchFallbackNote, setWebSearchFallbackNote] = useState(
-    '请至少配置一个搜索提供商并设为当前使用。',
-  );
+  const webSearchOrder = useRef<string[]>([]);
   const [credentialChecked, setCredentialChecked] = useState(false);
   const [credentialStatus, setCredentialStatus] = useState<CredentialStatus>('checking');
   const [providers, setProviders] = useState<ProviderMetadata[]>([]);
@@ -1432,12 +1431,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
   }, [locked, loadProviders, reconnect]);
 
   const applyWebSearchSettings = useCallback((settings: WebSearchSettingsSnapshot) => {
-    const legacyProvider = (settings as WebSearchSettingsSnapshot & { provider?: WebSearchProviderId }).provider;
-    const active = (settings.active_provider || legacyProvider || 'tavily') as WebSearchProviderId;
+    const order = settings.order || [];
+    const active = firstWebSearchProvider(order);
     const providers = settings.providers || {};
+    webSearchOrder.current = order;
     setWebSearchActiveProvider(active);
     setWebSearchProviders(providers);
-    if (settings.fallback_note) setWebSearchFallbackNote(settings.fallback_note);
     const activeConfigured = Boolean(providers[active]?.configured);
     const anyConfigured = Boolean(
       settings.configured
@@ -1456,7 +1455,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       try {
         const response = await apiFetch('/api/search/settings');
         if (!response.ok) throw new Error(`web search settings query failed: ${response.status}`);
-        const settings = await response.json() as WebSearchSettingsSnapshot & { provider?: WebSearchProviderId };
+        const settings = await response.json() as WebSearchSettingsSnapshot;
         if (!cancelled) applyWebSearchSettings(settings);
       } catch (error) {
         if (!cancelled) setWebSearchCredentialStatus('error');
@@ -2581,16 +2580,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         setWebSearchCredentialStatus('error');
         throw new Error('web_search_credential_save_failed');
       }
-      const payload = await response.json() as WebSearchSettingsSnapshot & {
-        provider?: WebSearchProviderId;
-        configured?: boolean;
-      };
-      applyWebSearchSettings({
-        active_provider: (payload.active_provider || newSettings.webSearchProvider) as WebSearchProviderId,
-        providers: payload.providers || webSearchProviders,
-        configured: payload.configured,
-        fallback_note: webSearchFallbackNote,
-      });
+      applyWebSearchSettings(await response.json() as WebSearchSettingsSnapshot);
       setWebSearchActiveProvider(newSettings.webSearchProvider);
     } else if (newSettings.webSearchProvider !== webSearchActiveProvider) {
       setWebSearchActiveProvider(newSettings.webSearchProvider);
@@ -2671,7 +2661,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     const response = await apiFetch('/api/search/settings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ active_provider: provider }),
+      body: JSON.stringify({ order: [provider, ...webSearchOrder.current.filter((id) => id !== provider)] }),
     });
     if (!response.ok) {
       setWebSearchCredentialStatus('error');
@@ -2688,13 +2678,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       body: JSON.stringify({ provider, api_key: key }),
     });
     if (!response.ok) throw new Error('web_search_credential_save_failed');
-    const payload = await response.json() as WebSearchSettingsSnapshot & { configured?: boolean };
-    applyWebSearchSettings({
-      active_provider: (payload.active_provider || provider) as WebSearchProviderId,
-      providers: payload.providers || webSearchProviders,
-      configured: payload.configured,
-      fallback_note: webSearchFallbackNote,
-    });
+    applyWebSearchSettings(await response.json() as WebSearchSettingsSnapshot);
   };
 
   const handleClearWebSearchCredential = async (provider: WebSearchProviderId) => {
@@ -2706,15 +2690,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
       setWebSearchCredentialStatus('error');
       throw new Error('web_search_credential_clear_failed');
     }
-    const payload = await response.json() as WebSearchSettingsSnapshot & {
-      provider?: WebSearchProviderId;
-    };
     setWebSearchApiKey('');
-    applyWebSearchSettings({
-      active_provider: (payload.active_provider || webSearchActiveProvider) as WebSearchProviderId,
-      providers: payload.providers || {},
-      fallback_note: webSearchFallbackNote,
-    });
+    applyWebSearchSettings(await response.json() as WebSearchSettingsSnapshot);
   };
 
   const handleAudioInit = () => {
@@ -4172,7 +4149,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
         webSearchStatus={webSearchCredentialStatus}
         webSearchActiveProvider={webSearchActiveProvider}
         webSearchProviders={webSearchProviders}
-        webSearchFallbackNote={webSearchFallbackNote}
         onSelectWebSearchProvider={handleSelectWebSearchProvider}
         systemPrompt={systemPrompt}
         enableTts={enableTts}

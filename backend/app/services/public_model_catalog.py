@@ -54,6 +54,8 @@ class PublicModel:
     reasoning_field: str | None
     max_tokens_field: str | None
     budget: int | None
+    image_input: bool | None = None
+    pdf_input: bool | None = None
 
 
 def _positive_int(value):
@@ -166,6 +168,8 @@ class PublicCatalog:
                 actual.get("compatibility", {}).get("reasoning_field"),
                 actual.get("compatibility", {}).get("max_tokens_field"),
                 _positive_int(reasoning.get("budget", {}).get("min")),
+                "image" in inputs,
+                "pdf" in inputs,
             )
             yield protocol, actual.get("base_url"), result
 

@@ -15,22 +15,68 @@ export const providers = [{
   selector_admission: 'admitted', configuration_version: null as string | null,
   catalog_id: null as string | null, visible_models: null as string[] | null,
 }];
+export type SearchPoolId = 'tinyfish' | 'exa' | 'tavily' | 'firecrawl' | 'gemini_native';
+const allowance = (unit: 'requests' | 'credits', period: 'day' | 'month', quota: number | null, cost = 1) => ({
+  unit, cost_per_call: cost, period, quota, used_local: null as number | null, resets_at: null as string | null,
+  exhausted_until: null as string | null,
+});
+const service = (id: SearchPoolId, label: string, docs_url: string, hint: string, retains_queries: boolean,
+  search: ReturnType<typeof allowance> | null, fetch: ReturnType<typeof allowance> | null) => ({
+  id, label, configured: false, available: true, docs_url, hint, retains_queries, sends_to: null as string | null, search, fetch,
+});
+/** GET /api/search/settings in the contract's shape; the mock opens every service and switch for prototyping. */
 export const searchSettings = {
-  active_provider: 'tavily' as 'tavily' | 'firecrawl',
+  enabled: true,
+  order: ['tinyfish', 'exa', 'tavily', 'firecrawl', 'gemini_native'] as SearchPoolId[],
   providers: {
-    tavily: {
-      id: 'tavily', label: 'Tavily', configured: false,
-      docs_url: 'https://app.tavily.com/home',
-      hint: '面向 AI 检索；免费额度按官方控制台为准。',
-    },
-    firecrawl: {
-      id: 'firecrawl', label: 'Firecrawl', configured: false,
-      docs_url: 'https://www.firecrawl.dev/app/api-keys',
-      hint: 'Search + 页面内容抽取；免费额度按官方控制台为准。',
-    },
+    tinyfish: service('tinyfish', 'TinyFish', 'https://www.tinyfish.ai/', 'TinySearch 另有每分钟 30 次、每小时 500 次的限速。', false,
+      allowance('requests', 'day', null), allowance('requests', 'day', 1000)),
+    exa: service('exa', 'Exa', 'https://dashboard.exa.ai/api-keys', '免费层没有零留存，查询可能被 Exa 保留；账户绑卡后超额会扣费。', true,
+      allowance('requests', 'month', 1400), null),
+    tavily: service('tavily', 'Tavily', 'https://app.tavily.com/home', '账户绑卡后超额会扣费；免费额度按官方控制台为准。', false,
+      allowance('credits', 'month', 1000), allowance('credits', 'month', 1000)),
+    firecrawl: service('firecrawl', 'Firecrawl', 'https://www.firecrawl.dev/app/api-keys', '搜一次扣 2 credits，读一页扣 1 credit；免费额度按官方控制台为准。', false,
+      allowance('credits', 'month', 1000, 2), allowance('credits', 'month', 1000)),
+    gemini_native: service('gemini_native', 'Gemini 自带搜索', 'https://aistudio.google.com/apikey', '用 Gemini 的密钥，每月 5,000 次免费，用完就停在免费池。', false,
+      allowance('requests', 'month', 5000), null),
   },
-  fallback: null as string | null,
-  fallback_note: '请至少配置一个搜索提供商并设为当前使用。',
+  keyless_fallback: { enabled: false, available: true, scope: 'no_key_only' as const, sends_to: 'tavily' as const, retains_queries: true as const },
+  deepseek_search_fallback: { enabled: false, visible: true, available: true, sends_to: 'deepseek' as const },
+  model_native_paid_fallback: { enabled: false, available: true },
   configured: false,
-  provider: 'tavily' as 'tavily' | 'firecrawl',
 };
+
+export const voiceInputSettings = () => ({
+  local_model: {
+    id: 'sensevoice-small-int8' as const, state: 'absent' as 'absent' | 'downloading' | 'ready' | 'failed',
+    size_bytes: 163 * 1024 * 1024, downloaded_bytes: 0, error: null as string | null, manual_path: null as string | null,
+  },
+  deepseek_asr_fallback: { enabled: false, visible: true, available: true, sends_to: 'deepseek' as const },
+});
+
+const VISION_MODELS = /gemini|gpt-4|gpt-5|claude|vl|vision/i;
+
+/** GET /api/capabilities: the mock's guess from the model name; the backend reads the models.dev snapshot. */
+export function capabilityManifest(providerId: string, modelId: string, search: typeof searchSettings) {
+  const entry = (state: 'ready' | 'via' | 'off' | 'unavailable', reason: string | null, sendsTo: string | null = null,
+    gate: 'verified' | 'unverified' | 'not_applicable' = 'unverified') =>
+    ({ state, gate, sends_to: sendsTo, reason, opt_in: { required: false, enabled: false } });
+  const vision = VISION_MODELS.test(modelId);
+  const keyed = search.order.find((id) => search.providers[id].configured && id !== 'gemini_native');
+  const deepseekVia = providerId !== 'deepseek' && search.deepseek_search_fallback.enabled;
+  return {
+    provider_id: providerId,
+    model: modelId,
+    model_supports: { image_input: vision, pdf_input: vision, source: 'models_dev' as const },
+    capabilities: {
+      vision: vision ? entry('ready', null) : entry('off', 'model_text_only'),
+      ocr: vision ? entry('off', 'model_reads_images') : entry('via', null, 'deepseek'),
+      web_search: !search.enabled ? entry('off', 'search_disabled', null, 'not_applicable')
+        : keyed ? entry('ready', null, keyed, 'not_applicable')
+          : deepseekVia ? entry('via', null, 'deepseek', 'not_applicable') : entry('off', 'no_search_key', null, 'not_applicable'),
+      web_fetch: keyed ? entry('ready', null, keyed, 'not_applicable') : entry('off', 'no_search_key', null, 'not_applicable'),
+      voice_input: entry('off', 'model_absent', null, 'not_applicable'),
+      sheets: entry('ready', null, null, 'not_applicable'),
+    },
+  };
+}

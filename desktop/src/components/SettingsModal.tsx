@@ -17,13 +17,16 @@ export interface WebSearchProviderInfo {
   hint?: string;
 }
 
+/** GET /api/search/settings: the lookup pool in the order it is tried; this panel sets the keyed services it knows. */
 export interface WebSearchSettingsSnapshot {
-  active_provider: WebSearchProviderId;
-  providers: Record<WebSearchProviderId, WebSearchProviderInfo>;
-  fallback?: string;
-  fallback_note?: string;
+  enabled?: boolean;
+  order: string[];
+  providers: Partial<Record<string, WebSearchProviderInfo>>;
   configured?: boolean;
 }
+
+export const firstWebSearchProvider = (order: readonly string[]): WebSearchProviderId =>
+  (order.find((id) => id === 'tavily' || id === 'firecrawl') as WebSearchProviderId | undefined) ?? 'tavily';
 
 /** Q20-A / Q21: conversation identity mode. Never infer from nicknames. */
 export type IdentityMode = 'okabe' | 'self';

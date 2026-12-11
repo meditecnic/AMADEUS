@@ -122,13 +122,18 @@ export async function exportArchive(request: ExportRequest): Promise<{ blob: Blo
 /* ---------- usage ---------- */
 
 export type Pricing = { currency: string; input: number; output: number; cached_input: number } & Record<string, unknown>;
+export type UsagePurpose = 'chat' | 'background' | 'search' | 'fetch' | 'ocr' | 'asr';
 export type UsageGroup = {
   provider_id: string;
   model_id: string;
+  purpose: UsagePurpose;
+  billing_tier: 'free_pool' | 'paid' | 'unknown';
   calls: number;
   input_tokens: number | null;
   output_tokens: number | null;
   cached_tokens: number | null;
+  pages: number | null;
+  duration_seconds: number | null;
   unreported_calls: number;
   unestimated_calls: number;
   pricing: Pricing | null;
@@ -175,7 +180,7 @@ export type DataLocationMoveResult = {
   path: string;
 };
 export type DiskCategory =
-  | 'conversations_memory' | 'voice_models' | 'voice_cache' | 'speech_models' | 'embedding_models' | 'asset_pack'
+  | 'conversations_memory' | 'attachments' | 'voice_models' | 'voice_cache' | 'speech_models' | 'embedding_models' | 'asset_pack'
   | 'pi_components' | 'logs' | 'backups' | 'other';
 export type DiskUsage = { categories: Partial<Record<DiskCategory, number>>; total_bytes: number };
 export const dataLocation = () => json<DataLocation>('/api/data/location');

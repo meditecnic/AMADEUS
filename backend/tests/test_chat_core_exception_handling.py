@@ -349,7 +349,7 @@ def test_credential_store_failures_fall_back_to_environment(exc, monkeypatch):
     monkeypatch.setattr(search_module, "credential_store", _RaisingStore(exc))
     monkeypatch.setenv("TAVILY_API_KEY", "env-tavily-key")
     assert search_module.SearchService.configured_key("tavily") == "env-tavily-key"
-    assert search_module.SearchService.get_active_provider() == "tavily"
+    assert search_module.SearchService().get_active_provider() == "tavily"
 
 
 def test_unexpected_credential_store_errors_are_no_longer_hidden(monkeypatch):

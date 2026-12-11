@@ -3819,6 +3819,14 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                         "message": "消息太长了，请分几次发（上限 8000 字）。",
                     }))
                     continue
+                if data.get("attachment_ids") or data.get("voice_preview_id"):
+                    await send_queue.put((session.current_epoch, {
+                        "type": "error",
+                        "code": "not_open",
+                        "recoverable": True,
+                        "message": "附件和语音确认发送还没开放。",
+                    }))
+                    continue
 
                 async with session_admission(session):
                     if turn_queue.owner != connection_id:
@@ -3828,6 +3836,15 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                         continue
                     if session.is_busy or (session.protocol_version < 2 and turn_queue.has_work()):
                         await send_queue.put((session.current_epoch, {"type": "error", "message": "系统正在处理中，请稍后再试"}))
+                        continue
+                    wanted = data.get("conversation_id")
+                    if wanted is not None and wanted != session.conversation_id:
+                        await send_queue.put((session.current_epoch, {
+                            "type": "error",
+                            "code": "conversation_mismatch",
+                            "recoverable": True,
+                            "message": "这条消息属于另一个会话，没有发出。",
+                        }))
                         continue
                     if session.conversation_id is None:
                         await _bind_turn_conversation(session)

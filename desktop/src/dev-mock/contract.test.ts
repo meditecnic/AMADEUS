@@ -227,6 +227,15 @@ function exerciseScenario(
   callRest('DELETE', '/api/data/restore', '/api/data/restore');
   if (validBackup) {
     callRest('POST', '/api/data/backups/{backup_id}/restore', `/api/data/backups/${validBackup.id}/restore`);
+    const cleared = callRest('POST', '/api/data/backups/clear-automatic', '/api/data/backups/clear-automatic');
+    if (cleared.status === 200) {
+      expect((cleared.body as { kept: { id: string; reason: string }[] }).kept).toContainEqual({
+        id: validBackup.id,
+        reason: 'pending_restore',
+      });
+    }
+    callRest('DELETE', '/api/data/restore', '/api/data/restore');
+    callRest('POST', '/api/data/backups/{backup_id}/restore', `/api/data/backups/${validBackup.id}/restore`);
     callRest('DELETE', '/api/data/backups/{backup_id}', `/api/data/backups/${validBackup.id}`);
     callRest('DELETE', '/api/data/restore', '/api/data/restore');
   }
@@ -356,7 +365,7 @@ function exerciseScenario(
   }
   callRest('GET', '/api/search/settings', '/api/search/settings');
   callRest('PATCH', '/api/search/settings', '/api/search/settings', {
-    body: { active_provider: 'firecrawl' },
+    body: { order: ['firecrawl', 'tavily', 'tinyfish', 'exa', 'gemini_native'], keyless_fallback: false },
     validateRequest: true,
   });
   callRest('PUT', '/api/search/credential', '/api/search/credential', {
@@ -364,6 +373,18 @@ function exerciseScenario(
     validateRequest: true,
   });
   callRest('DELETE', '/api/search/credential', '/api/search/credential?provider=tavily');
+  const capQuery = 'provider_id=deepseek&model=deepseek-chat';
+  callRest('GET', '/api/capabilities', `/api/capabilities?${capQuery}`);
+  callRest('PATCH', '/api/capabilities/opt-in', '/api/capabilities/opt-in', {
+    body: { provider_id: 'deepseek', model: 'deepseek-chat', capability: 'ocr', enabled: true },
+    validateRequest: true,
+  });
+  callRest('GET', '/api/voice/input', '/api/voice/input');
+  callRest('PATCH', '/api/voice/input', '/api/voice/input', {
+    body: { deepseek_asr_fallback: true },
+    validateRequest: true,
+  });
+  callRest('POST', '/api/voice/input/model/download', '/api/voice/input/model/download');
 
   // --- 5. Worldlines & Conversations ---
   const convQuery = 'session_id=contract-session&worldline=steins_gate';
@@ -401,6 +422,47 @@ function exerciseScenario(
         '/api/conversations/{conversation_id}/messages/{message_id}/replay',
         `/api/conversations/${sampleConvId}/messages/${assistantMsg.id}/replay?${convQuery}`,
       );
+    }
+    if (assistantMsg) {
+      callRest(
+        'POST',
+        '/api/conversations/{conversation_id}/regenerate',
+        `/api/conversations/${sampleConvId}/regenerate?${convQuery}`,
+        { body: { message_id: assistantMsg.id }, validateRequest: true },
+      );
+    }
+    const attachmentsPath = `/api/conversations/${sampleConvId}/attachments`;
+    const uploaded = callRest(
+      'POST',
+      '/api/conversations/{conversation_id}/attachments',
+      `${attachmentsPath}?${convQuery}&name=${encodeURIComponent('截图.png')}`,
+      { meta: { contentType: 'image/png', rawBody: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) } },
+    );
+    const unsupported = callRest(
+      'POST',
+      '/api/conversations/{conversation_id}/attachments',
+      `${attachmentsPath}?${convQuery}&name=a.zip`,
+      { meta: { contentType: 'application/zip', rawBody: ZIP_MAGIC } },
+    );
+    expect(unsupported.status).toBe(415);
+    const attachmentId = uploaded.status === 201 ? (uploaded.body as { id: string }).id : null;
+    if (attachmentId) {
+      callRest(
+        'GET',
+        '/api/conversations/{conversation_id}/attachments/{attachment_id}/thumbnail',
+        `${attachmentsPath}/${attachmentId}/thumbnail?${convQuery}`,
+      );
+      callRest(
+        'DELETE',
+        '/api/conversations/{conversation_id}/attachments/{attachment_id}',
+        `${attachmentsPath}/${attachmentId}?${convQuery}`,
+      );
+      const gone = callRest(
+        'GET',
+        '/api/conversations/{conversation_id}/attachments/{attachment_id}/thumbnail',
+        `${attachmentsPath}/${attachmentId}/thumbnail?${convQuery}`,
+      );
+      expect(gone.status).not.toBe(200);
     }
     const userMsg = msgs.find((m) => m.role === 'user');
     const lastMsg = msgs.at(-1);
@@ -819,57 +881,38 @@ describe('dev-mock 29-scenario contract validation against contracts/protocol.v1
     expect(observedWsS2c).toEqual(EXPECTED_DEV_MOCK_WS_S2C);
   });
 
-  it('switches active search provider on first credential save and on deleting the active credential', () => {
+  it('keeps the web search order, per-service keys and the default-off fallbacks apart', () => {
     const mock = createMockRuntime();
-    const initial = mock.rest(new URL('/api/search/settings', BASE_URL), 'GET');
-    expect(initial.status).toBe(200);
-    expect(initial.body).toMatchObject({ active_provider: 'tavily', provider: 'tavily', configured: false });
-
-    // Saving the first key for firecrawl while tavily is unconfigured switches active_provider to firecrawl.
-    const putFc = wireSerialize(
-      mock.rest(new URL('/api/search/credential', BASE_URL), 'PUT', { provider: 'firecrawl', api_key: 'fc-key-1' }),
-    );
-    expect(putFc.status).toBe(200);
-    validateHttpResponse(CONTRACT, 'PUT', '/api/search/credential', putFc.status, putFc.body, {
-      contentType: putFc.contentType,
-      headers: putFc.headers,
+    const call = (method: string, pathAndQuery: string, body: Frame = {}) => {
+      const [pathOnly] = pathAndQuery.split('?');
+      if (Object.keys(body).length) validateHttpRequest(CONTRACT, method, pathOnly, body);
+      const wire = wireSerialize(mock.rest(new URL(pathAndQuery, BASE_URL), method, body));
+      validateHttpResponse(CONTRACT, method, pathOnly, wire.status, wire.body, {
+        contentType: wire.contentType,
+        headers: wire.headers,
+      });
+      return wire;
+    };
+    const initial = call('GET', '/api/search/settings');
+    expect(initial.body).toMatchObject({
+      order: ['tinyfish', 'exa', 'tavily', 'firecrawl', 'gemini_native'],
+      configured: false,
+      keyless_fallback: { enabled: false, scope: 'no_key_only' },
+      deepseek_search_fallback: { enabled: false },
+      model_native_paid_fallback: { enabled: false },
     });
-    expect(putFc.body).toMatchObject({ provider: 'firecrawl', active_provider: 'firecrawl', configured: true });
 
-    const afterPutFc = wireSerialize(mock.rest(new URL('/api/search/settings', BASE_URL), 'GET'));
-    validateHttpResponse(CONTRACT, 'GET', '/api/search/settings', afterPutFc.status, afterPutFc.body, {
-      contentType: afterPutFc.contentType,
-      headers: afterPutFc.headers,
+    const saved = call('PUT', '/api/search/credential', { provider: 'firecrawl', api_key: 'fc-key-1' });
+    expect(saved.body).toMatchObject({ configured: true, providers: { firecrawl: { configured: true }, tavily: { configured: false } } });
+
+    const reordered = call('PATCH', '/api/search/settings', {
+      order: ['firecrawl', 'tavily', 'tinyfish', 'exa', 'gemini_native'],
     });
-    expect(afterPutFc.body).toMatchObject({ active_provider: 'firecrawl', provider: 'firecrawl', configured: true });
+    expect(reordered.body).toMatchObject({ order: ['firecrawl', 'tavily', 'tinyfish', 'exa', 'gemini_native'] });
+    expect(call('PATCH', '/api/search/settings', { order: ['firecrawl', 'tavily'] }).status).toBe(422);
 
-    // Adding tavily while firecrawl is active keeps firecrawl active.
-    const putTv = wireSerialize(
-      mock.rest(new URL('/api/search/credential', BASE_URL), 'PUT', { provider: 'tavily', api_key: 'tv-key-1' }),
-    );
-    expect(putTv.body).toMatchObject({ provider: 'tavily', active_provider: 'firecrawl', configured: true });
-
-    // Deleting active firecrawl switches active_provider back to configured tavily.
-    const delFc = wireSerialize(
-      mock.rest(new URL('/api/search/credential?provider=firecrawl', BASE_URL), 'DELETE'),
-    );
-    expect(delFc.status).toBe(200);
-    validateHttpResponse(CONTRACT, 'DELETE', '/api/search/credential', delFc.status, delFc.body, {
-      contentType: delFc.contentType,
-      headers: delFc.headers,
-    });
-    expect(delFc.body).toMatchObject({ provider: 'firecrawl', active_provider: 'tavily', configured: false });
-
-    const afterDelFc = wireSerialize(mock.rest(new URL('/api/search/settings', BASE_URL), 'GET'));
-    expect(afterDelFc.body).toMatchObject({ active_provider: 'tavily', provider: 'tavily', configured: true });
-
-    // Deleting the remaining tavily key leaves configured=false.
-    const delTv = wireSerialize(
-      mock.rest(new URL('/api/search/credential?provider=tavily', BASE_URL), 'DELETE'),
-    );
-    expect(delTv.body).toMatchObject({ provider: 'tavily', active_provider: 'tavily', configured: false });
-    const afterDelTv = wireSerialize(mock.rest(new URL('/api/search/settings', BASE_URL), 'GET'));
-    expect(afterDelTv.body).toMatchObject({ active_provider: 'tavily', provider: 'tavily', configured: false });
+    const removed = call('DELETE', '/api/search/credential?provider=firecrawl');
+    expect(removed.body).toMatchObject({ configured: false, order: ['firecrawl', 'tavily', 'tinyfish', 'exa', 'gemini_native'] });
     mock.dispose();
   });
 

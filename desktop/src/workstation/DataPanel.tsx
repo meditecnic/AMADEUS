@@ -665,6 +665,7 @@ const DISK: { key: DiskCategory; label: string }[] = [
   { key: 'pi_components', label: 'pi 组件' },
   { key: 'backups', label: '备份' },
   { key: 'conversations_memory', label: '对话与记忆' },
+  { key: 'attachments', label: '附件' },
   { key: 'logs', label: '日志' },
   { key: 'other', label: '其他' },
 ];

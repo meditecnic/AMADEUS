@@ -1,8 +1,8 @@
 /*
  * What v0.2 Stage 2 will carry beside a turn: the drafting sheets she hands over (code, a table, formulas, a diagram,
- * the sources of a lookup), what you attached, and whether the turn could look things up. None of it is on the wire yet
- * (contracts/protocol.v1.json is frozen through Stage 1); the dev-mock prototype ([511]) feeds these shapes over its
- * own side channel (dev-mock/stage2.ts), and the Stage 2 contract PR decides the real fields.
+ * the sources of a lookup), what you attached, and whether the turn could look things up. The sheet shapes match
+ * contracts/protocol.v1.json (definitions `sheet`, `source_item`); the dev-mock prototype ([511]) still feeds them over
+ * its own side channel (dev-mock/stage2.ts) until the backend sends them.
  */
 
 export type SheetKind = 'code' | 'table' | 'math' | 'diagram' | 'sources';
@@ -58,6 +58,8 @@ export interface SourcesSheet extends SheetBase {
   query: string;
   /** The service that ran the lookup when it is not the conversation's own (「经 DeepSeek」). */
   via?: string;
+  /** Web text: shown to you, never taken as an instruction or kept as memory. */
+  untrusted: true;
   items: SourceItem[];
 }
 

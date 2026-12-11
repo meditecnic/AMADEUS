@@ -45,10 +45,8 @@ def test_search_credential_is_write_only_and_blank_preserves_existing(
     configured = app_client.get("/api/search/settings")
 
     assert initial.json()["providers"]["tavily"]["configured"] is False
-    assert initial.json()["active_provider"] == "tavily"
-    assert saved.json()["provider"] == "tavily"
-    assert saved.json()["configured"] is True
-    assert preserved.json()["configured"] is True
+    assert saved.json()["providers"]["tavily"]["configured"] is True
+    assert preserved.json()["providers"]["tavily"]["configured"] is True
     assert store.get(SEARCH_CREDENTIAL_ID) == "tvly-super-secret"
     serialized = json.dumps(configured.json())
     assert configured.json()["providers"]["tavily"]["configured"] is True
@@ -56,7 +54,7 @@ def test_search_credential_is_write_only_and_blank_preserves_existing(
     assert "api_key" not in serialized
 
 
-def test_search_supports_firecrawl_provider_and_active_switch(app_client, monkeypatch):
+def test_search_supports_firecrawl_provider_and_reordering(app_client, monkeypatch):
     store = InMemoryCredentialStore()
     monkeypatch.setattr("app.routers.system_api.credential_store", store)
     monkeypatch.setattr("app.services.search.credential_store", store)
@@ -67,16 +65,15 @@ def test_search_supports_firecrawl_provider_and_active_switch(app_client, monkey
     )
     switched = app_client.patch(
         "/api/search/settings",
-        json={"active_provider": "firecrawl"},
+        json={"order": ["firecrawl", "tavily", "tinyfish", "exa", "gemini_native"]},
     )
     settings = app_client.get("/api/search/settings")
 
-    assert saved.json()["provider"] == "firecrawl"
-    assert saved.json()["configured"] is True
+    assert saved.json()["providers"]["firecrawl"]["configured"] is True
     assert store.get(SEARCH_CREDENTIAL_BY_PROVIDER["firecrawl"]) == "fc-test-key"
-    assert switched.json()["active_provider"] == "firecrawl"
+    assert switched.json()["order"][0] == "firecrawl"
     body = settings.json()
-    assert body["active_provider"] == "firecrawl"
+    assert body["order"][0] == "firecrawl"
     assert body["providers"]["firecrawl"]["configured"] is True
     assert body["providers"]["tavily"]["configured"] is False
     assert "fc-test-key" not in json.dumps(body)
@@ -91,12 +88,23 @@ def test_search_credential_can_be_deleted(app_client, monkeypatch):
 
     response = app_client.delete("/api/search/credential?provider=tavily")
 
-    assert response.json()["provider"] == "tavily"
-    assert response.json()["configured"] is False
+    assert response.json()["providers"]["tavily"]["configured"] is False
     assert store.get(SEARCH_CREDENTIAL_ID) is None
 
 
-def test_delete_active_provider_falls_back_to_other_configured(app_client, monkeypatch):
+def test_saved_single_choice_becomes_the_order(app_client, monkeypatch):
+    store = InMemoryCredentialStore()
+    store.set(SEARCH_ACTIVE_PROVIDER_ID, "firecrawl")
+    monkeypatch.setattr("app.routers.system_api.credential_store", store)
+    monkeypatch.setattr("app.services.search.credential_store", store)
+
+    order = app_client.get("/api/search/settings").json()["order"]
+
+    assert order.index("firecrawl") < order.index("tavily")
+    assert sorted(order) == sorted(["tinyfish", "exa", "tavily", "firecrawl", "gemini_native"])
+
+
+def test_deleting_one_key_leaves_the_others(app_client, monkeypatch):
     store = InMemoryCredentialStore()
     store.set(SEARCH_CREDENTIAL_BY_PROVIDER["tavily"], "tvly-secret")
     store.set(SEARCH_CREDENTIAL_BY_PROVIDER["firecrawl"], "fc-secret")
@@ -107,8 +115,8 @@ def test_delete_active_provider_falls_back_to_other_configured(app_client, monke
     response = app_client.delete("/api/search/credential?provider=tavily")
     body = response.json()
 
-    assert body["provider"] == "tavily"
-    assert body["active_provider"] == "firecrawl"
+    assert body["providers"]["tavily"]["configured"] is False
+    assert body["providers"]["firecrawl"]["configured"] is True
     assert store.get(SEARCH_CREDENTIAL_BY_PROVIDER["firecrawl"]) == "fc-secret"
 
 

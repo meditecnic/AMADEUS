@@ -43,16 +43,17 @@ def usage_report(period: str, conversation_id: str | None, tz: int, *, now=None)
         conn.row_factory = sqlite3.Row
         # One cursor = one consistent SQLite read snapshot. Iterate, don't load history.
         for row in conn.execute("SELECT * FROM model_usage" + where, params):
-            key = row["provider_id"], row["model_id"]
+            key = row["provider_id"], row["model_id"], row["category"]
             if key not in groups:
-                pricing = model_catalog.pricing_for(*key)
+                pricing = model_catalog.pricing_for(*key[:2])
                 groups[key] = {
-                    "provider_id": key[0], "model_id": key[1], "calls": 0,
-                    "input_tokens": None, "output_tokens": None, "cached_tokens": None,
+                    "provider_id": key[0], "model_id": key[1], "purpose": key[2], "billing_tier": "unknown",
+                    "calls": 0, "input_tokens": None, "output_tokens": None, "cached_tokens": None,
+                    "pages": None, "duration_seconds": None,
                     "unreported_calls": 0, "unestimated_calls": 0,
                     "pricing": pricing, "estimated_cost": None,
                 }
-                if pricing is None:
+                if pricing is None and {"provider_id": key[0], "model_id": key[1]} not in unpriced:
                     unpriced.append({"provider_id": key[0], "model_id": key[1]})
             group = groups[key]
             group["calls"] += 1
@@ -74,7 +75,7 @@ def usage_report(period: str, conversation_id: str | None, tz: int, *, now=None)
             group["estimated_cost"] = (group["estimated_cost"] or Decimal(0)) + amount
             currency = price["currency"]
             totals[currency] = totals.get(currency, Decimal(0)) + amount
-    result = sorted(groups.values(), key=lambda g: (g["provider_id"], g["model_id"]))
+    result = sorted(groups.values(), key=lambda g: (g["provider_id"], g["model_id"], g["purpose"]))
     for group in result:
         if group["estimated_cost"] is not None:
             group["estimated_cost"] = float(group["estimated_cost"])

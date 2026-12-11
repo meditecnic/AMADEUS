@@ -21,6 +21,7 @@ export interface JsonSchema {
   type?: string | string[];
   const?: unknown;
   enum?: unknown[];
+  oneOf?: JsonSchema[];
   minLength?: number;
   minimum?: number;
   maximum?: number;
@@ -238,6 +239,21 @@ export function validateSchema(
   path = '$',
 ): void {
   const resolved = resolveRef(schema, definitions);
+
+  if (resolved.oneOf !== undefined) {
+    let matched = 0;
+    for (const option of resolved.oneOf) {
+      try {
+        validateSchema(value, option, definitions, path);
+        matched += 1;
+      } catch (error) {
+        if (!(error instanceof ContractViolationError)) throw error;
+      }
+    }
+    if (matched !== 1) {
+      throw new ContractViolationError(`${path}: value matches ${matched} of the oneOf schemas, expected exactly 1`);
+    }
+  }
 
   if (resolved.type !== undefined) {
     const allowed = Array.isArray(resolved.type) ? resolved.type : [resolved.type];
