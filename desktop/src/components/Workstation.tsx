@@ -51,7 +51,6 @@ import { ConfirmDialog } from '../workstation/ConfirmDialog';
 import { sessionDialogFallback } from '../workstation/focusHandoff';
 import { SideColumn, SideGrip, SIDE_WIDTH_KEY, loadSideWidth } from '../workstation/SideGrip';
 import { PresenceModal } from '../design-system/PresenceModal';
-import { PresenceToast } from '../design-system/PresenceToast';
 import { chatCheckMessage, requestChatCheck, type ChatCheckState } from '../workstation/ConnectionCheck';
 import { DataPanel, RelocationRestartBanner, type DataRelocationState } from '../workstation/DataPanel';
 import { AssetPackGroup } from '../workstation/AssetPackGroup';
@@ -59,7 +58,8 @@ import { UsagePanel } from '../workstation/UsagePanel';
 import { AboutPanel } from '../workstation/AboutPanel';
 import { RestoreNotice, useRestoreFailure } from '../workstation/RestoreNotice';
 import { NoticeSlot } from '../workstation/NoticeSlot';
-import { createErrorText, openErrorText, runtimeErrorText, sessionErrorText } from '../workstation/errorCopy';
+import { createErrorText, runtimeErrorText } from '../workstation/errorCopy';
+import { WorkstationToasts } from '../workstation/WorkstationToasts';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
 import { StageColumn, type StagePreview } from '../workstation/StageColumn';
 import { ACT_WORDS, ActStatus, actOf, knownAct } from '../workstation/ActGlyph';
@@ -123,12 +123,6 @@ export type EntrancePhase = 'none' | 'locked' | 'hold' | 'draft' | 'docked' | 'd
 // Keep in sync with backend chat_ws.MAX_USER_MESSAGE_LENGTH.
 const MAX_USER_MESSAGE_LENGTH = 8000;
 const isUserMessageTooLong = (content: string) => Array.from(content.trim()).length > MAX_USER_MESSAGE_LENGTH;
-/** Plain explanations for worldline switch failure codes; the code itself is never shown. */
-const WORLDLINE_ERROR_HINTS: Record<string, string> = {
-  socket_not_ready: '和本地服务的连接还没就绪，请等连接恢复后再试。',
-  connection_closed: '跃迁途中和本地服务断开了，请等连接恢复后再试。',
-  session_rejected: '当前对话还没有连上模型，请先在「连接」里检查后再试。',
-};
 const AUDIO_INFO_REASONS = new Set(['action_only', 'tts_absent']);
 /** What an empty conversation says once the line is up (audit 4.2 #3): SG plainly, β as the line's operator would. */
 const EMPTY_INVITE = {
@@ -3719,228 +3713,26 @@ export const Workstation: React.FC<WorkstationProps> = ({
         />
       )}
 
-      <div className="ws2-toasts">
-        <PresenceToast
-          open={deletedRefreshWorldline === worldline && conversationListFailed}
-          className="audio-error-toast session-error-toast"
-          role="status"
-        >
-          {() => (
-            <>
-              <div className="ws2-toast-body">
-                <span className="audio-error-msg">会话已删除，但列表刷新失败。</span>
-                <button type="button" onClick={() => { void loadConversations().catch(() => undefined); }}>重试刷新</button>
-              </div>
-              <button
-                type="button"
-                className="ws2-toast-close"
-                aria-label="关闭提示"
-                onClick={() => setDeletedRefreshWorldline(null)}
-              >
-                ×
-              </button>
-            </>
-          )}
-        </PresenceToast>
-
-        <PresenceToast
-          value={sessionError}
-          className="audio-error-toast session-error-toast"
-          testId="session-error-toast"
-          role="status"
-        >
-          {(err) => (err.kind === 'session' ? (
-            <>
-              <div className="ws2-toast-body">
-                <Tip label={sessionErrorText(err.code).known ? undefined : err.code} side="top" align="start">
-                  <span className="audio-error-msg" data-code={err.code}>{sessionErrorText(err.code).text}</span>
-                </Tip>
-              </div>
-              <button
-                type="button"
-                className="ws2-toast-close"
-                aria-label="关闭提示"
-                onClick={() => setSessionError(null)}
-              >
-                ×
-              </button>
-            </>
-          ) : (
-            <>
-              <div className="ws2-toast-body">
-                <span className="audio-error-msg">
-                  世界线切换失败，已留在原来的世界线。{WORLDLINE_ERROR_HINTS[err.code] ?? '请稍后再试。'}
-                </span>
-              </div>
-              <button type="button" className="ws2-toast-dismiss" onClick={() => setSessionError(null)}>知道了</button>
-            </>
-          ))}
-        </PresenceToast>
-
-        <PresenceToast
-          value={conversationOpenError}
-          className="audio-error-toast session-error-toast"
-          testId="conversation-open-error-toast"
-          role="status"
-        >
-          {(code) => (
-            <>
-              <div className="ws2-toast-body" data-code={code}>
-                <Tip label={openErrorText(code).known ? undefined : code} side="top" align="start">
-                  <span className="audio-error-msg">{openErrorText(code).text}</span>
-                </Tip>
-              </div>
-              <button
-                type="button"
-                className="ws2-toast-close"
-                aria-label="关闭提示"
-                onClick={() => setConversationOpenError(null)}
-              >
-                ×
-              </button>
-            </>
-          )}
-        </PresenceToast>
-
-        <PresenceToast
-          value={conversationCreateError}
-          className="audio-error-toast session-error-toast"
-          role="alert"
-        >
-          {(message) => (
-            <>
-              <div className="ws2-toast-body">
-                <span className="audio-error-msg">{message}</span>
-              </div>
-              <button
-                type="button"
-                className="ws2-toast-close"
-                aria-label="关闭提示"
-                onClick={() => setConversationCreateError(null)}
-              >
-                ×
-              </button>
-            </>
-          )}
-        </PresenceToast>
-
-        <PresenceToast
-          value={audioError}
-          className="audio-error-toast"
-          testId="audio-error-toast"
-          role="alert"
-        >
-          {(err) => (
-            <>
-              <div className="ws2-toast-body">
-                <Tip label={`TTS · ${err}`} side="top" align="start">
-                  <span className="audio-error-msg" data-code={err}>
-                    {(err === 'service_error' || err === 'service_unavailable') && '语音服务暂时不可用，这一轮只显示文字。'}
-                    {err === 'unknown' && '语音出了点问题，这一轮只显示文字。'}
-                    {!['service_error', 'service_unavailable', 'unknown'].includes(err) && '语音未能播放，这一轮只显示文字。'}
-                  </span>
-                </Tip>
-              </div>
-              <button
-                type="button"
-                className="ws2-toast-close"
-                aria-label="关闭提示"
-                onClick={() => setAudioError(null)}
-              >
-                ×
-              </button>
-            </>
-          )}
-        </PresenceToast>
-
-        <PresenceToast
-          value={audioInfo}
-          className="audio-error-toast info"
-          testId={audioError ? 'audio-info-toast' : 'audio-error-toast'}
-          role="status"
-        >
-          {(info) => (
-            <div className="ws2-toast-body">
-              <span className="audio-error-msg">
-                {info.code === 'action_only' && '这句是动作描写，不朗读。'}
-                {info.code === 'tts_absent' && '未检测到语音服务，自动朗读已关闭，只显示文字。可在「声音」里重新打开。'}
-              </span>
-            </div>
-          )}
-        </PresenceToast>
-
-        <PresenceToast
-          value={assetPackError}
-          className="audio-error-toast"
-          testId="asset-pack-toast"
-          role="alert"
-        >
-          {(text) => (
-            <>
-              <div className="ws2-toast-body">
-                <span className="audio-error-msg">{text}</span>
-              </div>
-              <button
-                type="button"
-                className="ws2-toast-close"
-                aria-label="关闭提示"
-                onClick={() => setAssetPackError(null)}
-              >
-                ×
-              </button>
-            </>
-          )}
-        </PresenceToast>
-
-        <PresenceToast
-          value={assetPackInfo}
-          className="audio-error-toast info"
-          testId={assetPackError ? 'asset-pack-info-toast' : 'asset-pack-toast'}
-          role="status"
-        >
-          {(info) => (
-            <div className="ws2-toast-body">
-              <span className="audio-error-msg">{info.text}</span>
-            </div>
-          )}
-        </PresenceToast>
-
-        <PresenceToast
-          value={messageError}
-          className="audio-error-toast"
-          testId="message-action-toast"
-          role="alert"
-        >
-          {(text) => (
-            <>
-              <div className="ws2-toast-body">
-                <span className="audio-error-msg">{text}</span>
-              </div>
-              <button
-                type="button"
-                className="ws2-toast-close"
-                aria-label="关闭提示"
-                onClick={() => setMessageError(null)}
-              >
-                ×
-              </button>
-            </>
-          )}
-        </PresenceToast>
-
-        <PresenceToast
-          value={messageInfo}
-          className="audio-error-toast info"
-          testId={messageError ? 'message-action-info-toast' : 'message-action-toast'}
-          role="status"
-        >
-          {(info) => (
-            <div className="ws2-toast-body">
-              <span className="audio-error-msg">{info.text}</span>
-            </div>
-          )}
-        </PresenceToast>
-      </div>
+      <WorkstationToasts
+        deletedRefreshFailed={deletedRefreshWorldline === worldline && conversationListFailed}
+        onRetryRefresh={() => { void loadConversations().catch(() => undefined); }}
+        onDismissDeletedRefresh={() => setDeletedRefreshWorldline(null)}
+        sessionError={sessionError}
+        onDismissSessionError={() => setSessionError(null)}
+        openError={conversationOpenError}
+        onDismissOpenError={() => setConversationOpenError(null)}
+        createError={conversationCreateError}
+        onDismissCreateError={() => setConversationCreateError(null)}
+        audioError={audioError}
+        onDismissAudioError={() => setAudioError(null)}
+        audioInfo={audioInfo}
+        assetPackError={assetPackError}
+        onDismissAssetPackError={() => setAssetPackError(null)}
+        assetPackInfo={assetPackInfo}
+        messageError={messageError}
+        onDismissMessageError={() => setMessageError(null)}
+        messageInfo={messageInfo}
+      />
 
       {memoryPresence.shown ? (
         // The sheet rises over the page as it steps back, and sinks away as the page comes forward (sheet.css).
