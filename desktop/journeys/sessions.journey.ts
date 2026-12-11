@@ -71,7 +71,11 @@ test.describe('session list', () => {
     await expect(app.conversation('实验记录').getByText('回复中', { exact: true })).toBeVisible();
 
     // The other session queues behind the running reply: the line waits beside the composer, not in the transcript.
+    // Type only once the switch has landed: until then the composer is still the running conversation's, and a line
+    // typed there stays behind as that conversation's draft.
     await app.session('新会话').click();
+    await expect(page.getByRole('heading', { name: '要聊点什么？' })).toBeVisible();
+    await expect(app.composer()).toBeEnabled();
     await app.send('撤回验收');
     const withdraw = page.getByRole('button', { name: '撤回排队', exact: true });
     await expect(withdraw).toBeVisible();
