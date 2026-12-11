@@ -24,7 +24,9 @@ _PARTICLE_HIRA = frozenset("はがをにのでへとやもか")
 _STRICT_NUMERALS = frozenset("〇零一二三四五六七八九十百千万億兆両何幾")
 _QUANTIFIERS = frozenset("数")
 _EXTRA_PREFIXES = frozenset("別主私約非未再無不超高低大小新旧現元本同両単複半最全各毎空")
-_EXTRA_JA_WORDS = frozenset({"日本語", "中国語"})
+_EXTRA_JA_WORDS = frozenset({
+    "日本語", "中国語", "甲案", "乙案", "丙案", "丁案", "甲組", "乙組", "丙組", "丁組",
+})
 _EXTRA_WORD_SUFFIXES = frozenset(
     "字行点番回度個本件台組分秒時日元円晩週年月段層班側用別順差量品器機板表版値数例目口感列能群域文対発甲乙丙丁"
 )
@@ -427,3 +429,26 @@ def analyze_speech(speech: str, source_text: str = "") -> SpeechPurityReport:
         false_friends=false_friends,
         weak_unknown_compounds=weak_unknown,
     )
+
+
+def calqued_compounds(text: str, source_text: str) -> tuple[str, ...]:
+    """Return non-dictionary Han compounds in translated text that share a content kanji with Chinese source.
+
+    Used on machine-translated ``user_ja`` to catch literal kanji calques (e.g. an invented
+    shift or role compound not in SudachiDict) without penalizing creative speech.
+    """
+    if not text or not source_text:
+        return ()
+    lex = _load_lexicon()
+    report = analyze_speech(text, source_text)
+    calques: list[str] = []
+    for tok in report.weak_unknown_compounds:
+        if len(tok) < 2:
+            continue
+        for ch in tok:
+            if ch in _STRICT_NUMERALS or ch in _EXTRA_PREFIXES or ch in _EXTRA_WORD_SUFFIXES:
+                continue
+            if ch in source_text or any(cand in source_text for cand in lex.jp_to_simp.get(ch, ())):
+                calques.append(tok)
+                break
+    return tuple(dict.fromkeys(calques))

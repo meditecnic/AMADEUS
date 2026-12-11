@@ -467,7 +467,7 @@ def _strip_json_fence(raw_text):
     return text
 
 
-def _parse_repair_payload(raw_text, expected_indices, dirty_by_index=None, expected_registers=None):
+def _parse_repair_payload(raw_text, expected_indices, dirty_by_index=None, expected_registers=None, source_text=""):
     text = _strip_json_fence(raw_text)
     try:
         payload = json.loads(text)
@@ -476,6 +476,7 @@ def _parse_repair_payload(raw_text, expected_indices, dirty_by_index=None, expec
     if not isinstance(payload, dict) or not isinstance(payload.get("rewrites"), list):
         return None
     replacements = {}
+    seen_indices = set()
     for entry in payload["rewrites"]:
         if not isinstance(entry, dict):
             return None
@@ -483,27 +484,30 @@ def _parse_repair_payload(raw_text, expected_indices, dirty_by_index=None, expec
         rewritten = entry.get("text")
         if type(idx) is not int or not isinstance(rewritten, str):
             return None
+        if idx not in expected_indices or idx in seen_indices:
+            return None
+        seen_indices.add(idx)
         cleaned = rewritten.strip()
         if (
-            idx not in expected_indices
-            or idx in replacements
-            or not cleaned
+            not cleaned
             or not KANA.search(cleaned)
             or SPOKEN_MARKUP.search(cleaned)
             or re.search(r"\[EMO[:=]", cleaned, re.IGNORECASE)
             or contains_control(cleaned)
         ):
-            return None
+            continue
         if dirty_by_index is not None and expected_registers is not None:
             orig = dirty_by_index[idx]
             if not _validate_repaired_sentence(
                 orig.text, cleaned, expected_registers[idx], orig.flagged_tokens,
             ):
-                return None
+                continue
+            orig_hits = analyze_speech(orig.text, source_text).hit_count
+            new_purity = analyze_speech(cleaned, source_text)
+            if not new_purity.clean and new_purity.hit_count >= orig_hits:
+                continue
         replacements[idx] = cleaned
-    if set(replacements) != set(expected_indices):
-        return None
-    return replacements
+    return replacements or None
 
 
 async def _repair_dirty_sentences(speech, source_text, initial_purity, identity, complete):
@@ -539,20 +543,24 @@ async def _repair_dirty_sentences(speech, source_text, initial_purity, identity,
         {"thinking": "disabled", "json_output": True, "temperature": 0.2},
     )
     completion = await complete(messages, SPEECH_REPAIR_MAX_TOKENS, str.lstrip, **extra)
-    elapsed_ms = (time.perf_counter() - started) * 1000
     if completion.issue:
+        elapsed_ms = (time.perf_counter() - started) * 1000
         return speech, initial_purity, completion, elapsed_ms, False
     replacements = _parse_repair_payload(
-        completion.text, expected_indices, dirty_by_index, expected_registers,
+        completion.text, expected_indices, dirty_by_index, expected_registers, source_text=source_text,
     )
     if not replacements:
+        elapsed_ms = (time.perf_counter() - started) * 1000
         return speech, initial_purity, completion, elapsed_ms, False
     candidate = reassemble_sentences(spans, replacements)
     if _speech_issues(candidate):
+        elapsed_ms = (time.perf_counter() - started) * 1000
         return speech, initial_purity, completion, elapsed_ms, False
     final_purity = analyze_speech(candidate, source_text)
     if not final_purity.clean and final_purity.hit_count >= initial_purity.hit_count:
+        elapsed_ms = (time.perf_counter() - started) * 1000
         return speech, initial_purity, completion, elapsed_ms, False
+    elapsed_ms = (time.perf_counter() - started) * 1000
     return candidate, final_purity, completion, elapsed_ms, True
 
 
