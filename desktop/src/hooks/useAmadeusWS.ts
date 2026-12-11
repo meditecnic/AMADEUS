@@ -9,12 +9,21 @@ import {
 } from '../memory-space/chatMarkers';
 import {
   ALLOWED_EMOTIONS,
-  parseLeadingEmotion,
-  stripHistoryEmotionTags,
   resolveConversationEmotion,
   type AmadeusEmotion,
 } from '../workstation/emotion';
 import { createRequestId, getOrCreateAmadeusSessionId, runtimeFields } from './amadeusWS/session';
+import {
+  settleMessage,
+  settleStreaming,
+  truncatedFrom,
+  withAbortNotice,
+  withHistoryIds,
+  withLastTranslation,
+  withReplyStarted,
+  withSegment,
+  withTurnTranslation,
+} from './amadeusWS/transcript';
 import type {
   PendingConversationTarget,
   UseAmadeusWSParams,
@@ -214,42 +223,11 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     }
   };
 
-  const ABORT_NOTICE = '这一问中断了，没有收到回复。请再发一次。';
-
   const surfaceAbortedTurn = () => {
     setIsThinking(false);
     setIsTurnActive(false);
     setIsSynthesizing(false);
-    setMessages((prev) => {
-      const lastUserIndex = prev.reduce(
-        (last, message, index) => message.role === 'user' ? index : last,
-        -1,
-      );
-      const currentTurnMessages = prev.slice(lastUserIndex + 1);
-      const hasReply = currentTurnMessages.some((message) => (
-        message.role === 'assistant'
-        && !message.systemError
-        && (
-          Boolean(message.content && message.content.trim())
-          || Boolean(message.segments && message.segments.length)
-        )
-      ));
-      const settled = prev.map((message) => (
-        message.streaming ? { ...message, streaming: false } : message
-      ));
-      if (hasReply || currentTurnMessages.some((message) => message.systemError && message.content === ABORT_NOTICE)) {
-        return settled;
-      }
-      return [
-        ...settled,
-        {
-          id: `err_abort_${Date.now()}`,
-          role: 'assistant' as const,
-          content: ABORT_NOTICE,
-          systemError: true,
-        },
-      ];
-    });
+    setMessages(withAbortNotice);
   };
 
   // Start 30s watchdog timer
@@ -313,9 +291,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     if (!preserveUnsentRuntime) rejectQueuedRuntimeRequests('socket_not_ready');
     setActiveTool(null);
     setActiveNotice(null);
-    setMessages((prev) => prev.map((message) =>
-      message.streaming ? { ...message, streaming: false } : message
-    ));
+    setMessages(settleStreaming);
   }, [rejectPendingRuntimeRequests, rejectQueuedRuntimeRequests]);
 
   const connect = useCallback(() => {
@@ -711,20 +687,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             audioDegradedV2Ref.current = { turnId: msg.turn_id, generation: msg.generation, notified: false };
             setIsThinking(true);
             setIsTurnActive(true);
-            setMessages((prev) => [
-              ...prev.map((message) => message.id === pendingSend?.id
-                ? { ...message, turnId: msg.turn_id } : message),
-              {
-                id: activeAssistantMessageId,
-                role: 'assistant',
-                content: '',
-                translation: '',
-                turnId: msg.turn_id,
-                segments: [],
-                streaming: true,
-                emotion: 'neutral',
-              },
-            ]);
+            setMessages((prev) => withReplyStarted(prev, pendingSend?.id, msg.turn_id, activeAssistantMessageId));
             pendingSend?.onAccepted?.();
             break;
           }
@@ -742,29 +705,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             if (msg.emotion && ALLOWED_EMOTIONS.has(msg.emotion)) {
               setEmotion(msg.emotion as UseAmadeusWSReturn['emotion']);
             }
-            setMessages((prev) => prev.map((message) => {
-              if (message.id !== activeAssistantMessageId) return message;
-              const segments = [...(message.segments || [])];
-              const index = segments.findIndex((segment) => segment.id === msg.segment_id);
-              const nextSegment = {
-                id: msg.segment_id,
-                ja: msg.ja || '',
-                zh: msg.zh || '',
-                translationError: msg.translation_error || undefined,
-              };
-              if (index >= 0) segments[index] = nextSegment;
-              else segments.push(nextSegment);
-              segments.sort((a, b) => a.id - b.id);
-              return {
-                ...message,
-                segments,
-                content: segments.map((segment) => segment.ja).join(''),
-                translation: segments.map((segment) => segment.zh).join(''),
-                emotion: msg.emotion && ALLOWED_EMOTIONS.has(msg.emotion)
-                  ? msg.emotion as Message['emotion']
-                  : message.emotion,
-              };
-            }));
+            setMessages((prev) => withSegment(prev, activeAssistantMessageId, msg));
             break;
           }
 
@@ -819,19 +760,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               msg.turn_id !== activeTurnIdRef.current ||
               msg.generation !== activeGenerationRef.current
             ) break;
-            setMessages((prev) => prev.map((message) => {
-              if (message.id !== activeAssistantMessageId) return message;
-              const segments = (message.segments || []).map((segment) => ({
-                ...segment,
-                translationError: undefined,
-              }));
-              return {
-                ...message,
-                translation: msg.content || '',
-                translationScope: 'turn',
-                segments,
-              };
-            }));
+            setMessages((prev) => withTurnTranslation(prev, activeAssistantMessageId, msg.content || ''));
             break;
 
           case 'memory.referenced': {
@@ -872,9 +801,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             setIsSynthesizing(false);
             setActiveTool(null);
             setActiveNotice(null);
-            setMessages((prev) => prev.map((message) =>
-              message.id === activeAssistantMessageId ? { ...message, streaming: false } : message
-            ));
+            setMessages((prev) => settleMessage(prev, activeAssistantMessageId));
             paramsRef.current.onTurnCompleted?.(activeTurnNeedsHistory);
             break;
 
@@ -905,9 +832,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             setIsSynthesizing(false);
             setActiveTool(null);
             setActiveNotice(null);
-            setMessages((prev) => prev.map((message) =>
-              message.id === activeAssistantMessageId ? { ...message, streaming: false } : message
-            ));
+            setMessages((prev) => settleMessage(prev, activeAssistantMessageId));
             break;
 
           case 'config_applied': {
@@ -1034,16 +959,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             setIsSynthesizing(false);
             setActiveTool(null);
             setActiveNotice(null);
-            setMessages((prev) => {
-              const lastMsg = prev[prev.length - 1];
-              if (lastMsg && lastMsg.role === 'assistant') {
-                return [
-                  ...prev.slice(0, -1),
-                  { ...lastMsg, translation: msg.content }
-                ];
-              }
-              return prev;
-            });
+            setMessages((prev) => withLastTranslation(prev, msg.content));
             break;
 
           case 'error': {
@@ -1093,11 +1009,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             setStatus(msg.recoverable === true ? 'READY' : 'ERROR');
             setActiveTool(null);
             setActiveNotice(null);
-            setMessages((prev) => prev.map((message) =>
-              message.id === activeAssistantMessageId
-                ? { ...message, streaming: false }
-                : message
-            ));
+            setMessages((prev) => settleMessage(prev, activeAssistantMessageId));
             setMessages((prev) => [
               ...prev,
               {
@@ -1144,9 +1056,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       if (pendingWorldlineSwitchRef.current) {
         const pending = pendingWorldlineSwitchRef.current;
         pendingWorldlineSwitchRef.current = null;
-        setMessages(pending.transcriptSnapshot.map((message) => (
-          message.streaming ? { ...message, streaming: false } : message
-        )));
+        setMessages(settleStreaming(pending.transcriptSnapshot));
         setEmotion(pending.emotionSnapshot);
         paramsRef.current.onWorldlineSwitchError?.({
           worldline: pending.worldline,
@@ -1155,9 +1065,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       } else if (turnWasActive) {
         surfaceAbortedTurn();
       } else {
-        setMessages((prev) => prev.map((message) =>
-          message.streaming ? { ...message, streaming: false } : message
-        ));
+        setMessages(settleStreaming);
       }
       setActiveTool(null);
       setActiveNotice(null);
@@ -1352,54 +1260,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   }, []);
 
   const hydrateMessageIds = useCallback((rows: ReadonlyArray<HistoryMessageRow>, reconcile = false) => {
-    const byTurnAndRole = new Map<string, HistoryMessageRow | null>();
-    for (const row of rows) {
-      if (!row.turn_id || typeof row.id !== 'number' || row.id <= 0
-        || (row.role !== 'user' && row.role !== 'assistant')) continue;
-      const key = row.role + ':' + row.turn_id;
-      byTurnAndRole.set(key, byTurnAndRole.has(key) ? null : row);
-    }
     setMessages((prev) => {
-      let changed = false;
-      let next = prev.map((message) => {
-        if (message.systemError || message.streaming || message.dbId !== undefined || !message.turnId) return message;
-        const row = byTurnAndRole.get(message.role + ':' + message.turnId);
-        if (!row) return message;
-        changed = true;
-        const content = message.role === 'assistant' ? stripHistoryEmotionTags(row.content) : row.content;
-        if (message.content === content) return { ...message, dbId: row.id };
-        return {
-          ...message,
-          dbId: row.id,
-          content,
-          translation: row.translation ?? undefined,
-          segments: undefined,
-          emotion: message.role === 'assistant' ? parseLeadingEmotion(row.content) : undefined,
-        };
-      });
-      if (reconcile) {
-        const byId = new Map(next.map((message) => [message.dbId, message]));
-        const durable: Message[] = [];
-        for (const row of rows) {
-          if (typeof row.id !== 'number' || row.id <= 0 || (row.role !== 'user' && row.role !== 'assistant')) continue;
-          const existing = byId.get(row.id);
-          durable.push(existing ?? {
-            id: `history_${row.id}`,
-            dbId: row.id,
-            role: row.role,
-            content: row.role === 'assistant' ? stripHistoryEmotionTags(row.content) : row.content,
-            turnId: row.turn_id ?? undefined,
-            translation: row.translation ?? undefined,
-            emotion: row.role === 'assistant' ? parseLeadingEmotion(row.content) : undefined,
-          });
-          byId.delete(row.id);
-        }
-        next = [...durable, ...next.filter((message) => byId.has(message.dbId))];
-        if (durable.some((message) => message.role === 'assistant') && !next.some((message) => message.streaming)) {
-          setEmotion(resolveConversationEmotion(undefined, durable));
-        }
-        changed = true;
-      }
+      const { next, changed, emotionFrom } = withHistoryIds(prev, rows, reconcile);
+      if (emotionFrom) setEmotion(resolveConversationEmotion(undefined, emotionFrom));
       if (changed) messagesRef.current = next;
       return changed ? next : prev;
     });
@@ -1408,8 +1271,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   /** Remove truncated suffix messages (along with their in-memory marks) and refresh the portrait emotion. */
   const applyTruncate = useCallback((fromDbId: number) => {
     setMessages((prev) => {
-      const cutIndex = prev.findIndex((message) => message.dbId !== undefined && message.dbId >= fromDbId);
-      const retained = cutIndex >= 0 ? prev.slice(0, cutIndex) : prev;
+      const retained = truncatedFrom(prev, fromDbId);
       messagesRef.current = retained;
       setEmotion(resolveConversationEmotion(undefined, retained));
       return retained;
