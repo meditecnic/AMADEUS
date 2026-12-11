@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
+import json
 import math
 import os
 from pathlib import Path
@@ -186,16 +187,26 @@ class Compatible(DeepSeek):
     def __init__(self, key, guard, profile, cap, ledger, suite, *, transport=None):
         self.transport = transport
         self.profile = profile
+        self.retained_reserve = Decimal(0)
         price = {"currency": "USD", "input": profile.input_rate, "output": profile.output_rate}
         super().__init__(key, guard, price, cap, False, ledger, suite)
+
+    def record_call(self, state, **extra):
+        with self.ledger.open("a", encoding="utf-8") as stream:
+            row = {"suite": self.suite, "call": self.sent, "state": state, **self.calls[-1], **extra}
+            stream.write(json.dumps(row) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
 
     def _complete(self, messages, limit, visible, thinking, json_output, temperature):
         p = self.profile
         payload = payload_for(p, messages, limit, thinking, json_output, temperature)
         reserve = request_cost_bound(payload, self.price)
-        if self.pending or self.spent + reserve > self.cap:
+        if self.pending or self.spent + self.retained_reserve + reserve > self.cap:
             raise StopRun("budget: insufficient list-price balance or unsettled request")
         self.pending = reserve
+        retry_reserve = Decimal(0)
+        retry_reasons = []
         self.sent += 1
         self.calls.append({"endpoint": p.endpoint, "model": p.model, "reserved_cny": str(reserve),
                            "input_usd_per_million": str(p.input_rate), "output_usd_per_million": str(p.output_rate),
@@ -209,6 +220,20 @@ class Compatible(DeepSeek):
                     with client.stream("POST", p.endpoint, json=payload,
                                        headers={"Authorization": "Bearer " + self._key}) as response:
                         if _is_retryable_status(response.status_code) and attempt < MAX_RETRIES:
+                            reason = f"HTTP {response.status_code}"
+                            if 500 <= response.status_code < 600:
+                                if self.spent + self.retained_reserve + self.pending + reserve > self.cap:
+                                    if attempt:
+                                        self.calls[-1]["retries"] = attempt
+                                    if retry_reasons:
+                                        self.calls[-1]["retry_reasons"] = retry_reasons
+                                    self.calls[-1]["error"] = reason
+                                    self.record_call("failed")
+                                    raise StopRun(f"budget: insufficient balance for retry after {reason}; reservation retained")
+                                self.pending += reserve
+                                retry_reserve += reserve
+                                self.record_call("retry_reserved", retry_reserved_cny=str(reserve))
+                            retry_reasons.append(reason)
                             retry_wait = _retry_delay(response, attempt)
                         else:
                             response.raise_for_status()
@@ -216,14 +241,17 @@ class Compatible(DeepSeek):
                 if retry_wait is None:
                     if attempt:
                         self.calls[-1]["retries"] = attempt
+                        self.calls[-1]["retry_reasons"] = retry_reasons
                     break
             except RETRYABLE_EXCEPTIONS as exc:
                 if attempt < MAX_RETRIES:
+                    retry_reasons.append(_describe_error(exc, self._key))
                     retry_wait = _retry_delay(None, attempt)
                 else:
                     detail = _describe_error(exc, self._key)
                     if attempt:
                         self.calls[-1]["retries"] = attempt
+                        self.calls[-1]["retry_reasons"] = retry_reasons
                     self.calls[-1]["error"] = detail
                     self.record_call("failed")
                     raise StopRun(f"transport: {detail}; reservation retained") from None
@@ -231,6 +259,7 @@ class Compatible(DeepSeek):
                 detail = _describe_error(exc, self._key)
                 if attempt:
                     self.calls[-1]["retries"] = attempt
+                    self.calls[-1]["retry_reasons"] = retry_reasons
                 self.calls[-1]["error"] = detail
                 self.record_call("failed")
                 raise StopRun(f"transport: {detail}; reservation retained") from None
@@ -253,19 +282,24 @@ class Compatible(DeepSeek):
             raise StopRun("usage: inconsistent; reservation retained")
         cost = (ins * p.input_rate + outs * p.output_rate) * USD_CNY / Decimal(1_000_000)
         self.spent += cost
+        self.retained_reserve += retry_reserve
         self.pending = Decimal(0)
         self.priced += 1
         finish = finish if finish in ("length", "stop") else "incomplete"
         self.calls[-1].update(charged_cny_estimate=str(cost), finish=finish)
+        if retry_reserve:
+            self.calls[-1]["retry_reserved_cny"] = str(retry_reserve)
         self.record_call("settled")
-        if cost > reserve or self.spent > self.cap:
+        if cost > reserve or self.spent + self.retained_reserve > self.cap:
             raise StopRun("budget: usage exceeded reserved amount")
         if self._key in text:
             raise StopRun("transport: unsafe response withheld")
         return Completion(text, ttft, float(cost), {"stop": None, "length": "truncated"}.get(finish, "incomplete"))
 
     def report(self):
-        return {**super().report(), "allowed_hosts": [self.profile.host], "cost_basis": "list_price"}
+        data = super().report()
+        data["unsettled_reserve_cny"] = float(self.pending + self.retained_reserve)
+        return {**data, "allowed_hosts": [self.profile.host], "cost_basis": "list_price"}
 
 
 def linked(path):

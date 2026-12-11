@@ -1143,7 +1143,6 @@ class CompatiblePanel(unittest.TestCase):
     def test_cli_retries_unbilled_prestream_errors_without_duplicate_reservation(self):
         for scenario, retries in (
             ("retry-429-then-ok", 2),
-            ("retry-503-max-ok", 3),
             ("retry-connect-then-ok", 2),
         ):
             with self.subTest(scenario=scenario):
@@ -1152,6 +1151,7 @@ class CompatiblePanel(unittest.TestCase):
                 summary = read(out / "summary.json")
                 self.assertEqual(summary["network"]["requests_sent"], 2)
                 self.assertEqual(summary["network"]["requests_priced"], 2)
+                self.assertEqual(summary["network"]["unsettled_reserve_cny"], 0.0)
                 events = [json.loads(line) for line in (out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
                 self.assertEqual([x["state"] for x in events], ["reserved", "settled"] * 2)
                 self.assertEqual(events[1]["retries"], retries)
@@ -1169,8 +1169,44 @@ class CompatiblePanel(unittest.TestCase):
                 self.assertEqual(summary["network"]["requests_sent"], 1)
                 self.assertEqual(summary["network"]["requests_priced"], 0)
                 events = [json.loads(line) for line in (out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
-                self.assertEqual([x["state"] for x in events], ["reserved", "failed"])
+                expected_states = ["reserved", *(["retry_reserved"] * 3), "failed"] if scenario == "retry-503-exhausted" else ["reserved", "failed"]
+                self.assertEqual([x["state"] for x in events], expected_states)
                 (out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
+
+    def test_cli_5xx_retries_reserve_each_attempt_and_respect_cap(self):
+        ok_res, ok_out = self.invoke("retry-503-max-ok", "retry-503-ok", cap="5")
+        self.assertEqual(ok_res.returncode, 0, ok_res.stderr)
+        summary = read(ok_out / "summary.json")
+        self.assertEqual(summary["network"]["requests_sent"], 2)
+        self.assertEqual(summary["network"]["requests_priced"], 2)
+        events = [json.loads(line) for line in (ok_out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(
+            [x["state"] for x in events],
+            ["reserved", "retry_reserved", "retry_reserved", "retry_reserved", "settled", "reserved", "settled"],
+        )
+        reserve = Decimal(events[0]["reserved_cny"])
+        self.assertAlmostEqual(summary["network"]["unsettled_reserve_cny"], float(reserve * 3))
+        total_occupied = Decimal(str(summary["network"]["estimated_cny"])) + reserve * 3
+        self.assertEqual(
+            budget.ledger_total(ok_out / "usage.jsonl", ("all", "baseline", "dual"), allow_rejected=True)[1],
+            total_occupied,
+        )
+        (ok_out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
+
+        # Total cap equal to already-occupied spend + 3*reserve blocks a new run.
+        blocked, _ = self.invoke("must-not-send", "retry-503-blocked", cap=str(total_occupied))
+        self.assertEqual(blocked.returncode, 2, blocked.stderr)
+        self.assertIn("累计预算已用尽", blocked.stderr)
+
+        # A tight cap allowing only 2 attempts (1 retry) stops before the 2nd 503 retry.
+        tight_cap = total_occupied + reserve * Decimal("2.5")
+        tight_res, tight_out = self.invoke("retry-503-max-ok", "retry-503-tight", cap=str(tight_cap))
+        self.assertEqual(tight_res.returncode, 1, tight_res.stderr)
+        tight_summary = read(tight_out / "summary.json")
+        self.assertIn("budget:", tight_summary["stop_reason"])
+        tight_events = [json.loads(line) for line in (tight_out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([x["state"] for x in tight_events], ["reserved", "retry_reserved", "failed"])
+        self.assertLessEqual(Decimal(str(tight_summary["network"]["unsettled_reserve_cny"])), reserve * 2)
 
     def test_cli_rejects_linked_run_directory(self):
         target = self.temp / "outside"
