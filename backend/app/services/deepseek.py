@@ -7,7 +7,9 @@ from app.services.llm_interface import LLMInterface, build_stream_messages
 from app.services.model_catalog import model_catalog
 from app.services.model_usage import usage_call
 from app.services.model_headers import model_headers
+from app.services.model_response import visible_model_text
 from app.services.persona_bible import persona_bible
+from app.services.provider_wire import chat_text, shape_chat_tools
 from app.services.provider_adapters import (
     ProviderRequestError,
     apply_thinking_and_effort,
@@ -52,7 +54,7 @@ def build_chat_payload(
         payload["max_tokens"] = max_output_tokens
 
     effort = model_catalog.normalize_control("deepseek", model, reasoning_effort)
-    has_tools = tools is not None
+    has_tools = tools is not None and model_catalog.supports_tools("deepseek", model)
     forced_tool_choice = (
         has_tools
         and tool_choice is not None
@@ -62,7 +64,7 @@ def build_chat_payload(
         apply_thinking_and_effort(payload, "disabled" if has_tools else effort)
 
     if has_tools:
-        payload["tools"] = tools
+        payload["tools"] = shape_chat_tools(tools, "deepseek")
         if tool_choice is not None and (effort is None or forced_tool_choice):
             payload["tool_choice"] = tool_choice
 
@@ -217,7 +219,7 @@ class DeepSeekService(LLMInterface):
                             usage.observe(chunk_data)
                             if "choices" in chunk_data and len(chunk_data["choices"]) > 0:
                                 delta = chunk_data["choices"][0].get("delta", {})
-                                content = delta.get("content")
+                                content = chat_text(delta.get("content")) or None
                                 tool_calls = delta.get("tool_calls")
                                 if content or tool_calls:
                                     yield {
@@ -285,7 +287,7 @@ class DeepSeekService(LLMInterface):
                 response.raise_for_status()
                 result = response.json()
                 usage.observe(result)
-                return result["choices"][0]["message"]["content"].strip()
+                return visible_model_text(result["choices"][0]["message"]["content"])
             except Exception as e:
                 print(f"[DeepSeek] Failed to compress history: {type(e).__name__}")
                 return ""
@@ -337,7 +339,7 @@ class DeepSeekService(LLMInterface):
                 response.raise_for_status()
                 result = response.json()
                 usage.observe(result)
-                return result["choices"][0]["message"]["content"].strip()
+                return visible_model_text(result["choices"][0]["message"]["content"])
             except (httpx.TimeoutException, httpx.NetworkError) as e:
                 print(f"[DeepSeek] Translation failed: {type(e).__name__}", flush=True)
                 raise ConnectionError("translation_unavailable") from e
@@ -390,7 +392,7 @@ class DeepSeekService(LLMInterface):
             response.raise_for_status()
             result = response.json()
             usage.observe(result)
-            raw = result["choices"][0]["message"]["content"].strip()
+            raw = visible_model_text(result["choices"][0]["message"]["content"])
         if raw.startswith("```"):
             raw = raw.split("\n", 1)[1].rsplit("```", 1)[0]
         result = json.loads(raw)

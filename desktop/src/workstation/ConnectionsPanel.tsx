@@ -7,7 +7,7 @@ import { PresenceModal } from '../design-system/PresenceModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { chatCheckMessage, type ChatCheckState } from './ConnectionCheck';
 import { connectionLamp, type ConnectionLamp } from './ConnectionList';
-import { clearKey, connect, ConnectFailure, connectError, listModels, removeProfile, saveKey, updateProfile } from './connectApi';
+import { clearKey, connect, ConnectFailure, connectError, listModels, refreshModelCatalog, removeProfile, saveKey, updateProfile } from './connectApi';
 import { ApiError } from './dataApi';
 import { setShelf, useModelShelf } from './modelShelf';
 import {
@@ -58,9 +58,9 @@ export type ConnectionsPanelProps = {
   onRelocating?: () => void;
   checkFor: (providerId: string, modelId: string) => ChatCheckState | undefined;
   onCheck: (providerId: string, modelId: string) => Promise<ChatCheckState | null>;
-  onUse: (providerId: string) => void;
+  onUse: (providerId: string, modelId?: string) => void;
   onAdmit: (providerId: string, modelId: string, version: string | null | undefined, admission?: 'admitted' | 'manual') => Promise<void>;
-  onReload: () => Promise<unknown>;
+  onReload: (refreshCapabilities?: boolean) => Promise<unknown>;
   /** A key, address or model changed: earlier test results for it no longer count. */
   onConfigChanged: (providerId: string) => void;
   search: {
@@ -92,6 +92,9 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
     run: () => Promise<boolean>;
   } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [catalogStatus, setCatalogStatus] = useState('');
+  const [catalogDate, setCatalogDate] = useState('');
   const sectionActive = useSystemMenuSectionActive('connections');
 
   if (!sectionActive && (catalogOpen !== null || connecting !== null || (confirmTarget !== null && !confirmBusy))) {
@@ -106,10 +109,32 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
   const taken = new Set(rows.map((row) => entryFor(row)?.id).filter(Boolean));
   const addable = CATALOG.filter((entry) => entry.popular && !taken.has(entry.id));
 
+  const refreshCatalog = async () => {
+    if (refreshing || props.relocating || props.locked) return;
+    setRefreshing(true);
+    setCatalogStatus('正在刷新型号信息…');
+    try {
+      const { catalog_verified_at } = await refreshModelCatalog();
+      setCatalogDate(new Date(catalog_verified_at).toLocaleString());
+      const updated = await props.onReload(true).then(() => true, () => false);
+      setCatalogStatus(updated ? '型号信息已刷新' : '型号信息已刷新，菜单暂未更新。');
+    } catch {
+      setCatalogStatus('刷新失败，继续使用上次型号信息。');
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   return (
     <div className="ws2-cx" ref={anchor}>
       <section className="ws2-m-sec" aria-labelledby="ws2-cx-on">
         <div className="ws2-m-group" id="ws2-cx-on">已接入 <small>{rows.length}</small></div>
+        <div className="ws2-m-foot">
+          <button type="button" className="ws2-m-link" disabled={refreshing || props.relocating || props.locked} onClick={() => void refreshCatalog()}>
+            刷新型号信息
+          </button>
+          <span className="ws2-m-note" role="status">{catalogStatus}{catalogDate && !refreshing ? ` · ${catalogDate}` : ''}</span>
+        </div>
         {rows.length ? (
           <ul className="ws2-cx-list">
             {rows.map((row) => (
@@ -248,7 +273,7 @@ function ConnectedRow({
   const custom = isCustom(row);
   const entry = entryFor(row);
   const detailId = useId();
-  const [models, setModels] = useState<string[] | null | 'loading' | 'failed'>(null);
+  const [models, setModels] = useState<string[] | null | 'loading' | 'failed' | 'unlisted'>(null);
   const [filter, setFilter] = useState('');
   const [keyEdit, setKeyEdit] = useState<string | null>(active && row.credential_required && !row.configured ? '' : null);
   const [urlEdit, setUrlEdit] = useState<string | null>(null);
@@ -259,7 +284,7 @@ function ConnectedRow({
   useEffect(() => {
     if (relocating || !open || models !== null || !row.model_discovery || (row.credential_required && !row.configured)) return;
     setModels('loading');
-    listModels(row.id).then((ids) => setModels(ids ? chatModels(ids) : null)).catch(() => setModels('failed'));
+    listModels(row.id).then((ids) => setModels(ids ? chatModels(ids) : 'unlisted')).catch(() => setModels('failed'));
   }, [relocating, open, models, row]);
 
   const test = async () => {
@@ -433,7 +458,7 @@ function ConnectedRow({
                 <small>
                   {models === 'loading' ? '正在读取模型列表…'
                     : models === 'failed' ? '没能读到模型列表。'
-                      : models === null ? (row.credential_required && !row.configured ? '先填密钥才能读到模型列表。' : '这个服务不提供模型列表。')
+                      : models === null || models === 'unlisted' ? (row.credential_required && !row.configured ? '先填密钥才能读到模型列表。' : '这个服务不提供模型列表。')
                         : `勾选的会出现在对话的模型菜单里 · 已选 ${kept?.length ? list.filter(shown).length : list.length} / 共 ${list.length}`}
                 </small>
               </div>
@@ -711,7 +736,11 @@ function KeySheet({ anchor, entry, existing, providers, leaving = false, onExite
       });
       const chat = got.models_listed === false ? null : chatModels(got.models);
       setModels(chat);
-      setModel((current) => current || got.model_id || (chat ? suggestModel(entry, chat) : existing?.default_model ?? ''));
+      setModel((current) => {
+        const saved = current || got.model_id;
+        if (chat) return saved && chat.includes(saved) ? saved : suggestModel(entry, chat);
+        return saved || existing?.default_model || '';
+      });
       mark('list', { state: 'done', note: chat ? `${chat.length} 个对话模型` : '这家不提供列表，请手动填写模型名' });
       setPhase('pick');
     } catch (problem) {
@@ -870,7 +899,7 @@ function KeySheet({ anchor, entry, existing, providers, leaving = false, onExite
           {phase === 'done' ? (
             <>
               <button type="button" className="ws2-m-link" onClick={onClose}>完成</button>
-              <button type="button" className="ws2-m-btn" disabled={locked} onClick={() => { onUse(providerId()); onClose(); }}>现在就用它</button>
+              <button type="button" className="ws2-m-btn" disabled={locked} onClick={() => { onUse(providerId(), model.trim()); onClose(); }}>现在就用它</button>
             </>
           ) : (
             <>

@@ -111,17 +111,23 @@ async def test_rejected_or_unconnected_requests_are_not_unreported(kind, method,
 
 
 @pytest.mark.parametrize('kind', ['compatible', 'responses', 'gemini', 'deepseek'])
-@pytest.mark.parametrize('has_body', [False, True])
+@pytest.mark.parametrize('text, expected', [
+    pytest.param(None, [], id='no-body'),
+    pytest.param('ordinary reply', ['ordinary reply'], id='ordinary'),
+    pytest.param('<think>private</think>reply', ['reply'], id='confirmed'),
+])
 @pytest.mark.asyncio
-async def test_stream_body_start_controls_truncated_call_accounting(kind, has_body, usage_store, monkeypatch):
-    first = ('data: '+json.dumps(stream_event(kind))+'\n\n').encode('utf-8') if has_body else b''
+async def test_stream_body_start_controls_truncated_call_accounting(kind, text, expected, usage_store, monkeypatch):
+    first = ('data: '+json.dumps(stream_event(kind, text=text))+'\n\n').encode('utf-8') if text else b''
     adapter = adapter_for(kind, lambda req: httpx.Response(200, stream=InterruptedStream(first)), monkeypatch)
     chunks = []
     with pytest.raises(httpx.ReadError):
         async for chunk in adapter.get_chat_stream([], api_key='test-key'):
             chunks.append(chunk)
-    if has_body:
-        assert chunks[0]['content'] == 'reply'
+    if kind != 'compatible' and text == '<think>private</think>reply':
+        expected = [text]
+    assert [chunk['content'] for chunk in chunks] == expected
+    if text:
         record, = rows(usage_store)
         assert record['reported'] == 0 and record['input_tokens'] is None
     else:

@@ -9,6 +9,7 @@ import pytest
 
 from app.services import provider_adapters
 from app.services.deepseek import DeepSeekService
+from app.services.model_catalog import model_catalog
 from app.services.provider_adapters import (
     GeminiAdapter,
     OpenAICompatibleAdapter,
@@ -134,6 +135,41 @@ async def test_openai_compatible_stream_preserves_canonical_persona_and_tools():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("base_url", "model"), [
+    ("http://127.0.0.1:11434/v1", "qwen3:8b"),
+    ("https://api.siliconflow.cn/v1", "uncataloged-chat"),
+])
+async def test_custom_model_discovery_keeps_tools_without_catalog_metadata(base_url, model):
+    provider_id = "custom:2bf5a98b-0468-4d54-af93-2d8991f1405d"
+    tools = [{"type": "function", "function": {"name": "web_search"}}]
+
+    def handler(request):
+        if request.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": model}]})
+        payload = json.loads(request.content)
+        assert payload["model"] == model
+        assert payload.get("tools") == tools
+        assert payload.get("tool_choice") == "auto"
+        return httpx.Response(200, text="data: [DONE]\n\n")
+
+    adapter = OpenAICompatibleAdapter(
+        provider_id=provider_id,
+        base_url=base_url,
+        default_model=model,
+        message_builder=deepseek_service.build_persona_messages,
+        transport=httpx.MockTransport(handler),
+    )
+    discovered = await adapter.list_models(api_key="fake")
+    assert [row["id"] for row in discovered] == [model]
+    model_catalog.reconcile(provider_id, [model], discovered, base_url=base_url)
+    async for _ in adapter.get_chat_stream(
+        active_history=[{"role": "user", "content": "hello"}],
+        api_key="fake", tools=tools, tool_choice="auto",
+    ):
+        pass
+
+
+@pytest.mark.asyncio
 async def test_openai_compatible_isolated_stream_bypasses_persona_envelope():
     requests: list[httpx.Request] = []
 
@@ -165,6 +201,27 @@ async def test_openai_compatible_isolated_stream_bypasses_persona_envelope():
         {"role": "system", "content": "ISOLATED RENDERER"},
         *history,
     ]
+
+
+@pytest.mark.asyncio
+async def test_compatible_translation_hides_reasoning_across_content_parts():
+    answer = "可见译文"
+    parts = [
+        {"type": "text", "text": "  <think>hidden fixture"},
+        {"type": "reasoning", "text": "structured fixture"},
+        {"type": "output_text", "text": f"</think> {answer}  "},
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"choices": [{"message": {"content": parts}}]})
+
+    adapter = OpenAICompatibleAdapter(
+        provider_id="fake-compatible", base_url="https://offline.invalid/v1",
+        default_model="fake-chat", message_builder=deepseek_service.build_persona_messages,
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert await adapter.translate_to_zh("原文", api_key="fake") == answer
 
 
 @pytest.mark.asyncio
@@ -498,6 +555,197 @@ async def test_custom_compatible_provider_never_guesses_reasoning_parameters():
     payload = json.loads(requests[0].content)
     assert "thinking" not in payload
     assert "reasoning_effort" not in payload
+
+
+@pytest.mark.parametrize("model_id", ["gpt-6.2-astra", "gpt-6.2-sol"])
+@pytest.mark.parametrize(("requested", "expected"), [(None, "medium"), ("none", "low"), ("max", "max")])
+async def test_custom_openai_gpt62_chat_completions_uses_supported_effort_without_functions(
+    model_id, requested, expected,
+):
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n')
+
+    adapter = OpenAICompatibleAdapter(
+        provider_id="custom:00000000-0000-0000-0000-000000000001",
+        base_url="https://api.openai.com/v1",
+        default_model=model_id,
+        message_builder=deepseek_service.build_persona_messages,
+        transport=httpx.MockTransport(handler),
+    )
+    chunks = [chunk async for chunk in adapter.get_chat_stream(
+        [{"role": "user", "content": "Hello"}], api_key="fake", isolated=True,
+        tools=[{"type": "function", "function": {"name": "lookup"}}],
+        tool_choice="auto", reasoning_effort=requested, max_output_tokens=512,
+    )]
+    assert chunks[0]["content"] == "OK"
+    (request,) = requests
+    payload = json.loads(request.content)
+    assert request.url.path == "/v1/chat/completions"
+    assert payload["model"] == model_id
+    assert payload["reasoning_effort"] == expected
+    assert payload["max_completion_tokens"] == 512
+    assert not {"tools", "tool_choice", "temperature", "reasoning"} & payload.keys()
+
+
+@pytest.mark.parametrize(("url", "model", "effort", "want"), [
+    ("https://api.minimax.io/v1", "MiniMax-M3", "enabled", {"thinking": {"type": "adaptive"}, "reasoning_split": True}),
+    ("https://api.minimax.cn/v1", "MiniMax-M3", "disabled", {"thinking": {"type": "disabled"}, "reasoning_split": True}),
+    ("https://api.minimax.io/v1", "MiniMax-M4", "xhigh", {"reasoning_effort": "xhigh", "reasoning_split": True}),
+    ("https://api.minimax.io/v1", "MiniMax-M3.1-Flash", "low", {"reasoning_effort": "low", "reasoning_split": True}),
+    ("https://api.kimi.ai/coding/v1", "k3.1-pro", "high", {"reasoning_effort": "high"}),
+    ("https://api.z.ai/api/paas/v4", "glm-5.4", "low", {"thinking": {"type": "enabled"}, "reasoning_effort": "low"}),
+    ("https://api.x.ai/v1", "grok-4.7", "medium", {"reasoning_effort": "medium"}),
+    ("https://api.openai.com/v1", "gpt-6-luna", "high", {"reasoning_effort": "none"}),
+])
+async def test_official_chat_payload_and_visible_text(url, model, effort, want):
+    payloads = []
+
+    def handle(request):
+        payloads.append(json.loads(request.content))
+        parts = [
+            {"type": "reasoning", "text": "PRIVATE"},
+            {"type": "text", "text": "OK"},
+        ]
+        chunk = {"choices": [{"delta": {"content": parts, "reasoning_content": "PRIVATE"}}]}
+        return httpx.Response(200, text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
+
+    adapter = OpenAICompatibleAdapter(
+        provider_id="custom", base_url=url, default_model=model,
+        message_builder=deepseek_service.build_persona_messages, transport=httpx.MockTransport(handle),
+    )
+    tools = [{"type": "function", "function": {"name": "lookup", "parameters": {
+        "type": "object", "properties": {"id": {"enum": ["a", "b"], "pattern": "[[a]"}},
+    }}}]
+    chunks = [item async for item in adapter.get_chat_stream(
+        [{"role": "user", "content": "Hello"}], api_key="fake", isolated=True,
+        tools=tools, tool_choice="auto", reasoning_effort=effort,
+    )]
+    assert [item["content"] for item in chunks] == ["OK"]
+    payload, = payloads
+    assert payload["model"] == model
+    assert {key: payload[key] for key in ("thinking", "reasoning_effort", "reasoning_split") if key in payload} == want
+    schema = payload["tools"][0]["function"]["parameters"]
+    if model == "k3.1-pro":
+        assert "temperature" not in payload
+        assert schema["properties"]["id"]["type"] == "string"
+    if model == "grok-4.7":
+        assert schema["required"] == []
+        assert schema["properties"]["id"]["pattern"] == r"[\[a]"
+    if model == "glm-5.4":
+        assert payload["tool_stream"] is True
+    if model == "gpt-6-luna":
+        assert payload["tool_choice"] == "auto"
+
+
+async def test_openai_gpt62_responses_retains_functions_and_uses_low_effort_for_auxiliary_work():
+    payloads = []
+
+    def handler(request):
+        assert request.url.path == "/v1/responses"
+        payload = json.loads(request.content)
+        payloads.append(payload)
+        if payload.get("stream"):
+            return httpx.Response(200, text='data: {"type":"response.output_text.delta","delta":"OK"}\n\n')
+        return httpx.Response(200, json={"output_text": '{"ok": true}'})
+
+    adapter = OpenAIResponsesAdapter(
+        message_builder=deepseek_service.build_persona_messages,
+        transport=httpx.MockTransport(handler),
+    )
+    messages = [{"role": "user", "content": "Hello"}]
+    chunks = [chunk async for chunk in adapter.get_chat_stream(
+        messages, api_key="fake", model="gpt-6.2-sol", isolated=True,
+        tools=[{"type": "function", "function": {"name": "lookup"}}],
+        tool_choice="auto", reasoning_effort="xhigh",
+    )]
+    assert chunks[0]["content"] == "OK"
+    assert await adapter.complete_json(messages, api_key="fake", model="gpt-6.2-sol") == {"ok": True}
+    stream, auxiliary = payloads
+    assert stream["tools"][0]["name"] == "lookup"
+    assert stream["tool_choice"] == "auto" and stream["reasoning"] == {"effort": "xhigh"}
+    assert auxiliary["reasoning"] == {"effort": "low"}
+
+
+async def test_newly_discovered_builtin_model_sends_text_without_unverified_tools_or_effort():
+    payloads = []
+
+    def handler(request):
+        payloads.append(json.loads(request.content))
+        return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n')
+
+    model_id = "glm-newly-discovered"
+    adapter = OpenAICompatibleAdapter(
+        provider_id="glm", base_url="https://compatible.invalid/v1", default_model=model_id,
+        message_builder=deepseek_service.build_persona_messages,
+        transport=httpx.MockTransport(handler),
+    )
+    model_catalog.reconcile("glm", [model_id])
+    try:
+        chunks = [chunk async for chunk in adapter.get_chat_stream(
+            [{"role": "user", "content": "Hello"}], api_key="fake", isolated=True,
+            tools=[{"type": "function", "function": {"name": "lookup"}}],
+            tool_choice="auto", reasoning_effort="high",
+        )]
+    finally:
+        model_catalog.clear_discovery("glm")
+
+    assert chunks[0]["content"] == "OK"
+    (payload,) = payloads
+    assert not {"tools", "tool_choice", "thinking", "reasoning_effort"} & payload.keys()
+
+
+@pytest.mark.parametrize("compatible", [False, True])
+async def test_openai_discovery_omits_models_for_other_endpoints(compatible):
+    def handler(request):
+        assert request.url.path == "/v1/models"
+        return httpx.Response(200, json={"data": [{"id": model} for model in (
+            "gpt-6.2-sol", "gpt-6.2-sol-healthcare", "gpt-4o-audio-preview", "text-embedding-3-large", "gpt-image-1",
+        )]})
+
+    options = {
+        "message_builder": deepseek_service.build_persona_messages,
+        "transport": httpx.MockTransport(handler),
+    }
+    if compatible:
+        adapter = OpenAICompatibleAdapter(
+            provider_id="custom", base_url="https://api.openai.com/v1", default_model="gpt-6.2-sol", **options,
+        )
+    else:
+        adapter = OpenAIResponsesAdapter(**options)
+    models = await adapter.list_models(api_key="fake")
+    assert [row["id"] for row in models] == (
+        ["gpt-6.2-sol"] if compatible else ["gpt-6.2-sol", "gpt-6.2-sol-healthcare"]
+    )
+
+
+async def test_gemini_discovery_reads_every_page_and_preserves_display_names():
+    tokens = []
+
+    def handler(request):
+        assert request.url.path == "/v1beta/models"
+        token = request.url.params.get("pageToken")
+        tokens.append(token)
+        if token is None:
+            return httpx.Response(200, json={"models": [
+                {"name": "models/embed-only", "supportedGenerationMethods": ["embedContent"]},
+            ], "nextPageToken": "page-2"})
+        return httpx.Response(200, json={"models": [{
+            "name": "models/gemini-new", "displayName": "Gemini New",
+            "supportedGenerationMethods": ["generateContent"], "inputTokenLimit": 1000,
+        }]})
+
+    adapter = GeminiAdapter(
+        message_builder=deepseek_service.build_persona_messages,
+        transport=httpx.MockTransport(handler),
+    )
+    models = await adapter.list_models(api_key="fake")
+    assert tokens == [None, "page-2"]
+    assert [(row["id"], row["display_name"], row["context_window"]) for row in models] == [
+        ("gemini-new", "Gemini New", 1000),
+    ]
 
 
 @pytest.mark.asyncio

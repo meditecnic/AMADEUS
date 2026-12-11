@@ -294,6 +294,18 @@ class TTSQueueManager:
         if self.client and not self.client.is_closed:
             await self.client.aclose()
 
+    async def _ensure_sidecar_url(self, sovits_url: str | None) -> str | None:
+        """Wait for an in-flight startup warmup without starting a new sidecar probe."""
+        if sovits_url:
+            return sovits_url
+        from app.services.tts_sidecar import sidecar_supervisor
+
+        state = await sidecar_supervisor.wait_for_warmup()
+        discovered_url = getattr(state, "url", None)
+        if isinstance(discovered_url, str) and discovered_url:
+            self.sovits_url = discovered_url
+        return self.sovits_url
+
     async def _async_tts_call(
         self, text: str, ref_config: dict, sovits_url: str = None,
         quoted_source: str | None = None,
@@ -389,6 +401,7 @@ class TTSQueueManager:
             raise TTSServiceError(f"No valid reference audio configured for emotion '{emotion_tag}' — check AMADEUS_REF_{emotion_tag.upper()} env var")
 
         await self.init_client()
+        sovits_url = await self._ensure_sidecar_url(sovits_url)
 
         self._foreground_active += 1
         self._foreground_idle.clear()
@@ -423,6 +436,7 @@ class TTSQueueManager:
             )
 
         await self.init_client()
+        sovits_url = await self._ensure_sidecar_url(sovits_url)
 
         async with self._replay_lock:
             while True:
@@ -488,6 +502,7 @@ class TTSQueueManager:
         if ref_config is None:
             raise TTSServiceError(f"No valid reference audio configured for emotion '{emotion_tag}'")
         await self.init_client()
+        sovits_url = await self._ensure_sidecar_url(sovits_url)
         speech_text, text_lang = tts_speech_surface(prepared.text, quoted_source)
         payload = {
             # Same sidecar-only pronunciation surface as _async_tts_call.
@@ -595,6 +610,7 @@ class TTSQueueManager:
             await self._ordered_dispatch(session_id, seq, {"audio": None, "error": f"no_ref:{emotion_tag}", "text": text, "emotion": emotion_tag})
             return
         await self.init_client()
+        sovits_url = await self._ensure_sidecar_url(sovits_url)
         try:
             async with self.semaphore:
                 audio_bytes = await asyncio.wait_for(

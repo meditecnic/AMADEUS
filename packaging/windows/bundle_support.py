@@ -59,9 +59,7 @@ def sanitized_build_environment() -> dict[str, str]:
 
 
 def collect_inputs(config: dict) -> tuple[list, list, list, list]:
-    from PyInstaller.utils.hooks import (
-        collect_all, collect_data_files,
-    )
+    from PyInstaller.utils.hooks import collect_all
 
     repo = Path(config["repo"])
     datas = [(str(repo / "backend" / relative), str(Path(relative).parent))
@@ -73,21 +71,51 @@ def collect_inputs(config: dict) -> tuple[list, list, list, list]:
         "uvicorn.protocols.websockets.websockets_impl", "uvicorn.lifespan.on",
         "sherpa_onnx.lib._sherpa_onnx",
     ]
-    for package in ("sqlite_vec", "sherpa_onnx", "onnxruntime", "tokenizers", "ddgs"):
+    onnxruntime_skip = (
+        "onnxruntime.transformers",
+        "onnxruntime.quantization",
+        "onnxruntime.tools",
+        "onnxruntime.datasets",
+    )
+
+    def _keep_submodule(name: str) -> bool:
+        if ".tests" in name or ".test_" in name:
+            return False
+        return not any(name == prefix or name.startswith(prefix + ".") for prefix in onnxruntime_skip)
+
+    exclude_datas_by_package = {
+        "sherpa_onnx": ["**/*.lib", "include/**", "**/include/**"],
+        "onnxruntime": ["datasets/**", "**/datasets/**", "tools/**", "**/tools/**"],
+    }
+    for package in ("sqlite_vec", "sherpa_onnx", "onnxruntime", "tokenizers"):
         data, binary, imports = collect_all(
             package, include_py_files=False,
-            filter_submodules=lambda name: ".tests" not in name and ".test_" not in name,
-            exclude_datas=["**/*.lib", "include/**", "**/include/**"] if package == "sherpa_onnx" else None,
+            filter_submodules=_keep_submodule,
+            exclude_datas=exclude_datas_by_package.get(package),
         )
         datas.extend(data)
         binaries.extend(binary)
         hidden.extend(imports)
-    datas.extend(collect_data_files("fake_useragent"))
     excludes = [
         "pytest", "_pytest", "pytest_asyncio", "pytest_timeout", "ruff",
         "tkinter", "IPython", "notebook", "matplotlib", "pandas", "tensorflow",
         "jax", "flax", "librosa", "numba", "llvmlite", "numpy.tests",
         "pythonwin", "win32ui", "win32uiole",
+        # Legacy/unused search & scraping dependencies never invoked by packaged chat.
+        "ddgs", "duckduckgo_search", "primp", "lxml", "fake_useragent",
+        "bs4", "soupsieve", "tavily", "tiktoken", "regex",
+        "brotli", "_brotli", "h2", "hpack", "hyperframe",
+        # Frozen mode resolves bundled hf_cache directly without huggingface_hub/requests.
+        "huggingface_hub", "hf_xet", "fsspec", "filelock",
+        "requests", "urllib3", "charset_normalizer", "yaml", "tqdm",
+        # Unused training/conversion/test/build subpackages.
+        "onnxruntime.transformers", "onnxruntime.quantization",
+        "onnxruntime.tools", "onnxruntime.datasets",
+        "numpy.f2py", "numpy.testing",
+        "numpy._core._multiarray_tests", "numpy._core._rational_tests",
+        "numpy._core._struct_ufunc_tests", "numpy._core._operand_flag_tests",
+        "numpy._core._umath_tests",
+        "setuptools", "pkg_resources", "pydoc_data", "_pyrepl",
     ]
     return datas, binaries, sorted(set(hidden)), excludes
 

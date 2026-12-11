@@ -12,7 +12,6 @@ import "@fontsource/eb-garamond/latin-500.css";
 import "@fontsource/eb-garamond/latin-400-italic.css";
 import "@fontsource/noto-serif-sc/400.css";
 import "@fontsource/noto-serif-jp/400.css";
-import "@fontsource/noto-serif-jp/900.css";
 import "./App.css";
 import "./workstation/workstation.css";
 // The drafting sheet under the workstation (design/references.md §4); after workstation.css so it can restyle it.

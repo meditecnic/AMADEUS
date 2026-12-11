@@ -218,3 +218,56 @@ async def test_wrong_output_dimension_is_rejected(fake_runtime):
     sessions[-1].output_dim = 384
     with pytest.raises(RuntimeError, match="dimension mismatch"):
         await adapter.encode_query("hello")
+
+
+@pytest.mark.asyncio
+async def test_frozen_mode_resolves_bundled_hf_cache_without_huggingface_hub(fake_runtime, monkeypatch, tmp_path):
+    adapter, _, _ = fake_runtime
+    source_dir = adapter.model_dir
+    assert source_dir is not None
+    cache_root = tmp_path / "hf_cache"
+    snapshot = cache_root / f"models--{adapter.model_name.replace('/', '--')}" / "snapshots" / EMBEDDING_REVISION
+    (snapshot / "onnx").mkdir(parents=True)
+    for rel in ("onnx/model.onnx", "onnx/model.onnx_data", "tokenizer.json"):
+        (snapshot / rel).write_bytes((source_dir / rel).read_bytes())
+
+    # Redirect expected paths inside fake_runtime's assertions by using fresh stubs.
+    loaded_paths: list[str] = []
+    tokenizer = sys.modules["tokenizers"].Tokenizer
+    orig_from_file = tokenizer.from_file
+
+    def from_file_any(cls, path):
+        loaded_paths.append(path)
+        return orig_from_file(str(source_dir / "tokenizer.json"))
+
+    monkeypatch.setattr(tokenizer, "from_file", classmethod(from_file_any))
+    orig_session = sys.modules["onnxruntime"].InferenceSession
+
+    def session_any(path, providers, sess_options=None):
+        loaded_paths.append(path)
+        return orig_session(str(source_dir / "onnx/model.onnx"), providers, sess_options)
+
+    monkeypatch.setattr(sys.modules["onnxruntime"], "InferenceSession", session_any)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setenv("HF_HUB_CACHE", str(cache_root))
+    original_import = builtins.__import__
+
+    def block_hf_hub(name, *args, **kwargs):
+        if name == "huggingface_hub" or name.startswith("huggingface_hub."):
+            raise AssertionError("huggingface_hub must not be imported in frozen mode")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", block_hf_hub)
+    adapter.model_dir = None
+
+    vector = await adapter.encode_query("frozen cache test")
+    assert len(vector) == 768
+    assert str(snapshot / "onnx/model.onnx") in loaded_paths
+    assert str(snapshot / "tokenizer.json") in loaded_paths
+
+    # Missing file in frozen cache raises a clear FileNotFoundError.
+    (snapshot / "tokenizer.json").unlink()
+    adapter._model = None
+    adapter._tokenizer = None
+    with pytest.raises(FileNotFoundError, match="tokenizer.json"):
+        await adapter.encode_query("missing frozen file")

@@ -6,6 +6,11 @@ The root MIT license applies to this project's original source code. Third-party
 
 - `desktop/src/worldline-engine/` vendors the procedural WebGL2 runtime from [meditecnic/worldline-transition](https://github.com/meditecnic/worldline-transition), copyright (c) 2026 meditecnic, under MIT. Its original [LICENSE](desktop/src/worldline-engine/LICENSE) and [source/trim notes](desktop/src/worldline-engine/README.vendor.md) are retained. Demo font binaries and recorded media are excluded; the upstream font notices remain in `assets/OFL.txt`.
 
+## Model catalog and protocol adapters
+
+- [models.dev](https://github.com/anomalyco/models.dev/tree/3472c6cf78acd35e94b7af2654441cff51ba82ee) supplies the bundled v2 model metadata. The [MIT notice](backend/vendor/models-dev/LICENSE) accompanies the snapshot.
+- The provider catalog and protocol rules adapt code from [magpie](https://github.com/yetone/magpie/tree/639629cbf746905c34929546a8e878d9e986ed84). The [MIT notice](backend/vendor/magpie/LICENSE) accompanies the backend.
+
 ## Fonts
 
 - `desktop/public/assets/fonts/s4-ds/`: Oxanium, IBM Plex Mono and Noto Sans CJK families use SIL Open Font License 1.1. Copyright and license text are preserved in [OFL.txt](desktop/public/assets/fonts/s4-ds/OFL.txt).

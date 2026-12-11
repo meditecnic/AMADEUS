@@ -571,3 +571,21 @@ async def test_native_stream_resumes_without_search_when_router_declines_or_fail
     search.assert_not_awaited()
     events = [queue.get_nowait()[1] for _ in range(queue.qsize())]
     assert any(event["type"] == "turn.completed" for event in events)
+
+
+def test_legacy_web_search_handles_missing_ddgs_without_crashing(monkeypatch):
+    import builtins
+    import app.services.search as search_module
+
+    monkeypatch.setattr(search_module, "DDGS", None)
+    real_import = builtins.__import__
+
+    def block_ddgs(name, *args, **kwargs):
+        if name in {"ddgs", "duckduckgo_search"}:
+            raise ImportError(f"No module named '{name}'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", block_ddgs)
+    result = web_search("Steins;Gate")
+    assert result.startswith("Search error:")
+    assert "No search results found" in result
