@@ -205,6 +205,9 @@ class MemoryService:
                     f"DELETE FROM episodic_memories WHERE id IN ({placeholders})",
                     episodic_ids,
                 )
+                # The delete trigger only marks index entries deleted; the words stay
+                # in older segments until a merge. Merge now so they leave the file.
+                await db.execute("INSERT INTO episodic_fts(episodic_fts) VALUES('optimize')")
             if _transaction is None:
                 await db.commit()
         finally:

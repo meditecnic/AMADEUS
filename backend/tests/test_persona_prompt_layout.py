@@ -164,7 +164,9 @@ async def test_history_current_message_and_tail_reminder_across_all_adapters(
             assert "CURRENT USER MESSAGE" not in texts[0]
             assert "要約：温度条件を比較中" in texts[0]
 
-            reminder = render_tail_reminder(now_local=session.turn_now_local)
+            reminder = render_tail_reminder(
+                identity_mode="self", now_local=session.turn_now_local, familiarity="initial",
+            )
             assert sum(text.count(TAIL_REMINDER_HEADER) for _role, text in sent) == 1
             if adapter in {"deepseek_service", "compatible_deepseek"}:
                 assert sent[-1] == ("system", reminder)
@@ -256,7 +258,7 @@ def test_tail_clock_only_marks_meaningful_intervals(hour, gap, expected):
     [
         ("steins_gate", "okabe", "initial", "A1 B1 B2 C1 D2 F2"),
         ("beta", "okabe", "initial", "A1 B1 B2 C1 D2 F2 E1"),
-        ("steins_gate", "self", "initial", "D1 F1"),
+        ("steins_gate", "self", "initial", "D1 F1 G1 G2"),
         ("beta", "self", "familiar", "A2 B2 C1 D1 E2 F2"),
     ],
 )
@@ -328,7 +330,7 @@ async def test_self_register_switches_at_six_turns_or_with_prior_history(isolate
             await models.save_message(
                 session.session_id, "assistant", "前の返事です。", worldline=worldline, conversation_id=prior["id"],
             )
-        assert (await compile_for_session(session, "こんにちは")).count("<example>") == 2
+        assert (await compile_for_session(session, "こんにちは")).count("<example>") == 4
 
     sg_self = await conversation_service.create(session.session_id, "steins_gate", identity_mode="self")
     for turn in range(1, 6):
@@ -339,7 +341,44 @@ async def test_self_register_switches_at_six_turns_or_with_prior_history(isolate
             session.session_id, "assistant", f"前の返事{turn}です。", worldline="steins_gate", conversation_id=sg_self["id"],
         )
         compiled = await compile_for_session(session, "こんにちは")
-        assert compiled.count("<example>") == (6 if turn >= 5 else 2)
+        assert compiled.count("<example>") == (6 if turn >= 5 else 4)
+
+
+@pytest.mark.asyncio
+async def test_503_self_initial_tail_reminder_keeps_polite_register_without_touching_okabe(
+    isolated_store,
+):
+    from app.services.prompt_compiler import SELF_INITIAL_REGISTER_REMINDER
+
+    self_session = _session("self")
+    self_session.history = [
+        {"role": "user", "content": "你好"},
+        {"role": "assistant", "content": "[EMO:neutral] こんばんは。"},
+        {"role": "user", "content": "刚忙完想随便聊两句。"},
+    ]
+    self_prompt = await compile_for_session(self_session, "刚忙完想随便聊两句。")
+    self_tail = chat_ws.turn_tail_message(self_session, self_session.history)["content"]
+    assert "自分の判断だけで常体へ崩しません" in self_prompt
+    assert (
+        "語尾は「です・ます」で統一し、「〜わ」「〜だ」「〜だよ」「〜のよ」「〜しなさい」のような常体へ滑らない"
+        "（「ですね」「ますよ」のような敬体の言い方は使ってよい。過剰な敬語・謙譲語は使わない）。"
+    ) in self_prompt
+    assert SELF_INITIAL_REGISTER_REMINDER in self_tail
+    assert "相手から口調を崩すよう頼まれた場合を除き、まだ打ち解ける前の現実の利用者に対して" in self_tail
+    assert "「ですね」「ますよ」のような敬体の言い方は使ってよい。" in self_tail
+
+    okabe_session = _session("okabe")
+    okabe_prompt = await compile_for_session(okabe_session, CURRENT)
+    okabe_tail = chat_ws.turn_tail_message(okabe_session, okabe_session.history)["content"]
+    assert "常体へ滑らない" not in okabe_prompt
+    assert SELF_INITIAL_REGISTER_REMINDER not in okabe_tail
+    assert okabe_tail == render_tail_reminder(now_local=okabe_session.turn_now_local)
+
+    familiar_session = _session("self")
+    familiar_session.history = [{"role": "user", "content": f"質問{i}"} for i in range(6)]
+    await compile_for_session(familiar_session, "質問5")
+    familiar_tail = chat_ws.turn_tail_message(familiar_session, familiar_session.history)["content"]
+    assert SELF_INITIAL_REGISTER_REMINDER not in familiar_tail
 
 
 @pytest.mark.asyncio

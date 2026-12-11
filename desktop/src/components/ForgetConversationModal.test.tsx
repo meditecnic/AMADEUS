@@ -19,6 +19,10 @@ describe('ForgetConversationModal', () => {
     expect(screen.getByTestId('forget-diary-note')).toHaveTextContent(
       '她已写下的手记会保留；若勾选上方选项，这段对话的手记也会一并删除。',
     );
+    // Locked copy signed by U on 2026-12-08 (draft A); the other erasure dialogs share it.
+    expect(screen.getByText(
+      '已经做好的备份里仍留着旧副本：每周自动备份大约三周后轮换掉；升级前、恢复前的备份要等之后再有三份同类备份才会替换；手动备份不会自动删除，可以在「05 数据」里自己删。',
+    )).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '清空会话内容' }));
     expect(onConfirm).toHaveBeenLastCalledWith(false);
 

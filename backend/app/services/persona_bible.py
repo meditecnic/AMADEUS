@@ -63,13 +63,16 @@ class PersonaBible(BaseModel):
         identity_mode: str = DEFAULT_IDENTITY_MODE,
         *,
         year: int | None = None,
+        familiarity: str | None = None,
     ) -> str:
         mode = normalize_identity_mode(identity_mode)
         year = datetime.now().year if year is None else year
         biography = list(self.biography)
         biography[3] = self.render_elapsed_years(biography[3], year)
-        # The signed situation already contains its My Fork reaction.
-        situation = self.situations[normalize_worldline(worldline)][mode]
+        # The signed situation already contains its My Fork reaction. The
+        # self_initial wording is signed for the initial self conversation only.
+        key = "self_initial" if mode == "self" and familiarity == "initial" else mode
+        situation = self.situations[normalize_worldline(worldline)][key]
         return "\n\n".join((
             "【わたしについて】\n" + "\n\n".join(biography),
             "【今の私と話し相手】\n" + self.render_elapsed_years(situation, year),

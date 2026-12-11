@@ -22,6 +22,11 @@ _SIGNED_SITUATIONS = {
     ("beta", "okabe"): "1cf54edd632d1c84fcd1333c555374e5d7c199245671bb8f25b391792c706221",
     ("beta", "self"): "d382d4830fb36aa168cdd8951feaaaa4814c1b143f5f5b2a7000f9d7681bd987",
 }
+# [503] U-signed self wording, used only while a self conversation is still initial.
+_SIGNED_SELF_INITIAL = {
+    "steins_gate": "5170bd3a96046d11487220618ac9fa7f715fdd73066694fa4a527dc46480f43d",
+    "beta": "d16a5e69f5ab77ac5ccb7d1903288f4435e296a62b486f03fe8a2de33e526799",
+}
 
 
 @pytest.mark.parametrize(("worldline", "mode"), _SIGNED_SITUATIONS)
@@ -40,6 +45,19 @@ def test_signed_biography_and_situations_are_verbatim(worldline, mode):
         assert "誰にも見せていない秘密" in situation
     else:
         assert "余計な領域には踏み込まない" in situation
+
+
+@pytest.mark.parametrize("worldline", _SIGNED_SELF_INITIAL)
+def test_signed_self_initial_situation_is_verbatim_and_initial_only(worldline):
+    bible = PersonaBible.load_default()
+    for familiarity, expected in (
+        ("initial", _SIGNED_SELF_INITIAL[worldline]),
+        ("familiar", _SIGNED_SITUATIONS[worldline, "self"]),
+    ):
+        prompt = bible.render_prompt(worldline, "self", year=2026, familiarity=familiarity)
+        assert _digest(prompt.partition("\n\n【今の私と話し相手】\n")[2]) == expected
+    okabe = bible.render_prompt(worldline, "okabe", year=2026, familiarity="initial")
+    assert okabe == bible.render_prompt(worldline, "okabe", year=2026)
 
 
 @pytest.mark.parametrize("worldline", ["steins_gate", "beta"])

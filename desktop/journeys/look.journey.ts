@@ -36,6 +36,37 @@ async function recordMotion(page: Page) {
 
 const box = async (locator: Locator) => (await locator.boundingBox())!;
 
+/** How many pixels differ visibly between two screenshots of the page (decoded and compared in the page itself). */
+const changedPixels = (page: Page, a: Buffer, b: Buffer) => page.evaluate(async ([x, y]) => {
+  const read = async (png: string) => {
+    const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const g = canvas.getContext('2d')!;
+    g.drawImage(bitmap, 0, 0);
+    return g.getImageData(0, 0, bitmap.width, bitmap.height).data;
+  };
+  const [p, q] = await Promise.all([read(x), read(y)]);
+  let changed = 0;
+  for (let i = 0; i < p.length; i += 4) {
+    if (Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2])) > 8) changed++;
+  }
+  return changed;
+}, [a.toString('base64'), b.toString('base64')] as const);
+
+/**
+ * The login sheet once drawn, and again after `ms` of the page's own time has passed (its timers and frames run
+ * through in a moment). The page starts on its own clock; time is only moved on once the sheet is up.
+ */
+async function loginOverTime(page: Page, app: { open: (s: string, o?: { worldline?: 'steins_gate' | 'beta' }) => Promise<void> }, worldline: 'steins_gate' | 'beta', ms: number) {
+  await page.clock.install();
+  await app.open('login-passcode', { worldline });
+  await expect(page.getByRole('textbox', { name: 'USER ID' })).toHaveValue('Salieri');
+  await expect(page.getByRole('textbox', { name: 'PASSWORD' })).toBeFocused();
+  const before = await page.screenshot();
+  await page.clock.runFor(ms);
+  return changedPixels(page, before, await page.screenshot());
+}
+
 /** Holds the startup data check long enough for the waiting dot (after 300 ms) and its copy (after 500 ms) to show. */
 const slowStart = (page: Page) => page.route('**/api/data/status', async (route) => {
   await new Promise((resolve) => setTimeout(resolve, 1500));
@@ -82,6 +113,12 @@ test.describe('look and motion in the real browser', () => {
     expect(long, 'fades longer than 120 ms under reduced motion').toEqual([]);
   });
 
+  for (const worldline of ['steins_gate', 'beta'] as const) test(`${worldline}, reduced motion: the login sheet is a still picture`, async ({ page, app }) => {
+    // Nothing turns, drifts, flickers or runs: the satellite, gears and lamp (SG), the rain of bits, the turning
+    // instruments and the butterflies' scans (β) are drawn once, finished.
+    expect(await loginOverTime(page, app, worldline, 6000)).toBeLessThan(40);
+  });
+
   test('a slow start under reduced motion: the waiting copy shows over a still dot', async ({ page, app }) => {
     const motion = await recordMotion(page);
     await slowStart(page);
@@ -93,6 +130,10 @@ test.describe('look and motion in the real browser', () => {
 
   test.describe('with full motion', () => {
     test.use({ reducedMotion: 'no-preference' });
+
+    for (const worldline of ['steins_gate', 'beta'] as const) test(`${worldline}: the login sheet is alive (the still check above can see motion)`, async ({ page, app }) => {
+      expect(await loginOverTime(page, app, worldline, 6000)).toBeGreaterThan(400);
+    });
 
     test('a slow start: the waiting dot only breathes in opacity, then the login takes over', async ({ page, app }) => {
       const motion = await recordMotion(page);

@@ -719,14 +719,23 @@ async def _previous_user_interaction(session: SessionState) -> datetime | None:
 
 def turn_tail_message(session, history: list) -> dict[str, str]:
     compiled = getattr(session, "turn_compiled_prompt", None)
+    compiled_inputs = compiled.inputs if compiled is not None else None
+    mode = (
+        compiled_inputs.identity_mode
+        if compiled_inputs is not None
+        else getattr(session, "identity_mode", None)
+    )
+    familiarity = compiled_inputs.familiarity if compiled_inputs is not None else None
     searched = any(is_web_evidence(row) for row in history)
     return {
         "role": "system",
         "content": render_tail_reminder(
+            identity_mode=mode,
             now_local=getattr(session, "turn_now_local", None),
             previous_user_at=getattr(session, "turn_previous_user_at", None),
             searched=searched,
             supplement=compiled.supplement_text if compiled is not None else "",
+            familiarity=familiarity,
         ),
     }
 

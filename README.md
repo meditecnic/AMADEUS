@@ -19,7 +19,7 @@
 
 ## 现在能做什么
 
-从 6 月中旬动手到现在，前前后后做了五个多月。**Windows 安装包已经就绪，当前版本是 v0.1.1**，直接去 [GitHub Releases](https://github.com/meditecnic/AMADEUS/releases/latest) 就能下载。早期我用干净的 Windows Server 2022 虚拟机完整跑过安装、对话、记忆、重启、卸载保留数据这套 10 项验收；现在每次打包，CI 也会在干净的 Windows 上自动装一遍、升一遍、查一遍。
+从 6 月中旬动手到现在，前前后后做了五个多月。**Windows 安装包已经就绪，当前版本是 v0.1.2**，直接去 [GitHub Releases](https://github.com/meditecnic/AMADEUS/releases/latest) 就能下载。早期我用干净的 Windows Server 2022 虚拟机完整跑过安装、对话、记忆、重启、卸载保留数据这套 10 项验收；现在每次打包，CI 也会在干净的 Windows 上自动装一遍、升一遍、查一遍。
 
 目前已经能用的功能：
 
@@ -194,7 +194,7 @@ STEINS;GATE、STEINS;GATE 0 及其角色、名称与原作素材均归 MAGES. In
 
 ## 个人的碎碎念吧
 
-因为一直是个人开发，中途的困难挫折也攒了不少，目前最棘手的应该还是版权问题。最初说尽量 1 个月左右推出首个 MVP 安装包，一路打磨下来，真正端出来的第一个公开版是 v0.1.0，现在也走到 v0.1.1 了。
+因为一直是个人开发，中途的困难挫折也攒了不少，目前最棘手的应该还是版权问题。最初说尽量 1 个月左右推出首个 MVP 安装包，一路打磨下来，真正端出来的第一个公开版是 v0.1.0，现在也走到 v0.1.2 了。
 
 okeydokey，大概就是这些，那么来句帅气的收尾吧：El Psy Kongroo.
 
@@ -215,7 +215,7 @@ okeydokey，大概就是这些，那么来句帅气的收尾吧：El Psy Kongroo
 - **Optional voice.** Text-to-speech through a local GPT-SoVITS server (see [Voice](#voice-optional)).
 - **Local by design.** Services bind to loopback only. Conversation text goes only to the model provider you configure; with web search on, search queries also go to the search provider you chose. In the installed app, `desktop.exe` also connects to GitHub to check for updates after login.
 
-**Status.** This version is **v0.1.1**. Published installers are on [GitHub Releases](https://github.com/meditecnic/AMADEUS/releases/latest). Earlier builds passed a 10-item acceptance run on a clean Windows Server 2022 VM, and every release build now runs automated install-smoke and upgrade checks in CI. English and Japanese UIs are planned; she always speaks Japanese, with English subtitles in English mode and none in Japanese mode.
+**Status.** This version is **v0.1.2**. Published installers are on [GitHub Releases](https://github.com/meditecnic/AMADEUS/releases/latest). Earlier builds passed a 10-item acceptance run on a clean Windows Server 2022 VM, and every release build now runs automated install-smoke and upgrade checks in CI. English and Japanese UIs are planned; she always speaks Japanese, with English subtitles in English mode and none in Japanese mode.
 
 ### Install and troubleshooting
 
@@ -370,7 +370,7 @@ STEINS;GATE, STEINS;GATE 0 and their characters, names and original assets belon
 
 ### インストールとよくある質問
 
-デスクトップ版は **Windows 10/11 x64 のみ**対応。現在のバージョンは **v0.1.1**、最新インストーラーは [GitHub Releases](https://github.com/meditecnic/AMADEUS/releases/latest) から入手できる。新しいバージョンはアプリ内から更新でき、データはそのまま残る。
+デスクトップ版は **Windows 10/11 x64 のみ**対応。現在のバージョンは **v0.1.2**、最新インストーラーは [GitHub Releases](https://github.com/meditecnic/AMADEUS/releases/latest) から入手できる。新しいバージョンはアプリ内から更新でき、データはそのまま残る。
 
 - **SmartScreen の警告**：インストーラーには Authenticode 署名がない。SmartScreen が未知の発行元を警告した場合は、このリポジトリの GitHub Releases から取得したことと `SHA256SUMS.txt` のハッシュ一致を確認してから「詳細情報 → 実行」を選ぶ（更新パッケージの Tauri 署名は更新元の検証用であり、Windows のコード署名の代わりにはならない）。
 - **ダウンロードの検証（`SHA256SUMS.txt`）**：`SHA256SUMS.txt` とインストーラーをダウンロードし、PowerShell で `Get-FileHash .\Amadeus_<バージョン>_x64-setup.exe -Algorithm SHA256` を実行する。`Hash` を `SHA256SUMS.txt` の該当行と（大文字・小文字を区別せず）比較し、完全一致を確認してから導入する。他の添付ファイルも同じコマンドで検証できる。
