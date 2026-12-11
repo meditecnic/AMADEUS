@@ -77,6 +77,23 @@ class DeepSeek:
         self.calls = []
         self.ledger = ledger
         self.suite = suite
+        self._http = None
+
+    def _client(self):
+        if self._http is None:
+            self._http = httpx.Client(
+                trust_env=False,
+                follow_redirects=False,
+                timeout=httpx.Timeout(180.0, connect=30.0),
+            )
+        return self._http
+
+    def close(self):
+        if self._http is not None:
+            try:
+                self._http.close()
+            finally:
+                self._http = None
 
     async def complete(self, messages, limit, visible, *, thinking="high", json_output=False, temperature=None):
         return await asyncio.to_thread(
@@ -105,12 +122,13 @@ class DeepSeek:
         self.record_call("reserved")
         started = time.perf_counter()
         try:
-            with httpx.Client(trust_env=False, follow_redirects=False, timeout=httpx.Timeout(180.0, connect=30.0)) as client:
-                with client.stream("POST", ENDPOINT, json=payload,
-                                   headers={"Authorization": "Bearer " + self._key}) as response:
-                    response.raise_for_status()
-                    text, ttft, usage, finish = read_stream(response.iter_lines(), visible, started)
+            client = self._client()
+            with client.stream("POST", ENDPOINT, json=payload,
+                               headers={"Authorization": "Bearer " + self._key}) as response:
+                response.raise_for_status()
+                text, ttft, usage, finish = read_stream(response.iter_lines(), visible, started)
         except (httpx.HTTPError, ValueError, TypeError, PermissionError, AttributeError, KeyError):
+            self.close()
             raise StopRun("transport: 请求未完成，保守预留费用后停止") from None
         tier = "peak" if peak or is_peak(utc_now()) else "off_peak"
         cost = price_usage(usage, self.price, tier, limit)

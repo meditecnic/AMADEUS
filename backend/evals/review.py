@@ -24,7 +24,9 @@ def sample_key(row):
     return tuple(row.get(field) for field in KEY_FIELDS)
 
 
-def write_review_batches(out, rows):
+def write_review_batches(out, rows, *, cases_per_batch=CASES_PER_BATCH):
+    if cases_per_batch < 1:
+        raise ValueError("cases_per_batch must be >= 1")
     rows = review_rows(rows)
     if not rows:
         return
@@ -41,8 +43,8 @@ def write_review_batches(out, rows):
     for by_case in cases_by_identity.values():
         trials = list(by_case.values())
         rng.shuffle(trials)
-        for index in range(0, len(trials), CASES_PER_BATCH):
-            batch = [row for case in trials[index:index + CASES_PER_BATCH] for row in case]
+        for index in range(0, len(trials), cases_per_batch):
+            batch = [row for case in trials[index:index + cases_per_batch] for row in case]
             rng.shuffle(batch)
             batches.append(batch)
     rng.shuffle(batches)
