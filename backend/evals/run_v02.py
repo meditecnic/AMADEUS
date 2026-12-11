@@ -440,6 +440,8 @@ def main(argv=None, *, compatible_transport=None):
     key = os.environ.get(key_env, "").strip() if live else ""
     if live and not key:
         parser.error(f"{key_env} is required in the process environment")
+    if live and not re.fullmatch(r"[!-~]+", key):
+        parser.error(f"{key_env} must contain only visible ASCII characters")
     original_local = os.environ.get("LOCALAPPDATA")
     if live and profile:
         raw_host = (args.ops_root or Path.cwd()) / "_local-artifacts" / "530-eval" / profile.host

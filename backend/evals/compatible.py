@@ -168,10 +168,12 @@ def _describe_error(exc, secret):
     if isinstance(exc, httpx.HTTPStatusError):
         return f"HTTP {exc.response.status_code}"
     name = type(exc).__name__
+    if not isinstance(exc, httpx.HTTPError):
+        return name
     detail = " ".join(str(exc).split())
-    if secret:
-        detail = detail.replace(secret, "[REDACTED]")
-    if not detail:
+    if not detail or re.search(r"bearer|authorization", detail, re.I):
+        return name
+    if secret and (secret in detail or repr(secret).strip("'\"") in detail):
         return name
     if len(detail) > 120:
         detail = detail[:117] + "..."

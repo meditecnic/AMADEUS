@@ -16,14 +16,16 @@ HIDDEN = "invisible-test-marker"
 
 def replay(scenario, argv):
     generic = "--provider" in argv and argv[argv.index("--provider") + 1] == "compatible"
-    os.environ["ORDINARY_API_KEY" if generic else "META_API_KEY"] = TOKEN
+    env_key = "ORDINARY_API_KEY" if generic else "META_API_KEY"
+    expected_token = "fictional\nbad-secret" if scenario == "control-char-key" else TOKEN
+    os.environ[env_key] = expected_token
     attempts = 0
 
     def respond(request):
         nonlocal attempts
         attempts += 1
         assert str(request.url) == ("https://ordinary.example/v1" if generic else "https://api.meta.ai/v1") + "/chat/completions"
-        assert request.headers["Authorization"] == "Bearer " + TOKEN
+        assert request.headers["Authorization"] == "Bearer " + expected_token
         assert request.method == "POST"
         body = json.loads(request.content)
         assert body["stream"] and body["stream_options"]["include_usage"]
@@ -40,6 +42,8 @@ def replay(scenario, argv):
             return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"途中"}}]}\n')
         if scenario == "secret-in-error":
             raise ValueError(f"boom {TOKEN}")
+        if scenario == "httpx-bearer-error":
+            raise httpx.LocalProtocolError(f"Illegal header value b'Bearer {TOKEN}'")
         if scenario == "retry-429-then-ok" and attempts <= 2:
             return httpx.Response(429, headers={"Retry-After": "0.02"})
         if scenario == "retry-503-max-ok" and attempts <= 3:

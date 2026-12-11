@@ -1070,8 +1070,8 @@ class CompatiblePanel(unittest.TestCase):
     def test_cli_records_specific_transport_error_and_ledger_failure_without_secret(self):
         cases = (
             ("redirect", "HTTP 302"),
-            ("stream-eof", "ValueError: stream ended without DONE"),
-            ("secret-in-error", "ValueError: boom [REDACTED]"),
+            ("stream-eof", "ValueError"),
+            ("secret-in-error", "ValueError"),
         )
         expected_prior = Decimal(0)
         for scenario, expected_error in cases:
@@ -1086,13 +1086,38 @@ class CompatiblePanel(unittest.TestCase):
                 expected_prior += Decimal(events[0]["reserved_cny"])
                 for path in out.rglob("*"):
                     if path.is_file():
-                        self.assertNotIn("fictional-only-no-network", path.read_text(encoding="utf-8"))
+                        text = path.read_text(encoding="utf-8")
+                        self.assertNotIn("fictional-only-no-network", text)
+                        self.assertNotIn("boom", text)
                 self.assertNotIn("fictional-only-no-network", result.stderr)
                 (out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
         # Prior failed reservations remain counted on the host ledger.
         limited, _ = self.invoke("must-not-send", "after-failures", cap=str(expected_prior))
         self.assertEqual(limited.returncode, 2, limited.stderr)
         self.assertIn("累计预算已用尽", limited.stderr)
+
+    def test_cli_rejects_control_char_key_and_redacts_bearer_errors(self):
+        bad_key_res, bad_key_out = self.invoke("control-char-key", "control-char-key")
+        self.assertEqual(bad_key_res.returncode, 2, bad_key_res.stderr)
+        self.assertIn("visible ASCII", bad_key_res.stderr)
+        self.assertFalse(bad_key_out.exists())
+        self.assertNotIn("bad-secret", bad_key_res.stderr + bad_key_res.stdout)
+        self.assertNotIn("fictional", bad_key_res.stderr + bad_key_res.stdout)
+
+        bearer_res, bearer_out = self.invoke("httpx-bearer-error", "httpx-bearer-error")
+        self.assertEqual(bearer_res.returncode, 1, bearer_res.stderr)
+        summary = read(bearer_out / "summary.json")
+        self.assertIn("LocalProtocolError", summary["stop_reason"])
+        self.assertNotIn("Bearer", summary["stop_reason"])
+        events = [json.loads(line) for line in (bearer_out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([x["state"] for x in events], ["reserved", "failed"])
+        self.assertEqual(events[-1]["error"], "LocalProtocolError")
+        for path in bearer_out.rglob("*"):
+            if path.is_file():
+                text = path.read_text(encoding="utf-8")
+                self.assertNotIn("fictional-only-no-network", text)
+                self.assertNotIn("Bearer", text)
+        self.assertNotIn("fictional-only-no-network", bearer_res.stderr)
 
     def test_cli_handles_sse_null_delta_compact_data_and_stream_error(self):
         ok_res, ok_out = self.invoke("meta-sse-quirks", "sse-quirks")
@@ -1108,9 +1133,10 @@ class CompatiblePanel(unittest.TestCase):
         err_res, err_out = self.invoke("sse-error", "sse-error")
         self.assertEqual(err_res.returncode, 1, err_res.stderr)
         summary = read(err_out / "summary.json")
-        self.assertIn("stream error (upstream_error)", summary["stop_reason"])
+        self.assertIn("ValueError", summary["stop_reason"])
         events = [json.loads(line) for line in (err_out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual([x["state"] for x in events], ["reserved", "failed"])
+        self.assertEqual(events[-1]["error"], "ValueError")
         self.assertNotIn("fictional-only-no-network", (err_out / "summary.json").read_text(encoding="utf-8"))
         self.assertNotIn("fictional-only-no-network", err_res.stderr)
 
@@ -1133,7 +1159,7 @@ class CompatiblePanel(unittest.TestCase):
 
         for scenario, expected_error in (
             ("retry-503-exhausted", "HTTP 503"),
-            ("no-retry-midstream", "ValueError: stream ended without DONE"),
+            ("no-retry-midstream", "ValueError"),
         ):
             with self.subTest(scenario=scenario):
                 result, out = self.invoke(scenario, scenario)
