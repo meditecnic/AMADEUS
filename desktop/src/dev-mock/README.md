@@ -43,6 +43,16 @@ arrays replace the base; `login` and `shift` merge individual fields.
 | `workstation-long` | 16 distinct sessions per worldline, 12 callable models including long IDs/labels, 24 turns in the first history, and a 30-segment bilingual reply (one untranslated segment) |
 | `ready-delay` | Open transport waits 2500ms before `session.ready`; input and empty-state copy reflect pending readiness |
 | `transport-close` | Ready after 400ms, then a real WS close (1012) after 3500ms; repeats after reconnect, independent of turn cancellation |
+| `drafting` | [511] v0.2 prototype: the composer console (attachments, 联网, voice slot, thinking, model) and drafting sheets. SG 「图纸样张」 and β 「β 图纸样张」 carry seeded sheets; three models with different capabilities |
+
+`drafting` is the only scenario with the Stage 2 preview. Its turns are still
+contract frames on `/ws/chat` (plus a `status` frame naming `web_search` while
+she looks something up); what goes beside a turn (attachments, the web switch,
+sheets, each model's capabilities) travels only on the dev-only side channel
+`/__mock/stage2/{state,compose,turns}` (`stage2.ts`, client `stage2-client.ts`),
+which no build contains. Lines that ask for code, a table or a look-up (with
+联网 on), or that carry a file, get a sheet; casual lines do not. The proposed
+Stage 2 fields are in `src/workstation/stage2/types.ts`, not in the contract.
 
 For the silent status fixture, open `http://localhost:1420/__mock/status`.
 Its controls render the same `PresenceIndicator`, stage matrix classes and

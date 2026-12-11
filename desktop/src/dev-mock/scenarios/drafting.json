@@ -1,0 +1,38 @@
+{
+  "name": "drafting",
+  "extends": "streaming",
+  "description": "[511] v0.2 prototype: the C2 composer (attachments, web switch, voice slot, thinking, model) and S3 drafting sheets, fed by the dev-only /__mock/stage2 side channel.",
+  "stage2": true,
+  "conversations": [
+    {
+      "id": "drafting-sg",
+      "worldline": "steins_gate",
+      "title": "图纸样张",
+      "identity_mode": "okabe",
+      "messages": [
+        { "turn_id": "drafting-sg-t1", "role": "user", "content": "早。今天先随便聊两句。" },
+        { "turn_id": "drafting-sg-t1", "role": "assistant", "content": "おはよう。今日は静かね。", "translation": "早。今天挺安静的。" },
+        { "turn_id": "drafting-sg-t2", "role": "user", "content": "帮我写个脚本，从实验日志里找出读数跳变的时刻。" },
+        { "turn_id": "drafting-sg-t2", "role": "assistant", "content": "書いておいたわ。下の図面を見て。閾値は引数で変えられるから、まず 0.000001 で試して。", "translation": "写好了，看下面那张图纸。阈值是参数，先用 0.000001 跑一遍。" },
+        { "turn_id": "drafting-sg-t3", "role": "user", "content": "四台候选显示器，列个表对比一下。" },
+        { "turn_id": "drafting-sg-t3", "role": "assistant", "content": "比較表にまとめたわ。結論だけ言うなら、B で十分。", "translation": "整理成对比表了。只说结论的话，B 就够了。" },
+        { "turn_id": "drafting-sg-t4", "role": "user", "content": "好，先这样。" },
+        { "turn_id": "drafting-sg-t4", "role": "assistant", "content": "了解。また何かあったら呼んで。", "translation": "明白。有事再叫我。" }
+      ]
+    },
+    {
+      "id": "drafting-beta",
+      "worldline": "beta",
+      "title": "β 图纸样张",
+      "identity_mode": "self",
+      "messages": [
+        { "turn_id": "drafting-beta-t1", "role": "user", "content": "查一下时间晶体最近的公开报道，附上出处。" },
+        { "turn_id": "drafting-beta-t1", "role": "assistant", "content": "調べてきたわ。出典は下にまとめてある。二つ目の記事は、数字が少し古いわ。", "translation": "查过了，出处都列在下面。第二篇的数字有点旧了。" },
+        { "turn_id": "drafting-beta-t2", "role": "user", "content": "这是昨晚的读数，帮我整理一下。" },
+        { "turn_id": "drafting-beta-t2", "role": "assistant", "content": "ファイルは読んだわ。二十三時半に一度跳ねて、零時半に戻ってる。", "translation": "文件读过了。二十三点半跳了一次，零点半又回落了。" },
+        { "turn_id": "drafting-beta-t3", "role": "user", "content": "谢谢，今天就到这里。" },
+        { "turn_id": "drafting-beta-t3", "role": "assistant", "content": "ええ。記録は残しておくわ。", "translation": "嗯。记录我会留着。" }
+      ]
+    }
+  ]
+}

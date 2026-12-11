@@ -62,7 +62,8 @@ import { RestoreNotice, useRestoreFailure } from '../workstation/RestoreNotice';
 import { NoticeSlot } from '../workstation/NoticeSlot';
 import { createErrorText, openErrorText, runtimeErrorText, sessionErrorText } from '../workstation/errorCopy';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
-import { PresenceIndicator, ThinkingMark, PRESENCE_LABELS } from '../workstation/PresenceIndicator';
+import { PresenceIndicator, PRESENCE_LABELS } from '../workstation/PresenceIndicator';
+import { ACT_WORDS, ActStatus, actOf, knownAct } from '../workstation/ActGlyph';
 import { ErrorText } from '../workstation/logParts';
 import { SendKey } from '../workstation/SendKey';
 import { Engram, GearDial, OpenSwitch, PencilRing } from '../workstation/TitleStrip';
@@ -82,6 +83,19 @@ import {
   type TruncateTarget,
 } from '../workstation/MessageMenu';
 import { hearKeystroke } from '../workstation/voiceEnvelope';
+import { Composer, type ComposerPreview } from '../workstation/composer/Composer';
+import { SentExtras, onlyAttachments } from '../workstation/composer/SentExtras';
+import { keepPreviews } from '../workstation/composer/sentPreviews';
+import { attachmentsLine } from '../workstation/composer/tray';
+import { useComposerTray } from '../workstation/composer/tray';
+import { useStage2 } from '../workstation/stage2/source';
+import type { TurnExtras } from '../workstation/stage2/types';
+import { SheetSlip } from '../workstation/sheets/SheetSlip';
+import { SourcesNote } from '../workstation/sheets/SourcesNote';
+import { SheetDesk, SheetIndex } from '../workstation/sheets/SheetDesk';
+import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
+import { useFreshSheets } from '../workstation/sheets/useFreshSheets';
+import '../workstation/sheets/sheets.css';
 import { wsTransition } from '../workstation/motionTokens';
 import { MotionConfig, animate } from 'motion/react';
 import { ForgetConversationModal } from './ForgetConversationModal';
@@ -159,9 +173,9 @@ export function contentHasJapaneseKana(text: string): boolean {
 
 /** Q14: map known tool ids to Title Case labels; never render raw unknown tool names. */
 function activityOperationLabel(activeTool: string | null | undefined): string | null {
-  if (!activeTool) return null;
-  if (activeTool === 'web_search') return '正在搜索网页';
-  return null;
+  // Known tools are said by their act (ActGlyph.tsx); an unknown one is never said by its raw name.
+  const act = knownAct(activeTool);
+  return act ? ACT_WORDS[act].zh : null;
 }
 
 function readStoredThinking(providerId: string, modelId: string, lastEnabled = false): string | null {
@@ -202,6 +216,9 @@ function buildProviderFallbackModels(provider: ProviderMetadata | undefined): Mo
 
 // Memory sessions opened in this run of the app. Kept outside the workstation, which is mounted afresh after a re-login.
 const memorySeenThisRun = new Set<string>();
+
+/** `session.runtime_error` codes that concern only the request that failed: a newer thinking level still goes out. */
+const THINKING_RETRY_CODES = new Set(['runtime_update_failed', 'invalid_request']);
 
 export const Workstation: React.FC<WorkstationProps> = ({
   worldline,
@@ -459,6 +476,14 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [confirmedRuntime, setConfirmedRuntime] = useState<(SessionRuntime & { scope: string }) | null>(null);
   const confirmedRuntimeRef = useRef(confirmedRuntime);
   const runtimeRequestSeqRef = useRef(0);
+  // A thinking level picked and not yet confirmed (changeThinking): shown at once, sent once the one before is answered.
+  type ThinkingWant = { value: string; providerId: string; model: string };
+  const thinkingWantRef = useRef<ThinkingWant | null>(null);
+  const thinkingBusyRef = useRef(false);
+  const [thinkingWant, setThinkingWant] = useState<ThinkingWant | null>(null);
+  // Model and connection switches still waiting for the server: a thinking level is only sent once they are answered.
+  const switchesOutRef = useRef(0);
+  const switchesSettledRef = useRef<Promise<unknown>>(Promise.resolve());
   const setRuntimeRef = useRef<((patch: SetRuntimeRequest) => Promise<SetRuntimeResult>) | undefined>(undefined);
   const pinOpsRef = useRef<Map<string, { chain: Promise<void>; committed: boolean; seq: number }>>(new Map());
   const [audioError, setAudioError] = useState<string | null>(null);
@@ -1586,6 +1611,33 @@ export const Workstation: React.FC<WorkstationProps> = ({
       }
       return true;
     });
+  // [511] v0.2 Stage 2 preview (workstation/stage2): drafting sheets, attachments and the web switch. Only the dev-mock's
+  // side channel feeds it; in a build there is no source, and none of it is drawn.
+  const stage2 = useStage2(
+    activeConversationId,
+    visibleMessages.map((msg) => `${msg.turnId ?? ''}${msg.streaming ? '~' : ''}`).join(','),
+  );
+  const tray = useComposerTray();
+  // [511] What just went with your line, until the dev-mock's turn record says so itself.
+  const sentNowRef = useRef<{ content: string; extras: TurnExtras } | null>(null);
+  const lastUserLineId = visibleMessages.reduce<string | null>((found, msg) => (msg.role === 'user' && !msg.systemError ? msg.id : found), null);
+  const extrasOf = (msg: (typeof visibleMessages)[number]): TurnExtras | undefined => {
+    const recorded = msg.turnId ? stage2.turns[msg.turnId] : undefined;
+    if (recorded) return recorded;
+    const now = sentNowRef.current;
+    return now && msg.id === lastUserLineId && msg.content === now.content ? now.extras : undefined;
+  };
+  const abilities = stage2.abilitiesOf(activeModelId);
+  const sheetsOf = (msg: Message) => (msg.role === 'assistant' && !msg.streaming && msg.turnId
+    ? stage2.turns[msg.turnId]?.sheets ?? [] : []);
+  // What she looked up is a footnote under the reply (SourcesNote), not a sheet for the sheet window.
+  const conversationSheets = stage2.enabled ? visibleMessages.flatMap(sheetsOf).filter((sheet) => sheet.kind !== 'sources') : [];
+  const freshSheets = useFreshSheets(activeConversationId, conversationSheets.map((sheet) => sheet.id), stage2.loadedFor === activeConversationId);
+  const trayItems = stage2.enabled ? tray.items : [];
+  const trayBlind = !abilities.vision && trayItems.some((item) => item.kind === 'image');
+  const trayHeld = trayBlind || (stage2.enabled && tray.reading);
+  const { clear: clearTray } = tray;
+  useEffect(() => { clearTray(); }, [activeConversationId, worldline, clearTray]);
   // Drawn ahead under the login it shows what it will show the moment it is unlocked: connecting.
   const sessionConnecting = locked || status === 'CONNECTING' || (status === 'READY' && sessionState === 'unknown');
   // Between automatic attempts the socket is closed but the app is still trying; once they run out only the user can.
@@ -1754,7 +1806,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputText.trim() || messageTooLong || submitBlocked) return;
+    const attached = stage2.enabled ? tray.items : [];
+    if ((!inputText.trim() && !attached.length) || messageTooLong || submitBlocked || trayHeld) return;
     // Draft materialize (no conversation_id) always stamps okabe on the backend.
     // When the settings default is self, pre-create via API so mode is correct.
     // Okabe default keeps the existing draft path (zero regression for most sessions).
@@ -1768,7 +1821,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
       }
       if (replyRunningRef.current || queuedTurnsLengthRef.current > 0 || relocatingRef.current) return;
     }
-    const textToSend = inputTextRef.current.trim();
+    // [511] With only attachments, the line names them (chat.send needs words; the files go by the side channel).
+    const textToSend = inputTextRef.current.trim() || attachmentsLine(attached);
     if (!textToSend) return;
     // Only a send that is certain to go out may stop voice or play the cue. voice.stop must
     // still precede chat.send, so the gate is checked first and sendChat runs last.
@@ -1789,7 +1843,17 @@ export const Workstation: React.FC<WorkstationProps> = ({
         y: box.top + (parseFloat(cs.paddingTop) || 0) - composer.scrollTop,
       };
     }
+    // [511] What goes with the line reaches the dev-mock before the line itself does.
+    const going = stage2.enabled ? tray.forSend() : [];
+    // With the lookup pool (dev-mock) the backend picks the way through it, or says why there is none; else today's one service.
+    const canLook = stage2.pool ? true : webSearchConfigured;
+    if (stage2.enabled && !(await stage2.compose({ attachments: going, web: canLook && abilities.web !== 'unsupported' }))) return;
     if (!sendChat(textToSend)) return;
+    if (stage2.enabled) {
+      // The line shows what went with it at once, before the dev-mock has the turn to say so.
+      sentNowRef.current = going.length ? { content: textToSend, extras: { attachments: going, web: false, sheets: [] } } : null;
+      keepPreviews(tray.release());
+    }
     draftsByScopeRef.current.delete(`${latestWorldlineRef.current}:${activeConversationIdRef.current ?? 'draft'}`);
     scrollTranscriptToLatest();
     setInputText('');
@@ -1993,19 +2057,32 @@ export const Workstation: React.FC<WorkstationProps> = ({
     return updated;
   };
 
+  /** Applies a runtime change; answers with the server's result, or null when nothing was sent or it no longer applies.
+   *  `queued`: a thinking level picked while an earlier one was still out (changeThinking), sent even if it equals the
+   *  level this render last saw confirmed, since a newer confirmation may not have rendered yet. */
+  /** After a thinking change failed: whether a newer level for the same model is still waiting and the failure was
+   *  about that one request (not the connection, the model or the conversation), so the newer level goes out next
+   *  instead of the failure being said (Sol on #178). */
+  const thinkingGoesOn = (code: string, sent: string | null | undefined) => {
+    const want = thinkingWantRef.current;
+    return THINKING_RETRY_CODES.has(code) && want !== null && want.value !== sent
+      && want.providerId === activeProviderIdRef.current && want.model === activeModelIdRef.current;
+  };
+
   const applyRuntimeChange = async (
     kind: 'provider' | 'model' | 'thinking',
     target: { providerId?: string; model?: string; reasoningEffort?: string | null },
-  ) => {
-    if (relocating || conversationBusy || !setRuntime) return;
+    queued = false,
+  ): Promise<SetRuntimeResult | null> => {
+    if (relocating || conversationBusy || !setRuntime) return null;
     const originConversationId = activeConversationIdRef.current;
     const originConversationEpoch = conversationEpochRef.current;
     const originWorldline = worldline;
     const originProviderId = activeProviderId;
     const originModelId = activeModelId;
-    if (kind === 'provider' && (!target.providerId || target.providerId === originProviderId)) return;
-    if (kind === 'model' && (!target.model || target.model === originModelId)) return;
-    if (kind === 'thinking' && (target.reasoningEffort === undefined || target.reasoningEffort === reasoningEffort)) return;
+    if (kind === 'provider' && (!target.providerId || target.providerId === originProviderId)) return null;
+    if (kind === 'model' && (!target.model || target.model === originModelId)) return null;
+    if (kind === 'thinking' && (target.reasoningEffort === undefined || (!queued && target.reasoningEffort === reasoningEffort))) return null;
 
     const providerName = (id: string) => providersRef.current.find((row) => row.id === id)?.display_name || id;
     const modelName = (providerId: string, modelId: string) => {
@@ -2075,7 +2152,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       reasoningEffort: target.reasoningEffort !== undefined
         ? target.reasoningEffort : readStoredThinking(target.providerId ?? originProviderId, expectedModel),
     });
-    if (!workstationMountedRef.current || !sameScope()) return;
+    if (!workstationMountedRef.current || !sameScope()) return null;
 
     if (result.ok) {
       commitRuntime(result, originWorldline, activeConversationIdRef.current);
@@ -2083,26 +2160,70 @@ export const Workstation: React.FC<WorkstationProps> = ({
         writeStoredThinking(result.providerId, result.model, result.reasoningEffort);
       }
     }
-    if (runtimeRequestSeqRef.current !== reqSeq) return;
+    if (runtimeRequestSeqRef.current !== reqSeq) return result;
     if (result.ok) {
       clearConversationEntryErrors?.();
       setModelApplyError(null);
       applyNextTurnNotice(result);
-    } else {
+    } else if (!(kind === 'thinking' && thinkingGoesOn(result.code, target.reasoningEffort))) {
       surfaceRuntimeError(result.code, result.message);
     }
+    return result;
+  };
+  const applyRuntimeChangeRef = useRef(applyRuntimeChange);
+  applyRuntimeChangeRef.current = applyRuntimeChange;
+
+  /** A model or connection switch: a thinking level picked for the model in use and not sent yet is void (Sol on
+   *  #178), and levels picked while the switch is out wait for its answer (changeThinking). */
+  const startSwitch = <T,>(run: Promise<T>): Promise<T> => {
+    thinkingWantRef.current = null;
+    setThinkingWant(null);
+    switchesOutRef.current += 1;
+    const settled = run.then(() => undefined, () => undefined).finally(() => { switchesOutRef.current -= 1; });
+    switchesSettledRef.current = Promise.all([switchesSettledRef.current, settled]);
+    return run;
   };
 
-  const changeProvider = (providerId: string, selectedModel?: string) => {
-    void applyRuntimeChange('provider', { providerId, model: selectedModel });
+  const changeProvider = (providerId: string, model?: string) => {
+    void startSwitch(applyRuntimeChange('provider', model ? { providerId, model } : { providerId }));
   };
 
   const changeModel = (modelId: string) => {
-    void applyRuntimeChange('model', { model: modelId });
+    void startSwitch(applyRuntimeChange('model', { model: modelId }));
   };
 
+  // The last thinking level picked wins (Sol on #178): a level picked while an earlier one is still waiting for the
+  // server is kept, shown at once, and sent as soon as the earlier one is answered, even when it is the level you
+  // started from. Nothing is sent while a model or connection switch is out, and a pick for a model that is no
+  // longer in use is dropped, so a late level never takes the conversation back to the model it came from.
   const changeThinking = (value: string) => {
-    void applyRuntimeChange('thinking', { reasoningEffort: value });
+    const want = { value, providerId: activeProviderIdRef.current, model: activeModelIdRef.current };
+    thinkingWantRef.current = want;
+    setThinkingWant(want);
+    if (thinkingBusyRef.current) return;
+    thinkingBusyRef.current = true;
+    void (async () => {
+      try {
+        // Whether the last level sent was confirmed: the next one then goes out even if it is the level this render
+        // shows as confirmed, as the newer confirmation may not have rendered yet.
+        let afterConfirmed = false;
+        for (;;) {
+          while (switchesOutRef.current > 0) await switchesSettledRef.current;
+          const want = thinkingWantRef.current;
+          if (!want || want.providerId !== activeProviderIdRef.current || want.model !== activeModelIdRef.current) break;
+          const result = await applyRuntimeChangeRef.current('thinking', { reasoningEffort: want.value }, afterConfirmed);
+          // Not sent, or nothing newer picked while it was out: done. A failure stops here too, unless it was only
+          // about that request and a newer level is waiting.
+          if (!result || thinkingWantRef.current?.value === want.value) break;
+          if (!result.ok && !thinkingGoesOn(result.code, want.value)) break;
+          afterConfirmed = result.ok;
+        }
+      } finally {
+        thinkingBusyRef.current = false;
+        thinkingWantRef.current = null;
+        if (workstationMountedRef.current) setThinkingWant(null);
+      }
+    })();
   };
 
   /** Put a connection into the chat selector and select it for the draft, as creation used to do unconditionally. */
@@ -2495,7 +2616,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     if (newSettings.worldline === latestWorldlineRef.current && savedRuntimeScope === presentationScopeRef.current) {
       const changedEffort = newSettings.reasoningEffort !== reasoningEffort;
       if (newSettings.model && newSettings.model !== activeModelId) {
-        await applyRuntimeChange('model', { model: newSettings.model, reasoningEffort: newSettings.reasoningEffort });
+        await startSwitch(applyRuntimeChange('model', { model: newSettings.model, reasoningEffort: newSettings.reasoningEffort }));
       } else if (changedEffort) {
         await applyRuntimeChange('thinking', { reasoningEffort: newSettings.reasoningEffort });
       }
@@ -2688,7 +2809,42 @@ export const Workstation: React.FC<WorkstationProps> = ({
     || conversationBusy || conversationReconnectEpoch !== null || providerGone || relocating;
   const submitBlocked = typingBlocked || replyRunning || queuedTurns.length > 0;
   const stopMode = Boolean(turnActive || isSynthesizing || showRunningNotice);
-  const sendKeyDisabled = stopMode ? relocating : (submitBlocked || !inputText.trim());
+  const sendKeyDisabled = stopMode ? relocating : (submitBlocked || trayHeld || (!inputText.trim() && !trayItems.length));
+  const desk = useSheetDesk({
+    sheets: conversationSheets,
+    regions: () => [
+      transcriptViewportRef.current,
+      document.querySelector<HTMLElement>('.ws2 [data-desk-body]'),
+      composerRef.current,
+    ],
+    replyStoppable: stopMode,
+    blocked: isSettingsOpen || isMemoryOpen,
+  });
+  const jumpToSheet = (sheetId: string) => {
+    const slip = document.querySelector<HTMLElement>(`.ws2-transcript [data-sheet-id="${CSS.escape(sheetId)}"]`);
+    if (!slip) return;
+    slip.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'auto' : 'smooth' });
+    slip.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
+  };
+  const visionModel = stage2.enabled
+    ? availableModels.find((row) => row.callable && row.id !== activeModelId && stage2.abilitiesOf(row.id).vision) ?? null
+    : null;
+  const composerPreview: ComposerPreview | null = stage2.enabled ? {
+    tray,
+    abilities,
+    modelName: availableModels.find((row) => row.id === activeModelId)?.display_name ?? activeModelId,
+    visionModel: visionModel ? { id: visionModel.id, name: visionModel.display_name } : null,
+    onSwitchModel: changeModel,
+    onRestorePaste: (text) => {
+      setInputText((current) => (current.trim() ? `${current.replace(/\s+$/, '')}\n${text}` : text));
+      composerRef.current?.focus({ preventScroll: true });
+    },
+    dropOff: isSettingsOpen || isMemoryOpen,
+    onVoiceText: (text) => {
+      setInputText((current) => (current.trim() ? `${current.replace(/\s+$/, '')}${text}` : text));
+      composerRef.current?.focus({ preventScroll: true });
+    },
+  } : null;
   replyRunningRef.current = replyRunning;
   queuedTurnsLengthRef.current = queuedTurns.length;
   const handleCancelTurnRef = useRef(handleCancelTurn);
@@ -3009,6 +3165,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
             <>
               {activeConversationNo ? <span className="no">{conversationNo(activeConversationNo)}</span> : null}
               <span className="t">{activeConversation.title}</span>
+              <SheetIndex
+                sheets={conversationSheets}
+                canPin={desk.canPin}
+                onJump={(sheet) => jumpToSheet(sheet.id)}
+                onPin={(sheet) => desk.pin(sheet)}
+              />
             </>
           ) : null}
         </span>
@@ -3211,12 +3373,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
                         onCopy={handleCopyMessage}
                         onTruncateRequest={(target) => { setTruncateError(null); setTruncateTarget(target); }}
                       />
-                      <p
-                        className="ws2-user-text"
-                        {...(contentHasJapaneseKana(msg.content) ? { lang: 'ja' as const } : {})}
-                      >
-                        {msg.content}
-                      </p>
+                      <SentExtras extras={extrasOf(msg)} />
+                      {!onlyAttachments(msg.content, extrasOf(msg)) && (
+                        <p
+                          className="ws2-user-text"
+                          {...(contentHasJapaneseKana(msg.content) ? { lang: 'ja' as const } : {})}
+                        >
+                          {msg.content}
+                        </p>
+                      )}
                       <RecordedMarks messageId={msg.id} changes={msg.memoryRecorded} onOpen={openMemoryFromMark} />
                     </article>
                   ) : (
@@ -3247,6 +3412,18 @@ export const Workstation: React.FC<WorkstationProps> = ({
                         speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === lastAssistantId ? speakingId : null}
                         arriving={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
                       />
+                      {sheetsOf(msg).map((sheet) => (sheet.kind === 'sources' ? (
+                        <SourcesNote key={sheet.id} sheet={sheet} />
+                      ) : (
+                        <SheetSlip
+                          key={sheet.id}
+                          sheet={sheet}
+                          pinned={desk.sheet?.id === sheet.id}
+                          canPin={desk.canPin}
+                          arriving={freshSheets.has(sheet.id)}
+                          onPin={desk.pin}
+                        />
+                      )))}
                       {replayStatus?.messageId === msg.id && (
                         <div className="ws2-replay-bar" data-testid="replay-status-bar" role="status">
                           {replayStatus.phase === 'loading' ? (
@@ -3265,8 +3442,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
                       ) : null}
                       {msg.streaming && isThinking && operationLabel && (
                         <div className="ws2-thinking" aria-busy={activityBusy}>
-                          <ThinkingMark worldline={worldline} />
-                          <span className="ws2-thinking-label" data-testid="activity-operation-label">{operationLabel}</span>
+                          <ActStatus act={actOf(activeTool, isThinking) ?? 'thinking'} worldline={worldline} testId="activity-operation-label" />
                         </div>
                       )}
                       {msg.streaming && isSynthesizing && !isThinking && (
@@ -3308,6 +3484,24 @@ export const Workstation: React.FC<WorkstationProps> = ({
             )}
           </div>
           </SelectionCopyMenu>
+          {/* Back to the latest entry: a pencil arrow in the log's lower right corner, over the faded band, never over a line. */}
+          {showJumpToLatest && (
+            <button
+              type="button"
+              className="ws2-to-latest"
+              data-testid="jump-to-latest"
+              aria-label="跳到最新"
+              onClick={handleJumpToLatest}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  handleJumpToLatest();
+                }
+              }}
+            >
+              回到最新
+            </button>
+          )}
         </div>
 
         {/* One notice line over the composer: whatever stands highest is said, the rest wait their turn. Order: data
@@ -3374,28 +3568,89 @@ export const Workstation: React.FC<WorkstationProps> = ({
             node: <RestoreNotice onOpen={() => openMenu('data')} onDismiss={restoreFailure.dismiss} />,
           },
         ]} />
-        {/* The composer under the log, in its text column: what she is running on over the slot, the slot, and the
-            sheet's own send key in your margin (SG a clock hand, β a Nixie filament; workstation/SendKey.tsx). */}
-        <form className="ws2-composer" onSubmit={handleSend}>
-          <div className="ws2-entry-head">
-            {/* Back to the latest entry, on the head before its leader: it never covers a line of the log. */}
-            {showJumpToLatest && (
-              <button
-                type="button"
-                className="ws2-to-latest"
-                data-testid="jump-to-latest"
-                aria-label="跳到最新"
-                onClick={handleJumpToLatest}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    handleJumpToLatest();
+        {/* The composer: one console under the log (workstation/composer/Composer.tsx, v0.2 C2) — the text, a tray for what
+            goes with it, one bar holding every capability and the model, closed at its right end by the sheet's own send
+            key (SG a clock hand, β a Nixie filament; workstation/SendKey.tsx). */}
+        <Composer
+          worldline={worldline}
+          onSubmit={handleSend}
+          preview={composerPreview}
+          field={(
+            <TextFieldMenu fieldRef={composerRef}>
+            <textarea
+              id="ws2-composer-input"
+              ref={composerRef}
+              rows={2}
+              value={inputText}
+              onChange={(e) => { if (!stopMode) windRef.current += 1; setInputText(e.target.value); hearKeystroke(); }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                  if (e.key === 'Enter' || e.key === 'Escape') e.stopPropagation();
+                  return;
+                }
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  if (!submitBlocked) e.currentTarget.form?.requestSubmit();
+                }
+              }}
+              className="chat-input-field"
+              placeholder="对红莉栖说点什么……"
+              aria-label="输入消息"
+              disabled={typingBlocked}
+            />
+            </TextFieldMenu>
+          )}
+          // In stop mode the key says how to stop without it: Esc.
+          sendKey={(
+            <Tip label={stopMode ? '停止回复（Esc）' : undefined} side="top">
+            <button
+              type="button"
+              className={`ws2-send${stopMode ? ' is-stop' : ''}`}
+              disabled={sendKeyDisabled}
+              aria-label={stopMode ? '停止回复（Esc）' : '发送'}
+              onPointerDown={() => {
+                sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'pointer' };
+              }}
+              onMouseDown={() => {
+                if (sendKeyPressRef.current?.source === 'pointer') return;
+                sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'mouse' };
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  if (e.repeat) {
+                    e.preventDefault();
+                    return;
                   }
-                }}
-              >
-                回到最新
-              </button>
-            )}
+                  sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'key' };
+                }
+              }}
+              onPointerCancel={() => { sendKeyPressRef.current = null; }}
+              onBlur={() => { sendKeyPressRef.current = null; }}
+              onClick={(e) => {
+                const pressedMode = sendKeyPressRef.current?.mode ?? null;
+                sendKeyPressRef.current = null;
+                const currentMode = stopMode ? 'stop' : 'send';
+                if (pressedMode !== null && pressedMode !== currentMode) {
+                  e.preventDefault();
+                  return;
+                }
+                if (currentMode === 'stop') {
+                  handleCancelTurn();
+                } else {
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
+            >
+              <SendKey
+                worldline={worldline}
+                wound={windRef.current}
+                length={[...inputText].length}
+                mode={stopMode ? 'stop' : 'send'}
+              />
+            </button>
+            </Tip>
+          )}
+          model={(compact) => (
             <div className="ws2-model">
               <ProviderControls
                 providers={providers.filter((row) => (
@@ -3413,7 +3668,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
                 providersLoaded={providerListLoaded}
                 onRetryProviders={() => { void loadProviders().catch(() => undefined); }}
                 discoveryStatus={modelsDiscoveryStatus}
-                thinkingValue={reasoningEffort}
+                thinkingValue={thinkingWant && thinkingWant.providerId === activeProviderId && thinkingWant.model === activeModelId
+                  ? thinkingWant.value : reasoningEffort}
                 thinkingConfirmed={Boolean(liveRuntime)}
                 lastEnabledThinking={readStoredThinking(activeProviderId, activeModelId, true)}
                 alert={modelAlert}
@@ -3422,86 +3678,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
                 onThinkingChange={changeThinking}
                 onRefreshModels={() => { void loadProviderModels(activeProviderId, true); }}
                 onConfigureCredential={(providerId) => openConnectionRow(providerId, 'key')}
+                abilitiesOf={stage2.enabled ? stage2.abilitiesOf : undefined}
+                compact={compact}
               />
             </div>
-          </div>
-          <div className="ws2-field">
-          <div className="ws2-slot">
-          <TextFieldMenu fieldRef={composerRef}>
-          <textarea
-            id="ws2-composer-input"
-            ref={composerRef}
-            rows={2}
-            value={inputText}
-            onChange={(e) => { if (!stopMode) windRef.current += 1; setInputText(e.target.value); hearKeystroke(); }}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) {
-                if (e.key === 'Enter' || e.key === 'Escape') e.stopPropagation();
-                return;
-              }
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                if (!submitBlocked) e.currentTarget.form?.requestSubmit();
-              }
-            }}
-            className="chat-input-field"
-            placeholder="对红莉栖说点什么……"
-            aria-label="输入消息"
-            disabled={typingBlocked}
-          />
-          </TextFieldMenu>
-          <i className="ws2-ul" aria-hidden="true" />
-          </div>
-          {/* In stop mode the key says how to stop without it: Esc. */}
-          <Tip label={stopMode ? '停止回复（Esc）' : undefined} side="top">
-          <button
-            type="button"
-            className={`ws2-send${stopMode ? ' is-stop' : ''}`}
-            disabled={sendKeyDisabled}
-            aria-label={stopMode ? '停止回复（Esc）' : '发送'}
-            onPointerDown={() => {
-              sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'pointer' };
-            }}
-            onMouseDown={() => {
-              if (sendKeyPressRef.current?.source === 'pointer') return;
-              sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'mouse' };
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                if (e.repeat) {
-                  e.preventDefault();
-                  return;
-                }
-                sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'key' };
-              }
-            }}
-            onPointerCancel={() => { sendKeyPressRef.current = null; }}
-            onBlur={() => { sendKeyPressRef.current = null; }}
-            onClick={(e) => {
-              const pressedMode = sendKeyPressRef.current?.mode ?? null;
-              sendKeyPressRef.current = null;
-              const currentMode = stopMode ? 'stop' : 'send';
-              if (pressedMode !== null && pressedMode !== currentMode) {
-                e.preventDefault();
-                return;
-              }
-              if (currentMode === 'stop') {
-                handleCancelTurn();
-              } else {
-                e.currentTarget.form?.requestSubmit();
-              }
-            }}
-          >
-            <SendKey
-              worldline={worldline}
-              wound={windRef.current}
-              length={[...inputText].length}
-              mode={stopMode ? 'stop' : 'send'}
-            />
-          </button>
-          </Tip>
-          </div>
-        </form>
+          )}
+        />
       </section>
 
       <section className={`ws2-stage presence-${presence}`} inert={isMemoryOpen || undefined}>
@@ -3631,6 +3813,17 @@ export const Workstation: React.FC<WorkstationProps> = ({
           );
         })()}
       </section>
+
+      {/* [511] A sheet out in its own window (U 12-09: non-modal, floating over the conversation; the stage stays clear). */}
+      {desk.sheet && !isSettingsOpen && !isMemoryOpen && (
+        <SheetDesk
+          sheet={desk.sheet}
+          sheets={conversationSheets}
+          closing={desk.closing}
+          onSelect={desk.select}
+          onClose={() => desk.close()}
+        />
+      )}
 
       <div className="ws2-toasts">
         <PresenceToast
@@ -3931,6 +4124,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
               onSaveKey: handleSaveWebSearchKey,
               onClear: handleClearWebSearchCredential,
             }}
+            pool={stage2.pool ? { pool: stage2.pool, update: stage2.updatePool } : undefined}
           />
         </SystemMenu.Pane>
         <SystemMenu.Pane section="sound">

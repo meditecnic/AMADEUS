@@ -1,0 +1,247 @@
+/*
+ * Drafting sheets (v0.2 direction S3): the slip under her line, the desk over the stage, the index by the title.
+ * SG: dark slate in a hairline frame, the number on a torn scrap of paper, red pencil for what is current.
+ * β: dark metal inside an amber double rule, the number lit amber; its moves run 1.3× (motion tokens).
+ * Reduced motion keeps only the 120ms fades.
+ */
+
+.ws2 {
+  --sheet-edge: var(--ws-line-2);
+  --sheet-ground: rgba(11, 13, 15, .62);
+  --sheet-grid: rgba(222, 224, 228, .035);
+  --sheet-kw: #f3f1ea;
+  --sheet-str: #e58f8a;
+  --sheet-num: #9fd3ec;
+  --sheet-com: var(--ws-ink-3);
+  /* a diagram's boxes and arrows (read by markdown/SheetMarkdown.tsx when it draws) */
+  --sheet-node: #12161a;
+  --sheet-node-edge: #9fd3ec;
+  --sheet-line: #e58f8a;
+}
+.ws2[data-wl='beta'] {
+  --sheet-edge: rgba(233, 150, 80, .42);
+  --sheet-ground: rgba(10, 11, 12, .74);
+  --sheet-grid: rgba(233, 150, 80, .03);
+  --sheet-kw: #ffc58a;
+  --sheet-str: #e9a36c;
+  --sheet-num: #c9a063;
+  --sheet-node: #17120d;
+  --sheet-node-edge: #e98a4f;
+  --sheet-line: #e9a36c;
+}
+
+/* ---------- what a sheet holds ---------- */
+
+.ws2 .ws2-sheet-scroll { overflow-x: auto; overflow-y: hidden; outline: none; }
+.ws2 .ws2-sheet-scroll:focus-visible { outline: 1.5px solid var(--ws-accent); outline-offset: -2px; }
+.ws2 .ws2-code {
+  margin: 0; padding: 10px 0 12px; display: grid; grid-template-columns: var(--ln, 3ch) max-content; column-gap: 14px;
+  font-family: var(--ws-mono); font-size: 12.5px; line-height: 1.62; color: var(--ws-ink-2); tab-size: 4;
+}
+.ws2 .ws2-code code { display: contents; }
+.ws2 .ws2-code .ln { text-align: right; color: var(--ws-ink-3); opacity: .6; user-select: none; font-variant-numeric: tabular-nums; }
+.ws2 .ws2-code .tx { white-space: pre; padding-right: 16px; }
+.ws2 .ws2-code.is-wrap { grid-template-columns: var(--ln, 3ch) minmax(0, 1fr); }
+.ws2 .ws2-code.is-wrap .tx { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ws2 .ws2-sheet-plain { padding: 10px 14px 12px; display: block; }
+
+.ws2 .ws2-sheet-table { border-collapse: collapse; min-width: 100%; font-family: var(--ws-sans); font-size: 12.5px; line-height: 1.5; color: var(--ws-ink-2); }
+.ws2 .ws2-sheet-table :is(th, td) { padding: 6px 14px 6px 0; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--ws-line); }
+.ws2 .ws2-sheet-table thead th { padding-top: 8px; font-weight: 400; font-size: 11px; letter-spacing: .12em; color: var(--ws-ink-3); border-bottom-color: var(--sheet-edge); }
+.ws2 .ws2-sheet-table tbody th { font-weight: 500; color: var(--ws-ink); }
+.ws2 .ws2-sheet-table .is-num { text-align: right; font-family: var(--ws-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ws2 .ws2-sheet-table thead .is-num { font-family: var(--ws-sans); font-size: 11px; }
+.ws2 .ws2-sheet-table :is(th, td):first-child { padding-left: 14px; }
+.ws2 .ws2-sheet-note { margin: 8px 14px 4px; font-size: 11.5px; line-height: 1.6; color: var(--ws-ink-3); }
+
+.ws2 .ws2-sources { margin: 0; padding: 6px 14px 8px; list-style: none; display: grid; gap: 10px; }
+.ws2 .ws2-sources li { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 8px; }
+.ws2 .ws2-sources .n { grid-row: span 3; padding-top: 2px; font-family: var(--ws-mono); font-size: 10px; color: var(--ws-ink-3); }
+.ws2 .ws2-sources a {
+  color: var(--ws-ink); font-size: 13.5px; line-height: 1.5; text-decoration: underline; text-decoration-color: var(--ws-line-2);
+  text-underline-offset: 4px; overflow-wrap: anywhere;
+}
+.ws2 .ws2-sources a:is(:hover, :focus-visible) { text-decoration-color: var(--log-pencil); outline: none; }
+.ws2 .ws2-sources .where { font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .04em; color: var(--ws-ink-3); }
+.ws2 .ws2-sources p { margin: 4px 0 0; font-size: 12.5px; line-height: 1.7; color: var(--ws-ink-2); }
+
+/* ---------- the slip under her line ---------- */
+
+.ws2 .ws2-slip {
+  position: relative; margin: 16px 0 2px; max-width: 620px;
+  box-shadow: inset 0 0 0 1px var(--sheet-edge);
+  background:
+    linear-gradient(var(--sheet-grid) 1px, transparent 1px) 0 0 / 100% 20px,
+    linear-gradient(90deg, var(--sheet-grid) 1px, transparent 1px) 0 0 / 20px 100%,
+    var(--sheet-ground);
+}
+.ws2[data-wl='beta'] .ws2-slip { outline: 1px solid rgba(233, 150, 80, .14); outline-offset: 3px; }
+.ws2 .ws2-slip-head { display: flex; align-items: baseline; gap: 12px; min-width: 0; padding: 0 14px 0 0; }
+/* the number on a torn scrap of paper, pinned at the corner (β: lit amber on the metal) */
+.ws2 .ws2-slip-no {
+  flex: none; align-self: stretch; display: inline-flex; align-items: center; gap: 4px; padding: 5px 14px 5px 10px;
+  font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .16em; color: #24252b; background: #e6e3da;
+  clip-path: polygon(0 0, 100% 0, 96% 18%, 100% 34%, 95% 52%, 100% 70%, 96% 86%, 100% 100%, 0 100%);
+}
+.ws2 .ws2-slip-no b { font-weight: 500; letter-spacing: .22em; color: #8a1f24; }
+.ws2[data-wl='beta'] .ws2-slip-no { color: #ffc58a; background: none; clip-path: none; padding-left: 12px; border-right: 1px solid var(--sheet-edge); text-shadow: 0 0 6px rgba(255, 140, 60, .55); }
+.ws2[data-wl='beta'] .ws2-slip-no b { color: rgba(240, 170, 110, .6); text-shadow: none; }
+.ws2 .ws2-slip-title { flex: 1 1 auto; min-width: 0; margin: 0; padding: 8px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ws-serif-cjk); font-weight: 500; font-size: 13.5px; letter-spacing: .06em; color: var(--ws-ink); }
+.ws2 .ws2-slip-meta { flex: none; font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .06em; color: var(--ws-ink-3); }
+.ws2 .ws2-slip-via { flex: none; font-size: 10.5px; color: var(--ws-ink-3); }
+.ws2 .ws2-slip-body { position: relative; border-top: 1px solid var(--ws-line); }
+.ws2 .ws2-slip.is-code .ws2-slip-body { padding-left: 12px; }
+/* more below: the last line fades into the frame */
+.ws2 .ws2-slip.is-math .ws2-slip-body.is-cut { max-height: 176px; overflow: hidden; }
+/* A height, not a max-height: Streamdown shrinks a diagram to fit the nearest max-height above it, and folded the
+   slip should show the top of the diagram at its own size, not all of it shrunk to a strip. */
+.ws2 .ws2-slip.is-diagram .ws2-slip-body.is-cut { height: 176px; overflow: hidden; }
+.ws2 .ws2-slip-body.is-cut { -webkit-mask: linear-gradient(#000 calc(100% - 34px), transparent); mask: linear-gradient(#000 calc(100% - 34px), transparent); }
+.ws2 .ws2-slip.is-open .ws2-slip-body { max-height: min(62vh, 560px); overflow-y: auto; }
+.ws2 .ws2-slip.is-open .ws2-sheet-scroll { overflow-y: visible; }
+.ws2 .ws2-slip-keys { display: flex; align-items: center; gap: 2px; padding: 0 8px 6px 6px; }
+.ws2 .ws2-slip-keys button {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: 0; border-radius: 0; background: none; cursor: pointer;
+  font-family: var(--ws-sans); font-size: 12px; letter-spacing: .12em; color: var(--ws-ink-2);
+  text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 5px; text-decoration-thickness: 1.5px;
+  transition: color var(--dur-quick) var(--ease-press), text-decoration-color var(--dur-quick) var(--ease-press);
+}
+.ws2 .ws2-slip-keys button:is(:hover, :focus-visible) { color: var(--ws-ink); text-decoration-color: var(--log-pencil); outline: none; }
+.ws2 .ws2-slip-keys button:focus-visible { outline: 1.5px solid var(--ws-accent); outline-offset: 0; }
+.ws2 .ws2-slip-keys .is-pin { margin-left: auto; }
+.ws2 .ws2-slip-keys .is-pin svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.3; }
+/* laid on the desk: the key stays pressed in pencil, and the slip keeps a pencil bar on its left */
+.ws2 .ws2-slip.is-pinned::before { content: ''; position: absolute; left: -7px; top: 6px; bottom: 6px; width: 2px; background: var(--log-pencil); }
+.ws2 .ws2-slip-keys .is-pin[aria-pressed='true'] { color: var(--ws-ink); text-decoration-color: var(--log-pencil); }
+
+/* handed over: a flat paper-white silhouette first, then the sheet itself (references.md §2) */
+.ws2 .ws2-slip.is-arriving { animation: ws2-slip-land var(--dur-panel) var(--ease-enter) backwards; }
+.ws2 .ws2-slip.is-arriving::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; background: #e6e3da;
+  animation: ws2-slip-ink calc(var(--dur-base) * 1.2) var(--ease-exit) calc(var(--dur-instant) * 2) forwards;
+}
+.ws2[data-wl='beta'] .ws2-slip.is-arriving::after { background: rgba(255, 197, 138, .85); }
+@keyframes ws2-slip-land { from { opacity: 0; transform: translateY(6px); } }
+@keyframes ws2-slip-ink { to { opacity: 0; } }
+
+/* ---------- a sheet in its own window, floating over the conversation ---------- */
+
+.ws2 > .ws2-desk {
+  position: absolute; z-index: 7; display: flex; flex-direction: column; min-height: 0; min-width: 0;
+  box-shadow: inset 0 0 0 1px var(--sheet-edge), 0 24px 60px rgba(0, 0, 0, .55), 0 2px 0 rgba(0, 0, 0, .35);
+  background:
+    linear-gradient(var(--sheet-grid) 1px, transparent 1px) 0 0 / 100% 24px,
+    linear-gradient(90deg, var(--sheet-grid) 1px, transparent 1px) 0 0 / 24px 100%,
+    rgba(12, 14, 16, .975);
+  transition: left var(--dur-base) var(--ease-move), top var(--dur-base) var(--ease-move),
+    width var(--dur-base) var(--ease-move), height var(--dur-base) var(--ease-move), max-height var(--dur-base) var(--ease-move);
+}
+.ws2 > .ws2-desk:is(.is-drag, .is-resize) { transition: none; user-select: none; }
+.ws2[data-wl='beta'] > .ws2-desk {
+  outline: 1px solid rgba(233, 150, 80, .18); outline-offset: 4px;
+  background:
+    linear-gradient(var(--sheet-grid) 1px, transparent 1px) 0 0 / 100% 24px,
+    linear-gradient(rgba(9, 10, 11, .9), rgba(9, 10, 11, .95)),
+    url('/assets/sheet/beta-metal.webp') 70% 30% / 1800px auto;
+}
+/* β scans in: an amber line runs down the plate as it lands */
+.ws2[data-wl='beta'] > .ws2-desk.is-scanning::after {
+  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px; pointer-events: none;
+  background: #ffc58a; box-shadow: 0 0 12px rgba(255, 140, 60, .8), 0 0 2px #ffe2b0;
+  animation: ws2-desk-scan .5s var(--ease-enter) forwards;
+}
+@keyframes ws2-desk-scan { from { top: 0; opacity: 1; } 85% { opacity: 1; } to { top: 100%; opacity: 0; } }
+
+/* the head is the handle: grab it to move, double-click it for 放大 / 还原 */
+.ws2 .ws2-desk-head {
+  flex: none; display: grid; grid-template-columns: 10px auto minmax(0, 1fr) auto; grid-template-areas: 'grip no title keys' 'grip no meta keys';
+  align-items: center; column-gap: 14px; padding: 12px 10px 10px 12px; cursor: grab; touch-action: none;
+}
+.ws2 > .ws2-desk.is-drag .ws2-desk-head { cursor: grabbing; }
+.ws2 > .ws2-desk.is-max .ws2-desk-head { cursor: default; }
+.ws2 .ws2-desk-grip {
+  grid-area: grip; align-self: stretch; width: 4px; margin-left: 2px;
+  background: radial-gradient(circle, var(--ws-ink-3) 1px, transparent 1.4px) 0 0 / 4px 5px; opacity: .55;
+}
+.ws2 .ws2-desk-head:hover .ws2-desk-grip { opacity: .9; }
+.ws2 > .ws2-desk.is-max .ws2-desk-grip { visibility: hidden; }
+.ws2 .ws2-desk-no { grid-area: no; font-family: var(--ws-mono); font-size: 11px; letter-spacing: .18em; color: var(--ws-ink-3); white-space: nowrap; }
+.ws2 .ws2-desk-no b { font-weight: 400; }
+.ws2 .ws2-desk-no .ring { position: relative; display: inline-block; margin-left: 4px; font-size: 15px; letter-spacing: .06em; color: var(--ws-ink); }
+.ws2[data-wl='beta'] .ws2-desk-no .ring { color: #ffc58a; text-shadow: 0 0 8px rgba(255, 140, 60, .55); }
+.ws2 .ws2-desk-title { grid-area: title; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ws-serif-cjk); font-weight: 500; font-size: 16px; letter-spacing: .06em; color: var(--ws-ink); outline: none; }
+.ws2 .ws2-desk-title:focus-visible { text-decoration: underline; text-decoration-color: var(--log-pencil); text-underline-offset: 6px; }
+.ws2 .ws2-desk-meta { grid-area: meta; font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .06em; color: var(--ws-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws2 .ws2-desk-keys { grid-area: keys; display: flex; align-items: center; gap: 6px; cursor: default; }
+.ws2 :is(.ws2-desk-copy, .ws2-desk-wrap) {
+  height: 28px; padding: 0 12px; border: 0; border-radius: 0; background: none; cursor: pointer;
+  font-size: 12px; letter-spacing: .14em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2);
+}
+.ws2 :is(.ws2-desk-copy, .ws2-desk-wrap, .ws2-desk-icon):is(:hover, :focus-visible) { color: var(--ws-ink); background: rgba(255, 255, 255, .06); outline: none; }
+/* 换行 pressed: inked, with the pencil under it, as 弹出 is while its sheet is out */
+.ws2 .ws2-desk-wrap[aria-pressed='true'] { color: var(--ws-ink); box-shadow: inset 0 0 0 1px var(--ws-line-2), inset 0 -2px 0 var(--log-pencil); }
+.ws2 .ws2-desk-icon {
+  display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 0; background: none; cursor: pointer; color: var(--ws-ink-2);
+}
+.ws2 .ws2-desk-icon svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.3; }
+.ws2[data-wl='beta'] .ws2-desk-icon:is(:hover, :focus-visible) { color: #ffc58a; }
+
+.ws2 .ws2-desk-body { flex: 1 1 auto; min-height: 0; overflow: auto; margin: 0 10px; border-top: 1px solid var(--ws-line); }
+.ws2 .ws2-desk-body .ws2-sheet-scroll { overflow: visible; }
+.ws2 .ws2-desk.is-code .ws2-desk-body { padding-left: 8px; }
+.ws2 .ws2-desk .ws2-code { font-size: 13px; }
+.ws2 .ws2-desk .ws2-sheet-table { font-size: 13px; }
+.ws2 .ws2-desk-body .ws2-sheet-note { margin-bottom: 10px; }
+.ws2 .ws2-desk-pages { flex: none; display: flex; align-items: center; gap: 2px; padding: 6px 14px 8px; border-top: 1px solid var(--ws-line); }
+.ws2 .ws2-desk-pages::before { content: 'SHEETS'; margin-right: 10px; font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .24em; color: var(--ws-ink-3); }
+.ws2 .ws2-desk-pages button {
+  position: relative; min-width: 30px; height: 24px; padding: 0 6px; border: 0; border-radius: 0; background: none; cursor: pointer;
+  font-family: var(--ws-mono); font-size: 11.5px; color: var(--ws-ink-3);
+}
+.ws2 .ws2-desk-pages button:is(:hover, :focus-visible) { color: var(--ws-ink); background: rgba(255, 255, 255, .06); outline: none; }
+.ws2 .ws2-desk-pages button[aria-current='page'] { color: var(--ws-ink); box-shadow: inset 0 -1.5px 0 var(--log-pencil); }
+
+/* the corner to resize from: two short rules, like a drawing's trim mark */
+.ws2 .ws2-desk-resize {
+  position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: nwse-resize; touch-action: none;
+  background:
+    linear-gradient(135deg, transparent 55%, var(--ws-ink-3) 55%, var(--ws-ink-3) 62%, transparent 62%),
+    linear-gradient(135deg, transparent 75%, var(--ws-ink-3) 75%, var(--ws-ink-3) 82%, transparent 82%);
+  opacity: .6;
+}
+.ws2 .ws2-desk-resize:hover, .ws2 > .ws2-desk.is-resize .ws2-desk-resize { opacity: 1; }
+.ws2[data-wl='beta'] .ws2-desk-resize { filter: sepia(1) saturate(3) hue-rotate(-12deg); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ws2 > .ws2-desk { transition: none; }
+  .ws2[data-wl='beta'] > .ws2-desk.is-scanning::after { display: none; }
+}
+
+/* ---------- the index by the title ---------- */
+
+.ws2 .ws2-sheet-index {
+  flex: none; display: inline-flex; align-items: baseline; gap: 5px; height: 24px; margin-left: 12px; padding: 0 7px; border: 0; border-radius: 0; background: none; cursor: pointer;
+  font-family: var(--ws-sans); font-size: 11.5px; letter-spacing: .14em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line);
+}
+.ws2 .ws2-sheet-index .n { font-family: var(--ws-mono); font-size: 11px; color: var(--ws-ink); }
+.ws2 .ws2-sheet-index .caret { font-size: 8px; color: var(--ws-ink-3); }
+.ws2 .ws2-sheet-index:is(:hover, :focus-visible, [data-state='open']) { color: var(--ws-ink); background: rgba(255, 255, 255, .05); outline: none; }
+.ws2[data-wl='beta'] .ws2-sheet-index { box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .32); }
+.ws2 .ws2-sheet-index-menu { min-width: 300px; max-width: 380px; }
+.ws2 .ws2-sheet-index-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.ws2 .ws2-sheet-index-row .is-jump { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'no t' 'no m'; column-gap: 10px; height: auto; padding-top: 6px; padding-bottom: 6px; }
+.ws2 .ws2-sheet-index-row .is-jump .no { grid-area: no; font-family: var(--ws-mono); font-size: 11px; color: var(--ws-ink-3); }
+.ws2 .ws2-sheet-index-row .is-jump .t { grid-area: t; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.ws2 .ws2-sheet-index-row .is-jump small { grid-area: m; font-family: var(--ws-mono); font-size: 10px; color: var(--ws-ink-3); }
+.ws2 .ws2-sheet-index-row .is-pin { padding-left: 14px; padding-right: 14px; font-size: 12px; letter-spacing: .12em; color: var(--ws-ink-2); }
+.ws2 .ws2-sheet-index-row .is-pin::before { display: none; }
+
+
+/* ---------- narrow window: no sheet window; slips open in place ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .ws2 .ws2-slip.is-arriving { animation: ws2-sheet-fade var(--dur-reduced-fade) ease-out backwards; }
+  .ws2 .ws2-slip.is-arriving::after { display: none; }
+  .ws2 .ws2-slip-keys button { transition: none; }
+}
+@keyframes ws2-sheet-fade { from { opacity: 0; } }

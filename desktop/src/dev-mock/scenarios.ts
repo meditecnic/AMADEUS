@@ -31,6 +31,8 @@ import updateAvailable from './scenarios/update-available.json';
 import updateBroken from './scenarios/update-broken.json';
 import loginPasscodeUnreadable from './scenarios/login-passcode-unreadable.json';
 import rollback from './scenarios/rollback.json';
+import drafting from './scenarios/drafting.json';
+import { draftingModels } from './drafting-fixture';
 
 export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' | 'authError' | 'conversations' | 'memory'> & {
   conversations: Array<typeof streaming.conversations[number] & { model_id?: string }>;
@@ -56,6 +58,8 @@ export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' 
   data?: DataSeed;
   /** What /__mock/update offers: a newer version, and where the check or the download fails. */
   update?: { version?: string; date?: string; notes?: string; fail?: string; size?: number };
+  /** [511] The v0.2 prototype's side channel answers (/__mock/stage2/*, dev-mock/stage2.ts): sheets, attachments, web. */
+  stage2?: boolean;
 };
 type Override = Omit<Partial<Scenario>, 'login' | 'shift'> & {
   extends?: string;
@@ -66,7 +70,7 @@ type Override = Omit<Partial<Scenario>, 'login' | 'shift'> & {
 export const scenarios: Record<string, Scenario> = Object.fromEntries(
   [streaming, loginSuccess, loginFailure, sessionList, memory, memoryNew, memoryLarge, memoryHuge, memoryMid, memoryLoading, memoryUnavailable,
     memoryError, empty, error, offline, shiftFailure, shiftSlow, workstationLong, readyDelay, transportClose, slice, loginPasscode,
-    dataCorrupt, dataRestoreFailed, updateAvailable, updateBroken, loginPasscodeUnreadable, rollback]
+    dataCorrupt, dataRestoreFailed, updateAvailable, updateBroken, loginPasscodeUnreadable, rollback, drafting]
     .map((override: Override) => [override.name!, {
       ...streaming, ...override,
       login: { ...streaming.login, ...override.login },
@@ -74,6 +78,7 @@ export const scenarios: Record<string, Scenario> = Object.fromEntries(
       models: [model],
       transport: { readyDelayMs: 0, closeAfterReadyMs: null, ...override.transport },
       ...(override.name === 'workstation-long' ? workstationFixture : {}),
+      ...(override.name === 'drafting' ? { models: draftingModels } : {}),
     }]),
 );
 

@@ -135,6 +135,25 @@ export function devMockPlugin(): Plugin {
           }));
           return;
         }
+        // [511] The v0.2 prototype's side channel (dev-mock/stage2.ts): sheets, attachments and the web switch have no
+        // protocol yet, so they never ride on /api or /ws/chat. Same-origin JSON only; `vite` serves it, a build never does.
+        if (url.pathname.startsWith('/__mock/stage2/')) {
+          const cookies = request.headers.cookie || '';
+          let body: unknown = {};
+          try {
+            if (request.method === 'POST') body = (await readPayload(request, false)).body;
+          } catch {
+            response.statusCode = 400;
+            response.end(JSON.stringify({ detail: { code: 'invalid_mock_request' } }));
+            return;
+          }
+          const reply = runtime.stage2(url, request.method || 'GET', body, readCookie(cookies, 'amadeus_mock_client') || 'default', cookies);
+          response.setHeader('Content-Type', 'application/json; charset=utf-8');
+          response.setHeader('Cache-Control', 'no-store');
+          response.statusCode = reply.status;
+          response.end(JSON.stringify(reply.body));
+          return;
+        }
         if (!url.pathname.startsWith('/api/') && !url.pathname.startsWith('/health')) return next();
         // Opt-in local asset pack for looking at the "pack installed" stage (same variable as the backend). The pack is
         // read from the developer's own data directory and never bundled; unset, the pack stays absent as before.

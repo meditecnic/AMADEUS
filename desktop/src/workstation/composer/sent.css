@@ -1,0 +1,134 @@
+/* [511] What went with your line: pictures as pictures, files as slips, and a light table to see one whole. */
+
+@property --bl { syntax: '<length>'; inherits: false; initial-value: 9px; }
+
+.ws2 .ws2-sent {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-end; gap: 10px;
+  margin: 4px 0 10px; padding: 0; list-style: none;
+}
+
+/* ---------- a picture: a print on the bench (SG), a framed capture (β) ---------- */
+
+.ws2 .ws2-shot { --shot: 104px; position: relative; display: block; }
+.ws2 .ws2-sent.is-single .ws2-shot { --shot: 196px; }
+.ws2 .ws2-shot > button {
+  position: relative; display: block; padding: 4px; border: 0; border-radius: 0; cursor: zoom-in;
+  background: color-mix(in srgb, var(--ws-ink) 9%, var(--ws-bg));
+  box-shadow: inset 0 0 0 1px var(--ws-line-2), 0 10px 22px -14px rgba(0, 0, 0, .85);
+  transition: transform 220ms var(--ease-sg), box-shadow 220ms var(--ease-sg);
+}
+.ws2 .ws2-shot img {
+  display: block; width: var(--shot); height: var(--shot); object-fit: cover; background: var(--ws-line);
+  animation: ws2-shot-develop 760ms var(--ease-sg) both;
+}
+.ws2 .ws2-sent.is-single .ws2-shot img {
+  width: auto; height: auto; min-width: 84px; min-height: 84px; max-width: min(280px, 100%); max-height: var(--shot); object-fit: contain;
+}
+.ws2 .ws2-shot > button:focus-visible { outline: 1px solid var(--ws-accent); outline-offset: 3px; }
+
+/* SG: a strip of tape holds the print; it tilts a hair when you reach for it. */
+.ws2:not([data-wl='beta']) .ws2-shot > button::before {
+  content: ''; position: absolute; top: -7px; left: 50%; width: 38px; height: 13px; z-index: 1; pointer-events: none;
+  transform: translateX(-50%) rotate(-4deg);
+  background: color-mix(in srgb, var(--ws-ink) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ws-ink) 12%, transparent);
+  -webkit-mask: linear-gradient(90deg, transparent 0 2px, #000 2px calc(100% - 2px), transparent calc(100% - 2px));
+          mask: linear-gradient(90deg, transparent 0 2px, #000 2px calc(100% - 2px), transparent calc(100% - 2px));
+}
+.ws2:not([data-wl='beta']) .ws2-shot:nth-child(even) > button { transform: rotate(.7deg); }
+.ws2:not([data-wl='beta']) .ws2-shot:nth-child(odd):not(:only-child) > button { transform: rotate(-.6deg); }
+.ws2:not([data-wl='beta']) .ws2-shot > button:hover { transform: translateY(-2px) rotate(-1.1deg); box-shadow: inset 0 0 0 1px var(--ws-ink-3), 0 16px 26px -14px rgba(0, 0, 0, .9); }
+
+/* β: amber corner brackets, as on a capture; they close in on hover. */
+.ws2[data-wl='beta'] .ws2-shot > button {
+  --br: rgba(233, 150, 80, .7); --bl: 9px;
+  background:
+    linear-gradient(var(--br), var(--br)) 0 0 / var(--bl) 1px no-repeat,
+    linear-gradient(var(--br), var(--br)) 0 0 / 1px var(--bl) no-repeat,
+    linear-gradient(var(--br), var(--br)) 100% 0 / var(--bl) 1px no-repeat,
+    linear-gradient(var(--br), var(--br)) 100% 0 / 1px var(--bl) no-repeat,
+    linear-gradient(var(--br), var(--br)) 0 100% / var(--bl) 1px no-repeat,
+    linear-gradient(var(--br), var(--br)) 0 100% / 1px var(--bl) no-repeat,
+    linear-gradient(var(--br), var(--br)) 100% 100% / var(--bl) 1px no-repeat,
+    linear-gradient(var(--br), var(--br)) 100% 100% / 1px var(--bl) no-repeat,
+    rgba(233, 150, 80, .05);
+  box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .16), 0 10px 22px -14px rgba(0, 0, 0, .85);
+  transition: --bl 220ms var(--ease-sg), box-shadow 220ms var(--ease-sg);
+}
+.ws2[data-wl='beta'] .ws2-shot > button:hover { --br: rgba(255, 184, 108, .95); --bl: 14px; box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .3), 0 0 18px -6px rgba(233, 150, 80, .45); }
+.ws2[data-wl='beta'] .ws2-shot img { animation-name: ws2-shot-scan; }
+
+@keyframes ws2-shot-develop {
+  from { opacity: 0; filter: blur(7px) brightness(1.9) contrast(.55) saturate(0); }
+  45% { opacity: 1; }
+}
+@keyframes ws2-shot-scan {
+  from { clip-path: inset(0 0 100% 0); filter: brightness(1.6) sepia(.6); }
+  70% { clip-path: inset(0 0 0 0); }
+}
+
+/* Opened again later: the bytes stayed in the window they were sent from, so the print is blank. */
+.ws2 .ws2-shot-blank {
+  display: grid; align-items: end; width: var(--shot); height: calc(var(--shot) * .72); padding: 7px 9px; overflow: hidden;
+  font-family: var(--ws-mono); font-size: 10px; letter-spacing: .04em; color: var(--ws-ink-3);
+  box-shadow: inset 0 0 0 1px var(--ws-line-2);
+  background: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--ws-ink) 6%, transparent) 7px 8px);
+}
+.ws2 .ws2-shot-blank > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ws2[data-wl='beta'] .ws2-shot-blank { box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .28); }
+
+/* ---------- a file or a long paste: a slip ---------- */
+
+.ws2 .ws2-sent-slip {
+  display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 10px 0 4px; font-size: 12px; color: var(--ws-ink-2);
+  box-shadow: inset 0 0 0 1px var(--ws-line-2);
+}
+.ws2 .ws2-sent-slip .k {
+  display: grid; place-items: center; min-width: 30px; height: 18px; padding: 0 4px;
+  font-family: var(--ws-mono); font-size: 9px; letter-spacing: .08em; color: var(--ws-ink);
+  background: color-mix(in srgb, var(--ws-ink) 10%, transparent);
+}
+.ws2[data-wl='beta'] .ws2-sent-slip { box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .32); }
+.ws2[data-wl='beta'] .ws2-sent-slip .k { color: rgb(255, 184, 108); background: rgba(233, 150, 80, .12); }
+
+/* ---------- the light table ---------- */
+
+.ws2 .ws2-lighttable {
+  position: fixed; inset: 0; z-index: 88; display: grid; place-items: center; padding: 56px 48px 40px; cursor: zoom-out;
+  background: color-mix(in srgb, var(--ws-bg) 80%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(.7); backdrop-filter: blur(12px) saturate(.7);
+  animation: ws2-lt-in 200ms var(--ease-sg) both;
+}
+.ws2 .ws2-lighttable figure { display: grid; gap: 10px; margin: 0; cursor: default; animation: ws2-lt-lift 320ms var(--ease-sg) both; }
+.ws2 .ws2-lighttable img {
+  display: block; min-width: 160px; min-height: 160px; max-width: min(86vw, 1400px); max-height: calc(100vh - 150px); object-fit: contain;
+  background: var(--ws-line);
+  box-shadow: 0 0 0 1px var(--ws-line-2), 0 40px 90px -40px rgba(0, 0, 0, .95);
+}
+.ws2 .ws2-lighttable figcaption {
+  display: flex; justify-content: space-between; gap: 24px;
+  font-family: var(--ws-mono); font-size: 11px; letter-spacing: .06em; color: var(--ws-ink-3);
+}
+.ws2 .ws2-lighttable figcaption span:first-child { color: var(--ws-ink-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ws2 .ws2-lighttable-close {
+  position: absolute; top: 18px; right: 20px; display: grid; place-items: center; width: 36px; height: 36px;
+  padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--ws-ink-2); cursor: pointer;
+  box-shadow: inset 0 0 0 1px var(--ws-line-2); transition: color 160ms, box-shadow 160ms;
+}
+.ws2 .ws2-lighttable-close:hover, .ws2 .ws2-lighttable-close:focus-visible { color: var(--ws-ink); box-shadow: inset 0 0 0 1px var(--ws-ink-3); outline: none; }
+.ws2 .ws2-lighttable-close svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+.ws2[data-wl='beta'] .ws2-lighttable img { box-shadow: 0 0 0 1px rgba(233, 150, 80, .4), 0 0 60px -20px rgba(233, 150, 80, .35), 0 40px 90px -40px rgba(0, 0, 0, .95); }
+.ws2[data-wl='beta'] .ws2-lighttable figcaption span:first-child { color: rgb(255, 184, 108); }
+
+@keyframes ws2-lt-in { from { opacity: 0; } }
+@keyframes ws2-lt-lift { from { opacity: 0; transform: translateY(10px) scale(.97); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ws2 .ws2-shot img { animation: ws2-lt-in var(--dur-reduced-fade, 120ms) ease-out both; }
+  .ws2 .ws2-shot > button, .ws2[data-wl='beta'] .ws2-shot > button { transition: none; }
+  .ws2:not([data-wl='beta']) .ws2-shot > button:hover { transform: none; }
+  .ws2 .ws2-lighttable, .ws2 .ws2-lighttable figure { animation: ws2-lt-in var(--dur-reduced-fade, 120ms) ease-out both; }
+}
+
+/* Your words under a picture keep to the right edge, as a line of yours does; a long one still reads left to right. */
+.ws2 .ws2-line-user .ws2-sent + .ws2-user-text { width: fit-content; margin-left: auto; }

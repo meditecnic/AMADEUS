@@ -5,6 +5,8 @@ import { fixedTime, model, searchSettings } from './fixtures';
 import { createMemoryStore, handleMemory } from './memory';
 import { createProviderStore, handleProviders, modelsFor } from './providers';
 import { scenarios, selectScenario, type Scenario } from './scenarios';
+import { createStage2Store, type Script } from './stage2';
+import { draftingGemini, draftingSeed } from './drafting-fixture';
 
 export type Frame = Record<string, unknown>;
 const RECORDED_DELAY_MS = 1500;
@@ -23,6 +25,8 @@ type MockTurn = {
   generation?: number;
   hidden?: boolean;
   reported?: boolean;
+  /** [511] drafting: her reply, picked when the line arrived (dev-mock/stage2.ts). */
+  script?: Script;
 };
 const ok = (body: unknown, status = 200): Reply => ({ status, body });
 const fail = (status: number, code: string): Reply => ok({ detail: { code } }, status);
@@ -80,9 +84,16 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     busyConversations: Set<string>;
     replayCache: Map<string, 'original' | 'synthesized'>;
     nextMessageId: number;
+    stage2: ReturnType<typeof createStage2Store>;
   }>();
   let counter = 0;
 
+  const searchReady = () => {
+    const ready = structuredClone(searchSettings);
+    ready.providers.tavily.configured = true;
+    ready.configured = true;
+    return ready;
+  };
   function state(name: string, client: string) {
     const key = JSON.stringify([client, name]);
     let current = clients.get(key);
@@ -91,14 +102,16 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         memory: createMemoryStore(scenarios[name].memory),
         conversations: new Map(),
         selectedConversations: new Map(),
-        search: structuredClone(searchSettings),
-        providers: createProviderStore(),
+        // The drafting scenario starts with a search service set up, so she can decide to look things up.
+        search: scenarios[name].stage2 ? searchReady() : structuredClone(searchSettings),
+        providers: createProviderStore(scenarios[name].stage2 ? { gemini: draftingGemini } : undefined),
         assetPack: createAssetPackStore(options.assetPackMovable ?? true),
         // [210] the passcode lives with the client, so setting one on the system page holds at the next login
         data: createDataStore(scenarios[name].data, scenarios[name].login.passcodeSet ? scenarios[name].login.password : null),
         busyConversations: new Set(),
         replayCache: new Map(),
         nextMessageId: 100,
+        stage2: createStage2Store(scenarios[name].stage2 ? draftingSeed : {}),
       };
       clients.set(key, current);
     }
@@ -483,7 +496,23 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       let elapsed = scenario.slowReplyTrigger && turn.content.includes(scenario.slowReplyTrigger) ? scenario.slowReplyMs ?? 0 : 0;
       const pause = scenario.pauseAfterFirstTrigger && turn.content.includes(scenario.pauseAfterFirstTrigger)
         ? scenario.pauseAfterFirstMs ?? 0 : 0;
-      scenario.dialogue.sentences.forEach((sentence, segmentId) => {
+      const sentences = turn.script?.sentences ?? scenario.dialogue.sentences;
+      // What she does before her first line is said with the contract's own status frame (its `tool` is a free
+      // string), one act after another, then cleared: a lookup searches, reads and weighs; a sheet is drafted.
+      const acts = turn.script?.acts ?? (turn.script?.searchMs ? [{ tool: 'web_search', ms: turn.script.searchMs }] : []);
+      acts.forEach((act, i) => {
+        const say = () => {
+          if (running() && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking', ...(act.tool ? { tool: act.tool } : {}) });
+        };
+        if (i === 0 && elapsed === 0) say(); else schedule(elapsed, say);
+        elapsed += act.ms;
+      });
+      if (acts.length) {
+        schedule(elapsed, () => {
+          if (running() && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking' });
+        });
+      }
+      sentences.forEach((sentence, segmentId) => {
         elapsed += sentence.delayMs + (segmentId === 1 ? pause : 0);
         schedule(elapsed, () => {
           if (!running()) return;
@@ -505,8 +534,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         } else {
           if (memory.referenced) emit({ type: 'memory.referenced', ...scope(turn), items: memory.referenced });
           clientState.replayCache.set(`${turn.conversation.id}:${assistant.id}`, 'original');
-          emit({ type: 'turn.completed', ...scope(turn), segment_count: scenario.dialogue.sentences.length });
+          emit({ type: 'turn.completed', ...scope(turn), segment_count: sentences.length });
         }
+        if (turn.script) clientState.stage2.settle(turn.conversation.id, turn.id, true);
         remove(turn);
         if (memory.recorded) {
           schedule(RECORDED_DELAY_MS, () => {
@@ -535,6 +565,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           || (typeof frame.provider_id === 'string' && frame.provider_id.trim() ? frame.provider_id.trim() : 'deepseek');
         selectedModel = existingConv?.model_id
           || (typeof frame.model === 'string' && frame.model.trim() ? frame.model.trim() : model.id);
+        // [511] The drafting scenario's mock connection only knows its own three models: a placeholder the page
+        // starts with (a real DeepSeek knows it) would leave the composer without the model's thinking steps.
+        if (scenario.stage2 && selectedProviderId === 'deepseek' && scenario.models
+          && !scenario.models.some((row) => row.id === selectedModel)) selectedModel = model.id;
         selectedReasoningEffort = normalizeReasoningEffort(
           selectedProviderId,
           selectedModel,
@@ -766,6 +800,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         turn.conversation.last_active_at = new Date().toISOString();
         emit({ type: 'turn.cancelled', ...scope(turn) });
         emit({ type: 'turn.history_saved', ...scope(turn) });
+        if (turn.script) state(name, client).stage2.settle(turn.conversation.id, turn.id, false);
         remove(turn);
       } else if (frame.type === 'turn.withdraw') {
         for (const lane of lanes.values()) {
@@ -789,7 +824,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         const lane = lanes.get(worldline) ?? [];
         lanes.set(worldline, lane);
         const queued = lane.length > 0;
-        const turn = { id: `mock-turn-${++counter}`, worldline, conversation, content: frame.content.trim(), queued };
+        const turn: MockTurn = { id: `mock-turn-${++counter}`, worldline, conversation, content: frame.content.trim(), queued };
+        if (scenario.stage2) turn.script = state(name, client).stage2.begin(conversation.id, turn.id, turn.content);
         lane.push(turn);
         if (queued) {
           emit({ type: 'turn.accepted', task_id: turn.id, conversation_id: conversation.id, worldline, queued });
@@ -803,5 +839,11 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     return { receive, close };
   }
 
-  return { rest, connect, dispose() { clients.clear(); } };
+  /** [511] The prototype's side channel (dev-mock/stage2.ts): never /api, never a contract frame. */
+  function stage2(url: URL, method: string, body: unknown, client = 'default', cookies = ''): Reply {
+    const name = selectScenario(url, cookies);
+    return state(name, client).stage2.handle(url, method, body, Boolean(scenarios[name].stage2));
+  }
+
+  return { rest, stage2, connect, dispose() { clients.clear(); } };
 }

@@ -1,0 +1,223 @@
+/*
+ * The composer console (Composer.tsx, v0.2 direction C2). After log.css, whose textarea and send key it reuses.
+ *
+ * The console starts on the log's ledger rule (--log-names), so the double rule her lines hang from runs on into its
+ * left edge; its text still starts where her text does. SG: a hairline drafting frame on the slate, one corner cut,
+ * registration ticks at the others; focus sweeps a cold white line under the text. β: an amber double-ruled box on dark
+ * metal with four short circuit feet; focus warms it. One 32px bar along the foot carries every capability, and the
+ * send / stop key closes it at the right, inside the box.
+ */
+
+.ws2 .ws2-composer.ws2-c2 {
+  --c2-edge: var(--ws-line-2);
+  --c2-text-in: calc(var(--log-gutter) - var(--log-names) + 14px);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto 32px;
+  grid-template-areas: 'tray tray' 'field field' 'bar send';
+  padding: 0 0 0 var(--log-names);
+}
+
+/* ---------- the console's frame ---------- */
+
+.ws2 .ws2-c2 .ws2-console { grid-area: 1 / 1 / 4 / 3; position: relative; pointer-events: none; }
+.ws2 .ws2-c2 .ws2-console::before {
+  content: ''; position: absolute; inset: 0;
+  box-shadow: inset 0 0 0 1px var(--c2-edge);
+  clip-path: polygon(11px 0, 100% 0, 100% 100%, 0 100%, 0 11px);
+  background:
+    linear-gradient(135deg, transparent 47%, var(--c2-edge) 47% 54%, transparent 54%) 0 0 / 12px 12px no-repeat,
+    linear-gradient(to top, rgba(241, 240, 235, .04), rgba(241, 240, 235, .012) 70%);
+  transition: box-shadow var(--dur-base) var(--ease-enter), background-color var(--dur-base) var(--ease-enter);
+}
+/* SG: registration ticks just outside three corners, as on a drawing's border */
+.ws2 .ws2-c2 .ws2-console .c { position: absolute; width: 7px; height: 7px; border: 0 solid var(--ws-ink-3); opacity: .7; }
+.ws2 .ws2-c2 .ws2-console .c.tl { display: none; }
+.ws2 .ws2-c2 .ws2-console .c.tr { top: -4px; right: -4px; border-width: 1px 1px 0 0; }
+.ws2 .ws2-c2 .ws2-console .c.bl { bottom: -4px; left: -4px; border-width: 0 0 1px 1px; }
+.ws2 .ws2-c2 .ws2-console .c.br { bottom: -4px; right: -4px; border-width: 0 1px 1px 0; }
+.ws2 .ws2-c2:focus-within { --c2-edge: rgba(236, 235, 231, .34); }
+
+/* β: an amber double-ruled terminal box on dark metal, four circuit feet off its corners */
+.ws2[data-wl='beta'] .ws2-c2 { --c2-edge: rgba(233, 150, 80, .42); }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-console::before {
+  clip-path: none;
+  box-shadow: inset 0 0 0 1px var(--c2-edge), 0 0 0 3px rgba(8, 10, 11, .55), 0 0 0 4px rgba(233, 150, 80, .16);
+  background:
+    linear-gradient(rgba(9, 11, 12, .7), rgba(9, 11, 12, .78)),
+    url('/assets/sheet/beta-metal.webp') 30% 62% / 1800px auto;
+}
+.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c { display: block; width: 12px; height: 1px; border: 0; background: rgba(233, 150, 80, .5); opacity: 1; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c::after {
+  content: ''; position: absolute; top: -3px; width: 5px; height: 5px; border-radius: 50%; border: 1px solid rgba(233, 150, 80, .6); background: var(--ws-bg);
+}
+.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.tl { top: 9px; left: -16px; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.tl::after { left: -6px; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.bl { top: auto; bottom: 9px; left: -16px; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.bl::after { left: -6px; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.tr { top: 9px; right: -16px; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.tr::after { right: -6px; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.br { top: auto; bottom: 9px; right: -16px; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.br::after { right: -6px; }
+.ws2[data-wl='beta'] .ws2-c2:focus-within { --c2-edge: rgba(255, 178, 112, .7); }
+.ws2[data-wl='beta'] .ws2-c2:focus-within .ws2-console::before {
+  box-shadow: inset 0 0 0 1px var(--c2-edge), 0 0 0 3px rgba(8, 10, 11, .55), 0 0 0 4px rgba(233, 150, 80, .26), 0 0 22px rgba(233, 138, 79, .16);
+}
+
+/* ---------- the text ---------- */
+
+.ws2 .ws2-c2 .ws2-field-box { grid-area: field; position: relative; min-width: 0; }
+.ws2 .ws2-c2 textarea.chat-input-field { padding-left: var(--c2-text-in); padding-right: 14px; }
+/* the cold white sweep under the text while you write (β: amber) */
+.ws2 .ws2-c2 .ws2-ul { left: 12px; right: 12px; bottom: 0; }
+.ws2 .ws2-c2 .ws2-field-box:focus-within .ws2-ul { transform: none; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-ul { background: #ffc58a; box-shadow: 0 0 8px rgba(255, 154, 74, .45); }
+
+/* Send / stop: the sheet's own key, inside the console at the bar's right end, where the hand already is. */
+.ws2 .ws2-c2 .ws2-send-box { grid-area: send; display: grid; place-items: center; padding: 0 7px 0 3px; }
+.ws2 .ws2-c2 .ws2-send { width: 34px; height: 34px; margin: 0; justify-self: center; align-self: center; }
+
+/* ---------- the bar ---------- */
+
+.ws2 .ws2-c2 .ws2-bar {
+  grid-area: bar; position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; height: 32px; padding: 0 4px 0 6px;
+}
+.ws2 .ws2-c2 .ws2-bar::before {
+  content: ''; position: absolute; top: 0; left: 8px; right: 8px; height: 1px;
+  background: repeating-linear-gradient(90deg, var(--ws-line-2) 0 1px, transparent 1px 3px); opacity: .8;
+}
+.ws2[data-wl='beta'] .ws2-c2 .ws2-bar::before { background: repeating-linear-gradient(90deg, rgba(233, 150, 80, .3) 0 1px, transparent 1px 3px); }
+.ws2 .ws2-c2 .ws2-bar-leader { flex: 1 1 8px; min-width: 6px; }
+
+.ws2 .ws2-c2 .ws2-bar-key {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: none;
+  height: 24px; min-width: 24px; padding: 0 5px; border: 0; border-radius: 0; background: none; box-shadow: none; cursor: pointer;
+  font-family: var(--ws-sans); font-size: 11.5px; letter-spacing: .12em; color: var(--ws-ink-2);
+  transition: color var(--dur-quick) var(--ease-press), background-color var(--dur-quick) var(--ease-press);
+}
+.ws2 .ws2-c2 .ws2-bar-key:is(:hover, :focus-visible):not([aria-disabled='true']) { color: var(--ws-ink); background-color: rgba(255, 255, 255, .055); }
+.ws2 .ws2-c2 .ws2-bar-key:focus-visible { outline: 1.5px solid var(--ws-accent); outline-offset: 1px; }
+.ws2 .ws2-c2 .ws2-bar-key svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.2; }
+
+/* ＋: a cut-corner key, the plates' own edge */
+.ws2 .ws2-c2 .ws2-attach { width: 24px; padding: 0; box-shadow: inset 0 0 0 1px var(--ws-line-2); clip-path: polygon(5px 0, 100% 0, 100% 100%, 0 100%, 0 5px); }
+.ws2 .ws2-c2 .ws2-attach svg { width: 13px; height: 13px; stroke-width: 1.3; }
+.ws2 .ws2-c2 .ws2-attach[data-state='open'] { color: var(--ws-ink); background-color: rgba(255, 255, 255, .08); }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-attach { box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .45); color: var(--ws-accent); }
+
+/* the voice slot: a hole cut for Stage 2, engraved and dark, never lit */
+.ws2 .ws2-c2 .ws2-voice { width: 24px; padding: 0; cursor: default; color: var(--ws-ink-3); }
+.ws2 .ws2-c2 .ws2-voice svg { width: 18px; height: 18px; }
+.ws2 .ws2-c2 .ws2-voice .hole { stroke-dasharray: 1.6 2.2; opacity: .55; }
+.ws2 .ws2-c2 .ws2-voice .mic { opacity: .45; }
+.ws2 .ws2-c2 .ws2-voice:focus-visible .hole { opacity: .9; }
+
+/* what a model can do, engraved on its row in the model deck */
+.ws2 .ws2-ability { width: 12px; height: 12px; fill: none; stroke: var(--ws-ink-3); stroke-width: 1; opacity: .35; }
+.ws2 .ws2-ability.is-on { stroke: var(--ws-ink-2); opacity: 1; }
+.ws2[data-wl='beta'] .ws2-ability.is-on { stroke: var(--ws-accent); }
+
+/* the thinking level and the model, right-anchored; the model slot is narrower here than on the old head */
+.ws2 .ws2-c2 .ws2-bar-model { flex: 0 1 auto; min-width: 0; display: flex; }
+.ws2 .ws2-c2 .ws2-bar-model > .ws2-model { min-width: 0; }
+/* In the capsule the model hugs its name: the bar's own leader takes the slack, so a model without thinking leaves no
+ * empty, dotted room inside the frame (U 12-09). */
+.ws2 .ws2-c2 .ws2-model-slot { width: auto; max-width: clamp(128px, 30cqi, 220px); }
+.ws2 .ws2-c2 .ws2-model-slot::before { display: none; }
+.ws2 .ws2-c2 .ws2-model :is(.ws2-picker-trigger, .salieri-select-trigger) { height: 24px; }
+.ws2 .ws2-c2 .ws2-model .ws2-picker-pop { bottom: calc(100% + 12px); right: -4px; }
+
+/* ---------- the tray ---------- */
+
+.ws2 .ws2-c2 .ws2-tray { grid-area: tray; position: relative; min-width: 0; padding: 10px 10px 2px var(--c2-text-in); }
+.ws2 .ws2-c2 .ws2-tray-list { display: flex; gap: 6px; margin: 0; padding: 0 0 4px; list-style: none; overflow-x: auto; }
+.ws2 .ws2-c2 .ws2-chip {
+  position: relative; flex: none; display: inline-flex; align-items: center; gap: 7px; height: 30px; max-width: 240px; padding: 0 4px 0 4px;
+  box-shadow: inset 0 0 0 1px var(--ws-line-2); background: rgba(255, 255, 255, .025);
+  clip-path: polygon(6px 0, 100% 0, 100% 100%, 0 100%, 0 6px);
+  font-size: 12px; color: var(--ws-ink-2); animation: ws2-chip-in var(--dur-base) var(--ease-enter) backwards;
+}
+@keyframes ws2-chip-in { from { opacity: 0; transform: translateY(4px); } }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-chip { box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .38); background: rgba(233, 150, 80, .05); clip-path: none; }
+.ws2 .ws2-c2 .ws2-chip-thumb { flex: none; display: block; width: 22px; height: 22px; object-fit: cover; background: var(--ws-line); filter: grayscale(.2) contrast(1.05); }
+.ws2 .ws2-c2 .ws2-chip-ext {
+  flex: none; display: grid; place-items: center; min-width: 26px; height: 18px; padding: 0 3px;
+  font-family: var(--ws-mono); font-size: 9px; letter-spacing: .06em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2);
+}
+.ws2 .ws2-c2 .ws2-chip-ext.is-paste { font-family: var(--ws-serif); font-size: 13px; }
+.ws2 .ws2-c2 .ws2-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ws-ink); outline: none; }
+.ws2 .ws2-c2 .ws2-chip-size { flex: none; font-family: var(--ws-mono); font-size: 10px; color: var(--ws-ink-3); }
+.ws2 .ws2-c2 .ws2-chip :is(.ws2-chip-x, .ws2-chip-act) {
+  flex: none; display: grid; place-items: center; height: 22px; min-width: 22px; padding: 0 4px; border: 0; border-radius: 0; background: none; cursor: pointer;
+  font-size: 11px; letter-spacing: .1em; color: var(--ws-ink-3);
+}
+.ws2 .ws2-c2 .ws2-chip :is(.ws2-chip-x, .ws2-chip-act):is(:hover, :focus-visible) { color: var(--ws-ink); background: rgba(255, 255, 255, .07); outline: none; }
+.ws2 .ws2-c2 .ws2-chip-x svg { width: 9px; height: 9px; fill: none; stroke: currentColor; stroke-width: 1.3; }
+/* being read in: no ×, a thin line runs along the foot */
+.ws2 .ws2-c2 .ws2-chip-read { position: absolute; left: 0; right: 0; bottom: 0; height: 1px; overflow: hidden; }
+.ws2 .ws2-c2 .ws2-chip-read::after {
+  content: ''; position: absolute; inset: 0; background: var(--ws-ink-2); transform-origin: left;
+  animation: ws2-chip-read .52s var(--ease-move) forwards;
+}
+.ws2[data-wl='beta'] .ws2-c2 .ws2-chip-read::after { background: #ffc58a; }
+@keyframes ws2-chip-read { from { transform: scaleX(0); } }
+.ws2 .ws2-c2 .ws2-chip.is-reading { padding-right: 10px; }
+.ws2 .ws2-c2 .ws2-chip.is-blind { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ws-warn) 60%, transparent); }
+.ws2 .ws2-c2 .ws2-chip.is-blind .ws2-chip-thumb { opacity: .4; }
+.ws2 .ws2-c2 .ws2-tray-note {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 2px 0 2px; padding-left: 16px; position: relative;
+  font-size: 12px; line-height: 1.6; color: var(--ws-ink-2);
+}
+.ws2 .ws2-c2 .ws2-tray-note::before {
+  content: ''; position: absolute; left: 2px; top: 7px; width: 7px; height: 7px; background: var(--ws-warn);
+  clip-path: polygon(3px 0, 100% 0, 100% 100%, 0 100%, 0 3px);
+}
+.ws2 .ws2-c2 .ws2-tray-note button {
+  height: 22px; padding: 0 9px; border: 0; border-radius: 0; background: none; cursor: pointer;
+  font-size: 11.5px; letter-spacing: .1em; color: var(--ws-ink); box-shadow: inset 0 0 0 1px var(--ws-line-2);
+}
+.ws2 .ws2-c2 .ws2-tray-note button:is(:hover, :focus-visible) { background: rgba(255, 255, 255, .06); outline: none; }
+
+/* ---------- drop ---------- */
+
+.ws2 .ws2-c2 .ws2-drop {
+  grid-area: 1 / 1 / 4 / 3; z-index: 2; display: grid; place-items: center; pointer-events: none;
+  outline: 1px dashed var(--ws-ink-2); outline-offset: -5px; background: rgba(10, 12, 14, .72);
+  font-family: var(--ws-sans); font-size: 13px; letter-spacing: .2em; color: var(--ws-ink);
+  animation: ws2-drop-in var(--dur-quick) var(--ease-enter) backwards;
+}
+.ws2[data-wl='beta'] .ws2-c2 .ws2-drop { outline-color: rgba(255, 178, 112, .75); color: #ffd6b0; background: rgba(14, 10, 7, .74); }
+@keyframes ws2-drop-in { from { opacity: 0; } }
+
+/* ---------- ＋ menu ---------- */
+
+.ws2 .ws2-attach-menu { min-width: 208px; }
+.ws2 .ws2-attach-menu .ws2-menu-item { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; height: auto; min-height: 34px; padding-top: 6px; padding-bottom: 6px; }
+.ws2 .ws2-attach-menu .ws2-menu-item .main { font-size: 13px; }
+.ws2 .ws2-attach-menu .ws2-menu-item small { font-size: 10.5px; letter-spacing: .04em; color: var(--ws-ink-3); }
+.ws2 .ws2-attach-menu .ws2-menu-item[data-disabled] { opacity: 1; }
+.ws2 .ws2-attach-menu .ws2-menu-item[data-disabled] .main { color: var(--ws-ink-3); }
+.ws2 .ws2-attach-menu .ws2-menu-item.is-way .main { color: var(--ws-ink); }
+.ws2 .ws2-attach-menu .ws2-menu-item.is-way .main::after { content: ' ↗'; color: var(--log-pencil); }
+.ws2 .ws2-attach-menu .ws2-menu-item[data-state='checked'] .main::before { content: '● '; color: var(--ws-accent); font-size: 9px; vertical-align: 2px; }
+
+/* ---------- narrow ---------- */
+
+.ws2 .ws2-c2.is-compact .ws2-abilities { display: none; }
+
+/* the same file offered again: its chip nods once in pencil instead of a copy joining the tray */
+.ws2 .ws2-c2 .ws2-chip.is-again { animation: ws2-chip-again 600ms var(--ease-move); outline: 1px solid var(--log-pencil); outline-offset: 2px; }
+@keyframes ws2-chip-again { 0%, 100% { transform: none; } 25% { transform: translateX(-3px); } 60% { transform: translateX(2px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ws2 .ws2-c2 :is(.ws2-chip, .ws2-drop) { animation: ws2-chip-fade var(--dur-reduced-fade) ease-out backwards; }
+  .ws2 .ws2-c2 .ws2-chip.is-again { animation: none; }
+  .ws2 .ws2-c2 .ws2-chip-read::after { animation: none; }
+  .ws2 .ws2-c2 .ws2-console::before { transition: none; }
+  .ws2 .ws2-c2 .ws2-ul { transition: opacity var(--dur-reduced-fade) ease-out; transform: none; opacity: 0; }
+  .ws2 .ws2-c2 .ws2-field-box:focus-within .ws2-ul { opacity: 1; }
+}
+@keyframes ws2-chip-fade { from { opacity: 0; } }
+
+/* ---------- the model's panel: what each model can do ---------- */
+
+.ws2 .ws2-picker-list li:has(> .marks) { padding-right: 78px; }
+.ws2 .ws2-picker-list li > .marks { position: absolute; top: 10px; right: 30px; display: inline-flex; gap: 3px; }

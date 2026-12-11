@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { audioPlayer } from '../hooks/useAudioPlayer';
 import { audioService } from '../services/AudioService';
 import { Workstation } from './Workstation';
+import { chooseConnection } from '../test/modelDeck';
 
 // Keep the real Workstation, HistorySidebar and useAmadeusWS; replace peripherals only.
 const playback = vi.hoisted(() => ({ playing: false }));
@@ -666,7 +667,7 @@ it.each(['removed', 'unavailable-model', 'missing-key'])(
       if (kind === 'removed') expect(document.querySelector('.ws2-picker-group')).toHaveTextContent('已停用/不可用');
       expect(screen.getByRole('option', { name: /gone-model.*不可用/ })).toHaveAttribute('aria-disabled', 'true');
     }
-    fireEvent.click(screen.getByRole('button', { name: /Local/ })); await flush(100);
+    chooseConnection(/Local/, 'local-model'); await flush(100);
     // C2a: live authenticated socket updates runtime in-place via session.set_runtime without PATCH or reconnect.
     expect(patchCount).toBe(0);
     expect(latest()).toBe(socket);

@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { chooseConnection } from '../test/modelDeck';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ProviderControls,
@@ -123,11 +124,11 @@ describe('ProviderControls', () => {
     }
     expect(screen.queryByRole('option', { name: '关' })).toBeNull();
 
-    fireEvent.keyDown(screen.getByRole('button', { name: '思考' }), { key: 'Escape' });
+    fireEvent.keyDown(screen.getByRole('listbox', { name: '思考' }), { key: 'Escape' });
     rerender(<ProviderControls {...props} models={[flashModel]} activeModelId={flashModel.id}
       thinkingValue="disabled" lastEnabledThinking="max" />);
     fireEvent.click(screen.getByRole('button', { name: '思考' }));
-    fireEvent.click(screen.getByRole('option', { name: '恢复上次档位' }));
+    fireEvent.click(screen.getByRole('button', { name: '恢复上次档位' }));
     expect(onThinkingChange).toHaveBeenLastCalledWith('max');
   });
 
@@ -163,9 +164,11 @@ describe('ProviderControls', () => {
     expect(screen.queryByRole('button', { name: '模型供应商' })).toBeNull();
     // A ready connection is its own group; one without a key goes under「其他连接」and leads to its key.
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    fireEvent.click(screen.getByRole('button', { name: /^OpenAI-compatible · / }));
+    chooseConnection('OpenAI-compatible', 'local-model');
+    // One without its key keeps a quiet tile on the rail; looked at, it offers the way to its key.
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    fireEvent.click(screen.getByRole('button', { name: /^OpenAI\b(?!-compatible)/ }));
+    fireEvent.click(within(screen.getByRole('group', { name: '连接' })).getByRole('button', { name: 'OpenAI' }));
+    fireEvent.click(screen.getByRole('button', { name: '填写密钥' }));
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     fireEvent.click(screen.getByRole('option', { name: 'DeepSeek-V4-Pro' }));
     // The catalog refresh lives at the end of the panel's search row, not on the composer row.
@@ -284,9 +287,39 @@ describe('ProviderControls', () => {
     expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：中');
     fireEvent.click(screen.getByRole('button', { name: '思考' }));
     expect(screen.getByRole('listbox', { name: '思考' })).toBeInTheDocument();
-    expect(screen.getAllByRole('option').map((option) => option.querySelector('.salieri-select-option-label')?.textContent)).toEqual(['关', '低', '中', '高', '很高', '最高']);
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['关', '低', '中', '高', '很高', '最高']);
     fireEvent.click(screen.getByRole('option', { name: '最高' }));
     expect(onThinkingChange).toHaveBeenCalledWith('max');
+  });
+
+  it('carries the thinking slider for the model in use only while its own connection is looked at (Sol on #178)', () => {
+    const onThinkingChange = vi.fn();
+    render(
+      <ProviderControls
+        providers={providers}
+        activeProviderId="deepseek"
+        activeModelId="deepseek-v4-flash"
+        models={[flashModel]}
+        disabled={false}
+        loadingModels={false}
+        thinkingValue="high"
+        onProviderChange={vi.fn()}
+        onModelChange={vi.fn()}
+        onThinkingChange={onThinkingChange}
+        onRefreshModels={vi.fn()}
+        onConfigureCredential={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    const rail = screen.getByRole('group', { name: '连接' });
+    expect(screen.getByRole('listbox', { name: '思考' })).toBeInTheDocument();
+    // Looking at another connection's models: no slider that would still set the model in use.
+    fireEvent.click(within(rail).getByRole('button', { name: 'OpenAI-compatible' }));
+    expect(screen.queryByRole('listbox', { name: '思考' })).toBeNull();
+    // Back on the connection in use, it is there again.
+    fireEvent.click(within(rail).getByRole('button', { name: /DeepSeek/ }));
+    expect(screen.getByRole('listbox', { name: '思考' })).toBeInTheDocument();
+    expect(onThinkingChange).not.toHaveBeenCalled();
   });
 
   it('labels native DeepSeek effort and blocks unavailable or unverified models', () => {
@@ -330,7 +363,9 @@ describe('ProviderControls', () => {
     expect(screen.getByRole('button', { name: '思考' })).toHaveAttribute('aria-description', '回答前想多久：档位越高越仔细，也越慢。');
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     // The menu lists what can be called now; catalog bookkeeping never reaches it.
-    expect(screen.getAllByRole('option').map((option) => option.querySelector('.label')?.textContent)).toEqual(['DeepSeek V4 Flash']);
+    const listed = within(screen.getByRole('listbox', { name: '模型' }));
+    expect(listed.getAllByRole('option')).toHaveLength(1);
+    expect(listed.getByRole('option', { name: 'DeepSeek V4 Flash' })).toBeInTheDocument();
     expect(screen.queryByText(/人格未评估|兼容 ID|不可用/)).toBeNull();
   });
 
@@ -464,8 +499,10 @@ describe('ProviderControls', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     expect(screen.getByRole('button', { name: '刷新模型列表' })).toHaveClass('is-loading');
-    expect(screen.getAllByText('回复中暂不可切换').length).toBeGreaterThan(0);
-    expect(screen.getByRole('button', { name: /^OpenAI-compatible · / })).toBeDisabled();
+    // Mid-reply another connection can be looked at, not chosen.
+    fireEvent.click(within(screen.getByRole('group', { name: '连接' })).getByRole('button', { name: 'OpenAI-compatible' }));
+    expect(screen.getByText('回复中暂不可切换')).toBeInTheDocument();
+    expect(within(screen.getByRole('listbox', { name: '模型' })).getAllByRole('option')[0]).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('fails closed when the active model is absent from the backend catalog', () => {
@@ -570,7 +607,6 @@ describe('ProviderControls', () => {
     expect(trigger).toHaveAttribute('aria-description', 'DeepSeek-V4.1-Flash\ndeepseek-flash');
     fireEvent.click(trigger);
     expect(screen.getByRole('option', { name: 'DeepSeek-V4.1-Flash' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /^OpenAI/ })).toHaveTextContent('GPT-5.6 Luna');
     // A compatibility alias is listed by its name, without「（兼容 ID）」; an unevaluated model is not listed at all.
     const compatible = screen.getByRole('option', { name: 'deepseek-v4-flash（即将停用）' });
     expect(compatible).toBeEnabled();
@@ -579,9 +615,13 @@ describe('ProviderControls', () => {
     expect(screen.queryByText(/兼容 ID|人格未评估|GET \/models|请求 ID/)).toBeNull();
     fireEvent.click(compatible);
     expect(onModelChange).toHaveBeenCalledWith('deepseek-v4-flash');
+    // Another connection is looked at on the rail, with the model it answers with.
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    fireEvent.click(within(screen.getByRole('group', { name: '连接' })).getByRole('button', { name: 'OpenAI' }));
+    expect(within(screen.getByRole('listbox', { name: '模型' })).getByRole('option', { name: 'GPT-5.6 Luna' })).toBeInTheDocument();
   });
 
-  it('shows the request ID as a weak second line only when it differs from the name', () => {
+  it('says the request ID beside a row only when it differs from the name', () => {
     render(
       <ProviderControls
         providers={providers}
@@ -601,9 +641,8 @@ describe('ProviderControls', () => {
     expect(screen.getByRole('button', { name: '模型' })).toHaveAttribute('aria-description', 'DeepSeek V4 Flash\ndeepseek-v4-flash');
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     const named = screen.getByRole('option', { name: 'DeepSeek V4 Flash' });
-    expect(named.querySelector('.hint')).toHaveTextContent('deepseek-v4-flash');
     expect(named).toHaveAttribute('aria-description', 'deepseek-v4-flash');
-    expect(screen.getByRole('option', { name: 'deepseek-v4-pro' }).querySelector('.hint')).toBeNull();
+    expect(screen.getByRole('option', { name: 'deepseek-v4-pro' })).not.toHaveAttribute('aria-description');
   });
 
   it('keeps a saved alias visible when discovery fails', () => {

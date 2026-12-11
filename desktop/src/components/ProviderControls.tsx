@@ -1,8 +1,10 @@
 import React from 'react';
-import { SalieriSelect } from './SalieriSelect';
 import { ModelPicker } from '../workstation/ModelPicker';
 import { ProviderMark } from '../workstation/ProviderMark';
 import { Tip } from '../workstation/Tip';
+import type { ModelAbilities } from '../workstation/stage2/types';
+import { ThinkingKey, ThinkingSlider } from '../workstation/composer/ThinkingSlider';
+import { shelved, useModelShelf } from '../workstation/modelShelf';
 
 export type ModelLifecycle =
   | 'stable'
@@ -110,12 +112,17 @@ interface ProviderControlsProps {
   thinkingConfirmed?: boolean;
   lastEnabledThinking?: string | null;
   alert?: ModelAlert | null;
-  onProviderChange: (providerId: string) => void;
+  /** A connection was chosen, with the model picked from it (absent: its default). */
+  onProviderChange: (providerId: string, modelId?: string) => void;
   onModelChange: (modelId: string) => void;
   onThinkingChange: (value: string) => void;
   onRefreshModels: () => void;
   /** A connection without a key, chosen from「其他连接」: go to where its key is filled in. */
   onConfigureCredential: (providerId: string) => void;
+  /** v0.2 Stage 2 preview: what each model can do, marked in the menu. Absent, the menu lists names only. */
+  abilitiesOf?: (modelId: string) => ModelAbilities;
+  /** The composer is narrow: the thinking level folds into the model's panel. */
+  compact?: boolean;
 }
 
 export function resolveThinkingValue(
@@ -241,7 +248,10 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
   onThinkingChange,
   onRefreshModels,
   onConfigureCredential,
+  abilitiesOf,
+  compact = false,
 }) => {
+  const shelf = useModelShelf();
   const activeProvider = providers.find((provider) => provider.id === activeProviderId);
   const discovered = discoveryStatus === 'live' || discoveryStatus === 'cache'
     || discoveryStatus === 'id_only' || discoveryStatus === 'failed_using_cache';
@@ -264,9 +274,7 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
     && thinkingOptions[1].value === 'enabled';
   const canRestore = (selectedThinking === 'none' || selectedThinking === 'disabled')
     && lastEnabledThinking && thinkingOptions.some(option => option.value === lastEnabledThinking);
-  const pickerOptions = canRestore
-    ? [...visibleThinkingOptions, { value: 'restore-last', label: '恢复上次档位' }]
-    : visibleThinkingOptions;
+  const restoreLast = canRestore ? () => onThinkingChange(lastEnabledThinking!) : undefined;
   const activeSourceLabel = activeProvider?.display_name || activeProviderId;
   const activeSourceName = activeProvider?.enabled === false
     ? `${activeSourceLabel}（已停用/不可用）`
@@ -274,29 +282,61 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
   const activeHint = activeModel ? modelRequestHint(activeModel) : undefined;
   const triggerTitle = activeModel ? [activeModel.display_name, activeHint].filter(Boolean).join('\n') : undefined;
 
+  const thinkingDisabled = disabled || !activeModel?.callable || !thinkingOptions.length;
+  const thinkingTitle = thinkingControl?.native
+    ? '回答前想多久：档位越高越仔细，也越慢。'
+    : '回答前想多久。这个模型没有原生档位，用提示词引导，效果因模型而异。';
+  const thinking = Boolean(selectedThinking && thinkingControl && visibleThinkingOptions.length > 1);
+  // The model's panel carries the slider at its foot (and is the only place for it when the bar is narrow).
+  const panelThinking = thinking ? (
+    <div className="ws2-picker-think">
+      <ThinkingSlider
+        stops={visibleThinkingOptions}
+        value={selectedThinking!}
+        disabled={thinkingDisabled}
+        onChange={(next) => { if (next !== selectedThinking) onThinkingChange(next); }}
+        onRestore={restoreLast}
+      />
+    </div>
+  ) : null;
+  const marksOf = (model: ModelCatalogEntry) => {
+    if (!abilitiesOf) return undefined;
+    const can = abilitiesOf(model.id);
+    return { vision: can.vision, web: can.web !== 'unsupported', thinking: Boolean(model.thinking_control) };
+  };
+
+  const optionOf = (model: ModelCatalogEntry) => ({
+    value: model.id,
+    label: modelOptionLabel(model),
+    triggerLabel: model.display_name,
+    disabled: !model.callable,
+    hint: modelRequestHint(model),
+    marks: marksOf(model),
+    context: model.context_window ?? null,
+  });
+  /** Another connection's models, as its own catalog lists them (its shelf applied); else the one it answers with. */
+  const modelsOf = (provider: ProviderMetadata): ModelCatalogEntry[] => {
+    const rows = (provider.catalog?.length ? provider.catalog : [provider.default_model_capability]).filter((row) => row && row.callable);
+    const kept = shelved(shelf, provider.id, rows, provider.default_model);
+    return kept.length ? kept : [provider.default_model_capability].filter(Boolean);
+  };
+
   return (
     <div className="provider-controls" aria-label="对话模型配置">
-      {toggleOnly ? (
+      {!compact && toggleOnly ? (
         <button type="button" role="switch" aria-label="思考" aria-checked={selectedThinking === 'enabled'}
           className="reasoning-compact reasoning-compact-trigger" disabled={disabled || !activeModel?.callable}
           onClick={() => onThinkingChange(selectedThinking === 'enabled' ? 'disabled' : 'enabled')}>
           思考：{selectedThinking === 'enabled' ? '开' : '关'}
         </button>
-      ) : selectedThinking && thinkingControl && visibleThinkingOptions.length > 1 ? (
-        <SalieriSelect
-          aria-label="思考"
-          className="reasoning-compact"
-          triggerClassName="reasoning-compact-trigger"
-          value={selectedThinking}
-          disabled={disabled || !activeModel?.callable || !thinkingOptions.length}
-          triggerPrefix="思考："
-          title={
-            thinkingControl.native
-              ? '回答前想多久：档位越高越仔细，也越慢。'
-              : '回答前想多久。这个模型没有原生档位，用提示词引导，效果因模型而异。'
-          }
-          options={pickerOptions}
-          onChange={value => onThinkingChange(value === 'restore-last' && lastEnabledThinking ? lastEnabledThinking : value)}
+      ) : !compact && thinking ? (
+        <ThinkingKey
+          stops={visibleThinkingOptions}
+          value={selectedThinking!}
+          disabled={thinkingDisabled}
+          title={thinkingTitle}
+          onChange={(next) => { if (next !== selectedThinking) onThinkingChange(next); }}
+          onRestore={restoreLast}
         />
       ) : null}
       <div className="ws2-model-slot">
@@ -337,13 +377,9 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
           <ModelPicker
             value={activeModelId}
             disabled={disabled || modelOptions.length === 0}
-            options={modelOptions.map((model) => ({
-              value: model.id,
-              label: modelOptionLabel(model),
-              triggerLabel: model.display_name,
-              disabled: !model.callable,
-              hint: modelRequestHint(model),
-            }))}
+            options={modelOptions.map(optionOf)}
+            sourceId={activeProviderId}
+            foot={panelThinking}
             title={triggerTitle}
             onChange={onModelChange}
             sourceName={activeSourceName}
@@ -357,8 +393,14 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
                 mark: <ProviderMark provider={provider} />,
                 needsKey: provider.credential_required && !provider.configured,
                 locked: lockProvider,
+                models: modelsOf(provider).map(optionOf),
               }))}
-            onSource={onProviderChange}
+            onSource={(providerId, model) => {
+              // The connection's own default goes out as before (the backend picks it); another model rides along.
+              const row = providers.find((provider) => provider.id === providerId);
+              if (model && model !== row?.default_model) onProviderChange(providerId, model);
+              else onProviderChange(providerId);
+            }}
             onNeedsKey={onConfigureCredential}
             onManage={onManageConnections}
             refresh={activeProvider?.model_discovery ? {

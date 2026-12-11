@@ -1,6 +1,7 @@
 import os from 'node:os';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import { shikiLitePlugin } from './src/workstation/sheets/markdown/shikiLitePlugin';
 import {
   enforceIsolatedSingleWorkerPool,
   hasExplicitPoolFlag,
@@ -19,6 +20,7 @@ const initialPool = selectInitialPool(process.argv, process.env, cpuCount);
 
 export default defineConfig({
   plugins: [
+    shikiLitePlugin(),
     react(),
     {
       name: 'amadeus:safe-vm-forks-pool',
