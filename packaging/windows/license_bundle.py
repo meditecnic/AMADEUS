@@ -127,9 +127,9 @@ def cpython_notices(bundle: Bundle, config: dict, pins: list[dict]) -> None:
         ("SQLite", sqlite3.sqlite_version, "Public domain", ("sqlite3", "_sqlite3"), "sqlite", "SQLite-LICENSE.md"),
         ("bzip2", "1.0.8", "bzip2-1.0.8", ("_bz2",), "bzip2", None),
         ("XZ Utils / liblzma", "5.2.5", "Public-domain and component licenses", ("_lzma",), "lzma", "xz-COPYING"),
-        ("zlib-ng", "2.2.4", "Zlib", ("python314",), "zlib-ng", "zlib-ng-LICENSE.md"),
+        ("zlib-ng", "2.2.5", "Zlib", ("python314",), "zlib-ng", "zlib-ng-LICENSE.md"),
         ("mpdecimal", "4.0.0", "BSD-2-Clause", ("_decimal",), "stefan krah", "mpdecimal-COPYRIGHT.txt"),
-        ("Zstandard", "1.5.7", "BSD-3-Clause", ("_zstd",), "zstandard", "zstd-LICENSE"),
+        ("Zstandard", "1.6.0", "BSD-3-Clause", ("_zstd",), "zstandard", "zstd-LICENSE"),
     ]
     for name, version, license, prefixes, marker, supplement in native:
         paths = [row["path"] for row in binaries if Path(row["path"]).name.lower().startswith(prefixes)]
@@ -309,6 +309,15 @@ def generate(config: dict, backend: Path, work: Path, output: Path, cargo: Path,
     cpython_notices(bundle, config, pins)
     rust_notices(bundle, cargo, pins)
     frontend_notices(bundle, node_modules, pins)
+    for name, revision, source, installed in (
+        ("models-dev", "3472c6cf78acd35e94b7af2654441cff51ba82ee", "anomalyco/models.dev",
+         "backend/_internal/characters/models-dev-v2.json.gz"),
+        ("magpie", "639629cbf746905c34929546a8e878d9e986ed84", "yetone/magpie",
+         "backend/amadeus-backend.exe"),
+    ):
+        notice = bundle.copy(REPO / "backend/vendor" / name / "LICENSE", f"backend/{name}/LICENSE")
+        bundle.add("backend", name, revision, f"https://github.com/{source}/tree/{revision}",
+                   "MIT", [installed], [notice])
     native_notices(bundle, config, pins, python, version or application_version())
     model = json.loads((backend / "THIRD_PARTY_LICENSES/embedding-model.json").read_text(encoding="utf-8"))
     card = embedding_model_card(backend / "_internal/hf_cache")
@@ -329,6 +338,11 @@ def generate(config: dict, backend: Path, work: Path, output: Path, cargo: Path,
 def verify(root: Path, license_dir: Path | None = None) -> dict:
     directory = license_dir or root / "licenses"
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    # Every distributed component carries its license text; a gap is pinned in upstream_materials.json.
+    bare = [row for row in manifest["components"] if not row["license_files"]] + manifest.get("without_license_files", [])
+    if bare:
+        names = sorted({f"{row['category']}:{row['name']}@{row['version']}" for row in bare})
+        raise RuntimeError("Components without license files: " + ", ".join(names))
     expected = {entry["path"] for entry in manifest["files"]} | {"licenses/manifest.json"}
     actual = {"licenses/" + path.relative_to(directory).as_posix() for path in directory.rglob("*") if path.is_file()}
     if actual != expected:

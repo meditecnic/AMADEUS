@@ -1232,7 +1232,18 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     assert r.status_code == 200
     _assert_http(r, "GET", "/api/worldlines/summary", observed_http)
 
-    # 5.5 Providers + models + connect + chat-check + credentials + custom profiles (11)
+    # 5.5 Providers + models + connect + chat-check + credentials + custom profiles (12)
+    from app.routers import providers
+    from app.services.public_model_catalog import current_catalog
+
+    async def refresh_catalog(active_providers, active_endpoints):
+        return current_catalog()
+
+    monkeypatch.setattr(providers, "refresh_catalog", refresh_catalog)
+    r = app_client.post("/api/providers/model-catalog/refresh")
+    assert r.status_code == 200
+    _assert_http(r, "POST", "/api/providers/model-catalog/refresh", observed_http)
+
     async def _stub_list_models(*, api_key: str | None = None):
         return ["deepseek-flash"]
 

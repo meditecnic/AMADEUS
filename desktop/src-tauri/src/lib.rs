@@ -2309,6 +2309,34 @@ pub fn run() {
                 Ok(())
             })
             .build())
+        // Spawn the backend right after acquiring the single-instance lock so Python
+        // initialization overlaps with WebView2 controller creation instead of waiting for it.
+        .plugin(tauri::plugin::Builder::<_, ()>::new("backend-bootstrap")
+            .setup(|app, _| {
+                let startup = Arc::new(BackendStartup::default());
+                app.manage(Arc::clone(&startup));
+                let data_override = std::env::var_os("AMADEUS_DATA_DIR").map(PathBuf::from);
+                let runtime_dir = backend_runtime_dir(data_override.as_deref(), &app.path().app_local_data_dir()?);
+                let logs = runtime_dir.join("logs");
+                backend_logs::rotate(&logs);
+                let data_dir = match backend_data_dir(app) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        fail_backend_startup(&startup, &logs, error.to_string());
+                        return Ok(());
+                    }
+                };
+                let result = generate_local_token()
+                    .map_err(Into::into)
+                    .and_then(|token| start_backend(app, &data_dir, &logs, token, Arc::clone(&startup)));
+                match result {
+                    Ok(backend) => { app.manage(backend); }
+                    Err(error) => fail_backend_startup(&startup, &logs,
+                        format!("unable to start backend: {error}")),
+                }
+                Ok(())
+            })
+            .build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
@@ -2322,19 +2350,6 @@ pub fn run() {
             save_export_file
         ])
         .setup(|app| {
-            let startup = Arc::new(BackendStartup::default());
-            app.manage(Arc::clone(&startup));
-            let data_override = std::env::var_os("AMADEUS_DATA_DIR").map(PathBuf::from);
-            let runtime_dir = backend_runtime_dir(data_override.as_deref(), &app.path().app_local_data_dir()?);
-            let logs = runtime_dir.join("logs");
-            backend_logs::rotate(&logs);
-            let data_dir = match backend_data_dir(app.handle()) {
-                Ok(path) => path,
-                Err(error) => {
-                    fail_backend_startup(&startup, &logs, error.to_string());
-                    return Ok(());
-                }
-            };
             if let Some(window) = app.get_webview_window("main") {
                 let handle = app.handle().clone();
                 window.on_window_event(move |event| {
@@ -2346,14 +2361,6 @@ pub fn run() {
                         std::process::exit(0);
                     }
                 });
-            }
-            let result = generate_local_token()
-                .map_err(Into::into)
-                .and_then(|token| start_backend(app.handle(), &data_dir, &logs, token, Arc::clone(&startup)));
-            match result {
-                Ok(backend) => { app.manage(backend); }
-                Err(error) => fail_backend_startup(&startup, &logs,
-                    format!("unable to start backend: {error}")),
             }
             Ok(())
         })

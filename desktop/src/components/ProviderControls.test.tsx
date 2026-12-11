@@ -90,6 +90,48 @@ const providers: ProviderMetadata[] = [
 afterEach(cleanup);
 
 describe('ProviderControls', () => {
+  it('renders MiniMax M3 as a switch and M4 as a five-level menu', () => {
+    const base = flashModel.thinking_control!;
+    const m3: ModelCatalogEntry = {
+      ...flashModel, id: 'MiniMax-M3', display_name: 'MiniMax M3',
+      thinking_control: { ...base, default: 'enabled', options: [
+        { value: 'disabled', label: 'OFF' }, { value: 'enabled', label: 'ON' },
+      ] },
+    };
+    const m4: ModelCatalogEntry = {
+      ...m3, id: 'MiniMax-M4', display_name: 'MiniMax M4',
+      thinking_control: { ...base, default: 'max', options:
+        ['low', 'medium', 'high', 'xhigh', 'max'].map(value => ({ value, label: value.toUpperCase() })),
+      },
+    };
+    const onThinkingChange = vi.fn();
+    const props = {
+      providers, activeProviderId: 'custom', models: [m3, m4], disabled: false, loadingModels: false,
+      thinkingValue: null, onProviderChange: vi.fn(), onModelChange: vi.fn(),
+      onThinkingChange, onRefreshModels: vi.fn(), onConfigureCredential: vi.fn(),
+    };
+    const { rerender } = render(<ProviderControls {...props} activeModelId={m3.id} />);
+    const toggle = screen.getByRole('switch', { name: '思考' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(toggle);
+    expect(onThinkingChange).toHaveBeenCalledWith('disabled');
+
+    rerender(<ProviderControls {...props} activeModelId={m4.id} />);
+    expect(screen.queryByRole('switch', { name: '思考' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '思考' }));
+    for (const name of ['低', '中', '高', '很高', '最高']) {
+      expect(screen.getByRole('option', { name })).toBeInTheDocument();
+    }
+    expect(screen.queryByRole('option', { name: '关' })).toBeNull();
+
+    fireEvent.keyDown(screen.getByRole('listbox', { name: '思考' }), { key: 'Escape' });
+    rerender(<ProviderControls {...props} models={[flashModel]} activeModelId={flashModel.id}
+      thinkingValue="disabled" lastEnabledThinking="max" />);
+    fireEvent.click(screen.getByRole('button', { name: '思考' }));
+    fireEvent.click(screen.getByRole('button', { name: '恢复上次档位' }));
+    expect(onThinkingChange).toHaveBeenLastCalledWith('max');
+  });
+
   it('routes provider, model, refresh, and credential actions', () => {
     const onProviderChange = vi.fn();
     const onModelChange = vi.fn();
@@ -533,6 +575,7 @@ describe('ProviderControls', () => {
             ...providers[0],
             default_model: 'deepseek-flash',
             default_model_capability: currentFlash,
+            catalog: [{ ...unverified, id: 'deepseek-old', display_name: 'deepseek-old', callable: true }],
             preferred_model_id: 'deepseek-flash',
           },
           { ...providers[1], configured: true },
@@ -568,6 +611,7 @@ describe('ProviderControls', () => {
     const compatible = screen.getByRole('option', { name: 'deepseek-v4-flash（即将停用）' });
     expect(compatible).toBeEnabled();
     expect(screen.queryByRole('option', { name: /deepseek-next/ })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'deepseek-old' })).toBeNull();
     expect(screen.queryByText(/兼容 ID|人格未评估|GET \/models|请求 ID/)).toBeNull();
     fireEvent.click(compatible);
     expect(onModelChange).toHaveBeenCalledWith('deepseek-v4-flash');

@@ -29,13 +29,14 @@ function detent(fraction: number, n: number): number {
  * horizontal listbox「思考」whose options are named by the level. The knob can be dragged (it snaps on release), a stop
  * can be clicked, and ← → Home End move along it; each settled move commits at once. Enter says you are done.
  */
-export function ThinkingSlider({ stops, value, onChange, disabled = false, autoFocus = false, onDone }: {
+export function ThinkingSlider({ stops, value, onChange, disabled = false, autoFocus = false, onDone, onRestore }: {
   stops: ThinkingStop[];
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
   autoFocus?: boolean;
   onDone?: () => void;
+  onRestore?: () => void;
 }) {
   const reduced = useReducedMotion();
   const listId = useId();
@@ -166,6 +167,9 @@ export function ThinkingSlider({ stops, value, onChange, disabled = false, autoF
         </ul>
         <span ref={knobRef} className="ws2-think-knob" aria-hidden="true"><i /></span>
       </div>
+      {onRestore && (
+        <button type="button" className="ws2-think-restore" disabled={disabled} onClick={onRestore}>恢复上次档位</button>
+      )}
     </div>
   );
 }
@@ -187,13 +191,14 @@ export function ThinkingGauge({ stops, value }: { stops: ThinkingStop[]; value: 
  * read it that way). It opens a small slip above it holding only the slider; the model's panel carries the same
  * slider at its foot. Esc, a click outside or Enter on the slider close it and give the key its focus back.
  */
-export function ThinkingKey({ stops, value, onChange, disabled = false, title, onOpen }: {
+export function ThinkingKey({ stops, value, onChange, disabled = false, title, onOpen, onRestore }: {
   stops: ThinkingStop[];
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
   title?: string;
   onOpen?: () => void;
+  onRestore?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const reduced = useReducedMotion();
@@ -246,7 +251,10 @@ export function ThinkingKey({ stops, value, onChange, disabled = false, title, o
             if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
           }}
         >
-          <ThinkingSlider stops={stops} value={value} onChange={onChange} disabled={disabled} autoFocus={!presence.leaving} onDone={() => close()} />
+          <ThinkingSlider
+            stops={stops} value={value} onChange={onChange} disabled={disabled} autoFocus={!presence.leaving} onDone={() => close()}
+            onRestore={onRestore && (() => { onRestore(); close(); })}
+          />
         </div>
       )}
     </div>

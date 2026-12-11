@@ -105,6 +105,45 @@ async def test_every_paid_path_records_exact_provider_usage(kind, method, usage_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("requested", "effort"), [(None, "max"), ("xhigh", "xhigh"), ("disabled", "low")])
+async def test_meta_chat_stream_reports_usage_and_applies_effort(usage_store, requested, effort):
+    model = "muse-ember-1.1"
+
+    def handler(request):
+        assert str(request.url) == "https://api.meta.ai/v1/chat/completions"
+        assert request.headers["authorization"] == "Bearer fake"
+        payload = json.loads(request.content)
+        assert payload["model"] == model
+        assert payload["stream"] is True
+        assert payload.get("stream_options") == {"include_usage": True}
+        assert payload.get("reasoning_effort") == effort
+        assert "thinking" not in payload
+        assert payload["temperature"] == 0.75
+        events = [
+            {"choices": [{"delta": {"reasoning_content": "", "content": "OK"}}], "usage": None},
+            {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+            {"choices": [], "usage": {
+                "prompt_tokens": 100, "completion_tokens": 20,
+                "prompt_tokens_details": {"cached_tokens": 25},
+                "completion_tokens_details": {"reasoning_tokens": 16},
+            }},
+        ]
+        sse = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+        return httpx.Response(200, text=sse + "data: [DONE]\n\n")
+
+    adapter = OpenAICompatibleAdapter(
+        provider_id="custom:meta", base_url="https://api.meta.ai/v1", default_model=model,
+        message_builder=lambda history, *args: history, transport=httpx.MockTransport(handler),
+    )
+    chunks = [chunk async for chunk in adapter.get_chat_stream(
+        [{"role": "user", "content": "Reply OK."}], api_key="fake", reasoning_effort=requested,
+    )]
+    assert chunks == [{"content": "OK", "tool_calls": None}]
+    record, = rows(usage_store)
+    assert (record["input_tokens"], record["output_tokens"], record["cached_tokens"], record["reported"]) == (100, 20, 25, 1)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize('provider', ['custom', 'custom:abcdef', 'glm', 'openai'])
 async def test_missing_usage_is_null_and_only_official_allowlist_opts_in(provider, usage_store):
     def handler(request):

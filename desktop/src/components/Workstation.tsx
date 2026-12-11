@@ -178,10 +178,11 @@ function activityOperationLabel(activeTool: string | null | undefined): string |
   return act ? ACT_WORDS[act].zh : null;
 }
 
-function readStoredThinking(providerId: string, modelId: string): string | null {
+function readStoredThinking(providerId: string, modelId: string, lastEnabled = false): string | null {
   if (!providerId || !modelId) return null;
   try {
-    return localStorage.getItem(`amadeus_pc_reasoning_effort_${providerId}_${modelId}`);
+    const key = `amadeus_pc_reasoning_effort_${providerId}_${modelId}`;
+    return localStorage.getItem(lastEnabled ? `${key}_last_enabled` : key);
   } catch {
     return null;
   }
@@ -193,7 +194,11 @@ function writeStoredThinking(providerId: string, modelId: string, value: string 
     const key = `amadeus_pc_reasoning_effort_${providerId}_${modelId}`;
     if (value) {
       localStorage.setItem('amadeus_pc_reasoning_effort', value);
+      const lastEnabled = value === 'disabled' || value === 'none' ? localStorage.getItem(key) : value;
       localStorage.setItem(key, value);
+      if (lastEnabled && lastEnabled !== 'disabled' && lastEnabled !== 'none') {
+        localStorage.setItem(`${key}_last_enabled`, lastEnabled);
+      }
     } else {
       localStorage.removeItem('amadeus_pc_reasoning_effort');
       localStorage.removeItem(key);
@@ -839,7 +844,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   }, [loadConversations]);
 
   const providersRequestEpochRef = useRef(0);
-  const loadProviders = useCallback(async () => {
+  const loadProviders = useCallback(async (refreshCapabilities = false) => {
     const requestEpoch = ++providersRequestEpochRef.current;
     try {
       const response = await apiFetch('/api/providers');
@@ -848,6 +853,14 @@ export const Workstation: React.FC<WorkstationProps> = ({
       if (providersRequestEpochRef.current !== requestEpoch) return rows;
       adoptShelves(rows);
       setProviders(rows);
+      if (refreshCapabilities) {
+        setAvailableModelsState(current => {
+          const catalog = rows.find(row => row.id === current.providerId)?.catalog;
+          if (!catalog) return current;
+          const updated = new Map(catalog.map(row => [row.id, row]));
+          return { ...current, models: current.models.map(row => updated.get(row.id) ?? row) };
+        });
+      }
       setProviderListLoaded(true);
       setProviderListFailed(false);
       return rows;
@@ -1506,7 +1519,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
       const catalog = payload.catalog?.length ? [...payload.catalog] : fallback;
       setAvailableModelsState({ providerId, models: catalog });
       setModelsDiscoveryStatus(
-        payload.id_only ? 'id_only' : (payload.discovery_status || 'live'),
+        payload.discovery_status === 'failed_using_cache'
+          ? 'failed_using_cache'
+          : (payload.id_only ? 'id_only' : (payload.discovery_status || 'live')),
       );
     } catch (error) {
       if (providerModelsRequestEpochRef.current === requestEpoch) {
@@ -3656,6 +3671,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
                 thinkingValue={thinkingWant && thinkingWant.providerId === activeProviderId && thinkingWant.model === activeModelId
                   ? thinkingWant.value : reasoningEffort}
                 thinkingConfirmed={Boolean(liveRuntime)}
+                lastEnabledThinking={readStoredThinking(activeProviderId, activeModelId, true)}
                 alert={modelAlert}
                 onProviderChange={changeProvider}
                 onModelChange={changeModel}
@@ -4094,7 +4110,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
             onCheck={(providerId, modelId) => runChatCheck(providerId, modelId)}
             onUse={changeProvider}
             onAdmit={admitProvider}
-            onReload={() => loadProviders()}
+            onReload={loadProviders}
             onConfigChanged={(providerId) => {
               bumpConfigVersion(providerId);
               if (providerId === activeProviderIdRef.current) {

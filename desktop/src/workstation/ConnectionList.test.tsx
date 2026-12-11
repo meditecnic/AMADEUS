@@ -78,6 +78,78 @@ describe('normalizeCustomBaseUrl', () => {
 });
 
 describe('ConnectionsPanel custom service onboarding', () => {
+  it('only refreshes public model information on click and keeps the old list on failure', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(json(200, { catalog_verified_at: '2026-12-09T06:00:00Z' }))
+      .mockResolvedValueOnce(json(502, { detail: { code: 'model_catalog_refresh_failed' } }));
+    vi.stubGlobal('fetch', fetcher);
+    const onReload = vi.fn(async () => undefined);
+    render(<ConnectionsPanel {...makePanelProps({ onReload })} />);
+    expect(fetcher).not.toHaveBeenCalled();
+    const refresh = screen.getByRole('button', { name: '刷新型号信息' });
+    fireEvent.click(refresh);
+    expect(refresh).toBeDisabled();
+    expect(await screen.findByText(/型号信息已刷新/)).toBeInTheDocument();
+    expect(onReload).toHaveBeenCalledWith(true);
+    expect(fetcher.mock.calls[0][0]).toMatch(/\/api\/providers\/model-catalog\/refresh$/);
+    expect(fetcher.mock.calls[0][1]).toMatchObject({ method: 'POST' });
+    fireEvent.click(refresh);
+    expect(await screen.findByText(/刷新失败，继续使用上次型号信息。/)).toBeInTheDocument();
+    expect(onReload).toHaveBeenCalledTimes(1);
+  });
+
+  it('connects to Meta with its own mark and suggests Muse Ember 1.1', async () => {
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => json(200, {
+      provider_id: 'custom:meta',
+      models: ['muse-ember-1.0', 'muse-ember-1.1', 'muse-spark-1.3-contributor'],
+      models_listed: true,
+      model_id: null,
+      check: { ok: false, code: 'model_selection_required' },
+    }));
+    vi.stubGlobal('fetch', fetcher);
+    render(<ConnectionsPanel {...makePanelProps()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /全部服务商/ }));
+    const catalog = screen.getByRole('dialog', { name: '全部服务商' });
+    fireEvent.change(within(catalog).getByRole('searchbox', { name: '搜索服务商' }), { target: { value: 'Meta' } });
+    const overseas = within(catalog).getByRole('region', { name: '海外服务商' });
+    const choice = within(overseas).getByRole('button', { name: /^Meta/ });
+    expect(choice.querySelector('svg title')).toHaveTextContent('Meta');
+    expect(choice).not.toHaveTextContent('未评估');
+    fireEvent.click(choice);
+
+    const dialog = screen.getByRole('dialog', { name: '接入 Meta' });
+    const next = within(dialog).getByRole('button', { name: '下一步' });
+    expect(next).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText(/^API 密钥/), { target: { value: 'fake-key' } });
+    fireEvent.click(next);
+
+    expect(await within(dialog).findByRole('button', { name: '模型' })).toHaveTextContent('muse-ember-1.1');
+    expect(fetcher.mock.calls[0][0]).toBe('/api/providers/connect');
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({
+      base_url: 'https://api.meta.ai/v1', display_name: 'Meta', catalog_id: 'meta', api_key: 'fake-key',
+    });
+  });
+
+  it('uses the checked model when a built-in key cannot access the default', async () => {
+    const onUse = vi.fn();
+    const onCheck = vi.fn(async () => ({ status: 'ok' as const, at: 1 }));
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, {
+      provider_id: 'deepseek', models: ['deepseek-next'], models_listed: true,
+      model_id: null, check: { ok: false, code: 'model_selection_required' },
+    })));
+    render(<ConnectionsPanel {...makePanelProps({ onUse, onCheck })} />);
+    fireEvent.click(screen.getByRole('button', { name: /深度求索/ }));
+    const dialog = screen.getByRole('dialog', { name: '接入 DeepSeek' });
+    fireEvent.change(within(dialog).getByLabelText(/^API 密钥/), { target: { value: 'fake-key' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '下一步' }));
+
+    fireEvent.click(await within(dialog).findByRole('button', { name: '试一下并接入' }));
+    expect(onCheck).toHaveBeenCalledWith('deepseek', 'deepseek-next');
+    fireEvent.click(await within(dialog).findByRole('button', { name: '现在就用它' }));
+    expect(onUse).toHaveBeenCalledWith('deepseek', 'deepseek-next');
+  });
+
   it('allows keyless custom OpenAI-compatible services and strips /chat/completions on blur and submit', async () => {
     const connectBodies: Array<Record<string, unknown>> = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

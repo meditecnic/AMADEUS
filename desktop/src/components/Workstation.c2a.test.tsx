@@ -577,6 +577,26 @@ async function openHistory(id: string) {
 }
 
 describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
+  it('keeps a discovered model selectable and reports a failed refresh of an ID-only list', async () => {
+    modelHandler = () => json({
+      catalog: [FLASH_MODEL, {
+        id: 'deepseek-next', display_name: 'deepseek-next', display_source: 'request_id',
+        lifecycle: 'unverified', callable: true, source: 'dynamic', thinking_control: null,
+      }],
+      discovery_status: 'failed_using_cache',
+      id_only: true,
+    });
+    await mountReady();
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    expect(screen.getByText('模型列表刷新失败，先用上次的')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('option', { name: 'deepseek-next' }));
+    await flush(50);
+    expectModel('deepseek-next');
+    expect(latest().sent.at(-1)).toMatchObject({
+      type: 'session.set_runtime', model: 'deepseek-next', reasoning_effort: null,
+    });
+  });
+
   it('item 1+2: same-provider model switch makes 0 /models, 0 /api/providers, 0 PATCH, 0 reconnects, no connecting flash, and no duplicate provider dropdown', async () => {
     const { view } = await mountReady();
     await openHistory('conv-a');

@@ -65,6 +65,9 @@ export function modelsFor(row: Row): string[] {
 
 export function handleProviders(path: string, method: string, body: Record<string, unknown>, store: ProviderStore, catalog: unknown[]): Reply | null {
   const find = (id: string) => store.rows.find((row) => row.id === id);
+  if (path === '/api/providers/model-catalog/refresh' && method === 'POST') {
+    return ok({ catalog_version: 2, catalog_verified_at: fixedTime });
+  }
   if (path === '/api/providers' && method === 'GET') {
     return ok(structuredClone(store.rows.map((row) => (row.id === 'deepseek' ? { ...row, catalog } : row))));
   }

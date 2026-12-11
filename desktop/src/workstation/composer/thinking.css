@@ -37,6 +37,13 @@
 .ws2 .ws2-think.is-top .ws2-think-head b { color: var(--think-top); }
 .ws2[data-wl='beta'] .ws2-think.is-top .ws2-think-head b { text-shadow: 0 0 8px rgba(255, 186, 112, .7); }
 @keyframes ws2-think-word { from { opacity: 0; transform: translateY(3px); } }
+.ws2 .ws2-think-restore {
+  justify-self: start; padding: 2px 0; border: 0; background: none; font: inherit; font-size: 12px;
+  letter-spacing: .08em; color: var(--think-word); cursor: pointer;
+}
+.ws2 .ws2-think-restore:hover:not(:disabled) { color: var(--think-hi); }
+.ws2 .ws2-think-restore:disabled { opacity: .4; cursor: default; }
+.ws2 .ws2-think-restore:focus-visible { outline: 1.5px solid var(--ws-accent); outline-offset: 1px; }
 
 /* SG: a cut-corner slot ruled on the slate; β: an amber double-ruled tube. */
 .ws2 .ws2-think-track {
