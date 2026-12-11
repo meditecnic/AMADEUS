@@ -19,10 +19,10 @@ from portalocker.exceptions import LockException
 from grade import review
 from memory_scoring import memory_issues
 from review import write_review_batches
-from run_v02 import has_dual_window, isolated_environ, load, main, read, scores
+from run_v02 import has_dual_window, isolated_environ, load, load_external_dual_cases, main, read, resolve_dual_cases, scores
 import product
 from dual_scores import performance, selection
-from speech_purity import analyze_speech, is_non_japanese_han, reassemble_sentences, split_sentences
+from speech_purity import analyze_speech, calqued_compounds, is_non_japanese_han, reassemble_sentences, split_sentences
 from tracks import (
     NEED_SHEET, NO_SHEET, SELF_INITIAL_REGISTER_REMINDER, SHEET_END, SHEET_START, Completion, evaluate,
     single_instruction, single_tail_reminder, speech_prefix, split_single, split_two_step_speech,
@@ -1086,8 +1086,95 @@ class SpeechPurityAndSurgicalRepair(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(len(calls4), 3)
         self.assertTrue(r_clean["routed_meta"]["user_ja_cleaned"])
+        self.assertEqual(r_clean["user_ja"], "引き継ぎと計算コストについて教えて。")
         self.assertEqual(calls4[2][1]["content"], "引き継ぎと計算コストについて教えて。")
         self.assertAlmostEqual(r_clean["cost_cny"], 0.0038)
+
+        # Pure chat uses low thinking; sheet turn uses high thinking.
+        self.assertEqual(r_chat["routed_meta"]["speech_thinking"], "low")
+        self.assertEqual(r_board["routed_meta"]["speech_thinking"], "high")
+
+    async def test_532_ab_calque_guard_per_sentence_fallback_and_holdout_batching(self):
+        # 1. calqued_compounds catches invented non-dictionary calque sharing source kanji,
+        # while ignoring standard Japanese compounds (甲案/乙案/前処理/色域/高橋).
+        self.assertEqual(calqued_compounds("まず午番の記録から確認します。", "午班记录：观察十分钟"), ("午番",))
+        self.assertEqual(calqued_compounds("甲案と乙案の前処理と色域を高橋さんと確認します。", "方案甲 方案乙 数据清洗"), ())
+
+        # 2. Per-sentence partial acceptance: valid sentence 0 is applied while register-flipped sentence 1 falls back.
+        mixed_dirty = "[EMO:neutral] それは丢人なことじゃありませんよ。4Kで昇降支架も付きます。"
+        mixed_repair = json.dumps({
+            "rewrites": [
+                {"index": 0, "text": "それは恥ずかしいことじゃありませんよ。"},
+                {"index": 1, "text": "4Kで昇降スタンドも付くよ。"},  # flipped polite -> plain
+            ]
+        }, ensure_ascii=False)
+        seq = iter((Completion(mixed_dirty, 60.0, 0.004), Completion(mixed_repair, 25.0, 0.001)))
+
+        async def complete_partial(_m, _l, _v, **_kw):
+            return next(seq)
+
+        res = await evaluate(
+            {"user": "丢人 升降支架", "material": "", "kind": "chat", "rubric": "r"},
+            "single", "p", complete_partial, identity="self",
+        )
+        self.assertTrue(res["speech_repair"]["applied"])
+        self.assertIn("恥ずかしいことじゃありませんよ。", res["speech"])
+        self.assertIn("昇降支架も付きます。", res["speech"])
+
+        # 3. External holdout cases file + --cases combine cleanly and 16-case AB exports 4x16 mixed packs.
+        with tempfile.TemporaryDirectory() as temp:
+            temp_path = Path(temp)
+            holdout = [
+                {
+                    "id": f"H{i:02}",
+                    "kind": "chat" if i <= 3 else "table",
+                    "user": f"保留题 {i}",
+                    "material": "" if i <= 3 else f"数据 {i}",
+                    "rubric": f"判据 {i}",
+                    "source": "holdout-test",
+                }
+                for i in range(1, 9)
+            ]
+            holdout_file = temp_path / "holdout.json"
+            holdout_file.write_text(json.dumps({"dual": holdout}, ensure_ascii=False), encoding="utf-8")
+            loaded = load_external_dual_cases(holdout_file)
+            self.assertEqual([c["id"] for c in loaded], [f"H{i:02}" for i in range(1, 9)])
+
+            data = load()
+            combined = resolve_dual_cases(data, ("D02", "D06", "D08", "D12", "D17", "D19", "D20", "D23"), loaded)
+            self.assertEqual(len(combined), 16)
+
+            # Reject duplicate IDs between --cases and --cases-file.
+            dup_file = temp_path / "dup.json"
+            dup_file.write_text(json.dumps([{**holdout[0], "id": "D02"}], ensure_ascii=False), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                resolve_dual_cases(data, ("D02",), load_external_dual_cases(dup_file))
+
+            # 16 cases x 2 identities x 2 tracks = 64 rows -> 4 packs x 16 mixed A/B cards; user_ja never leaks.
+            ab_rows = [
+                {
+                    "category": "dual", "case": case["id"], "sample": 1, "identity": identity,
+                    "track": track, "status": "pending", "speech": "自然な日本語です。",
+                    "board": "" if case["kind"] == "chat" else "| 列 |\n| --- |\n| 值 |",
+                    "user_ja": "自然日本語訳" if track == "routed" else None,
+                    "issues": [],
+                    "review": {"user": case["user"], "material": case["material"], "criteria": case["rubric"]},
+                }
+                for case in combined for identity in ("self", "okabe") for track in ("routed", "single")
+            ]
+            out_dir = temp_path / "ab-out"
+            out_dir.mkdir()
+            write_review_batches(out_dir, ab_rows, cases_per_batch=8)
+            packs = [read(p) for p in sorted((out_dir / "review").glob("dual-*.json"))]
+            mapping = read(out_dir / "review-key.json")
+            self.assertEqual(len(packs), 4)
+            self.assertEqual([len(pack["samples"]) for pack in packs], [16, 16, 16, 16])
+            for pack in packs:
+                batch_entries = [m for m in mapping if m["batch"] == pack["batch"]]
+                self.assertEqual({m["track"] for m in batch_entries}, {"routed", "single"})
+                self.assertEqual(len({m["identity"] for m in batch_entries}), 1)
+                for card in pack["samples"]:
+                    self.assertFalse({"track", "sample", "case", "user_ja", "raw"} & card.keys())
 
         # Selection gate enforces exact same frozen 4-gate check for routed-only 144-trial panel.
         panel = [
