@@ -299,6 +299,7 @@ function exerciseScenario(
 
   // --- 4. Providers & Search ---
   callRest('GET', '/api/providers', '/api/providers');
+  callRest('POST', '/api/providers/model-catalog/refresh', '/api/providers/model-catalog/refresh');
   callRest('GET', '/api/providers/{provider_id}/models', '/api/providers/deepseek/models');
   callRest('GET', '/api/providers/{provider_id}/models', '/api/providers/openai/models');
   callRest('POST', '/api/providers/connect', '/api/providers/connect', {

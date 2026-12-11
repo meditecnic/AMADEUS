@@ -13,6 +13,7 @@ from anyio import CancelScope
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from starlette.websockets import WebSocketState
 from app import config
+from app.routers.providers import snapshot_with_model_discovery
 from app.services.provider_adapters import ProviderRequestError, ProviderStallError
 from app.services.provider_registry import ProviderSnapshot, ProviderTask
 from app.services.provider_runtime import deepseek_service, provider_registry
@@ -3261,7 +3262,7 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                             ).strip()
                             requested_model = str(data.get("model") or "").strip() or None
                             try:
-                                draft_provider = provider_registry.snapshot(
+                                draft_provider = await snapshot_with_model_discovery(
                                     requested_provider_id,
                                     requested_model,
                                 )
@@ -3299,7 +3300,7 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                     )
                     api_key = credential_store.get(session.provider_id)
                     try:
-                        provider_snapshot = provider_registry.snapshot(
+                        provider_snapshot = await snapshot_with_model_discovery(
                             session.provider_id,
                             session.model,
                         )

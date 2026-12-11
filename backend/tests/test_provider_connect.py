@@ -1,10 +1,14 @@
+import gzip
+import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from threading import Event, get_ident
 from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
 
-from app import db
+from app import config, db
 from app.routers import providers
 from app.services.credentials import InMemoryCredentialStore
 from app.services.model_catalog import model_catalog
@@ -83,6 +87,270 @@ def test_connect_accepts_full_chat_completion_address(connect):
         assert response.status_code == 200, response.text
         row = client.portal.call(db.get_provider_configuration, response.json()["provider_id"])
         assert row["base_url"] == base
+
+
+@pytest.fixture
+def mock_upstream(monkeypatch):
+    client = httpx.AsyncClient
+
+    def install(respond):
+        transport = httpx.MockTransport(respond)
+
+        def create_client(*args, **kwargs):
+            return client(*args, **{**kwargs, "transport": transport})
+
+        monkeypatch.setattr(httpx, "AsyncClient", create_client)
+
+    return install
+
+
+@pytest.mark.parametrize(("base_url", "model_id", "mode", "default"), [
+    ("https://api.moonshot.cn/v1", "kimi-k3", "openai_reasoning_effort", "max"),
+    ("https://api.kimi.ai/coding/v1", "k3.1-pro", "openai_reasoning_effort", "high"),
+    ("https://api.kimi.ai/coding/v1", "kimi-k3.1", "openai_reasoning_effort", "max"),
+    ("https://api.minimax.cn/v1", "MiniMax-M3", "thinking_and_effort", "enabled"),
+    ("https://api.minimax.io/v1", "MiniMax-M4", "openai_reasoning_effort", "max"),
+    ("https://api.minimax.io/v1", "MiniMax-M3.1-Flash", "openai_reasoning_effort", "max"),
+    ("https://api.z.ai/api/paas/v4", "glm-5.3", "thinking_and_effort", "max"),
+    ("https://api.x.ai/v1", "grok-4.7", "openai_reasoning_effort", "high"),
+    ("https://api.openai.com/v1", "gpt-6.2-astra", "openai_reasoning_effort", "medium"),
+    ("https://api.openai.com/v1", "gpt-6.2-sol", "openai_reasoning_effort", "medium"),
+    ("https://api.deepseek.com/v1", "deepseek-flash", "thinking_and_effort", "high"),
+    ("https://compatible.invalid/v1", "gpt-6.2-sol", None, None),
+])
+def test_custom_connection_metadata_for_discovered_model(app_client, mock_upstream, base_url, model_id, mode, default):
+    requests = []
+
+    def respond(request):
+        requests.append((request.method, str(request.url), request.headers.get("Authorization")))
+        return httpx.Response(200, json={"data": [{"id": model_id}]})
+
+    mock_upstream(respond)
+    response = submit(app_client, base_url=base_url, api_key="fake")
+    assert response.status_code == 200, response.text
+    assert requests == [("GET", f"{base_url}/models", "Bearer fake")]
+    profile_id = response.json()["provider_id"]
+
+    listed = app_client.get(f"/api/providers/{profile_id}/models")
+    assert listed.status_code == 200, listed.text
+    row, = listed.json()["catalog"]
+    assert row["id"] == model_id
+    assert row["lifecycle"] == "unverified" and row["persona_certification"] == "not_evaluated"
+    assert row["callable"] is True
+    if mode is None:
+        assert row["thinking_control"] is None
+    else:
+        control = row["thinking_control"]
+        assert control["request_mode"] == mode and control["default"] == default
+        assert row["thinking_base_url"] == base_url
+        options = [option["value"] for option in control["options"]]
+        if model_id == "MiniMax-M3":
+            assert options == ["disabled", "enabled"]
+        elif model_id.startswith("MiniMax-"):
+            assert options == ["low", "medium", "high", "xhigh", "max"]
+        if model_id.startswith("gpt-6.2-"):
+            assert [option["value"] for option in control["options"]] == ["low", "medium", "high", "xhigh", "max"]
+            assert control["aliases"]["none"] == control["aliases"]["minimal"] == "low"
+
+
+def test_meta_connection_lists_chat_models_and_exposes_documented_efforts(app_client, mock_upstream):
+    model = "muse-ember-1.1"
+
+    def respond(request):
+        assert request.headers["authorization"] == "Bearer fake"
+        if request.method == "POST":
+            assert str(request.url) == "https://api.meta.ai/v1/chat/completions"
+            payload = json.loads(request.content)
+            assert payload["model"] == model
+            assert payload["reasoning_effort"] == "minimal"
+            return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n')
+        assert request.method == "GET"
+        assert str(request.url) == "https://api.meta.ai/v1/models"
+        return httpx.Response(200, json={
+            "object": "list",
+            "data": [
+                {"id": model, "object": "model", "created": 1796700000, "owned_by": "meta"},
+                *({"id": other} for other in ("muse-image-1.0", "muse-voice-transcribe-1.0", "sam-3-1")),
+            ],
+        })
+
+    mock_upstream(respond)
+    result = submit(app_client, base_url="https://api.meta.ai/v1", api_key="fake", catalog_id="meta")
+    assert result.status_code == 200
+    assert result.json()["models"] == [model]
+    provider_id = result.json()["provider_id"]
+    models = app_client.get(f"/api/providers/{provider_id}/models")
+    assert models.status_code == 200
+    row, = models.json()["catalog"]
+    assert row["id"] == model and row["callable"]
+    control = row["thinking_control"]
+    assert control["request_mode"] == "openai_reasoning_effort"
+    assert control["default"] == "max"
+    assert [option["value"] for option in control["options"]] == ["minimal", "low", "medium", "high", "xhigh", "max"]
+
+    checked = submit(app_client, base_url="https://api.meta.ai/v1", catalog_id="meta", model_id=model)
+    assert checked.status_code == 200
+    assert checked.json()["provider_id"] == provider_id
+    assert checked.json()["check"] == {"ok": True, "code": "ok"}
+
+
+def catalog_fixture():
+    with gzip.open(config.CHARACTERS_DIR / "models-dev-v2.json.gz", "rb") as stream:
+        catalog = json.load(stream)["providers"]
+    return {key: catalog[key] for key in (
+        "minimax", "minimax-coding-plan", "deepseek", "google", "openai", "zhipuai",
+    )}
+
+
+@pytest.mark.parametrize("failure", ["invalid-root", "connected-effort", "connected-missing-field", "connected-builtin"])
+def test_public_catalog_refresh_changes_capabilities_only_on_request(
+    app_client, mock_upstream, tmp_path, caplog, failure,
+):
+    client = app_client
+    downloads = []
+    fixture = catalog_fixture()
+    model = fixture["minimax"]["models"]["MiniMax-M4"]
+    model["capabilities"]["reasoning"]["effort"] = ["low", "high"]
+    fixture["302ai"] = {"models": {
+        "bad-effort": {
+            **model,
+            "id": "bad-effort",
+            "api": {"chat-completions": {"base_url": "https://api.302.ai/v1"}},
+            "capabilities": {"reasoning": {"effort": ["ultra"]}},
+        },
+        "missing-modalities": {**model, "id": "missing-modalities", "api": {}},
+    }}
+    del fixture["302ai"]["models"]["missing-modalities"]["modalities"]
+    del next(iter(fixture["zhipuai"]["models"].values()))["modalities"]
+    pending = [json.dumps(fixture).encode()]
+    if failure == "invalid-root":
+        pending.append(b'{"error": "incomplete"}')
+    else:
+        if failure == "connected-effort":
+            model["capabilities"]["reasoning"]["effort"] = ["ultra"]
+        elif failure == "connected-missing-field":
+            del model["modalities"]
+            del model["api"]
+        else:
+            del next(iter(fixture["deepseek"]["models"].values()))["modalities"]
+        pending.append(json.dumps(fixture).encode())
+
+    def respond(request):
+        if request.url.host == "models.dev":
+            downloads.append(request)
+            assert request.method == "GET"
+            assert str(request.url) == "https://models.dev/experimental/v2.0/api.json"
+            assert not request.content
+            assert not {"authorization", "cookie", "referer", "x-amadeus-token"} & request.headers.keys()
+            return httpx.Response(200, stream=httpx.ByteStream(pending.pop(0)))
+        assert str(request.url) == "https://api.minimax.io/v1/models"
+        assert request.headers["Authorization"] == "Bearer fake"
+        return httpx.Response(200, json={"data": [{"id": "MiniMax-M4"}, {"id": "new-chat"}]})
+
+    mock_upstream(respond)
+    profile = submit(client, base_url="https://api.minimax.io/v1", api_key="fake")
+    assert profile.status_code == 200
+    provider_id = profile.json()["provider_id"]
+
+    def capabilities():
+        response = client.get(f"/api/providers/{provider_id}/models")
+        response.raise_for_status()
+        rows = {row["id"]: row for row in response.json()["catalog"]}
+        assert rows["new-chat"]["callable"] and rows["new-chat"]["thinking_control"] is None
+        return [item["value"] for item in rows["MiniMax-M4"]["thinking_control"]["options"]]
+
+    assert capabilities() == ["low", "medium", "high", "xhigh", "max"]
+    assert not downloads
+    response = client.post("/api/providers/model-catalog/refresh")
+    assert response.status_code == 200
+    assert capabilities() == ["low", "high"]
+    assert "Skipped 3 invalid models.dev catalog rows" in caplog.text
+    cache = tmp_path / "models-dev-v2.json.gz"
+    cached = cache.read_bytes()
+    failed = client.post("/api/providers/model-catalog/refresh")
+    assert failed.status_code == 502
+    assert failed.json()["detail"]["code"] == "model_catalog_refresh_failed"
+    assert capabilities() == ["low", "high"]
+    assert cache.read_bytes() == cached
+    assert len(downloads) == 2
+
+
+def test_catalog_refresh_uses_https_proxy_without_origin_credentials(app_client, monkeypatch):
+    for name in ("HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.invalid:8888")
+    payload = json.dumps(catalog_fixture()).encode()
+
+    initialize_transport = httpx.AsyncHTTPTransport.__init__
+    proxy_hosts = {}
+
+    def initialize(self, **kwargs):
+        initialize_transport(self, **kwargs)
+        if proxy := kwargs.get("proxy"):
+            proxy_hosts[self] = proxy.url.host
+
+    async def respond(self, request):
+        if proxy_hosts.get(self) != "proxy.invalid":
+            return httpx.Response(503)
+        assert request.url.host == "models.dev"
+        assert not {"authorization", "proxy-authorization", "cookie", "referer", "x-amadeus-token"} & request.headers.keys()
+        return httpx.Response(200, stream=httpx.ByteStream(payload))
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "__init__", initialize)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    assert app_client.post("/api/providers/model-catalog/refresh").status_code == 200
+
+
+def test_catalog_refresh_keeps_event_loop_responsive(app_client, mock_upstream, monkeypatch, tmp_path):
+    payload = json.dumps(catalog_fixture()).encode()
+    mock_upstream(lambda request: httpx.Response(200, stream=httpx.ByteStream(payload)))
+    writing = Event()
+    resume = Event()
+    open_gzip = gzip.open
+    cache_reads = []
+
+    def blocked_write(path, mode):
+        if mode == "rb" and path == tmp_path / "models-dev-v2.json.gz":
+            cache_reads.append(path)
+        if mode == "wb":
+            writing.set()
+            assert resume.wait(timeout=10)
+        return open_gzip(path, mode)
+
+    monkeypatch.setattr(gzip, "open", blocked_write)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        refresh = pool.submit(app_client.post, "/api/providers/model-catalog/refresh")
+        try:
+            assert writing.wait(timeout=10)
+            health = pool.submit(app_client.get, "/health")
+            assert health.result(timeout=2).status_code == 200
+        finally:
+            resume.set()
+        assert refresh.result(timeout=10).status_code == 200
+    assert app_client.get("/api/providers").status_code == 200
+    assert not cache_reads
+
+
+def test_startup_reads_catalog_before_serving_requests(request, monkeypatch, tmp_path):
+    cached = tmp_path / "models-dev-v2.json.gz"
+    with gzip.open(cached, "wt", encoding="utf-8") as stream:
+        json.dump({"schema": 2, "verified_at": "2099-01-01T00:00:00+00:00", "providers": catalog_fixture()}, stream)
+
+    reads = []
+    open_gzip = gzip.open
+
+    def record_open(path, mode):
+        if path == cached:
+            reads.append(get_ident())
+        return open_gzip(path, mode)
+
+    monkeypatch.setattr(gzip, "open", record_open)
+    client = request.getfixturevalue("app_client")
+    loop_thread = client.portal.call(get_ident)
+    assert reads and loop_thread not in reads
+    reads.clear()
+    assert client.get("/api/providers").status_code == 200
+    assert not reads
 
 
 @pytest.mark.parametrize("reuse", [False, True])
@@ -196,6 +464,75 @@ def test_builtin_connect_uses_same_steps(connect, monkeypatch):
         assert response.status_code == 200
         assert response.json()["provider_id"] == provider_id
         assert response.json()["check"]["ok"] is True
+
+
+@pytest.mark.parametrize("provider_id", ["deepseek", "glm", "openai", "gemini"])
+def test_builtin_key_can_discover_and_use_an_uncatalogued_model_without_default_access(app_client, mock_upstream, provider_id):
+    client = app_client
+    provider = next(row for row in client.get("/api/providers").json() if row["id"] == provider_id)
+    model_id = f"{provider_id}-new-model"
+    list_requests = []
+    list_status = 200
+
+    def respond(request):
+        if provider_id == "gemini":
+            assert request.headers["x-goog-api-key"] == "fake"
+        else:
+            assert request.headers["Authorization"] == "Bearer fake"
+        if request.method == "GET":
+            assert request.url.path.endswith("/models")
+            list_requests.append(request)
+            if list_status != 200:
+                return httpx.Response(list_status)
+            if provider_id == "gemini":
+                return httpx.Response(200, json={"models": [{
+                    "name": f"models/{model_id}", "displayName": "New Model",
+                    "supportedGenerationMethods": ["generateContent"],
+                }]})
+            return httpx.Response(200, json={"data": [{"id": model_id, "display_name": "New Model"}]})
+
+        assert request.method == "POST"
+        if provider_id == "gemini":
+            assert request.url.path.endswith(f"/models/{model_id}:streamGenerateContent")
+            event = {"candidates": [{"content": {"parts": [{"text": "OK"}]}}]}
+        else:
+            assert json.loads(request.content)["model"] == model_id
+            if provider_id == "openai":
+                assert request.url.path.endswith("/responses")
+                event = {"type": "response.output_text.delta", "delta": "OK"}
+            else:
+                assert request.url.path.endswith("/chat/completions")
+                event = {"choices": [{"delta": {"content": "OK"}}]}
+        return httpx.Response(200, text=f"data: {json.dumps(event)}\n\n", headers={"Content-Type": "text/event-stream"})
+
+    mock_upstream(respond)
+    response = client.post("/api/providers/connect", json={"provider_id": provider_id, "api_key": "fake"})
+    assert response.status_code == 200, response.text
+    assert response.json()["models"] == [model_id]
+    assert response.json()["model_id"] is None
+    assert response.json()["check"] == {"ok": False, "code": "model_selection_required"}
+    listed = client.get(f"/api/providers/{provider_id}/models").json()
+    row = next(row for row in listed["catalog"] if row["id"] == model_id)
+    assert row["display_name"] == "New Model"
+    assert row["lifecycle"] == "unverified" and row["persona_certification"] == "not_evaluated"
+    assert row["callable"] is True and row["thinking_control"] is None
+    assert listed["preferred_model_id"] == provider["default_model"]
+    check = client.post(f"/api/providers/{provider_id}/chat-check", json={"model_id": model_id})
+    assert check.status_code == 200, check.text
+
+    # Drive discovery invalidation through the public credential endpoint.
+    saved = client.post(f"/api/providers/{provider_id}/credentials", json={"api_key": "fake"})
+    assert saved.status_code == 200, saved.text
+    response = client.post("/api/conversations", json={
+        "session_id": "new-model", "provider_id": provider_id, "model_id": model_id,
+    })
+    assert response.status_code == 201, response.text
+    assert response.json()["model_id"] == model_id
+    assert len(list_requests) == 2
+
+    list_status = 429
+    cached = client.get(f"/api/providers/{provider_id}/models?refresh=true").json()
+    assert cached["discovery_status"] == "failed_using_cache" and cached["models"] == [model_id]
 
 
 def test_missing_catalog_does_not_take_over_a_labelled_profile(connect):

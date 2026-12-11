@@ -9,6 +9,7 @@ from app.services.model_usage import usage_call
 from app.services.model_headers import model_headers
 from app.services.model_response import visible_model_text
 from app.services.persona_bible import persona_bible
+from app.services.provider_wire import chat_text, shape_chat_tools
 from app.services.provider_adapters import (
     ProviderRequestError,
     apply_thinking_and_effort,
@@ -53,7 +54,7 @@ def build_chat_payload(
         payload["max_tokens"] = max_output_tokens
 
     effort = model_catalog.normalize_control("deepseek", model, reasoning_effort)
-    has_tools = tools is not None
+    has_tools = tools is not None and model_catalog.supports_tools("deepseek", model)
     forced_tool_choice = (
         has_tools
         and tool_choice is not None
@@ -63,7 +64,7 @@ def build_chat_payload(
         apply_thinking_and_effort(payload, "disabled" if has_tools else effort)
 
     if has_tools:
-        payload["tools"] = tools
+        payload["tools"] = shape_chat_tools(tools, "deepseek")
         if tool_choice is not None and (effort is None or forced_tool_choice):
             payload["tool_choice"] = tool_choice
 
@@ -218,7 +219,7 @@ class DeepSeekService(LLMInterface):
                             usage.observe(chunk_data)
                             if "choices" in chunk_data and len(chunk_data["choices"]) > 0:
                                 delta = chunk_data["choices"][0].get("delta", {})
-                                content = delta.get("content")
+                                content = chat_text(delta.get("content")) or None
                                 tool_calls = delta.get("tool_calls")
                                 if content or tool_calls:
                                     yield {

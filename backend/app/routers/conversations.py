@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from app import models
 from app.db import normalize_worldline
 from app.db import normalize_identity_mode
+from app.routers.providers import snapshot_with_model_discovery
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_erasure import TruncateError, request_erasure
 from app.services.conversations import (
@@ -19,7 +20,6 @@ from app.services.conversations import (
     conversation_service,
 )
 from app.services.model_catalog import ModelUnavailableError
-from app.services.provider_runtime import provider_registry
 
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
@@ -112,9 +112,9 @@ def _not_found(exc: ConversationNotFound) -> HTTPException:
     return HTTPException(status_code=404, detail={"code": "conversation_not_found"})
 
 
-def _provider(provider_id: str, model_id: str | None = None):
+async def _provider(provider_id: str, model_id: str | None = None):
     try:
-        return provider_registry.snapshot(provider_id, model_id)
+        return await snapshot_with_model_discovery(provider_id, model_id)
     except KeyError as exc:
         raise HTTPException(
             status_code=422,
@@ -149,7 +149,7 @@ async def list_conversations(
 async def create_conversation(request: ConversationCreate):
     wl = normalize_worldline(request.worldline)
     provider_id = request.provider_id or "deepseek"
-    provider = _provider(provider_id, request.model_id)
+    provider = await _provider(provider_id, request.model_id)
     try:
         identity_mode = normalize_identity_mode(request.identity_mode)
     except ValueError as exc:
@@ -209,7 +209,7 @@ async def patch_conversation(
         provider_id = str(
             changes.get("provider_id") or current.get("provider_id") or "deepseek"
         )
-        provider = _provider(provider_id, changes.get("model_id"))
+        provider = await _provider(provider_id, changes.get("model_id"))
         changes["provider_id"] = provider_id
         changes["model_id"] = provider.model_id
     try:

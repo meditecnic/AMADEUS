@@ -17,9 +17,11 @@ from app.services.model_catalog import model_catalog
 from app.services.model_usage import usage_call
 from app.services.model_headers import model_headers
 from app.services.model_response import visible_model_stream, visible_model_text
+from app.services.provider_wire import chat_text, shape_chat_tools
 from app.services.llm_interface import LLMInterface, build_stream_messages, fold_tail_reminder
 
 
+_META_API_BASE_URL = "https://api.meta.ai/v1"
 _HTTP_CLIENT_TYPE = httpx.AsyncClient
 _model_http_clients: dict[asyncio.AbstractEventLoop, WeakKeyDictionary[object, httpx.AsyncClient]] = {}
 
@@ -97,9 +99,29 @@ async def iter_provider_lines(response: httpx.Response) -> AsyncIterator[str]:
 def apply_thinking_and_effort(payload: dict[str, Any], effort: str) -> None:
     enabled = effort != "disabled"
     payload["thinking"] = {"type": "enabled" if enabled else "disabled"}
-    if enabled:
+    if enabled and effort != "enabled":
         payload["reasoning_effort"] = effort
         payload.pop("temperature", None)
+
+
+def _openai_text_models(rows: list, *, chat_completions: bool = False) -> list[dict[str, Any]]:
+    # OpenAI's /models also includes products served by other endpoints.
+    other_endpoints = (
+        "text-embedding-", "whisper-", "tts-", "dall-e-", "omni-moderation-",
+        "text-moderation-", "chatgpt-image-", "sora-", "babbage-", "davinci-",
+    )
+    other_modalities = ("-image-", "-audio", "-realtime", "-transcribe", "-tts", "-live-")
+    models = []
+    for row in rows:
+        model_id = row.get("id") if isinstance(row, dict) else None
+        if not isinstance(model_id, str):
+            continue
+        if model_id.startswith(other_endpoints) or any(part in model_id for part in other_modalities):
+            continue
+        if chat_completions and model_id.endswith("-healthcare"):
+            continue
+        models.append(row)
+    return models
 
 
 class OpenAICompatibleAdapter(LLMInterface):
@@ -131,14 +153,30 @@ class OpenAICompatibleAdapter(LLMInterface):
     def _apply_thinking(
         self, payload: dict[str, Any], reasoning_effort: str | None, *, auxiliary: bool = False
     ) -> None:
-        control = model_catalog.control_for(self.provider_id, payload["model"], self.base_url)
-        if control is None:
-            return
-        if not control.supports_chat_completions_tools:
+        model = payload["model"]
+        meta = model_catalog.metadata_for(self.provider_id, model, self.base_url)
+        provider = meta.provider if meta else self.provider_id
+        control = model_catalog.control_for(self.provider_id, model, self.base_url)
+        if not model_catalog.supports_tools(self.provider_id, model, self.base_url):
             payload.pop("tools", None)
             payload.pop("tool_choice", None)
+        if "tools" in payload:
+            family = "kimi" if provider.startswith(("moonshotai", "kimi-code-plan")) else provider
+            payload["tools"] = shape_chat_tools(payload["tools"], family)
+            selection = payload.get("tool_choice")
+            choice = "tool" if isinstance(selection, dict) else selection
+            if meta and meta.tool_choices and choice not in meta.tool_choices:
+                payload.pop("tool_choice", None)
+            if provider.startswith(("zai", "zhipuai")) and model.startswith(("glm-5.3", "glm-5.4")) and payload.get("stream"):
+                payload["tool_stream"] = True
+        if meta and meta.temperature is False:
+            payload.pop("temperature", None)
+        if meta and provider.startswith("minimax") and meta.reasoning_field == "reasoning_content":
+            # The official MiniMax Chat API can return M3 reasoning in the text field.
+            payload["reasoning_split"] = True
+        if control is None:
+            return
         if auxiliary:
-            # Controls are ordered from off / least thinking to most thinking.
             effort = control.options[0][0]
         elif control.disable_with_tools and "tools" in payload:
             effort = control.normalize("disabled")
@@ -146,13 +184,19 @@ class OpenAICompatibleAdapter(LLMInterface):
                 payload.pop("tool_choice")
         else:
             effort = control.normalize(reasoning_effort)
-
         if control.request_mode == "thinking_and_effort":
             apply_thinking_and_effort(payload, effort)
+            if provider.startswith("minimax") and effort == "enabled":
+                payload["thinking"]["type"] = "adaptive"
+        elif provider == "openrouter":
+            payload["reasoning"] = {"effort": effort}
         elif control.request_mode == "openai_reasoning_effort":
             payload["reasoning_effort"] = effort
-            if effort != "none":
+            if effort != "none" and provider in {"openai", "xai"}:
                 payload.pop("temperature", None)
+            if provider == "xai":
+                for name in ("stop", "frequency_penalty", "presence_penalty"):
+                    payload.pop(name, None)
 
     @visible_model_stream
     async def get_chat_stream(
@@ -187,16 +231,16 @@ class OpenAICompatibleAdapter(LLMInterface):
             "stream": True,
             "temperature": temperature,
         }
-        # Custom compatible endpoints may reject stream_options; do not risk the
-        # conversation just to collect usage. Missing metadata stays null.
-        if model_catalog.supports_stream_usage(self.provider_id):
+        # Meta's Chat Completions sends a final usage chunk when requested.
+        if self.base_url == _META_API_BASE_URL or model_catalog.supports_stream_usage(self.provider_id):
             payload["stream_options"] = {"include_usage": True}
         if max_output_tokens is not None:
-            limit_field = "max_tokens"
-            if self.base_url == "https://api.openai.com/v1":
-                control = model_catalog.control_for(self.provider_id, payload["model"], self.base_url)
-                if control is not None and control.request_mode == "openai_reasoning_effort":
-                    limit_field = "max_completion_tokens"
+            metadata = model_catalog.metadata_for(self.provider_id, payload["model"], self.base_url)
+            limit_field = metadata.max_tokens_field if metadata else None
+            if limit_field not in {"max_tokens", "max_completion_tokens"}:
+                limit_field = "max_completion_tokens" if (
+                    metadata and metadata.levels and self.base_url == "https://api.openai.com/v1"
+                ) else "max_tokens"
             payload[limit_field] = max_output_tokens
         if tools is not None:
             payload["tools"] = tools
@@ -233,7 +277,7 @@ class OpenAICompatibleAdapter(LLMInterface):
                     if not choices:
                         continue
                     delta = choices[0].get("delta", {})
-                    content = delta.get("content")
+                    content = chat_text(delta.get("content")) or None
                     tool_calls = delta.get("tool_calls")
                     if content or tool_calls:
                         yield {"content": content, "tool_calls": tool_calls}
@@ -254,7 +298,8 @@ class OpenAICompatibleAdapter(LLMInterface):
             "temperature": temperature,
         }
         self._apply_thinking(payload, None, auxiliary=True)
-        if response_format is not None:
+        metadata = model_catalog.metadata_for(self.provider_id, effective_model, self.base_url)
+        if response_format is not None and (metadata is None or metadata.structured_output is not False):
             payload["response_format"] = response_format
         async with usage_call(self.provider_id, effective_model) as usage, _adapter_client(self, 30.0) as (client, request_options):
             response = await client.post(
@@ -268,9 +313,7 @@ class OpenAICompatibleAdapter(LLMInterface):
         if response.status_code != 200:
             raise ProviderRequestError(self.provider_id, response.status_code)
         data = response.json()
-        return visible_model_text(
-            str(data["choices"][0]["message"]["content"]),
-        )
+        return visible_model_text(chat_text(data["choices"][0]["message"].get("content")))
 
     async def complete_json(
         self,
@@ -353,10 +396,16 @@ class OpenAICompatibleAdapter(LLMInterface):
             raise ProviderRequestError(self.provider_id, response.status_code)
         payload = response.json()
         rows = payload.get("data", []) if isinstance(payload, dict) else []
+        if self.base_url == "https://api.openai.com/v1":
+            rows = _openai_text_models(rows, chat_completions=True)
+        non_chat_prefixes = (
+            ("muse-image-", "muse-voice-transcribe-", "sam-") if self.base_url == _META_API_BASE_URL else ()
+        )
         return [
-            row
-            for row in rows
+            row for row in rows
             if isinstance(row, dict) and isinstance(row.get("id"), str)
+            and not row["id"].startswith(non_chat_prefixes)
+            and model_catalog.is_chat_model(self.provider_id, row["id"], self.base_url)
         ]
 
 
@@ -480,9 +529,8 @@ class OpenAIResponsesAdapter(LLMInterface):
         }
         if max_output_tokens is not None:
             payload["max_output_tokens"] = max_output_tokens
-        converted_tools = self._tools(tools)
-        if converted_tools is not None:
-            payload["tools"] = converted_tools
+        if tools is not None and model_catalog.supports_tools(self.provider_id, payload["model"]):
+            payload["tools"] = self._tools(tools)
             if tool_choice is not None:
                 payload["tool_choice"] = tool_choice
         effort = model_catalog.normalize_control(self.provider_id, payload["model"], reasoning_effort)
@@ -584,7 +632,7 @@ class OpenAIResponsesAdapter(LLMInterface):
         }
         control = model_catalog.control_for(self.provider_id, effective_model)
         if control is not None:
-            payload["reasoning"] = {"effort": "none"}
+            payload["reasoning"] = {"effort": control.normalize("none")}
         if json_mode:
             payload["text"] = {"format": {"type": "json_object"}}
         async with usage_call(self.provider_id, effective_model) as usage, _adapter_client(self, 30.0) as (client, request_options):
@@ -658,9 +706,8 @@ class OpenAIResponsesAdapter(LLMInterface):
         if response.status_code != 200:
             raise ProviderRequestError(self.provider_id, response.status_code)
         return [
-            row
-            for row in response.json().get("data", [])
-            if isinstance(row, dict) and isinstance(row.get("id"), str)
+            row for row in _openai_text_models(response.json().get("data", []))
+            if model_catalog.is_chat_model(self.provider_id, row["id"])
         ]
 
 
@@ -718,6 +765,13 @@ class GeminiAdapter(LLMInterface):
             )
         return [{"functionDeclarations": declarations}]
 
+    @staticmethod
+    def _thinking_config(effort: str) -> dict[str, int | str]:
+        # magpie internal/gateway/gemini.go @ 639629c: budgets and levels use separate fields.
+        if effort in {"enabled", "disabled"}:
+            return {"thinkingBudget": 0 if effort == "disabled" else -1}
+        return {"thinkingLevel": effort}
+
     async def get_chat_stream(
         self,
         active_history: list,
@@ -751,12 +805,9 @@ class GeminiAdapter(LLMInterface):
             payload["generationConfig"]["maxOutputTokens"] = max_output_tokens
         effort = model_catalog.normalize_control(self.provider_id, effective_model, reasoning_effort)
         if effort is not None:
-            payload["generationConfig"]["thinkingConfig"] = {
-                "thinkingLevel": effort
-            }
-        converted_tools = self._tools(tools)
-        if converted_tools is not None:
-            payload["tools"] = converted_tools
+            payload["generationConfig"]["thinkingConfig"] = self._thinking_config(effort)
+        if tools is not None and model_catalog.supports_tools(self.provider_id, effective_model):
+            payload["tools"] = self._tools(tools)
         async with usage_call(self.provider_id, effective_model) as usage, _adapter_client(self) as (client, request_options):
             async with client.stream(
                 "POST",
@@ -811,7 +862,7 @@ class GeminiAdapter(LLMInterface):
         config: dict[str, Any] = {}
         control = model_catalog.control_for(self.provider_id, effective_model)
         if control is not None:
-            config["thinkingConfig"] = {"thinkingLevel": control.options[0][0]}
+            config["thinkingConfig"] = self._thinking_config(control.options[0][0])
         if json_mode:
             config["responseMimeType"] = "application/json"
         async with usage_call(self.provider_id, effective_model) as usage, _adapter_client(self, 30.0) as (client, request_options):
@@ -880,23 +931,39 @@ class GeminiAdapter(LLMInterface):
         self,
         api_key: Optional[str] = None,
     ) -> list[str | dict[str, Any]]:
-        async with _adapter_client(self, 20.0) as (client, request_options):
-            response = await client.get(
-                f"{self.base_url}/models",
-                headers=self._headers(api_key),
-                **request_options,
-            )
-        if response.status_code != 200:
-            raise ProviderRequestError(self.provider_id, response.status_code)
         models = []
-        for row in response.json().get("models", []):
-            name = row.get("name") if isinstance(row, dict) else None
-            methods = row.get("supportedGenerationMethods", []) if isinstance(row, dict) else []
-            if isinstance(name, str) and (not methods or "generateContent" in methods):
-                models.append({
-                    "id": name.removeprefix("models/"),
-                    "context_window": row.get("inputTokenLimit"),
-                    "max_output_tokens": row.get("outputTokenLimit"),
-                    "supported_generation_methods": methods,
-                })
+        seen_tokens: set[str] = set()
+        params = {}
+        headers = self._headers(api_key)
+        async with asyncio.timeout(20.0), _adapter_client(self, 20.0) as (client, request_options):
+            while True:
+                response = await client.get(
+                    f"{self.base_url}/models", headers=headers, params=params, **request_options,
+                )
+                if response.status_code != 200:
+                    raise ProviderRequestError(self.provider_id, response.status_code)
+                page = response.json()
+                for row in page.get("models", []):
+                    if not isinstance(row, dict):
+                        continue
+                    name = row.get("name")
+                    methods = row.get("supportedGenerationMethods", [])
+                    if not isinstance(name, str) or not isinstance(methods, list) or "generateContent" not in methods:
+                        continue
+                    model_id = name.removeprefix("models/")
+                    if model_catalog.is_chat_model(self.provider_id, model_id):
+                        models.append({
+                            "id": model_id,
+                            "display_name": row.get("displayName"),
+                            "context_window": row.get("inputTokenLimit"),
+                            "max_output_tokens": row.get("outputTokenLimit"),
+                            "supported_generation_methods": methods,
+                        })
+                token = page.get("nextPageToken")
+                if not token:
+                    break
+                if not isinstance(token, str) or token in seen_tokens:
+                    raise ValueError("invalid Gemini model page token")
+                seen_tokens.add(token)
+                params = {"pageToken": token}
         return models

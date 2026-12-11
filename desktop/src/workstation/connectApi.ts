@@ -89,13 +89,16 @@ export async function listModels(providerId: string): Promise<string[] | null> {
     );
     const fromCatalog = (body.catalog ?? []).filter((row) => row.callable !== false).map((row) => String(row.id ?? '')).filter(Boolean);
     const fromModels = (body.models ?? []).map((row) => (typeof row === 'string' ? row : String((row as { id?: unknown })?.id ?? ''))).filter(Boolean);
-    const ids = fromCatalog.length ? fromCatalog : fromModels;
+    const ids = body.catalog ? fromCatalog : fromModels;
     return [...new Set(ids)];
   } catch (failure) {
     if (failure instanceof ApiError && ['model_discovery_unsupported', 'model_list_not_found'].includes(failure.code)) return null;
     throw failure;
   }
 }
+
+export const refreshModelCatalog = () =>
+  call<{ catalog_verified_at: string }>('/api/providers/model-catalog/refresh', { method: 'POST' });
 
 export const chatCheck = (providerId: string, modelId: string) =>
   call<{ ok: boolean }>(`/api/providers/${encodeURIComponent(providerId)}/chat-check`, json('POST', { model_id: modelId }));
