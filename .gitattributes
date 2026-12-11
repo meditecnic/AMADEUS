@@ -23,3 +23,5 @@
 *.otf binary
 *.exe binary
 *.dll binary
+.agents/skills/** text eol=lf
+.agents/agents/** text eol=lf
