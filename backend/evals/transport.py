@@ -85,6 +85,7 @@ class DeepSeek:
                 trust_env=False,
                 follow_redirects=False,
                 timeout=httpx.Timeout(180.0, connect=30.0),
+                limits=httpx.Limits(max_keepalive_connections=2, keepalive_expiry=15.0),
             )
         return self._http
 
@@ -127,7 +128,8 @@ class DeepSeek:
                                headers={"Authorization": "Bearer " + self._key}) as response:
                 response.raise_for_status()
                 text, ttft, usage, finish = read_stream(response.iter_lines(), visible, started)
-        except (httpx.HTTPError, ValueError, TypeError, PermissionError, AttributeError, KeyError):
+        except (httpx.HTTPError, ValueError, TypeError, PermissionError, AttributeError, KeyError) as exc:
+            self.calls[-1]["error"] = type(exc).__name__
             self.close()
             raise StopRun("transport: 请求未完成，保守预留费用后停止") from None
         tier = "peak" if peak or is_peak(utc_now()) else "off_peak"
