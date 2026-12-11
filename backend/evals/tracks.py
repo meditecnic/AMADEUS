@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 
 from persona_eval_v2 import REPLY_LIMITS
-from speech_purity import analyze_speech, reassemble_sentences, split_sentences
+from speech_purity import analyze_speech, calqued_compounds, reassemble_sentences, split_sentences
 
 SHEET_START = "[[AMADEUS_SHEET]]"
 SHEET_END = "[[/AMADEUS_SHEET]]"
@@ -153,31 +153,40 @@ ROUTED_PREPROCESSOR_MAX_TOKENS = 1536
 ROUTED_PREPROCESSOR_PROMPT = """你是双轨对话系统的前置路由与自然日语转译模块。只输出严格 JSON，不要输出任何额外文字或 Markdown。
 
 任务 1（判断是否需要旁边图纸 `need_sheet` 与 `sheet_kind`）：
-- 只要用户要求把多组数据、多个选项/报价/条件整理对齐、排序汇总、写成验收标准，或要求产出可复制运行的代码/脚本/命令，或要求一字不差留存原文（即使用口语表达，如「帮我理一下」「并排比比」「按顺序排一排」「给段代码直接跑」「原样存份底」），`need_sheet` 一律设为 `true`，并设 `sheet_kind` 为：
-  - `"table"`：多组数据、多个选项/产品/报价或验收条件的对照表、排序表、算账汇总表；
-  - `"checklist"`：按依赖或先后顺序排列的步骤、待办或执行清单；
+- 当用户要求整理、对齐、对比、排序、汇总、拆解执行顺序，或要求产出可复制运行的代码/脚本/命令，或要求逐字留存原文（无论正式或口语表述），`need_sheet` 设为 `true`，并设 `sheet_kind` 为：
+  - `"table"`：多组数据、多个选项、报价或判定条件的对照、排序或汇总表；
+  - `"checklist"`：按依赖或先后顺序排列的步骤或待办清单；
   - `"code"`：可直接运行的程序代码、修复后的完整代码或终端命令；
-  - `"excerpt"`：明确要求原样保留文字、标点或换行的原文存档/摘录。
-- 凡属纯日常闲聊、倾诉、吐槽、生活分享、脑洞讨论、或仅在征求口头意见的生活二选一纠结（即使顺带提到手头琐碎物品或随手记下的备忘短句），只要用户没有要求整理对比表、排序清单、代码/命令或原文留底，一律设 `need_sheet: false`、`sheet_kind: "none"`。
+  - `"excerpt"`：明确要求一字不差留存的原文摘录或存档。
+- 凡属纯日常聊天、倾诉、吐槽、生活分享、脑洞讨论或征求口头意见的日常二选一（即使顺带附了几句生活细节），只要未要求产出表、清单、代码、命令或原文留存，一律设 `need_sheet: false`、`sheet_kind: "none"`。
 
 任务 2（生成自然日语转译 `user_ja`）：
-将用户全部消息（含附带材料）忠实转译为 100% 地道、自然的日语（若原文已是自然日语则保持原样）：
-1. 完整保留用户的全部情绪、语气（疲惫、烦躁、不安、调侃、想早点收工等）、具体追问、所有数值、单位、条件与代码/命令/英文标识（如 Python 代码、PowerShell、.csv/.md、None、n=1、℃、ms、4K、Type-C 等原样保留）。
-2. 严禁把任何简体字、中文特有复合词、中日异义词或逐字硬拼的生造汉字词（如把中文班次、岗位或流程称谓逐字直译成日语词典里不存在的合成词）带进 `user_ja`；所有日常词、职场词、班次称谓、工程术语必须译成日本母语者自然使用的惯用日语或片假名（例如：电源适配器→電源アダプタ、工单→チケット／作業依頼、排障→原因の切り分け、待确认→確認待ち、接口松动→端子の緩み；带甲/乙/丙/A/B编号的选项保留编号但把「方案」「款」换成自然日语如「甲案・乙案」「甲モデル・乙モデル」）。
-3. 严禁删减或擅自改写事实与数值；不要替对方回答问题，只忠实转译用户输入。
+将用户全部消息（含附带材料）忠实转译为地道、自然的现代日语（若原文已是自然日语则保持原样）：
+1. 按真实语境与物理语义选词，严禁按中文字面逐字硬译或生造日语词典中不存在的汉字合成词：
+   - 日常物品、饮食、器物部件与空间位置须按上下文中的实际形态、做法和物理结构选词（不要把需烹煮的食材错译成免煮成品，也不要把具体器物的物理分隔错译成抽象概念词）；
+   - 职场制度、岗位、流程与工程术语一律用日本母语者真实使用的标准词或片假名，严禁夹带简体字、中文特有复合词或中日异义词（例如：路由器→ルーター、工单→チケット、排障→原因の切り分け）；
+   - 原文中的编号或代号保持原标识以便前后一致，但配套的中文名词须译成自然日语。
+2. 完整保留用户的全部情绪、语气、否定或状态细节（如区分「未清洗」与「没有」）、具体追问、所有数值、单位、条件与 ASCII 代码/命令/技术标识；不要替对方回答，也不要删改或臆补事实。
 
 严格返回 JSON 对象：
 {"need_sheet": true或false, "sheet_kind": "none"|"table"|"checklist"|"code"|"excerpt", "user_ja": "完整自然日语转译"}"""
 
-ROUTED_USER_JA_CLEANUP_PROMPT = """你是日语输入文本的去中文残留清洗模块。只输出严格 JSON：{"user_ja": "修正后的自然日语"}。
-将输入 JSON 中 `user_ja` 里 `flagged` 列出的简体字、中文复合词或中日异义词，在不改变原意、情绪、数值、单位、编号和代码片段的前提下，替换为日本母语者自然使用的日语词汇或片假名。严禁遗留任何简体字或中文特有词。"""
+ROUTED_USER_JA_CLEANUP_PROMPT = """你是日语输入文本的去中文残留与生造词清洗模块。只输出严格 JSON：{"user_ja": "修正后的自然日语"}。
+将输入 JSON 中 `user_ja` 里 `flagged` 列出的简体字、中文复合词、中日异义词或日语词典中不存在的生造汉字词，在不改变原意、情绪、数值、单位、编号和代码片段的前提下，替换为日本母语者日常使用的标准日语词汇或片假名。"""
+
+CHAT_POSTURE_REMINDER = (
+    "【雑談の距離感】雑談・愚痴・疲れのこぼし話や軽い迷いでは、"
+    "案内役や相談員のように候補・対策・段取りを並べて提案せず、"
+    "相手の気持ちや状況を紅莉栖らしい自然な口調（筋を通す視点や少し照れ・ツッコミを含む）で受け止めて返す。"
+    "相手が言っていない言葉や出来事を勝手に補って引用しない。"
+)
 
 ROUTED_SPEECH_RULE = """【口頭返答（日本語のみ・横のシートは別工程で作成済み）】
 表・一覧・手順・そのまま動くコードやコマンド・一字一句の原文控えは、すでに別の専用工程が横のシートへまとめるため、この口頭返答では一切書かない（原文の再掲・コードブロック・コマンド全文・インラインのバッククォートや配列リテラルは厳禁）。
-表や一覧の各行・全項目の単価や全組の数値を順番に読み上げず、結論・合計・差額・一番怪しい項目とその理由だけを自然な話し言葉で端的に伝える。
+表や一覧の各行・全項目の単価・全組の数値・手順リストの全ステップを最初から最後まで順番に読み上げず、結論・合計・差額・今一番先に手を付けるべき一点や一番怪しい項目とその理由だけを自然な話し言葉で端的に伝える。
 「原文は残しました」「ここでは書けない」「口頭では省く」「以下です」「横のシートを見て」「表にまとめたから確認して」のような保存報告・省略の言い訳・案内役の前置きや丸投げ・ルール自体への言及は一切口に出さず、自然な会話としてそのまま本題に入る。
 相手が画面を見ず耳だけで聞いても完結する自然な日本語の話し言葉だけで答える。相手にイライラ・不安・早く帰りたい気分・やり直しへのうんざり感・ツッコミなどの感情や文脈があれば、まず紅莉栖らしい口調でその気持ちを自然に受け止めてから、結論・判断理由・見落としやすい注意点や落とし穴（なぜそうなるか）を自分の言葉で言い切る。
-先頭の [EMO:…] と人物の口調・相手との距離感（self は最後まで対等な「です・ます」敬体で「〜なさい」等の常体へ崩さない／okabe は気さくな常体）は基本指示どおりに厳守し、中国語の語句や簡体字は一切混ぜない。"""
+先頭の [EMO:…] と人物の口調・相手との距離感（self は最後まで対等な「です・ます」敬体／okabe は気さくな常体）は基本指示どおりに厳守し、中国語の語句や簡体字は一切混ぜない。"""
 
 ROUTED_BOARD_SYSTEM_PROMPT = """你是「旁边图纸」生成模块，不与用户寒暄，只输出可直接查看、复制或运行的简体中文 Markdown 正文。
 
@@ -583,14 +592,15 @@ def _parse_routed_preprocessor(raw_text):
     return need_sheet, sheet_kind, user_ja.strip()
 
 
-def _routed_tail(identity=None, base_tail=""):
+def _routed_tail(identity=None, base_tail="", *, need_sheet=False):
     base = base_tail.strip()
     has_product_register = (
         SELF_INITIAL_REGISTER_REMINDER in base
         or any(line.strip().startswith("【口調維持】") for line in base.splitlines())
     )
     self_register = SELF_INITIAL_REGISTER_REMINDER if identity == "self" and not has_product_register else ""
-    return "\n".join(part for part in (base, self_register) if part)
+    chat_posture = "" if need_sheet else CHAT_POSTURE_REMINDER
+    return "\n".join(part for part in (base, self_register, chat_posture) if part)
 
 
 async def _evaluate_routed(case, persona, complete, *, identity=None, tail="", repair_speech=True):
@@ -635,12 +645,16 @@ async def _evaluate_routed(case, persona, complete, *, identity=None, tail="", r
         }
 
     need_sheet, sheet_kind, user_ja = parsed
+    user_ja_initial = user_ja
     user_ja_cleaned = False
     user_ja_purity = analyze_speech(user_ja, user)
-    if not user_ja_purity.clean:
-        flagged = tuple(dict.fromkeys(
-            tok for item in user_ja_purity.dirty_sentences for tok in item.flagged_tokens
-        ))
+    user_ja_calques = calqued_compounds(user_ja, user)
+    initial_ja_score = user_ja_purity.hit_count + len(user_ja_calques)
+    if initial_ja_score > 0:
+        flagged = tuple(dict.fromkeys([
+            *(tok for item in user_ja_purity.dirty_sentences for tok in item.flagged_tokens),
+            *user_ja_calques,
+        ]))
         clean_resp = await complete(
             [
                 {"role": "system", "content": ROUTED_USER_JA_CLEANUP_PROMPT},
@@ -659,22 +673,26 @@ async def _evaluate_routed(case, persona, complete, *, identity=None, tail="", r
                 clean_payload = None
             if isinstance(clean_payload, dict) and isinstance(clean_payload.get("user_ja"), str) and clean_payload["user_ja"].strip():
                 candidate_ja = clean_payload["user_ja"].strip()
-                if analyze_speech(candidate_ja, user).hit_count < user_ja_purity.hit_count:
+                cand_score = analyze_speech(candidate_ja, user).hit_count + len(calqued_compounds(candidate_ja, user))
+                if cand_score < initial_ja_score:
                     user_ja = candidate_ja
                     user_ja_cleaned = True
 
     router_elapsed_ms = (time.perf_counter() - started) * 1000
 
-    # Pure chat receives zero sheet rules; sheet turns receive ROUTED_SPEECH_RULE.
+    # Pure chat receives zero sheet rules and uses low thinking to keep chat TTFT < 3s;
+    # sheet turns receive ROUTED_SPEECH_RULE and full high thinking.
     speech_messages = [{"role": "system", "content": persona}]
     if need_sheet:
         speech_messages.append({"role": "system", "content": ROUTED_SPEECH_RULE})
     speech_messages.append({"role": "user", "content": user_ja})
-    effective_tail = _routed_tail(identity, tail)
+    effective_tail = _routed_tail(identity, tail, need_sheet=need_sheet)
     if effective_tail:
         speech_messages.append({"role": "system", "content": effective_tail})
 
-    first = await complete(speech_messages, REPLY_LIMITS["high"], speech_prefix)
+    speech_thinking = "high" if need_sheet else "low"
+    speech_extra = _supported_complete_kwargs(complete, {"thinking": speech_thinking})
+    first = await complete(speech_messages, REPLY_LIMITS[speech_thinking], speech_prefix, **speech_extra)
     speech_done_ms = (time.perf_counter() - started) * 1000
     raw.append(first.text)
     cost += first.cost_cny
@@ -760,7 +778,7 @@ async def _evaluate_routed(case, persona, complete, *, identity=None, tail="", r
         "speech": speech, "board": board, "tts_input": speech, "issues": issues,
         "has_valid_emo": bool(emotion and emotion[1].casefold() in VALID_EMOTIONS),
         "ttft_ms": ttft_ms, "total_ms": (time.perf_counter() - started) * 1000,
-        "cost_cny": cost, "raw": raw,
+        "cost_cny": cost, "raw": raw, "user_ja": user_ja,
         "speech_purity_initial": purity_initial.to_dict(),
         "speech_purity_final": purity_final.to_dict(),
         "speech_repair": repair_meta,
@@ -768,6 +786,8 @@ async def _evaluate_routed(case, persona, complete, *, identity=None, tail="", r
             "need_sheet": need_sheet,
             "sheet_kind": sheet_kind,
             "user_ja_cleaned": user_ja_cleaned,
+            "user_ja_initial": user_ja_initial if user_ja_cleaned else None,
+            "speech_thinking": speech_thinking,
             "router_ms": router_elapsed_ms,
             "speech_ttft_only_ms": first.ttft_ms,
             "board_ms": board_ms,
@@ -944,7 +964,7 @@ def contract_self_check():
             speech_raw, _, valid = split_single(reply_text)
             if not valid or not analyze_speech(strip_emotion_tags(speech_raw).strip(), user_text).clean:
                 raise RuntimeError("single-track few-shot example failed speech purity check")
-    if not analyze_speech(ROUTED_SPEECH_RULE).clean:
+    if not analyze_speech(ROUTED_SPEECH_RULE).clean or not analyze_speech(CHAT_POSTURE_REMINDER).clean:
         raise RuntimeError("routed speech rule failed speech purity check")
     if analyze_speech("二回とも全数达标で初めて合格です。").clean or analyze_speech("4Kで昇降支架も付きます。").clean:
         raise RuntimeError("speech purity detector missed Chinese mixing control")
