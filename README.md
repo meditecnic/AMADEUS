@@ -88,7 +88,7 @@ flowchart LR
 
 ## 这个项目是怎么做出来的
 
-五个多月、140 多个已合 PR、后端 4,000+ 条加前端 1,200+ 条自动化测试、Windows CI 持续回归——这些都是我一个人当 operator，带着多家厂商的 AI 编程代理分角色协作推出来的。核心与不可逆改动全部由异厂模型独立审查（`#82` 起曾连续 36 个已合 PR 全量异厂盲审），再配合 Windows 真机实跑和带预算上限的真模型复跑。拆包派单、代码审查、实机证据每一步都留了账，PR、提交和 CI 都能直接点开核对（审查报告和裁定记在私有协作仓）。具体的协作规矩、脱敏样板，以及 4 个单测和 CI 都漏掉、靠这套流程抓出来的真实 bug，见 [工程实践与案例总览](docs/engineering/README.md)。
+五个多月、140 多个已合 PR、前后端数千条自动化测试、Windows CI 持续回归——这些都是我一个人当 operator，带着多家厂商的 AI 编程代理分角色协作推出来的。核心与不可逆改动全部由异厂模型独立审查（`#82` 起曾连续 36 个已合 PR 全量异厂盲审），再配合 Windows 真机实跑和带预算上限的真模型复跑。拆包派单、代码审查、实机证据每一步都留了账，PR、提交和 CI 都能直接点开核对（审查报告和裁定记在私有协作仓）。具体的协作规矩、脱敏样板，以及 4 个单测和 CI 都漏掉、靠这套流程抓出来的真实 bug，见 [工程实践与案例总览](docs/engineering/README.md)。
 
 ## 本地开发运行
 
@@ -250,7 +250,7 @@ Without voice, her lines appear as text and subtitles.
 
 ### How it was built
 
-Over five months, 140+ merged PRs, and 5,200+ automated backend and frontend tests—built by one operator coordinating multiple AI coding agents from different vendors. Core and irreversible changes go through independent cross-vendor review (starting at #82, 36 consecutive PRs went through full cross-vendor blind review), paired with real Windows machine runs and budget-capped real-model replays. Every PR, commit, and CI run is inspectable in this repository; for the full workflow, sanitized templates, and four real bugs caught after unit tests and CI were already green (in Chinese), see [docs/engineering/README.md](docs/engineering/README.md).
+Over five months, 140+ merged PRs, and thousands of automated backend and frontend tests—built by one operator coordinating multiple AI coding agents from different vendors. Core and irreversible changes go through independent cross-vendor review (starting at #82, 36 consecutive PRs went through full cross-vendor blind review), paired with real Windows machine runs and budget-capped real-model replays. Every PR, commit, and CI run is inspectable in this repository; for the full workflow, sanitized templates, and four real bugs caught after unit tests and CI were already green (in Chinese), see [docs/engineering/README.md](docs/engineering/README.md).
 
 ### Run it (development)
 
