@@ -2,7 +2,7 @@
 
 写码一侧的 agent skill。Factory droid 和 Antigravity 读 `.agents/skills/`；Claude Code 读 `.claude/skills/`，那边每一项都是指向这里的软链接。用法和本仓口径见 `LOCAL.md`，用任一 skill 前先读它。
 
-新增 skill 放这里，再做三件事：`.claude/skills/` 加同名软链接，`.gitignore` 里给目录和软链接各加一行放行，下表加一行。
+新增 skill 放这里，再做三件事：`.claude/skills/` 加同名软链接，`.gitignore` 里给目录和软链接各加一行放行，下表加一行。`.gitignore` 只放行列出来的路径，`.agents/`、`.claude/`、`.factory/` 下别的东西（包括本机旧的 `amadeus-*` 规则和 skill）一律照旧忽略。
 
 ## 借来的（MIT，许可证在 `LICENSES/`）
 
@@ -56,7 +56,7 @@
 Comment Sicko 的正本是 `.agents/agents/comment-sicko.md`，和上游 `pstack/agents/` 与 `pstack/skills/` 并排的布局一致。
 
 - Claude Code：`.claude/agents/comment-sicko.md`，软链接。
-- Factory：`.factory/droids/comment-sicko.md`，软链接。Factory 文档写明项目 droid 放 `<repo>/.factory/droids/`，frontmatter 只要求 `name`，`Task` 的 `subagent_type` 填 droid 名；能直接用，但未实测。
+- Factory：`.factory/droids/comment-sicko.md`，**普通文件，和正本逐字节相同的拷贝**（Windows 检出默认不开软链接，软链接会变成一行路径，Factory 会把它当坏掉的 droid）。改正本时两边一起改。Factory 文档写明项目 droid 放 `<repo>/.factory/droids/`，frontmatter 只要求 `name`，`Task` 的 `subagent_type` 填 droid 名；能直接用，但未实测。
 - Antigravity：没有按名字召唤的子代理，照 `LOCAL.md` 直接执行那份文件。
 
 ## 不收的

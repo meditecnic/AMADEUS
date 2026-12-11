@@ -45,19 +45,13 @@ desktop/public/assets/sliced/
 # Demo screenshots
 实机演示/
 
-# Agent logs remain local; project instruction adapters can be versioned.
+# Agent logs and local adapters stay local; only the vendored skills below are versioned.
 .agents/*
-!.agents/rules/
-.agents/rules/*
-!.agents/rules/amadeus-governance.md
-!.agents/workflows/
-.agents/workflows/*
-!.agents/workflows/amadeus-review.md
-!.agents/workflows/amadeus-handoff.md
 !.agents/agents/
+.agents/agents/*
+!.agents/agents/comment-sicko.md
 !.agents/skills/
 .agents/skills/*
-# Vendored code-side skills; see .agents/skills/README.md.
 !.agents/skills/README.md
 !.agents/skills/LOCAL.md
 !.agents/skills/LICENSES/
@@ -69,15 +63,6 @@ desktop/public/assets/sliced/
 !.agents/skills/pr/
 !.agents/skills/tdd/
 !.agents/skills/diagnosing-bugs/
-!.agents/skills/amadeus-review/
-!.agents/skills/amadeus-handoff/
-!.agents/skills/amadeus-verification/
-!.agents/skills/amadeus-persona-guardian/
-.agents/skills/amadeus-*/**
-!.agents/skills/amadeus-*/SKILL.md
-!.agents/skills/amadeus-*/agents/
-.agents/skills/amadeus-*/agents/*
-!.agents/skills/amadeus-*/agents/openai.yaml
 
 # Local recovery and generated review material
 .trash/

@@ -34,4 +34,4 @@
 
 ## 软链接
 
-`.claude/skills/<name>` 和 `.claude/agents/comment-sicko.md`、`.factory/droids/comment-sicko.md` 都是软链接，正本在 `.agents/`。Windows 上 `core.symlinks` 没开时，检出出来是一个内容为路径的普通文件，Claude Code 读不到这几个 skill 和子代理。要用就开 Windows 开发者模式，`git config core.symlinks true`，再 `git checkout -- .claude .factory` 重新检出。Factory 和 Antigravity 读 `.agents/skills/`，不受影响（Factory 的 droid 也是软链接，受影响时按上面 `no-comments` 的替代办法）。
+`.claude/skills/<name>` 和 `.claude/agents/comment-sicko.md` 是软链接，正本在 `.agents/`。`.factory/droids/comment-sicko.md` 不是软链接，是 `.agents/agents/comment-sicko.md` 逐字节相同的拷贝，改正本时两边一起改（`cmp` 核一下）。Windows 上 `core.symlinks` 没开时，检出出来是一个内容为路径的普通文件，Claude Code 读不到这几个 skill 和子代理。要用就开 Windows 开发者模式，`git config core.symlinks true`，再 `git checkout -- .claude` 重新检出。Factory 和 Antigravity 读 `.agents/skills/`，Factory 的 droid 是拷贝，都不受影响。

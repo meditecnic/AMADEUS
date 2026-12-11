@@ -25,3 +25,4 @@
 *.dll binary
 .agents/skills/** text eol=lf
 .agents/agents/** text eol=lf
+.factory/droids/** text eol=lf
