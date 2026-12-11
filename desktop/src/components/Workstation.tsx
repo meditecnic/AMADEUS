@@ -32,7 +32,6 @@ import { TtsDebugPanel } from './TtsDebugPanel';
 import * as assetPackMod from '../assetPack';
 import { useAudioPlayer, audioPlayer } from '../hooks/useAudioPlayer';
 import { audioService } from '../services/AudioService';
-import { BilingualMessage } from './BilingualMessage';
 import { sentenceArrivals, useArrivalMemory } from '../workstation/arrivalMemory';
 import { parseLeadingEmotion, stripHistoryEmotionTags } from '../workstation/emotion';
 import { Atmosphere } from '../workstation/Atmosphere';
@@ -40,6 +39,7 @@ import { DIVERGENCE, useTunedValue } from '../workstation/Nixie';
 import { WorkstationHeader } from '../workstation/WorkstationHeader';
 import { type MenuSection } from '../workstation/SystemMenu';
 import { WorkstationSystemMenu } from '../workstation/WorkstationSystemMenu';
+import { EmptyNote, ErrorLine, KurisuLine, QueuedTurnNotice, UserLine } from '../workstation/WorkstationTranscript';
 import { useWorldlineLedger } from '../workstation/worldlineLedger';
 import { adoptShelves, shelved, useModelShelf } from '../workstation/modelShelf';
 import { WorldlineShift } from '../workstation/WorldlineShift';
@@ -57,14 +57,12 @@ import { createErrorText, runtimeErrorText } from '../workstation/errorCopy';
 import { WorkstationToasts } from '../workstation/WorkstationToasts';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
 import { StageColumn, type StagePreview } from '../workstation/StageColumn';
-import { ACT_WORDS, ActStatus, actOf, knownAct } from '../workstation/ActGlyph';
-import { ErrorText } from '../workstation/logParts';
+import { ACT_WORDS, actOf, knownAct } from '../workstation/ActGlyph';
 import { SendKey } from '../workstation/SendKey';
 import { conversationNo, conversationNumbers } from '../workstation/numbering';
 import { OverlayRootContext, Tip, TipProvider } from '../workstation/Tip';
 import { SelectionCopyMenu, TextFieldMenu } from '../workstation/menus';
 import {
-  MessageMenu,
   TruncateConfirmDialog,
   copyText,
   formatReplayError,
@@ -75,14 +73,11 @@ import {
 } from '../workstation/MessageMenu';
 import { hearKeystroke } from '../workstation/voiceEnvelope';
 import { Composer, type ComposerPreview } from '../workstation/composer/Composer';
-import { SentExtras, onlyAttachments } from '../workstation/composer/SentExtras';
 import { keepPreviews } from '../workstation/composer/sentPreviews';
 import { attachmentsLine } from '../workstation/composer/tray';
 import { useComposerTray } from '../workstation/composer/tray';
 import { useStage2 } from '../workstation/stage2/source';
 import type { TurnExtras } from '../workstation/stage2/types';
-import { SheetSlip } from '../workstation/sheets/SheetSlip';
-import { SourcesNote } from '../workstation/sheets/SourcesNote';
 import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
 import { useFreshSheets } from '../workstation/sheets/useFreshSheets';
@@ -92,7 +87,7 @@ import { MotionConfig, animate } from 'motion/react';
 import { ForgetConversationModal } from './ForgetConversationModal';
 import { DeleteConversationDialog, ShiftDialog, UnplugDialog } from '../workstation/WorkstationDialogs';
 import { MemorySpace, type MemoryLink, type MemorySpaceControl } from '../memory-space/MemorySpace';
-import { RecordedMarks, ReferencedMarks, type MemoryOpenRequest } from '../memory-space/ChatMarks';
+import { type MemoryOpenRequest } from '../memory-space/ChatMarks';
 import '../memory-space/MemorySpace.css';
 import {
   ProviderControls,
@@ -117,11 +112,6 @@ export type EntrancePhase = 'none' | 'locked' | 'hold' | 'draft' | 'docked' | 'd
 const MAX_USER_MESSAGE_LENGTH = 8000;
 const isUserMessageTooLong = (content: string) => Array.from(content.trim()).length > MAX_USER_MESSAGE_LENGTH;
 const AUDIO_INFO_REASONS = new Set(['action_only', 'tts_absent']);
-/** What an empty conversation says once the line is up (audit 4.2 #3): SG plainly, β as the line's operator would. */
-const EMPTY_INVITE = {
-  steins_gate: { head: '要聊点什么？', line: '随时开口就行。' },
-  beta: { head: '链路已接通', line: '随时可以开始。' },
-} as const;
 
 interface WorkstationProps {
   worldline: 'steins_gate' | 'beta';
@@ -146,15 +136,6 @@ type ConversationCreateResult = { status: 'failed' } | {
 };
 
 type ConversationEntryOptions = { deferPlaybackStop?: boolean };
-
-/**
- * User message language tag: only when content includes real Japanese kana.
- * Hiragana / Katakana (incl. halfwidth). Han-only CJK (e.g. Chinese) must NOT
- * force lang="ja" — document root is zh-CN.
- */
-export function contentHasJapaneseKana(text: string): boolean {
-  return /[\u3040-\u309F\u30A0-\u30FF\uFF66-\uFF9D]/.test(text);
-}
 
 /** Q14: map known tool ids to Title Case labels; never render raw unknown tool names. */
 function activityOperationLabel(activeTool: string | null | undefined): string | null {
@@ -3231,160 +3212,84 @@ export const Workstation: React.FC<WorkstationProps> = ({
             data-scroll-end={transcriptScroll.atEnd}
           >
             {visibleMessages.length === 0 && queuedTurns.length === 0 ? (
-              // An empty conversation is a note left on the sheet (SG: a scrap of notebook paper taped down; β: a framed
-              // slip). When the line is up it simply invites you to start, in each worldline's own voice.
-              <div className="ws2-empty">
-                <div className={`ws2-empty-card ${emptyStateKind}`}>
-                  <i className="ws2-empty-tape a" aria-hidden="true" /><i className="ws2-empty-tape b" aria-hidden="true" />
-                  <small className="ws2-empty-kicker">{dateLabel} ({dayLabel})</small>
-                  <h2 className="ws2-empty-head">
-                    {showSetupStatus ? '尚未接通' : sessionUsable ? EMPTY_INVITE[worldline].head : sessionConnecting || reconnecting ? '正在接通' : '暂时无法接通'}
-                  </h2>
-                  <p className={`ws2-empty-msg ${emptyStateKind}`}>
-                    {sessionUsable && !needsApiKey
-                      ? EMPTY_INVITE[worldline].line
-                      : emptyStateMessage.replace(/^>\s*/, '')}
-                  </p>
-                  {needsApiKey && (
-                    <div className="ws2-empty-actions">
-                      <button type="button" className="ws2-empty-action" onClick={() => openConnectionsAt('key')}>
-                        填写密钥
-                      </button>
-                      <button type="button" className="ws2-empty-action is-quiet" onClick={() => openConnectionsAt('list')}>
-                        换一个接入
-                      </button>
-                    </div>
-                  )}
-                  {(reconnectStopped || linkLost) && (
-                    <div className="ws2-empty-actions">
-                      <button type="button" className="ws2-empty-action" onClick={handleReconnect}>重新连接</button>
-                    </div>
-                  )}
-                  <div className="ws2-empty-rule" aria-hidden="true">
-                    <i /><span>{worldline === 'beta' ? 'β' : 'STEINS;GATE'} · {DIVERGENCE[worldline]}%</span>
-                  </div>
-                </div>
-              </div>
+              <EmptyNote
+                worldline={worldline}
+                kind={emptyStateKind}
+                dateLabel={dateLabel}
+                dayLabel={dayLabel}
+                setupPending={showSetupStatus}
+                usable={sessionUsable}
+                connecting={sessionConnecting || reconnecting}
+                needsApiKey={needsApiKey}
+                message={emptyStateMessage}
+                canReconnect={reconnectStopped || linkLost}
+                onOpenConnections={openConnectionsAt}
+                onReconnect={handleReconnect}
+              />
             ) : (
               <div className="ws2-lines">
                 {visibleMessages.map((msg) => (
                   msg.systemError ? (
-                    <article key={msg.id} className="ws2-line ws2-line-error">
-                      <p className="system-error-content" role="alert"><ErrorText content={msg.content} /></p>
-                    </article>
+                    <ErrorLine key={msg.id} message={msg} />
                   ) : msg.role === 'user' ? (
-                    <article key={msg.id} className="ws2-line ws2-line-user" data-message-id={msg.id}>
-                      <header><span className="ws2-who" data-testid="speaker-user" data-blank={userHudLabel === '——' ? '' : undefined}>{userHudLabel}</span></header>
-                      <MessageMenu
-                        message={msg}
-                        messages={visibleMessages}
-                        replay={replayStatus}
-                        disabled={relocating}
-                        onCopy={handleCopyMessage}
-                        onTruncateRequest={(target) => { setTruncateError(null); setTruncateTarget(target); }}
-                      />
-                      <SentExtras extras={extrasOf(msg)} />
-                      {!onlyAttachments(msg.content, extrasOf(msg)) && (
-                        <p
-                          className="ws2-user-text"
-                          {...(contentHasJapaneseKana(msg.content) ? { lang: 'ja' as const } : {})}
-                        >
-                          {msg.content}
-                        </p>
-                      )}
-                      <RecordedMarks messageId={msg.id} changes={msg.memoryRecorded} onOpen={openMemoryFromMark} />
-                    </article>
+                    <UserLine
+                      key={msg.id}
+                      message={msg}
+                      messages={visibleMessages}
+                      replay={replayStatus}
+                      disabled={relocating}
+                      speaker={userHudLabel}
+                      extras={extrasOf(msg)}
+                      onCopy={handleCopyMessage}
+                      onTruncateRequest={(target) => { setTruncateError(null); setTruncateTarget(target); }}
+                      onOpenMemory={openMemoryFromMark}
+                    />
                   ) : (
-                    <article key={msg.id} className={`ws2-line ws2-line-kurisu${arrival.arriving(`m:${msg.id}`, Boolean(msg.streaming)) ? ' ws2-arrive' : ''}`} data-message-id={msg.id}>
-                      <header>
-                        <span className="ws2-who" data-testid="speaker-assistant">
-                          <span className="ws2-who-name" data-testid="speaker-assistant-primary">KURISU</span>
-                          <span className="ws2-who-sub" data-testid="speaker-assistant-secondary">Amadeus</span>
-                        </span>
-                      </header>
-                      <MessageMenu
-                        message={msg}
-                        messages={visibleMessages}
-                        replay={replayStatus}
-                        disabled={relocating}
-                        onReplay={(targetMsg) => { void handleReplayMessage(targetMsg); }}
-                        onStopReplay={() => stopReplay(true)}
-                        onCopy={handleCopyMessage}
-                        onTruncateRequest={(target) => { setTruncateError(null); setTruncateTarget(target); }}
-                      />
-                      <BilingualMessage
-                        layout="paragraph"
-                        segments={msg.segments || []}
-                        streaming={Boolean(msg.streaming)}
-                        fallbackJa={msg.content}
-                        fallbackZh={msg.translation}
-                        translationScope={msg.translationScope}
-                        speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === lastAssistantId ? speakingId : null}
-                        arriving={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
-                      />
-                      {sheetsOf(msg).map((sheet) => (sheet.kind === 'sources' ? (
-                        <SourcesNote key={sheet.id} sheet={sheet} />
-                      ) : (
-                        <SheetSlip
-                          key={sheet.id}
-                          sheet={sheet}
-                          pinned={desk.sheet?.id === sheet.id}
-                          canPin={desk.canPin}
-                          arriving={freshSheets.has(sheet.id)}
-                          onPin={desk.pin}
-                        />
-                      )))}
-                      {replayStatus?.messageId === msg.id && (
-                        <div className="ws2-replay-bar" data-testid="replay-status-bar" role="status">
-                          {replayStatus.phase === 'loading' ? (
-                            <span>正在准备语音…</span>
-                          ) : (
-                            <>
-                              <span className="ws2-replay-tag">{replayStatus.source === 'original' ? '原声' : '补合成'}</span>
-                              <span>正在重播</span>
-                            </>
-                          )}
-                          <button type="button" onClick={() => stopReplay(true)}>停止</button>
-                        </div>
-                      )}
-                      {!msg.streaming && msg.memoryRefs ? (
-                        <ReferencedMarks messageId={msg.id} refs={msg.memoryRefs} onOpen={openMemoryFromMark} />
-                      ) : null}
-                      {msg.streaming && isThinking && operationLabel && (
-                        <div className="ws2-thinking" aria-busy={activityBusy}>
-                          <ActStatus act={actOf(activeTool, isThinking) ?? 'thinking'} worldline={worldline} testId="activity-operation-label" />
-                        </div>
-                      )}
-                      {msg.streaming && isSynthesizing && !isThinking && (
-                        <div className="ws2-voicing">正在合成语音…</div>
-                      )}
-                      {msg.id === lastAssistantId && !showRunningNotice
-                        && (isSynthesizing || (isPlaying && replayStatus?.phase !== 'playing')) && (
-                        <div className="ws2-actions is-latest" role="group" aria-label="Current response controls">
-                          <button type="button" onClick={handleStopVoice}>停止本句</button>
-                        </div>
-                      )}
-                    </article>
+                    <KurisuLine
+                      key={msg.id}
+                      message={msg}
+                      messages={visibleMessages}
+                      replay={replayStatus}
+                      disabled={relocating}
+                      worldline={worldline}
+                      arriving={arrival.arriving(`m:${msg.id}`, Boolean(msg.streaming))}
+                      sentences={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
+                      speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === lastAssistantId ? speakingId : null}
+                      sheets={sheetsOf(msg)}
+                      pinnedSheetId={desk.sheet?.id}
+                      canPin={desk.canPin}
+                      freshSheets={freshSheets}
+                      act={msg.streaming && isThinking && operationLabel ? actOf(activeTool, isThinking) ?? 'thinking' : null}
+                      activityBusy={activityBusy}
+                      voicing={Boolean(msg.streaming && isSynthesizing && !isThinking)}
+                      canStopVoice={msg.id === lastAssistantId && !showRunningNotice
+                        && (isSynthesizing || (isPlaying && replayStatus?.phase !== 'playing'))}
+                      onPin={desk.pin}
+                      onReplay={(targetMsg) => { void handleReplayMessage(targetMsg); }}
+                      onStopReplay={() => stopReplay(true)}
+                      onStopVoice={handleStopVoice}
+                      onCopy={handleCopyMessage}
+                      onTruncateRequest={(target) => { setTruncateError(null); setTruncateTarget(target); }}
+                      onOpenMemory={openMemoryFromMark}
+                    />
                   )
                 ))}
               </div>
             )}
             {queuedTurns.map((taskId) => {
               const text = activeConversationTurns?.queuedTexts?.[taskId];
-              const previewId = text ? `queued-${taskId}` : undefined;
               return (
-                <div key={taskId} className="ws2-turn-notice">
-                  {text && <p id={previewId} className="ws2-queued-message">{text}</p>}
-                  <div className="ws2-replay-bar">
-                    <span role="status">她在等另一段回复结束。</span>
-                    <button type="button" aria-describedby={previewId} onClick={() => {
-                      if (withdrawTurn(taskId) && text) {
-                        composerHandoffUntil.current = Date.now() + 3000;
-                        preserveEditDraft(text);
-                      }
-                    }}>撤回排队</button>
-                  </div>
-                </div>
+                <QueuedTurnNotice
+                  key={taskId}
+                  taskId={taskId}
+                  text={text}
+                  onWithdraw={() => {
+                    if (withdrawTurn(taskId) && text) {
+                      composerHandoffUntil.current = Date.now() + 3000;
+                      preserveEditDraft(text);
+                    }
+                  }}
+                />
               );
             })}
             {showRunningNotice && (
