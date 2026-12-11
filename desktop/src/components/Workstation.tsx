@@ -36,9 +36,9 @@ import { BilingualMessage } from './BilingualMessage';
 import { sentenceArrivals, useArrivalMemory } from '../workstation/arrivalMemory';
 import { parseLeadingEmotion, stripHistoryEmotionTags } from '../workstation/emotion';
 import { Atmosphere } from '../workstation/Atmosphere';
-import { DraftWord } from '../workstation/DraftWord';
-import { DIVERGENCE, Nixie, WORLDLINE_NAME, useTunedValue } from '../workstation/Nixie';
-import { MENU_SECTIONS, SoundChannel, SystemMenu, type MenuSection } from '../workstation/SystemMenu';
+import { DIVERGENCE, useTunedValue } from '../workstation/Nixie';
+import { WorkstationHeader } from '../workstation/WorkstationHeader';
+import { SoundChannel, SystemMenu, type MenuSection } from '../workstation/SystemMenu';
 import { WorldlinePanel } from '../workstation/WorldlinePanel';
 import { useWorldlineLedger } from '../workstation/worldlineLedger';
 import { ConnectionsPanel } from '../workstation/ConnectionsPanel';
@@ -65,7 +65,6 @@ import { StageColumn, type StagePreview } from '../workstation/StageColumn';
 import { ACT_WORDS, ActStatus, actOf, knownAct } from '../workstation/ActGlyph';
 import { ErrorText } from '../workstation/logParts';
 import { SendKey } from '../workstation/SendKey';
-import { Engram, GearDial, OpenSwitch, PencilRing } from '../workstation/TitleStrip';
 import { Stamp } from '../workstation/Stamp';
 import { conversationNo, conversationNumbers } from '../workstation/numbering';
 import { OverlayRootContext, Tip, TipProvider } from '../workstation/Tip';
@@ -90,7 +89,7 @@ import { useStage2 } from '../workstation/stage2/source';
 import type { TurnExtras } from '../workstation/stage2/types';
 import { SheetSlip } from '../workstation/sheets/SheetSlip';
 import { SourcesNote } from '../workstation/sheets/SourcesNote';
-import { SheetDesk, SheetIndex } from '../workstation/sheets/SheetDesk';
+import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
 import { useFreshSheets } from '../workstation/sheets/useFreshSheets';
 import '../workstation/sheets/sheets.css';
@@ -3128,131 +3127,50 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
       {/* The header follows the page under it (U 11-09): on the conversation it carries the session list's toggle and
           the session's title; on the system page, a way back and where you are; the memory page has the whole sheet. */}
-      <header className="ws2-top" inert={isMemoryOpen || undefined}>
-        {isSettingsOpen ? (
-          <Tip label="回到对话（Esc）" side="bottom" align="start">
-          <button type="button" className="ws2-icon-btn ws2-back" onClick={() => { closeMenu(); systemButtonRef.current?.focus({ preventScroll: true }); }} aria-label="回到对话">
-            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13 8H3.5M7.5 3.8 3.3 8l4.2 4.2" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>
-          </button>
-          </Tip>
-        ) : (
-        <button
-          type="button"
-          ref={sideToggleRef}
-          className="ws2-icon-btn"
-          onClick={() => setIsHistoryCollapsed((v) => !v)}
-          aria-label={isHistoryCollapsed ? '展开会话列表' : '收起会话列表'}
-          aria-expanded={!isHistoryCollapsed}
-        >
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" fill="none" stroke="currentColor" strokeWidth="1.2" /><path d="M6 2.5v11" stroke="currentColor" strokeWidth="1.2" /></svg>
-        </button>
-        )}
-        <div className="ws2-wordmark" aria-label="AMADEUS"><DraftWord key={worldline} text="AMADEUS" step={90} className={inkedLine.current === worldline ? 'is-inked' : ''} /></div>
-        <span className="ws2-date">
-          <span className="d">{dateLabel}</span><span className="dow">({dayLabel})</span>
-        </span>
-        <span className="ws2-title">
-          {isSettingsOpen ? (
-            <span className="ws2-crumb" key={menuSection}>
-              <span className="root">系统</span>
-              <i aria-hidden="true">/</i>
-              <span className="no">{String(Math.max(0, MENU_SECTIONS.findIndex((s) => s.key === menuSection)) + 1).padStart(2, '0')}</span>
-              <span className="here">{MENU_SECTIONS.find((s) => s.key === menuSection)?.zh}</span>
-            </span>
-          ) : activeConversation?.title ? (
-            <>
-              {activeConversationNo ? <span className="no">{conversationNo(activeConversationNo)}</span> : null}
-              <span className="t">{activeConversation.title}</span>
-              <SheetIndex
-                sheets={conversationSheets}
-                canPin={desk.canPin}
-                onJump={(sheet) => jumpToSheet(sheet.id)}
-                onPin={(sheet) => desk.pin(sheet)}
-              />
-            </>
-          ) : null}
-        </span>
-
-        <div className="ws2-top-right">
-          <Tip label={isMemoryOpen ? '回到对话（Esc）' : '记忆'}>
-          <button
-            type="button"
-            className={`ws2-tool is-memory${isMemoryOpen ? ' is-on' : ''}`}
-            aria-label="MEMORY"
-            aria-pressed={isMemoryOpen}
-            disabled={!isMemoryOpen && relocating}
-            onClick={() => {
-              if (isMemoryOpen) {
-                (memoryControlRef.current?.requestClose ?? closeMemory)();
-                return;
-              }
-              if (relocating) return;
-              openMemory('', null);
-            }}
-          >
-            <span className="glyph"><Engram />{isMemoryOpen ? <PencilRing seed="memory" /> : null}</span>
-            <span className="word" aria-hidden="true">记忆</span>
-          </button>
-          </Tip>
-          <div className="ws2-booth-mid">
-            {eggNote ? <span className="ws2-egg-note" aria-hidden="true">Gott würfelt nicht.</span> : null}
-            <Tip
-              className="is-meter"
-              side="bottom"
-              // Clears the ONLINE line under the meter, as the old plate did.
-              sideOffset={21}
-              label={(
-                <>
-                  <b>{worldline === 'beta' ? 'β WORLDLINE' : 'STEINS;GATE'}</b>
-                  <span>{DIVERGENCE[worldline]}%</span>
-                  <small>打开世界线面板</small>
-                </>
-              )}
-            >
-            <button
-              type="button"
-              className="ws2-meter"
-              aria-label={`世界线 ${WORLDLINE_NAME[worldline]} · ${DIVERGENCE[worldline]}%`}
-              aria-expanded={isSettingsOpen && menuSection === 'worldline'}
-              onClick={() => { if (isSettingsOpen && menuSection === 'worldline') closeMenu(); else openMenu('worldline'); }}
-            >
-              <span className="ws2-wl-tag" aria-hidden="true">{worldline === 'beta' ? 'β WORLDLINE' : 'STEINS;GATE'}</span>
-              <Nixie value={meter.text} state={meter} label={DIVERGENCE[worldline]} size="sm" />
-            </button>
-            </Tip>
-            <div
-              className={`ws2-online${online ? ' is-online' : ''}${awaitingWorldline ? ' is-sync' : linkState === 'connecting' ? ' is-pending' : ''}`}
-              role="status"
-              data-status={showSetupStatus ? 'SETUP' : awaitingWorldline ? 'SYNC' : sessionRejected ? 'REJECTED' : status}
-            >
-              <span className="ws2-online-dot" aria-hidden="true" />{connectionLabel}
-            </div>
-          </div>
-          <div className="ws2-booth-end">
-          <Tip label={isSettingsOpen ? '回到对话（Esc）' : updateMark && 'update' in updates && updates.update ? `系统设置 · 新版本 ${updates.update.version}` : '系统设置'}>
-          <button
-            type="button"
-            ref={systemButtonRef}
-            className={`ws2-tool is-system${isSettingsOpen ? ' is-on' : ''}`}
-            onClick={() => {
-              audioService.playSFX('ui', sfxVolume);
-              if (isSettingsOpen) closeMenu(); else openMenu();
-            }}
-            aria-label={updateMark ? '系统设置（有新版本）' : '系统设置'}
-            aria-expanded={isSettingsOpen}
-          >
-            <span className="glyph"><GearDial />{isSettingsOpen ? <PencilRing seed="system" /> : null}{updateMark ? <i className="ws2-news" aria-hidden="true" /> : null}</span>
-            <span className="word" aria-hidden="true">系统</span>
-          </button>
-          </Tip>
-          <Tip label="断开连接">
-          <button type="button" className="ws2-icon-btn ws2-unplug" onClick={() => setUnplugAsk(true)} aria-label="断开连接" aria-haspopup="dialog">
-            <OpenSwitch />
-          </button>
-          </Tip>
-          </div>
-        </div>
-      </header>
+      <WorkstationHeader
+        worldline={worldline}
+        inked={inkedLine.current === worldline}
+        dateLabel={dateLabel}
+        dayLabel={dayLabel}
+        menuOpen={isSettingsOpen}
+        menuSection={menuSection}
+        onBack={() => { closeMenu(); systemButtonRef.current?.focus({ preventScroll: true }); }}
+        sideCollapsed={isHistoryCollapsed}
+        onToggleSide={() => setIsHistoryCollapsed((v) => !v)}
+        sideToggleRef={sideToggleRef}
+        title={activeConversation?.title || undefined}
+        titleNo={activeConversationNo ? conversationNo(activeConversationNo) : undefined}
+        sheets={conversationSheets}
+        canPinSheet={desk.canPin}
+        onJumpSheet={(sheet) => jumpToSheet(sheet.id)}
+        onPinSheet={(sheet) => desk.pin(sheet)}
+        memoryOpen={isMemoryOpen}
+        relocating={relocating}
+        onMemory={() => {
+          if (isMemoryOpen) {
+            (memoryControlRef.current?.requestClose ?? closeMemory)();
+            return;
+          }
+          if (relocating) return;
+          openMemory('', null);
+        }}
+        eggNote={eggNote}
+        meter={meter}
+        onMeter={() => { if (isSettingsOpen && menuSection === 'worldline') closeMenu(); else openMenu('worldline'); }}
+        online={online}
+        awaitingWorldline={awaitingWorldline}
+        linkPending={linkState === 'connecting'}
+        linkStatus={showSetupStatus ? 'SETUP' : awaitingWorldline ? 'SYNC' : sessionRejected ? 'REJECTED' : status}
+        connectionLabel={connectionLabel}
+        updateMark={updateMark}
+        updateVersion={updateMark && 'update' in updates && updates.update ? updates.update.version : undefined}
+        onSystem={() => {
+          audioService.playSFX('ui', sfxVolume);
+          if (isSettingsOpen) closeMenu(); else openMenu();
+        }}
+        systemButtonRef={systemButtonRef}
+        onUnplug={() => setUnplugAsk(true)}
+      />
 
       {/* Folding and opening the list is one short move, whatever starts it (#467). */}
       <SideColumn collapsed={isHistoryCollapsed} reduced={reducedMotion} inert={isSettingsOpen || isMemoryOpen} list={(rail) => (
