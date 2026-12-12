@@ -1449,7 +1449,8 @@ class CompatiblePanel(unittest.TestCase):
         (self.ops / "dispatch" / "530-eval-openai-compatible-astra.md").touch()
         self.root = self.ops / "_local-artifacts" / "530-eval" / "api.meta.ai"
 
-    def invoke(self, scenario, name="trial", *, cap="2", generic=False, provider=None, suite_args=("--suite", "dual", "--cases", "D02"), extra_args=(), env=None):
+    def invoke(self, scenario, name="trial", *, cap="2", generic=False, provider=None, suite_args=("--suite", "dual", "--cases", "D02"), extra_args=(), env=None,
+               model="deepseek/deepseek-v4.1-flash"):
         mode_provider = provider or ("compatible" if generic else "meta")
         host = (
             "ordinary.example" if mode_provider == "compatible"
@@ -1461,7 +1462,7 @@ class CompatiblePanel(unittest.TestCase):
                              "--key-env", "ORDINARY_API_KEY", "--model", "ordinary-test",
                              "--input-usd", ".07", "--output-usd", ".35"]
         elif mode_provider == "commandcode":
-            provider_args = ["--provider", "commandcode", "--model", "deepseek/deepseek-v4.1-flash",
+            provider_args = ["--provider", "commandcode", "--model", model,
                              "--input-usd", ".07", "--output-usd", ".35"]
         else:
             provider_args = ["--provider", "meta"]
@@ -1538,11 +1539,13 @@ class CompatiblePanel(unittest.TestCase):
                 self.assertEqual(limited.returncode, 2, limited.stderr)
                 self.assertIn("累计预算已用尽", limited.stderr)
 
-    def sent_bodies(self, scenario, provider, suite_args=("--suite", "dual", "--cases", "D02")):
-        log = self.temp / f"{provider}-{scenario}-bodies.jsonl"
+    def sent_bodies(self, scenario, provider, suite_args=("--suite", "dual", "--cases", "D02"),
+                    model="deepseek/deepseek-v4.1-flash", expected="off"):
+        log = self.temp / f"{provider}-{scenario}-{model.replace('/', '_')}-bodies.jsonl"
         extra = ("--subscription-quota",) if provider == "commandcode" else ()
-        result, out = self.invoke(scenario, f"{provider}-{scenario}", cap="2", provider=provider,
-                                  suite_args=suite_args, extra_args=extra, env={"COMPATIBLE_BODY_LOG": str(log)})
+        result, out = self.invoke(scenario, f"{provider}-{scenario}-{model.replace('/', '_')}", cap="2",
+                                  provider=provider, suite_args=suite_args, extra_args=extra, model=model,
+                                  env={"COMPATIBLE_BODY_LOG": str(log), "EXPECTED_DISABLED_EFFORT": expected})
         if out.exists():
             (out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
         bodies = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
@@ -1556,9 +1559,31 @@ class CompatiblePanel(unittest.TestCase):
                     result, out, bodies = self.sent_bodies(scenario, provider, suite_args)
                     disabled = [b for b in bodies if b.get("response_format") == {"type": "json_object"}]
                     self.assertTrue(disabled)
-                    self.assertEqual({b.get("reasoning_effort") for b in disabled}, {"minimal"})
+                    expected = "off" if provider == "commandcode" else "minimal"
+                    self.assertEqual({b.get("reasoning_effort") for b in disabled}, {expected})
                     self.assertIn(result.returncode, (0, 1), result.stderr)
-                    self.assertIsNone(read(out / "summary.json")["stop_reason"])
+                    summary = read(out / "summary.json")
+                    self.assertIsNone(summary["stop_reason"])
+                    self.assertEqual(summary["network"]["reasoning_effort_sent"][expected], len(disabled))
+                    self.assertEqual([c["reasoning_effort"] for c in summary["network"]["calls"]],
+                                     [b.get("reasoning_effort") for b in bodies])
+
+    def test_cli_sends_lowest_commandcode_tier_when_thinking_cannot_be_turned_off(self):
+        result, out, bodies = self.sent_bodies("dirty-speech", "commandcode", model="google/gemini-3.8-flash",
+                                               expected="low")
+        disabled = [b for b in bodies if b.get("response_format") == {"type": "json_object"}]
+        self.assertTrue(disabled)
+        self.assertEqual({b.get("reasoning_effort") for b in disabled}, {"low"})
+        summary = read(out / "summary.json")
+        self.assertIsNone(summary["stop_reason"], result.stderr)
+        self.assertEqual(summary["network"]["reasoning_effort_sent"]["low"], len(disabled))
+
+    def test_cli_refuses_commandcode_model_without_thinking_control(self):
+        result, out, bodies = self.sent_bodies("must-not-send", "commandcode", model="MiniMaxAI/MiniMax-M2.7")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("can neither turn thinking off nor lower it", result.stderr)
+        self.assertEqual(bodies, [])
+        self.assertFalse(out.exists())
 
     def test_cli_stops_when_provider_rejects_disabled_thinking(self):
         for provider in ("commandcode", "compatible"):
@@ -1566,7 +1591,7 @@ class CompatiblePanel(unittest.TestCase):
                 result, out, bodies = self.sent_bodies("reject-effort", provider)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("HTTP 400", read(out / "summary.json")["stop_reason"])
-                self.assertEqual(bodies[-1].get("reasoning_effort"), "minimal")
+                self.assertEqual(bodies[-1].get("reasoning_effort"), "off" if provider == "commandcode" else "minimal")
                 self.assertEqual(sum("reasoning_effort" in b for b in bodies), 1)
 
     def test_cli_transport_errors_and_cross_run_billing(self):

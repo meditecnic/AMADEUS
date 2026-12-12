@@ -1,9 +1,12 @@
 """Provider-specific transport for the ordinary v0.2 comparison panel."""
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
+from functools import cache
+import gzip
 import json
 import math
 import os
@@ -25,6 +28,8 @@ PRESET_KEYS = {"meta": "META_API_KEY", "commandcode": "COMMANDCODE_API_KEY", "de
 DEFAULT_LIMIT = Decimal("2")
 META_LIMIT = Decimal("5")
 COMMANDCODE_LIMIT = Decimal("290")
+COMMANDCODE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+MODELS_DEV = Path(__file__).resolve().parents[1] / "characters" / "models-dev-v2.json.gz"
 MAX_RETRIES = 3
 MAX_RETRY_WAIT_SECONDS = 60.0
 RETRYABLE_EXCEPTIONS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
@@ -101,6 +106,8 @@ def profile(args, error):
         error("positive, finite input and output USD list rates per million tokens required")
     if default_rates and rates != (Decimal(".07"), Decimal(".35")):
         error("Meta Ember must use its dispatch list price, not its promotional charge")
+    if args.provider == "commandcode" and commandcode_reasoning(model) == (False, []):
+        error(f"Command Code model {model} can neither turn thinking off nor lower it")
     return Profile(args.provider, base, model, env, *rates, preset or bool(args.send_effort))
 
 
@@ -115,14 +122,34 @@ def add_options(parser):
                         help="opt into top-level reasoning_effort on other compatible endpoints")
 
 
+@cache
+def commandcode_reasoning(model):
+    with gzip.open(MODELS_DEV, "rt", encoding="utf-8") as stream:
+        rows = json.load(stream)["providers"]["commandcode"]["models"]
+    row = rows.get(model) or {}
+    api = row.get("api", {}).get("chat-completions") or {}
+    reasoning = api.get("capabilities", {}).get("reasoning", row.get("capabilities", {}).get("reasoning", {}))
+    levels = [level for level in COMMANDCODE_EFFORTS if level in reasoning.get("effort", ())]
+    return reasoning.get("toggle") is True, levels
+
+
+def disabled_effort(profile):
+    if profile.provider != "commandcode":
+        return "minimal"
+    toggle, levels = commandcode_reasoning(profile.model)
+    return "off" if toggle else levels[0]
+
+
 def payload_for(profile, messages, limit, thinking, json_output, temperature):
     payload = {"model": profile.model,
                "messages": [{k: m[k] for k in ("role", "content")} for m in messages],
                "max_tokens": limit, "temperature": temperature if temperature is not None else .1 if json_output else .75,
                "stream": True, "stream_options": {"include_usage": True}}
     if thinking == "disabled" or (profile.effort and thinking != "default"):
-        effort = "minimal" if thinking == "disabled" else thinking
-        if effort not in {"minimal", "low", "medium", "high", "max"}:
+        effort = disabled_effort(profile) if thinking == "disabled" else thinking
+        allowed = ("off", *COMMANDCODE_EFFORTS) if profile.provider == "commandcode" else (
+            "minimal", "low", "medium", "high", "max")
+        if effort not in allowed:
             raise StopRun("unsupported reasoning effort")
         payload["reasoning_effort"] = effort
     if json_output:
@@ -226,7 +253,8 @@ class Compatible(DeepSeek):
         retry_reserve = Decimal(0)
         retry_reasons = []
         self.sent += 1
-        self.calls.append({"endpoint": p.endpoint, "model": p.model, "reserved_cny": str(reserve),
+        self.calls.append({"endpoint": p.endpoint, "model": p.model, "reasoning_effort": payload.get("reasoning_effort"),
+                           "reserved_cny": str(reserve),
                            "input_usd_per_million": str(p.input_rate), "output_usd_per_million": str(p.output_rate),
                            "usd_cny": str(USD_CNY)})
         self.record_call("reserved")
@@ -328,6 +356,7 @@ class Compatible(DeepSeek):
     def report(self):
         data = super().report()
         data["retry_reserve_cny"] = float(self.retained_reserve)
+        data["reasoning_effort_sent"] = dict(Counter(call.get("reasoning_effort") or "omitted" for call in self.calls))
         return {**data, "allowed_hosts": [self.profile.host], "cost_basis": "list_price"}
 
 
