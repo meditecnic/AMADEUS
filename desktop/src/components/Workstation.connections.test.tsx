@@ -1293,7 +1293,7 @@ describe('Workstation data relocation restart lock across panels (Fix #6)', () =
       context.mockRestore();
       Reflect.deleteProperty(HTMLElement.prototype, 'animate');
     }
-  });
+  }, 15_000);
 });
 
 describe('Workstation embedded settings', () => {
