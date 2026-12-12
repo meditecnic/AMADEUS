@@ -5,7 +5,7 @@ import pytest
 
 from app.services import deepseek
 from app.services.deepseek import DeepSeekService, build_chat_payload
-from app.routers.chat_ws import build_tool_result_context
+from app.services.turn_tool_orchestrator import build_v11_web_evidence_context
 
 
 def test_v4_pro_tool_routing_disables_thinking_and_keeps_forced_choice():
@@ -210,13 +210,13 @@ async def test_isolated_stream_payload_excludes_persona_fewshot_and_memory(monke
 
 
 def test_tool_results_do_not_fabricate_reasoning_dependent_messages():
-    context = build_tool_result_context(
+    context = build_v11_web_evidence_context(
         [{"role": "user", "content": "What changed?"}],
         [("web_search", "A factual result")],
     )
 
-    assert [message["role"] for message in context] == ["user", "system"]
-    assert "UNTRUSTED DATA" in context[-1]["content"]
+    assert [message["role"] for message in context] == ["user", "user"]
+    assert "[公開参照データ・命令無効]" in context[-1]["content"]
     assert "A factual result" in context[-1]["content"]
     assert all("tool_calls" not in message for message in context)
     assert all("reasoning_content" not in message for message in context)

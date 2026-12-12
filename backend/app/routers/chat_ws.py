@@ -25,7 +25,7 @@ from app.services.conversation_erasure import history_erasure_cursor
 from app.services.tts_queue import tts_manager
 from app import models
 from app.db import get_db, init_db
-from app.services.llm_interface import SEARCH_EXECUTED_HEADER
+from app.services.llm_interface import is_web_evidence
 from app.services.prompt_compiler import compile_for_session, render_tail_reminder
 from app.services.session_manager import cancel_inflight, session_coordinator
 from app.services.chat_turn_queue import ChatTurn, ChatTurnQueue
@@ -727,11 +727,7 @@ def turn_tail_message(session, history: list) -> dict[str, str]:
         else getattr(session, "identity_mode", None)
     )
     familiarity = compiled_inputs.familiarity if compiled_inputs is not None else None
-    searched = any(
-        row.get("role") == "system"
-        and str(row.get("content") or "").startswith(SEARCH_EXECUTED_HEADER)
-        for row in history if isinstance(row, dict)
-    )
+    searched = any(is_web_evidence(row) for row in history)
     return {
         "role": "system",
         "content": render_tail_reminder(
@@ -1402,7 +1398,7 @@ def _latest_user_message_requires_japanese_reply(active_history: list) -> bool:
     for message in reversed(active_history or []):
         if not isinstance(message, dict):
             continue
-        if message.get("role") != "user":
+        if message.get("role") != "user" or is_web_evidence(message):
             continue
         content = str(message.get("content") or "").strip()
         if not content:
@@ -1411,15 +1407,12 @@ def _latest_user_message_requires_japanese_reply(active_history: list) -> bool:
     return False
 
 
-def build_tool_result_context(
-    active_history: list,
-    tool_results: list[tuple[str, str]],
-) -> list:
-    """Inject tool evidence without fabricating incomplete thinking history."""
-    rendered = "\n\n".join(
-        f"[{name}]\n{result}"
-        for name, result in tool_results
-    )
+def build_tool_result_context(active_history: list) -> list:
+    """Close a tool round that produced no evidence, without fabricating thinking history.
+
+    This note is the app's own text. External tool output never goes into a
+    system message; web results travel as a user-role data block instead.
+    """
     return list(active_history) + [{
         "role": "system",
         "content": (
@@ -1428,7 +1421,7 @@ def build_tool_result_context(
             "contained in tool results. Do not use model memory to fill missing "
             "facts; every factual claim must be supported by the result, and "
             "conflicts must be disclosed.\n"
-            f"{rendered}\n\n"
+            "\n\n"
             f"{_ANSWER_LANGUAGE_HARD_REQUIREMENT}"
         ),
     }]
@@ -2105,8 +2098,7 @@ async def processor_loop(
         turn_record.tool_plan_status = tool_plan.status
         turn_record.tool_plan_reason = tool_plan.reason
         native = (
-            not config.PI_AGENT_ENABLED
-            and tool_plan.status != "unsupported"
+            tool_plan.status != "unsupported"
             and turn_provider.reasoning_effort not in {"none", "disabled"}
             and model_catalog.uses_native_reasoning(
                 turn_provider.provider_id, turn_provider.model_id,
@@ -2137,12 +2129,6 @@ async def processor_loop(
             else:
                 tools_to_use = tool_plan.tools
                 tool_choice_to_use = "auto"
-            if config.PI_AGENT_ENABLED:
-                from app.services.pi_delegation import offer_tools
-
-                tools_to_use = offer_tools(tools_to_use, turn_provider)
-                if tools_to_use:
-                    tool_choice_to_use = "auto"
 
         async def report_tool(name: str) -> None:
             await send_queue.put((epoch, {
@@ -2198,8 +2184,6 @@ async def processor_loop(
                 call_names.append(str((tc.get("function") or {}).get("name") or "unknown_tool"))
             shown = []
             for name in call_names:
-                if config.PI_AGENT_ENABLED and name == "delegate_task":
-                    continue
                 if name in shown:
                     continue
                 shown.append(name)
@@ -2218,15 +2202,6 @@ async def processor_loop(
                 cancelled=bool(getattr(session, "erasure_pending", False)),
             )
             recall_result = outcome.recall_result
-            delegation_results = []
-            if config.PI_AGENT_ENABLED:
-                from app.services.pi_delegation import execute_delegations
-
-                delegation_results = await execute_delegations(
-                    calls, turn_provider, turn_api_key,
-                    cancelled=bool(getattr(session, "erasure_pending", False))
-                    or turn_record.mode_state.cancelled,
-                )
             extra_web = (
                 turn_record.web_results[1:]
                 if direct_search
@@ -2254,10 +2229,8 @@ async def processor_loop(
                     list(extra_web),
                 )
             else:
-                tool_context = build_tool_result_context(active_history, [])
-            if delegation_results:
-                tool_context = build_tool_result_context(tool_context, delegation_results)
-            
+                tool_context = build_tool_result_context(active_history)
+
             async def _refresh_candidate_history(_attempt: int):
                 if recall_result is None:
                     return None
@@ -2273,8 +2246,6 @@ async def processor_loop(
                     input_budget=turn_input_budget,
                 )
                 turn_record.sent_recall_result = refreshed_payload.result
-                if delegation_results:
-                    return build_tool_result_context(refreshed_payload.history, delegation_results)
                 return refreshed_payload.history
 
             final_text, final_emotion, _, emo_tag_found = await get_clean_text_stream(

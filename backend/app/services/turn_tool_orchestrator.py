@@ -31,7 +31,7 @@ from app.services.memory_v11.recall import (
     unavailable_result,
     unsupported_result,
 )
-from app.services.llm_interface import SEARCH_EXECUTED_HEADER
+from app.services.llm_interface import SEARCH_EXECUTED_HEADER, is_web_evidence
 from app.services.model_usage import usage_scope
 from app.services.turn_events import TurnModeState
 from app.services.provider_registry import ProviderSnapshot
@@ -85,6 +85,8 @@ async def route_native_retrieval(
         {"role": row["role"], "content": row["content"][:500]}
         for row in history[-5:]
         if row.get("role") in {"user", "assistant"} and isinstance(row.get("content"), str)
+        # The classifier sees chat text only, never external evidence.
+        and not is_web_evidence(row)
     ]
     messages = [
         {"role": "system", "content": (
@@ -546,16 +548,25 @@ def web_search_query(arguments: str | None) -> Any:
         return arguments
 
 
-def web_evidence_system_message(rows: list[tuple[str, str]]) -> str:
+def web_evidence_message(rows: list[tuple[str, str]]) -> dict[str, str]:
+    """Wrap search results as an untrusted data block in the user role.
+
+    External text never enters the system role, where a provider may give it
+    the authority of an instruction. The block is request-only and is folded
+    into the person's message before sending (``fold_web_evidence``).
+    """
     query_label = " / ".join(" ".join(query.split()) for query, _ in rows)
     payload = json.dumps(
         [{"name": "web_search", "body": body} for _, body in rows],
         ensure_ascii=False,
     )
-    return (
-        f"{SEARCH_EXECUTED_HEADER}{query_label}）】\n"
-        f"{WEB_EVIDENCE_MARKER}\n{WEB_EVIDENCE_RULES}\nWEB_EVIDENCE_DATA\n{payload}"
-    )
+    return {
+        "role": "user",
+        "content": (
+            f"{SEARCH_EXECUTED_HEADER}{query_label}）】\n"
+            f"{WEB_EVIDENCE_MARKER}\n{WEB_EVIDENCE_RULES}\nWEB_EVIDENCE_DATA\n{payload}"
+        ),
+    }
 
 
 def build_v11_web_evidence_context(
@@ -564,7 +575,7 @@ def build_v11_web_evidence_context(
 ) -> list:
     history = list(active_history)
     if web_results:
-        history.append({"role": "system", "content": web_evidence_system_message(web_results)})
+        history.append(web_evidence_message(web_results))
     return history
 
 
@@ -589,7 +600,7 @@ def request_envelope_tokens(history, system_prompt, memory_summary, message_buil
 def split_current_turn(history: list) -> tuple[list, list]:
     """Protect the latest user message and every request-only addition after it."""
     current = next((i for i in range(len(history) - 1, -1, -1)
-                    if history[i].get("role") == "user"), 0)
+                    if history[i].get("role") == "user" and not is_web_evidence(history[i])), 0)
     return history[:current], history[current:]
 
 
@@ -684,7 +695,7 @@ def prepare_second_round_payload(
     def _history_for(mem: RecallResult, rows: list[tuple[str, str]] | None) -> list:
         history = list(active_history)
         if rows:
-            history.append({"role": "system", "content": web_evidence_system_message(rows)})
+            history.append(web_evidence_message(rows))
         history.append(
             {
                 "role": "system",

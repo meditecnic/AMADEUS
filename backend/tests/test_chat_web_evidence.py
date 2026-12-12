@@ -7,7 +7,7 @@ from app.services.memory_v11.recall import unavailable_result
 from app.services.turn_tool_orchestrator import (
     build_v11_web_evidence_context,
     prepare_second_round_payload,
-    web_evidence_system_message,
+    web_evidence_message,
 )
 
 
@@ -45,7 +45,9 @@ async def test_v11_web_rounds_buffer_but_memory_only_round_streams(monkeypatch, 
 
 
 def test_v11_evidence_restores_factual_and_language_rules_before_json():
-    content = web_evidence_system_message([("天気 東京", "source text")])
+    message = web_evidence_message([("天気 東京", "source text")])
+    assert message["role"] == "user"
+    content = message["content"]
     rules, payload = content.split("WEB_EVIDENCE_DATA")
     assert rules.splitlines()[:2] == [
         "【今回のネット検索：実施（検索語：天気 東京）】",
@@ -73,7 +75,7 @@ def test_second_round_near_budget_trims_memory_and_preserves_full_web_evidence()
     )
     result = RecallResult(status='ok', groups=(group,), records=records, block=block)
     web_results = [('web_search', '晴れの予報。source data must stay complete.')]
-    new_web = web_evidence_system_message(web_results)
+    new_web = web_evidence_message(web_results)
     system_prompt = 'PERSONA BIBLE v1\n紅莉栖として答える。'
     memory_summary = 'ペットと飲み物の確認中'
 
@@ -86,7 +88,7 @@ def test_second_round_near_budget_trims_memory_and_preserves_full_web_evidence()
     history = [{'role': 'user', 'content': ''}]
 
     def full_history(web_message):
-        return history + [{'role': 'system', 'content': web_message}, memory_message]
+        return history + [web_message, memory_message]
 
     needed = envelope_tokens(full_history(new_web))
     history[0]["content"] = "x" * (4 * (budget - needed + 50))
@@ -103,7 +105,7 @@ def test_second_round_near_budget_trims_memory_and_preserves_full_web_evidence()
     assert payload.result.diagnostics['unique_omitted_due_to_token_budget'] == 1
     assert set(result.records) == {'m1', 'm2'}  # Input candidates retain both records.
     assert payload.history[0] == history[0]
-    assert payload.history[1] == {'role': 'system', 'content': new_web}
+    assert payload.history[1] == new_web
     assert json.loads(payload.history[1]['content'].split('WEB_EVIDENCE_DATA', 1)[1]) == [
         {'name': 'web_search', 'body': web_results[0][1]},
     ]
