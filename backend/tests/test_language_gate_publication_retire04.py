@@ -105,7 +105,7 @@ def test_ambiguous_han_only_japanese_fail_open():
         ("早上好", True),
         ("咖啡", False),
         ("晚饭吃了吗", False),
-        ("今日は晚ご飯を食べた。", True),
+        ("今日は晚ご飯を食べた。", False),
         ("今日は晴れ。", True),
         ("東京", True),
         ("了解。", True),
