@@ -1327,6 +1327,22 @@ class SpeechPurityAndSurgicalRepair(unittest.IsolatedAsyncioTestCase):
                 spans = split_sentences(speech)
                 self.assertEqual(reassemble_sentences(spans, {}), speech)
 
+    def test_detector_accepts_japanese_affix_compounds_and_character_names(self):
+        for speech in (
+            "前処理でピークが潰れていないか、閾値が低すぎてノイズまで拾っていないか、一目で確認できるからよ。",
+            "生波形と前処理後の波形を重ねるのがいいわ。",
+            "必須ならすぐ即予約して期限を正直に相談するわ。",
+            "Amadeusの牧瀬紅莉栖です。",
+            "その理屈、紅莉栖に却下されたって伝えておいて。",
+            "おやすみ、岡部。",
+            "もちろん日本の電源ノイズのノッチフィルタも前提ね。",
+        ):
+            with self.subTest(speech=speech):
+                self.assertTrue(analyze_speech(speech, "").clean, analyze_speech(speech, "").to_dict())
+        for speech in ("前天は忙しかったわ。", "前処理后のデータを見て。", "精密支架だけ2個だから。"):
+            with self.subTest(speech=speech):
+                self.assertFalse(analyze_speech(speech, "").clean)
+
     def test_single_instruction_includes_identity_matched_clean_examples(self):
         self_inst = single_instruction("self")
         okabe_inst = single_instruction("okabe")

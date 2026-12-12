@@ -23,10 +23,10 @@ _KANA_RE = re.compile(r"[\u3041-\u3096\u30a1-\u30fa]")
 _PARTICLE_HIRA = frozenset("はがをにのでへとやもか")
 _STRICT_NUMERALS = frozenset("〇零一二三四五六七八九十百千万億兆両何幾")
 _QUANTIFIERS = frozenset("数")
-_EXTRA_PREFIXES = frozenset("別主私約非未再無不超高低大小新旧現元本同両単複半最全各毎空")
-_EXTRA_JA_WORDS = frozenset({"日本語", "中国語"})
+_EXTRA_PREFIXES = frozenset("別主私約非未再無不超高低大小新旧現元本同両単複半最全各毎空前後即")
+_EXTRA_JA_WORDS = frozenset({"日本", "日本語", "中国語", "牧瀬", "紅莉栖", "岡部", "倫太郎"})
 _EXTRA_WORD_SUFFIXES = frozenset(
-    "字行点番回度個本件台組分秒時日元円晩週年月段層班側用別順差量品器機板表版値数例目口感列能群域文対発甲乙丙丁"
+    "字行点番回度個本件台組分秒時日元円晩週年月段層班側用別順差量品器機板表版値数例目口感列能群域文対発甲乙丙丁後"
 )
 _EXTRA_NUMERAL_UNITS = frozenset(
     "字行点番回度個本件台組分秒時日元円晩週年月段層班例目口値択発"
