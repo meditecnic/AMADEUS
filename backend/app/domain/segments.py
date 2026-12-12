@@ -10,7 +10,6 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 from functools import lru_cache
-from itertools import count
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Iterable
 
@@ -68,7 +67,6 @@ _MULTIWORD_LATIN_3_RE = re.compile(
     r"[A-Za-zÀ-ÖØ-öø-ÿ]{2,}(?:\s+[A-Za-zÀ-ÖØ-öø-ÿ]{2,}){2,}"
 )
 _HALFWIDTH_KATA_RE = re.compile(r"[\uff61-\uff9f]")
-_COLLAPSE_TOKEN_RE = re.compile(r"flee|newidinfo", re.I)
 # Collapse-only marks for incident soup (not fullwidth JP punctuation （）『』).
 # Former _WEIRD_MARK_RE (U+FF00 block) mis-counted fullwidth parens as weird.
 _COLLAPSE_MARK_RE = re.compile(r"[＿_―─━]")
@@ -152,16 +150,19 @@ def _encodes(ch: str, codec: str) -> bool:
 
 
 @lru_cache(maxsize=4096)
-def _is_chinese_only_han(ch: str) -> bool:
-    """Listed Chinese-only forms, or a mainland GB2312 character that CP932 lacks."""
+def _is_chinese_only_han(ch: str, kana_frame: bool) -> bool:
+    """Listed Chinese-only forms, or a Han outside CP932 (in a kana sentence, outside JIS X 0213)."""
     if ch in _CHINESE_ONLY_HAN:
         return True
-    return bool(_HAN_RE.fullmatch(ch)) and _encodes(ch, "gb2312") and not _encodes(ch, "cp932")
+    if not _HAN_RE.fullmatch(ch) or _encodes(ch, "cp932"):
+        return False
+    return not (kana_frame and _encodes(ch, "shift_jis_2004"))
 
 
 def looks_like_chinese_wording(text: str) -> bool:
     """One Chinese-only Han or word is enough; UI publication and TTS share this test."""
-    if any(_is_chinese_only_han(ch) for ch in text):
+    kana_frame = bool(_KANA_RE.search(text))
+    if any(_is_chinese_only_han(ch, kana_frame) for ch in text):
         return True
     return any(word in text for word in _CHINESE_ONLY_WORDS)
 
@@ -217,97 +218,53 @@ def _is_publishable_kanji_only_japanese(text: str) -> bool:
     return True
 
 
-_FORMULA_RE = re.compile(
-    r"\$\$(.+?)\$\$|\\\((.+?)\\\)|\\\[(.+?)\\\]"
-    r"|\$((?!\d)[^$\n]+?|\d[^$\n]*?[\\^_{}][^$\n]*?)\$",
-    re.S,
+_STAGE_DIRECTION_WORDS = "ため息|ため息をつく|sigh|laugh|smile|action"
+_STAGE_DIRECTION_RE = re.compile(
+    rf"[ \t\u3000]*(?:（(?:{_STAGE_DIRECTION_WORDS})）|\((?:{_STAGE_DIRECTION_WORDS})\)"
+    rf"|\[(?:{_STAGE_DIRECTION_WORDS})\]|\*(?:{_STAGE_DIRECTION_WORDS})\*)[ \t\u3000]*"
 )
-_LATEX_SPACING_RE = re.compile(r"\\[,;:! ]")
-_LATEX_TEXT_RE = re.compile(r"\\(?:text|mathrm)\{([^{}]*)\}")
-_PLAIN_FORMULA_RE = re.compile(r"[0-9A-Za-z\s.,=+\-/\u3040-\u30ff\u3400-\u9fff]*")
+_DELIMITED_FORMULA_RE = re.compile(r"\$\$(.+?)\$\$|\\\((.+?)\\\)|\\\[(.+?)\\\]", re.S)
+_PLAIN_FORMULA_RE = re.compile(r"[0-9A-Za-z\s.,=+\-/]*")
 _MARKDOWN_LINK_RE = re.compile(r"\[([^\]\n]+)\]\((?:https?://|www\.)[^)\s]*\)")
-_CODE_FENCE_RE = re.compile(r"```([A-Za-z][A-Za-z0-9_+#.-]*)?")
-_BOLD_RE = re.compile(
-    r"\*\*(?=\S)(.+?)(?<=\S)\*\*|(?<![0-9A-Za-z_])__(?=\S)(.+?)(?<=\S)__(?![0-9A-Za-z_])"
+_LINE_MARKER_RE = re.compile(r"^[ \t]*(?:#{1,6}|[-*+](?![ \t]*\d))[ \t]+", re.M)
+_EMPHASIS_MARK_RE = re.compile(
+    r"(?<![0-9A-Za-z*])\*+|\*+(?![0-9A-Za-z*])|(?<![0-9A-Za-z_])__+|__+(?![0-9A-Za-z_])"
 )
-_STRAY_BOLD_RE = re.compile(r"(?<!\d)\*\*|\*\*(?!\d)")
-_EMPHASIS_RE = re.compile(r"(?<![0-9A-Za-z*])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![0-9A-Za-z*])")
-_LINE_MARKER_RE = re.compile(
-    r"^[ \t]*(?:#{1,6}|[-*+](?![ \t]*\d)|\d{1,3}[.)])[ \t]+", re.M
-)
-_GLUED_ITEM_MARKER_RE = re.compile(
-    r"(?<=[^\x00-\x7f\s])(?:\d{1,3}[.)]|[-*+])[ \t]+(?=[^\x00-\x7f\s])"
-)
-_INLINE_CODE_RE = re.compile(r"`([^`\n]*)`")
-_WHOLE_ACTION_RE = re.compile(
-    r"\s*(?:（[^（）\n]{1,20}）|\([^()\n]{1,20}\)|\[[^\[\]\n]{1,20}\]|\*[^*\n]{1,20}\*)"
-    r"[\s。！？!?…]*"
-)
-_LEADING_ACTION_RE = re.compile(
-    r"^[ \t]*(?:（[^（）\n]{1,20}）|\([^()\n]{1,20}\)|\[[^\[\]\n]{1,20}\]|\*[^*\n]{1,20}\*)[ \t\u3000]+"
-)
-_EDGE_ACTION_RE = re.compile(
-    r"(?:^|(?<=[。！？!?…]))[ \t\u3000]*"
-    r"(?:（([\u3040-\u30ff\u3400-\u9fff\u3005、・ \u3000]{1,20})）"
-    r"|\(([\u3040-\u30ff\u3400-\u9fff\u3005、・ \u3000]{1,20})\))"
-    r"(?=$|\s|[^\u3040-\u309f」』）)])",
-    re.M,
-)
-_QUOTE_PAIRS = (("「", "」"), ("『", "』"))
 
 
 def _spoken_formula(match: re.Match[str]) -> str:
-    body = next((group for group in match.groups() if group), "")
-    body = _LATEX_TEXT_RE.sub(r"\1", _LATEX_SPACING_RE.sub("", body))
-    return body.strip() if _PLAIN_FORMULA_RE.fullmatch(body) else ""
-
-
-def _drop_edge_action(match: re.Match[str]) -> str:
-    before = match.string[: match.start()]
-    if any(before.count(open_) > before.count(close) for open_, close in _QUOTE_PAIRS):
-        return match.group(0)
-    return ""
-
-
-def _strip_stage_directions(text: str) -> str:
-    if _WHOLE_ACTION_RE.fullmatch(text):
-        return ""
-    text = _LEADING_ACTION_RE.sub("", text)
-    for _ in range(4):
-        stripped = _EDGE_ACTION_RE.sub(_drop_edge_action, text)
-        if stripped == text:
-            break
-        text = stripped
-    return text
-
-
-def _strip_code_fences(text: str) -> str:
-    order = count(1)
-
-    def drop(match: re.Match[str]) -> str:
-        opening = next(order) % 2 == 1
-        return "" if opening or not match.group(1) else match.group(1)
-
-    return _CODE_FENCE_RE.sub(drop, text)
-
-
-def _spoken_surface_keeping_code_quotes(text: str) -> str:
-    spoken = _FORMULA_RE.sub(_spoken_formula, _strip_stage_directions(text))
-    spoken = _MARKDOWN_LINK_RE.sub(r"\1", _strip_code_fences(spoken))
-    spoken = _BOLD_RE.sub(lambda m: m.group(1) or m.group(2), spoken)
-    spoken = _EMPHASIS_RE.sub(r"\1", _STRAY_BOLD_RE.sub("", spoken))
-    spoken = _GLUED_ITEM_MARKER_RE.sub("、", _LINE_MARKER_RE.sub("", spoken))
-    spoken = re.sub(r"（\s*）|\(\s*\)", "", spoken)
-    return re.sub(r"[ \t]{2,}", " ", spoken).strip()
-
-
-def _without_code_quotes(spoken: str) -> str:
-    return _INLINE_CODE_RE.sub(r"\1", spoken).replace("`", "").strip()
+    body = next(group for group in match.groups() if group is not None).strip()
+    return body if _PLAIN_FORMULA_RE.fullmatch(body) else ""
 
 
 def clean_text_for_tts(text: str) -> str:
-    """Return what is read aloud: no stage directions, Markdown marks or formula symbols."""
-    return _without_code_quotes(_spoken_surface_keeping_code_quotes(text))
+    """Return what is read aloud: the same words, without Markdown or LaTeX marks.
+
+    Only listed stage directions and formulas with complex bodies go unspoken;
+    every other character, bracketed asides and numbers included, stays.
+    """
+    spoken = _STAGE_DIRECTION_RE.sub(" ", text)
+    spoken = _DELIMITED_FORMULA_RE.sub(_spoken_formula, spoken)
+    spoken = _MARKDOWN_LINK_RE.sub(r"\1", spoken.replace("```", ""))
+    spoken = _EMPHASIS_MARK_RE.sub("", _LINE_MARKER_RE.sub("", spoken))
+    return re.sub(r"[ \t]{2,}", " ", spoken).strip()
+
+
+def is_unspoken_formula(text: str) -> bool:
+    """A LaTeX line with no Japanese outside its asides: shown, silent, not a voice failure."""
+    rest = _without_asides(text)
+    if _KANA_RE.search(rest) or _HAN_RE.search(rest):
+        return False
+    return "$" in text or "\\" in text
+
+
+def _without_asides(text: str) -> str:
+    """The pre-#204 cleanup; preflight still judges this surface so the screen stays put."""
+    cleaned = re.sub(r"\(.*?\)", "", text)
+    cleaned = re.sub(r"（.*?）", "", cleaned)
+    cleaned = re.sub(r"\[.*?\]", "", cleaned)
+    cleaned = re.sub(r"\*.*?\*", "", cleaned)
+    return cleaned.strip()
 
 
 def meaningful_character_count(text: str) -> int:
@@ -516,7 +473,7 @@ def is_plausible_japanese_tts_source(text: str) -> bool:
     # Collapse signals inspect the full original (not only the outer frame).
     if _HALFWIDTH_KATA_RE.search(text):
         return False
-    if _has_suspicious_latin_embedding(gate_text) or _COLLAPSE_TOKEN_RE.search(text):
+    if _has_suspicious_latin_embedding(text):
         return False
     # Random Han-dominant soup with a couple of kana (the incident shape).
     if letters >= 16 and kana_n < 4 and han_n >= max(10, kana_n * 4):
@@ -597,19 +554,24 @@ def prepare_tts_text(text: str) -> PreparedTTSText:
         return PreparedTTSText("", AudioErrorCode.EMPTY_TEXT)
     if is_ignorable_non_speech_segment(text):
         return PreparedTTSText(text.strip(), AudioErrorCode.ACTION_ONLY)
-    gate = _spoken_surface_keeping_code_quotes(text)
-    cleaned = _without_code_quotes(gate)
+    error = _preflight_error(text)
+    spoken = clean_text_for_tts(text)
+    if error is None and _preflight_error(spoken) is not None:
+        error = AudioErrorCode.DISPLAY_ONLY
+    return PreparedTTSText(spoken, error)
+
+
+def _preflight_error(text: str) -> AudioErrorCode | None:
+    cleaned = _without_asides(text)
     if not cleaned or not is_meaningful_sentence(cleaned):
-        if is_meaningful_sentence(_strip_stage_directions(text)):
-            return PreparedTTSText(cleaned, AudioErrorCode.DISPLAY_ONLY)
-        return PreparedTTSText(cleaned, AudioErrorCode.ACTION_ONLY)
+        return AudioErrorCode.ACTION_ONLY
     if meaningful_character_count(cleaned) < 2:
-        return PreparedTTSText(cleaned, AudioErrorCode.TOO_SHORT)
+        return AudioErrorCode.TOO_SHORT
     if len(cleaned) > MAX_TTS_SOURCE_CODEPOINTS:
-        return PreparedTTSText(cleaned, AudioErrorCode.TEXT_TOO_LONG)
-    if not is_plausible_japanese_tts_source(gate):
-        return PreparedTTSText(cleaned, AudioErrorCode.INVALID_LANGUAGE)
-    return PreparedTTSText(cleaned)
+        return AudioErrorCode.TEXT_TOO_LONG
+    if not is_plausible_japanese_tts_source(cleaned):
+        return AudioErrorCode.INVALID_LANGUAGE
+    return None
 
 
 # ---------------------------------------------------------------------------

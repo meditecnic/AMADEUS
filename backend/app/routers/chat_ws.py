@@ -57,6 +57,7 @@ from app.domain.segments import (
     clean_text_for_tts,
     is_ignorable_non_speech_segment,
     is_meaningful_sentence,
+    is_unspoken_formula,
     prepare_tts_text,
     should_hard_reject_tts_source,
 )
@@ -108,7 +109,6 @@ def _is_publishable_japanese(text: str) -> bool:
 
 
 _LEAK_FALLBACK = "……今のはなし。もう一度言ってちょうだい。"
-_NOT_SPOKEN_ERRORS = frozenset({AudioErrorCode.INVALID_LANGUAGE, AudioErrorCode.DISPLAY_ONLY})
 
 
 class SessionState:
@@ -1912,11 +1912,10 @@ async def processor_loop(
                     raise TTSServiceError(AudioErrorCode.USER_DISABLED)
                 prepared = prepare_tts_text(text)
                 if prepared.error is not None:
-                    # Neutral labels alone: intentional display-only (no sidecar,
+                    # Neutral labels and LaTeX-only lines: display-only (no sidecar,
                     # no audio_error toast — pipeline silences DISPLAY_ONLY).
-                    if (
-                        prepared.error is AudioErrorCode.INVALID_LANGUAGE
-                        and is_neutral_data_fragment(text)
+                    if prepared.error is AudioErrorCode.INVALID_LANGUAGE and (
+                        is_neutral_data_fragment(text) or is_unspoken_formula(text)
                     ):
                         raise TTSServiceError(AudioErrorCode.DISPLAY_ONLY)
                     raise TTSServiceError(prepared.error)
@@ -2007,14 +2006,14 @@ async def processor_loop(
                             }:
                                 continue
                             if (
-                                prepared.error in _NOT_SPOKEN_ERRORS
+                                prepared.error is AudioErrorCode.INVALID_LANGUAGE
                                 and is_neutral_data_fragment(segment.text)
                             ):
                                 # Defer label; merge into next speakable unit.
                                 pending_neutral_tts.append(segment.text)
                                 continue
                             if (
-                                prepared.error in _NOT_SPOKEN_ERRORS
+                                prepared.error is AudioErrorCode.INVALID_LANGUAGE
                                 and not _is_publishable_japanese(segment.text)
                             ):
                                 continue
@@ -2306,13 +2305,13 @@ async def processor_loop(
                         }:
                             continue
                         if (
-                            prepared.error in _NOT_SPOKEN_ERRORS
+                            prepared.error is AudioErrorCode.INVALID_LANGUAGE
                             and is_neutral_data_fragment(segment.text)
                         ):
                             pending_neutral_tts.append(segment.text)
                             continue
                         if (
-                            prepared.error in _NOT_SPOKEN_ERRORS
+                            prepared.error is AudioErrorCode.INVALID_LANGUAGE
                             and not _is_publishable_japanese(segment.text)
                         ):
                             continue
