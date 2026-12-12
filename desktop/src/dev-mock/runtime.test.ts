@@ -195,6 +195,44 @@ describe('dev mock protocol v2', () => {
     socket.close();
   });
 
+  it('refuses a line sent for another conversation, as the backend does, and keeps the current one going', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const send = vi.fn();
+    const socket = mock.connect(url('/ws/chat?session_id=test-session'), send);
+    socket.receive({ type: 'auth', worldline: 'steins_gate' });
+    socket.receive({ type: 'chat.send', content: 'first line' });
+    vi.runAllTimers();
+    const frames = () => send.mock.calls.map(([frame]) => frame);
+    const current = frames().find(frame => frame.type === 'turn.started').conversation_id;
+
+    send.mockClear();
+    socket.receive({ type: 'chat.send', content: 'sent after a switch', conversation_id: 'mock-conv-elsewhere' });
+    vi.runAllTimers();
+    expect(frames()).toEqual([expect.objectContaining({ type: 'error', code: 'conversation_mismatch', recoverable: true })]);
+
+    send.mockClear();
+    socket.receive({ type: 'chat.send', content: 'same conversation', conversation_id: current });
+    vi.runAllTimers();
+    expect(frames().at(-1)).toEqual(expect.objectContaining({ type: 'turn.completed', conversation_id: current }));
+    socket.close();
+  });
+
+  it('answers a picture-only send the way the backend does instead of dropping it', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const send = vi.fn();
+    const socket = mock.connect(url('/ws/chat?session_id=test-session'), send);
+    socket.receive({ type: 'auth', worldline: 'steins_gate' });
+    send.mockClear();
+    socket.receive({ type: 'chat.send', content: '', attachment_ids: ['att-1'] });
+    vi.runAllTimers();
+    expect(send.mock.calls.map(([frame]) => frame)).toEqual([
+      expect.objectContaining({ type: 'error', code: 'not_open', recoverable: true }),
+    ]);
+    socket.close();
+  });
+
   it('authenticates a draft, materializes on send, streams paired sentences in order and persists history', () => {
     vi.useFakeTimers();
     const mock = createMockRuntime();

@@ -14,7 +14,6 @@ from app.services.credentials import credential_store
 from app.services.search import (
     SEARCH_CREDENTIAL_BY_PROVIDER,
     SEARCH_PROVIDERS,
-    normalize_search_provider,
     search_service,
 )
 
@@ -23,7 +22,9 @@ if TYPE_CHECKING:
 
 router = APIRouter()
 
-SearchProviderLiteral = Literal["tavily", "firecrawl"]
+SearchKeyedLiteral = Literal["tinyfish", "exa", "tavily", "firecrawl"]
+SearchOpenLiteral = Literal["tavily", "firecrawl"]
+SearchPoolLiteral = Literal["tinyfish", "exa", "tavily", "firecrawl", "gemini_native"]
 
 
 class SwitchRequest(BaseModel):
@@ -39,13 +40,27 @@ class SearchCredentialUpdate(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
-    provider: SearchProviderLiteral = "tavily"
+    provider: SearchKeyedLiteral = "tavily"
     api_key: SecretStr = Field(default=SecretStr(""))
 
 
 class SearchSettingsUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    active_provider: SearchProviderLiteral
+    enabled: bool | None = None
+    order: list[SearchPoolLiteral] | None = None
+    active_provider: SearchOpenLiteral | None = None
+    keyless_fallback: bool | None = None
+    deepseek_search_fallback: bool | None = None
+    model_native_paid_fallback: bool | None = None
+
+
+def _not_open() -> HTTPException:
+    return HTTPException(status_code=501, detail={"code": "not_open"})
+
+
+def _require_open(provider: str) -> None:
+    if provider not in SEARCH_PROVIDERS:
+        raise _not_open()
 
 
 @router.get("/api/search/settings")
@@ -55,55 +70,54 @@ async def search_settings():
 
 @router.patch("/api/search/settings")
 async def patch_search_settings(update: SearchSettingsUpdate):
-    active = search_service.set_active_provider(update.active_provider)
+    if update.keyless_fallback or update.deepseek_search_fallback or update.model_native_paid_fallback:
+        raise _not_open()
+    if update.order is not None:
+        first_open = next((item for item in update.order if item in SEARCH_PROVIDERS), None)
+        if update.active_provider is not None and update.active_provider != first_open:
+            raise HTTPException(status_code=422, detail="active_provider disagrees with order")
+        try:
+            search_service.set_order(list(update.order))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if update.active_provider is not None:
+        search_service.promote(update.active_provider)
+    if update.enabled is not None:
+        search_service.set_enabled(update.enabled)
     search_service.credentials_changed()
-    snapshot = search_service.settings_snapshot()
-    snapshot["active_provider"] = active
-    snapshot["provider"] = active
-    return snapshot
+    return search_service.settings_snapshot()
 
 
 @router.put("/api/search/credential")
 async def save_search_credential(update: SearchCredentialUpdate):
-    provider = normalize_search_provider(update.provider)
-    cred_id = SEARCH_CREDENTIAL_BY_PROVIDER[provider]
+    _require_open(update.provider)
     secret = update.api_key.get_secret_value().strip()
     if secret:
-        credential_store.set(cred_id, secret)
-        # First successful key for a provider can become active if none preferred.
+        credential_store.set(SEARCH_CREDENTIAL_BY_PROVIDER[update.provider], secret)
         if not search_service.provider_configured(search_service.get_active_provider()):
-            search_service.set_active_provider(provider)
+            search_service.promote(update.provider)
         search_service.credentials_changed()
-    snapshot = search_service.settings_snapshot()
-    return {
-        "provider": provider,
-        "active_provider": snapshot["active_provider"],
-        "configured": search_service.provider_configured(provider),
-        "providers": snapshot["providers"],
-    }
+    return _credential_result(update.provider)
 
 
 @router.delete("/api/search/credential")
 async def delete_search_credential(
-    provider: SearchProviderLiteral = Query("tavily"),
+    provider: SearchKeyedLiteral = Query("tavily"),
 ):
-    normalized = normalize_search_provider(provider)
-    cred_id = SEARCH_CREDENTIAL_BY_PROVIDER[normalized]
-    credential_store.delete(cred_id)
-    # If active provider lost its key, prefer any still-configured paid source.
-    if search_service.get_active_provider() == normalized:
-        for candidate in SEARCH_PROVIDERS:
-            if candidate != normalized and search_service.provider_configured(candidate):
-                search_service.set_active_provider(candidate)
-                break
+    _require_open(provider)
+    credential_store.delete(SEARCH_CREDENTIAL_BY_PROVIDER[provider])
+    if search_service.get_active_provider() == provider:
+        replacement = next(iter(search_service.fallback_candidates()), None)
+        if replacement is not None:
+            search_service.promote(replacement)
     search_service.credentials_changed()
-    snapshot = search_service.settings_snapshot()
-    return {
-        "provider": normalized,
-        "active_provider": snapshot["active_provider"],
-        "configured": False,
-        "providers": snapshot["providers"],
-    }
+    return _credential_result(provider)
+
+
+def _credential_result(provider: str) -> dict:
+    """The settings, with `provider` and `configured` about the service this request changed."""
+    return {**search_service.settings_snapshot(), "provider": provider,
+            "configured": search_service.provider_configured(provider)}
 
 
 @router.post("/api/worldline/switch")

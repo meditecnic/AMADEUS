@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app import models
 from app.db import normalize_worldline
@@ -315,6 +316,36 @@ async def truncate_conversation(
         except Exception as exc:
             logger.warning("Could not schedule title after truncation (%s)", type(exc).__name__)
         return counts
+
+
+class RegenerateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message_id: int = Field(ge=1)
+
+
+def _not_open() -> HTTPException:
+    return HTTPException(status_code=501, detail={"code": "not_open"})
+
+
+@router.post("/{conversation_id}/attachments", status_code=status.HTTP_201_CREATED)
+async def upload_attachment(conversation_id: str, session_id: str, name: str, worldline: str = "steins_gate",
+                            kind: Literal["file", "paste"] = "file"):
+    raise _not_open()
+
+
+@router.delete("/{conversation_id}/attachments/{attachment_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_attachment(conversation_id: str, attachment_id: str, session_id: str, worldline: str = "steins_gate"):
+    raise _not_open()
+
+
+@router.get("/{conversation_id}/attachments/{attachment_id}/thumbnail")
+async def attachment_thumbnail(conversation_id: str, attachment_id: str, session_id: str, worldline: str = "steins_gate"):
+    raise _not_open()
+
+
+@router.post("/{conversation_id}/regenerate", status_code=status.HTTP_202_ACCEPTED)
+async def regenerate_reply(conversation_id: str, request: RegenerateRequest, session_id: str, worldline: str = "steins_gate"):
+    raise _not_open()
 
 
 @router.post("/{conversation_id}/messages/{message_id}/replay")

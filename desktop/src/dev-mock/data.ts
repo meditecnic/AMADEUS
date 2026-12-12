@@ -34,7 +34,7 @@ const BACKUP_ID_PATTERN = /^[0-9]{8}T[0-9]{12}Z-(manual|pre-upgrade|weekly|pre-r
 
 const ROOT = 'C:\\Users\\lab\\AppData\\Roaming\\Amadeus';
 const MOCK_DISK_CATEGORIES = {
-  conversations_memory: 19_293_184, voice_models: 431_947_776, voice_cache: 12_582_912, speech_models: 0, embedding_models: 0,
+  conversations_memory: 13_001_728, attachments: 6_291_456, voice_models: 431_947_776, voice_cache: 12_582_912, speech_models: 0, embedding_models: 0,
   asset_pack: 1_395_864_371, pi_components: 0, logs: 3_250_585, backups: 70_778_880, other: 412_160,
 };
 const MOCK_TOTAL_BYTES = Object.values(MOCK_DISK_CATEGORIES).reduce((a, b) => a + b, 0);
@@ -179,6 +179,14 @@ export function handleData(url: URL, method: string, body: Frame, store: DataSto
     store.backups.unshift(backup);
     return { ...ok({ format: 1, id, created_at: backup.time, app_version: '0.1.3', reason: 'manual', files: [], unreadable: [] }), delayMs: 1400 };
   }
+  if (path === '/api/data/backups/clear-automatic' && method === 'POST') {
+    const kept = store.backups
+      .filter((row) => row.id === store.pendingRestore || row.reason === 'manual')
+      .map((row) => ({ id: row.id, reason: row.id === store.pendingRestore ? 'pending_restore' : 'manual' }));
+    const cleared = store.backups.length - kept.length;
+    store.backups = store.backups.filter((row) => kept.some((keep) => keep.id === row.id));
+    return ok({ cleared, kept });
+  }
   const restore = /^\/api\/data\/backups\/([^/]+)\/restore$/.exec(path);
   if (restore && method === 'POST') {
     if (!BACKUP_ID_PATTERN.test(restore[1])) return fail(400, 'invalid_backup_id');
@@ -304,7 +312,8 @@ function usage(range: string, tz: number) {
       totals[row.pricing.currency] = (totals[row.pricing.currency] ?? 0) + cost;
     }
     return {
-      provider_id: row.provider_id, model_id: row.model_id, calls, input_tokens: input, output_tokens: output, cached_tokens: cached,
+      provider_id: row.provider_id, model_id: row.model_id, purpose: 'chat' as const, billing_tier: 'unknown' as const,
+      calls, input_tokens: input, output_tokens: output, cached_tokens: cached, pages: null, duration_seconds: null,
       unreported_calls: reported ? 0 : calls, unestimated_calls: row.pricing && reported ? 0 : calls, pricing: row.pricing, estimated_cost: cost,
     };
   });

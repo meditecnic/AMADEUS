@@ -257,13 +257,14 @@ def plan_first_round_tools(
     force_search: bool,
     provider_id: str,
     adapter_kind: str | None = None,
+    web: bool = True,
 ) -> ToolPlan:
     support = TOOL_COMPAT.get((str(provider_id or ""), str(adapter_kind or "")))
     if support is None:
         return ToolPlan(status="unsupported", tools=None, reason="undeclared_combo")
     if force_search:
         return ToolPlan(status="ok", tools=list(MEMORY_ONLY_TOOLS))
-    if support == "memory_web":
+    if support == "memory_web" and web:
         return ToolPlan(status="ok", tools=list(MEMORY_WEB_TOOLS))
     return ToolPlan(status="ok", tools=list(MEMORY_ONLY_TOOLS))
 

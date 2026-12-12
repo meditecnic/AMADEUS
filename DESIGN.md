@@ -11,7 +11,7 @@ Repo rules live in `AGENTS.md`. The canonical wire contract (WS frames, close co
 | --- | --- | --- |
 | Desktop Shell | `desktop/src-tauri/`, `packaging/windows/` | Single-instance lock, dynamic loopback backend launch/shutdown, native pickers/export, NSIS installer, `rc_checklist.py`. |
 | Frontend | `desktop/src/`, `desktop/journeys/` | React UI (`SalieriLogin`, `Workstation`, `memory-space/`, `worldline-engine/`), `design-system/`, `dev-mock/`, Playwright journeys. |
-| Wire Contract | `contracts/protocol.v1.json`, `contracts/README.md` | Canonical schema for `/ws/chat`, `/ws/voice`, 70 frontend + 8 legacy HTTP routes. Owner: Backend Protocol Owner. Frozen across v0.2 Stages 0–1; Stage 2 changes land in a dedicated contract PR first. |
+| Wire Contract | `contracts/protocol.v1.json`, `contracts/README.md` | Canonical schema for `/ws/chat`, `/ws/voice`, 81 frontend + 8 legacy HTTP routes. Owner: Backend Protocol Owner. Frozen across v0.2 Stages 0–1; the Stage 2 additions (Capability Manifest, attachments, sheets, search order, voice preview, usage purpose) are in, and routes marked `planned` answer 501 `not_open` until their ability lands. |
 | Backend | `backend/app/`, `backend/characters/`, `backend/prompts/` | Middleware (`CORS → HTTPOriginGuard → LocalAPIToken → TrustedHost → Relocation → DataAvailability`) → `routers/` → `services/` + `domain/` + `security/` → `db.py` (SQLite WAL). |
 | Local Storage | `$AMADEUS_DATA_DIR` | `control.sqlite3`, `diagnostics.sqlite3`, `worldlines/{sg,beta}/{history,memory}.sqlite3`, `auth/passcode.json`, `backups/`, `voice_cache/` (1 GiB LRU), `asset-pack/`, `voice-pack/`, `models/`, `logs/`. |
 

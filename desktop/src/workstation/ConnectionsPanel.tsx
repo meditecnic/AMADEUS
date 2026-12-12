@@ -925,7 +925,7 @@ function KeySheet({ anchor, entry, existing, providers, leaving = false, onExite
 /* ---------- search ---------- */
 
 function SearchGroup({ active, providers, onSelect, onSaveKey, onClear, relocating, onRelocating }: ConnectionsPanelProps['search'] & { relocating?: boolean; onRelocating?: () => void }) {
-  const ids = (Object.keys(providers) as WebSearchProviderId[]).length ? (Object.keys(providers) as WebSearchProviderId[]) : (['tavily', 'firecrawl'] as WebSearchProviderId[]);
+  const ids: WebSearchProviderId[] = ['tavily', 'firecrawl'];
   const info = providers[active];
   const [key, setKey] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

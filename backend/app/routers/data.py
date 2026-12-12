@@ -41,6 +41,11 @@ async def create_backup():
     return await _call(backups.create_backup)
 
 
+@router.post("/backups/clear-automatic")
+async def clear_automatic_backups():
+    raise HTTPException(501, detail={"code": "not_open"})
+
+
 @router.post("/backups/{backup_id}/restore")
 async def restore_backup(backup_id: str):
     return await _call(backups.schedule_restore, backup_id)

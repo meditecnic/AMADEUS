@@ -18,6 +18,7 @@ from app.db import get_data_root
 
 MODEL_PACKAGE = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17'
 MODEL_URL = f'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/{MODEL_PACKAGE}.tar.bz2'
+MODEL_DOWNLOAD_BYTES = 163 * 1024 * 1024
 VAD_URL = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx'
 DOWNLOAD_SHA256 = {
     MODEL_URL: '7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e',
@@ -174,6 +175,23 @@ class SpeechService:
         match = self.EMOTION_PATTERN.search(emotion_tag) or self.EMOTION_PATTERN.search(raw)
         emotion = match.group(1).upper() if match else 'NEUTRAL'
         return re.sub(r'<[^>]+>', '', raw).strip(), emotion, 0.85 if match else 0.5
+
+    def local_model_state(self) -> dict[str, object]:
+        if self._model_override:
+            model, tokens = self._model_paths()
+        else:
+            directory = self._cache_dir / MODEL_PACKAGE
+            model, tokens = directory / 'model.int8.onnx', directory / 'tokens.txt'
+        ready = model.is_file() and tokens.is_file()
+        partial = self._cache_dir / f'{MODEL_PACKAGE}.tar.bz2.part'
+        return {
+            'id': 'sensevoice-small-int8',
+            'state': 'ready' if ready else 'absent',
+            'size_bytes': model.stat().st_size + tokens.stat().st_size if ready else MODEL_DOWNLOAD_BYTES,
+            'downloaded_bytes': partial.stat().st_size if not ready and partial.is_file() else 0,
+            'error': None,
+            'manual_path': str(model.parent) if self._model_override else None,
+        }
 
     def readiness(self) -> dict[str, object]:
         try:

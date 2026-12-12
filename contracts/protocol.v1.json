@@ -13,11 +13,12 @@
       "backend/app/routers/diagnostics.py",
       "backend/app/routers/asset_pack.py",
       "backend/app/routers/asset_pack_manage.py",
+      "backend/app/routers/capabilities.py",
       "backend/app/routers/providers.py",
       "backend/app/routers/system_api.py",
       "backend/app/main.py"
     ],
-    "change_policy": "Update contracts/protocol.v1.json first; backend black-box contract tests and desktop dev-mock contract validation must both pass before merge. Frozen across v0.2 stages 0-1; new v0.2 capability fields land via a dedicated contract PR at the start of stage 2."
+    "change_policy": "Update contracts/protocol.v1.json first; backend black-box contract tests and desktop dev-mock contract validation must both pass before merge. Frozen across v0.2 stages 0-1; the v0.2 stage 2 contract PR adds the stage 2 fields and routes. An endpoint marked \"availability\": \"planned\" is wired in the backend but answers 501 {\"detail\": {\"code\": \"not_open\"}} until its ability lands (drop the mark in that PR); dev-mock answers it with its 2xx shape."
   },
   "definitions": {
     "worldline": {
@@ -234,7 +235,15 @@
         "translation": { "type": ["string", "null"] },
         "created_at": { "type": ["string", "null"] },
         "turn_id": { "type": ["string", "null"] },
-        "revision": { "type": ["integer", "null"] }
+        "revision": { "type": ["integer", "null"] },
+        "attachments": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/attachment" }
+        },
+        "sheets": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/sheet" }
+        }
       },
       "additionalProperties": false
     },
@@ -381,21 +390,62 @@
     },
     "search_settings_snapshot": {
       "type": "object",
-      "required": [
-        "active_provider",
-        "providers",
-        "fallback",
-        "fallback_note",
-        "configured",
-        "provider"
-      ],
+      "required": ["enabled", "order", "providers", "keyless_fallback", "deepseek_search_fallback", "model_native_paid_fallback", "configured", "active_provider", "provider", "fallback", "fallback_note"],
       "properties": {
+        "enabled": { "type": "boolean" },
         "active_provider": { "type": "string", "enum": ["tavily", "firecrawl"] },
-        "providers": { "type": "object" },
+        "provider": { "type": "string", "enum": ["tinyfish", "exa", "tavily", "firecrawl"] },
         "fallback": { "type": ["string", "null"] },
         "fallback_note": { "type": "string" },
-        "configured": { "type": "boolean" },
-        "provider": { "type": "string", "enum": ["tavily", "firecrawl"] }
+        "order": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/search_provider_id" }
+        },
+        "providers": {
+          "type": "object",
+          "required": ["tinyfish", "exa", "tavily", "firecrawl", "gemini_native"],
+          "properties": {
+            "tinyfish": { "$ref": "#/definitions/search_provider_state" },
+            "exa": { "$ref": "#/definitions/search_provider_state" },
+            "tavily": { "$ref": "#/definitions/search_provider_state" },
+            "firecrawl": { "$ref": "#/definitions/search_provider_state" },
+            "gemini_native": { "$ref": "#/definitions/search_provider_state" }
+          },
+          "additionalProperties": false
+        },
+        "keyless_fallback": {
+          "type": "object",
+          "required": ["enabled", "available", "scope", "sends_to", "retains_queries"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "available": { "type": "boolean" },
+            "scope": { "type": "string", "const": "no_key_only" },
+            "sends_to": { "type": "string", "const": "tavily" },
+            "retains_queries": { "type": "boolean", "const": true }
+          },
+          "additionalProperties": false
+        },
+        "deepseek_search_fallback": {
+          "type": "object",
+          "required": ["enabled", "visible", "available", "sends_to"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "visible": { "type": "boolean" },
+            "available": { "type": "boolean" },
+            "sends_to": { "type": "string", "const": "deepseek" }
+          },
+          "additionalProperties": false
+        },
+        "model_native_paid_fallback": {
+          "type": "object",
+          "required": ["enabled", "available"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "available": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "configured": { "type": "boolean" }
       },
       "additionalProperties": false
     },
@@ -416,6 +466,295 @@
         "detail": {
           "type": ["object", "string", "array"]
         }
+      },
+      "additionalProperties": false
+    },
+    "attachment": {
+      "type": "object",
+      "required": ["id", "kind", "name", "mime", "size", "thumbnail", "available"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": { "type": "string", "enum": ["image", "file", "paste"] },
+        "name": { "type": "string" },
+        "mime": { "type": "string", "minLength": 1 },
+        "size": { "type": "integer", "minimum": 0 },
+        "pages": { "type": ["integer", "null"], "minimum": 0 },
+        "chars": { "type": "integer", "minimum": 0 },
+        "thumbnail": { "type": "boolean" },
+        "available": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "sheet_code": {
+      "type": "object",
+      "required": ["id", "no", "title", "kind", "language", "text"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "no": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string" },
+        "kind": { "type": "string", "const": "code" },
+        "language": { "type": "string" },
+        "text": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "sheet_table": {
+      "type": "object",
+      "required": ["id", "no", "title", "kind", "columns", "rows"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "no": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string" },
+        "kind": { "type": "string", "const": "table" },
+        "columns": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        },
+        "align": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["left", "right"] }
+        },
+        "note": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "sheet_math": {
+      "type": "object",
+      "required": ["id", "no", "title", "kind", "tex"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "no": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string" },
+        "kind": { "type": "string", "const": "math" },
+        "tex": { "type": "string" },
+        "note": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "sheet_diagram": {
+      "type": "object",
+      "required": ["id", "no", "title", "kind", "syntax", "source"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "no": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string" },
+        "kind": { "type": "string", "const": "diagram" },
+        "syntax": { "type": "string", "const": "mermaid" },
+        "source": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "source_item": {
+      "type": "object",
+      "required": ["title", "site", "url", "excerpt"],
+      "properties": {
+        "title": { "type": "string" },
+        "site": { "type": "string" },
+        "url": { "type": "string", "minLength": 1 },
+        "date": { "type": "string" },
+        "excerpt": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "sheet_sources": {
+      "type": "object",
+      "required": ["id", "no", "title", "kind", "query", "untrusted", "items"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "no": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string" },
+        "kind": { "type": "string", "const": "sources" },
+        "query": { "type": "string" },
+        "via": { "type": "string" },
+        "untrusted": { "type": "boolean", "const": true },
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/source_item" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "sheet": {
+      "oneOf": [
+        { "$ref": "#/definitions/sheet_code" },
+        { "$ref": "#/definitions/sheet_table" },
+        { "$ref": "#/definitions/sheet_math" },
+        { "$ref": "#/definitions/sheet_diagram" },
+        { "$ref": "#/definitions/sheet_sources" }
+      ]
+    },
+    "capability_entry": {
+      "type": "object",
+      "required": ["state", "gate", "sends_to", "reason", "opt_in"],
+      "properties": {
+        "state": { "type": "string", "enum": ["ready", "via", "off", "unavailable"] },
+        "gate": { "type": "string", "enum": ["verified", "unverified", "not_applicable"] },
+        "sends_to": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "reason": { "type": ["string", "null"] },
+        "opt_in": {
+          "type": "object",
+          "required": ["required", "enabled"],
+          "properties": {
+            "required": { "type": "boolean" },
+            "enabled": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "capability_manifest": {
+      "type": "object",
+      "required": ["provider_id", "model", "model_supports", "capabilities"],
+      "properties": {
+        "provider_id": { "type": "string", "minLength": 1 },
+        "model": { "type": "string", "minLength": 1 },
+        "model_supports": {
+          "type": "object",
+          "required": ["image_input", "pdf_input", "source"],
+          "properties": {
+            "image_input": { "type": ["boolean", "null"] },
+            "pdf_input": { "type": ["boolean", "null"] },
+            "source": { "type": "string", "enum": ["models_dev", "unknown"] }
+          },
+          "additionalProperties": false
+        },
+        "capabilities": {
+          "type": "object",
+          "required": ["vision", "ocr", "web_search", "web_fetch", "voice_input", "sheets"],
+          "properties": {
+            "vision": { "$ref": "#/definitions/capability_entry" },
+            "ocr": { "$ref": "#/definitions/capability_entry" },
+            "web_search": { "$ref": "#/definitions/capability_entry" },
+            "web_fetch": { "$ref": "#/definitions/capability_entry" },
+            "voice_input": { "$ref": "#/definitions/capability_entry" },
+            "sheets": { "$ref": "#/definitions/capability_entry" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "search_provider_id": { "type": "string", "enum": ["tinyfish", "exa", "tavily", "firecrawl", "gemini_native"] },
+    "search_allowance": {
+      "type": "object",
+      "required": ["unit", "cost_per_call", "period", "quota", "used_local", "resets_at", "exhausted_until"],
+      "properties": {
+        "unit": { "type": "string", "enum": ["requests", "credits", "usd_cents"] },
+        "cost_per_call": { "type": "integer", "minimum": 1 },
+        "period": { "type": "string", "enum": ["day", "month"] },
+        "quota": { "type": ["integer", "null"], "minimum": 0 },
+        "used_local": { "type": ["integer", "null"], "minimum": 0 },
+        "resets_at": { "type": ["string", "null"] },
+        "exhausted_until": { "type": ["string", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "search_provider_state": {
+      "type": "object",
+      "required": ["id", "label", "configured", "available", "docs_url", "hint", "retains_queries", "shared_allowance", "sends_to", "search", "fetch"],
+      "properties": {
+        "id": { "$ref": "#/definitions/search_provider_id" },
+        "label": { "type": "string", "minLength": 1 },
+        "configured": { "type": "boolean" },
+        "available": { "type": "boolean" },
+        "docs_url": { "type": "string" },
+        "hint": { "type": "string" },
+        "retains_queries": { "type": "boolean" },
+        "shared_allowance": { "type": "boolean" },
+        "sends_to": { "type": ["string", "null"] },
+        "search": {
+          "oneOf": [
+            { "$ref": "#/definitions/search_allowance" },
+            { "type": "null" }
+          ]
+        },
+        "fetch": {
+          "oneOf": [
+            { "$ref": "#/definitions/search_allowance" },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "voice_input_settings": {
+      "type": "object",
+      "required": ["local_model", "deepseek_asr_fallback"],
+      "properties": {
+        "local_model": {
+          "type": "object",
+          "required": ["id", "state", "size_bytes", "downloaded_bytes", "error", "manual_path"],
+          "properties": {
+            "id": { "type": "string", "const": "sensevoice-small-int8" },
+            "state": { "type": "string", "enum": ["absent", "downloading", "ready", "failed"] },
+            "size_bytes": { "type": "integer", "minimum": 0 },
+            "downloaded_bytes": { "type": "integer", "minimum": 0 },
+            "error": { "type": ["string", "null"] },
+            "manual_path": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "deepseek_asr_fallback": {
+          "type": "object",
+          "required": ["enabled", "visible", "available", "sends_to"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "visible": { "type": "boolean" },
+            "available": { "type": "boolean" },
+            "sends_to": { "type": "string", "const": "deepseek" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "usage_group": {
+      "type": "object",
+      "required": ["provider_id", "model_id", "purpose", "billing_tier", "calls", "input_tokens", "output_tokens", "cached_tokens", "pages", "duration_seconds", "unreported_calls", "unestimated_calls", "pricing", "estimated_cost"],
+      "properties": {
+        "provider_id": { "type": "string" },
+        "model_id": { "type": "string" },
+        "purpose": { "type": "string", "enum": ["chat", "background", "search", "fetch", "ocr", "asr"] },
+        "billing_tier": { "type": "string", "enum": ["free_pool", "paid", "unknown"] },
+        "calls": { "type": "integer", "minimum": 0 },
+        "input_tokens": { "type": ["integer", "null"], "minimum": 0 },
+        "output_tokens": { "type": ["integer", "null"], "minimum": 0 },
+        "cached_tokens": { "type": ["integer", "null"], "minimum": 0 },
+        "pages": { "type": ["integer", "null"], "minimum": 0 },
+        "duration_seconds": { "type": ["number", "null"], "minimum": 0 },
+        "unreported_calls": { "type": "integer", "minimum": 0 },
+        "unestimated_calls": { "type": "integer", "minimum": 0 },
+        "pricing": { "type": ["object", "null"] },
+        "estimated_cost": { "type": ["number", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "disk_categories": {
+      "type": "object",
+      "required": ["conversations_memory", "attachments", "voice_models", "voice_cache", "speech_models", "embedding_models", "asset_pack", "pi_components", "logs", "backups", "other"],
+      "properties": {
+        "conversations_memory": { "type": "integer", "minimum": 0 },
+        "attachments": { "type": "integer", "minimum": 0 },
+        "voice_models": { "type": "integer", "minimum": 0 },
+        "voice_cache": { "type": "integer", "minimum": 0 },
+        "speech_models": { "type": "integer", "minimum": 0 },
+        "embedding_models": { "type": "integer", "minimum": 0 },
+        "asset_pack": { "type": "integer", "minimum": 0 },
+        "pi_components": { "type": "integer", "minimum": 0 },
+        "logs": { "type": "integer", "minimum": 0 },
+        "backups": { "type": "integer", "minimum": 0 },
+        "other": { "type": "integer", "minimum": 0 }
       },
       "additionalProperties": false
     }
@@ -476,9 +815,25 @@
           "tier": "v2",
           "type": "object",
           "required": ["type", "content"],
+          "oneOf": [
+            { "properties": { "content": { "type": "string", "minLength": 1 } } },
+            {
+              "required": ["attachment_ids"],
+              "properties": {
+                "content": { "type": "string", "const": "" },
+                "attachment_ids": { "type": "array", "minItems": 1 }
+              }
+            }
+          ],
           "properties": {
             "type": { "type": "string", "const": "chat.send" },
-            "content": { "type": "string", "minLength": 1 }
+            "content": { "type": "string" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "attachment_ids": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "voice_preview_id": { "type": "string", "minLength": 1 }
           },
           "additionalProperties": false
         },
@@ -889,7 +1244,11 @@
             "conversation_id": { "type": "string", "minLength": 1 },
             "turn_id": { "type": "string", "minLength": 1 },
             "generation": { "type": "integer", "minimum": 1 },
-            "segment_count": { "type": "integer", "minimum": 0 }
+            "segment_count": { "type": "integer", "minimum": 0 },
+            "sheets": {
+              "type": "array",
+              "items": { "$ref": "#/definitions/sheet" }
+            }
           },
           "additionalProperties": false
         },
@@ -1159,7 +1518,8 @@
             "type": { "type": "string", "const": "stt.final" },
             "content": { "type": "string" },
             "emotion": { "type": "string" },
-            "confidence": { "type": "number" }
+            "confidence": { "type": "number" },
+            "preview_id": { "type": "string", "minLength": 1 }
           },
           "additionalProperties": false
         },
@@ -1326,7 +1686,11 @@
             "conversation_id": { "type": "string", "minLength": 1 },
             "turn_id": { "type": "string", "minLength": 1 },
             "generation": { "type": "integer", "minimum": 1 },
-            "segment_count": { "type": "integer", "minimum": 0 }
+            "segment_count": { "type": "integer", "minimum": 0 },
+            "sheets": {
+              "type": "array",
+              "items": { "$ref": "#/definitions/sheet" }
+            }
           },
           "additionalProperties": false
         },
@@ -1820,7 +2184,10 @@
                 "estimate": { "type": "boolean" },
                 "range": { "type": "string", "enum": ["month", "conversation", "all"] },
                 "tz": { "type": "integer", "minimum": -840, "maximum": 840 },
-                "groups": { "type": "array", "items": { "type": "object" } },
+                "groups": {
+                  "type": "array",
+                  "items": { "$ref": "#/definitions/usage_group" }
+                },
                 "totals_by_currency": { "type": "object" },
                 "unreported_calls": { "type": "integer", "minimum": 0 },
                 "unpriced_models": { "type": "array", "items": { "type": "object" } }
@@ -1909,7 +2276,7 @@
               "type": "object",
               "required": ["categories", "total_bytes"],
               "properties": {
-                "categories": { "type": "object" },
+                "categories": { "$ref": "#/definitions/disk_categories" },
                 "total_bytes": { "type": "integer", "minimum": 0 }
               },
               "additionalProperties": false
@@ -2571,9 +2938,16 @@
         "frontend_used": true,
         "request_body": {
           "type": "object",
-          "required": ["active_provider"],
           "properties": {
-            "active_provider": { "type": "string", "enum": ["tavily", "firecrawl"] }
+            "enabled": { "type": "boolean" },
+            "order": {
+              "type": "array",
+              "items": { "$ref": "#/definitions/search_provider_id" }
+            },
+            "active_provider": { "type": "string", "enum": ["tavily", "firecrawl"] },
+            "keyless_fallback": { "type": "boolean" },
+            "deepseek_search_fallback": { "type": "boolean" },
+            "model_native_paid_fallback": { "type": "boolean" }
           },
           "additionalProperties": false
         },
@@ -2583,7 +2957,8 @@
             "schema": { "$ref": "#/definitions/search_settings_snapshot" }
           }
         },
-        "error_statuses": [422]
+        "error_statuses": [422, 501],
+        "error_codes": ["not_open"]
       },
       "PUT /api/search/credential": {
         "method": "PUT",
@@ -2591,8 +2966,9 @@
         "frontend_used": true,
         "request_body": {
           "type": "object",
+          "required": [],
           "properties": {
-            "provider": { "type": "string", "enum": ["tavily", "firecrawl"] },
+            "provider": { "type": "string", "enum": ["tinyfish", "exa", "tavily", "firecrawl"] },
             "api_key": { "type": "string" }
           },
           "additionalProperties": false
@@ -2600,45 +2976,31 @@
         "responses": {
           "200": {
             "content_type": "application/json",
-            "schema": {
-              "type": "object",
-              "required": ["provider", "active_provider", "configured", "providers"],
-              "properties": {
-                "provider": { "type": "string", "enum": ["tavily", "firecrawl"] },
-                "active_provider": { "type": "string", "enum": ["tavily", "firecrawl"] },
-                "configured": { "type": "boolean" },
-                "providers": { "type": "object" }
-              },
-              "additionalProperties": false
-            }
+            "schema": { "$ref": "#/definitions/search_settings_snapshot" }
           }
         },
-        "error_statuses": [422]
+        "error_statuses": [422, 501],
+        "error_codes": ["not_open"]
       },
       "DELETE /api/search/credential": {
         "method": "DELETE",
         "path": "/api/search/credential",
         "frontend_used": true,
         "query": {
-          "provider": { "type": "string", "enum": ["tavily", "firecrawl"], "required": false }
+          "provider": {
+            "type": "string",
+            "enum": ["tinyfish", "exa", "tavily", "firecrawl"],
+            "required": false
+          }
         },
         "responses": {
           "200": {
             "content_type": "application/json",
-            "schema": {
-              "type": "object",
-              "required": ["provider", "active_provider", "configured", "providers"],
-              "properties": {
-                "provider": { "type": "string", "enum": ["tavily", "firecrawl"] },
-                "active_provider": { "type": "string", "enum": ["tavily", "firecrawl"] },
-                "configured": { "type": "boolean", "const": false },
-                "providers": { "type": "object" }
-              },
-              "additionalProperties": false
-            }
+            "schema": { "$ref": "#/definitions/search_settings_snapshot" }
           }
         },
-        "error_statuses": [422]
+        "error_statuses": [422, 501],
+        "error_codes": ["not_open"]
       },
       "GET /api/memory/chart": {
         "method": "GET",
@@ -3303,6 +3665,211 @@
           }
         },
         "error_statuses": [404, 409, 422, 500, 503]
+      },
+      "GET /api/capabilities": {
+        "method": "GET",
+        "path": "/api/capabilities",
+        "frontend_used": true,
+        "query": {
+          "provider_id": { "type": "string", "required": true },
+          "model": { "type": "string", "required": true }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/capability_manifest" }
+          }
+        },
+        "error_statuses": [422]
+      },
+      "PATCH /api/capabilities/opt-in": {
+        "method": "PATCH",
+        "path": "/api/capabilities/opt-in",
+        "frontend_used": true,
+        "availability": "planned",
+        "request_body": {
+          "type": "object",
+          "required": ["provider_id", "model", "capability", "enabled"],
+          "properties": {
+            "provider_id": { "type": "string", "minLength": 1 },
+            "model": { "type": "string", "minLength": 1 },
+            "capability": { "type": "string", "enum": ["vision", "ocr", "web_search", "web_fetch"] },
+            "enabled": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/capability_manifest" }
+          }
+        },
+        "error_statuses": [404, 409, 422, 501],
+        "error_codes": ["not_open"]
+      },
+      "POST /api/conversations/{conversation_id}/attachments": {
+        "method": "POST",
+        "path": "/api/conversations/{conversation_id}/attachments",
+        "frontend_used": true,
+        "availability": "planned",
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false },
+          "name": { "type": "string", "required": true },
+          "kind": { "type": "string", "enum": ["file", "paste"], "required": false }
+        },
+        "request_content_types": ["image/png", "image/jpeg", "image/webp", "application/pdf", "text/plain", "text/markdown"],
+        "responses": {
+          "201": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/attachment" }
+          }
+        },
+        "error_statuses": [404, 409, 413, 415, 422, 501],
+        "error_codes": ["not_open"]
+      },
+      "DELETE /api/conversations/{conversation_id}/attachments/{attachment_id}": {
+        "method": "DELETE",
+        "path": "/api/conversations/{conversation_id}/attachments/{attachment_id}",
+        "frontend_used": true,
+        "availability": "planned",
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false }
+        },
+        "responses": {
+          "204": { "content_type": "empty" }
+        },
+        "error_statuses": [404, 409, 501],
+        "error_codes": ["not_open"]
+      },
+      "GET /api/conversations/{conversation_id}/attachments/{attachment_id}/thumbnail": {
+        "method": "GET",
+        "path": "/api/conversations/{conversation_id}/attachments/{attachment_id}/thumbnail",
+        "frontend_used": true,
+        "availability": "planned",
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false }
+        },
+        "responses": {
+          "200": { "content_types": ["image/webp"] }
+        },
+        "error_statuses": [404, 501],
+        "error_codes": ["attachment_missing", "not_open"]
+      },
+      "POST /api/conversations/{conversation_id}/regenerate": {
+        "method": "POST",
+        "path": "/api/conversations/{conversation_id}/regenerate",
+        "frontend_used": true,
+        "availability": "planned",
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false }
+        },
+        "request_body": {
+          "type": "object",
+          "required": ["message_id"],
+          "properties": {
+            "message_id": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "202": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["turn_id"],
+              "properties": {
+                "turn_id": { "type": "string", "minLength": 1 }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [404, 409, 422, 501],
+        "error_codes": ["stale_message", "turn_busy", "not_open"]
+      },
+      "POST /api/data/backups/clear-automatic": {
+        "method": "POST",
+        "path": "/api/data/backups/clear-automatic",
+        "frontend_used": true,
+        "availability": "planned",
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["cleared", "kept"],
+              "properties": {
+                "cleared": { "type": "integer", "minimum": 0 },
+                "kept": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["id", "reason"],
+                    "properties": {
+                      "id": { "type": "string", "minLength": 1 },
+                      "reason": { "type": "string", "enum": ["pending_restore", "manual"] }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [409, 500, 501],
+        "error_codes": ["restore_pending", "not_open"]
+      },
+      "GET /api/voice/input": {
+        "method": "GET",
+        "path": "/api/voice/input",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/voice_input_settings" }
+          }
+        }
+      },
+      "PATCH /api/voice/input": {
+        "method": "PATCH",
+        "path": "/api/voice/input",
+        "frontend_used": true,
+        "availability": "planned",
+        "request_body": {
+          "type": "object",
+          "required": [],
+          "properties": {
+            "deepseek_asr_fallback": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/voice_input_settings" }
+          }
+        },
+        "error_statuses": [422, 501],
+        "error_codes": ["not_open"]
+      },
+      "POST /api/voice/input/model/download": {
+        "method": "POST",
+        "path": "/api/voice/input/model/download",
+        "frontend_used": true,
+        "availability": "planned",
+        "responses": {
+          "202": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/voice_input_settings" }
+          }
+        },
+        "error_statuses": [409, 501],
+        "error_codes": ["not_open"]
       }
     },
     "legacy_backend_endpoints": [

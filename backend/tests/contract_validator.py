@@ -77,6 +77,17 @@ def validate_schema(
 ) -> None:
     resolved = _resolve_ref(schema, definitions)
 
+    if "oneOf" in resolved:
+        matched = 0
+        for option in resolved["oneOf"]:
+            try:
+                validate_schema(value, option, definitions, path=path)
+            except ContractViolationError:
+                continue
+            matched += 1
+        if matched != 1:
+            raise ContractViolationError(f"{path}: value matches {matched} of the oneOf schemas, expected exactly 1")
+
     if "type" in resolved:
         expected = resolved["type"]
         allowed = [expected] if isinstance(expected, str) else list(expected)
@@ -115,6 +126,9 @@ def validate_schema(
             raise ContractViolationError(
                 f"{path}: numeric value {value!r} > maximum {resolved['maximum']!r}"
             )
+
+    if isinstance(value, list) and "minItems" in resolved and len(value) < resolved["minItems"]:
+        raise ContractViolationError(f"{path}: array length {len(value)} < minItems {resolved['minItems']}")
 
     if isinstance(value, list) and "items" in resolved:
         item_schema = resolved["items"]

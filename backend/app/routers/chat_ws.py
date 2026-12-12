@@ -2089,11 +2089,13 @@ async def processor_loop(
             injected_fact_ids=getattr(session, "turn_injected_fact_ids", ()),
         )
         session.turn_execution = turn_record
-        force_now = should_force_search(user_msg)
+        search_on = search_service.is_enabled()
+        force_now = search_on and should_force_search(user_msg)
         tool_plan = plan_first_round_tools(
             force_search=force_now,
             provider_id=turn_provider.provider_id,
             adapter_kind=type(turn_provider.adapter).__name__,
+            web=search_on,
         )
         turn_record.tool_plan_status = tool_plan.status
         turn_record.tool_plan_reason = tool_plan.reason
@@ -2108,7 +2110,7 @@ async def processor_loop(
         tools_to_use = tool_choice_to_use = None
         can_search = can_recall = False
         if native:
-            can_search = search_service.any_paid_provider_configured()
+            can_search = search_on and search_service.any_paid_provider_configured()
             can_recall = compiled_prompt is not None and not compiled_prompt.resident_complete
             direct_search = force_now and can_search
         else:
@@ -3778,7 +3780,7 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                     continue
                     
                 content = data.get("content", "").strip()
-                if not content:
+                if not content and not (frame_type == "chat.send" and data.get("attachment_ids")):
                     await send_queue.put((session.current_epoch, {"type": "error", "message": "发送的内容不能为空"}))
                     continue
                     
@@ -3790,6 +3792,14 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                         "message": "消息太长了，请分几次发（上限 8000 字）。",
                     }))
                     continue
+                if data.get("attachment_ids") or data.get("voice_preview_id"):
+                    await send_queue.put((session.current_epoch, {
+                        "type": "error",
+                        "code": "not_open",
+                        "recoverable": True,
+                        "message": "附件和语音确认发送还没开放。",
+                    }))
+                    continue
 
                 async with session_admission(session):
                     if turn_queue.owner != connection_id:
@@ -3799,6 +3809,15 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                         continue
                     if session.is_busy or (session.protocol_version < 2 and turn_queue.has_work()):
                         await send_queue.put((session.current_epoch, {"type": "error", "message": "系统正在处理中，请稍后再试"}))
+                        continue
+                    wanted = data.get("conversation_id")
+                    if wanted is not None and wanted != session.conversation_id:
+                        await send_queue.put((session.current_epoch, {
+                            "type": "error",
+                            "code": "conversation_mismatch",
+                            "recoverable": True,
+                            "message": "这条消息属于另一个会话，没有发出。",
+                        }))
                         continue
                     if session.conversation_id is None:
                         await _bind_turn_conversation(session)

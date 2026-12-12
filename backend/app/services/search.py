@@ -24,12 +24,63 @@ SearchProviderId = Literal["tavily", "firecrawl"]
 SEARCH_PROVIDERS: tuple[SearchProviderId, ...] = ("tavily", "firecrawl")
 # Legacy single-key id remains the Tavily slot so existing installs keep working.
 SEARCH_CREDENTIAL_ID = "search.tavily"
-SEARCH_CREDENTIAL_BY_PROVIDER: dict[SearchProviderId, str] = {
+SEARCH_CREDENTIAL_BY_PROVIDER: dict[str, str] = {
+    "tinyfish": "search.tinyfish",
+    "exa": "search.exa",
     "tavily": "search.tavily",
     "firecrawl": "search.firecrawl",
 }
 SEARCH_ACTIVE_PROVIDER_ID = "search.active_provider"
-SEARCH_ENV_KEYS: dict[SearchProviderId, str] = {
+SEARCH_ORDER_ID = "search.order"
+SEARCH_ENABLED_ID = "search.enabled"
+
+SearchPoolId = Literal["tinyfish", "exa", "tavily", "firecrawl", "gemini_native"]
+SEARCH_POOL: tuple[SearchPoolId, ...] = ("tinyfish", "exa", "tavily", "firecrawl", "gemini_native")
+SEARCH_KEYED: tuple[SearchPoolId, ...] = ("tinyfish", "exa", "tavily", "firecrawl")
+
+
+def _allowance(unit: str, period: str, quota: int | None, cost: int = 1) -> dict[str, Any]:
+    return {"unit": unit, "cost_per_call": cost, "period": period, "quota": quota,
+            "used_local": None, "resets_at": None, "exhausted_until": None}
+
+
+# Free allowances as each service published them in 2026-12; the console stays the authority.
+SEARCH_POOL_INFO: dict[SearchPoolId, dict[str, Any]] = {
+    "tinyfish": {
+        "label": "TinyFish", "docs_url": "https://www.tinyfish.ai/", "retains_queries": False,
+        "shared_allowance": False,
+        "hint": "TinySearch 另有每分钟 30 次、每小时 500 次的限速。",
+        "search": _allowance("requests", "day", None), "fetch": _allowance("requests", "day", 1000),
+    },
+    "exa": {
+        "label": "Exa", "docs_url": "https://dashboard.exa.ai/api-keys", "retains_queries": True,
+        "shared_allowance": False,
+        "hint": "免费层没有零留存，查询可能被 Exa 保留；账户绑卡后超额会扣费。",
+        "search": _allowance("requests", "month", 1400), "fetch": None,
+    },
+    "tavily": {
+        "label": "Tavily", "docs_url": "https://app.tavily.com/home", "retains_queries": False,
+        "shared_allowance": True,
+        "hint": "搜索和读网页共用每月 1,000 credits；账户绑卡后超额会扣费，免费额度按官方控制台为准。",
+        "search": _allowance("credits", "month", 1000), "fetch": _allowance("credits", "month", 1000),
+    },
+    "firecrawl": {
+        "label": "Firecrawl", "docs_url": "https://www.firecrawl.dev/app/api-keys", "retains_queries": False,
+        "shared_allowance": True,
+        "hint": "搜索和读网页共用每月 1,000 credits：搜一次扣 2，读一页扣 1；免费额度按官方控制台为准。",
+        "search": _allowance("credits", "month", 1000, 2), "fetch": _allowance("credits", "month", 1000),
+    },
+    "gemini_native": {
+        "label": "Gemini 自带搜索", "docs_url": "https://aistudio.google.com/apikey", "retains_queries": False,
+        "shared_allowance": False,
+        "hint": "用 Gemini 的密钥，每月 5,000 次免费，用完就停在免费池。",
+        "search": _allowance("requests", "month", 5000), "fetch": None,
+    },
+}
+SEARCH_FALLBACK_NOTE = "按顺序试已配好的搜索服务，一家没结果或出错就换下一家。"
+SEARCH_ENV_KEYS: dict[str, str] = {
+    "tinyfish": "TINYFISH_API_KEY",
+    "exa": "EXA_API_KEY",
     "tavily": "TAVILY_API_KEY",
     "firecrawl": "FIRECRAWL_API_KEY",
 }
@@ -122,7 +173,7 @@ class SearchService:
         self._usage_cache: tuple[float, object] | None = None
 
     @staticmethod
-    def configured_key(provider: SearchProviderId) -> str:
+    def configured_key(provider: str) -> str:
         """Read the latest write-only credential without requiring a restart."""
 
         cred_id = SEARCH_CREDENTIAL_BY_PROVIDER[provider]
@@ -135,21 +186,52 @@ class SearchService:
         return stored or os.getenv(SEARCH_ENV_KEYS[provider], "")
 
     @staticmethod
-    def get_active_provider() -> SearchProviderId:
+    def _stored(key: str) -> str | None:
         try:
-            stored = credential_store.get(SEARCH_ACTIVE_PROVIDER_ID)
+            return credential_store.get(key)
         except (OSError, ValueError):
-            # Same store failure modes as configured_key: use the default order.
-            stored = None
-        return normalize_search_provider(stored)
+            # Same store failure modes as configured_key: fall back to defaults.
+            return None
+
+    def get_order(self) -> list[SearchPoolId]:
+        stored = self._stored(SEARCH_ORDER_ID)
+        order = [item for item in (stored or "").split(",") if item in SEARCH_POOL]
+        if not order:
+            legacy = normalize_search_provider(self._stored(SEARCH_ACTIVE_PROVIDER_ID))
+            order = [item for item in SEARCH_POOL if item != legacy]
+            order.insert(order.index("tavily") if legacy == "firecrawl" else order.index("firecrawl"), legacy)
+        return list(dict.fromkeys(order + [item for item in SEARCH_POOL if item not in order]))
 
     @staticmethod
-    def set_active_provider(provider: SearchProviderId) -> SearchProviderId:
-        normalized = normalize_search_provider(provider)
-        credential_store.set(SEARCH_ACTIVE_PROVIDER_ID, normalized)
-        return normalized
+    def set_order(order: list[str]) -> None:
+        if sorted(order) != sorted(SEARCH_POOL):
+            raise ValueError("order must list every search service once")
+        credential_store.set(SEARCH_ORDER_ID, ",".join(order))
 
-    def provider_configured(self, provider: SearchProviderId) -> bool:
+    def is_enabled(self) -> bool:
+        return self._stored(SEARCH_ENABLED_ID) != "0"
+
+    @staticmethod
+    def set_enabled(enabled: bool) -> None:
+        credential_store.set(SEARCH_ENABLED_ID, "1" if enabled else "0")
+
+    def get_active_provider(self) -> SearchProviderId:
+        return self._provider_order()[0]
+
+    def promote(self, provider: SearchProviderId) -> None:
+        """Try `provider` before the other open services, leaving the rest of the order where it was."""
+        order = self.get_order()
+        slots = [index for index, item in enumerate(order) if item in SEARCH_PROVIDERS]
+        ranked = [provider, *(order[index] for index in slots if order[index] != provider)]
+        for index, item in zip(slots, ranked):
+            order[index] = item
+        self.set_order(order)
+
+    def fallback_candidates(self) -> list[SearchProviderId]:
+        """Every service one search may reach, in the order it tries them."""
+        return [provider for provider in self._provider_order() if self.provider_configured(provider)]
+
+    def provider_configured(self, provider: str) -> bool:
         return bool(self.configured_key(provider))
 
     def any_paid_provider_configured(self) -> bool:
@@ -161,31 +243,49 @@ class SearchService:
         self._cache.clear()
         self._usage_cache = None
 
+    @staticmethod
+    def _model_key_configured(provider_id: str) -> bool:
+        try:
+            return credential_store.get(provider_id) is not None
+        except (OSError, ValueError):
+            return False
+
     def settings_snapshot(self) -> dict[str, Any]:
+        providers: dict[str, Any] = {}
+        for pool_id in SEARCH_POOL:
+            info = SEARCH_POOL_INFO[pool_id]
+            if pool_id == "gemini_native":
+                configured = self._model_key_configured("gemini")
+            else:
+                configured = self.provider_configured(pool_id)
+            providers[pool_id] = {
+                "id": pool_id,
+                "label": info["label"],
+                "configured": configured,
+                "available": pool_id in SEARCH_PROVIDERS,
+                "docs_url": info["docs_url"],
+                "hint": info["hint"],
+                "retains_queries": info["retains_queries"],
+                "shared_allowance": info["shared_allowance"],
+                "sends_to": None,
+                "search": dict(info["search"]) if info["search"] else None,
+                "fetch": dict(info["fetch"]) if info["fetch"] else None,
+            }
         active = self.get_active_provider()
         return {
+            "enabled": self.is_enabled(),
             "active_provider": active,
-            "providers": {
-                "tavily": {
-                    "id": "tavily",
-                    "label": "Tavily",
-                    "configured": self.provider_configured("tavily"),
-                    "docs_url": "https://app.tavily.com/home",
-                    "hint": "面向 AI 检索；免费额度按官方控制台为准。",
-                },
-                "firecrawl": {
-                    "id": "firecrawl",
-                    "label": "Firecrawl",
-                    "configured": self.provider_configured("firecrawl"),
-                    "docs_url": "https://www.firecrawl.dev/app/api-keys",
-                    "hint": "Search + 页面内容抽取；免费额度按官方控制台为准。",
-                },
-            },
-            "fallback": None,
-            "fallback_note": "请至少配置一个搜索提供商并设为当前使用。",
-            "configured": self.provider_configured(active) or self.any_paid_provider_configured(),
-            # Back-compat fields for older desktop clients.
             "provider": active,
+            "fallback": None,
+            "fallback_note": SEARCH_FALLBACK_NOTE,
+            "order": self.get_order(),
+            "providers": providers,
+            "keyless_fallback": {"enabled": False, "available": False, "scope": "no_key_only",
+                                 "sends_to": "tavily", "retains_queries": True},
+            "deepseek_search_fallback": {"enabled": False, "visible": self._model_key_configured("deepseek"),
+                                         "available": False, "sends_to": "deepseek"},
+            "model_native_paid_fallback": {"enabled": False, "available": False},
+            "configured": self.any_paid_provider_configured(),
         }
 
     async def start(self) -> None:
@@ -197,12 +297,7 @@ class SearchService:
             await self._client.aclose()
 
     def _provider_order(self) -> list[SearchProviderId]:
-        active = self.get_active_provider()
-        order: list[SearchProviderId] = [active]
-        for provider in SEARCH_PROVIDERS:
-            if provider not in order:
-                order.append(provider)
-        return order
+        return [item for item in self.get_order() if item in SEARCH_PROVIDERS]  # type: ignore[misc]
 
     async def search(self, query: str) -> SearchResponse:
         query = " ".join((query or "").split())
@@ -215,6 +310,8 @@ class SearchService:
                 "Search query rejected by the injection filter.",
                 "unsafe_query",
             )
+        if not self.is_enabled():
+            return SearchResponse(query, "none", "Web Search is turned off in settings.", "search_disabled")
         provider_query = prepare_search_query(query)
         key = f"{self.get_active_provider()}::{query.casefold()}"
         cached = self._cache.get(key)

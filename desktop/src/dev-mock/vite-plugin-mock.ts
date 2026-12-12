@@ -8,6 +8,7 @@ import { MOCK_LOCAL_TOKEN } from './auth';
 import { installScenarioBridge } from './client-bridge';
 import { createMockRuntime, type Frame } from './runtime';
 import type { AssetPackRequestMeta } from './assetPackMock';
+import { ATTACHMENT_TYPES } from './attachments';
 import { readCookie, scenarios, selectScenario } from './scenarios';
 
 const PACK_TYPES: Record<string, string> = { '.png': 'image/png', '.ogg': 'audio/ogg', '.json': 'application/json' };
@@ -17,9 +18,10 @@ const MAX_ZIP_BYTES = 64 * 1024 * 1024;
 async function readPayload(
   request: IncomingMessage,
   allowBinaryZip: boolean,
+  attachment = false,
 ): Promise<{ body: Frame; meta?: AssetPackRequestMeta }> {
   const contentType = String(request.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-  const isBinary = contentType === 'application/zip' || contentType === 'application/octet-stream';
+  const isBinary = attachment ? ATTACHMENT_TYPES.has(contentType) : contentType === 'application/zip' || contentType === 'application/octet-stream';
   const maxBytes = allowBinaryZip && isBinary ? MAX_ZIP_BYTES : MAX_JSON_BYTES;
   const chunks: Buffer[] = [];
   let size = 0;
@@ -209,8 +211,9 @@ export function devMockPlugin(): Plugin {
         }
         try {
           const cookies = request.headers.cookie || '';
-          const allowBinaryZip = url.pathname.startsWith('/api/data/asset-pack');
-          const { body, meta } = await readPayload(request, allowBinaryZip);
+          const attachment = /^\/api\/conversations\/[^/]+\/attachments$/.test(url.pathname);
+          const allowBinaryZip = url.pathname.startsWith('/api/data/asset-pack') || attachment;
+          const { body, meta } = await readPayload(request, allowBinaryZip, attachment);
           const reply = runtime.rest(
             url, request.method || 'GET', body,
             readCookie(cookies, 'amadeus_mock_client') || 'default', cookies, meta,

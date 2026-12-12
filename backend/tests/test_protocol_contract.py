@@ -606,6 +606,27 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
         assert any(f["type"] == "status" and f["state"] == "done" for f in turn_frames)
         conv_id = next(f["conversation_id"] for f in turn_frames if f["type"] == "turn.started")
 
+        # Stage 2 chat.send fields: a line scoped to another conversation, or carrying
+        # attachments / a voice preview before those open, is refused without a turn.
+        for extra, code in (
+            ({"conversation_id": "another-conversation"}, "conversation_mismatch"),
+            ({"conversation_id": conv_id, "attachment_ids": ["a1"]}, "not_open"),
+            ({"voice_preview_id": "p1"}, "not_open"),
+        ):
+            _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "看看这个", **extra})
+            refused = _ws_recv(ws, "/ws/chat")
+            assert refused["type"] == "error"
+            assert refused["code"] == code
+            assert refused["recoverable"] is True
+
+        # A picture with no words is a valid send; it is refused only because attachments are not open yet.
+        _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "", "attachment_ids": ["a1"]})
+        assert _ws_recv(ws, "/ws/chat")["code"] == "not_open"
+        with pytest.raises(ContractViolationError):
+            _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": ""})
+        with pytest.raises(ContractViolationError):
+            _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "", "attachment_ids": []})
+
         # voice.stop emits status(state="voice_stopped").
         _ws_send(ws, "/ws/chat", {"type": "voice.stop"})
         stopped = _ws_recv(ws, "/ws/chat")
@@ -1324,11 +1345,18 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     assert r.status_code == 200
     _assert_http(r, "GET", "/api/search/settings", observed_http)
 
-    search_patch = {"active_provider": "tavily"}
+    search_patch = {"order": ["tavily", "firecrawl", "tinyfish", "exa", "gemini_native"], "enabled": True}
     validate_http_request("PATCH", "/api/search/settings", search_patch)
     r = app_client.patch("/api/search/settings", json=search_patch)
     assert r.status_code == 200
+    assert r.json()["order"][0] == "tavily"
     _assert_http(r, "PATCH", "/api/search/settings", observed_http)
+
+    for closed in ({"keyless_fallback": True}, {"deepseek_search_fallback": True}, {"model_native_paid_fallback": True}):
+        r = app_client.patch("/api/search/settings", json=closed)
+        assert r.status_code == 501
+        assert r.json()["detail"]["code"] == "not_open"
+        _assert_http(r, "PATCH", "/api/search/settings")
 
     search_cred = {"provider": "tavily", "api_key": "tvly-test-placeholder-0123456789012345"}
     validate_http_request("PUT", "/api/search/credential", search_cred)
@@ -1339,6 +1367,18 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     r = app_client.delete("/api/search/credential", params={"provider": "tavily"})
     assert r.status_code == 200
     _assert_http(r, "DELETE", "/api/search/credential", observed_http)
+
+    r = app_client.put("/api/search/credential", json={"provider": "exa", "api_key": "exa-placeholder"})
+    assert r.status_code == 501
+    _assert_http(r, "PUT", "/api/search/credential")
+
+    r = app_client.get("/api/capabilities", params={"provider_id": "deepseek", "model": "deepseek-chat"})
+    assert r.status_code == 200
+    _assert_http(r, "GET", "/api/capabilities", observed_http)
+
+    r = app_client.get("/api/voice/input")
+    assert r.status_code == 200
+    _assert_http(r, "GET", "/api/voice/input", observed_http)
 
     # 5.7 Data, backups, usage, export, diagnostics, asset-pack lifecycle + Range + error branches (18)
     for path in (
@@ -1789,11 +1829,52 @@ def test_http_all_frontend_endpoints_conform_to_contract(isolated_provider_crede
         loc_file.unlink(missing_ok=True)
 
     # Exact 70/70 frontend HTTP endpoint coverage gate.
-    expected_http = set(load_contract()["http"]["endpoints"])
+    expected_http = {
+        key for key, spec in load_contract()["http"]["endpoints"].items() if spec.get("availability") != "planned"
+    }
     assert observed_http == expected_http, (
         f"HTTP frontend endpoint live coverage mismatch: "
         f"missing={sorted(expected_http - observed_http)}, extra={sorted(observed_http - expected_http)}"
     )
+
+
+_PLANNED_SAMPLES: dict[str, dict[str, Any]] = {
+    "PATCH /api/capabilities/opt-in": {
+        "json": {"provider_id": "deepseek", "model": "deepseek-chat", "capability": "vision", "enabled": True},
+    },
+    "POST /api/conversations/{conversation_id}/attachments": {
+        "params": {"session_id": "s", "name": "shot.png", "kind": "paste"}, "content": b"\x89PNG", "content_type": "image/png",
+    },
+    "DELETE /api/conversations/{conversation_id}/attachments/{attachment_id}": {"params": {"session_id": "s"}},
+    "GET /api/conversations/{conversation_id}/attachments/{attachment_id}/thumbnail": {"params": {"session_id": "s"}},
+    "POST /api/conversations/{conversation_id}/regenerate": {"params": {"session_id": "s"}, "json": {"message_id": 2}},
+    "POST /api/data/backups/clear-automatic": {},
+    "PATCH /api/voice/input": {"json": {"deepseek_asr_fallback": True}},
+    "POST /api/voice/input/model/download": {},
+}
+
+
+def test_planned_endpoints_answer_not_open(isolated_provider_credentials, tmp_path, monkeypatch):
+    from app.db import reset_initialization_cache
+
+    planned = {key for key, spec in load_contract()["http"]["endpoints"].items() if spec.get("availability") == "planned"}
+    assert planned == set(_PLANNED_SAMPLES)
+    monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path / "planned-data"))
+    reset_initialization_cache()
+    with TestClient(app, base_url="http://localhost",
+                    headers={"host": "localhost", "origin": "http://localhost:1420"}) as client:
+        for key in sorted(planned):
+            method, template = key.split(" ", 1)
+            sample = _PLANNED_SAMPLES[key]
+            url = template.replace("{conversation_id}", "c1").replace("{attachment_id}", "a1")
+            headers = {"content-type": sample["content_type"]} if "content_type" in sample else None
+            r = client.request(method, url, params=sample.get("params"), json=sample.get("json"),
+                               content=sample.get("content"), headers=headers)
+            assert r.status_code == 501, (key, r.status_code, r.text)
+            assert r.json() == {"detail": {"code": "not_open"}}
+            _assert_http(r, method, template)
+    reset_initialization_cache()
 
 
 def test_contract_validator_cross_language_boundary_samples():
@@ -1842,3 +1923,17 @@ def test_contract_validator_cross_language_boundary_samples():
     with pytest.raises(ContractViolationError):
         validate_schema("😀", {"type": "string", "minLength": 2}, definitions)
     validate_schema("😀😀", {"type": "string", "minLength": 2}, definitions)
+
+    # 4. oneOf: a sheet matches exactly one kind; a sources sheet must carry untrusted=true.
+    sheet = {"$ref": "#/definitions/sheet"}
+    validate_schema({"id": "s1", "no": 1, "title": "t", "kind": "math", "tex": "x"}, sheet, definitions)
+    with pytest.raises(ContractViolationError):
+        validate_schema({"id": "s1", "no": 1, "title": "t", "kind": "math"}, sheet, definitions)
+    with pytest.raises(ContractViolationError):
+        validate_schema(
+            {"id": "s2", "no": 2, "title": "t", "kind": "sources", "query": "q", "untrusted": False, "items": []},
+            sheet, definitions,
+        )
+    validate_schema(None, {"oneOf": [{"type": "string"}, {"type": "null"}]}, definitions)
+    with pytest.raises(ContractViolationError):
+        validate_schema(1, {"oneOf": [{"type": "integer"}, {"type": "number"}]}, definitions)

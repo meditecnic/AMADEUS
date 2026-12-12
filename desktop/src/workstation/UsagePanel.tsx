@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Choice } from './Choice';
 import { errorText } from './DataPanel';
-import { usageReport, type UsageReport } from './dataApi';
+import { usageReport, type UsagePurpose, type UsageReport } from './dataApi';
 import { useSystemMenuRefreshKey } from './SystemMenu';
 
 /*
@@ -11,6 +11,7 @@ import { useSystemMenuRefreshKey } from './SystemMenu';
  */
 
 type Range = UsageReport['range'];
+const PURPOSE: Partial<Record<UsagePurpose, string>> = { background: '后台', search: '搜索', fetch: '读网页', ocr: '识字', asr: '语音识别' };
 const CURRENCY: Record<string, string> = { CNY: '¥', USD: '$', EUR: '€' };
 const money = (currency: string, amount: number) => {
   const value = amount.toFixed(amount > 0 && amount < 0.01 ? 4 : 2);
@@ -120,8 +121,8 @@ export function UsagePanel({
           </thead>
           <tbody>
             {report.groups.map((group) => (
-              <tr key={`${group.provider_id}/${group.model_id}`}>
-                <th scope="row"><b>{group.model_id}</b><small>{providerName(group.provider_id)}</small></th>
+              <tr key={`${group.provider_id}/${group.model_id}/${group.purpose}/${group.billing_tier}`}>
+                <th scope="row"><b>{group.model_id}</b><small>{providerName(group.provider_id)}{PURPOSE[group.purpose] ? ` · ${PURPOSE[group.purpose]}` : ''}</small></th>
                 <td>{group.calls}</td>
                 <td>{count(group.input_tokens)}</td>
                 <td>{count(group.output_tokens)}</td>

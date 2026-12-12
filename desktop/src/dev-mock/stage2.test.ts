@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type ProtocolContract, validateWsFrame, validateWsFrameJson } from './contractValidator';
+import { type ProtocolContract, validateSchema, validateWsFrame, validateWsFrameJson } from './contractValidator';
 import { createMockRuntime, type Frame } from './runtime';
 import type { Reply } from './data';
 import type { SearchPool, SourcesSheet, TurnExtras } from '../workstation/stage2/types';
@@ -82,7 +82,8 @@ describe('[511] drafting scenario: turns on /ws/chat, extras on /__mock/stage2',
     expect(on.out.find((frame) => frame.type === 'status')).toMatchObject({ tool: 'web_search' });
     const extras = chat.turns()[on.turnId];
     expect(extras.web).toBe(true);
-    expect(extras.sheets[0]).toMatchObject({ kind: 'sources' });
+    expect(extras.sheets[0]).toMatchObject({ kind: 'sources', untrusted: true });
+    for (const sheet of extras.sheets) validateSchema(sheet, { $ref: '#/definitions/sheet' }, CONTRACT.definitions, 'sheet');
   });
 
   it('answers a request for the formulas with a math sheet, and for a flowchart with a diagram sheet', () => {

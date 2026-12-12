@@ -18,6 +18,7 @@ from app.services.credentials import InMemoryCredentialStore
 from app.services.search import (
     SEARCH_ACTIVE_PROVIDER_ID,
     SEARCH_CREDENTIAL_ID,
+    SEARCH_ENABLED_ID,
     SearchEvidenceError,
     SearchResponse,
     SearchService,
@@ -451,6 +452,43 @@ async def test_processor_loop_triggers_web_search_for_weather(tmp_path, monkeypa
     tool_statuses = [p for _, p in sent_statuses if p.get("type") == "status" and p.get("tool") == "web_search"]
     assert len(tool_statuses) == 1
     assert any("北京は晴れ" in str(payload) for _, payload in sent_statuses)
+
+
+@pytest.mark.asyncio
+async def test_a_weather_line_still_gets_an_answer_when_search_is_turned_off(tmp_path, monkeypatch):
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
+    reset_initialization_cache()
+    await init_db()
+    store = InMemoryCredentialStore()
+    store.set(SEARCH_CREDENTIAL_ID, "tvly-still-saved")
+    store.set(SEARCH_ENABLED_ID, "0")
+    monkeypatch.setattr("app.services.search.credential_store", store)
+    requests: list[httpx.Request] = []
+    _mock_search_http(monkeypatch, lambda request: requests.append(request) or httpx.Response(500))
+
+    from app.routers.chat_ws import processor_loop
+
+    session = SessionState("search-off")
+    session.api_key = "sk-test"
+    session.model = "deepseek-v4-pro"
+    session.system_prompt = "日本語で答えること。"
+    session.enable_tts = False
+    chat_ws.sessions[session.session_id] = session
+    send_queue = asyncio.Queue()
+    reply = AsyncMock(return_value=("雨なら家で論文でも読みなさい。", "neutral", {}, True))
+
+    with patch.object(chat_ws, "get_clean_text_stream", reply), \
+         patch.object(type(chat_ws.deepseek_service), "translate_to_zh", new_callable=AsyncMock, return_value="下雨就在家看论文吧。"):
+        await processor_loop(session, "今天下雨了，我没出门", send_queue, 1, session.history_epoch)
+
+    payloads = []
+    while not send_queue.empty():
+        payloads.append((await send_queue.get())[1])
+    assert [payload for payload in payloads if payload.get("type") == "error"] == []
+    assert [payload for payload in payloads if payload.get("tool") == "web_search"] == []
+    reply.assert_awaited()
+    assert requests == []
 
 
 @pytest.mark.asyncio

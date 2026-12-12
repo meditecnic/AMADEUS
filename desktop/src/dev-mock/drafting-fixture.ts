@@ -164,7 +164,7 @@ export function topicOf(line: string): string {
 export function sourcesSheet(no: number, query: string, via?: string, id = `sheet-${no}`): SourcesSheet {
   const topic = topicOf(query);
   return {
-    kind: 'sources', id, no, title: `检索：${topic}`, query: topic, ...(via ? { via } : {}),
+    kind: 'sources', id, no, title: `检索：${topic}`, query: topic, ...(via ? { via } : {}), untrusted: true,
     items: [
       {
         title: `${topic}：本月公开报道汇总`, site: 'physics-digest.example', url: 'https://physics-digest.example/2026/11/briefing',
