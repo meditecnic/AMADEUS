@@ -190,6 +190,9 @@ class OpenAICompatibleAdapter(LLMInterface):
                 payload["thinking"]["type"] = "adaptive"
         elif provider == "openrouter":
             payload["reasoning"] = {"effort": effort}
+        elif provider == "commandcode":
+            if effort != "enabled":
+                payload["reasoning_effort"] = "off" if effort == "disabled" else effort
         elif control.request_mode == "openai_reasoning_effort":
             payload["reasoning_effort"] = effort
             if effort != "none" and provider in {"openai", "xai"}:
@@ -290,6 +293,7 @@ class OpenAICompatibleAdapter(LLMInterface):
         model: str | None,
         temperature: float,
         response_format: dict[str, str] | None = None,
+        reasoning_effort: str | None = None,
     ) -> str:
         effective_model = model or self.model
         payload: dict[str, Any] = {
@@ -297,7 +301,7 @@ class OpenAICompatibleAdapter(LLMInterface):
             "messages": messages,
             "temperature": temperature,
         }
-        self._apply_thinking(payload, None, auxiliary=True)
+        self._apply_thinking(payload, reasoning_effort, auxiliary=reasoning_effort is None)
         metadata = model_catalog.metadata_for(self.provider_id, effective_model, self.base_url)
         if response_format is not None and (metadata is None or metadata.structured_output is not False):
             payload["response_format"] = response_format
@@ -330,6 +334,7 @@ class OpenAICompatibleAdapter(LLMInterface):
             model=model,
             temperature=temperature,
             response_format={"type": "json_object"},
+            reasoning_effort=reasoning_effort,
         )
         if raw.startswith("```"):
             raw = raw.split("\n", 1)[1].rsplit("```", 1)[0]
@@ -622,6 +627,7 @@ class OpenAIResponsesAdapter(LLMInterface):
         api_key: str | None,
         model: str | None,
         json_mode: bool = False,
+        reasoning_effort: str | None = None,
     ) -> str:
         effective_model = model or self.model
         instructions, inputs = self._split_instructions(messages)
@@ -632,7 +638,7 @@ class OpenAIResponsesAdapter(LLMInterface):
         }
         control = model_catalog.control_for(self.provider_id, effective_model)
         if control is not None:
-            payload["reasoning"] = {"effort": control.normalize("none")}
+            payload["reasoning"] = {"effort": control.normalize(reasoning_effort or "none")}
         if json_mode:
             payload["text"] = {"format": {"type": "json_object"}}
         async with usage_call(self.provider_id, effective_model) as usage, _adapter_client(self, 30.0) as (client, request_options):
@@ -663,6 +669,7 @@ class OpenAIResponsesAdapter(LLMInterface):
                 api_key=api_key,
                 model=model,
                 json_mode=True,
+                reasoning_effort=reasoning_effort,
             )
         )
 
@@ -856,13 +863,15 @@ class GeminiAdapter(LLMInterface):
         api_key: str | None,
         model: str | None,
         json_mode: bool = False,
+        reasoning_effort: str | None = None,
     ) -> str:
         effective_model = model_catalog.request_id(self.provider_id, model or self.model)
         system_instruction, contents = self._contents(messages)
         config: dict[str, Any] = {}
         control = model_catalog.control_for(self.provider_id, effective_model)
         if control is not None:
-            config["thinkingConfig"] = self._thinking_config(control.options[0][0])
+            effort = control.normalize(reasoning_effort) if reasoning_effort else control.options[0][0]
+            config["thinkingConfig"] = self._thinking_config(effort)
         if json_mode:
             config["responseMimeType"] = "application/json"
         async with usage_call(self.provider_id, effective_model) as usage, _adapter_client(self, 30.0) as (client, request_options):
@@ -897,6 +906,7 @@ class GeminiAdapter(LLMInterface):
                 api_key=api_key,
                 model=model,
                 json_mode=True,
+                reasoning_effort=reasoning_effort,
             )
         )
 

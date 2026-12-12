@@ -36,8 +36,9 @@ _LIVE_DISPLAY_KEYS = ("name", "display_name")
 _THINKING_OBJECT = ("deepseek", "zhipuai", "zai", "minimax", "moonshotai", "xiaomi")
 _DIRECT_EFFORT = (
     "openai", "xai", "kimi-code-plan", "moonshotai", "minimax", "deepseek",
-    "zhipuai", "zai", "xiaomi", "openrouter", "meta",
+    "zhipuai", "zai", "xiaomi", "openrouter", "meta", "commandcode",
 )
+_COMMANDCODE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 _REQUIRED_OPENAI = {"gpt-6-astra", "gpt-6.1-sol", "gpt-6.2-astra", "gpt-6.2-sol"}
 # OpenAI's model cards distinguish Responses tool support from Chat Completions.
 _RESPONSES_TOOLS_ONLY = _REQUIRED_OPENAI | {"gpt-6.1-terra"}
@@ -700,6 +701,9 @@ class ModelCatalog:
         levels = list(meta.levels)
         if meta.provider == "xai" and model_id == "grok-4.5":
             levels = [level for level in levels if level != "xhigh"]
+        commandcode = meta.provider == "commandcode"
+        if commandcode:
+            levels = [level for level in levels if level in _COMMANDCODE_EFFORTS]
         live = self._live_metadata(provider_id, request_id)
         default = meta.default
         if meta.provider == "deepseek" and isinstance(live.get("effort"), dict):
@@ -707,7 +711,10 @@ class ModelCatalog:
             if isinstance(supported, list) and supported and all(x in EFFORTS and x != "none" for x in supported):
                 levels = list(dict.fromkeys(supported))
                 default = live["effort"].get("default", default)
-        toggle = meta.toggle and (mode == "thinking_and_effort" or (mode == "gemini_thinking_level" and meta.budget is not None))
+        toggle = meta.toggle and (
+            commandcode or mode == "thinking_and_effort"
+            or (mode == "gemini_thinking_level" and meta.budget is not None)
+        )
         aliases = dict(fallback.aliases) if fallback else {}
         if toggle:
             aliases.setdefault("none", "disabled")
@@ -718,7 +725,7 @@ class ModelCatalog:
             default = "disabled"
         if default is True:
             default = "enabled"
-        if meta.provider.startswith("minimax") and toggle:
+        if (meta.provider.startswith("minimax") and toggle) or (commandcode and levels == ["disabled", "enabled"]):
             default = "enabled"
         if fallback and fallback.default in levels:
             default = fallback.default
