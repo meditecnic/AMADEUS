@@ -269,9 +269,7 @@ def test_legacy_v1_dispatch_merges_short_fragment_without_duplicating_history(ap
 
     fake_tts = FakeTTSManager()
     session_id = f"legacy-short-{uuid.uuid4().hex[:8]}"
-    with pipeline_patch("deepseek_service", FakeProvider()), patch(
-        "app.routers.chat_ws.tts_manager", fake_tts
-    ):
+    with pipeline_patch("deepseek_service", FakeProvider()), pipeline_patch("tts_manager", fake_tts):
         with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
             ws.send_json({"type": "auth", "api_key": "test-key", "protocol_version": 1, "enable_tts": True})
             ws.send_json({"type": "chat", "content": "どうしたの"})

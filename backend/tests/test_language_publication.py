@@ -670,9 +670,7 @@ def _last_persisted_assistant(app_client, session_id: str) -> str:
 def test_v2_ws_publication_recovery_code_switch_renderer_and_collapse(app_client):
     # 1. Chinese input + incident garbage -> visible recovery, never persists garbage
     sid1 = f"lang-collapse-{uuid.uuid4().hex[:8]}"
-    with pipeline_patch("deepseek_service", _SequencedStreamProvider([f"[EMO:neutral] {INCIDENT_GARBAGE_TAIL}"])), patch(
-        "app.routers.chat_ws.tts_manager", _SilentTTSManager()
-    ):
+    with pipeline_patch("deepseek_service", _SequencedStreamProvider([f"[EMO:neutral] {INCIDENT_GARBAGE_TAIL}"])), pipeline_patch("tts_manager", _SilentTTSManager()):
         r1 = _run_v2_turn(app_client, sid1, "你好，实验还要继续吗？")
     assert r1[-1]["type"] == "turn.completed"
     vis1 = "".join(f.get("ja", "") for f in r1 if f.get("type") == "segment.ready")
@@ -683,7 +681,7 @@ def test_v2_ws_publication_recovery_code_switch_renderer_and_collapse(app_client
     # 2. Natural code-switch publishes in 1 pass without failure copy
     sid2 = f"code-switch-ok-{uuid.uuid4().hex[:8]}"
     p2 = _SequencedStreamProvider(["[EMO:intellectual] 中国語の正式な表記としては『命运石之门』が広く使われているわ。"])
-    with pipeline_patch("deepseek_service", p2), patch("app.routers.chat_ws.tts_manager", _SilentTTSManager()):
+    with pipeline_patch("deepseek_service", p2), pipeline_patch("tts_manager", _SilentTTSManager()):
         r2 = _run_v2_turn(app_client, sid2, "中文标题怎么写？")
     assert r2[-1]["type"] == "turn.completed" and p2.call_count == 1
     ready2 = [f for f in r2 if f.get("type") == "segment.ready"]
@@ -695,7 +693,7 @@ def test_v2_ws_publication_recovery_code_switch_renderer_and_collapse(app_client
     expected3 = "短い話を一つだけしてあげるわ。"
     p3 = _SequencedStreamProvider(["[EMO:neutral] 笑话……你让我讲笑话？", expected3])
     tts3 = _RecordingTTSManager()
-    with pipeline_patch("deepseek_service", p3), patch("app.routers.chat_ws.tts_manager", tts3):
+    with pipeline_patch("deepseek_service", p3), pipeline_patch("tts_manager", tts3):
         r3 = _run_v2_turn(app_client, sid3, "能给我讲个笑话吗", enable_tts=True)
     assert r3[-1]["type"] == "turn.completed" and p3.call_count == 2
     ready3 = [f["ja"] for f in r3 if f.get("type") == "segment.ready"]
@@ -717,9 +715,7 @@ def test_v2_ws_publication_recovery_code_switch_renderer_and_collapse(app_client
     ])
     tts4 = _RecordingTTSManager()
     execute_tool = AsyncMock(return_value="must not run")
-    with pipeline_patch("deepseek_service", p4), patch(
-        "app.routers.chat_ws.tts_manager", tts4
-    ), patch("app.routers.chat_ws.execute_tool_call", new=execute_tool):
+    with pipeline_patch("deepseek_service", p4), pipeline_patch("tts_manager", tts4), patch("app.routers.chat_ws.execute_tool_call", new=execute_tool):
         r4 = _run_v2_turn(app_client, sid4, "能给我讲个笑话吗", enable_tts=True)
     assert r4[-1]["type"] == "turn.completed" and p4.call_count == 3
     execute_tool.assert_not_awaited()
@@ -750,7 +746,7 @@ def test_v2_ws_publication_recovery_code_switch_renderer_and_collapse(app_client
 
     sid5 = f"prefix-zh-{uuid.uuid4().hex[:8]}"
     p5 = _PrefixThenChinese()
-    with pipeline_patch("deepseek_service", p5), patch("app.routers.chat_ws.tts_manager", _SilentTTSManager()):
+    with pipeline_patch("deepseek_service", p5), pipeline_patch("tts_manager", _SilentTTSManager()):
         r5 = _run_v2_turn(app_client, sid5, "说明一下")
     assert r5[-1]["type"] == "turn.completed" and p5.call_count == 2
     vis5 = "".join(f.get("ja", "") for f in r5 if f.get("type") == "segment.ready")
@@ -759,9 +755,7 @@ def test_v2_ws_publication_recovery_code_switch_renderer_and_collapse(app_client
     # 6. Live /tts 200 collapse fixture never enters segment.ready or persisted history
     sid6 = f"real-log-collapse-{uuid.uuid4().hex[:8]}"
     good6 = "Mackenzieの肝機能活性データをPDFにする？"
-    with pipeline_patch("deepseek_service", _SequencedStreamProvider([f"[EMO:neutral] {good6}{REAL_LOG_COLLAPSE}"])), patch(
-        "app.routers.chat_ws.tts_manager", _SilentTTSManager()
-    ):
+    with pipeline_patch("deepseek_service", _SequencedStreamProvider([f"[EMO:neutral] {good6}{REAL_LOG_COLLAPSE}"])), pipeline_patch("tts_manager", _SilentTTSManager()):
         r6 = _run_v2_turn(app_client, sid6, "你还好吗", enable_tts=True)
     assert r6[-1]["type"] == "turn.completed"
     vis6 = "".join(f.get("ja", "") for f in r6 if f.get("type") == "segment.ready")
@@ -781,9 +775,7 @@ def test_v1_ws_han_only_chinese_never_enters_chunks_history_or_tts(app_client):
     tts = _RecordingTTSManager()
     session_id = f"v1-han-only-{uuid.uuid4().hex[:8]}"
 
-    with pipeline_patch("deepseek_service", provider), patch(
-        "app.routers.chat_ws.tts_manager", tts
-    ), patch("app.routers.chat_ws.execute_tool_call", new=AsyncMock()) as search:
+    with pipeline_patch("deepseek_service", provider), pipeline_patch("tts_manager", tts), patch("app.routers.chat_ws.execute_tool_call", new=AsyncMock()) as search:
         with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
             ws.send_json({"type": "auth", "api_key": "test-key"})
             ws.send_json({"type": "chat", "content": "心情如何？"})

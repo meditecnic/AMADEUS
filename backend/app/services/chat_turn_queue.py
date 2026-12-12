@@ -214,7 +214,7 @@ class ChatTurnQueue:
         turn = self.active()
         if turn is None or turn.hidden:
             return
-        from app.routers.chat_ws import stop_turn_voice
+        from app.services.turn_pipeline.tts_delivery import stop_turn_voice
 
         turn.hidden = True
         self.publish(turn)
