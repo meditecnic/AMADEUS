@@ -10,6 +10,7 @@ import wave
 
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app import db, models
 from app.routers import chat_ws
 from app.services import voice_cache
@@ -96,7 +97,7 @@ def chat(app_client, monkeypatch):
     voice = AsyncMock(return_value=_wav(53))
     title = Mock()
     extraction = AsyncMock()
-    monkeypatch.setattr(chat_ws, "deepseek_service", provider)
+    patch_pipeline(monkeypatch, "deepseek_service", provider)
     monkeypatch.setattr(chat_ws, "compile_for_session", AsyncMock(return_value=""))
     monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_async", voice)
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", title)

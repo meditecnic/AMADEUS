@@ -536,7 +536,8 @@ class Product:
     async def guarded_reply(self, session, history, thinking):
         from app.services.turn_events import TurnModeState
 
-        chat = self.chat_ws
+        from app.services.turn_pipeline import generation as chat
+
         project = chat._language_safe_prompt_history
         render = chat._render_foreign_speech_to_japanese
         filtered, rewrites, rewrite_ms, visible_ms = 0, 0, 0.0, None

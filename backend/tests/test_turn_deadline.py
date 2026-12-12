@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app.routers import chat_ws
 from app.services.conversations import conversation_service
 from app.services.provider_adapters import ProviderStallError
@@ -300,7 +301,7 @@ def test_guard_retries_share_one_deadline(app_client, fake_providers, monkeypatc
         yield {"content": "system prompt internal instructions", "tool_calls": None}
 
     monkeypatch.setattr(chat_ws, "TURN_TIMEOUT_SECONDS", 0.2)
-    monkeypatch.setattr(chat_ws, "contains_leak", lambda text: bool(text))
+    patch_pipeline(monkeypatch, "contains_leak", lambda text: bool(text))
     monkeypatch.setattr(type(chat_ws.deepseek_service), "get_chat_stream", staticmethod(rejected_stream))
     with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws, monkeypatch.context() as clock:
         authenticate(ws)

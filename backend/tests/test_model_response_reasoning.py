@@ -10,6 +10,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app.routers import chat_ws
 from app.services.deepseek import DeepSeekService
 from app.services.provider_adapters import GeminiAdapter, OpenAICompatibleAdapter, OpenAIResponsesAdapter
@@ -112,7 +113,7 @@ def _whole_turn(app_client, monkeypatch, chunks, *, model=None, subtitle=TRANSLA
         return _completion(subtitle)
 
     provider = _compatible(handler)
-    monkeypatch.setattr(chat_ws, "deepseek_service", _AsModel(provider, model) if model else provider)
+    patch_pipeline(monkeypatch, "deepseek_service", _AsModel(provider, model) if model else provider)
     synthesize = AsyncMock(return_value=b"fake-offline-audio")
     monkeypatch.setattr(chat_ws.tts_manager, "synthesize_async", synthesize)
     session_id = f"think-{uuid4()}"
@@ -246,7 +247,7 @@ def test_plain_chat_first_sentence_arrives_before_the_rest(app_client, monkeypat
             return httpx.Response(200, stream=GatedStream())
         return _completion("{}" if payload.get("response_format") else TRANSLATION)
 
-    monkeypatch.setattr(chat_ws, "deepseek_service", _adapter(provider, handler, monkeypatch))
+    patch_pipeline(monkeypatch, "deepseek_service", _adapter(provider, handler, monkeypatch))
     synthesize = AsyncMock(return_value=b"fake-offline-audio")
     monkeypatch.setattr(chat_ws.tts_manager, "synthesize_async", synthesize)
     with app_client.websocket_connect(f"/ws/chat?session_id=think-{uuid4()}") as ws:

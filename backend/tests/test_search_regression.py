@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
+from pipeline_patch import pipeline_patch
 from app.db import init_db, reset_initialization_cache
 from app.routers import chat_ws
 from app.routers.chat_ws import (
@@ -192,7 +193,7 @@ async def test_post_search_chinese_draft_retries_to_japanese_without_full_recove
     )
     published: list[str] = []
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, emotion, _, found = await get_clean_text_stream(
             active_history=history,
             memory_summary="",

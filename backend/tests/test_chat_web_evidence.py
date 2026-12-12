@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app.routers import chat_ws
 from app.services.memory_v11.recall import unavailable_result
 from app.services.turn_tool_orchestrator import (
@@ -35,7 +36,7 @@ async def test_v11_web_rounds_buffer_but_memory_only_round_streams(monkeypatch, 
             observed.append(bool(published))
             yield {'content': '気温にも気をつけて出かけてちょうだい。', 'tool_calls': None}
 
-    monkeypatch.setattr(chat_ws, 'deepseek_service', Provider())
+    patch_pipeline(monkeypatch, "deepseek_service", Provider())
     session = chat_ws.SessionState('buffer-evidence')
     text, _, _, _ = await chat_ws.get_clean_text_stream(
         history, '', session, on_text_delta=lambda text, emotion: published.append(text),

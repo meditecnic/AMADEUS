@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app.routers import chat_ws
 from app.routers.chat_ws import SessionState, get_clean_text_stream, sessions
 
@@ -54,7 +55,7 @@ class DraftProvider:
 @pytest.mark.parametrize("v1", [False, True])
 async def test_one_foreign_span_keeps_japanese_suffix(monkeypatch, buffered, v1):
     provider = DraftProvider(PREFIX + FOREIGN + SUFFIX)
-    monkeypatch.setattr(chat_ws, "deepseek_service", provider)
+    patch_pipeline(monkeypatch, "deepseek_service", provider)
     session = SessionState(f"span-{uuid4()}")
     session.api_key = "test-key"
     published = []
@@ -85,7 +86,7 @@ async def test_one_foreign_span_keeps_japanese_suffix(monkeypatch, buffered, v1)
 async def test_neutral_ignored_and_kanaless_fragments_stay_in_foreign_span(monkeypatch, middle):
     source = FOREIGN + middle + "这个很好。"
     provider = DraftProvider(PREFIX + source + SUFFIX)
-    monkeypatch.setattr(chat_ws, "deepseek_service", provider)
+    patch_pipeline(monkeypatch, "deepseek_service", provider)
     text, *_ = await get_clean_text_stream([], "", SessionState("continuous-span"))
     assert provider.sources() == [source]
     assert text == PREFIX + RENDERED + SUFFIX
@@ -94,7 +95,7 @@ async def test_neutral_ignored_and_kanaless_fragments_stay_in_foreign_span(monke
 async def test_second_foreign_span_renders_original_tail_once(monkeypatch):
     tail = FOREIGN + SUFFIX + "这个很好。" + "それでいいわ。"
     provider = DraftProvider(PREFIX + tail)
-    monkeypatch.setattr(chat_ws, "deepseek_service", provider)
+    patch_pipeline(monkeypatch, "deepseek_service", provider)
     published = []
     text, *_ = await get_clean_text_stream(
         [], "", SessionState("second-span"), on_text_delta=lambda text, emotion: published.append(text)
@@ -106,9 +107,9 @@ async def test_second_foreign_span_renders_original_tail_once(monkeypatch):
 @pytest.mark.parametrize("unsafe", ["秘密の漏洩だわ。", COLLAPSE])
 async def test_unsafe_tail_after_foreign_uses_terminal_rule_without_renderer(monkeypatch, unsafe):
     provider = DraftProvider(PREFIX + FOREIGN + SUFFIX + unsafe)
-    monkeypatch.setattr(chat_ws, "deepseek_service", provider)
+    patch_pipeline(monkeypatch, "deepseek_service", provider)
     original_leak = chat_ws.contains_leak
-    monkeypatch.setattr(chat_ws, "contains_leak", lambda text: "秘密の漏洩" in text or original_leak(text))
+    patch_pipeline(monkeypatch, "contains_leak", lambda text: "秘密の漏洩" in text or original_leak(text))
     published = []
     text, *_ = await get_clean_text_stream(
         [], "", SessionState("unsafe-tail"), on_text_delta=lambda text, emotion: published.append(text)
@@ -119,7 +120,7 @@ async def test_unsafe_tail_after_foreign_uses_terminal_rule_without_renderer(mon
 
 async def test_renderer_failure_discards_cached_suffix_with_same_call_budget(monkeypatch):
     provider = DraftProvider(PREFIX + FOREIGN + SUFFIX, renders=("还是中文。",))
-    monkeypatch.setattr(chat_ws, "deepseek_service", provider)
+    patch_pipeline(monkeypatch, "deepseek_service", provider)
     published = []
     text, *_ = await get_clean_text_stream(
         [], "", SessionState("failed-span"), on_text_delta=lambda text, emotion: published.append(text)
@@ -163,7 +164,7 @@ def _history_content(client, session_id):
 
 def test_v2_foreign_span_ready_return_and_history_agree(app_client, monkeypatch):
     provider = DraftProvider(PREFIX + FOREIGN + SUFFIX)
-    monkeypatch.setattr(chat_ws, "deepseek_service", provider)
+    patch_pipeline(monkeypatch, "deepseek_service", provider)
     returned = []
     original = chat_ws.get_clean_text_stream
 
@@ -191,7 +192,7 @@ def test_tts_rejection_is_visible_silent_and_does_not_block_next_segment(app_cli
     following = "後の文は普通に話すわ。"
     draft = PREFIX + rejected + ("" if finish_only else following)
     provider = DraftProvider(draft)
-    monkeypatch.setattr(chat_ws, "deepseek_service", provider)
+    patch_pipeline(monkeypatch, "deepseek_service", provider)
     monkeypatch.setattr(chat_ws, "should_hard_reject_tts_source", lambda text: text == rejected)
     synthesize = AsyncMock(return_value=b"fake-audio")
     monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_async", synthesize)
