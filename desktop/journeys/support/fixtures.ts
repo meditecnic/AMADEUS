@@ -35,6 +35,8 @@ type Console = {
 type App = {
   /** Opens the app on a dev-mock scenario with the given worldline saved, as a returning user would. */
   open: (scenario: string, options?: { worldline?: Worldline }) => Promise<void>;
+  /** Waits until the login sheet has been told whether a passcode is set: before that it assumes one, and an empty submit is turned away. */
+  passcodeKnown: () => Promise<void>;
   /** The login sheet: waits for USER ID to finish typing, fills the passcode if given, and presses Enter in PASSWORD. */
   submitLogin: (passcode?: string) => Promise<void>;
   /** Login with no passcode, then waits until the composer takes input. The focus hand-off itself is the login journey's to check. */
@@ -70,6 +72,17 @@ export const test = base.extend<{ console: Console; app: App }>({
 
   app: async ({ page }, use, testInfo) => {
     const composer = () => page.getByRole('textbox', { name: '输入消息' });
+    // StrictMode asks twice and only the second answer is used, so the sheet knows once every ask has come back.
+    const authState = { asked: 0, answered: 0 };
+    const isAuthState = (url: string) => new URL(url).pathname === '/api/auth/state';
+    page.on('request', (request) => { if (isAuthState(request.url())) authState.asked += 1; });
+    page.on('requestfinished', (request) => { if (isAuthState(request.url())) authState.answered += 1; });
+    page.on('requestfailed', (request) => { if (isAuthState(request.url())) authState.answered += 1; });
+    const passcodeKnown: App['passcodeKnown'] = async () => {
+      await expect.poll(() => authState.asked > 0 && authState.answered === authState.asked, { message: 'the login sheet asked whether a passcode is set' }).toBe(true);
+      // The answer reaches the page's own fetch a beat after the network layer reports it.
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    };
     const open: App['open'] = async (scenario, { worldline = 'steins_gate' } = {}) => {
       recordScenario(testInfo, scenario);
       await page.addInitScript((wl) => {
@@ -84,6 +97,7 @@ export const test = base.extend<{ console: Console; app: App }>({
     const submitLogin: App['submitLogin'] = async (passcode) => {
       // The login sheet types USER ID itself; submitting before it finishes reads as a wrong USER ID.
       await expect(page.getByRole('textbox', { name: 'USER ID' })).toHaveValue('Salieri');
+      await passcodeKnown();
       const password = page.getByRole('textbox', { name: 'PASSWORD' });
       await password.fill(passcode ?? '');
       await password.press('Enter');
@@ -113,6 +127,6 @@ export const test = base.extend<{ console: Console; app: App }>({
       await page.getByRole('button', { name: /^系统设置/ }).click();
       await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name }).click();
     };
-    await use({ open, submitLogin, enter, composer, send, line, conversation, session, openSystemPage });
+    await use({ open, passcodeKnown, submitLogin, enter, composer, send, line, conversation, session, openSystemPage });
   },
 });
