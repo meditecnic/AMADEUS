@@ -4,7 +4,8 @@ U signed the new self narration for the self conversation prompt while the
 familiarity tier is still "initial". Every other prompt that renders the
 narration (self from the familiar tier on, okabe, and the legacy session
 prompt) must stay byte-identical to main 19464f1. The digests below were
-captured on main 19464f1 by running this module with the same inputs.
+captured on main 19464f1 by running this module with the same inputs; the
+tail digests were recaptured in [565], whose reply format adds one sentence.
 """
 from __future__ import annotations
 
@@ -25,19 +26,19 @@ SIGNED_SELF_INITIAL = "自分の判断だけで常体へ崩しません"
 
 MAIN_19464F1 = {
     "steins_gate/self/6/prompt": "1fedbe97dbd82fd9631329e9df8216337c223be923115122ce06116be22c7695",
-    "steins_gate/self/6/tail": "f7b2b885e45003475f3872ed44bd2d562ee8facc22dacb38e12a921cb422c0b6",
+    "steins_gate/self/6/tail": "1cbb5834c7c15b99a5ce26b8b04e42a9552b4af0676156ec078a0ba646aa0fa5",
     "steins_gate/okabe/6/prompt": "50a02cee79722a5f685fad6857e8f9fad8de9f3c887f8f9e1f2f866703c9f27c",
-    "steins_gate/okabe/6/tail": "f7b2b885e45003475f3872ed44bd2d562ee8facc22dacb38e12a921cb422c0b6",
+    "steins_gate/okabe/6/tail": "1cbb5834c7c15b99a5ce26b8b04e42a9552b4af0676156ec078a0ba646aa0fa5",
     "steins_gate/okabe/1/prompt": "14b9bb8d9ba918a5c91885473589948fa045d03862b2585dac8cd28b62f426b1",
-    "steins_gate/okabe/1/tail": "f7b2b885e45003475f3872ed44bd2d562ee8facc22dacb38e12a921cb422c0b6",
+    "steins_gate/okabe/1/tail": "1cbb5834c7c15b99a5ce26b8b04e42a9552b4af0676156ec078a0ba646aa0fa5",
     "steins_gate/self/legacy": "9a75c5dd77a90855a6a3b5aa2adfd378e48cb1014bad7b28eb3054473a27893a",
     "steins_gate/okabe/legacy": "86a4463771385061ee88fcef9bf452733133a90dcea754d37e1ea10a3424f4e1",
     "beta/self/6/prompt": "ca00981a301e9160229794f4fe599d2a6dc07d8093a51df21c3433cc316f837e",
-    "beta/self/6/tail": "f7b2b885e45003475f3872ed44bd2d562ee8facc22dacb38e12a921cb422c0b6",
+    "beta/self/6/tail": "1cbb5834c7c15b99a5ce26b8b04e42a9552b4af0676156ec078a0ba646aa0fa5",
     "beta/okabe/6/prompt": "50ce6b7711e7b4df240fbd1e819a8d6dc5c1099ca768db965d93e2232c36d900",
-    "beta/okabe/6/tail": "f7b2b885e45003475f3872ed44bd2d562ee8facc22dacb38e12a921cb422c0b6",
+    "beta/okabe/6/tail": "1cbb5834c7c15b99a5ce26b8b04e42a9552b4af0676156ec078a0ba646aa0fa5",
     "beta/okabe/1/prompt": "d60ff80fff4d0f02aedc585120e4f8c53bcf98c500b88df321e63f874cd539cb",
-    "beta/okabe/1/tail": "f7b2b885e45003475f3872ed44bd2d562ee8facc22dacb38e12a921cb422c0b6",
+    "beta/okabe/1/tail": "1cbb5834c7c15b99a5ce26b8b04e42a9552b4af0676156ec078a0ba646aa0fa5",
     "beta/self/legacy": "96e3c9a4c33d0fbb3553c1dfb60c3a8e143199440a113a8951347ee5582ed10a",
     "beta/okabe/legacy": "dc25a3d2611c56a02cbe44e5d7ac54f419ebd5d6a9cdfdd72bddaa86f58ed20d",
 }

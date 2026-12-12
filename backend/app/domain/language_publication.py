@@ -24,6 +24,7 @@ from app.domain.segments import (
     analysis_surface_without_bounded_embeds,
     is_allowlisted_short_ja_kanji,
     is_ignorable_non_speech_segment,
+    looks_like_chinese_wording,
     meaningful_character_count,
 )
 
@@ -54,15 +55,6 @@ _FULLY_BOUNDED_FRAGMENT_RES = (
     re.compile(r"^`[^`\r\n]+`[。．.!！?？…]*$"),
 )
 
-# High-confidence Simplified-Chinese body cues (shared with segments contract).
-_CHINESE_ONLY_HAN = frozenset(
-    "你您咱们这這谢见对说问请语门马东车红时实现发头买卖过还进远运动让认识记应给谁怎么吗呢吧啊哦呀哈喽嘛哟调开为话很"
-)
-_CHINESE_ONLY_WORDS = (
-    "没有", "根据", "数据", "信息", "什么", "一下", "更多", "可以", "但是",
-    "這個", "这个", "等于", "等於", "还是", "還是", "已经", "已經",
-    "因为", "因為", "所以", "如果", "我们", "我們", "应该", "應該",
-)
 _SAFE_LATIN_TOKENS = frozenset({
     "pdf", "api", "dna", "gpt", "url", "http", "https", "json", "xml",
     "cpu", "gpu", "tts", "stt", "id", "ok", "ng", "pc", "ai", "llm",
@@ -71,24 +63,6 @@ _SAFE_LATIN_TOKENS = frozenset({
     "css", "js", "mac", "windows", "linux", "ios", "android", "okabe",
     "kurisu", "amadeus", "mayuri", "daru", "suzuha", "lab",
 })
-
-
-def _is_chinese_only_han(ch: str) -> bool:
-    if ch in _CHINESE_ONLY_HAN:
-        return True
-    if not _HAN_RE.fullmatch(ch):
-        return False
-    try:
-        ch.encode("cp932")
-    except UnicodeEncodeError:
-        return True
-    return False
-
-
-def _looks_like_chinese_wording(text: str) -> bool:
-    if any(_is_chinese_only_han(ch) for ch in text):
-        return True
-    return any(word in text for word in _CHINESE_ONLY_WORDS)
 
 
 def is_fully_bounded_data_fragment(text: str) -> bool:
@@ -204,9 +178,7 @@ def is_neutral_data_fragment(text: str) -> bool:
         return False
 
     # Unquoted Chinese/Japanese prose markers → not a bare data tag.
-    if _looks_like_chinese_wording(core) or any(w in core for w in _CHINESE_ONLY_WORDS):
-        return False
-    if any(_is_chinese_only_han(ch) for ch in core):
+    if looks_like_chinese_wording(core):
         return False
 
     kana_n = len(_KANA_RE.findall(core))
@@ -280,13 +252,11 @@ def is_high_confidence_foreign_prose(text: str) -> bool:
 
     kana_n = len(_KANA_RE.findall(surface))
     han_n = len(_HAN_RE.findall(surface))
-    chinese_word_hits = sum(1 for word in _CHINESE_ONLY_WORDS if word in surface)
-    chinese_han_hits = sum(1 for ch in surface if _is_chinese_only_han(ch))
     foreign_letters = _count_foreign_non_cjk_letters(surface)
 
     # Solid Japanese frame: recover only when foreign body remains *outside* embeds.
     if kana_n >= 2:
-        if chinese_word_hits >= 1 or chinese_han_hits >= 2:
+        if looks_like_chinese_wording(surface):
             return True
         if foreign_letters >= 4:
             return True
@@ -295,7 +265,7 @@ def is_high_confidence_foreign_prose(text: str) -> bool:
         return False
 
     # Chinese body on outer surface (no solid kana frame).
-    if _looks_like_chinese_wording(surface):
+    if looks_like_chinese_wording(surface):
         return True
 
     if _has_dominant_unbounded_latin_prose(raw):

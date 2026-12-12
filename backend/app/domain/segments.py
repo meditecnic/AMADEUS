@@ -97,7 +97,7 @@ _CONSERVATIVE_ZH_MARKERS = frozenset("的是不了在有人这中大为上个国
 # the Han-only line is Chinese wording, not kana-less Japanese.
 # NOTE: shinjitai shared with simplified (学/国/体…) must stay OUT of this set.
 _CHINESE_ONLY_HAN = frozenset(
-    "你您咱们这這谢见对说问请语门马东车红时实现发头买卖过还进远运动让认识记应给谁怎么吗呢吧啊哦呀哈喽嘛哟调开为话很"
+    "你您咱们这谢见对说问请语门马东车红时实现发头买卖过还进远运动让认识记应给谁怎么吗呢吧啊哦呀哈喽嘛哟调开为话很"
 )
 
 # Chinese-only multi-character words whose glyphs are all shared with Japanese
@@ -141,8 +141,28 @@ def analysis_surface_without_bounded_embeds(text: str) -> str:
     return out
 
 
-def _looks_like_chinese_wording(text: str) -> bool:
-    if any(ch in _CHINESE_ONLY_HAN for ch in text):
+def _encodes(ch: str, codec: str) -> bool:
+    try:
+        ch.encode(codec)
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+@lru_cache(maxsize=4096)
+def _is_chinese_only_han(ch: str, kana_frame: bool) -> bool:
+    """Listed Chinese-only forms, or a Han outside CP932 (in a kana sentence, outside JIS X 0213)."""
+    if ch in _CHINESE_ONLY_HAN:
+        return True
+    if not _HAN_RE.fullmatch(ch) or _encodes(ch, "cp932"):
+        return False
+    return not (kana_frame and _encodes(ch, "shift_jis_2004"))
+
+
+def looks_like_chinese_wording(text: str) -> bool:
+    """One Chinese-only Han or word is enough; UI publication and TTS share this test."""
+    kana_frame = bool(_KANA_RE.search(text))
+    if any(_is_chinese_only_han(ch, kana_frame) for ch in text):
         return True
     return any(word in text for word in _CHINESE_ONLY_WORDS)
 
@@ -183,7 +203,7 @@ def _is_publishable_kanji_only_japanese(text: str) -> bool:
         return False
     # Definitely-Chinese wording (你好/谢谢/没有/根据…): only the short Japanese
     # interjection allowlist may pass — the E-series contract stays intact.
-    if _looks_like_chinese_wording(text):
+    if looks_like_chinese_wording(text):
         return is_allowlisted_short_ja_kanji(text)
     if _HALFWIDTH_KATA_RE.search(text):
         return False
@@ -198,8 +218,48 @@ def _is_publishable_kanji_only_japanese(text: str) -> bool:
     return True
 
 
+_STAGE_DIRECTION_WORDS = "ため息|ため息をつく|sigh|laugh|smile|action"
+_STAGE_DIRECTION_RE = re.compile(
+    rf"[ \t\u3000]*(?:（(?:{_STAGE_DIRECTION_WORDS})）|\((?:{_STAGE_DIRECTION_WORDS})\)"
+    rf"|\[(?:{_STAGE_DIRECTION_WORDS})\]|\*(?:{_STAGE_DIRECTION_WORDS})\*)[ \t\u3000]*"
+)
+_DELIMITED_FORMULA_RE = re.compile(r"\$\$(.+?)\$\$|\\\((.+?)\\\)|\\\[(.+?)\\\]", re.S)
+_PLAIN_FORMULA_RE = re.compile(r"[0-9A-Za-z\s.,=+\-/]*")
+_MARKDOWN_LINK_RE = re.compile(r"\[([^\]\n]+)\]\((?:https?://|www\.)[^)\s]*\)")
+_LINE_MARKER_RE = re.compile(r"^[ \t]*(?:#{1,6}|[-*+](?![ \t]*\d))[ \t]+", re.M)
+_EMPHASIS_MARK_RE = re.compile(
+    r"(?<![0-9A-Za-z*])\*+|\*+(?![0-9A-Za-z*])|(?<![0-9A-Za-z_])__+|__+(?![0-9A-Za-z_])"
+)
+
+
+def _spoken_formula(match: re.Match[str]) -> str:
+    body = next(group for group in match.groups() if group is not None).strip()
+    return body if _PLAIN_FORMULA_RE.fullmatch(body) else ""
+
+
 def clean_text_for_tts(text: str) -> str:
-    """Remove stage directions while preserving the spoken Japanese text."""
+    """Return what is read aloud: the same words, without Markdown or LaTeX marks.
+
+    Only listed stage directions and formulas with complex bodies go unspoken;
+    every other character, bracketed asides and numbers included, stays.
+    """
+    spoken = _STAGE_DIRECTION_RE.sub(" ", text)
+    spoken = _DELIMITED_FORMULA_RE.sub(_spoken_formula, spoken)
+    spoken = _MARKDOWN_LINK_RE.sub(r"\1", spoken.replace("```", ""))
+    spoken = _EMPHASIS_MARK_RE.sub("", _LINE_MARKER_RE.sub("", spoken))
+    return re.sub(r"[ \t]{2,}", " ", spoken).strip()
+
+
+def is_unspoken_formula(text: str) -> bool:
+    """A LaTeX line with no Japanese outside its asides: shown, silent, not a voice failure."""
+    rest = _without_asides(text)
+    if _KANA_RE.search(rest) or _HAN_RE.search(rest):
+        return False
+    return "$" in text or "\\" in text
+
+
+def _without_asides(text: str) -> str:
+    """The pre-#204 cleanup; preflight still judges this surface so the screen stays put."""
     cleaned = re.sub(r"\(.*?\)", "", text)
     cleaned = re.sub(r"（.*?）", "", cleaned)
     cleaned = re.sub(r"\[.*?\]", "", cleaned)
@@ -389,7 +449,7 @@ def is_plausible_japanese_tts_source(text: str) -> bool:
         if script in {"symbol_only", "unknown"}:
             return False
     # High-confidence Chinese wording on the *outer* frame only.
-    if _looks_like_chinese_wording(gate_text):
+    if looks_like_chinese_wording(gate_text):
         return is_allowlisted_short_ja_kanji(text)
     # Han-only lines (script "zh") are no longer fail-closed on missing kana;
     # they publish unless a high-confidence garbage signal fires.
@@ -479,7 +539,7 @@ def should_hard_reject_tts_source(text: str) -> bool:
     }:
         # Non-speech, data, or soft language: skip/fail audio, do not collapse turn.
         return False
-    if prepared.error is AudioErrorCode.TEXT_TOO_LONG:
+    if prepared.error in {AudioErrorCode.TEXT_TOO_LONG, AudioErrorCode.DISPLAY_ONLY}:
         return False
     return True
 
@@ -494,16 +554,24 @@ def prepare_tts_text(text: str) -> PreparedTTSText:
         return PreparedTTSText("", AudioErrorCode.EMPTY_TEXT)
     if is_ignorable_non_speech_segment(text):
         return PreparedTTSText(text.strip(), AudioErrorCode.ACTION_ONLY)
-    cleaned = clean_text_for_tts(text)
+    error = _preflight_error(text)
+    spoken = clean_text_for_tts(text)
+    if error is None and _preflight_error(spoken) is not None:
+        error = AudioErrorCode.DISPLAY_ONLY
+    return PreparedTTSText(spoken, error)
+
+
+def _preflight_error(text: str) -> AudioErrorCode | None:
+    cleaned = _without_asides(text)
     if not cleaned or not is_meaningful_sentence(cleaned):
-        return PreparedTTSText(cleaned, AudioErrorCode.ACTION_ONLY)
+        return AudioErrorCode.ACTION_ONLY
     if meaningful_character_count(cleaned) < 2:
-        return PreparedTTSText(cleaned, AudioErrorCode.TOO_SHORT)
+        return AudioErrorCode.TOO_SHORT
     if len(cleaned) > MAX_TTS_SOURCE_CODEPOINTS:
-        return PreparedTTSText(cleaned, AudioErrorCode.TEXT_TOO_LONG)
+        return AudioErrorCode.TEXT_TOO_LONG
     if not is_plausible_japanese_tts_source(cleaned):
-        return PreparedTTSText(cleaned, AudioErrorCode.INVALID_LANGUAGE)
-    return PreparedTTSText(cleaned)
+        return AudioErrorCode.INVALID_LANGUAGE
+    return None
 
 
 # ---------------------------------------------------------------------------
