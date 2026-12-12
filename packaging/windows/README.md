@@ -249,7 +249,10 @@ libquadmath 未在二进制中找到符号或字符串，LGPL 原文作为预防
 没有许可文件、版本差异、CPython 主许可未覆盖的段落及未确认的源码信息均单列。
 许可 ZIP 成员时间戳固定为 1980-01-01，避免原始文件 mtime 影响容器哈希。安装后的
 核对命令检查所有许可文件、ZIP 成员哈希及组件安装路径，并反查目录文件集合，
-缺失或多余文件均拒绝；直接核对构建许可目录可调用 `verify(root, license_dir)`：
+缺失或多余文件均拒绝；已安装版本与固定原文版本不一致（清单里带 `notice_version` 的
+`version_mismatches`）同样拒绝，标明版本对应例外的条目不算。`LICENSES_OK` 摘要带
+`version_mismatches` 和 `coverage_gaps` 的条数，打包证据 `windows-packaging-evidence`
+附 `licenses/manifest.json`。直接核对构建许可目录可调用 `verify(root, license_dir)`：
 
 ```powershell
 & 'X:/build-artifacts/installer/backend-build/venv-3.14.11/Scripts/python.exe' packaging/windows/license_bundle.py --verify 'X:/安装 测试'

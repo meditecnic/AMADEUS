@@ -137,6 +137,7 @@ jobs:
             ${{ runner.temp }}/amadeus-build/installer-result.json
             ${{ runner.temp }}/amadeus-build/backend-build/*.json
             ${{ runner.temp }}/amadeus-build/runs/**/logs/*.log
+            ${{ runner.temp }}/amadeus-build/runs/**/licenses/manifest.json
           if-no-files-found: ignore
 
   install-smoke:

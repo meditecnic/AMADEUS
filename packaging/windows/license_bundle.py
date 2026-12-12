@@ -343,6 +343,10 @@ def verify(root: Path, license_dir: Path | None = None) -> dict:
     if bare:
         names = sorted({f"{row['category']}:{row['name']}@{row['version']}" for row in bare})
         raise RuntimeError("Components without license files: " + ", ".join(names))
+    drift = [row for row in manifest.get("version_mismatches", []) if "notice_version" in row]
+    if drift:
+        raise RuntimeError("License notice version drift: " + ", ".join(sorted(
+            f"{row['name']} installed {row['installed_version']} notice {row['notice_version']}" for row in drift)))
     expected = {entry["path"] for entry in manifest["files"]} | {"licenses/manifest.json"}
     actual = {"licenses/" + path.relative_to(directory).as_posix() for path in directory.rglob("*") if path.is_file()}
     if actual != expected:
@@ -369,7 +373,9 @@ def verify(root: Path, license_dir: Path | None = None) -> dict:
                 path = (root / relative).resolve()
                 if not path.is_relative_to(root.resolve()) or not path.exists():
                     raise RuntimeError(f"Installed component path missing: {entry['name']}: {relative}")
-    result = {"files_checked": checked, "components_checked": len(manifest["components"]), "counts": manifest["counts"]}
+    result = {"files_checked": checked, "components_checked": len(manifest["components"]), "counts": manifest["counts"],
+              "version_mismatches": len(manifest.get("version_mismatches", [])),
+              "coverage_gaps": len(manifest.get("coverage_gaps", []))}
     print("LICENSES_OK " + json.dumps(result))
     return result
 
