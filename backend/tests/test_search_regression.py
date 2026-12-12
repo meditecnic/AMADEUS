@@ -150,10 +150,7 @@ def test_web_search_evidence_context_requires_japanese_answer_body():
 
 def test_tool_result_context_requires_japanese_answer_body():
     history = [{"role": "user", "content": "search weather"}]
-    injected = build_tool_result_context(
-        history,
-        [("web_search", "[source: tavily]\nrain in Tokyo")],
-    )
+    injected = build_tool_result_context(history)
     content = injected[-1]["content"]
     assert "TOOL RESULTS" in content
     assert "ANSWER LANGUAGE — HARD REQUIREMENT" in content

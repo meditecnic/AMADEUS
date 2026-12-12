@@ -28,6 +28,8 @@ COMMANDCODE_LIMIT = Decimal("290")
 MAX_RETRIES = 3
 MAX_RETRY_WAIT_SECONDS = 60.0
 RETRYABLE_EXCEPTIONS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+SCRIPT_ERRORS = re.compile(r"stream ended without DONE|stream error(?: \([A-Za-z0-9_.:-]{1,64}\))?"
+                           r"|unexpected (?:SSE packet|delta|content|choice) type")
 # Explicit IDs keep new/unreviewed fixture families out of this panel.
 PANEL = {
     "dual": {f"D{i:02}" for i in range(1, 25)},
@@ -118,7 +120,7 @@ def payload_for(profile, messages, limit, thinking, json_output, temperature):
                "messages": [{k: m[k] for k in ("role", "content")} for m in messages],
                "max_tokens": limit, "temperature": temperature if temperature is not None else .1 if json_output else .75,
                "stream": True, "stream_options": {"include_usage": True}}
-    if profile.effort and thinking != "default":
+    if thinking == "disabled" or (profile.effort and thinking != "default"):
         effort = "minimal" if thinking == "disabled" else thinking
         if effort not in {"minimal", "low", "medium", "high", "max"}:
             raise StopRun("unsupported reasoning effort")
@@ -181,6 +183,9 @@ def _describe_error(exc, secret):
         return f"HTTP {exc.response.status_code}"
     name = type(exc).__name__
     if not isinstance(exc, httpx.HTTPError):
+        detail = str(exc)
+        if SCRIPT_ERRORS.fullmatch(detail) and not (secret and secret in detail):
+            return f"{name}: {detail}"
         return name
     detail = " ".join(str(exc).split())
     if not detail or re.search(r"bearer|authorization", detail, re.I):
@@ -228,6 +233,7 @@ class Compatible(DeepSeek):
         for attempt in range(MAX_RETRIES + 1):
             started = time.perf_counter()
             retry_wait = None
+            blocked = len(self.guard.blocked)
             try:
                 headers = {"Authorization": "Bearer " + self._key}
                 if p.provider == "commandcode":
@@ -267,7 +273,7 @@ class Compatible(DeepSeek):
                         self.calls[-1]["retry_reasons"] = retry_reasons
                     break
             except RETRYABLE_EXCEPTIONS as exc:
-                if attempt < MAX_RETRIES:
+                if attempt < MAX_RETRIES and len(self.guard.blocked) == blocked:
                     retry_reasons.append(_describe_error(exc, self._key))
                     retry_wait = _retry_delay(None, attempt)
                 else:
@@ -321,7 +327,7 @@ class Compatible(DeepSeek):
 
     def report(self):
         data = super().report()
-        data["unsettled_reserve_cny"] = float(self.pending + self.retained_reserve)
+        data["retry_reserve_cny"] = float(self.retained_reserve)
         return {**data, "allowed_hosts": [self.profile.host], "cost_basis": "list_price"}
 
 

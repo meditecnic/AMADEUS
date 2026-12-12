@@ -101,7 +101,6 @@ def test_deepseek_off_uses_normal_tool_route(app_client, fake_providers, monkeyp
                 yield chunk
 
         with monkeypatch.context() as mp:
-            mp.setattr(chat_ws.config, "PI_AGENT_ENABLED", False)
             mp.setattr(type(chat_ws.search_service), "any_paid_provider_configured", lambda self: False)
             mp.setattr(type(chat_ws.deepseek_service), "get_chat_stream", staticmethod(capture))
             with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
