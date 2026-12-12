@@ -21,6 +21,18 @@ SIMPLIFIED_CHINESE_IN_JAPANESE = (
     "痕跡も次の動作も残っています。",
 )
 
+EVIDENCE_SIMPLIFIED_IN_JAPANESE = (
+    "独立した再実行が最低二回、一回につき独立サンプルを三份、その全サンプルの誤差が±0.2以内。",
+    "書桌を磨けば目に見えて綺麗になりますから、達成感だけは手早く味わえるんですよ。",
+    "最後の待复核も、誰がいつ何をどの基準で見るのかが書かれていないので、"
+    "そのままだと引き継ぎ先で止まる可能性が高いです。",
+    "四つ目、待复核が誰の担当でいつまでかが書かれてないから、このままだと宙に浮く。",
+    "それから、待复核とだけ書いてありますが、誰がいつ何を確認するのか、"
+    "両班の引き継ぎ時刻やケーブルを替えた時刻も書かれていません。",
+    "最後に、待复核とだけ登記して観察員が離れているので、"
+    "誰がいつまでに何を確認するのかが決まっていない状態ですね。",
+)
+
 JAPANESE_VARIANT_KANJI = (
     "森鷗外の作品です。",
     "カップ麵を食べた。",
@@ -75,6 +87,7 @@ async def _run_turn(outputs: list[str]) -> tuple[_ScriptedProvider, str, list[st
 @pytest.mark.parametrize(
     "line",
     SIMPLIFIED_CHINESE_IN_JAPANESE
+    + EVIDENCE_SIMPLIFIED_IN_JAPANESE
     + JAPANESE_WITH_SHARED_HAN
     + JAPANESE_VARIANT_KANJI
     + JAPANESE_NAME_AND_JIS_KANJI
@@ -95,7 +108,9 @@ def test_japanese_with_shared_han_is_published_and_spoken(line):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("line", SIMPLIFIED_CHINESE_IN_JAPANESE + ("そうだよ啰。",))
+@pytest.mark.parametrize(
+    "line", SIMPLIFIED_CHINESE_IN_JAPANESE + EVIDENCE_SIMPLIFIED_IN_JAPANESE + ("そうだよ啰。",)
+)
 async def test_one_simplified_character_routes_the_line_to_the_japanese_rewrite(line):
     rewrite = "その点は、別の言い方で日本語に直しておくわ。"
     provider, text, published = await _run_turn([f"[EMO:neutral] {line}", rewrite])

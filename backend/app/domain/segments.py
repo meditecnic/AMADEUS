@@ -97,7 +97,7 @@ _CONSERVATIVE_ZH_MARKERS = frozenset("的是不了在有人这中大为上个国
 # the Han-only line is Chinese wording, not kana-less Japanese.
 # NOTE: shinjitai shared with simplified (学/国/体…) must stay OUT of this set.
 _CHINESE_ONLY_HAN = frozenset(
-    "你您咱们这谢见对说问请语门马东车红时实现发头买卖过还进远运动让认识记应给谁怎么吗呢吧啊哦呀哈喽嘛哟调开为话很"
+    "你您咱们这谢见对说问请语门马东车红时实现发头买卖过还进远运动让认识记应给谁怎么吗呢吧啊哦呀哈喽嘛哟调开为话很份桌复"
 )
 
 # Chinese-only multi-character words whose glyphs are all shared with Japanese
