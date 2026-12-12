@@ -85,6 +85,17 @@ def _turn_frames(ws, stop_at):
         pytest.param(["例えば <th", "ink> を書くと、モデルが推論を始めるの。"], TRANSLATION,
                      "例えば <think> を書くと、モデルが推論を始めるの。", id="literal-inline"),
         pytest.param(["終了タグは</th", "ink>よ。"], TRANSLATION, "終了タグは</think>よ。", id="literal-closing"),
+        pytest.param([f"<think>{PRIVATE} Maybe a `code span, then</think>[EMO:neutral] {REPLY}"], TRANSLATION, REPLY,
+                     id="odd-backtick"),
+        pytest.param(["<think>We may write a `", "snippet, then</th", f"ink>[EMO:neutral] {REPLY}"], TRANSLATION, REPLY,
+                     id="odd-backtick-split"),
+        pytest.param([f"{PRIVATE}</think>[EMO:neutral] {REPLY}"], TRANSLATION, REPLY, id="close-only"),
+        pytest.param([f" {PRIVATE[:12]}", f"{PRIVATE[12:]}</th", "ink>\n", f"[EMO:neutral] {REPLY}"], TRANSLATION, REPLY,
+                     id="close-only-split"),
+        pytest.param([f"[EMO:neutral] 終了タグは</think>よ。"], TRANSLATION, "終了タグは</think>よ。",
+                     id="literal-closing-after-emo"),
+        pytest.param(["<think>タグは `</think>` で閉じるの。"], TRANSLATION,
+                     "<think>タグは `</think>` で閉じるの。", id="literal-leading-code"),
     ],
 )
 def test_chat_frames_contain_only_the_answer(app_client, monkeypatch, chunks, subtitle, expected):
@@ -207,6 +218,13 @@ async def test_adapter_filters_deltas_before_yielding(provider, monkeypatch):
         ),
         pytest.param([f"<think>{PRIVATE}<think>nested</think>more</think>{REPLY}"], REPLY, id="nested"),
         pytest.param([f"<think>{PRIVATE}</think>{REPLY}<think>例</think>"], REPLY + "<think>例</think>", id="literal-after-prefix"),
+        pytest.param([f"<think>{PRIVATE} a `tick</think>{REPLY}"], REPLY, id="odd-backtick"),
+        pytest.param([f"<think>{PRIVATE} a `tick</think>{REPLY} と `x` を書く"], REPLY + " と `x` を書く", id="odd-backtick-answer-code"),
+        pytest.param([f"{PRIVATE}</think>[EMO:neutral] {REPLY}"], f"[EMO:neutral] {REPLY}", id="close-only"),
+        pytest.param([f"{PRIVATE} a `tick</think>[EMO:neutral] {REPLY}"], f"[EMO:neutral] {REPLY}", id="close-only-odd-backtick"),
+        pytest.param(["終了タグは</think>よ。"], "終了タグは</think>よ。", id="close-only-literal"),
+        pytest.param(['終了タグは"</think>"と書くの。', "[EMO:neutral] 次"], '終了タグは"</think>"と書くの。[EMO:neutral] 次', id="close-only-quoted"),
+        pytest.param([f"[EMO:neutral] 終了は</think>。"], "[EMO:neutral] 終了は</think>。", id="close-after-emo-literal"),
     ],
 )
 async def test_stream_preserves_literal_examples(parts, expected):
