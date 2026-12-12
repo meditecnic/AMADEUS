@@ -118,6 +118,16 @@ STOP_REASON_CODES = frozenset(
 )
 
 
+class _ClosingConnection(sqlite3.Connection):
+    """Closed when its `with` block ends: an unclosed connection keeps its file open until garbage collection."""
+
+    def __exit__(self, *exc):
+        try:
+            return super().__exit__(*exc)
+        finally:
+            self.close()
+
+
 class DiagnosticSchemaError(ValueError):
     """Raised when an event violates a supported closed schema contract."""
 
@@ -514,12 +524,12 @@ class DiagnosticStore:
         return now
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path, timeout=0.01)
+        connection = sqlite3.connect(self.path, timeout=0.01, factory=_ClosingConnection)
         connection.row_factory = sqlite3.Row
         return connection
 
     def _control_connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.control_path, timeout=0.05)
+        connection = sqlite3.connect(self.control_path, timeout=0.05, factory=_ClosingConnection)
         connection.row_factory = sqlite3.Row
         return connection
 

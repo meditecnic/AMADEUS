@@ -679,3 +679,23 @@ def test_a_key_swapped_while_a_search_waits_for_its_allowance_does_not_send_the_
         assert [key for _, key in reached] == ["tvly-spent"]
         assert _run_search("asked with the fresh key").source == "tavily"
         assert [key for _, key in reached] == ["tvly-spent", "tvly-fresh"]
+
+
+def test_a_stopped_app_leaves_no_store_open_for_a_restore_to_move(tmp_path, monkeypatch):
+    import gc
+
+    gc.disable()
+    try:
+        with _running_app(tmp_path, monkeypatch) as client:
+            assert client.get("/api/data/status").json()["status"] == "ok"
+        if os.path.isdir("/proc/self/fd"):
+            held = sorted({os.readlink(f"/proc/self/fd/{fd}") for fd in os.listdir("/proc/self/fd")
+                           if os.path.lexists(f"/proc/self/fd/{fd}")
+                           and str(tmp_path) in os.readlink(f"/proc/self/fd/{fd}")})
+            assert held == []
+        for store in ("control.sqlite3", "diagnostics.sqlite3", *STORES):
+            path = tmp_path / store
+            if path.exists():
+                path.rename(path.with_name(path.name + ".moved"))
+    finally:
+        gc.enable()
