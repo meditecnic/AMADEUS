@@ -185,7 +185,7 @@ export function handleData(url: URL, method: string, body: Frame, store: DataSto
       .map((row) => ({ id: row.id, reason: row.id === store.pendingRestore ? 'pending_restore' : 'manual' }));
     const cleared = store.backups.length - kept.length;
     store.backups = store.backups.filter((row) => kept.some((keep) => keep.id === row.id));
-    return ok({ cleared, kept });
+    return ok({ cleared, kept, failed: [] });
   }
   const restore = /^\/api\/data\/backups\/([^/]+)\/restore$/.exec(path);
   if (restore && method === 'POST') {

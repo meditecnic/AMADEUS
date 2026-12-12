@@ -1478,6 +1478,11 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     assert r.status_code == 200
     _assert_http(r, "POST", "/api/data/backups/{backup_id}/restore", observed_http)
 
+    r = app_client.post("/api/data/backups/clear-automatic")
+    assert r.status_code == 200
+    cleared = _assert_http(r, "POST", "/api/data/backups/clear-automatic", observed_http)
+    assert {"id": backup["id"], "reason": "pending_restore"} in cleared["kept"]
+
     r = app_client.delete("/api/data/restore")
     assert r.status_code == 200
     _assert_http(r, "DELETE", "/api/data/restore", observed_http)
@@ -1848,7 +1853,6 @@ _PLANNED_SAMPLES: dict[str, dict[str, Any]] = {
     "DELETE /api/conversations/{conversation_id}/attachments/{attachment_id}": {"params": {"session_id": "s"}},
     "GET /api/conversations/{conversation_id}/attachments/{attachment_id}/thumbnail": {"params": {"session_id": "s"}},
     "POST /api/conversations/{conversation_id}/regenerate": {"params": {"session_id": "s"}, "json": {"message_id": 2}},
-    "POST /api/data/backups/clear-automatic": {},
     "PATCH /api/voice/input": {"json": {"deepseek_asr_fallback": True}},
     "POST /api/voice/input/model/download": {},
 }

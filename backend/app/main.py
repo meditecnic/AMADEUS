@@ -77,8 +77,10 @@ async def lifespan(app: FastAPI):
             await close_model_http_clients()
         return
     from app.services.conversation_erasure import resume_erasures
+    from app.services.attachments import sweep_orphans
     for worldline in ('steins_gate', 'beta'):
         await resume_erasures(worldline=worldline)
+        await sweep_orphans(worldline)
     from app.db import checkpoint_all_databases
     await checkpoint_all_databases()
     from app.services.voice_cache import cleanup_orphan_voice_cache

@@ -80,6 +80,7 @@ def test_web_search_names_every_service_a_query_can_fall_back_to(isolated_provid
 
     original = httpx.AsyncClient
     monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **k: original(*a, **{**k, "transport": httpx.MockTransport(handler)}))
+    monkeypatch.setattr(search_service, "minute_limit", 100)
     with _client(tmp_path, monkeypatch) as client:
         client.put("/api/search/credential", json={"provider": "tavily", "api_key": "tvly-placeholder"})
         client.put("/api/search/credential", json={"provider": "firecrawl", "api_key": "fc-placeholder"})

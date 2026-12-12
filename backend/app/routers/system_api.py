@@ -65,7 +65,7 @@ def _require_open(provider: str) -> None:
 
 @router.get("/api/search/settings")
 async def search_settings():
-    return search_service.settings_snapshot()
+    return await search_service.snapshot()
 
 
 @router.patch("/api/search/settings")
@@ -85,7 +85,7 @@ async def patch_search_settings(update: SearchSettingsUpdate):
     if update.enabled is not None:
         search_service.set_enabled(update.enabled)
     search_service.credentials_changed()
-    return search_service.settings_snapshot()
+    return await search_service.snapshot()
 
 
 @router.put("/api/search/credential")
@@ -97,7 +97,7 @@ async def save_search_credential(update: SearchCredentialUpdate):
         if not search_service.provider_configured(search_service.get_active_provider()):
             search_service.promote(update.provider)
         search_service.credentials_changed()
-    return _credential_result(update.provider)
+    return await _credential_result(update.provider)
 
 
 @router.delete("/api/search/credential")
@@ -111,12 +111,12 @@ async def delete_search_credential(
         if replacement is not None:
             search_service.promote(replacement)
     search_service.credentials_changed()
-    return _credential_result(provider)
+    return await _credential_result(provider)
 
 
-def _credential_result(provider: str) -> dict:
+async def _credential_result(provider: str) -> dict:
     """The settings, with `provider` and `configured` about the service this request changed."""
-    return {**search_service.settings_snapshot(), "provider": provider,
+    return {**await search_service.snapshot(), "provider": provider,
             "configured": search_service.provider_configured(provider)}
 
 

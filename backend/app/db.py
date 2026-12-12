@@ -38,7 +38,7 @@ EMBEDDING_DIMENSION = 768
 # v11: Memory observation–fact pipeline (additive tables; legacy core_facts retained).
 # v12: jina 768-dimension stable-fact version embeddings. Legacy tables unchanged.
 # v13: content-free model invocation accounting in the control store.
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 DEFAULT_IDENTITY_MODE = "okabe"
 IDENTITY_MODES = frozenset({"okabe", "self"})
@@ -253,6 +253,32 @@ AFTER INSERT ON messages BEGIN
      SET updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
          last_active_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
    WHERE id=new.conversation_id;
+END;
+CREATE TABLE IF NOT EXISTS attachments (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    message_id INTEGER REFERENCES messages(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('image','file','paste')),
+    name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL CHECK(size >= 0),
+    pages INTEGER,
+    chars INTEGER,
+    file_path TEXT NOT NULL,
+    thumbnail_path TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_attachments_conversation ON attachments(conversation_id, message_id);
+-- Paths of erased attachments, written in the transaction that erases them and removed once the files are gone.
+CREATE TABLE IF NOT EXISTS pending_file_deletions (
+    path TEXT PRIMARY KEY
+);
+CREATE TRIGGER IF NOT EXISTS attachments_tombstone
+BEFORE DELETE ON attachments BEGIN
+  INSERT OR IGNORE INTO pending_file_deletions(path) VALUES(old.file_path);
+  INSERT OR IGNORE INTO pending_file_deletions(path)
+    SELECT old.thumbnail_path WHERE old.thumbnail_path IS NOT NULL;
 END;
 """
 
@@ -667,12 +693,28 @@ CREATE TABLE IF NOT EXISTS model_usage (
     input_tokens INTEGER,
     output_tokens INTEGER,
     cached_tokens INTEGER,
-    reported INTEGER NOT NULL CHECK(reported IN (0,1))
+    reported INTEGER NOT NULL CHECK(reported IN (0,1)),
+    purpose TEXT NOT NULL DEFAULT 'chat'
+        CHECK(purpose IN ('chat','background','search','fetch','ocr','asr')),
+    billing_tier TEXT NOT NULL DEFAULT 'unknown' CHECK(billing_tier IN ('free_pool','paid','unknown')),
+    pages INTEGER,
+    duration_seconds REAL
 );
 CREATE INDEX IF NOT EXISTS idx_model_usage_time ON model_usage(time_utc);
 CREATE INDEX IF NOT EXISTS idx_model_usage_conversation ON model_usage(conversation_id);
 """
 
+
+CONTROL_SEARCH_LEDGER = """CREATE TABLE IF NOT EXISTS search_ledger (
+    provider_id TEXT NOT NULL,
+    capability TEXT NOT NULL CHECK(capability IN ('search','fetch','shared')),
+    period_key TEXT NOT NULL,
+    units INTEGER NOT NULL DEFAULT 0,
+    calls INTEGER NOT NULL DEFAULT 0,
+    exhausted_until TEXT,
+    exhausted_key TEXT,
+    PRIMARY KEY(provider_id, capability, period_key)
+)"""
 
 CONTROL_SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -705,7 +747,7 @@ CREATE TABLE IF NOT EXISTS provider_configurations (
     created_at_utc TEXT NOT NULL DEFAULT '',
     updated_at_utc TEXT NOT NULL
 );
-""" + SHARED_USER_FACTS_DDL + MODEL_USAGE_DDL + """
+""" + CONTROL_SEARCH_LEDGER + ";\n" + SHARED_USER_FACTS_DDL + MODEL_USAGE_DDL + """
 CREATE TABLE IF NOT EXISTS provider_settings (
     provider_id TEXT PRIMARY KEY,
     visible_models TEXT NOT NULL DEFAULT '[]'
@@ -1403,7 +1445,9 @@ def _is_current_schema_ready(
     if not _expected_schema_objects(schema).issubset(existing_objects):
         return False
     if kind == "control":
-        return _column_exists(connection, "provider_configurations", "selector_admission")
+        return all(
+            _column_exists(connection, "model_usage", column) for column in MODEL_USAGE_V18_COLUMNS
+        ) and _column_exists(connection, "provider_configurations", "selector_admission")
     if kind == "memory":
         if ("table", "memory_deleted_sources") not in existing_objects:
             return False
@@ -1561,6 +1605,59 @@ def _migrate_v16_to_v17(connection: sqlite3.Connection, kind: DatabaseKind) -> N
         raise
 
 
+MODEL_USAGE_V18_COLUMNS = {
+    "purpose": "TEXT NOT NULL DEFAULT 'chat' CHECK(purpose IN ('chat','background','search','fetch','ocr','asr'))",
+    "billing_tier": "TEXT NOT NULL DEFAULT 'unknown' CHECK(billing_tier IN ('free_pool','paid','unknown'))",
+    "pages": "INTEGER",
+    "duration_seconds": "REAL",
+}
+
+
+V17_SEARCH_CREDITS_PER_CALL = {"tavily": 1, "firecrawl": 2}
+
+
+def _carry_v17_search_usage(connection: sqlite3.Connection) -> None:
+    """Charge this month's v17 searches to each service in full, since the old count cannot tell them apart."""
+    if not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='search_usage'").fetchone():
+        return
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    calls = connection.execute(
+        "SELECT COALESCE(SUM(tavily_credits), 0) FROM search_usage WHERE day_utc LIKE ?", (month + "-%",)
+    ).fetchone()[0]
+    if not calls:
+        return
+    connection.execute(CONTROL_SEARCH_LEDGER)
+    for provider, cost in V17_SEARCH_CREDITS_PER_CALL.items():
+        connection.execute(
+            """INSERT INTO search_ledger(provider_id,capability,period_key,units,calls) VALUES(?,'shared',?,?,?)
+               ON CONFLICT(provider_id,capability,period_key)
+               DO UPDATE SET units=MAX(units,excluded.units), calls=MAX(calls,excluded.calls)""",
+            (provider, month, calls * cost, calls),
+        )
+
+
+def _migrate_v17_to_v18(connection: sqlite3.Connection, kind: DatabaseKind) -> None:
+    connection.execute("BEGIN IMMEDIATE")
+    try:
+        if kind == "control" and connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='model_usage'"
+        ).fetchone():
+            added = False
+            for column, definition in MODEL_USAGE_V18_COLUMNS.items():
+                if not _column_exists(connection, "model_usage", column):
+                    connection.execute(f"ALTER TABLE model_usage ADD COLUMN {column} {definition}")
+                    added = added or column == "purpose"
+            if added:
+                connection.execute("UPDATE model_usage SET purpose=category")
+        if kind == "control":
+            _carry_v17_search_usage(connection)
+        connection.execute("UPDATE schema_meta SET value='18' WHERE key='schema_version'")
+        connection.commit()
+    except BaseException:
+        connection.rollback()
+        raise
+
+
 def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str = "steins_gate") -> bool:
     """Upgrade the database schema and report whether the embedding index is ready."""
     db_path = Path(path)
@@ -1674,6 +1771,9 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
         if current == 16:
             _migrate_v16_to_v17(connection, kind)
             current = 17
+        if current == 17:
+            _migrate_v17_to_v18(connection, kind)
+            current = 18
         if current not in (None, SCHEMA_VERSION):
             raise RuntimeError(f"unsupported {kind} schema version at {path}: {current}")
 

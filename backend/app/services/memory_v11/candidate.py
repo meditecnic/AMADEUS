@@ -143,12 +143,14 @@ _HISTORY_KNOWN_TABLES: frozenset[str] = frozenset(
     {
         "schema_meta", "conversations", "messages", "memory_summaries",
         "conversation_content_epochs", "conversation_erasure_commits",
+        "attachments", "pending_file_deletions",
     }
 )
 _CONTROL_KNOWN_TABLES: frozenset[str] = frozenset(
     {
         "schema_meta", "session_worldlines", "session_conversation_selections",
         "search_usage", "provider_configurations", "provider_settings", "shared_user_facts", "model_usage",
+        "search_ledger",
     }
 )
 

@@ -95,6 +95,8 @@ export const test = base.extend<{ console: Console; app: App }>({
     };
     const send: App['send'] = async (text) => {
       await composer().fill(text);
+      // A reply whose text is all in can still be running; until its turn ends the send key is Stop and Enter is dropped.
+      await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled();
       await composer().press('Enter');
     };
     const sidebar = page.getByRole('navigation', { name: '会话' });

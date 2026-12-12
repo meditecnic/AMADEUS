@@ -19,6 +19,7 @@ from app.security.passcode import atomic_json
 REASONS = {"manual", "pre-upgrade", "weekly", "pre-restore"}
 ID_PATTERN = re.compile(r"[0-9]{8}T[0-9]{12}Z-(manual|pre-upgrade|weekly|pre-restore)")
 CONFIG_FILES = {"auth/passcode.json"}
+UPGRADE_JOURNAL = "upgrade-backup.json"
 _lock = threading.RLock()
 upgrade_backup_id: str | None = None
 
@@ -144,6 +145,47 @@ def list_backups() -> list[dict]:
     return result
 
 
+def _protected() -> dict[str, str]:
+    """Backups a pending restore, its rollback, an unfinished upgrade or a manual rescue still needs, with why.
+
+    Raises OSError when a journal is there but cannot be read: what it protects is then unknown.
+    """
+    protected: dict[str, str] = {}
+    request = _journal("restore-request.json")
+    if isinstance(request, dict):
+        for value in (request.get("id"), request.get("rollback_id")):
+            if isinstance(value, str):
+                protected[value] = "pending_restore"
+    upgrade = _upgrade_id(_journal(UPGRADE_JOURNAL))
+    if upgrade:
+        protected.setdefault(upgrade, "pending_upgrade")
+    for originals in _local(_root(), "backups").glob("*/originals"):
+        protected.setdefault(originals.parent.name, "rescue")
+    return protected
+
+
+def _journal(name: str) -> object:
+    """A journal's content; None when it is absent or not JSON. Any other read failure is raised."""
+    try:
+        return json.loads((_root() / name).read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def _upgrade_backup_id() -> str | None:
+    try:
+        return _upgrade_id(_journal(UPGRADE_JOURNAL))
+    except OSError:
+        return None
+
+
+def _upgrade_id(journal: object) -> str | None:
+    if not isinstance(journal, dict) or journal.get("schema_version") != db.SCHEMA_VERSION:
+        return None
+    backup_id = journal.get("id")
+    return backup_id if isinstance(backup_id, str) and ID_PATTERN.fullmatch(backup_id) else None
+
+
 def _prune(reason: str, protected: set[str]) -> None:
     if reason == "manual":
         return
@@ -206,12 +248,12 @@ def create_backup(reason: str = "manual", *, salvage: bool = False, stop: thread
             if isinstance(exc, BackupError):
                 raise
             raise BackupError("backup_failed", f"Backup failed: {exc}") from exc
-        request = _root() / "restore-request.json"
-        protected = set()
-        if request.exists():
-            pending = json.loads(request.read_text(encoding="utf-8"))
-            protected.update({pending["id"], pending.get("rollback_id", "")})
-        _prune(reason, protected)
+        try:
+            protected = _protected()
+        except OSError:
+            logging.getLogger(__name__).warning("Rotation postponed: a restore or upgrade journal could not be read")
+        else:
+            _prune(reason, set(protected))
         return manifest
 
 
@@ -278,15 +320,38 @@ def cancel_restore() -> dict:
 def delete_backup(backup_id: str) -> dict:
     with _lock:
         directory = _directory(backup_id)
-        request = _root() / "restore-request.json"
-        if request.exists():
-            pending = json.loads(request.read_text(encoding="utf-8"))
-            if backup_id in {pending["id"], pending.get("rollback_id")}:
-                raise BackupError("restore_pending", "This backup is scheduled for restore or rollback", 409)
+        reason = _protected().get(backup_id)
+        if reason == "pending_restore":
+            raise BackupError("restore_pending", "This backup is scheduled for restore or rollback", 409)
+        if reason == "pending_upgrade":
+            raise BackupError("upgrade_pending", "An unfinished upgrade still needs this backup", 409)
         if not directory.is_dir():
             raise BackupError("backup_not_found", "Backup does not exist", 404)
         shutil.rmtree(directory)
         return {"status": "success"}
+
+
+def clear_automatic_backups() -> dict:
+    """Delete every automatic backup except one still needed (see `_protected`); manual ones stay."""
+    with _lock:
+        protected = _protected()
+        base = _root() / "backups"
+        cleared, kept, failed = 0, [], []
+        for directory in sorted(base.iterdir(), reverse=True) if base.exists() else []:
+            if not ID_PATTERN.fullmatch(directory.name) or not directory.is_dir() or directory.is_symlink():
+                continue
+            if directory.name in protected:
+                kept.append({"id": directory.name, "reason": protected[directory.name]})
+            elif directory.name.endswith("-manual"):
+                kept.append({"id": directory.name, "reason": "manual"})
+            else:
+                try:
+                    shutil.rmtree(directory)
+                except OSError:
+                    failed.append({"id": directory.name, "reason": "in_use"})
+                    continue
+                cleared += 1
+        return {"cleared": cleared, "kept": kept, "failed": failed}
 
 
 def _restore_files(manifest: dict, source: Path) -> None:
@@ -312,8 +377,11 @@ def apply_pending_restore() -> str | None:
         try:
             request = json.loads(request_path.read_text(encoding="utf-8"))
             interrupted = request.get("phase") == "applying"
+            control = Path(db._resolve_path("steins_gate", "control"))
             if not interrupted:
                 manifest = load_manifest(request["id"])
+                # Read before listing the originals: closing this connection can remove the store's -wal file.
+                spent = _search_ledger(control)
                 rollback = create_backup("pre-restore", salvage=True)
                 originals = sorted(database_files() | CONFIG_FILES)
                 paths = [p for name in originals for p in (name, name + "-wal", name + "-shm")
@@ -328,6 +396,9 @@ def apply_pending_restore() -> str | None:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(_local(_root(), relative), target)
             _restore_files(manifest, _directory(request["id"]))
+            _keep_search_ledger(control, spent)
+            if _upgrade_backup_id() not in (None, request["id"]):
+                (_root() / UPGRADE_JOURNAL).unlink()
             # Old migration markers must never suppress initialization of restored data.
             for marker in _root().glob(".migration-v*.complete"):
                 marker.unlink()
@@ -367,6 +438,41 @@ def apply_pending_restore() -> str | None:
             return detail
 
 
+def _search_ledger(control: Path) -> list[tuple]:
+    try:
+        with closing(sqlite3.connect(control.as_uri() + "?mode=ro", uri=True)) as connection:
+            if not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='search_ledger'").fetchone():
+                return []
+            return connection.execute(
+                "SELECT provider_id,capability,period_key,units,calls,exhausted_until,exhausted_key FROM search_ledger"
+            ).fetchall()
+    except sqlite3.Error:
+        return []
+
+
+def _keep_search_ledger(control: Path, spent: list[tuple]) -> None:
+    """A restore never gives back search allowance the services have already counted."""
+    if not spent:
+        return
+    if not control.exists():
+        db._initialize_sync(str(control), db.CONTROL_SCHEMA, "control")
+    with closing(sqlite3.connect(control)) as connection:
+        connection.execute(db.CONTROL_SEARCH_LEDGER)
+        for provider, capability, period, units, calls, until, keys in spent:
+            row = connection.execute(
+                "SELECT units,calls,exhausted_until,exhausted_key FROM search_ledger "
+                "WHERE provider_id=? AND capability=? AND period_key=?", (provider, capability, period),
+            ).fetchone() or (0, 0, None, None)
+            merged = ",".join(dict.fromkeys(tag for tag in f"{row[3] or ''},{keys or ''}".split(",") if tag))
+            connection.execute(
+                "INSERT OR REPLACE INTO search_ledger(provider_id,capability,period_key,units,calls,exhausted_until,exhausted_key) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (provider, capability, period, max(units, row[0]), max(calls, row[1]),
+                 max(filter(None, (until, row[2])), default=None), merged or None),
+            )
+        connection.commit()
+
+
 def existing_databases() -> list[Path]:
     return [_local(_root(), name) for name in sorted(database_files()) if _local(_root(), name).exists()]
 
@@ -393,7 +499,26 @@ def backup_before_upgrade() -> None:
         if version is None or version < target:
             needs_upgrade = True
     if needs_upgrade:
-        upgrade_backup_id = create_backup("pre-upgrade")["id"]
+        upgrade_backup_id = _upgrade_backup_id()
+        if not _reusable(upgrade_backup_id):
+            upgrade_backup_id = create_backup("pre-upgrade")["id"]
+            atomic_json(_root() / UPGRADE_JOURNAL, {"id": upgrade_backup_id, "schema_version": db.SCHEMA_VERSION})
+
+
+def _reusable(backup_id: str | None) -> bool:
+    """An interrupted upgrade retries from the backup it took first, not a half-upgraded copy."""
+    if backup_id is None:
+        return False
+    try:
+        load_manifest(backup_id)
+    except BackupError:
+        return False
+    return True
+
+
+def upgrade_finished() -> None:
+    with _lock:
+        (_root() / UPGRADE_JOURNAL).unlink(missing_ok=True)
 
 
 def weekly_backup_if_due(stop: threading.Event | None = None) -> None:

@@ -2109,7 +2109,7 @@
           }
         },
         "error_statuses": [400, 404, 409, 500],
-        "error_codes": ["invalid_backup_id", "backup_not_found", "restore_pending"]
+        "error_codes": ["invalid_backup_id", "backup_not_found", "restore_pending", "upgrade_pending", "data_io_failed"]
       },
       "DELETE /api/data/restore": {
         "method": "DELETE",
@@ -3795,13 +3795,12 @@
         "method": "POST",
         "path": "/api/data/backups/clear-automatic",
         "frontend_used": true,
-        "availability": "planned",
         "responses": {
           "200": {
             "content_type": "application/json",
             "schema": {
               "type": "object",
-              "required": ["cleared", "kept"],
+              "required": ["cleared", "kept", "failed"],
               "properties": {
                 "cleared": { "type": "integer", "minimum": 0 },
                 "kept": {
@@ -3811,7 +3810,19 @@
                     "required": ["id", "reason"],
                     "properties": {
                       "id": { "type": "string", "minLength": 1 },
-                      "reason": { "type": "string", "enum": ["pending_restore", "manual"] }
+                      "reason": { "type": "string", "enum": ["pending_restore", "pending_upgrade", "rescue", "manual"] }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "failed": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["id", "reason"],
+                    "properties": {
+                      "id": { "type": "string", "minLength": 1 },
+                      "reason": { "type": "string", "enum": ["in_use"] }
                     },
                     "additionalProperties": false
                   }
@@ -3821,8 +3832,8 @@
             }
           }
         },
-        "error_statuses": [409, 500, 501],
-        "error_codes": ["restore_pending", "not_open"]
+        "error_statuses": [500],
+        "error_codes": ["data_io_failed"]
       },
       "GET /api/voice/input": {
         "method": "GET",

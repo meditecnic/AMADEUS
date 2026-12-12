@@ -43,24 +43,27 @@ def usage_report(period: str, conversation_id: str | None, tz: int, *, now=None)
         conn.row_factory = sqlite3.Row
         # One cursor = one consistent SQLite read snapshot. Iterate, don't load history.
         for row in conn.execute("SELECT * FROM model_usage" + where, params):
-            key = row["provider_id"], row["model_id"], row["category"]
+            key = row["provider_id"], row["model_id"], row["purpose"], row["billing_tier"]
+            free = key[3] == "free_pool"
             if key not in groups:
-                pricing = model_catalog.pricing_for(*key[:2])
+                pricing = None if free else model_catalog.pricing_for(*key[:2])
                 groups[key] = {
-                    "provider_id": key[0], "model_id": key[1], "purpose": key[2], "billing_tier": "unknown",
+                    "provider_id": key[0], "model_id": key[1], "purpose": key[2], "billing_tier": key[3],
                     "calls": 0, "input_tokens": None, "output_tokens": None, "cached_tokens": None,
                     "pages": None, "duration_seconds": None,
                     "unreported_calls": 0, "unestimated_calls": 0,
                     "pricing": pricing, "estimated_cost": None,
                 }
-                if pricing is None and {"provider_id": key[0], "model_id": key[1]} not in unpriced:
+                if pricing is None and not free and {"provider_id": key[0], "model_id": key[1]} not in unpriced:
                     unpriced.append({"provider_id": key[0], "model_id": key[1]})
             group = groups[key]
             group["calls"] += 1
             group["unreported_calls"] += not row["reported"]
-            for name in ("input_tokens", "output_tokens", "cached_tokens"):
+            for name in ("input_tokens", "output_tokens", "cached_tokens", "pages", "duration_seconds"):
                 if row[name] is not None:
                     group[name] = (group[name] or 0) + row[name]
+            if free:
+                continue
             price = _price_at(group["pricing"], row["time_utc"])
             limit = price.get("max_input_tokens") if price else None
             if not price or not row["reported"] or (limit is not None and row["input_tokens"] >= limit):
@@ -75,7 +78,7 @@ def usage_report(period: str, conversation_id: str | None, tz: int, *, now=None)
             group["estimated_cost"] = (group["estimated_cost"] or Decimal(0)) + amount
             currency = price["currency"]
             totals[currency] = totals.get(currency, Decimal(0)) + amount
-    result = sorted(groups.values(), key=lambda g: (g["provider_id"], g["model_id"], g["purpose"]))
+    result = sorted(groups.values(), key=lambda g: (g["provider_id"], g["model_id"], g["purpose"], g["billing_tier"]))
     for group in result:
         if group["estimated_cost"] is not None:
             group["estimated_cost"] = float(group["estimated_cost"])
