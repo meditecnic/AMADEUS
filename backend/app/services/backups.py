@@ -146,17 +146,17 @@ def list_backups() -> list[dict]:
 
 
 def _protected() -> dict[str, str]:
-    """Backups a pending restore, its rollback, an unfinished upgrade or a manual rescue still needs, with why."""
+    """Backups a pending restore, its rollback, an unfinished upgrade or a manual rescue still needs, with why.
+
+    Raises OSError when a journal is there but cannot be read: what it protects is then unknown.
+    """
     protected: dict[str, str] = {}
-    try:
-        request = json.loads((_root() / "restore-request.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        request = {}
+    request = _journal("restore-request.json")
     if isinstance(request, dict):
         for value in (request.get("id"), request.get("rollback_id")):
             if isinstance(value, str):
                 protected[value] = "pending_restore"
-    upgrade = _upgrade_backup_id()
+    upgrade = _upgrade_id(_journal(UPGRADE_JOURNAL))
     if upgrade:
         protected.setdefault(upgrade, "pending_upgrade")
     for originals in _local(_root(), "backups").glob("*/originals"):
@@ -164,11 +164,22 @@ def _protected() -> dict[str, str]:
     return protected
 
 
+def _journal(name: str) -> object:
+    """A journal's content; None when it is absent or not JSON. Any other read failure is raised."""
+    try:
+        return json.loads((_root() / name).read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return None
+
+
 def _upgrade_backup_id() -> str | None:
     try:
-        journal = json.loads((_root() / UPGRADE_JOURNAL).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return _upgrade_id(_journal(UPGRADE_JOURNAL))
+    except OSError:
         return None
+
+
+def _upgrade_id(journal: object) -> str | None:
     if not isinstance(journal, dict) or journal.get("schema_version") != db.SCHEMA_VERSION:
         return None
     backup_id = journal.get("id")
@@ -237,7 +248,12 @@ def create_backup(reason: str = "manual", *, salvage: bool = False, stop: thread
             if isinstance(exc, BackupError):
                 raise
             raise BackupError("backup_failed", f"Backup failed: {exc}") from exc
-        _prune(reason, set(_protected()))
+        try:
+            protected = _protected()
+        except OSError:
+            logging.getLogger(__name__).warning("Rotation postponed: a restore or upgrade journal could not be read")
+        else:
+            _prune(reason, set(protected))
         return manifest
 
 
@@ -361,8 +377,11 @@ def apply_pending_restore() -> str | None:
         try:
             request = json.loads(request_path.read_text(encoding="utf-8"))
             interrupted = request.get("phase") == "applying"
+            control = Path(db._resolve_path("steins_gate", "control"))
             if not interrupted:
                 manifest = load_manifest(request["id"])
+                # Read before listing the originals: closing this connection can remove the store's -wal file.
+                spent = _search_ledger(control)
                 rollback = create_backup("pre-restore", salvage=True)
                 originals = sorted(database_files() | CONFIG_FILES)
                 paths = [p for name in originals for p in (name, name + "-wal", name + "-shm")
@@ -372,8 +391,6 @@ def apply_pending_restore() -> str | None:
             rollback_dir = _directory(request["rollback_id"]) / "originals"
             if interrupted:
                 raise BackupError("restore_interrupted", "Previous restore was interrupted; rolling back")
-            control = Path(db._resolve_path("steins_gate", "control"))
-            spent = _search_ledger(control)
             for relative in request["originals"]:
                 target = _local(rollback_dir, relative)
                 target.parent.mkdir(parents=True, exist_ok=True)

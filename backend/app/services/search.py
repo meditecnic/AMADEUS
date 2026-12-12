@@ -329,15 +329,16 @@ class SearchService:
                     if allowance is None:
                         continue
                     period_key, resets_at = _period(allowance["period"], now)
-                    used, exhausted_until = await self._ledger(db, pool_id, capability, period_key, now)
+                    used, exhausted_until = await self._ledger(
+                        db, pool_id, capability, period_key, now, self._sending_key(pool_id))
                     allowance.update(used_local=used, resets_at=resets_at, exhausted_until=exhausted_until)
         finally:
             await db.close()
         return snapshot
 
     async def _ledger(self, db, provider: str, capability: str, period_key: str,
-                      moment: datetime) -> tuple[int, str | None]:
-        """Units used this period, and until when the service refuses the key configured now."""
+                      moment: datetime, api_key: str) -> tuple[int, str | None]:
+        """Units used this period, and until when the service refuses `api_key`."""
         row = await (await db.execute(
             "SELECT units, exhausted_until, exhausted_key FROM search_ledger "
             "WHERE provider_id=? AND capability=? AND period_key=?",
@@ -345,7 +346,7 @@ class SearchService:
         )).fetchone()
         if row is None:
             return 0, None
-        spent = row[1] and row[1] > moment.isoformat() and _key_tag(self._sending_key(provider)) in (row[2] or "").split(",")
+        spent = row[1] and row[1] > moment.isoformat() and _key_tag(api_key) in (row[2] or "").split(",")
         return int(row[0]), row[1] if spent else None
 
     async def start(self) -> None:
@@ -393,7 +394,7 @@ class SearchService:
                 last_reason = f"{provider}_key_missing"
                 continue
             sent_at = datetime.now(timezone.utc)
-            allowed, reason = await self._consume_search_credit(provider, moment=sent_at)
+            allowed, reason = await self._consume_search_credit(provider, moment=sent_at, api_key=api_key)
             if not allowed:
                 last_reason = reason or "rate_limited"
                 continue
@@ -432,7 +433,8 @@ class SearchService:
         return response
 
     async def _consume_search_credit(self, provider: str, capability: str = "search",
-                                     moment: datetime | None = None) -> tuple[bool, str | None]:
+                                     moment: datetime | None = None,
+                                     api_key: str | None = None) -> tuple[bool, str | None]:
         """Local rate limit, then the service's own free allowance for this period, counted per service."""
         async with self._lock:
             now = time.monotonic()
@@ -445,7 +447,8 @@ class SearchService:
             period_key, _ = _period(allowance["period"], moment)
             db = await get_db("steins_gate", "control")
             try:
-                used, exhausted_until = await self._ledger(db, provider, capability, period_key, moment)
+                key = self._sending_key(provider) if api_key is None else api_key
+                used, exhausted_until = await self._ledger(db, provider, capability, period_key, moment, key)
                 if exhausted_until:
                     return False, f"{provider}_exhausted"
                 cost = allowance["cost_per_call"]

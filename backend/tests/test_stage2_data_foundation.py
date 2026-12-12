@@ -535,24 +535,33 @@ def test_restoring_a_backup_keeps_every_key_spent_since(tmp_path, monkeypatch):
         assert [key for _, key in reached] == ["tvly-first", "tvly-second"]
 
 
-def test_clearing_automatic_backups_keeps_a_damaged_store_kept_for_rescue(tmp_path, monkeypatch):
+@pytest.mark.parametrize("store, damage", [
+    ("control.sqlite3", lambda data: data[:100]),
+    ("worldlines/sg/history.sqlite3", lambda data: b"damaged beyond reading"),
+])
+def test_clearing_automatic_backups_keeps_a_damaged_store_kept_for_rescue(tmp_path, monkeypatch, store, damage):
     with _running_app(tmp_path, monkeypatch):
         good = backups.create_backup("weekly")["id"]
-    damaged = tmp_path / "control.sqlite3"
-    damaged.write_bytes(damaged.read_bytes()[:100])
+    damaged = tmp_path / store
+    damaged.write_bytes(damage(damaged.read_bytes()))
+    for suffix in ("-wal", "-shm"):
+        Path(str(damaged) + suffix).unlink(missing_ok=True)
+    original = damaged.read_bytes()
     with _running_app(tmp_path, monkeypatch) as client:
         assert client.get("/api/data/status").json()["status"] == "corrupt"
         assert client.post(f"/api/data/backups/{good}/restore").status_code == 200
 
     with _running_app(tmp_path, monkeypatch) as client:
-        assert client.get("/api/data/status").json()["status"] == "ok"
-        rescue, = tmp_path.glob("backups/*-pre-restore/originals/control.sqlite3")
-        kept = rescue.read_bytes()
+        result = tmp_path / "restore-result.json"
+        assert client.get("/api/data/status").json()["status"] == "ok", result.read_text(encoding="utf-8")
+        rescue, = tmp_path.glob(f"backups/*-pre-restore/originals/{store}")
+        assert rescue.read_bytes() == original
         response = client.post("/api/data/backups/clear-automatic")
         validate_http_response("POST", "/api/data/backups/clear-automatic", 200, response.json(),
                                content_type=response.headers["content-type"])
-        assert rescue.read_bytes() == kept
-        assert {"id": rescue.parents[1].name, "reason": "rescue"} in response.json()["kept"]
+        assert rescue.read_bytes() == original
+        backup_id = rescue.relative_to(tmp_path / "backups").parts[0]
+        assert {"id": backup_id, "reason": "rescue"} in response.json()["kept"]
 
 
 def test_a_refusal_that_arrives_after_the_month_turned_stops_only_the_month_it_was_sent_in(tmp_path, monkeypatch):
@@ -602,3 +611,71 @@ def test_a_damaged_restore_request_does_not_stop_backups(tmp_path, monkeypatch):
         (tmp_path / "restore-request.json").write_text("{not json", encoding="utf-8")
         assert client.post("/api/data/backups/clear-automatic").status_code == 200
         assert backups.create_backup("weekly")["id"]
+
+
+def _unreadable_restore_request(monkeypatch, *, after: int = 0) -> None:
+    """The restore request is there but cannot be read (held by another program) from read number `after` + 1 on."""
+    read = Path.read_text
+    seen = {"reads": 0}
+
+    def held(path, *args, **kwargs):
+        if Path(path).name == "restore-request.json":
+            seen["reads"] += 1
+            if seen["reads"] > after:
+                raise PermissionError("held open by another program")
+        return read(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", held)
+
+
+def test_a_backup_scheduled_for_restore_stays_while_the_request_cannot_be_read(tmp_path, monkeypatch):
+    with _running_app(tmp_path, monkeypatch) as client:
+        weekly = backups.create_backup("weekly")["id"]
+        assert client.post(f"/api/data/backups/{weekly}/restore").status_code == 200
+        with monkeypatch.context() as held:
+            _unreadable_restore_request(held)
+            single = client.delete(f"/api/data/backups/{weekly}")
+            cleared = client.post("/api/data/backups/clear-automatic")
+        assert single.status_code == cleared.status_code == 500
+        validate_http_response("DELETE", "/api/data/backups/{backup_id}", 500, single.json(),
+                               content_type=single.headers["content-type"])
+        validate_http_response("POST", "/api/data/backups/clear-automatic", 500, cleared.json(),
+                               content_type=cleared.headers["content-type"])
+        assert weekly in [b["id"] for b in client.get("/api/data/backups").json()]
+
+
+def test_a_restore_keeps_its_target_when_the_request_cannot_be_read_while_it_runs(tmp_path, monkeypatch):
+    with _running_app(tmp_path, monkeypatch) as client:
+        oldest = backups.create_backup("pre-restore")["id"]
+        backups.create_backup("pre-restore")
+        backups.create_backup("pre-restore")
+        assert client.post(f"/api/data/backups/{oldest}/restore").status_code == 200
+
+    with monkeypatch.context() as held:
+        _unreadable_restore_request(held, after=1)
+        with _running_app(tmp_path, monkeypatch) as client:
+            status = client.get("/api/data/status").json()
+    assert status["status"] == "ok"
+    assert (tmp_path / "backups" / oldest).is_dir()
+
+
+def test_a_key_swapped_while_a_search_waits_for_its_allowance_does_not_send_the_spent_one(tmp_path, monkeypatch):
+    from app.services import search
+
+    reached = _search_via(monkeypatch, {"api.tavily.com": [402]})
+    with _running_app(tmp_path, monkeypatch) as client:
+        client.put("/api/search/credential", json={"provider": "tavily", "api_key": "tvly-spent"})
+        assert _run_search("spends the first key").source == "none"
+        opening = search.get_db
+        swap = ["tvly-fresh"]
+
+        async def swapped_while_opening(*args, **kwargs):
+            if swap:
+                client.put("/api/search/credential", json={"provider": "tavily", "api_key": swap.pop()})
+            return await opening(*args, **kwargs)
+
+        monkeypatch.setattr(search, "get_db", swapped_while_opening)
+        assert _run_search("taken with the spent key").source == "none"
+        assert [key for _, key in reached] == ["tvly-spent"]
+        assert _run_search("asked with the fresh key").source == "tavily"
+        assert [key for _, key in reached] == ["tvly-spent", "tvly-fresh"]

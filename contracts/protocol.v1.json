@@ -2109,7 +2109,7 @@
           }
         },
         "error_statuses": [400, 404, 409, 500],
-        "error_codes": ["invalid_backup_id", "backup_not_found", "restore_pending", "upgrade_pending"]
+        "error_codes": ["invalid_backup_id", "backup_not_found", "restore_pending", "upgrade_pending", "data_io_failed"]
       },
       "DELETE /api/data/restore": {
         "method": "DELETE",
