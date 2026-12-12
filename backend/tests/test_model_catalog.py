@@ -365,7 +365,7 @@ def test_websocket_auth_accepts_catalog_value_and_drops_unknown_control(
 
     store = InMemoryCredentialStore()
     store.set("openai", "test-openai-secret")
-    monkeypatch.setattr(chat_ws, "credential_store", store)
+    patch_pipeline(monkeypatch, "credential_store", store)
 
     with app_client.websocket_connect("/ws/chat?session_id=q41-openai") as websocket:
         websocket.send_json(
@@ -408,7 +408,7 @@ def test_config_update_echoes_normalized_reasoning_effort(app_client, monkeypatc
 
     store = InMemoryCredentialStore()
     store.set("deepseek", "test-deepseek-secret")
-    monkeypatch.setattr(chat_ws, "credential_store", store)
+    patch_pipeline(monkeypatch, "credential_store", store)
 
     with app_client.websocket_connect(
         "/ws/chat?session_id=q41-effort-echo"
@@ -447,7 +447,7 @@ def test_config_update_accepts_catalog_model_and_rejects_unknown(
 
     store = InMemoryCredentialStore()
     store.set("deepseek", "test-deepseek-secret")
-    monkeypatch.setattr(chat_ws, "credential_store", store)
+    patch_pipeline(monkeypatch, "credential_store", store)
     session_id = "q41-config-model"
 
     with app_client.websocket_connect(
@@ -492,7 +492,7 @@ def test_websocket_blocks_model_that_disappeared_before_any_provider_call(
     session_id = "q41-disappeared-model"
     store = InMemoryCredentialStore()
     store.set("deepseek", "test-deepseek-secret")
-    monkeypatch.setattr(chat_ws, "credential_store", store)
+    patch_pipeline(monkeypatch, "credential_store", store)
     model_catalog.clear_discovery("deepseek")
 
     async def must_not_generate(*args, **kwargs):
@@ -541,7 +541,7 @@ def test_websocket_flash_defaults_to_high_without_overwriting_saved_low(
 
     store = InMemoryCredentialStore()
     store.set("deepseek", "test-deepseek-secret")
-    monkeypatch.setattr(chat_ws, "credential_store", store)
+    patch_pipeline(monkeypatch, "credential_store", store)
     for model_id, requested, expected in (
         ("deepseek-flash", None, "high"),
         ("deepseek-flash", "low", "low"),
