@@ -176,17 +176,18 @@ class DeepSeek:
         }
 
 
-def read_chat_stream(lines, visible, started):
+def read_chat_stream(lines, visible, started, *, lenient=False):
     text, ttft, usage, finish = "", None, None, None
     tool_calls_by_index = {}
+    prefix = "data:" if lenient else "data: "
     for line in lines:
-        if not line.startswith("data:"):
+        if not line.startswith(prefix):
             continue
-        payload = line[5:].lstrip(" ")
+        payload = line[len(prefix):].lstrip(" ") if lenient else line[len(prefix):]
         if payload == "[DONE]":
             assembled = tuple(tool_calls_by_index[idx] for idx in sorted(tool_calls_by_index))
             return text, ttft, usage, finish, assembled
-        if not payload:
+        if lenient and not payload:
             continue
         packet = json.loads(payload)
         if not isinstance(packet, dict):
@@ -198,12 +199,12 @@ def read_chat_stream(lines, visible, started):
         usage = packet.get("usage") or usage
         for choice in packet.get("choices") or []:
             if not isinstance(choice, dict):
-                continue
+                raise TypeError("unexpected choice type")
             delta = choice.get("delta") or {}
             if not isinstance(delta, dict):
                 raise TypeError("unexpected delta type")
             content = delta.get("content")
-            if isinstance(content, list):
+            if lenient and isinstance(content, list):
                 content = "".join(
                     part.get("text", "") if isinstance(part, dict) else str(part)
                     for part in content
@@ -233,7 +234,7 @@ def read_chat_stream(lines, visible, started):
 
 
 def read_stream(lines, visible, started):
-    text, ttft, usage, finish, _ = read_chat_stream(lines, visible, started)
+    text, ttft, usage, finish, _ = read_chat_stream(lines, visible, started, lenient=True)
     return text, ttft, usage, finish
 
 

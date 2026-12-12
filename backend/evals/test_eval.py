@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
@@ -368,6 +368,9 @@ class BlindReview(unittest.TestCase):
         for pack in packs:
             self.assertIn("18 岁", pack["judging_guide"])
             self.assertNotIn("17 岁", pack["judging_guide"])
+            self.assertIn("盲评判法 v2", pack["judging_guide"])
+            self.assertIn("flat_task_reply", pack["judging_guide"])
+            self.assertNotIn("裸混中文词", pack["judging_guide"])
             batch = pack["batch"]
             candidates = [item for item in mapping if item["batch"] == batch]
             if batch != "baseline":
@@ -922,6 +925,51 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(valid.tool_calls), 1)
             self.assertEqual(unexpected.issue, "incomplete")
 
+    async def test_deepseek_request_disables_thinking_when_asked(self):
+        rate = {"input": 0.3, "output": 1.2, "cached_input": 0}
+        price = {**rate, "currency": "USD", "schedule": {"peak": rate, "off_peak": rate}}
+        http_client = httpx.Client
+        bodies = []
+
+        def handler(request):
+            bodies.append(json.loads(request.content))
+            return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"{}"},"finish_reason":"stop"}]}\n'
+                                            'data: {"usage":{"prompt_tokens":4,"completion_tokens":1}}\n'
+                                            "data: [DONE]\n")
+
+        with tempfile.TemporaryDirectory() as directory:
+            client = DeepSeek("fixture-token", NetworkGuard(), price, Decimal(1), True,
+                              Path(directory) / "usage.jsonl", "baseline")
+            with patch("transport.httpx.Client", side_effect=lambda **kw:
+                       http_client(transport=httpx.MockTransport(handler), **kw)):
+                await client.complete([{"role": "user", "content": "x"}], 64, str.lstrip,
+                                      thinking="disabled", json_output=True)
+        self.assertEqual(bodies[0]["thinking"], {"type": "disabled"})
+        self.assertNotIn("reasoning_effort", bodies[0])
+
+    async def test_deepseek_stream_stays_strict_about_unusual_framing(self):
+        from persona_eval_v2 import StopRun
+
+        rate = {"input": 0.3, "output": 1.2, "cached_input": 0}
+        price = {**rate, "currency": "USD", "schedule": {"peak": rate, "off_peak": rate}}
+        http_client = httpx.Client
+        usage = 'data: {"usage":{"prompt_tokens":4,"completion_tokens":1}}\n'
+        streams = {
+            "compact": 'data:{"choices":[{"delta":{"content":"a"},"finish_reason":"stop"}]}\n' + usage + "data:[DONE]\n",
+            "content-list": 'data: {"choices":[{"delta":{"content":[{"type":"text","text":"a"}]},"finish_reason":"stop"}]}\n'
+                            + usage + "data: [DONE]\n",
+            "choice-string": 'data: {"choices":["a"]}\n' + usage + "data: [DONE]\n",
+        }
+        for name, text in streams.items():
+            with self.subTest(stream=name), tempfile.TemporaryDirectory() as directory:
+                client = DeepSeek("fixture-token", NetworkGuard(), price, Decimal(1), True,
+                                  Path(directory) / "usage.jsonl", "baseline")
+                with patch("transport.httpx.Client", side_effect=lambda **kw:
+                           http_client(transport=httpx.MockTransport(lambda _request: httpx.Response(200, text=text)), **kw)):
+                    with self.assertRaisesRegex(StopRun, "transport"):
+                        await client.complete([{"role": "user", "content": "x"}], 64, str.lstrip)
+                self.assertEqual(client.report()["requests_priced"], 0)
+
     def test_security_baseline_rejects_peak_and_allow_peak_before_loading_inputs(self):
         peak = datetime(2026, 12, 7, 1, tzinfo=timezone.utc)
         off_peak = datetime(2026, 12, 7, 4, tzinfo=timezone.utc)
@@ -1282,6 +1330,22 @@ class SpeechPurityAndSurgicalRepair(unittest.IsolatedAsyncioTestCase):
                 spans = split_sentences(speech)
                 self.assertEqual(reassemble_sentences(spans, {}), speech)
 
+    def test_detector_accepts_japanese_affix_compounds_and_character_names(self):
+        for speech in (
+            "前処理でピークが潰れていないか、閾値が低すぎてノイズまで拾っていないか、一目で確認できるからよ。",
+            "生波形と前処理後の波形を重ねるのがいいわ。",
+            "必須ならすぐ即予約して期限を正直に相談するわ。",
+            "Amadeusの牧瀬紅莉栖です。",
+            "その理屈、紅莉栖に却下されたって伝えておいて。",
+            "おやすみ、岡部。",
+            "もちろん日本の電源ノイズのノッチフィルタも前提ね。",
+        ):
+            with self.subTest(speech=speech):
+                self.assertTrue(analyze_speech(speech, "").clean, analyze_speech(speech, "").to_dict())
+        for speech in ("前天は忙しかったわ。", "前処理后のデータを見て。", "精密支架だけ2個だから。"):
+            with self.subTest(speech=speech):
+                self.assertFalse(analyze_speech(speech, "").clean)
+
     def test_single_instruction_includes_identity_matched_clean_examples(self):
         self_inst = single_instruction("self")
         okabe_inst = single_instruction("okabe")
@@ -1385,7 +1449,7 @@ class CompatiblePanel(unittest.TestCase):
         (self.ops / "dispatch" / "530-eval-openai-compatible-astra.md").touch()
         self.root = self.ops / "_local-artifacts" / "530-eval" / "api.meta.ai"
 
-    def invoke(self, scenario, name="trial", *, cap="2", generic=False, provider=None, suite_args=("--suite", "dual", "--cases", "D02"), extra_args=()):
+    def invoke(self, scenario, name="trial", *, cap="2", generic=False, provider=None, suite_args=("--suite", "dual", "--cases", "D02"), extra_args=(), env=None):
         mode_provider = provider or ("compatible" if generic else "meta")
         host = (
             "ordinary.example" if mode_provider == "compatible"
@@ -1406,7 +1470,7 @@ class CompatiblePanel(unittest.TestCase):
              *provider_args, "--mode", "live", *suite_args, "--cap-cny", cap,
              "--ops-root", str(self.ops), "--output", str(out), *extra_args],
             capture_output=True, text=True, encoding="utf-8", timeout=90,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", **(env or {})},
         )
         return result, out
 
@@ -1474,6 +1538,37 @@ class CompatiblePanel(unittest.TestCase):
                 self.assertEqual(limited.returncode, 2, limited.stderr)
                 self.assertIn("累计预算已用尽", limited.stderr)
 
+    def sent_bodies(self, scenario, provider, suite_args=("--suite", "dual", "--cases", "D02")):
+        log = self.temp / f"{provider}-{scenario}-bodies.jsonl"
+        extra = ("--subscription-quota",) if provider == "commandcode" else ()
+        result, out = self.invoke(scenario, f"{provider}-{scenario}", cap="2", provider=provider,
+                                  suite_args=suite_args, extra_args=extra, env={"COMPATIBLE_BODY_LOG": str(log)})
+        if out.exists():
+            (out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
+        bodies = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+        return result, out, bodies
+
+    def test_cli_sends_disabled_thinking_on_every_provider(self):
+        for provider in ("meta", "commandcode", "compatible"):
+            for scenario, suite_args in (("dirty-speech", ("--suite", "dual", "--cases", "D02")),
+                                         ("ok", ("--suite", "baseline"))):
+                with self.subTest(provider=provider, scenario=scenario):
+                    result, out, bodies = self.sent_bodies(scenario, provider, suite_args)
+                    disabled = [b for b in bodies if b.get("response_format") == {"type": "json_object"}]
+                    self.assertTrue(disabled)
+                    self.assertEqual({b.get("reasoning_effort") for b in disabled}, {"minimal"})
+                    self.assertIn(result.returncode, (0, 1), result.stderr)
+                    self.assertIsNone(read(out / "summary.json")["stop_reason"])
+
+    def test_cli_stops_when_provider_rejects_disabled_thinking(self):
+        for provider in ("commandcode", "compatible"):
+            with self.subTest(provider=provider):
+                result, out, bodies = self.sent_bodies("reject-effort", provider)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("HTTP 400", read(out / "summary.json")["stop_reason"])
+                self.assertEqual(bodies[-1].get("reasoning_effort"), "minimal")
+                self.assertEqual(sum("reasoning_effort" in b for b in bodies), 1)
+
     def test_cli_transport_errors_and_cross_run_billing(self):
         for scenario in ("missing", "redirect"):
             with self.subTest(scenario=scenario):
@@ -1494,7 +1589,7 @@ class CompatiblePanel(unittest.TestCase):
     def test_cli_records_specific_transport_error_and_ledger_failure_without_secret(self):
         cases = (
             ("redirect", "HTTP 302"),
-            ("stream-eof", "ValueError"),
+            ("stream-eof", "ValueError: stream ended without DONE"),
             ("secret-in-error", "ValueError"),
         )
         expected_prior = Decimal(0)
@@ -1554,15 +1649,38 @@ class CompatiblePanel(unittest.TestCase):
                 self.assertNotIn("fictional-only-no-network", content)
         (ok_out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
 
-        err_res, err_out = self.invoke("sse-error", "sse-error")
-        self.assertEqual(err_res.returncode, 1, err_res.stderr)
-        summary = read(err_out / "summary.json")
-        self.assertIn("ValueError", summary["stop_reason"])
-        events = [json.loads(line) for line in (err_out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+        for scenario, expected in (("sse-error", "ValueError: stream error (upstream_error)"),
+                                   ("sse-error-secret-code", "ValueError")):
+            with self.subTest(scenario=scenario):
+                err_res, err_out = self.invoke(scenario, scenario)
+                self.assertEqual(err_res.returncode, 1, err_res.stderr)
+                summary = read(err_out / "summary.json")
+                self.assertTrue(summary["stop_reason"].startswith("transport: " + expected + ";"))
+                events = [json.loads(line) for line in (err_out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
+                self.assertEqual([x["state"] for x in events], ["reserved", "failed"])
+                self.assertEqual(events[-1]["error"], expected)
+                for path in err_out.rglob("*"):
+                    if path.is_file():
+                        self.assertNotIn("fictional-only-no-network", path.read_text(encoding="utf-8"))
+                self.assertNotIn("fictional-only-no-network", err_res.stderr)
+                (err_out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
+
+    def test_cli_stops_on_non_object_choice(self):
+        result, out = self.invoke("choice-not-dict", "choice-not-dict")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        summary = read(out / "summary.json")
+        self.assertIn("TypeError: unexpected choice type", summary["stop_reason"])
+        self.assertEqual(summary["network"]["requests_priced"], 0)
+
+    def test_cli_does_not_retry_a_connection_the_network_guard_blocked(self):
+        result, out = self.invoke("guard-blocked", "guard-blocked")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        summary = read(out / "summary.json")
+        self.assertIn("ConnectError", summary["stop_reason"])
+        self.assertEqual(summary["blocked_network"], [{"event": "socket.getaddrinfo"}])
+        events = [json.loads(line) for line in (out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual([x["state"] for x in events], ["reserved", "failed"])
-        self.assertEqual(events[-1]["error"], "ValueError")
-        self.assertNotIn("fictional-only-no-network", (err_out / "summary.json").read_text(encoding="utf-8"))
-        self.assertNotIn("fictional-only-no-network", err_res.stderr)
+        self.assertNotIn("retries", events[-1])
 
     def test_cli_retries_unbilled_prestream_errors_without_duplicate_reservation(self):
         for scenario, retries in (
@@ -1609,7 +1727,8 @@ class CompatiblePanel(unittest.TestCase):
             ["reserved", "retry_reserved", "retry_reserved", "retry_reserved", "settled", "reserved", "settled"],
         )
         reserve = Decimal(events[0]["reserved_cny"])
-        self.assertAlmostEqual(summary["network"]["unsettled_reserve_cny"], float(reserve * 3))
+        self.assertEqual(summary["network"]["unsettled_reserve_cny"], 0.0)
+        self.assertAlmostEqual(summary["network"]["retry_reserve_cny"], float(reserve * 3))
         total_occupied = Decimal(str(summary["network"]["estimated_cny"])) + reserve * 3
         self.assertEqual(
             budget.ledger_total(ok_out / "usage.jsonl", ("all", "baseline", "dual"), allow_rejected=True)[1],
@@ -1630,7 +1749,53 @@ class CompatiblePanel(unittest.TestCase):
         self.assertIn("budget:", tight_summary["stop_reason"])
         tight_events = [json.loads(line) for line in (tight_out / "usage.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual([x["state"] for x in tight_events], ["reserved", "retry_reserved", "failed"])
-        self.assertLessEqual(Decimal(str(tight_summary["network"]["unsettled_reserve_cny"])), reserve * 2)
+        self.assertEqual(Decimal(str(tight_summary["network"]["unsettled_reserve_cny"])), reserve * 2)
+        self.assertEqual(tight_summary["network"]["retry_reserve_cny"], 0.0)
+
+    def compatible_client(self, handler):
+        import compatible as compatible_mod
+
+        prof = compatible_mod.Profile("meta", compatible_mod.META, "muse-ember-1.1", "META_API_KEY",
+                                      Decimal(".07"), Decimal(".35"), True)
+        return compatible_mod.Compatible(
+            "fictional-only-no-network", NetworkGuard(prof.host), prof, Decimal("5"),
+            self.temp / "direct-usage.jsonl", "all", transport=httpx.MockTransport(handler),
+        )
+
+    def test_compatible_rejects_tool_calls_without_sending(self):
+        from persona_eval_v2 import StopRun
+
+        def fail_if_called(_request):
+            raise AssertionError("must not send HTTP for tool calls")
+
+        client = self.compatible_client(fail_if_called)
+        msgs = [{"role": "user", "content": "hi"}]
+        for kwargs in ({"tools": [{"type": "function", "function": {"name": "search"}}]}, {"tool_choice": "auto"}):
+            with self.subTest(kwargs=kwargs), self.assertRaisesRegex(StopRun, "tool calls"):
+                asyncio.run(client.complete(msgs, 64, str.lstrip, **kwargs))
+        self.assertEqual(client.report()["requests_sent"], 0)
+
+    def test_retry_after_is_capped_at_sixty_seconds_and_reads_http_dates(self):
+        from email.utils import format_datetime
+
+        now = datetime.now(timezone.utc)
+        cases = (
+            ("120", 60.0),
+            (format_datetime(now.replace(microsecond=0) + timedelta(hours=2), usegmt=True), 60.0),
+            (format_datetime(now.replace(microsecond=0) + timedelta(seconds=30), usegmt=True), 30.0),
+            (format_datetime(now.replace(microsecond=0) - timedelta(minutes=5), usegmt=True), 0.0),
+        )
+        ok = ('data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n'
+              'data: {"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}\ndata: [DONE]\n')
+        for header, expected in cases:
+            with self.subTest(header=header):
+                responses = [httpx.Response(429, headers={"Retry-After": header}), httpx.Response(200, text=ok)]
+                client = self.compatible_client(lambda _request: responses.pop(0))
+                with patch("compatible.time.sleep") as sleep:
+                    result = asyncio.run(client.complete([{"role": "user", "content": "hi"}], 64, str.lstrip))
+                self.assertEqual(result.text, "ok")
+                (waited,), _ = sleep.call_args
+                self.assertAlmostEqual(waited, expected, delta=2.0)
 
     def test_cli_rejects_linked_run_directory(self):
         target = self.temp / "outside"
