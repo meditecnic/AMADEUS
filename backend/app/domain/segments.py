@@ -97,7 +97,7 @@ _CONSERVATIVE_ZH_MARKERS = frozenset("的是不了在有人这中大为上个国
 # the Han-only line is Chinese wording, not kana-less Japanese.
 # NOTE: shinjitai shared with simplified (学/国/体…) must stay OUT of this set.
 _CHINESE_ONLY_HAN = frozenset(
-    "你您咱们这這谢见对说问请语门马东车红时实现发头买卖过还进远运动让认识记应给谁怎么吗呢吧啊哦呀哈喽嘛哟调开为话很"
+    "你您咱们这谢见对说问请语门马东车红时实现发头买卖过还进远运动让认识记应给谁怎么吗呢吧啊哦呀哈喽嘛哟调开为话很"
 )
 
 # Chinese-only multi-character words whose glyphs are all shared with Japanese
@@ -141,8 +141,21 @@ def analysis_surface_without_bounded_embeds(text: str) -> str:
     return out
 
 
-def _looks_like_chinese_wording(text: str) -> bool:
-    if any(ch in _CHINESE_ONLY_HAN for ch in text):
+def _is_chinese_only_han(ch: str) -> bool:
+    if ch in _CHINESE_ONLY_HAN:
+        return True
+    if not _HAN_RE.fullmatch(ch):
+        return False
+    try:
+        ch.encode("cp932")
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
+def looks_like_chinese_wording(text: str) -> bool:
+    """One Chinese-only Han or word is enough; UI publication and TTS share this test."""
+    if any(_is_chinese_only_han(ch) for ch in text):
         return True
     return any(word in text for word in _CHINESE_ONLY_WORDS)
 
@@ -183,7 +196,7 @@ def _is_publishable_kanji_only_japanese(text: str) -> bool:
         return False
     # Definitely-Chinese wording (你好/谢谢/没有/根据…): only the short Japanese
     # interjection allowlist may pass — the E-series contract stays intact.
-    if _looks_like_chinese_wording(text):
+    if looks_like_chinese_wording(text):
         return is_allowlisted_short_ja_kanji(text)
     if _HALFWIDTH_KATA_RE.search(text):
         return False
@@ -198,12 +211,37 @@ def _is_publishable_kanji_only_japanese(text: str) -> bool:
     return True
 
 
+_LATEX_SPAN_RE = re.compile(r"\$\$(.+?)\$\$|\$([^$\n]+)\$", re.S)
+_LATEX_SPACING_RE = re.compile(r"\\[,;:! ]")
+_LATEX_TEXT_RE = re.compile(r"\\(?:text|mathrm)\{([^{}]*)\}")
+_PLAIN_FORMULA_RE = re.compile(r"[0-9A-Za-z\s.,=+\-/\u3040-\u30ff\u3400-\u9fff]*")
+_MARKDOWN_LINK_RE = re.compile(r"\[([^\]\n]+)\]\((?:https?://|www\.)[^)\s]*\)")
+_LINE_MARKER_RE = re.compile(r"^[ \t]*(?:#{1,6}|[-*+]|\d{1,3}[.)])[ \t]+", re.M)
+_STAGE_DIRECTION_RE = re.compile(
+    r"(?:^|(?<=[。！？!?…]))[ \t\u3000]*"
+    r"(?:（[^（）\n。！？]{1,20}）|\([^()\n.!?]{1,20}\)|\[[^\[\]\n]{1,20}\]|\*[^*\n]{1,20}\*)",
+    re.M,
+)
+
+
+def _spoken_formula(match: re.Match[str]) -> str:
+    body = match.group(1) or match.group(2) or ""
+    body = _LATEX_TEXT_RE.sub(r"\1", _LATEX_SPACING_RE.sub("", body))
+    return body.strip() if _PLAIN_FORMULA_RE.fullmatch(body) else ""
+
+
 def clean_text_for_tts(text: str) -> str:
-    """Remove stage directions while preserving the spoken Japanese text."""
-    cleaned = re.sub(r"\(.*?\)", "", text)
-    cleaned = re.sub(r"（.*?）", "", cleaned)
-    cleaned = re.sub(r"\[.*?\]", "", cleaned)
-    cleaned = re.sub(r"\*.*?\*", "", cleaned)
+    """Return what is read aloud: no stage directions, Markdown marks or formula symbols."""
+    cleaned = _LATEX_SPAN_RE.sub(_spoken_formula, text)
+    cleaned = _MARKDOWN_LINK_RE.sub(r"\1", cleaned)
+    cleaned = _LINE_MARKER_RE.sub("", cleaned.replace("**", ""))
+    for _ in range(4):
+        stripped = _STAGE_DIRECTION_RE.sub("", cleaned)
+        if stripped == cleaned:
+            break
+        cleaned = stripped
+    cleaned = re.sub(r"\*([^*\n]+)\*", r"\1", cleaned)
+    cleaned = re.sub(r"```[\w+-]*|`|（\s*）|\(\s*\)", "", cleaned)
     return cleaned.strip()
 
 
@@ -389,7 +427,7 @@ def is_plausible_japanese_tts_source(text: str) -> bool:
         if script in {"symbol_only", "unknown"}:
             return False
     # High-confidence Chinese wording on the *outer* frame only.
-    if _looks_like_chinese_wording(gate_text):
+    if looks_like_chinese_wording(gate_text):
         return is_allowlisted_short_ja_kanji(text)
     # Han-only lines (script "zh") are no longer fail-closed on missing kana;
     # they publish unless a high-confidence garbage signal fires.
