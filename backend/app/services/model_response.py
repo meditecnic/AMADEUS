@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import re
 from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import aclosing
@@ -10,33 +11,60 @@ from typing import Any, ParamSpec
 
 _OPEN = "<think>"
 _CLOSE = "</think>"
+_EMO = "[emo:"
 _TAG = re.compile(r"</?think>", re.IGNORECASE | re.ASCII)
 _BACKTICKS = re.compile(r"`+")
 _QUOTES = {'"': '"', "'": "'", "“": "”", "‘": "’", "「": "」", "『": "』"}
 _SPECIAL = re.compile(f"[<`{''.join(_QUOTES)}]")
+# Templates whose generation prompt ends in an open "<think>", so replies carry only the closer:
+# MiniMax-M2/M2.1 ("]~b]ai\n<think>\n", chat_template.jinja), Qwen3 *-Thinking-2507 ("<|im_start|>assistant\n<think>\n", tokenizer_config.json).
+_OPENS_IN_PROMPT = re.compile(r"(?<![\w-])(?:minimax-m2(?:\.1)?|qwen3[\w.-]*-thinking-2507)(?![\w.-])", re.IGNORECASE)
 
 
 class _LeadingReasoning:
-    def __init__(self) -> None:
+    def __init__(self, opened_in_prompt: bool = False, plain: set[int] | None = None) -> None:
         self._depth = 0
         self._backticks = 0
+        self._span = 0
         self._tail = ""
+        self._seen = ""
+        self._opened_in_prompt = opened_in_prompt
+        self._plain = plain
 
     def feed(self, content: str, *, final: bool = False) -> tuple[bool, str] | None:
         """Return (paired block found, following text) once the prefix is resolved."""
+        self._seen += content
+        result = self._advance(content, final=final)
+        if self._plain is not None or result != (False, "") or not self._backticks:
+            return result
+        return self._reread_without_unpaired_backticks()
+
+    def _reread_without_unpaired_backticks(self) -> tuple[bool, str]:
+        plain: set[int] = set()
+        while True:
+            scan = _LeadingReasoning(self._opened_in_prompt, plain)
+            result = scan._advance(self._seen, final=True)
+            if not scan._backticks:
+                return result
+            plain.add(scan._span)
+
+    def _advance(self, content: str, *, final: bool) -> tuple[bool, str] | None:
         text = self._tail + content
         self._tail = ""
         offset = 0
         if self._depth == 0:
             text = text.lstrip()
             opening = text[:len(_OPEN)].lower()
-            if opening != _OPEN:
-                if not final and _OPEN.startswith(opening):
-                    self._tail = text
-                    return None
+            if opening == _OPEN:
+                offset = len(_OPEN)
+            elif self._opened_in_prompt and text[:len(_EMO)].lower() == _EMO:
+                return False, ""
+            elif not final and (_OPEN.startswith(opening) or (self._opened_in_prompt and _EMO.startswith(text.lower()))):
+                self._tail = text
+                return None
+            elif not self._opened_in_prompt:
                 return False, ""
             self._depth = 1
-            offset = len(_OPEN)
 
         while match := _SPECIAL.search(text, offset):
             index = match.start()
@@ -46,12 +74,15 @@ class _LeadingReasoning:
                 if end == len(text) and not final:
                     self._tail = text[index:]
                     return None
+                offset = end
+                if index in (self._plain or ()):
+                    continue
                 count = end - index
                 if not self._backticks:
                     self._backticks = count
+                    self._span = index
                 elif count == self._backticks or count > self._backticks >= 3:
                     self._backticks = 0
-                offset = end
             elif self._backticks:
                 continue
             elif quote := _QUOTES.get(text[index]):
@@ -104,7 +135,9 @@ def visible_model_stream(
 ) -> Callable[_P, AsyncGenerator[_Chunk, None]]:
     @wraps(stream)
     async def visible(*args: _P.args, **kwargs: _P.kwargs) -> AsyncGenerator[_Chunk, None]:
-        reasoning: _LeadingReasoning | None = _LeadingReasoning()
+        arguments = inspect.signature(stream).bind_partial(*args, **kwargs).arguments
+        model = arguments.get("model") or getattr(arguments.get("self"), "model", "")
+        reasoning: _LeadingReasoning | None = _LeadingReasoning(bool(_OPENS_IN_PROMPT.search(str(model))))
         pending: list[_Chunk] = []
         async with aclosing(stream(*args, **kwargs)) as upstream:
             async for chunk in upstream:
