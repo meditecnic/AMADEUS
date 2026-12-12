@@ -1,12 +1,8 @@
-"""Separate leading reasoning from the answer.
-
-Reasoning is a leading `<think>…</think>` block, or text that runs up to a bare
-`</think>` when the template omits the opener. A bare closer only counts when the
-answer's `[EMO:…]` tag follows it, so a reply that merely mentions the tag stays intact.
-"""
+"""Separate a leading, paired reasoning block from the answer."""
 
 from __future__ import annotations
 
+import inspect
 import re
 from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import aclosing
@@ -15,37 +11,41 @@ from typing import Any, ParamSpec
 
 _OPEN = "<think>"
 _CLOSE = "</think>"
-_EMO = "[emo:"
 _TAG = re.compile(r"</?think>", re.IGNORECASE | re.ASCII)
 _BACKTICKS = re.compile(r"`+")
 _QUOTES = {'"': '"', "'": "'", "“": "”", "‘": "’", "「": "」", "『": "』"}
 _SPECIAL = re.compile(f"[<`{''.join(_QUOTES)}]")
+# Templates whose generation prompt ends in an open "<think>", so replies carry only the closer:
+# MiniMax-M2/M2.1 ("]~b]ai\n<think>\n", chat_template.jinja), Qwen3 *-Thinking-2507 ("<|im_start|>assistant\n<think>\n", tokenizer_config.json).
+_OPENS_IN_PROMPT = re.compile(r"(?<![\w-])(?:minimax-m2(?:\.1)?|qwen3[\w.-]*-thinking-2507)(?![\w.-])", re.IGNORECASE)
 
 
 class _LeadingReasoning:
-    def __init__(self, *, ignore_code: bool = False) -> None:
+    def __init__(self, opened_in_prompt: bool = False, plain: set[int] | None = None) -> None:
         self._depth = 0
         self._backticks = 0
+        self._span = 0
         self._tail = ""
         self._seen = ""
-        self._headless = False
-        self._exhausted = False
-        self._ignore_code = ignore_code
+        self._opened_in_prompt = opened_in_prompt
+        self._plain = plain
 
     def feed(self, content: str, *, final: bool = False) -> tuple[bool, str] | None:
-        """Return (reasoning found, following text) once the prefix is resolved."""
+        """Return (paired block found, following text) once the prefix is resolved."""
         self._seen += content
         result = self._advance(content, final=final)
-        if result == (False, "") and self._exhausted and not self._ignore_code:
-            return self._retry_ignoring_code()
-        return result
+        if self._plain is not None or result != (False, "") or not self._backticks:
+            return result
+        return self._reread_without_unpaired_backticks()
 
-    def _retry_ignoring_code(self) -> tuple[bool, str] | None:
-        return _LeadingReasoning(ignore_code=True).feed(self._seen, final=True)
-
-    @property
-    def may_be_answer(self) -> bool:
-        return self._headless
+    def _reread_without_unpaired_backticks(self) -> tuple[bool, str]:
+        plain: set[int] = set()
+        while True:
+            scan = _LeadingReasoning(self._opened_in_prompt, plain)
+            result = scan._advance(self._seen, final=True)
+            if not scan._backticks:
+                return result
+            plain.add(scan._span)
 
     def _advance(self, content: str, *, final: bool) -> tuple[bool, str] | None:
         text = self._tail + content
@@ -55,17 +55,13 @@ class _LeadingReasoning:
             text = text.lstrip()
             opening = text[:len(_OPEN)].lower()
             if opening == _OPEN:
-                self._depth = 1
                 offset = len(_OPEN)
-            else:
-                lead = text[:len(_EMO)].lower()
-                if lead == _EMO:
-                    return False, ""
-                if not final and (_OPEN.startswith(opening) or _EMO.startswith(lead)):
-                    self._tail = text
-                    return None
-                self._headless = True
-                self._depth = 1
+            elif not final and _OPEN.startswith(opening):
+                self._tail = text
+                return None
+            elif not self._opened_in_prompt:
+                return False, ""
+            self._depth = 1
 
         while match := _SPECIAL.search(text, offset):
             index = match.start()
@@ -76,11 +72,12 @@ class _LeadingReasoning:
                     self._tail = text[index:]
                     return None
                 offset = end
-                if self._ignore_code:
+                if index in (self._plain or ()):
                     continue
                 count = end - index
                 if not self._backticks:
                     self._backticks = count
+                    self._span = index
                 elif count == self._backticks or count > self._backticks >= 3:
                     self._backticks = 0
             elif self._backticks:
@@ -98,29 +95,15 @@ class _LeadingReasoning:
                         return None
             elif tag := _TAG.match(text, index):
                 offset = tag.end()
-                if self._ignore_code and (text[index - 1:index] == "`" or text[offset:offset + 1] == "`"):
-                    continue
-                if tag[0][1] != "/":
-                    self._depth += not self._headless
-                    continue
-                self._depth -= 1
-                if self._depth:
-                    continue
-                if not self._headless:
+                self._depth += 1 if tag[0][1] != "/" else -1
+                if self._depth == 0:
                     return True, text[offset:]
-                answer = text[offset:].lstrip()
-                if not final and len(answer) < len(_EMO) and _EMO.startswith(answer.lower()):
-                    self._depth = 1
-                    self._tail = text[index:]
-                    return None
-                return (True, text[offset:]) if answer[:len(_EMO)].lower() == _EMO else (False, "")
             elif not final:
                 suffix = text[index:index + len(_CLOSE)].lower()
                 if _OPEN.startswith(suffix) or _CLOSE.startswith(suffix):
                     self._tail = text[index:]
                     return None
 
-        self._exhausted = final
         return (False, "") if final else None
 
 
@@ -149,28 +132,24 @@ def visible_model_stream(
 ) -> Callable[_P, AsyncGenerator[_Chunk, None]]:
     @wraps(stream)
     async def visible(*args: _P.args, **kwargs: _P.kwargs) -> AsyncGenerator[_Chunk, None]:
-        reasoning: _LeadingReasoning | None = _LeadingReasoning()
+        arguments = inspect.signature(stream).bind_partial(*args, **kwargs).arguments
+        model = arguments.get("model") or getattr(arguments.get("self"), "model", "")
+        reasoning: _LeadingReasoning | None = _LeadingReasoning(bool(_OPENS_IN_PROMPT.search(str(model))))
         pending: list[_Chunk] = []
         async with aclosing(stream(*args, **kwargs)) as upstream:
-            try:
-                async for chunk in upstream:
-                    content = chunk.get("content") or ""
-                    if reasoning is None or (not content and not pending):
-                        yield chunk
-                        continue
+            async for chunk in upstream:
+                content = chunk.get("content") or ""
+                if reasoning is None or (not content and not pending):
+                    yield chunk
+                    continue
 
-                    pending.append(chunk)
-                    result = reasoning.feed(content)
-                    if result is not None:
-                        for resolved in _resolved_chunks(pending, *result):
-                            yield resolved
-                        pending.clear()
-                        reasoning = None
-            except Exception:
-                if pending and reasoning is not None and reasoning.may_be_answer:
-                    for resolved in pending:
+                pending.append(chunk)
+                result = reasoning.feed(content)
+                if result is not None:
+                    for resolved in _resolved_chunks(pending, *result):
                         yield resolved
-                raise
+                    pending.clear()
+                    reasoning = None
 
         # An unclosed opener can be literal. Release it on normal completion.
         if pending and reasoning is not None:
