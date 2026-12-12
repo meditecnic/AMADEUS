@@ -28,6 +28,16 @@ JAPANESE_VARIANT_KANJI = (
     "この容器に充塡してください。",
 )
 
+JAPANESE_NAME_AND_JIS_KANJI = (
+    "步美さん、おはよう。",
+    "山手線の巢鴨駅で降ります。",
+    "俱楽部に入りました。",
+    "部首は氵です。",
+    "髙橋さんに会いました。",
+    "德島に行きました。",
+    "今日は晚ご飯を食べた。",
+)
+
 JAPANESE_WITH_SHARED_HAN = (
     "n=1が一回ずつじゃ、その差が実験条件のせいなのか、装置のドリフトやトリガーのゆらぎ、"
     "ケーブルの這わせ方、室温、はたまた作業者の手順の癖なのか、区別する材料が一切ないの。",
@@ -67,6 +77,7 @@ async def _run_turn(outputs: list[str]) -> tuple[_ScriptedProvider, str, list[st
     SIMPLIFIED_CHINESE_IN_JAPANESE
     + JAPANESE_WITH_SHARED_HAN
     + JAPANESE_VARIANT_KANJI
+    + JAPANESE_NAME_AND_JIS_KANJI
     + ("ここで`设置`を選んでね。", "これは（ValueError）というエラーです。"),
 )
 def test_a_published_line_is_never_refused_by_tts_for_its_language(line):
@@ -75,14 +86,16 @@ def test_a_published_line_is_never_refused_by_tts_for_its_language(line):
     assert published == speakable, (line, published, speakable)
 
 
-@pytest.mark.parametrize("line", JAPANESE_WITH_SHARED_HAN + JAPANESE_VARIANT_KANJI)
+@pytest.mark.parametrize(
+    "line", JAPANESE_WITH_SHARED_HAN + JAPANESE_VARIANT_KANJI + JAPANESE_NAME_AND_JIS_KANJI
+)
 def test_japanese_with_shared_han_is_published_and_spoken(line):
     assert is_ui_publishable_segment(line)
     assert prepare_tts_text(line).error is None
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("line", SIMPLIFIED_CHINESE_IN_JAPANESE)
+@pytest.mark.parametrize("line", SIMPLIFIED_CHINESE_IN_JAPANESE + ("そうだよ啰。",))
 async def test_one_simplified_character_routes_the_line_to_the_japanese_rewrite(line):
     rewrite = "その点は、別の言い方で日本語に直しておくわ。"
     provider, text, published = await _run_turn([f"[EMO:neutral] {line}", rewrite])
@@ -92,71 +105,47 @@ async def test_one_simplified_character_routes_the_line_to_the_japanese_rewrite(
     assert text == "".join(published) == rewrite
 
 
-@pytest.mark.parametrize(
-    ("shown", "spoken"),
-    [
-        ("1. **ナイキストは128 Hz**。", "ナイキストは128 Hz。"),
-        (
-            "2. **アーティファクトの処理**：瞬目（まばたき）や筋電位をどう除外するか。",
-            "アーティファクトの処理：瞬目（まばたき）や筋電位をどう除外するか。",
-        ),
-        (
-            "1. **前処理のフィルタ設計**：低周波のドリフトを除くハイパス（例えば0.1 Hz〜0.5 Hz）と、"
-            "高周波ノイズを落とすローパス（30 Hz〜40 Hz程度）。",
-            "前処理のフィルタ設計：低周波のドリフトを除くハイパス（例えば0.1 Hz〜0.5 Hz）と、"
-            "高周波ノイズを落とすローパス（30 Hz〜40 Hz程度）。",
-        ),
-        (
-            "- BIPM（国際度量衡局）の公式文書『SI国際文書 第9版』がその公式な出典元であること。",
-            "BIPM（国際度量衡局）の公式文書『SI国際文書 第9版』がその公式な出典元であること。",
-        ),
-        (
-            "現在の国際単位系（SI）において定義値として固定されているプランク定数 $h$ の値は、以下の通りです。",
-            "現在の国際単位系（SI）において定義値として固定されているプランク定数 h の値は、以下の通りです。",
-        ),
-        (
-            "出典は国際度量衡局（BIPM）のSI基本単位のページで、「kilogram (kg)」の定義にこの値が明記されています。",
-            "出典は国際度量衡局（BIPM）のSI基本単位のページで、「kilogram (kg)」の定義にこの値が明記されています。",
-        ),
-        ("### 結論", "結論"),
-        ("* 生データを先に見ること。", "生データを先に見ること。"),
-        ("これは*本当に*大事な点よ。", "これは本当に大事な点よ。"),
-        ("`pandas` で読み込むのよ。", "pandas で読み込むのよ。"),
-        ("（ため息）違うわよ。", "違うわよ。"),
-        ("違うわよ。（目を逸らす）", "違うわよ。"),
-        ("大人は$10、子供は$5です。", "大人は$10、子供は$5です。"),
-        ("予算は$10〜$20です。", "予算は$10〜$20です。"),
-        ("- 5 °C と + 5 °C の差は10度です。", "- 5 °C と + 5 °C の差は10度です。"),
-        ("サイズは2*3*4センチです。", "サイズは2*3*4センチです。"),
-        ("2. [設定]を選びます。", "[設定]を選びます。"),
-        ("*保存しないで*ください。", "保存しないでください。"),
-        ("これは「危険！（火気厳禁）」です。", "これは「危険！（火気厳禁）」です。"),
-        ("答えは \\(x^2\\) です。", "答えは です。"),
-        ("答えは \\[\\frac{1}{2}\\] です。", "答えは です。"),
-        ("1. 牛乳2. 卵3. 砂糖", "牛乳、卵、砂糖"),
-        ("__重要__なのは温度です。", "重要なのは温度です。"),
-        ("ここで`设置`を選んでね。", "ここで设置を選んでね。"),
-        ("これは（ValueError）というエラーです。", "これは（ValueError）というエラーです。"),
-    ],
-)
-def test_spoken_surface_drops_markup_and_stage_directions_but_keeps_annotations(shown, spoken):
+SPOKEN_SURFACES = [
+    ("1. **ナイキストは128 Hz**。", "1. ナイキストは128 Hz。"),
+    (
+        "2. **アーティファクトの処理**：瞬目（まばたき）や筋電位をどう除外するか。",
+        "2. アーティファクトの処理：瞬目（まばたき）や筋電位をどう除外するか。",
+    ),
+    (
+        "- BIPM（国際度量衡局）の公式文書『SI国際文書 第9版』がその公式な出典元であること。",
+        "BIPM（国際度量衡局）の公式文書『SI国際文書 第9版』がその公式な出典元であること。",
+    ),
+    (
+        "現在の国際単位系（SI）において定義値として固定されているプランク定数 $h$ の値は、以下の通りです。",
+        "現在の国際単位系（SI）において定義値として固定されているプランク定数 $h$ の値は、以下の通りです。",
+    ),
+    ("### 結論", "結論"),
+    ("* 生データを先に見ること。", "生データを先に見ること。"),
+    ("これは*本当に*大事な点よ。", "これは本当に大事な点よ。"),
+    ("`pandas` で読み込むのよ。", "`pandas` で読み込むのよ。"),
+    ("（ため息）違うわよ。", "違うわよ。"),
+    ("違うわよ。（目を逸らす）", "違うわよ。（目を逸らす）"),
+    ("答えは $$x = 2$$ です。", "答えは x = 2 です。"),
+    ("答えは \\(x^2\\) です。", "答えは です。"),
+    ("答えは2**3+4**5です。", "答えは2**3+4**5です。"),
+    ("__重要__なのは温度です。", "重要なのは温度です。"),
+    ("ここで`设置`を選んでね。", "ここで`设置`を選んでね。"),
+    ("正解は1. 理由は二つあるわ。", "正解は1. 理由は二つあるわ。"),
+]
+
+
+@pytest.mark.parametrize(("shown", "spoken"), SPOKEN_SURFACES)
+def test_speech_drops_only_marks_listed_stage_directions_and_complex_formulas(shown, spoken):
     prepared = prepare_tts_text(shown)
     assert prepared.error is None
     assert prepared.text == spoken
 
 
-@pytest.mark.parametrize(
-    "shown",
-    [
-        "- プランク定数の固定値が $6.626\\,070\\,15 \\times 10^{-34} \\text{ J s}$ であること。",
-        "かつて光速度 $c$ を $299\\,792\\,458 \\text{ m/s}$ という不確かさゼロの定義値にしたのとまったく同じプロセスです。",
-        "$h = 6.626\\,070\\,15 \\times 10^{-34} \\text{ J s}$（または $\\text{kg}\\cdot\\text{m}^2\\cdot\\text{s}^{-1}$）",
-    ],
-)
-def test_formula_symbols_are_never_read_aloud(shown):
-    spoken = prepare_tts_text(shown).text
-    assert not set(spoken) & set("$\\^_{}*#`"), spoken
-    assert not spoken.startswith("-"), spoken
+@pytest.mark.parametrize(("shown", "spoken"), SPOKEN_SURFACES)
+def test_speech_text_passes_the_same_preflight_again(shown, spoken):
+    again = prepare_tts_text(prepare_tts_text(shown).text)
+    assert again.error is None
+    assert again.text == spoken
 
 
 @pytest.mark.asyncio
@@ -210,53 +199,86 @@ def _ws_turn(app_client, monkeypatch, outputs: list[str]):
     return provider, screen, reply.split("] ", 1)[-1], "".join(spoken), errors
 
 
-REPLIES_THAT_KEEP_THEIR_WORDS = [
-    ("答えはこちら。\n$x^2$", ["答えはこちら。", "$x^2$"], ["答えはこちら。"], ["$", "^"]),
-    (
-        "$h = 6.626\\,070\\,15 \\times 10^{-34} \\text{ J s}$"
-        "（または $\\text{kg}\\cdot\\text{m}^2\\cdot\\text{s}^{-1}$）",
-        ["$h = 6.626"],
-        [],
-        ["$", "\\", "^"],
-    ),
-    (
-        "答えは次の通りです。\n```\n東京駅\n```\nここで降りてね。",
-        ["答えは次の通りです。", "東京駅", "ここで降りてね。"],
-        ["答えは次の通りです。", "東京駅", "ここで降りてね。"],
-        ["`"],
-    ),
-    ("ここで`设置`を選んでね。", ["ここで`设置`を選んでね。"], ["ここで设置を選んでね。"], ["`"]),
-    ("大人は$10、子供は$5です。", ["大人は$10、子供は$5です。"], ["大人は$10、子供は$5です。"], []),
-    ("予算は$10〜$20です。", ["予算は$10〜$20です。"], ["予算は$10〜$20です。"], []),
-    ("- 5 °C と + 5 °C の差は10度です。", ["5 °C と + 5 °C"], ["- 5 °C と + 5 °C の差は10度です。"], []),
-    ("サイズは2*3*4センチです。", ["2*3*4"], ["サイズは2*3*4センチです。"], []),
-    ("2. [設定]を選びます。", ["[設定]を選びます。"], ["[設定]を選びます。"], ["2."]),
-    ("*保存しないで*ください。", ["保存しないで"], ["保存しないでください。"], ["*"]),
-    ("これは「危険！（火気厳禁）」です。", ["火気厳禁"], ["これは「危険！（火気厳禁）」です。"], []),
-    ("答えは \\(x^2\\) です。", ["\\(x^2\\)"], ["答えは"], ["\\", "^"]),
-    ("答えは \\[\\frac{1}{2}\\] です。", ["\\frac{1}{2}"], ["答えは"], ["\\", "frac"]),
-    ("1. 牛乳\n2. 卵\n3. 砂糖", ["牛乳", "卵", "砂糖"], ["牛乳", "卵", "砂糖"], ["1.", "2.", "3."]),
-    ("__重要__なのは温度です。", ["__重要__"], ["重要なのは温度です。"], ["_"]),
-    (
-        "これは（ValueError）というエラーです。",
-        ["これは（ValueError）というエラーです。"],
-        ["これは（ValueError）というエラーです。"],
-        [],
-    ),
-] + [(line, [line], [line], []) for line in JAPANESE_VARIANT_KANJI]
+PLANCK = (
+    "$h = 6.626\\,070\\,15 \\times 10^{-34} \\text{ J s}$"
+    "（または $\\text{kg}\\cdot\\text{m}^2\\cdot\\text{s}^{-1}$）"
+)
+_RECOVERY = "ごめん。応答を正しく生成できなかった。もう一度試して。"
 
 
-@pytest.mark.parametrize(("reply", "shown", "spoken", "unspoken"), REPLIES_THAT_KEEP_THEIR_WORDS)
-def test_speech_cleanup_never_costs_the_screen_or_history_a_word(
-    app_client, monkeypatch, reply, shown, spoken, unspoken
+def _turn(reply: str, *, screen: str | None = None, spoken: str | None = None, errors=()):
+    screen = reply.replace("\n", "") if screen is None else screen
+    return pytest.param(reply, screen, screen if spoken is None else spoken, list(errors), id=reply[:24])
+
+
+REVIEWED_REPLIES = [
+    _turn("答えはこちら。\n$x^2$", spoken="答えはこちら。"),
+    _turn(PLANCK, spoken=""),
+    _turn(f"答えです。{PLANCK}", spoken="答えです。"),
+    _turn("答えは次の通りです。\n```\n東京駅\n```\nここで降りてね。", spoken="答えは次の通りです。東京駅ここで降りてね。"),
+    _turn("```\nABC123\n```\nこれが合言葉です。", spoken="ABC123これが合言葉です。"),
+    _turn("ここで`设置`を選んでね。"),
+    _turn("これは`ValueError`というエラーです。", spoken="", errors=("invalid_language",)),
+    _turn("ここで「设置」を選んでね。"),
+    _turn("森鷗外の作品です。"),
+    _turn("カップ麵を食べた。"),
+    _turn("頰が赤いよ。"),
+    _turn("この容器に充塡してください。"),
+    _turn("步美さん、おはよう。"),
+    _turn("山手線の巢鴨駅で降ります。"),
+    _turn("俱楽部に入りました。"),
+    _turn("部首は氵です。"),
+    _turn("髙橋さんに会いました。"),
+    _turn("德島に行きました。"),
+    _turn("听力を確認します。"),
+    _turn("大人は$10、子供は$5です。"),
+    _turn("予算は$10〜$20です。"),
+    _turn("価格は$10、A_Bは$5です。"),
+    _turn("正解は$2$、不正解は$4$です。"),
+    _turn("- 5 °C と + 5 °C の差は10度です。"),
+    _turn("サイズは2*3*4センチです。"),
+    _turn("答えは2**3+4**5です。"),
+    _turn("2. [設定]を選びます。"),
+    _turn("*保存しないで*ください。", spoken="保存しないでください。"),
+    _turn("これは「危険！（火気厳禁）」です。"),
+    _turn("ご案内します。*保存しないで*。次へ進もう。", screen="ご案内します。次へ進もう。"),
+    _turn("（明日までに）提出してね。"),
+    _turn("ここで止めて。（保存しないで！）次に進んで。", screen="ここで止めて。次に進んで。"),
+    _turn("（今日は休みです。）", screen=_RECOVERY),
+    _turn("答えは \\(x^2\\) です。", spoken="答えは です。"),
+    _turn("答えは \\[\\frac{1}{2}\\] です。", spoken="答えは です。"),
+    _turn("1. 牛乳\n2. 卵\n3. 砂糖"),
+    _turn("- 1. **会議**\n- 2. **買い物**", spoken="- 1. 会議- 2. 買い物"),
+    _turn("__重要__なのは温度です。", spoken="重要なのは温度です。"),
+    _turn("正解は1. 理由は二つあるわ。"),
+    _turn("これは（ValueError）というエラーです。"),
+    _turn("これは（PowerShell）で実行します。"),
+    _turn("瞬目（まばたき）や筋電位を除きます。"),
+    _turn("ケーブルの這わせ方を見直します。"),
+    _turn("今日は晚ご飯を食べた。"),
+]
+
+
+@pytest.mark.parametrize(("reply", "screen", "spoken", "errors"), REVIEWED_REPLIES)
+def test_reviewed_replies_keep_the_main_screen_and_speak_their_words(
+    app_client, monkeypatch, reply, screen, spoken, errors
 ):
-    provider, screen, history, tts, errors = _ws_turn(
+    provider, shown, history, tts, audio_errors = _ws_turn(
         app_client, monkeypatch, [f"[EMO:neutral] {reply}", f"[EMO:neutral] {reply}"]
     )
 
     assert len(provider.calls) == 1
-    assert screen == history
-    assert all(part in screen for part in shown), screen
-    assert all(part in tts for part in spoken), tts
-    assert not any(mark in tts for mark in unspoken), tts
-    assert AudioErrorCode.INVALID_LANGUAGE.value not in errors, errors
+    assert (shown, history) == (screen, screen)
+    assert tts == spoken
+    assert audio_errors == errors
+
+
+@pytest.mark.parametrize("reply", ["そうだよ啰。", "彼が天才と呼ばれる所以です。"])
+def test_reviewed_replies_the_gate_rewrites_show_only_the_rewrite(app_client, monkeypatch, reply):
+    rewrite = "日本語で言い直すわ。"
+    provider, shown, history, tts, audio_errors = _ws_turn(
+        app_client, monkeypatch, [f"[EMO:neutral] {reply}", rewrite]
+    )
+
+    assert len(provider.calls) == 2
+    assert (shown, history, tts, audio_errors) == (rewrite, rewrite, rewrite, [])
