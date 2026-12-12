@@ -562,3 +562,112 @@ async def test_old_discovery_cannot_refill_cache_after_url_change(monkeypatch, c
         await obsolete
     assert error.value.status_code == 409
     assert providers.provider_model_cache.peek(custom_profile) is None
+
+
+COMMANDCODE_URL = "https://api.commandcode.ai/provider/v1"
+COMMANDCODE_EFFORTS = {"off", "low", "medium", "high", "xhigh", "max"}
+EFFORTS_REQUESTED = ("none", "disabled", "minimal", "low", "medium", "high", "xhigh", "max", "enabled", "ultra")
+COMMANDCODE_CASES = [
+    ("google/gemini-3.8-flash", ("low", "medium", "high"), "medium", "low"),
+    ("deepseek/deepseek-v4.1-flash", ("disabled", "low", "high", "max"), "high", "off"),
+    ("moonshotai/Kimi-K3.1-Pro", ("low", "high", "max"), "high", "low"),
+    ("xai/grok-4.7", ("low", "medium", "high", "xhigh"), "medium", "low"),
+    ("MiniMaxAI/MiniMax-M3", ("disabled", "enabled"), "enabled", "off"),
+]
+
+
+def commandcode_wire(tier):
+    return {"disabled": "off", "enabled": None}.get(tier, tier)
+
+
+def sent_effort(payload):
+    assert "reasoning" not in payload and "thinking" not in payload
+    return payload.get("reasoning_effort")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("model", "tiers", "default", "auxiliary"), COMMANDCODE_CASES)
+async def test_commandcode_sends_selected_and_auxiliary_tiers(outbound, model, tiers, default, auxiliary):
+    captured, build = outbound
+    adapter = build(CUSTOM_ID, COMMANDCODE_URL, model)
+    control = model_catalog.public_model(CUSTOM_ID, model, base_url=COMMANDCODE_URL)["thinking_control"]
+    assert control["request_mode"] == "openai_reasoning_effort"
+    assert [option["value"] for option in control["options"]] == list(tiers)
+    assert control["default"] == default
+
+    for requested, effective in [*((tier, tier) for tier in tiers), (None, default), ("max", tiers[-1])]:
+        await stream(adapter, model, requested)
+        assert sent_effort(captured[-1][1]) == commandcode_wire(effective), requested
+
+    captured.clear()
+    await adapter.complete_json(MESSAGES, api_key="test-key", model=model)
+    await adapter.translate_to_zh("検証するわ。", api_key="test-key", model=model)
+    await adapter.compress_history(MESSAGES, api_key="test-key", model=model)
+    assert [sent_effort(payload) for _, payload in captured] == [auxiliary] * 3
+
+
+@pytest.mark.asyncio
+async def test_commandcode_never_sends_an_effort_its_gateway_rejects(outbound):
+    from app.services.public_model_catalog import current_catalog
+
+    captured, build = outbound
+    rows = {
+        model: row for (endpoint, model), row in current_catalog().endpoints.items()
+        if endpoint == COMMANDCODE_URL and row.text_chat
+    }
+    assert len(rows) > 50
+    for model, row in rows.items():
+        adapter = build(CUSTOM_ID, COMMANDCODE_URL, model)
+        for requested in (*EFFORTS_REQUESTED, None):
+            await stream(adapter, model, requested)
+        await adapter.complete_json(MESSAGES, api_key="test-key", model=model)
+        sent = {sent_effort(payload) for _, payload in captured} - {None}
+        allowed = COMMANDCODE_EFFORTS if row.toggle else COMMANDCODE_EFFORTS - {"off"}
+        assert sent <= allowed, (model, sent)
+        if row.levels or row.toggle:
+            assert sent, model
+        captured.clear()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("provider", "url", "model", "requested", "expected"), [
+    (CUSTOM_ID, COMMANDCODE_URL, "google/gemini-3.8-flash", "high", ("openai_reasoning_effort", "high", 0.1)),
+    (CUSTOM_ID, COMMANDCODE_URL, "deepseek/deepseek-v4.1-flash", "max", ("openai_reasoning_effort", "max", 0.1)),
+    (CUSTOM_ID, "https://api.moonshot.cn/v1", "kimi-k3.1-pro", "high", ("openai_reasoning_effort", "high", None)),
+    (CUSTOM_ID, "https://api.x.ai/v1", "grok-4.7", "xhigh", ("openai_reasoning_effort", "xhigh", None)),
+    ("glm", None, "glm-5.3", "max", ("thinking_and_effort", "max", None)),
+    ("openai", None, "gpt-6-luna", "high", ("reasoning_effort", "high", None)),
+    ("gemini", None, "gemini-4-hydrogen", "high", ("gemini_thinking_level", "high", None)),
+])
+async def test_complete_json_sends_the_requested_reasoning_effort(outbound, provider, url, model, requested, expected):
+    captured, build = outbound
+    await build(provider, url, model).complete_json(
+        MESSAGES, api_key="test-key", model=model, reasoning_effort=requested,
+    )
+    (_, payload), = captured
+    assert_fields(payload, *expected)
+
+
+def test_commandcode_profile_accepts_thinking_tiers_over_websocket(app_client, monkeypatch, custom_profile):
+    model = "deepseek/deepseek-v4.1-flash"
+    monkeypatch.setattr(providers, "new_custom_provider_id", lambda: custom_profile)
+    created = app_client.post("/api/providers/custom-profiles", json={
+        "display_name": "Test Command Code", "base_url": COMMANDCODE_URL, "default_model": model,
+    })
+    assert created.is_success, created.json()
+    row = next(row for row in app_client.get("/api/providers").json() if row["id"] == custom_profile)
+    assert "reasoning_effort" in row["parameters"]
+    assert row["default_model_capability"]["thinking_control"]["default"] == "high"
+
+    session_id = str(uuid4())
+    with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
+        ws.send_json({
+            "type": "auth", "client": "desktop", "protocol_version": 2,
+            "conversation_mode": "draft", "provider_id": custom_profile, "model": model,
+            "reasoning_effort": "none",
+        })
+        assert ws.receive_json()["type"] == "session.ready"
+        ws.send_json({"type": "config_update", "reasoning_effort": "medium"})
+        assert ws.receive_json() == {"type": "config_applied", "reasoning_effort": "high"}
+        ws.send_json({"type": "config_update", "reasoning_effort": "none"})
+        assert ws.receive_json() == {"type": "config_applied", "reasoning_effort": "disabled"}
