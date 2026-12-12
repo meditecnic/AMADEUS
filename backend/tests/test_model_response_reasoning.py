@@ -51,6 +51,8 @@ def _compatible(handler, model="offline-model"):
 def _adapter(provider, handler, monkeypatch):
     if provider == "compatible":
         return _compatible(handler)
+    if provider == "minimax":
+        return _AsModel(_compatible(handler), MINIMAX)
     if provider == "deepseek":
         async def send(_transport, request):
             return await handler(request)
@@ -219,9 +221,11 @@ def test_chat_turn_keeps_text_that_quotes_the_closer(app_client, monkeypatch, ch
 
 
 @pytest.mark.timeout(12)
-@pytest.mark.parametrize("provider", ["deepseek", "compatible"])
+@pytest.mark.parametrize("provider, lead", [
+    *[(provider, lead) for provider in ("deepseek", "compatible") for lead in ("[EMO:neutral] ", "")],
+    ("minimax", "[EMO:neutral] "),
+], ids=lambda value: value.strip() or "untagged" if value != "[EMO:neutral] " else "tagged")
 @pytest.mark.parametrize("interrupted", [False, True], ids=["complete", "interrupted"])
-@pytest.mark.parametrize("lead", ["[EMO:neutral] ", ""], ids=["tagged", "untagged"])
 def test_plain_chat_first_sentence_arrives_before_the_rest(app_client, monkeypatch, provider, interrupted, lead):
     release = Event()
     arrival = []

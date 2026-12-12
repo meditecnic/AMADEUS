@@ -11,6 +11,7 @@ from typing import Any, ParamSpec
 
 _OPEN = "<think>"
 _CLOSE = "</think>"
+_EMO = "[emo:"
 _TAG = re.compile(r"</?think>", re.IGNORECASE | re.ASCII)
 _BACKTICKS = re.compile(r"`+")
 _QUOTES = {'"': '"', "'": "'", "“": "”", "‘": "’", "「": "」", "『": "』"}
@@ -56,7 +57,9 @@ class _LeadingReasoning:
             opening = text[:len(_OPEN)].lower()
             if opening == _OPEN:
                 offset = len(_OPEN)
-            elif not final and _OPEN.startswith(opening):
+            elif self._opened_in_prompt and text[:len(_EMO)].lower() == _EMO:
+                return False, ""
+            elif not final and (_OPEN.startswith(opening) or (self._opened_in_prompt and _EMO.startswith(text.lower()))):
                 self._tail = text
                 return None
             elif not self._opened_in_prompt:
