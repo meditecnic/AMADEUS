@@ -2,10 +2,15 @@ name: CI
 
 on:
   pull_request:
-    branches: [main, "release/**"]
   push:
     branches: [main, "release/**"]
   workflow_dispatch:
+    inputs:
+      journey_repeat:
+        description: Times each journey runs (20 to prove there are no flakes)
+        type: choice
+        options: ['1', '20']
+        default: '1'
 
 permissions:
   contents: read
@@ -201,15 +206,15 @@ jobs:
 
   journeys:
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 240 || 30 }}
+    timeout-minutes: ${{ inputs.journey_repeat == '20' && 240 || 30 }}
     defaults:
       run:
         working-directory: desktop
     env:
-      # Manual runs (workflow_dispatch) repeat every journey 20 times to prove there are no flakes.
-      JOURNEY_REPEAT: ${{ github.event_name == 'workflow_dispatch' && '20' || '1' }}
+      # A manual run (workflow_dispatch) can repeat every journey 20 times to prove there are no flakes.
+      JOURNEY_REPEAT: ${{ inputs.journey_repeat == '20' && '20' || '1' }}
       # ...and keep only the failures' videos; a normal run keeps every journey's video.
-      JOURNEY_VIDEO: ${{ github.event_name == 'workflow_dispatch' && 'retain-on-failure' || 'on' }}
+      JOURNEY_VIDEO: ${{ inputs.journey_repeat == '20' && 'retain-on-failure' || 'on' }}
     steps:
       - uses: actions/checkout@v7
         with:

@@ -21,8 +21,8 @@ This starts Vite with the dev-mock on port 1431 (`AMADEUS_JOURNEY_PORT` changes 
 - Open the report: `npx playwright show-report`
 
 CI runs the same suite once on every pull request (job `journeys`, `ubuntu-latest`) and keeps the videos and
-report as an artifact for 7 days. A manual run of the CI workflow (`workflow_dispatch`) repeats each journey
-20 times and keeps only the failures' videos. Linux runs do not establish Windows acceptance.
+report as an artifact for 7 days. A manual run of the CI workflow (`workflow_dispatch`) runs each journey once
+by default; choose `journey_repeat: 20` to repeat each 20 times and keep only the failures' videos. Linux runs do not establish Windows acceptance.
 
 ## Rules
 
