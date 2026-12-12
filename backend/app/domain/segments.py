@@ -243,6 +243,9 @@ _WHOLE_ACTION_RE = re.compile(
     r"\s*(?:（[^（）\n]{1,20}）|\([^()\n]{1,20}\)|\[[^\[\]\n]{1,20}\]|\*[^*\n]{1,20}\*)"
     r"[\s。！？!?…]*"
 )
+_LEADING_ACTION_RE = re.compile(
+    r"^[ \t]*(?:（[^（）\n]{1,20}）|\([^()\n]{1,20}\)|\[[^\[\]\n]{1,20}\]|\*[^*\n]{1,20}\*)[ \t\u3000]+"
+)
 _EDGE_ACTION_RE = re.compile(
     r"(?:^|(?<=[。！？!?…]))[ \t\u3000]*"
     r"(?:（([\u3040-\u30ff\u3400-\u9fff\u3005、・ \u3000]{1,20})）"
@@ -269,6 +272,7 @@ def _drop_edge_action(match: re.Match[str]) -> str:
 def _strip_stage_directions(text: str) -> str:
     if _WHOLE_ACTION_RE.fullmatch(text):
         return ""
+    text = _LEADING_ACTION_RE.sub("", text)
     for _ in range(4):
         stripped = _EDGE_ACTION_RE.sub(_drop_edge_action, text)
         if stripped == text:
