@@ -13,6 +13,7 @@ import pytest
 from app import db, models
 from app.routers import chat_ws
 from app.services import voice_cache
+from app.services.chat_turn_queue import ChatTurnQueue
 from app.services.conversations import conversation_service
 from app.services.memory_v11 import jobs
 from app.services.model_usage import usage_call
@@ -882,7 +883,7 @@ def test_cancel_before_start_does_not_write_the_user_line(chat, monkeypatch):
     a = conv(client, owner)
     gate = provider.gate("開始前に止める文")
     entered, release = Event(), asyncio.Event()
-    original = chat_ws.ChatTurnQueue.snapshot
+    original = ChatTurnQueue.snapshot
 
     async def pause_snapshot(queue, turn, record):
         entered.set()
@@ -895,7 +896,7 @@ def test_cancel_before_start_does_not_write_the_user_line(chat, monkeypatch):
         if runner is not None:
             await runner
 
-    monkeypatch.setattr(chat_ws.ChatTurnQueue, "snapshot", pause_snapshot)
+    monkeypatch.setattr(ChatTurnQueue, "snapshot", pause_snapshot)
     with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
         ws = auth(socket, a)
         ws.send_json({"type": "chat.send", "content": "開始前に止める文"})
@@ -1008,8 +1009,8 @@ def test_erasing_visible_conversation_keeps_other_queued_turn(chat, monkeypatch)
 
 def test_queued_head_can_be_stopped_during_snapshot(chat, monkeypatch):
     client, _default_owner, provider, *_ = chat
-    original_snapshot = chat_ws.ChatTurnQueue.snapshot
-    original_withdraw = chat_ws.ChatTurnQueue.withdraw
+    original_snapshot = ChatTurnQueue.snapshot
+    original_withdraw = ChatTurnQueue.withdraw
     for action in ("turn.cancel", "turn.withdraw"):
         owner = f"queue-snap-stop-{action}-{uuid4()}"
         a, b = conv(client, owner), conv(client, owner)
@@ -1030,8 +1031,8 @@ def test_queued_head_can_be_stopped_during_snapshot(chat, monkeypatch):
 
         try:
             with monkeypatch.context() as mp:
-                mp.setattr(chat_ws.ChatTurnQueue, "snapshot", pause_snapshot)
-                mp.setattr(chat_ws.ChatTurnQueue, "withdraw", observe_withdraw)
+                mp.setattr(ChatTurnQueue, "snapshot", pause_snapshot)
+                mp.setattr(ChatTurnQueue, "withdraw", observe_withdraw)
                 with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
                     ws = auth(socket, a)
                     submit(ws, q1)

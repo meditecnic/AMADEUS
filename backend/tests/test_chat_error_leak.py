@@ -9,6 +9,7 @@ import pytest
 from fastapi import WebSocketDisconnect
 from starlette.datastructures import Headers
 
+from app.db import init_db
 from app.routers import chat_ws
 from app.services.conversations import conversation_service
 from app.services.provider_adapters import ProviderRequestError
@@ -67,7 +68,7 @@ async def test_turn_setup_failure_releases_busy_and_discards_only_current_user(m
 
 
 async def test_turn_creates_and_selects_conversation_when_history_is_empty(monkeypatch):
-    await chat_ws.init_db()
+    await init_db()
     session = chat_ws.SessionState(f"empty-history-{uuid4()}")
     existing = await conversation_service.create_and_select(session.session_id, session.worldline)
     await conversation_service.delete(existing["id"], session.session_id, session.worldline)
@@ -85,7 +86,7 @@ async def test_turn_creates_and_selects_conversation_when_history_is_empty(monke
 
 
 async def test_turn_cancelled_during_compile_discards_the_unsaved_user(monkeypatch):
-    await chat_ws.init_db()
+    await init_db()
     session = chat_ws.SessionState(f"cancel-before-save-{uuid4()}")
     selected = await conversation_service.create_and_select(session.session_id, session.worldline)
     session.conversation_id = selected["id"]
