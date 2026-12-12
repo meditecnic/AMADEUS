@@ -960,6 +960,7 @@ function SearchGroup({ active, providers, onSelect, onSaveKey, onClear, relocati
           ))}
         </span>
       </div>
+      {info?.hint ? <p className="ws2-m-note">{info.hint}</p> : null}
       <div className="ws2-m-row">
         <div className="ws2-m-label"><b>{info?.label ?? active} 密钥</b><small>{info?.configured ? '已保存 · 不回显' : '粘贴后保存'}</small></div>
         {key === null ? (

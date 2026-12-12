@@ -628,4 +628,15 @@ describe('ConnectionsPanel search service', () => {
     const choices = within(screen.getByRole('radiogroup', { name: '搜索服务' })).getAllByRole('radio');
     expect(choices.map((choice) => choice.textContent?.replace(' ·', ''))).toEqual(['Tavily', 'Firecrawl']);
   });
+
+  it("says that an upgrade month's local count includes the migration reserve", () => {
+    const reserve = '从旧版升级的那个月，本机用量含迁移预留（按旧版两家合并的次数预留），不是这家实扣。';
+    const providers = {
+      tavily: { id: 'tavily', label: 'Tavily', configured: true, hint: `每月 1,000 credits。${reserve}` },
+      firecrawl: { id: 'firecrawl', label: 'Firecrawl', configured: false, hint: `搜一次扣 2。${reserve}` },
+    } as ConnectionsPanelProps['search']['providers'];
+    const props = makePanelProps();
+    render(<ConnectionsPanel {...props} search={{ ...props.search, active: 'tavily', providers }} />);
+    expect(within(screen.getByRole('region', { name: '联网搜索' })).getByText(/迁移预留/)).toBeInTheDocument();
+  });
 });
