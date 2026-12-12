@@ -76,9 +76,8 @@ export const test = base.extend<{ console: Console; app: App }>({
     const authState = { asked: 0, answered: 0 };
     const isAuthState = (url: string) => new URL(url).pathname === '/api/auth/state';
     page.on('request', (request) => { if (isAuthState(request.url())) authState.asked += 1; });
-    for (const done of ['requestfinished', 'requestfailed'] as const) {
-      page.on(done, (request) => { if (isAuthState(request.url())) authState.answered += 1; });
-    }
+    page.on('requestfinished', (request) => { if (isAuthState(request.url())) authState.answered += 1; });
+    page.on('requestfailed', (request) => { if (isAuthState(request.url())) authState.answered += 1; });
     const passcodeKnown: App['passcodeKnown'] = async () => {
       await expect.poll(() => authState.asked > 0 && authState.answered === authState.asked, { message: 'the login sheet asked whether a passcode is set' }).toBe(true);
       // The answer reaches the page's own fetch a beat after the network layer reports it.
