@@ -585,3 +585,18 @@ def test_a_search_that_never_reached_the_service_spends_nothing(tmp_path, monkey
         client.put("/api/search/credential", json={"provider": "firecrawl", "api_key": "fc-key"})
         assert _run_search("asked while offline").source == "none"
         assert client.get("/api/search/settings").json()["providers"]["firecrawl"]["search"]["used_local"] == 0
+
+
+def test_a_spent_model_search_does_not_break_the_search_settings(tmp_path, monkeypatch):
+    with _running_app(tmp_path, monkeypatch) as client:
+        asyncio.run(search_service._mark_exhausted("gemini_native", "", datetime.now(timezone.utc)))
+        response = client.get("/api/search/settings")
+        assert response.status_code == 200
+        assert response.json()["providers"]["gemini_native"]["search"]["exhausted_until"] is not None
+
+
+def test_a_damaged_restore_request_does_not_stop_backups(tmp_path, monkeypatch):
+    with _running_app(tmp_path, monkeypatch) as client:
+        (tmp_path / "restore-request.json").write_text("{not json", encoding="utf-8")
+        assert client.post("/api/data/backups/clear-automatic").status_code == 200
+        assert backups.create_backup("weekly")["id"]

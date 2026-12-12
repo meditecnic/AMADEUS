@@ -210,6 +210,10 @@ class SearchService:
             stored = None
         return stored or os.getenv(SEARCH_ENV_KEYS[provider], "")
 
+    def _sending_key(self, provider: str) -> str:
+        """Gemini's own search goes out under the model's key, which this service does not hold."""
+        return self.configured_key(provider) if provider in SEARCH_CREDENTIAL_BY_PROVIDER else ""
+
     @staticmethod
     def _stored(key: str) -> str | None:
         try:
@@ -341,7 +345,7 @@ class SearchService:
         )).fetchone()
         if row is None:
             return 0, None
-        spent = row[1] and row[1] > moment.isoformat() and _key_tag(self.configured_key(provider)) in (row[2] or "").split(",")
+        spent = row[1] and row[1] > moment.isoformat() and _key_tag(self._sending_key(provider)) in (row[2] or "").split(",")
         return int(row[0]), row[1] if spent else None
 
     async def start(self) -> None:

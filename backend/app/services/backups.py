@@ -148,9 +148,11 @@ def list_backups() -> list[dict]:
 def _protected() -> dict[str, str]:
     """Backups a pending restore, its rollback, an unfinished upgrade or a manual rescue still needs, with why."""
     protected: dict[str, str] = {}
-    request_path = _root() / "restore-request.json"
-    if request_path.exists():
-        request = json.loads(request_path.read_text(encoding="utf-8"))
+    try:
+        request = json.loads((_root() / "restore-request.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        request = {}
+    if isinstance(request, dict):
         for value in (request.get("id"), request.get("rollback_id")):
             if isinstance(value, str):
                 protected[value] = "pending_restore"
