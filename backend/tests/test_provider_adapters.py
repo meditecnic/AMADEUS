@@ -755,7 +755,7 @@ async def test_gemini_discovery_reads_every_page_and_preserves_display_names():
         ("glm", "glm-5.2", {}, {"thinking": {"type": "disabled"}}),
         (
             "glm", "glm-5.2", {"reasoning_effort": "low"},
-            {"thinking": {"type": "disabled"}},
+            {"thinking": {"type": "enabled"}, "reasoning_effort": "high"},
         ),
         ("deepseek", "deepseek-flash", {}, {"thinking": {"type": "disabled"}}),
         ("glm", "uncatalogued", {}, {}),
@@ -809,7 +809,7 @@ async def test_compatible_auxiliary_thinking_follows_the_catalog(
         ),
     ],
 )
-async def test_native_auxiliary_thinking_stays_at_lowest_tier(
+async def test_native_auxiliary_thinking_is_lowest_unless_requested(
     adapter_type, response, config_field, effort_field, default_effort
 ):
     requests = []
@@ -830,10 +830,10 @@ async def test_native_auxiliary_thinking_stays_at_lowest_tier(
     assert thinking_config(requests[0]) == {effort_field: default_effort}
     result = await adapter.complete_json(
         [{"role": "user", "content": "Return JSON"}],
-        api_key="test-key", reasoning_effort="low",
+        api_key="test-key", reasoning_effort="high",
     )
     assert result == {"ok": True}
-    assert thinking_config(requests[1]) == {effort_field: default_effort}
+    assert thinking_config(requests[1]) == {effort_field: "high"}
 
 
 # ---------------------------------------------------------------------------
