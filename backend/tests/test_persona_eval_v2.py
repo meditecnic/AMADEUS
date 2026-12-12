@@ -465,7 +465,7 @@ def test_live_cli_bootstraps_isolated_product_and_reveals_after_scoring(tmp_path
 
         def respond(request):
             import persona_eval_v2 as ev
-            from app.routers.chat_ws import JAPANESE_RENDERER_SYSTEM_PROMPT
+            from app.domain.japanese_response_renderer import JAPANESE_RENDERER_SYSTEM_PROMPT
             data = Path(os.environ["AMADEUS_DATA_DIR"])
             assert data.parent.name.startswith("isolated-") and data.parent.parent == Path(sys.argv[-1])
             assert os.environ.get("AMADEUS_DB_PATH") is None
@@ -528,7 +528,7 @@ def cards():
 def mock_persona(monkeypatch):
     import httpx
 
-    from app.routers.chat_ws import JAPANESE_RENDERER_SYSTEM_PROMPT
+    from app.domain.japanese_response_renderer import JAPANESE_RENDERER_SYSTEM_PROMPT
 
     outbound = {key: [] for key in ("primary", "renderer", "simulator", "subtitle")}
     native = httpx.AsyncClient
