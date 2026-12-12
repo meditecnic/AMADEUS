@@ -742,6 +742,9 @@ class ModelCatalog:
             aliases.update(medium="high", xhigh="max")
         if meta.provider == "xai":
             aliases["max"] = "xhigh" if "xhigh" in levels else "high"
+        if commandcode:
+            aliases.setdefault("xhigh", levels[-1])
+            aliases.setdefault("max", levels[-1])
         if meta.provider == "deepseek":
             aliases.update(minimal="low", medium="high", xhigh="high", ultra="max")
         if meta.provider.startswith(("zai", "zhipuai")) and "disabled" in levels and "high" in levels:

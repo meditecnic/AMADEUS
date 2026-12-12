@@ -595,7 +595,7 @@ async def test_commandcode_sends_selected_and_auxiliary_tiers(outbound, model, t
     assert [option["value"] for option in control["options"]] == list(tiers)
     assert control["default"] == default
 
-    for requested, effective in [*((tier, tier) for tier in tiers), (None, default)]:
+    for requested, effective in [*((tier, tier) for tier in tiers), (None, default), ("max", tiers[-1])]:
         await stream(adapter, model, requested)
         assert sent_effort(captured[-1][1]) == commandcode_wire(effective), requested
 
