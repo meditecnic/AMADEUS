@@ -400,9 +400,7 @@ def test_chat_ws_archives_only_fully_sent_audio(app_client, isolated_provider_cr
         with monkeypatch.context() as mp:
             owner = f"vc-ws-{mode}"
             cid = _conv(app_client, owner)
-            mp.setattr(
-                chat_ws,
-                "deepseek_service",
+            patch_pipeline(mp, "deepseek_service",
                 _ScriptedDeepSeek(["[EMO:intellectual] 実験の結果は良好よ。次へ進みましょう。"]),
             )
             second_started = Event()

@@ -77,7 +77,8 @@ async def websocket_voice_endpoint(websocket: WebSocket):
     except ValueError:
         await _reject_voice(websocket, "invalid_worldline", "Unsupported worldline")
         return
-    from app.routers.chat_ws import SessionState, process_queued_turn, sessions, sessions_creation_lock
+    from app.routers.chat_ws import SessionState, sessions, sessions_creation_lock
+    from app.services.turn_pipeline.processor import process_queued_turn
     from app.services.conversation_admission import session_admission
     async with sessions_creation_lock:
         session = sessions.setdefault(session_id, SessionState(session_id))

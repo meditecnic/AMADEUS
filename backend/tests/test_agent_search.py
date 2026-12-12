@@ -51,7 +51,8 @@ def test_clean_text_for_tts():
 
 @pytest.mark.asyncio
 async def test_action_only_tts_degradation():
-    from app.routers.chat_ws import SessionState, processor_loop
+    from app.routers.chat_ws import SessionState
+    from app.services.turn_pipeline.processor import processor_loop
     import asyncio
     
     session = SessionState("test_action_degrade")

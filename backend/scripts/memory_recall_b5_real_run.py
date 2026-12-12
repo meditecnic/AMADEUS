@@ -54,7 +54,7 @@ from _real_run_common import (  # noqa: E402
 import memory_recall_b5c as b5c  # noqa: E402
 
 MAX_OUTPUT_TOKENS = 2000
-MAX_MAIN_ATTEMPTS = 3  # chat_ws.get_clean_text_stream, per first/tool-answer call.
+MAX_MAIN_ATTEMPTS = 3  # generation.get_clean_text_stream, per first/tool-answer call.
 MAX_RENDER_ATTEMPTS = 2  # _render_foreign_speech_to_japanese, per render call.
 UNKNOWN_PHRASES = (
     "不知道", "不清楚", "不记得", "没有记录", "無法確定", "无法确定",
@@ -854,10 +854,10 @@ async def product_turn(plan: dict, entry: dict, directory: Path) -> dict:
     # Environment isolation happens in the parent before any app import here.
     from app import models
     from app.db import init_db, reset_initialization_cache
-    from app.routers.chat_ws import (
-        SessionState, get_clean_text_stream, should_force_search,
-        build_tool_result_context, _request_system_prompt,
-    )
+    from app.routers.chat_ws import SessionState
+    from app.services.turn_pipeline.generation import _request_system_prompt, get_clean_text_stream
+    from app.services.turn_pipeline.language_gate import build_tool_result_context
+    from app.services.turn_pipeline.routing import should_force_search
     from app.services import prompt_compiler as compiler
     from app.services.prompt_compiler import render_tail_reminder
     from app.services.conversations import conversation_service

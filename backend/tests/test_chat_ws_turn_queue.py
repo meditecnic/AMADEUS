@@ -98,7 +98,7 @@ def chat(app_client, monkeypatch):
     title = Mock()
     extraction = AsyncMock()
     patch_pipeline(monkeypatch, "deepseek_service", provider)
-    monkeypatch.setattr(chat_ws, "compile_for_session", AsyncMock(return_value=""))
+    patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value=""))
     monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_async", voice)
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", title)
     monkeypatch.setattr(jobs, "enqueue_memory_job", extraction)
@@ -925,7 +925,7 @@ def test_completion_keeps_summary_invalidation_during_reply(chat, monkeypatch):
         summaries.append((view.memory_summary, view.content_epoch))
 
     compression = AsyncMock(side_effect=record_compression)
-    monkeypatch.setattr(chat_ws, "schedule_history_compression", compression)
+    patch_pipeline(monkeypatch, "schedule_history_compression", compression)
     with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
         ws = auth(socket, cid)
         view = chat_ws.sessions[owner]

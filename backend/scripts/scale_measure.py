@@ -79,7 +79,7 @@ def sample(root, launched):
     from websockets.sync.client import connect
     from app import db
     from app.main import app, sidecar_supervisor
-    from app.routers import chat_ws
+    from app.services.turn_pipeline import processor
     from app.services import backups, data_export, data_location, data_startup
     from app.services.credentials import credential_store
     from app.services.deepseek import build_stream_messages
@@ -104,7 +104,7 @@ def sample(root, launched):
     sidecar_supervisor.close = AsyncMock()
     jobs.default_memory_completion = AsyncMock(return_value={"observations": [], "operations": []})
     captures, compile_times, server_loops = [], [], []
-    original_compile = chat_ws.compile_for_session
+    original_compile = processor.compile_for_session
 
     async def compiled(*args, **kwargs):
         server_loops.append(asyncio.get_running_loop())
@@ -113,7 +113,7 @@ def sample(root, launched):
         compile_times.append(time.perf_counter() - began)
         return result
 
-    chat_ws.compile_for_session = compiled
+    processor.compile_for_session = compiled
 
     async def stream(active_history=None, memory_summary=None, system_prompt=None, **kwargs):
         # Preserve real request message construction; replace only model I/O.

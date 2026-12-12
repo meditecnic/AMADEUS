@@ -11,7 +11,8 @@ from unittest.mock import AsyncMock
 from app import models
 from app import db as db_module
 from app.db import init_db, reset_initialization_cache
-from app.routers.chat_ws import SessionState, repair_turn_translation
+from app.routers.chat_ws import SessionState
+from app.services.turn_pipeline.translation import repair_turn_translation
 from app.services.conversations import ConversationNotFound, conversation_service
 from app.services.credentials import InMemoryCredentialStore
 from app.services.provider_registry import (

@@ -15,12 +15,9 @@ from app.db import init_db, reset_initialization_cache
 from app.domain import subtitle_glossary_rewrite as rewrite_mod
 from app.domain.segments import Segment, SegmentPipeline, TurnIdentity
 from app.domain.subtitle_glossary_rewrite import apply_subtitle_glossary_rewrites
-from app.routers.chat_ws import (
-    SessionState,
-    repair_turn_translation,
-    sessions,
-    translate_with_provider,
-)
+from app.routers.chat_ws import SessionState, sessions
+from app.services.turn_pipeline.translation import repair_turn_translation
+from app.services.turn_pipeline.translation import translate_with_provider
 from app.services.conversations import conversation_service
 from app.services.provider_registry import (
     ProviderCapabilities,

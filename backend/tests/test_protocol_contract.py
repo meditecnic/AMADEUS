@@ -699,7 +699,7 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
             super().__init__(*args, **kwargs)
 
     stub_ds_hb = _StubDeepSeek(gate_first_turn=True)
-    monkeypatch.setattr(chat_ws, "SegmentPipeline", _FastHeartbeatPipeline)
+    patch_pipeline(monkeypatch, "SegmentPipeline", _FastHeartbeatPipeline)
     patch_pipeline(monkeypatch, "deepseek_service", stub_ds_hb)
     patch_pipeline(monkeypatch, "tts_manager", _StubTTSManager())
 
@@ -727,7 +727,7 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
     finally:
         stub_ds_hb.release.set()
 
-    monkeypatch.setattr(chat_ws, "SegmentPipeline", SegmentPipeline)
+    patch_pipeline(monkeypatch, "SegmentPipeline", SegmentPipeline)
 
     # --- 3D. Live memory.recorded (via real memory_v11 background worker) + memory.referenced (turn 2) ---
     async def _stub_memory_complete_json(**kwargs):
@@ -1020,7 +1020,7 @@ def test_ws_voice_all_contract_server_frames_emitted_and_validated(contract_clie
             kwargs["heartbeat_interval"] = 0.05
             super().__init__(*args, **kwargs)
 
-    monkeypatch.setattr(chat_ws, "SegmentPipeline", _FastVoiceHeartbeatPipeline)
+    patch_pipeline(monkeypatch, "SegmentPipeline", _FastVoiceHeartbeatPipeline)
 
     # First authenticate v2 on /ws/chat with shared_sid, then open /ws/voice on the same session_id.
     with client.websocket_connect(f"/ws/chat?session_id={shared_sid}", headers=ORIGIN) as chat_socket:
@@ -1068,7 +1068,7 @@ def test_ws_voice_all_contract_server_frames_emitted_and_validated(contract_clie
                 stub_shared_1.release.set()
 
             # Shared utterance 2: TTS fails + first translation fails -> segment.audio_error + turn.translation_repaired.
-            monkeypatch.setattr(chat_ws, "SegmentPipeline", SegmentPipeline)
+            patch_pipeline(monkeypatch, "SegmentPipeline", SegmentPipeline)
             patch_pipeline(monkeypatch, "deepseek_service", _StubDeepSeek(fail_first_translation=True))
             patch_pipeline(monkeypatch, "tts_manager", _StubTTSManager(fail_code=AudioErrorCode.SERVICE_UNAVAILABLE))
             _ws_send(voice_socket, "/ws/voice", {"type": "voice.start", "sample_rate": 16000, "channels": 1})

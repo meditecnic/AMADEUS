@@ -7,8 +7,10 @@ from uuid import uuid4
 import pytest
 
 from pipeline_patch import patch_pipeline
+from app.security.guard import contains_leak
 from app.routers import chat_ws
-from app.routers.chat_ws import SessionState, get_clean_text_stream, sessions
+from app.routers.chat_ws import SessionState, sessions
+from app.services.turn_pipeline.generation import get_clean_text_stream
 
 PREFIX = "そうね。"
 FOREIGN = "今天心情很好。"
@@ -108,7 +110,7 @@ async def test_second_foreign_span_renders_original_tail_once(monkeypatch):
 async def test_unsafe_tail_after_foreign_uses_terminal_rule_without_renderer(monkeypatch, unsafe):
     provider = DraftProvider(PREFIX + FOREIGN + SUFFIX + unsafe)
     patch_pipeline(monkeypatch, "deepseek_service", provider)
-    original_leak = chat_ws.contains_leak
+    original_leak = contains_leak
     patch_pipeline(monkeypatch, "contains_leak", lambda text: "秘密の漏洩" in text or original_leak(text))
     published = []
     text, *_ = await get_clean_text_stream(
@@ -166,14 +168,14 @@ def test_v2_foreign_span_ready_return_and_history_agree(app_client, monkeypatch)
     provider = DraftProvider(PREFIX + FOREIGN + SUFFIX)
     patch_pipeline(monkeypatch, "deepseek_service", provider)
     returned = []
-    original = chat_ws.get_clean_text_stream
+    original = get_clean_text_stream
 
     async def record_return(*args, **kwargs):
         result = await original(*args, **kwargs)
         returned.append(result[0])
         return result
 
-    monkeypatch.setattr(chat_ws, "get_clean_text_stream", record_return)
+    patch_pipeline(monkeypatch, "get_clean_text_stream", record_return)
     session_id = f"span-ws-{uuid4()}"
     with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
         _auth(ws)
@@ -193,7 +195,7 @@ def test_tts_rejection_is_visible_silent_and_does_not_block_next_segment(app_cli
     draft = PREFIX + rejected + ("" if finish_only else following)
     provider = DraftProvider(draft)
     patch_pipeline(monkeypatch, "deepseek_service", provider)
-    monkeypatch.setattr(chat_ws, "should_hard_reject_tts_source", lambda text: text == rejected)
+    patch_pipeline(monkeypatch, "should_hard_reject_tts_source", lambda text: text == rejected)
     synthesize = AsyncMock(return_value=b"fake-audio")
     monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_async", synthesize)
     session_id = f"tts-local-{uuid4()}"

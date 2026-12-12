@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app.services.model_catalog import (
     ModelCatalog,
     ModelUnavailableError,
@@ -497,7 +498,7 @@ def test_websocket_blocks_model_that_disappeared_before_any_provider_call(
     async def must_not_generate(*args, **kwargs):
         raise AssertionError("provider generation must not run")
 
-    monkeypatch.setattr(chat_ws, "get_clean_text_stream", must_not_generate)
+    patch_pipeline(monkeypatch, "get_clean_text_stream", must_not_generate)
     try:
         with app_client.websocket_connect(
             f"/ws/chat?session_id={session_id}&worldline=steins_gate"
