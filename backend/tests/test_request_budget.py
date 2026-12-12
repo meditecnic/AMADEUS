@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 
 from app.db import init_db, reset_initialization_cache
+from app import config
 from app.routers import chat_ws
 from app.services.llm_interface import TAIL_REMINDER_HEADER, build_stream_messages, is_web_evidence
 from app.services.memory_v11.recall import RecallGroup, RecallResult, serialize_ranked_result
@@ -138,7 +139,7 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
     if kind in {"web_second", "recall", "refresh"}:
         monkeypatch.setattr(type(chat_ws.model_catalog), "uses_native_reasoning", staticmethod(lambda *_args: False))
     monkeypatch.setattr(chat_ws, "execute_tool_call", AsyncMock(return_value=WEB[0][1]))
-    monkeypatch.setattr(chat_ws.config, "HISTORY_COMPRESS_THRESHOLD", 1000)
+    monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 1000)
     monkeypatch.setattr("app.services.memory_v11.jobs.enqueue_memory_job", AsyncMock())
     recalled = memory()
     if kind == "refresh":

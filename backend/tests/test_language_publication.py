@@ -17,10 +17,10 @@ from app.domain.segments import (
 )
 from app.routers.chat_ws import (
     SessionState,
-    compress_and_update_history,
     get_clean_text_stream,
     sessions,
 )
+from app.services.turn_pipeline.history_compression import compress_and_update_history
 from app.services.provider_registry import (
     ProviderCapabilities,
     ProviderSnapshot,
