@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import socket
 import sys
 
 import httpx
@@ -71,6 +72,12 @@ def replay(scenario, argv):
             return httpx.Response(503, headers={"Retry-After": "0"})
         if scenario == "retry-503-exhausted" and attempts <= 4:
             return httpx.Response(503, headers={"Retry-After": "0"})
+        if scenario == "guard-blocked":
+            try:
+                socket.getaddrinfo("guard-probe.invalid", 443)
+            except PermissionError as exc:
+                raise httpx.ConnectError("blocked") from exc
+            raise AssertionError("network guard did not block")
         if scenario == "retry-connect-then-ok" and attempts <= 2:
             raise httpx.ConnectError("connection refused")
         if scenario == "no-retry-midstream" and attempts == 1:
@@ -92,9 +99,12 @@ def replay(scenario, argv):
                 "data:[DONE]",
             ]
             return httpx.Response(200, text="\n".join(lines) + "\n")
-        if scenario == "sse-error":
+        if scenario == "choice-not-dict":
+            return httpx.Response(200, text='data: {"choices":["そうね。"]}\ndata: {"usage":' + json.dumps(usage) + "}\ndata: [DONE]\n")
+        if scenario in {"sse-error", "sse-error-secret-code"}:
+            code = TOKEN if scenario == "sse-error-secret-code" else "upstream_error"
             lines = [
-                'data: {"error":{"code":"upstream_error","message":"' + TOKEN + '"}}',
+                'data: {"error":{"code":"' + code + '","message":"' + TOKEN + '"}}',
                 "data: [DONE]",
             ]
             return httpx.Response(200, text="\n".join(lines) + "\n")
