@@ -118,6 +118,34 @@ def test_a_rename_cut_short_after_the_row_was_saved_is_finished_at_the_next_star
         assert not list((tmp_path / "attachments/sg").glob("*.part"))
 
 
+def test_erasing_a_message_whose_rename_was_cut_short_removes_the_unrenamed_file(tmp_path, monkeypatch):
+    owner, marker = "attach-erase-part", _marker()
+    with _running_app(tmp_path, monkeypatch) as client:
+        conversation = _create_conversation(client, owner, "title")
+        message = _save(owner, conversation, "sent")
+        with monkeypatch.context() as crash:
+            crash.setattr(attachments.os, "replace", lambda *_: None)
+            _attach(owner, conversation, marker, message)
+        assert len(_files_holding(tmp_path, marker)) == 2
+
+        unlink = Path.unlink
+
+        def held_part(path, *args, **kwargs):
+            if path.name.endswith(".part"):
+                raise PermissionError("held open by another program")
+            return unlink(path, *args, **kwargs)
+
+        with monkeypatch.context() as held:
+            held.setattr(Path, "unlink", held_part)
+            response = _erase(client, "delete", owner, conversation, message)
+        assert response.status_code in (200, 204), response.text
+        assert len(_tombstones(tmp_path)) == 2
+
+    with _running_app(tmp_path, monkeypatch):
+        assert _files_holding(tmp_path, marker) == []
+        assert _tombstones(tmp_path) == []
+
+
 def test_rolling_a_restore_back_finds_the_attachments_sent_after_that_backup(tmp_path, monkeypatch):
     owner, marker = "attach-rollback", _marker()
     with _running_app(tmp_path, monkeypatch) as client:
@@ -228,6 +256,7 @@ def test_a_v17_install_upgrades_every_store_once_and_keeps_its_data(tmp_path, mo
             pool = client.get("/api/search/settings").json()["providers"]
             assert pool["tavily"]["search"]["used_local"] == pool["tavily"]["fetch"]["used_local"] == 5
             assert pool["firecrawl"]["search"]["used_local"] == 10
+            assert all("迁移预留" in pool[provider]["hint"] for provider in ("tavily", "firecrawl"))
 
     assert [b["reason"] for b in backups.list_backups()] == ["pre-upgrade"]
     with closing(sqlite3.connect(tmp_path / "control.sqlite3")) as conn:
@@ -269,6 +298,29 @@ def test_an_interrupted_upgrade_keeps_and_reuses_its_first_backup(tmp_path, monk
         assert [b["id"] for b in backups.list_backups() if b["reason"] == "pre-upgrade"] == [first["id"]]
         cleared = client.post("/api/data/backups/clear-automatic").json()
         assert first["id"] not in [kept["id"] for kept in cleared["kept"]]
+
+
+def test_the_backup_an_unfinished_upgrade_needs_cannot_be_deleted_one_by_one(tmp_path, monkeypatch):
+    with _running_app(tmp_path, monkeypatch):
+        pass
+    _as_v17(tmp_path)
+    migrate = db._initialize_sync
+
+    def beta_fails(path, schema, kind, worldline="steins_gate"):
+        if worldline == "beta":
+            raise RuntimeError("beta store would not upgrade")
+        return migrate(path, schema, kind, worldline)
+
+    monkeypatch.setattr(db, "_initialize_sync", beta_fails)
+    with _running_app(tmp_path, monkeypatch) as client:
+        first, = [b for b in client.get("/api/data/backups").json() if b["reason"] == "pre-upgrade"]
+        kept = client.post("/api/data/backups/clear-automatic").json()["kept"]
+        assert {"id": first["id"], "reason": "pending_upgrade"} in kept
+        response = client.delete(f"/api/data/backups/{first['id']}")
+        assert response.status_code == 409
+        validate_http_response("DELETE", "/api/data/backups/{backup_id}", 409, response.json(),
+                               content_type=response.headers["content-type"])
+        assert first["id"] in [b["id"] for b in client.get("/api/data/backups").json()]
 
 
 def test_clearing_automatic_backups_reports_what_it_could_not_remove(tmp_path, monkeypatch):
@@ -318,22 +370,22 @@ def test_tavily_and_firecrawl_spend_one_allowance_on_search_and_fetch(ledger, mo
 
 def test_a_spent_answer_stops_both_uses_of_a_shared_allowance_only(ledger):
     for provider in ("tavily", "firecrawl"):
-        asyncio.run(ledger._mark_exhausted(provider))
+        asyncio.run(ledger._mark_exhausted(provider, ledger.configured_key(provider), datetime.now(timezone.utc)))
         assert asyncio.run(ledger._consume_search_credit(provider)) == (False, f"{provider}_exhausted")
         assert asyncio.run(ledger._consume_search_credit(provider, "fetch")) == (False, f"{provider}_exhausted")
         state = asyncio.run(ledger.snapshot())["providers"][provider]
         assert state["search"]["exhausted_until"] == state["fetch"]["exhausted_until"] == state["search"]["resets_at"]
 
-    asyncio.run(ledger._mark_exhausted("tinyfish"))
+    asyncio.run(ledger._mark_exhausted("tinyfish", "", datetime.now(timezone.utc)))
     assert asyncio.run(ledger._consume_search_credit("tinyfish")) == (False, "tinyfish_exhausted")
     assert asyncio.run(ledger._consume_search_credit("tinyfish", "fetch")) == (True, None)
 
 
-def _search_via(monkeypatch, statuses: dict[str, list[int]]) -> list[tuple[str, str]]:
+def _search_via(monkeypatch, statuses: dict[str, list[int]], handler=None) -> list[tuple[str, str]]:
     """Answer each service with the next status in its list; record which key reached it."""
     reached: list[tuple[str, str]] = []
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def answer(request: httpx.Request) -> httpx.Response:
         host = request.url.host
         reached.append((host, request.headers["Authorization"].removeprefix("Bearer ")))
         status = statuses[host].pop(0) if statuses[host] else 200
@@ -342,7 +394,8 @@ def _search_via(monkeypatch, statuses: dict[str, list[int]]) -> list[tuple[str, 
         return httpx.Response(status, json={"data": {"web": [{"title": "t", "url": "https://example.org", "description": "d"}]}})
 
     original = httpx.AsyncClient
-    monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **k: original(*a, **{**k, "transport": httpx.MockTransport(handler)}))
+    transport = httpx.MockTransport(handler or answer)
+    monkeypatch.setattr(httpx, "AsyncClient", lambda *a, **k: original(*a, **{**k, "transport": transport}))
     monkeypatch.setattr(search_service, "minute_limit", 100)
     for name in ("TAVILY_API_KEY", "FIRECRAWL_API_KEY"):
         monkeypatch.delenv(name, raising=False)
@@ -414,3 +467,121 @@ def test_free_pool_usage_is_counted_but_never_priced(tmp_path, monkeypatch):
             "free_pool", 2, None, 0)
         assert paid["billing_tier"] == "paid" and paid["estimated_cost"] > 0
         assert usage["totals_by_currency"] == {paid["pricing"]["currency"]: paid["estimated_cost"]}
+
+
+def test_restoring_a_backup_without_the_control_store_keeps_this_period_spent(tmp_path, monkeypatch):
+    _search_via(monkeypatch, {"api.tavily.com": []})
+    control = tmp_path / "control.sqlite3"
+    with _running_app(tmp_path, monkeypatch) as client:
+        client.put("/api/search/credential", json={"provider": "tavily", "api_key": "tvly-key"})
+        assert _run_search("before the snapshot").source == "tavily"
+    aside = tmp_path / "control.aside"
+    control.rename(aside)
+    partial = backups.create_backup("manual")
+    assert "control.sqlite3" not in {item["path"] for item in partial["files"]}
+    aside.rename(control)
+
+    with _running_app(tmp_path, monkeypatch) as client:
+        assert _run_search("after the snapshot").source == "tavily"
+        assert client.post(f"/api/data/backups/{partial['id']}/restore").status_code == 200
+
+    with _running_app(tmp_path, monkeypatch) as client:
+        assert client.get("/api/search/settings").json()["providers"]["tavily"]["search"]["used_local"] == 2
+
+
+def test_a_late_refusal_stops_only_the_key_that_sent_it(tmp_path, monkeypatch):
+    reached: list[str] = []
+    with _running_app(tmp_path, monkeypatch) as client:
+        def handler(request: httpx.Request) -> httpx.Response:
+            key = request.headers["Authorization"].removeprefix("Bearer ")
+            reached.append(key)
+            if key == "tvly-old-account":
+                client.put("/api/search/credential", json={"provider": "tavily", "api_key": "tvly-new-account"})
+                return httpx.Response(432, json={})
+            return httpx.Response(200, json={"answer": "found it"})
+
+        _search_via(monkeypatch, {}, handler)
+        client.put("/api/search/credential", json={"provider": "tavily", "api_key": "tvly-old-account"})
+        assert _run_search("sent with the old key").source == "none"
+        assert client.get("/api/search/settings").json()["providers"]["tavily"]["search"]["exhausted_until"] is None
+        assert _run_search("asked with the new key").source == "tavily"
+        assert reached == ["tvly-old-account", "tvly-new-account"]
+
+
+def test_two_spent_keys_both_stay_passed_over(tmp_path, monkeypatch):
+    reached = _search_via(monkeypatch, {"api.tavily.com": [402, 402]})
+    with _running_app(tmp_path, monkeypatch) as client:
+        for key in ("tvly-first", "tvly-second"):
+            client.put("/api/search/credential", json={"provider": "tavily", "api_key": key})
+            assert _run_search(f"spent {key}").source == "none"
+        for key in ("tvly-first", "tvly-second"):
+            client.put("/api/search/credential", json={"provider": "tavily", "api_key": key})
+            assert _run_search(f"again with {key}").source == "none"
+        assert [key for _, key in reached] == ["tvly-first", "tvly-second"]
+
+
+def test_restoring_a_backup_keeps_every_key_spent_since(tmp_path, monkeypatch):
+    reached = _search_via(monkeypatch, {"api.tavily.com": [402, 402]})
+    with _running_app(tmp_path, monkeypatch) as client:
+        client.put("/api/search/credential", json={"provider": "tavily", "api_key": "tvly-first"})
+        assert _run_search("spent the first key").source == "none"
+        before = backups.create_backup("weekly")["id"]
+        client.put("/api/search/credential", json={"provider": "tavily", "api_key": "tvly-second"})
+        assert _run_search("spent the second key").source == "none"
+        assert client.post(f"/api/data/backups/{before}/restore").status_code == 200
+
+    with _running_app(tmp_path, monkeypatch):
+        assert _run_search("after the restore").source == "none"
+        assert [key for _, key in reached] == ["tvly-first", "tvly-second"]
+
+
+def test_clearing_automatic_backups_keeps_a_damaged_store_kept_for_rescue(tmp_path, monkeypatch):
+    with _running_app(tmp_path, monkeypatch):
+        good = backups.create_backup("weekly")["id"]
+    damaged = tmp_path / "worldlines/sg/history.sqlite3"
+    damaged.write_bytes(b"damaged beyond reading")
+    for suffix in ("-wal", "-shm"):
+        Path(str(damaged) + suffix).unlink(missing_ok=True)
+    backups.schedule_restore(good)
+
+    with _running_app(tmp_path, monkeypatch) as client:
+        rescue, = tmp_path.glob("backups/*-pre-restore/originals/worldlines/sg/history.sqlite3")
+        response = client.post("/api/data/backups/clear-automatic")
+        validate_http_response("POST", "/api/data/backups/clear-automatic", 200, response.json(),
+                               content_type=response.headers["content-type"])
+        assert rescue.read_bytes() == b"damaged beyond reading"
+        assert {"id": rescue.parents[3].name, "reason": "rescue"} in response.json()["kept"]
+
+
+def test_a_refusal_that_arrives_after_the_month_turned_stops_only_the_month_it_was_sent_in(tmp_path, monkeypatch):
+    from app.services import search
+
+    class Clock(datetime):
+        moment = datetime(2027, 1, 31, 23, 59, 59, tzinfo=timezone.utc)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.moment
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        Clock.moment = datetime(2027, 2, 1, 0, 0, 1, tzinfo=timezone.utc)
+        return httpx.Response(432, json={})
+
+    _search_via(monkeypatch, {}, handler)
+    monkeypatch.setattr(search, "datetime", Clock)
+    with _running_app(tmp_path, monkeypatch) as client:
+        client.put("/api/search/credential", json={"provider": "tavily", "api_key": "tvly-key"})
+        assert _run_search("asked on the last second of January").source == "none"
+        february = client.get("/api/search/settings").json()["providers"]["tavily"]["search"]
+        assert february["exhausted_until"] is None
+
+
+def test_a_search_that_never_reached_the_service_spends_nothing(tmp_path, monkeypatch):
+    def offline(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("network is unreachable", request=request)
+
+    _search_via(monkeypatch, {}, offline)
+    with _running_app(tmp_path, monkeypatch) as client:
+        client.put("/api/search/credential", json={"provider": "firecrawl", "api_key": "fc-key"})
+        assert _run_search("asked while offline").source == "none"
+        assert client.get("/api/search/settings").json()["providers"]["firecrawl"]["search"]["used_local"] == 0

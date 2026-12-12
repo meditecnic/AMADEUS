@@ -166,10 +166,14 @@ async def discard(worldline: str, session_id: str, conversation_id: str, attachm
 
 
 def _unlink(relative: str) -> bool:
+    """Remove a file under either of its names; False keeps the tombstone for the next sweep."""
     try:
-        _absolute(relative).unlink(missing_ok=True)
+        path = _absolute(relative)
     except ValueError:
         return True
+    try:
+        _part(path).unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
     except OSError:
         return False
     return True

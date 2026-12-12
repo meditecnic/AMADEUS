@@ -64,6 +64,7 @@ const ERRORS: Record<string, string> = {
   backup_failed: '备份没有完成。',
   backup_stopped: '备份被中断了。',
   restore_pending: '有一次恢复还没做完。先关掉 AMADEUS 再打开。',
+  upgrade_pending: '升级还没做完，这份升级前备份要留着。',
   backup_not_found: '这份备份已经不在了。',
   invalid_backup: '这份备份不完整，不能用来恢复。',
   data_io_failed: '读写数据目录失败。',

@@ -146,7 +146,7 @@ def list_backups() -> list[dict]:
 
 
 def _protected() -> dict[str, str]:
-    """Backups a pending restore, its rollback or an unfinished upgrade still needs, with why."""
+    """Backups a pending restore, its rollback, an unfinished upgrade or a manual rescue still needs, with why."""
     protected: dict[str, str] = {}
     request_path = _root() / "restore-request.json"
     if request_path.exists():
@@ -157,6 +157,8 @@ def _protected() -> dict[str, str]:
     upgrade = _upgrade_backup_id()
     if upgrade:
         protected.setdefault(upgrade, "pending_upgrade")
+    for originals in _local(_root(), "backups").glob("*/originals"):
+        protected.setdefault(originals.parent.name, "rescue")
     return protected
 
 
@@ -300,11 +302,11 @@ def cancel_restore() -> dict:
 def delete_backup(backup_id: str) -> dict:
     with _lock:
         directory = _directory(backup_id)
-        request = _root() / "restore-request.json"
-        if request.exists():
-            pending = json.loads(request.read_text(encoding="utf-8"))
-            if backup_id in {pending["id"], pending.get("rollback_id")}:
-                raise BackupError("restore_pending", "This backup is scheduled for restore or rollback", 409)
+        reason = _protected().get(backup_id)
+        if reason == "pending_restore":
+            raise BackupError("restore_pending", "This backup is scheduled for restore or rollback", 409)
+        if reason == "pending_upgrade":
+            raise BackupError("upgrade_pending", "An unfinished upgrade still needs this backup", 409)
         if not directory.is_dir():
             raise BackupError("backup_not_found", "Backup does not exist", 404)
         shutil.rmtree(directory)
@@ -312,7 +314,7 @@ def delete_backup(backup_id: str) -> dict:
 
 
 def clear_automatic_backups() -> dict:
-    """Delete every automatic backup except one a restore or rollback still needs; manual ones stay."""
+    """Delete every automatic backup except one still needed (see `_protected`); manual ones stay."""
     with _lock:
         protected = _protected()
         base = _root() / "backups"
@@ -431,21 +433,24 @@ def _search_ledger(control: Path) -> list[tuple]:
 
 def _keep_search_ledger(control: Path, spent: list[tuple]) -> None:
     """A restore never gives back search allowance the services have already counted."""
-    if not spent or not control.exists():
+    if not spent:
         return
+    if not control.exists():
+        db._initialize_sync(str(control), db.CONTROL_SCHEMA, "control")
     with closing(sqlite3.connect(control)) as connection:
         connection.execute(db.CONTROL_SEARCH_LEDGER)
-        connection.executemany(
-            """INSERT INTO search_ledger(provider_id,capability,period_key,units,calls,exhausted_until,exhausted_key)
-               VALUES(?,?,?,?,?,?,?)
-               ON CONFLICT(provider_id,capability,period_key) DO UPDATE SET
-                 units=MAX(units,excluded.units), calls=MAX(calls,excluded.calls),
-                 exhausted_key=CASE WHEN COALESCE(excluded.exhausted_until,'') > COALESCE(exhausted_until,'')
-                                    THEN excluded.exhausted_key ELSE exhausted_key END,
-                 exhausted_until=MAX(COALESCE(exhausted_until,''),COALESCE(excluded.exhausted_until,''))""",
-            spent,
-        )
-        connection.execute("UPDATE search_ledger SET exhausted_until=NULL WHERE exhausted_until=''")
+        for provider, capability, period, units, calls, until, keys in spent:
+            row = connection.execute(
+                "SELECT units,calls,exhausted_until,exhausted_key FROM search_ledger "
+                "WHERE provider_id=? AND capability=? AND period_key=?", (provider, capability, period),
+            ).fetchone() or (0, 0, None, None)
+            merged = ",".join(dict.fromkeys(tag for tag in f"{row[3] or ''},{keys or ''}".split(",") if tag))
+            connection.execute(
+                "INSERT OR REPLACE INTO search_ledger(provider_id,capability,period_key,units,calls,exhausted_until,exhausted_key) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (provider, capability, period, max(units, row[0]), max(calls, row[1]),
+                 max(filter(None, (until, row[2])), default=None), merged or None),
+            )
         connection.commit()
 
 

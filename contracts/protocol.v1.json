@@ -2109,7 +2109,7 @@
           }
         },
         "error_statuses": [400, 404, 409, 500],
-        "error_codes": ["invalid_backup_id", "backup_not_found", "restore_pending"]
+        "error_codes": ["invalid_backup_id", "backup_not_found", "restore_pending", "upgrade_pending"]
       },
       "DELETE /api/data/restore": {
         "method": "DELETE",
@@ -3810,7 +3810,7 @@
                     "required": ["id", "reason"],
                     "properties": {
                       "id": { "type": "string", "minLength": 1 },
-                      "reason": { "type": "string", "enum": ["pending_restore", "pending_upgrade", "manual"] }
+                      "reason": { "type": "string", "enum": ["pending_restore", "pending_upgrade", "rescue", "manual"] }
                     },
                     "additionalProperties": false
                   }
