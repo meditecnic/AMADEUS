@@ -108,6 +108,7 @@ def _is_publishable_japanese(text: str) -> bool:
 
 
 _LEAK_FALLBACK = "……今のはなし。もう一度言ってちょうだい。"
+_NOT_SPOKEN_ERRORS = frozenset({AudioErrorCode.INVALID_LANGUAGE, AudioErrorCode.DISPLAY_ONLY})
 
 
 class SessionState:
@@ -2006,14 +2007,14 @@ async def processor_loop(
                             }:
                                 continue
                             if (
-                                prepared.error is AudioErrorCode.INVALID_LANGUAGE
+                                prepared.error in _NOT_SPOKEN_ERRORS
                                 and is_neutral_data_fragment(segment.text)
                             ):
                                 # Defer label; merge into next speakable unit.
                                 pending_neutral_tts.append(segment.text)
                                 continue
                             if (
-                                prepared.error is AudioErrorCode.INVALID_LANGUAGE
+                                prepared.error in _NOT_SPOKEN_ERRORS
                                 and not _is_publishable_japanese(segment.text)
                             ):
                                 continue
@@ -2305,13 +2306,13 @@ async def processor_loop(
                         }:
                             continue
                         if (
-                            prepared.error is AudioErrorCode.INVALID_LANGUAGE
+                            prepared.error in _NOT_SPOKEN_ERRORS
                             and is_neutral_data_fragment(segment.text)
                         ):
                             pending_neutral_tts.append(segment.text)
                             continue
                         if (
-                            prepared.error is AudioErrorCode.INVALID_LANGUAGE
+                            prepared.error in _NOT_SPOKEN_ERRORS
                             and not _is_publishable_japanese(segment.text)
                         ):
                             continue
