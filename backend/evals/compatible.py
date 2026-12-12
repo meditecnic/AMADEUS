@@ -118,7 +118,7 @@ def payload_for(profile, messages, limit, thinking, json_output, temperature):
                "messages": [{k: m[k] for k in ("role", "content")} for m in messages],
                "max_tokens": limit, "temperature": temperature if temperature is not None else .1 if json_output else .75,
                "stream": True, "stream_options": {"include_usage": True}}
-    if profile.effort and thinking != "default":
+    if thinking == "disabled" or (profile.effort and thinking != "default"):
         effort = "minimal" if thinking == "disabled" else thinking
         if effort not in {"minimal", "low", "medium", "high", "max"}:
             raise StopRun("unsupported reasoning effort")

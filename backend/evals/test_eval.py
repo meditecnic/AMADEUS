@@ -922,6 +922,28 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(valid.tool_calls), 1)
             self.assertEqual(unexpected.issue, "incomplete")
 
+    async def test_deepseek_request_disables_thinking_when_asked(self):
+        rate = {"input": 0.3, "output": 1.2, "cached_input": 0}
+        price = {**rate, "currency": "USD", "schedule": {"peak": rate, "off_peak": rate}}
+        http_client = httpx.Client
+        bodies = []
+
+        def handler(request):
+            bodies.append(json.loads(request.content))
+            return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"{}"},"finish_reason":"stop"}]}\n'
+                                            'data: {"usage":{"prompt_tokens":4,"completion_tokens":1}}\n'
+                                            "data: [DONE]\n")
+
+        with tempfile.TemporaryDirectory() as directory:
+            client = DeepSeek("fixture-token", NetworkGuard(), price, Decimal(1), True,
+                              Path(directory) / "usage.jsonl", "baseline")
+            with patch("transport.httpx.Client", side_effect=lambda **kw:
+                       http_client(transport=httpx.MockTransport(handler), **kw)):
+                await client.complete([{"role": "user", "content": "x"}], 64, str.lstrip,
+                                      thinking="disabled", json_output=True)
+        self.assertEqual(bodies[0]["thinking"], {"type": "disabled"})
+        self.assertNotIn("reasoning_effort", bodies[0])
+
     def test_security_baseline_rejects_peak_and_allow_peak_before_loading_inputs(self):
         peak = datetime(2026, 12, 7, 1, tzinfo=timezone.utc)
         off_peak = datetime(2026, 12, 7, 4, tzinfo=timezone.utc)
@@ -1385,7 +1407,7 @@ class CompatiblePanel(unittest.TestCase):
         (self.ops / "dispatch" / "530-eval-openai-compatible-astra.md").touch()
         self.root = self.ops / "_local-artifacts" / "530-eval" / "api.meta.ai"
 
-    def invoke(self, scenario, name="trial", *, cap="2", generic=False, provider=None, suite_args=("--suite", "dual", "--cases", "D02"), extra_args=()):
+    def invoke(self, scenario, name="trial", *, cap="2", generic=False, provider=None, suite_args=("--suite", "dual", "--cases", "D02"), extra_args=(), env=None):
         mode_provider = provider or ("compatible" if generic else "meta")
         host = (
             "ordinary.example" if mode_provider == "compatible"
@@ -1406,7 +1428,7 @@ class CompatiblePanel(unittest.TestCase):
              *provider_args, "--mode", "live", *suite_args, "--cap-cny", cap,
              "--ops-root", str(self.ops), "--output", str(out), *extra_args],
             capture_output=True, text=True, encoding="utf-8", timeout=90,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", **(env or {})},
         )
         return result, out
 
@@ -1473,6 +1495,37 @@ class CompatiblePanel(unittest.TestCase):
                 limited, _ = self.invoke("must-not-send", scenario + "-retry", cap=str(reserve))
                 self.assertEqual(limited.returncode, 2, limited.stderr)
                 self.assertIn("累计预算已用尽", limited.stderr)
+
+    def sent_bodies(self, scenario, provider, suite_args=("--suite", "dual", "--cases", "D02")):
+        log = self.temp / f"{provider}-{scenario}-bodies.jsonl"
+        extra = ("--subscription-quota",) if provider == "commandcode" else ()
+        result, out = self.invoke(scenario, f"{provider}-{scenario}", cap="2", provider=provider,
+                                  suite_args=suite_args, extra_args=extra, env={"COMPATIBLE_BODY_LOG": str(log)})
+        if out.exists():
+            (out / "billing.json").write_text('{"currency":"CNY","actual_charge_cny":"0"}', encoding="utf-8")
+        bodies = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+        return result, out, bodies
+
+    def test_cli_sends_disabled_thinking_on_every_provider(self):
+        for provider in ("meta", "commandcode", "compatible"):
+            for scenario, suite_args in (("dirty-speech", ("--suite", "dual", "--cases", "D02")),
+                                         ("ok", ("--suite", "baseline"))):
+                with self.subTest(provider=provider, scenario=scenario):
+                    result, out, bodies = self.sent_bodies(scenario, provider, suite_args)
+                    disabled = [b for b in bodies if b.get("response_format") == {"type": "json_object"}]
+                    self.assertTrue(disabled)
+                    self.assertEqual({b.get("reasoning_effort") for b in disabled}, {"minimal"})
+                    self.assertIn(result.returncode, (0, 1), result.stderr)
+                    self.assertIsNone(read(out / "summary.json")["stop_reason"])
+
+    def test_cli_stops_when_provider_rejects_disabled_thinking(self):
+        for provider in ("commandcode", "compatible"):
+            with self.subTest(provider=provider):
+                result, out, bodies = self.sent_bodies("reject-effort", provider)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("HTTP 400", read(out / "summary.json")["stop_reason"])
+                self.assertEqual(bodies[-1].get("reasoning_effort"), "minimal")
+                self.assertEqual(sum("reasoning_effort" in b for b in bodies), 1)
 
     def test_cli_transport_errors_and_cross_run_billing(self):
         for scenario in ("missing", "redirect"):

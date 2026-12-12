@@ -26,6 +26,7 @@ def replay(scenario, argv):
         else ("https://api.commandcode.ai/provider/v1" if commandcode else "https://api.meta.ai/v1")
     )
     attempts = 0
+    body_log = os.environ.get("COMPATIBLE_BODY_LOG")
 
     def respond(request):
         nonlocal attempts
@@ -38,14 +39,22 @@ def replay(scenario, argv):
             assert "x-cmd-zdr" not in request.headers
         assert request.method == "POST"
         body = json.loads(request.content)
+        if body_log:
+            with open(body_log, "a", encoding="utf-8") as log:
+                log.write(json.dumps(body, ensure_ascii=False) + "\n")
         assert body["stream"] and body["stream_options"]["include_usage"]
         assert "thinking" not in body and "tools" not in body and "tool_choice" not in body and HIDDEN not in str(body)
-        if generic or (commandcode and "--send-effort" not in argv):
+        json_output = body.get("response_format") == {"type": "json_object"}
+        if json_output:
+            assert body.get("reasoning_effort") == "minimal"
+        elif generic or (commandcode and "--send-effort" not in argv):
             assert "reasoning_effort" not in body
         else:
-            assert body["reasoning_effort"] in {"minimal", "low", "high"}
+            assert body["reasoning_effort"] in {"low", "high"}
         if scenario == "must-not-send":
             raise AssertionError("unexpected request")
+        if scenario == "reject-effort" and "reasoning_effort" in body:
+            return httpx.Response(400, json={"error": {"code": "unsupported_parameter", "param": "reasoning_effort"}})
         if scenario == "redirect":
             return httpx.Response(302, headers={"location": "https://elsewhere.invalid"})
         if scenario == "zdr-422":
@@ -89,11 +98,7 @@ def replay(scenario, argv):
                 "data: [DONE]",
             ]
             return httpx.Response(200, text="\n".join(lines) + "\n")
-        reply_text = (
-            '{"observations": []}'
-            if body.get("response_format") == {"type": "json_object"}
-            else "そうね。"
-        )
+        reply_text = '{"observations": []}' if json_output else ("午班に行くわ。" if scenario in {"dirty-speech", "reject-effort"} else "そうね。")
         packets = [{"choices": [{"delta": {"reasoning_content": HIDDEN}}]},
                    {"choices": [{"delta": {"content": reply_text}, "finish_reason": "stop"}]}]
         if scenario != "missing":
