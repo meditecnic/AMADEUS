@@ -613,3 +613,19 @@ describe('ConnectionsPanel custom service onboarding', () => {
     }
   });
 });
+
+describe('ConnectionsPanel search service', () => {
+  it('offers only the services whose key can be entered here, even when the backend lists more', () => {
+    const providers = {
+      tinyfish: { id: 'tinyfish', label: 'TinyFish', configured: false },
+      exa: { id: 'exa', label: 'Exa', configured: false },
+      tavily: { id: 'tavily', label: 'Tavily', configured: false },
+      firecrawl: { id: 'firecrawl', label: 'Firecrawl', configured: true },
+      gemini_native: { id: 'gemini_native', label: 'Gemini', configured: false },
+    } as unknown as ConnectionsPanelProps['search']['providers'];
+    const props = makePanelProps();
+    render(<ConnectionsPanel {...props} search={{ ...props.search, providers }} />);
+    const choices = within(screen.getByRole('radiogroup', { name: '搜索服务' })).getAllByRole('radio');
+    expect(choices.map((choice) => choice.textContent?.replace(' ·', ''))).toEqual(['Tavily', 'Firecrawl']);
+  });
+});
