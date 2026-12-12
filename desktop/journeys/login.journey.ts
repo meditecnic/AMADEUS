@@ -85,6 +85,7 @@ test.describe('login', () => {
     test('the login button plays the entrance and hands focus to the composer; logging out returns to the sheet', async ({ page, app }) => {
       await app.open('login-success');
       await expect(page.getByRole('textbox', { name: 'USER ID' })).toHaveValue('Salieri');
+      await app.passcodeKnown();
       await page.getByRole('button', { name: '连接并进入' }).click();
       await expect(app.composer()).toBeFocused();
       await expect(app.composer()).toBeEnabled();
