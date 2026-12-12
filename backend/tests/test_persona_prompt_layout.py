@@ -258,7 +258,7 @@ def test_tail_clock_only_marks_meaningful_intervals(hour, gap, expected):
     [
         ("steins_gate", "okabe", "initial", "A1 B1 B2 C1 D2 F2"),
         ("beta", "okabe", "initial", "A1 B1 B2 C1 D2 F2 E1"),
-        ("steins_gate", "self", "initial", "D1 F1 G1 G2"),
+        ("steins_gate", "self", "initial", "D1 F1 G1 G2 G3"),
         ("beta", "self", "familiar", "A2 B2 C1 D1 E2 F2"),
     ],
 )
@@ -330,7 +330,7 @@ async def test_self_register_switches_at_six_turns_or_with_prior_history(isolate
             await models.save_message(
                 session.session_id, "assistant", "前の返事です。", worldline=worldline, conversation_id=prior["id"],
             )
-        assert (await compile_for_session(session, "こんにちは")).count("<example>") == 4
+        assert (await compile_for_session(session, "こんにちは")).count("<example>") == 5
 
     sg_self = await conversation_service.create(session.session_id, "steins_gate", identity_mode="self")
     for turn in range(1, 6):
@@ -341,7 +341,7 @@ async def test_self_register_switches_at_six_turns_or_with_prior_history(isolate
             session.session_id, "assistant", f"前の返事{turn}です。", worldline="steins_gate", conversation_id=sg_self["id"],
         )
         compiled = await compile_for_session(session, "こんにちは")
-        assert compiled.count("<example>") == (6 if turn >= 5 else 4)
+        assert compiled.count("<example>") == (6 if turn >= 5 else 5)
 
 
 @pytest.mark.asyncio
