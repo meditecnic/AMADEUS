@@ -368,6 +368,9 @@ class BlindReview(unittest.TestCase):
         for pack in packs:
             self.assertIn("18 岁", pack["judging_guide"])
             self.assertNotIn("17 岁", pack["judging_guide"])
+            self.assertIn("盲评判法 v2", pack["judging_guide"])
+            self.assertIn("flat_task_reply", pack["judging_guide"])
+            self.assertNotIn("裸混中文词", pack["judging_guide"])
             batch = pack["batch"]
             candidates = [item for item in mapping if item["batch"] == batch]
             if batch != "baseline":
