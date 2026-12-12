@@ -538,19 +538,21 @@ def test_restoring_a_backup_keeps_every_key_spent_since(tmp_path, monkeypatch):
 def test_clearing_automatic_backups_keeps_a_damaged_store_kept_for_rescue(tmp_path, monkeypatch):
     with _running_app(tmp_path, monkeypatch):
         good = backups.create_backup("weekly")["id"]
-    damaged = tmp_path / "worldlines/sg/history.sqlite3"
-    damaged.write_bytes(b"damaged beyond reading")
-    for suffix in ("-wal", "-shm"):
-        Path(str(damaged) + suffix).unlink(missing_ok=True)
-    backups.schedule_restore(good)
+    damaged = tmp_path / "control.sqlite3"
+    damaged.write_bytes(damaged.read_bytes()[:100])
+    with _running_app(tmp_path, monkeypatch) as client:
+        assert client.get("/api/data/status").json()["status"] == "corrupt"
+        assert client.post(f"/api/data/backups/{good}/restore").status_code == 200
 
     with _running_app(tmp_path, monkeypatch) as client:
-        rescue, = tmp_path.glob("backups/*-pre-restore/originals/worldlines/sg/history.sqlite3")
+        assert client.get("/api/data/status").json()["status"] == "ok"
+        rescue, = tmp_path.glob("backups/*-pre-restore/originals/control.sqlite3")
+        kept = rescue.read_bytes()
         response = client.post("/api/data/backups/clear-automatic")
         validate_http_response("POST", "/api/data/backups/clear-automatic", 200, response.json(),
                                content_type=response.headers["content-type"])
-        assert rescue.read_bytes() == b"damaged beyond reading"
-        assert {"id": rescue.parents[3].name, "reason": "rescue"} in response.json()["kept"]
+        assert rescue.read_bytes() == kept
+        assert {"id": rescue.parents[1].name, "reason": "rescue"} in response.json()["kept"]
 
 
 def test_a_refusal_that_arrives_after_the_month_turned_stops_only_the_month_it_was_sent_in(tmp_path, monkeypatch):
