@@ -826,6 +826,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           const turn = lane.find(item => item.id === frame.task_id && item.generation === undefined);
           if (turn) remove(turn);
         }
+      } else if (frame.type === 'chat.send' && ((Array.isArray(frame.attachment_ids) && frame.attachment_ids.length > 0) || frame.voice_preview_id)) {
+        emit({ type: 'error', code: 'not_open', recoverable: true, message: '附件和语音确认发送还没开放。' });
       } else if (frame.type === 'chat.send' && typeof frame.content === 'string' && frame.content.trim()) {
         const trimmed = frame.content.trim();
         if (typeof frame.conversation_id === 'string' && frame.conversation_id !== conversationId) {

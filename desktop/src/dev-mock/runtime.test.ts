@@ -218,6 +218,21 @@ describe('dev mock protocol v2', () => {
     socket.close();
   });
 
+  it('answers a picture-only send the way the backend does instead of dropping it', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const send = vi.fn();
+    const socket = mock.connect(url('/ws/chat?session_id=test-session'), send);
+    socket.receive({ type: 'auth', worldline: 'steins_gate' });
+    send.mockClear();
+    socket.receive({ type: 'chat.send', content: '', attachment_ids: ['att-1'] });
+    vi.runAllTimers();
+    expect(send.mock.calls.map(([frame]) => frame)).toEqual([
+      expect.objectContaining({ type: 'error', code: 'not_open', recoverable: true }),
+    ]);
+    socket.close();
+  });
+
   it('authenticates a draft, materializes on send, streams paired sentences in order and persists history', () => {
     vi.useFakeTimers();
     const mock = createMockRuntime();
