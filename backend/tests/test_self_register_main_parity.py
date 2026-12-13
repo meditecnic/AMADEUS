@@ -14,6 +14,7 @@ from datetime import datetime
 
 import pytest
 
+from app.services.turn_pipeline.generation import turn_tail_message
 from app.db import init_db, reset_initialization_cache
 from app.routers import chat_ws
 from app.security.prompt import SYSTEM_PROMPT_BASE, get_rendered_system_prompt
@@ -73,7 +74,7 @@ def _session(worldline: str, identity_mode: str, user_turns: int) -> chat_ws.Ses
 async def _turn_prompts(worldline: str, identity_mode: str, user_turns: int) -> dict[str, str]:
     session = _session(worldline, identity_mode, user_turns)
     prompt = await compile_for_session(session, CURRENT)
-    tail = chat_ws.turn_tail_message(session, session.history)["content"]
+    tail = turn_tail_message(session, session.history)["content"]
     return {"prompt": prompt, "tail": tail}
 
 

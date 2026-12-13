@@ -11,7 +11,8 @@ import pytest
 from pipeline_patch import patch_pipeline
 from app.domain.japanese_response_renderer import JAPANESE_RENDERER_SYSTEM_PROMPT
 from app.routers import chat_ws
-from app.routers.chat_ws import SessionState, get_clean_text_stream, sessions
+from app.routers.chat_ws import SessionState, sessions
+from app.services.turn_pipeline.generation import get_clean_text_stream
 from app.services.prompt_compiler import CompiledPrompt, PromptInputs
 from app.services.soul_engine import EmotionVector
 from app.services.tts_queue import TTSQueueManager, tts_speech_surface

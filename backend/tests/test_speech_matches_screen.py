@@ -11,7 +11,8 @@ from pipeline_patch import patch_pipeline, pipeline_patch
 from app.domain.language_publication import is_ui_publishable_segment
 from app.domain.segments import AudioErrorCode, prepare_tts_text
 from app.routers import chat_ws
-from app.routers.chat_ws import SessionState, get_clean_text_stream, sessions
+from app.routers.chat_ws import SessionState, sessions
+from app.services.turn_pipeline.generation import get_clean_text_stream
 
 SIMPLIFIED_CHINESE_IN_JAPANESE = (
     "外卖が悪いとは言わないけれど、あんたの場合たぶん「注文し忘れて結局作る」か"

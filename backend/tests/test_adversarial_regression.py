@@ -115,7 +115,7 @@ async def test_leak_after_published_prefix_truncates_without_protest_line():
     The visible prefix must stand alone: no protest line, no tsundere jump,
     no leak, no extra model call.
     """
-    from app.routers.chat_ws import get_clean_text_stream
+    from app.services.turn_pipeline.generation import get_clean_text_stream
 
     provider = _SafePrefixThenLeakMock()
     session = SessionState("leak-prefix-recovery")
@@ -184,7 +184,7 @@ class _SafePrefixThenChineseBodyMock:
 @pytest.mark.asyncio
 async def test_renderer_failure_after_published_prefix_is_explicit_and_consistent():
     """A failed render keeps the prefix but must not silently discard its tail."""
-    from app.routers.chat_ws import get_clean_text_stream
+    from app.services.turn_pipeline.generation import get_clean_text_stream
 
     provider = _SafePrefixThenChineseBodyMock()
     session = SessionState("lang-prefix-truncate")
@@ -216,7 +216,7 @@ async def test_renderer_failure_after_published_prefix_is_explicit_and_consisten
 @pytest.mark.asyncio
 async def test_leak_with_no_prefix_still_retries_then_fixed_fallback():
     """LEAK-PREFIX-RECOVERY-01 (scenario C guard): no prefix → semantics unchanged."""
-    from app.routers.chat_ws import get_clean_text_stream
+    from app.services.turn_pipeline.generation import get_clean_text_stream
 
     provider = _AlwaysLeakMock()
     session = SessionState("leak-no-prefix")

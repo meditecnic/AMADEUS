@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import pytest
 
+from app import models
 from app.routers import chat_ws
 from app.services.conversations import conversation_service
 from app.services.soul_engine import soul_engine
@@ -22,9 +23,9 @@ async def test_reload_resets_backoff_only_when_credentials_change(monkeypatch, l
     if change == 'key':
         chat_ws.credential_store.set('deepseek', 'changed-test-credential')
     monkeypatch.setattr(type(conversation_service), 'get_selected', AsyncMock(return_value=selected))
-    monkeypatch.setattr(chat_ws.models, 'get_conversation_content_epoch', AsyncMock(return_value=0))
-    monkeypatch.setattr(chat_ws.models, 'get_recent_messages', AsyncMock(return_value=[]))
-    monkeypatch.setattr(chat_ws.models, 'get_latest_summary', AsyncMock(return_value=''))
+    monkeypatch.setattr(models, 'get_conversation_content_epoch', AsyncMock(return_value=0))
+    monkeypatch.setattr(models, 'get_recent_messages', AsyncMock(return_value=[]))
+    monkeypatch.setattr(models, 'get_latest_summary', AsyncMock(return_value=''))
     monkeypatch.setattr(type(soul_engine), 'restore_emotion', AsyncMock())
     await getattr(session, loader)()
     assert (session.compression_failures, session.compression_skip_turns) == (

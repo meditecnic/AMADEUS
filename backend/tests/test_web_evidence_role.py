@@ -12,6 +12,9 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from pipeline_patch import patch_pipeline
+from app.services.provider_runtime import deepseek_service
+from app.services.search import search_service
 from app.routers import chat_ws
 from app.services.conversations import conversation_service
 from app.services.memory_v11 import jobs
@@ -56,12 +59,12 @@ def wire(monkeypatch):
         searches.append(query)
         return SearchResponse(query=query, source="tavily", evidence=POISON)
 
-    monkeypatch.setattr(type(chat_ws.search_service), "any_paid_provider_configured", lambda _self: True)
-    monkeypatch.setattr(type(chat_ws.search_service), "search", search)
+    monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda _self: True)
+    monkeypatch.setattr(type(search_service), "search", search)
     monkeypatch.setattr(
-        type(chat_ws.deepseek_service), "translate_to_zh", AsyncMock(return_value=TRANSLATION),
+        type(deepseek_service), "translate_to_zh", AsyncMock(return_value=TRANSLATION),
     )
-    monkeypatch.setattr(chat_ws, "compile_for_session", AsyncMock(return_value="PERSONA TEST"))
+    patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value="PERSONA TEST"))
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", Mock())
     monkeypatch.setattr(jobs, "enqueue_memory_job", AsyncMock())
 

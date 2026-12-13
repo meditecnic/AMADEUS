@@ -16,11 +16,9 @@ from app.domain.segments import (
     meaningful_character_count,
     prepare_tts_text,
 )
-from app.routers.chat_ws import (
-    SessionState,
-    get_clean_text_stream,
-    sessions,
-)
+from app.routers.chat_ws import SessionState, sessions
+from app.services.turn_pipeline import processor
+from app.services.turn_pipeline.generation import get_clean_text_stream
 from app.services.turn_pipeline.history_compression import compress_and_update_history
 from app.services.provider_registry import (
     ProviderCapabilities,
@@ -615,7 +613,7 @@ async def test_invalid_assistant_history_excluded_from_projection_and_compressio
     comp_session.history = raw_history
     sessions[session_id] = comp_session
     try:
-        with patch("app.routers.chat_ws.models.save_memory_summary", new=AsyncMock()) as save_summary:
+        with patch("app.models.save_memory_summary", new=AsyncMock()) as save_summary:
             await compress_and_update_history(
                 session_id,
                 comp_session.history,
@@ -715,7 +713,7 @@ def test_v2_ws_publication_recovery_code_switch_renderer_and_collapse(app_client
     ])
     tts4 = _RecordingTTSManager()
     execute_tool = AsyncMock(return_value="must not run")
-    with pipeline_patch("deepseek_service", p4), pipeline_patch("tts_manager", tts4), patch("app.routers.chat_ws.execute_tool_call", new=execute_tool):
+    with pipeline_patch("deepseek_service", p4), pipeline_patch("tts_manager", tts4), pipeline_patch("execute_tool_call", execute_tool):
         r4 = _run_v2_turn(app_client, sid4, "能给我讲个笑话吗", enable_tts=True)
     assert r4[-1]["type"] == "turn.completed" and p4.call_count == 3
     execute_tool.assert_not_awaited()
@@ -775,7 +773,7 @@ def test_v1_ws_han_only_chinese_never_enters_chunks_history_or_tts(app_client):
     tts = _RecordingTTSManager()
     session_id = f"v1-han-only-{uuid.uuid4().hex[:8]}"
 
-    with pipeline_patch("deepseek_service", provider), pipeline_patch("tts_manager", tts), patch("app.routers.chat_ws.execute_tool_call", new=AsyncMock()) as search:
+    with pipeline_patch("deepseek_service", provider), pipeline_patch("tts_manager", tts), patch.object(processor, "execute_tool_call", new=AsyncMock()) as search:
         with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
             ws.send_json({"type": "auth", "api_key": "test-key"})
             ws.send_json({"type": "chat", "content": "心情如何？"})

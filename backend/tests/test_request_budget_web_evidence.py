@@ -7,6 +7,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
+from pipeline_patch import patch_pipeline
+from app.services.turn_pipeline.processor import processor_loop
 from app.routers import chat_ws
 from app.services import deepseek, turn_tool_orchestrator
 from app.services.turn_tool_orchestrator import ToolBatchOutcome
@@ -50,12 +52,12 @@ async def test_web_second_round_preserves_each_evidence_once(isolated_store, mon
         return httpx.Response(200, stream=ReplyStream())
 
     suppress_auto_title(monkeypatch)
-    monkeypatch.setattr(chat_ws, "compile_for_session", AsyncMock(return_value="PERSONA BIBLE v1\n天気の確認"))
-    monkeypatch.setattr(chat_ws, "should_force_search", lambda text: forced)
+    patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value="PERSONA BIBLE v1\n天気の確認"))
+    patch_pipeline(monkeypatch, "should_force_search", lambda text: forced)
     monkeypatch.setattr(type(chat_ws.model_catalog), "uses_native_reasoning", staticmethod(lambda *_args: False))
-    monkeypatch.setattr(chat_ws, "translate_with_provider", AsyncMock(return_value="天气。"))
+    patch_pipeline(monkeypatch, "translate_with_provider", AsyncMock(return_value="天气。"))
     monkeypatch.setattr("app.services.memory_v11.jobs.enqueue_memory_job", AsyncMock())
-    monkeypatch.setattr(chat_ws, "execute_tool_call", AsyncMock(side_effect=[FORCED, FRESH] if forced else [FRESH]))
+    patch_pipeline(monkeypatch, "execute_tool_call", AsyncMock(side_effect=[FORCED, FRESH] if forced else [FRESH]))
     if not extra:
         # The tool round produced no additional evidence after the forced search.
         monkeypatch.setattr(turn_tool_orchestrator, "apply_v11_tool_batch",
@@ -63,7 +65,7 @@ async def test_web_second_round_preserves_each_evidence_once(isolated_store, mon
     client_type = httpx.AsyncClient
     transport = httpx.MockTransport(handler)
     monkeypatch.setattr(deepseek.httpx, "AsyncClient", lambda **kwargs: client_type(transport=transport, **kwargs))
-    await chat_ws.processor_loop(session, "今日の天気を教えて。", RecordingQueue(), 0, 0)
+    await processor_loop(session, "今日の天気を教えて。", RecordingQueue(), 0, 0)
     if session.background_tasks:
         await asyncio.gather(*session.background_tasks)
 

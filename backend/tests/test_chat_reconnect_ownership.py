@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 
 from pipeline_patch import patch_pipeline
+from app.domain.segments import SegmentPipeline
 from app import models
 from app.routers import chat_ws, voice_ws
 from app.services.session_manager import cancel_inflight
@@ -76,13 +77,13 @@ def test_real_reconnect_cancels_old_turn_once_and_old_disconnect_keeps_new_turn(
     provider = GatedProvider()
     patch_pipeline(monkeypatch, "deepseek_service", provider)
     cancelled_pipelines = []
-    original_cancel = chat_ws.SegmentPipeline.cancel
+    original_cancel = SegmentPipeline.cancel
 
     async def record_cancel(self, *args, **kwargs):
         cancelled_pipelines.append(self.identity.turn_id)
         return await original_cancel(self, *args, **kwargs)
 
-    monkeypatch.setattr(chat_ws.SegmentPipeline, "cancel", record_cancel)
+    monkeypatch.setattr(SegmentPipeline, "cancel", record_cancel)
     session_id = f"real-reconnect-{uuid4()}"
     with ExitStack() as sockets:
         old_socket = sockets.enter_context(ExitStack())

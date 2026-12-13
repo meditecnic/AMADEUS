@@ -1,6 +1,7 @@
 import logging
 
 from pipeline_patch import patch_pipeline
+from app.services.turn_pipeline.generation import get_clean_text_stream
 from app.routers import chat_ws
 from app.security.log_privacy import configure_logging
 
@@ -47,7 +48,7 @@ async def test_rejected_model_response_and_memory_body_are_not_logged(monkeypatc
     session = chat_ws.SessionState("log-privacy-rejected-output")
     session.api_key = "test-216-fake-key"
     patch_pipeline(monkeypatch, "deepseek_service", provider)
-    await chat_ws.get_clean_text_stream(
+    await get_clean_text_stream(
         active_history=[{"role": "user", "content": "private-user-body-216"}],
         memory_summary=memory, session=session,
     )

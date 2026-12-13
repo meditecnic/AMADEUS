@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
+from pipeline_patch import patch_pipeline
 from app.routers import chat_ws
 
 
@@ -53,7 +54,7 @@ class _WebSocket:
 )
 async def test_writer_loop_records_only_redacted_v2_delivery_outcome(monkeypatch, error, expected):
     observer = _Observer()
-    monkeypatch.setattr(chat_ws, "diagnostic_runtime", _Runtime(observer))
+    patch_pipeline(monkeypatch, "diagnostic_runtime", _Runtime(observer))
     queue = asyncio.Queue()
     payload = {
         "type": "segment.audio",
@@ -72,7 +73,7 @@ async def test_writer_loop_records_only_redacted_v2_delivery_outcome(monkeypatch
 @pytest.mark.asyncio
 async def test_writer_loop_does_not_guess_diagnostic_event_for_epoch_rejection(monkeypatch):
     observer = _Observer()
-    monkeypatch.setattr(chat_ws, "diagnostic_runtime", _Runtime(observer))
+    patch_pipeline(monkeypatch, "diagnostic_runtime", _Runtime(observer))
     queue = asyncio.Queue()
     await queue.put((6, {"type": "segment.audio", "turn_id": "turn-1", "generation": 6, "segment_id": 3}))
     await queue.put(None)

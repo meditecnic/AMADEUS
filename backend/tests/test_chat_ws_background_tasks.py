@@ -22,12 +22,8 @@ from app.db import init_db, reset_initialization_cache
 from app import config
 from app.routers import chat_ws
 from app.services.turn_pipeline import history_compression
-from app.routers.chat_ws import (
-    SessionState,
-    processor_loop,
-    sessions,
-    websocket_chat_endpoint,
-)
+from app.routers.chat_ws import SessionState, sessions, websocket_chat_endpoint
+from app.services.turn_pipeline.processor import processor_loop
 from app.services.deepseek import build_stream_messages
 from app.services.provider_runtime import deepseek_service
 

@@ -413,7 +413,7 @@ async def test_experience_stays_on_first_prompt_facts_use_tool(isolated_store, m
 
 @pytest.mark.asyncio
 async def test_fake_provider_two_round_recall(isolated_store, monkeypatch):
-    from app.routers.chat_ws import processor_loop
+    from app.services.turn_pipeline.processor import processor_loop
     from app.services.conversations import conversation_service
     from app.services.model_catalog import model_catalog
     from app.services.provider_runtime import deepseek_service
@@ -515,7 +515,7 @@ async def test_fake_provider_two_round_recall(isolated_store, monkeypatch):
 async def test_sse_tool_call_fragments_merge_across_openai_and_responses_adapters():
     import httpx
 
-    from app.routers.chat_ws import get_clean_text_stream
+    from app.services.turn_pipeline.generation import get_clean_text_stream
     from app.services.provider_adapters import OpenAICompatibleAdapter, OpenAIResponsesAdapter
     from app.services.provider_runtime import deepseek_service
 
@@ -624,7 +624,8 @@ async def test_first_round_recall_envelope_carries_single_read_gate_rule_and_dro
     isolated_store, monkeypatch
 ):
     from app.agent_tools import MEMORY_RECALL_DECISION_RULE
-    from app.routers.chat_ws import SessionState, processor_loop
+    from app.routers.chat_ws import SessionState
+    from app.services.turn_pipeline.processor import processor_loop
     from app.services.conversations import conversation_service
     from app.services.model_catalog import model_catalog
     from app.services.provider_runtime import deepseek_service

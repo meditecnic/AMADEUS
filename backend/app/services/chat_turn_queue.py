@@ -257,7 +257,8 @@ class ChatTurnQueue:
         return state
 
     async def run(self, worldline: str) -> None:
-        from app.routers.chat_ws import process_queued_turn, schedule_history_compression
+        from app.services.turn_pipeline.history_compression import schedule_history_compression
+        from app.services.turn_pipeline.processor import process_queued_turn
 
         view = self.view
         lane = self.lanes[worldline]

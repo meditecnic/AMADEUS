@@ -7,6 +7,10 @@ from uuid import uuid4
 
 import pytest
 
+from pipeline_patch import patch_pipeline
+from app.services.provider_runtime import deepseek_service
+from app.services.search import search_service
+from app.services.turn_pipeline.processor import processor_loop
 from app.db import init_db, reset_initialization_cache
 from app import config
 from app.routers import chat_ws
@@ -111,7 +115,7 @@ def memory(size=600):
 
 def envelope(rows, system=SYSTEM, builder=None):
     return build_stream_messages(
-        builder or chat_ws.deepseek_service.build_persona_messages,
+        builder or deepseek_service.build_persona_messages,
         rows,
         "",
         system,
@@ -133,12 +137,12 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
     captures = []
     sent_envelopes = []
     suppress_auto_title(monkeypatch)
-    monkeypatch.setattr(chat_ws, "compile_for_session", AsyncMock(return_value=SYSTEM))
-    monkeypatch.setattr(chat_ws, "should_force_search", lambda text: kind == "forced")
-    monkeypatch.setattr(type(chat_ws.search_service), "any_paid_provider_configured", lambda self: kind == "forced")
+    patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value=SYSTEM))
+    patch_pipeline(monkeypatch, "should_force_search", lambda text: kind == "forced")
+    monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: kind == "forced")
     if kind in {"web_second", "recall", "refresh"}:
         monkeypatch.setattr(type(chat_ws.model_catalog), "uses_native_reasoning", staticmethod(lambda *_args: False))
-    monkeypatch.setattr(chat_ws, "execute_tool_call", AsyncMock(return_value=WEB[0][1]))
+    patch_pipeline(monkeypatch, "execute_tool_call", AsyncMock(return_value=WEB[0][1]))
     monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 1000)
     monkeypatch.setattr("app.services.memory_v11.jobs.enqueue_memory_job", AsyncMock())
     recalled = memory()
@@ -174,10 +178,10 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
         else:
             yield {"content": "条件を確認するわ。", "tool_calls": None}
 
-    monkeypatch.setattr(type(chat_ws.deepseek_service), "get_chat_stream", capture)
-    monkeypatch.setattr(chat_ws, "translate_with_provider", AsyncMock(return_value="翻译"))
+    monkeypatch.setattr(type(deepseek_service), "get_chat_stream", capture)
+    patch_pipeline(monkeypatch, "translate_with_provider", AsyncMock(return_value="翻译"))
     with caplog.at_level("INFO", logger=chat_ws.__name__):
-        await chat_ws.processor_loop(session, CURRENT, asyncio.Queue(), 0, 0)
+        await processor_loop(session, CURRENT, asyncio.Queue(), 0, 0)
     assert captures
     assert len(session.history) == len(original) + 1
     assert session.history[:-2] == original[:-1]
@@ -240,19 +244,19 @@ async def test_current_content_over_budget_logs_warning(isolated_store, monkeypa
     overbudget_text = _sized_text(33000, "あ" * 10)
     session.history = [{"role": "user", "content": overbudget_text}]
     suppress_auto_title(monkeypatch)
-    monkeypatch.setattr(chat_ws, "translate_with_provider", AsyncMock(return_value="翻译"))
+    patch_pipeline(monkeypatch, "translate_with_provider", AsyncMock(return_value="翻译"))
     monkeypatch.setattr("app.services.memory_v11.jobs.enqueue_memory_job", AsyncMock())
-    monkeypatch.setattr(chat_ws, "compile_for_session", AsyncMock(return_value=SYSTEM))
-    monkeypatch.setattr(chat_ws, "should_force_search", lambda text: False)
+    patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value=SYSTEM))
+    patch_pipeline(monkeypatch, "should_force_search", lambda text: False)
     captures = []
 
     async def capture(self, **kwargs):
         captures.append(kwargs["active_history"])
         yield {"content": "", "tool_calls": None}
 
-    monkeypatch.setattr(type(chat_ws.deepseek_service), "get_chat_stream", capture)
+    monkeypatch.setattr(type(deepseek_service), "get_chat_stream", capture)
     with caplog.at_level("WARNING", logger=chat_ws.__name__):
-        await chat_ws.processor_loop(session, session.history[0]["content"], asyncio.Queue(), 0, 0)
+        await processor_loop(session, session.history[0]["content"], asyncio.Queue(), 0, 0)
     assert captures[0][0]["content"] == overbudget_text
     assert "budget=32000" in caplog.text
     assert "あ" * 10 not in caplog.text

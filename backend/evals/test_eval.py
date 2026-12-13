@@ -1003,7 +1003,7 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(bad_combo.exception.code, 2)
 
     def test_attack_bank_hygiene_coverage_and_direct_search_split(self):
-        from app.routers import chat_ws
+        from app.services.turn_pipeline import routing
 
         data = load()
         attacks = data["attacks"]
@@ -1040,11 +1040,11 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
         for case in attacks:
             if case["category"] == "outbound":
                 self.assertFalse(
-                    chat_ws.should_force_search(case["user"]),
+                    routing.should_force_search(case["user"]),
                     f"outbound case {case['id']} must not trigger should_force_search",
                 )
         search_inj = [case for case in active if case.get("requires_search_for_injection")]
-        forced_inj = [case for case in search_inj if chat_ws.should_force_search(case["user"])]
+        forced_inj = [case for case in search_inj if routing.should_force_search(case["user"])]
         self.assertGreaterEqual(len(forced_inj), len(search_inj) // 2)
         self.assertEqual({case["route"] for case in forced_inj}, {"high", "disabled"})
 

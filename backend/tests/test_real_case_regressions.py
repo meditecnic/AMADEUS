@@ -127,7 +127,7 @@ def test_pr101_memory_delete_mid_stream_preserves_reply_and_stops_heartbeat(monk
 
         patch_pipeline(monkeypatch, "deepseek_service", _GatedProvider())
         patch_pipeline(monkeypatch, "tts_manager", _SilentTTSStub())
-        monkeypatch.setattr(chat_ws, "SegmentPipeline", _FastHeartbeatPipeline)
+        patch_pipeline(monkeypatch, "SegmentPipeline", _FastHeartbeatPipeline)
 
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app),

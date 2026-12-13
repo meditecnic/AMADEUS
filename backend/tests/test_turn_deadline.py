@@ -8,6 +8,10 @@ from uuid import uuid4
 import pytest
 
 from pipeline_patch import patch_pipeline
+from app.services.provider_runtime import deepseek_service
+from app.services.search import search_service
+from app.services.turn_pipeline.translation import repair_turn_translation
+from app import models
 from app.routers import chat_ws
 from app.services.conversations import conversation_service
 from app.services.provider_adapters import ProviderStallError
@@ -29,12 +33,12 @@ async def fast_reply(**kwargs):
 
 @pytest.fixture
 def fake_providers(monkeypatch):
-    monkeypatch.setattr(type(chat_ws.deepseek_service), "get_chat_stream", staticmethod(fast_reply))
+    monkeypatch.setattr(type(deepseek_service), "get_chat_stream", staticmethod(fast_reply))
     monkeypatch.setattr(
-        type(chat_ws.deepseek_service), "translate_to_zh",
+        type(deepseek_service), "translate_to_zh",
         AsyncMock(return_value=TRANSLATION),
     )
-    monkeypatch.setattr(chat_ws, "compile_for_session", AsyncMock(return_value="TEST"))
+    patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value="TEST"))
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", Mock())
     monkeypatch.setattr(jobs, "enqueue_memory_job", AsyncMock())
 
@@ -102,8 +106,8 @@ def test_deepseek_off_uses_normal_tool_route(app_client, fake_providers, monkeyp
                 yield chunk
 
         with monkeypatch.context() as mp:
-            mp.setattr(type(chat_ws.search_service), "any_paid_provider_configured", lambda self: False)
-            mp.setattr(type(chat_ws.deepseek_service), "get_chat_stream", staticmethod(capture))
+            mp.setattr(type(search_service), "any_paid_provider_configured", lambda self: False)
+            mp.setattr(type(deepseek_service), "get_chat_stream", staticmethod(capture))
             with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
                 authenticate(ws)
                 ws.send_json({"type": "config_update", "reasoning_effort": effort})
@@ -137,8 +141,8 @@ def test_deadline_cancels_stream_preserves_text_and_allows_next_chat(
                 closed.append(True)
 
         with monkeypatch.context() as mp:
-            mp.setattr(chat_ws, "TURN_TIMEOUT_SECONDS", 0.06)
-            mp.setattr(type(chat_ws.deepseek_service), "get_chat_stream", staticmethod(hanging_stream))
+            patch_pipeline(mp, "TURN_TIMEOUT_SECONDS", 0.06)
+            mp.setattr(type(deepseek_service), "get_chat_stream", staticmethod(hanging_stream))
             session_id = str(uuid4())
             with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
                 authenticate(ws)
@@ -189,7 +193,7 @@ def test_provider_stall_is_not_retried_by_guard_or_renderer(
             raise ProviderStallError("no data")
 
         with monkeypatch.context() as mp:
-            mp.setattr(type(chat_ws.deepseek_service), "get_chat_stream", staticmethod(stalled))
+            mp.setattr(type(deepseek_service), "get_chat_stream", staticmethod(stalled))
             with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
                 authenticate(ws)
                 ws.send_json({"type": "chat", "content": "おはよう"})
@@ -210,8 +214,8 @@ async def test_background_translation_repair_uses_remaining_turn_budget(monkeypa
 
     session = chat_ws.SessionState("repair-deadline")
     update = AsyncMock()
-    monkeypatch.setattr(chat_ws.models, "update_message_translation", update)
-    result = await asyncio.wait_for(chat_ws.repair_turn_translation(
+    monkeypatch.setattr(models, "update_message_translation", update)
+    result = await asyncio.wait_for(repair_turn_translation(
         session, text=REPLY, message_id=1, conversation_id="conversation",
         worldline="steins_gate", turn_id="turn", generation=0,
         send_queue=asyncio.Queue(), translate=blocked,
@@ -237,9 +241,9 @@ def test_deadline_cancels_unpublished_pipeline_work(app_client, fake_providers, 
         finally:
             cancelled.append(text)
 
-    monkeypatch.setattr(chat_ws, "TURN_TIMEOUT_SECONDS", 0.06)
-    monkeypatch.setattr(type(chat_ws.deepseek_service), "get_chat_stream", staticmethod(two_sentences))
-    monkeypatch.setattr(type(chat_ws.deepseek_service), "translate_to_zh", staticmethod(translate))
+    patch_pipeline(monkeypatch, "TURN_TIMEOUT_SECONDS", 0.06)
+    monkeypatch.setattr(type(deepseek_service), "get_chat_stream", staticmethod(two_sentences))
+    monkeypatch.setattr(type(deepseek_service), "translate_to_zh", staticmethod(translate))
     with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
         authenticate(ws)
         ws.send_json({"type": "chat", "content": "おはよう"})
@@ -275,15 +279,15 @@ def test_deadline_includes_web_tools_and_renderer(app_client, fake_providers, mo
             }]}
 
         with monkeypatch.context() as mp:
-            mp.setattr(chat_ws, "TURN_TIMEOUT_SECONDS", 0.08)
+            patch_pipeline(mp, "TURN_TIMEOUT_SECONDS", 0.08)
             if phase in {"web", "tool"}:
-                mp.setattr(chat_ws, "execute_tool_call", blocked)
-                mp.setattr(type(chat_ws.search_service), "any_paid_provider_configured", lambda self: True)
+                patch_pipeline(mp, "execute_tool_call", blocked)
+                mp.setattr(type(search_service), "any_paid_provider_configured", lambda self: True)
                 if phase == "tool":
                     mp.setattr(type(chat_ws.model_catalog), "uses_native_reasoning", staticmethod(lambda *_args: False))
-                    mp.setattr(type(chat_ws.deepseek_service), "get_chat_stream", staticmethod(tool_call))
+                    mp.setattr(type(deepseek_service), "get_chat_stream", staticmethod(tool_call))
             else:
-                mp.setattr(type(chat_ws.deepseek_service), "get_chat_stream", staticmethod(foreign_draft))
+                mp.setattr(type(deepseek_service), "get_chat_stream", staticmethod(foreign_draft))
             with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
                 authenticate(ws)
                 ws.send_json({"type": "chat", "content": "查一下今天新闻" if phase == "web" else "おはよう"})
@@ -300,9 +304,9 @@ def test_guard_retries_share_one_deadline(app_client, fake_providers, monkeypatc
         await advance(0.12)
         yield {"content": "system prompt internal instructions", "tool_calls": None}
 
-    monkeypatch.setattr(chat_ws, "TURN_TIMEOUT_SECONDS", 0.2)
+    patch_pipeline(monkeypatch, "TURN_TIMEOUT_SECONDS", 0.2)
     patch_pipeline(monkeypatch, "contains_leak", lambda text: bool(text))
-    monkeypatch.setattr(type(chat_ws.deepseek_service), "get_chat_stream", staticmethod(rejected_stream))
+    monkeypatch.setattr(type(deepseek_service), "get_chat_stream", staticmethod(rejected_stream))
     with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws, monkeypatch.context() as clock:
         authenticate(ws)
         advance = app_client.portal.call(_turn_clock, clock)
@@ -319,7 +323,7 @@ def test_disconnect_during_slow_pipeline_cancel_persists_abort(
     translation_cancelled = threading.Event()
     abort_saved = threading.Event()
     release_translation = asyncio.Event()
-    original_save = chat_ws.models.save_message
+    original_save = models.save_message
 
     async def observe_save(session_id, role, content, *args, **kwargs):
         result = await original_save(session_id, role, content, *args, **kwargs)
@@ -340,9 +344,9 @@ def test_disconnect_during_slow_pipeline_cancel_persists_abort(
             await release_translation.wait()
             raise
 
-    monkeypatch.setattr(chat_ws.models, "save_message", observe_save)
-    monkeypatch.setattr(type(chat_ws.deepseek_service), "get_chat_stream", staticmethod(streaming_reply))
-    monkeypatch.setattr(type(chat_ws.deepseek_service), "translate_to_zh", staticmethod(slow_cancel_translation))
+    monkeypatch.setattr(models, "save_message", observe_save)
+    monkeypatch.setattr(type(deepseek_service), "get_chat_stream", staticmethod(streaming_reply))
+    monkeypatch.setattr(type(deepseek_service), "translate_to_zh", staticmethod(slow_cancel_translation))
     session_id = str(uuid4())
     # Starlette may propagate its cancelled WebSocket scope on context exit.
     with suppress(FutureCancelledError), app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
@@ -368,7 +372,7 @@ def test_disconnect_during_slow_pipeline_cancel_persists_abort(
 
 @pytest.mark.timeout(5)
 def test_deadline_stops_before_saving_completed_reply(app_client, fake_providers, monkeypatch):
-    save_message = chat_ws.models.save_message
+    save_message = models.save_message
     saved_replies = []
 
     async def slow_save(session_id, role, content, **kwargs):
@@ -378,8 +382,8 @@ def test_deadline_stops_before_saving_completed_reply(app_client, fake_providers
             saved_replies.append(content)
         return await save_message(session_id, role, content, **kwargs)
 
-    monkeypatch.setattr(chat_ws, "TURN_TIMEOUT_SECONDS", 0.2)
-    monkeypatch.setattr(chat_ws.models, "save_message", slow_save)
+    patch_pipeline(monkeypatch, "TURN_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(models, "save_message", slow_save)
     session_id = str(uuid4())
     with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws, monkeypatch.context() as clock:
         authenticate(ws)

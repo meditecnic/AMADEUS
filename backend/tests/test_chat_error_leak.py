@@ -9,6 +9,12 @@ import pytest
 from fastapi import WebSocketDisconnect
 from starlette.datastructures import Headers
 
+from pipeline_patch import patch_pipeline
+from app.services.provider_runtime import deepseek_service
+from app.services.provider_runtime import provider_registry
+from app.services.turn_pipeline.processor import processor_loop
+from app.services.turn_pipeline.processor import process_queued_turn
+from app import models
 from app.db import init_db
 from app.routers import chat_ws
 from app.services.conversations import conversation_service
@@ -40,9 +46,9 @@ async def test_turn_failed_hides_exception_and_preserves_contract(monkeypatch, c
     monkeypatch.setattr(type(conversation_service), "require_owned", AsyncMock(return_value={}))
     # Earlier tests can leave a bound instance method that shadows class patches.
     # setitem installs the fault at the lookup site and restores the exact prior state.
-    monkeypatch.setitem(vars(chat_ws.provider_registry), "snapshot", Mock(side_effect=error))
+    monkeypatch.setitem(vars(provider_registry), "snapshot", Mock(side_effect=error))
     queue = asyncio.Queue()
-    await chat_ws.processor_loop(session, "hello", queue, 0, 0)
+    await processor_loop(session, "hello", queue, 0, 0)
     assert _frames(queue) == [{
         "type": "error", "code": "turn_failed", "recoverable": True, "message": "Server error",
     }]
@@ -58,7 +64,7 @@ async def test_turn_setup_failure_releases_busy_and_discards_only_current_user(m
     monkeypatch.setitem(vars(conversation_service), "get_selected", AsyncMock(side_effect=OSError("injected")))
     queue = asyncio.Queue()
 
-    await chat_ws.processor_loop(session, "same text", queue, 0, session.history_epoch)
+    await processor_loop(session, "same text", queue, 0, session.history_epoch)
 
     assert _frames(queue) == [{
         "type": "error", "code": "turn_failed", "recoverable": True, "message": "Server error",
@@ -73,10 +79,10 @@ async def test_turn_creates_and_selects_conversation_when_history_is_empty(monke
     existing = await conversation_service.create_and_select(session.session_id, session.worldline)
     await conversation_service.delete(existing["id"], session.session_id, session.worldline)
     assert await conversation_service.get_selected(session.session_id, session.worldline) is None
-    monkeypatch.setitem(vars(chat_ws.provider_registry), "snapshot", Mock(side_effect=KeyError))
+    monkeypatch.setitem(vars(provider_registry), "snapshot", Mock(side_effect=KeyError))
     queue = asyncio.Queue()
 
-    await chat_ws.process_queued_turn(session, "hello", queue, 0, session.history_epoch)
+    await process_queued_turn(session, "hello", queue, 0, session.history_epoch)
 
     assert _frames(queue)[0]["code"] == "model_unavailable"
     selected = await conversation_service.get_selected(session.session_id, session.worldline)
@@ -95,12 +101,12 @@ async def test_turn_cancelled_during_compile_discards_the_unsaved_user(monkeypat
         assert state.history[-1] == {"role": "user", "content": user_msg, "id": None}
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(chat_ws, "compile_for_session", cancel_during_compile)
+    patch_pipeline(monkeypatch, "compile_for_session", cancel_during_compile)
     with pytest.raises(asyncio.CancelledError):
-        await chat_ws.process_queued_turn(session, "hello", asyncio.Queue(), 0, session.history_epoch)
+        await process_queued_turn(session, "hello", asyncio.Queue(), 0, session.history_epoch)
 
     assert session.history == []
-    assert await chat_ws.models.get_recent_messages(session.session_id, conversation_id=session.conversation_id) == []
+    assert await models.get_recent_messages(session.session_id, conversation_id=session.conversation_id) == []
     assert session.is_busy is False
 
 
@@ -110,9 +116,9 @@ async def test_turn_failed_preserves_safe_provider_status(monkeypatch, status):
     session.conversation_id = "conversation"
     monkeypatch.setattr(type(conversation_service), "require_owned", AsyncMock(return_value={}))
     error = ProviderRequestError("deepseek", status)
-    monkeypatch.setitem(vars(chat_ws.provider_registry), "snapshot", Mock(side_effect=error))
+    monkeypatch.setitem(vars(provider_registry), "snapshot", Mock(side_effect=error))
     queue = asyncio.Queue()
-    await chat_ws.processor_loop(session, "hello", queue, 0, 0)
+    await processor_loop(session, "hello", queue, 0, 0)
     assert _frames(queue) == [{
         "type": "error", "code": "turn_failed", "recoverable": True,
         "message": f"Server error: deepseek request failed with status {status}",
@@ -124,9 +130,9 @@ async def test_search_error_keeps_fixed_domain_message(monkeypatch):
     session.conversation_id = "conversation"
     monkeypatch.setattr(type(conversation_service), "require_owned", AsyncMock(return_value={}))
     error = SearchEvidenceError("unavailable")
-    monkeypatch.setitem(vars(chat_ws.provider_registry), "snapshot", Mock(side_effect=error))
+    monkeypatch.setitem(vars(provider_registry), "snapshot", Mock(side_effect=error))
     queue = asyncio.Queue()
-    await chat_ws.processor_loop(session, "hello", queue, 0, 0)
+    await processor_loop(session, "hello", queue, 0, 0)
     assert _frames(queue) == [{
         "type": "error", "code": "web_search_unavailable", "recoverable": True,
         "message": str(error),
@@ -154,8 +160,8 @@ def test_streaming_tts_hides_exception_and_continues(app_client, monkeypatch, ca
         yield {"content": "[EMO:neutral] こんにちは。", "tool_calls": None}
 
     monkeypatch.setattr(type(speech_service), "transcribe_pcm", AsyncMock(return_value=("おはよう", "neutral", 0.9)))
-    monkeypatch.setattr(type(chat_ws.deepseek_service), "get_chat_stream", scripted_reply)
-    monkeypatch.setattr(type(chat_ws.deepseek_service), "translate_to_zh", AsyncMock(return_value="你好。"))
+    monkeypatch.setattr(type(deepseek_service), "get_chat_stream", scripted_reply)
+    monkeypatch.setattr(type(deepseek_service), "translate_to_zh", AsyncMock(return_value="你好。"))
     monkeypatch.setattr(type(chat_ws.tts_manager), "stream_pcm", broken_stream)
 
     with app_client.websocket_connect(f"/ws/voice?session_id=stream-error-{uuid4()}") as ws:
@@ -264,8 +270,8 @@ def test_turn_logs_exclude_credentials_and_user_content(
     async def scripted_reply(self, *args, **kwargs):
         yield {"content": "[EMO:tsundere] あんたなんか、頼んでないわよ！", "tool_calls": None}
 
-    monkeypatch.setattr(type(chat_ws.deepseek_service), "get_chat_stream", scripted_reply)
-    monkeypatch.setattr(type(chat_ws.deepseek_service), "translate_to_zh", AsyncMock(return_value="才没求你呢。"))
+    monkeypatch.setattr(type(deepseek_service), "get_chat_stream", scripted_reply)
+    monkeypatch.setattr(type(deepseek_service), "translate_to_zh", AsyncMock(return_value="才没求你呢。"))
     monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_async", AsyncMock(return_value=b"mock-audio"))
 
     with app_client.websocket_connect(

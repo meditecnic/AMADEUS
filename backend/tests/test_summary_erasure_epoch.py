@@ -13,7 +13,7 @@ from test_working_summary import isolated_store, _HISTORY, _compress_snapshot, _
 
 @pytest.mark.asyncio
 async def test_processor_rejected_during_erasure_releases_busy_state(isolated_store):
-    from app.routers.chat_ws import processor_loop
+    from app.services.turn_pipeline.processor import processor_loop
     session = SessionState('erasing-turn')
     session.erasure_pending = True
     session.is_busy = True
