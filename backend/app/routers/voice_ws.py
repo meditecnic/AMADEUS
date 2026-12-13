@@ -82,9 +82,10 @@ async def websocket_voice_endpoint(websocket: WebSocket):
     from app.services.conversation_admission import session_admission
     async with sessions_creation_lock:
         session = sessions.setdefault(session_id, SessionState(session_id))
-    session.worldline = worldline
-    session.client_type = "voice"
-    await session.load_from_db()
+    async with session.foreground(worldline):
+        session.worldline = worldline
+        session.client_type = "voice"
+        await session.load_from_db()
     await session_coordinator.acquire_lease(session_id, worldline, websocket, kind="voice")
     buffer = bytearray()
     sample_rate = 16000

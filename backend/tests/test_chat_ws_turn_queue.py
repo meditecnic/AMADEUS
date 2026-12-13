@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import ExitStack, closing
 from dataclasses import dataclass, field
+from functools import partial
 import io
 import sqlite3
 from threading import Event
@@ -1344,3 +1345,201 @@ def test_failed_enqueue_read_fails_only_that_send(chat, monkeypatch, failure, me
         "やり直す文"
     ]
 
+
+
+FOREGROUND_FRAMES = {"turn.started", "segment.ready", "segment.audio", "turn.completed"}
+
+
+def turn_frames(frames, cid):
+    return [frame["type"] for frame in frames if frame.get("conversation_id") == cid]
+
+
+def until_turn_ends(ws, cid):
+    return frames_until(
+        ws,
+        lambda frame: frame.get("conversation_id") == cid
+        and frame["type"] in {"turn.history_saved", "turn.completed"},
+    )
+
+
+def queue_behind_running_turn(client, socket, owner, provider, label, *, tts=True):
+    d = conv(client, owner, identity_mode="okabe")
+    b = conv(client, owner, identity_mode="okabe")
+    ahead, racing = provider.gate(f"先の文-{label}"), provider.gate(f"途中で始まる文-{label}")
+    ws = auth(socket, d, tts=tts)
+    start(ws, f"先の文-{label}", ahead)
+    select(ws, b)
+    submit(ws, f"途中で始まる文-{label}", queued=True)
+    return ws, d, b, ahead, racing
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["switched", "rolled_back"])
+def test_queued_turn_starting_mid_switch_follows_the_switch_result(chat, monkeypatch, fails):
+    client, owner, provider, voice, *_ = chat
+    c = conv(client, owner, identity_mode="self")
+    service_type = type(conversation_service)
+    entered, release = Event(), asyncio.Event()
+    if fails:
+        original_select = service_type.select
+
+        async def hold(service, session_id, worldline, conversation_id, *args, **kwargs):
+            if conversation_id == c and not entered.is_set():
+                entered.set()
+                await release.wait()
+                raise sqlite3.OperationalError("database is locked")
+            return await original_select(service, session_id, worldline, conversation_id, *args, **kwargs)
+
+        monkeypatch.setattr(service_type, "select", hold)
+    else:
+        original_selected = service_type.get_selected
+
+        async def hold(service, *args, **kwargs):
+            selected = await original_selected(service, *args, **kwargs)
+            if selected is not None and selected["id"] == c and not entered.is_set():
+                entered.set()
+                await release.wait()
+            return selected
+
+        monkeypatch.setattr(service_type, "get_selected", hold)
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws, _d, b, ahead, racing = queue_behind_running_turn(
+            client, socket, owner, provider, "rolled" if fails else "switched"
+        )
+        ws.send_json({"type": "conversation.switch", "conversation_id": c, "request_id": c})
+        try:
+            assert entered.wait(5)
+            ahead.finish.set()
+            racing.started.wait(1)
+        finally:
+            client.portal.call(release.set)
+        racing.finish.set()
+        reply = "conversation.switch_error" if fails else "conversation.switched"
+        frames = frames_until(ws, lambda frame: frame["type"] == reply)
+        frames += until_turn_ends(ws, b)
+    seen = turn_frames(frames, b)
+    if fails:
+        assert "turn.started" in seen and seen[-1] == "turn.completed"
+    else:
+        assert seen[-1] == "turn.history_saved"
+        assert not FOREGROUND_FRAMES & set(seen)
+        voice.assert_not_awaited()
+    assert [row["role"] for row in history(client, owner, b)] == ["user", "assistant"]
+
+
+def test_new_connection_first_turn_is_foreground_while_old_switch_loads(chat, monkeypatch):
+    client, owner, provider, voice, *_ = chat
+    a, c = conv(client, owner), conv(client, owner)
+    first, again = provider.gate("新しい接続の文"), provider.gate("もう一度送る文")
+    service_type = type(conversation_service)
+    original_selected = service_type.get_selected
+    entered, release = Event(), asyncio.Event()
+
+    async def hold(service, *args, **kwargs):
+        selected = await original_selected(service, *args, **kwargs)
+        if selected is not None and selected["id"] == c and not entered.is_set():
+            entered.set()
+            await release.wait()
+        return selected
+
+    with ExitStack() as sockets:
+        old_socket = sockets.enter_context(ExitStack())
+        old = auth(old_socket.enter_context(client.websocket_connect(f"/ws/chat?session_id={owner}")), a)
+        monkeypatch.setattr(service_type, "get_selected", hold)
+        old.send_json({"type": "conversation.switch", "conversation_id": c, "request_id": c})
+        new = sockets.enter_context(client.websocket_connect(f"/ws/chat?session_id={owner}"))
+        try:
+            assert entered.wait(5)
+            new.send_json(
+                {
+                    "type": "auth",
+                    "protocol_version": 2,
+                    "client": "desktop",
+                    "conversation_id": c,
+                    "conversation_mode": "history",
+                    "enable_tts": True,
+                    "worldline": SG,
+                }
+            )
+        finally:
+            client.portal.call(release.set)
+        receive(new, "session.ready", conversation_id=c)
+        first.finish.set()
+        frames = [start(new, "新しい接続の文", first)]
+        frames += receive(new, "turn.completed", conversation_id=c)
+        assert "segment.audio" in [frame["type"] for frame in frames]
+        assert voice.await_count >= 1
+        again.finish.set()
+        start(new, "もう一度送る文", again)
+        receive(new, "turn.completed", conversation_id=c)
+        old_socket.close()
+
+
+def test_queued_turn_starting_mid_delete_follows_the_new_selection(chat, monkeypatch):
+    from app.routers import conversations
+    from app.services import conversation_erasure
+
+    client, owner, provider, *_ = chat
+    original_erasure = conversation_erasure.request_erasure
+    entered, release = Event(), asyncio.Event()
+
+    async def hold(*args, **kwargs):
+        entered.set()
+        await release.wait()
+        return await original_erasure(*args, **kwargs)
+
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws, _d, b, ahead, racing = queue_behind_running_turn(
+            client, socket, owner, provider, "delete"
+        )
+        x = conv(client, owner)
+        pinned = client.patch(f"/api/conversations/{x}", params=params(owner), json={"is_pinned": True})
+        assert pinned.status_code == 200, pinned.text
+        client.portal.call(partial(models.save_message, owner, "user", "以前の文", conversation_id=b))
+        select(ws, x)
+        monkeypatch.setattr(conversation_erasure, "request_erasure", hold)
+        erasure = client.portal.start_task_soon(conversations.delete_conversation, x, owner, SG, False)
+        try:
+            assert entered.wait(5)
+            ahead.finish.set()
+            racing.started.wait(1)
+        finally:
+            client.portal.call(release.set)
+        erasure.result(timeout=7)
+        racing.finish.set()
+        frames = until_turn_ends(ws, b)
+    assert client.portal.call(conversation_service.get_selected, owner, SG)["id"] == b
+    seen = turn_frames(frames, b)
+    assert "turn.started" in seen and seen[-1] == "turn.completed"
+
+
+def test_queued_turn_starting_during_voice_load_uses_the_loaded_foreground(chat, monkeypatch):
+    client, owner, provider, *_ = chat
+    service_type = type(conversation_service)
+    original_selected = service_type.get_selected
+    entered, release = Event(), asyncio.Event()
+
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws, _d, b, ahead, racing = queue_behind_running_turn(
+            client, socket, owner, provider, "voice", tts=False
+        )
+        shift(ws, BETA)
+
+        async def hold(service, *args, **kwargs):
+            selected = await original_selected(service, *args, **kwargs)
+            if selected is not None and selected["id"] == b and not entered.is_set():
+                entered.set()
+                await release.wait()
+            return selected
+
+        monkeypatch.setattr(service_type, "get_selected", hold)
+        with client.websocket_connect(f"/ws/voice?session_id={owner}&worldline={SG}"):
+            try:
+                assert entered.wait(5)
+                ahead.finish.set()
+                racing.started.wait(1)
+            finally:
+                client.portal.call(release.set)
+            racing.finish.set()
+            frames = until_turn_ends(ws, b)
+    seen = turn_frames(frames, b)
+    assert "turn.started" in seen and seen[-1] == "turn.completed"

@@ -318,45 +318,49 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                             "message": "当前会话或世界线已切换，本次模型设置未生效。",
                         }))
                         continue
-                    session.worldline = worldline
-                    session.protocol_version = protocol
-                    if requested_mode == "history" and requested_conversation_id:
-                        from app.services.conversations import (
-                            ConversationNotFound,
-                            conversation_service,
-                        )
-                        try:
-                            await conversation_service.select(
-                                session.session_id,
-                                session.worldline,
-                                requested_conversation_id,
+                    async with session.foreground(worldline):
+                        session.worldline = worldline
+                        session.protocol_version = protocol
+                        if requested_mode == "history" and requested_conversation_id:
+                            from app.services.conversations import (
+                                ConversationNotFound,
+                                conversation_service,
                             )
-                        except ConversationNotFound:
-                            await send_queue.put((
-                                session.current_epoch,
-                                {
-                                    "type": "error",
-                                    "message": "请求的会话不存在或不属于当前世界线。",
-                                },
-                            ))
-                            continue
-                    # Client settings default for draft materialize (never infer from nicknames).
-                    raw_default_mode = data.get("default_identity_mode", data.get("identity_mode"))
-                    if raw_default_mode is not None:
-                        from app.db import normalize_identity_mode as _norm_mode
-                        try:
-                            session.default_identity_mode = _norm_mode(str(raw_default_mode))
-                        except ValueError:
-                            session.default_identity_mode = "okabe"
-                    if "self_name" in data:
-                        # Reserved/overlong names fail closed to "" (client shows the hint).
-                        from app.services.prompt_compiler import sanitize_self_name
-                        session.self_name = sanitize_self_name(data.get("self_name"))
-                    if "client" in data:
-                        session.client_type = data["client"]
+                            try:
+                                await conversation_service.select(
+                                    session.session_id,
+                                    session.worldline,
+                                    requested_conversation_id,
+                                )
+                            except ConversationNotFound:
+                                await send_queue.put((
+                                    session.current_epoch,
+                                    {
+                                        "type": "error",
+                                        "message": "请求的会话不存在或不属于当前世界线。",
+                                    },
+                                ))
+                                continue
+                        # Client settings default for draft materialize (never infer from nicknames).
+                        raw_default_mode = data.get("default_identity_mode", data.get("identity_mode"))
+                        if raw_default_mode is not None:
+                            from app.db import normalize_identity_mode as _norm_mode
+                            try:
+                                session.default_identity_mode = _norm_mode(str(raw_default_mode))
+                            except ValueError:
+                                session.default_identity_mode = "okabe"
+                        if "self_name" in data:
+                            # Reserved/overlong names fail closed to "" (client shows the hint).
+                            from app.services.prompt_compiler import sanitize_self_name
+                            session.self_name = sanitize_self_name(data.get("self_name"))
+                        if "client" in data:
+                            session.client_type = data["client"]
 
+                        if requested_mode == "draft":
+                            await session.enter_draft()
+                        else:
+                            await session.load_from_db()
                     if requested_mode == "draft":
-                        await session.enter_draft()
                         rejected_runtime_scope = (
                             turn_queue.owner, session.revision, session.worldline, None,
                         )
@@ -386,8 +390,6 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                                 credential_store.get(draft_provider.provider_id),
                             )
                             session.model = draft_provider.model_id
-                    else:
-                        await session.load_from_db()
                     if runtime_update is not None:
                         async with session_admission(session):
                             with CancelScope(shield=True):
@@ -612,61 +614,62 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                     "last_assistant_emotion": session.last_assistant_emotion,
                     "consecutive_no_emo_tags": session.consecutive_no_emo_tags,
                 }
-                previous_selected = None
-                try:
-                    previous_selected = await conversation_service.get_selected(
-                        session.session_id,
-                        session.worldline,
-                    )
-                    await turn_queue.hide_active()
-                    pipeline = session.active_segment_pipeline
-                    if pipeline is not None:
-                        await pipeline.cancel(reason="superseded_generation")
-                    await cancel_inflight(session)
-                    await conversation_service.select(
-                        session.session_id,
-                        session.worldline,
-                        conversation_id,
-                    )
-                    session.history_epoch += 1
-                    session.current_epoch += 1
-                    session.revision = session.current_epoch
-                    await session.load_from_db()
-                except Exception as switch_exc:
-                    # Broad on purpose: any DB/runtime failure must roll back
-                    # and answer conversation.switch_error, never end the reader.
-                    logger.warning(
-                        "[Conversation] switch failed for session %s (%s); rolling back",
-                        session.session_id,
-                        type(switch_exc).__name__,
-                    )
-                    for attribute, value in runtime_snapshot.items():
-                        setattr(session, attribute, value)
+                async with session.foreground():
+                    previous_selected = None
                     try:
-                        if previous_selected is None:
-                            raise RuntimeError("previous selection unavailable")
+                        previous_selected = await conversation_service.get_selected(
+                            session.session_id,
+                            session.worldline,
+                        )
+                        await turn_queue.hide_active()
+                        pipeline = session.active_segment_pipeline
+                        if pipeline is not None:
+                            await pipeline.cancel(reason="superseded_generation")
+                        await cancel_inflight(session)
                         await conversation_service.select(
                             session.session_id,
                             session.worldline,
-                            str(previous_selected["id"]),
+                            conversation_id,
                         )
-                    except Exception as restore_exc:
-                        # Swallowed on purpose: best-effort restore of the
-                        # durable selection; the in-memory runtime is already
-                        # restored and the client gets switch_error below.
+                        session.history_epoch += 1
+                        session.current_epoch += 1
+                        session.revision = session.current_epoch
+                        await session.load_from_db()
+                    except Exception as switch_exc:
+                        # Broad on purpose: any DB/runtime failure must roll back
+                        # and answer conversation.switch_error, never end the reader.
                         logger.warning(
-                            "[Conversation] could not restore previous selection "
-                            "for session %s (%s)",
+                            "[Conversation] switch failed for session %s (%s); rolling back",
                             session.session_id,
-                            type(restore_exc).__name__,
+                            type(switch_exc).__name__,
                         )
-                    await send_queue.put((session.current_epoch, {
-                        "type": "conversation.switch_error",
-                        "request_id": request_id,
-                        "code": "conversation_switch_failed",
-                        "message": "会话切换失败，当前会话已保留。",
-                    }))
-                    continue
+                        for attribute, value in runtime_snapshot.items():
+                            setattr(session, attribute, value)
+                        try:
+                            if previous_selected is None:
+                                raise RuntimeError("previous selection unavailable")
+                            await conversation_service.select(
+                                session.session_id,
+                                session.worldline,
+                                str(previous_selected["id"]),
+                            )
+                        except Exception as restore_exc:
+                            # Swallowed on purpose: best-effort restore of the
+                            # durable selection; the in-memory runtime is already
+                            # restored and the client gets switch_error below.
+                            logger.warning(
+                                "[Conversation] could not restore previous selection "
+                                "for session %s (%s)",
+                                session.session_id,
+                                type(restore_exc).__name__,
+                            )
+                        await send_queue.put((session.current_epoch, {
+                            "type": "conversation.switch_error",
+                            "request_id": request_id,
+                            "code": "conversation_switch_failed",
+                            "message": "会话切换失败，当前会话已保留。",
+                        }))
+                        continue
                 subscribe_memory()
                 await send_queue.put((session.current_epoch, {
                     "type": "conversation.switched",

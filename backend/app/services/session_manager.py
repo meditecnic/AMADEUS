@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
@@ -157,42 +158,44 @@ class SessionCoordinator:
             "last_assistant_emotion": getattr(session, "last_assistant_emotion", "neutral"),
             "consecutive_no_emo_tags": getattr(session, "consecutive_no_emo_tags", 0),
         }
-        turn_queue = getattr(session, "turn_queue", None)
-        if turn_queue is not None:
-            await turn_queue.hide_active()
-        cancelled = await cancel_inflight(session)
-        session.revision = max(getattr(session, "revision", 0), getattr(session, "current_epoch", 0)) + 1
-        session.current_epoch = session.revision
-        session.worldline = target
-        session.history_epoch += 1
-        session.history = []
-        session.memory_summary = ""
-        try:
-            if conversation_mode == "draft":
-                await session.enter_draft()
-            else:
-                await session.load_from_db()
-            await self.persist_current(session.session_id, target, session.revision)
-        except Exception:
-            # Broad on purpose: restore the runtime snapshot for any failure,
-            # then re-raise it unchanged to the caller.
-            for attribute, value in runtime_snapshot.items():
-                setattr(session, attribute, value)
+        foreground = getattr(session, "foreground", None)
+        async with foreground(target) if foreground is not None else nullcontext():
+            turn_queue = getattr(session, "turn_queue", None)
+            if turn_queue is not None:
+                await turn_queue.hide_active()
+            cancelled = await cancel_inflight(session)
+            session.revision = max(getattr(session, "revision", 0), getattr(session, "current_epoch", 0)) + 1
+            session.current_epoch = session.revision
+            session.worldline = target
+            session.history_epoch += 1
+            session.history = []
+            session.memory_summary = ""
             try:
-                await self.persist_current(
-                    session.session_id,
-                    runtime_snapshot["worldline"],
-                    session.revision,
-                )
-            except Exception as exc:
-                # Swallowed on purpose: the original switch error is re-raised
-                # below and must not be masked by a failed rollback write.
-                logger.warning(
-                    "[Session] worldline rollback persist failed for session %s (%s)",
-                    session.session_id,
-                    type(exc).__name__,
-                )
-            raise
+                if conversation_mode == "draft":
+                    await session.enter_draft()
+                else:
+                    await session.load_from_db()
+                await self.persist_current(session.session_id, target, session.revision)
+            except Exception:
+                # Broad on purpose: restore the runtime snapshot for any failure,
+                # then re-raise it unchanged to the caller.
+                for attribute, value in runtime_snapshot.items():
+                    setattr(session, attribute, value)
+                try:
+                    await self.persist_current(
+                        session.session_id,
+                        runtime_snapshot["worldline"],
+                        session.revision,
+                    )
+                except Exception as exc:
+                    # Swallowed on purpose: the original switch error is re-raised
+                    # below and must not be masked by a failed rollback write.
+                    logger.warning(
+                        "[Session] worldline rollback persist failed for session %s (%s)",
+                        session.session_id,
+                        type(exc).__name__,
+                    )
+                raise
         return {"session_id": session.session_id, "worldline": target, "revision": session.revision, "cancelled_tasks": cancelled, "available": True}
 
 

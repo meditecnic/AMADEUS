@@ -1,7 +1,9 @@
 import asyncio
 import copy
 import re
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
+from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
 
 from app import config
@@ -19,6 +21,7 @@ class SessionState:
         self.memory_summary = ""
         self.lock = asyncio.Lock()
         self.runtime_lock = asyncio.Lock()
+        self.foreground_locks = defaultdict(asyncio.Lock)
         self.compressing = False
         # Audit #11: consecutive history-compression failures and the number
         # of eligible turns still to skip before the next attempt.
@@ -66,6 +69,17 @@ class SessionState:
         self.consecutive_no_emo_tags = 0
         # M2: core extraction rhythm counter
         self.turns_since_last_core = 0
+
+    @asynccontextmanager
+    async def foreground(self, *targets: str):
+        while True:
+            worldlines = sorted({self.worldline, *targets})
+            async with AsyncExitStack() as stack:
+                for worldline in worldlines:
+                    await stack.enter_async_context(self.foreground_locks[worldline])
+                if self.worldline in worldlines:
+                    yield
+                    return
 
     def _set_provider_credentials(self, provider_id: str, api_key: str | None) -> None:
         if (self.provider_id, self.api_key or "") != (provider_id, api_key or ""):

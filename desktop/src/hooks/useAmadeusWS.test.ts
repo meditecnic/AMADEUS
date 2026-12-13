@@ -467,6 +467,31 @@ describe('useAmadeusWS v2', () => {
     unmount();
   });
 
+  it('can send again when a turn starts after its conversation switch rolled back', () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const { result, unmount } = renderHook(() => useAmadeusWS(params));
+    const socket = FakeWebSocket.instances[0];
+    const conversation_id = 'b';
+    act(() => socket.onopen?.());
+    act(() => socket.emit({ type: 'session.ready', conversation_id, worldline: 'steins_gate', generation: 1 }));
+    act(() => {
+      result.current.sendChat('started during the switch');
+      result.current.switchConversation('c', []);
+    });
+    const request = JSON.parse(socket.sent[socket.sent.length - 1]);
+    act(() => socket.emit({
+      type: 'conversation.switch_error',
+      request_id: request.request_id,
+      code: 'conversation_switch_failed',
+      message: 'rolled back',
+    }));
+    act(() => socket.emit({ type: 'turn.started', conversation_id, turn_id: 'b-turn', generation: 1 }));
+    act(() => socket.emit({ type: 'turn.completed', conversation_id, turn_id: 'b-turn', generation: 1 }));
+
+    expect(result.current.canSendChat('next send')).toBe(true);
+    unmount();
+  });
+
   it('fails a switch immediately when the socket is not ready', () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     const onWorldlineSwitchError = vi.fn();

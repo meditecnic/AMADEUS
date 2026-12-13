@@ -301,7 +301,7 @@ class ChatTurnQueue:
             while lane:
                 turn = lane[0]
                 lock = conversation_admission(worldline, view.session_id, turn.conversation_id)
-                async with lock:
+                async with lock, view.foreground_locks[worldline]:
                     if turn not in lane:
                         continue
                     if turn.cancelled or turn.owner != self.owner:
@@ -360,7 +360,7 @@ class ChatTurnQueue:
                     )
                     self.publish(turn)
                 await asyncio.gather(turn.task, return_exceptions=True)
-                async with lock:
+                async with lock, view.foreground_locks[worldline]:
                     if (
                         not state.erasure_pending
                         and turn.owner == self.owner

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
@@ -53,32 +53,34 @@ async def _clear_runtime(conversation_id: str, session_id: str, worldline: str, 
     turn_queue = getattr(owner, "turn_queue", None)
     if turn_queue is not None:
         await turn_queue.erase(worldline, conversation_id)
-    session = _matching_session(conversation_id, session_id, worldline)
-    if session is None:
-        yield
-        return
-    if getattr(session, 'erasure_pending', False):
-        raise HTTPException(status_code=409, detail={'code':'conversation_erasure_pending'})
-    session.erasure_pending = True
-    session.history_epoch += 1
-    session.current_epoch += 1
-    session.revision = session.current_epoch
-    try:
-        if session.active_segment_pipeline is not None:
-            await session.active_segment_pipeline.cancel(reason='superseded_generation')
-        await cancel_inflight(session)
-        session.history = []
-        session.memory_summary = ''
-        session._reset_emotion()
-        yield
-        if deleting and session.worldline == worldline and session.conversation_id == conversation_id:
-            await session.load_from_db()
-        if not deleting and session.worldline == worldline and session.conversation_id == conversation_id:
-            session.content_epoch = await models.get_conversation_content_epoch(
-                session_id, worldline=worldline, conversation_id=conversation_id,
-            )
-    finally:
-        session.erasure_pending = False
+    foreground = getattr(owner, "foreground", None) if deleting else None
+    async with foreground(worldline) if foreground is not None else nullcontext():
+        session = _matching_session(conversation_id, session_id, worldline)
+        if session is None:
+            yield
+            return
+        if getattr(session, 'erasure_pending', False):
+            raise HTTPException(status_code=409, detail={'code':'conversation_erasure_pending'})
+        session.erasure_pending = True
+        session.history_epoch += 1
+        session.current_epoch += 1
+        session.revision = session.current_epoch
+        try:
+            if session.active_segment_pipeline is not None:
+                await session.active_segment_pipeline.cancel(reason='superseded_generation')
+            await cancel_inflight(session)
+            session.history = []
+            session.memory_summary = ''
+            session._reset_emotion()
+            yield
+            if deleting and session.worldline == worldline and session.conversation_id == conversation_id:
+                await session.load_from_db()
+            if not deleting and session.worldline == worldline and session.conversation_id == conversation_id:
+                session.content_epoch = await models.get_conversation_content_epoch(
+                    session_id, worldline=worldline, conversation_id=conversation_id,
+                )
+        finally:
+            session.erasure_pending = False
 
 
 class ConversationCreate(BaseModel):
