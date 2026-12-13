@@ -15,7 +15,7 @@ from app import db, models
 from app.routers import chat_ws
 from app.services import voice_cache
 from app.services.chat_turn_queue import ChatTurnQueue
-from app.services.conversations import conversation_service
+from app.services.conversations import ConversationNotFound, conversation_service
 from app.services.memory_v11 import jobs
 from app.services.memory_v11.jobs import enqueue_memory_job
 from app.services.model_usage import usage_call
@@ -894,15 +894,14 @@ def test_cancel_before_start_does_not_write_the_user_line(chat, monkeypatch):
     original = ChatTurnQueue.snapshot
 
     async def pause_snapshot(queue, turn, record):
-        entered.set()
-        await release.wait()
+        if not entered.is_set():
+            entered.set()
+            await release.wait()
         return await original(queue, turn, record)
 
-    async def resume_snapshot():
-        release.set()
-        await asyncio.gather(*chat_ws.sessions[owner].turn_queue.runners.values())
-
     monkeypatch.setattr(ChatTurnQueue, "snapshot", pause_snapshot)
+    following = provider.gate("止めた後に送る文")
+    following.finish.set()
     with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
         ws = auth(socket, a)
         ws.send_json({"type": "chat.send", "content": "開始前に止める文"})
@@ -913,9 +912,15 @@ def test_cancel_before_start_does_not_write_the_user_line(chat, monkeypatch):
             receive(ws, "status", state="cancelled")
         finally:
             gate.finish.set()
-            client.portal.call(resume_snapshot)
-        assert not gate.started.is_set()
-        assert history(client, owner, a) == []
+            client.portal.call(release.set)
+        submit(ws, "止めた後に送る文")
+        receive(ws, "turn.completed", conversation_id=a)
+    assert not gate.started.is_set()
+    assert [(row["role"], row["content"]) for row in history(client, owner, a)][0] == (
+        "user",
+        "止めた後に送る文",
+    )
+    assert [row["role"] for row in history(client, owner, a)] == ["user", "assistant"]
 
 
 def test_completion_keeps_summary_invalidation_during_reply(chat, monkeypatch):
@@ -923,36 +928,39 @@ def test_completion_keeps_summary_invalidation_during_reply(chat, monkeypatch):
 
     client, owner, provider, *_ = chat
     cid = conv(client, owner)
-    gate = provider.gate("要約を確認する")
+    old_summary = "OLD-SUMMARY-WITH-DELETED-FACT"
+    gate, following = provider.gate("要約を確認する"), provider.gate("次の質問をする")
     summaries = []
 
     async def record_compression(view, *_args, **_kwargs):
-        summaries.append((view.memory_summary, view.content_epoch))
+        summaries.append(view.memory_summary)
 
-    compression = AsyncMock(side_effect=record_compression)
-    patch_pipeline(monkeypatch, "schedule_history_compression", compression)
+    async def compile_with_summary(session, *_args, **_kwargs):
+        return f"working summary: {session.memory_summary}"
+
+    patch_pipeline(
+        monkeypatch, "schedule_history_compression", AsyncMock(side_effect=record_compression)
+    )
+    patch_pipeline(monkeypatch, "compile_for_session", compile_with_summary)
+    assert client.portal.call(models.save_memory_summary, owner, old_summary, SG, cid)
     with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
         ws = auth(socket, cid)
-        view = chat_ws.sessions[owner]
-        view.memory_summary = "OLD-SUMMARY-WITH-DELETED-FACT"
         submit(ws, "要約を確認する")
         assert gate.started.wait(5)
-        previous_epoch = view.content_epoch
+        assert old_summary in gate.system_prompt
         client.portal.call(clear_working_summaries, owner, SG, None)
-        assert view.content_epoch > previous_epoch and view.memory_summary == ""
         gate.finish.set()
         receive(ws, "turn.completed", conversation_id=cid)
-        runners = list(view.turn_queue.runners.values())
-
-        async def finish():
-            await asyncio.gather(*runners)
-
-        client.portal.call(finish)
-        assert view.memory_summary == ""
-        assert view.content_epoch > previous_epoch
-        assert view.history[-1]["role"] == "assistant"
-        compression.assert_awaited_once()
-        assert summaries == [("", view.content_epoch)]
+        following.finish.set()
+        submit(ws, "次の質問をする")
+        receive(ws, "turn.completed", conversation_id=cid)
+    assert old_summary not in following.system_prompt
+    assert [(row["role"], row["content"]) for row in following.history[:2]] == [
+        ("user", "要約を確認する"),
+        ("assistant", following.history[1]["content"]),
+    ]
+    assert following.history[1]["content"].endswith(REPLY)
+    assert summaries and old_summary not in summaries
 
 
 def test_erasing_visible_conversation_keeps_other_queued_turn(chat, monkeypatch):
@@ -1045,12 +1053,6 @@ def test_queued_head_can_be_stopped_during_snapshot(chat, monkeypatch):
                     assert active.started.wait(5)
                     select(ws, b)
                     queued = submit(ws, q2, queued=True)
-                    runners = list(chat_ws.sessions[owner].turn_queue.runners.values())
-
-                    async def resume_snapshot(_release=release, _runners=runners):
-                        _release.set()
-                        await asyncio.gather(*_runners)
-
                     active.finish.set()
                     try:
                         assert entered.wait(5)
@@ -1062,7 +1064,7 @@ def test_queued_head_can_be_stopped_during_snapshot(chat, monkeypatch):
                             assert withdrawing.wait(5)
                     finally:
                         later.finish.set()
-                        client.portal.call(resume_snapshot)
+                        client.portal.call(release.set)
                     receive(ws, "conversation.turn_state", conversation_id=b, running=False, queued=[])
                     assert not later.started.is_set()
                     assert history(client, owner, b) == []
@@ -1284,3 +1286,120 @@ def test_four_boxes_generate_at_once_and_keep_memory_apart(chat, monkeypatch):
         assert status.json()["pending_count"] == 1, box
     for box in background:
         assert not (voice_cache.voice_cache_root() / cids[box]).exists()
+
+
+def frames_until(ws, done):
+    frames = []
+    for _ in range(300):
+        frame = ws.receive_json()
+        frames.append(frame)
+        if done(frame):
+            return frames
+    raise AssertionError(f"stopped waiting; got {[f.get('type') for f in frames]}")
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        (sqlite3.OperationalError("database is locked"), "Server error"),
+        (ConversationNotFound("gone"), "请求的会话不存在或不属于当前世界线。"),
+    ],
+)
+def test_failed_enqueue_read_fails_only_that_send(chat, monkeypatch, failure, message):
+    client, owner, provider, *_ = chat
+    a = conv(client, owner, identity_mode="self")
+    b = conv(client, owner, identity_mode="okabe")
+    held, retried = provider.gate("止まる生成"), provider.gate("やり直す文")
+    service_type = type(conversation_service)
+    original = service_type.require_owned
+    armed = Event()
+
+    async def locked_once(service, conversation_id, *args, **kwargs):
+        if armed.is_set() and conversation_id == b:
+            armed.clear()
+            raise failure
+        return await original(service, conversation_id, *args, **kwargs)
+
+    monkeypatch.setattr(service_type, "require_owned", locked_once)
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, a)
+        start(ws, "止まる生成", held)
+        select(ws, b)
+        armed.set()
+        ws.send_json({"type": "chat.send", "content": "失敗する文"})
+        ws.send_json({"type": "probe"})
+        assert not held.cancelled.wait(1)
+        frames = frames_until(ws, lambda frame: frame["type"] == "error")
+        assert frames[-1] == {"type": "error", "message": message}
+        probe = frames_until(ws, lambda frame: frame["type"] == "error")[-1]
+        assert probe["message"] == "Unknown frame type: probe"
+        retried.finish.set()
+        start(ws, "やり直す文", retried)
+        receive(ws, "turn.completed", conversation_id=b)
+        assert not held.cancelled.is_set()
+        held.finish.set()
+        receive(ws, "turn.history_saved", conversation_id=a)
+    assert [row["role"] for row in history(client, owner, a)] == ["user", "assistant"]
+    assert [row["content"] for row in history(client, owner, b) if row["role"] == "user"] == [
+        "やり直す文"
+    ]
+
+
+def test_turn_starting_during_conversation_switch_stays_in_background(chat, monkeypatch):
+    client, owner, provider, voice, *_ = chat
+    a = conv(client, owner, identity_mode="self")
+    b = conv(client, owner, identity_mode="okabe")
+    c = conv(client, owner, identity_mode="self")
+    held, racing = provider.gate("前の箱で止まる文"), provider.gate("切替中に始まる文")
+    service_type = type(conversation_service)
+    require_owned, get_selected = service_type.require_owned, service_type.get_selected
+    b_reads, b_paused, switch_loading = [], Event(), Event()
+    release_b, release_switch = asyncio.Event(), asyncio.Event()
+
+    async def pause_runner_read(service, conversation_id, *args, **kwargs):
+        if conversation_id == b:
+            b_reads.append(conversation_id)
+            if len(b_reads) == 2:
+                b_paused.set()
+                await release_b.wait()
+        return await require_owned(service, conversation_id, *args, **kwargs)
+
+    async def pause_switch_load(service, *args, **kwargs):
+        selected = await get_selected(service, *args, **kwargs)
+        if selected is not None and selected["id"] == c and not switch_loading.is_set():
+            switch_loading.set()
+            await release_switch.wait()
+        return selected
+
+    monkeypatch.setattr(service_type, "get_selected", pause_switch_load)
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, a, tts=True)
+        start(ws, "前の箱で止まる文", held)
+        select(ws, b)
+        monkeypatch.setattr(service_type, "require_owned", pause_runner_read)
+        ws.send_json({"type": "chat.send", "content": "切替中に始まる文"})
+        assert b_paused.wait(5)
+        ws.send_json({"type": "conversation.switch", "conversation_id": c, "request_id": c})
+        try:
+            assert switch_loading.wait(5)
+            client.portal.call(release_b.set)
+            assert racing.started.wait(5)
+        finally:
+            client.portal.call(release_b.set)
+            client.portal.call(release_switch.set)
+        frames = frames_until(
+            ws, lambda frame: frame["type"] == "conversation.switched" and frame["conversation_id"] == c
+        )
+        racing.finish.set()
+        frames += frames_until(
+            ws,
+            lambda frame: frame.get("conversation_id") == b
+            and frame["type"] in {"turn.history_saved", "turn.completed"},
+        )
+        assert frames[-1]["type"] == "turn.history_saved"
+        foreground = {"turn.started", "segment.ready", "segment.audio", "turn.completed"}
+        assert [frame["type"] for frame in frames if frame["type"] in foreground] == []
+        held.finish.set()
+        receive(ws, "turn.history_saved", conversation_id=a)
+    voice.assert_not_awaited()
+    assert [row["role"] for row in history(client, owner, b)] == ["user", "assistant"]

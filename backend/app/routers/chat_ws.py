@@ -612,61 +612,62 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                     "last_assistant_emotion": session.last_assistant_emotion,
                     "consecutive_no_emo_tags": session.consecutive_no_emo_tags,
                 }
-                previous_selected = None
-                try:
-                    previous_selected = await conversation_service.get_selected(
-                        session.session_id,
-                        session.worldline,
-                    )
-                    await turn_queue.hide_active()
-                    pipeline = session.active_segment_pipeline
-                    if pipeline is not None:
-                        await pipeline.cancel(reason="superseded_generation")
-                    await cancel_inflight(session)
-                    await conversation_service.select(
-                        session.session_id,
-                        session.worldline,
-                        conversation_id,
-                    )
-                    session.history_epoch += 1
-                    session.current_epoch += 1
-                    session.revision = session.current_epoch
-                    await session.load_from_db()
-                except Exception as switch_exc:
-                    # Broad on purpose: any DB/runtime failure must roll back
-                    # and answer conversation.switch_error, never end the reader.
-                    logger.warning(
-                        "[Conversation] switch failed for session %s (%s); rolling back",
-                        session.session_id,
-                        type(switch_exc).__name__,
-                    )
-                    for attribute, value in runtime_snapshot.items():
-                        setattr(session, attribute, value)
+                with turn_queue.switching_foreground():
+                    previous_selected = None
                     try:
-                        if previous_selected is None:
-                            raise RuntimeError("previous selection unavailable")
+                        previous_selected = await conversation_service.get_selected(
+                            session.session_id,
+                            session.worldline,
+                        )
+                        await turn_queue.hide_active()
+                        pipeline = session.active_segment_pipeline
+                        if pipeline is not None:
+                            await pipeline.cancel(reason="superseded_generation")
+                        await cancel_inflight(session)
                         await conversation_service.select(
                             session.session_id,
                             session.worldline,
-                            str(previous_selected["id"]),
+                            conversation_id,
                         )
-                    except Exception as restore_exc:
-                        # Swallowed on purpose: best-effort restore of the
-                        # durable selection; the in-memory runtime is already
-                        # restored and the client gets switch_error below.
+                        session.history_epoch += 1
+                        session.current_epoch += 1
+                        session.revision = session.current_epoch
+                        await session.load_from_db()
+                    except Exception as switch_exc:
+                        # Broad on purpose: any DB/runtime failure must roll back
+                        # and answer conversation.switch_error, never end the reader.
                         logger.warning(
-                            "[Conversation] could not restore previous selection "
-                            "for session %s (%s)",
+                            "[Conversation] switch failed for session %s (%s); rolling back",
                             session.session_id,
-                            type(restore_exc).__name__,
+                            type(switch_exc).__name__,
                         )
-                    await send_queue.put((session.current_epoch, {
-                        "type": "conversation.switch_error",
-                        "request_id": request_id,
-                        "code": "conversation_switch_failed",
-                        "message": "会话切换失败，当前会话已保留。",
-                    }))
-                    continue
+                        for attribute, value in runtime_snapshot.items():
+                            setattr(session, attribute, value)
+                        try:
+                            if previous_selected is None:
+                                raise RuntimeError("previous selection unavailable")
+                            await conversation_service.select(
+                                session.session_id,
+                                session.worldline,
+                                str(previous_selected["id"]),
+                            )
+                        except Exception as restore_exc:
+                            # Swallowed on purpose: best-effort restore of the
+                            # durable selection; the in-memory runtime is already
+                            # restored and the client gets switch_error below.
+                            logger.warning(
+                                "[Conversation] could not restore previous selection "
+                                "for session %s (%s)",
+                                session.session_id,
+                                type(restore_exc).__name__,
+                            )
+                        await send_queue.put((session.current_epoch, {
+                            "type": "conversation.switch_error",
+                            "request_id": request_id,
+                            "code": "conversation_switch_failed",
+                            "message": "会话切换失败，当前会话已保留。",
+                        }))
+                        continue
                 subscribe_memory()
                 await send_queue.put((session.current_epoch, {
                     "type": "conversation.switched",
