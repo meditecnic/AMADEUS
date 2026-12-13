@@ -17,7 +17,7 @@ def test_prompt_contains_worldline_terms():
 def test_fewshot_preserves_the_signed_japanese_dialogues():
     data = json.loads((config.PROMPTS_DIR / "kurisu_fewshot.json").read_text(encoding="utf-8"))
     base_ids = [f"{pair}{number}" for pair in "ABCDEF" for number in (1, 2)]
-    assert [scene["id"] for scene in data] == [*base_ids, "G1", "G2", "G3", "G4"]
+    assert [scene["id"] for scene in data] == [*base_ids, "G1", "G2", "G3", "G4", "G5", "G6"]
     signed_texts = []
     for scene in data:
         turns = scene["turns"]
@@ -36,5 +36,5 @@ def test_fewshot_preserves_the_signed_japanese_dialogues():
 
     assert len(signed_texts) == 74
     assert hashlib.sha256("\0".join(signed_texts).encode("utf-8")).hexdigest() == (
-        "111f9ddb9f6d0f7e79cfec86030eb87d1adede19b6c0bab7e22fc3a875ec8791"
+        "460c8e1b7cc9e287c8dd80a4f1aea1ead2ee15c484795eacb099ee8829cc5168"
     )

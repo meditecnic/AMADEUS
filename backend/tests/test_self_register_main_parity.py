@@ -26,22 +26,22 @@ CURRENT = "最近の実験の進め方、どう思いますか？"
 SIGNED_SELF_INITIAL = "自分の判断だけで常体へ崩しません"
 
 MAIN_19464F1 = {
-    "steins_gate/self/6/prompt": "8b0f6d7de01c10c87ede4e27722391a360b0bf9ee90ddfcce94ea9031b47df72",
+    "steins_gate/self/6/prompt": "523e56415252a1b0bb2bff2749afface36b0e3b1e7d30dcb53080892556f8aba",
     "steins_gate/self/6/tail": "1cbb5834c7c15b99a5ce26b8b04e42a9552b4af0676156ec078a0ba646aa0fa5",
-    "steins_gate/okabe/6/prompt": "9b33291f544c3f0d318c106070d12d7d082505d82c3e0c128b80c24115ef20af",
+    "steins_gate/okabe/6/prompt": "4f77aa78feee3113b835fa9aeb71e9c84de2b8b10dda1bf730bfeace15de9cba",
     "steins_gate/okabe/6/tail": "1cbb5834c7c15b99a5ce26b8b04e42a9552b4af0676156ec078a0ba646aa0fa5",
-    "steins_gate/okabe/1/prompt": "ee74feaf90352597ba40e345edb5ea890c1788529568977e26c82e65e159dac6",
+    "steins_gate/okabe/1/prompt": "af87cb0d6547e6ebe592f7ba2c08cb527c414f469e31f3a5d0e02da75b08f440",
     "steins_gate/okabe/1/tail": "1cbb5834c7c15b99a5ce26b8b04e42a9552b4af0676156ec078a0ba646aa0fa5",
-    "steins_gate/self/legacy": "fd6cf3f8e0c9eb3af4e1275ecc5a10ba19ab01b6c4f3dcd69908f951d4cb96cc",
-    "steins_gate/okabe/legacy": "6d05a3d218627187ae873d72a7db92babef9e89329cf02e742b9be8524633f3b",
-    "beta/self/6/prompt": "b432ee53f8de4434ef263896646f81c93812e93c03ebd851a491708d75b93888",
+    "steins_gate/self/legacy": "66c82a1eeaf12781eb4a2f40daea619fce39042a1d1bb41dbe0dcf5203550a3f",
+    "steins_gate/okabe/legacy": "6496b40747821c35f761fc9a27554ff005ac8575b56f458c5f1ea70e7fbd979e",
+    "beta/self/6/prompt": "fa6f8337f18eeccdd058b8c9a19e9208179397cb8a2b1350c801b435b9c0fd73",
     "beta/self/6/tail": "1cbb5834c7c15b99a5ce26b8b04e42a9552b4af0676156ec078a0ba646aa0fa5",
-    "beta/okabe/6/prompt": "18632d541a15b1b3440b6d74419b444031e55188e5e6a623b7d79eeb2170ad53",
+    "beta/okabe/6/prompt": "20025534b2e86f73a9921a7471cdad54fec3f6881996074d5bc7a78aeb1e89ea",
     "beta/okabe/6/tail": "1cbb5834c7c15b99a5ce26b8b04e42a9552b4af0676156ec078a0ba646aa0fa5",
-    "beta/okabe/1/prompt": "27b5b1c03af629e667595431ac45f8be3d66d6a8f29f430a1a36e6b76b190485",
+    "beta/okabe/1/prompt": "2f0068e2c83c2bd899db6cc867570f6b142c266f4fff5e99e4271807c93f3ec1",
     "beta/okabe/1/tail": "1cbb5834c7c15b99a5ce26b8b04e42a9552b4af0676156ec078a0ba646aa0fa5",
-    "beta/self/legacy": "c5eeb04415774f7559b10ac36b62db6397857d01373d308cdd13ca448ba509e2",
-    "beta/okabe/legacy": "7b9a813cedc4b8b89660df558b9d4e2b757fc8d47a982f05e927710049ca830b",
+    "beta/self/legacy": "d420891e278bd422e19c631ebca8a4eb9fc027e121d84f5714b0dbb54078d01a",
+    "beta/okabe/legacy": "55543ddcef93ab244f7e8fca2435c358a20407107284b54bcf3c8b802c7fc6d2",
 }
 
 
