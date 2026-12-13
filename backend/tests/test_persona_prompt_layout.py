@@ -260,9 +260,9 @@ def test_tail_clock_only_marks_meaningful_intervals(hour, gap, expected):
 @pytest.mark.parametrize(
     ("worldline", "mode", "familiarity", "ids"),
     [
-        ("steins_gate", "okabe", "initial", "A1 B1 B2 C1 D2 F2"),
-        ("beta", "okabe", "initial", "A1 B1 B2 C1 D2 F2 E1"),
-        ("steins_gate", "self", "initial", "D1 F1 G1 G2"),
+        ("steins_gate", "okabe", "initial", "A1 B1 B2 C1 D2 G4"),
+        ("beta", "okabe", "initial", "A1 B1 B2 C1 D2 G4 E1"),
+        ("steins_gate", "self", "initial", "D1 F1 G1 G3 G5 G6"),
         ("beta", "self", "familiar", "A2 B2 C1 D1 E2 F2"),
     ],
 )
@@ -334,7 +334,8 @@ async def test_self_register_switches_at_six_turns_or_with_prior_history(isolate
             await models.save_message(
                 session.session_id, "assistant", "前の返事です。", worldline=worldline, conversation_id=prior["id"],
             )
-        assert (await compile_for_session(session, "こんにちは")).count("<example>") == 4
+        compiled = await compile_for_session(session, "こんにちは")
+        assert "你好，红莉栖。" in compiled and "自然な友人の口調で話す。" not in compiled
 
     sg_self = await conversation_service.create(session.session_id, "steins_gate", identity_mode="self")
     for turn in range(1, 6):
@@ -345,7 +346,8 @@ async def test_self_register_switches_at_six_turns_or_with_prior_history(isolate
             session.session_id, "assistant", f"前の返事{turn}です。", worldline="steins_gate", conversation_id=sg_self["id"],
         )
         compiled = await compile_for_session(session, "こんにちは")
-        assert compiled.count("<example>") == (6 if turn >= 5 else 4)
+        assert ("自然な友人の口調で話す。" in compiled) == (turn >= 5)
+        assert ("你好，红莉栖。" in compiled) == (turn < 5)
 
 
 @pytest.mark.asyncio
