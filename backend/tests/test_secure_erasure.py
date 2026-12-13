@@ -210,14 +210,20 @@ def test_a_scan_finds_the_row_a_closing_connection_moves_out_of_the_wal(tmp_path
     connection.commit()
     assert _files_holding(tmp_path, marker) == ["worldlines/live.sqlite3-wal"]
 
-    read_bytes = Path.read_bytes
-    closed = []
+    rglob, read_bytes = Path.rglob, Path.read_bytes
+    already_read, closed = [], []
+
+    def in_path_order(path, *args, **kwargs):
+        return iter(sorted(rglob(path, *args, **kwargs)))
 
     def closing_the_last_connection(path):
         if path.name.endswith("-wal") and not closed:
+            assert store in already_read
             closed.append(connection.close())
+        already_read.append(path)
         return read_bytes(path)
 
+    monkeypatch.setattr(Path, "rglob", in_path_order)
     monkeypatch.setattr(Path, "read_bytes", closing_the_last_connection)
     assert _files_holding(tmp_path, marker) == ["worldlines/live.sqlite3"]
     assert closed
