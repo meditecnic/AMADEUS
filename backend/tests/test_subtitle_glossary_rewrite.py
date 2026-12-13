@@ -276,7 +276,7 @@ def test_ws_v2_and_v1_normalize_subtitles_including_r07(app_client):
     expected_zh = "克里斯蒂娜调查了这个世界线收束范围，Labmem用IBN 5100发D-Mail。"
     with pipeline_patch("deepseek_service", _MockProvider()):
         # 1. Protocol v2 WS
-        with patch("app.routers.chat_ws.tts_manager", _SilentTTS()):
+        with pipeline_patch("tts_manager", _SilentTTS()):
             v2_session_id = f"q87-ws-v2-{uuid.uuid4().hex[:10]}"
             with app_client.websocket_connect(f"/ws/chat?session_id={v2_session_id}") as ws:
                 ws.send_json({

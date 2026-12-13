@@ -112,7 +112,7 @@ def test_frame_validation_draft_provider_and_config_guards(
 ):
     provider = _GatedDeepSeek()
     patch_pipeline(monkeypatch, "deepseek_service", provider)
-    monkeypatch.setattr(chat_ws, "tts_manager", _ScriptedTTS())
+    patch_pipeline(monkeypatch, "tts_manager", _ScriptedTTS())
 
     # 1. Non-object JSON frames recover cleanly without dropping the socket.
     with app_client.websocket_connect(f"/ws/chat?session_id=json182-{uuid4()}") as ws:
@@ -209,7 +209,7 @@ def test_session_state_history_snapshot_is_defensive_copy():
 def test_system_prompt_update_clears_history_and_drops_inflight_reply(app_client, monkeypatch):
     provider = _GatedDeepSeek(gate=True)
     patch_pipeline(monkeypatch, "deepseek_service", provider)
-    monkeypatch.setattr(chat_ws, "tts_manager", _ScriptedTTS())
+    patch_pipeline(monkeypatch, "tts_manager", _ScriptedTTS())
     sid = f"sys-prompt-iso-{uuid4()}"
     try:
         with app_client.websocket_connect(f"/ws/chat?session_id={sid}") as ws:
@@ -237,7 +237,7 @@ def test_system_prompt_update_clears_history_and_drops_inflight_reply(app_client
 def test_blank_system_prompt_does_not_drop_inflight_reply(app_client, monkeypatch):
     provider = _GatedDeepSeek(gate=True)
     patch_pipeline(monkeypatch, "deepseek_service", provider)
-    monkeypatch.setattr(chat_ws, "tts_manager", _ScriptedTTS())
+    patch_pipeline(monkeypatch, "tts_manager", _ScriptedTTS())
     sid = f"blank-prompt-{uuid4()}"
     try:
         with app_client.websocket_connect(f"/ws/chat?session_id={sid}") as ws:
@@ -274,7 +274,7 @@ def test_blank_system_prompt_does_not_drop_inflight_reply(app_client, monkeypatc
 def test_v1_concurrent_chat_rejected_without_disrupting_active_turn(app_client, monkeypatch):
     provider = _GatedDeepSeek(gate=True)
     patch_pipeline(monkeypatch, "deepseek_service", provider)
-    monkeypatch.setattr(chat_ws, "tts_manager", _ScriptedTTS())
+    patch_pipeline(monkeypatch, "tts_manager", _ScriptedTTS())
     try:
         with app_client.websocket_connect(f"/ws/chat?session_id=v1-busy-{uuid4()}") as ws:
             ws.send_json({"type": "auth", "enable_tts": False})
@@ -306,7 +306,7 @@ def test_v1_tts_degradation_preserves_text_and_translation(app_client, monkeypat
         tts = _ScriptedTTS(fail_tts=(mode == "service_error"))
         with monkeypatch.context() as mp:
             patch_pipeline(mp, "deepseek_service", provider)
-            mp.setattr(chat_ws, "tts_manager", tts)
+            patch_pipeline(mp, "tts_manager", tts)
             with app_client.websocket_connect(f"/ws/chat?session_id=v1-tts-{mode}-{uuid4()}") as ws:
                 ws.send_json({"type": "auth", "enable_tts": True})
                 assert ws.receive_json()["type"] == "session.ready"
@@ -332,7 +332,7 @@ def test_v1_tts_degradation_preserves_text_and_translation(app_client, monkeypat
 def test_v2_voice_stop_mid_turn_keeps_segment_text_and_suppresses_audio(app_client, monkeypatch):
     provider = _GatedDeepSeek(gate=True)
     patch_pipeline(monkeypatch, "deepseek_service", provider)
-    monkeypatch.setattr(chat_ws, "tts_manager", _ScriptedTTS())
+    patch_pipeline(monkeypatch, "tts_manager", _ScriptedTTS())
     try:
         with app_client.websocket_connect(f"/ws/chat?session_id=v2-vstop-{uuid4()}") as ws:
             ws.send_json({"type": "auth", "client": "desktop", "protocol_version": 2, "enable_tts": True})
@@ -388,7 +388,7 @@ def test_v2_emits_first_segment_before_model_stream_finishes(
                 return ""
 
         patch_pipeline(monkeypatch, "deepseek_service", _TwoStageProvider())
-        monkeypatch.setattr(chat_ws, "tts_manager", _ScriptedTTS())
+        patch_pipeline(monkeypatch, "tts_manager", _ScriptedTTS())
 
         session_id = f"v2-inc-{uuid4()}"
         ws_scope = {

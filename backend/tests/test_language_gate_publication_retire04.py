@@ -567,9 +567,7 @@ def test_p1_v2_ws_neutral_label_no_invalid_language_audio_error(app_client):
     tts = _RecordingTTS()
     session_id = f"retire04-v2-label-{uuid.uuid4().hex[:8]}"
 
-    with pipeline_patch("deepseek_service", provider), patch(
-        "app.routers.chat_ws.tts_manager", tts
-    ):
+    with pipeline_patch("deepseek_service", provider), pipeline_patch("tts_manager", tts):
         with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
             ws.send_json(
                 {
@@ -661,9 +659,7 @@ def test_p1_v2_ws_trailing_label_only_display_without_audio_error(app_client):
     tts = _RecordingTTS()
     session_id = f"retire04-v2-label-only-{uuid.uuid4().hex[:8]}"
 
-    with pipeline_patch("deepseek_service", provider), patch(
-        "app.routers.chat_ws.tts_manager", tts
-    ):
+    with pipeline_patch("deepseek_service", provider), pipeline_patch("tts_manager", tts):
         with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
             ws.send_json(
                 {

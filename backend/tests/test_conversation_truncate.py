@@ -555,7 +555,7 @@ def test_streaming_reply_across_memory_or_history_erasure(
             return {"title": "流式回复标题"}
 
     patch_pipeline(monkeypatch, "deepseek_service", Provider([]))
-    monkeypatch.setattr(chat_ws, "tts_manager", _SilentTTS())
+    patch_pipeline(monkeypatch, "tts_manager", _SilentTTS())
     monkeypatch.setattr(jobs, "process_due_jobs_once", AsyncMock())
     try:
         with client.websocket_connect(f"/ws/chat?session_id={owner}") as ws:
@@ -652,7 +652,7 @@ def test_websocket_waits_for_truncate_and_uses_reloaded_prompt(
     asyncio.run(models.save_memory_summary(owner, "cut old summary", conversation_id=cid))
     monkeypatch.setattr(jobs, "process_due_jobs_once", AsyncMock())
     monkeypatch.setattr(conversation_service, "schedule_auto_title", lambda *a, **kw: None)
-    monkeypatch.setattr(chat_ws, "tts_manager", _SilentTTS())
+    patch_pipeline(monkeypatch, "tts_manager", _SilentTTS())
     captured = []
 
     class Provider(_ScriptedDeepSeek):

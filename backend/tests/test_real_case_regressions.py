@@ -126,7 +126,7 @@ def test_pr101_memory_delete_mid_stream_preserves_reply_and_stops_heartbeat(monk
                 super().__init__(*args, **kwargs)
 
         patch_pipeline(monkeypatch, "deepseek_service", _GatedProvider())
-        monkeypatch.setattr(chat_ws, "tts_manager", _SilentTTSStub())
+        patch_pipeline(monkeypatch, "tts_manager", _SilentTTSStub())
         monkeypatch.setattr(chat_ws, "SegmentPipeline", _FastHeartbeatPipeline)
 
         async with httpx.AsyncClient(
@@ -310,7 +310,7 @@ def test_pr106_scope_cancellation_during_disconnect_releases_lease(monkeypatch):
                 return ""
 
         patch_pipeline(monkeypatch, "deepseek_service", _BlockingProvider())
-        monkeypatch.setattr(chat_ws, "tts_manager", _SilentTTSStub())
+        patch_pipeline(monkeypatch, "tts_manager", _SilentTTSStub())
 
         def _ws_scope(client_port: int) -> dict[str, Any]:
             return {
@@ -516,7 +516,7 @@ def test_pr107_rewriter_never_receives_original_user_request(app_client, monkeyp
             return ""
 
     patch_pipeline(monkeypatch, "deepseek_service", _DriftThenRewriteProvider())
-    monkeypatch.setattr(chat_ws, "tts_manager", _SilentTTSStub())
+    patch_pipeline(monkeypatch, "tts_manager", _SilentTTSStub())
 
     with app_client.websocket_connect(f"/ws/chat?session_id={owner}", headers=ORIGIN) as ws:
         ws.send_json(

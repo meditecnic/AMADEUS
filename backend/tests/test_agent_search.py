@@ -3,7 +3,7 @@ import pytest_asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 from pipeline_patch import pipeline_patch
 from app.services.search import web_search, INJECTION_PATTERNS
-from app.routers.chat_ws import clean_text_for_tts
+from app.domain.segments import clean_text_for_tts
 from app.services.llm_interface import TAIL_REMINDER_HEADER
 
 def test_web_search_injection_filtering():
@@ -92,7 +92,7 @@ async def test_action_only_tts_degradation():
     send_queue = asyncio.Queue()
     
     with pipeline_patch("deepseek_service", mock_ds), \
-         patch("app.routers.chat_ws.tts_manager", mock_tts):
+         pipeline_patch("tts_manager", mock_tts):
         
         # Run processor loop
         await processor_loop(session, "Hello", send_queue, 1, 0)
