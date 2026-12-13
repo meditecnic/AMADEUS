@@ -827,15 +827,15 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           if (turn) remove(turn);
         }
       } else if (frame.type === 'chat.send' && ((Array.isArray(frame.attachment_ids) && frame.attachment_ids.length > 0) || frame.voice_preview_id)) {
-        emit({ type: 'error', code: 'not_open', recoverable: true, message: '附件和语音确认发送还没开放。' });
+        emit({ type: 'error', code: 'send_not_open', recoverable: true, message: '附件和语音确认发送还没开放。' });
       } else if (frame.type === 'chat.send' && typeof frame.content === 'string' && frame.content.trim()) {
         const trimmed = frame.content.trim();
         if (typeof frame.conversation_id === 'string' && frame.conversation_id !== conversationId) {
-          emit({ type: 'error', code: 'conversation_mismatch', recoverable: true, message: '这条消息属于另一个会话，没有发出。' });
+          emit({ type: 'error', code: 'send_conversation_mismatch', recoverable: true, message: '这条消息属于另一个会话，没有发出。' });
           return;
         }
         if (scenario.chatError && (!scenario.chatErrorTrigger || trimmed.includes(scenario.chatErrorTrigger))) {
-          emit({ type: 'error', message: scenario.chatError, recoverable: true });
+          emit({ type: 'error', code: 'send_failed', message: scenario.chatError, recoverable: true });
           return;
         }
         let conversation = currentRows().find(row => row.id === conversationId);
@@ -852,12 +852,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         const turn: MockTurn = { id: `mock-turn-${++counter}`, worldline, conversation, content: frame.content.trim(), queued };
         if (scenario.stage2) turn.script = state(name, client).stage2.begin(conversation.id, turn.id, turn.content);
         lane.push(turn);
-        if (queued) {
-          emit({ type: 'turn.accepted', task_id: turn.id, conversation_id: conversation.id, worldline, queued });
-          publish(turn);
-        } else {
-          start(turn);
-        }
+        emit({ type: 'turn.accepted', task_id: turn.id, conversation_id: conversation.id, worldline, queued });
+        if (queued) publish(turn);
+        else start(turn);
       }
       // voice.stop / tts_debug intentionally emit no audio in this silent mock.
     }

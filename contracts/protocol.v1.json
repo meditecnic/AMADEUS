@@ -171,6 +171,10 @@
       },
       "additionalProperties": false
     },
+    "chat_send_rejection_code": {
+      "type": "string",
+      "enum": ["send_conversation_mismatch", "send_conversation_not_found", "send_conversation_busy", "send_erasure_pending", "send_invalid", "send_too_long", "send_not_open", "send_not_ready", "send_failed"]
+    },
     "ws_error_frame": {
       "type": "object",
       "required": ["type", "message"],
@@ -761,6 +765,7 @@
   },
   "websockets": {
     "/ws/chat": {
+      "notes": "Each v2 chat.send is settled exactly once, in receive order: turn.accepted (queued is the real per-box value; false means accepted and starting now, drafts included; conversation_id is where the message lands) or one error whose code is a chat_send_rejection_code. chat_send_rejection_code values are used only for chat.send settlement; configuration, turn, runtime, auth and frame errors never use them. chat.send.conversation_id must equal the conversation this connection last had confirmed (session.ready, conversation.switched, worldline.switched, or the turn.accepted of a draft's first message) and the current foreground, otherwise send_conversation_mismatch. A send without conversation_id uses that confirmed target only while it is still valid; after any conversation.switch_error or worldline.switch_error the connection must be confirmed again (or name the conversation) before a send without conversation_id is accepted. Every accepted task ends with exactly one of turn.completed, turn.history_saved or turn.cancelled (matched by turn_id) while the accepting connection still owns the session; turn.cancelled also ends tasks that never started. /ws/voice keeps its own foreground and never changes the chat foreground or the durable selection.",
       "query_params": {
         "session_id": { "type": "string", "required": false, "default": "default" }
       },
@@ -2468,7 +2473,8 @@
             "content_type": "empty"
           }
         },
-        "error_statuses": [404, 409]
+        "error_statuses": [404, 409],
+        "error_codes": ["conversation_not_found", "conversation_busy", "conversation_erasure_pending"]
       },
       "GET /api/conversations/{conversation_id}/messages": {
         "method": "GET",
@@ -2510,7 +2516,8 @@
             "schema": { "$ref": "#/definitions/erasure_counts" }
           }
         },
-        "error_statuses": [404, 409]
+        "error_statuses": [404, 409],
+        "error_codes": ["conversation_not_found", "conversation_busy", "conversation_erasure_pending"]
       },
       "POST /api/conversations/{conversation_id}/truncate": {
         "method": "POST",
@@ -2535,7 +2542,8 @@
             "schema": { "$ref": "#/definitions/erasure_counts" }
           }
         },
-        "error_statuses": [404, 409, 422]
+        "error_statuses": [404, 409, 422],
+        "error_codes": ["conversation_not_found", "conversation_busy", "conversation_erasure_pending", "invalid_truncate_point", "conversation_changed"]
       },
       "POST /api/conversations/{conversation_id}/messages/{message_id}/replay": {
         "method": "POST",

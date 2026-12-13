@@ -209,7 +209,7 @@ describe('dev mock protocol v2', () => {
     send.mockClear();
     socket.receive({ type: 'chat.send', content: 'sent after a switch', conversation_id: 'mock-conv-elsewhere' });
     vi.runAllTimers();
-    expect(frames()).toEqual([expect.objectContaining({ type: 'error', code: 'conversation_mismatch', recoverable: true })]);
+    expect(frames()).toEqual([expect.objectContaining({ type: 'error', code: 'send_conversation_mismatch', recoverable: true })]);
 
     send.mockClear();
     socket.receive({ type: 'chat.send', content: 'same conversation', conversation_id: current });
@@ -228,7 +228,7 @@ describe('dev mock protocol v2', () => {
     socket.receive({ type: 'chat.send', content: '', attachment_ids: ['att-1'] });
     vi.runAllTimers();
     expect(send.mock.calls.map(([frame]) => frame)).toEqual([
-      expect.objectContaining({ type: 'error', code: 'not_open', recoverable: true }),
+      expect.objectContaining({ type: 'error', code: 'send_not_open', recoverable: true }),
     ]);
     socket.close();
   });
@@ -241,18 +241,19 @@ describe('dev mock protocol v2', () => {
     socket.receive({ type: 'auth', worldline: 'steins_gate', conversation_mode: 'draft' });
     expect(frames[0]).toMatchObject({ type: 'session.ready', conversation_mode: 'draft', conversation_id: null });
     socket.receive({ type: 'chat.send', content: 'こんにちは' });
-    expect(frames.map(frame => frame.type)).toEqual(['session.ready', 'turn.started']);
+    expect(frames.map(frame => frame.type)).toEqual(['session.ready', 'turn.accepted', 'turn.started']);
+    expect(frames[1]).toMatchObject({ queued: false, conversation_id: frames[2].conversation_id, task_id: frames[2].turn_id });
     const firstDelay = scenarios.streaming.dialogue.sentences[0].delayMs;
     vi.advanceTimersByTime(firstDelay - 1);
-    expect(frames).toHaveLength(2);
+    expect(frames).toHaveLength(3);
     vi.advanceTimersByTime(1);
-    expect(frames[2]).toMatchObject({ type: 'segment.ready', segment_id: 0, ja: expect.any(String), zh: expect.any(String) });
+    expect(frames[3]).toMatchObject({ type: 'segment.ready', segment_id: 0, ja: expect.any(String), zh: expect.any(String) });
     vi.runAllTimers();
     expect(frames.map(frame => frame.type)).toEqual([
-      'session.ready', 'turn.started', ...scenarios.streaming.dialogue.sentences.map(() => 'segment.ready'), 'turn.completed',
+      'session.ready', 'turn.accepted', 'turn.started', ...scenarios.streaming.dialogue.sentences.map(() => 'segment.ready'), 'turn.completed',
     ]);
-    const turn = frames[1];
-    expect(frames.slice(2).every(frame => frame.turn_id === turn.turn_id && frame.generation === turn.generation)).toBe(true);
+    const turn = frames[2];
+    expect(frames.slice(3).every(frame => frame.turn_id === turn.turn_id && frame.generation === turn.generation)).toBe(true);
     const history = mock.rest(url(`/api/conversations/${turn.conversation_id}/messages${scope}`), 'GET').body;
     expect(history).toEqual([
       expect.objectContaining({ id: expect.any(Number), role: 'user', content: 'こんにちは' }),
@@ -280,7 +281,7 @@ describe('dev mock protocol v2', () => {
       const socket = mock.connect(url('/ws/chat?session_id=marks'), frame => frames.push(frame));
       socket.receive({ type: 'auth', worldline: 'steins_gate', conversation_mode: 'draft' });
       socket.receive({ type: 'chat.send', content: '记住我最近在写分享，其实我改喝拿铁了' });
-      const turn = frames[1];
+      const turn = frames[2];
       const sentences = scenarios.streaming.dialogue.sentences;
       const done = sentences.reduce((sum, sentence) => sum + sentence.delayMs, 0) + scenarios.streaming.dialogue.completionDelayMs;
       vi.advanceTimersByTime(done);
