@@ -1056,6 +1056,28 @@ describe('useAmadeusWS v2', () => {
     unmount();
   });
 
+  it.each([
+    { type: 'error', message: 'Server error', recoverable: true },
+    { type: 'error', message: '请求的会话不存在或不属于当前世界线。', recoverable: true },
+  ])('can send again after a rejected send answered by $message', (frame) => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const { result, unmount } = renderHook(() => useAmadeusWS(params));
+    const socket = FakeWebSocket.instances[0];
+    act(() => socket.onopen?.());
+    act(() => socket.emit({ type: 'session.ready', conversation_id: 'b', worldline: 'steins_gate', generation: 1 }));
+    act(() => { result.current.sendChat('failed send'); });
+    act(() => socket.emit(frame));
+
+    expect(result.current.status).toBe('READY');
+    expect(result.current.canSendChat('next send')).toBe(true);
+    act(() => { result.current.sendChat('next send'); });
+    expect(JSON.parse(socket.sent[socket.sent.length - 1] || '{}')).toMatchObject({
+      type: 'chat.send',
+      content: 'next send',
+    });
+    unmount();
+  });
+
   it('keeps synthesis stopped when later segments arrive after voice.stop', () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     const { result, unmount } = renderHook(() => useAmadeusWS(params));

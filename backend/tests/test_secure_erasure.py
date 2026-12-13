@@ -8,6 +8,7 @@ text byte for byte under the data root.
 from __future__ import annotations
 
 import asyncio
+import re
 import sqlite3
 import time
 from contextlib import ExitStack, closing, contextmanager
@@ -35,13 +36,45 @@ def _marker() -> str:
     return f"erasemarker{uuid4().hex}"
 
 
+_SQLITE_SIDECAR = re.compile(r"\.(sqlite3|db)-(wal|journal)$")
+_SQLITE_WAL_INDEX = re.compile(r"\.(sqlite3|db)-shm$")
+
+
+class _SidecarGone(Exception):
+    """A SQLite sidecar vanished mid-scan; its rows may now sit in a file already read."""
+
+
+def _bytes_of(path: Path, deadline: float) -> bytes:
+    while True:
+        try:
+            return path.read_bytes()
+        except FileNotFoundError:
+            if _SQLITE_SIDECAR.search(path.name):
+                raise _SidecarGone(path.name) from None
+            raise
+        except PermissionError:
+            # Windows refuses to open a file that SQLite is deleting or recreating; only a read that works counts.
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.02)
+
+
 def _files_holding(root: Path, text: str) -> list[str]:
+    """Every file under root holding text, from one scan in which no SQLite sidecar vanished."""
     needle = text.encode("utf-8")
-    return sorted(
-        path.relative_to(root).as_posix()
-        for path in root.rglob("*")
-        if path.is_file() and needle in path.read_bytes()
-    )
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            return sorted(
+                path.relative_to(root).as_posix()
+                for path in root.rglob("*")
+                # The WAL index never holds row text, and Windows locks it while a connection is open.
+                if not path.is_dir() and not _SQLITE_WAL_INDEX.search(path.name)
+                and needle in _bytes_of(path, deadline)
+            )
+        except _SidecarGone:
+            continue
+    raise AssertionError("the data root kept changing under the scan")
 
 
 @contextmanager
@@ -162,6 +195,38 @@ def test_deleted_memory_leaves_no_copy_on_disk(client, tmp_path, kind):
             response = client.delete(f"/api/memory/experiences/{item}", params=scope)
         assert response.status_code == 200, response.text
         assert _files_holding(tmp_path, marker) == []
+
+
+def test_a_scan_finds_the_row_a_closing_connection_moves_out_of_the_wal(tmp_path, monkeypatch):
+    marker = _marker()
+    store = tmp_path / "worldlines" / "live.sqlite3"
+    store.parent.mkdir()
+    connection = sqlite3.connect(store)
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("CREATE TABLE notes(text TEXT)")
+    connection.commit()
+    connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    connection.execute("INSERT INTO notes VALUES(?)", (marker,))
+    connection.commit()
+    assert _files_holding(tmp_path, marker) == ["worldlines/live.sqlite3-wal"]
+
+    rglob, read_bytes = Path.rglob, Path.read_bytes
+    already_read, closed = [], []
+
+    def in_path_order(path, *args, **kwargs):
+        return iter(sorted(rglob(path, *args, **kwargs)))
+
+    def closing_the_last_connection(path):
+        if path.name.endswith("-wal") and not closed:
+            assert store in already_read
+            closed.append(connection.close())
+        already_read.append(path)
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "rglob", in_path_order)
+    monkeypatch.setattr(Path, "read_bytes", closing_the_last_connection)
+    assert _files_holding(tmp_path, marker) == ["worldlines/live.sqlite3"]
+    assert closed
 
 
 def test_pinned_wal_does_not_hold_the_erasure_and_next_start_clears_it(tmp_path, monkeypatch):
