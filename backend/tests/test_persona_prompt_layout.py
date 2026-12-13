@@ -260,8 +260,8 @@ def test_tail_clock_only_marks_meaningful_intervals(hour, gap, expected):
 @pytest.mark.parametrize(
     ("worldline", "mode", "familiarity", "ids"),
     [
-        ("steins_gate", "okabe", "initial", "A1 B1 B2 C1 D2 F2"),
-        ("beta", "okabe", "initial", "A1 B1 B2 C1 D2 F2 E1"),
+        ("steins_gate", "okabe", "initial", "A1 B1 B2 C1 D2 G4"),
+        ("beta", "okabe", "initial", "A1 B1 B2 C1 D2 G4 E1"),
         ("steins_gate", "self", "initial", "D1 F1 G1 G2 G3"),
         ("beta", "self", "familiar", "A2 B2 C1 D1 E2 F2"),
     ],

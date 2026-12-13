@@ -136,7 +136,7 @@ REPLY_FORMAT = (
     "LaTeXの数式は使わず、数字や式は話し言葉で言う"
 )
 
-_OKABE_EXAMPLES = ("A1", "B1", "B2", "C1", "D2", "F2")
+_OKABE_EXAMPLES = ("A1", "B1", "B2", "C1", "D2", "G4")
 _SELF_EXAMPLES = {
     "initial": ("F1", "D1", "G1", "G2", "G3"),
     "familiar": ("A2", "B2", "C1", "D1", "E2", "F2"),
