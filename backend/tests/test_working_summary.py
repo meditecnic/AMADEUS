@@ -16,7 +16,8 @@ import pytest
 
 from app import models
 from app.db import get_db, init_db, reset_initialization_cache
-from app.routers.chat_ws import SessionState, compress_and_update_history, sessions
+from app.routers.chat_ws import SessionState, sessions
+from app.services.turn_pipeline.history_compression import compress_and_update_history
 from app.services.conversations import conversation_service
 from app.services.provider_registry import (
     ProviderCapabilities,

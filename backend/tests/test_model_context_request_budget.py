@@ -107,6 +107,7 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
 
     import httpx
 
+    from app import config
     from app.routers import chat_ws
     from app.services import turn_tool_orchestrator as orchestrator
     from app.services.provider_adapters import OpenAICompatibleAdapter
@@ -167,7 +168,7 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
     monkeypatch.setattr(chat_ws, "compile_for_session", AsyncMock(return_value=SYSTEM))
     monkeypatch.setattr(chat_ws, "should_force_search", lambda text: kind == "forced")
     monkeypatch.setattr(chat_ws, "execute_tool_call", AsyncMock(return_value=WEB[0][1]))
-    monkeypatch.setattr(chat_ws.config, "HISTORY_COMPRESS_THRESHOLD", 1000)
+    monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 1000)
     monkeypatch.setattr(chat_ws, "translate_with_provider", AsyncMock(return_value="翻译"))
     monkeypatch.setattr("app.services.memory_v11.jobs.enqueue_memory_job", AsyncMock())
     monkeypatch.setattr(orchestrator, "apply_v11_tool_batch", AsyncMock(return_value=orchestrator.ToolBatchOutcome(

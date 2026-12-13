@@ -16,13 +16,14 @@ from uuid import uuid4
 import pytest
 
 from app.db import init_db, reset_initialization_cache
+from app import config
 from app.routers import chat_ws
 from app.routers.chat_ws import (
     SessionState,
-    compress_and_update_history,
     processor_loop,
     sessions,
 )
+from app.services.turn_pipeline.history_compression import compress_and_update_history
 from app.services.conversations import conversation_service
 from app.services.deepseek import build_stream_messages
 from app.services.provider_registry import (
@@ -240,8 +241,8 @@ async def test_turns_back_off_after_failures_cap_history_and_resume_after_succes
     isolated_store, monkeypatch, caplog
 ):
     _install_fake_chat(monkeypatch)
-    monkeypatch.setattr(chat_ws.config, "HISTORY_COMPRESS_THRESHOLD", 3)  # trigger = 8 rows
-    monkeypatch.setattr(chat_ws.config, "HISTORY_RAW_KEEP_MESSAGES", 6)
+    monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 3)  # trigger = 8 rows
+    monkeypatch.setattr(config, "HISTORY_RAW_KEEP_MESSAGES", 6)
 
     outcomes = {"result": ""}  # "" = provider gave no working context (failure)
     requested_on: list[int] = []

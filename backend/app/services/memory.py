@@ -27,7 +27,7 @@ from app.db import (
 )
 
 # Recent-window size. MUST match chat history compression keep_count
-# (chat_ws.compress_and_update_history). Do not raise one without the other.
+# (history_compression.compress_and_update_history). Do not raise one without the other.
 MEMORY_INGEST_WINDOW_N = 6
 
 
