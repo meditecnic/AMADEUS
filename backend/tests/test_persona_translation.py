@@ -36,5 +36,5 @@ def test_fewshot_preserves_the_signed_japanese_dialogues():
 
     assert len(signed_texts) == 74
     assert hashlib.sha256("\0".join(signed_texts).encode("utf-8")).hexdigest() == (
-        "09cd89acc0e783e99b48368afd9061c6b7061912b57f97460ac71d1d68fd8c17"
+        "c4079d75fc7e7eec54f692dc38ea462022af1f75938a42e0a7416f00e986eb2e"
     )

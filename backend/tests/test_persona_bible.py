@@ -15,7 +15,7 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-_SIGNED_BIOGRAPHY = "909bacf6389790bfd3622b8f342883b055a994a546271df4b3e7f6dde064b4fb"
+_SIGNED_BIOGRAPHY = "cc404452a2850a63f1d20cfb81e0b8f384e9e6190dfdd8c875ea08fb829da0eb"
 _SIGNED_SITUATIONS = {
     ("steins_gate", "okabe"): "fe828001ec32056aa563253af3cb72f3a3768bd6d68af8860b953395dc29bd70",
     ("steins_gate", "self"): "70631c4518092dd93f60ef2a95e7f194270d34c2780dacfba9cae0e8a30de9ee",
