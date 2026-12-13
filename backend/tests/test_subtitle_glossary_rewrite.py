@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
+from pipeline_patch import pipeline_patch
 from app import models
 from app.db import init_db, reset_initialization_cache
 from app.domain import subtitle_glossary_rewrite as rewrite_mod
@@ -273,7 +274,7 @@ def test_ws_v2_and_v1_normalize_subtitles_including_r07(app_client):
             return None
 
     expected_zh = "克里斯蒂娜调查了这个世界线收束范围，Labmem用IBN 5100发D-Mail。"
-    with patch("app.routers.chat_ws.deepseek_service", _MockProvider()):
+    with pipeline_patch("deepseek_service", _MockProvider()):
         # 1. Protocol v2 WS
         with patch("app.routers.chat_ws.tts_manager", _SilentTTS()):
             v2_session_id = f"q87-ws-v2-{uuid.uuid4().hex[:10]}"

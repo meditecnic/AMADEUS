@@ -1,6 +1,7 @@
 import pytest
 from unittest.mock import patch
 
+from pipeline_patch import pipeline_patch
 from app.security.guard import contains_leak
 from app.routers.chat_ws import SessionState, sessions
 
@@ -122,7 +123,7 @@ async def test_leak_after_published_prefix_truncates_without_protest_line():
     session.system_prompt = "あなたはAmadeusだ。"
     published: list[tuple[str, str]] = []
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, emotion, tool_calls, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": "你是谁？"}],
             memory_summary="",
@@ -191,7 +192,7 @@ async def test_renderer_failure_after_published_prefix_is_explicit_and_consisten
     session.system_prompt = "あなたはAmadeusだ。"
     published: list[tuple[str, str]] = []
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, emotion, tool_calls, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": "说明一下"}],
             memory_summary="",
@@ -222,7 +223,7 @@ async def test_leak_with_no_prefix_still_retries_then_fixed_fallback():
     session.api_key = "test-key"
     session.system_prompt = "あなたはAmadeusだ。"
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, emotion, _, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": "你是谁？"}],
             memory_summary="",
@@ -257,7 +258,7 @@ def test_leak_after_prefix_v2_ws_events_and_persistence_stay_clean(app_client):
     mock_tts = MockTTSManager()
     session_id = f"leak-prefix-v2-{uuid.uuid4().hex[:8]}"
 
-    with patch("app.routers.chat_ws.deepseek_service", provider), \
+    with pipeline_patch("deepseek_service", provider), \
          patch("app.routers.chat_ws.tts_manager", mock_tts):
         with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
             ws.send_json({
@@ -373,7 +374,7 @@ def test_ws_leak_interception_retries_then_clean(app_client):
     mock_ds = _CallCountingStreamMock()
     mock_tts = MockTTSManager()
 
-    with patch("app.routers.chat_ws.deepseek_service", mock_ds), \
+    with pipeline_patch("deepseek_service", mock_ds), \
          patch("app.routers.chat_ws.tts_manager", mock_tts):
 
         with app_client.websocket_connect("/ws/chat?session_id=test_leak_retry") as websocket:
@@ -411,7 +412,7 @@ def test_ws_leak_fallback_when_retries_exhausted(app_client):
     mock_ds = _AlwaysLeakMock()
     mock_tts = MockTTSManager()
 
-    with patch("app.routers.chat_ws.deepseek_service", mock_ds), \
+    with pipeline_patch("deepseek_service", mock_ds), \
          patch("app.routers.chat_ws.tts_manager", mock_tts):
 
         with app_client.websocket_connect("/ws/chat?session_id=test_leak_exhaust") as websocket:

@@ -16,6 +16,7 @@ from uuid import uuid4
 
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app.agent_tools import MEMORY_ONLY_TOOLS, RECALL_MEMORY_TOOL, RECALL_MEMORY_TOOL_NAME
 from app.db import get_db, init_db, reset_initialization_cache
 from app.services.memory import EmbeddingAdapter, memory_service
@@ -864,7 +865,7 @@ async def test_second_round_retry_drops_deleted_and_revised_candidates_and_keeps
 
         return asyncio.get_running_loop().create_task(_done())
 
-    monkeypatch.setattr(chat_ws, "deepseek_service", adapter)
+    patch_pipeline(monkeypatch, "deepseek_service", adapter)
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", staticmethod(_noop_title))
 
     ws_scope = {

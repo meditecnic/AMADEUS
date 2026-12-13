@@ -11,6 +11,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 
+from pipeline_patch import pipeline_patch
 from app.domain.subtitle_glossary_prompt import (
     FIRST_BATCH_PRESERVE_IDS,
     build_translation_glossary_block,
@@ -276,7 +277,7 @@ def test_chat_ws_v2_and_v1_forward_context_and_support_legacy_two_arg_adapter(ap
             return None
 
     # 1. v2 streaming forwards context without blocking segment 2 on segment 1's ZH.
-    with patch("app.routers.chat_ws.deepseek_service", _ContextProvider()), patch(
+    with pipeline_patch("deepseek_service", _ContextProvider()), patch(
         "app.routers.chat_ws.tts_manager", _SilentTTS()
     ):
         with app_client.websocket_connect(f"/ws/chat?session_id=sub249-ctx-{uuid.uuid4().hex[:8]}") as ws:
@@ -315,7 +316,7 @@ def test_chat_ws_v2_and_v1_forward_context_and_support_legacy_two_arg_adapter(ap
         async def compress_history(self, history, api_key=None, old_summary=""):
             return old_summary
 
-    with patch("app.routers.chat_ws.deepseek_service", _LegacyTwoArgProvider()), patch(
+    with pipeline_patch("deepseek_service", _LegacyTwoArgProvider()), patch(
         "app.routers.chat_ws.tts_manager", _SilentTTS()
     ):
         with app_client.websocket_connect(f"/ws/chat?session_id=sub249-legacy-{uuid.uuid4().hex[:8]}") as ws:
@@ -347,7 +348,7 @@ def test_chat_ws_v2_and_v1_forward_context_and_support_legacy_two_arg_adapter(ap
         async def compress_history(self, history, api_key=None, old_summary=""):
             return old_summary
 
-    with patch("app.routers.chat_ws.deepseek_service", _V1Provider()):
+    with pipeline_patch("deepseek_service", _V1Provider()):
         with app_client.websocket_connect(f"/ws/chat?session_id=sub249-v1-{uuid.uuid4().hex[:8]}") as ws:
             ws.send_json({
                 "type": "auth", "api_key": "test-key", "client": "desktop",

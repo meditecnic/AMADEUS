@@ -12,6 +12,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app import config, models
 from app.db import init_db, reset_initialization_cache
 from app.routers import chat_ws
@@ -217,7 +218,7 @@ async def test_tail_reminder_is_never_stored(isolated_store, monkeypatch):
         async def translate_to_zh(self, *args, **kwargs):
             return "先从温度开始。"
 
-    monkeypatch.setattr(chat_ws, "deepseek_service", Provider())
+    patch_pipeline(monkeypatch, "deepseek_service", Provider())
     chat_ws.sessions[owner] = session
     try:
         session.append_message({"role": "user", "content": CURRENT})

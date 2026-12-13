@@ -31,6 +31,7 @@ import anyio
 import httpx
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app.domain.segments import AudioErrorCode, SegmentPipeline
 from app.main import app
 from app.services.tts_queue import TTSServiceError, tts_speech_surface
@@ -124,7 +125,7 @@ def test_pr101_memory_delete_mid_stream_preserves_reply_and_stops_heartbeat(monk
                 kwargs["heartbeat_interval"] = 0.05
                 super().__init__(*args, **kwargs)
 
-        monkeypatch.setattr(chat_ws, "deepseek_service", _GatedProvider())
+        patch_pipeline(monkeypatch, "deepseek_service", _GatedProvider())
         monkeypatch.setattr(chat_ws, "tts_manager", _SilentTTSStub())
         monkeypatch.setattr(chat_ws, "SegmentPipeline", _FastHeartbeatPipeline)
 
@@ -308,7 +309,7 @@ def test_pr106_scope_cancellation_during_disconnect_releases_lease(monkeypatch):
             async def compress_history(self, history, **kwargs):
                 return ""
 
-        monkeypatch.setattr(chat_ws, "deepseek_service", _BlockingProvider())
+        patch_pipeline(monkeypatch, "deepseek_service", _BlockingProvider())
         monkeypatch.setattr(chat_ws, "tts_manager", _SilentTTSStub())
 
         def _ws_scope(client_port: int) -> dict[str, Any]:
@@ -408,7 +409,7 @@ def test_pr106_scope_cancellation_during_disconnect_releases_lease(monkeypatch):
             async def compress_history(self, history, **kwargs):
                 return ""
 
-        monkeypatch.setattr(chat_ws, "deepseek_service", _QuickProvider())
+        patch_pipeline(monkeypatch, "deepseek_service", _QuickProvider())
         hold_turn.set()
 
         inbound2: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
@@ -514,7 +515,7 @@ def test_pr107_rewriter_never_receives_original_user_request(app_client, monkeyp
         async def compress_history(self, history, **kwargs):
             return ""
 
-    monkeypatch.setattr(chat_ws, "deepseek_service", _DriftThenRewriteProvider())
+    patch_pipeline(monkeypatch, "deepseek_service", _DriftThenRewriteProvider())
     monkeypatch.setattr(chat_ws, "tts_manager", _SilentTTSStub())
 
     with app_client.websocket_connect(f"/ws/chat?session_id={owner}", headers=ORIGIN) as ws:

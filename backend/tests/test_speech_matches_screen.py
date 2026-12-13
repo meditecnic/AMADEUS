@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 
+from pipeline_patch import patch_pipeline, pipeline_patch
 from app.domain.language_publication import is_ui_publishable_segment
 from app.domain.segments import AudioErrorCode, prepare_tts_text
 from app.routers import chat_ws
@@ -74,7 +75,7 @@ async def _run_turn(outputs: list[str]) -> tuple[_ScriptedProvider, str, list[st
     session.api_key = "test-key"
     session.system_prompt = "あなたはAmadeusだ。"
     published: list[str] = []
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, _, _, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": "どう思う？"}],
             memory_summary="",
@@ -190,7 +191,7 @@ class _CharStreamProvider:
 
 def _ws_turn(app_client, monkeypatch, outputs: list[str]):
     provider = _CharStreamProvider(outputs)
-    monkeypatch.setattr(chat_ws, "deepseek_service", provider)
+    patch_pipeline(monkeypatch, "deepseek_service", provider)
     spoken: list[str] = []
 
     async def fake_synthesize(self, text: str, emotion_tag: str, sovits_url=None, **kwargs) -> bytes:

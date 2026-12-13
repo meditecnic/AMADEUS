@@ -13,6 +13,7 @@ from test_request_budget import (  # noqa: F401
     suppress_auto_title,
 )
 
+from pipeline_patch import patch_pipeline
 from app.services.model_catalog import ModelCatalog, model_catalog
 from app.services.provider_registry import (
     ProviderCapabilities,
@@ -158,9 +159,9 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
     definition = next(row for row in chat_ws.provider_registry.list_definitions() if row.id == provider)
     registry.upsert(definition, adapter)
     if provider == "deepseek":
-        monkeypatch.setattr(chat_ws, "deepseek_service", adapter)
+        patch_pipeline(monkeypatch, "deepseek_service", adapter)
     monkeypatch.setattr(chat_ws, "provider_registry", registry)
-    monkeypatch.setattr(chat_ws, "model_catalog", catalog)
+    patch_pipeline(monkeypatch, "model_catalog", catalog)
     monkeypatch.setattr(type(chat_ws.search_service), "any_paid_provider_configured", lambda self: kind == "forced")
     if kind in {"web_second", "recall", "refresh"}:
         monkeypatch.setattr(type(catalog), "uses_native_reasoning", staticmethod(lambda *_args: False))

@@ -17,6 +17,7 @@ from zipfile import ZipFile
 
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app import db, models
 from app.domain.segments import AudioErrorCode, Segment, SegmentPipeline, TurnIdentity
 from app.routers import chat_ws
@@ -627,7 +628,7 @@ def test_ws_history_saved_follows_interruption_notice_persistence(
         with monkeypatch.context() as mp:
             owner = f"vc-history-{termination}"
             cid = _conv(app_client, owner)
-            mp.setattr(chat_ws, "deepseek_service", _ScriptedDeepSeek(["[EMO:neutral] まだ話しているわ。"]))
+            patch_pipeline(mp, "deepseek_service", _ScriptedDeepSeek(["[EMO:neutral] まだ話しているわ。"]))
             release_notice = Event()
             save = models.save_message
             fail_assistant = termination == "error"

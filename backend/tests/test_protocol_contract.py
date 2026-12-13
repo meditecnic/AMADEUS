@@ -34,6 +34,7 @@ from fastapi.testclient import TestClient
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
+from pipeline_patch import patch_pipeline
 from app.domain.segments import AudioErrorCode, SegmentPipeline
 from app.main import app
 from app.services.tts_queue import TTSServiceError
@@ -452,7 +453,7 @@ def test_asgi_boundary_catches_illegal_frame_emitted_after_terminal_frame(
     monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
     monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
     reset_initialization_cache()
-    monkeypatch.setattr(chat_ws, "deepseek_service", _StubDeepSeek())
+    patch_pipeline(monkeypatch, "deepseek_service", _StubDeepSeek())
     monkeypatch.setattr(chat_ws, "tts_manager", _StubTTSManager())
 
     class _TrailingExtraFrameInjector:
@@ -541,7 +542,7 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
     # --- 3A. v2 mainline turn, controls, error, switches ---
     stub_ds = _StubDeepSeek()
     stub_tts = _StubTTSManager()
-    monkeypatch.setattr(chat_ws, "deepseek_service", stub_ds)
+    patch_pipeline(monkeypatch, "deepseek_service", stub_ds)
     monkeypatch.setattr(chat_ws, "tts_manager", stub_tts)
 
     with client.websocket_connect("/ws/chat?session_id=contract-v2", headers=ORIGIN) as ws:
@@ -658,7 +659,7 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
     #         and turn.translation_repaired ---
     stub_ds_q = _StubDeepSeek(gate_first_turn=True, fail_first_translation=True)
     stub_tts_err = _StubTTSManager(fail_code=AudioErrorCode.SERVICE_UNAVAILABLE)
-    monkeypatch.setattr(chat_ws, "deepseek_service", stub_ds_q)
+    patch_pipeline(monkeypatch, "deepseek_service", stub_ds_q)
     monkeypatch.setattr(chat_ws, "tts_manager", stub_tts_err)
 
     try:
@@ -699,7 +700,7 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
 
     stub_ds_hb = _StubDeepSeek(gate_first_turn=True)
     monkeypatch.setattr(chat_ws, "SegmentPipeline", _FastHeartbeatPipeline)
-    monkeypatch.setattr(chat_ws, "deepseek_service", stub_ds_hb)
+    patch_pipeline(monkeypatch, "deepseek_service", stub_ds_hb)
     monkeypatch.setattr(chat_ws, "tts_manager", _StubTTSManager())
 
     try:
@@ -758,7 +759,7 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
         return {"observations": [], "operations": []}
 
     stub_ds_mem = _StubDeepSeek()
-    monkeypatch.setattr(chat_ws, "deepseek_service", stub_ds_mem)
+    patch_pipeline(monkeypatch, "deepseek_service", stub_ds_mem)
     monkeypatch.setattr(provider_runtime.deepseek_service, "complete_json", _stub_memory_complete_json)
     cred_resp = client.post(
         "/api/providers/deepseek/credentials",
@@ -797,7 +798,7 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
         )
 
     # --- 3E. Legacy v1 frames (text_chunk, audio_chunk, translation) + interrupt-signal + tts_debug ---
-    monkeypatch.setattr(chat_ws, "deepseek_service", _StubDeepSeek())
+    patch_pipeline(monkeypatch, "deepseek_service", _StubDeepSeek())
     monkeypatch.setattr(chat_ws, "tts_manager", _StubTTSManager())
 
     with client.websocket_connect("/ws/chat?session_id=contract-v1", headers=ORIGIN) as ws:
@@ -888,7 +889,7 @@ def test_ws_voice_all_contract_server_frames_emitted_and_validated(contract_clie
     client, validator = contract_client
     stub_ds = _StubDeepSeek()
     stub_tts = _StubTTSManager()
-    monkeypatch.setattr(chat_ws, "deepseek_service", stub_ds)
+    patch_pipeline(monkeypatch, "deepseek_service", stub_ds)
     monkeypatch.setattr(chat_ws, "tts_manager", stub_tts)
 
     transcript_state = {"text": "红莉栖你好"}
@@ -1048,7 +1049,7 @@ def test_ws_voice_all_contract_server_frames_emitted_and_validated(contract_clie
             # Shared utterance 1: gated stream -> turn.started, turn.heartbeat, segment.ready,
             # segment.audio, memory.referenced, turn.completed.
             stub_shared_1 = _StubDeepSeek(gate_first_turn=True)
-            monkeypatch.setattr(chat_ws, "deepseek_service", stub_shared_1)
+            patch_pipeline(monkeypatch, "deepseek_service", stub_shared_1)
             monkeypatch.setattr(chat_ws, "tts_manager", _StubTTSManager())
             transcript_state["text"] = "今天在秋叶原喝了抹茶拿铁还记得吗？"
             try:
@@ -1068,7 +1069,7 @@ def test_ws_voice_all_contract_server_frames_emitted_and_validated(contract_clie
 
             # Shared utterance 2: TTS fails + first translation fails -> segment.audio_error + turn.translation_repaired.
             monkeypatch.setattr(chat_ws, "SegmentPipeline", SegmentPipeline)
-            monkeypatch.setattr(chat_ws, "deepseek_service", _StubDeepSeek(fail_first_translation=True))
+            patch_pipeline(monkeypatch, "deepseek_service", _StubDeepSeek(fail_first_translation=True))
             monkeypatch.setattr(chat_ws, "tts_manager", _StubTTSManager(fail_code=AudioErrorCode.SERVICE_UNAVAILABLE))
             _ws_send(voice_socket, "/ws/voice", {"type": "voice.start", "sample_rate": 16000, "channels": 1})
             voice_socket.send_bytes(b"\x01\x00" * 16000)
@@ -1079,7 +1080,7 @@ def test_ws_voice_all_contract_server_frames_emitted_and_validated(contract_clie
 
             # Shared utterance 3: gated stream cancelled via shared /ws/chat -> turn.cancelled + turn.history_saved on /ws/voice.
             stub_shared_cancel = _StubDeepSeek(gate_first_turn=True)
-            monkeypatch.setattr(chat_ws, "deepseek_service", stub_shared_cancel)
+            patch_pipeline(monkeypatch, "deepseek_service", stub_shared_cancel)
             monkeypatch.setattr(chat_ws, "tts_manager", _StubTTSManager())
             try:
                 _ws_send(voice_socket, "/ws/voice", {"type": "voice.start", "sample_rate": 16000, "channels": 1})
@@ -1182,7 +1183,7 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     _assert_http(r, "PATCH", "/api/conversations/{conversation_id}", observed_http)
 
     # Run 1 real v2 WS turn on conv_id with TTS enabled to archive replayable audio + messages.
-    monkeypatch.setattr(chat_ws, "deepseek_service", _StubDeepSeek())
+    patch_pipeline(monkeypatch, "deepseek_service", _StubDeepSeek())
     monkeypatch.setattr(chat_ws, "tts_manager", _StubTTSManager())
     with app_client.websocket_connect("/ws/chat?session_id=http-contract", headers=ORIGIN) as ws:
         _ws_send(

@@ -9,6 +9,7 @@ from fastapi import HTTPException
 import httpx
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app.routers import chat_ws, providers
 from app.services import deepseek
 from app.services.model_catalog import ModelCatalog, model_catalog
@@ -296,7 +297,7 @@ async def test_japanese_renderer_stream_prefers_low_tier(monkeypatch):
         session.model = snapshot.model_id
         with monkeypatch.context() as m:
             if snapshot.provider_id == "deepseek":
-                m.setattr(chat_ws, "deepseek_service", snapshot.adapter)
+                patch_pipeline(m, "deepseek_service", snapshot.adapter)
             rendered, _, _, _ = await chat_ws.get_clean_text_stream(
                 active_history=MESSAGES,
                 memory_summary="",

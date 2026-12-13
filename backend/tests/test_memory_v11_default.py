@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app.db import init_db, reset_initialization_cache
 from app.services.memory_v11.repository import create_stable_fact
 
@@ -63,7 +64,7 @@ async def test_turn_enqueues_v11_job_without_legacy_extraction(isolated_store, m
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", no_auto_title)
     # The turn adapter for provider "deepseek" is chat_ws.deepseek_service; replace it
     # outright so no request can leave the process.
-    monkeypatch.setattr(chat_ws, "deepseek_service", FakeDeepSeek())
+    patch_pipeline(monkeypatch, "deepseek_service", FakeDeepSeek())
 
     session = SessionState(f"v11-default-{uuid4()}")
     session.worldline = SG
