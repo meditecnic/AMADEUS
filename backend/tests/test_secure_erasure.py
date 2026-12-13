@@ -35,12 +35,30 @@ def _marker() -> str:
     return f"erasemarker{uuid4().hex}"
 
 
+def _readable_bytes(path: Path) -> bytes:
+    """Empty if the file is gone: a live SQLite deletes its -wal when the last connection closes."""
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            return path.read_bytes()
+        except FileNotFoundError:
+            return b""
+        except PermissionError:
+            # Windows refuses to open a file that SQLite is deleting or recreating.
+            if not path.exists():
+                return b""
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.02)
+
+
 def _files_holding(root: Path, text: str) -> list[str]:
     needle = text.encode("utf-8")
     return sorted(
         path.relative_to(root).as_posix()
         for path in root.rglob("*")
-        if path.is_file() and needle in path.read_bytes()
+        # -shm is only SQLite's WAL index, never row text, and Windows locks it while a connection is open.
+        if path.is_file() and not path.name.endswith("-shm") and needle in _readable_bytes(path)
     )
 
 
