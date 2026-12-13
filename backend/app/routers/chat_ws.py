@@ -949,9 +949,9 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                         ):
                             if (turn_queue.owner == connection_id
                                     and target == (session.worldline, session.session_id, session.conversation_id)):
-                                turn_queue.enqueue(connection_id, content, send_queue)
+                                await turn_queue.enqueue(connection_id, content, send_queue)
                     else:
-                        turn_queue.enqueue(connection_id, content, send_queue)
+                        await turn_queue.enqueue(connection_id, content, send_queue)
                 
             else:
                 await send_queue.put((session.current_epoch, {"type": "error", "message": f"Unknown frame type: {frame_type}"}))
