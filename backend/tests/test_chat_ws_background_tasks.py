@@ -21,6 +21,7 @@ from app import models
 from app.db import init_db, reset_initialization_cache
 from app import config
 from app.routers import chat_ws
+from app.services.conversation_slots import registry
 from app.services.turn_pipeline import history_compression
 from app.routers.chat_ws import SessionState, sessions, websocket_chat_endpoint
 from app.services.turn_pipeline.processor import processor_loop
@@ -145,7 +146,7 @@ async def test_memory_enqueue_and_compression_tasks_are_held_and_failures_logged
         running["enqueue"] = asyncio.current_task()
         await release.wait()
 
-    async def fake_compress(session_id, current_history, *args, **kwargs):
+    async def fake_compress(slot, cache, *args, **kwargs):
         running["compress"] = asyncio.current_task()
         await release.wait()
         raise RuntimeError("compression detail that must not be logged")
@@ -157,12 +158,14 @@ async def test_memory_enqueue_and_compression_tasks_are_held_and_failures_logged
     events = await _run_turn(session, "このすば")
     assert any(e.get("type") == "status" and e.get("state") == "done" for e in events)
     assert not [e for e in events if e.get("type") == "error"], events
+    slot = registry.slot(SG, session.session_id, session.conversation_id)
+    await history_compression.schedule_history_compression(slot, session.turn_provider, session)
 
     await _until(lambda: {"enqueue", "compress"} <= running.keys())
     gc.collect()
     assert running["enqueue"] in session.background_tasks
     assert running["compress"] in session.background_tasks
-    assert session.compressing is True
+    assert slot.cache.compressing is True
 
     with caplog.at_level(logging.ERROR, logger=CHAT_LOGGER):
         release.set()

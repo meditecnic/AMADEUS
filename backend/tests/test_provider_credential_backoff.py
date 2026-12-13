@@ -5,8 +5,15 @@ import pytest
 
 from app import models
 from app.routers import chat_ws
+from app.services.conversation_slots import ContentCache, registry
 from app.services.conversations import conversation_service
 from app.services.soul_engine import soul_engine
+
+
+def _cached(session_id):
+    cache = ContentCache(0, [], '', compression_failures=3, compression_skip_turns=4)
+    registry.use_cache(registry.slot('steins_gate', session_id, f'cached-{session_id}'), cache)
+    return cache
 
 
 @pytest.mark.parametrize('loader', ['load_from_db', 'enter_draft'])
@@ -14,7 +21,7 @@ from app.services.soul_engine import soul_engine
 async def test_reload_resets_backoff_only_when_credentials_change(monkeypatch, loader, change):
     session = chat_ws.SessionState(str(uuid4()))
     session.api_key = 'test-provider-credential'
-    session.compression_failures, session.compression_skip_turns = 3, 4
+    cache = _cached(session.session_id)
     selected = {
         'id': 'conversation', 'provider_id': 'glm' if change == 'provider' else 'deepseek',
         'model_id': 'test-model', 'identity_mode': 'self',
@@ -28,7 +35,7 @@ async def test_reload_resets_backoff_only_when_credentials_change(monkeypatch, l
     monkeypatch.setattr(models, 'get_latest_summary', AsyncMock(return_value=''))
     monkeypatch.setattr(type(soul_engine), 'restore_emotion', AsyncMock())
     await getattr(session, loader)()
-    assert (session.compression_failures, session.compression_skip_turns) == (
+    assert (cache.compression_failures, cache.compression_skip_turns) == (
         (3, 4) if change == 'unchanged' else (0, 0)
     )
 
@@ -40,14 +47,14 @@ def test_auth_direct_credentials_reset_backoff(app_client, monkeypatch):
     for change in ('provider', 'key', 'unchanged'):
         session = chat_ws.SessionState(str(uuid4()))
         session.api_key = 'old-test-credential' if change == 'key' else 'test-provider-credential'
-        session.compression_failures, session.compression_skip_turns = 3, 4
+        cache = _cached(session.session_id)
         chat_ws.sessions[session.session_id] = session
         try:
             with app_client.websocket_connect(f'/ws/chat?session_id={session.session_id}') as ws:
                 ws.send_json({'type': 'auth', 'protocol_version': 2, 'conversation_mode': 'draft',
                               'provider_id': 'glm' if change == 'provider' else 'deepseek'})
                 assert ws.receive_json()['type'] == 'session.ready'
-                assert (session.compression_failures, session.compression_skip_turns) == (
+                assert (cache.compression_failures, cache.compression_skip_turns) == (
                     (3, 4) if change == 'unchanged' else (0, 0)
                 )
         finally:

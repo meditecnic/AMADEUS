@@ -33,4 +33,7 @@ def _schedule_background_task(session: SessionState, coroutine) -> asyncio.Task:
     session.background_tasks.add(task)
     task.add_done_callback(session.background_tasks.discard)
     task.add_done_callback(_log_background_task_failure)
+    entry = getattr(session, "slot_entry", None)
+    if entry is not None:
+        entry.add_child(task)
     return task

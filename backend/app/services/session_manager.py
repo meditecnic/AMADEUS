@@ -66,17 +66,12 @@ async def clear_working_summaries(
     session_id: str, worldline: str, identity_mode: str | None = None,
 ) -> None:
     from app import models
-    from app.routers.chat_ws import sessions
+    from app.services.conversation_slots import registry
 
     wl = normalize_worldline(worldline)
     epochs = await models.invalidate_memory_summaries(session_id, wl, identity_mode)
-    session = sessions.get(session_id)
-    if session is not None:
-        async with session.lock:
-            cid = getattr(session, 'conversation_id', None)
-            if session.worldline == wl and cid in epochs:
-                session.memory_summary = ''
-                session.content_epoch = epochs[cid]
+    for conversation_id, epoch in epochs.items():
+        registry.set_content_epoch(wl, session_id, conversation_id, epoch)
 
 
 class SessionCoordinator:
@@ -108,6 +103,9 @@ class SessionCoordinator:
                     session_id,
                     type(exc).__name__,
                 )
+
+    def holds_lease(self, session_id: str, worldline: str, websocket: Any, kind: str = "chat") -> bool:
+        return self._leases.get((session_id, kind, normalize_worldline(worldline))) is websocket
 
     async def release_lease(self, session_id: str, worldline: str, websocket: Any, kind: str = "chat") -> None:
         key = (session_id, kind, normalize_worldline(worldline))

@@ -51,7 +51,8 @@ def test_accepts_8000_code_points(app_client, monkeypatch):
                 ws.send_json({"type": frame_type, "content": content})
                 frames = receive(ws, "test.processed")
                 turn = session.turn_queue.active()
-                assert turn is not None and frames == [{"type": "test.processed"}]
+                assert turn is not None
+                assert [frame["type"] for frame in frames] == ["turn.accepted", "test.processed"]
                 assert turn.state.history[-1]["role"] == "user"
                 assert turn.state.history[-1]["content"] == content.strip()
                 processor.assert_awaited_once()

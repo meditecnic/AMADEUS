@@ -1078,16 +1078,17 @@ def test_ws_voice_all_contract_server_frames_emitted_and_validated(contract_clie
             assert any(f["type"] == "segment.audio_error" for f in s2_frames)
             assert any(f["type"] == "turn.translation_repaired" for f in s2_frames)
 
-            # Shared utterance 3: gated stream cancelled via shared /ws/chat -> turn.cancelled + turn.history_saved on /ws/voice.
+            # Shared utterance 3: a gated stream reaches the turn deadline -> turn.cancelled +
+            # turn.history_saved on /ws/voice. Chat's turn.cancel only reaches chat turns.
             stub_shared_cancel = _StubDeepSeek(gate_first_turn=True)
             patch_pipeline(monkeypatch, "deepseek_service", stub_shared_cancel)
             patch_pipeline(monkeypatch, "tts_manager", _StubTTSManager())
+            patch_pipeline(monkeypatch, "TURN_TIMEOUT_SECONDS", 0.5)
             try:
                 _ws_send(voice_socket, "/ws/voice", {"type": "voice.start", "sample_rate": 16000, "channels": 1})
                 voice_socket.send_bytes(b"\x01\x00" * 16000)
                 _ws_send(voice_socket, "/ws/voice", {"type": "voice.commit"})
                 assert stub_shared_cancel.started.wait(timeout=5.0)
-                _ws_send(chat_socket, "/ws/chat", {"type": "turn.cancel"})
                 cancel_seen: set[str] = set()
                 for _ in range(40):
                     raw = voice_socket.receive()

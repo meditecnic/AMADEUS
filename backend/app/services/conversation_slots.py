@@ -1,0 +1,296 @@
+"""Process-local registry of conversation slots shared by chat and voice.
+
+A slot is keyed by ``(worldline, session_id, conversation_id)``. It records the
+turns registered on the conversation, the reasons it is sealed against writes,
+its current content epoch and a cache of its recent history. Registration and
+release are synchronous so a removed turn can never leave a stale entry behind.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from weakref import WeakValueDictionary
+
+from app.db import normalize_worldline
+
+CACHE_LIMIT = 64
+
+_commit_locks: WeakValueDictionary = WeakValueDictionary()
+
+
+def commit_lock(session_id: str) -> asyncio.Lock:
+    """The per-session lock shared by foreground commits and seal changes."""
+    return _commit_locks.setdefault(session_id, asyncio.Lock())
+
+
+@dataclass
+class ContentCache:
+    content_epoch: int
+    history: list[dict]
+    memory_summary: str
+    compressing: bool = False
+    compression_failures: int = 0
+    compression_skip_turns: int = 0
+    tail_id: int = 0
+    no_emo_tags: int = 0
+    fallback_emotion: str | None = None
+
+    def __post_init__(self) -> None:
+        self.tail_id = max(self.tail_id, _last_id(self.history))
+
+    def append(self, rows: list[dict]) -> None:
+        self.history.extend(rows)
+        self.tail_id = max(self.tail_id, _last_id(rows))
+
+
+def _last_id(rows: list[dict]) -> int:
+    return max((int(row["id"]) for row in rows if row.get("id")), default=0)
+
+
+@dataclass(eq=False)
+class SlotEntry:
+    slot: ConversationSlot
+    kind: str
+    connection_id: str | None
+    task: asyncio.Task | None = None
+    state: object | None = None
+    children: set = field(default_factory=set)
+    on_seal: object | None = None
+    released: bool = False
+
+    def attach(self, task: asyncio.Task) -> None:
+        self.task = task
+        task.add_done_callback(self._settle)
+
+    def add_child(self, task: asyncio.Task) -> None:
+        if self.released or task.done():
+            return
+        self.children.add(task)
+        task.add_done_callback(self._child_done)
+
+    def _child_done(self, task: asyncio.Task) -> None:
+        self.children.discard(task)
+        self._settle()
+
+    def _settle(self, _task: asyncio.Task | None = None) -> None:
+        if self.task is not None and self.task.done() and all(child.done() for child in self.children):
+            self.release()
+
+    def release(self) -> None:
+        if self.released:
+            return
+        self.released = True
+        self.slot.turns.discard(self)
+        self.slot.wake()
+
+    def cancel(self) -> None:
+        if self.task is not None and not self.task.done():
+            self.task.cancel()
+        for child in list(self.children):
+            child.cancel()
+
+
+@dataclass(eq=False)
+class ConversationSlot:
+    key: tuple[str, str, str]
+    seals: set[str] = field(default_factory=set)
+    content_epoch: int | None = None
+    erasures: int = 0
+    turns: set[SlotEntry] = field(default_factory=set)
+    cache: ContentCache | None = None
+    _idle: asyncio.Event | None = None
+
+    @property
+    def sealed(self) -> bool:
+        return bool(self.seals)
+
+    def busy(self, *, kind: str | None = None) -> bool:
+        return any(kind in (None, entry.kind) for entry in self.turns)
+
+    def wake(self) -> None:
+        if not self.turns and self._idle is not None:
+            self._idle.set()
+
+    async def wait_idle(self, timeout: float) -> bool:
+        if not self.turns:
+            return True
+        if self._idle is None or self._idle.is_set():
+            self._idle = asyncio.Event()
+        try:
+            await asyncio.wait_for(self._idle.wait(), timeout)
+        except TimeoutError:
+            return not self.turns
+        return True
+
+
+class SlotRegistry:
+    def __init__(self) -> None:
+        self._slots: dict[tuple[str, str, str], ConversationSlot] = {}
+        self._cached: OrderedDict[tuple[str, str, str], None] = OrderedDict()
+
+    @staticmethod
+    def key(worldline: str, session_id: str, conversation_id: str) -> tuple[str, str, str]:
+        return normalize_worldline(worldline), session_id, conversation_id
+
+    def slot(self, worldline: str, session_id: str, conversation_id: str) -> ConversationSlot:
+        key = self.key(worldline, session_id, conversation_id)
+        slot = self._slots.get(key)
+        if slot is None:
+            slot = self._slots[key] = ConversationSlot(key)
+        return slot
+
+    def get(self, worldline: str, session_id: str, conversation_id: str | None) -> ConversationSlot | None:
+        if not conversation_id:
+            return None
+        return self._slots.get(self.key(worldline, session_id, conversation_id))
+
+    def sealed(self, worldline: str, session_id: str, conversation_id: str | None) -> bool:
+        slot = self.get(worldline, session_id, conversation_id)
+        return slot is not None and slot.sealed
+
+    def deleting(self, worldline: str, session_id: str, conversation_id: str) -> bool:
+        slot = self.get(worldline, session_id, conversation_id)
+        return slot is not None and any(reason.startswith("erasure:delete:") for reason in slot.seals)
+
+    def busy(self, worldline: str, session_id: str, conversation_id: str | None, *, kind: str | None = None) -> bool:
+        slot = self.get(worldline, session_id, conversation_id)
+        return slot is not None and slot.busy(kind=kind)
+
+    def register(self, worldline: str, session_id: str, conversation_id: str, kind: str,
+                 connection_id: str | None) -> SlotEntry:
+        """Called with the conversation's admission held."""
+        slot = self.slot(worldline, session_id, conversation_id)
+        entry = SlotEntry(slot, kind, connection_id)
+        slot.turns.add(entry)
+        return entry
+
+    def entries(self, session_id: str | None = None) -> list[SlotEntry]:
+        return [entry for slot in self._slots.values()
+                if session_id in (None, slot.key[1]) for entry in slot.turns]
+
+    def has_work(self) -> bool:
+        return any(slot.turns for slot in self._slots.values())
+
+    def active_tasks(self) -> list[asyncio.Task]:
+        tasks = []
+        for entry in self.entries():
+            if entry.task is not None and not entry.task.done():
+                tasks.append(entry.task)
+            tasks.extend(child for child in entry.children if not child.done())
+        return tasks
+
+    def erasures(self, worldline: str, session_id: str, conversation_id: str | None) -> int:
+        slot = self.get(worldline, session_id, conversation_id)
+        return 0 if slot is None else slot.erasures
+
+    def set_content_epoch(self, worldline: str, session_id: str, conversation_id: str, epoch: int) -> None:
+        slot = self.slot(worldline, session_id, conversation_id)
+        if slot.content_epoch is None or epoch > slot.content_epoch:
+            slot.content_epoch = epoch
+        if slot.cache is not None and slot.cache.content_epoch != epoch:
+            slot.cache = None
+            self._cached.pop(slot.key, None)
+
+    def use_cache(self, slot: ConversationSlot, cache: ContentCache) -> None:
+        slot.cache = cache
+        self._cached.pop(slot.key, None)
+        self._cached[slot.key] = None
+        while len(self._cached) > CACHE_LIMIT:
+            key, _ = self._cached.popitem(last=False)
+            stale = self._slots.get(key)
+            if stale is not None and not stale.turns and (stale.cache is None or not stale.cache.compressing):
+                stale.cache = None
+            elif stale is not None:
+                self._cached[key] = None
+                break
+
+    def reset_backoff(self, session_id: str) -> None:
+        """A changed provider credential gets a fresh compression attempt everywhere."""
+        for (_worldline, slot_session, _conversation), slot in self._slots.items():
+            if slot_session == session_id and slot.cache is not None:
+                slot.cache.compression_failures = 0
+                slot.cache.compression_skip_turns = 0
+
+    def sealed_keys(self) -> list[tuple[str, str, str]]:
+        return [key for key, slot in self._slots.items() if slot.sealed]
+
+    def clear(self) -> None:
+        self._slots.clear()
+        self._cached.clear()
+
+
+registry = SlotRegistry()
+
+
+async def seal(worldline: str, session_id: str, conversation_id: str, reason: str) -> ConversationSlot:
+    slot = registry.slot(worldline, session_id, conversation_id)
+    async with commit_lock(session_id):
+        slot.seals.add(reason)
+    return slot
+
+
+async def unseal(worldline: str, session_id: str, conversation_id: str, reason: str) -> None:
+    slot = registry.slot(worldline, session_id, conversation_id)
+    async with commit_lock(session_id):
+        slot.seals.discard(reason)
+
+
+async def refresh_cache(worldline: str, session_id: str, conversation_id: str) -> ConversationSlot:
+    """Bring the conversation's cache up to date; called with its admission held.
+
+    Rows written since the cached tail are appended, so the cache keeps growing
+    until compression trims it; an erased conversation is reloaded whole.
+    """
+    from app import config, models
+
+    epoch = await models.get_conversation_content_epoch(session_id, worldline, conversation_id)
+    slot = registry.slot(worldline, session_id, conversation_id)
+    cache = slot.cache
+    summary = await models.get_latest_summary(
+        session_id, worldline=worldline, conversation_id=conversation_id,
+    ) or ""
+    if cache is None or cache.content_epoch != epoch:
+        history = await models.get_recent_messages(
+            session_id, limit=config.HISTORY_RAW_KEEP_MESSAGES, worldline=worldline,
+            conversation_id=conversation_id,
+        )
+        cache = ContentCache(epoch, history, summary)
+    else:
+        cache.append(await models.get_messages_after(
+            session_id, worldline, conversation_id, cache.tail_id,
+        ))
+        cache.memory_summary = summary
+    registry.use_cache(slot, cache)
+    slot.content_epoch = epoch
+    return slot
+
+
+async def load_turn_state(state, worldline: str, conversation_id: str) -> None:
+    """Fill a turn's history, summary and emotion fallback; called with the admission held."""
+    cache = (await refresh_cache(worldline, state.session_id, conversation_id)).cache
+    state.history = copy.deepcopy(cache.history)
+    state.memory_summary = cache.memory_summary
+    state.content_epoch = cache.content_epoch
+    state._sync_emotion_from_history()
+    if cache.no_emo_tags:
+        state.consecutive_no_emo_tags = cache.no_emo_tags
+        state.last_assistant_emotion = cache.fallback_emotion or state.last_assistant_emotion
+
+
+def keep_turn_emotion(slot: ConversationSlot, state) -> None:
+    """Carry a finished turn's emotion fallback to the conversation's next turn."""
+    cache = slot.cache
+    if cache is not None and cache.content_epoch == state.content_epoch:
+        cache.no_emo_tags = state.consecutive_no_emo_tags
+        cache.fallback_emotion = state.last_assistant_emotion
+
+
+async def reset_window(worldline: str, session_id: str, conversation_id: str) -> None:
+    """Start the prompt window afresh after a persona change; stored rows stay."""
+    cache = (await refresh_cache(worldline, session_id, conversation_id)).cache
+    cache.history = []
+    cache.no_emo_tags = 0
+    cache.fallback_emotion = None

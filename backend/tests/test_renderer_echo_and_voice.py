@@ -11,7 +11,7 @@ import pytest
 from pipeline_patch import patch_pipeline
 from app.domain.japanese_response_renderer import JAPANESE_RENDERER_SYSTEM_PROMPT
 from app.routers import chat_ws
-from app.routers.chat_ws import SessionState, sessions
+from app.routers.chat_ws import SessionState
 from app.services.turn_pipeline.generation import get_clean_text_stream
 from app.services.prompt_compiler import CompiledPrompt, PromptInputs
 from app.services.soul_engine import EmotionVector
@@ -61,12 +61,11 @@ def _complete(ws) -> list[dict]:
             return events
 
 
-def _latest_history_body(session_id: str) -> str:
-    content = [
-        row["content"]
-        for row in sessions[session_id].history
-        if row["role"] == "assistant"
-    ][-1]
+def _latest_history_body(app_client, session_id: str, events: list[dict]) -> str:
+    stored = app_client.get(
+        f"/api/conversations/{events[-1]['conversation_id']}/messages", params={"session_id": session_id},
+    ).json()
+    content = [row["content"] for row in stored if row["role"] == "assistant"][-1]
     return content.split("] ", 1)[-1]
 
 
@@ -86,7 +85,7 @@ def _run_ws_turn(app_client, monkeypatch, *, user_msg: str, draft: str, rendered
         ws.send_json({"type": "chat.send", "content": user_msg})
         events = _complete(ws)
     ready = [event["ja"] for event in events if event["type"] == "segment.ready"]
-    history_body = _latest_history_body(session_id)
+    history_body = _latest_history_body(app_client, session_id, events)
     return provider, ready, history_body, tts_calls
 
 
@@ -298,7 +297,7 @@ async def test_320_quoted_chinese_tts_boundary_handles_stage2_cases_and_keeps_ui
     ready = [event["ja"] for event in events if event["type"] == "segment.ready"]
     assert ready == [h12_spoken]
     assert "\u200b" not in ready[0]
-    assert _latest_history_body(session_id) == h12_spoken
+    assert _latest_history_body(app_client, session_id, events) == h12_spoken
     ws_payload = client.post.await_args.kwargs["json"]
     assert ws_payload["text_lang"] == "auto"
     assert "「\u200b将功补过\u200b」" in ws_payload["text"]

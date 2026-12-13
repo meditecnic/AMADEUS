@@ -294,7 +294,8 @@ def test_voice_cache_erasure_truncate_forget_delete_resume_and_orphans(app_clien
     assert app_client.delete(f"/api/conversations/{c2}", params={"session_id": owner4}).status_code == 204
     assert not (voice_cache.voice_cache_root() / c2).exists()
 
-    # Simulate power loss right before audio cleanup inside public request_erasure, then resume_erasures.
+    # Audio cleanup fails after the history step committed: the request stays
+    # pending and resume_erasures finishes only the cleanup.
     c3 = _conv(app_client, owner4)
     u3, a3 = _save(owner4, c3, "user", "crash"), _save(owner4, c3, "assistant", "[EMO:neutral] 電源断テスト。")
     assert _archive(owner4, c3, a3, [_wav(4)])
@@ -304,19 +305,19 @@ def test_voice_cache_erasure_truncate_forget_delete_resume_and_orphans(app_clien
             "remove_truncated_audio",
             AsyncMock(side_effect=RuntimeError("simulated power loss")),
         )
-        with pytest.raises(RuntimeError, match="simulated power loss"):
-            asyncio.run(
-                request_erasure(
-                    session_id=owner4,
-                    identity_mode="okabe",
-                    worldline="steins_gate",
-                    conversation_id=c3,
-                    action="forget",
-                    forget_long_term=True,
-                    cutoff=(u3, a3),
-                )
+        asyncio.run(
+            request_erasure(
+                session_id=owner4,
+                identity_mode="okabe",
+                worldline="steins_gate",
+                conversation_id=c3,
+                action="forget",
+                forget_long_term=True,
+                cutoff=(u3, a3),
             )
+        )
     assert voice_cache.message_cache_dir(c3, a3).is_dir()
+    assert app_client.get(f"/api/conversations/{c3}/messages", params={"session_id": owner4}).json() == []
     asyncio.run(resume_erasures(worldline="steins_gate", session_id=owner4, conversation_id=c3))
     assert not voice_cache.message_cache_dir(c3, a3).exists()
 

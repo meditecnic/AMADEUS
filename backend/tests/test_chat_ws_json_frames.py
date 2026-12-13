@@ -247,6 +247,7 @@ def test_blank_system_prompt_does_not_drop_inflight_reply(app_client, monkeypatc
             })
             assert ws.receive_json()["type"] == "session.ready"
             ws.send_json({"type": "chat.send", "content": "新会话首问"})
+            assert ws.receive_json()["type"] == "turn.accepted"
             started = ws.receive_json()
             assert started["type"] == "turn.started"
             cid = started["conversation_id"]

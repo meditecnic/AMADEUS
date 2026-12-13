@@ -202,15 +202,16 @@ def test_erasure_resumes_after_history_failure_without_resurrecting_memory(isola
 
     with monkeypatch.context() as fault:
         fault.setattr(erasure, 'get_db', fail_history_erase)
-        with pytest.raises(OSError):
-            client.post(f'/api/conversations/{conversation}/forget',
-                        params={'session_id': owner, 'worldline': 'steins_gate'}, json={'forget_long_term': True})
-    assert client.get(f'/api/memory/facts/{fact}/details', params=_facts_scope(owner)).status_code == 404
-    assert _db_rows("SELECT state FROM conversation_erasure_requests WHERE session_id=?", (owner,)) == [{'state': 'pending'}]
-    # Even a differently-versioned late provider result cannot create new content.
-    from app.services.memory_v11.contracts import MemoryValidationError
-    with pytest.raises(MemoryValidationError, match='source history has been erased'):
-        _seed_fact_via_reconciler(session_id=owner, display_text='late result', source_message_id=source, conversation_id=conversation, pipeline_version='older-pending-pipeline')
+        response = client.post(f'/api/conversations/{conversation}/forget',
+                               params={'session_id': owner, 'worldline': 'steins_gate'}, json={'forget_long_term': True})
+        assert response.status_code == 409
+        assert response.json()['detail']['code'] == 'conversation_erasure_pending'
+        assert client.get(f'/api/memory/facts/{fact}/details', params=_facts_scope(owner)).status_code == 404
+        assert _db_rows("SELECT state FROM conversation_erasure_requests WHERE session_id=?", (owner,)) == [{'state': 'pending'}]
+        # Even a differently-versioned late provider result cannot create new content.
+        from app.services.memory_v11.contracts import MemoryValidationError
+        with pytest.raises(MemoryValidationError, match='source history has been erased'):
+            _seed_fact_via_reconciler(session_id=owner, display_text='late result', source_message_id=source, conversation_id=conversation, pipeline_version='older-pending-pipeline')
     asyncio.run(erasure.resume_erasures(worldline='steins_gate'))
     asyncio.run(erasure.resume_erasures(worldline='steins_gate'))
     assert _db_rows("SELECT state FROM conversation_erasure_requests WHERE session_id=?", (owner,)) == [{'state': 'completed'}]
@@ -561,20 +562,24 @@ def test_erasure_transaction_boundaries(isolated_client, monkeypatch, fail_at):
             fault.setattr(memory_service, "forget_exclusive_sources", fail_after_legacy)
         else:
             fault.setattr(erasure, "get_db", fail_history_erase)
-        with pytest.raises(RuntimeError, match="injected erasure interruption"):
-            _forget(client, owner, b)
-    messages = f"/api/conversations/{b}/messages"
-    params = {"session_id": owner, "worldline": "steins_gate"}
-    assert [msg["content"] for msg in client.get(messages, params=params).json()] == ["I run at the lighthouse"]
-    if fail_at != "history":
-        assert {table: _db_rows(f"SELECT * FROM {table}") for table in tables} == before
-        return
+        messages = f"/api/conversations/{b}/messages"
+        params = {"session_id": owner, "worldline": "steins_gate"}
+        if fail_at != "history":
+            with pytest.raises(RuntimeError, match="injected erasure interruption"):
+                _forget(client, owner, b)
+            assert [msg["content"] for msg in client.get(messages, params=params).json()] == ["I run at the lighthouse"]
+            assert {table: _db_rows(f"SELECT * FROM {table}") for table in tables} == before
+            return
 
-    assert _db_rows("SELECT state FROM conversation_erasure_requests") == [{"state": "pending"}]
-    assert _details(client, owner, fact)["fact"]["display_text"] == "I run every week"
-    assert _db_rows("SELECT body_zh FROM memory_diaries") == [{"body_zh": None}]
-    assert _db_rows("SELECT state FROM memory_ingest_jobs") == [{"state": "cancelled"}]
-    assert not _db_rows("SELECT * FROM core_facts")
+        response = _forget(client, owner, b)
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "conversation_erasure_pending"
+        assert [msg["content"] for msg in client.get(messages, params=params).json()] == ["I run at the lighthouse"]
+        assert _db_rows("SELECT state FROM conversation_erasure_requests") == [{"state": "pending"}]
+        assert _details(client, owner, fact)["fact"]["display_text"] == "I run every week"
+        assert _db_rows("SELECT body_zh FROM memory_diaries") == [{"body_zh": None}]
+        assert _db_rows("SELECT state FROM memory_ingest_jobs") == [{"state": "cancelled"}]
+        assert not _db_rows("SELECT * FROM core_facts")
     monkeypatch.setattr(indexing, "prepare_passage_embedding", fail)
     state = {table: _db_rows(f"SELECT * FROM {table}") for table in tables[1:]}
     for _ in range(2):

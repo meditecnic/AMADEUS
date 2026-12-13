@@ -524,6 +524,7 @@ def test_websocket_blocks_model_that_disappeared_before_any_provider_call(
             model_catalog.reconcile("deepseek", ["deepseek-v4-pro"])
             websocket.send_json({"type": "chat.send", "content": "test"})
 
+            assert websocket.receive_json()["type"] == "turn.accepted"
             frame = websocket.receive_json()
             assert frame["type"] == "error"
             assert frame["code"] == "model_unavailable"

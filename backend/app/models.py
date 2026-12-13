@@ -97,6 +97,28 @@ async def get_recent_messages(
         await db.close()
 
 
+async def get_messages_after(
+    session_id: str,
+    worldline: str,
+    conversation_id: str,
+    after_id: int,
+):
+    wl = normalize_worldline(worldline)
+    db = await get_db(wl, "history")
+    try:
+        cur = await db.execute(
+            """SELECT id,role,content FROM messages
+               WHERE session_id=? AND conversation_id=? AND id>? ORDER BY id""",
+            (session_id, conversation_id, after_id),
+        )
+        return [
+            {"id": int(row["id"]), "role": row["role"], "content": row["content"]}
+            for row in await cur.fetchall()
+        ]
+    finally:
+        await db.close()
+
+
 async def get_session_messages(
     session_id: str,
     worldline: str = "steins_gate",

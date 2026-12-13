@@ -81,9 +81,12 @@ def test_normal_turn_frames_match_main(app_client, fake_providers):
         authenticate(ws)
         ws.send_json({"type": "chat", "content": "おはよう"})
         frames = receive_turn(ws)
-        identity = {key: frames[0][key] for key in ("conversation_id", "turn_id", "generation")}
-        # Captured on main dc145e0 before the deadline implementation.
+        identity = {key: frames[1][key] for key in ("conversation_id", "turn_id", "generation")}
+        # Captured on main dc145e0 before the deadline implementation; every
+        # send is now settled by turn.accepted first.
         assert frames == [
+            {"type": "turn.accepted", "task_id": frames[0]["task_id"], "queued": False,
+             "conversation_id": identity["conversation_id"], "worldline": "steins_gate"},
             {"type": "turn.started", **identity},
             {"type": "status", "dsk": "thinking", "state": "thinking", "tts": "idle"},
             {"type": "segment.ready", **identity, "segment_id": 0,
@@ -163,11 +166,11 @@ def test_deadline_cancels_stream_preserves_text_and_allows_next_chat(
                 # A new turn on the same socket also flushes any late frames from the old one.
                 ws.send_json({"type": "chat", "content": "もう一度"})
                 following = receive_turn(ws)
-                assert following[0]["type"] == "turn.started"
-                assert following[0]["turn_id"] != frames[0]["turn_id"]
+                assert [frame["type"] for frame in following[:2]] == ["turn.accepted", "turn.started"]
+                assert following[1]["turn_id"] != frames[1]["turn_id"]
                 assert following[-1]["type"] == "turn.completed"
                 assert all(
-                    frame.get("turn_id") != frames[0]["turn_id"]
+                    frame.get("turn_id") != frames[1]["turn_id"]
                     for frame in following if frame["type"] == "segment.ready"
                 )
                 history = app_client.get(

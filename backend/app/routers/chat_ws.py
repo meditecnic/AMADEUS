@@ -10,6 +10,7 @@ from app.services.provider_runtime import provider_registry
 from app.services.model_catalog import ModelUnavailableError, model_catalog
 from app.services.credentials import credential_store
 from app.services.conversation_admission import conversation_admission, session_admission
+from app.services.conversation_slots import registry, reset_window
 from app.services.tts_queue import tts_manager
 from app.services.session_manager import cancel_inflight, session_coordinator
 from app.services.turn_pipeline.session_state import (
@@ -62,6 +63,8 @@ async def close_chat_sessions() -> None:
             turn.hidden = True
     for task in active:
         task.cancel()
+    for entry in registry.entries():
+        entry.cancel()
     if active:
         await asyncio.wait(active, timeout=0.25)
 
@@ -107,17 +110,30 @@ async def close_chat_sessions() -> None:
 def active_chat_tasks() -> list[asyncio.Task]:
     tasks = [session.active_task for session in sessions.values()
              if session.active_task is not None and not session.active_task.done()]
-    tasks.extend(
-        turn.task for session in sessions.values() if hasattr(session, "turn_queue")
-        for turn in session.turn_queue.turns() if turn.task is not None and not turn.task.done()
-    )
+    tasks.extend(registry.active_tasks())
     return tasks
 
 
 def has_chat_work() -> bool:
-    return bool(active_chat_tasks()) or any(
-        session.turn_queue.turns() for session in sessions.values() if hasattr(session, "turn_queue")
-    )
+    return bool(active_chat_tasks()) or registry.has_work()
+
+
+def _current_content(turn) -> bool:
+    if turn is None or turn.erasure_mark is None:
+        return True
+    return registry.erasures(turn.worldline, turn.queue.view.session_id, turn.conversation_id) == turn.erasure_mark
+
+
+def _drain_receipts(send_queue: asyncio.Queue) -> None:
+    send_queue.closed = True
+    while True:
+        try:
+            item = send_queue.get_nowait()
+        except asyncio.QueueEmpty:
+            return
+        if item is not None and len(item) > 3 and item[3] is not None and not item[3].done():
+            item[3].set_result(False)
+        send_queue.task_done()
 
 
 async def writer_loop(send_queue: asyncio.Queue, session: SessionState, websocket: WebSocket):
@@ -131,7 +147,7 @@ async def writer_loop(send_queue: asyncio.Queue, session: SessionState, websocke
             # Unpack msg
             msg_epoch, payload, *delivery = msg
             turn, delivered = delivery if delivery else (None, None)
-            eligible = (msg_epoch is None or msg_epoch == session.current_epoch) and (
+            eligible = (msg_epoch is None or msg_epoch == session.current_epoch) and _current_content(turn) and (
                 turn is None or not turn.hidden
             )
             if (isinstance(payload, dict) and payload.get("type") == "memory.recorded"
@@ -189,6 +205,8 @@ async def writer_loop(send_queue: asyncio.Queue, session: SessionState, websocke
         # Broad on purpose: the writer ends quietly; the reader's finally
         # cancels and gathers it on disconnect.
         print(f"[Writer Exception] Session {session.session_id}: ({type(e).__name__})")
+    finally:
+        _drain_receipts(send_queue)
 
 
 @router.websocket("/ws/chat")
@@ -548,17 +566,11 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                 active = turn_queue.active()
                 pending = turn_queue.cancel_pending_start() if active is None else None
                 turn_state = active.state if active is not None else session
-                turn_id = pending.id if pending is not None else turn_state.active_turn_id
                 pipeline = turn_state.active_segment_pipeline
                 if pipeline is not None:
                     await pipeline.cancel(reason="user_turn_cancel")
-                elif session.protocol_version >= 2 and turn_id:
-                    await send_queue.put((session.current_epoch, {
-                        "type": "turn.cancelled",
-                        "conversation_id": session.conversation_id,
-                        "turn_id": turn_id,
-                        "generation": turn_state.revision,
-                    }))
+                if pending is not None:
+                    pending.end()
                 if active is not None:
                     await turn_queue.cancel(active)
                 else:
@@ -799,6 +811,11 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                     session.history_epoch += 1
                     session.current_epoch += 1
                     await cancel_inflight(session)
+                    if session.conversation_id is not None:
+                        async with conversation_admission(
+                            session.worldline, session.session_id, session.conversation_id,
+                        ):
+                            await reset_window(session.worldline, session.session_id, session.conversation_id)
                     await send_queue.put((session.current_epoch, {
                         "type": "error",
                         "code": "turn_interrupted",

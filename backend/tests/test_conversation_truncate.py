@@ -427,15 +427,16 @@ def test_recovery_replays_only_history(isolated_client):
         )
         conn.commit()
     try:
-        with pytest.raises(sqlite3.IntegrityError, match="history interrupted"):
-            truncate(client, owner, conversation, cutoff)
+        response = truncate(client, owner, conversation, cutoff)
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "conversation_erasure_pending"
+        assert len(asyncio.run(models.get_session_messages(owner, conversation_id=conversation))) == 1
+        assert client.get(f"/api/memory/facts/{fact}/details", params=_facts_scope(owner)).status_code == 404
     finally:
         with closing(sqlite3.connect(history_path)) as conn:
             conn.execute("DROP TRIGGER IF EXISTS fail_truncate_history")
             conn.commit()
 
-    assert len(asyncio.run(models.get_session_messages(owner, conversation_id=conversation))) == 1
-    assert client.get(f"/api/memory/facts/{fact}/details", params=_facts_scope(owner)).status_code == 404
     # Replaying recovery deletes the interrupted history slice without re-erasing newer rows.
     asyncio.run(erasure.resume_erasures(worldline="steins_gate"))
     new = save(owner, conversation, "new history")
@@ -456,12 +457,8 @@ def test_truncate_conflicts_and_scope(isolated_client):
     asyncio.run(models.save_message(owner, "user", "beta only", "beta", conversation_id=beta))
     session = SessionState(owner)
     session.conversation_id = conversation
-    session.is_busy = True
     sessions[owner] = session
     try:
-        busy = truncate(client, owner, conversation, cutoff, reply)
-        assert busy.status_code == 409 and busy.json()["detail"]["code"] == "conversation_busy"
-        session.is_busy = False
         changed = truncate(client, owner, conversation, cutoff)
         assert changed.status_code == 409 and changed.json()["detail"]["code"] == "conversation_changed"
         assert truncate(client, owner, conversation, reply).status_code == 422

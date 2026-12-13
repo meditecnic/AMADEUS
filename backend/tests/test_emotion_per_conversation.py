@@ -135,7 +135,8 @@ def test_missing_emo_tag_never_leaks_across_conversations_and_resets_counter(
     fake_ds = _ScriptedDeepSeek([
         "タグなしの返信よ。",       # A miss #1 -> keeps A's sad, counter=1
         "次もタグなしよ。",         # B miss #1 after switch -> counter reset, keeps B's happy (not neutral, not sad)
-        "さらにタグなしよ。",       # B miss #2 in same conv -> decays last_assistant_emotion to neutral
+        "さらにタグなしよ。",       # B miss #2 in same conv -> decays the fallback to neutral
+        "三回目もタグなしよ。",     # B miss #3 -> uses the decayed neutral fallback
         "空の会話でタグなしよ。",   # C (empty) miss #1 -> neutral (never inherits A or B)
     ])
     from app.services.conversations import conversation_service
@@ -157,24 +158,22 @@ def test_missing_emo_tag_never_leaks_across_conversations_and_resets_counter(
             frames_a = _send_turn(ws, "大丈夫？")
             seg_a = next(f for f in frames_a if f.get("type") == "segment.ready")
             assert seg_a["emotion"] == "sad"
-            assert sessions[sid].consecutive_no_emo_tags == 1
 
             # Switch to B (tagged happy): counter must reset to 0 and default emotion must be happy.
             ws.send_json({"type": "conversation.switch", "request_id": "s-b", "conversation_id": conv_b_tagged})
             assert ws.receive_json()["emotion"] == "happy"
-            assert sessions[sid].consecutive_no_emo_tags == 0
 
             # B misses tag once: keeps B's own happy, does not decay to neutral.
             frames_b1 = _send_turn(ws, "すごいな")
             seg_b1 = next(f for f in frames_b1 if f.get("type") == "segment.ready")
             assert seg_b1["emotion"] == "happy"
-            assert sessions[sid].last_assistant_emotion == "happy"
-            assert sessions[sid].consecutive_no_emo_tags == 1
 
-            # Second consecutive miss within B decays to neutral for the next turn.
-            _send_turn(ws, "それで？")
-            assert sessions[sid].last_assistant_emotion == "neutral"
-            assert sessions[sid].consecutive_no_emo_tags == 2
+            # Second consecutive miss within B still speaks happy, then decays
+            # the fallback to neutral for the next turn.
+            frames_b2 = _send_turn(ws, "それで？")
+            assert next(f for f in frames_b2 if f.get("type") == "segment.ready")["emotion"] == "happy"
+            frames_b3 = _send_turn(ws, "まだ？")
+            assert next(f for f in frames_b3 if f.get("type") == "segment.ready")["emotion"] == "neutral"
 
             # Switch back to A (sad) then immediately to empty C: C misses tag -> neutral, not sad.
             ws.send_json({"type": "conversation.switch", "request_id": "s-a", "conversation_id": conv_a})

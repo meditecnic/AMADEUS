@@ -158,9 +158,8 @@ def _history_content(client, session_id):
         params={"session_id": session_id, "worldline": session.worldline},
     )
     assert response.status_code == 200
-    # The in-memory and durable assistant rows must match the wire subtitles.
-    content = [row["content"] for row in session.history if row["role"] == "assistant"][-1]
-    assert [row["content"] for row in response.json() if row["role"] == "assistant"][-1] == content
+    # The durable assistant row must match the wire subtitles.
+    content = [row["content"] for row in response.json() if row["role"] == "assistant"][-1]
     return content.split("] ", 1)[-1]
 
 

@@ -240,7 +240,10 @@ class ConversationService:
                     values,
                 )
             ).fetchall()
-            return [_record(row, wl) for row in rows]
+            from app.services.conversation_slots import registry
+
+            return [_record(row, wl) for row in rows
+                    if not registry.deleting(wl, session_id, str(row["id"]))]
         finally:
             await db.close()
 
@@ -506,6 +509,27 @@ class ConversationService:
         finally:
             await db.close()
         return record
+
+    async def read_selected(self, session_id: str, worldline: str) -> dict[str, object] | None:
+        """The durable selection when it names an existing conversation; never writes."""
+        wl = normalize_worldline(worldline)
+        db = await get_db("steins_gate", "control")
+        try:
+            row = await (
+                await db.execute(
+                    """SELECT conversation_id FROM session_conversation_selections
+                       WHERE session_id=? AND worldline=?""",
+                    (session_id, wl),
+                )
+            ).fetchone()
+        finally:
+            await db.close()
+        if row is None or not row["conversation_id"]:
+            return None
+        try:
+            return await self.require_owned(row["conversation_id"], session_id, wl)
+        except ConversationNotFound:
+            return None
 
     async def get_selected(self, session_id: str, worldline: str) -> dict[str, object] | None:
         wl = normalize_worldline(worldline)

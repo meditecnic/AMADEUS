@@ -932,8 +932,8 @@ def test_completion_keeps_summary_invalidation_during_reply(chat, monkeypatch):
     gate, following = provider.gate("要約を確認する"), provider.gate("次の質問をする")
     summaries = []
 
-    async def record_compression(view, *_args, **_kwargs):
-        summaries.append(view.memory_summary)
+    async def record_compression(slot, *_args, **_kwargs):
+        summaries.append(slot.cache.memory_summary if slot.cache is not None else None)
 
     async def compile_with_summary(session, *_args, **_kwargs):
         return f"working summary: {session.memory_summary}"
@@ -1299,13 +1299,13 @@ def frames_until(ws, done):
 
 
 @pytest.mark.parametrize(
-    ("failure", "message"),
+    ("failure", "message", "code"),
     [
-        (sqlite3.OperationalError("database is locked"), "Server error"),
-        (ConversationNotFound("gone"), "请求的会话不存在或不属于当前世界线。"),
+        (sqlite3.OperationalError("database is locked"), "Server error", "send_failed"),
+        (ConversationNotFound("gone"), "请求的会话不存在或不属于当前世界线。", "send_conversation_not_found"),
     ],
 )
-def test_failed_enqueue_read_fails_only_that_send(chat, monkeypatch, failure, message):
+def test_failed_enqueue_read_fails_only_that_send(chat, monkeypatch, failure, message, code):
     client, owner, provider, *_ = chat
     a = conv(client, owner, identity_mode="self")
     b = conv(client, owner, identity_mode="okabe")
@@ -1330,7 +1330,7 @@ def test_failed_enqueue_read_fails_only_that_send(chat, monkeypatch, failure, me
         ws.send_json({"type": "probe"})
         assert not held.cancelled.wait(1)
         frames = frames_until(ws, lambda frame: frame["type"] == "error")
-        assert frames[-1] == {"type": "error", "message": message, "recoverable": True}
+        assert frames[-1] == {"type": "error", "code": code, "message": message, "recoverable": True}
         probe = frames_until(ws, lambda frame: frame["type"] == "error")[-1]
         assert probe["message"] == "Unknown frame type: probe"
         retried.finish.set()

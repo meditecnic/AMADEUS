@@ -35,7 +35,6 @@ from app.services.turn_pipeline.generation import (
     get_clean_text_stream,
     turn_tail_message,
 )
-from app.services.turn_pipeline.history_compression import schedule_history_compression
 from app.services.turn_pipeline.language_gate import (
     _LEAK_FALLBACK,
     _is_publishable_japanese,
@@ -221,6 +220,7 @@ async def processor_loop(
     user_message_id = None
     assistant_message_id = None
     interrupted_history_settled = False
+    completion_delivered = False
     needs_translation_repair = False
     streaming_splitter = None
     streamed_segments = []
@@ -253,9 +253,9 @@ async def processor_loop(
                 history_epoch=start_history_epoch,
                 expected_erasure=expected_erasure,
             )
-        await report_history_saved()
+        await report_history_saved(refresh=True)
 
-    async def report_history_saved() -> None:
+    async def report_history_saved(*, refresh: bool = False) -> None:
         if segment_pipeline is None:
             return
         frame = {
@@ -264,9 +264,8 @@ async def processor_loop(
             "turn_id": turn_id,
             "generation": segment_pipeline.identity.generation,
         }
-        if session.turn is not None and session.turn.hidden:
-            if session.turn.owner == session.turn_queue.owner:
-                session.turn.outbox.put_nowait((None, frame))
+        if session.turn is not None:
+            session.turn.notify(frame, refresh=refresh)
         else:
             await send_queue.put((epoch, frame))
 
@@ -343,6 +342,7 @@ async def processor_loop(
             turn_audio = TurnAudioRecorder(foreground=session.turn is None or not session.turn.hidden)
 
             async def emit_segment_event(event: dict):
+                nonlocal completion_delivered
                 payload = dict(event)
                 if isinstance(payload.get("data"), bytes):
                     payload["data"] = base64.b64encode(payload["data"]).decode("utf-8")
@@ -352,6 +352,8 @@ async def processor_loop(
                         **{key: payload[key] for key in ("conversation_id", "turn_id", "generation")},
                     }))
                 delivered = await send_queue.put((epoch, payload))
+                if payload["type"] == "turn.completed":
+                    completion_delivered = delivered is not False
                 if delivered is not False:
                     turn_audio.on_event(event)
                 elif payload["type"] in _V2_TERMINAL_TYPES:
@@ -1005,7 +1007,7 @@ async def processor_loop(
                 )
             await segment_pipeline.complete(segment_count=segment_count)
             interrupted_history_settled = True
-            if session.turn is not None and session.turn.hidden and assistant_message_id is not None:
+            if assistant_message_id is not None and not completion_delivered:
                 await report_history_saved()
 
         if (
@@ -1041,9 +1043,8 @@ async def processor_loop(
                 ),
             )
         
-        if session.turn is None:
-            await schedule_history_compression(session, turn_provider)
-        else:
+        session.turn_provider = turn_provider
+        if session.turn is not None:
             session.turn.provider = turn_provider
             
     except (asyncio.CancelledError, ProviderStallError) as exc:

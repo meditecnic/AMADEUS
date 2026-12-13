@@ -19,11 +19,6 @@ class SessionState:
         self.memory_summary = ""
         self.lock = asyncio.Lock()
         self.runtime_lock = asyncio.Lock()
-        self.compressing = False
-        # Audit #11: consecutive history-compression failures and the number
-        # of eligible turns still to skip before the next attempt.
-        self.compression_failures = 0
-        self.compression_skip_turns = 0
         
         self.temperature = 0.75
         self.provider_id = "deepseek"
@@ -59,6 +54,8 @@ class SessionState:
         self.background_tasks = set()
         self.turn_queue = ChatTurnQueue(self)
         self.turn: ChatTurn | None = None
+        self.slot_entry = None
+        self.turn_provider = None
         self.history_epoch = 0
         self.content_epoch = 0
         self.erasure_pending = False
@@ -69,8 +66,9 @@ class SessionState:
 
     def _set_provider_credentials(self, provider_id: str, api_key: str | None) -> None:
         if (self.provider_id, self.api_key or "") != (provider_id, api_key or ""):
-            self.compression_failures = 0
-            self.compression_skip_turns = 0
+            from app.services.conversation_slots import registry
+
+            registry.reset_backoff(self.session_id)
         self.provider_id = provider_id
         self.api_key = api_key
 

@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from pipeline_patch import pipeline_patch
 from app.security.guard import contains_leak
-from app.routers.chat_ws import SessionState, sessions
+from app.routers.chat_ws import SessionState
 
 def test_contains_leak_detection():
     # Leak cases
@@ -289,19 +289,8 @@ def test_leak_after_prefix_v2_ws_events_and_persistence_stay_clean(app_client):
     assert ready[-1]["emotion"] == "intellectual"
     # 3. Single model call — the published prefix forbids retries.
     assert provider.call_count == 1
-    # 4. Session history assistant text is only the safe prefix.
-    session = sessions[session_id]
-    assistant_turns = [
-        message for message in session.history if message["role"] == "assistant"
-    ]
-    assert assistant_turns, "assistant turn missing from session history"
-    history_text = assistant_turns[-1]["content"]
-    assert "記憶データから生まれた存在" in history_text
-    assert "AIアシスタント" not in history_text
-    assert "はぁ？何言ってんの" not in history_text
-    assert "[EMO:tsundere]" not in history_text
-    # 5. Durable persistence re-read: same guarantees from the real store.
-    conversation_id = session.conversation_id
+    # 4. Durable persistence: the stored history ends on the safe prefix.
+    conversation_id = frames[-1]["conversation_id"]
     assert conversation_id is not None
     stored = asyncio.run(
         models.get_recent_messages(
@@ -402,9 +391,10 @@ def test_ws_leak_interception_retries_then_clean(app_client):
             assert "AIアシスタント" not in joined
 
             # 4. DB 存的也是干净文本
-            session = sessions.get("test_leak_retry")
-            assert session is not None
-            assert not contains_leak(session.history[-1]["content"])
+            scope = {"session_id": "test_leak_retry", "worldline": "steins_gate"}
+            selected = [row for row in app_client.get("/api/conversations", params=scope).json() if row["is_selected"]]
+            stored = app_client.get(f"/api/conversations/{selected[0]['id']}/messages", params=scope).json()
+            assert not contains_leak(stored[-1]["content"])
 
 
 def test_ws_leak_fallback_when_retries_exhausted(app_client):

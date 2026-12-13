@@ -6,14 +6,20 @@ blocks late memory writes and lets startup/retry finish an interrupted erasure.
 """
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import uuid
+from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from itertools import groupby
+from itertools import chain, groupby, repeat
 from typing import Any
 
 from app.db import checkpoint_erased, get_db
+
+logger = logging.getLogger(__name__)
 
 
 async def sources_erased(db: Any, *, session_id: str, identity_mode: str,
@@ -39,6 +45,28 @@ _OPTIMISTIC_ATTEMPTS = 3
 
 class TruncateError(Exception):
     pass
+
+
+class ErasurePending(Exception):
+    """The request is durable but its history step has not committed yet."""
+
+
+@dataclass
+class ErasureProgress:
+    recorded: Callable[[dict], None]
+    erased: Callable[[dict], None]
+
+
+# Set by the HTTP erasure flow so the conversation's seal follows the request.
+erasure_progress: ContextVar[ErasureProgress | None] = ContextVar("erasure_progress", default=None)
+_HISTORY_RETRY_DELAYS = (0.5, 1.0, 2.0)
+_SETTLE_DELAYS = (0.5, 1.0, 2.0, 4.0, 8.0, 16.0)
+_SETTLE_MAX_DELAY = 30.0
+_settle_tasks: set[asyncio.Task] = set()
+
+
+def seal_reason(request: dict) -> str:
+    return f"erasure:{request['action']}:{request['request_id']}"
 
 
 @dataclass
@@ -83,13 +111,40 @@ async def request_erasure(*, session_id: str, identity_mode: str, worldline: str
                    action=action, forget_long_term=int(forget_long_term),
                    state='pending', created_at=datetime.now(timezone.utc).isoformat(),
                    cutoff_message_id=point if cutoff else None)
-    if cutoff:
-        request['last_retained_message_id'] = last_retained[0]
-        request['source_message_ids'] = json.dumps(sorted(history_ids))
-        counts = await _commit_erasure_memory(request, worldline)
-    else:
-        counts = await _commit_erasure_memory(request, worldline, history_ids=history_ids)
+    try:
+        if cutoff:
+            request['last_retained_message_id'] = last_retained[0]
+            request['source_message_ids'] = json.dumps(sorted(history_ids))
+            counts = await _commit_erasure_memory(request, worldline)
+        else:
+            counts = await _commit_erasure_memory(request, worldline, history_ids=history_ids)
+    except Exception:
+        recorded = await _request_recorded(worldline, request['request_id'])
+        if recorded is False:
+            raise
+        if recorded is None:
+            raise ErasurePending(request) from None
+        counts = {'episodic_deleted': 0, 'core_facts_deleted': 0}
+    progress = erasure_progress.get()
+    if progress is not None:
+        progress.recorded(request)
     return {**await _finish_erasure(request, worldline), **counts}
+
+
+async def _request_recorded(worldline: str, request_id: str) -> bool | None:
+    """Whether a request whose commit raised was stored, read on a fresh connection."""
+    try:
+        db = await get_db(worldline, 'memory')
+        try:
+            row = await (await db.execute(
+                'SELECT 1 FROM conversation_erasure_requests WHERE request_id=?', (request_id,),
+            )).fetchone()
+        finally:
+            await db.close()
+    except Exception as exc:
+        logger.warning("[Erasure] could not read back request (%s)", type(exc).__name__)
+        return None
+    return row is not None
 
 
 async def history_erasure_cursor(worldline: str, session_id: str, conversation_id: str) -> int:
@@ -422,19 +477,35 @@ async def remove_truncated_audio(worldline: str, conversation_id: str, message_i
 
 
 async def _finish_erasure(request: dict, worldline: str) -> dict[str, int]:
-    counts = await _erase_history(request, worldline)
-    await remove_truncated_audio(worldline, request['conversation_id'], json.loads(request['source_message_ids']))
-    from app.services.attachments import sweep_pending_deletions
-
-    await sweep_pending_deletions(worldline)
-    db = await get_db(worldline, 'memory')
+    for delay in (*_HISTORY_RETRY_DELAYS, None):
+        try:
+            counts = await _erase_history(request, worldline)
+            break
+        except Exception as exc:
+            if delay is None:
+                raise ErasurePending(request) from exc
+            logger.warning("[Erasure] history step failed (%s); retrying", type(exc).__name__)
+            await asyncio.sleep(delay)
+    progress = erasure_progress.get()
+    if progress is not None:
+        progress.erased(request)
     try:
-        await db.execute("UPDATE conversation_erasure_requests SET state='completed' WHERE request_id=?", (request['request_id'],))
-        await db.commit()
-    finally:
-        await db.close()
-    # Delete, forget and truncate (edit-and-resend, rollback) all end here.
-    await checkpoint_erased(worldline, 'history', 'memory')
+        await remove_truncated_audio(worldline, request['conversation_id'], json.loads(request['source_message_ids']))
+        from app.services.attachments import sweep_pending_deletions
+
+        await sweep_pending_deletions(worldline)
+        db = await get_db(worldline, 'memory')
+        try:
+            await db.execute("UPDATE conversation_erasure_requests SET state='completed' WHERE request_id=?", (request['request_id'],))
+            await db.commit()
+        finally:
+            await db.close()
+        # Delete, forget and truncate (edit-and-resend, rollback) all end here.
+        await checkpoint_erased(worldline, 'history', 'memory')
+    except Exception as exc:
+        # History is erased; the request stays pending so a later resume
+        # finishes only this cleanup.
+        logger.warning("[Erasure] cleanup after history failed (%s)", type(exc).__name__)
     return counts
 
 
@@ -477,7 +548,7 @@ async def _erase_history(request: dict, worldline: str) -> dict[str, int]:
 
 
 async def resume_erasures(*, worldline: str, session_id: str | None = None,
-                         conversation_id: str | None = None) -> None:
+                         conversation_id: str | None = None, isolate: bool = False) -> None:
     db = await get_db(worldline, 'memory')
     try:
         rows = await (await db.execute(
@@ -489,6 +560,91 @@ async def resume_erasures(*, worldline: str, session_id: str | None = None,
         await db.close()
     for row in rows:
         request = dict(row)
-        if not request['request_id'].startswith(_ATOMIC_REQUEST_PREFIX):
-            await _commit_erasure_memory(request, worldline, legacy_pending=True)
-        await _finish_erasure(request, worldline)
+        try:
+            if not request['request_id'].startswith(_ATOMIC_REQUEST_PREFIX):
+                await _commit_erasure_memory(request, worldline, legacy_pending=True)
+            await _finish_erasure(request, worldline)
+        except Exception as exc:
+            if not isolate:
+                raise
+            # One stuck request keeps only its own conversation sealed.
+            logger.warning("[Erasure] pending request could not finish (%s)", type(exc).__name__)
+
+
+async def uncommitted_requests(worldline: str, session_id: str | None = None,
+                               conversation_id: str | None = None) -> list[dict]:
+    """Pending requests whose history step has not committed."""
+    memory = await get_db(worldline, 'memory')
+    try:
+        rows = [dict(row) for row in await (await memory.execute(
+            """SELECT request_id, session_id, conversation_id, action FROM conversation_erasure_requests
+               WHERE state='pending' AND (? IS NULL OR session_id=?) AND (? IS NULL OR conversation_id=?)""",
+            (session_id, session_id, conversation_id, conversation_id),
+        )).fetchall()]
+    finally:
+        await memory.close()
+    if not rows:
+        return []
+    history = await get_db(worldline, 'history')
+    try:
+        committed = {row[0] for row in await (await history.execute(
+            'SELECT request_id FROM conversation_erasure_commits WHERE request_id IN (SELECT value FROM json_each(?))',
+            (json.dumps([row['request_id'] for row in rows]),),
+        )).fetchall()}
+    finally:
+        await history.close()
+    return [row for row in rows if row['request_id'] not in committed]
+
+
+async def restore_erasure_seals(worldline: str) -> None:
+    """Seal every conversation that a stored request has not finished erasing."""
+    from app.services.conversation_slots import registry
+
+    for request in await uncommitted_requests(worldline):
+        registry.slot(worldline, request['session_id'], request['conversation_id']).seals.add(seal_reason(request))
+
+
+async def release_erasure_seals(worldline: str, session_id: str | None = None,
+                                conversation_id: str | None = None) -> list[tuple[str, str]]:
+    """Unseal conversations whose requests have all committed; return those still sealed."""
+    from app.services.conversation_slots import registry
+
+    waiting = {seal_reason(request): (request['session_id'], request['conversation_id'])
+               for request in await uncommitted_requests(worldline, session_id, conversation_id)}
+    for key in registry.sealed_keys():
+        slot_worldline, slot_session, slot_conversation = key
+        if slot_worldline != worldline or session_id not in (None, slot_session) or conversation_id not in (None, slot_conversation):
+            continue
+        slot = registry.slot(*key)
+        slot.seals -= {reason for reason in slot.seals if reason.startswith('erasure:') and reason not in waiting}
+    return sorted(set(waiting.values()))
+
+
+async def settle_erasure(worldline: str, session_id: str, conversation_id: str,
+                         on_settled: Callable[[], Awaitable[None]] | None = None) -> None:
+    """Keep resuming a stuck erasure in the background until its history step commits."""
+    for delay in chain(_SETTLE_DELAYS, repeat(_SETTLE_MAX_DELAY)):
+        await asyncio.sleep(delay)
+        try:
+            await resume_erasures(worldline=worldline, session_id=session_id, conversation_id=conversation_id)
+            if await uncommitted_requests(worldline, session_id, conversation_id):
+                continue
+            if on_settled is not None:
+                await on_settled()
+            await release_erasure_seals(worldline, session_id, conversation_id)
+            return
+        except Exception as exc:
+            logger.warning("[Erasure] background resume failed (%s)", type(exc).__name__)
+
+
+def spawn_settle(worldline: str, session_id: str, conversation_id: str,
+                 on_settled: Callable[[], Awaitable[None]] | None = None) -> None:
+    task = asyncio.create_task(settle_erasure(worldline, session_id, conversation_id, on_settled),
+                               name="erasure-settle")
+    _settle_tasks.add(task)
+    task.add_done_callback(_settle_tasks.discard)
+
+
+def cancel_settles() -> None:
+    for task in list(_settle_tasks):
+        task.cancel()
