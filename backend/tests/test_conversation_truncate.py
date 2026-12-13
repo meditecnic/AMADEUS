@@ -15,6 +15,7 @@ from zipfile import ZipFile
 
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app import db as db_module
 from app import models
 from app.services.memory_v11.recall import MemoryScope, RecallRequest, recall_stable_facts
@@ -553,8 +554,8 @@ def test_streaming_reply_across_memory_or_history_erasure(
         async def complete_json(self, **kwargs):
             return {"title": "流式回复标题"}
 
-    monkeypatch.setattr(chat_ws, "deepseek_service", Provider([]))
-    monkeypatch.setattr(chat_ws, "tts_manager", _SilentTTS())
+    patch_pipeline(monkeypatch, "deepseek_service", Provider([]))
+    patch_pipeline(monkeypatch, "tts_manager", _SilentTTS())
     monkeypatch.setattr(jobs, "process_due_jobs_once", AsyncMock())
     try:
         with client.websocket_connect(f"/ws/chat?session_id={owner}") as ws:
@@ -651,7 +652,7 @@ def test_websocket_waits_for_truncate_and_uses_reloaded_prompt(
     asyncio.run(models.save_memory_summary(owner, "cut old summary", conversation_id=cid))
     monkeypatch.setattr(jobs, "process_due_jobs_once", AsyncMock())
     monkeypatch.setattr(conversation_service, "schedule_auto_title", lambda *a, **kw: None)
-    monkeypatch.setattr(chat_ws, "tts_manager", _SilentTTS())
+    patch_pipeline(monkeypatch, "tts_manager", _SilentTTS())
     captured = []
 
     class Provider(_ScriptedDeepSeek):
@@ -660,7 +661,7 @@ def test_websocket_waits_for_truncate_and_uses_reloaded_prompt(
             async for part in super().get_chat_stream(active_history, **kwargs):
                 yield part
 
-    monkeypatch.setattr(chat_ws, "deepseek_service", Provider(["[EMO:sad] そうね。", "[EMO:sad] そうね。"]))
+    patch_pipeline(monkeypatch, "deepseek_service", Provider(["[EMO:sad] そうね。", "[EMO:sad] そうね。"]))
     paused, release, attempted, admitted = Event(), Event(), Event(), Event()
     original_request_erasure = conversations.request_erasure
     admission = chat_ws.session_admission

@@ -15,14 +15,13 @@ from uuid import uuid4
 
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app.db import init_db, reset_initialization_cache
+from app import config
 from app.routers import chat_ws
-from app.routers.chat_ws import (
-    SessionState,
-    compress_and_update_history,
-    processor_loop,
-    sessions,
-)
+from app.routers.chat_ws import SessionState, sessions
+from app.services.turn_pipeline.processor import processor_loop
+from app.services.turn_pipeline.history_compression import compress_and_update_history
 from app.services.conversations import conversation_service
 from app.services.deepseek import build_stream_messages
 from app.services.provider_registry import (
@@ -214,7 +213,7 @@ def _install_fake_chat(monkeypatch) -> None:
 
     monkeypatch.setattr(jobs, "enqueue_memory_job", no_enqueue)
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", no_auto_title)
-    monkeypatch.setattr(chat_ws, "compile_for_session", AsyncMock(return_value=""))
+    patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value=""))
     # Patch the classes, not the shared instances: undoing an instance patch
     # would leave the original bound method shadowing later class patches.
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", fake_get_chat_stream)
@@ -240,8 +239,8 @@ async def test_turns_back_off_after_failures_cap_history_and_resume_after_succes
     isolated_store, monkeypatch, caplog
 ):
     _install_fake_chat(monkeypatch)
-    monkeypatch.setattr(chat_ws.config, "HISTORY_COMPRESS_THRESHOLD", 3)  # trigger = 8 rows
-    monkeypatch.setattr(chat_ws.config, "HISTORY_RAW_KEEP_MESSAGES", 6)
+    monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 3)  # trigger = 8 rows
+    monkeypatch.setattr(config, "HISTORY_RAW_KEEP_MESSAGES", 6)
 
     outcomes = {"result": ""}  # "" = provider gave no working context (failure)
     requested_on: list[int] = []

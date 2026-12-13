@@ -4,9 +4,11 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
+from pipeline_patch import pipeline_patch
 from app.db import reset_initialization_cache
 from app.main import app
 from app.routers.chat_ws import sessions
+from app.services.turn_pipeline import processor
 
 
 def test_voice_bad_frames_report_error_and_keep_connection(app_client):
@@ -89,7 +91,7 @@ def test_voice_manual_commit_bypasses_vad_wait(tmp_path, monkeypatch):
         await queue.put((epoch, {"type": "status", "dsk": "idle", "state": "done", "tts": "idle"}))
 
     with patch("app.services.speech.speech_service.transcribe_pcm", new=AsyncMock(return_value=("冈部，听得见。", "NEUTRAL", .9))), \
-         patch("app.routers.chat_ws.processor_loop", side_effect=fake_processor):
+         patch.object(processor, "processor_loop", side_effect=fake_processor):
         with TestClient(app, base_url="http://localhost", headers={"host": "localhost", "origin": "http://localhost:1420"}) as client:
             with client.websocket_connect("/ws/voice?session_id=voice-test&worldline=steins_gate") as websocket:
                 websocket.send_json({"type": "auth", "api_key": "sk-test-placeholder-for-voice"})

@@ -14,6 +14,9 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from pipeline_patch import patch_pipeline
+from app.services.search import search_service
+from app.services.turn_pipeline.processor import processor_loop
 from app.services.memory_v11.recall import (
     INJECTED_FACTS_LOOKUP_UNAVAILABLE_NOTICE,
     NEED_MAX_CODEPOINTS,
@@ -369,9 +372,9 @@ async def test_processor_deepseek_first_round_profile_and_recall_exclusion(
         return {"recall_needs": ["紅茶"], "search_query": "unused"}
 
     web = AsyncMock(return_value="Public evidence")
-    monkeypatch.setattr(chat_ws, "execute_tool_call", web)
-    monkeypatch.setattr(chat_ws, "should_force_search", lambda _: forced)
-    monkeypatch.setattr(type(chat_ws.search_service), "any_paid_provider_configured", lambda self: search_configured)
+    patch_pipeline(monkeypatch, "execute_tool_call", web)
+    patch_pipeline(monkeypatch, "should_force_search", lambda _: forced)
+    monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: search_configured)
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", staticmethod(fake_stream))
     monkeypatch.setattr(type(deepseek_service), "complete_json", staticmethod(route))
     _patch_turn_side_effects(monkeypatch, [deepseek_service])
@@ -379,7 +382,7 @@ async def test_processor_deepseek_first_round_profile_and_recall_exclusion(
     session.protocol_version = 2
     session.append_message({"role": "user", "content": SUPPLEMENT_QUERY, "id": None})
     queue: asyncio.Queue = asyncio.Queue()
-    await chat_ws.processor_loop(session, SUPPLEMENT_QUERY, queue, session.current_epoch, session.history_epoch)
+    await processor_loop(session, SUPPLEMENT_QUERY, queue, session.current_epoch, session.history_epoch)
 
     assert len(calls) == 2 and all(call["tools"] is None for call in calls)
     assert web.await_count == int(forced and search_configured)
@@ -432,7 +435,8 @@ class _CaptureTransport:
 ])
 async def test_processor_glm_non_tool_profile_and_notice(isolated_store, monkeypatch, model, with_facts):  # noqa: F811
     """[A1][A2][A8] GLM (no tools): CORE FACTS in round 1; injected notice only with facts."""
-    from app.routers.chat_ws import processor_loop, search_service
+    from app.services.turn_pipeline.processor import processor_loop
+    from app.services.search import search_service
     from app.services.memory import memory_service
     from app.services.provider_adapters import OpenAICompatibleAdapter
     from app.services.provider_registry import ProviderCapabilities, ProviderSnapshot, ProviderTask

@@ -435,6 +435,8 @@ class Product:
         return state
 
     async def reply(self, session, user, thinking, evidence=None):
+        from app.services.turn_pipeline import generation
+
         session.append_message({"role": "user", "content": user})
         context = session.eval_context
         session.turn_previous_user_at = session.turn_now_local if hasattr(session, "turn_now_local") else (
@@ -459,11 +461,11 @@ class Product:
             if evidence:
                 history = self.web_context(history, [(user, evidence)])
             return await self.guarded_reply(session, history, thinking)
-        request_prompt = self.chat_ws._request_system_prompt(session, history, None, 0)
+        request_prompt = generation._request_system_prompt(session, history, None, 0)
         request_prompt += note
         if evidence:
             history = self.web_context(history, [(user, evidence)])
-        history.append(self.chat_ws.turn_tail_message(session, history))
+        history.append(generation.turn_tail_message(session, history))
         return await self.direct_reply(session, history, request_prompt, thinking)
 
     def reply_limit(self, thinking):
@@ -536,7 +538,8 @@ class Product:
     async def guarded_reply(self, session, history, thinking):
         from app.services.turn_events import TurnModeState
 
-        chat = self.chat_ws
+        from app.services.turn_pipeline import generation as chat
+
         project = chat._language_safe_prompt_history
         render = chat._render_foreign_speech_to_japanese
         filtered, rewrites, rewrite_ms, visible_ms = 0, 0, 0.0, None

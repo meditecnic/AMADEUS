@@ -5,6 +5,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from pipeline_patch import patch_pipeline
+from app.services.provider_runtime import deepseek_service
+from app.services.turn_pipeline.processor import processor_loop
+from app.services.turn_pipeline.generation import get_clean_text_stream
 from app import models
 from app.db import init_db
 from app.domain.emotion_tags import EmotionTagFilter, strip_emotion_tags
@@ -35,8 +39,8 @@ async def run_turn(monkeypatch, conversation, chunks, *, protocol=2, client="des
         for chunk in chunks:
             yield {"content": chunk}
 
-    monkeypatch.setattr(type(chat_ws.deepseek_service), "get_chat_stream", stream)
-    monkeypatch.setattr(chat_ws, "translate_with_provider", AsyncMock(return_value="中文。"))
+    monkeypatch.setattr(type(deepseek_service), "get_chat_stream", stream)
+    patch_pipeline(monkeypatch, "translate_with_provider", AsyncMock(return_value="中文。"))
     speech = AsyncMock(return_value=b"offline-audio")
     monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_async", staticmethod(speech))
 
@@ -51,7 +55,7 @@ async def run_turn(monkeypatch, conversation, chunks, *, protocol=2, client="des
     monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_and_queue", staticmethod(queue_speech))
     monkeypatch.setattr(type(chat_ws.tts_manager), "stream_pcm", staticmethod(stream_speech))
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", staticmethod(lambda *a, **k: None))
-    monkeypatch.setattr(chat_ws, "compile_for_session", AsyncMock(return_value="TEST"))
+    patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value="TEST"))
     monkeypatch.setattr("app.services.memory_v11.jobs.enqueue_memory_job", AsyncMock())
     session = chat_ws.SessionState("emo-test")
     session.client_type = client
@@ -61,7 +65,7 @@ async def run_turn(monkeypatch, conversation, chunks, *, protocol=2, client="des
     session.api_key = "test-key"
     session.append_message({"role": "user", "content": "元気？", "id": None})
     queue = asyncio.Queue()
-    await chat_ws.processor_loop(session, "元気？", queue, 0, 0)
+    await processor_loop(session, "元気？", queue, 0, 0)
     if session.background_tasks:
         await asyncio.gather(*session.background_tasks)
     events = [queue.get_nowait()[1] for _ in range(queue.qsize())]
@@ -178,10 +182,10 @@ async def test_emo_prefix_before_tool_call_is_not_published(monkeypatch):
         yield {"content": "[EMO:happy]"}
         yield {"content": BODY, "tool_calls": [call]}
 
-    monkeypatch.setattr(type(chat_ws.deepseek_service), "get_chat_stream", stream)
+    monkeypatch.setattr(type(deepseek_service), "get_chat_stream", stream)
     publish = AsyncMock()
     mode = TurnModeState()
-    text, _, calls, found = await chat_ws.get_clean_text_stream(
+    text, _, calls, found = await get_clean_text_stream(
         [], "", chat_ws.SessionState("emo-prefix-tool"),
         on_text_delta=publish, mode_state=mode,
     )

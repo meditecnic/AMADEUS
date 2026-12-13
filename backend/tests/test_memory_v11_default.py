@@ -8,6 +8,8 @@ from uuid import uuid4
 
 import pytest
 
+from pipeline_patch import patch_pipeline
+from app.services.provider_runtime import deepseek_service
 from app.db import init_db, reset_initialization_cache
 from app.services.memory_v11.repository import create_stable_fact
 
@@ -37,7 +39,8 @@ def test_app_startup_serves_v11_memory_status(app_client):
 async def test_turn_enqueues_v11_job_without_legacy_extraction(isolated_store, monkeypatch):
     import app.services.memory_v11.jobs as jobs
     from app.routers import chat_ws
-    from app.routers.chat_ws import SessionState, processor_loop, sessions
+    from app.routers.chat_ws import SessionState, sessions
+    from app.services.turn_pipeline.processor import processor_loop
     from app.services.conversations import conversation_service
     from app.services.memory import memory_service
 
@@ -61,9 +64,9 @@ async def test_turn_enqueues_v11_job_without_legacy_extraction(isolated_store, m
 
     monkeypatch.setattr(jobs, "enqueue_memory_job", record_enqueue)
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", no_auto_title)
-    # The turn adapter for provider "deepseek" is chat_ws.deepseek_service; replace it
+    # The turn adapter for provider "deepseek" is deepseek_service; replace it
     # outright so no request can leave the process.
-    monkeypatch.setattr(chat_ws, "deepseek_service", FakeDeepSeek())
+    patch_pipeline(monkeypatch, "deepseek_service", FakeDeepSeek())
 
     session = SessionState(f"v11-default-{uuid4()}")
     session.worldline = SG

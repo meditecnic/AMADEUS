@@ -17,6 +17,7 @@ from zipfile import ZipFile
 
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app import db, models
 from app.domain.segments import AudioErrorCode, Segment, SegmentPipeline, TurnIdentity
 from app.routers import chat_ws
@@ -399,9 +400,7 @@ def test_chat_ws_archives_only_fully_sent_audio(app_client, isolated_provider_cr
         with monkeypatch.context() as mp:
             owner = f"vc-ws-{mode}"
             cid = _conv(app_client, owner)
-            mp.setattr(
-                chat_ws,
-                "deepseek_service",
+            patch_pipeline(mp, "deepseek_service",
                 _ScriptedDeepSeek(["[EMO:intellectual] 実験の結果は良好よ。次へ進みましょう。"]),
             )
             second_started = Event()
@@ -627,7 +626,7 @@ def test_ws_history_saved_follows_interruption_notice_persistence(
         with monkeypatch.context() as mp:
             owner = f"vc-history-{termination}"
             cid = _conv(app_client, owner)
-            mp.setattr(chat_ws, "deepseek_service", _ScriptedDeepSeek(["[EMO:neutral] まだ話しているわ。"]))
+            patch_pipeline(mp, "deepseek_service", _ScriptedDeepSeek(["[EMO:neutral] まだ話しているわ。"]))
             release_notice = Event()
             save = models.save_message
             fail_assistant = termination == "error"

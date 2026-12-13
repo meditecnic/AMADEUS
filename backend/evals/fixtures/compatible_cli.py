@@ -28,6 +28,7 @@ def replay(scenario, argv):
     )
     attempts = 0
     body_log = os.environ.get("COMPATIBLE_BODY_LOG")
+    disabled_effort = os.environ.get("EXPECTED_DISABLED_EFFORT", "off") if commandcode else "minimal"
 
     def respond(request):
         nonlocal attempts
@@ -47,7 +48,7 @@ def replay(scenario, argv):
         assert "thinking" not in body and "tools" not in body and "tool_choice" not in body and HIDDEN not in str(body)
         json_output = body.get("response_format") == {"type": "json_object"}
         if json_output:
-            assert body.get("reasoning_effort") == "minimal"
+            assert body.get("reasoning_effort") == disabled_effort
         elif generic or (commandcode and "--send-effort" not in argv):
             assert "reasoning_effort" not in body
         else:

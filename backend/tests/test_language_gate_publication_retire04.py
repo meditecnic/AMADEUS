@@ -11,13 +11,15 @@ from unittest.mock import patch
 
 import pytest
 
+from pipeline_patch import pipeline_patch
 from app.domain.language_publication import (
     is_high_confidence_foreign_prose,
     is_neutral_data_fragment,
     is_ui_publishable_segment,
     should_route_to_language_renderer,
 )
-from app.routers.chat_ws import SessionState, get_clean_text_stream
+from app.routers.chat_ws import SessionState
+from app.services.turn_pipeline.generation import get_clean_text_stream
 
 
 class _SequencedStreamProvider:
@@ -129,7 +131,7 @@ async def test_matcha_project_name_reply_no_renderer_one_completion():
     session.system_prompt = "あなたはAmadeusだ。"
     published: list[str] = []
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, _, _, _ = await get_clean_text_stream(
             active_history=[
                 {"role": "user", "content": "我给实验项目取名为 V11-TEST-MATCHA"}
@@ -177,7 +179,7 @@ async def test_leading_data_fragment_then_japanese_no_renderer():
     session.system_prompt = "日本語で。"
     published: list[str] = []
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, _, _, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": "项目叫 V11-TEST-MATCHA"}],
             memory_summary="",
@@ -205,7 +207,7 @@ async def test_random_identifiers_publish_without_renderer():
         session.api_key = "test-key"
         session.system_prompt = "ja"
         published: list[str] = []
-        with patch("app.routers.chat_ws.deepseek_service", provider):
+        with pipeline_patch("deepseek_service", provider):
             text, _, _, _ = await get_clean_text_stream(
                 active_history=[{"role": "user", "content": f"remember {tag}"}],
                 memory_summary="",
@@ -232,7 +234,7 @@ async def test_full_chinese_body_triggers_renderer_once():
     session.system_prompt = "日本語で答えること。"
     published: list[str] = []
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, _, _, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": "这部动画怎么样"}],
             memory_summary="",
@@ -260,7 +262,7 @@ async def test_full_english_body_triggers_renderer_once():
     session.system_prompt = "日本語で。"
     published: list[str] = []
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, _, _, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": "How is the weather?"}],
             memory_summary="",
@@ -287,7 +289,7 @@ async def test_full_german_body_triggers_renderer_once():
     session.system_prompt = "ja"
     published: list[str] = []
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, _, _, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": "Wie geht es dir?"}],
             memory_summary="",
@@ -339,7 +341,7 @@ async def test_japanese_prefix_plus_foreign_tail_no_prefix_repeat():
     session.system_prompt = "ja"
     published: list[str] = []
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, _, _, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": "说说看"}],
             memory_summary="",
@@ -365,7 +367,7 @@ async def test_leak_never_enters_renderer_or_ui():
     session.system_prompt = "ja"
     published: list[str] = []
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, _, _, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": "hi"}],
             memory_summary="",
@@ -391,7 +393,7 @@ async def test_joke_request_happy_path_no_language_fallback():
     session.system_prompt = "ja"
     published: list[str] = []
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, _, _, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": "能给我讲个笑话吗"}],
             memory_summary="",
@@ -468,7 +470,7 @@ async def test_p1_standalone_bounded_title_then_japanese_no_renderer():
     session.system_prompt = "ja"
     published: list[str] = []
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, _, _, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": "中文标题是什么"}],
             memory_summary="",
@@ -503,7 +505,7 @@ async def test_p1_collapse_garbage_never_calls_renderer():
     session.system_prompt = "ja"
     published: list[str] = []
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, _, _, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": "hi"}],
             memory_summary="",
@@ -566,9 +568,7 @@ def test_p1_v2_ws_neutral_label_no_invalid_language_audio_error(app_client):
     tts = _RecordingTTS()
     session_id = f"retire04-v2-label-{uuid.uuid4().hex[:8]}"
 
-    with patch("app.routers.chat_ws.deepseek_service", provider), patch(
-        "app.routers.chat_ws.tts_manager", tts
-    ):
+    with pipeline_patch("deepseek_service", provider), pipeline_patch("tts_manager", tts):
         with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
             ws.send_json(
                 {
@@ -660,9 +660,7 @@ def test_p1_v2_ws_trailing_label_only_display_without_audio_error(app_client):
     tts = _RecordingTTS()
     session_id = f"retire04-v2-label-only-{uuid.uuid4().hex[:8]}"
 
-    with patch("app.routers.chat_ws.deepseek_service", provider), patch(
-        "app.routers.chat_ws.tts_manager", tts
-    ):
+    with pipeline_patch("deepseek_service", provider), pipeline_patch("tts_manager", tts):
         with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
             ws.send_json(
                 {

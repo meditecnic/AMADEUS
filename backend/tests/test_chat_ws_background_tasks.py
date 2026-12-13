@@ -19,13 +19,11 @@ from starlette.datastructures import Headers
 
 from app import models
 from app.db import init_db, reset_initialization_cache
+from app import config
 from app.routers import chat_ws
-from app.routers.chat_ws import (
-    SessionState,
-    processor_loop,
-    sessions,
-    websocket_chat_endpoint,
-)
+from app.services.turn_pipeline import history_compression
+from app.routers.chat_ws import SessionState, sessions, websocket_chat_endpoint
+from app.services.turn_pipeline.processor import processor_loop
 from app.services.deepseek import build_stream_messages
 from app.services.provider_runtime import deepseek_service
 
@@ -136,7 +134,7 @@ async def test_memory_enqueue_and_compression_tasks_are_held_and_failures_logged
 ):
     import app.services.memory_v11.jobs as jobs
 
-    monkeypatch.setattr(chat_ws.config, "HISTORY_COMPRESS_THRESHOLD", 0)
+    monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 0)
     _install_fake_provider(monkeypatch)
     _suppress_auto_title(monkeypatch)
 
@@ -153,7 +151,7 @@ async def test_memory_enqueue_and_compression_tasks_are_held_and_failures_logged
         raise RuntimeError("compression detail that must not be logged")
 
     monkeypatch.setattr(jobs, "enqueue_memory_job", fake_enqueue_memory_job)
-    monkeypatch.setattr(chat_ws, "compress_and_update_history", fake_compress)
+    monkeypatch.setattr(history_compression, "compress_and_update_history", fake_compress)
 
     session = await _new_session()
     events = await _run_turn(session, "このすば")
@@ -279,7 +277,7 @@ class _ClientSocket:
 async def test_follow_up_tasks_outlive_a_real_disconnect(isolated_store, monkeypatch):
     import app.services.memory_v11.jobs as jobs
 
-    monkeypatch.setattr(chat_ws.config, "HISTORY_COMPRESS_THRESHOLD", 0)
+    monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 0)
     _suppress_auto_title(monkeypatch)
 
     block_stream = {"on": False}
@@ -324,7 +322,7 @@ async def test_follow_up_tasks_outlive_a_real_disconnect(isolated_store, monkeyp
         return await original_save(session_id, role, content, *args, **kwargs)
 
     monkeypatch.setattr(jobs, "enqueue_memory_job", gated_enqueue)
-    monkeypatch.setattr(chat_ws, "compress_and_update_history", gated_compress)
+    monkeypatch.setattr(history_compression, "compress_and_update_history", gated_compress)
     monkeypatch.setattr(models, "save_message", gated_save)
 
     session_id = f"bg-disconnect-{uuid4()}"

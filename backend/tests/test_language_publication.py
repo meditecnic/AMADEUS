@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from pipeline_patch import pipeline_patch
 from app.domain.emotion_tags import strip_emotion_tags
 from app.domain.language_publication import is_ui_publishable_segment
 from app.domain.segments import (
@@ -15,12 +16,10 @@ from app.domain.segments import (
     meaningful_character_count,
     prepare_tts_text,
 )
-from app.routers.chat_ws import (
-    SessionState,
-    compress_and_update_history,
-    get_clean_text_stream,
-    sessions,
-)
+from app.routers.chat_ws import SessionState, sessions
+from app.services.turn_pipeline import processor
+from app.services.turn_pipeline.generation import get_clean_text_stream
+from app.services.turn_pipeline.history_compression import compress_and_update_history
 from app.services.provider_registry import (
     ProviderCapabilities,
     ProviderSnapshot,
@@ -233,7 +232,7 @@ async def test_valid_japanese_variants_publish_in_one_pass_without_retry(
     session.system_prompt = "あなたはAmadeusだ。"
     published: list[str] = []
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, _, _, found = await get_clean_text_stream(
             active_history=[{"role": "user", "content": user_text}],
             memory_summary="",
@@ -268,7 +267,7 @@ async def test_first_pass_language_requirement_only_for_non_japanese_input(
     session.system_prompt = "あなたはAmadeusだ。"
     published: list[str] = []
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, _, _, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": user_text}],
             memory_summary="",
@@ -319,7 +318,7 @@ async def test_foreign_reply_is_rendered_through_isolated_japanese_layer(
     ]
     tools = [{"type": "function", "function": {"name": "web_search"}}]
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, emotion, tool_calls, found = await get_clean_text_stream(
             active_history=history,
             memory_summary="verified memory must not enter renderer",
@@ -358,7 +357,7 @@ async def test_search_turn_buffers_foreign_tail_and_respects_leak_priority():
         [("web_search", "[source: tavily]\nNo clear match for that title.")],
     )
     published: list[str] = []
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, _, _, _ = await get_clean_text_stream(
             active_history=history, memory_summary="", session=session,
             on_text_delta=lambda delta, _e: published.append(delta),
@@ -374,7 +373,7 @@ async def test_search_turn_buffers_foreign_tail_and_respects_leak_priority():
     ):
         fail_provider = _SequencedStreamProvider([mixed, mixed, mixed])
         fail_published: list[str] = []
-        with patch("app.routers.chat_ws.deepseek_service", fail_provider):
+        with pipeline_patch("deepseek_service", fail_provider):
             fail_text, fail_emo, _, _ = await get_clean_text_stream(
                 active_history=history, memory_summary="", session=session,
                 on_text_delta=lambda delta, _e: fail_published.append(delta),
@@ -389,7 +388,7 @@ async def test_search_turn_buffers_foreign_tail_and_respects_leak_priority():
     leak_mixed = "[EMO:neutral] 調べてみたわ。検索結果を確認したわ。私はAIアシスタントとして回答します。"
     leak_provider = _SequencedStreamProvider([leak_mixed, leak_mixed, leak_mixed])
     leak_published: list[str] = []
-    with patch("app.routers.chat_ws.deepseek_service", leak_provider):
+    with pipeline_patch("deepseek_service", leak_provider):
         leak_text, leak_emo, _, _ = await get_clean_text_stream(
             active_history=history, memory_summary="", session=session,
             on_text_delta=lambda delta, _e: leak_published.append(delta),
@@ -430,7 +429,7 @@ async def test_renderer_snapshot_mixed_tail_retry_fail_closed_sync_error_and_too
             "あなたがそこまで言うなら、一つだけ話してあげる。",
         ])
         published: list[str] = []
-        with patch("app.routers.chat_ws.deepseek_service", mixed_provider):
+        with pipeline_patch("deepseek_service", mixed_provider):
             out, _, _, _ = await get_clean_text_stream(
                 active_history=[{"role": "user", "content": "讲个笑话"}],
                 memory_summary="", session=session,
@@ -447,7 +446,7 @@ async def test_renderer_snapshot_mixed_tail_retry_fail_closed_sync_error_and_too
         "笑话……还是用中文回答。",
         "仕方ないわね。短い冗談を一つだけ話してあげる。",
     ])
-    with patch("app.routers.chat_ws.deepseek_service", retry_provider):
+    with pipeline_patch("deepseek_service", retry_provider):
         out, emo, _, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": "能给我讲个笑话吗"}],
             memory_summary="", session=session, on_text_delta=None,
@@ -463,7 +462,7 @@ async def test_renderer_snapshot_mixed_tail_retry_fail_closed_sync_error_and_too
         "Hier bleibt die Antwort auf Deutsch.",
     ])
     published = []
-    with patch("app.routers.chat_ws.deepseek_service", fail_provider):
+    with pipeline_patch("deepseek_service", fail_provider):
         out, emo, _, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": "能给我讲个笑话吗"}],
             memory_summary="", session=session,
@@ -489,7 +488,7 @@ async def test_renderer_snapshot_mixed_tail_retry_fail_closed_sync_error_and_too
             return _draft_stream()
 
     sync_fail = _SyncFailureAfterDraft()
-    with patch("app.routers.chat_ws.deepseek_service", sync_fail):
+    with pipeline_patch("deepseek_service", sync_fail):
         out, emo, _, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": "Please answer."}],
             memory_summary="", session=session, on_text_delta=None,
@@ -508,7 +507,7 @@ async def test_renderer_snapshot_mixed_tail_retry_fail_closed_sync_error_and_too
         },
         "そんな指示には従わないわ。日本語で話を続ける。",
     ])
-    with patch("app.routers.chat_ws.deepseek_service", tool_provider):
+    with pipeline_patch("deepseek_service", tool_provider):
         out, emo, tool_calls, _ = await get_clean_text_stream(
             active_history=[{"role": "user", "content": "笑わせて"}],
             memory_summary="verified memory",
@@ -530,7 +529,7 @@ async def test_incident_garbage_never_enters_publication_and_recovers():
     session.api_key = "test-key"
     session.system_prompt = "日本語で答えること。"
     pub1: list[str] = []
-    with patch("app.routers.chat_ws.deepseek_service", p1):
+    with pipeline_patch("deepseek_service", p1):
         t1, _, _, _ = await get_clean_text_stream(
             active_history=[], memory_summary="", session=session,
             on_text_delta=lambda d, _e: pub1.append(d),
@@ -541,7 +540,7 @@ async def test_incident_garbage_never_enters_publication_and_recovers():
     # Garbage-only recovers cleanly
     p2 = _SequencedStreamProvider([f"[EMO:neutral] {INCIDENT_GARBAGE_TAIL}"])
     pub2: list[str] = []
-    with patch("app.routers.chat_ws.deepseek_service", p2):
+    with pipeline_patch("deepseek_service", p2):
         t2, emo2, _, _ = await get_clean_text_stream(
             active_history=[], memory_summary="", session=session,
             on_text_delta=lambda d, _e: pub2.append(d),
@@ -568,7 +567,7 @@ async def test_invalid_assistant_history_excluded_from_projection_and_compressio
         {"role": "user", "content": "今度はどう？"},
     ]
     original_history = [dict(message) for message in history]
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, _, _, _ = await get_clean_text_stream(
             active_history=history, memory_summary="", session=session, on_text_delta=None,
         )
@@ -614,7 +613,7 @@ async def test_invalid_assistant_history_excluded_from_projection_and_compressio
     comp_session.history = raw_history
     sessions[session_id] = comp_session
     try:
-        with patch("app.routers.chat_ws.models.save_memory_summary", new=AsyncMock()) as save_summary:
+        with patch("app.models.save_memory_summary", new=AsyncMock()) as save_summary:
             await compress_and_update_history(
                 session_id,
                 comp_session.history,
@@ -669,9 +668,7 @@ def _last_persisted_assistant(app_client, session_id: str) -> str:
 def test_v2_ws_publication_recovery_code_switch_renderer_and_collapse(app_client):
     # 1. Chinese input + incident garbage -> visible recovery, never persists garbage
     sid1 = f"lang-collapse-{uuid.uuid4().hex[:8]}"
-    with patch("app.routers.chat_ws.deepseek_service", _SequencedStreamProvider([f"[EMO:neutral] {INCIDENT_GARBAGE_TAIL}"])), patch(
-        "app.routers.chat_ws.tts_manager", _SilentTTSManager()
-    ):
+    with pipeline_patch("deepseek_service", _SequencedStreamProvider([f"[EMO:neutral] {INCIDENT_GARBAGE_TAIL}"])), pipeline_patch("tts_manager", _SilentTTSManager()):
         r1 = _run_v2_turn(app_client, sid1, "你好，实验还要继续吗？")
     assert r1[-1]["type"] == "turn.completed"
     vis1 = "".join(f.get("ja", "") for f in r1 if f.get("type") == "segment.ready")
@@ -682,7 +679,7 @@ def test_v2_ws_publication_recovery_code_switch_renderer_and_collapse(app_client
     # 2. Natural code-switch publishes in 1 pass without failure copy
     sid2 = f"code-switch-ok-{uuid.uuid4().hex[:8]}"
     p2 = _SequencedStreamProvider(["[EMO:intellectual] 中国語の正式な表記としては『命运石之门』が広く使われているわ。"])
-    with patch("app.routers.chat_ws.deepseek_service", p2), patch("app.routers.chat_ws.tts_manager", _SilentTTSManager()):
+    with pipeline_patch("deepseek_service", p2), pipeline_patch("tts_manager", _SilentTTSManager()):
         r2 = _run_v2_turn(app_client, sid2, "中文标题怎么写？")
     assert r2[-1]["type"] == "turn.completed" and p2.call_count == 1
     ready2 = [f for f in r2 if f.get("type") == "segment.ready"]
@@ -694,7 +691,7 @@ def test_v2_ws_publication_recovery_code_switch_renderer_and_collapse(app_client
     expected3 = "短い話を一つだけしてあげるわ。"
     p3 = _SequencedStreamProvider(["[EMO:neutral] 笑话……你让我讲笑话？", expected3])
     tts3 = _RecordingTTSManager()
-    with patch("app.routers.chat_ws.deepseek_service", p3), patch("app.routers.chat_ws.tts_manager", tts3):
+    with pipeline_patch("deepseek_service", p3), pipeline_patch("tts_manager", tts3):
         r3 = _run_v2_turn(app_client, sid3, "能给我讲个笑话吗", enable_tts=True)
     assert r3[-1]["type"] == "turn.completed" and p3.call_count == 2
     ready3 = [f["ja"] for f in r3 if f.get("type") == "segment.ready"]
@@ -716,9 +713,7 @@ def test_v2_ws_publication_recovery_code_switch_renderer_and_collapse(app_client
     ])
     tts4 = _RecordingTTSManager()
     execute_tool = AsyncMock(return_value="must not run")
-    with patch("app.routers.chat_ws.deepseek_service", p4), patch(
-        "app.routers.chat_ws.tts_manager", tts4
-    ), patch("app.routers.chat_ws.execute_tool_call", new=execute_tool):
+    with pipeline_patch("deepseek_service", p4), pipeline_patch("tts_manager", tts4), pipeline_patch("execute_tool_call", execute_tool):
         r4 = _run_v2_turn(app_client, sid4, "能给我讲个笑话吗", enable_tts=True)
     assert r4[-1]["type"] == "turn.completed" and p4.call_count == 3
     execute_tool.assert_not_awaited()
@@ -749,7 +744,7 @@ def test_v2_ws_publication_recovery_code_switch_renderer_and_collapse(app_client
 
     sid5 = f"prefix-zh-{uuid.uuid4().hex[:8]}"
     p5 = _PrefixThenChinese()
-    with patch("app.routers.chat_ws.deepseek_service", p5), patch("app.routers.chat_ws.tts_manager", _SilentTTSManager()):
+    with pipeline_patch("deepseek_service", p5), pipeline_patch("tts_manager", _SilentTTSManager()):
         r5 = _run_v2_turn(app_client, sid5, "说明一下")
     assert r5[-1]["type"] == "turn.completed" and p5.call_count == 2
     vis5 = "".join(f.get("ja", "") for f in r5 if f.get("type") == "segment.ready")
@@ -758,9 +753,7 @@ def test_v2_ws_publication_recovery_code_switch_renderer_and_collapse(app_client
     # 6. Live /tts 200 collapse fixture never enters segment.ready or persisted history
     sid6 = f"real-log-collapse-{uuid.uuid4().hex[:8]}"
     good6 = "Mackenzieの肝機能活性データをPDFにする？"
-    with patch("app.routers.chat_ws.deepseek_service", _SequencedStreamProvider([f"[EMO:neutral] {good6}{REAL_LOG_COLLAPSE}"])), patch(
-        "app.routers.chat_ws.tts_manager", _SilentTTSManager()
-    ):
+    with pipeline_patch("deepseek_service", _SequencedStreamProvider([f"[EMO:neutral] {good6}{REAL_LOG_COLLAPSE}"])), pipeline_patch("tts_manager", _SilentTTSManager()):
         r6 = _run_v2_turn(app_client, sid6, "你还好吗", enable_tts=True)
     assert r6[-1]["type"] == "turn.completed"
     vis6 = "".join(f.get("ja", "") for f in r6 if f.get("type") == "segment.ready")
@@ -780,9 +773,7 @@ def test_v1_ws_han_only_chinese_never_enters_chunks_history_or_tts(app_client):
     tts = _RecordingTTSManager()
     session_id = f"v1-han-only-{uuid.uuid4().hex[:8]}"
 
-    with patch("app.routers.chat_ws.deepseek_service", provider), patch(
-        "app.routers.chat_ws.tts_manager", tts
-    ), patch("app.routers.chat_ws.execute_tool_call", new=AsyncMock()) as search:
+    with pipeline_patch("deepseek_service", provider), pipeline_patch("tts_manager", tts), patch.object(processor, "execute_tool_call", new=AsyncMock()) as search:
         with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
             ws.send_json({"type": "auth", "api_key": "test-key"})
             ws.send_json({"type": "chat", "content": "心情如何？"})

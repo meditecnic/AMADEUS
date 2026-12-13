@@ -6,6 +6,8 @@ from uuid import uuid4
 
 import pytest
 
+from pipeline_patch import patch_pipeline
+from app.services.provider_runtime import deepseek_service
 from app import main, models
 from app.routers import chat_ws
 from app.services import data_relocation
@@ -18,12 +20,12 @@ def fake_providers(monkeypatch):
     async def fast_reply(**kwargs):
         yield {"content": "[EMO:neutral] 今日はいい天気ですね。", "tool_calls": None}
 
-    monkeypatch.setattr(type(chat_ws.deepseek_service), "get_chat_stream", staticmethod(fast_reply))
+    monkeypatch.setattr(type(deepseek_service), "get_chat_stream", staticmethod(fast_reply))
     monkeypatch.setattr(
-        type(chat_ws.deepseek_service), "translate_to_zh",
+        type(deepseek_service), "translate_to_zh",
         AsyncMock(return_value="今天天气很好。"),
     )
-    monkeypatch.setattr(chat_ws, "compile_for_session", AsyncMock(return_value="TEST"))
+    patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value="TEST"))
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", Mock())
     monkeypatch.setattr(jobs, "enqueue_memory_job", AsyncMock())
 
@@ -47,7 +49,7 @@ async def test_lifespan_shutdown_cancels_open_chat_and_slow_turn(monkeypatch, fa
         finally:
             stream_closed.set()
 
-    monkeypatch.setitem(vars(chat_ws.deepseek_service), 'get_chat_stream', slow_reply)
+    monkeypatch.setitem(vars(deepseek_service), 'get_chat_stream', slow_reply)
 
     async def handler(scope, receive, send):
         handler_tasks.append(asyncio.current_task())

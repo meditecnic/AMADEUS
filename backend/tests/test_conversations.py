@@ -8,10 +8,12 @@ from datetime import datetime, timezone
 import pytest
 from unittest.mock import AsyncMock
 
+from pipeline_patch import patch_pipeline
 from app import models
 from app import db as db_module
 from app.db import init_db, reset_initialization_cache
-from app.routers.chat_ws import SessionState, repair_turn_translation
+from app.routers.chat_ws import SessionState
+from app.services.turn_pipeline.translation import repair_turn_translation
 from app.services.conversations import ConversationNotFound, conversation_service
 from app.services.credentials import InMemoryCredentialStore
 from app.services.provider_registry import (
@@ -334,7 +336,7 @@ async def test_session_restores_credential_for_selected_conversation_provider(
     await conversation_service.select("okabe", "steins_gate", selected["id"])
     store = InMemoryCredentialStore()
     store.set("glm", "glm-provider-secret")
-    monkeypatch.setattr("app.routers.chat_ws.credential_store", store)
+    patch_pipeline(monkeypatch, "credential_store", store)
 
     session = SessionState("okabe")
     await session.load_from_db()

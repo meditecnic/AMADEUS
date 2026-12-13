@@ -12,6 +12,10 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from pipeline_patch import patch_pipeline
+from app.services.turn_pipeline.processor import processor_loop
+from app.services.turn_pipeline.generation import get_clean_text_stream
+from app.services.turn_pipeline.generation import turn_tail_message
 from app import config, models
 from app.db import init_db, reset_initialization_cache
 from app.routers import chat_ws
@@ -132,7 +136,7 @@ async def _send(session, provider, active_history=None) -> None:
         context_window=None,
         max_output_tokens=None,
     )
-    await chat_ws.get_clean_text_stream(
+    await get_clean_text_stream(
         active_history=session.history if active_history is None else active_history,
         memory_summary="",
         session=session,
@@ -217,11 +221,11 @@ async def test_tail_reminder_is_never_stored(isolated_store, monkeypatch):
         async def translate_to_zh(self, *args, **kwargs):
             return "先从温度开始。"
 
-    monkeypatch.setattr(chat_ws, "deepseek_service", Provider())
+    patch_pipeline(monkeypatch, "deepseek_service", Provider())
     chat_ws.sessions[owner] = session
     try:
         session.append_message({"role": "user", "content": CURRENT})
-        await chat_ws.processor_loop(session, CURRENT, asyncio.Queue(), session.current_epoch, session.history_epoch)
+        await processor_loop(session, CURRENT, asyncio.Queue(), session.current_epoch, session.history_epoch)
     finally:
         chat_ws.sessions.pop(owner, None)
 
@@ -357,7 +361,7 @@ async def test_503_self_initial_tail_reminder_keeps_polite_register_without_touc
         {"role": "user", "content": "刚忙完想随便聊两句。"},
     ]
     self_prompt = await compile_for_session(self_session, "刚忙完想随便聊两句。")
-    self_tail = chat_ws.turn_tail_message(self_session, self_session.history)["content"]
+    self_tail = turn_tail_message(self_session, self_session.history)["content"]
     assert "自分の判断だけで常体へ崩しません" in self_prompt
     assert (
         "語尾は「です・ます」で統一し、「〜わ」「〜だ」「〜だよ」「〜のよ」「〜しなさい」のような常体へ滑らない"
@@ -369,7 +373,7 @@ async def test_503_self_initial_tail_reminder_keeps_polite_register_without_touc
 
     okabe_session = _session("okabe")
     okabe_prompt = await compile_for_session(okabe_session, CURRENT)
-    okabe_tail = chat_ws.turn_tail_message(okabe_session, okabe_session.history)["content"]
+    okabe_tail = turn_tail_message(okabe_session, okabe_session.history)["content"]
     assert "常体へ滑らない" not in okabe_prompt
     assert SELF_INITIAL_REGISTER_REMINDER not in okabe_tail
     assert okabe_tail == render_tail_reminder(now_local=okabe_session.turn_now_local)
@@ -377,7 +381,7 @@ async def test_503_self_initial_tail_reminder_keeps_polite_register_without_touc
     familiar_session = _session("self")
     familiar_session.history = [{"role": "user", "content": f"質問{i}"} for i in range(6)]
     await compile_for_session(familiar_session, "質問5")
-    familiar_tail = chat_ws.turn_tail_message(familiar_session, familiar_session.history)["content"]
+    familiar_tail = turn_tail_message(familiar_session, familiar_session.history)["content"]
     assert SELF_INITIAL_REGISTER_REMINDER not in familiar_tail
 
 

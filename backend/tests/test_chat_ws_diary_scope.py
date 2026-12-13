@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app import models
 from app.routers import chat_ws
 from app.services import prompt_compiler
@@ -106,10 +107,10 @@ def test_background_history_trim_recompiles_its_own_diaries_and_leaves_foregroun
         return await original_recompile(state, sent_ids)
 
     diary_sync = AsyncMock()
-    monkeypatch.setattr(chat_ws, "compile_for_session", pause_after_compile)
+    patch_pipeline(monkeypatch, "compile_for_session", pause_after_compile)
     monkeypatch.setattr(prompt_compiler, "recompile_session_diaries", observe_recompile)
     # Budget large enough for system prompt + recent messages, tight enough to trim older_ids[0..1].
-    monkeypatch.setattr(chat_ws, "effective_request_budget", lambda *_: (6800, 512))
+    patch_pipeline(monkeypatch, "effective_request_budget", lambda *_: (6800, 512))
     monkeypatch.setattr(diary_generation, "sync_conversation_diary_windows", diary_sync)
 
     with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:

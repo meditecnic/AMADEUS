@@ -16,7 +16,7 @@ from app.services.conversations import ConversationNotFound, conversation_servic
 from app.services.session_manager import cancel_inflight
 
 if TYPE_CHECKING:
-    from app.routers.chat_ws import SessionState
+    from app.services.turn_pipeline.session_state import SessionState
     from app.services.provider_runtime import ProviderSnapshot
 
 logger = logging.getLogger(__name__)
@@ -214,7 +214,7 @@ class ChatTurnQueue:
         turn = self.active()
         if turn is None or turn.hidden:
             return
-        from app.routers.chat_ws import stop_turn_voice
+        from app.services.turn_pipeline.tts_delivery import stop_turn_voice
 
         turn.hidden = True
         self.publish(turn)
@@ -257,7 +257,8 @@ class ChatTurnQueue:
         return state
 
     async def run(self, worldline: str) -> None:
-        from app.routers.chat_ws import process_queued_turn, schedule_history_compression
+        from app.services.turn_pipeline.history_compression import schedule_history_compression
+        from app.services.turn_pipeline.processor import process_queued_turn
 
         view = self.view
         lane = self.lanes[worldline]

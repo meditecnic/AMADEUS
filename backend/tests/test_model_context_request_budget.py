@@ -13,6 +13,11 @@ from test_request_budget import (  # noqa: F401
     suppress_auto_title,
 )
 
+from pipeline_patch import patch_pipeline
+from app.services.provider_runtime import deepseek_service
+from app.services.provider_runtime import provider_registry
+from app.services.search import search_service
+from app.services.turn_pipeline.processor import processor_loop
 from app.services.model_catalog import ModelCatalog, model_catalog
 from app.services.provider_registry import (
     ProviderCapabilities,
@@ -107,6 +112,7 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
 
     import httpx
 
+    from app import config
     from app.routers import chat_ws
     from app.services import turn_tool_orchestrator as orchestrator
     from app.services.provider_adapters import OpenAICompatibleAdapter
@@ -151,24 +157,24 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
 
     adapter = OpenAICompatibleAdapter(
         provider_id=provider, base_url="https://budget-test.invalid/v1", default_model=model,
-        message_builder=chat_ws.deepseek_service.build_persona_messages,
+        message_builder=deepseek_service.build_persona_messages,
         credential_required=False, transport=httpx.MockTransport(handler),
     )
-    definition = next(row for row in chat_ws.provider_registry.list_definitions() if row.id == provider)
+    definition = next(row for row in provider_registry.list_definitions() if row.id == provider)
     registry.upsert(definition, adapter)
     if provider == "deepseek":
-        monkeypatch.setattr(chat_ws, "deepseek_service", adapter)
-    monkeypatch.setattr(chat_ws, "provider_registry", registry)
-    monkeypatch.setattr(chat_ws, "model_catalog", catalog)
-    monkeypatch.setattr(type(chat_ws.search_service), "any_paid_provider_configured", lambda self: kind == "forced")
+        patch_pipeline(monkeypatch, "deepseek_service", adapter)
+    patch_pipeline(monkeypatch, "provider_registry", registry)
+    patch_pipeline(monkeypatch, "model_catalog", catalog)
+    monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: kind == "forced")
     if kind in {"web_second", "recall", "refresh"}:
         monkeypatch.setattr(type(catalog), "uses_native_reasoning", staticmethod(lambda *_args: False))
     monkeypatch.setattr("datetime.datetime", FixedDatetime)
-    monkeypatch.setattr(chat_ws, "compile_for_session", AsyncMock(return_value=SYSTEM))
-    monkeypatch.setattr(chat_ws, "should_force_search", lambda text: kind == "forced")
-    monkeypatch.setattr(chat_ws, "execute_tool_call", AsyncMock(return_value=WEB[0][1]))
-    monkeypatch.setattr(chat_ws.config, "HISTORY_COMPRESS_THRESHOLD", 1000)
-    monkeypatch.setattr(chat_ws, "translate_with_provider", AsyncMock(return_value="翻译"))
+    patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value=SYSTEM))
+    patch_pipeline(monkeypatch, "should_force_search", lambda text: kind == "forced")
+    patch_pipeline(monkeypatch, "execute_tool_call", AsyncMock(return_value=WEB[0][1]))
+    monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 1000)
+    patch_pipeline(monkeypatch, "translate_with_provider", AsyncMock(return_value="翻译"))
     monkeypatch.setattr("app.services.memory_v11.jobs.enqueue_memory_job", AsyncMock())
     monkeypatch.setattr(orchestrator, "apply_v11_tool_batch", AsyncMock(return_value=orchestrator.ToolBatchOutcome(
         status="ok", recall_result=recalled if kind in {"recall", "refresh"} else None,
@@ -185,7 +191,7 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
     monkeypatch.setattr(orchestrator, "prepare_second_round_payload", prepare_capture)
     suppress_auto_title(monkeypatch)
     with caplog.at_level("INFO", logger=chat_ws.__name__):
-        await chat_ws.processor_loop(session, CURRENT, asyncio.Queue(), 0, 0)
+        await processor_loop(session, CURRENT, asyncio.Queue(), 0, 0)
     if session.background_tasks:
         await asyncio.gather(*session.background_tasks)
 

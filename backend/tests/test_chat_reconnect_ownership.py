@@ -8,6 +8,8 @@ from uuid import uuid4
 
 import pytest
 
+from pipeline_patch import patch_pipeline
+from app.domain.segments import SegmentPipeline
 from app import models
 from app.routers import chat_ws, voice_ws
 from app.services.session_manager import cancel_inflight
@@ -73,15 +75,15 @@ def rows(client, session_id, conversation_id):
 @pytest.mark.timeout(15)
 def test_real_reconnect_cancels_old_turn_once_and_old_disconnect_keeps_new_turn(app_client, monkeypatch):
     provider = GatedProvider()
-    monkeypatch.setattr(chat_ws, "deepseek_service", provider)
+    patch_pipeline(monkeypatch, "deepseek_service", provider)
     cancelled_pipelines = []
-    original_cancel = chat_ws.SegmentPipeline.cancel
+    original_cancel = SegmentPipeline.cancel
 
     async def record_cancel(self, *args, **kwargs):
         cancelled_pipelines.append(self.identity.turn_id)
         return await original_cancel(self, *args, **kwargs)
 
-    monkeypatch.setattr(chat_ws.SegmentPipeline, "cancel", record_cancel)
+    monkeypatch.setattr(SegmentPipeline, "cancel", record_cancel)
     session_id = f"real-reconnect-{uuid4()}"
     with ExitStack() as sockets:
         old_socket = sockets.enter_context(ExitStack())
@@ -117,7 +119,7 @@ def test_failed_auth_and_disconnect_do_not_cancel_another_connections_turn(
     app_client, monkeypatch, isolated_provider_credentials
 ):
     provider = GatedProvider()
-    monkeypatch.setattr(chat_ws, "deepseek_service", provider)
+    patch_pipeline(monkeypatch, "deepseek_service", provider)
     session_id = f"failed-auth-{uuid4()}"
     with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as a:
         auth(a)
@@ -142,7 +144,7 @@ def test_failed_auth_and_disconnect_do_not_cancel_another_connections_turn(
 @pytest.mark.timeout(15)
 def test_chat_disconnect_preserves_real_voice_owned_turn(app_client, monkeypatch):
     provider = GatedProvider()
-    monkeypatch.setattr(chat_ws, "deepseek_service", provider)
+    patch_pipeline(monkeypatch, "deepseek_service", provider)
     monkeypatch.setattr(
         type(voice_ws.speech_service), "transcribe_pcm", AsyncMock(return_value=("一問目", "neutral", 0.9))
     )
@@ -246,7 +248,7 @@ async def test_cancel_preserves_replacement_turn_and_its_streams():
 @pytest.mark.timeout(15)
 def test_auth_cancel_reloads_history_and_summary_without_resetting_runtime(app_client, monkeypatch):
     provider = GatedProvider()
-    monkeypatch.setattr(chat_ws, "deepseek_service", provider)
+    patch_pipeline(monkeypatch, "deepseek_service", provider)
     # Isolate the auth cancellation path from the lease's socket-close cleanup.
     monkeypatch.setattr(type(chat_ws.session_coordinator), "acquire_lease", staticmethod(AsyncMock()))
     session_id = f"auth-history-{uuid4()}"

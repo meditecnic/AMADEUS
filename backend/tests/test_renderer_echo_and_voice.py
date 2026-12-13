@@ -8,9 +8,11 @@ from uuid import uuid4
 
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app.domain.japanese_response_renderer import JAPANESE_RENDERER_SYSTEM_PROMPT
 from app.routers import chat_ws
-from app.routers.chat_ws import SessionState, get_clean_text_stream, sessions
+from app.routers.chat_ws import SessionState, sessions
+from app.services.turn_pipeline.generation import get_clean_text_stream
 from app.services.prompt_compiler import CompiledPrompt, PromptInputs
 from app.services.soul_engine import EmotionVector
 from app.services.tts_queue import TTSQueueManager, tts_speech_surface
@@ -70,7 +72,7 @@ def _latest_history_body(session_id: str) -> str:
 
 def _run_ws_turn(app_client, monkeypatch, *, user_msg: str, draft: str, rendered: str):
     provider = _FakeProvider(draft, rendered)
-    monkeypatch.setattr(chat_ws, "deepseek_service", provider)
+    patch_pipeline(monkeypatch, "deepseek_service", provider)
     tts_calls: list[tuple[str, str, dict]] = []
 
     async def fake_synthesize(self, text: str, emotion_tag: str, sovits_url=None, **kwargs) -> bytes:
@@ -189,7 +191,7 @@ async def test_320_renderer_follows_turn_register_plain_vs_polite(
     monkeypatch, identity_mode, familiarity, expected_marker
 ):
     provider = _FakeProvider("[EMO:neutral] 你今天辛苦了吧。", "今日はお疲れさま。")
-    monkeypatch.setattr(chat_ws, "deepseek_service", provider)
+    patch_pipeline(monkeypatch, "deepseek_service", provider)
     session = SessionState(f"reg-{uuid4()}")
     session.api_key = "test-key"
     session.identity_mode = identity_mode
@@ -282,7 +284,7 @@ async def test_320_quoted_chinese_tts_boundary_handles_stage2_cases_and_keeps_ui
     # End-to-end v2 WS check: UI segment.ready and history keep canonical text without \u200b,
     # while GPT-SoVITS HTTP boundary gets \u200b + text_lang="auto".
     provider = _FakeProvider(f"[EMO:tsundere] {h12_spoken}", "")
-    monkeypatch.setattr(chat_ws, "deepseek_service", provider)
+    patch_pipeline(monkeypatch, "deepseek_service", provider)
     monkeypatch.setitem(chat_ws.tts_manager.emotion_ref_map, "tsundere", ref)
     monkeypatch.setattr(chat_ws.tts_manager, "client", client)
     client.post.reset_mock()
@@ -391,7 +393,7 @@ async def test_320_self_initial_compile_to_renderer_uses_polite_register(tmp_pat
     session.system_prompt = await compile_for_session(session, "初次见面，请多指教")
 
     provider = _FakeProvider("[EMO:neutral] 你好，初次见面。", "はじめまして。よろしくお願いします。")
-    monkeypatch.setattr(chat_ws, "deepseek_service", provider)
+    patch_pipeline(monkeypatch, "deepseek_service", provider)
 
     await get_clean_text_stream([{"role": "user", "content": "初次见面，请多指教"}], "", session)
 

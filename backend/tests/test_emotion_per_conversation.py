@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from pipeline_patch import pipeline_patch
 from app import models
 from app.routers.chat_ws import sessions
 
@@ -140,9 +141,9 @@ def test_missing_emo_tag_never_leaks_across_conversations_and_resets_counter(
     from app.services.conversations import conversation_service
     from app.services.memory_v11 import jobs
 
-    with patch("app.routers.chat_ws.deepseek_service", fake_ds), \
-         patch("app.routers.chat_ws.tts_manager", _SilentTTS()), \
-         patch("app.routers.chat_ws.compile_for_session", AsyncMock(return_value="")), \
+    with pipeline_patch("deepseek_service", fake_ds), \
+         pipeline_patch("tts_manager", _SilentTTS()), \
+         pipeline_patch("compile_for_session", AsyncMock(return_value="")), \
          patch.object(type(conversation_service), "schedule_auto_title", staticmethod(lambda *a, **k: None)), \
          patch.object(jobs, "enqueue_memory_job", AsyncMock()):
         with app_client.websocket_connect(f"/ws/chat?session_id={sid}") as ws:

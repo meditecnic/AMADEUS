@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 import httpx
 import pytest
 
+from app.services.turn_pipeline.processor import process_queued_turn
 from app import models
 from app.db import get_db, init_db, reset_initialization_cache
 from app.routers import chat_ws
@@ -1038,7 +1039,7 @@ async def test_7_injection_dedupes_by_sent_message_ids_and_summary_and_drops_del
     calls.update(sup=0, mem=0, res=0, fam=0)
 
     q7: asyncio.Queue = asyncio.Queue()
-    await chat_ws.process_queued_turn(
+    await process_queued_turn(
         session,
         "今の短い質問 古い回路図ノート",
         q7,
@@ -1245,7 +1246,7 @@ async def test_9_non_json_model_skips_diary_while_chat_succeeds(monkeypatch):
     await session.load_from_db()
 
     for turn_idx in range(8):
-        await chat_ws.process_queued_turn(
+        await process_queued_turn(
             session,
             f"メッセージ{turn_idx}",
             queue,

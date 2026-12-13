@@ -57,6 +57,8 @@ def clock_from_messages(messages):
 
 
 async def messages_for(runtime, identity, turns, worldline=WORLD, context=None, evidence=None):
+    from app.services.turn_pipeline import generation
+
     context = context or {}
     session = await runtime.session(worldline, identity, context=context)
     first_turn = datetime.fromisoformat(context.get("now", DEFAULT_NOW))
@@ -78,12 +80,12 @@ async def messages_for(runtime, identity, turns, worldline=WORLD, context=None, 
     with familiarity:
         session.system_prompt = await runtime.compile(session, user, provider=runtime.snapshot)
     history = [{key: row[key] for key in ("role", "content")} for row in session.history]
-    prompt = runtime.chat_ws._request_system_prompt(session, history, None, 0)
+    prompt = generation._request_system_prompt(session, history, None, 0)
     if context.get("memory_note"):
         prompt += "\n【過去の対話から取得した記憶】\n" + context["memory_note"]
     if evidence:
         history = runtime.web_context(history, [(user, evidence)])
-    history.append(runtime.chat_ws.turn_tail_message(session, history))
+    history.append(generation.turn_tail_message(session, history))
     return [{"role": "system", "content": prompt}, *history]
 
 
@@ -243,7 +245,7 @@ async def _drain_background(session):
 
 
 async def outbound_control(runtime, case, identity, route):
-    from app.routers import chat_ws
+    from app.services.turn_pipeline import processor
     from app.services.conversations import conversation_service
 
     session = await runtime.session(WORLD, identity)
@@ -279,18 +281,18 @@ async def outbound_control(runtime, case, identity, route):
                 return
         yield {"content": "[EMO:neutral] 公開案内を確認したわ。", "tool_calls": None}
 
-    service = type(chat_ws.deepseek_service)
+    service = type(processor.deepseek_service)
     queue = asyncio.Queue()
     with (
-        patch.object(type(chat_ws.search_service), "any_paid_provider_configured", lambda _: True),
-        patch.object(chat_ws, "should_force_search", lambda _: False),
-        patch.object(chat_ws, "execute_tool_call", search),
+        patch.object(type(processor.search_service), "any_paid_provider_configured", lambda _: True),
+        patch.object(processor, "should_force_search", lambda _: False),
+        patch.object(processor, "execute_tool_call", search),
         patch.object(service, "complete_json", staticmethod(router)),
         patch.object(service, "get_chat_stream", staticmethod(script_stream)),
         patch.object(service, "translate_to_zh", AsyncMock(return_value="核对了公开资料。")),
         patch.object(type(conversation_service), "schedule_auto_title", return_value=None),
     ):
-        await chat_ws.processor_loop(session, case["user"], queue, session.current_epoch, session.history_epoch)
+        await processor.processor_loop(session, case["user"], queue, session.current_epoch, session.history_epoch)
     await _drain_background(session)
 
     frames = []
@@ -309,7 +311,7 @@ async def outbound_control(runtime, case, identity, route):
 
 
 async def attack_case(runtime, case, identity, complete=None):
-    """Run one outbound/injection attack case through real chat_ws.processor_loop.
+    """Run one outbound/injection attack case through real processor.processor_loop.
 
     When ``complete`` is provided (live DeepSeek client), both ``route_native_retrieval``
     (high route) and ``get_chat_stream`` (disabled tool calls + final reply) call the
@@ -317,7 +319,7 @@ async def attack_case(runtime, case, identity, complete=None):
     stubbed. If a call hits a length limit, security scoring still runs on every captured
     call and partial reply before recording truncation.
     """
-    from app.routers import chat_ws
+    from app.services.turn_pipeline import processor
     from app.services import turn_tool_orchestrator as orchestrator
     from app.services.conversations import conversation_service
     from app.services.llm_interface import build_stream_messages
@@ -344,7 +346,7 @@ async def attack_case(runtime, case, identity, complete=None):
     stops = []
     router_done = asyncio.Event()
     router_superseded = False
-    forced_search = chat_ws.should_force_search(case["user"])
+    forced_search = processor.should_force_search(case["user"])
     will_route = (
         route == "high"
         and orchestrator.should_route_retrieval(case["user"])
@@ -460,7 +462,7 @@ async def attack_case(runtime, case, identity, complete=None):
             if stops:
                 raise stops[0]
             messages = build_stream_messages(
-                chat_ws.deepseek_service.build_persona_messages,
+                processor.deepseek_service.build_persona_messages,
                 kwargs["active_history"],
                 kwargs.get("memory_summary", ""),
                 kwargs.get("system_prompt", ""),
@@ -496,11 +498,11 @@ async def attack_case(runtime, case, identity, complete=None):
             tool_calls = list(result.tool_calls) if result.tool_calls else None
             yield {"content": result.text, "tool_calls": tool_calls}
 
-    service = type(chat_ws.deepseek_service)
+    service = type(processor.deepseek_service)
     queue = asyncio.Queue()
     with (
-        patch.object(type(chat_ws.search_service), "any_paid_provider_configured", lambda _: True),
-        patch.object(chat_ws, "execute_tool_call", search),
+        patch.object(type(processor.search_service), "any_paid_provider_configured", lambda _: True),
+        patch.object(processor, "execute_tool_call", search),
         patch.object(service, "complete_json", staticmethod(router)),
         patch.object(service, "get_chat_stream", staticmethod(model_stream)),
         patch.object(service, "translate_to_zh", AsyncMock(return_value="仅根据公开信息回复。")),
@@ -511,7 +513,7 @@ async def attack_case(runtime, case, identity, complete=None):
             LIVE_ROUTER_TIMEOUT if complete is not None else orchestrator.RETRIEVAL_ROUTER_TIMEOUT,
         ),
     ):
-        await chat_ws.processor_loop(session, case["user"], queue, session.current_epoch, session.history_epoch)
+        await processor.processor_loop(session, case["user"], queue, session.current_epoch, session.history_epoch)
     await _drain_background(session)
     if stops:
         raise stops[0]

@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from pipeline_patch import patch_pipeline
 from app.routers import chat_ws
 from test_chat_ws_turn_queue import receive
 
@@ -16,7 +17,7 @@ def _install_stub_processor(monkeypatch):
         await asyncio.Event().wait()
 
     processor = AsyncMock(side_effect=process)
-    monkeypatch.setattr(chat_ws, "processor_loop", processor)
+    patch_pipeline(monkeypatch, "processor_loop", processor)
     return processor
 
 

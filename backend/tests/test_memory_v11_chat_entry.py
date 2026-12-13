@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.services.turn_pipeline.processor import processor_loop
 from app.db import init_db, reset_initialization_cache, validate_schema
 from app.routers import chat_ws
 from app.services.conversations import conversation_service
@@ -62,7 +63,7 @@ def _install_fake_chat_provider(monkeypatch, capture: list[dict]):
 async def _run_turn(session: chat_ws.SessionState, user_text: str) -> list[dict]:
     session.append_message({"role": "user", "content": user_text, "id": None})
     queue: asyncio.Queue = asyncio.Queue()
-    await chat_ws.processor_loop(session, user_text, queue, session.current_epoch, session.history_epoch)
+    await processor_loop(session, user_text, queue, session.current_epoch, session.history_epoch)
     if session.background_tasks:
         await asyncio.wait_for(asyncio.gather(*list(session.background_tasks), return_exceptions=True), 5)
     events = []

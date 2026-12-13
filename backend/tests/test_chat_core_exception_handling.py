@@ -16,6 +16,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from app.services.turn_pipeline.routing import execute_tool_call
 from app.domain.segments import Segment, SegmentPipeline, TurnIdentity
 from app.routers import chat_ws
 from app.services import search as search_module
@@ -30,7 +31,7 @@ def _messages(caplog, logger_name: str) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# chat_ws.execute_tool_call: narrowed to the JSON/shape errors it can raise
+# execute_tool_call: narrowed to the JSON/shape errors it can raise
 # ---------------------------------------------------------------------------
 
 
@@ -61,7 +62,7 @@ async def test_tool_call_bad_arguments_still_fall_back_to_raw_text(raw, monkeypa
         return _Rendered()
 
     monkeypatch.setattr(type(search_service), "search", fake_search)
-    assert await chat_ws.execute_tool_call("web_search", raw) == "rendered"
+    assert await execute_tool_call("web_search", raw) == "rendered"
     assert queries == [raw]
 
 
@@ -73,7 +74,7 @@ async def test_tool_call_json_object_uses_query_field(monkeypatch):
         return _Rendered()
 
     monkeypatch.setattr(type(search_service), "search", fake_search)
-    await chat_ws.execute_tool_call("web_search", '{"query": "牧瀬紅莉栖"}')
+    await execute_tool_call("web_search", '{"query": "牧瀬紅莉栖"}')
     assert queries == ["牧瀬紅莉栖"]
 
 

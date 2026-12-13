@@ -5,14 +5,15 @@ from uuid import uuid4
 import pytest
 
 from app import models
-from app.routers.chat_ws import SessionState, compress_and_update_history, sessions
+from app.routers.chat_ws import SessionState, sessions
+from app.services.turn_pipeline.history_compression import compress_and_update_history
 from app.services.conversations import conversation_service
 from test_working_summary import isolated_store, _HISTORY, _compress_snapshot, _raw_summary_rows
 
 
 @pytest.mark.asyncio
 async def test_processor_rejected_during_erasure_releases_busy_state(isolated_store):
-    from app.routers.chat_ws import processor_loop
+    from app.services.turn_pipeline.processor import processor_loop
     session = SessionState('erasing-turn')
     session.erasure_pending = True
     session.is_busy = True

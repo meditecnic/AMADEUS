@@ -5,15 +5,18 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
+from pipeline_patch import patch_pipeline, pipeline_patch
+from app.services.provider_runtime import deepseek_service
+from app.services.search import search_service
 from app.db import init_db, reset_initialization_cache
 from app.routers import chat_ws
-from app.routers.chat_ws import (
-    SessionState,
-    build_tool_result_context,
-    execute_tool_call,
-    get_clean_text_stream,
-    should_force_search,
-)
+from app.routers.chat_ws import SessionState
+from app.services.turn_pipeline.language_gate import build_tool_result_context
+from app.services.turn_pipeline.routing import execute_tool_call
+from app.services.turn_pipeline import processor
+from app.services.turn_pipeline.processor import processor_loop
+from app.services.turn_pipeline.generation import get_clean_text_stream
+from app.services.turn_pipeline.routing import should_force_search
 from app.services.credentials import InMemoryCredentialStore
 from app.services.search import (
     SEARCH_ACTIVE_PROVIDER_ID,
@@ -192,7 +195,7 @@ async def test_post_search_chinese_draft_retries_to_japanese_without_full_recove
     )
     published: list[str] = []
 
-    with patch("app.routers.chat_ws.deepseek_service", provider):
+    with pipeline_patch("deepseek_service", provider):
         text, emotion, _, found = await get_clean_text_stream(
             active_history=history,
             memory_summary="",
@@ -398,7 +401,7 @@ async def test_processor_loop_triggers_web_search_for_weather(tmp_path, monkeypa
     monkeypatch.setenv("AMADEUS_DB_PATH", str(tmp_path / "flow.db"))
     await init_db()
 
-    from app.routers.chat_ws import processor_loop
+    from app.services.turn_pipeline.processor import processor_loop
 
     chat_ws.sessions.clear()
     session = SessionState("search-test")
@@ -432,13 +435,13 @@ async def test_processor_loop_triggers_web_search_for_weather(tmp_path, monkeypa
         sent_statuses.append(item)
         await original_put(item)
 
-    monkeypatch.setattr(type(chat_ws.search_service), "any_paid_provider_configured", lambda self: True)
+    monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: True)
     router = AsyncMock(side_effect=AssertionError("direct search must bypass the router"))
-    monkeypatch.setattr(type(chat_ws.deepseek_service), "complete_json", staticmethod(router))
-    with patch.object(chat_ws, "get_clean_text_stream", side_effect=fake_clean_stream) as stream, \
-         patch.object(chat_ws, "execute_tool_call", search), \
+    monkeypatch.setattr(type(deepseek_service), "complete_json", staticmethod(router))
+    with patch.object(processor, "get_clean_text_stream", side_effect=fake_clean_stream) as stream, \
+         patch.object(processor, "execute_tool_call", search), \
          patch.object(send_queue, "put", side_effect=capturing_put), \
-         patch.object(type(chat_ws.deepseek_service), "translate_to_zh", new_callable=AsyncMock, return_value="北京晴，24度。"):
+         patch.object(type(deepseek_service), "translate_to_zh", new_callable=AsyncMock, return_value="北京晴，24度。"):
         await processor_loop(session, "今天北京天气怎么样", send_queue, epoch, start_history_epoch)
 
     # Verify execute_tool_call was invoked for web_search
@@ -467,7 +470,7 @@ async def test_a_weather_line_still_gets_an_answer_when_search_is_turned_off(tmp
     requests: list[httpx.Request] = []
     _mock_search_http(monkeypatch, lambda request: requests.append(request) or httpx.Response(500))
 
-    from app.routers.chat_ws import processor_loop
+    from app.services.turn_pipeline.processor import processor_loop
 
     session = SessionState("search-off")
     session.api_key = "sk-test"
@@ -478,8 +481,8 @@ async def test_a_weather_line_still_gets_an_answer_when_search_is_turned_off(tmp
     send_queue = asyncio.Queue()
     reply = AsyncMock(return_value=("雨なら家で論文でも読みなさい。", "neutral", {}, True))
 
-    with patch.object(chat_ws, "get_clean_text_stream", reply), \
-         patch.object(type(chat_ws.deepseek_service), "translate_to_zh", new_callable=AsyncMock, return_value="下雨就在家看论文吧。"):
+    with patch.object(processor, "get_clean_text_stream", reply), \
+         patch.object(type(deepseek_service), "translate_to_zh", new_callable=AsyncMock, return_value="下雨就在家看论文吧。"):
         await processor_loop(session, "今天下雨了，我没出门", send_queue, 1, session.history_epoch)
 
     payloads = []
@@ -496,7 +499,7 @@ async def test_processor_does_not_generate_answer_without_search_evidence(tmp_pa
     monkeypatch.setenv("AMADEUS_DB_PATH", str(tmp_path / "no-evidence.db"))
     await init_db()
 
-    from app.routers.chat_ws import processor_loop
+    from app.services.turn_pipeline.processor import processor_loop
 
     chat_ws.sessions.clear()
     session = SessionState("search-no-evidence")
@@ -507,14 +510,14 @@ async def test_processor_does_not_generate_answer_without_search_evidence(tmp_pa
     chat_ws.sessions[session.session_id] = session
     send_queue = asyncio.Queue()
     model_stream = AsyncMock()
-    monkeypatch.setattr(type(chat_ws.search_service), "any_paid_provider_configured", lambda self: True)
+    monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: True)
 
     with patch.object(
-        chat_ws,
+        processor,
         "execute_tool_call",
         new_callable=AsyncMock,
         side_effect=SearchEvidenceError("no_results"),
-    ), patch.object(chat_ws, "get_clean_text_stream", model_stream):
+    ), patch.object(processor, "get_clean_text_stream", model_stream):
         await processor_loop(
             session,
             "请你web search一下今年的世界杯冠军是哪个国家队",
@@ -586,17 +589,17 @@ async def test_native_stream_resumes_without_search_when_router_declines_or_fail
         yield {"content": "再現性も確認してね。"}
 
     monkeypatch.setattr(queue, "put", capture)
-    monkeypatch.setattr(type(chat_ws.search_service), "any_paid_provider_configured", lambda self: True)
+    monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: True)
     monkeypatch.setattr(turn_tool_orchestrator, "RETRIEVAL_ROUTER_TIMEOUT", 0.05)
-    service = type(chat_ws.deepseek_service)
+    service = type(deepseek_service)
     monkeypatch.setattr(service, "get_chat_stream", staticmethod(reply))
     monkeypatch.setattr(service, "complete_json", staticmethod(classify))
     monkeypatch.setattr(service, "translate_to_zh", AsyncMock(return_value="对照组。"))
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", lambda *_a, **_k: None)
     search = AsyncMock(side_effect=AssertionError("no search expected"))
-    monkeypatch.setattr(chat_ws, "execute_tool_call", search)
+    patch_pipeline(monkeypatch, "execute_tool_call", search)
     await asyncio.wait_for(
-        chat_ws.processor_loop(session, user, queue, session.current_epoch, session.history_epoch),
+        processor_loop(session, user, queue, session.current_epoch, session.history_epoch),
         timeout=3.0,
     )
 

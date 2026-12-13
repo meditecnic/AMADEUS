@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 
+from pipeline_patch import patch_pipeline
 from app.services.credentials import InMemoryCredentialStore, scrub_dotenv_key
 
 
@@ -108,7 +109,7 @@ def test_websocket_auth_reads_store_ignores_key_frame_and_allows_local_custom(
 
     store = InMemoryCredentialStore()
     store.set("deepseek", "stored-provider-secret")
-    monkeypatch.setattr("app.routers.chat_ws.credential_store", store)
+    patch_pipeline(monkeypatch, "credential_store", store)
 
     with app_client.websocket_connect("/ws/chat?session_id=credential-auth") as websocket:
         websocket.send_json({"type": "auth", "protocol_version": 2})
