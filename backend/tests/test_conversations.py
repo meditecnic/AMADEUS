@@ -335,6 +335,7 @@ async def test_session_restores_credential_for_selected_conversation_provider(
     store = InMemoryCredentialStore()
     store.set("glm", "glm-provider-secret")
     monkeypatch.setattr("app.routers.chat_ws.credential_store", store)
+    monkeypatch.setattr("app.services.turn_pipeline.session_state.credential_store", store)
 
     session = SessionState("okabe")
     await session.load_from_db()

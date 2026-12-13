@@ -16,7 +16,7 @@ from app.services.conversations import ConversationNotFound, conversation_servic
 from app.services.session_manager import cancel_inflight
 
 if TYPE_CHECKING:
-    from app.routers.chat_ws import SessionState
+    from app.services.turn_pipeline.session_state import SessionState
     from app.services.provider_runtime import ProviderSnapshot
 
 logger = logging.getLogger(__name__)
