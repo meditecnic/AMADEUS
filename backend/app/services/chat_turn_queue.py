@@ -1,15 +1,14 @@
-"""In-memory FIFO for each worldline in a chat session."""
-
 from __future__ import annotations
 
 import asyncio
 import copy
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 from uuid import uuid4
 
 from app import models
+from app.db import normalize_identity_mode
 from app.services import credentials
 from app.services.conversation_admission import conversation_admission
 from app.services.conversations import ConversationNotFound, conversation_service
@@ -22,11 +21,17 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+class Box(NamedTuple):
+    worldline: str
+    identity_mode: str
+
+
 @dataclass(eq=False)
 class ChatTurn:
     id: str
     owner: str
     worldline: str
+    identity_mode: str
     conversation_id: str
     content: str
     outbox: asyncio.Queue
@@ -40,6 +45,10 @@ class ChatTurn:
     cancelled: bool = False
     voice_stopped: bool = False
     reported: bool = False
+
+    @property
+    def box(self) -> Box:
+        return Box(self.worldline, self.identity_mode)
 
     async def put(self, message: tuple[int, dict]) -> bool:
         if self.hidden:
@@ -57,13 +66,16 @@ class ChatTurnQueue:
     def __init__(self, view: SessionState):
         self.view = view
         self.owner: str | None = None
-        self.lanes: dict[str, list[ChatTurn]] = {}
-        self.runners: dict[str, asyncio.Task] = {}
+        self.lanes: dict[Box, list[ChatTurn]] = {}
+        self.runners: dict[Box, asyncio.Task] = {}
 
     def turns(self, worldline: str | None = None):
-        if worldline is not None:
-            return list(self.lanes.get(worldline, ()))
-        return [turn for lane in self.lanes.values() for turn in lane]
+        return [
+            turn
+            for box, lane in self.lanes.items()
+            if worldline in (None, box.worldline)
+            for turn in lane
+        ]
 
     def active(self) -> ChatTurn | None:
         return next(
@@ -79,8 +91,9 @@ class ChatTurnQueue:
         )
 
     def pending_start(self) -> ChatTurn | None:
-        lane = self.lanes.get(self.view.worldline)
-        if lane:
+        for box, lane in self.lanes.items():
+            if box.worldline != self.view.worldline or not lane:
+                continue
             turn = lane[0]
             if (
                 turn.task is None
@@ -121,7 +134,7 @@ class ChatTurnQueue:
             return
         matching = [
             other
-            for other in self.turns(turn.worldline)
+            for other in self.lanes.get(turn.box, ())
             if other.owner == turn.owner and other.conversation_id == turn.conversation_id
         ]
         for other in matching:
@@ -135,29 +148,39 @@ class ChatTurnQueue:
             },
         )
 
-    def enqueue(self, owner: str, content: str, outbox: asyncio.Queue) -> None:
+    async def enqueue(self, owner: str, content: str, outbox: asyncio.Queue) -> None:
         view = self.view
-        lane = self.lanes.setdefault(view.worldline, [])
+        worldline, conversation_id = view.worldline, view.conversation_id
+        protocol, reasoning_effort = view.protocol_version, view.reasoning_effort
+        try:
+            record = await conversation_service.require_owned(
+                conversation_id, view.session_id, worldline
+            )
+        except ConversationNotFound:
+            return
+        box = Box(worldline, normalize_identity_mode(record["identity_mode"]))
+        lane = self.lanes.setdefault(box, [])
         turn = ChatTurn(
             str(uuid4()),
             owner,
-            view.worldline,
-            view.conversation_id,
+            worldline,
+            box.identity_mode,
+            conversation_id,
             content,
             outbox,
-            view.protocol_version,
+            protocol,
             queued=any(other.task is None or not other.task.done() for other in lane),
-            reasoning_effort=view.reasoning_effort,
+            reasoning_effort=reasoning_effort,
         )
         lane.append(turn)
         if turn.queued:
             self.emit(turn, {"type": "turn.accepted", "task_id": turn.id, "queued": True})
             self.publish(turn)
-        if turn.worldline not in self.runners:
-            self.runners[turn.worldline] = asyncio.create_task(self.run(turn.worldline))
+        if box not in self.runners:
+            self.runners[box] = asyncio.create_task(self.run(box))
 
     def remove(self, turn: ChatTurn) -> None:
-        lane = self.lanes.get(turn.worldline, [])
+        lane = self.lanes.get(turn.box, [])
         if turn in lane:
             lane.remove(turn)
             self.publish(turn)
@@ -237,7 +260,7 @@ class ChatTurnQueue:
         state.conversation_id = turn.conversation_id
         state.conversation_mode = "history"
         state.history = view.history if not turn.hidden else []
-        state.identity_mode = record["identity_mode"]
+        state.identity_mode = turn.identity_mode
         if turn.hidden:
             state.provider_id = record.get("provider_id") or state.provider_id
             state.model = record.get("model_id") or state.model
@@ -256,12 +279,13 @@ class ChatTurnQueue:
         state.content_epoch = epoch
         return state
 
-    async def run(self, worldline: str) -> None:
+    async def run(self, box: Box) -> None:
         from app.services.turn_pipeline.history_compression import schedule_history_compression
         from app.services.turn_pipeline.processor import process_queued_turn
 
         view = self.view
-        lane = self.lanes[worldline]
+        worldline = box.worldline
+        lane = self.lanes[box]
         try:
             while lane:
                 turn = lane[0]
@@ -278,6 +302,8 @@ class ChatTurnQueue:
                             view.session_id,
                             worldline,
                         )
+                        if normalize_identity_mode(record["identity_mode"]) != turn.identity_mode:
+                            raise ConversationNotFound(turn.conversation_id)
                         turn.hidden = (view.worldline, view.conversation_id) != (
                             worldline,
                             turn.conversation_id,
@@ -336,6 +362,6 @@ class ChatTurnQueue:
                             )
                     self.remove(turn)
         finally:
-            self.runners.pop(worldline, None)
+            self.runners.pop(box, None)
             if not lane:
-                self.lanes.pop(worldline, None)
+                self.lanes.pop(box, None)

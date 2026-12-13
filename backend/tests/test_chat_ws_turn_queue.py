@@ -17,6 +17,7 @@ from app.services import voice_cache
 from app.services.chat_turn_queue import ChatTurnQueue
 from app.services.conversations import conversation_service
 from app.services.memory_v11 import jobs
+from app.services.memory_v11.jobs import enqueue_memory_job
 from app.services.model_usage import usage_call
 
 
@@ -173,6 +174,12 @@ def submit(ws, text, *, queued=False):
     ws.send_json({"type": "chat.send", "content": text})
     if queued:
         return receive(ws, "turn.accepted", queued=True)[-1]
+    return receive(ws, "turn.started")[-1]
+
+
+def start(ws, text, gate):
+    ws.send_json({"type": "chat.send", "content": text})
+    assert gate.started.wait(5)
     return receive(ws, "turn.started")[-1]
 
 
@@ -893,9 +900,7 @@ def test_cancel_before_start_does_not_write_the_user_line(chat, monkeypatch):
 
     async def resume_snapshot():
         release.set()
-        runner = chat_ws.sessions[owner].turn_queue.runners.get(SG)
-        if runner is not None:
-            await runner
+        await asyncio.gather(*chat_ws.sessions[owner].turn_queue.runners.values())
 
     monkeypatch.setattr(ChatTurnQueue, "snapshot", pause_snapshot)
     with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
@@ -937,12 +942,12 @@ def test_completion_keeps_summary_invalidation_during_reply(chat, monkeypatch):
         assert view.content_epoch > previous_epoch and view.memory_summary == ""
         gate.finish.set()
         receive(ws, "turn.completed", conversation_id=cid)
-        runner = view.turn_queue.runners.get(SG)
-        if runner is not None:
-            async def finish():
-                await runner
+        runners = list(view.turn_queue.runners.values())
 
-            client.portal.call(finish)
+        async def finish():
+            await asyncio.gather(*runners)
+
+        client.portal.call(finish)
         assert view.memory_summary == ""
         assert view.content_epoch > previous_epoch
         assert view.history[-1]["role"] == "assistant"
@@ -1040,11 +1045,11 @@ def test_queued_head_can_be_stopped_during_snapshot(chat, monkeypatch):
                     assert active.started.wait(5)
                     select(ws, b)
                     queued = submit(ws, q2, queued=True)
-                    runner = chat_ws.sessions[owner].turn_queue.runners[SG]
+                    runners = list(chat_ws.sessions[owner].turn_queue.runners.values())
 
-                    async def resume_snapshot(_release=release, _runner=runner):
+                    async def resume_snapshot(_release=release, _runners=runners):
                         _release.set()
-                        await _runner
+                        await asyncio.gather(*_runners)
 
                     active.finish.set()
                     try:
@@ -1067,7 +1072,7 @@ def test_queued_head_can_be_stopped_during_snapshot(chat, monkeypatch):
 
 def test_turn_starting_in_background_uses_target_identity_and_stays_silent(chat):
     client, owner, provider, voice, _, extraction = chat
-    a = conv(client, owner)
+    a = conv(client, owner, identity_mode="self")
     b = conv(client, owner, identity_mode="self")
     c = conv(client, owner, identity_mode="okabe")
     first, background = provider.gate("先に返事する"), provider.gate("静かに返事する")
@@ -1088,3 +1093,194 @@ def test_turn_starting_in_background_uses_target_identity_and_stays_silent(chat)
         assert [kwargs["identity_mode"] for kwargs in scoped] == ["self"]
         voice.assert_not_awaited()
         assert not (voice_cache.voice_cache_root() / b).exists()
+
+
+def test_other_identity_on_same_worldline_generates_without_waiting(chat):
+    client, owner, provider, *_ = chat
+    a = conv(client, owner, identity_mode="self")
+    b = conv(client, owner, identity_mode="okabe")
+    c = conv(client, owner, identity_mode="self")
+    held, other, waiting = map(provider.gate, ("止まる自分の文", "別の身分の文", "同じ箱で待つ文"))
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, a)
+        submit(ws, "止まる自分の文")
+        assert held.started.wait(5)
+        select(ws, b)
+        assert start(ws, "別の身分の文", other)["conversation_id"] == b
+        assert not held.finish.is_set()
+        select(ws, c)
+        ticket = submit(ws, "同じ箱で待つ文", queued=True)
+        assert ticket["conversation_id"] == c
+        ws.send_json({"type": "turn.withdraw", "task_id": ticket["task_id"]})
+        receive(ws, "conversation.turn_state", conversation_id=c, running=False, queued=[])
+        other.finish.set()
+        receive(ws, "turn.history_saved", conversation_id=b)
+        held.finish.set()
+        receive(ws, "turn.history_saved", conversation_id=a)
+        receive(ws, "conversation.turn_state", conversation_id=a, running=False)
+    assert not waiting.started.is_set()
+    assert history(client, owner, c) == []
+    for cid in (a, b):
+        assert [row["role"] for row in history(client, owner, cid)] == ["user", "assistant"]
+
+
+def test_box_lanes_survive_worldline_switch_and_keep_background_silent(chat):
+    client, owner, provider, voice, *_ = chat
+    a = conv(client, owner, identity_mode="self")
+    b = conv(client, owner, identity_mode="okabe")
+    c = conv(client, owner, identity_mode="self")
+    first, second, third = map(provider.gate, ("自分の箱", "岡部の箱", "自分の箱の続き"))
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, a, tts=True)
+        start(ws, "自分の箱", first)
+        select(ws, b)
+        start(ws, "岡部の箱", second)
+        select(ws, c)
+        submit(ws, "自分の箱の続き", queued=True)
+        shift(ws, BETA)
+        second.finish.set()
+        receive(ws, "turn.history_saved", conversation_id=b)
+        assert not third.started.is_set()
+        first.finish.set()
+        receive(ws, "turn.history_saved", conversation_id=a)
+        assert third.started.wait(5)
+        third.finish.set()
+        receive(ws, "turn.history_saved", conversation_id=c)
+    for cid in (a, b, c):
+        assert [row["role"] for row in history(client, owner, cid)] == ["user", "assistant"]
+        assert not (voice_cache.voice_cache_root() / cid).exists()
+    voice.assert_not_awaited()
+
+
+def test_replacing_or_closing_socket_clears_every_box(chat):
+    client, _default_owner, provider, *_ = chat
+    for ending in ("replace", "close"):
+        owner = f"queue-box-{ending}-{uuid4()}"
+        a = conv(client, owner, identity_mode="self")
+        b = conv(client, owner, identity_mode="okabe")
+        c = conv(client, owner, identity_mode="self")
+        d = conv(client, owner, identity_mode="okabe")
+        running_a, running_b, queued_c, queued_d = map(
+            provider.gate, [f"{label}-{ending}" for label in ("甲", "乙", "丙", "丁")]
+        )
+        try:
+            with ExitStack() as sockets:
+                old_socket = sockets.enter_context(ExitStack())
+                old = auth(
+                    old_socket.enter_context(client.websocket_connect(f"/ws/chat?session_id={owner}")),
+                    a,
+                )
+                start(old, f"甲-{ending}", running_a)
+                select(old, b)
+                start(old, f"乙-{ending}", running_b)
+                select(old, c)
+                submit(old, f"丙-{ending}", queued=True)
+                select(old, d)
+                submit(old, f"丁-{ending}", queued=True)
+                if ending == "replace":
+                    auth(
+                        sockets.enter_context(client.websocket_connect(f"/ws/chat?session_id={owner}")),
+                        c,
+                    )
+                else:
+                    old_socket.close()
+                assert running_a.cancelled.wait(5) and running_b.cancelled.wait(5)
+                running_a.finish.set()
+                running_b.finish.set()
+                old_socket.close()
+            assert not queued_c.started.is_set() and not queued_d.started.is_set()
+            assert history(client, owner, c) == [] and history(client, owner, d) == []
+        finally:
+            chat_ws.sessions.pop(owner, None)
+
+
+def test_deleting_one_box_conversation_leaves_the_other_box_running(chat):
+    client, owner, provider, *_ = chat
+    a = conv(client, owner, identity_mode="self")
+    b = conv(client, owner, identity_mode="okabe")
+    c = conv(client, owner, identity_mode="self")
+    doomed, kept, next_in_box, doomed_followup = map(
+        provider.gate, ("消える自分の文", "残る岡部の文", "後に続く自分の文", "消える続き")
+    )
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, a)
+        submit(ws, "消える自分の文")
+        assert doomed.started.wait(5)
+        submit(ws, "消える続き", queued=True)
+        select(ws, b)
+        start(ws, "残る岡部の文", kept)
+        select(ws, c)
+        submit(ws, "後に続く自分の文", queued=True)
+        assert client.delete(f"/api/conversations/{a}", params=params(owner)).status_code == 204
+        assert doomed.cancelled.wait(5)
+        assert next_in_box.started.wait(5)
+        assert not kept.cancelled.is_set() and not doomed_followup.started.is_set()
+        next_in_box.finish.set()
+        receive(ws, "turn.completed", conversation_id=c)
+        kept.finish.set()
+        receive(ws, "turn.history_saved", conversation_id=b)
+    assert [row["role"] for row in history(client, owner, b)] == ["user", "assistant"]
+    assert [row["role"] for row in history(client, owner, c)] == ["user", "assistant"]
+    with closing(sqlite3.connect(_db_file(SG, "history"))) as database:
+        assert database.execute(
+            "SELECT COUNT(*) FROM messages WHERE conversation_id = ?", (a,)
+        ).fetchone() == (0,)
+
+
+def test_v1_stays_busy_while_any_box_has_work(chat):
+    client, owner, provider, *_ = chat
+    a = conv(client, owner, identity_mode="self")
+    b = conv(client, owner, identity_mode="okabe")
+    held, refused = provider.gate("旧版の文"), provider.gate("旧版の二通目")
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as ws:
+        ws.send_json({"type": "auth", "client": "desktop", "conversation_id": a})
+        receive(ws, "session.ready", conversation_id=a)
+        ws.send_json({"type": "chat", "content": "旧版の文"})
+        assert held.started.wait(5)
+        select(ws, b)
+        ws.send_json({"type": "chat", "content": "旧版の二通目"})
+        for _ in range(200):
+            frame = ws.receive_json()
+            if frame["type"] == "error":
+                assert frame["message"] == "系统正在处理中，请稍后再试"
+                break
+        else:
+            raise AssertionError("v1 send during another box's turn was not refused")
+        held.finish.set()
+    assert not refused.started.is_set()
+    assert history(client, owner, b) == []
+
+
+def test_four_boxes_generate_at_once_and_keep_memory_apart(chat, monkeypatch):
+    client, owner, provider, *_ = chat
+    client.portal.call(jobs.stop_background_worker)
+    monkeypatch.setattr(jobs, "enqueue_memory_job", enqueue_memory_job)
+    boxes = [(worldline, mode) for worldline in (SG, BETA) for mode in ("self", "okabe")]
+    cids = {box: conv(client, owner, box[0], identity_mode=box[1]) for box in boxes}
+    texts = {box: f"合成入力-{box[0]}-{box[1]}" for box in boxes}
+    gates = {box: provider.gate(texts[box]) for box in boxes}
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, cids[boxes[0]], tts=True)
+        for box in boxes:
+            if box[0] == BETA and box[1] == "self":
+                shift(ws, BETA)
+            select(ws, cids[box])
+            start(ws, texts[box], gates[box])
+        *background, foreground = boxes
+        for box in background:
+            gates[box].finish.set()
+            receive(ws, "turn.history_saved", conversation_id=cids[box])
+        gates[foreground].finish.set()
+        receive(ws, "turn.completed", conversation_id=cids[foreground])
+    for box in boxes:
+        worldline, mode = box
+        rows = history(client, owner, cids[box], worldline)
+        assert [row["content"] for row in rows if row["role"] == "user"] == [texts[box]]
+        status = client.get(
+            "/api/memory/status",
+            params={"session_id": owner, "worldline": worldline, "identity_mode": mode},
+        )
+        assert status.status_code == 200, status.text
+        assert status.json()["pending_count"] == 1, box
+    for box in background:
+        assert not (voice_cache.voice_cache_root() / cids[box]).exists()
