@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
-from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 from uuid import uuid4
@@ -20,8 +19,12 @@ if TYPE_CHECKING:
     from app.services.provider_runtime import ProviderSnapshot
 
 logger = logging.getLogger(__name__)
-SERVER_ERROR = {"type": "error", "message": "Server error"}
-CONVERSATION_NOT_FOUND = {"type": "error", "message": "请求的会话不存在或不属于当前世界线。"}
+SERVER_ERROR = {"type": "error", "message": "Server error", "recoverable": True}
+CONVERSATION_NOT_FOUND = {
+    "type": "error",
+    "message": "请求的会话不存在或不属于当前世界线。",
+    "recoverable": True,
+}
 
 
 class Box(NamedTuple):
@@ -71,7 +74,6 @@ class ChatTurnQueue:
         self.owner: str | None = None
         self.lanes: dict[Box, list[ChatTurn]] = {}
         self.runners: dict[Box, asyncio.Task] = {}
-        self.switching = 0
 
     def turns(self, worldline: str | None = None):
         return [
@@ -113,14 +115,6 @@ class ChatTurnQueue:
         if turn is not None:
             turn.cancelled = True
         return turn
-
-    @contextmanager
-    def switching_foreground(self):
-        self.switching += 1
-        try:
-            yield
-        finally:
-            self.switching -= 1
 
     def has_work(self) -> bool:
         return any(turn.task is None or not turn.task.done() for turn in self.turns())
@@ -321,13 +315,18 @@ class ChatTurnQueue:
                         )
                         if normalize_identity_mode(record["identity_mode"]) != turn.identity_mode:
                             raise ConversationNotFound(turn.conversation_id)
-                        turn.hidden = self.switching > 0 or (
-                            view.worldline,
-                            view.conversation_id,
-                        ) != (worldline, turn.conversation_id)
+                        turn.hidden = (view.worldline, view.conversation_id) != (
+                            worldline,
+                            turn.conversation_id,
+                        )
                         state = await self.snapshot(turn, record)
                     except ConversationNotFound:
-                        if turn.owner == self.owner and not (turn.queued or turn.hidden):
+                        if (
+                            turn.owner == self.owner
+                            and not turn.queued
+                            and (view.worldline, view.conversation_id)
+                            == (worldline, turn.conversation_id)
+                        ):
                             await turn.put((view.current_epoch, CONVERSATION_NOT_FOUND))
                         self.remove(turn)
                         continue
@@ -336,13 +335,15 @@ class ChatTurnQueue:
                             "[Turn] could not prepare queued turn (%s)", type(exc).__name__
                         )
                         if turn.owner == self.owner and not turn.hidden:
-                            await turn.put((view.current_epoch, SERVER_ERROR))
+                            await turn.put(
+                                (view.current_epoch, {"type": "error", "message": "Server error"})
+                            )
                         self.remove(turn)
                         continue
                     if turn.cancelled or turn.owner != self.owner or turn not in lane:
                         self.remove(turn)
                         continue
-                    turn.hidden |= self.switching > 0 or view.current_epoch != state.current_epoch or (
+                    turn.hidden |= view.current_epoch != state.current_epoch or (
                         view.worldline,
                         view.conversation_id,
                     ) != (worldline, turn.conversation_id)

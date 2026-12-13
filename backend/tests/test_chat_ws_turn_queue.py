@@ -1330,7 +1330,7 @@ def test_failed_enqueue_read_fails_only_that_send(chat, monkeypatch, failure, me
         ws.send_json({"type": "probe"})
         assert not held.cancelled.wait(1)
         frames = frames_until(ws, lambda frame: frame["type"] == "error")
-        assert frames[-1] == {"type": "error", "message": message}
+        assert frames[-1] == {"type": "error", "message": message, "recoverable": True}
         probe = frames_until(ws, lambda frame: frame["type"] == "error")[-1]
         assert probe["message"] == "Unknown frame type: probe"
         retried.finish.set()
@@ -1344,62 +1344,3 @@ def test_failed_enqueue_read_fails_only_that_send(chat, monkeypatch, failure, me
         "やり直す文"
     ]
 
-
-def test_turn_starting_during_conversation_switch_stays_in_background(chat, monkeypatch):
-    client, owner, provider, voice, *_ = chat
-    a = conv(client, owner, identity_mode="self")
-    b = conv(client, owner, identity_mode="okabe")
-    c = conv(client, owner, identity_mode="self")
-    held, racing = provider.gate("前の箱で止まる文"), provider.gate("切替中に始まる文")
-    service_type = type(conversation_service)
-    require_owned, get_selected = service_type.require_owned, service_type.get_selected
-    b_reads, b_paused, switch_loading = [], Event(), Event()
-    release_b, release_switch = asyncio.Event(), asyncio.Event()
-
-    async def pause_runner_read(service, conversation_id, *args, **kwargs):
-        if conversation_id == b:
-            b_reads.append(conversation_id)
-            if len(b_reads) == 2:
-                b_paused.set()
-                await release_b.wait()
-        return await require_owned(service, conversation_id, *args, **kwargs)
-
-    async def pause_switch_load(service, *args, **kwargs):
-        selected = await get_selected(service, *args, **kwargs)
-        if selected is not None and selected["id"] == c and not switch_loading.is_set():
-            switch_loading.set()
-            await release_switch.wait()
-        return selected
-
-    monkeypatch.setattr(service_type, "get_selected", pause_switch_load)
-    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
-        ws = auth(socket, a, tts=True)
-        start(ws, "前の箱で止まる文", held)
-        select(ws, b)
-        monkeypatch.setattr(service_type, "require_owned", pause_runner_read)
-        ws.send_json({"type": "chat.send", "content": "切替中に始まる文"})
-        assert b_paused.wait(5)
-        ws.send_json({"type": "conversation.switch", "conversation_id": c, "request_id": c})
-        try:
-            assert switch_loading.wait(5)
-            client.portal.call(release_b.set)
-            assert racing.started.wait(5)
-        finally:
-            client.portal.call(release_b.set)
-            client.portal.call(release_switch.set)
-        frames = frames_until(
-            ws, lambda frame: frame["type"] == "conversation.switched" and frame["conversation_id"] == c
-        )
-        racing.finish.set()
-        frames += frames_until(
-            ws,
-            lambda frame: frame.get("conversation_id") == b
-            and frame["type"] in {"turn.history_saved", "turn.completed"},
-        )
-        assert frames[-1]["type"] == "turn.history_saved"
-        foreground = {"turn.started", "segment.ready", "segment.audio", "turn.completed"}
-        assert [frame["type"] for frame in frames if frame["type"] in foreground] == []
-        held.finish.set()
-        receive(ws, "turn.history_saved", conversation_id=a)
-    voice.assert_not_awaited()
-    assert [row["role"] for row in history(client, owner, b)] == ["user", "assistant"]
