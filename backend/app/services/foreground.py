@@ -25,8 +25,9 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from itertools import chain, repeat
 
-from app.db import DEFAULT_TIMEOUT_SECONDS, get_db, normalize_worldline
+from app.db import DEFAULT_TIMEOUT_SECONDS, get_db, normalize_identity_mode, normalize_worldline
 from app.services.conversation_slots import commit_lock, registry
+from app.services.conversations import ConversationNotFound, conversation_service
 
 logger = logging.getLogger(__name__)
 
@@ -245,38 +246,53 @@ class ForegroundManager:
                     return
                 if stored is not None:
                     raise CommitFailed("the control commit did not land") from exc
-                self._unalign()
+                self._unalign(old, new)
                 raise CommitFailed("the control commit outcome is unknown") from exc
         finally:
             await db.close()
 
-    def _unalign(self) -> None:
+    def _unalign(self, old: Foreground, new: Foreground) -> None:
         self.aligned = False
         counters.unaligned += 1
-        task = asyncio.get_running_loop().create_task(self._realign(), name=f"foreground-realign:{self.session_id}")
+        task = asyncio.get_running_loop().create_task(
+            self._realign(old, new), name=f"foreground-realign:{self.session_id}",
+        )
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _realign(self) -> None:
+    async def _realign(self, old: Foreground, candidate: Foreground) -> None:
+        """Settle an unknown commit: the stored revision says whether ``candidate`` or ``old`` is in front."""
         for delay in chain(_REALIGN_DELAYS, repeat(_REALIGN_MAX_DELAY)):
             await asyncio.sleep(delay)
             stored = await _read_foreground(self.session_id)
             if stored is None:
                 continue
-            worldline, conversation_id, revision = stored
+            try:
+                target = await self._usable(candidate if _matches(stored, candidate) else old)
+            except Exception as exc:
+                logger.warning("[Foreground] could not check the realigned target (%s)", type(exc).__name__)
+                continue
             async with commit_lock(self.session_id):
-                old = self.current
-                generation = max(old.generation, revision) + 1
-                if (worldline, conversation_id) == (old.worldline, old.conversation_id):
-                    self.current = replace(old, generation=generation)
-                elif conversation_id:
-                    self.current = replace(old, generation=generation, worldline=worldline,
-                                           mode="history", conversation_id=conversation_id)
-                else:
-                    self.current = replace(old, generation=generation, worldline=worldline,
-                                           mode="draft", conversation_id=None)
+                current = self.current
+                self.current = replace(target, owner=current.owner,
+                                       generation=max(current.generation, stored[2]) + 1)
                 self.aligned = True
             return
+
+    async def _usable(self, target: Foreground) -> Foreground:
+        """``target`` with its conversation's identity, or its line's draft once that conversation is gone."""
+        if target.mode != "history" or not target.conversation_id:
+            return target
+        if not registry.sealed(target.worldline, self.session_id, target.conversation_id):
+            try:
+                record = await conversation_service.require_owned(
+                    target.conversation_id, self.session_id, target.worldline,
+                )
+            except ConversationNotFound:
+                pass
+            else:
+                return replace(target, identity_mode=normalize_identity_mode(record.get("identity_mode")))
+        return replace(target, mode="draft", conversation_id=None)
 
     # --- entry points that never fail ----------------------------------------
 
