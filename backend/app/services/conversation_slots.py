@@ -62,6 +62,12 @@ class SlotEntry:
     children: set = field(default_factory=set)
     on_seal: object | None = None
     released: bool = False
+    replied: bool = False
+
+    @property
+    def occupying(self) -> bool:
+        """A queued or running turn holds the conversation until its stored reply is reported done."""
+        return not self.replied and (self.task is None or not self.task.done())
 
     def attach(self, task: asyncio.Task) -> None:
         self.task = task
@@ -126,7 +132,7 @@ class ConversationSlot:
         return bool(self.seals)
 
     def busy(self, *, kind: str | None = None) -> bool:
-        return any(kind in (None, entry.kind) for entry in self.turns)
+        return any(entry.occupying and kind in (None, entry.kind) for entry in self.turns)
 
     def wake(self) -> None:
         if not self.turns and self._idle is not None:

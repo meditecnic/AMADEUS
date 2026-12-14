@@ -983,6 +983,9 @@ async def processor_loop(
                 "content": history_translation
             }))
             
+        slot_entry = session.slot_entry
+        if slot_entry is not None and assistant_message_id is not None:
+            slot_entry.replied = True
         await send_queue.put((epoch, {
             "type": "status",
             "dsk": "idle",

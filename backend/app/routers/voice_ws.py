@@ -221,6 +221,10 @@ async def websocket_voice_endpoint(websocket: WebSocket):
         if not text:
             await websocket.send_json({"type": "stt.final", "content": text, "emotion": emotion, "confidence": confidence})
             return
+        finishing = {entry.task for entry in registry.entries(session_id)
+                     if entry.connection_id == connection_id and entry.replied and not entry.task.done()}
+        if finishing:
+            await asyncio.wait(finishing)
         conversation_id = start_conversation or await voice.create_draft()
         async with conversation_admission(worldline, session_id, conversation_id):
             slot = registry.slot(worldline, session_id, conversation_id)

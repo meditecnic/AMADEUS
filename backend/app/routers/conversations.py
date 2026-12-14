@@ -74,14 +74,14 @@ async def _erase(conversation_id: str, session_id: str, worldline: str, work, *,
     """
     slot = registry.slot(worldline, session_id, conversation_id)
     checking = f"checking:{uuid4()}"
-    if require_idle and slot.busy():
+    if require_idle and slot.turns:
         # A turn's late writer can hold the admission; answer busy without queueing behind it.
         raise _conflict("conversation_busy")
     async with conversation_admission(worldline, session_id, conversation_id):
         record = await conversation_service.require_owned(conversation_id, session_id, worldline)
         if slot.sealed:
             raise _conflict("conversation_erasure_pending")
-        if require_idle and slot.busy():
+        if require_idle and slot.turns:
             raise _conflict("conversation_busy")
         async with commit_lock(session_id):
             slot.seals.add(checking)

@@ -40,6 +40,17 @@ def _restart(env) -> None:
         env.client.portal.call(lambda wl=worldline: resume_erasures(worldline=wl))
 
 
+def truncate(env, cid: str, rows: list[dict]):
+    """Truncate from the first row, retrying busy as a client may: a finished turn's background work can still hold it."""
+    body = {"from_message_id": rows[0]["id"], "expected_last_message_id": rows[-1]["id"]}
+    for _ in range(100):
+        response = env.client.post(f"/api/conversations/{cid}/truncate", params=env.params(), json=body)
+        if response.status_code != 409 or response.json()["detail"]["code"] != "conversation_busy":
+            break
+        time.sleep(0.05)
+    return response
+
+
 # --- C group: erasure, deletion and drafts -----------------------------------
 
 
@@ -110,10 +121,7 @@ def test_c11_forget_or_truncate_stuck_in_history_blocks_sends_until_committed(en
                 f"/api/conversations/{a}/forget", params=env.params(), json={"forget_long_term": False},
             )
         else:
-            response = env.client.post(
-                f"/api/conversations/{a}/truncate", params=env.params(),
-                json={"from_message_id": rows[0]["id"], "expected_last_message_id": rows[-1]["id"]},
-            )
+            response = truncate(env, a, rows)
         assert response.status_code == 409
         assert response.json()["detail"]["code"] == "conversation_erasure_pending"
         assert send(chat, "封印中の質問").get("code") == "send_erasure_pending"
@@ -520,10 +528,7 @@ def test_a16_writer_failure_does_not_hang_the_turn_or_its_conversation(env):
         chat = env.chat(stack)
         auth(chat, a)
         rows = env.client.get(f"/api/conversations/{a}/messages", params=env.params()).json()
-        truncated = env.client.post(
-            f"/api/conversations/{a}/truncate", params=env.params(),
-            json={"from_message_id": rows[0]["id"], "expected_last_message_id": rows[-1]["id"]},
-        )
+        truncated = truncate(env, a, rows)
         assert truncated.status_code == 200, truncated.text
         assert send(chat, "新しい接続で送る")["type"] == "turn.accepted"
         chat.expect("turn.completed", conversation_id=a)
@@ -665,10 +670,7 @@ def test_c14_a_removed_queued_turn_releases_its_conversation(env, ending):
         voice_commit(voice)
         voice.expect("turn.completed")
     rows = env.client.get(f"/api/conversations/{d}/messages", params=env.params()).json()
-    truncated = env.client.post(
-        f"/api/conversations/{d}/truncate", params=env.params(),
-        json={"from_message_id": rows[0]["id"], "expected_last_message_id": rows[-1]["id"]},
-    )
+    truncated = truncate(env, d, rows)
     assert truncated.status_code == 200, truncated.text
 
 
@@ -694,8 +696,7 @@ def test_c14_truncate_waits_for_a_late_interruption_notice(env):
         notice.open()
         chat.expect("turn.history_saved", conversation_id=a)
         rows = env.client.get(f"/api/conversations/{a}/messages", params=env.params()).json()
-        body = {"from_message_id": rows[0]["id"], "expected_last_message_id": rows[-1]["id"]}
-        done = env.client.post(f"/api/conversations/{a}/truncate", params=env.params(), json=body)
+        done = truncate(env, a, rows)
         assert done.status_code == 200, done.text
 
 
@@ -1826,3 +1827,45 @@ def test_e4_switch_wait_while_generation_writes_the_control_database(env, writer
           f"p50={waits[len(waits) // 2]:.3f}s p95={waits[int(len(waits) * 0.95)]:.3f}s max={waits[-1]:.3f}s")
     assert not failed
     assert waits[-1] < foreground.COMMIT_BUDGET_SECONDS
+
+
+
+def test_d2_next_utterance_runs_while_the_previous_turns_memory_job_is_still_queued(env):
+    """D2: a voice turn that reported done stops holding its conversation; its background work does not."""
+    from app.services.memory_v11 import jobs
+
+    with ExitStack() as stack:
+        voice = env.voice(stack)
+        voice.send({"type": "auth"})
+        voice.expect("voice.ready")
+        memory_job = env.gate(jobs, "enqueue_memory_job")
+        voice_commit(voice)
+        voice.expect("status", state="done")
+        memory_job.wait()
+        voice_commit(voice)
+        voice.expect("stt.final")
+        reply = voice.next()
+        while reply["type"] not in ("llm.text", "error"):
+            reply = voice.next()
+        assert reply["type"] == "llm.text", reply
+        voice.expect("status", state="done")
+
+
+def test_d2_chat_sends_right_after_a_voice_turn_whose_memory_job_is_still_queued(env):
+    """D2: chat is not told the conversation is busy once the voice turn on it has finished."""
+    from app.services.memory_v11 import jobs
+
+    a = env.conv()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        voice = env.voice(stack)
+        voice.send({"type": "auth"})
+        voice.expect("voice.ready")
+        memory_job = env.gate(jobs, "enqueue_memory_job")
+        voice_commit(voice)
+        voice.expect("turn.completed")
+        memory_job.wait()
+        accepted = send(chat, "音声の後のチャット")
+        assert accepted["type"] == "turn.accepted", accepted
+        chat.expect("turn.completed", conversation_id=a)
