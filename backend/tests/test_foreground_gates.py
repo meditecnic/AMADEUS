@@ -919,6 +919,48 @@ def test_c15_frames_queued_before_a_forget_are_not_delivered_after_it(env):
     assert env.history(a) == []
 
 
+@pytest.mark.parametrize("action", ["forget", "truncate"])
+def test_c15_a_reused_voice_connection_never_replays_frames_from_before_a_clear(env, action):
+    """P1-4: voice turn 1's frames wait behind a held writer; A is cleared; turn 2 on the same socket."""
+    from app.routers import voice_ws
+
+    a = env.conv()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        voice = env.voice(stack)
+        voice.send({"type": "auth"})
+        voice.expect("voice.ready")
+        writer = env.gate(voice_ws, "_send_voice_payload", lambda _ws, payload: payload.get("type") == "turn.started")
+        voice_commit(voice)
+        writer.wait()
+        for _ in range(200):
+            if [role for role, _text in env.history(a)] == ["user", "assistant"]:
+                break
+            time.sleep(0.02)
+        if action == "forget":
+            cleared = env.client.post(f"/api/conversations/{a}/forget", params=env.params(),
+                                      json={"forget_long_term": False})
+        else:
+            cleared = truncate(env, a, env.client.get(f"/api/conversations/{a}/messages", params=env.params()).json())
+        assert cleared.status_code == 200, cleared.text
+        assert env.history(a) == []
+        second = env.provider.hold("音声の質問")
+        voice_commit(voice)
+        assert second.started.wait(WAIT)
+        mark = voice.mark()
+        writer.open()
+        first = voice.expect("turn.started")
+        frame = voice.next()
+        while not (frame["type"] == "turn.started" and frame.get("turn_id") != first["turn_id"]):
+            frame = voice.next()
+        between = [f for f in voice.since(mark) if f is not first and f is not frame]
+        assert [f["type"] for f in between if f.get("turn_id") == first["turn_id"] or f["type"] == "<binary>"] == []
+        second.finish.set()
+        voice.expect("turn.completed", turn_id=frame["turn_id"])
+    assert [role for role, _text in env.history(a)] == ["user", "assistant"]
+
+
 def test_d4_recognition_lands_only_where_it_started(env):
     """D4: forget during recognition, a replaced lease, and back-to-back commits."""
     from app.routers import voice_ws

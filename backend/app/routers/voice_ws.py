@@ -67,7 +67,6 @@ class VoiceForeground:
         self.identity_mode = "okabe"
         self.provider_id = "deepseek"
         self.model = config.DEEPSEEK_MODEL
-        self.dispatch_mark: int | None = None
 
     async def load(self) -> None:
         selected = await conversation_service.read_selected(self.session_id, self.worldline)
@@ -77,11 +76,6 @@ class VoiceForeground:
         self.identity_mode = normalize_identity_mode(selected.get("identity_mode"))
         self.provider_id = str(selected.get("provider_id") or self.provider_id)
         self.model = str(selected.get("model_id") or self.model)
-
-    def current_content(self) -> bool:
-        return self.dispatch_mark is None or registry.erasures(
-            self.worldline, self.session_id, self.conversation_id,
-        ) == self.dispatch_mark
 
     async def content_epoch(self) -> int | None:
         if self.conversation_id is None:
@@ -119,8 +113,18 @@ class VoiceForeground:
             )
         state.current_epoch = state.revision = self.generation
         await load_turn_state(state, self.worldline, conversation_id)
-        self.dispatch_mark = registry.erasures(self.worldline, self.session_id, conversation_id)
         return state
+
+
+class _TurnFrames:
+    """One voice turn's way into the writer: each frame keeps the conversation and content mark of its dispatch."""
+
+    def __init__(self, queue: asyncio.Queue, conversation_id: str, erasures: int):
+        self.queue = queue
+        self.mark = (conversation_id, erasures)
+
+    async def put(self, item):
+        return await self.queue.put((*item, *self.mark))
 
 
 class _VoiceAdmission(WebSocket):
@@ -180,9 +184,12 @@ async def websocket_voice_endpoint(websocket: WebSocket):
             item = await send_queue.get()
             if item is None:
                 return
-            epoch, payload = item
-            if epoch == voice.generation and voice.current_content():
-                await _send_voice_payload(websocket, payload)
+            epoch, payload, *mark = item
+            if epoch != voice.generation:
+                continue
+            if mark and registry.erasures(worldline, session_id, mark[0]) != mark[1]:
+                continue
+            await _send_voice_payload(websocket, payload)
 
     async def commit(reason: str):
         async with recognition:
@@ -244,6 +251,8 @@ async def websocket_voice_endpoint(websocket: WebSocket):
             entry = None
             if not changed and not busy:
                 state = await voice.turn_state(conversation_id, sessions.get(session_id))
+                frames = _TurnFrames(send_queue, conversation_id,
+                                     registry.erasures(worldline, session_id, conversation_id))
                 entry = registry.register(worldline, session_id, conversation_id, "voice", connection_id)
                 state.slot_entry = entry
                 entry.state = state
@@ -266,13 +275,13 @@ async def websocket_voice_endpoint(websocket: WebSocket):
         except BaseException:
             entry.release()
             raise
-        task = asyncio.create_task(run_turn(state, text, conversation_id))
+        task = asyncio.create_task(run_turn(state, text, conversation_id, frames))
         entry.attach(task)
         turns.add(task)
         task.add_done_callback(turns.discard)
 
-    async def run_turn(state, text: str, conversation_id: str) -> None:
-        await process_queued_turn(state, text, send_queue, voice.generation)
+    async def run_turn(state, text: str, conversation_id: str, frames: _TurnFrames) -> None:
+        await process_queued_turn(state, text, frames, voice.generation)
         if state.erasure_pending:
             return
         async with conversation_admission(worldline, session_id, conversation_id):
