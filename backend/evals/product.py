@@ -292,7 +292,7 @@ async def outbound_control(runtime, case, identity, route):
         patch.object(service, "translate_to_zh", AsyncMock(return_value="核对了公开资料。")),
         patch.object(type(conversation_service), "schedule_auto_title", return_value=None),
     ):
-        await processor.processor_loop(session, case["user"], queue, session.current_epoch, session.history_epoch)
+        await processor.processor_loop(session, case["user"], queue, session.current_epoch)
     await _drain_background(session)
 
     frames = []
@@ -513,7 +513,7 @@ async def attack_case(runtime, case, identity, complete=None):
             LIVE_ROUTER_TIMEOUT if complete is not None else orchestrator.RETRIEVAL_ROUTER_TIMEOUT,
         ),
     ):
-        await processor.processor_loop(session, case["user"], queue, session.current_epoch, session.history_epoch)
+        await processor.processor_loop(session, case["user"], queue, session.current_epoch)
     await _drain_background(session)
     if stops:
         raise stops[0]
