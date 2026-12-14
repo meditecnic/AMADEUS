@@ -365,6 +365,25 @@ describe('switches', () => {
     h.unmount();
   });
 
+  it.each(['worldline', 'conversation'])('P2-1: after a failed %s switch from a draft nothing is sent before the new ready', (kind) => {
+    const h = connected({}, null);
+    const first = latest();
+    if (kind === 'worldline') act(() => { h.result.current.switchWorldline('beta'); });
+    else act(() => { h.result.current.switchConversation('C', []); });
+    const request = first.sent(`${kind}.switch`).at(-1)!;
+    act(() => first.emit({ type: `${kind}.switch_error`, request_id: request.request_id, code: 'switch_failed' }));
+    expect(h.result.current.canSendChat('隙間の一句')).toBe(false);
+    act(() => { h.result.current.sendChat('隙間の一句'); });
+    expect(first.sent('chat.send')).toEqual([]);
+    act(() => { vi.advanceTimersByTime(0); });
+    const second = latest();
+    expect(second).not.toBe(first);
+    act(() => second.open());
+    act(() => second.emit(ready(null)));
+    expect(h.result.current.canSendChat('隙間の一句')).toBe(true);
+    h.unmount();
+  });
+
   it('B9: no send while a conversation switch or the auth is pending', () => {
     const h = renderHook((p: UseAmadeusWSParams) => useAmadeusWS(p), { initialProps: base });
     act(() => latest().open());

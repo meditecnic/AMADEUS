@@ -388,7 +388,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       let activeAssistantMessageId = '';
       let activeTurnNeedsHistory = false;
       /** Re-authenticate toward what the screen shows; scheduled so the current frame finishes first. */
+      /** Reconnect to the server's foreground; nothing is sent from now until the new session.ready. */
       const realign = () => {
+        setSessionReady(false);
         window.setTimeout(() => {
           if (wsRef.current !== ws || !canConnectRef.current) return;
           reconnectCountRef.current = 0;
@@ -1085,7 +1087,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               rejectedSend?.onRejected?.();
               if (msg.code === 'send_conversation_mismatch') {
                 // The binding moved under this connection: realign before the next send.
-                setSessionReady(false);
                 realign();
                 break;
               }
@@ -1097,7 +1098,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             }
             if (msg.code === 'turn_scope_mismatch') {
               // A stop or cancel met a target this connection no longer holds: realign first.
-              setSessionReady(false);
               realign();
               break;
             }
