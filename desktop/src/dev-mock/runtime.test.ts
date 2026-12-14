@@ -138,6 +138,32 @@ describe('dev mock REST contracts', () => {
 });
 
 describe('dev mock protocol v2', () => {
+  it('keeps a conversation whose erasure never finished sealed, like the backend', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const stuck = `${scope}&scenario=erasure-stuck`;
+    const a = (mock.rest(url(`/api/conversations${stuck}`), 'POST', {}).body as { id: string }).id;
+    const frames: Array<Record<string, unknown>> = [];
+    const chat = mock.connect(url('/ws/chat?session_id=test-session&scenario=erasure-stuck'), frame => frames.push(frame));
+    chat.receive({ type: 'auth', worldline: 'steins_gate', conversation_mode: 'history', conversation_id: a });
+    vi.advanceTimersByTime(0);
+    chat.receive({ type: 'chat.send', content: '消える前に', conversation_id: a });
+    const task = frames.find(frame => frame.type === 'turn.accepted')?.task_id;
+    const code = (reply: { body: unknown }) => (reply.body as { detail: { code: string } }).detail.code;
+    const removed = mock.rest(url(`/api/conversations/${a}${stuck}`), 'DELETE');
+    expect([removed.status, code(removed)]).toEqual([409, 'conversation_erasure_pending']);
+    expect(frames.filter(frame => frame.type === 'turn.cancelled')).toEqual([expect.objectContaining({ turn_id: task, reason: 'stopped' })]);
+    chat.receive({ type: 'chat.send', content: 'まだ書く', conversation_id: a });
+    expect(frames.at(-1)).toMatchObject({ type: 'error', code: 'send_erasure_pending' });
+    for (const [path, method] of [[`/api/conversations/${a}`, 'DELETE'], [`/api/conversations/${a}/forget`, 'POST'], [`/api/conversations/${a}/truncate`, 'POST']]) {
+      const again = mock.rest(url(`${path}${stuck}`), method, { from_message_id: 1, expected_last_message_id: 1 });
+      expect([again.status, code(again)]).toEqual([409, 'conversation_erasure_pending']);
+    }
+    chat.receive({ type: 'conversation.switch', request_id: 'back', conversation_id: a });
+    expect(frames.at(-1)).toMatchObject({ type: 'conversation.switch_error', request_id: 'back', code: 'conversation_not_found' });
+    chat.close();
+  });
+
   it('delays ready and releases the lifecycle timer when closed before readiness', () => {
     vi.useFakeTimers();
     const mock = createMockRuntime();

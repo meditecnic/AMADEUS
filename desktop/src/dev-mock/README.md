@@ -39,6 +39,7 @@ arrays replace the base; `login` and `shift` merge individual fields.
 | `error` | Login 200; conversation/memory GETs 503; chat sends a recoverable error |
 | `offline` | Login 200; WS auth rejected for unavailable-session UI |
 | `shift-failure` | Correlated `worldline.switch_error` after 2s; source worldline retained |
+| `erasure-stuck` | DELETE and forget answer 409 `conversation_erasure_pending` and leave the conversation sealed: its sends get `send_erasure_pending`, switching to it fails, and further erasures stay pending |
 | `shift-slow` | Correlated `worldline.switched` delayed 20000ms; observable confirmation gate even with shader warmup, same socket remains open |
 | `workstation-long` | 16 distinct sessions per worldline, 12 callable models including long IDs/labels, 24 turns in the first history, and a 30-segment bilingual reply (one untranslated segment) |
 | `ready-delay` | Open transport waits 2500ms before `session.ready`; input and empty-state copy reflect pending readiness |

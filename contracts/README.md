@@ -24,6 +24,7 @@
 ## Validation
 
 - **Backend (Python)**: `backend/tests/contract_validator.py` and `backend/tests/test_protocol_contract.py` validate live FastAPI WebSocket frames, close codes, route tables, and HTTP responses against `contracts/protocol.v1.json` with zero third-party validator dependencies.
+- **Shared frame sequences**: [sequences.v1.json](sequences.v1.json) lists `/ws/chat` sequences (sends after a failed switch, the length limit, per-identity queueing, erasure conflicts) that `backend/tests/test_shared_sequences.py` and `desktop/src/dev-mock/sequences.test.ts` both replay, so the backend and `dev-mock` answer them alike.
 - **Frontend / `dev-mock` (TypeScript)**: `contracts/protocol.v1.json` is plain UTF-8 JSON using a standard JSON Schema subset (`type`, `const`, `enum`, `required`, `properties`, `additionalProperties`, `items`, `$ref`, `oneOf`, `minimum`, `minLength`, `minItems`) so Node/Vitest/TypeScript can import or `JSON.parse` it directly to validate `desktop/src/dev-mock/` scenarios and responses.
 
 ## Change policy

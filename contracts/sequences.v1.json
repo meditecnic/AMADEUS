@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "notes": "/ws/chat frame sequences that the backend and dev-mock both replay. $NAME stands for a conversation the runner creates from `conversations` (worldline steins_gate unless given) or for a value captured by an earlier `expect`. A `send` with `hold` keeps that turn running until the sequence ends; `content_length` fills `content` with that many characters. An `expect` reads frames until one has every listed field. An `http` step is sent with the session's session_id and worldline as query parameters.",
+  "sequences": [
+    {
+      "name": "a send without conversation_id after a failed switch is refused until it names the conversation",
+      "conversations": { "A": {} },
+      "steps": [
+        { "send": { "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
+        { "expect": { "type": "session.ready", "conversation_id": "$A" } },
+        { "send": { "type": "conversation.switch", "request_id": "s1", "conversation_id": "missing-conversation" } },
+        { "expect": { "type": "conversation.switch_error", "request_id": "s1", "code": "conversation_not_found" } },
+        { "send": { "type": "chat.send", "content": "名前なし" } },
+        { "expect": { "type": "error", "code": "send_conversation_mismatch" } },
+        { "send": { "type": "chat.send", "content": "名前あり", "conversation_id": "$A" } },
+        { "expect": { "type": "turn.accepted", "conversation_id": "$A", "queued": false } }
+      ]
+    },
+    {
+      "name": "a send longer than 8000 characters is refused",
+      "conversations": { "A": {} },
+      "steps": [
+        { "send": { "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
+        { "expect": { "type": "session.ready", "conversation_id": "$A" } },
+        { "send": { "type": "chat.send", "conversation_id": "$A" }, "content_length": 8001 },
+        { "expect": { "type": "error", "code": "send_too_long" } },
+        { "send": { "type": "chat.send", "conversation_id": "$A" }, "content_length": 8000 },
+        { "expect": { "type": "turn.accepted", "conversation_id": "$A" } }
+      ]
+    },
+    {
+      "name": "tasks wait only behind tasks of the same worldline and identity",
+      "conversations": { "A": { "identity_mode": "okabe" }, "B": { "identity_mode": "self" }, "C": { "identity_mode": "okabe" } },
+      "steps": [
+        { "send": { "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
+        { "expect": { "type": "session.ready", "conversation_id": "$A" } },
+        { "send": { "type": "chat.send", "content": "A で続く", "conversation_id": "$A" }, "hold": true },
+        { "expect": { "type": "turn.accepted", "conversation_id": "$A", "queued": false } },
+        { "expect": { "type": "turn.started", "conversation_id": "$A" } },
+        { "send": { "type": "conversation.switch", "request_id": "to-b", "conversation_id": "$B" } },
+        { "expect": { "type": "conversation.switched", "request_id": "to-b" } },
+        { "send": { "type": "chat.send", "content": "B は別の身分", "conversation_id": "$B" } },
+        { "expect": { "type": "turn.accepted", "conversation_id": "$B", "queued": false } },
+        { "send": { "type": "conversation.switch", "request_id": "to-c", "conversation_id": "$C" } },
+        { "expect": { "type": "conversation.switched", "request_id": "to-c" } },
+        { "send": { "type": "chat.send", "content": "C は A の後", "conversation_id": "$C" } },
+        { "expect": { "type": "turn.accepted", "conversation_id": "$C", "queued": true } }
+      ]
+    },
+    {
+      "name": "truncating a conversation with a running task is refused as busy",
+      "conversations": { "A": {} },
+      "steps": [
+        { "send": { "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
+        { "expect": { "type": "session.ready", "conversation_id": "$A" } },
+        { "send": { "type": "chat.send", "content": "A で続く", "conversation_id": "$A" }, "hold": true },
+        { "expect": { "type": "turn.started", "conversation_id": "$A" } },
+        { "http": { "method": "POST", "path": "/api/conversations/$A/truncate", "body": { "from_message_id": 1, "expected_last_message_id": 1 } }, "status": 409, "code": "conversation_busy" }
+      ]
+    },
+    {
+      "name": "deleting a conversation ends its waiting task as erased",
+      "conversations": { "A": {}, "C": {} },
+      "steps": [
+        { "send": { "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
+        { "expect": { "type": "session.ready", "conversation_id": "$A" } },
+        { "send": { "type": "chat.send", "content": "A で続く", "conversation_id": "$A" }, "hold": true },
+        { "expect": { "type": "turn.started", "conversation_id": "$A" } },
+        { "send": { "type": "conversation.switch", "request_id": "to-c", "conversation_id": "$C" } },
+        { "expect": { "type": "conversation.switched", "request_id": "to-c" } },
+        { "send": { "type": "chat.send", "content": "C は待つ", "conversation_id": "$C" } },
+        { "expect": { "type": "turn.accepted", "conversation_id": "$C", "queued": true }, "capture": { "WAITING": "task_id" } },
+        { "http": { "method": "DELETE", "path": "/api/conversations/$C" }, "status": 204 },
+        { "expect": { "type": "turn.cancelled", "turn_id": "$WAITING", "reason": "erased" } }
+      ]
+    }
+  ]
+}

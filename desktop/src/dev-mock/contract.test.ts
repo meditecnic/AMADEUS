@@ -660,8 +660,6 @@ function exerciseScenario(
     wsSend(socket, { type: 'session.set_runtime', request_id: 'rt-missing-cred', provider_id: 'openai' });
     wsSend(socket, { type: 'session.set_runtime', request_id: 'rt-bad-model', model: 'does-not-exist' });
     wsSend(socket, { type: 'session.set_runtime', request_id: 'rt-scope-mismatch', worldline: 'beta', model: 'deepseek-chat' });
-    wsSend(socket, { type: 'conversation.switch', request_id: 'cs-missing', conversation_id: 'missing-conv' });
-
     // Start a turn, exercise mid-reply runtime errors/updates, queueing, withdraw, and cancel
     wsSend(socket, { type: 'chat.send', content: '记住小黑其实改喝拿铁了' });
     if (scenarioCfg.chatErrorTrigger) {
@@ -694,6 +692,8 @@ function exerciseScenario(
       vi.runAllTimers();
       expect(closedByServer).toBe(true);
     }
+    // Last: after a failed switch a send must name its conversation, so nothing above follows this.
+    wsSend(socket, { type: 'conversation.switch', request_id: 'cs-missing', conversation_id: 'missing-conv' });
   }
 
   socket.close();
@@ -851,9 +851,9 @@ describe('chat.send settlement in dev-mock', () => {
   });
 });
 
-describe('dev-mock 29-scenario contract validation against contracts/protocol.v1.json', () => {
-  it('covers exactly 29 dev-mock scenarios', () => {
-    expect(ALL_SCENARIO_NAMES).toHaveLength(29);
+describe('dev-mock 30-scenario contract validation against contracts/protocol.v1.json', () => {
+  it('covers exactly 30 dev-mock scenarios', () => {
+    expect(ALL_SCENARIO_NAMES).toHaveLength(30);
   });
 
   it.each(ALL_SCENARIO_NAMES)('scenario %s produces contract-valid /ws/chat frames and /api/* responses', (scenarioName) => {
@@ -861,7 +861,7 @@ describe('dev-mock 29-scenario contract validation against contracts/protocol.v1
     expect(frames.length).toBeGreaterThan(0);
   });
 
-  it('achieves complete 2xx HTTP endpoint (69/70) and /ws/chat frame coverage across all 29 scenarios', () => {
+  it('achieves complete 2xx HTTP endpoint (69/70) and /ws/chat frame coverage across all 30 scenarios', () => {
     const observedHttpSuccess = new Set<string>();
     const observedWsS2c = new Set<string>();
     for (const name of ALL_SCENARIO_NAMES) {
