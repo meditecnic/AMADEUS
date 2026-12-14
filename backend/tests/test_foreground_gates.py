@@ -1826,6 +1826,69 @@ def test_e1_switch_against_a_locked_control_database_fails_within_the_budget(env
         chat.expect("conversation.switched", conversation_id=c)
 
 
+def hold_history_lock(seconds: float):
+    """Another connection takes the SG history database exclusively, readers included."""
+    path = db.get_data_root() / "worldlines" / "sg" / "history.sqlite3"
+    connection = sqlite3.connect(path, timeout=1, check_same_thread=False)
+    connection.execute("PRAGMA locking_mode=EXCLUSIVE")
+    connection.execute("BEGIN EXCLUSIVE")
+    timer = threading.Timer(seconds, lambda: (connection.rollback(), connection.close()))
+    timer.start()
+    return timer
+
+
+def _line_answer(peer, request_id: str, *, timeout: float) -> dict:
+    deadline = time.monotonic() + timeout
+    while True:
+        frame = peer.next(max(0.01, deadline - time.monotonic()))
+        if frame.get("request_id") == request_id and frame["type"] in ("worldline.switched", "worldline.switch_error"):
+            return frame
+
+
+def _commit_read(cid: str):
+    """The commit's own re-check of ``cid``, after the switch was prepared."""
+
+    def when(conversation_id, *_a, **_k) -> bool:
+        task = asyncio.current_task()
+        return conversation_id == cid and task is not None and task.get_name().startswith("foreground-commit:")
+
+    return when
+
+
+def test_e1_a_locked_history_read_inside_the_commit_answers_within_the_budget(env):
+    """U8: the history database is taken exclusively while the commit re-checks B. The switch fails
+    within 3 + 1 s, a worldline switch queued on the same session answers within its own budget,
+    another session moves at once, and switching to B again after the lock is gone lands."""
+    other_owner = f"{env.owner}-other"
+    a, b = env.conv(), env.conv()
+    other_a = env.client.post("/api/conversations", json={"session_id": other_owner}).json()["id"]
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        other = env.chat(stack, session_id=other_owner)
+        auth(other, other_a)
+        gate = env.gate(conversation_service, "require_owned", _commit_read(b))
+        switch(chat, b)
+        gate.wait()
+        timer = hold_history_lock(6)
+        started = time.monotonic()
+        gate.open()
+        chat.send({"type": "worldline.switch", "request_id": "line", "target_worldline": BETA})
+        other.send({"type": "worldline.switch", "request_id": "other", "target_worldline": BETA})
+        other.expect("worldline.switched", request_id="other")
+        assert time.monotonic() - started < 1.0
+        chat.expect("conversation.switch_error", timeout=8)
+        assert time.monotonic() - started < 4.0
+        _line_answer(chat, "line", timeout=8)
+        assert time.monotonic() - started < 4.5
+        timer.join()
+        chat.send({"type": "worldline.switch", "request_id": "back", "target_worldline": SG})
+        chat.expect("worldline.switched", request_id="back")
+        switch(chat, b)
+        chat.expect("conversation.switched", conversation_id=b)
+    assert selected_id(env) == b
+
+
 def test_e1_switch_behind_a_held_runtime_lock_fails_within_its_wait(env):
     """E1 ②: the runtime lock is held for 6 s; the switch fails within 5 + 1 s."""
     a, b, c = env.conv(), env.conv(), env.conv()
@@ -2072,10 +2135,10 @@ def commit_lands_then_raises(env, *, reads_fail: threading.Event | None = None):
     real = foreground.get_db
     state = {"armed": True}
 
-    async def get_db(worldline="steins_gate", kind="history"):
+    async def get_db(worldline="steins_gate", kind="history", **options):
         if kind == "control" and reads_fail is not None and reads_fail.is_set() and not state["armed"]:
             raise sqlite3.OperationalError("control read failed")
-        connection = await real(worldline, kind)
+        connection = await real(worldline, kind, **options)
         if kind == "control" and state["armed"]:
             state["armed"] = False
             return _CommitThenRaise(connection)

@@ -10,6 +10,7 @@ from itertools import chain, repeat
 
 from app.db import (
     DEFAULT_IDENTITY_MODE,
+    DEFAULT_TIMEOUT_SECONDS,
     default_conversation_id,
     get_db,
     normalize_identity_mode,
@@ -147,9 +148,11 @@ class ConversationService:
         conversation_id: str,
         session_id: str,
         worldline: str,
+        *,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
     ) -> dict[str, object]:
         wl = normalize_worldline(worldline)
-        db = await get_db(wl, "history")
+        db = await get_db(wl, "history", timeout=timeout)
         try:
             row = await (
                 await db.execute(

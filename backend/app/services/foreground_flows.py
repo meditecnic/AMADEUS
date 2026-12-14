@@ -8,6 +8,7 @@ under the commit lock and writes the durable selection in the same step.
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
@@ -79,13 +80,20 @@ async def conversation_emotion(session: ChatSession, worldline: str, conversatio
 def exists(session: ChatSession, worldline: str, conversation_id: str):
     """A commit check: the target conversation still exists and is not sealed."""
 
-    async def check(_old: Foreground, _deadline: float) -> None:
+    async def check(_old: Foreground, deadline: float) -> None:
         if registry.sealed(worldline, session.session_id, conversation_id):
             raise CommitFailed("the target is being erased")
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            raise CommitFailed("the commit budget ran out")
         try:
-            await conversation_service.require_owned(conversation_id, session.session_id, worldline)
+            await conversation_service.require_owned(
+                conversation_id, session.session_id, worldline, timeout=remaining,
+            )
         except ConversationNotFound as exc:
             raise CommitFailed("the target no longer exists") from exc
+        except sqlite3.Error as exc:
+            raise CommitFailed("the target could not be read within the budget") from exc
 
     return check
 

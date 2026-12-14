@@ -101,10 +101,29 @@ def _resolve_path(worldline: str = "steins_gate", kind: DatabaseKind = "history"
     return str(root / "worldlines" / namespace / f"{kind}.sqlite3")
 
 
-async def get_db(worldline: str = "steins_gate", kind: DatabaseKind = "history") -> aiosqlite.Connection:
+DEFAULT_TIMEOUT_SECONDS = 30.0
+
+
+async def get_db(
+    worldline: str = "steins_gate",
+    kind: DatabaseKind = "history",
+    *,
+    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> aiosqlite.Connection:
+    """Open a connection; the connect and its setup share one ``timeout`` in seconds, and each later
+    statement waits for a lock at most as long as was left of it once the connection was ready."""
     path = Path(_resolve_path(worldline, kind))
     path.parent.mkdir(parents=True, exist_ok=True)
-    pending_connection = aiosqlite.connect(str(path), timeout=30.0)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+
+    def left_ms() -> int:
+        left = int((deadline - loop.time()) * 1000)
+        if left <= 0:
+            raise sqlite3.OperationalError("database is locked")
+        return left
+
+    pending_connection = aiosqlite.connect(str(path), timeout=timeout)
     try:
         db = await pending_connection
     except BaseException:
@@ -117,12 +136,12 @@ async def get_db(worldline: str = "steins_gate", kind: DatabaseKind = "history")
         raise
     try:
         db.row_factory = aiosqlite.Row
-        await db.execute("PRAGMA journal_mode=WAL")
-        await db.execute("PRAGMA foreign_keys=ON")
-        await db.execute("PRAGMA busy_timeout=30000")
         # Overwrite freed cells and pages with zeros so deleted or cleared text
         # does not linger in the main file, its WAL, or later backup snapshots.
-        await db.execute("PRAGMA secure_delete=ON")
+        for setting in ("journal_mode=WAL", "foreign_keys=ON", "secure_delete=ON"):
+            await db.execute(f"PRAGMA busy_timeout={left_ms()}")
+            await db.execute(f"PRAGMA {setting}")
+        await db.execute(f"PRAGMA busy_timeout={left_ms()}")
         return db
     except BaseException:
         # A caller can be cancelled while the connection is still being

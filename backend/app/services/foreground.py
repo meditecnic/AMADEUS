@@ -25,7 +25,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from itertools import chain, repeat
 
-from app.db import get_db, normalize_worldline
+from app.db import DEFAULT_TIMEOUT_SECONDS, get_db, normalize_worldline
 from app.services.conversation_slots import commit_lock, registry
 
 logger = logging.getLogger(__name__)
@@ -200,12 +200,13 @@ class ForegroundManager:
 
     async def _seed(self, deadline: float) -> None:
         """Continue the generation from the stored revision, so ``messages.revision`` stays monotonic."""
-        try:
-            stored = await asyncio.wait_for(
-                _read_foreground(self.session_id), max(0.0, deadline - asyncio.get_running_loop().time()),
-            )
-        except TimeoutError:
-            stored = None
+        remaining = deadline - asyncio.get_running_loop().time()
+        stored = None
+        if remaining > 0:
+            try:
+                stored = await asyncio.wait_for(_read_foreground(self.session_id, timeout=remaining), remaining)
+            except TimeoutError:
+                pass
         if stored is None:
             raise CommitFailed("could not read the stored foreground")
         self.current = replace(self.current, generation=max(self.current.generation, stored[2]))
@@ -217,7 +218,9 @@ class ForegroundManager:
         if remaining_ms <= 0:
             raise CommitFailed("the commit budget ran out")
         try:
-            db = await asyncio.wait_for(get_db("steins_gate", "control"), remaining_ms / 1000)
+            db = await asyncio.wait_for(
+                get_db("steins_gate", "control", timeout=remaining_ms / 1000), remaining_ms / 1000,
+            )
         except Exception as exc:
             raise CommitFailed("could not open the control database") from exc
         try:
@@ -333,10 +336,12 @@ async def stored_foreground(session_id: str) -> tuple[str, int]:
     return stored[0], stored[2]
 
 
-async def _read_foreground(session_id: str) -> tuple[str, str | None, int] | None:
+async def _read_foreground(
+    session_id: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS,
+) -> tuple[str, str | None, int] | None:
     """The stored worldline, its selection and revision, read on a fresh connection."""
     try:
-        db = await get_db("steins_gate", "control")
+        db = await get_db("steins_gate", "control", timeout=timeout)
         try:
             row = await (await db.execute(
                 "SELECT worldline, revision FROM session_worldlines WHERE session_id=?", (session_id,),

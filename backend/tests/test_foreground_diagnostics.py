@@ -48,10 +48,10 @@ def test_an_unknown_commit_outcome_is_counted(env):
 
     state = {"armed": True}
 
-    async def get_db(worldline="steins_gate", kind="history"):
+    async def get_db(worldline="steins_gate", kind="history", **options):
         if kind == "control" and not state["armed"]:
             raise sqlite3.OperationalError("control read failed")
-        connection = await real(worldline, kind)
+        connection = await real(worldline, kind, **options)
         if kind == "control":
             state["armed"] = False
             return CommitThenRaise(connection)
