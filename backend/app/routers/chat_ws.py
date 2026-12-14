@@ -300,13 +300,13 @@ class ChatConnection:
         except CommitFailed:
             self.reply({"type": "error", "recoverable": True, "message": "连接暂时没能接管会话，请稍后重试。"})
             return
-        await session_coordinator.close_replaced(session.session_id, replaced)
-        previous = {turn.owner for turn in session.turn_queue.turns() if turn.owner != self.connection_id}
-        if previous:
-            await asyncio.gather(*(session.turn_queue.disconnect(owner) for owner in previous))
-        if (session.active_task is not None and not session.active_task.done()
-                and session.active_task_connection_id != self.connection_id):
-            await cancel_inflight(session.active_task_state)
+        await session_coordinator.close_replaced(session.session_id, replaced.sockets)
+        if replaced.owners:
+            await asyncio.gather(*(session.turn_queue.disconnect(owner) for owner in replaced.owners))
+        if replaced.inflight is not None:
+            await cancel_inflight(replaced.inflight)
+        if session.current.owner != self.connection_id:
+            return
         if claim.row_update is not None:
             try:
                 async with conversation_admission(new.worldline, session.session_id, new.conversation_id):

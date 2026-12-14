@@ -1216,6 +1216,39 @@ def test_b3_an_old_switch_finishing_after_a_new_auth_touches_nothing_of_the_new_
     assert users(env, beta, BETA) == []
 
 
+def test_b3_a_late_auth_finish_leaves_a_newer_owners_turn_alone(env):
+    """P1-2: connection 2 waits to close connection 1 while connection 3 claims C and starts a turn."""
+    from app.services.session_manager import session_coordinator
+
+    a, b, c = env.conv(), env.conv(), env.conv()
+    models_before = {row["id"]: (row["provider_id"], row["model_id"]) for row in env.listing()}
+    with ExitStack() as stack:
+        first = env.chat(stack)
+        auth(first, a)
+        closing = env.gate(type(session_coordinator), "close_replaced", lambda _self, _sid, old: bool(old))
+        second = env.chat(stack)
+        in_thread(auth, second, b)
+        closing.wait()
+        third = env.chat(stack)
+        auth(third, c)
+        held = env.provider.hold("三番目の質問")
+        accepted = send(third, "三番目の質問")
+        assert held.started.wait(WAIT)
+        closing.open()
+        assert closing.passed.wait(WAIT)
+        time.sleep(0.3)
+        held.finish.set()
+        third.expect("turn.completed", turn_id=accepted["task_id"])
+        assert "turn.cancelled" not in turn_frames(third.frames, accepted["task_id"])
+        assert third.close_code is None
+        again = send(third, "続けて")
+        assert again["type"] == "turn.accepted" and again["conversation_id"] == c, again
+        third.expect("turn.completed", conversation_id=c)
+    assert [role for role, _text in env.history(c)] == ["user", "assistant", "user", "assistant"]
+    assert users(env, c) == ["三番目の質問", "続けて"]
+    assert {row["id"]: (row["provider_id"], row["model_id"]) for row in env.listing()} == models_before
+
+
 @pytest.mark.parametrize("start", ["draft", "history"])
 def test_b4_send_without_id_after_an_http_switch_is_refused(env, start):
     """B4: HTTP moves the foreground to β behind the client's back; an implicit send is refused."""

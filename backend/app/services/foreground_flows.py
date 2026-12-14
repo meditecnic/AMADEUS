@@ -416,9 +416,18 @@ async def prepare_claim(session: ChatSession, data: dict, scope: list) -> Claim:
     )
 
 
+@dataclass
+class Takeover:
+    """What a claim replaced, captured when it committed: only these may be closed or cancelled."""
+
+    sockets: list = field(default_factory=list)
+    owners: set[str] = field(default_factory=set)
+    inflight: Any = None
+
+
 async def commit_claim(session: ChatSession, connection_id: str, websocket, claim: Claim):
-    """Make the connection the owner of ``claim``'s target; returns the new value and the replaced sockets."""
-    replaced: list = []
+    """Make the connection the owner of ``claim``'s target; returns the new value and what it replaced."""
+    replaced = Takeover()
 
     def change(current: Foreground) -> Foreground:
         draft = claim.mode == "draft"
@@ -432,7 +441,11 @@ async def commit_claim(session: ChatSession, connection_id: str, websocket, clai
     def applied(_old: Foreground, new: Foreground) -> None:
         for name, value in claim.settings.items():
             setattr(session, name, value)
-        replaced.extend(session_coordinator.claim(session.session_id, new.worldline, websocket))
+        replaced.sockets.extend(session_coordinator.claim(session.session_id, new.worldline, websocket))
+        replaced.owners.update(turn.owner for turn in session.turn_queue.turns() if turn.owner != connection_id)
+        if (session.active_task is not None and not session.active_task.done()
+                and session.active_task_connection_id != connection_id):
+            replaced.inflight = session.active_task_state
 
     check = exists(session, claim.worldline, claim.conversation_id) if claim.conversation_id else None
     new = await session.foreground.commit(change, check=check, persist=True, bind=connection_id, applied=applied)
