@@ -227,7 +227,7 @@ async def test_tail_reminder_is_never_stored(isolated_store, monkeypatch):
     chat_ws.sessions[owner] = session
     try:
         session.append_message({"role": "user", "content": CURRENT})
-        await processor_loop(session, CURRENT, asyncio.Queue(), session.current_epoch, session.history_epoch)
+        await processor_loop(session, CURRENT, asyncio.Queue(), session.current_epoch)
     finally:
         chat_ws.sessions.pop(owner, None)
 

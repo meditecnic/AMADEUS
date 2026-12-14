@@ -491,7 +491,7 @@ async def test_fake_provider_two_round_recall(isolated_store, monkeypatch):
     session.history = []
     session.append_message({"role": "user", "content": "家里的毛孩子是哪一位？", "id": None})
     queue: asyncio.Queue = asyncio.Queue()
-    await processor_loop(session, "家里的毛孩子是哪一位？", queue, session.current_epoch, session.history_epoch)
+    await processor_loop(session, "家里的毛孩子是哪一位？", queue, session.current_epoch)
     events = []
     while not queue.empty():
         events.append(queue.get_nowait()[1])
@@ -685,7 +685,7 @@ async def test_first_round_recall_envelope_carries_single_read_gate_rule_and_dro
     session.conversation_id = str(selected["id"])
     session.append_message({"role": "user", "content": "我的宠物叫什么？", "id": None})
     queue: asyncio.Queue = asyncio.Queue()
-    await processor_loop(session, "我的宠物叫什么？", queue, session.current_epoch, session.history_epoch)
+    await processor_loop(session, "我的宠物叫什么？", queue, session.current_epoch)
     assert len(seen) == 2
     rule = MEMORY_RECALL_DECISION_RULE.strip()
     assert seen[0]["system_prompt"].count(rule) == 1

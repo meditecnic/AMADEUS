@@ -65,7 +65,7 @@ async def test_web_second_round_preserves_each_evidence_once(isolated_store, mon
     client_type = httpx.AsyncClient
     transport = httpx.MockTransport(handler)
     monkeypatch.setattr(deepseek.httpx, "AsyncClient", lambda **kwargs: client_type(transport=transport, **kwargs))
-    await processor_loop(session, "今日の天気を教えて。", RecordingQueue(), 0, 0)
+    await processor_loop(session, "今日の天気を教えて。", RecordingQueue(), 0)
     if session.background_tasks:
         await asyncio.gather(*session.background_tasks)
 

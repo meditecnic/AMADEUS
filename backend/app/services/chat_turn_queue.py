@@ -423,7 +423,6 @@ class ChatTurnQueue:
                             turn.content,
                             turn,
                             state.current_epoch,
-                            state.history_epoch,
                         )
                     )
                     turn.entry.attach(turn.task)

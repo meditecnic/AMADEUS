@@ -8,7 +8,7 @@ from app.services.model_catalog import model_catalog
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_slots import registry, reset_window
 from app.services.conversations import ConversationNotFound, conversation_service
-from app.services.foreground import CommitFailed
+from app.services.foreground import CommitFailed, counters
 from app.services.foreground_flows import (
     ClaimRefused,
     MaterializeFailed,
@@ -203,6 +203,8 @@ async def writer_loop(send_queue: asyncio.Queue, session: ChatSession, websocket
                     and isinstance(generation, int)
                 ):
                     observer = diagnostic_runtime.find_turn_observer(turn_id, generation)
+                if payload_type == "error" and str(payload.get("code", "")).startswith("send_"):
+                    counters.send_rejections[payload["code"]] += 1
                 try:
                     await websocket.send_json(payload)
                 except asyncio.CancelledError:

@@ -116,7 +116,7 @@ async def _run_turn(session: SessionState, user_msg: str) -> list[dict]:
     session.append_message({"role": "user", "content": user_msg, "id": None})
     send_queue: asyncio.Queue = asyncio.Queue()
     await processor_loop(
-        session, user_msg, send_queue, session.current_epoch, session.history_epoch
+        session, user_msg, send_queue, session.current_epoch
     )
     events = []
     while not send_queue.empty():
@@ -212,7 +212,7 @@ async def test_aborted_turn_notice_is_held_when_the_shield_is_interrupted(
     session.append_message({"role": "user", "content": user_msg, "id": None})
     processor = asyncio.create_task(
         processor_loop(
-            session, user_msg, asyncio.Queue(), session.current_epoch, session.history_epoch
+            session, user_msg, asyncio.Queue(), session.current_epoch
         )
     )
     await asyncio.wait_for(stream_started.wait(), 2)

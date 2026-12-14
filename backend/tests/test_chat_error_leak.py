@@ -50,7 +50,7 @@ async def test_turn_failed_hides_exception_and_preserves_contract(monkeypatch, c
     # setitem installs the fault at the lookup site and restores the exact prior state.
     monkeypatch.setitem(vars(provider_registry), "snapshot", Mock(side_effect=error))
     queue = asyncio.Queue()
-    await processor_loop(session, "hello", queue, 0, 0)
+    await processor_loop(session, "hello", queue, 0)
     assert _frames(queue) == [{
         "type": "error", "code": "turn_failed", "recoverable": True, "message": "Server error",
     }]
@@ -66,7 +66,7 @@ async def test_turn_setup_failure_releases_busy_and_discards_only_current_user(m
     monkeypatch.setitem(vars(conversation_service), "get_selected", AsyncMock(side_effect=OSError("injected")))
     queue = asyncio.Queue()
 
-    await processor_loop(session, "same text", queue, 0, session.history_epoch)
+    await processor_loop(session, "same text", queue, 0)
 
     assert _frames(queue) == [{
         "type": "error", "code": "turn_failed", "recoverable": True, "message": "Server error",
@@ -84,7 +84,7 @@ async def test_turn_creates_and_selects_conversation_when_history_is_empty(monke
     monkeypatch.setitem(vars(provider_registry), "snapshot", Mock(side_effect=KeyError))
     queue = asyncio.Queue()
 
-    await process_queued_turn(session, "hello", queue, 0, session.history_epoch)
+    await process_queued_turn(session, "hello", queue, 0)
 
     assert _frames(queue)[0]["code"] == "model_unavailable"
     selected = await conversation_service.get_selected(session.session_id, session.worldline)
@@ -105,7 +105,7 @@ async def test_turn_cancelled_during_compile_discards_the_unsaved_user(monkeypat
 
     patch_pipeline(monkeypatch, "compile_for_session", cancel_during_compile)
     with pytest.raises(asyncio.CancelledError):
-        await process_queued_turn(session, "hello", asyncio.Queue(), 0, session.history_epoch)
+        await process_queued_turn(session, "hello", asyncio.Queue(), 0)
 
     assert session.history == []
     assert await models.get_recent_messages(session.session_id, conversation_id=session.conversation_id) == []
@@ -120,7 +120,7 @@ async def test_turn_failed_preserves_safe_provider_status(monkeypatch, status):
     error = ProviderRequestError("deepseek", status)
     monkeypatch.setitem(vars(provider_registry), "snapshot", Mock(side_effect=error))
     queue = asyncio.Queue()
-    await processor_loop(session, "hello", queue, 0, 0)
+    await processor_loop(session, "hello", queue, 0)
     assert _frames(queue) == [{
         "type": "error", "code": "turn_failed", "recoverable": True,
         "message": f"Server error: deepseek request failed with status {status}",
@@ -134,7 +134,7 @@ async def test_search_error_keeps_fixed_domain_message(monkeypatch):
     error = SearchEvidenceError("unavailable")
     monkeypatch.setitem(vars(provider_registry), "snapshot", Mock(side_effect=error))
     queue = asyncio.Queue()
-    await processor_loop(session, "hello", queue, 0, 0)
+    await processor_loop(session, "hello", queue, 0)
     assert _frames(queue) == [{
         "type": "error", "code": "web_search_unavailable", "recoverable": True,
         "message": str(error),

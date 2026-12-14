@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from weakref import WeakValueDictionary
@@ -94,10 +95,26 @@ class SlotEntry:
             child.cancel()
 
 
+class Seals(set):
+    """The reasons a conversation is sealed, each with the time it was added."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.since: dict[str, float] = {}
+
+    def add(self, reason: str) -> None:
+        self.since.setdefault(reason, time.monotonic())
+        super().add(reason)
+
+    def discard(self, reason: str) -> None:
+        self.since.pop(reason, None)
+        super().discard(reason)
+
+
 @dataclass(eq=False)
 class ConversationSlot:
     key: tuple[str, str, str]
-    seals: set[str] = field(default_factory=set)
+    seals: Seals = field(default_factory=Seals)
     content_epoch: int | None = None
     erasures: int = 0
     turns: set[SlotEntry] = field(default_factory=set)
@@ -211,6 +228,14 @@ class SlotRegistry:
     def sealed_keys(self) -> list[tuple[str, str, str]]:
         return [key for key, slot in self._slots.items() if slot.sealed]
 
+    def sealed_longer_than(self, seconds: float) -> int:
+        """Conversations held by a stored erasure request for more than ``seconds``."""
+        cutoff = time.monotonic() - seconds
+        return sum(
+            1 for slot in self._slots.values()
+            if any(reason.startswith("erasure:") and since < cutoff for reason, since in slot.seals.since.items())
+        )
+
     def clear(self) -> None:
         self._slots.clear()
         self._cached.clear()
@@ -224,12 +249,6 @@ async def seal(worldline: str, session_id: str, conversation_id: str, reason: st
     async with commit_lock(session_id):
         slot.seals.add(reason)
     return slot
-
-
-async def unseal(worldline: str, session_id: str, conversation_id: str, reason: str) -> None:
-    slot = registry.slot(worldline, session_id, conversation_id)
-    async with commit_lock(session_id):
-        slot.seals.discard(reason)
 
 
 async def refresh_cache(worldline: str, session_id: str, conversation_id: str) -> ConversationSlot:

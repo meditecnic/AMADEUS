@@ -1045,7 +1045,6 @@ async def test_7_injection_dedupes_by_sent_message_ids_and_summary_and_drops_del
         "今の短い質問 古い回路図ノート",
         q7,
         session.current_epoch,
-        session.history_epoch,
     )
     if session.background_tasks:
         await asyncio.gather(*list(session.background_tasks))
@@ -1252,7 +1251,6 @@ async def test_9_non_json_model_skips_diary_while_chat_succeeds(monkeypatch):
             f"メッセージ{turn_idx}",
             queue,
             session.current_epoch,
-            session.history_epoch,
         )
     if session.background_tasks:
         await asyncio.gather(*list(session.background_tasks))

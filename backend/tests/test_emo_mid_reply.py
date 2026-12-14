@@ -67,7 +67,7 @@ async def run_turn(monkeypatch, conversation, chunks, *, protocol=2, client="des
     session.api_key = "test-key"
     session.append_message({"role": "user", "content": "元気？", "id": None})
     queue = asyncio.Queue()
-    await processor_loop(session, "元気？", queue, 0, 0)
+    await processor_loop(session, "元気？", queue, 0)
     if session.background_tasks:
         await asyncio.gather(*session.background_tasks)
     events = [queue.get_nowait()[1] for _ in range(queue.qsize())]

@@ -382,7 +382,7 @@ async def test_processor_deepseek_first_round_profile_and_recall_exclusion(
     session.protocol_version = 2
     session.append_message({"role": "user", "content": SUPPLEMENT_QUERY, "id": None})
     queue: asyncio.Queue = asyncio.Queue()
-    await processor_loop(session, SUPPLEMENT_QUERY, queue, session.current_epoch, session.history_epoch)
+    await processor_loop(session, SUPPLEMENT_QUERY, queue, session.current_epoch)
 
     assert len(calls) == 2 and all(call["tools"] is None for call in calls)
     assert web.await_count == int(forced and search_configured)
@@ -468,7 +468,7 @@ async def test_processor_glm_non_tool_profile_and_notice(isolated_store, monkeyp
     session = await _processor_session(owner, provider_id="glm", model=model)
     session.append_message({"role": "user", "content": SUPPLEMENT_QUERY, "id": None})
     queue: asyncio.Queue = asyncio.Queue()
-    await processor_loop(session, SUPPLEMENT_QUERY, queue, session.current_epoch, session.history_epoch)
+    await processor_loop(session, SUPPLEMENT_QUERY, queue, session.current_epoch)
 
     record = session.turn_execution
     assert record.tool_plan_status == "unsupported"

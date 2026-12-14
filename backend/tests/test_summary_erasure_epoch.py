@@ -20,7 +20,7 @@ async def test_processor_rejected_during_erasure_releases_busy_state(isolated_st
     session.erasure_pending = True
     session.is_busy = True
     queue = asyncio.Queue()
-    await processor_loop(session, 'rejected input', queue, 0, 0)
+    await processor_loop(session, 'rejected input', queue, 0)
     assert session.is_busy is False
     assert session.history == []
     _, event = await queue.get()

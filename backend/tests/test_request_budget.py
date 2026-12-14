@@ -182,7 +182,7 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", capture)
     patch_pipeline(monkeypatch, "translate_with_provider", AsyncMock(return_value="翻译"))
     with caplog.at_level("INFO", logger=chat_ws.__name__):
-        await processor_loop(session, CURRENT, asyncio.Queue(), 0, 0)
+        await processor_loop(session, CURRENT, asyncio.Queue(), 0)
     assert captures
     assert len(session.history) == len(original) + 1
     assert session.history[:-2] == original[:-1]
@@ -257,7 +257,7 @@ async def test_current_content_over_budget_logs_warning(isolated_store, monkeypa
 
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", capture)
     with caplog.at_level("WARNING", logger=chat_ws.__name__):
-        await processor_loop(session, session.history[0]["content"], asyncio.Queue(), 0, 0)
+        await processor_loop(session, session.history[0]["content"], asyncio.Queue(), 0)
     assert captures[0][0]["content"] == overbudget_text
     assert "budget=32000" in caplog.text
     assert "あ" * 10 not in caplog.text

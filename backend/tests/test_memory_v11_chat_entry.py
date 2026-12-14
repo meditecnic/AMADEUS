@@ -65,7 +65,7 @@ def _install_fake_chat_provider(monkeypatch, capture: list[dict]):
 async def _run_turn(session: SessionState, user_text: str) -> list[dict]:
     session.append_message({"role": "user", "content": user_text, "id": None})
     queue: asyncio.Queue = asyncio.Queue()
-    await processor_loop(session, user_text, queue, session.current_epoch, session.history_epoch)
+    await processor_loop(session, user_text, queue, session.current_epoch)
     if session.background_tasks:
         await asyncio.wait_for(asyncio.gather(*list(session.background_tasks), return_exceptions=True), 5)
     events = []

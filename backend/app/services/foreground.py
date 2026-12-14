@@ -19,13 +19,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from itertools import chain, repeat
 
 from app.db import get_db, normalize_worldline
-from app.services.conversation_slots import commit_lock
+from app.services.conversation_slots import commit_lock, registry
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,25 @@ COMMIT_BUDGET_SECONDS = 3.0
 RUNTIME_LOCK_SECONDS = 5.0
 _REALIGN_DELAYS = (0.5, 1.0, 2.0, 4.0, 8.0, 16.0)
 _REALIGN_MAX_DELAY = 30.0
+_SEALED_REPORT_SECONDS = 60.0
+
+
+class Counters:
+    """Process-wide foreground counts for the diagnostics bundle."""
+
+    def __init__(self) -> None:
+        self.send_rejections: Counter[str] = Counter()
+        self.unaligned = 0
+
+    def report(self) -> dict:
+        return {
+            "send_rejections": dict(self.send_rejections),
+            "unaligned": self.unaligned,
+            "sealed_over_minute": registry.sealed_longer_than(_SEALED_REPORT_SECONDS),
+        }
+
+
+counters = Counters()
 
 
 @dataclass(frozen=True)
@@ -229,6 +249,7 @@ class ForegroundManager:
 
     def _unalign(self) -> None:
         self.aligned = False
+        counters.unaligned += 1
         task = asyncio.get_running_loop().create_task(self._realign(), name=f"foreground-realign:{self.session_id}")
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)

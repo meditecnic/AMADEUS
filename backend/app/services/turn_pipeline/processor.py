@@ -119,7 +119,6 @@ async def _persist_aborted_turn(
     conversation_id: str,
     turn_id: str,
     revision: int,
-    history_epoch: int,
     expected_erasure: int,
 ) -> None:
     if session.erasure_pending:
@@ -144,7 +143,7 @@ async def _persist_aborted_turn(
             flush=True,
         )
     else:
-        if (message_id is not None and session.history_epoch == history_epoch and session.worldline == worldline
+        if (message_id is not None and session.worldline == worldline
                 and session.conversation_id == conversation_id):
             session.append_message({"role": "assistant", "content": content, "id": message_id})
 
@@ -190,11 +189,11 @@ async def _bind_turn_conversation(session: SessionState) -> None:
 
 
 async def process_queued_turn(
-    session: SessionState, user_msg: str, send_queue: asyncio.Queue, epoch: int, history_epoch: int,
+    session: SessionState, user_msg: str, send_queue: asyncio.Queue, epoch: int,
 ) -> None:
     # A task cancelled before it starts must leave no pending row in history.
     session.append_message({"role": "user", "content": user_msg})
-    await processor_loop(session, user_msg, send_queue, epoch, history_epoch)
+    await processor_loop(session, user_msg, send_queue, epoch)
 
 
 async def processor_loop(
@@ -202,7 +201,6 @@ async def processor_loop(
     user_msg: str,
     send_queue: asyncio.Queue,
     epoch: int,
-    start_history_epoch: int,
 ):
     """
     Processor Coroutine (In-flight Task):
@@ -250,7 +248,6 @@ async def processor_loop(
                 conversation_id=conversation_id,
                 turn_id=turn_id,
                 revision=epoch,
-                history_epoch=start_history_epoch,
                 expected_erasure=expected_erasure,
             )
         await report_history_saved(refresh=True)
@@ -869,12 +866,11 @@ async def processor_loop(
         # Final text and its required attachments have now been published.
         if deadline_handle is not None:
             deadline_handle.cancel()
-        if session.history_epoch == start_history_epoch and session.conversation_id == conversation_id:
+        if session.conversation_id == conversation_id:
             if full_ja_text.strip():
                 async with conversation_admission(turn_worldline, session.session_id, conversation_id):
                     if (
-                        session.history_epoch == start_history_epoch
-                        and session.worldline == turn_worldline and session.conversation_id == conversation_id
+                        session.worldline == turn_worldline and session.conversation_id == conversation_id
                         and await history_erasure_cursor(
                             turn_worldline, session.session_id, conversation_id,
                         ) == expected_erasure
@@ -997,7 +993,6 @@ async def processor_loop(
         if segment_pipeline is not None:
             if (assistant_message_id is not None and full_ja_text.strip()
                     and session.current_epoch == epoch
-                    and session.history_epoch == start_history_epoch
                     and session.conversation_id == conversation_id):
                 from app.services.memory_v11.events import referenced_items_for_turn
                 referenced_items = await referenced_items_for_turn(
@@ -1107,7 +1102,6 @@ async def processor_loop(
     finally:
         try:
             if (pending_user is not None and pending_user.get("id") is None
-                    and session.history_epoch == start_history_epoch
                     and session._history and session._history[-1] is pending_user):
                 session._history.pop()
             if deadline_handle is not None:

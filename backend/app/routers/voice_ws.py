@@ -268,7 +268,7 @@ async def websocket_voice_endpoint(websocket: WebSocket):
         task.add_done_callback(turns.discard)
 
     async def run_turn(state, text: str, conversation_id: str) -> None:
-        await process_queued_turn(state, text, send_queue, voice.generation, state.history_epoch)
+        await process_queued_turn(state, text, send_queue, voice.generation)
         if state.erasure_pending:
             return
         async with conversation_admission(worldline, session_id, conversation_id):

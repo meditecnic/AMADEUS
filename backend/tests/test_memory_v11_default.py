@@ -84,7 +84,7 @@ async def test_turn_enqueues_v11_job_without_legacy_extraction(isolated_store, m
     try:
         session.append_message({"role": "user", "content": "質問です", "id": None})
         send_queue: asyncio.Queue = asyncio.Queue()
-        await processor_loop(session, "質問です", send_queue, session.current_epoch, session.history_epoch)
+        await processor_loop(session, "質問です", send_queue, session.current_epoch)
         if session.background_tasks:
             await asyncio.wait_for(
                 asyncio.gather(*list(session.background_tasks), return_exceptions=True), 5

@@ -54,17 +54,12 @@ class SessionState:
         self.turn: ChatTurn | None = None
         self.slot_entry = None
         self.turn_provider = None
-        self.history_epoch = 0
         self.content_epoch = 0
         self.erasure_pending = False
         self.last_assistant_emotion = "neutral"
         self.consecutive_no_emo_tags = 0
         # M2: core extraction rhythm counter
         self.turns_since_last_core = 0
-
-    def _reset_emotion(self) -> None:
-        self.last_assistant_emotion = "neutral"
-        self.consecutive_no_emo_tags = 0
 
     def _sync_emotion_from_history(self) -> None:
         self.last_assistant_emotion = _extract_last_assistant_emotion(

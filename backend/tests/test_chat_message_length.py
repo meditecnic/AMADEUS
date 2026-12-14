@@ -12,7 +12,7 @@ from test_chat_ws_turn_queue import receive
 
 
 def _install_stub_processor(monkeypatch):
-    async def process(session, content, send_queue, epoch, history_epoch):
+    async def process(session, content, send_queue, epoch):
         await send_queue.put((epoch, {"type": "test.processed"}))
         await asyncio.Event().wait()
 

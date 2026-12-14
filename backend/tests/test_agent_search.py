@@ -96,7 +96,7 @@ async def test_action_only_tts_degradation():
          pipeline_patch("tts_manager", mock_tts):
         
         # Run processor loop
-        await processor_loop(session, "Hello", send_queue, 1, 0)
+        await processor_loop(session, "Hello", send_queue, 1)
         
         responses = []
         while not send_queue.empty():
