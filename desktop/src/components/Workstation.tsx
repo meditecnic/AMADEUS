@@ -113,6 +113,11 @@ export type EntrancePhase = 'none' | 'locked' | 'hold' | 'draft' | 'docked' | 'd
 const MAX_USER_MESSAGE_LENGTH = 8000;
 const isUserMessageTooLong = (content: string) => Array.from(content.trim()).length > MAX_USER_MESSAGE_LENGTH;
 const AUDIO_INFO_REASONS = new Set(['action_only', 'tts_absent']);
+/** A line that did not go out goes back in front of what is already in the composer. */
+const withUnsent = (current: string, text: string) => {
+  if (!current.trim()) return text;
+  return current.trim() === text.trim() ? current : `${text}\n\n${current}`;
+};
 
 interface WorkstationProps {
   worldline: 'steins_gate' | 'beta';
@@ -1300,6 +1305,14 @@ export const Workstation: React.FC<WorkstationProps> = ({
     onBackgroundHistorySaved: (conversationId) => {
       refreshMessageIds(conversationId, true);
       void loadConversations().catch(() => undefined);
+    },
+    onUnsent: ({ worldline: line, conversationId, content }) => {
+      const scope = `${line}:${conversationId}`;
+      if (scope === draftScopeRef.current) {
+        preserveEditDraft(content);
+        return;
+      }
+      draftsByScopeRef.current.set(scope, withUnsent(draftsByScopeRef.current.get(scope) ?? '', content));
     },
     onLocalSend: (id) => setLocalSend({ id, scope: presentationScope }),
   });
@@ -2899,10 +2912,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   ]);
 
   const preserveEditDraft = (editedText: string, noticeText?: string) => {
-    setInputText((current) => {
-      if (!current.trim()) return editedText;
-      return current.trim() === editedText.trim() ? current : `${editedText}\n\n${current}`;
-    });
+    setInputText((current) => withUnsent(current, editedText));
     window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 0);
     if (noticeText) pushMessageNotice({ text: noticeText, kind: 'error' });
   };

@@ -90,8 +90,11 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     cancelled?: true;
   } | null>(null);
   const activeTurnIdRef = useRef<string>('');
-  /** Accepted tasks until their one ending frame: conversation, local bubble, queued at acceptance, started. */
-  const tasksRef = useRef(new Map<string, { conversationId: string; bubbleId: string; queued: boolean; started: boolean }>());
+  /** Accepted tasks until their one ending frame, with the original text until a start or an ending. */
+  const tasksRef = useRef(new Map<string, {
+    conversationId: string; worldline: string; bubbleId: string; queued: boolean; started: boolean;
+    content: string; onRejected?: () => void;
+  }>());
   /** The task whose turn watchdog is running; its ending frame clears the watchdog. */
   const watchedTaskRef = useRef('');
   const activeGenerationRef = useRef<number>(-1);
@@ -669,7 +672,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             pendingSendRef.current = null;
             const queued = msg.queued === true;
             tasksRef.current.set(msg.task_id, {
-              conversationId: msg.conversation_id, bubbleId: pending.id, queued, started: false,
+              conversationId: msg.conversation_id, worldline: msg.worldline, bubbleId: pending.id, queued, started: false,
+              content: pending.content, onRejected: pending.onRejected,
             });
             clearWatchdog();
             if (!activeConversationIdRef.current && !pendingConversationSwitchRef.current
@@ -914,6 +918,13 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
           case 'turn.cancelled': {
             const task = endTask(msg.turn_id);
+            const failed = task !== undefined && !task.started && msg.reason === 'failed';
+            if (failed) {
+              if (task.onRejected) task.onRejected();
+              else paramsRef.current.onUnsent?.({
+                worldline: task.worldline, conversationId: task.conversationId, content: task.content,
+              });
+            }
             if (msg.turn_id === activeTurnIdRef.current) {
               clearWatchdog();
               settleScreenTurn(msg.turn_id);
@@ -923,13 +934,13 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               || pendingConversationSwitchRef.current || pendingWorldlineSwitchRef.current) break;
             if (task.started) {
               paramsRef.current.onBackgroundHistorySaved?.(task.conversationId);
-            } else {
+            } else if (msg.reason !== 'withdrawn' && msg.reason !== 'erased') {
               // Never started: the line did not go out and can be sent again.
               setMessages((prev) => [
                 ...prev.filter((message) => message.id !== `assist_${msg.turn_id}`),
                 {
-                  id: `err_${Date.now()}`, role: 'assistant', content: 'SYSTEM ERROR: 这条消息没有发出，可以重新发送。',
-                  systemError: true,
+                  id: `err_${Date.now()}`, role: 'assistant', systemError: true,
+                  content: failed ? 'SYSTEM ERROR: 这条消息没有发出，原文已放回输入框。' : 'SYSTEM ERROR: 这条消息没有发出，可以重新发送。',
                 },
               ]);
             }

@@ -614,7 +614,7 @@ def test_a10_runner_preparation_failure_only_ends_that_send(env, failure, ticket
         accepted = send(chat, "B の質問")
         assert accepted["queued"] is ticket
         held.finish.set()
-        chat.expect("turn.cancelled", turn_id=accepted["task_id"])
+        chat.expect("turn.cancelled", turn_id=accepted["task_id"], reason="failed")
         errors = [f for f in chat.frames if f["type"] == "error" and not str(f.get("code", "")).startswith("send_")]
         assert len(errors) == 1 and errors[0]["recoverable"] is True
         switch(chat, other)
@@ -905,7 +905,8 @@ def test_c14_a_removed_queued_turn_releases_its_conversation(env, ending):
         elif ending == "missing":
             held.finish.set()
         if ending != "disconnect":
-            chat.expect("turn.cancelled", turn_id=queued["task_id"])
+            reason = {"withdraw": "withdrawn", "missing": "failed", "cancel": "stopped"}[ending]
+            chat.expect("turn.cancelled", turn_id=queued["task_id"], reason=reason)
     held.finish.set()
     with ExitStack() as stack:
         voice = env.voice(stack)
@@ -916,6 +917,25 @@ def test_c14_a_removed_queued_turn_releases_its_conversation(env, ending):
     rows = env.client.get(f"/api/conversations/{d}/messages", params=env.params()).json()
     truncated = truncate(env, d, rows)
     assert truncated.status_code == 200, truncated.text
+
+
+def test_c14_a_queued_turn_dropped_by_a_delete_is_ended_as_erased(env):
+    """C14: D waits behind A; deleting D ends it as erased, so its text is not offered again."""
+    a, d = env.conv(), env.conv()
+    held = env.provider.hold("A の質問")
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        send(chat, "A の質問")
+        assert held.started.wait(5)
+        switch(chat, d)
+        chat.expect("conversation.switched", conversation_id=d)
+        queued = send(chat, "D の質問")
+        assert queued["queued"] is True
+        deleted = env.client.delete(f"/api/conversations/{d}", params=env.params())
+        assert deleted.status_code == 204, deleted.text
+        chat.expect("turn.cancelled", turn_id=queued["task_id"], reason="erased")
+        held.finish.set()
 
 
 def test_c14_truncate_waits_for_a_late_interruption_notice(env):

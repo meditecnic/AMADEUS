@@ -1248,6 +1248,43 @@ describe('[400] v0.1.1 C2a: per-conversation drafts (B04) and pin rollback (B06)
     expect(input().value).toBe('会话 A 的草稿');
   });
 
+  it.each(['in_front', 'switched_away'])('P1-6: a queued line that fails before it starts comes back to its composer (%s)', async (where) => {
+    await mountReady();
+    const socket = latest();
+    const input = () => screen.getByLabelText('输入消息') as HTMLTextAreaElement;
+    await openHistory('conv-b');
+    fireEvent.change(input(), { target: { value: 'B の原文' } });
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    await flush(20);
+    expect(socket.sent.findLast((f) => f.type === 'chat.send')).toMatchObject({ content: 'B の原文', conversation_id: 'conv-b' });
+    expect(input().value).toBe('');
+    act(() => {
+      socket.emit({ type: 'turn.accepted', task_id: 'b1', queued: true, conversation_id: 'conv-b', worldline: 'steins_gate' });
+      socket.emit({ type: 'conversation.turn_state', worldline: 'steins_gate', conversation_id: 'conv-b', running: false, queued: ['b1'] });
+    });
+    await flush(20);
+    if (where === 'switched_away') {
+      await openHistory('conv-a');
+      fireEvent.change(input(), { target: { value: 'A の下書き' } });
+    }
+    act(() => {
+      if (where === 'in_front') socket.emit({ type: 'error', code: 'turn_failed', recoverable: true, message: 'Server error' });
+      socket.emit({ type: 'turn.cancelled', turn_id: 'b1', conversation_id: 'conv-b', generation: 2, reason: 'failed' });
+      socket.emit({ type: 'conversation.turn_state', worldline: 'steins_gate', conversation_id: 'conv-b', running: false, queued: [] });
+    });
+    await flush(20);
+    if (where === 'switched_away') {
+      expect(input().value).toBe('A の下書き');
+      await openHistory('conv-b');
+    }
+    expect(input().value).toBe('B の原文');
+    const sends = socket.sent.filter((f) => f.type === 'chat.send').length;
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    await flush(20);
+    expect(socket.sent.filter((f) => f.type === 'chat.send')).toHaveLength(sends + 1);
+    expect(socket.sent.findLast((f) => f.type === 'chat.send')).toMatchObject({ content: 'B の原文', conversation_id: 'conv-b' });
+  });
+
   it('item 5 (B04): moves in-progress draft text cleanly when blank draft materializes via okabe onTurnStarted', async () => {
     await mountReady();
     const socket = latest();

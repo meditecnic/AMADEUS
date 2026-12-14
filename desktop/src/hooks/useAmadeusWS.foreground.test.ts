@@ -136,6 +136,63 @@ describe('send settlement', () => {
     h.unmount();
   });
 
+  it('P1-6: a queued send that fails before it starts hands its original text back', () => {
+    const onUnsent = vi.fn();
+    const h = connected({ onUnsent });
+    const socket = latest();
+    act(() => { h.result.current.sendChat('一つ目'); });
+    act(() => socket.emit(accepted('m1', 'A')));
+    act(() => socket.emit(started('m1', 'A')));
+    act(() => { h.result.current.sendChat('並んだ原文'); });
+    act(() => socket.emit(accepted('m2', 'A', true)));
+    act(() => socket.emit({ type: 'conversation.turn_state', worldline: SG, conversation_id: 'A', running: true, queued: ['m2'] }));
+    act(() => socket.emit({ type: 'error', code: 'turn_failed', recoverable: true, message: 'Server error' }));
+    act(() => socket.emit({ ...ending('turn.cancelled', 'm2', 'A'), reason: 'failed' }));
+    act(() => socket.emit({ type: 'conversation.turn_state', worldline: SG, conversation_id: 'A', running: false, queued: [] }));
+    expect(onUnsent).toHaveBeenCalledExactlyOnceWith({ worldline: SG, conversationId: 'A', content: '並んだ原文' });
+    h.unmount();
+  });
+
+  it('P1-6: a failed send of another conversation is handed back for that conversation', () => {
+    const onUnsent = vi.fn();
+    const h = connected({ onUnsent });
+    const socket = latest();
+    act(() => { h.result.current.sendChat('A で待つ'); });
+    act(() => socket.emit(accepted('m1', 'A', true)));
+    act(() => { h.result.current.switchConversation('C', []); });
+    const request = socket.sent('conversation.switch').at(-1)!;
+    act(() => socket.emit({ type: 'conversation.switched', request_id: request.request_id, conversation_id: 'C', worldline: SG, conversation_mode: 'history', generation: 2 }));
+    act(() => socket.emit({ ...ending('turn.cancelled', 'm1', 'A'), reason: 'failed' }));
+    expect(onUnsent).toHaveBeenCalledExactlyOnceWith({ worldline: SG, conversationId: 'A', content: 'A で待つ' });
+    h.unmount();
+  });
+
+  it.each(['withdrawn', 'erased', 'stopped'])('P1-6: a send ended as %s is not handed back', (reason) => {
+    const onUnsent = vi.fn();
+    const onRejected = vi.fn();
+    const h = connected({ onUnsent });
+    const socket = latest();
+    act(() => { h.result.current.sendChat('消した文', undefined, onRejected); });
+    act(() => socket.emit(accepted('m1', 'A', true)));
+    act(() => socket.emit({ ...ending('turn.cancelled', 'm1', 'A'), reason }));
+    expect(onUnsent).not.toHaveBeenCalled();
+    expect(onRejected).not.toHaveBeenCalled();
+    h.unmount();
+  });
+
+  it('P1-6: a failed edit resend restores through its own callback', () => {
+    const onUnsent = vi.fn();
+    const onRejected = vi.fn();
+    const h = connected({ onUnsent });
+    const socket = latest();
+    act(() => { h.result.current.sendChat('直した文', undefined, onRejected); });
+    act(() => socket.emit(accepted('m1', 'A', true)));
+    act(() => socket.emit({ ...ending('turn.cancelled', 'm1', 'A'), reason: 'failed' }));
+    expect(onRejected).toHaveBeenCalledOnce();
+    expect(onUnsent).not.toHaveBeenCalled();
+    h.unmount();
+  });
+
   it('A12: a config reply error before the acceptance neither settles nor rejects the send', () => {
     const h = connected();
     const socket = latest();

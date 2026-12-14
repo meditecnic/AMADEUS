@@ -72,6 +72,8 @@ class ChatTurn:
     voice_stopped: bool = False
     reported: bool = False
     ended: bool = False
+    # Why the task would end unsent: stopped, withdrawn, erased or failed.
+    reason: str = "stopped"
 
     @property
     def box(self) -> Box:
@@ -120,6 +122,7 @@ class ChatTurn:
             "conversation_id": self.conversation_id,
             "turn_id": self.id,
             "generation": self.revision,
+            "reason": self.reason,
         })
 
 
@@ -285,6 +288,7 @@ class ChatTurnQueue:
         """Take a turn that has not started out of its lane, for an erasure."""
         if turn.task is None:
             turn.cancelled = True
+            turn.reason = "erased"
             self.remove(turn)
 
     async def withdraw(self, owner: str, task_id: str) -> None:
@@ -292,6 +296,7 @@ class ChatTurnQueue:
             if turn.owner == owner and turn.id == task_id and turn.task is None:
                 # Mark intent before waiting for the admission lock held during preparation.
                 turn.cancelled = True
+                turn.reason = "withdrawn"
                 async with conversation_admission(
                     turn.worldline, self.view.session_id, turn.conversation_id
                 ):
@@ -410,6 +415,8 @@ class ChatTurnQueue:
                         ) == (worldline, turn.conversation_id):
                             failure = TURN_NOT_FOUND if isinstance(exc, ConversationNotFound) else TURN_FAILED
                             turn.outbox.put_nowait((None, failure))
+                        if not turn.cancelled:
+                            turn.reason = "failed"
                         self.remove(turn)
                         continue
                     if turn.cancelled or turn.owner != self.owner or turn not in lane:

@@ -71,6 +71,8 @@ export interface UseAmadeusWSParams {
   onTurnCompleted?: (reconcileHistory?: boolean) => void;
   onTurnHistorySaved?: (conversationId: string) => void;
   onBackgroundHistorySaved?: (conversationId: string) => void;
+  /** An accepted send that could not start: its original text, for the conversation it was sent to. */
+  onUnsent?: (unsent: { worldline: string; conversationId: string; content: string }) => void;
   /** Decorative cue after this client actually writes chat.send, never on history/ACK. */
   onLocalSend?: (messageId: string) => void;
   /** Backend-normalized config after config_update (e.g. reasoning_effort aliases). */
