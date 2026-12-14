@@ -24,6 +24,8 @@ from app.services.turn_tool_orchestrator import (
     request_envelope_tokens,
     web_evidence_message,
 )
+from foreground_gates import create_selected
+from app.services.turn_pipeline.session_state import SessionState
 
 BUDGET = 32000
 CURRENT = "今の質問をそのまま残して。"
@@ -53,15 +55,14 @@ def suppress_auto_title(monkeypatch) -> None:
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", fake_schedule)
 
 
-async def new_session() -> chat_ws.SessionState:
-    from app.services.conversations import conversation_service
+async def new_session() -> SessionState:
 
-    session = chat_ws.SessionState(f"budget-turn-{uuid4()}")
+    session = SessionState(f"budget-turn-{uuid4()}")
     session.worldline = "steins_gate"
     session.identity_mode = "self"
     session.enable_tts = False
     session.api_key = "test-provider-credential"
-    selected = await conversation_service.create_and_select(
+    selected = await create_selected(
         session.session_id,
         "steins_gate",
         provider_id="deepseek",

@@ -349,3 +349,49 @@ def env(app_client, monkeypatch):
     env = Env(app_client, f"gate-{uuid4()}", provider, tts, monkeypatch)
     yield env
     env.release_all()
+
+
+async def select_conversation(session_id: str, worldline: str, conversation_id: str) -> dict:
+    """Test setup: store a durable selection before any chat connection exists."""
+    from datetime import datetime, timezone
+
+    from app.db import get_db, normalize_worldline
+    from app.services.conversations import conversation_service
+
+    wl = normalize_worldline(worldline)
+    record = await conversation_service.require_owned(conversation_id, session_id, wl)
+    db = await get_db("steins_gate", "control")
+    try:
+        await db.execute(
+            """INSERT INTO session_conversation_selections(session_id,worldline,conversation_id,updated_at_utc)
+               VALUES(?,?,?,?) ON CONFLICT(session_id,worldline) DO UPDATE SET
+                   conversation_id=excluded.conversation_id, updated_at_utc=excluded.updated_at_utc""",
+            (session_id, wl, conversation_id, datetime.now(timezone.utc).isoformat()),
+        )
+        await db.commit()
+    finally:
+        await db.close()
+    return record
+
+
+async def create_selected(session_id: str, worldline: str, **fields) -> dict:
+    """Test setup: create a conversation and store it as the selection."""
+    from app.services.conversations import conversation_service
+
+    created = await conversation_service.create(session_id, worldline, **fields)
+    return await select_conversation(session_id, worldline, str(created["id"]))
+
+
+async def load_selected(state, worldline: str = SG) -> None:
+    """Test setup: fill a turn state from the selected conversation, as a queued turn's snapshot does."""
+    from app.db import normalize_identity_mode
+    from app.services.conversation_slots import load_turn_state
+    from app.services.conversations import conversation_service
+
+    selected = await conversation_service.get_selected(state.session_id, worldline)
+    state.worldline = worldline
+    state.conversation_id = str(selected["id"])
+    state.conversation_mode = "history"
+    state.identity_mode = normalize_identity_mode(selected.get("identity_mode"))
+    await load_turn_state(state, worldline, state.conversation_id)
+

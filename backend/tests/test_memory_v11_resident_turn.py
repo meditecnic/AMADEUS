@@ -50,6 +50,7 @@ from tests.test_memory_v11_resident_profile import (
     seed_fact,
     seed_forty,
 )
+from foreground_gates import create_selected
 
 PROVIDER = SimpleNamespace(provider_id="deepseek", model_id="m")
 
@@ -296,8 +297,7 @@ def _patch_turn_side_effects(monkeypatch, translate_targets) -> None:
 
 
 async def _processor_session(owner: str, *, provider_id: str, model: str):
-    from app.routers.chat_ws import SessionState
-    from app.services.conversations import conversation_service
+    from app.services.turn_pipeline.session_state import SessionState
 
     session = SessionState(owner)
     session.worldline = "steins_gate"
@@ -306,7 +306,7 @@ async def _processor_session(owner: str, *, provider_id: str, model: str):
     session.api_key = "offline"
     session.provider_id = provider_id
     session.model = model
-    selected = await conversation_service.create_and_select(
+    selected = await create_selected(
         owner, "steins_gate", provider_id="deepseek", model_id="deepseek-v4-flash", identity_mode="self"
     )
     session.conversation_id = str(selected["id"])

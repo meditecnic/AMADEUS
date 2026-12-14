@@ -443,7 +443,6 @@ def test_config_update_accepts_catalog_model_and_rejects_unknown(
     app_client,
     monkeypatch,
 ):
-    from app.routers import chat_ws
 
     store = InMemoryCredentialStore()
     store.set("deepseek", "test-deepseek-secret")
@@ -476,11 +475,9 @@ def test_config_update_accepts_catalog_model_and_rejects_unknown(
                 "model": "deepseek-not-in-catalog",
             }
         )
-        # Drain any frames; model rejection is silent (keep prior model).
-        websocket.send_json({"type": "auth"})
-        assert websocket.receive_json()["type"] == "error"
-
-    assert chat_ws.sessions[session_id].model == "deepseek-v4-pro"
+        # Model rejection is silent: the draft keeps the last catalog model.
+        websocket.send_json({"type": "session.set_runtime", "request_id": "q", "read_only": True})
+        assert websocket.receive_json()["model"] == "deepseek-v4-pro"
 
 
 def test_websocket_blocks_model_that_disappeared_before_any_provider_call(

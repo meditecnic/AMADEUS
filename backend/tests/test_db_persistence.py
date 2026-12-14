@@ -8,7 +8,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.db import init_db, get_db
 from app.models import save_message, get_recent_messages, save_memory_summary, get_latest_summary
-from app.routers.chat_ws import SessionState
+from app.services.turn_pipeline.session_state import SessionState
 import app.main as main_mod
 
 @pytest.mark.asyncio
@@ -39,7 +39,7 @@ async def test_database_persistence_roundtrip(tmp_path, monkeypatch):
     assert summary == "The user greeted Kurisu."
 
 @pytest.mark.asyncio
-async def test_session_state_load_from_db(tmp_path, monkeypatch):
+async def test_turn_state_loads_the_selected_conversation(tmp_path, monkeypatch):
     db_file = tmp_path / "test_amadeus_restore.db"
     monkeypatch.setenv("AMADEUS_DB_PATH", str(db_file))
     
@@ -49,9 +49,13 @@ async def test_session_state_load_from_db(tmp_path, monkeypatch):
     await save_message(sid, "assistant", "Ok")
     await save_memory_summary(sid, "Past memory summary")
     
-    # Instantiate a clean session state simulating application startup
+    # A turn state built on application startup for the selected conversation
+    from app.services.conversation_slots import load_turn_state
+    from app.services.conversations import conversation_service
+
+    selected = await conversation_service.get_selected(sid, "steins_gate")
     session = SessionState(sid)
-    await session.load_from_db()
+    await load_turn_state(session, "steins_gate", str(selected["id"]))
     
     assert len(session.history) == 2
     assert session.history[0]["content"] == "Past Message"

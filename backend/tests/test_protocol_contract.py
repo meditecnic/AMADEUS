@@ -610,19 +610,20 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
         # Stage 2 chat.send fields: a line scoped to another conversation, or carrying
         # attachments / a voice preview before those open, is refused without a turn.
         for extra, code in (
-            ({"conversation_id": "another-conversation"}, "conversation_mismatch"),
-            ({"conversation_id": conv_id, "attachment_ids": ["a1"]}, "not_open"),
-            ({"voice_preview_id": "p1"}, "not_open"),
+            ({"conversation_id": "another-conversation"}, "send_conversation_not_found"),
+            ({"conversation_id": conv_id, "attachment_ids": ["a1"]}, "send_not_open"),
+            ({"voice_preview_id": "p1"}, "send_not_open"),
         ):
             _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "看看这个", **extra})
             refused = _ws_recv(ws, "/ws/chat")
             assert refused["type"] == "error"
             assert refused["code"] == code
+            assert refused["code"] in load_contract()["definitions"]["chat_send_rejection_code"]["enum"]
             assert refused["recoverable"] is True
 
         # A picture with no words is a valid send; it is refused only because attachments are not open yet.
         _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "", "attachment_ids": ["a1"]})
-        assert _ws_recv(ws, "/ws/chat")["code"] == "not_open"
+        assert _ws_recv(ws, "/ws/chat")["code"] == "send_not_open"
         with pytest.raises(ContractViolationError):
             _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": ""})
         with pytest.raises(ContractViolationError):

@@ -10,7 +10,7 @@ from app.services.provider_runtime import deepseek_service
 from app.services.search import search_service
 from app.db import init_db, reset_initialization_cache
 from app.routers import chat_ws
-from app.routers.chat_ws import SessionState
+from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.language_gate import build_tool_result_context
 from app.services.turn_pipeline.routing import execute_tool_call
 from app.services.turn_pipeline import processor

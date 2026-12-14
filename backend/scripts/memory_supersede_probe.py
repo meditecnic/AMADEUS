@@ -245,7 +245,7 @@ async def product_execution(plan, entry, directory):
     # candidate selector, default completion, extraction and reconciliation run intact.
     with patch.object(provider_registry, 'snapshot', return_value=provider), patch.object(credential_store, 'get', return_value=key):
         for round_no, user_text in enumerate(case['utterances'], 1):
-            selected = await conversation_service.create_and_select(SCOPE['session_id'], SCOPE['worldline'],
+            selected = await conversation_service.create(SCOPE['session_id'], SCOPE['worldline'],
                 provider_id='deepseek', model_id=plan['model'], identity_mode=SCOPE['identity_mode'])
             conversation_id = str(selected['id'])
             messages = []

@@ -17,9 +17,8 @@ import pytest
 
 from app import config, models
 from app.db import init_db, reset_initialization_cache
-from app.routers.chat_ws import SessionState
+from app.services.turn_pipeline.session_state import SessionState
 from app.services.conversation_slots import ContentCache, refresh_cache, registry
-from app.services.conversations import conversation_service
 from app.services.provider_registry import (
     ProviderCapabilities,
     ProviderSnapshot,
@@ -29,6 +28,7 @@ from app.services.turn_pipeline.history_compression import (
     compress_and_update_history,
     schedule_history_compression,
 )
+from foreground_gates import create_selected
 
 SG = "steins_gate"
 GOOD_SUMMARY = "比較中、候補Bの確認待ち"
@@ -56,7 +56,7 @@ def _history(pairs: int) -> list[dict]:
 
 async def _new_conversation(prefix: str) -> tuple[str, str]:
     owner = f"{prefix}-{uuid4()}"
-    selected = await conversation_service.create_and_select(
+    selected = await create_selected(
         owner, SG, provider_id="deepseek", model_id="deepseek-v4-flash", identity_mode="self",
     )
     return owner, str(selected["id"])

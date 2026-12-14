@@ -4,7 +4,8 @@ from uuid import uuid4
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
-from app.services.session_manager import SessionCoordinator, session_coordinator
+from app.services import foreground
+from app.services.session_manager import SessionCoordinator
 
 
 @pytest.mark.parametrize("kind", ["chat", "voice"])
@@ -17,7 +18,7 @@ async def test_same_worldline_replaces_connection_without_closing_itself(kind):
     await coordinator.acquire_lease("same", "steins_gate", new, kind=kind)
     old.close.assert_awaited_once_with(code=4409, reason="session connection replaced")
     # Releasing the already-replaced socket must leave `new` holding the lease.
-    await coordinator.release_lease("same", "steins_gate", old, kind=kind)
+    coordinator.release_lease("same", old, kind=kind)
     await coordinator.acquire_lease("same", "steins_gate", new, kind=kind)
     new.close.assert_not_awaited()
     await coordinator.acquire_lease("same", "steins_gate", third, kind=kind)
@@ -92,22 +93,26 @@ def test_worldline_switch_runtime_failure_is_correlated_and_keeps_old_lease(
             "enable_tts": False,
         })
         assert websocket.receive_json()["type"] == "session.ready"
-        monkeypatch.setattr(
-            type(session_coordinator),
-            "switch",
-            staticmethod(AsyncMock(side_effect=RuntimeError("private switch details"))),
-        )
-        websocket.send_json({
-            "type": "worldline.switch",
-            "request_id": "worldline-runtime-failure",
-            "target_worldline": "beta",
-            "conversation_mode": "draft",
-        })
-        error = websocket.receive_json()
-        assert error["type"] == "worldline.switch_error"
-        assert error["request_id"] == "worldline-runtime-failure"
-        assert error["code"] == "worldline_switch_failed"
-        assert "private switch details" not in error["message"]
+        real_get_db = foreground.get_db
+
+        async def failing_get_db(worldline="steins_gate", kind="history"):
+            if kind == "control":
+                raise RuntimeError("private switch details")
+            return await real_get_db(worldline, kind)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(foreground, "get_db", failing_get_db)
+            websocket.send_json({
+                "type": "worldline.switch",
+                "request_id": "worldline-runtime-failure",
+                "target_worldline": "beta",
+                "conversation_mode": "draft",
+            })
+            error = websocket.receive_json()
+            assert error["type"] == "worldline.switch_error"
+            assert error["request_id"] == "worldline-runtime-failure"
+            assert error["code"] == "worldline_switch_failed"
+            assert "private switch details" not in error["message"]
 
         # Black-box lease check: a replacement socket on steins_gate kicks this socket with 4409.
         with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as replacement:
@@ -130,9 +135,7 @@ def test_unauthenticated_worldline_switch_is_correlated_without_switching(
 ):
     for auth_rejected in (False, True):
         session_id = f"unauth-switch-{auth_rejected}-{uuid4()}"
-        switch = AsyncMock()
-        with monkeypatch.context() as mp:
-            mp.setattr(type(session_coordinator), "switch", staticmethod(switch))
+        with monkeypatch.context():
             with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as websocket:
                 if auth_rejected:
                     isolated_provider_credentials.delete("deepseek")
@@ -153,4 +156,5 @@ def test_unauthenticated_worldline_switch_is_correlated_without_switching(
                 assert error["type"] == "worldline.switch_error"
                 assert error["request_id"] == "switch-before-auth"
                 assert error["code"] == "unauthenticated"
-                switch.assert_not_awaited()
+        current = app_client.get("/api/worldline/current", params={"session_id": session_id}).json()
+        assert current["worldline"] != "beta"

@@ -105,27 +105,42 @@ def test_websocket_auth_reads_store_ignores_key_frame_and_allows_local_custom(
     isolated_provider_credentials,
     monkeypatch,
 ):
-    from app.routers.chat_ws import sessions
-
     store = InMemoryCredentialStore()
     store.set("deepseek", "stored-provider-secret")
     patch_pipeline(monkeypatch, "credential_store", store)
+    used_keys = []
+
+    class KeyProbe:
+        async def get_chat_stream(self, active_history, model=None, api_key=None, **kwargs):
+            used_keys.append(api_key)
+            yield {"content": "[EMO:neutral] はい。", "tool_calls": None}
+
+        async def translate_to_zh(self, text, api_key=None, **kwargs):
+            return "是"
+
+    patch_pipeline(monkeypatch, "deepseek_service", KeyProbe())
+
+    def turn_key(websocket) -> str:
+        websocket.send_json({"type": "chat.send", "content": "鍵の確認"})
+        while websocket.receive_json()["type"] != "turn.completed":
+            pass
+        return used_keys[-1]
 
     with app_client.websocket_connect("/ws/chat?session_id=credential-auth") as websocket:
-        websocket.send_json({"type": "auth", "protocol_version": 2})
-        websocket.send_json({"type": "auth"})
-        assert websocket.receive_json()["type"] == "session.ready"
-        response = websocket.receive_json()
-    assert response["type"] == "error"
-    assert sessions["credential-auth"].api_key == "stored-provider-secret"
-
-    with app_client.websocket_connect("/ws/chat?session_id=credential-frame-is-ignored") as websocket:
-        websocket.send_json({"type": "auth", "api_key": "untrusted-frame-secret"})
+        websocket.send_json({"type": "auth", "protocol_version": 2, "enable_tts": False})
         websocket.send_json({"type": "auth"})
         assert websocket.receive_json()["type"] == "session.ready"
         assert websocket.receive_json()["type"] == "error"
+        assert turn_key(websocket) == "stored-provider-secret"
+
+    with app_client.websocket_connect("/ws/chat?session_id=credential-frame-is-ignored") as websocket:
+        websocket.send_json({"type": "auth", "protocol_version": 2, "enable_tts": False,
+                             "api_key": "untrusted-frame-secret"})
+        websocket.send_json({"type": "auth"})
+        assert websocket.receive_json()["type"] == "session.ready"
+        assert websocket.receive_json()["type"] == "error"
+        assert turn_key(websocket) == "stored-provider-secret"
     assert store.get("deepseek") == "stored-provider-secret"
-    assert sessions["credential-frame-is-ignored"].api_key == "stored-provider-secret"
 
     session_id = "custom-no-credential"
     isolated_provider_credentials.delete("custom")

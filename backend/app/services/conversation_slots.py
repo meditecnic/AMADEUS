@@ -34,6 +34,7 @@ class ContentCache:
     compressing: bool = False
     compression_failures: int = 0
     compression_skip_turns: int = 0
+    compression_credential: str | None = None
     tail_id: int = 0
     no_emo_tags: int = 0
     fallback_emotion: str | None = None
@@ -206,13 +207,6 @@ class SlotRegistry:
             elif stale is not None:
                 self._cached[key] = None
                 break
-
-    def reset_backoff(self, session_id: str) -> None:
-        """A changed provider credential gets a fresh compression attempt everywhere."""
-        for (_worldline, slot_session, _conversation), slot in self._slots.items():
-            if slot_session == session_id and slot.cache is not None:
-                slot.cache.compression_failures = 0
-                slot.cache.compression_skip_turns = 0
 
     def sealed_keys(self) -> list[tuple[str, str, str]]:
         return [key for key, slot in self._slots.items() if slot.sealed]

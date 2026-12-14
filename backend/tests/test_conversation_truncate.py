@@ -1,7 +1,7 @@
 """Integration contracts for conversation rollback."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager, closing
+from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 from io import BytesIO
@@ -445,7 +445,8 @@ def test_recovery_replays_only_history(isolated_client):
 
 
 def test_truncate_conflicts_and_scope(isolated_client):
-    from app.routers.chat_ws import SessionState, sessions
+    from app.routers.chat_ws import sessions
+    from app.services.turn_pipeline.session_state import SessionState
     from app.services.conversations import conversation_service
 
     client, owner = isolated_client, "truncate-conflict"
@@ -630,7 +631,7 @@ def test_truncate_succeeds_when_retitle_raises(isolated_client, monkeypatch):
     assert [row["id"] for row in rows] == [kept]
 
 
-def test_websocket_waits_for_truncate_and_uses_reloaded_prompt(
+def test_websocket_send_waits_for_truncate_and_uses_the_reloaded_prompt(
     isolated_client, isolated_provider_credentials, monkeypatch,
 ):
     from app.routers import chat_ws, conversations
@@ -659,9 +660,8 @@ def test_websocket_waits_for_truncate_and_uses_reloaded_prompt(
                 yield part
 
     patch_pipeline(monkeypatch, "deepseek_service", Provider(["[EMO:sad] そうね。", "[EMO:sad] そうね。"]))
-    paused, release, attempted, admitted = Event(), Event(), Event(), Event()
+    paused, release = Event(), Event()
     original_request_erasure = conversations.request_erasure
-    admission = chat_ws.session_admission
 
     async def pause(*args, **kwargs):
         if kwargs.get("cutoff") is not None:
@@ -669,22 +669,14 @@ def test_websocket_waits_for_truncate_and_uses_reloaded_prompt(
             assert await asyncio.to_thread(release.wait, 10)
         return await original_request_erasure(*args, **kwargs)
 
-    @asynccontextmanager
-    async def observe(session):
-        if session.session_id == owner:
-            attempted.set()
-        async with admission(session):
-            if session.session_id == owner:
-                admitted.set()
-            yield
-
     monkeypatch.setattr(conversations, "request_erasure", pause)
-    monkeypatch.setattr(chat_ws, "session_admission", observe)
 
     def auth(socket, conversation):
         socket.send_json({"type": "auth", "protocol_version": 2, "client": "desktop",
                           "conversation_mode": "history", "conversation_id": conversation})
-        assert socket.receive_json()["type"] == "session.ready"
+        ready = socket.receive_json()
+        assert ready["type"] == "session.ready"
+        return ready
 
     def completed(socket):
         for _ in range(24):
@@ -704,23 +696,23 @@ def test_websocket_waits_for_truncate_and_uses_reloaded_prompt(
             try:
                 assert paused.wait(5)
                 ws.send_json({"type": "chat.send", "content": "next user message"})
-                assert attempted.wait(5)
                 other_ws.send_json({"type": "chat.send", "content": "parallel user message"})
                 completed(other_ws)
-                assert not admitted.is_set()
             finally:
                 release.set()
             assert pending.result(timeout=10).status_code == 200
             completed(ws)
-            assert chat_ws.sessions[owner].last_assistant_emotion == "sad"
-            assert chat_ws.sessions[owner].content_epoch == 1
+        with client.websocket_connect(f"/ws/chat?session_id={owner}") as ws:
+            assert auth(ws, cid)["emotion"] == "sad"
         prompt, = [text for text in captured if "next user message" in text]
         assert "かなしいわ。" in prompt
         assert "実験成功よ！" not in prompt and "cut old summary" not in prompt and "lighthouse" not in prompt
         rows = asyncio.run(models.get_session_messages(owner, conversation_id=cid))
         assert "next user message" in [row["content"] for row in rows]
         clean = client.post(f"/api/conversations/{cid}/forget", params={"session_id": owner}, json={})
-        assert clean.status_code == 200 and chat_ws.sessions[owner].last_assistant_emotion == "neutral"
+        assert clean.status_code == 200
+        with client.websocket_connect(f"/ws/chat?session_id={owner}") as ws:
+            assert auth(ws, cid)["emotion"] == "neutral"
     finally:
         chat_ws.sessions.pop(owner, None)
         chat_ws.sessions.pop(other_owner, None)

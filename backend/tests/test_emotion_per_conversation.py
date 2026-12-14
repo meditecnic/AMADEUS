@@ -74,32 +74,26 @@ def test_switch_reconnect_and_draft_restore_conversation_emotion(app_client, iso
         ready = ws.receive_json()
         assert ready["type"] == "session.ready"
         assert ready["emotion"] == "sad"
-        assert sessions[sid].last_assistant_emotion == "sad"
 
         ws.send_json({"type": "conversation.switch", "request_id": "r1", "conversation_id": conv_b})
         sw_b = ws.receive_json()
         assert sw_b["type"] == "conversation.switched"
         assert sw_b["emotion"] == "happy"
-        assert sessions[sid].last_assistant_emotion == "happy"
 
         ws.send_json({"type": "conversation.switch", "request_id": "r2", "conversation_id": conv_a})
         sw_a = ws.receive_json()
         assert sw_a["emotion"] == "sad"
-        assert sessions[sid].last_assistant_emotion == "sad"
 
         ws.send_json({"type": "conversation.switch", "request_id": "r3", "conversation_id": conv_empty})
         assert ws.receive_json()["emotion"] == "neutral"
-        assert sessions[sid].last_assistant_emotion == "neutral"
 
         ws.send_json({"type": "conversation.switch", "request_id": "r4", "conversation_id": conv_unknown})
         assert ws.receive_json()["emotion"] == "neutral"
-        assert sessions[sid].last_assistant_emotion == "neutral"
 
         ws.send_json({"type": "worldline.switch", "request_id": "w1", "target_worldline": "beta", "conversation_mode": "draft"})
         wl_ack = ws.receive_json()
         assert wl_ack["type"] == "worldline.switched"
         assert wl_ack["emotion"] == "neutral"
-        assert sessions[sid].last_assistant_emotion == "neutral"
 
     # Reconnect in draft mode stays neutral, reconnect into conv_b restores happy even on fresh SessionState.
     sessions.pop(sid, None)
@@ -117,7 +111,6 @@ def test_switch_reconnect_and_draft_restore_conversation_emotion(app_client, iso
             "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": conv_b,
         })
         assert ws.receive_json()["emotion"] == "happy"
-        assert sessions[sid].last_assistant_emotion == "happy"
 
 
 def test_missing_emo_tag_never_leaks_across_conversations_and_resets_counter(

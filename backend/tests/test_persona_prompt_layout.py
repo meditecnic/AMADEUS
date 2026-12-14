@@ -39,6 +39,8 @@ from app.services.provider_adapters import (
 from app.services.provider_runtime import deepseek_service
 from app.services.soul_engine import soul_engine
 from app.services.turn_tool_orchestrator import prepare_second_round_payload
+from foreground_gates import create_selected
+from app.services.turn_pipeline.session_state import SessionState
 
 HISTORY = [
     {"role": "user", "content": "履歴U1：昨日の実験ノートを読んだ"},
@@ -116,8 +118,8 @@ def _sent(payload: dict) -> list[tuple[str, str]]:
     ]
 
 
-def _session(identity_mode: str = "self", self_name: str = "ミナ") -> chat_ws.SessionState:
-    session = chat_ws.SessionState(f"layout-{uuid4().hex}")
+def _session(identity_mode: str = "self", self_name: str = "ミナ") -> SessionState:
+    session = SessionState(f"layout-{uuid4().hex}")
     session.identity_mode = identity_mode
     session.self_name = self_name
     session.api_key = "test-only-key"
@@ -205,7 +207,7 @@ async def test_second_round_with_tool_evidence_sends_history_once(isolated_store
 @pytest.mark.asyncio
 async def test_tail_reminder_is_never_stored(isolated_store, monkeypatch):
     owner = uuid4().hex
-    conversation = await conversation_service.create_and_select(owner, "steins_gate", identity_mode="self")
+    conversation = await create_selected(owner, "steins_gate", identity_mode="self")
     session = _session()
     session.session_id = owner
     session.conversation_id = str(conversation["id"])
@@ -553,25 +555,21 @@ async def test_221_text_chat_skips_restore_emotion_while_voice_preserves_it(
     isolated_store, monkeypatch
 ):
     owner = f"emo-gate-{uuid4().hex}"
-    await conversation_service.create_and_select(owner, "steins_gate", identity_mode="okabe")
+    await create_selected(owner, "steins_gate", identity_mode="okabe")
     baseline = soul_engine.profile("steins_gate").baselines.model_copy(deep=True)
     mock_restore = AsyncMock(return_value=baseline)
     monkeypatch.setattr(type(soul_engine), "restore_emotion", mock_restore)
 
     for client_type in ("mobile", "desktop"):
-        text_session = chat_ws.SessionState(owner)
+        text_session = SessionState(owner)
         text_session.worldline = "steins_gate"
         text_session.client_type = client_type
-        await text_session.load_from_db()
-        await text_session.enter_draft()
         prompt = await compile_for_session(text_session, "こんにちは")
         assert "【わたしについて】" in prompt
         assert mock_restore.await_count == 0
 
-    voice_session = chat_ws.SessionState(owner)
+    voice_session = SessionState(owner)
     voice_session.worldline = "steins_gate"
     voice_session.client_type = "voice"
-    await voice_session.load_from_db()
-    await voice_session.enter_draft()
     await compile_for_session(voice_session, "こんにちは")
-    assert mock_restore.await_count == 3
+    assert mock_restore.await_count == 1

@@ -15,6 +15,7 @@ from app.services.conversations import conversation_service
 from app.services.memory import EmbeddingAdapter, memory_service
 from app.services.memory_v11 import events, jobs, repository
 from app.services.prompt_compiler import CompiledPrompt
+from app.services.turn_pipeline.session_state import SessionState
 
 
 class _OfflineEmbedder(EmbeddingAdapter):
@@ -142,7 +143,7 @@ def test_ws_memory_recorded_delivered_to_v2_only_and_scoped_to_active_conversati
 
 @pytest.mark.asyncio
 async def test_writer_rechecks_current_conversation():
-    session = chat_ws.SessionState("writer192")
+    session = SessionState("writer192")
     session.protocol_version = 2
     session.conversation_id = "now"
     queue: asyncio.Queue = asyncio.Queue()

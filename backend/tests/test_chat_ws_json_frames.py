@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 
 from pipeline_patch import patch_pipeline
-from app.routers import chat_ws
+from app.services.turn_pipeline.session_state import SessionState
 
 
 class _GatedDeepSeek:
@@ -172,7 +172,8 @@ def test_frame_validation_draft_provider_and_config_guards(
         err = ws.receive_json()
         assert err["type"] == "conversation.switch_error"
         assert err["request_id"] == "invalid-1"
-        ws.send_json({"type": "chat.send", "content": "still on current"})
+        # A failed switch suspends implicit sends; the client names the conversation it kept.
+        ws.send_json({"type": "chat.send", "content": "still on current", "conversation_id": current["id"]})
         frames = _drain_v2(ws)
         started = next(f for f in frames if f["type"] == "turn.started")
         assert started["conversation_id"] == current["id"]
@@ -195,7 +196,7 @@ def test_frame_validation_draft_provider_and_config_guards(
 
 
 def test_session_state_history_snapshot_is_defensive_copy():
-    state = chat_ws.SessionState("snapshot-iso")
+    state = SessionState("snapshot-iso")
     state.append_message({"role": "user", "content": "hello", "id": 1})
     snapshot = state.history
     snapshot.append({"role": "user", "content": "malicious"})

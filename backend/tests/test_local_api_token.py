@@ -194,7 +194,7 @@ def test_ws_requires_token_before_session_or_database(token_client, local_token,
         session = MagicMock(side_effect=AssertionError('unauthorized session'))
         db = AsyncMock(side_effect=AssertionError('unauthorized database read'))
         lease = AsyncMock(side_effect=AssertionError('unauthorized lease'))
-        mp.setattr('app.routers.chat_ws.SessionState', session)
+        mp.setattr('app.routers.chat_ws.ChatSession', session)
         mp.setattr('app.db.get_db', db)
         mp.setattr('app.models.get_db', db)
         mp.setattr('app.services.session_manager.SessionCoordinator.acquire_lease', staticmethod(lease))

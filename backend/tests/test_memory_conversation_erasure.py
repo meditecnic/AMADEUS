@@ -223,26 +223,24 @@ def test_erasure_resumes_after_history_failure_without_resurrecting_memory(isola
     assert client.get(f'/api/memory/facts/{new_fact}/details', params=_facts_scope(owner)).status_code == 200
 
 
-def test_rest_forget_invalidates_matching_live_conversation(isolated_client):
-    from app.routers.chat_ws import SessionState, sessions
+def test_rest_forget_invalidates_the_cached_conversation(isolated_client):
+    from app import models
+    from app.services.conversation_slots import load_turn_state
+    from app.services.turn_pipeline.session_state import SessionState
     client, owner = isolated_client, 'live-forget-owner'
     conversation, _, _, _ = _source(client, owner, 'old live context')
-    session = SessionState(owner)
-    session.conversation_id = conversation
-    session.history = [{'role':'user','content':'old live context'}]
-    session.memory_summary = 'old cached summary'
-    sessions[owner] = session
-    try:
-        response = client.post(f'/api/conversations/{conversation}/forget',
-            params={'session_id':owner,'worldline':'steins_gate'},json={'forget_long_term':False})
-        assert response.status_code == 200
-        assert session.history == []
-        assert session.memory_summary == ''
-        assert session.history_epoch == 1
-        assert session.revision == 1
-        assert session.erasure_pending is False
-    finally:
-        sessions.pop(owner, None)
+    asyncio.run(models.save_memory_summary(owner, 'old cached summary', conversation_id=conversation))
+    warm = SessionState(owner)
+    asyncio.run(load_turn_state(warm, 'steins_gate', conversation))
+    assert [row['content'] for row in warm.history] == ['old live context']
+    response = client.post(f'/api/conversations/{conversation}/forget',
+        params={'session_id':owner,'worldline':'steins_gate'},json={'forget_long_term':False})
+    assert response.status_code == 200
+    fresh = SessionState(owner)
+    asyncio.run(load_turn_state(fresh, 'steins_gate', conversation))
+    assert fresh.history == []
+    assert fresh.memory_summary == ''
+    assert fresh.erasure_pending is False
 
 
 def test_later_explicit_forget_can_erase_memory_retained_by_history_only_clear(isolated_client):

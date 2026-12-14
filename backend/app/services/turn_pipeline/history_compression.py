@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from typing import TYPE_CHECKING
 
 from app import config, models
@@ -195,6 +196,11 @@ async def schedule_history_compression(
         return
     if len(cache.history) <= 2 * config.HISTORY_COMPRESS_THRESHOLD:
         return
+    credential = hashlib.sha256(f"{provider.provider_id}\0{turn_state.api_key or ''}".encode()).hexdigest()
+    if cache.compression_credential != credential:
+        # A changed provider or key earns a fresh attempt.
+        cache.compression_credential = credential
+        cache.compression_failures = cache.compression_skip_turns = 0
     if cache.compression_skip_turns > 0:
         cache.compression_skip_turns -= 1
         _cap_history_during_compression_backoff(cache, slot.key[1])

@@ -23,10 +23,12 @@ from app import config
 from app.routers import chat_ws
 from app.services.conversation_slots import registry
 from app.services.turn_pipeline import history_compression
-from app.routers.chat_ws import SessionState, sessions, websocket_chat_endpoint
+from app.routers.chat_ws import sessions, websocket_chat_endpoint
+from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.processor import processor_loop
 from app.services.deepseek import build_stream_messages
 from app.services.provider_runtime import deepseek_service
+from foreground_gates import create_selected
 
 SG = "steins_gate"
 REPLY_JA = "そうですね、それは良いですね。"
@@ -93,14 +95,13 @@ def _suppress_auto_title(monkeypatch) -> None:
 
 
 async def _new_session() -> SessionState:
-    from app.services.conversations import conversation_service
 
     session = SessionState(f"bg-turn-{uuid4()}")
     session.worldline = SG
     session.identity_mode = "self"
     session.enable_tts = False
     session.api_key = "test-provider-credential"
-    selected = await conversation_service.create_and_select(
+    selected = await create_selected(
         session.session_id,
         SG,
         provider_id="deepseek",

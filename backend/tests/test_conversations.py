@@ -8,19 +8,19 @@ from datetime import datetime, timezone
 import pytest
 from unittest.mock import AsyncMock
 
-from pipeline_patch import patch_pipeline
 from app import models
 from app import db as db_module
 from app.db import init_db, reset_initialization_cache
-from app.routers.chat_ws import SessionState
+from app.services.conversation_slots import load_turn_state
+from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.translation import repair_turn_translation
 from app.services.conversations import ConversationNotFound, conversation_service
-from app.services.credentials import InMemoryCredentialStore
 from app.services.provider_registry import (
     ProviderCapabilities,
     ProviderSnapshot,
     ProviderTask,
 )
+from foreground_gates import create_selected, select_conversation
 
 
 @pytest.fixture
@@ -47,7 +47,7 @@ async def test_phase2_p3_turn_resyncs_stale_identity_mode_from_conversation(isol
     self_conv = await conversation_service.create(
         "p3-user", "steins_gate", title="Self", identity_mode="self"
     )
-    await conversation_service.select("p3-user", "steins_gate", str(okabe_conv["id"]))
+    await select_conversation("p3-user", "steins_gate", str(okabe_conv["id"]))
 
     session = SessionState("p3-user")
     session.worldline = "steins_gate"
@@ -102,11 +102,14 @@ async def test_phase2_s3_session_identity_mode_feeds_compile(isolated_store):
     self_conv = await conversation_service.create(
         "s3-self", "steins_gate", title="Self", identity_mode="self"
     )
-    await conversation_service.select("s3-self", "steins_gate", str(self_conv["id"]))
+    await select_conversation("s3-self", "steins_gate", str(self_conv["id"]))
     session = SessionState("s3-self")
     session.worldline = "steins_gate"
     session.base_system_prompt = "SECURITY BOUNDARY"
-    await session.load_from_db()
+    selected = await conversation_service.get_selected("s3-self", "steins_gate")
+    session.conversation_id = str(selected["id"])
+    session.identity_mode = selected["identity_mode"]
+    await load_turn_state(session, "steins_gate", session.conversation_id)
     assert session.identity_mode == "self"
 
     emotion = soul_engine.profile("steins_gate").baselines
@@ -123,11 +126,14 @@ async def test_phase2_s3_session_identity_mode_feeds_compile(isolated_store):
     okabe_conv = await conversation_service.create(
         "s3-okabe", "steins_gate", title="Okabe", identity_mode="okabe"
     )
-    await conversation_service.select("s3-okabe", "steins_gate", str(okabe_conv["id"]))
+    await select_conversation("s3-okabe", "steins_gate", str(okabe_conv["id"]))
     okabe_session = SessionState("s3-okabe")
     okabe_session.worldline = "steins_gate"
     okabe_session.base_system_prompt = "SECURITY BOUNDARY"
-    await okabe_session.load_from_db()
+    selected = await conversation_service.get_selected("s3-okabe", "steins_gate")
+    okabe_session.conversation_id = str(selected["id"])
+    okabe_session.identity_mode = selected["identity_mode"]
+    await load_turn_state(okabe_session, "steins_gate", okabe_session.conversation_id)
     assert okabe_session.identity_mode == "okabe"
 
     with patch(
@@ -172,16 +178,29 @@ async def test_default_conversation_preserves_legacy_session_api(isolated_store)
 async def test_deleting_selected_conversation_selects_its_list_neighbor(isolated_store):
     session_id = "delete-selected-neighbor"
     default = await conversation_service.get_selected(session_id, "steins_gate")
-    selected = await conversation_service.create_and_select(session_id, "steins_gate")
+    selected = await create_selected(session_id, "steins_gate")
     pinned = await conversation_service.create(session_id, "steins_gate")
     await conversation_service.update(
         str(pinned["id"]), session_id, "steins_gate", {"is_pinned": True}
     )
 
+    neighbor = await conversation_service.neighbor(str(selected["id"]), session_id, "steins_gate")
     await conversation_service.delete(str(selected["id"]), session_id, "steins_gate")
+    assert await conversation_service.replace_selection(session_id, "steins_gate", str(selected["id"]), neighbor)
 
     current = await conversation_service.get_selected(session_id, "steins_gate")
     assert current["id"] == default["id"]
+
+
+@pytest.mark.asyncio
+async def test_selection_repair_never_overwrites_a_newer_selection(isolated_store):
+    session_id = "repair-compare-and-set"
+    stale = await create_selected(session_id, "steins_gate")
+    newer = await conversation_service.create(session_id, "steins_gate")
+    await select_conversation(session_id, "steins_gate", str(newer["id"]))
+
+    assert not await conversation_service.replace_selection(session_id, "steins_gate", str(stale["id"]), "")
+    assert (await conversation_service.get_selected(session_id, "steins_gate"))["id"] == newer["id"]
 
 
 @pytest.mark.asyncio
@@ -295,15 +314,15 @@ async def test_selected_conversation_is_scoped_per_worldline(isolated_store):
     sg = await conversation_service.create("okabe", "steins_gate", title="SG")
     beta = await conversation_service.create("okabe", "beta", title="Beta")
 
-    await conversation_service.select("okabe", "steins_gate", sg["id"])
-    await conversation_service.select("okabe", "beta", beta["id"])
+    await select_conversation("okabe", "steins_gate", sg["id"])
+    await select_conversation("okabe", "beta", beta["id"])
 
     assert (await conversation_service.get_selected("okabe", "steins_gate"))["id"] == sg["id"]
     assert (await conversation_service.get_selected("okabe", "beta"))["id"] == beta["id"]
 
 
 @pytest.mark.asyncio
-async def test_session_state_restores_only_the_selected_conversation(isolated_store):
+async def test_turn_state_restores_only_the_selected_conversation(isolated_store):
     selected = await conversation_service.create("okabe", "steins_gate", title="Selected")
     other = await conversation_service.create("okabe", "steins_gate", title="Other")
     await models.save_message(
@@ -312,38 +331,14 @@ async def test_session_state_restores_only_the_selected_conversation(isolated_st
     await models.save_message(
         "okabe", "user", "other history", conversation_id=other["id"]
     )
-    await conversation_service.select("okabe", "steins_gate", selected["id"])
+    await select_conversation("okabe", "steins_gate", selected["id"])
 
+    chosen = await conversation_service.get_selected("okabe", "steins_gate")
     session = SessionState("okabe")
-    await session.load_from_db()
+    await load_turn_state(session, "steins_gate", str(chosen["id"]))
 
-    assert session.conversation_id == selected["id"]
+    assert chosen["id"] == selected["id"]
     assert [row["content"] for row in session.history] == ["selected history"]
-
-
-@pytest.mark.asyncio
-async def test_session_restores_credential_for_selected_conversation_provider(
-    isolated_store,
-    monkeypatch,
-):
-    selected = await conversation_service.create(
-        "okabe",
-        "steins_gate",
-        title="GLM",
-        provider_id="glm",
-        model_id="glm-5.2",
-    )
-    await conversation_service.select("okabe", "steins_gate", selected["id"])
-    store = InMemoryCredentialStore()
-    store.set("glm", "glm-provider-secret")
-    patch_pipeline(monkeypatch, "credential_store", store)
-
-    session = SessionState("okabe")
-    await session.load_from_db()
-
-    assert session.provider_id == "glm"
-    assert session.model == "glm-5.2"
-    assert session.api_key == "glm-provider-secret"
 
 
 @pytest.mark.asyncio

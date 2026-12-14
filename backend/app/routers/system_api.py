@@ -7,7 +7,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.db import checkpoint_erased, normalize_identity_mode, normalize_worldline, validate_schema
 from app.services.memory import memory_service
-from app.services.session_manager import session_coordinator
 from app.services.soul_engine import soul_engine
 from app.services.diagnostics import diagnostic_runtime
 from app.services.credentials import credential_store
@@ -122,19 +121,38 @@ async def _credential_result(provider: str) -> dict:
 
 @router.post("/api/worldline/switch")
 async def switch_worldline(request: SwitchRequest):
-    from app.routers.chat_ws import SessionState, sessions, sessions_creation_lock
+    from app.routers.chat_ws import chat_session
+    from app.services.foreground_flows import runtime_locked, settle_change
+    from app.services.foreground_flows import switch_worldline as switch
+
     try:
         target = normalize_worldline(request.worldline)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    async with sessions_creation_lock:
-        session = sessions.setdefault(request.session_id, SessionState(request.session_id))
-    return await session_coordinator.switch(session, target)
+    session = chat_session(request.session_id)
+    try:
+        async with runtime_locked(session):
+            old, new, _runtime, _emotion = await switch(
+                session, target, "history", {}, connection_id=None, bind=False,
+            )
+    except Exception as exc:
+        # Broad on purpose: a failed switch changed nothing; answer it instead of a 500.
+        raise HTTPException(status_code=409, detail={"code": "worldline_switch_failed"}) from exc
+    await settle_change(session, old.generation, new.generation)
+    return {"session_id": request.session_id, "worldline": new.worldline, "revision": new.generation,
+            "cancelled_tasks": 0, "available": True}
 
 
 @router.get("/api/worldline/current")
 async def current_worldline(session_id: str = Query("default")):
-    worldline, revision = await session_coordinator.get_current(session_id)
+    from app.routers.chat_ws import sessions
+    from app.services.foreground import stored_foreground
+
+    session = sessions.get(session_id)
+    if session is not None and session.foreground.seeded:
+        worldline, revision = session.worldline, session.generation
+    else:
+        worldline, revision = await stored_foreground(session_id)
     return {"session_id": session_id, "worldline": worldline, "revision": revision}
 
 

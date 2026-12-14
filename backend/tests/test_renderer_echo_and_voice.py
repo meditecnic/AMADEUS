@@ -11,11 +11,12 @@ import pytest
 from pipeline_patch import patch_pipeline
 from app.domain.japanese_response_renderer import JAPANESE_RENDERER_SYSTEM_PROMPT
 from app.routers import chat_ws
-from app.routers.chat_ws import SessionState
+from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.generation import get_clean_text_stream
 from app.services.prompt_compiler import CompiledPrompt, PromptInputs
 from app.services.soul_engine import EmotionVector
 from app.services.tts_queue import TTSQueueManager, tts_speech_surface
+from foreground_gates import create_selected
 
 
 class _FakeProvider:
@@ -370,7 +371,6 @@ def test_320_quoted_chinese_preserves_baseline_source_matching_and_stage2_turns(
 async def test_320_self_initial_compile_to_renderer_uses_polite_register(tmp_path, monkeypatch):
     """[321] suggestion: real prompt compilation for self-initial flows into polite renderer."""
     from app.db import init_db, reset_initialization_cache
-    from app.services.conversations import conversation_service
     from app.services.prompt_compiler import compile_for_session
 
     monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
@@ -381,7 +381,7 @@ async def test_320_self_initial_compile_to_renderer_uses_polite_register(tmp_pat
     session = SessionState(f"self-init-{uuid4()}")
     session.api_key = "test-key"
     session.identity_mode = "self"
-    conv = await conversation_service.create_and_select(
+    conv = await create_selected(
         session.session_id,
         session.worldline,
         provider_id="deepseek",

@@ -162,7 +162,7 @@ async def _bind_turn_conversation(session: SessionState) -> None:
         if session.conversation_mode != "draft":
             selected = await conversation_service.get_selected(session.session_id, session.worldline)
         if selected is None:
-            selected = await conversation_service.create_and_select(
+            selected = await conversation_service.create(
                 session.session_id,
                 session.worldline,
                 provider_id=session.provider_id,

@@ -1,32 +1,47 @@
 ﻿import asyncio
 import logging
 from uuid import uuid4
-import starlette
 from anyio import CancelScope
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from starlette.websockets import WebSocketState
-from app.routers.providers import snapshot_with_model_discovery
-from app.services.provider_runtime import provider_registry
-from app.services.model_catalog import ModelUnavailableError, model_catalog
-from app.services.credentials import credential_store
-from app.services.conversation_admission import conversation_admission, session_admission
+from app.services.model_catalog import model_catalog
+from app.services.conversation_admission import conversation_admission
 from app.services.conversation_slots import registry, reset_window
+from app.services.conversations import ConversationNotFound, conversation_service
+from app.services.foreground import CommitFailed
+from app.services.foreground_flows import (
+    ClaimRefused,
+    MaterializeFailed,
+    commit_claim,
+    create_draft_conversation,
+    materialize,
+    prepare_claim,
+    reset_generation,
+    runtime_locked,
+    settle_change,
+    switch_conversation,
+    switch_worldline,
+    update_runtime,
+)
 from app.services.tts_queue import tts_manager
 from app.services.session_manager import cancel_inflight, session_coordinator
+from app.services.chat_turn_queue import SEND_FAILED, SEND_NOT_FOUND
 from app.services.turn_pipeline.session_state import (
-    SessionState,
+    ChatSession,
     get_session_allowed_emotions,
+    turn_state,
 )
 from app.services.turn_pipeline.session_runtime import (
     _runtime_error,
-    _set_session_runtime,
-    _switch_reasoning_effort,
     _system_prompt_changes_persona,
+    foreground_runtime,
+    normalize_effort,
+    queued_effort,
+    set_runtime,
 )
 from app.services.turn_pipeline.processor import (
     _V2_DELIVERY_TYPES,
     _V2_TERMINAL_TYPES,
-    _bind_turn_conversation,
 )
 from app.services.turn_pipeline.tts_delivery import (
     run_tts_pipeline,
@@ -44,9 +59,36 @@ logger = logging.getLogger(__name__)
 MAX_USER_MESSAGE_LENGTH = 8000
 
 
-# In-memory session store: { session_id: SessionState }
-sessions = {}
-sessions_creation_lock = asyncio.Lock()
+def _send_error(code: str, message: str) -> dict:
+    return {"type": "error", "code": code, "recoverable": True, "message": message}
+
+
+SEND_MISMATCH = _send_error("send_conversation_mismatch", "这条消息属于另一个会话，没有发出。")
+SEND_NOT_READY = _send_error("send_not_ready", "连接还没准备好，请稍后再发。")
+SEND_TOO_LONG = _send_error("send_too_long", "消息太长了，请分几次发（上限 8000 字）。")
+SEND_NOT_OPEN = _send_error("send_not_open", "附件和语音确认发送还没开放。")
+SEND_PROCESSING = _send_error("send_conversation_busy", "系统正在处理中，请稍后再试")
+SEND_OBSOLETE_FIELD = _send_error("send_invalid", "禁止使用已废弃的 'message' 字段")
+SEND_MISSING_CONTENT = _send_error("send_invalid", "聊天消息中缺失 'content' 字段")
+SEND_EMPTY = _send_error("send_invalid", "发送的内容不能为空")
+
+
+# In-memory session store: { session_id: ChatSession }
+sessions: dict[str, ChatSession] = {}
+
+
+def chat_session(session_id: str) -> ChatSession:
+    session = sessions.get(session_id)
+    if session is None:
+        session = sessions[session_id] = ChatSession(session_id)
+    return session
+
+
+def _turn_states(session: ChatSession):
+    states = [turn.state for turn in session.turn_queue.turns() if turn.state is not None]
+    if session.active_task_state is not None:
+        states.append(session.active_task_state)
+    return states
 
 
 async def close_chat_sessions() -> None:
@@ -56,11 +98,10 @@ async def close_chat_sessions() -> None:
     current_sessions = list(sessions.values())
     active = set(active_chat_tasks())
     for session in current_sessions:
-        if not hasattr(session, "turn_queue"):
-            continue
-        session.turn_queue.owner = None
-        for turn in session.turn_queue.turns():
-            turn.hidden = True
+        try:
+            await asyncio.wait_for(session.foreground.shutdown(), 0.25)
+        except TimeoutError:
+            logger.warning("[Shutdown] the foreground of session %s did not settle", session.session_id)
     for task in active:
         task.cancel()
     for entry in registry.entries():
@@ -84,14 +125,10 @@ async def close_chat_sessions() -> None:
 
     closing = set()
     for session in current_sessions:
-        streams = set(session.active_streams)
-        for turn in session.turn_queue.turns() if hasattr(session, "turn_queue") else ():
-            if turn.state is not None:
-                streams.update(turn.state.active_streams)
-                turn.state.active_streams.clear()
-        for stream in streams:
-            closing.add(asyncio.create_task(close_stream(stream)))
-        session.active_streams.clear()
+        for state in _turn_states(session):
+            for stream in state.active_streams:
+                closing.add(asyncio.create_task(close_stream(stream)))
+            state.active_streams.clear()
     waiting = pending | closing
     if waiting:
         done, remaining = await asyncio.wait(
@@ -136,7 +173,7 @@ def _drain_receipts(send_queue: asyncio.Queue) -> None:
         send_queue.task_done()
 
 
-async def writer_loop(send_queue: asyncio.Queue, session: SessionState, websocket: WebSocket):
+async def writer_loop(send_queue: asyncio.Queue, session: ChatSession, websocket: WebSocket):
     try:
         while True:
             msg = await send_queue.get()
@@ -197,7 +234,6 @@ async def writer_loop(send_queue: asyncio.Queue, session: SessionState, websocke
                         delivered.set_result(eligible)
             elif delivered is not None and not delivered.done():
                 delivered.set_result(False)
-                
             send_queue.task_done()
     except WebSocketDisconnect:
         pass
@@ -207,6 +243,474 @@ async def writer_loop(send_queue: asyncio.Queue, session: SessionState, websocke
         print(f"[Writer Exception] Session {session.session_id}: ({type(e).__name__})")
     finally:
         _drain_receipts(send_queue)
+
+
+class ChatConnection:
+    """One /ws/chat connection: its writer queue, its binding and its frame handlers."""
+
+    def __init__(self, session: ChatSession, websocket: WebSocket):
+        self.session = session
+        self.websocket = websocket
+        self.connection_id = str(uuid4())
+        self.send_queue = asyncio.Queue()
+        self.writer_task = asyncio.create_task(writer_loop(self.send_queue, session, websocket))
+        self.authenticated = False
+        self.runtime_scope = [None]
+        self.memory_unsubscribe = None
+
+    @property
+    def manager(self):
+        return self.session.foreground
+
+    @property
+    def owner(self) -> bool:
+        return self.session.current.owner == self.connection_id
+
+    def reply(self, frame: dict) -> None:
+        self.send_queue.put_nowait((None, frame))
+
+    def subscribe_memory(self) -> None:
+        session = self.session
+        if self.memory_unsubscribe is not None:
+            self.memory_unsubscribe()
+            self.memory_unsubscribe = None
+        if session.protocol_version >= 2:
+            from app.services.memory_v11.events import subscribe
+            scope = (session.session_id, session.worldline)
+
+            def receive(payload):
+                if (not self.writer_task.done() and self.owner
+                        and scope == (session.session_id, session.worldline)
+                        and payload["conversation_id"] == session.conversation_id):
+                    self.send_queue.put_nowait((session.generation, payload))
+
+            self.memory_unsubscribe = subscribe((*scope, lambda: session.identity_mode), receive)
+
+    async def authenticate(self, data: dict) -> None:
+        session = self.session
+        try:
+            async with runtime_locked(session):
+                claim = await prepare_claim(session, data, self.runtime_scope)
+                new, replaced = await commit_claim(session, self.connection_id, self.websocket, claim)
+        except ClaimRefused as refused:
+            self.reply(refused.frame)
+            return
+        except CommitFailed:
+            self.reply({"type": "error", "recoverable": True, "message": "连接暂时没能接管会话，请稍后重试。"})
+            return
+        await session_coordinator.close_replaced(session.session_id, replaced)
+        previous = {turn.owner for turn in session.turn_queue.turns() if turn.owner != self.connection_id}
+        if previous:
+            await asyncio.gather(*(session.turn_queue.disconnect(owner) for owner in previous))
+        if (session.active_task is not None and not session.active_task.done()
+                and session.active_task_connection_id != self.connection_id):
+            await cancel_inflight(session.active_task_state)
+        if claim.row_update is not None:
+            try:
+                async with conversation_admission(new.worldline, session.session_id, new.conversation_id):
+                    await conversation_service.update(
+                        new.conversation_id, session.session_id, new.worldline, claim.row_update,
+                    )
+            except Exception as exc:
+                logger.warning("[Runtime] could not update session %s (%s)", session.session_id, type(exc).__name__)
+                self.runtime_scope[0] = (self.connection_id, new.generation, new.worldline, new.conversation_id)
+                self.reply({"type": "error", "code": "runtime_update_failed",
+                            "message": "无法更新会话设置，请稍后再试。"})
+                return
+        if session.generation == new.generation:
+            self.subscribe_memory()
+        self.authenticated = True
+        self.reply({
+            "type": "session.ready",
+            "provider_id": claim.provider_id,
+            "model": claim.model,
+            "reasoning_effort": new.reasoning_effort,
+            "conversation_mode": new.mode,
+            "conversation_id": new.conversation_id,
+            "worldline": new.worldline,
+            "generation": new.generation,
+            "emotion": claim.emotion,
+        })
+
+    def switch_failed(self, frame: dict) -> None:
+        """Queue a switch failure and suspend the binding in the same step."""
+        self.manager.suspend(self.connection_id)
+        self.reply(frame)
+
+    async def switch_conversation(self, data: dict) -> None:
+        session = self.session
+        conversation_id = str(data.get("conversation_id") or "").strip()
+        request_id = str(data.get("request_id") or "").strip()
+        if not conversation_id:
+            self.reply({"type": "error", "message": "conversation.switch requires conversation_id"})
+            return
+        failure = {
+            "type": "conversation.switch_error",
+            "request_id": request_id,
+            "code": "conversation_switch_failed",
+            "message": "会话切换失败，当前会话已保留。",
+        }
+        try:
+            async with runtime_locked(session):
+                old, new, emotion = await switch_conversation(session, self.connection_id, conversation_id, data)
+        except ConversationNotFound:
+            self.switch_failed({**failure, "code": "conversation_not_found",
+                                "message": "请求的会话不存在或不属于当前世界线。"})
+            return
+        except Exception as exc:
+            # Broad on purpose: a failed switch changed nothing and must not end the reader.
+            logger.warning("[Conversation] switch failed for session %s (%s)", session.session_id, type(exc).__name__)
+            self.switch_failed(failure)
+            return
+        self.reply({
+            "type": "conversation.switched",
+            "request_id": request_id,
+            "conversation_id": new.conversation_id,
+            "worldline": new.worldline,
+            "generation": new.generation,
+            "emotion": emotion,
+            "reasoning_effort": new.reasoning_effort,
+        })
+        await settle_change(session, old.generation, new.generation)
+        if session.generation == new.generation:
+            self.subscribe_memory()
+
+    async def switch_worldline(self, data: dict) -> None:
+        session = self.session
+        request_id = str(data.get("request_id") or "").strip()
+        target = str(data.get("target_worldline") or "").strip()
+        mode = str(data.get("conversation_mode") or "draft").strip()
+        if target not in {"steins_gate", "beta"}:
+            self.switch_failed({
+                "type": "worldline.switch_error",
+                "request_id": request_id,
+                "code": "invalid_worldline",
+                "message": "worldline.switch requires a valid target_worldline",
+            })
+            return
+        if mode not in {"draft", "history"}:
+            mode = "draft"
+        try:
+            async with runtime_locked(session):
+                old, new, (provider_id, model), emotion = await switch_worldline(
+                    session, target, mode, data, connection_id=self.connection_id, bind=True,
+                )
+        except Exception as exc:
+            # Broad on purpose: a failed switch changed nothing and must not end the reader.
+            logger.warning("[Worldline] switch failed for session %s (%s)", session.session_id, type(exc).__name__)
+            self.switch_failed({
+                "type": "worldline.switch_error",
+                "request_id": request_id,
+                "code": "worldline_switch_failed",
+                "message": "世界线切换失败，当前世界线已保留。",
+            })
+            return
+        self.reply({
+            "type": "worldline.switched",
+            "request_id": request_id,
+            "worldline": new.worldline,
+            "conversation_mode": new.mode,
+            "conversation_id": new.conversation_id,
+            "generation": new.generation,
+            "emotion": emotion,
+            "provider_id": provider_id,
+            "model": model,
+            "reasoning_effort": new.reasoning_effort,
+        })
+        await settle_change(session, old.generation, new.generation)
+        if session.generation == new.generation:
+            self.subscribe_memory()
+
+    async def reset(self, frames: list[dict]) -> bool:
+        """End the foreground turn and move to a new generation of the same target."""
+        session = self.session
+        turn_queue = session.turn_queue
+        active = turn_queue.active()
+        if active is None:
+            turn_queue.cancel_pending_start()
+        result = await reset_generation(session, self.connection_id)
+        if active is not None:
+            await turn_queue.cancel(active)
+        if result is not None:
+            await settle_change(session, result[0].generation, result[1].generation)
+        if session.active_task is not None and session.active_task_connection_id == self.connection_id:
+            await cancel_inflight(session.active_task_state)
+        for frame in frames:
+            self.reply(frame)
+        return result is not None
+
+    async def config_update(self, data: dict) -> None:
+        session = self.session
+        if "sovits_url" in data:
+            session.sovits_url = data["sovits_url"]
+        needs_reset = False
+        raw_default_mode = data.get("default_identity_mode", data.get("identity_mode"))
+        if raw_default_mode is not None:
+            from app.db import normalize_identity_mode
+            try:
+                session.default_identity_mode = normalize_identity_mode(str(raw_default_mode))
+            except ValueError:
+                session.default_identity_mode = "okabe"
+            if session.conversation_mode == "draft":
+                await update_runtime(session, self.connection_id, identity_mode=session.default_identity_mode)
+        if "self_name" in data:
+            # Reserved/overlong names fail closed to "" (client shows the hint).
+            from app.services.prompt_compiler import sanitize_self_name
+            session.self_name = sanitize_self_name(data.get("self_name"))
+        if "system_prompt" in data and _system_prompt_changes_persona(session, data.get("system_prompt")):
+            session.base_system_prompt = data["system_prompt"]
+            needs_reset = True
+        new_worldline = data.get("worldline")
+        if new_worldline in ("steins_gate", "beta") and session.worldline != new_worldline:
+            try:
+                async with runtime_locked(session):
+                    old, new, _runtime, _emotion = await switch_worldline(
+                        session, new_worldline, "history", data, connection_id=self.connection_id, bind=False,
+                    )
+            except Exception as exc:
+                # Broad on purpose: a failed switch changed nothing and must not end the reader.
+                logger.warning("[Worldline] config switch failed for session %s (%s)",
+                               session.session_id, type(exc).__name__)
+                self.switch_failed({"type": "error", "recoverable": True,
+                                    "message": "世界线切换失败，当前世界线已保留。"})
+            else:
+                await settle_change(session, old.generation, new.generation)
+                if session.generation == new.generation:
+                    self.subscribe_memory()
+                needs_reset = False
+
+        if needs_reset:
+            reset = await self.reset([
+                {"type": "error", "code": "turn_interrupted", "recoverable": True,
+                 "message": "人设更新中断了进行中的回复。请再发一次。"},
+                {"type": "status", "dsk": "idle", "state": "done"},
+            ])
+            current = session.current
+            if reset and current.conversation_id is not None:
+                async with conversation_admission(current.worldline, session.session_id, current.conversation_id):
+                    await reset_window(current.worldline, session.session_id, current.conversation_id)
+
+        if "temperature" in data:
+            try:
+                session.temperature = max(0.0, min(1.2, float(data["temperature"])))
+            except (ValueError, TypeError):
+                pass
+        if "enable_tts" in data:
+            session.enable_tts = bool(data["enable_tts"])
+        if "model" in data:
+            await self.update_model(str(data.get("model") or "").strip())
+        if "reasoning_effort" in data:
+            binding = self.manager.implicit(self.connection_id)
+            if binding is not None:
+                try:
+                    provider_id, model = await foreground_runtime(session)
+                except ConversationNotFound:
+                    provider_id = model = None
+                if provider_id is not None:
+                    effort = normalize_effort(provider_id, model, data.get("reasoning_effort"))
+                    if await update_runtime(session, self.connection_id, reasoning_effort=effort):
+                        queued_effort(session, binding.worldline, binding.conversation_id, effort)
+            # Echo the effective tier so clients can reconcile saved aliases.
+            self.reply({"type": "config_applied", "reasoning_effort": session.reasoning_effort})
+        self.subscribe_memory()
+
+    async def update_model(self, requested: str) -> None:
+        session = self.session
+        binding = self.manager.implicit(self.connection_id)
+        if not requested or binding is None:
+            return
+        try:
+            provider_id, _model = await foreground_runtime(session)
+        except ConversationNotFound:
+            return
+        # Catalog-driven only: refuse unknown/unverified non-custom.
+        if not model_catalog.public_model(provider_id, requested).get("callable"):
+            return
+        if binding.mode == "draft":
+            await update_runtime(session, self.connection_id, draft_model=requested)
+            return
+        try:
+            async with conversation_admission(binding.worldline, session.session_id, binding.conversation_id):
+                await conversation_service.update(
+                    binding.conversation_id, session.session_id, binding.worldline, {"model_id": requested},
+                )
+        except Exception as exc:
+            logger.warning("[Runtime] could not update the model of session %s (%s)",
+                           session.session_id, type(exc).__name__)
+
+    async def interrupt(self) -> None:
+        session = self.session
+        state = session.active_task_state
+        await self.reset([])
+        if state is not None:
+            tts_manager.cancel_pending(state.tts_key)
+        self.reply({
+            "type": "text_chunk",
+            "content": "[Interrupted by user]",
+            "emotion": "neutral",
+            "audio_degraded": True,
+            "degraded_reason": "interrupted",
+        })
+        self.reply({"type": "status", "dsk": "idle", "state": "done", "tts": "idle"})
+
+    def tts_debug(self, data: dict) -> None:
+        session = self.session
+        if "content" not in data or "emotion" not in data:
+            self.reply({"type": "error", "message": "tts_debug 需要 content 和 emotion 字段"})
+            return
+        emotion = data.get("emotion", "neutral")
+        content = data.get("content", "").strip()
+        if not content:
+            return
+        if emotion not in get_session_allowed_emotions(session):
+            self.reply({"type": "error", "message": f"未知情绪: {emotion}"})
+            return
+        if session.is_busy or session.turn_queue.active() is not None:
+            self.reply({"type": "error", "message": "系统正在处理中，请稍后再试"})
+            return
+        current = session.current
+        state = turn_state(session, session.session_id)
+        state.worldline = current.worldline
+        state.conversation_id = current.conversation_id
+        state.conversation_mode = current.mode
+        state.identity_mode = current.identity_mode
+        state.current_epoch = state.revision = current.generation
+        session.active_task_state = state
+        session.active_task_generation = current.generation
+        session.active_task_connection_id = self.connection_id
+        session.active_task = state.active_task = asyncio.create_task(
+            run_tts_pipeline(state, content, emotion, self.send_queue, current.generation)
+        )
+
+    async def voice_stop(self) -> None:
+        session = self.session
+        active = session.turn_queue.active()
+        pending = session.turn_queue.pending_start() if active is None else None
+        if pending is not None:
+            pending.voice_stopped = True
+        elif active is not None:
+            await stop_turn_voice(active.state)
+        elif session.active_task_state is not None:
+            await stop_turn_voice(session.active_task_state)
+        self.reply({
+            "type": "status",
+            "dsk": "thinking" if active is not None or pending is not None or session.is_busy else "idle",
+            "state": "voice_stopped",
+            "tts": "idle",
+        })
+
+    async def chat_send(self, frame_type: str, data: dict) -> None:
+        session = self.session
+        if "message" in data:
+            self.reply(SEND_OBSOLETE_FIELD)
+            return
+        if "content" not in data:
+            self.reply(SEND_MISSING_CONTENT)
+            return
+        content = data.get("content", "").strip()
+        if not content and not (frame_type == "chat.send" and data.get("attachment_ids")):
+            self.reply(SEND_EMPTY)
+            return
+        if len(content) > MAX_USER_MESSAGE_LENGTH:
+            self.reply(SEND_TOO_LONG)
+            return
+        if data.get("attachment_ids") or data.get("voice_preview_id"):
+            self.reply(SEND_NOT_OPEN)
+            return
+        if session.is_busy or (session.protocol_version < 2 and session.turn_queue.has_work()):
+            self.reply(SEND_PROCESSING)
+            return
+        manager = self.manager
+        binding = manager.binding(self.connection_id)
+        wanted = data.get("conversation_id")
+        if wanted is not None:
+            if binding is None or binding.mode != "history" or wanted != binding.conversation_id:
+                worldline = binding.worldline if binding is not None else session.worldline
+                try:
+                    await conversation_service.require_owned(str(wanted), session.session_id, worldline)
+                except ConversationNotFound:
+                    self.reply(SEND_NOT_FOUND)
+                    return
+                except Exception:
+                    self.reply(SEND_FAILED)
+                    return
+                self.reply(SEND_MISMATCH)
+                return
+            await self.enqueue(content, binding.worldline, binding.conversation_id, explicit=True)
+            return
+        binding = manager.implicit(self.connection_id)
+        if binding is None:
+            self.reply(SEND_MISMATCH)
+            return
+        if binding.mode == "history":
+            await self.enqueue(content, binding.worldline, binding.conversation_id, explicit=False)
+            return
+        await self.send_from_draft(content, binding)
+
+    def still_valid(self, conversation_id: str, explicit: bool):
+        def check():
+            if not self.owner:
+                return SEND_NOT_READY
+            binding = self.manager.binding(self.connection_id)
+            if binding is None or binding.conversation_id != conversation_id or (binding.suspended and not explicit):
+                return SEND_MISMATCH
+            return None
+
+        return check
+
+    async def enqueue(self, content: str, worldline: str, conversation_id: str, *, explicit: bool):
+        session = self.session
+        async with conversation_admission(worldline, session.session_id, conversation_id):
+            return await session.turn_queue.enqueue(
+                self.connection_id, content, self.send_queue,
+                worldline=worldline, conversation_id=conversation_id,
+                reasoning_effort=session.reasoning_effort,
+                still_valid=self.still_valid(conversation_id, explicit),
+            )
+
+    async def send_from_draft(self, content: str, binding) -> None:
+        """A draft's first send: create its conversation, select it in the same generation, then enqueue."""
+        session = self.session
+        try:
+            conversation_id = await create_draft_conversation(session)
+        except MaterializeFailed:
+            self.reply(SEND_FAILED)
+            return
+        async with conversation_admission(binding.worldline, session.session_id, conversation_id):
+            try:
+                await materialize(session, self.connection_id, binding, conversation_id)
+            except CommitFailed:
+                moved = self.manager.implicit(self.connection_id) is not binding
+                self.reply(SEND_MISMATCH if moved else SEND_FAILED)
+                return
+            turn = await session.turn_queue.enqueue(
+                self.connection_id, content, self.send_queue,
+                worldline=binding.worldline, conversation_id=conversation_id,
+                reasoning_effort=session.reasoning_effort,
+                still_valid=self.still_valid(conversation_id, False),
+            )
+            if turn is None:
+                # This generation now names a conversation the client never learned.
+                self.manager.forget(self.connection_id)
+
+    async def disconnect(self) -> None:
+        session = self.session
+        tasks = {self.writer_task}
+        self.writer_task.cancel()
+        try:
+            if self.memory_unsubscribe is not None:
+                self.memory_unsubscribe()
+            await self.manager.release(self.connection_id)
+            await session.turn_queue.disconnect(self.connection_id)
+        finally:
+            if session.active_task and session.active_task_connection_id == self.connection_id:
+                if not session.active_task.done():
+                    session.active_task.cancel()
+                tasks.add(session.active_task)
+            try:
+                await asyncio.wait(tasks)
+            finally:
+                session_coordinator.release_lease(session.session_id, self.websocket)
 
 
 @router.websocket("/ws/chat")
@@ -221,46 +725,13 @@ async def websocket_chat_endpoint(websocket: WebSocket):
         await websocket.close()
         return
     
-    # 2. Thread-safe retrieval or initialization of session data
     session_id = websocket.query_params.get("session_id", "default")
-    async with sessions_creation_lock:
-        if session_id not in sessions:
-            sessions[session_id] = SessionState(session_id)
-        
-    session = sessions[session_id]
-    
+    session = chat_session(session_id)
+    conn = ChatConnection(session, websocket)
     turn_queue = session.turn_queue
     
-    # Connection-level send_queue and ownership of turns started by this socket.
-    connection_id = str(uuid4())
-    send_queue = asyncio.Queue()
-    
-    # 3. Writer Coroutine: reads send_queue and sends to client
-    writer_task = asyncio.create_task(writer_loop(send_queue, session, websocket))
-    
-    authenticated = False
-    rejected_runtime_scope = None
-    memory_unsubscribe = None
-
-    def subscribe_memory():
-        nonlocal memory_unsubscribe
-        if memory_unsubscribe is not None:
-            memory_unsubscribe()
-            memory_unsubscribe = None
-        if session.protocol_version >= 2:
-            from app.services.memory_v11.events import subscribe
-            scope = (session.session_id, session.worldline)
-
-            def receive(payload):
-                if (not writer_task.done()
-                        and scope == (session.session_id, session.worldline)
-                        and payload["conversation_id"] == session.conversation_id):
-                    send_queue.put_nowait((session.current_epoch, payload))
-
-            memory_unsubscribe = subscribe((*scope, lambda: session.identity_mode), receive)
-    
     try:
-        # 4. Reader Coroutine (Main Loop): reads WebSocket frames and routes
+        # Reader coroutine (main loop): reads WebSocket frames and routes
         while True:
             try:
                 data = await websocket.receive_json()
@@ -280,19 +751,19 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                     break
                 # Malformed JSON/frames remain recoverable on a connected socket.
                 print(f"[Invalid Frame] Session {session.session_id}: ({type(e).__name__})")
-                await send_queue.put((session.current_epoch, {"type": "error", "message": "数据格式无效"}))
+                conn.reply({"type": "error", "message": "数据格式无效"})
                 continue
             
             frame_type = data.get("type")
             
-            # Auth logic
-            if not authenticated:
+            if not conn.authenticated:
                 if frame_type == "ping":
                     continue
                 if frame_type == "session.set_runtime":
-                    send_queue.put_nowait((None, _runtime_error(
-                        data, "unauthenticated", "请先完成连接认证。",
-                    )))
+                    conn.reply(_runtime_error(data, "unauthenticated", "请先完成连接认证。"))
+                    continue
+                if frame_type in ("chat", "chat.send"):
+                    conn.reply(SEND_NOT_READY)
                     continue
                 if frame_type != "auth":
                     error_frame = {
@@ -305,680 +776,93 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                             "request_id": data.get("request_id", ""),
                             "code": "unauthenticated",
                         })
-                    await send_queue.put((
-                        session.current_epoch,
-                        error_frame,
-                    ))
+                    conn.reply(error_frame)
                     continue
-                async with session.runtime_lock:
-                    runtime_update = data.get("runtime_update")
-                    requested_worldline = data.get("worldline", session.worldline)
-                    worldline = requested_worldline if requested_worldline in ("steins_gate", "beta") else session.worldline
-                    requested_protocol = data.get("protocol_version", data.get("protocol", 1))
-                    protocol = 2 if requested_protocol in (2, "2", "v2") else 1
-                    requested_mode = str(data.get("conversation_mode") or "history").strip()
-                    if protocol < 2 or requested_mode not in {"draft", "history"}:
-                        requested_mode = "history"
-                    requested_conversation_id = str(data.get("conversation_id") or "").strip()
-                    if runtime_update is not None and (
-                        not isinstance(runtime_update, dict)
-                        or rejected_runtime_scope != (
-                            turn_queue.owner, session.revision, worldline, requested_conversation_id or None,
-                        )
-                        or (requested_mode == "draft") != (not requested_conversation_id)
-                        or runtime_update.get("worldline") != worldline
-                        or runtime_update.get("conversation_id") != (requested_conversation_id or None)
-                        or runtime_update.get("read_only") is True
-                    ):
-                        send_queue.put_nowait((None, {
-                            "type": "error",
-                            "code": "runtime_scope_mismatch",
-                            "message": "当前会话或世界线已切换，本次模型设置未生效。",
-                        }))
-                        continue
-                    session.worldline = worldline
-                    session.protocol_version = protocol
-                    if requested_mode == "history" and requested_conversation_id:
-                        from app.services.conversations import (
-                            ConversationNotFound,
-                            conversation_service,
-                        )
-                        try:
-                            await conversation_service.select(
-                                session.session_id,
-                                session.worldline,
-                                requested_conversation_id,
-                            )
-                        except ConversationNotFound:
-                            await send_queue.put((
-                                session.current_epoch,
-                                {
-                                    "type": "error",
-                                    "message": "请求的会话不存在或不属于当前世界线。",
-                                },
-                            ))
-                            continue
-                    # Client settings default for draft materialize (never infer from nicknames).
-                    raw_default_mode = data.get("default_identity_mode", data.get("identity_mode"))
-                    if raw_default_mode is not None:
-                        from app.db import normalize_identity_mode as _norm_mode
-                        try:
-                            session.default_identity_mode = _norm_mode(str(raw_default_mode))
-                        except ValueError:
-                            session.default_identity_mode = "okabe"
-                    if "self_name" in data:
-                        # Reserved/overlong names fail closed to "" (client shows the hint).
-                        from app.services.prompt_compiler import sanitize_self_name
-                        session.self_name = sanitize_self_name(data.get("self_name"))
-                    if "client" in data:
-                        session.client_type = data["client"]
-
-                    if requested_mode == "draft":
-                        await session.enter_draft()
-                        rejected_runtime_scope = (
-                            turn_queue.owner, session.revision, session.worldline, None,
-                        )
-                        if runtime_update is None:
-                            requested_provider_id = str(
-                                data.get("provider_id") or session.provider_id
-                            ).strip()
-                            requested_model = str(data.get("model") or "").strip() or None
-                            try:
-                                draft_provider = await snapshot_with_model_discovery(
-                                    requested_provider_id,
-                                    requested_model,
-                                )
-                            except (KeyError, ModelUnavailableError):
-                                await send_queue.put((
-                                    session.current_epoch,
-                                    {
-                                        "type": "error",
-                                        "code": "model_unavailable",
-                                        "recoverable": True,
-                                        "message": "请求的模型供应商不可用。",
-                                    },
-                                ))
-                                continue
-                            session._set_provider_credentials(
-                                draft_provider.provider_id,
-                                credential_store.get(draft_provider.provider_id),
-                            )
-                            session.model = draft_provider.model_id
-                    else:
-                        await session.load_from_db()
-                    if runtime_update is not None:
-                        async with session_admission(session):
-                            with CancelScope(shield=True):
-                                runtime_result = await _set_session_runtime(session, runtime_update)
-                        if runtime_result["type"] == "session.runtime_error":
-                            send_queue.put_nowait((None, {
-                                "type": "error",
-                                "code": runtime_result["code"],
-                                "message": runtime_result["message"],
-                            }))
-                            continue
-                    rejected_runtime_scope = (
-                        turn_queue.owner, session.revision, session.worldline, session.conversation_id,
-                    )
-                    api_key = credential_store.get(session.provider_id)
-                    try:
-                        provider_snapshot = await snapshot_with_model_discovery(
-                            session.provider_id,
-                            session.model,
-                        )
-                    except (KeyError, ModelUnavailableError):
-                        await send_queue.put((
-                            session.current_epoch,
-                            {
-                                "type": "error",
-                                "code": "model_unavailable",
-                                "recoverable": True,
-                                "message": "请求的模型当前不可用。",
-                            },
-                        ))
-                        continue
-                    if provider_snapshot.credential_required and not api_key:
-                        await send_queue.put((
-                            session.current_epoch,
-                            {
-                                "type": "error",
-                                "message": (
-                                    f"缺失 {session.provider_id} API Key。"
-                                    "请打开设置保存供应商凭据后重新连接。"
-                                ),
-                            },
-                        ))
-                        continue
-                    # Store credentials in session
-                    session._set_provider_credentials(session.provider_id, api_key or "")
-                    if "sovits_url" in data:
-                        session.sovits_url = data["sovits_url"]
-
-                    from app.security.prompt import get_rendered_system_prompt, SYSTEM_PROMPT_BASE
-
-                    base_prompt = data.get("system_prompt") or SYSTEM_PROMPT_BASE
-                    session.base_system_prompt = base_prompt
-                    session.system_prompt = get_rendered_system_prompt(
-                        base_prompt,
-                        session.worldline,
-                        session.client_type,
-                        identity_mode=session.identity_mode,
-                    )
-
-                    if "temperature" in data:
-                        try:
-                            temp = float(data["temperature"])
-                            session.temperature = max(0.0, min(1.2, temp))
-                        except (ValueError, TypeError):
-                            pass
-                    if "enable_tts" in data:
-                        session.enable_tts = bool(data["enable_tts"])
-                    if runtime_update is None:
-                        effort = data.get("reasoning_effort")
-                        if (
-                            session.conversation_id is not None
-                            and (
-                                data.get("provider_id", session.provider_id) != session.provider_id
-                                or data.get("model", session.model) != session.model
-                            )
-                        ):
-                            effort = None
-                        session.reasoning_effort = model_catalog.normalize_control(
-                            session.provider_id, session.model, effort,
-                            getattr(provider_snapshot.adapter, "base_url", None),
-                        )
-                    ready_runtime = {
-                        "provider_id": session.provider_id,
-                        "model": session.model,
-                        "reasoning_effort": session.reasoning_effort,
-                    }
-
-                    previous_owners = {turn.owner for turn in turn_queue.turns()}
-                    turn_queue.owner = connection_id
-                    session.current_epoch += 1
-                    session.revision = session.current_epoch
-                    authenticated = True
-                subscribe_memory()
-                await session_coordinator.persist_current(session.session_id, session.worldline, session.revision)
-                await session_coordinator.acquire_lease(session.session_id, session.worldline, websocket)
-                if previous_owners:
-                    await asyncio.gather(*(turn_queue.disconnect(owner) for owner in previous_owners))
-                    if session.conversation_id is not None:
-                        await session.reload_history()
-                if (
-                    session.active_task is not None
-                    and not session.active_task.done()
-                    and session.active_task_connection_id != connection_id
-                ):
-                    if await cancel_inflight(session):
-                        await session.reload_history()
-                if turn_queue.owner != connection_id:
-                    break
-                await send_queue.put((session.current_epoch, {
-                    "type": "session.ready",
-                    **ready_runtime,
-                    "conversation_mode": session.conversation_mode,
-                    "conversation_id": session.conversation_id,
-                    "worldline": session.worldline,
-                    "generation": session.current_epoch,
-                    "emotion": session.last_assistant_emotion,
-                }))
+                await conn.authenticate(data)
                 continue
             
-            if turn_queue.owner != connection_id:
+            if not conn.owner:
+                if frame_type in ("chat", "chat.send"):
+                    conn.reply(SEND_NOT_READY)
+                    continue
                 break
 
-            # Already authenticated, check duplicate auth
             if frame_type == "auth":
-                await send_queue.put((session.current_epoch, {"type": "error", "message": "已完成认证，请勿重复操作"}))
+                conn.reply({"type": "error", "message": "已完成认证，请勿重复操作"})
                 continue
                 
-            # Handle ping frames (keep-alive)
             if frame_type == "ping":
                 continue
 
             if frame_type == "session.set_runtime":
-                async with session.runtime_lock, session_admission(session):
-                    if turn_queue.owner != connection_id:
-                        break
-                    # Defer AnyIO cancellation until the database and session updates finish.
-                    with CancelScope(shield=True):
-                        response = await _set_session_runtime(session, data)
-                    send_queue.put_nowait((None, response))
+                try:
+                    async with runtime_locked(session):
+                        # Defer AnyIO cancellation until the database and session updates finish.
+                        with CancelScope(shield=True):
+                            response = await set_runtime(session, conn.connection_id, data)
+                except CommitFailed:
+                    response = _runtime_error(data, "runtime_update_failed", "无法更新会话设置，请稍后再试。")
+                conn.reply(response)
                 continue
 
             if frame_type == "voice.stop":
-                active = turn_queue.active()
-                pending = turn_queue.pending_start() if active is None else None
-                if pending is not None:
-                    pending.voice_stopped = True
-                else:
-                    await stop_turn_voice(active.state if active is not None else session)
-                await send_queue.put((session.current_epoch, {
-                    "type": "status",
-                    "dsk": "thinking" if active is not None or pending is not None or session.is_busy else "idle",
-                    "state": "voice_stopped",
-                    "tts": "idle",
-                }))
+                await conn.voice_stop()
                 continue
 
             if frame_type == "turn.cancel":
                 active = turn_queue.active()
                 pending = turn_queue.cancel_pending_start() if active is None else None
-                turn_state = active.state if active is not None else session
-                pipeline = turn_state.active_segment_pipeline
+                state = active.state if active is not None else session.active_task_state
+                pipeline = state.active_segment_pipeline if state is not None else None
                 if pipeline is not None:
                     await pipeline.cancel(reason="user_turn_cancel")
                 if pending is not None:
                     pending.end()
                 if active is not None:
                     await turn_queue.cancel(active)
-                else:
-                    await cancel_inflight(session)
-                tts_manager.cancel_pending(turn_state.tts_key)
-                await send_queue.put((session.current_epoch, {
-                    "type": "status",
-                    "dsk": "idle",
-                    "state": "cancelled",
-                    "tts": "idle",
-                }))
+                elif state is not None and session.active_task_connection_id == conn.connection_id:
+                    await cancel_inflight(state)
+                if state is not None:
+                    tts_manager.cancel_pending(state.tts_key)
+                conn.reply({"type": "status", "dsk": "idle", "state": "cancelled", "tts": "idle"})
                 continue
 
             if frame_type == "turn.withdraw":
-                await turn_queue.withdraw(connection_id, str(data.get("task_id") or ""))
+                await turn_queue.withdraw(conn.connection_id, str(data.get("task_id") or ""))
                 continue
 
             if frame_type == "conversation.switch":
-                conversation_id = str(data.get("conversation_id") or "").strip()
-                request_id = str(data.get("request_id") or "").strip()
-                if not conversation_id:
-                    await send_queue.put((session.current_epoch, {
-                        "type": "error",
-                        "message": "conversation.switch requires conversation_id",
-                    }))
-                    continue
-                from app.services.conversations import ConversationNotFound, conversation_service
-                try:
-                    await conversation_service.require_owned(
-                        conversation_id,
-                        session.session_id,
-                        session.worldline,
-                    )
-                except ConversationNotFound as exc:
-                    await send_queue.put((session.current_epoch, {
-                        "type": "conversation.switch_error",
-                        "request_id": request_id,
-                        "code": "conversation_not_found",
-                        "message": "请求的会话不存在或不属于当前世界线。",
-                    }))
-                    continue
-                runtime_snapshot = {
-                    "conversation_id": session.conversation_id,
-                    "conversation_mode": session.conversation_mode,
-                    "history": session.history,
-                    "memory_summary": session.memory_summary,
-                    "provider_id": session.provider_id,
-                    "model": session.model,
-                    "api_key": session.api_key,
-                    "identity_mode": session.identity_mode,
-                    "last_assistant_emotion": session.last_assistant_emotion,
-                    "consecutive_no_emo_tags": session.consecutive_no_emo_tags,
-                }
-                previous_selected = None
-                try:
-                    previous_selected = await conversation_service.get_selected(
-                        session.session_id,
-                        session.worldline,
-                    )
-                    await turn_queue.hide_active()
-                    pipeline = session.active_segment_pipeline
-                    if pipeline is not None:
-                        await pipeline.cancel(reason="superseded_generation")
-                    await cancel_inflight(session)
-                    await conversation_service.select(
-                        session.session_id,
-                        session.worldline,
-                        conversation_id,
-                    )
-                    session.history_epoch += 1
-                    session.current_epoch += 1
-                    session.revision = session.current_epoch
-                    await session.load_from_db()
-                except Exception as switch_exc:
-                    # Broad on purpose: any DB/runtime failure must roll back
-                    # and answer conversation.switch_error, never end the reader.
-                    logger.warning(
-                        "[Conversation] switch failed for session %s (%s); rolling back",
-                        session.session_id,
-                        type(switch_exc).__name__,
-                    )
-                    for attribute, value in runtime_snapshot.items():
-                        setattr(session, attribute, value)
-                    try:
-                        if previous_selected is None:
-                            raise RuntimeError("previous selection unavailable")
-                        await conversation_service.select(
-                            session.session_id,
-                            session.worldline,
-                            str(previous_selected["id"]),
-                        )
-                    except Exception as restore_exc:
-                        # Swallowed on purpose: best-effort restore of the
-                        # durable selection; the in-memory runtime is already
-                        # restored and the client gets switch_error below.
-                        logger.warning(
-                            "[Conversation] could not restore previous selection "
-                            "for session %s (%s)",
-                            session.session_id,
-                            type(restore_exc).__name__,
-                        )
-                    await send_queue.put((session.current_epoch, {
-                        "type": "conversation.switch_error",
-                        "request_id": request_id,
-                        "code": "conversation_switch_failed",
-                        "message": "会话切换失败，当前会话已保留。",
-                    }))
-                    continue
-                subscribe_memory()
-                await send_queue.put((session.current_epoch, {
-                    "type": "conversation.switched",
-                    "request_id": request_id,
-                    "conversation_id": session.conversation_id,
-                    "worldline": session.worldline,
-                    "generation": session.current_epoch,
-                    "emotion": session.last_assistant_emotion,
-                    "reasoning_effort": _switch_reasoning_effort(session, data),
-                }))
+                await conn.switch_conversation(data)
                 continue
 
             if frame_type == "worldline.switch":
-                request_id = str(data.get("request_id") or "").strip()
-                target_worldline = str(data.get("target_worldline") or "").strip()
-                requested_mode = str(data.get("conversation_mode") or "draft").strip()
-                if target_worldline not in {"steins_gate", "beta"}:
-                    await send_queue.put((session.current_epoch, {
-                        "type": "worldline.switch_error",
-                        "request_id": request_id,
-                        "code": "invalid_worldline",
-                        "message": "worldline.switch requires a valid target_worldline",
-                    }))
-                    continue
-                if requested_mode not in {"draft", "history"}:
-                    requested_mode = "draft"
-                pipeline = session.active_segment_pipeline
-                if pipeline is not None:
-                    await pipeline.cancel(reason="superseded_generation")
-                try:
-                    await session_coordinator.switch(
-                        session,
-                        target_worldline,
-                        conversation_mode=requested_mode,
-                    )
-                    await session_coordinator.acquire_lease(
-                        session.session_id,
-                        target_worldline,
-                        websocket,
-                    )
-                except Exception as switch_exc:
-                    # Broad on purpose: switch() restores its own snapshot on
-                    # failure; any switch/lease error answers
-                    # worldline.switch_error and never ends the reader.
-                    logger.warning(
-                        "[Worldline] switch failed for session %s (%s)",
-                        session.session_id,
-                        type(switch_exc).__name__,
-                    )
-                    await send_queue.put((session.current_epoch, {
-                        "type": "worldline.switch_error",
-                        "request_id": request_id,
-                        "code": "worldline_switch_failed",
-                        "message": "世界线切换失败，当前世界线已保留。",
-                    }))
-                    continue
-                subscribe_memory()
-                await send_queue.put((session.current_epoch, {
-                    "type": "worldline.switched",
-                    "request_id": request_id,
-                    "worldline": session.worldline,
-                    "conversation_mode": session.conversation_mode,
-                    "conversation_id": session.conversation_id,
-                    "generation": session.current_epoch,
-                    "emotion": session.last_assistant_emotion,
-                    "provider_id": session.provider_id,
-                    "model": session.model,
-                    "reasoning_effort": _switch_reasoning_effort(session, data),
-                }))
+                await conn.switch_worldline(data)
                 continue
                 
             if frame_type == "config_update":
-                if "api_key" in data:
-                    # Credentials are write-only through the local provider API.
-                    # Never retain secrets received in a long-lived WS frame.
-                    pass
-                    
-                if "sovits_url" in data:
-                    session.sovits_url = data["sovits_url"]
-                
-                from app.security.prompt import get_rendered_system_prompt, SYSTEM_PROMPT_BASE
-                needs_reset = False
-                raw_default_mode = data.get("default_identity_mode", data.get("identity_mode"))
-                if raw_default_mode is not None:
-                    from app.db import normalize_identity_mode as _norm_mode
-                    try:
-                        session.default_identity_mode = _norm_mode(str(raw_default_mode))
-                    except ValueError:
-                        session.default_identity_mode = "okabe"
-                    if session.conversation_id is None:
-                        session.identity_mode = session.default_identity_mode
-                if "self_name" in data:
-                    # Reserved/overlong names fail closed to "" (client shows the hint).
-                    from app.services.prompt_compiler import sanitize_self_name
-                    session.self_name = sanitize_self_name(data.get("self_name"))
-                if "system_prompt" in data and _system_prompt_changes_persona(
-                    session, data.get("system_prompt")
-                ):
-                    base_prompt = data["system_prompt"]
-                    session.base_system_prompt = base_prompt
-                    session.system_prompt = get_rendered_system_prompt(
-                        base_prompt,
-                        session.worldline,
-                        session.client_type,
-                        identity_mode=session.identity_mode,
-                    )
-                    needs_reset = True
-                if "worldline" in data:
-                    new_wl = data["worldline"]
-                    if new_wl in ("steins_gate", "beta") and session.worldline != new_wl:
-                        old_wl = session.worldline
-                        await session_coordinator.release_lease(session.session_id, old_wl, websocket)
-                        await session_coordinator.switch(session, new_wl)
-                        base_prompt = session.base_system_prompt or SYSTEM_PROMPT_BASE
-                        session.system_prompt = get_rendered_system_prompt(
-                            base_prompt,
-                            new_wl,
-                            session.client_type,
-                            identity_mode=session.identity_mode,
-                        )
-                        await session_coordinator.acquire_lease(session.session_id, new_wl, websocket)
-                        needs_reset = False
-                
-                if needs_reset:
-                    active = turn_queue.active()
-                    if active is not None:
-                        await turn_queue.cancel(active)
-                    session.history = []
-                    session._reset_emotion()
-                    session.history_epoch += 1
-                    session.current_epoch += 1
-                    await cancel_inflight(session)
-                    if session.conversation_id is not None:
-                        async with conversation_admission(
-                            session.worldline, session.session_id, session.conversation_id,
-                        ):
-                            await reset_window(session.worldline, session.session_id, session.conversation_id)
-                    await send_queue.put((session.current_epoch, {
-                        "type": "error",
-                        "code": "turn_interrupted",
-                        "recoverable": True,
-                        "message": "人设更新中断了进行中的回复。请再发一次。",
-                    }))
-                    await send_queue.put((session.current_epoch, {"type": "status", "dsk": "idle", "state": "done"}))
-                    
-                if "temperature" in data:
-                    try:
-                        temp = float(data["temperature"])
-                        session.temperature = max(0.0, min(1.2, temp))
-                    except (ValueError, TypeError):
-                        pass
-                if "enable_tts" in data:
-                    session.enable_tts = bool(data["enable_tts"])
-                if "model" in data:
-                    requested_model = str(data.get("model") or "").strip()
-                    if requested_model:
-                        row = model_catalog.public_model(
-                            session.provider_id,
-                            requested_model,
-                        )
-                        # Catalog-driven only: refuse unknown/unverified non-custom.
-                        if row.get("callable"):
-                            session.model = requested_model
-                if "reasoning_effort" in data:
-                    try:
-                        current_provider = provider_registry.snapshot(
-                            session.provider_id, session.model, allow_unavailable=True,
-                        )
-                    except KeyError:
-                        current_provider = None
-                    effective_effort = model_catalog.normalize_control(
-                        session.provider_id,
-                        session.model,
-                        data.get("reasoning_effort"),
-                        getattr(getattr(current_provider, "adapter", None), "base_url", None),
-                    )
-                    session._set_reasoning_effort(effective_effort)
-                    # Echo the effective tier so clients can reconcile saved aliases.
-                    await send_queue.put((session.current_epoch, {
-                        "type": "config_applied",
-                        "reasoning_effort": session.reasoning_effort,
-                    }))
-                subscribe_memory()
+                await conn.config_update(data)
                 continue
                 
             elif frame_type == "interrupt-signal":
-                active = turn_queue.active()
-                if active is not None:
-                    await turn_queue.cancel(active)
-                else:
-                    turn_queue.cancel_pending_start()
-                await cancel_inflight(session)
-                tts_manager.cancel_pending(session.tts_key)
-                session.current_epoch += 1
-                await send_queue.put((session.current_epoch, {
-                    "type": "text_chunk",
-                    "content": "[Interrupted by user]",
-                    "emotion": "neutral",
-                    "audio_degraded": True,
-                    "degraded_reason": "interrupted"
-                }))
-                await send_queue.put((session.current_epoch, {
-                    "type": "status",
-                    "dsk": "idle",
-                    "state": "done",
-                    "tts": "idle"
-                }))
+                await conn.interrupt()
                 continue
 
             elif frame_type == "tts_debug":
-                if "content" not in data or "emotion" not in data:
-                    await send_queue.put((session.current_epoch, {"type": "error", "message": "tts_debug 需要 content 和 emotion 字段"}))
-                    continue
-                emotion = data.get("emotion", "neutral")
-                content = data.get("content", "").strip()
-                if not content:
-                    continue
-                allowed = get_session_allowed_emotions(session)
-                if emotion not in allowed:
-                    await send_queue.put((session.current_epoch, {"type": "error", "message": f"未知情绪: {emotion}"}))
-                    continue
-                if session.is_busy or turn_queue.active() is not None:
-                    await send_queue.put((session.current_epoch, {"type": "error", "message": "系统正在处理中，请稍后再试"}))
-                    continue
-                session.is_busy = True
-                session.active_task = asyncio.create_task(
-                    run_tts_pipeline(session, content, emotion, send_queue, session.current_epoch)
-                )
-                session.active_task_connection_id = connection_id
+                conn.tts_debug(data)
                 continue
 
             elif frame_type in ("chat", "chat.send"):
-                if "message" in data:
-                    await send_queue.put((session.current_epoch, {"type": "error", "message": "禁止使用已废弃的 'message' 字段"}))
-                    continue
-                if "content" not in data:
-                    await send_queue.put((session.current_epoch, {"type": "error", "message": "聊天消息中缺失 'content' 字段"}))
-                    continue
-                    
-                content = data.get("content", "").strip()
-                if not content and not (frame_type == "chat.send" and data.get("attachment_ids")):
-                    await send_queue.put((session.current_epoch, {"type": "error", "message": "发送的内容不能为空"}))
-                    continue
-                    
-                if len(content) > MAX_USER_MESSAGE_LENGTH:
-                    await send_queue.put((session.current_epoch, {
-                        "type": "error",
-                        "code": "message_too_long",
-                        "recoverable": True,
-                        "message": "消息太长了，请分几次发（上限 8000 字）。",
-                    }))
-                    continue
-                if data.get("attachment_ids") or data.get("voice_preview_id"):
-                    await send_queue.put((session.current_epoch, {
-                        "type": "error",
-                        "code": "not_open",
-                        "recoverable": True,
-                        "message": "附件和语音确认发送还没开放。",
-                    }))
-                    continue
-
-                async with session_admission(session):
-                    if turn_queue.owner != connection_id:
-                        break
-                    if session.erasure_pending:
-                        await send_queue.put((session.current_epoch, {'type':'error', 'message':'正在清空会话，请稍后再试。'}))
-                        continue
-                    if session.is_busy or (session.protocol_version < 2 and turn_queue.has_work()):
-                        await send_queue.put((session.current_epoch, {"type": "error", "message": "系统正在处理中，请稍后再试"}))
-                        continue
-                    wanted = data.get("conversation_id")
-                    if wanted is not None and wanted != session.conversation_id:
-                        await send_queue.put((session.current_epoch, {
-                            "type": "error",
-                            "code": "conversation_mismatch",
-                            "recoverable": True,
-                            "message": "这条消息属于另一个会话，没有发出。",
-                        }))
-                        continue
-                    if session.conversation_id is None:
-                        await _bind_turn_conversation(session)
-                        target = (session.worldline, session.session_id, session.conversation_id)
-                        async with conversation_admission(
-                            *target,
-                        ):
-                            if (turn_queue.owner == connection_id
-                                    and target == (session.worldline, session.session_id, session.conversation_id)):
-                                await turn_queue.enqueue(connection_id, content, send_queue)
-                    else:
-                        await turn_queue.enqueue(connection_id, content, send_queue)
+                await conn.chat_send(frame_type, data)
                 
             else:
-                await send_queue.put((session.current_epoch, {"type": "error", "message": f"Unknown frame type: {frame_type}"}))
+                conn.reply({"type": "error", "message": f"Unknown frame type: {frame_type}"})
                 
     except Exception as e:
         # Broad on purpose: connection boundary; the finally below must still
         # cancel tasks and release the lease.
         print(f"[Reader Exception] Session {session_id}: ({type(e).__name__})")
         try:
-            await send_queue.put((session.current_epoch, {"type": "error", "message": "Server error"}))
+            conn.reply({"type": "error", "message": "Server error"})
         except Exception as notify_exc:
             # Swallowed on purpose: the connection is already failing; not
             # being able to queue the last error frame must not skip cleanup.
@@ -988,27 +872,8 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                 type(notify_exc).__name__,
             )
     finally:
-        async def disconnect():
-            tasks = {writer_task}
-            writer_task.cancel()
-            try:
-                if memory_unsubscribe is not None:
-                    memory_unsubscribe()
-                await turn_queue.disconnect(connection_id)
-            finally:
-                if session.active_task and session.active_task_connection_id == connection_id:
-                    if not session.active_task.done():
-                        session.active_task.cancel()
-                    tasks.add(session.active_task)
-                try:
-                    await asyncio.wait(tasks)
-                finally:
-                    if session.active_task_connection_id == connection_id:
-                        session.is_busy = False
-                    await session_coordinator.release_lease(session.session_id, session.worldline, websocket)
-
         # Finish cleanup before propagating cancellation of the connection.
-        cleanup = asyncio.create_task(disconnect())
+        cleanup = asyncio.create_task(conn.disconnect())
         try:
             await asyncio.shield(cleanup)
         finally:

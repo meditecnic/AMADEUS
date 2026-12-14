@@ -5,11 +5,12 @@ from uuid import uuid4
 import pytest
 
 from app import models
-from app.routers.chat_ws import SessionState
+from app.services.turn_pipeline.session_state import SessionState
 from app.services.conversation_slots import ContentCache, registry
 from app.services.turn_pipeline.history_compression import compress_and_update_history
 from app.services.conversations import conversation_service
 from test_working_summary import isolated_store, _HISTORY, _compress_snapshot, _raw_summary_rows
+from foreground_gates import create_selected
 
 
 @pytest.mark.asyncio
@@ -29,7 +30,7 @@ async def test_processor_rejected_during_erasure_releases_busy_state(isolated_st
 @pytest.mark.asyncio
 async def test_paused_summary_cannot_repopulate_forgotten_conversation(isolated_store):
     owner = f"summary-epoch-{uuid4()}"
-    conv = await conversation_service.create_and_select(owner, "steins_gate", title="epoch")
+    conv = await create_selected(owner, "steins_gate", title="epoch")
     cid = str(conv["id"])
     started, release = asyncio.Event(), asyncio.Event()
 

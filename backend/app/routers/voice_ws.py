@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import copy
 import io
 import time
 import wave
@@ -16,12 +15,17 @@ from app.db import normalize_identity_mode, normalize_worldline
 from app.services import data_relocation, data_startup
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_slots import keep_turn_emotion, load_turn_state, registry
-from app.services.conversations import conversation_service
+from app.services.conversations import ConversationNotFound, conversation_service
 from app.services.credentials import credential_store
 from app.services.provider_runtime import provider_registry
 from app.services.session_manager import session_coordinator
 from app.services.turn_pipeline.history_compression import schedule_history_compression
-from app.services.turn_pipeline.session_state import SessionState
+from app.services.turn_pipeline.session_state import (
+    ChatSession,
+    SessionState,
+    render_system_prompt,
+    turn_state,
+)
 from app.services.soul_engine import soul_engine
 from app.services.speech import speech_service
 
@@ -63,11 +67,9 @@ class VoiceForeground:
         self.identity_mode = "okabe"
         self.provider_id = "deepseek"
         self.model = config.DEEPSEEK_MODEL
-        self.api_key: str | None = None
         self.dispatch_mark: int | None = None
 
     async def load(self) -> None:
-        self.api_key = credential_store.get(self.provider_id)
         selected = await conversation_service.read_selected(self.session_id, self.worldline)
         if selected is None or registry.sealed(self.worldline, self.session_id, str(selected["id"])):
             return
@@ -75,7 +77,6 @@ class VoiceForeground:
         self.identity_mode = normalize_identity_mode(selected.get("identity_mode"))
         self.provider_id = str(selected.get("provider_id") or self.provider_id)
         self.model = str(selected.get("model_id") or self.model)
-        self.api_key = credential_store.get(self.provider_id)
 
     def current_content(self) -> bool:
         return self.dispatch_mark is None or registry.erasures(
@@ -98,20 +99,11 @@ class VoiceForeground:
         )
         return str(created["id"])
 
-    async def turn_state(self, conversation_id: str, chat: SessionState | None) -> SessionState:
+    async def turn_state(self, conversation_id: str, chat: ChatSession | None) -> SessionState:
         """A private turn state; called with the conversation's admission held."""
         record = await conversation_service.require_owned(conversation_id, self.session_id, self.worldline)
-        state = copy.copy(chat) if chat is not None else SessionState(self.session_id)
-        state.turn = None
-        state.erasure_pending = False
-        state.is_busy = False
-        state.active_task = None
-        state.active_task_connection_id = None
-        state.active_turn_id = None
-        state.active_streams = set()
-        state.active_segment_pipeline = None
+        state = turn_state(chat, self.session_id)
         state.background_tasks = set()
-        state.lock = asyncio.Lock()
         state.client_type = "voice"
         state.worldline = self.worldline
         state.conversation_id = conversation_id
@@ -120,6 +112,11 @@ class VoiceForeground:
         state.provider_id = str(record.get("provider_id") or self.provider_id)
         state.model = str(record.get("model_id") or self.model)
         state.api_key = credential_store.get(state.provider_id) or ""
+        if chat is not None:
+            state.reasoning_effort = chat.reasoning_effort
+            state.system_prompt = render_system_prompt(
+                chat.base_system_prompt, self.worldline, chat.client_type, state.identity_mode,
+            )
         state.current_epoch = state.revision = self.generation
         await load_turn_state(state, self.worldline, conversation_id)
         self.dispatch_mark = registry.erasures(self.worldline, self.session_id, conversation_id)
@@ -160,7 +157,13 @@ async def websocket_voice_endpoint(websocket: WebSocket):
     from app.routers.chat_ws import sessions
     from app.services.turn_pipeline.processor import process_queued_turn
     voice = VoiceForeground(session_id, worldline)
-    await voice.load()
+    try:
+        await voice.load()
+    except Exception as exc:
+        print(f"[Voice Error] ({type(exc).__name__})")
+        await websocket.send_json({"type": "voice.error", "message": "Voice is temporarily unavailable"})
+        await websocket.close()
+        return
     await session_coordinator.acquire_lease(session_id, worldline, websocket, kind="voice")
     buffer = bytearray()
     sample_rate = 16000
@@ -183,7 +186,13 @@ async def websocket_voice_endpoint(websocket: WebSocket):
 
     async def commit(reason: str):
         async with recognition:
-            await transcribe_and_dispatch(reason)
+            try:
+                await transcribe_and_dispatch(reason)
+            except Exception as exc:
+                if websocket.application_state == WebSocketState.DISCONNECTED:
+                    raise
+                print(f"[Voice Error] ({type(exc).__name__})")
+                await websocket.send_json({"type": "voice.error", "message": "Voice turn failed"})
 
     async def transcribe_and_dispatch(reason: str):
         nonlocal buffer, last_speech_at
@@ -196,7 +205,11 @@ async def websocket_voice_endpoint(websocket: WebSocket):
             return
         await websocket.send_json({"type": "stt.status", "state": "transcribing", "reason": reason})
         start_generation, start_conversation = voice.generation, voice.conversation_id
-        start_epoch = await voice.content_epoch()
+        try:
+            start_epoch = await voice.content_epoch()
+        except ConversationNotFound:
+            await websocket.send_json({"type": "voice.discarded", "reason": "context_changed"})
+            return
         try:
             text, emotion, confidence = await speech_service.transcribe_pcm(pcm, sample_rate, channels)
         except Exception as exc:
@@ -211,14 +224,18 @@ async def websocket_voice_endpoint(websocket: WebSocket):
         conversation_id = start_conversation or await voice.create_draft()
         async with conversation_admission(worldline, session_id, conversation_id):
             slot = registry.slot(worldline, session_id, conversation_id)
-            changed = (
-                not session_coordinator.holds_lease(session_id, worldline, websocket, kind="voice")
-                or voice.generation != start_generation
-                or voice.conversation_id not in (start_conversation, None)
-                or slot.sealed
-                or (start_conversation is not None
-                    and await models.get_conversation_content_epoch(session_id, worldline, conversation_id) != start_epoch)
-            )
+            try:
+                changed = (
+                    not session_coordinator.holds_lease(session_id, worldline, websocket, kind="voice")
+                    or voice.generation != start_generation
+                    or voice.conversation_id not in (start_conversation, None)
+                    or slot.sealed
+                    or (start_conversation is not None
+                        and await models.get_conversation_content_epoch(session_id, worldline, conversation_id)
+                        != start_epoch)
+                )
+            except ConversationNotFound:
+                changed = True
             busy = not changed and slot.busy()
             entry = None
             if not changed and not busy:
@@ -237,10 +254,14 @@ async def websocket_voice_endpoint(websocket: WebSocket):
                 "message": "这个会话正在生成回复，请稍后再说。",
             })
             return
-        await soul_engine.apply_speech_emotion(
-            session_id, worldline, emotion, confidence, identity_mode=state.identity_mode,
-        )
-        await websocket.send_json({"type": "stt.final", "content": text, "emotion": emotion, "confidence": confidence})
+        try:
+            await soul_engine.apply_speech_emotion(
+                session_id, worldline, emotion, confidence, identity_mode=state.identity_mode,
+            )
+            await websocket.send_json({"type": "stt.final", "content": text, "emotion": emotion, "confidence": confidence})
+        except BaseException:
+            entry.release()
+            raise
         task = asyncio.create_task(run_turn(state, text, conversation_id))
         entry.attach(task)
         turns.add(task)
@@ -307,9 +328,6 @@ async def websocket_voice_endpoint(websocket: WebSocket):
                 if provider_snapshot.credential_required and not api_key:
                     await websocket.send_json({"type": "voice.error", "message": "API key required"})
                     continue
-                if (api_key or "") != (voice.api_key or ""):
-                    voice.api_key = api_key
-                    registry.reset_backoff(session_id)
                 authenticated = True
                 await websocket.send_json({"type": "voice.ready", "worldline": worldline, "vad_silence_ms": config.VAD_SILENCE_MS})
             elif kind == "voice.start":
@@ -331,10 +349,14 @@ async def websocket_voice_endpoint(websocket: WebSocket):
                 await websocket.send_json({"type": "pong"})
     except WebSocketDisconnect:
         pass
+    except RuntimeError:
+        # Sending on a socket the server already closed, e.g. after its lease was replaced.
+        if websocket.application_state != WebSocketState.DISCONNECTED:
+            raise
     finally:
         writer_task.cancel()
         monitor_task.cancel()
         for task in turns:
             task.cancel()
         await asyncio.gather(writer_task, monitor_task, *turns, return_exceptions=True)
-        await session_coordinator.release_lease(session_id, worldline, websocket, kind="voice")
+        session_coordinator.release_lease(session_id, websocket, kind="voice")

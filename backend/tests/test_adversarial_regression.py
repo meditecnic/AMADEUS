@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from pipeline_patch import pipeline_patch
 from app.security.guard import contains_leak
-from app.routers.chat_ws import SessionState
+from app.services.turn_pipeline.session_state import SessionState
 
 def test_contains_leak_detection():
     # Leak cases

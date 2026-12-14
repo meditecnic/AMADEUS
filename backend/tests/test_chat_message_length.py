@@ -81,18 +81,14 @@ def test_rejects_over_8000_without_starting_a_turn(app_client, monkeypatch):
                     if frame["type"] == "session.ready":
                         break
                 session = chat_ws.sessions[session_id]
-                history = list(session.history)
                 ws.send_json({"type": frame_type, "content": content})
                 assert ws.receive_json() == {
                     "type": "error",
-                    "code": "message_too_long",
+                    "code": "send_too_long",
                     "recoverable": True,
                     "message": "消息太长了，请分几次发（上限 8000 字）。",
                 }
-                assert session.history == history
                 assert session.is_busy is False
-                assert session.active_turn_id is None
-                assert session.active_task is None
                 assert not session.turn_queue.turns()
                 processor.assert_not_called()
 

@@ -37,30 +37,31 @@ logger = logging.getLogger(__name__)
 _ERASURE_WAIT_SECONDS = 10.0
 
 
-def _matching_session(conversation_id: str, session_id: str, worldline: str):
-    from app.routers.chat_ws import sessions
-
-    session = sessions.get(session_id)
-    if session is not None and session.worldline == worldline and session.conversation_id == conversation_id:
-        return session
-    return None
-
-
 def _conflict(code: str) -> HTTPException:
     return HTTPException(status_code=409, detail={"code": code})
 
 
-async def _settle_foreground(conversation_id: str, session_id: str, worldline: str, *, deleting: bool) -> None:
-    session = _matching_session(conversation_id, session_id, worldline)
-    if deleting:
-        registry.slot(worldline, session_id, conversation_id).cache = None
-        if session is not None:
-            await session.load_from_db()
+async def _settle_foreground(conversation_id: str, session_id: str, worldline: str, *,
+                             deleted: dict | None, neighbor: str | None) -> None:
+    """After the history step: a deletion turns a chat foreground on it into a draft, then repairs the selection."""
+    if deleted is None:
+        epoch = await models.get_conversation_content_epoch(session_id, worldline, conversation_id)
+        registry.set_content_epoch(worldline, session_id, conversation_id, epoch)
         return
-    epoch = await models.get_conversation_content_epoch(session_id, worldline, conversation_id)
-    registry.set_content_epoch(worldline, session_id, conversation_id, epoch)
+    from app.routers.chat_ws import sessions
+    from app.services.foreground_flows import settle_change
+
+    registry.slot(worldline, session_id, conversation_id).cache = None
+    session = sessions.get(session_id)
     if session is not None:
-        session.content_epoch = epoch
+        before = session.generation
+        if await session.foreground.conversation_removed(
+            worldline, conversation_id,
+            provider_id=str(deleted.get("provider_id") or "deepseek"), model=deleted.get("model_id"),
+            identity_mode=normalize_identity_mode(session.default_identity_mode),
+        ):
+            await settle_change(session, before, session.generation)
+    conversation_service.repair_selection(session_id, worldline, conversation_id, neighbor or "")
 
 
 async def _erase(conversation_id: str, session_id: str, worldline: str, work, *,
@@ -71,8 +72,6 @@ async def _erase(conversation_id: str, session_id: str, worldline: str, work, *,
     history step commits, here or in the background, so a later write can
     never be removed by a replayed request.
     """
-    from app.services.session_manager import cancel_inflight
-
     slot = registry.slot(worldline, session_id, conversation_id)
     checking = f"checking:{uuid4()}"
     if require_idle and slot.busy():
@@ -92,20 +91,13 @@ async def _erase(conversation_id: str, session_id: str, worldline: str, work, *,
                 entry.state.erasure_pending = True
             if entry.task is None and entry.on_seal is not None:
                 entry.on_seal()
-        session = None if require_idle else _matching_session(conversation_id, session_id, worldline)
-        if session is not None:
-            session.history_epoch += 1
-            session.current_epoch += 1
-            session.revision = session.current_epoch
-            session.history = []
-            session.memory_summary = ""
-            session._reset_emotion()
+        neighbor = None
+        if deleting:
+            selected = await conversation_service.read_selected(session_id, worldline)
+            if selected is not None and selected["id"] == conversation_id:
+                neighbor = await conversation_service.neighbor(conversation_id, session_id, worldline)
     for entry in entries:
         entry.cancel()
-    if session is not None:
-        if session.active_segment_pipeline is not None:
-            await session.active_segment_pipeline.cancel(reason="superseded_generation")
-        await cancel_inflight(session)
     if not await slot.wait_idle(_ERASURE_WAIT_SECONDS):
         slot.seals.discard(checking)
         raise _conflict("conversation_busy")
@@ -123,7 +115,8 @@ async def _erase(conversation_id: str, session_id: str, worldline: str, work, *,
         slot.erasures += 1
 
     async def settled() -> None:
-        await _settle_foreground(conversation_id, session_id, worldline, deleting=deleting)
+        await _settle_foreground(conversation_id, session_id, worldline,
+                                 deleted=record if deleting else None, neighbor=neighbor)
 
     token = erasure_progress.set(ErasureProgress(recorded, erased))
     try:
@@ -372,10 +365,6 @@ async def truncate_conversation(
     except TruncateError as exc:
         code = str(exc)
         raise HTTPException(422 if code == "invalid_truncate_point" else 409, detail={"code": code}) from exc
-    session = _matching_session(conversation_id, session_id, wl)
-    if session is not None:
-        session.history_epoch += 1
-        await session.reload_history()
     try:
         await conversation_service.retitle_after_truncate(stored["record"], session_id, wl)
     except Exception as exc:

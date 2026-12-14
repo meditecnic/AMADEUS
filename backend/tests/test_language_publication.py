@@ -16,7 +16,8 @@ from app.domain.segments import (
     meaningful_character_count,
     prepare_tts_text,
 )
-from app.routers.chat_ws import SessionState, sessions
+from app.routers.chat_ws import sessions
+from app.services.turn_pipeline.session_state import SessionState
 from app.services.conversation_slots import ContentCache, registry
 from app.services.turn_pipeline import processor
 from app.services.turn_pipeline.generation import get_clean_text_stream

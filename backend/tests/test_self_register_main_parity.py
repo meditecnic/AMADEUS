@@ -16,9 +16,9 @@ import pytest
 
 from app.services.turn_pipeline.generation import turn_tail_message
 from app.db import init_db, reset_initialization_cache
-from app.routers import chat_ws
 from app.security.prompt import SYSTEM_PROMPT_BASE, get_rendered_system_prompt
 from app.services.prompt_compiler import compile_for_session
+from app.services.turn_pipeline.session_state import SessionState
 
 WORLDLINES = ("steins_gate", "beta")
 NOW = datetime.fromisoformat("2026-11-17T21:40:00+09:00")
@@ -54,8 +54,8 @@ async def isolated_store(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _session(worldline: str, identity_mode: str, user_turns: int) -> chat_ws.SessionState:
-    session = chat_ws.SessionState(f"parity-{worldline}-{identity_mode}-{user_turns}")
+def _session(worldline: str, identity_mode: str, user_turns: int) -> SessionState:
+    session = SessionState(f"parity-{worldline}-{identity_mode}-{user_turns}")
     session.worldline = worldline
     session.identity_mode = identity_mode
     session.self_name = "ミナ"

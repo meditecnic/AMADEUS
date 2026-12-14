@@ -19,6 +19,7 @@ from app.services.conversations import ConversationNotFound, conversation_servic
 from app.services.memory_v11 import jobs
 from app.services.memory_v11.jobs import enqueue_memory_job
 from app.services.model_usage import usage_call
+from foreground_gates import select_conversation
 
 
 def _wav(duration_ms: int = 53, sample_rate: int = 16000) -> bytes:
@@ -189,6 +190,12 @@ def set_runtime(ws, *, reply="session.runtime_updated", **fields):
     return receive(ws, reply, request_id=request_id)[-1]
 
 
+def runtime(ws, **scope):
+    """The connection's runtime, read without changing it; ``scope`` must match its binding."""
+    frame = set_runtime(ws, read_only=True, **scope)
+    return frame["provider_id"], frame["model"], frame["reasoning_effort"]
+
+
 def test_runtime_provider_switch_keeps_other_conversations_running_and_queued(chat):
     client, _default_owner, provider, *_ = chat
     for worldline in (SG, BETA):
@@ -229,10 +236,9 @@ def test_runtime_errors_preserve_history_and_socket_state(chat):
     cid = conv(client, owner, model_id="deepseek-flash")
     with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
         ws = auth(socket, cid, reasoning_effort="low")
-        session = chat_ws.sessions[owner]
         url = f"/api/conversations/{cid}"
         original_row = client.get(url, params=params(owner)).json()
-        original = (session.provider_id, session.model, session.reasoning_effort, session.api_key)
+        original = runtime(ws)
         with closing(sqlite3.connect(_db_file(SG, "history"))) as database:
             database.execute("""
                 CREATE TRIGGER reject_runtime BEFORE UPDATE OF model_id ON conversations
@@ -246,10 +252,10 @@ def test_runtime_errors_preserve_history_and_socket_state(chat):
         ):
             assert set_runtime(ws, reply="session.runtime_error", **fields)["code"] == code
             assert client.get(url, params=params(owner)).json() == original_row
-            assert (session.provider_id, session.model, session.reasoning_effort, session.api_key) == original
+            assert runtime(ws) == original
 
         applied = set_runtime(ws, reasoning_effort="disabled")
-        assert applied["reasoning_effort"] == session.reasoning_effort == "disabled"
+        assert applied["reasoning_effort"] == runtime(ws)[2] == "disabled"
         assert client.get(url, params=params(owner)).json() == original_row
 
 
@@ -332,7 +338,7 @@ def test_runtime_during_reply_rejects_provider_and_applies_model_to_next_turn(
                 submit(ws, q2, queued=True)
                 error = set_runtime(ws, reply="session.runtime_error", provider_id="custom")
                 assert error["code"] == "provider_busy"
-                assert chat_ws.sessions[owner].provider_id == "deepseek"
+                assert runtime(ws)[0] == "deepseek"
                 assert client.get(f"/api/conversations/{cid}", params=params(owner)).json()["provider_id"] == "deepseek"
 
                 isolated_provider_credentials.set("deepseek", "new-stub")
@@ -392,7 +398,7 @@ def test_draft_runtime_is_materialized_on_first_send(chat):
         assert (applied["model"], applied["reasoning_effort"], applied["effective"]) == (
             "deepseek-v4-pro", "high", "immediate"
         )
-        assert chat_ws.sessions[owner].conversation_id is None
+        assert runtime(ws, worldline=SG, conversation_id=None)[1] == "deepseek-v4-pro"
         assert client.get(f"/api/conversations/{cid}", params=params(owner)).json()["model_id"] == "deepseek-flash"
 
         materialized = submit(ws, "草稿の初回送信")["conversation_id"]
@@ -410,19 +416,19 @@ def test_switch_normalizes_reasoning_for_each_target_model(chat):
     pro = conv(client, owner, model_id="deepseek-v4-pro")
     flash = conv(client, owner, model_id="deepseek-flash")
     beta_pro = conv(client, owner, BETA, model_id="deepseek-v4-pro")
-    client.portal.call(conversation_service.select, owner, BETA, beta_pro)
+    client.portal.call(select_conversation, owner, BETA, beta_pro)
     with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
         ws = auth(socket, pro, reasoning_effort="max")
         ws.send_json({"type": "conversation.switch", "conversation_id": flash, "reasoning_effort": "xhigh"})
         applied = receive(ws, "conversation.switched", conversation_id=flash)[-1]
-        assert applied["reasoning_effort"] == chat_ws.sessions[owner].reasoning_effort == "high"
+        assert applied["reasoning_effort"] == runtime(ws)[2] == "high"
 
         ws.send_json({
             "type": "worldline.switch", "target_worldline": BETA,
             "conversation_mode": "history", "reasoning_effort": None,
         })
         applied = receive(ws, "worldline.switched", conversation_id=beta_pro)[-1]
-        assert applied["reasoning_effort"] == chat_ws.sessions[owner].reasoning_effort == "low"
+        assert applied["reasoning_effort"] == runtime(ws)[2] == "low"
         assert (applied["provider_id"], applied["model"]) == ("deepseek", "deepseek-v4-pro")
 
 
@@ -430,7 +436,7 @@ def test_worldline_switch_draft_reports_target_selected_runtime(chat):
     client, owner, *_ = chat
     sg_flash = conv(client, owner, SG, provider_id="deepseek", model_id="deepseek-flash")
     beta_custom = conv(client, owner, BETA, provider_id="custom", model_id="local-beta-model")
-    client.portal.call(conversation_service.select, owner, BETA, beta_custom)
+    client.portal.call(select_conversation, owner, BETA, beta_custom)
     with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
         ws = auth(socket, sg_flash, reasoning_effort="low")
         ws.send_json({
@@ -445,9 +451,7 @@ def test_worldline_switch_draft_reports_target_selected_runtime(chat):
         assert applied["conversation_mode"] == "draft"
         assert applied["conversation_id"] is None
         assert (applied["provider_id"], applied["model"]) == ("custom", "local-beta-model")
-        assert (chat_ws.sessions[owner].provider_id, chat_ws.sessions[owner].model) == (
-            "custom", "local-beta-model"
-        )
+        assert runtime(ws)[:2] == ("custom", "local-beta-model")
 
 
 def test_unauthenticated_ping_is_silent_and_runtime_error_is_correlated(chat):
@@ -532,7 +536,7 @@ def test_rejected_runtime_recovery_persists_on_auth_and_cannot_replay_after_new_
         stale.send_json({**initial, "runtime_update": request})
         assert stale.receive_json()["code"] == "runtime_scope_mismatch"
         assert client.get(address, params=params(owner)).json()["model_id"] == "deepseek-flash"
-        assert chat_ws.sessions[owner].model == "deepseek-flash"
+        assert runtime(recovery)[1] == "deepseek-flash"
 
 
 def test_runtime_scope_guard_rejects_mismatched_conversation_and_worldline(chat):
@@ -541,7 +545,6 @@ def test_runtime_scope_guard_rejects_mismatched_conversation_and_worldline(chat)
     conv_b = conv(client, owner, SG, model_id="deepseek-flash")
     with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
         ws = auth(socket, conv_a, reasoning_effort="low")
-        session = chat_ws.sessions[owner]
 
         # Matching scope updates conv_a normally.
         applied = set_runtime(
@@ -562,7 +565,7 @@ def test_runtime_scope_guard_rejects_mismatched_conversation_and_worldline(chat)
             {"conversation_id": 123, "model": "deepseek-flash"},
         ):
             assert set_runtime(ws, reply="session.runtime_error", **bad_fields)["code"] == "invalid_request"
-        assert session.model == "deepseek-v4-pro"
+        assert runtime(ws)[1] == "deepseek-v4-pro"
 
         # Switch to conv_b, then send stale conv_a set_runtime -> rejected, conv_b stays deepseek-flash.
         select(ws, conv_b)
@@ -574,14 +577,11 @@ def test_runtime_scope_guard_rejects_mismatched_conversation_and_worldline(chat)
             model="deepseek-v4-pro",
         )
         assert mismatch["code"] == "runtime_scope_mismatch"
-        assert session.conversation_id == conv_b
-        assert session.model == "deepseek-flash"
+        assert runtime(ws, worldline=SG, conversation_id=conv_b)[1] == "deepseek-flash"
         assert client.get(f"/api/conversations/{conv_b}", params=params(owner)).json()["model_id"] == "deepseek-flash"
 
         snapshot = set_runtime(ws, worldline=SG, conversation_id=conv_b, read_only=True)
-        assert (snapshot["provider_id"], snapshot["model"], snapshot["reasoning_effort"]) == (
-            session.provider_id, session.model, session.reasoning_effort,
-        )
+        assert (snapshot["provider_id"], snapshot["model"]) == ("deepseek", "deepseek-flash")
         assert set_runtime(
             ws, reply="session.runtime_error", worldline=SG, conversation_id=conv_a, read_only=True,
         )["code"] == "runtime_scope_mismatch"
@@ -595,11 +595,11 @@ def test_runtime_scope_guard_rejects_mismatched_conversation_and_worldline(chat)
             model="deepseek-v4-pro",
         )
         assert draft_mismatch["code"] == "runtime_scope_mismatch"
-        assert session.model == "deepseek-flash"
+        assert runtime(ws)[1] == "deepseek-flash"
 
         # Shift to beta draft, then send stale SG / conv_a / conv_b set_runtime -> rejected.
         shift(ws, BETA)
-        beta_model_before = session.model
+        beta_model_before = runtime(ws)[1]
         for stale_scope in (
             {"worldline": SG, "conversation_id": conv_a},
             {"worldline": BETA, "conversation_id": conv_a},
@@ -612,7 +612,7 @@ def test_runtime_scope_guard_rejects_mismatched_conversation_and_worldline(chat)
                 **stale_scope,
             )
             assert err["code"] == "runtime_scope_mismatch"
-        assert (session.worldline, session.conversation_id, session.model) == (BETA, None, beta_model_before)
+        assert runtime(ws, worldline=BETA, conversation_id=None)[1] == beta_model_before
 
         # Matching beta draft scope (conversation_id=None) succeeds.
         ok_draft = set_runtime(
@@ -621,7 +621,7 @@ def test_runtime_scope_guard_rejects_mismatched_conversation_and_worldline(chat)
             conversation_id=None,
             model="deepseek-v4-pro",
         )
-        assert (ok_draft["model"], session.worldline, session.conversation_id) == ("deepseek-v4-pro", BETA, None)
+        assert ok_draft["model"] == runtime(ws, worldline=BETA, conversation_id=None)[1] == "deepseek-v4-pro"
 
 
 def test_background_saves_reply_and_followups_without_audio(chat):

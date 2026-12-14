@@ -16,6 +16,7 @@ from app.routers import chat_ws
 from app.services.conversations import conversation_service
 from app.services.provider_adapters import ProviderStallError
 from app.services.memory_v11 import jobs
+from app.services.turn_pipeline.session_state import SessionState
 
 
 REPLY = "今日はいい天気ですね。"
@@ -160,8 +161,6 @@ def test_deadline_cancels_stream_preserves_text_and_allows_next_chat(
                     assert ready[0]["ja"] == REPLY
                 session = chat_ws.sessions[session_id]
                 assert closed == [True]
-                assert not session.active_streams
-                assert session.active_segment_pipeline is None
                 assert not session.is_busy
                 # A new turn on the same socket also flushes any late frames from the old one.
                 ws.send_json({"type": "chat", "content": "もう一度"})
@@ -215,7 +214,7 @@ async def test_background_translation_repair_uses_remaining_turn_budget(monkeypa
         finally:
             cancelled.append(True)
 
-    session = chat_ws.SessionState("repair-deadline")
+    session = SessionState("repair-deadline")
     update = AsyncMock()
     monkeypatch.setattr(models, "update_message_translation", update)
     result = await asyncio.wait_for(repair_turn_translation(
@@ -370,7 +369,6 @@ def test_disconnect_during_slow_pipeline_cancel_persists_abort(
     assert history.status_code == 200
     assert ABORTED_TURN_NOTICE in str(history.json())
     assert session.is_busy is False
-    assert session.active_segment_pipeline is None
 
 
 @pytest.mark.timeout(5)
