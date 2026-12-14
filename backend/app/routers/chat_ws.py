@@ -584,8 +584,18 @@ class ChatConnection:
             run_tts_pipeline(state, content, emotion, self.send_queue, current.generation)
         )
 
+    def stale_target(self) -> bool:
+        """A control command without a task ID acts only on this connection's confirmed target."""
+        if self.manager.binding(self.connection_id) is not None:
+            return False
+        self.reply({"type": "error", "code": "turn_scope_mismatch", "recoverable": True,
+                    "message": "界面和当前会话不一致，已重新对齐，请再试一次。"})
+        return True
+
     async def voice_stop(self) -> None:
         session = self.session
+        if self.stale_target():
+            return
         active = session.turn_queue.active()
         pending = session.turn_queue.pending_start() if active is None else None
         if pending is not None:
@@ -812,6 +822,8 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                 continue
 
             if frame_type == "turn.cancel":
+                if conn.stale_target():
+                    continue
                 active = turn_queue.active()
                 pending = turn_queue.cancel_pending_start() if active is None else None
                 state = active.state if active is not None else session.active_task_state

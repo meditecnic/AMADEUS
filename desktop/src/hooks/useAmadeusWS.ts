@@ -1082,6 +1082,12 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               }]);
               break;
             }
+            if (msg.code === 'turn_scope_mismatch') {
+              // A stop or cancel met a target this connection no longer holds: realign first.
+              setSessionReady(false);
+              realign();
+              break;
+            }
             if (authTarget && sessionStateRef.current !== 'ready') {
               const code = msg.code || (msg.message === '请求的会话不存在或不属于当前世界线。'
                 ? 'conversation_not_found' : 'switch_failed');

@@ -350,6 +350,41 @@ def test_d1_chat_cancel_stops_only_the_chat_turn(env):
     assert env.history(beta, BETA)[-1][0] == "assistant"
 
 
+@pytest.mark.parametrize("command", ["turn.cancel", "voice.stop"])
+def test_d1_a_stale_screen_cannot_stop_a_turn_on_the_other_line(env, command):
+    """P1-3: each line has a turn; HTTP moves the front back to beta; the old screen's stop touches neither."""
+    beta = env.conv(BETA)
+    sg = env.conv()
+    beta_reply, sg_reply = env.provider.hold("β の質問"), env.provider.hold("SG の質問")
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, beta, worldline=BETA)
+        on_beta = send(chat, "β の質問")
+        assert beta_reply.started.wait(5)
+        chat.send({"type": "worldline.switch", "target_worldline": SG, "conversation_mode": "history",
+                   "conversation_id": sg, "request_id": "to-sg"})
+        chat.expect("worldline.switched", worldline=SG)
+        switch(chat, sg)
+        chat.expect("conversation.switched", conversation_id=sg)
+        on_sg = send(chat, "SG の質問")
+        assert sg_reply.started.wait(5)
+        assert http_switch(env, BETA).status_code == 200
+        mark = chat.mark()
+        chat.send({"type": command})
+        refused = chat.expect("error")
+        assert refused["code"] == "turn_scope_mismatch" and refused["recoverable"] is True, refused
+        assert not [f for f in chat.since(mark) if f["type"] == "status" and f.get("state") in ("cancelled", "voice_stopped")]
+        assert not beta_reply.cancelled.is_set() and not sg_reply.cancelled.is_set()
+        beta_reply.finish.set()
+        sg_reply.finish.set()
+        for accepted in (on_beta, on_sg):
+            while not ends(chat.frames, accepted["task_id"]):
+                chat.next()
+            assert ends(chat.frames, accepted["task_id"]) != ["turn.cancelled"]
+    assert [role for role, _text in env.history(beta, BETA)] == ["user", "assistant"]
+    assert [role for role, _text in env.history(sg)] == ["user", "assistant"]
+
+
 def test_d2_voice_and_chat_share_only_different_conversations(env):
     """D2: same conversation -> the later one is busy; different conversations both run."""
     a, b = env.conv(), env.conv()

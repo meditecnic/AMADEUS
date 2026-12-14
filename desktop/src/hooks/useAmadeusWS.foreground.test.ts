@@ -101,6 +101,24 @@ describe('send settlement', () => {
     h.unmount();
   });
 
+  it('P1-3: a stop refused for a stale target realigns before anything else is sent', () => {
+    const h = connected();
+    const first = latest();
+    act(() => { h.result.current.cancelTurn(); });
+    expect(first.sent('turn.cancel')).toHaveLength(1);
+    act(() => first.emit({ type: 'error', code: 'turn_scope_mismatch', recoverable: true, message: 'moved' }));
+    expect(h.result.current.status).not.toBe('ERROR');
+    expect(h.result.current.canSendChat('次')).toBe(false);
+    act(() => { vi.advanceTimersByTime(0); });
+    const second = latest();
+    expect(second).not.toBe(first);
+    act(() => second.open());
+    expect(second.sent('auth')[0]).toMatchObject({ conversation_id: 'A', conversation_mode: 'history', worldline: SG });
+    act(() => second.emit(ready('A')));
+    expect(h.result.current.canSendChat('次')).toBe(true);
+    h.unmount();
+  });
+
   it('A12: a config reply error before the acceptance neither settles nor rejects the send', () => {
     const h = connected();
     const socket = latest();
