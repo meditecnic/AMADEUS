@@ -22,7 +22,8 @@ ALLOWED_FIELDS_BY_ROLE: dict[str, frozenset[str]] = {
         "clock", "tail_reminder", "user_text", "verified_card",
     }),
     "exit_repair": frozenset({
-        "repair_instruction", "dirty_sentence", "failure_reasons", "verified_card_excerpt", "register",
+        "repair_instruction", "dirty_sentence", "failure_reasons", "failure_details",
+        "verified_card_excerpt", "register",
     }),
     "single": frozenset({
         "persona", "single_instruction", "history", "memory", "identity",

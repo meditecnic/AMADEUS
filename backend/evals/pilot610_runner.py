@@ -204,6 +204,15 @@ def _parse_single_repair_json(raw_text: str) -> str | None:
     return cleaned or None
 
 
+def _format_workshop_user_message(user_text: str, material_text: str) -> str:
+    if material_text:
+        return (
+            f'【用户原话（source="user"）】\n{user_text}\n\n'
+            f'【附带材料（source="material"）】\n{material_text}'
+        )
+    return f'【用户原话（source="user"）】\n{user_text}'
+
+
 def _persona_forbidden_markers(persona: str) -> tuple[str, ...]:
     markers: list[str] = []
     for line in (persona or "").splitlines():
@@ -217,7 +226,7 @@ def _persona_forbidden_markers(persona: str) -> tuple[str, ...]:
 async def _repair_exit_sentence(
     *,
     sentence: str,
-    reasons: tuple[str, ...],
+    check: Any,
     verified_card: VerifiedCard | None,
     identity: str,
     group: str,
@@ -229,10 +238,18 @@ async def _repair_exit_sentence(
 ) -> tuple[str | None, StreamOutcome]:
     register = "polite" if identity == "self" else "plain"
     card_excerpt = verified_card.to_speaker_payload() if verified_card is not None else {}
+    details = {
+        "flagged_tokens": list(check.purity_flags),
+        "dump_spans": list(check.dump_spans),
+        "card_mismatches": list(check.card_mismatches),
+        "empty_deixis": list(check.empty_deixis),
+        "code_syntax": list(check.code_syntax),
+    }
     fields = {
         "repair_instruction": EXIT_REPAIR_SYSTEM_PROMPT,
         "dirty_sentence": sentence,
-        "failure_reasons": list(reasons),
+        "failure_reasons": list(check.reasons),
+        "failure_details": details,
         "verified_card_excerpt": card_excerpt,
         "register": register,
     }
@@ -251,7 +268,8 @@ async def _repair_exit_sentence(
         {
             "register": register,
             "sentence": sentence,
-            "reasons": list(reasons),
+            "reasons": list(check.reasons),
+            "details": details,
             "verified_card": card_excerpt,
         },
         ensure_ascii=False,
@@ -519,7 +537,7 @@ async def run_pilot_turn(
 
             repaired_text, rep_out = await _repair_exit_sentence(
                 sentence=span.text,
-                reasons=check.reasons,
+                check=check,
                 verified_card=None,
                 identity=identity,
                 group=group,
@@ -611,12 +629,12 @@ async def run_pilot_turn(
     )
     workshop_messages = [
         {"role": "system", "content": WORKSHOP_SYSTEM_PROMPT},
-        {"role": "user", "content": full_user},
+        {"role": "user", "content": _format_workshop_user_message(user_text, material_text)},
     ]
     workshop_outcome: StreamOutcome = await clients.workshop.stream(
         workshop_messages,
         WORKSHOP_MAX_TOKENS,
-        thinking="low",
+        thinking="disabled",
         json_output=True,
         temperature=0.1,
         turn_t0=t0,
@@ -662,6 +680,7 @@ async def run_pilot_turn(
             "cost_cny": round(sum(cost_breakdown.values()), 6),
             "cost_breakdown": {k: round(v, 6) for k, v in cost_breakdown.items()},
             "raw_calls": raw_calls,
+            "workshop_raw_preview": workshop_outcome.text[:800],
             "review": {
                 "user": case["user"],
                 "material": case["material"],
@@ -738,21 +757,31 @@ async def run_pilot_turn(
     def on_speaker_delta(chunk: str) -> bool:
         nonlocal speaker_acc, speaker_s1_checked, speaker_s1_qualified_ms
         speaker_acc += chunk
-        if not speaker_s1_checked and "\n" in speaker_acc:
+        if speaker_s1_checked:
+            return True
+        candidate_text: str | None = None
+        if "\n" in speaker_acc:
             first_line = speaker_acc.split("\n", 1)[0].strip()
             if first_line:
-                speaker_s1_checked = True
                 parsed_first = parse_speaker_sentences(first_line)
                 if parsed_first.sentences:
-                    s1_check = check_exit_sentence(parsed_first.sentences[0].text, full_user, verified_card, verified_sheet)
-                    if s1_check.passed:
-                        speaker_s1_qualified_ms = (time.perf_counter() - t0) * 1000
+                    candidate_text = parsed_first.sentences[0].text
+        else:
+            visible = strip_control_prefix_for_visible_check(speaker_acc)
+            s1 = _extract_first_complete_sentence(visible)
+            if s1 is not None:
+                candidate_text = s1
+        if candidate_text:
+            speaker_s1_checked = True
+            s1_check = check_exit_sentence(candidate_text, full_user, verified_card, verified_sheet)
+            if s1_check.passed:
+                speaker_s1_qualified_ms = (time.perf_counter() - t0) * 1000
         return True
 
     speaker_outcome: StreamOutcome = await clients.speaker.stream(
         speaker_messages,
         SPEAKER_MAX_TOKENS,
-        thinking="low",
+        thinking="disabled",
         json_output=False,
         on_delta=on_speaker_delta,
         turn_t0=t0,
@@ -784,7 +813,7 @@ async def run_pilot_turn(
         else:
             repaired_text, rep_out = await _repair_exit_sentence(
                 sentence=sent.text,
-                reasons=check.reasons,
+                check=check,
                 verified_card=verified_card,
                 identity=identity,
                 group=group,
@@ -884,6 +913,7 @@ async def run_pilot_turn(
         "cost_breakdown": {k: round(v, 6) for k, v in cost_breakdown.items()},
         "raw_calls": raw_calls,
         "exit_audit": exit_audits,
+        **({"workshop_raw_preview": workshop_outcome.text[:800]} if not verified_sheet.valid else {}),
         "review": {
             "user": case["user"],
             "material": case["material"],
@@ -1082,6 +1112,7 @@ async def run_baseline_turn(
 def build_offline_scripted_handler(cases_by_id: dict[str, dict[str, Any]], *, delay_scale: float = 1.0):
     """Build a deterministic offline mock handler covering router, chat, workshop, speaker, and single."""
     user_to_case = {user_with_material(c): c for c in cases_by_id.values()}
+    workshop_to_case = {_format_workshop_user_message(c["user"], c.get("material") or ""): c for c in cases_by_id.values()}
     bare_user_to_case = {c["user"]: c for c in cases_by_id.values()}
 
     def handler(messages: list[dict[str, str]], opts: dict[str, Any]) -> ScriptedReply:
@@ -1099,7 +1130,7 @@ def build_offline_scripted_handler(cases_by_id: dict[str, dict[str, Any]], *, de
             )
 
         if sys0 == WORKSHOP_SYSTEM_PROMPT:
-            case = user_to_case.get(user_msg)
+            case = workshop_to_case.get(user_msg) or user_to_case.get(user_msg)
             payload = _offline_workshop_payload(case)
             return ScriptedReply(
                 chunks=(json.dumps(payload, ensure_ascii=False),),
@@ -1279,6 +1310,7 @@ async def run_group(
     privacy_guard: OutboundFieldGuard,
     out_dir: Path | None = None,
     compiled_cache: dict[tuple[str, str], tuple[str, str, str]] | None = None,
+    progress: bool = False,
 ) -> list[dict[str, Any]]:
     cache = compiled_cache if compiled_cache is not None else {}
     rows: list[dict[str, Any]] = []
@@ -1328,6 +1360,15 @@ async def run_group(
                 if out_dir is not None:
                     with (out_dir / "samples.jsonl").open("a", encoding="utf-8") as stream:
                         stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+                if progress:
+                    print(
+                        f"[{group} {case['id']} {identity} s{sample}] "
+                        f"route={row.get('routing_outcome')} issues={row.get('issues')} "
+                        f"first_ms={row.get('first_qualified_sentence_ms')} total_ms={row.get('total_ms')} "
+                        f"cost=¥{row.get('cost_cny', 0):.5f}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
     return rows
 
 
@@ -1438,6 +1479,7 @@ async def _run_cli_body(
                 privacy_guard=privacy_guard,
                 out_dir=out_dir,
                 compiled_cache=compiled_cache,
+                progress=(args.mode == "live"),
             )
             all_rows.extend(group_rows)
     except StopRun as exc:

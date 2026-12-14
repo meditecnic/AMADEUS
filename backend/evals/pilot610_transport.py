@@ -121,8 +121,11 @@ class MultiHostNetworkGuard(NetworkGuard):
         if addresses is not None:
             allowed_ips.update(addresses)
         if in_call:
-            if event == "socket.getaddrinfo" and len(args) >= 2 and args[0] in self.allowed_hosts and args[1] == 443:
-                return
+            if event == "socket.getaddrinfo" and len(args) >= 2:
+                raw_host, raw_port = args[0], args[1]
+                host = raw_host.decode("ascii", errors="ignore") if isinstance(raw_host, (bytes, bytearray)) else raw_host
+                if host in self.allowed_hosts and raw_port in (443, "443", b"443"):
+                    return
             if event == "socket.connect" and isinstance(args[1], tuple):
                 if args[1][0] in allowed_ips and args[1][1] == 443:
                     return
@@ -131,11 +134,13 @@ class MultiHostNetworkGuard(NetworkGuard):
 
 
 def _estimate_aborted_usage(messages: list[dict[str, str]], emitted_text: str, elapsed_s: float, max_tokens: int) -> dict[str, int]:
-    """Conservative token estimate when a live stream is aborted before final SSE usage."""
+    """Calibrated conservative token estimate when a live stream is aborted before final SSE usage."""
     prompt_bytes = len(json.dumps(messages, ensure_ascii=False).encode("utf-8"))
-    prompt_tokens = max(1, (prompt_bytes + 1) // 2 + 16 * len(messages))
+    prompt_tokens = max(1, (prompt_bytes + 3) // 4 + 16 * len(messages))
     emitted_bytes = len(emitted_text.encode("utf-8"))
-    output_est = max((emitted_bytes + 1) // 2, int(max(0.0, elapsed_s) * 40))
+    emitted_est = (emitted_bytes + 2) // 3
+    pre_emit_est = min(256, int(max(0.0, elapsed_s - 0.3) * 15))
+    output_est = max(emitted_est, pre_emit_est)
     completion_tokens = min(max_tokens, max(1, output_est))
     return {
         "prompt_tokens": prompt_tokens,
@@ -315,76 +320,92 @@ class _BaseLiveStreamClient:
 
         async def _consume_http() -> None:
             nonlocal text, t_first_ms, ttft_ms, usage, finish, cancelled
-            async with httpx.AsyncClient(
-                transport=self._transport,
-                trust_env=False,
-                follow_redirects=False,
-                timeout=90.0,
-            ) as client:
-                async with client.stream("POST", self.endpoint, json=payload, headers=headers) as response:
-                    if response.status_code >= 400:
-                        raw_err = (await response.aread())[:2048].decode("utf-8", errors="replace")
-                        detail = f"HTTP {response.status_code}"
-                        if response.status_code == 422 and "cmd_zdr_no_providers" in raw_err:
-                            detail = "HTTP 422 (cmd_zdr_no_providers)"
-                        elif response.status_code in {402, 403, 429} or _QUOTA_ERR_RE.search(raw_err):
-                            detail = f"HTTP {response.status_code} (quota_or_rate_limit)"
-                        async with self._lock:
-                            self.active_reserved.pop(call_id, None)
-                            self.failed_retained += reserve
-                            meta["error"] = detail
-                            self._write_ledger({"state": "failed", **meta})
-                        raise StopRun(f"transport: {self.provider} {detail}; reservation retained")
+            backoffs = (0.5, 1.5)
+            for attempt in range(len(backoffs) + 1):
+                blocked_before = len(self.guard.blocked)
+                received_any = False
+                try:
+                    async with httpx.AsyncClient(
+                        transport=self._transport,
+                        trust_env=False,
+                        follow_redirects=False,
+                        timeout=90.0,
+                    ) as client:
+                        async with client.stream("POST", self.endpoint, json=payload, headers=headers) as response:
+                            if response.status_code >= 400:
+                                raw_err = (await response.aread())[:2048].decode("utf-8", errors="replace")
+                                detail = f"HTTP {response.status_code}"
+                                if response.status_code == 422 and "cmd_zdr_no_providers" in raw_err:
+                                    detail = "HTTP 422 (cmd_zdr_no_providers)"
+                                elif response.status_code in {402, 403, 429} or _QUOTA_ERR_RE.search(raw_err):
+                                    detail = f"HTTP {response.status_code} (quota_or_rate_limit)"
+                                async with self._lock:
+                                    self.active_reserved.pop(call_id, None)
+                                    self.failed_retained += reserve
+                                    meta["error"] = detail
+                                    self._write_ledger({"state": "failed", **meta})
+                                raise StopRun(f"transport: {self.provider} {detail}; reservation retained")
 
-                    async for raw_line in response.aiter_lines():
-                        if cancel_event is not None and cancel_event.is_set():
-                            cancelled = True
-                            break
-                        if not raw_line.startswith("data:"):
-                            continue
-                        data_str = raw_line[5:].lstrip(" ")
-                        if not data_str:
-                            continue
-                        if data_str == "[DONE]":
-                            break
-                        packet = json.loads(data_str)
-                        if not isinstance(packet, dict):
-                            raise ValueError("unexpected SSE packet type")
-                        if packet.get("error"):
-                            err = packet["error"]
-                            code = err.get("code") or err.get("type") if isinstance(err, dict) else "stream_error"
-                            raise ValueError(f"stream error ({code})")
-                        usage = packet.get("usage") or usage
-                        for choice in packet.get("choices") or []:
-                            if not isinstance(choice, dict):
-                                raise TypeError("unexpected choice type")
-                            delta = choice.get("delta") or {}
-                            if not isinstance(delta, dict):
-                                raise TypeError("unexpected delta type")
-                            content = delta.get("content")
-                            if isinstance(content, list):
-                                content = "".join(
-                                    part.get("text", "") if isinstance(part, dict) else str(part)
-                                    for part in content
-                                )
-                            elif content is not None and not isinstance(content, str):
-                                raise TypeError("unexpected content type")
-                            if content:
-                                text += content
-                                now = time.perf_counter()
-                                if t_first_ms is None:
-                                    t_first_ms = (now - clock0) * 1000
-                                    ttft_ms = (now - t_start) * 1000
-                                if on_delta is not None:
-                                    keep = on_delta(content)
-                                    if asyncio.iscoroutine(keep):
-                                        keep = await keep
-                                    if keep is False:
-                                        cancelled = True
-                                        break
-                            finish = choice.get("finish_reason") or finish
-                        if cancelled:
-                            break
+                            async for raw_line in response.aiter_lines():
+                                received_any = True
+                                if cancel_event is not None and cancel_event.is_set():
+                                    cancelled = True
+                                    break
+                                if not raw_line.startswith("data:"):
+                                    continue
+                                data_str = raw_line[5:].lstrip(" ")
+                                if not data_str:
+                                    continue
+                                if data_str == "[DONE]":
+                                    break
+                                packet = json.loads(data_str)
+                                if not isinstance(packet, dict):
+                                    raise ValueError("unexpected SSE packet type")
+                                if packet.get("error"):
+                                    err = packet["error"]
+                                    code = err.get("code") or err.get("type") if isinstance(err, dict) else "stream_error"
+                                    raise ValueError(f"stream error ({code})")
+                                usage = packet.get("usage") or usage
+                                for choice in packet.get("choices") or []:
+                                    if not isinstance(choice, dict):
+                                        raise TypeError("unexpected choice type")
+                                    delta = choice.get("delta") or {}
+                                    if not isinstance(delta, dict):
+                                        raise TypeError("unexpected delta type")
+                                    content = delta.get("content")
+                                    if isinstance(content, list):
+                                        content = "".join(
+                                            part.get("text", "") if isinstance(part, dict) else str(part)
+                                            for part in content
+                                        )
+                                    elif content is not None and not isinstance(content, str):
+                                        raise TypeError("unexpected content type")
+                                    if content:
+                                        text += content
+                                        now = time.perf_counter()
+                                        if t_first_ms is None:
+                                            t_first_ms = (now - clock0) * 1000
+                                            ttft_ms = (now - t_start) * 1000
+                                        if on_delta is not None:
+                                            keep = on_delta(content)
+                                            if asyncio.iscoroutine(keep):
+                                                keep = await keep
+                                            if keep is False:
+                                                cancelled = True
+                                                break
+                                    finish = choice.get("finish_reason") or finish
+                                if cancelled:
+                                    break
+                    return
+                except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+                    if (
+                        received_any
+                        or attempt >= len(backoffs)
+                        or len(self.guard.blocked) > blocked_before
+                        or (cancel_event is not None and cancel_event.is_set())
+                    ):
+                        raise
+                    await asyncio.sleep(backoffs[attempt])
 
         try:
             if cancel_event is None:

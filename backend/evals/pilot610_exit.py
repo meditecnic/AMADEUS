@@ -10,10 +10,12 @@ import unicodedata
 
 from pilot610_numbers import SpokenQuantity, extract_numbers_from_text, extract_quantities, numbers_match
 from pilot610_sheet import VerifiedCard, VerifiedSheet
-from speech_purity import analyze_speech
+from speech_purity import _load_lexicon, _matches_chinese_source, analyze_speech
 from tracks import KANA, SPOKEN_MARKUP, VALID_EMOTIONS, contains_control
 
 _REF_TAG_RE = re.compile(r"\[\[REF:([^\]]*)\]\]")
+_TRAILING_PUNCT_RE = re.compile(r"^[。！？!?、」』）)]+")
+_PUNCT_ONLY_RE = re.compile(r"^[\s。！？!?、・…「」『』（）()]+$")
 _PARTIAL_REF_RE = re.compile(r"\[\[REF\b|\[\[/?AMADEUS|\[\[NEED_|\[\[NO_", re.IGNORECASE)
 _EMO_HEAD_RE = re.compile(r"^\s*\[EMO:([a-z_]+)\]\s*", re.IGNORECASE)
 _EMO_ANY_RE = re.compile(r"\[EMO[:=]", re.IGNORECASE)
@@ -26,6 +28,17 @@ _EMPTY_DEIXIS_RE = re.compile(
     r"(?:ここ(?:を|だけ)?見て|ここみて|横の(?:表|シート|資料)を(?:見て|確認)|"
     r"右の(?:表|シート|資料)を(?:見て|確認)|下の(?:表|コード|リスト)を(?:見て|確認)|"
     r"(?:表|シート)にまとめた(?:から|ので)?(?:見て|確認して)|そちらを(?:見て|確認))"
+)
+
+_CODE_SYNTAX_IN_SPEECH_RE = re.compile(
+    r"(?:\b(?:Get|Set|Where|Select|ForEach|Sort|Measure|Format|Out|New|Remove|Test)-[A-Z][A-Za-z]+\b"
+    r"|(?:^|[\s「（(])-(?:Path|Filter|File|Recurse|Directory|Name|Force|Depth|ErrorAction|Property|Descending|First|Last)\b"
+    r"|(?:^|\s)--[a-z][a-z0-9-]{2,}\b"
+    r"|\$_"
+    r"|\*\.[a-z0-9]{1,5}\b"
+    r"|\bdef\s+[a-z_][a-z0-9_]*\s*\("
+    r"|\.(?:LastWriteTime|FullName|CreationTime|Date)\b"
+    r"|ゲットチャイルドアイテム|ウェアオブジェクト|セレクトオブジェクト|フォーイーチオブジェクト|ゲットデート)"
 )
 
 _NEGATION_RE = re.compile(
@@ -68,6 +81,7 @@ class ExitCheckResult:
     dump_spans: tuple[str, ...]
     card_mismatches: tuple[str, ...]
     empty_deixis: tuple[str, ...]
+    code_syntax: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -77,6 +91,7 @@ class ExitCheckResult:
             "dump_spans": list(self.dump_spans),
             "card_mismatches": list(self.card_mismatches),
             "empty_deixis": list(self.empty_deixis),
+            "code_syntax": list(self.code_syntax),
         }
 
 
@@ -152,10 +167,14 @@ def parse_speaker_sentences(raw_text: str) -> ParsedSpeakerReply:
             continue
         pos = 0
         for match in _REF_TAG_RE.finditer(cleaned):
-            seg = cleaned[pos : match.end()].strip()
+            end = match.end()
+            punct = _TRAILING_PUNCT_RE.match(cleaned[end:])
+            if punct:
+                end += punct.end()
+            seg = cleaned[pos:end].strip()
             if seg:
                 raw_chunks.append(seg)
-            pos = match.end()
+            pos = end
         tail = cleaned[pos:].strip()
         if tail:
             raw_chunks.append(tail)
@@ -180,14 +199,26 @@ def parse_speaker_sentences(raw_text: str) -> ParsedSpeakerReply:
         if _PARTIAL_REF_RE.search(text):
             protocol_issues.append("partial_ref_in_speech")
             text = _PARTIAL_REF_RE.split(text, maxsplit=1)[0].strip()
-        if text:
-            sentences.append(ParsedSentence(
-                index=len(sentences),
-                text=text,
-                requested_line=requested_line,
-                raw_ref=raw_ref,
-                ref_malformed=ref_malformed,
-            ))
+        if not text:
+            continue
+        if _PUNCT_ONLY_RE.fullmatch(text):
+            if sentences:
+                prev = sentences[-1]
+                sentences[-1] = ParsedSentence(
+                    index=prev.index,
+                    text=prev.text + text,
+                    requested_line=prev.requested_line,
+                    raw_ref=prev.raw_ref,
+                    ref_malformed=prev.ref_malformed,
+                )
+            continue
+        sentences.append(ParsedSentence(
+            index=len(sentences),
+            text=text,
+            requested_line=requested_line,
+            raw_ref=raw_ref,
+            ref_malformed=ref_malformed,
+        ))
 
     if not sentences:
         protocol_issues.append("no_spoken_japanese")
@@ -200,7 +231,7 @@ def parse_speaker_sentences(raw_text: str) -> ParsedSpeakerReply:
 
 
 def detect_number_unit_dump(sentence: str) -> tuple[str, ...]:
-    """Catch 3+ consecutive numeral+unit/currency recitation runs (D11-style ledger reading)."""
+    """Catch 4+ quantities in one sentence or 3+ consecutive same-kind numeral+unit runs."""
     quantities = [
         q for q in extract_quantities(sentence)
         if not q.idiomatic and q.kind in {"currency", "duration", "temp", "length", "freq", "power", "res", "ratio", "count"}
@@ -209,20 +240,43 @@ def detect_number_unit_dump(sentence: str) -> tuple[str, ...]:
         return ()
     if len(quantities) >= 4:
         return tuple(q.raw for q in quantities)
-    run: list[SpokenQuantity] = [quantities[0]]
-    for current in quantities[1:]:
-        gap = current.start - run[-1].end
-        if gap <= 28:
-            run.append(current)
-            if len(run) >= 3:
-                return tuple(q.raw for q in run)
-        else:
-            run = [current]
+    by_kind: dict[str, list[SpokenQuantity]] = {}
+    for q in quantities:
+        by_kind.setdefault(q.kind, []).append(q)
+    for group in by_kind.values():
+        if len(group) < 3:
+            continue
+        run: list[SpokenQuantity] = [group[0]]
+        for current in group[1:]:
+            if current.start - run[-1].end <= 28:
+                run.append(current)
+                if len(run) >= 3:
+                    return tuple(q.raw for q in run)
+            else:
+                run = [current]
     return ()
 
 
 def detect_empty_deixis(sentence: str) -> tuple[str, ...]:
     return tuple(match.group(0) for match in _EMPTY_DEIXIS_RE.finditer(sentence or ""))
+
+
+def detect_code_syntax_in_speech(sentence: str) -> tuple[str, ...]:
+    return tuple(match.group(0).strip() for match in _CODE_SYNTAX_IN_SPEECH_RE.finditer(sentence or ""))
+
+
+def _unknown_compound_from_source(term: str, source_text: str) -> bool:
+    if not source_text:
+        return True
+    lex = _load_lexicon()
+    if _matches_chinese_source(term, source_text, lex):
+        return True
+    if len(term) > 5:
+        for size in (4, 3, 2):
+            for idx in range(len(term) - size + 1):
+                if _matches_chinese_source(term[idx : idx + size], source_text, lex):
+                    return True
+    return False
 
 
 def _collect_verified_catalog(verified_card: VerifiedCard, sheet: VerifiedSheet | None) -> tuple[
@@ -376,11 +430,22 @@ def check_exit_sentence(
         reasons.append("control_in_speech")
 
     purity = analyze_speech(sentence, source_text)
-    purity_flags = tuple(
-        token for item in purity.dirty_sentences for token in item.flagged_tokens
-    )
-    if not purity.clean:
+    flagged_purity: list[str] = []
+    for item in purity.sentences:
+        flagged_purity.extend(item.non_jp_han)
+        flagged_purity.extend(item.false_friends)
+        for tok in item.unknown_han_compounds:
+            if _unknown_compound_from_source(tok, source_text):
+                flagged_purity.append(tok)
+        if item.chinese_only_sentence and not flagged_purity:
+            flagged_purity.append(item.text)
+    purity_flags = tuple(dict.fromkeys(flagged_purity))
+    if purity_flags:
         reasons.append("chinese_mixing")
+
+    code_syntax = detect_code_syntax_in_speech(sentence)
+    if code_syntax:
+        reasons.append("code_syntax_in_speech")
 
     dump_spans = detect_number_unit_dump(sentence)
     if dump_spans:
@@ -401,6 +466,7 @@ def check_exit_sentence(
         dump_spans=dump_spans,
         card_mismatches=card_mismatches,
         empty_deixis=empty_deixis,
+        code_syntax=code_syntax,
     )
 
 

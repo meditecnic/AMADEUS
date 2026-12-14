@@ -302,13 +302,27 @@ def _build_verbatim_sheet(raw_sheet: dict[str, Any], user_text: str, material_te
             end_anchor = _normalize_newlines(span["end_text"])
             if not start_anchor or not end_anchor:
                 return "", [], {}, corrections, ["verbatim_empty_anchor"]
-            start = src.find(start_anchor)
-            if start == -1 or src.find(start_anchor, start + 1) != -1:
+            candidate_order = [src_name, *(k for k in ("material", "user", "combined") if k != src_name)]
+            chosen_src: str | None = None
+            chosen_start = -1
+            for cand_name in candidate_order:
+                cand_text = sources.get(cand_name) or ""
+                if not cand_text:
+                    continue
+                pos = cand_text.find(start_anchor)
+                if pos != -1 and cand_text.find(start_anchor, pos + 1) == -1:
+                    chosen_src = cand_text
+                    chosen_start = pos
+                    break
+            if chosen_src is None:
                 return "", [], {}, corrections, ["verbatim_ambiguous_or_missing_start"]
-            end_pos = src.find(end_anchor, start)
-            if end_pos == -1 or src.find(end_anchor, end_pos + 1) != -1:
-                return "", [], {}, corrections, ["verbatim_ambiguous_or_missing_end"]
-            sliced = src[start : end_pos + len(end_anchor)]
+            end_pos = chosen_src.find(end_anchor, chosen_start)
+            if end_pos == -1 or chosen_src.find(end_anchor, end_pos + 1) != -1:
+                if chosen_start == 0 and chosen_src.endswith(end_anchor):
+                    end_pos = len(chosen_src) - len(end_anchor)
+                else:
+                    return "", [], {}, corrections, ["verbatim_ambiguous_or_missing_end"]
+            sliced = chosen_src[chosen_start : end_pos + len(end_anchor)]
         else:
             return "", [], {}, corrections, ["verbatim_unspecified_locator"]
         chunks.append((span_id, sliced))
@@ -987,18 +1001,31 @@ def verify_decision_card(
             ev_comps = [meta["comp"] for meta in verified_evs if "comp" in meta]
 
             raw_val = item.get("value")
+            raw_unit = str(item.get("unit") or "").strip()
             parsed_val: Decimal | None = None
             if raw_val is not None and str(raw_val).strip() != "":
-                clock_min = _parse_clock_minutes(str(raw_val))
-                parsed_val = clock_min if clock_min is not None else parse_japanese_number(str(raw_val))
+                raw_val_s = str(raw_val).strip()
+                clock_min = _parse_clock_minutes(raw_val_s)
+                parsed_val = clock_min if clock_min is not None else parse_japanese_number(raw_val_s)
                 if parsed_val is None:
-                    dropped.append({"section": "facts", "id": fid, "reason": "unparseable_fact_value"})
-                    continue
-                if ev_numbers and not any(numbers_match(parsed_val, en, allow_rounding=True) for en in ev_numbers):
-                    dropped.append({"section": "facts", "id": fid, "reason": "value_mismatch"})
-                    continue
+                    val_quants = extract_quantities(raw_val_s)
+                    if len(val_quants) == 1:
+                        parsed_val = val_quants[0].value
+                        if not raw_unit:
+                            raw_unit = val_quants[0].raw_unit
+                if parsed_val is not None:
+                    if ev_numbers and not any(numbers_match(parsed_val, en, allow_rounding=True) for en in ev_numbers):
+                        dropped.append({"section": "facts", "id": fid, "reason": "value_mismatch"})
+                        continue
+                else:
+                    ev_texts = [
+                        meta.get("quote") or meta.get("cell") or meta.get("text") or ""
+                        for meta in verified_evs
+                    ]
+                    if not any(raw_val_s in txt for txt in ev_texts if txt):
+                        dropped.append({"section": "facts", "id": fid, "reason": "unparseable_fact_value"})
+                        continue
 
-            raw_unit = str(item.get("unit") or "").strip()
             unit_canon, _ = canonical_unit(raw_unit)
             if unit_canon and ev_units and unit_canon not in ev_units:
                 dropped.append({"section": "facts", "id": fid, "reason": "unit_or_currency_mismatch"})

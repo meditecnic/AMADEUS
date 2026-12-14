@@ -251,7 +251,10 @@ def extract_quantities(text: str) -> list[SpokenQuantity]:
             unit_canon = "clock_min"
         raw_span = match.group(0)
         is_kanji = any(ch in _ALL_KANJI_NUM for ch in match.group("num")) or match.group("num") == "ゼロ"
-        idiomatic = raw_span in _IDIOMATIC_SPANS and raw_span != "一分の一"
+        idiomatic = (
+            (raw_span in _IDIOMATIC_SPANS and raw_span != "一分の一")
+            or (raw_span == "二度" and text[match.end() :].startswith("と"))
+        )
         items.append(SpokenQuantity(
             value=value,
             unit=unit_canon,

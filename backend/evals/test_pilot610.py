@@ -26,7 +26,13 @@ for entry in (str(EVALS_DIR), str(BACKEND_DIR), str(BACKEND_DIR / "scripts")):
 
 from _real_run_common import isolated_environ  # noqa: E402
 from persona_eval_v2 import StopRun  # noqa: E402
-from pilot610_exit import check_exit_sentence, contains_table_or_code, detect_number_unit_dump  # noqa: E402
+from pilot610_exit import (  # noqa: E402
+    check_exit_sentence,
+    contains_table_or_code,
+    detect_code_syntax_in_speech,
+    detect_number_unit_dump,
+    parse_speaker_sentences,
+)
 from pilot610_numbers import parse_japanese_number  # noqa: E402
 from pilot610_privacy import OutboundFieldGuard, PrivacyViolationError  # noqa: E402
 from pilot610_prompts import (  # noqa: E402
@@ -295,6 +301,92 @@ class Pilot610SheetAndCardTests(unittest.TestCase):
         right_dir = check_exit_sentence("十八時を過ぎているので無料ではありません、一件二十元かかりますよ。", user + material, card, sheet)
         self.assertTrue(right_dir.passed)
 
+    def test_v2_exit_filters_verbatim_fallback_and_qualitative_facts(self):
+        d09_src = "A组 19.2℃（稳态，漂移 ±0.1℃）；B组 21.8℃（第12分钟起持续抬升，漂移 +1.4℃）；C组 19.4℃（稳态，漂移 ±0.2℃）。"
+        self.assertTrue(check_exit_sentence("Ｂ組は熱暴走の兆候が出ていて危険です。", d09_src).passed)
+        self.assertTrue(check_exit_sentence("そんな皮算用は危なすぎますよ。", "方案乙最快1天出初版").passed)
+        self.assertTrue(check_exit_sentence("残りのご飯で卵炒飯を作れば早いですよ。", "两颗蛋，昨晚的米饭").passed)
+        self.assertFalse(check_exit_sentence("Ｂ組は漂移が大きすぎます。", d09_src).passed)
+        self.assertFalse(check_exit_sentence("方案甲を复现するべきです。", "方案甲：复现稳妥").passed)
+        self.assertFalse(check_exit_sentence("案甲は二日かかります。", "方案甲：耗时2天").passed)
+
+        self.assertEqual(detect_number_unit_dump("Ｂ組だけ21.8度と高く、12分目からプラス1.4度も上がり続けています。"), ())
+        self.assertTrue(detect_number_unit_dump("Ａ組は19.2度、Ｂ組は21.8度、Ｃ組は19.4度です。"))
+        self.assertTrue(detect_number_unit_dump("0.2度、2.6度、12分、プラス1.4度です。"))
+
+        self.assertTrue(detect_code_syntax_in_speech("Get-ChildItem -Path . -Filter *.md -File を使って絞ります。"))
+        self.assertTrue(detect_code_syntax_in_speech("ゲットチャイルドアイテムで今日の分だけ抜きます。"))
+        self.assertFalse(check_exit_sentence("Get-ChildItem -Filter *.md で一覧を出せますよ。", "列清单").passed)
+        self.assertEqual(detect_code_syntax_in_speech("今日更新されたマークダウンファイルだけを絞り込みますよ。"), ())
+
+        mat = "第一轮覆盖相同设备上的四次读数。\n第二轮应切换设备并交换观察者。"
+        vb = build_verified_sheet(
+            {"kind": "verbatim", "spans": [{"id": "S1", "source": "user", "start_text": "第一轮覆盖", "end_text": "交换观察者。"}]},
+            [],
+            "帮我原样留底",
+            mat,
+        )
+        self.assertTrue(vb.valid)
+        self.assertEqual(vb.board, mat)
+
+        tbl = build_verified_sheet(
+            {
+                "kind": "table",
+                "columns": ["方案", "耗时", "算力开销"],
+                "rows": [{"id": "R1", "cells": ["方案甲", "2天", "低"]}],
+            },
+            [],
+            "对比方案",
+            "方案甲：耗时2天、算力开销低。",
+        )
+        card = verify_decision_card(
+            {
+                "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                "facts": [
+                    {
+                        "id": "F_UNIT",
+                        "ja_phrase": "プランAは二日かかります",
+                        "value": "2天",
+                        "sheet_line_ref": "R1",
+                        "evidence": [{"kind": "table_cell", "row_id": "R1", "column": "耗时"}],
+                    },
+                    {
+                        "id": "F_QUAL",
+                        "ja_phrase": "プランAは計算負荷が低いです",
+                        "value": "低",
+                        "sheet_line_ref": "R1",
+                        "evidence": [{"kind": "table_cell", "row_id": "R1", "column": "算力开销"}],
+                    },
+                    {
+                        "id": "F_FAKE_QUAL",
+                        "ja_phrase": "根拠のない評価です",
+                        "value": "极高",
+                        "sheet_line_ref": "R1",
+                        "evidence": [{"kind": "table_cell", "row_id": "R1", "column": "算力开销"}],
+                    },
+                ],
+                "critique_points": [
+                    {"id": "K1", "ja_point": "候補1：安定性優先の視点", "sheet_line_ref": "R1", "evidence": [{"kind": "source_quote", "quote": "耗时2天"}]},
+                    {"id": "K2", "ja_point": "候補2：コスト面の視点", "sheet_line_ref": "R1", "evidence": [{"kind": "source_quote", "quote": "算力开销低"}]},
+                ],
+            },
+            tbl,
+            "对比方案",
+            "方案甲：耗时2天、算力开销低。",
+        )
+        self.assertEqual([f["id"] for f in card.facts], ["F_UNIT", "F_QUAL"])
+        self.assertEqual([d["id"] for d in card.dropped_entries], ["F_FAKE_QUAL"])
+        self.assertEqual([k["id"] for k in card.critique_points], ["K1", "K2"])
+
+        parsed_ref_before_punct = parse_speaker_sentences(
+            "[EMO:intellectual] 同じ条件のばらつきしか見ていません[[REF:1]]。\n次を確認すべきです[[REF:2]]。"
+        )
+        self.assertEqual(len(parsed_ref_before_punct.sentences), 2)
+        self.assertEqual(parsed_ref_before_punct.sentences[0].text, "同じ条件のばらつきしか見ていません。")
+        self.assertEqual(parsed_ref_before_punct.sentences[0].requested_line, 1)
+        self.assertEqual(parsed_ref_before_punct.sentences[1].text, "次を確認すべきです。")
+        self.assertEqual(parsed_ref_before_punct.sentences[1].requested_line, 2)
+
 
 class Pilot610PipelineAsyncTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -457,6 +549,37 @@ class Pilot610PipelineAsyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("quota_or_rate_limit", str(stopped.exception))
             self.assertNotIn("cc-test-secret", str(stopped.exception))
             self.assertEqual(seen_headers[1].get("x-cmd-zdr"), "1")
+
+    async def test_transient_connect_error_retries_without_duplicate_reservation(self):
+        attempts = {"count": 0}
+
+        async def flaky_handler(request: httpx.Request) -> httpx.Response:
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise httpx.ConnectError("transient handshake reset")
+            body = (
+                'data: {"choices":[{"delta":{"content":"{\\"route\\":\\"chat\\",\\"reason\\":\\"ok\\"}"}}]}\n\n'
+                'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":8}}\n\n'
+                "data: [DONE]\n\n"
+            ).encode("utf-8")
+            return httpx.Response(200, content=body)
+
+        with tempfile.TemporaryDirectory() as td:
+            ledger = Path(td) / "usage.jsonl"
+            guard = MultiHostNetworkGuard(("api.commandcode.ai",))
+            client = LiveCommandCodeStreamClient(
+                key="cc-test-secret",
+                guard=guard,
+                cap_cny=Decimal("55"),
+                ledger=ledger,
+                transport=httpx.MockTransport(flaky_handler),
+            )
+            outcome = await client.stream([{"role": "user", "content": "hi"}], 128, thinking="disabled", json_output=True)
+            self.assertEqual(attempts["count"], 2)
+            self.assertEqual(outcome.finish, "stop")
+            rows = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([r["state"] for r in rows], ["reserved", "settled"])
+            self.assertEqual([r["call"] for r in rows], [1, 1])
 
     async def test_cancel_occurs_only_before_first_visible_char(self):
         workshop_json = self._d09_workshop_json()
@@ -965,9 +1088,12 @@ class Pilot610DenominatorsExportAndScoringTests(unittest.IsolatedAsyncioTestCase
         token = guard._addresses.set(set())
         try:
             guard.audit("socket.getaddrinfo", ("api.commandcode.ai", 443))
+            guard.audit("socket.getaddrinfo", (b"api.commandcode.ai", 443))
             guard.audit("socket.getaddrinfo", ("api.deepseek.com", 443))
             with self.assertRaises(PermissionError):
                 guard.audit("socket.getaddrinfo", ("evil.example", 443))
+            with self.assertRaises(PermissionError):
+                guard.audit("socket.getaddrinfo", (b"evil.example", 443))
             with self.assertRaises(PermissionError):
                 guard.audit("socket.getaddrinfo", ("api.deepseek.com", 80))
         finally:
