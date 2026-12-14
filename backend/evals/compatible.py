@@ -47,9 +47,18 @@ PANEL = {
 }
 
 
-def panel(data):
-    return {**{name: [case for case in data[name] if case["id"] in ids]
-               for name, ids in PANEL.items()}, "recall": data["recall"]}
+def panel(data, *, extra_dual_ids=()):
+    extra = set(extra_dual_ids or ())
+    return {
+        **{
+            name: [
+                case for case in data[name]
+                if case["id"] in (ids | extra if name == "dual" else ids)
+            ]
+            for name, ids in PANEL.items()
+        },
+        "recall": data["recall"],
+    }
 
 
 @dataclass(frozen=True)

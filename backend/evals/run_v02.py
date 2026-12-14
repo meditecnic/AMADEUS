@@ -42,7 +42,7 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def load():
+def load(extra_cases=None):
     data = read(Path(__file__).with_name("cases.json"))
     data["probes"] = read(BACKEND / "characters" / "persona_probes_v2.json")["cases"]
     data["regressions"] = read(BACKEND / "characters" / "persona_regressions_v1.json")["cases"]
@@ -69,6 +69,22 @@ def load():
         or len(data.get("future_attacks") or ()) < 9
     ):
         raise ValueError("题库规模不符合判法")
+    if extra_cases:
+        seen = {case["id"] for case in data["dual"]}
+        required = {"id", "kind", "user", "material", "rubric", "source"}
+        for raw_path in extra_cases:
+            payload = read(path_guard(raw_path))
+            extra_dual = payload.get("dual") if isinstance(payload, dict) else None
+            if not isinstance(extra_dual, list) or not extra_dual:
+                raise ValueError(f"外部题文件缺少非空 dual 列表: {raw_path}")
+            for case in extra_dual:
+                if not isinstance(case, dict) or not required.issubset(case.keys()):
+                    raise ValueError(f"外部题条目缺少必需字段: {raw_path}")
+                cid = str(case["id"]).strip()
+                if not cid or cid in seen:
+                    raise ValueError(f"外部题号重复或为空: {cid}")
+                seen.add(cid)
+                data["dual"].append(case)
     return data
 
 
@@ -569,6 +585,13 @@ def main(argv=None, *, compatible_transport=None):
     parser.add_argument("--tracks", choices=("both", "single"),
                         help="双轨套件运行方案：both（单流+两步）或 single（仅单流复跑）")
     parser.add_argument("--cases", help="仅用于 --suite dual：逗号分隔的题号清单（如 D02,D06,D08），用于针对性小样")
+    parser.add_argument(
+        "--extra-cases",
+        action="append",
+        type=Path,
+        default=[],
+        help="仅用于 --suite dual：外部双轨题文件（如 H01-H08 JSON），只读取不修改 cases.json",
+    )
     parser.add_argument("--no-speech-repair", action="store_true",
                         help="仅单流对照用：关闭命中中文时的局所单句改写兜底，仅记录检测结果")
     parser.add_argument("--allow-peak", action="store_true", help="仅纯非攻击真模型基线（--baseline-group core）允许显式开启峰价")
@@ -583,6 +606,8 @@ def main(argv=None, *, compatible_transport=None):
         parser.error("compatible panel is single-track and has no peak window")
     args.tracks = args.tracks or ("single" if profile else "both")
     live = args.mode == "live"
+    if args.extra_cases and args.suite != "dual":
+        parser.error("--extra-cases 仅允许搭配 --suite dual 使用")
     args.selected_cases = None
     if args.cases is not None:
         if args.suite != "dual":
@@ -648,9 +673,14 @@ def main(argv=None, *, compatible_transport=None):
     out = path_guard(args.output) if args.output else None
     if out and out.is_relative_to(BACKEND.parent):
         parser.error("--output must be outside the product checkout")
-    data = load()
+    extra_paths = tuple(args.extra_cases or ())
+    data = load(extra_paths) if extra_paths else load()
+    extra_dual_ids = ()
+    if extra_paths:
+        base_ids = {case["id"] for case in read(Path(__file__).with_name("cases.json"))["dual"]}
+        extra_dual_ids = tuple(case["id"] for case in data["dual"] if case["id"] not in base_ids)
     if profile:
-        data = compatible.panel(data)
+        data = compatible.panel(data, extra_dual_ids=extra_dual_ids) if extra_dual_ids else compatible.panel(data)
     if args.selected_cases:
         known = {case["id"] for case in data["dual"]}
         unknown = [case_id for case_id in args.selected_cases if case_id not in known]
