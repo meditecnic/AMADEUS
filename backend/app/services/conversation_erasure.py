@@ -53,6 +53,9 @@ class ErasurePending(Exception):
 
 @dataclass
 class ErasureProgress:
+    """``attempting`` names the request that may now be stored, or None once it is known not stored."""
+
+    attempting: Callable[[dict | None], None]
     recorded: Callable[[dict], None]
     erased: Callable[[dict], None]
 
@@ -111,6 +114,9 @@ async def request_erasure(*, session_id: str, identity_mode: str, worldline: str
                    action=action, forget_long_term=int(forget_long_term),
                    state='pending', created_at=datetime.now(timezone.utc).isoformat(),
                    cutoff_message_id=point if cutoff else None)
+    progress = erasure_progress.get()
+    if progress is not None:
+        progress.attempting(request)
     try:
         if cutoff:
             request['last_retained_message_id'] = last_retained[0]
@@ -121,11 +127,12 @@ async def request_erasure(*, session_id: str, identity_mode: str, worldline: str
     except Exception:
         recorded = await _request_recorded(worldline, request['request_id'])
         if recorded is False:
+            if progress is not None:
+                progress.attempting(None)
             raise
         if recorded is None:
             raise ErasurePending(request) from None
         counts = {'episodic_deleted': 0, 'core_facts_deleted': 0}
-    progress = erasure_progress.get()
     if progress is not None:
         progress.recorded(request)
     return {**await _finish_erasure(request, worldline), **counts}
@@ -596,6 +603,27 @@ async def uncommitted_requests(worldline: str, session_id: str | None = None,
     return [row for row in rows if row['request_id'] not in committed]
 
 
+async def erasure_state(worldline: str, request_id: str) -> str:
+    """``missing``, ``uncommitted`` or ``committed``: where one request stands, read from storage."""
+    memory = await get_db(worldline, 'memory')
+    try:
+        stored = await (await memory.execute(
+            'SELECT 1 FROM conversation_erasure_requests WHERE request_id=?', (request_id,),
+        )).fetchone()
+    finally:
+        await memory.close()
+    if stored is None:
+        return 'missing'
+    history = await get_db(worldline, 'history')
+    try:
+        committed = await (await history.execute(
+            'SELECT 1 FROM conversation_erasure_commits WHERE request_id=?', (request_id,),
+        )).fetchone()
+    finally:
+        await history.close()
+    return 'committed' if committed else 'uncommitted'
+
+
 async def restore_erasure_seals(worldline: str) -> None:
     """Seal every conversation that a stored request has not finished erasing."""
     from app.services.conversation_slots import registry
@@ -621,15 +649,24 @@ async def release_erasure_seals(worldline: str, session_id: str | None = None,
 
 
 async def settle_erasure(worldline: str, session_id: str, conversation_id: str,
-                         on_settled: Callable[[], Awaitable[None]] | None = None) -> None:
-    """Keep resuming a stuck erasure in the background until its history step commits."""
+                         on_settled: Callable[[], Awaitable[None]] | None = None,
+                         request_id: str | None = None) -> None:
+    """Keep resuming a stuck erasure in the background until its history step commits.
+
+    With ``request_id``, ``on_settled`` runs only once that request's history
+    step is known committed; a request known never stored just unseals.
+    """
     for delay in chain(_SETTLE_DELAYS, repeat(_SETTLE_MAX_DELAY)):
         await asyncio.sleep(delay)
         try:
-            await resume_erasures(worldline=worldline, session_id=session_id, conversation_id=conversation_id)
-            if await uncommitted_requests(worldline, session_id, conversation_id):
-                continue
-            if on_settled is not None:
+            state = 'committed' if request_id is None else await erasure_state(worldline, request_id)
+            if state != 'missing':
+                await resume_erasures(worldline=worldline, session_id=session_id, conversation_id=conversation_id)
+                if await uncommitted_requests(worldline, session_id, conversation_id):
+                    continue
+                if request_id is not None:
+                    state = await erasure_state(worldline, request_id)
+            if state == 'committed' and on_settled is not None:
                 await on_settled()
             await release_erasure_seals(worldline, session_id, conversation_id)
             return
@@ -638,8 +675,9 @@ async def settle_erasure(worldline: str, session_id: str, conversation_id: str,
 
 
 def spawn_settle(worldline: str, session_id: str, conversation_id: str,
-                 on_settled: Callable[[], Awaitable[None]] | None = None) -> None:
-    task = asyncio.create_task(settle_erasure(worldline, session_id, conversation_id, on_settled),
+                 on_settled: Callable[[], Awaitable[None]] | None = None,
+                 request_id: str | None = None) -> None:
+    task = asyncio.create_task(settle_erasure(worldline, session_id, conversation_id, on_settled, request_id),
                                name="erasure-settle")
     _settle_tasks.add(task)
     task.add_done_callback(_settle_tasks.discard)

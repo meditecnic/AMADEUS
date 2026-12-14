@@ -40,30 +40,40 @@ def wav(duration_ms: int = 53, sample_rate: int = 16000) -> bytes:
 
 
 class Gate:
-    """Pause the nth matching call of an async callable until released."""
+    """Pause the nth matching call of an async callable until released; with ``after``, once it returned."""
 
-    def __init__(self, when=None, *, skip: int = 0, times: int = 1):
+    def __init__(self, when=None, *, skip: int = 0, times: int = 1, after: bool = False):
         self.when = when or (lambda *_a, **_k: True)
         self.skip = skip
         self.times = times
+        self.after = after
         self.arrived = Event()
         self.release = Event()
         self.passed = Event()
 
+    async def _hold(self) -> None:
+        self.arrived.set()
+        while not self.release.is_set():
+            await asyncio.sleep(0.005)
+
     def wrap(self, original):
         async def gated(*args, **kwargs):
+            hold = False
             if self.times and self.when(*args, **kwargs):
                 if self.skip:
                     self.skip -= 1
                 else:
                     self.times -= 1
-                    self.arrived.set()
-                    while not self.release.is_set():
-                        await asyncio.sleep(0.005)
+                    hold = True
+            if hold and not self.after:
+                await self._hold()
             try:
-                return await original(*args, **kwargs)
+                result = await original(*args, **kwargs)
             finally:
                 self.passed.set()
+            if hold and self.after:
+                await self._hold()
+            return result
 
         return gated
 

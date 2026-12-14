@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Literal
 from uuid import uuid4
@@ -35,6 +36,7 @@ from app.services.model_catalog import ModelUnavailableError
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
 logger = logging.getLogger(__name__)
 _ERASURE_WAIT_SECONDS = 10.0
+_erasures: set[asyncio.Task] = set()
 
 
 def _conflict(code: str) -> HTTPException:
@@ -68,75 +70,119 @@ async def _erase(conversation_id: str, session_id: str, worldline: str, work, *,
                  deleting: bool = False, require_idle: bool = False):
     """Seal the conversation, stop its turns without holding its admission, then erase.
 
-    Once the erasure request is stored the conversation stays sealed until its
-    history step commits, here or in the background, so a later write can
-    never be removed by a replayed request.
+    Until the request can be stored, any failure or cancellation lifts this
+    erasure's seal. From then on the work runs in its own task, which the
+    request only awaits: once the request may be stored the conversation stays
+    sealed until its history step is known committed, here or in the
+    background, so a later write can never be removed by a replayed request.
     """
     slot = registry.slot(worldline, session_id, conversation_id)
     checking = f"checking:{uuid4()}"
     if require_idle and slot.turns:
         # A turn's late writer can hold the admission; answer busy without queueing behind it.
         raise _conflict("conversation_busy")
-    async with conversation_admission(worldline, session_id, conversation_id):
-        record = await conversation_service.require_owned(conversation_id, session_id, worldline)
-        if slot.sealed:
-            raise _conflict("conversation_erasure_pending")
-        if require_idle and slot.turns:
-            raise _conflict("conversation_busy")
-        async with commit_lock(session_id):
-            slot.seals.add(checking)
-        entries = list(slot.turns)
+    try:
+        async with conversation_admission(worldline, session_id, conversation_id):
+            record = await conversation_service.require_owned(conversation_id, session_id, worldline)
+            if slot.sealed:
+                raise _conflict("conversation_erasure_pending")
+            if require_idle and slot.turns:
+                raise _conflict("conversation_busy")
+            async with commit_lock(session_id):
+                slot.seals.add(checking)
+            entries = list(slot.turns)
+            for entry in entries:
+                if entry.state is not None:
+                    entry.state.erasure_pending = True
+                if entry.task is None and entry.on_seal is not None:
+                    entry.on_seal()
+            neighbor = None
+            if deleting:
+                selected = await conversation_service.read_selected(session_id, worldline)
+                if selected is not None and selected["id"] == conversation_id:
+                    neighbor = await conversation_service.neighbor(conversation_id, session_id, worldline)
         for entry in entries:
-            if entry.state is not None:
-                entry.state.erasure_pending = True
-            if entry.task is None and entry.on_seal is not None:
-                entry.on_seal()
-        neighbor = None
-        if deleting:
-            selected = await conversation_service.read_selected(session_id, worldline)
-            if selected is not None and selected["id"] == conversation_id:
-                neighbor = await conversation_service.neighbor(conversation_id, session_id, worldline)
-    for entry in entries:
-        entry.cancel()
-    if not await slot.wait_idle(_ERASURE_WAIT_SECONDS):
+            entry.cancel()
+        if not await slot.wait_idle(_ERASURE_WAIT_SECONDS):
+            raise _conflict("conversation_busy")
+    except BaseException:
         slot.seals.discard(checking)
-        raise _conflict("conversation_busy")
-
-    durable = None
-
-    def recorded(request: dict) -> None:
-        nonlocal durable
-        durable = seal_reason(request)
-        slot.seals.discard(checking)
-        slot.seals.add(durable)
-
-    def erased(_request: dict) -> None:
-        slot.cache = None
-        slot.erasures += 1
+        raise
 
     async def settled() -> None:
         await _settle_foreground(conversation_id, session_id, worldline,
                                  deleted=record if deleting else None, neighbor=neighbor)
 
-    token = erasure_progress.set(ErasureProgress(recorded, erased))
-    try:
-        async with conversation_admission(worldline, session_id, conversation_id):
-            try:
-                result = await work(record)
-            except ErasurePending as pending:
-                if durable is None:
-                    recorded(pending.args[0])
-                spawn_settle(worldline, session_id, conversation_id, settled)
-                raise _conflict("conversation_erasure_pending") from None
-            except BaseException:
+    task = asyncio.create_task(_store_and_erase(slot, checking, record, work, settled),
+                               name="conversation-erasure")
+    _erasures.add(task)
+    task.add_done_callback(_erasure_done)
+    return await asyncio.shield(task)
+
+
+def _erasure_done(task: asyncio.Task) -> None:
+    _erasures.discard(task)
+    if not task.cancelled():
+        task.exception()
+
+
+async def _store_and_erase(slot, checking: str, record: dict, work, settled):
+    worldline, session_id, conversation_id = slot.key
+    attempted: dict | None = None
+    stored: dict | None = None
+
+    def attempting(request: dict | None) -> None:
+        nonlocal attempted
+        attempted = request
+
+    def recorded(request: dict) -> None:
+        nonlocal stored
+        stored = request
+        slot.seals.add(seal_reason(request))
+        slot.seals.discard(checking)
+
+    def erased(_request: dict) -> None:
+        slot.cache = None
+        slot.erasures += 1
+
+    def finish_later(request: dict) -> None:
+        if stored is None:
+            recorded(request)
+        spawn_settle(worldline, session_id, conversation_id, settled, request["request_id"])
+
+    erasure_progress.set(ErasureProgress(attempting, recorded, erased))
+    async with conversation_admission(worldline, session_id, conversation_id):
+        try:
+            result = await work(record)
+        except ErasurePending as pending:
+            finish_later(pending.args[0])
+            raise _conflict("conversation_erasure_pending") from None
+        except Exception as exc:
+            if attempted is None:
                 slot.seals.discard(checking)
                 raise
+            logger.warning("[Erasure] outcome unknown (%s); finishing in the background", type(exc).__name__)
+            finish_later(attempted)
+            raise _conflict("conversation_erasure_pending") from None
+        except BaseException:
+            if attempted is None:
+                slot.seals.discard(checking)
+            else:
+                finish_later(attempted)
+            raise
+        try:
             await settled()
-            slot.seals.discard(checking)
-            if durable is not None:
-                slot.seals.discard(durable)
-    finally:
-        erasure_progress.reset(token)
+        except Exception as exc:
+            logger.warning("[Erasure] could not settle after erasing (%s); retrying in the background",
+                           type(exc).__name__)
+            if stored is None:
+                slot.seals.discard(checking)
+            else:
+                finish_later(stored)
+            return result
+        slot.seals.discard(checking)
+        if stored is not None:
+            slot.seals.discard(seal_reason(stored))
     return result
 
 

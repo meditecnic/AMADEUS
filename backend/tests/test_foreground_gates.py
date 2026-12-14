@@ -168,6 +168,157 @@ def test_c12_failed_request_store_unseals_at_once(env):
         assert conn.execute("SELECT COUNT(*) FROM conversation_erasure_requests").fetchone() == (0,)
 
 
+def _cancel_request(env, method: str, path: str, held, **kwargs) -> None:
+    """Send one HTTP request in-process and cancel it once ``held`` is reached."""
+    import httpx
+
+    from app.main import app
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://localhost",
+                                     headers={"origin": "http://localhost:1420"}) as client:
+            request = asyncio.create_task(client.request(method, path, params=env.params(), **kwargs))
+            while not held.is_set():
+                assert not request.done(), request.result()
+                await asyncio.sleep(0.01)
+            request.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await request
+
+    env.client.portal.call(lambda: asyncio.wait_for(scenario(), 3 * WAIT))
+
+
+def _settlement(peer: Peer) -> dict:
+    while True:
+        frame = peer.next()
+        if frame["type"] == "turn.accepted" or str(frame.get("code", "")).startswith("send_"):
+            return frame
+
+
+def _refused_until_released(chat: Peer, cid: str, text: str) -> dict:
+    """Send with the conversation's ID until it is no longer refused as sealed."""
+    for _ in range(200):
+        settled = send(chat, text, cid)
+        if settled.get("code") != "send_erasure_pending":
+            return settled
+        chat.drain(0.05)
+    pytest.fail("the conversation stayed sealed")
+
+
+@pytest.mark.parametrize("point", ["after_memory_commit", "before_history_commit", "after_history_commit"])
+def test_c10_cancelling_a_delete_never_lets_a_later_turn_be_lost(env, point):
+    """P0-1: the DELETE request is cancelled around its commits; A stays sealed and the delete still finishes."""
+    a, neighbour = env.conv(), env.conv()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        send(chat, "消える質問")
+        chat.expect("turn.completed", conversation_id=a)
+        if point == "after_memory_commit":
+            held = env.gate(conversation_erasure, "_commit_erasure_memory", after=True)
+        else:
+            held = env.gate(conversation_erasure, "_erase_history", after=point == "after_history_commit")
+        _cancel_request(env, "DELETE", f"/api/conversations/{a}", held.arrived)
+        chat.send({"type": "chat.send", "content": "取消の後の質問", "conversation_id": a})
+        held.open()
+        refused = _settlement(chat)
+        assert refused.get("code") in ("send_erasure_pending", "send_conversation_not_found"), refused
+        settled = _refused_until_released(chat, a, "封印が解けた後の質問")
+        assert settled["type"] == "error", settled
+    for _ in range(100):
+        if selected_id(env) != a:
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail("the stored selection still points at the deleted conversation")
+    with ExitStack() as stack:
+        assert auth(env.chat(stack)).get("conversation_id") in (None, neighbour)
+    assert env.client.get(f"/api/conversations/{a}/messages", params=env.params()).status_code == 404
+    _restart(env)
+    assert env.client.get(f"/api/conversations/{a}/messages", params=env.params()).status_code == 404
+    assert {row["id"] for row in env.listing()} == {neighbour}
+
+
+def test_c10_a_delete_failing_before_its_request_unseals_at_once(env):
+    """P1-1: reading the selection fails after A was sealed for checking; nothing was stored."""
+    a = env.conv()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        env.fault(conversation_service, "read_selected", sqlite3.OperationalError("database is locked"))
+        with pytest.raises(sqlite3.OperationalError):
+            env.client.delete(f"/api/conversations/{a}", params=env.params())
+        assert send(chat, "消えなかった会話", a)["type"] == "turn.accepted"
+        chat.expect("turn.completed", conversation_id=a)
+    assert env.client.delete(f"/api/conversations/{a}", params=env.params()).status_code == 204
+
+
+def test_c10_cancelling_a_delete_while_turns_leave_unseals_at_once(env):
+    """P1-1: the request is cancelled while it waits for A's turn to leave; nothing was stored."""
+    from app import models
+
+    a = env.conv()
+    held = env.provider.hold("止められる質問")
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        send(chat, "止められる質問")
+        assert held.started.wait(5)
+        notice = env.gate(models, "save_message", lambda _s, role, *_a, **_k: role == "assistant")
+        _cancel_request(env, "DELETE", f"/api/conversations/{a}", notice.arrived)
+        notice.open()
+        settled = _refused_until_released(chat, a, "待ちを取り消した後の質問")
+        assert settled["type"] == "turn.accepted", settled
+        chat.expect("turn.completed", conversation_id=a)
+    assert "待ちを取り消した後の質問" in [text for role, text in env.history(a) if role == "user"]
+
+
+def test_c10_an_unknown_request_store_that_never_landed_keeps_the_conversation(env):
+    """P1-1: the request insert fails and the read-back fails too; once known missing, A is kept in front."""
+    a, b = env.conv(), env.conv()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        send(chat, "残すべき質問")
+        chat.expect("turn.completed", conversation_id=a)
+        env.fault(conversation_erasure, "_record_erasure", sqlite3.OperationalError("disk I/O error"))
+        env.fault(conversation_erasure, "get_db", sqlite3.OperationalError("database is locked"),
+                  lambda _w="steins_gate", kind="history": kind == "memory", skip=2)
+        deleted = env.client.delete(f"/api/conversations/{a}", params=env.params())
+        assert deleted.status_code == 409
+        assert deleted.json()["detail"]["code"] == "conversation_erasure_pending"
+        settled = _refused_until_released(chat, a, "消えていない会話")
+        assert settled["type"] == "turn.accepted", settled
+        chat.expect("turn.completed", conversation_id=a)
+        assert send(chat, "ID なしの続き")["type"] == "turn.accepted"
+        chat.expect("turn.completed", conversation_id=a)
+    assert [text for role, text in env.history(a) if role == "user"] == ["残すべき質問", "消えていない会話", "ID なしの続き"]
+    assert selected_id(env) == a
+    assert b in {row["id"] for row in env.listing()}
+
+
+def test_c11_a_forget_whose_last_step_fails_is_finished_in_the_background(env):
+    """P1-1: history is erased but refreshing the content epoch fails once; someone retries it."""
+    from app import models
+
+    a = env.conv()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        send(chat, "忘れる質問")
+        chat.expect("turn.completed", conversation_id=a)
+        env.fault(models, "get_conversation_content_epoch", sqlite3.OperationalError("database is locked"))
+        forgot = env.client.post(f"/api/conversations/{a}/forget", params=env.params(),
+                                 json={"forget_long_term": False})
+        assert forgot.status_code == 200, forgot.text
+        assert env.history(a) == []
+        settled = _refused_until_released(chat, a, "忘れた後の質問")
+        assert settled["type"] == "turn.accepted", settled
+        chat.expect("turn.completed", conversation_id=a)
+    assert [text for role, text in env.history(a) if role == "user"] == ["忘れた後の質問"]
+
+
 # --- D group: voice ----------------------------------------------------------
 
 
