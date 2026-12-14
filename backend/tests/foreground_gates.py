@@ -342,10 +342,10 @@ def env(app_client, monkeypatch):
     monkeypatch.setattr(jobs, "enqueue_memory_job", AsyncMock())
     transcript = {"text": "音声の質問"}
 
-    async def transcribe(pcm, sample_rate, channels):
+    async def transcribe(_self, pcm, sample_rate, channels):
         return transcript["text"], "happy", 0.9
 
-    monkeypatch.setattr(voice_ws.speech_service, "transcribe_pcm", transcribe)
+    monkeypatch.setattr(type(voice_ws.speech_service), "transcribe_pcm", transcribe)
     env = Env(app_client, f"gate-{uuid4()}", provider, tts, monkeypatch)
     yield env
     env.release_all()

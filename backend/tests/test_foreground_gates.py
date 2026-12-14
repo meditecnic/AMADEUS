@@ -744,7 +744,7 @@ def test_d4_recognition_lands_only_where_it_started(env):
         voice = env.voice(stack)
         voice.send({"type": "auth"})
         voice.expect("voice.ready")
-        gate = env.gate(voice_ws.speech_service, "transcribe_pcm")
+        gate = env.gate(type(voice_ws.speech_service), "transcribe_pcm")
         voice_commit(voice)
         gate.wait()
         forgot = env.client.post(f"/api/conversations/{a}/forget", params=env.params(),
@@ -754,7 +754,7 @@ def test_d4_recognition_lands_only_where_it_started(env):
         voice.expect("voice.discarded", reason="context_changed")
         assert env.history(a) == []
 
-        gate = env.gate(voice_ws.speech_service, "transcribe_pcm")
+        gate = env.gate(type(voice_ws.speech_service), "transcribe_pcm")
         voice_commit(voice)
         gate.wait()
         replacement = env.voice(stack)
@@ -764,7 +764,7 @@ def test_d4_recognition_lands_only_where_it_started(env):
         voice.drain(0.5)
         assert env.history(a) == []
 
-        first = env.gate(voice_ws.speech_service, "transcribe_pcm")
+        first = env.gate(type(voice_ws.speech_service), "transcribe_pcm")
         voice_commit(replacement)
         first.wait()
         voice_commit(replacement)

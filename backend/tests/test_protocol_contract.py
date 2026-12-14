@@ -895,10 +895,10 @@ def test_ws_voice_all_contract_server_frames_emitted_and_validated(contract_clie
 
     transcript_state = {"text": "红莉栖你好"}
 
-    async def stub_transcribe(pcm: bytes, sample_rate: int, channels: int):
+    async def stub_transcribe(_self, pcm: bytes, sample_rate: int, channels: int):
         return (transcript_state["text"], "happy", 0.92)
 
-    monkeypatch.setattr(voice_ws.speech_service, "transcribe_pcm", stub_transcribe)
+    monkeypatch.setattr(type(voice_ws.speech_service), "transcribe_pcm", stub_transcribe)
 
     def _drain_voice_until(ws, stop_condition, *, limit: int = 80) -> tuple[list[dict[str, Any]], bool]:
         frames: list[dict[str, Any]] = []
