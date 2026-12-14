@@ -685,6 +685,64 @@ def test_a14_accepted_turn_ends_once_whether_or_not_the_switch_lands(env, switch
     assert ends == [end]
 
 
+def test_a14_a_completion_dropped_by_a_slow_writer_still_ends_the_task_once(env):
+    """P1-5: A's turn.completed is queued behind a held status(done); a switch to B lands first."""
+    from starlette.websockets import WebSocket
+
+    a, b = env.conv(), env.conv()
+    real = WebSocket.send_json
+    writer = env.event()
+    held_frame = threading.Event()
+
+    async def send_json(self, data, mode="text"):
+        if data.get("type") == "status" and data.get("state") == "done" and not held_frame.is_set():
+            held_frame.set()
+            while not writer.is_set():
+                await asyncio.sleep(0.005)
+        return await real(self, data, mode)
+
+    env.monkeypatch.setattr(WebSocket, "send_json", send_json)
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a, tts=False)
+        accepted = send(chat, "A の質問")
+        assert held_frame.wait(WAIT)
+        for _ in range(200):
+            if [role for role, _text in env.history(a)] == ["user", "assistant"]:
+                break
+            time.sleep(0.02)
+        time.sleep(0.3)
+        switch(chat, b)
+        for _ in range(200):
+            if selected_id(env) == b:
+                break
+            time.sleep(0.02)
+        writer.set()
+        chat.expect("conversation.switched", conversation_id=b)
+        chat.drain(0.5)
+    assert ends(chat.frames, accepted["task_id"]) == ["turn.history_saved"]
+    assert [role for role, _text in env.history(a)] == ["user", "assistant"]
+
+
+def test_a14_a_cancelled_turn_ends_once_after_its_notice_is_stored(env):
+    """P1-5: the user row is stored and the provider started; a plain turn.cancel ends the task once."""
+    a = env.conv()
+    held = env.provider.hold("止める質問")
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        accepted = send(chat, "止める質問")
+        assert held.started.wait(WAIT)
+        chat.send({"type": "turn.cancel"})
+        while not ends(chat.frames, accepted["task_id"]):
+            chat.next()
+        chat.drain(0.5)
+        assert send(chat, "次の質問")["type"] == "turn.accepted"
+        chat.expect("turn.completed", conversation_id=a)
+    assert ends(chat.frames, accepted["task_id"]) == ["turn.history_saved"]
+    assert [role for role, _text in env.history(a)][:2] == ["user", "assistant"]
+
+
 def test_a16_writer_failure_does_not_hang_the_turn_or_its_conversation(env):
     """A16: the writer dies on one frame with audio and completion behind it."""
     from starlette.websockets import WebSocket

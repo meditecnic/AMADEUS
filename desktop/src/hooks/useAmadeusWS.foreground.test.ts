@@ -119,6 +119,23 @@ describe('send settlement', () => {
     h.unmount();
   });
 
+  it('P1-5: a running turn whose only ending is turn.history_saved leaves the busy state', () => {
+    const onTurnHistorySaved = vi.fn();
+    const h = connected({ onTurnHistorySaved });
+    const socket = latest();
+    act(() => { h.result.current.sendChat('止まる', vi.fn(), vi.fn()); });
+    act(() => socket.emit(accepted('m1', 'A')));
+    act(() => socket.emit(started('m1', 'A')));
+    expect(h.result.current.isTurnActive).toBe(true);
+    act(() => socket.emit(ending('turn.history_saved', 'm1', 'A')));
+    expect(h.result.current.isTurnActive).toBe(false);
+    expect(h.result.current.isThinking).toBe(false);
+    expect(h.result.current.messages.filter((m) => m.role === 'assistant' && m.streaming)).toEqual([]);
+    expect(onTurnHistorySaved).toHaveBeenCalledWith('A');
+    expectNoWatchdog(h, socket);
+    h.unmount();
+  });
+
   it('A12: a config reply error before the acceptance neither settles nor rejects the send', () => {
     const h = connected();
     const socket = latest();

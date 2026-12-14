@@ -114,7 +114,7 @@ describe('[511] drafting scenario: turns on /ws/chat, extras on /__mock/stage2',
     const started = chat.frames.slice(from).find((frame) => frame.type === 'turn.started');
     chat.send({ type: 'turn.cancel' });
     vi.advanceTimersByTime(30_000);
-    expect(chat.frames.slice(from).map((frame) => frame.type)).toContain('turn.cancelled');
+    expect(chat.frames.slice(from).map((frame) => frame.type)).toContain('turn.history_saved');
     expect(chat.turns()[started?.turn_id as string]?.sheets ?? []).toEqual([]);
   });
 

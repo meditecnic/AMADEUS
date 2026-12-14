@@ -266,10 +266,16 @@ def test_plain_chat_first_sentence_arrives_before_the_rest(app_client, monkeypat
             # Let the upstream finish or raise only after text and audio are on the wire.
             release.set()
             later = list(_turn_frames(ws, "turn.completed"))
+            if interrupted:
+                # The failed turn ends once its interruption notice is stored.
+                later.append(ws.receive_json())
         finally:
             release.set()
 
-    assert later[-1]["type"] == ("turn.cancelled" if interrupted else "turn.completed")
+    if interrupted:
+        assert [f.get("code", f["type"]) for f in later[-2:]] == ["turn_failed", "turn.history_saved"]
+    else:
+        assert later[-1]["type"] == "turn.completed"
     assert synthesize.await_args_list[0].args[0] == REPLY
     assert [f["ja"] for f in later if f["type"] == "segment.ready"] == (
         [] if interrupted else ["次の実験も進めるわ。"]

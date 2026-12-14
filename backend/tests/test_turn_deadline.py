@@ -153,7 +153,7 @@ def test_deadline_cancels_stream_preserves_text_and_allows_next_chat(
                 ws.send_json({"type": "chat", "content": "おはよう"})
                 frames = receive_turn(ws)
                 assert frames[-1] == TIMEOUT_ERROR
-                assert frames[-2]["type"] == "turn.cancelled"
+                assert frames[-2]["type"] == "turn.history_saved"
                 assert not any(frame["type"] == "turn.completed" for frame in frames)
                 ready = [frame for frame in frames if frame["type"] == "segment.ready"]
                 assert bool(ready) == partial

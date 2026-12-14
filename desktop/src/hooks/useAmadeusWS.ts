@@ -906,6 +906,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
                   dirtyHistoryRef.current.add(msg.conversation_id);
                 }
                 paramsRef.current.onBackgroundHistorySaved?.(msg.conversation_id);
+              } else {
+                settleScreenTurn(msg.turn_id);
               }
             }
             break;

@@ -672,7 +672,7 @@ function exerciseScenario(
       wsSend(socket, { type: 'session.set_runtime', request_id: 'rt-next', model: 'deepseek-chat', reasoning_effort: null });
     }
     wsSend(socket, { type: 'chat.send', content: 'queued follow-up' });
-    const accepted = frames.find((f) => f.type === 'turn.accepted') as { task_id?: string } | undefined;
+    const accepted = [...frames].reverse().find((f) => f.type === 'turn.accepted' && f.queued === true) as { task_id?: string } | undefined;
     if (accepted?.task_id) {
       wsSend(socket, { type: 'turn.withdraw', task_id: accepted.task_id });
     }

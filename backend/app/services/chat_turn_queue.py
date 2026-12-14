@@ -86,27 +86,28 @@ class ChatTurn:
         return current.generation != self.visible_generation or current.owner != self.owner
 
     async def put(self, message: tuple[int, dict]) -> bool:
+        _, frame = message
+        terminal = frame["type"] in TERMINAL_TYPES
+        if terminal and (self.ended or frame["type"] == "turn.cancelled"):
+            # A chat task ends through notify() or end(); the pipeline's cancel event is not its ending.
+            return False
         if self.hidden or getattr(self.outbox, "closed", False):
             return False
-        _, frame = message
-        if frame["type"] in TERMINAL_TYPES:
-            self.ended = True
         if frame["type"] not in ("segment.audio", "turn.completed"):
             self.outbox.put_nowait((*message, self, None))
             return True
         delivered = asyncio.get_running_loop().create_future()
         self.outbox.put_nowait((*message, self, delivered))
-        return await delivered
+        if await delivered:
+            self.ended = self.ended or terminal
+            return True
+        return False
 
-    def notify(self, frame: dict, *, refresh: bool = False) -> None:
-        """Send an owner-only notice that ends or reports this task, past the visibility filter.
-
-        A refresh is a ``turn.history_saved`` sent after the task already ended,
-        once its interruption notice is stored.
-        """
+    def notify(self, frame: dict) -> None:
+        """Send an owner-only notice that ends or reports this task, past the visibility filter."""
         if self.queue is None or self.owner != self.queue.owner or self.protocol < 2:
             return
-        if frame["type"] in TERMINAL_TYPES and not refresh:
+        if frame["type"] in TERMINAL_TYPES:
             if self.ended:
                 return
             self.ended = True

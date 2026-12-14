@@ -250,9 +250,9 @@ async def processor_loop(
                 revision=epoch,
                 expected_erasure=expected_erasure,
             )
-        await report_history_saved(refresh=True)
+        await report_history_saved()
 
-    async def report_history_saved(*, refresh: bool = False) -> None:
+    async def report_history_saved() -> None:
         if segment_pipeline is None:
             return
         frame = {
@@ -262,7 +262,7 @@ async def processor_loop(
             "generation": segment_pipeline.identity.generation,
         }
         if session.turn is not None:
-            session.turn.notify(frame, refresh=refresh)
+            session.turn.notify(frame)
         else:
             await send_queue.put((epoch, frame))
 
@@ -1058,13 +1058,15 @@ async def processor_loop(
             and conversation_id
         ):
             interrupted_history_settled = True
-            # Held by the session: if a second cancel interrupts the shield,
-            # the notice keeps running and must not be garbage-collected.
+            # The task ends once, after its notice is stored: a second cancel waits for it too.
             notice = _schedule_background_task(session, settle_interrupted_history())
-            try:
-                await asyncio.shield(notice)
-            except asyncio.CancelledError:
-                pass
+            while not notice.done():
+                try:
+                    await asyncio.shield(notice)
+                except asyncio.CancelledError:
+                    pass
+                except Exception:
+                    break
         if segment_pipeline is not None:
             await segment_pipeline.cancel(reason=None)
         tts_manager.cancel_pending(session.tts_key)

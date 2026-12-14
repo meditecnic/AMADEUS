@@ -670,8 +670,10 @@ def test_ws_history_saved_follows_interruption_notice_persistence(
                             if frame["type"] == "turn.started":
                                 turn_id = frame["turn_id"]
                             if termination == "cancel" and frame["type"] == "segment.ready":
+                                # The cancelled turn ends only after its gated notice is stored.
                                 ws.send_json({"type": "turn.cancel"})
-                            if frame["type"] == ("turn.cancelled" if termination == "cancel" else "error"):
+                                break
+                            if termination == "error" and frame["type"] == "error":
                                 break
                         else:
                             pytest.fail("missing terminal frame")

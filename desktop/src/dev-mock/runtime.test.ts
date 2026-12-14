@@ -376,7 +376,7 @@ describe('dev mock protocol v2', () => {
     vi.runAllTimers();
     expect(frames).toHaveLength(length);
     expect(frames.filter((frame) => ['turn.completed', 'turn.history_saved', 'turn.cancelled'].includes(String(frame.type)))
-      .map((frame) => frame.type)).toEqual(['turn.cancelled']);
+      .map((frame) => frame.type)).toEqual(['turn.history_saved']);
     const countBeforePing = frames.length;
     slow.receive({ type: 'ping' });
     expect(frames).toHaveLength(countBeforePing);

@@ -693,7 +693,8 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
     finally:
         stub_ds_q.release.set()
 
-    # --- 3C. Live turn.heartbeat + active turn.cancel -> turn.cancelled + turn.history_saved ---
+    # --- 3C. Live turn.heartbeat; a withdrawn queued task ends with turn.cancelled and a cancelled
+    # started task ends once, with turn.history_saved after its interruption notice is stored ---
     class _FastHeartbeatPipeline(SegmentPipeline):
         def __init__(self, *args, **kwargs):
             kwargs["heartbeat_interval"] = 0.08
@@ -713,18 +714,21 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
             assert stub_ds_hb.started.wait(timeout=5.0)
             hb_frames = _recv_until(ws, "/ws/chat", {"turn.heartbeat"})
             assert any(f["type"] == "turn.heartbeat" for f in hb_frames)
+            running = next(f["task_id"] for f in hb_frames if f["type"] == "turn.accepted")
 
-            # Cancel while turn is still gated in-flight -> deterministic turn.cancelled + turn.history_saved.
-            _ws_send(ws, "/ws/chat", {"type": "turn.cancel"})
-            cancel_seen: set[str] = set()
-            for _ in range(80):
-                frame = _ws_recv(ws, "/ws/chat")
-                cancel_seen.add(frame["type"])
-                if {"turn.cancelled", "turn.history_saved"}.issubset(cancel_seen):
-                    break
-            assert {"turn.cancelled", "turn.history_saved"}.issubset(cancel_seen), (
-                f"Expected turn.cancelled and turn.history_saved, saw {sorted(cancel_seen)}"
+            _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "排队后撤回"})
+            queued = next(
+                f for f in _recv_until(ws, "/ws/chat", {"turn.accepted"}) if f["type"] == "turn.accepted"
             )
+            assert queued["queued"] is True
+            _ws_send(ws, "/ws/chat", {"type": "turn.withdraw", "task_id": queued["task_id"]})
+            withdrawn = _recv_until(ws, "/ws/chat", {"turn.cancelled"})
+            assert withdrawn[-1]["turn_id"] == queued["task_id"]
+
+            _ws_send(ws, "/ws/chat", {"type": "turn.cancel"})
+            ended = _recv_until(ws, "/ws/chat", {"turn.history_saved"})
+            assert ended[-1]["turn_id"] == running
+            assert not [f for f in ended if f["type"] == "turn.cancelled"]
     finally:
         stub_ds_hb.release.set()
 

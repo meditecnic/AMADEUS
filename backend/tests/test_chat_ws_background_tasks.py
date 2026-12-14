@@ -184,7 +184,7 @@ async def test_memory_enqueue_and_compression_tasks_are_held_and_failures_logged
 async def test_aborted_turn_notice_is_held_when_the_shield_is_interrupted(
     isolated_store, monkeypatch
 ):
-    """The cancelled-turn notice survives a second cancel and still persists."""
+    """A second cancel neither drops the cancelled turn's notice nor ends the turn before it is stored."""
     _suppress_auto_title(monkeypatch)
     stream_started = asyncio.Event()
 
@@ -219,9 +219,9 @@ async def test_aborted_turn_notice_is_held_when_the_shield_is_interrupted(
 
     processor.cancel()  # turn cancelled after the user row was saved
     await _until(lambda: "notice" in running)
-    processor.cancel()  # interrupts the shield; the notice must keep running
-    with pytest.raises(asyncio.CancelledError):
-        await processor
+    processor.cancel()  # the turn still waits for its notice
+    await asyncio.sleep(0.05)
+    assert not processor.done()
 
     notice = running["notice"]
     try:
@@ -235,6 +235,8 @@ async def test_aborted_turn_notice_is_held_when_the_shield_is_interrupted(
     finally:
         release.set()
         await asyncio.wait_for(notice, 2)
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(processor, 2)
     await asyncio.sleep(0)
     assert notice not in session.background_tasks, "finished tasks are released"
 

@@ -821,7 +821,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           translation: '这一问中断了，没有收到回复。请再发一次。',
         });
         turn.conversation.last_active_at = new Date().toISOString();
-        emit({ type: 'turn.cancelled', ...scope(turn) });
+        emit({ type: 'turn.history_saved', ...scope(turn) });
         if (turn.script) state(name, client).stage2.settle(turn.conversation.id, turn.id, false);
         remove(turn);
       } else if (frame.type === 'turn.withdraw') {
@@ -829,7 +829,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           const turn = lane.find(item => item.id === frame.task_id && item.generation === undefined);
           if (!turn) continue;
           remove(turn);
-          emit({ type: 'turn.cancelled', ...scope(turn) });
+          emit({ type: 'turn.cancelled', ...scope(turn), generation });
         }
       } else if (frame.type === 'chat.send' && ((Array.isArray(frame.attachment_ids) && frame.attachment_ids.length > 0) || frame.voice_preview_id)) {
         emit({ type: 'error', code: 'send_not_open', recoverable: true, message: '附件和语音确认发送还没开放。' });
