@@ -77,8 +77,9 @@ describe('useAmadeusWS v2', () => {
     act(() => socket.emit({ type: 'session.ready', conversation_id, worldline: 'steins_gate', generation: 1 }));
     const send = h.result.current.sendChat as (text: string, onAccepted?: () => void) => boolean;
     act(() => send('rejected question', rejectedAccepted));
-    act(() => socket.emit({ type: 'error', code: 'message_too_long', recoverable: true, message: 'too long' }));
+    act(() => socket.emit({ type: 'error', code: 'send_too_long', recoverable: true, message: 'too long' }));
     act(() => send('stopped question'));
+    act(() => socket.emit({ type: 'turn.accepted', task_id: 'stopped', queued: false, conversation_id, worldline: 'steins_gate' }));
     act(() => socket.emit({ type: 'turn.started', conversation_id, turn_id: 'stopped', generation: 2 }));
     act(() => h.result.current.cancelTurn());
     act(() => socket.emit({ type: 'turn.cancelled', conversation_id, turn_id: 'stopped', generation: 2 }));
@@ -88,6 +89,7 @@ describe('useAmadeusWS v2', () => {
 
     act(() => send('new question'));
     act(() => socket.emit({ type: 'status', state: 'cancelled', dsk: 'idle', tts: 'idle' }));
+    act(() => socket.emit({ type: 'turn.accepted', task_id: 'new', queued: false, conversation_id, worldline: 'steins_gate' }));
     act(() => socket.emit({ type: 'turn.started', conversation_id, turn_id: 'new', generation: 3 }));
     const stoppedRows = [
       { id: 2, role: 'user', turn_id: 'stopped', content: 'stopped question' },
@@ -124,6 +126,7 @@ describe('useAmadeusWS v2', () => {
     act(() => socket.onopen?.());
     act(() => socket.emit({ type: 'session.ready', conversation_id: turn.conversation_id, worldline: 'steins_gate', generation: 1 }));
     act(() => result.current.sendChat('one question'));
+    act(() => socket.emit({ type: 'turn.accepted', task_id: turn.turn_id, queued: false, conversation_id: turn.conversation_id, worldline: 'steins_gate' }));
     act(() => socket.emit({ type: 'turn.started', ...turn }));
     act(() => socket.emit({ type: 'segment.ready', ...turn, segment_id: 0, ja: '答え。', zh: '' }));
     act(() => socket.emit({ type: 'turn.completed', ...turn }));
@@ -140,7 +143,7 @@ describe('useAmadeusWS v2', () => {
     unmount();
   });
 
-  it('invokes sendChat onRejected on server error or close before turn.started, and not after acceptance', () => {
+  it('invokes sendChat onRejected on a send rejection or close before acceptance, and not after acceptance', () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     const { result, unmount } = renderHook(() => useAmadeusWS(params));
     const socket = FakeWebSocket.instances[0];
@@ -150,13 +153,14 @@ describe('useAmadeusWS v2', () => {
     const onAcceptedErr = vi.fn();
     const onRejectedErr = vi.fn();
     act(() => result.current.sendChat('rejected-by-server', onAcceptedErr, onRejectedErr));
-    act(() => socket.emit({ type: 'error', code: 'busy', recoverable: true, message: 'busy' }));
+    act(() => socket.emit({ type: 'error', code: 'send_conversation_busy', recoverable: true, message: 'busy' }));
     expect(onRejectedErr).toHaveBeenCalledOnce();
     expect(onAcceptedErr).not.toHaveBeenCalled();
 
     const onAcceptedOk = vi.fn();
     const onRejectedOk = vi.fn();
     act(() => result.current.sendChat('accepted-turn', onAcceptedOk, onRejectedOk));
+    act(() => socket.emit({ type: 'turn.accepted', task_id: 'ok-1', queued: false, conversation_id: 'conversation-one', worldline: 'steins_gate' }));
     act(() => socket.emit({ type: 'turn.started', conversation_id: 'conversation-one', turn_id: 'ok-1', generation: 2 }));
     act(() => socket.emit({ type: 'error', code: 'turn_failed', recoverable: true, message: 'boom' }));
     expect(onAcceptedOk).toHaveBeenCalledOnce();
@@ -445,6 +449,7 @@ describe('useAmadeusWS v2', () => {
 
     act(() => {
       socket.onopen?.();
+      socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'conversation-one', worldline: 'steins_gate' });
       result.current.sendChat('仍在当前会话');
       result.current.switchConversation('missing-conversation', []);
     });
@@ -790,10 +795,12 @@ describe('useAmadeusWS v2', () => {
     expect(updatedFrame).not.toHaveProperty('api_key');
     expect(updatedFrame).not.toHaveProperty('temperature');
 
+    act(() => socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'conversation-one', worldline: 'steins_gate' }));
     act(() => result.current.sendChat('hello'));
-    expect(JSON.parse(socket.sent[socket.sent.length - 1])).toEqual({ type: 'chat.send', content: 'hello' });
+    expect(JSON.parse(socket.sent[socket.sent.length - 1])).toEqual({ type: 'chat.send', content: 'hello', conversation_id: 'conversation-one' });
 
     act(() => {
+      socket.emit({ type: 'turn.accepted', task_id: 't', queued: false, conversation_id: 'c', worldline: 'steins_gate' });
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't', generation: 4 });
       socket.emit({ type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 4, segment_id: 1, ja: '二。', zh: '二。', emotion: 'neutral' });
       socket.emit({ type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 4, segment_id: 0, ja: '一。', zh: '一。', emotion: 'neutral' });
@@ -1036,7 +1043,9 @@ describe('useAmadeusWS v2', () => {
 
     act(() => {
       socket.onopen?.();
+      socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'conversation-one', worldline: 'steins_gate' });
       result.current.sendChat('search the web');
+      socket.emit({ type: 'turn.accepted', task_id: 'web', queued: false, conversation_id: 'conversation-one', worldline: 'steins_gate' });
       socket.emit({
         type: 'error',
         code: 'turn_failed',
@@ -1057,8 +1066,8 @@ describe('useAmadeusWS v2', () => {
   });
 
   it.each([
-    { type: 'error', message: 'Server error', recoverable: true },
-    { type: 'error', message: '请求的会话不存在或不属于当前世界线。', recoverable: true },
+    { type: 'error', code: 'send_failed', message: 'Server error', recoverable: true },
+    { type: 'error', code: 'send_conversation_not_found', message: '请求的会话不存在或不属于当前世界线。', recoverable: true },
   ])('can send again after a rejected send answered by $message', (frame) => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     const { result, unmount } = renderHook(() => useAmadeusWS(params));

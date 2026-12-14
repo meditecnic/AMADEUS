@@ -1,5 +1,18 @@
 import type { SetRuntimeRequest } from './types';
 
+/** Codes of the one error that settles a pending chat.send instead of turn.accepted. */
+export const SEND_REJECTION_CODES: ReadonlySet<string> = new Set([
+  'send_conversation_mismatch',
+  'send_conversation_not_found',
+  'send_conversation_busy',
+  'send_erasure_pending',
+  'send_invalid',
+  'send_too_long',
+  'send_not_open',
+  'send_not_ready',
+  'send_failed',
+]);
+
 export function runtimeFields(patch: SetRuntimeRequest) {
   return {
     worldline: patch.worldline,

@@ -54,8 +54,10 @@ function setup() {
   const hook = renderHook(() => useAmadeusWS(params));
   const socket = FakeWebSocket.instances[0];
   act(() => socket.onopen?.());
+  act(() => socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'c', worldline: 'steins_gate' }));
   act(() => { hook.result.current.sendChat('记住我喜欢茶'); });
   act(() => {
+    socket.emit({ type: 'turn.accepted', task_id: 't1', queued: false, conversation_id: 'c', worldline: 'steins_gate' });
     socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't1', generation: 1 });
     socket.emit({
       type: 'segment.ready', conversation_id: 'c', turn_id: 't1', generation: 1,
@@ -159,6 +161,7 @@ describe('useAmadeusWS memory markers', () => {
     act(() => socket.emit({ type: 'turn.completed', conversation_id: 'c', turn_id: 't1', generation: 1 }));
     act(() => { result.current.sendChat('第二句'); });
     act(() => {
+      socket.emit({ type: 'turn.accepted', task_id: 't2', queued: false, conversation_id: 'c', worldline: 'steins_gate' });
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't2', generation: 2 });
       socket.emit({
         type: 'segment.ready', conversation_id: 'c', turn_id: 't2', generation: 2,

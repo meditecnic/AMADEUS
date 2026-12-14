@@ -2304,11 +2304,18 @@ export const Workstation: React.FC<WorkstationProps> = ({
       const response = await apiFetch(`/api/conversations/${encodeURIComponent(conversation.id)}?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}${deleteForgetLongTerm ? '&forget_long_term=true' : ''}`,
         { method: 'DELETE' },
       );
+      let erasurePending = false;
       if (!response.ok) {
         await flagIfRelocating(response);
-        throw new Error(`conversation delete failed: ${response.status}`);
+        const body = response.status === 409 ? await response.json().catch(() => null) : null;
+        erasurePending = body?.detail?.code === 'conversation_erasure_pending';
+        // 404 is already gone; a pending erasure finishes on its own. Only these count as deleted.
+        if (response.status !== 404 && !erasurePending) {
+          throw new Error(`conversation delete failed: ${response.status}`);
+        }
       }
       if (presentationScopeRef.current !== presentationScope) return;
+      if (erasurePending) setMessageInfo({ text: '正在删除，稍后完成。' });
       // Commit the acknowledged deletion before optional list reconciliation.
       const deletedScope = `${worldline}:${conversation.id}`;
       draftsByScopeRef.current.delete(deletedScope);

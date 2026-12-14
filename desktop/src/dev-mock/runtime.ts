@@ -623,6 +623,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           runtimeError(frame.request_id, 'unauthenticated', '请先完成连接认证。');
           return;
         }
+        if (frame.type === 'chat.send') {
+          emit({ type: 'error', code: 'send_not_ready', recoverable: true, message: '连接还没准备好，请稍后再发。' });
+          return;
+        }
         emit({ type: 'error', message: '请先发送 auth。', recoverable: false });
         return;
       }
@@ -818,13 +822,14 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         });
         turn.conversation.last_active_at = new Date().toISOString();
         emit({ type: 'turn.cancelled', ...scope(turn) });
-        emit({ type: 'turn.history_saved', ...scope(turn) });
         if (turn.script) state(name, client).stage2.settle(turn.conversation.id, turn.id, false);
         remove(turn);
       } else if (frame.type === 'turn.withdraw') {
         for (const lane of lanes.values()) {
           const turn = lane.find(item => item.id === frame.task_id && item.generation === undefined);
-          if (turn) remove(turn);
+          if (!turn) continue;
+          remove(turn);
+          emit({ type: 'turn.cancelled', ...scope(turn) });
         }
       } else if (frame.type === 'chat.send' && ((Array.isArray(frame.attachment_ids) && frame.attachment_ids.length > 0) || frame.voice_preview_id)) {
         emit({ type: 'error', code: 'send_not_open', recoverable: true, message: '附件和语音确认发送还没开放。' });
@@ -855,6 +860,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         emit({ type: 'turn.accepted', task_id: turn.id, conversation_id: conversation.id, worldline, queued });
         if (queued) publish(turn);
         else start(turn);
+      } else if (frame.type === 'chat.send') {
+        emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '发送的内容不能为空' });
       }
       // voice.stop / tts_debug intentionally emit no audio in this silent mock.
     }

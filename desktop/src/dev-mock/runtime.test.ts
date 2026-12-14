@@ -375,7 +375,8 @@ describe('dev mock protocol v2', () => {
     const length = frames.length;
     vi.runAllTimers();
     expect(frames).toHaveLength(length);
-    expect(frames.slice(-2).map((frame) => frame.type)).toEqual(['turn.cancelled', 'turn.history_saved']);
+    expect(frames.filter((frame) => ['turn.completed', 'turn.history_saved', 'turn.cancelled'].includes(String(frame.type)))
+      .map((frame) => frame.type)).toEqual(['turn.cancelled']);
     const countBeforePing = frames.length;
     slow.receive({ type: 'ping' });
     expect(frames).toHaveLength(countBeforePing);
@@ -748,6 +749,32 @@ describe('dev mock protocol v2', () => {
       model: 'qwen3:8b',
       reasoning_effort: null,
     });
+    socket.close();
+  });
+});
+
+describe('599 send settlement and task endings in the mock', () => {
+  it('settles every chat.send once and ends every accepted task once', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const frames: Record<string, unknown>[] = [];
+    const socket = mock.connect(url('/ws/chat'), (frame) => frames.push(frame as Record<string, unknown>));
+    socket.receive({ type: 'chat.send', content: '認証前' });
+    socket.receive({ type: 'auth', worldline: 'steins_gate' });
+    socket.receive({ type: 'chat.send', content: '   ' });
+    socket.receive({ type: 'chat.send', content: '一つ目' });
+    socket.receive({ type: 'chat.send', content: '二つ目' });
+    const queued = frames.filter((frame) => frame.type === 'turn.accepted').at(-1)!;
+    expect(queued.queued).toBe(true);
+    socket.receive({ type: 'turn.withdraw', task_id: queued.task_id });
+    vi.runAllTimers();
+    const settled = frames.filter((frame) => frame.type === 'turn.accepted'
+      || (frame.type === 'error' && String(frame.code).startsWith('send_')));
+    expect(settled.map((frame) => frame.code ?? frame.type)).toEqual(['send_not_ready', 'send_invalid', 'turn.accepted', 'turn.accepted']);
+    const endings = (id: unknown) => frames.filter((frame) => frame.turn_id === id
+      && ['turn.completed', 'turn.history_saved', 'turn.cancelled'].includes(String(frame.type))).map((frame) => frame.type);
+    expect(endings(settled[2].task_id)).toEqual(['turn.completed']);
+    expect(endings(queued.task_id)).toEqual(['turn.cancelled']);
     socket.close();
   });
 });

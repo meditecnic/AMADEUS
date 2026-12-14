@@ -44,8 +44,10 @@ function setup() {
   const hook = renderHook(() => useAmadeusWS(params));
   const socket = FakeWebSocket.instances[0];
   act(() => socket.onopen?.());
+  act(() => socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'c', worldline: 'steins_gate' }));
   act(() => { hook.result.current.sendChat('早上好'); });
   act(() => {
+    socket.emit({ type: 'turn.accepted', task_id: 't1', queued: false, conversation_id: 'c', worldline: 'steins_gate' });
     socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't1', generation: 1 });
     socket.emit({
       type: 'segment.ready', conversation_id: 'c', turn_id: 't1', generation: 1,
@@ -112,7 +114,9 @@ describe('useAmadeusWS transcript', () => {
     const hook = renderHook(() => useAmadeusWS(params));
     const socket = FakeWebSocket.instances[0];
     act(() => socket.onopen?.());
+    act(() => socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'c', worldline: 'steins_gate' }));
     act(() => { hook.result.current.sendChat('在吗'); });
+    act(() => socket.emit({ type: 'turn.accepted', task_id: 't9', queued: false, conversation_id: 'c', worldline: 'steins_gate' }));
     act(() => socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't9', generation: 1 }));
     act(() => { vi.advanceTimersByTime(31_000); });
     const notices = hook.result.current.messages.filter((m) => m.systemError);
