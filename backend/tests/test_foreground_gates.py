@@ -1553,6 +1553,26 @@ def test_b9_send_written_right_after_a_switch_follows_the_switch_outcome(env, ou
         assert users(env, a) == ["β への一通目"]
 
 
+@pytest.mark.parametrize("mode", ["history", "draft"])
+def test_b2_an_auth_whose_read_fails_is_answered_and_can_be_retried(env, mode):
+    """B2: the auth's read of the target fails once; the connection answers it and takes the next auth."""
+    a = env.conv()
+    target = a if mode == "history" else None
+    if mode == "history":
+        env.fault(conversation_service, "require_owned", RuntimeError("read failed"), lambda cid, *_a, **_k: cid == a)
+    else:
+        env.fault(conversation_service, "get_selected", RuntimeError("read failed"))
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        chat.send({"type": "auth", "protocol_version": 2, "client": "desktop", "conversation_id": target,
+                   "conversation_mode": mode, "worldline": SG})
+        refused = chat.expect("error")
+        assert refused["recoverable"] is True and not str(refused.get("code", "")).startswith("send_")
+        assert auth(chat, target)["conversation_mode"] == mode
+        assert send(chat, "読めた後で", target)["type"] == "turn.accepted"
+        chat.expect("turn.completed")
+
+
 # --- C group: deletion and drafts against the manager ------------------------
 
 

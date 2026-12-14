@@ -297,7 +297,10 @@ class ChatConnection:
         except ClaimRefused as refused:
             self.reply(refused.frame)
             return
-        except CommitFailed:
+        except Exception as exc:
+            # Broad on purpose: a failed read or commit changed nothing; answer the auth and keep the reader.
+            if not isinstance(exc, CommitFailed):
+                logger.warning("[Auth] could not claim session %s (%s)", session.session_id, type(exc).__name__)
             self.reply({"type": "error", "recoverable": True, "message": "连接暂时没能接管会话，请稍后重试。"})
             return
         await session_coordinator.close_replaced(session.session_id, replaced.sockets)

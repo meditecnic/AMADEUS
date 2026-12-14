@@ -26,7 +26,8 @@ from foreground_gates import BETA, SG, WAIT, Peer, env, send, voice_commit  # no
 
 pytestmark = pytest.mark.timeout(240)
 
-SEED = 608
+# 608 is the original run; 5 found an auth whose failed read ended the connection unanswered.
+SEEDS = (608, 5, 6)
 STEPS = 200
 ENDINGS = ("turn.completed", "turn.history_saved", "turn.cancelled")
 LEASE_LOST = 4409
@@ -76,6 +77,7 @@ class Run:
     env: object
     rng: random.Random
     stack: ExitStack
+    seed: int = 0
     log: list[str] = field(default_factory=list)
     chats: list[Chat | None] = field(default_factory=lambda: [None, None])
     every_chat: list[Chat] = field(default_factory=list)
@@ -83,6 +85,9 @@ class Run:
     voices: list[TimedPeer] = field(default_factory=list)
     conversations: dict[str, list[str]] = field(default_factory=lambda: {SG: [], BETA: []})
     deleted: dict[str, float] = field(default_factory=dict)
+    # Every conversation an erasure was asked for, whatever it answered: it may finish later.
+    erased: set[str] = field(default_factory=set)
+    withdrawn: set[str] = field(default_factory=set)
     held: list = field(default_factory=list)
     faults: list = field(default_factory=list)
     threads: list = field(default_factory=list)
@@ -152,7 +157,7 @@ class Run:
         return self.env.client.portal.call(graphs)
 
     def trace(self) -> str:
-        return f"seed={SEED}; events:\n" + "\n".join(self.log)
+        return f"seed={self.seed}; events:\n" + "\n".join(self.log)
 
     def act(self, step: int) -> None:
         roll = self.rng.random()
@@ -224,6 +229,7 @@ class Run:
         if cid not in self.conversations[worldline]:
             return
         self.conversations[worldline].remove(cid)
+        self.erased.add(cid)
 
         def call():
             response = self.env.client.delete(f"/api/conversations/{cid}", params=self.env.params(worldline))
@@ -240,12 +246,14 @@ class Run:
 
     def forget(self) -> None:
         worldline, cid = self.pick_conversation()
+        self.erased.add(cid)
         self.background(self.env.client.post, f"/api/conversations/{cid}/forget",
                         params=self.env.params(worldline), json={"forget_long_term": False})
         self.log[-1] += f" {cid}"
 
     def truncate(self) -> None:
         worldline, cid = self.pick_conversation()
+        self.erased.add(cid)
 
         def call():
             rows = self.env.client.get(f"/api/conversations/{cid}/messages", params=self.env.params(worldline))
@@ -284,7 +292,9 @@ class Run:
         self.pump()
         accepted = [f["task_id"] for f in chat.peer.frames if f["type"] == "turn.accepted"]
         if accepted:
-            chat.peer.send({"type": "turn.withdraw", "task_id": self.rng.choice(accepted)})
+            task = self.rng.choice(accepted)
+            self.withdrawn.add(task)
+            chat.peer.send({"type": "turn.withdraw", "task_id": task})
 
     def http_switch(self) -> None:
         worldline = self.rng.choice((SG, BETA))
@@ -334,10 +344,11 @@ def user_rows(env, worldline: str, cid: str) -> list[str]:
     return [row["content"] for row in response.json() if row["role"] == "user"]
 
 
-def test_f1_random_interleaving_keeps_the_invariants(env):
-    rng = random.Random(SEED)
+@pytest.mark.parametrize("seed", SEEDS)
+def test_f1_random_interleaving_keeps_the_invariants(env, seed):
+    rng = random.Random(seed)
     with ExitStack() as stack:
-        run = Run(env, rng, stack)
+        run = Run(env, rng, stack, seed=seed)
         for worldline, count in ((SG, 3), (BETA, 2)):
             run.conversations[worldline] = [env.conv(worldline) for _ in range(count)]
         first = run.connect_chat(0)
@@ -366,6 +377,7 @@ def test_f1_random_interleaving_keeps_the_invariants(env):
         assert total == seen, f"the run never went quiet\n{run.trace()}"
         failures = check(run, env)
     assert not failures, "\n".join(failures) + "\n" + run.trace()
+    check_registries(run, env)
     check_idle(run, env)
 
 
@@ -414,7 +426,61 @@ def check(run: Run, env) -> list[str]:
         erased_at = run.deleted.get(frame["conversation_id"])
         if erased_at is not None and frame["@t"] > erased_at + 0.2:
             failures.append(f"{text} was accepted into {frame['conversation_id']} after it was deleted")
+    for chat in chats:
+        for text, frame in zip(chat.sends, settlements(chat.peer)):
+            if frame["type"] == "turn.accepted":
+                failures.extend(reconcile(run, env, chat, text, frame))
     return failures
+
+
+def reconcile(run: Run, env, chat: Chat, text: str, frame: dict) -> list[str]:
+    """One accepted send, from its acceptance: its ending must agree with what was stored.
+
+    A send whose connection lost the session may have no ending; every ending names what happened:
+    stored (completed or saved), or not stored because it was stopped, withdrawn, erased or failed.
+    """
+    task, worldline, cid = frame["task_id"], frame["worldline"], frame["conversation_id"]
+    endings = [f for f in chat.peer.frames if f.get("turn_id") == task and f["type"] in ENDINGS]
+    if not endings:
+        return []
+    ending = endings[0]
+    stored = text in user_rows(env, worldline, cid)
+    erased = cid in run.erased
+    if ending["type"] != "turn.cancelled":
+        if not stored and not erased:
+            return [f"{text} ended {ending['type']} but is not stored in {cid}"]
+        return []
+    reason = ending.get("reason")
+    if stored:
+        return [f"{text} ended cancelled ({reason}) but is stored in {cid}"]
+    if reason == "withdrawn" and task not in run.withdrawn:
+        return [f"{text} ended withdrawn but was never withdrawn"]
+    if reason == "erased" and not erased:
+        return [f"{text} ended erased but {cid} was never erased"]
+    if reason not in ("stopped", "withdrawn", "erased", "failed"):
+        return [f"{text} ended cancelled with reason {reason}"]
+    return []
+
+
+def check_registries(run: Run, env) -> None:
+    """Once quiet, no conversation on either worldline is held by a turn or a seal, and backup sees no work."""
+    deadline = time.monotonic() + 60
+    while True:
+        held = []
+        for worldline in (SG, BETA):
+            for row in env.listing(worldline):
+                probe = env.client.post(
+                    f"/api/conversations/{row['id']}/truncate", params=env.params(worldline),
+                    json={"from_message_id": 10**9, "expected_last_message_id": 10**9},
+                )
+                code = probe.json()["detail"]["code"]
+                if code in ("conversation_busy", "conversation_erasure_pending"):
+                    held.append((worldline, row["id"], code))
+        backup = env.client.post("/api/data/backups")
+        if not held and backup.status_code == 200:
+            return
+        assert time.monotonic() < deadline, (held, backup.status_code, run.trace())
+        time.sleep(0.5)
 
 
 def check_idle(run: Run, env) -> None:
