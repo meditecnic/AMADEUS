@@ -161,6 +161,11 @@ describe('dev mock protocol v2', () => {
     }
     chat.receive({ type: 'conversation.switch', request_id: 'back', conversation_id: a });
     expect(frames.at(-1)).toMatchObject({ type: 'conversation.switch_error', request_id: 'back', code: 'conversation_not_found' });
+    const b = (mock.rest(url(`/api/conversations${stuck}`), 'POST', {}).body as { id: string }).id;
+    expect(code(mock.rest(url(`/api/conversations/${b}/forget${stuck}`), 'POST', {}))).toBe('conversation_erasure_pending');
+    const listed = (mock.rest(url(`/api/conversations${stuck}`), 'GET').body as Array<{ id: string }>).map(row => row.id);
+    expect(listed).toContain(b);
+    expect(listed).not.toContain(a);
     chat.close();
   });
 

@@ -387,8 +387,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
       let activeAssistantMessageId = '';
       let activeTurnNeedsHistory = false;
-      /** Re-authenticate toward what the screen shows; scheduled so the current frame finishes first. */
-      /** Reconnect to the server's foreground; nothing is sent from now until the new session.ready. */
+      /** Re-authenticate toward what the screen shows once the current frame finishes; nothing is sent until the new session.ready. */
       const realign = () => {
         setSessionReady(false);
         window.setTimeout(() => {

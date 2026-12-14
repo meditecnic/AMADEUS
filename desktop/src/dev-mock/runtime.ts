@@ -88,8 +88,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     providers: ReturnType<typeof createProviderStore>;
     assetPack: ReturnType<typeof createAssetPackStore>;
     busyConversations: Set<string>;
-    /** Conversations whose erasure was stored but never finished (scenario erasure-stuck). */
-    sealedConversations: Set<string>;
+    /** Conversations whose erasure was stored but never finished (scenario erasure-stuck), by what was asked. */
+    sealedConversations: Map<string, 'delete' | 'forget'>;
     /** Each open chat connection's way to stop the turns of a conversation being erased. */
     erasers: Set<(conversationId: string) => void>;
     replayCache: Map<string, 'original' | 'synthesized'>;
@@ -120,7 +120,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         // [210] the passcode lives with the client, so setting one on the system page holds at the next login
         data: createDataStore(scenarios[name].data, scenarios[name].login.passcodeSet ? scenarios[name].login.password : null),
         busyConversations: new Set(),
-        sealedConversations: new Set(),
+        sealedConversations: new Map(),
         erasers: new Set(),
         replayCache: new Map(),
         attachments: new Map(),
@@ -310,7 +310,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     const worldline = worldlineOf(body.worldline ?? url.searchParams.get('worldline'));
     const rows = conversations(name, client, session, worldline);
     if (path === '/api/conversations') {
-      if (method === 'GET') return ok(rows.map(summary));
+      // Like the backend, a conversation whose delete is still pending is no longer listed.
+      const sealed = state(name, client).sealedConversations;
+      if (method === 'GET') return ok(rows.filter(row => sealed.get(row.id) !== 'delete').map(summary));
       if (method === 'POST') {
         const conversation = makeConversation(body.identity_mode === 'self' ? 'self' : 'okabe');
         conversation.provider_id = String(body.provider_id ?? 'deepseek');
@@ -361,7 +363,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       // Like the backend: a delete or forget stops the conversation's turns before it erases.
       clientState.erasers.forEach((erase) => erase(conversation.id));
       if (scenarios[name].erasureStuck) {
-        clientState.sealedConversations.add(conversation.id);
+        clientState.sealedConversations.set(conversation.id, match[2] === 'forget' ? 'forget' : 'delete');
         return fail(409, 'conversation_erasure_pending');
       }
     }
