@@ -294,8 +294,6 @@ def test_voice_cache_erasure_truncate_forget_delete_resume_and_orphans(app_clien
     assert app_client.delete(f"/api/conversations/{c2}", params={"session_id": owner4}).status_code == 204
     assert not (voice_cache.voice_cache_root() / c2).exists()
 
-    # Audio cleanup fails after the history step committed: the request stays
-    # pending and resume_erasures finishes only the cleanup.
     c3 = _conv(app_client, owner4)
     u3, a3 = _save(owner4, c3, "user", "crash"), _save(owner4, c3, "assistant", "[EMO:neutral] 電源断テスト。")
     assert _archive(owner4, c3, a3, [_wav(4)])
@@ -670,7 +668,6 @@ def test_ws_history_saved_follows_interruption_notice_persistence(
                             if frame["type"] == "turn.started":
                                 turn_id = frame["turn_id"]
                             if termination == "cancel" and frame["type"] == "segment.ready":
-                                # The cancelled turn ends only after its gated notice is stored.
                                 ws.send_json({"type": "turn.cancel"})
                                 break
                             if termination == "error" and frame["type"] == "error":

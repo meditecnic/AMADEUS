@@ -22,22 +22,18 @@ import pytest
 
 from app.services import foreground
 from app.services.conversations import conversation_service
-from foreground_gates import BETA, SG, WAIT, Peer, env, send, voice_commit  # noqa: F401  (env is a fixture)
+from foreground_gates import BETA, LEASE_LOST, SG, WAIT, Peer, env, send, voice_commit  # noqa: F401  (env is a fixture)
 
 pytestmark = pytest.mark.timeout(240)
 
-# 608 is the original run; 5 found an auth whose failed read ended the connection unanswered.
-SEEDS = (608, 5, 6)
+SEEDS = (608, pytest.param(5, id="auth-read-fails"), 6)
 STEPS = 200
 ENDINGS = ("turn.completed", "turn.history_saved", "turn.cancelled")
-LEASE_LOST = 4409
 INJECTED = ("read failed", "control write failed")
-QUIET = 6.0  # longer than the runtime lock wait, the longest a request may stay silent
+QUIET = foreground.RUNTIME_LOCK_SECONDS + 1.0
 
 
 class TimedPeer(Peer):
-    """A peer that stamps each frame with its arrival time."""
-
     def _read(self) -> None:
         try:
             while True:
@@ -85,8 +81,7 @@ class Run:
     voices: list[TimedPeer] = field(default_factory=list)
     conversations: dict[str, list[str]] = field(default_factory=lambda: {SG: [], BETA: []})
     deleted: dict[str, float] = field(default_factory=dict)
-    # Every conversation an erasure was asked for, whatever it answered: it may finish later.
-    erased: set[str] = field(default_factory=set)
+    erasure_requested: set[str] = field(default_factory=set)
     withdrawn: set[str] = field(default_factory=set)
     held: list = field(default_factory=list)
     faults: list = field(default_factory=list)
@@ -229,7 +224,7 @@ class Run:
         if cid not in self.conversations[worldline]:
             return
         self.conversations[worldline].remove(cid)
-        self.erased.add(cid)
+        self.erasure_requested.add(cid)
 
         def call():
             response = self.env.client.delete(f"/api/conversations/{cid}", params=self.env.params(worldline))
@@ -246,14 +241,14 @@ class Run:
 
     def forget(self) -> None:
         worldline, cid = self.pick_conversation()
-        self.erased.add(cid)
+        self.erasure_requested.add(cid)
         self.background(self.env.client.post, f"/api/conversations/{cid}/forget",
                         params=self.env.params(worldline), json={"forget_long_term": False})
         self.log[-1] += f" {cid}"
 
     def truncate(self) -> None:
         worldline, cid = self.pick_conversation()
-        self.erased.add(cid)
+        self.erasure_requested.add(cid)
 
         def call():
             rows = self.env.client.get(f"/api/conversations/{cid}/messages", params=self.env.params(worldline))
@@ -445,9 +440,9 @@ def reconcile(run: Run, env, chat: Chat, text: str, frame: dict) -> list[str]:
         return []
     ending = endings[0]
     stored = text in user_rows(env, worldline, cid)
-    erased = cid in run.erased
+    erasure_requested = cid in run.erasure_requested
     if ending["type"] != "turn.cancelled":
-        if not stored and not erased:
+        if not stored and not erasure_requested:
             return [f"{text} ended {ending['type']} but is not stored in {cid}"]
         return []
     reason = ending.get("reason")
@@ -455,7 +450,7 @@ def reconcile(run: Run, env, chat: Chat, text: str, frame: dict) -> list[str]:
         return [f"{text} ended cancelled ({reason}) but is stored in {cid}"]
     if reason == "withdrawn" and task not in run.withdrawn:
         return [f"{text} ended withdrawn but was never withdrawn"]
-    if reason == "erased" and not erased:
+    if reason == "erased" and not erasure_requested:
         return [f"{text} ended erased but {cid} was never erased"]
     if reason not in ("stopped", "withdrawn", "erased", "failed"):
         return [f"{text} ended cancelled with reason {reason}"]

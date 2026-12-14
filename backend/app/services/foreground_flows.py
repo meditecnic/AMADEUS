@@ -1,10 +1,3 @@
-"""Prepare and commit for each request that changes the chat foreground.
-
-Preparation only reads: the target conversation, the runtime it implies and
-its emotion. The commit is the foreground manager's; it re-checks the target
-under the commit lock and writes the durable selection in the same step.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -38,7 +31,6 @@ if TYPE_CHECKING:
 
 @asynccontextmanager
 async def runtime_locked(session: ChatSession):
-    """Hold the session's runtime lock, waiting at most ``RUNTIME_LOCK_SECONDS`` for it."""
     try:
         await asyncio.wait_for(session.runtime_lock.acquire(), RUNTIME_LOCK_SECONDS)
     except TimeoutError:
@@ -50,7 +42,6 @@ async def runtime_locked(session: ChatSession):
 
 
 async def settle_change(session: ChatSession, old_generation: int, new_generation: int) -> None:
-    """Stop the voice of turns that lost the foreground and end a tts_debug task of an older generation."""
     await session.turn_queue.hide_lost(old_generation)
     if (session.active_task is not None and not session.active_task.done()
             and session.active_task_generation != new_generation):
@@ -62,7 +53,6 @@ async def settle_change(session: ChatSession, old_generation: int, new_generatio
 
 async def conversation_emotion(session: ChatSession, worldline: str, conversation_id: str | None,
                                client_type: str | None = None) -> str:
-    """The emotion a conversation opens with: its cached fallback, else its last reply's tag."""
     if not conversation_id:
         return "neutral"
     slot = registry.get(worldline, session.session_id, conversation_id)
@@ -78,8 +68,6 @@ async def conversation_emotion(session: ChatSession, worldline: str, conversatio
 
 
 def exists(session: ChatSession, worldline: str, conversation_id: str):
-    """A commit check: the target conversation still exists and is not sealed."""
-
     async def check(_old: Foreground, deadline: float) -> None:
         if registry.sealed(worldline, session.session_id, conversation_id):
             raise CommitFailed("the target is being erased")
@@ -88,7 +76,7 @@ def exists(session: ChatSession, worldline: str, conversation_id: str):
             raise CommitFailed("the commit budget ran out")
         try:
             await conversation_service.require_owned(
-                conversation_id, session.session_id, worldline, timeout=remaining,
+                conversation_id, session.session_id, worldline, budget=remaining,
             )
         except ConversationNotFound as exc:
             raise CommitFailed("the target no longer exists") from exc
@@ -114,7 +102,6 @@ def record_runtime(record: dict) -> tuple[str, str]:
 
 async def switch_conversation(session: ChatSession, connection_id: str, conversation_id: str,
                               data: dict) -> tuple[Foreground, Foreground, str]:
-    """Raises ConversationNotFound for a missing or sealed target, CommitFailed otherwise."""
     worldline = session.worldline
     if registry.sealed(worldline, session.session_id, conversation_id):
         raise ConversationNotFound(conversation_id)
@@ -138,7 +125,6 @@ async def switch_conversation(session: ChatSession, connection_id: str, conversa
 
 
 async def worldline_target(session: ChatSession, worldline: str, mode: str, data: dict):
-    """The foreground a worldline switch moves to, read without writing the foreground."""
     selected = await conversation_service.get_selected(session.session_id, worldline)
     if selected is not None and registry.sealed(worldline, session.session_id, str(selected["id"])):
         selected = None
@@ -159,7 +145,6 @@ async def worldline_target(session: ChatSession, worldline: str, mode: str, data
 
 async def switch_worldline(session: ChatSession, worldline: str, mode: str, data: dict, *,
                            connection_id: str | None, bind: bool):
-    """Move the foreground to ``worldline``; HTTP passes no connection and binds nobody."""
     target = normalize_worldline(worldline)
     mode, conversation_id, identity, provider_id, model, effort, emotion = await worldline_target(
         session, target, mode, data,
@@ -183,7 +168,6 @@ async def switch_worldline(session: ChatSession, worldline: str, mode: str, data
 
 
 async def reset_generation(session: ChatSession, connection_id: str) -> tuple[Foreground, Foreground] | None:
-    """A persona reset or v1 interrupt: a new generation for the same target, only with a valid binding."""
     manager = session.foreground
     binding = manager.implicit(connection_id)
     if binding is None:
@@ -206,7 +190,6 @@ async def reset_generation(session: ChatSession, connection_id: str) -> tuple[Fo
 
 
 async def update_runtime(session: ChatSession, connection_id: str | None, **fields) -> bool:
-    """A memory-only change of the draft runtime, identity or reasoning effort."""
     manager = session.foreground
     target = session.current.target
 
@@ -242,11 +225,6 @@ async def create_draft_conversation(session: ChatSession) -> str:
 
 
 async def materialize(session: ChatSession, connection_id: str, binding, conversation_id: str) -> Foreground:
-    """Make the bound draft history on ``conversation_id`` in the same generation.
-
-    Called with the new conversation's admission held. Raises CommitFailed
-    when the binding or the conversation moved; the conversation is kept.
-    """
     expected = (binding.worldline, "draft", None, binding.generation)
     worldline = binding.worldline
 
@@ -265,8 +243,6 @@ async def materialize(session: ChatSession, connection_id: str, binding, convers
 
 
 class ClaimRefused(Exception):
-    """Authentication stops before the commit; ``frame`` answers the connection."""
-
     def __init__(self, frame: dict):
         super().__init__(frame.get("code") or frame.get("message"))
         self.frame = frame
@@ -294,7 +270,6 @@ def _auth_error(message: str, code: str | None = None) -> dict:
 
 
 def claim_settings(session: ChatSession, data: dict) -> dict[str, Any]:
-    """The connection settings an auth frame carries, parsed without touching the session."""
     from app.security.prompt import SYSTEM_PROMPT_BASE
     from app.services.prompt_compiler import sanitize_self_name
 
@@ -324,11 +299,6 @@ def claim_settings(session: ChatSession, data: dict) -> dict[str, Any]:
 
 
 async def prepare_claim(session: ChatSession, data: dict, scope: list) -> Claim:
-    """Read what an auth frame asks for; raises ``ClaimRefused`` with the answer.
-
-    ``scope`` holds the connection's last refused runtime scope: a retry may
-    carry ``runtime_update`` only for that same scope.
-    """
     from app.routers.providers import snapshot_with_model_discovery
 
     runtime_update = data.get("runtime_update")
@@ -426,15 +396,12 @@ async def prepare_claim(session: ChatSession, data: dict, scope: list) -> Claim:
 
 @dataclass
 class Takeover:
-    """What a claim replaced, captured when it committed: only these may be closed or cancelled."""
-
     sockets: list = field(default_factory=list)
     owners: set[str] = field(default_factory=set)
     inflight: Any = None
 
 
 async def commit_claim(session: ChatSession, connection_id: str, websocket, claim: Claim):
-    """Make the connection the owner of ``claim``'s target; returns the new value and what it replaced."""
     replaced = Takeover()
 
     def change(current: Foreground) -> Foreground:

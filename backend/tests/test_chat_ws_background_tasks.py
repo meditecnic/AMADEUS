@@ -219,7 +219,7 @@ async def test_aborted_turn_notice_is_held_when_the_shield_is_interrupted(
 
     processor.cancel()  # turn cancelled after the user row was saved
     await _until(lambda: "notice" in running)
-    processor.cancel()  # the turn still waits for its notice
+    processor.cancel()
     await asyncio.sleep(0.05)
     assert not processor.done()
 

@@ -81,7 +81,6 @@ class ChatTurn:
 
     @property
     def hidden(self) -> bool:
-        """Whether the turn has no foreground: decided when it started, lost on any later change."""
         if self.visible_generation is None or self.queue is None:
             return True
         current = self.queue.view.current
@@ -91,7 +90,6 @@ class ChatTurn:
         _, frame = message
         terminal = frame["type"] in TERMINAL_TYPES
         if terminal and (self.ended or frame["type"] == "turn.cancelled"):
-            # A chat task ends through notify() or end(); the pipeline's cancel event is not its ending.
             return False
         if self.hidden or getattr(self.outbox, "closed", False):
             return False
@@ -106,7 +104,6 @@ class ChatTurn:
         return False
 
     def notify(self, frame: dict) -> None:
-        """Send an owner-only notice that ends or reports this task, past the visibility filter."""
         if self.queue is None or self.owner != self.queue.owner or self.protocol < 2:
             return
         if frame["type"] in TERMINAL_TYPES:
@@ -116,7 +113,6 @@ class ChatTurn:
         self.outbox.put_nowait((None, frame))
 
     def end(self) -> None:
-        """Close an accepted task that produced no terminal frame of its own."""
         self.notify({
             "type": "turn.cancelled",
             "conversation_id": self.conversation_id,
@@ -223,12 +219,6 @@ class ChatTurnQueue:
         reasoning_effort: str | None,
         still_valid=None,
     ) -> ChatTurn | None:
-        """Accept a send into its box; called with the conversation's admission held.
-
-        ``still_valid`` re-checks the sender's binding in the same step that
-        appends the turn; it returns the rejection frame when the binding moved
-        during the ownership read.
-        """
         view = self.view
         protocol = view.protocol_version
         try:
@@ -285,7 +275,6 @@ class ChatTurnQueue:
             self.publish(turn)
 
     def drop(self, turn: ChatTurn) -> None:
-        """Take a turn that has not started out of its lane, for an erasure."""
         if turn.task is None:
             turn.cancelled = True
             turn.reason = "erased"
@@ -313,7 +302,6 @@ class ChatTurnQueue:
             await asyncio.gather(turn.task, return_exceptions=True)
 
     async def disconnect(self, owner: str) -> bool:
-        """Cancel and remove every turn of a connection that is no longer the owner."""
         owned = [turn for turn in self.turns() if turn.owner == owner]
         if not owned:
             return False
@@ -330,7 +318,6 @@ class ChatTurnQueue:
         return True
 
     async def hide_lost(self, generation: int) -> None:
-        """Stop the voice of turns that were in front in ``generation`` and report them as background."""
         from app.services.turn_pipeline.tts_delivery import stop_turn_voice
 
         for turn in self.turns():
@@ -341,7 +328,6 @@ class ChatTurnQueue:
                     await stop_turn_voice(turn.state)
 
     async def snapshot(self, turn: ChatTurn, record: dict) -> SessionState:
-        """The turn's private state; provider and model come from the conversation row."""
         from app.services.turn_pipeline.session_state import render_system_prompt, turn_state
 
         view = self.view
@@ -366,7 +352,6 @@ class ChatTurnQueue:
         return state
 
     def decide_visibility(self, turn: ChatTurn, state: SessionState) -> None:
-        """Fix the generation the turn is visible in, in the step that creates its task."""
         current = self.view.current
         in_front = (
             current.owner == turn.owner

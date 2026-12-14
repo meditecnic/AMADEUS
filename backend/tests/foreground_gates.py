@@ -1,11 +1,3 @@
-"""Shared gate fixture for the foreground acceptance cases (design 599, section 3).
-
-A case drives real /ws/chat, /ws/voice and HTTP traffic, pauses the server at a
-named service call with a ``Gate`` or makes one call fail with a ``Fault``, and
-asserts only frames, HTTP responses and stored history. Every wait asserts it
-returned in time.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -26,6 +18,7 @@ from pipeline_patch import patch_pipeline
 
 SG, BETA = "steins_gate", "beta"
 WAIT = 5.0
+LEASE_LOST = 4409
 REPLY = "結果はこうよ。次も確認したわ。"
 
 
@@ -40,8 +33,6 @@ def wav(duration_ms: int = 53, sample_rate: int = 16000) -> bytes:
 
 
 class Gate:
-    """Pause the nth matching call of an async callable until released; with ``after``, once it returned."""
-
     def __init__(self, when=None, *, skip: int = 0, times: int = 1, after: bool = False):
         self.when = when or (lambda *_a, **_k: True)
         self.skip = skip
@@ -85,8 +76,6 @@ class Gate:
 
 
 class Fault:
-    """Make matching calls of an async callable raise, a set number of times."""
-
     def __init__(self, error: BaseException, when=None, *, skip: int = 0, times: int = 1,
                  after: bool = False):
         self.error = error
@@ -130,8 +119,6 @@ class Reply:
 
 
 class Provider:
-    """Scripted chat provider: replies are immediate unless a test holds them."""
-
     def __init__(self):
         self.replies: dict[str, Reply] = {}
         self.calls: list[dict] = []
@@ -194,7 +181,7 @@ class Peer:
                     self.inbox.put(json.loads(message["text"]))
                 elif message.get("bytes") is not None:
                     self.inbox.put({"type": "<binary>"})
-        except Exception as exc:  # the socket was closed by the client side
+        except Exception as exc:
             self.inbox.put({"type": "<closed>", "error": type(exc).__name__})
 
     def send(self, frame: dict) -> None:
@@ -247,7 +234,6 @@ class Env:
     holds: list = field(default_factory=list)
 
     def event(self) -> Event:
-        """A test-owned event that is set before any socket closes."""
         held = Event()
         self.holds.append(held)
         return held
@@ -310,7 +296,6 @@ def auth(peer: Peer, cid: str | None = None, *, worldline: str = SG, tts: bool =
 
 
 def send(peer: Peer, text: str, cid: str | None = None) -> dict:
-    """Send and return its settlement: turn.accepted or the rejecting error."""
     frame = {"type": "chat.send", "content": text}
     if cid is not None:
         frame["conversation_id"] = cid
@@ -362,7 +347,6 @@ def env(app_client, monkeypatch):
 
 
 async def select_conversation(session_id: str, worldline: str, conversation_id: str) -> dict:
-    """Test setup: store a durable selection before any chat connection exists."""
     from datetime import datetime, timezone
 
     from app.db import get_db, normalize_worldline
@@ -385,7 +369,6 @@ async def select_conversation(session_id: str, worldline: str, conversation_id: 
 
 
 async def create_selected(session_id: str, worldline: str, **fields) -> dict:
-    """Test setup: create a conversation and store it as the selection."""
     from app.services.conversations import conversation_service
 
     created = await conversation_service.create(session_id, worldline, **fields)
@@ -393,7 +376,6 @@ async def create_selected(session_id: str, worldline: str, **fields) -> dict:
 
 
 async def load_selected(state, worldline: str = SG) -> None:
-    """Test setup: fill a turn state from the selected conversation, as a queued turn's snapshot does."""
     from app.db import normalize_identity_mode
     from app.services.conversation_slots import load_turn_state
     from app.services.conversations import conversation_service

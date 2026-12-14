@@ -1,5 +1,3 @@
-"""A changed provider or key gets a compression attempt at once; the same one keeps backing off."""
-
 from __future__ import annotations
 
 import asyncio

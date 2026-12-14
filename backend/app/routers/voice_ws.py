@@ -83,7 +83,6 @@ class VoiceForeground:
         return await models.get_conversation_content_epoch(self.session_id, self.worldline, self.conversation_id)
 
     async def create_draft(self) -> str:
-        """Create the voice draft's conversation without selecting it for chat."""
         from app.routers.chat_ws import sessions
 
         chat = sessions.get(self.session_id)
@@ -94,7 +93,6 @@ class VoiceForeground:
         return str(created["id"])
 
     async def turn_state(self, conversation_id: str, chat: ChatSession | None) -> SessionState:
-        """A private turn state; called with the conversation's admission held."""
         record = await conversation_service.require_owned(conversation_id, self.session_id, self.worldline)
         state = turn_state(chat, self.session_id)
         state.background_tasks = set()
@@ -117,8 +115,6 @@ class VoiceForeground:
 
 
 class _TurnFrames:
-    """One voice turn's way into the writer: each frame keeps the conversation and content mark of its dispatch."""
-
     def __init__(self, queue: asyncio.Queue, conversation_id: str, erasures: int):
         self.queue = queue
         self.mark = (conversation_id, erasures)
@@ -224,7 +220,7 @@ async def websocket_voice_endpoint(websocket: WebSocket):
             await websocket.send_json({"type": "voice.error", "stage": "stt", "message": "Speech recognition failed", "degraded": True})
             return
         if not session_coordinator.holds_lease(session_id, worldline, websocket, kind="voice"):
-            return  # replaced while recognising: its socket is already closed
+            return
         if not text:
             await websocket.send_json({"type": "stt.final", "content": text, "emotion": emotion, "confidence": confidence})
             return

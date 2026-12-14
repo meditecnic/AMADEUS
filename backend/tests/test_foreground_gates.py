@@ -18,6 +18,7 @@ from app.services import conversation_erasure, foreground
 from app.services.conversations import ConversationNotFound, conversation_service
 from foreground_gates import (  # noqa: F401  (env is a fixture)
     BETA,
+    LEASE_LOST,
     SG,
     WAIT,
     Peer,
@@ -33,7 +34,6 @@ pytestmark = pytest.mark.timeout(30)
 
 
 def _restart(env) -> None:
-    """A fresh process: no seals or background resumes held in memory, then the startup recovery."""
     from app.services.conversation_erasure import cancel_settles, recover_erasures
     from app.services.conversation_slots import registry
 
@@ -47,7 +47,6 @@ def _restart(env) -> None:
 
 
 def truncate(env, cid: str, rows: list[dict]):
-    """Truncate from the first row, retrying busy as a client may: a finished turn's background work can still hold it."""
     body = {"from_message_id": rows[0]["id"], "expected_last_message_id": rows[-1]["id"]}
     for _ in range(100):
         response = env.client.post(f"/api/conversations/{cid}/truncate", params=env.params(), json=body)
@@ -57,11 +56,7 @@ def truncate(env, cid: str, rows: list[dict]):
     return response
 
 
-# --- C group: erasure, deletion and drafts -----------------------------------
-
-
 def test_c10_delete_stuck_in_history_keeps_the_conversation_sealed(env):
-    """C10: DELETE A whose history step keeps failing after the request is stored."""
     a, neighbour = env.conv(), env.conv()
     with ExitStack() as stack:
         chat = env.chat(stack)
@@ -102,7 +97,6 @@ def test_c10_delete_stuck_in_history_keeps_the_conversation_sealed(env):
 
 @pytest.mark.parametrize("action", ["forget", "truncate"])
 def test_c11_forget_or_truncate_stuck_in_history_blocks_sends_until_committed(env, action):
-    """C11: forget or truncate A while its history step fails; N waits for the commit."""
     a = env.conv()
     with ExitStack() as stack:
         chat = env.chat(stack)
@@ -148,7 +142,6 @@ def test_c11_forget_or_truncate_stuck_in_history_blocks_sends_until_committed(en
 
 
 def test_c12_failed_request_store_unseals_at_once(env):
-    """C12: the memory step that stores the request fails, so nothing was changed."""
     from app.services.memory import memory_service
 
     a = env.conv()
@@ -175,7 +168,6 @@ def test_c12_failed_request_store_unseals_at_once(env):
 
 
 def _cancel_request(env, method: str, path: str, held, **kwargs) -> None:
-    """Send one HTTP request in-process and cancel it once ``held`` is reached."""
     import httpx
 
     from app.main import app
@@ -203,7 +195,6 @@ def _settlement(peer: Peer) -> dict:
 
 
 def _refused_until_released(chat: Peer, cid: str, text: str) -> dict:
-    """Send with the conversation's ID until it is no longer refused as sealed."""
     for _ in range(200):
         settled = send(chat, text, cid)
         if settled.get("code") != "send_erasure_pending":
@@ -261,7 +252,6 @@ def test_c10_a_delete_failing_before_its_request_unseals_at_once(env):
 
 
 def test_c10_cancelling_a_delete_while_turns_leave_unseals_at_once(env):
-    """P1-1: the request is cancelled while it waits for A's turn to leave; nothing was stored."""
     from app import models
 
     a = env.conv()
@@ -323,9 +313,6 @@ def test_c11_a_forget_whose_last_step_fails_is_finished_in_the_background(env):
         assert settled["type"] == "turn.accepted", settled
         chat.expect("turn.completed", conversation_id=a)
     assert [text for role, text in env.history(a) if role == "user"] == ["忘れた後の質問"]
-
-
-# --- D group: voice ----------------------------------------------------------
 
 
 def test_d1_chat_cancel_stops_only_the_chat_turn(env):
@@ -392,7 +379,6 @@ def test_d1_a_stale_screen_cannot_stop_a_turn_on_the_other_line(env, command):
 
 
 def test_d2_voice_and_chat_share_only_different_conversations(env):
-    """D2: same conversation -> the later one is busy; different conversations both run."""
     a, b = env.conv(), env.conv()
     held = env.provider.hold("チャットが先")
     with ExitStack() as stack:
@@ -457,11 +443,7 @@ def test_d3_busy_conversation_keeps_text_and_emotion_on_both_sides(env):
     assert users == ["音声の質問", "先のチャット", "並んだチャット"]
 
 
-# --- A group: delivery and settlement ----------------------------------------
-
-
 def test_a13_draft_send_behind_a_running_box_is_queued_with_its_conversation(env):
-    """A13: A generates; back to a draft on the same box, X is queued with its own id."""
     a = env.conv(identity_mode="okabe")
     held = env.provider.hold("A の質問")
     with ExitStack() as stack:
@@ -502,12 +484,10 @@ def test_a15_second_compression_sees_rows_added_after_the_first(env):
 
 
 def _runner_read(conversation_id: str):
-    """Match the second ownership read of a conversation: the runner's, after the send's."""
     return lambda cid, *_a, **_k: cid == conversation_id
 
 
 def fail_selection_write(env):
-    """The next durable selection write fails: the commit cannot open the control database."""
     env.fault(foreground, "get_db", RuntimeError("control write failed"), lambda _w, kind, *_a, **_k: kind == "control")
 
 
@@ -534,7 +514,6 @@ def test_a4_failed_switch_before_the_turn_starts_keeps_it_in_front(env):
 
 
 def test_a6_completion_ends_the_task_accepted_before_a_failed_switch(env):
-    """A6: the send settles at acceptance; B's completion ends that task by turn id."""
     b, c = env.conv(), env.conv()
     with ExitStack() as stack:
         chat = env.chat(stack)
@@ -583,7 +562,6 @@ def test_a8_background_turn_losing_its_row_only_ends_quietly(env):
 @pytest.mark.parametrize("failure", ["missing", "identity", "error"])
 @pytest.mark.parametrize("ticket", [False, True])
 def test_a10_runner_preparation_failure_only_ends_that_send(env, failure, ticket):
-    """A10: the runner's preparation fails; only that send ends, in front or behind."""
     a, b, other = env.conv(), env.conv(), env.conv(identity_mode="self")
     if failure == "missing":
         error = ConversationNotFound(b)
@@ -632,7 +610,6 @@ def test_a10_runner_preparation_failure_only_ends_that_send(env, failure, ticket
 
 
 def test_a11_reply_finished_in_the_background_reaches_the_next_turn(env):
-    """A11: A's reply is stored while the socket looks elsewhere; A's next turn sees it."""
     a, b = env.conv(), env.conv()
     held = env.provider.hold("A の質問")
     held.text = "背景で書いた返事よ。"
@@ -667,7 +644,6 @@ def test_a11_reply_finished_in_the_background_reaches_the_next_turn(env):
 
 @pytest.mark.parametrize("switch_succeeds", [False, True])
 def test_a14_accepted_turn_ends_once_whether_or_not_the_switch_lands(env, switch_succeeds):
-    """A14: B is accepted, a switch to C fails (or lands) while B runs; B ends exactly once."""
     b, c = env.conv(), env.conv()
     held = env.provider.hold("B の質問")
     with ExitStack() as stack:
@@ -818,7 +794,6 @@ def test_c4_erasing_a_voice_conversation_during_a_held_switch_ends_in_time(env, 
                 json={"from_message_id": rows[0]["id"], "expected_last_message_id": rows[0]["id"]},
             )
         assert time.monotonic() - started < 15
-        # Delete and forget stop the voice turn and erase; truncate refuses a conversation with a turn.
         expected = {"delete": 204, "forget": 200, "truncate": 409}[action]
         assert response.status_code == expected, response.text
         if action == "truncate":
@@ -836,7 +811,6 @@ def test_c4_erasing_a_voice_conversation_during_a_held_switch_ends_in_time(env, 
 
 
 def test_c7_deleting_a_background_worldline_conversation_does_not_block_the_front(env):
-    """C7: a delete held on the other worldline never delays the front worldline's turn."""
     beta = env.conv(BETA)
     a = env.conv()
     with ExitStack() as stack:
@@ -860,7 +834,6 @@ def test_c7_deleting_a_background_worldline_conversation_does_not_block_the_fron
 
 
 def test_c8_audio_cleanup_failure_after_history_commit_is_finished_by_resume(env):
-    """C8: the history step commits, then audio cleanup fails; resume only finishes cleanup."""
     a, neighbour = env.conv(), env.conv()
     with ExitStack() as stack:
         chat = env.chat(stack)
@@ -881,7 +854,6 @@ def test_c8_audio_cleanup_failure_after_history_commit_is_finished_by_resume(env
 
 
 def test_c9_voice_draft_creates_without_selecting(env):
-    """C9: a voice draft's first utterance creates a conversation but never selects it."""
     with ExitStack() as stack:
         voice = env.voice(stack)
         voice.send({"type": "auth"})
@@ -899,7 +871,6 @@ def test_c14_a_removed_queued_turn_releases_its_conversation(env, ending):
     a, d = env.conv(), env.conv()
     held = env.provider.hold("A の質問")
     if ending == "created":
-        # D's task will exist but its processor will not have run a step when it is cancelled.
         from app.services.turn_pipeline import processor
 
         created = env.gate(processor, "process_queued_turn", lambda state, *_a, **_k: state.conversation_id == d)
@@ -950,7 +921,6 @@ def test_c14_a_removed_queued_turn_releases_its_conversation(env, ending):
 
 
 def test_c14_a_queued_turn_dropped_by_a_delete_is_ended_as_erased(env):
-    """C14: D waits behind A; deleting D ends it as erased, so its text is not offered again."""
     a, d = env.conv(), env.conv()
     held = env.provider.hold("A の質問")
     with ExitStack() as stack:
@@ -995,7 +965,6 @@ def test_c14_truncate_waits_for_a_late_interruption_notice(env):
 
 
 def test_c15_frames_queued_before_a_forget_are_not_delivered_after_it(env):
-    """C15: A's text and audio wait behind a held writer; forget A; nothing of A follows."""
     from starlette.websockets import WebSocket
 
     a = env.conv()
@@ -1029,7 +998,6 @@ def test_c15_frames_queued_before_a_forget_are_not_delivered_after_it(env):
 
 @pytest.mark.parametrize("action", ["forget", "truncate"])
 def test_c15_a_reused_voice_connection_never_replays_frames_from_before_a_clear(env, action):
-    """P1-4: voice turn 1's frames wait behind a held writer; A is cleared; turn 2 on the same socket."""
     from app.routers import voice_ws
 
     a = env.conv()
@@ -1113,9 +1081,6 @@ def test_d4_recognition_lands_only_where_it_started(env):
     assert users and len(users) <= 2
 
 
-# --- Group 3: the foreground manager ----------------------------------------
-
-
 def selected_id(env, worldline: str = SG) -> str | None:
     return next((row["id"] for row in env.listing(worldline) if row["is_selected"]), None)
 
@@ -1131,13 +1096,12 @@ def http_switch(env, worldline: str):
 
 
 def in_thread(call, *args, **kwargs):
-    """Run a blocking client call in a thread; ``join`` returns its result."""
     result = {}
 
     def run():
         try:
             result["value"] = call(*args, **kwargs)
-        except BaseException as exc:  # surfaced by join()
+        except BaseException as exc:
             result["error"] = exc
 
     thread = threading.Thread(target=run, daemon=True)
@@ -1168,7 +1132,6 @@ def ends(frames: list[dict], turn_id: str) -> list[str]:
 
 
 def hold_control_lock(seconds: float):
-    """Another process-level connection holds the control database's write lock."""
     connection = sqlite3.connect(db.get_data_root() / "control.sqlite3", timeout=1, check_same_thread=False)
     connection.execute("BEGIN IMMEDIATE")
     timer = threading.Timer(seconds, lambda: (connection.rollback(), connection.close()))
@@ -1177,7 +1140,6 @@ def hold_control_lock(seconds: float):
 
 
 def test_a1_turn_without_a_ticket_that_starts_after_the_next_switch_stays_in_the_background(env):
-    """A1: B starts only after C is confirmed: it gets background notices and no voice."""
     a, b, c = env.conv(identity_mode="self"), env.conv(), env.conv()
     held = env.provider.hold("A の質問")
     with ExitStack() as stack:
@@ -1201,7 +1163,6 @@ def test_a1_turn_without_a_ticket_that_starts_after_the_next_switch_stays_in_the
 
 
 def test_a2_queued_turn_that_starts_while_the_switch_prepares_loses_the_front_at_commit(env):
-    """A2: D ends and B starts while C is prepared; after C is confirmed B only reports in the background."""
     b, c = env.conv(), env.conv()
     first, second = env.provider.hold("D の質問"), env.provider.hold("B の質問")
     with ExitStack() as stack:
@@ -1229,7 +1190,6 @@ def test_a2_queued_turn_that_starts_while_the_switch_prepares_loses_the_front_at
 
 @pytest.mark.parametrize("release", ["before_finalize", "after_finalize"])
 def test_a3_reply_released_around_the_switch_finalize_is_not_delivered(env, release):
-    """A3: B has started; C commits; B's reply lands before or after C's finalize: no new frames, no voice."""
     from app.routers import chat_ws
 
     b, c = env.conv(), env.conv()
@@ -1257,7 +1217,6 @@ def test_a3_reply_released_around_the_switch_finalize_is_not_delivered(env, rele
 
 
 def test_a5_failed_switch_after_the_turn_started_keeps_it_in_front(env):
-    """A5: B runs at the provider, then the switch to C fails; B completes in front."""
     b, c = env.conv(), env.conv()
     held = env.provider.hold("B の質問")
     with ExitStack() as stack:
@@ -1297,8 +1256,6 @@ def test_a12_every_send_settles_once_in_order_and_other_errors_never_use_send_co
     def at(test) -> int:
         return next(i for i, frame in enumerate(frames) if test(frame))
 
-    # Round by round: the persona error comes before the send it preceded, and the failed
-    # preparation is reported after its own acceptance and before that task's single ending.
     assert at(lambda f: f.get("code") == "turn_interrupted") < at(lambda f: f.get("task_id") == persona)
     assert (at(lambda f: f.get("task_id") == one) < at(lambda f: f.get("code") == "turn_failed")
             < at(lambda f: f["type"] == "turn.cancelled" and f["turn_id"] == one))
@@ -1307,9 +1264,6 @@ def test_a12_every_send_settles_once_in_order_and_other_errors_never_use_send_co
         ["turn.completed"], ["turn.cancelled"], ["turn.completed"],
     ]
     assert users(env, a) == ["人格変更後の質問", "二つ目"]
-
-
-# --- B group: connection ownership and bindings ----------------------------
 
 
 def _history_read(cid: str):
@@ -1337,8 +1291,7 @@ def test_b1_auth_and_an_old_switch_are_serialized(env, order):
             gate.open()
             new.expect("session.ready", conversation_id=c)
             reply = old.next()
-            # The old connection was replaced: it either refuses its switch or is closed as replaced.
-            assert reply["type"] == "conversation.switch_error" or reply == {"type": "<closed>", "code": 4409}
+            assert reply["type"] == "conversation.switch_error" or reply == {"type": "<closed>", "code": LEASE_LOST}
         else:
             switch(old, b)
             gate.wait()
@@ -1357,14 +1310,12 @@ def test_b1_auth_and_an_old_switch_are_serialized(env, order):
     assert selected_id(env) == c
     assert users(env, c) == ["C への一通目", "C への二通目"]
     assert users(env, b) == []
-    # Each send, the explicit first and the implicit second, is voiced on the new connection.
     for accepted in (first, second):
         assert "segment.audio" in turn_frames(new.frames, accepted["task_id"])
 
 
 @pytest.mark.parametrize("same_target", [True, False])
 def test_b2_auth_waits_for_a_held_switch_then_its_first_turn_runs_in_front(env, same_target):
-    """B2: the old connection's switch holds the runtime lock; the new auth waits, then its first turn speaks."""
     from app import models
 
     a, b = env.conv(), env.conv()
@@ -1454,7 +1405,6 @@ def test_b3_a_late_auth_finish_leaves_a_newer_owners_turn_alone(env):
 
 @pytest.mark.parametrize("start", ["draft", "history"])
 def test_b4_send_without_id_after_an_http_switch_is_refused(env, start):
-    """B4: HTTP moves the foreground to β behind the client's back; an implicit send is refused."""
     a = env.conv()
     beta = env.conv(BETA)
     with ExitStack() as stack:
@@ -1471,7 +1421,6 @@ def test_b4_send_without_id_after_an_http_switch_is_refused(env, start):
 
 @pytest.mark.parametrize("entry", ["ws", "config_update", "http"])
 def test_b6_failed_worldline_switch_changes_nothing(env, entry):
-    """B6: a worldline switch that cannot write leaves the foreground, selection and revision as they were."""
     a = env.conv()
     env.conv(BETA)
     with ExitStack() as stack:
@@ -1495,7 +1444,6 @@ def test_b6_failed_worldline_switch_changes_nothing(env, entry):
 
 
 def test_b6_failed_catalog_probe_at_auth_changes_nothing(env):
-    """B6: auth whose model probe fails leaves the stored foreground as it was."""
     from app.routers import providers
     from app.services.model_catalog import ModelUnavailableError
 
@@ -1511,7 +1459,6 @@ def test_b6_failed_catalog_probe_at_auth_changes_nothing(env):
 
 
 def test_b7_http_switch_waits_for_a_runtime_write_and_each_conversation_keeps_its_model(env):
-    """B7: set_runtime on A holds the runtime lock; the HTTP switch lands after it; B uses its own model."""
     a = env.conv()
     b = env.conv(BETA)
     with ExitStack() as stack:
@@ -1603,7 +1550,6 @@ def test_b9_send_written_right_after_a_switch_follows_the_switch_outcome(env, ou
 
 @pytest.mark.parametrize("mode", ["history", "draft"])
 def test_b2_an_auth_whose_read_fails_is_answered_and_can_be_retried(env, mode):
-    """B2: the auth's read of the target fails once; the connection answers it and takes the next auth."""
     a = env.conv()
     target = a if mode == "history" else None
     if mode == "history":
@@ -1623,7 +1569,6 @@ def test_b2_an_auth_whose_read_fails_is_answered_and_can_be_retried(env, mode):
 
 @pytest.mark.parametrize("lands", [True, False])
 def test_b9_an_implicit_send_written_behind_a_beta_switch_waits_for_its_answer(env, lands):
-    """B9 (as first reported): the draft switch to β and an implicit send leave back to back."""
     a = env.conv()
     with ExitStack() as stack:
         chat = env.chat(stack)
@@ -1645,9 +1590,6 @@ def test_b9_an_implicit_send_written_behind_a_beta_switch_waits_for_its_answer(e
     assert users(env, a) == []
     beta = [row["id"] for row in env.listing(BETA) if users(env, row["id"], BETA)]
     assert len(beta) == (1 if lands else 0)
-
-
-# --- C group: deletion and drafts against the manager ------------------------
 
 
 def test_c1_switch_to_a_conversation_being_deleted_is_refused_and_the_front_turns_draft(env):
@@ -1743,7 +1685,6 @@ def test_c3_deleting_the_open_conversation_lets_other_turns_finish_in_the_backgr
 
 
 def pause_after_create(env):
-    """Hold a draft's first send right after its conversation row is created; returns (created ids, gate)."""
     created: list[str] = []
     gate = env.event()
     arrived = threading.Event()
@@ -1905,9 +1846,6 @@ def test_c13_a_refused_draft_commit_keeps_the_created_conversation(env, variant)
         assert rows[x]["is_selected"] is True
 
 
-# --- E group: bounded waits and outcomes -------------------------------------
-
-
 def test_e1_switch_against_a_locked_control_database_fails_within_the_budget(env):
     """E1 ①: another connection holds the control write lock for 5 s; the switch fails within 3 + 1 s."""
     a, c = env.conv(), env.conv()
@@ -1928,7 +1866,6 @@ def test_e1_switch_against_a_locked_control_database_fails_within_the_budget(env
 
 
 def hold_history_lock(seconds: float):
-    """Another connection takes the SG history database exclusively, readers included."""
     path = db.get_data_root() / "worldlines" / "sg" / "history.sqlite3"
     connection = sqlite3.connect(path, timeout=1, check_same_thread=False)
     connection.execute("PRAGMA locking_mode=EXCLUSIVE")
@@ -1947,8 +1884,6 @@ def _line_answer(peer, request_id: str, *, timeout: float) -> dict:
 
 
 def _commit_read(cid: str):
-    """The commit's own re-check of ``cid``, after the switch was prepared."""
-
     def when(conversation_id, *_a, **_k) -> bool:
         task = asyncio.current_task()
         return conversation_id == cid and task is not None and task.get_name().startswith("foreground-commit:")
@@ -2014,7 +1949,6 @@ def test_e1_switch_behind_a_held_runtime_lock_fails_within_its_wait(env):
 
 
 def test_e2_a_locked_control_database_bounds_both_sessions(env):
-    """E2: two sessions switch while the control database is locked; both fail in time and stay put."""
     other_owner = f"{env.owner}-other"
     a, c = env.conv(), env.conv()
     other_a = env.client.post("/api/conversations", json={"session_id": other_owner}).json()["id"]
@@ -2096,7 +2030,6 @@ def test_e6_delete_answers_at_once_while_the_selection_repair_waits(env):
 
 @pytest.mark.parametrize("failure", ["missing", "error"])
 def test_a9_enqueue_read_failure_refuses_only_that_send(env, failure):
-    """A9: A runs; B's enqueue read finds no row or raises once; B is refused and resends."""
     a, b = env.conv(), env.conv()
     held = env.provider.hold("A の質問")
     with ExitStack() as stack:
@@ -2120,7 +2053,6 @@ def test_a9_enqueue_read_failure_refuses_only_that_send(env, failure):
 
 
 def _consistent(env, expected_cid: str) -> None:
-    """Memory and storage agree: a fresh owner lands on the stored selection and can send."""
     current = stored(env)
     with ExitStack() as stack:
         chat = env.chat(stack)
@@ -2135,7 +2067,6 @@ def _consistent(env, expected_cid: str) -> None:
 
 @pytest.mark.parametrize("where", ["writing", "waiting"])
 def test_e3_closing_the_requesting_socket_leaves_memory_and_storage_agreeing(env, where):
-    """E3 ①: the socket that asked for a switch closes while its commit writes, or while it waits behind one."""
     a, c = env.conv(), env.conv()
     with ExitStack() as stack:
         chat = env.chat(stack)
@@ -2202,8 +2133,6 @@ def test_e3_cancelled_request_cannot_release_the_commit(env):
 
 
 class _ControlConnection:
-    """A control connection whose COMMIT a test can hold."""
-
     def __init__(self, connection):
         self._connection = connection
 
@@ -2215,7 +2144,6 @@ class _ControlConnection:
 
 
 def hold_control_commit(env):
-    """Hold the foreground's COMMIT on the control database, after its rows are written."""
     real = foreground.get_db
 
     async def get_db(worldline="steins_gate", kind="history", **options):
@@ -2227,8 +2155,6 @@ def hold_control_commit(env):
 
 
 class _CommitThenRaise:
-    """A control connection whose COMMIT lands and then reports an error."""
-
     def __init__(self, connection):
         self._connection = connection
 
@@ -2257,7 +2183,6 @@ def commit_lands_then_raises(env, *, reads_fail: threading.Event | None = None):
 
 
 def test_e7_commit_that_landed_before_its_error_is_reported_as_applied(env):
-    """E7 ①: the switch's COMMIT lands and then raises; the read-back finds it and the switch succeeds."""
     a, c = env.conv(), env.conv()
     with ExitStack() as stack:
         chat = env.chat(stack)
@@ -2272,7 +2197,6 @@ def test_e7_commit_that_landed_before_its_error_is_reported_as_applied(env):
 
 
 def test_e7_unknown_outcome_blocks_switches_until_memory_realigns(env):
-    """E7 ②: the read-back fails too; switches fail until it succeeds, then memory takes the stored value."""
     a, b, c = env.conv(), env.conv(), env.conv()
     reads_fail = threading.Event()
     reads_fail.set()
@@ -2372,7 +2296,6 @@ def test_e4_switch_wait_while_generation_writes_the_control_database(env, writer
 
 
 def test_d2_next_utterance_runs_while_the_previous_turns_memory_job_is_still_queued(env):
-    """D2: a voice turn that reported done stops holding its conversation; its background work does not."""
     from app.services.memory_v11 import jobs
 
     with ExitStack() as stack:

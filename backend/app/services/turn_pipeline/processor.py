@@ -188,6 +188,16 @@ async def _bind_turn_conversation(session: SessionState) -> None:
             )
 
 
+async def _await_despite_cancels(task: asyncio.Task) -> None:
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            return
+
+
 async def process_queued_turn(
     session: SessionState, user_msg: str, send_queue: asyncio.Queue, epoch: int,
 ) -> None:
@@ -1058,15 +1068,7 @@ async def processor_loop(
             and conversation_id
         ):
             interrupted_history_settled = True
-            # The task ends once, after its notice is stored: a second cancel waits for it too.
-            notice = _schedule_background_task(session, settle_interrupted_history())
-            while not notice.done():
-                try:
-                    await asyncio.shield(notice)
-                except asyncio.CancelledError:
-                    pass
-                except Exception:
-                    break
+            await _await_despite_cancels(_schedule_background_task(session, settle_interrupted_history()))
         if segment_pipeline is not None:
             await segment_pipeline.cancel(reason=None)
         tts_manager.cancel_pending(session.tts_key)

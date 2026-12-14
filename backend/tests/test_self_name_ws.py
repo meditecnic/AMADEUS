@@ -42,7 +42,6 @@ def _auth_frame(**overrides):
 
 
 def _compile(session) -> str:
-    # A turn compiles on its own state built from the chat session, as a queued turn does.
     # get_db opens a fresh aiosqlite connection per call, so a private loop
     # in the test thread is safe here (no external model is involved).
     from app.services.turn_pipeline.session_state import turn_state

@@ -191,7 +191,6 @@ def set_runtime(ws, *, reply="session.runtime_updated", **fields):
 
 
 def runtime(ws, **scope):
-    """The connection's runtime, read without changing it; ``scope`` must match its binding."""
     frame = set_runtime(ws, read_only=True, **scope)
     return frame["provider_id"], frame["model"], frame["reasoning_effort"]
 

@@ -10,7 +10,7 @@ from itertools import chain, repeat
 
 from app.db import (
     DEFAULT_IDENTITY_MODE,
-    DEFAULT_TIMEOUT_SECONDS,
+    DEFAULT_DB_BUDGET_SECONDS,
     default_conversation_id,
     get_db,
     normalize_identity_mode,
@@ -149,10 +149,10 @@ class ConversationService:
         session_id: str,
         worldline: str,
         *,
-        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        budget: float = DEFAULT_DB_BUDGET_SECONDS,
     ) -> dict[str, object]:
         wl = normalize_worldline(worldline)
-        db = await get_db(wl, "history", timeout=timeout)
+        db = await get_db(wl, "history", budget=budget)
         try:
             row = await (
                 await db.execute(
@@ -429,7 +429,6 @@ class ConversationService:
                               action='delete', forget_long_term=forget_long_term)
 
     async def neighbor(self, conversation_id: str, session_id: str, worldline: str) -> str | None:
-        """The conversation next to ``conversation_id`` in the list, to select once it is deleted."""
         rows = await self.list_for_session(session_id, worldline)
         ids = [str(row["id"]) for row in rows]
         if conversation_id not in ids:
@@ -453,7 +452,6 @@ class ConversationService:
                                      action='forget', forget_long_term=forget_long_term)
 
     async def replace_selection(self, session_id: str, worldline: str, expected: str, replacement: str) -> bool:
-        """Point the durable selection at ``replacement`` only while it still names ``expected``."""
         wl = normalize_worldline(worldline)
         db = await get_db("steins_gate", "control")
         try:
@@ -468,12 +466,6 @@ class ConversationService:
             await db.close()
 
     def repair_selection(self, session_id: str, worldline: str, expected: str, replacement: str) -> None:
-        """Move a selection off a deleted conversation in the background, retrying until it lands.
-
-        A reader that meets the broken selection first repairs it the same way,
-        so the retries stop once the selection no longer names ``expected``.
-        """
-
         async def repair() -> None:
             for delay in chain((0.0,), _REPAIR_DELAYS, repeat(_REPAIR_MAX_DELAY)):
                 await asyncio.sleep(delay)
@@ -532,7 +524,6 @@ class ConversationService:
         return None
 
     async def read_selected(self, session_id: str, worldline: str) -> dict[str, object] | None:
-        """The durable selection when it names an existing conversation; never writes."""
         wl = normalize_worldline(worldline)
         row = await self._selection(session_id, wl)
         if row is None or not row["conversation_id"]:
@@ -543,11 +534,6 @@ class ConversationService:
             return None
 
     async def get_selected(self, session_id: str, worldline: str) -> dict[str, object] | None:
-        """The selected conversation, repairing a missing or broken selection by compare-and-set.
-
-        A repair never overwrites a selection someone else changed meanwhile:
-        it re-reads instead, so it cannot undo a chat commit.
-        """
         wl = normalize_worldline(worldline)
         for _attempt in range(3):
             row = await self._selection(session_id, wl)

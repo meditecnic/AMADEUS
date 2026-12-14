@@ -52,7 +52,6 @@ describe('shared /ws/chat sequences (contracts/sequences.v1.json)', () => {
         socket.receive(frame);
       } else if (step.expect) {
         const wanted = fill(step.expect, names);
-        // Held turns never advance: only timers due now run.
         vi.advanceTimersByTime(0);
         const at = frames.findIndex((frame, index) => index >= read
           && Object.entries(wanted).every(([key, item]) => frame[key] === item));

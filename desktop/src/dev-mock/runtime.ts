@@ -88,9 +88,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     providers: ReturnType<typeof createProviderStore>;
     assetPack: ReturnType<typeof createAssetPackStore>;
     busyConversations: Set<string>;
-    /** Conversations whose erasure was stored but never finished (scenario erasure-stuck), by what was asked. */
     sealedConversations: Map<string, 'delete' | 'forget'>;
-    /** Each open chat connection's way to stop the turns of a conversation being erased. */
     erasers: Set<(conversationId: string) => void>;
     replayCache: Map<string, 'original' | 'synthesized'>;
     attachments: Map<string, MockAttachment[]>;
@@ -310,7 +308,6 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     const worldline = worldlineOf(body.worldline ?? url.searchParams.get('worldline'));
     const rows = conversations(name, client, session, worldline);
     if (path === '/api/conversations') {
-      // Like the backend, a conversation whose delete is still pending is no longer listed.
       const sealed = state(name, client).sealedConversations;
       if (method === 'GET') return ok(rows.filter(row => sealed.get(row.id) !== 'delete').map(summary));
       if (method === 'POST') {
@@ -360,7 +357,6 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       return fail(409, 'conversation_erasure_pending');
     }
     if (removing) {
-      // Like the backend: a delete or forget stops the conversation's turns before it erases.
       clientState.erasers.forEach((erase) => erase(conversation.id));
       if (scenarios[name].erasureStuck) {
         clientState.sealedConversations.set(conversation.id, match[2] === 'forget' ? 'forget' : 'delete');
@@ -426,10 +422,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     let selectedReasoningEffort: string | null = null;
     let closed = false;
     let generation = 0;
-    /** One lane per worldline and identity, like the backend's boxes. */
     const lanes = new Map<string, MockTurn[]>();
     const boxOf = (turn: MockTurn) => `${turn.worldline}:${turn.conversation.identity_mode}`;
-    /** False after a failed switch: a send must name the conversation until a switch is confirmed. */
     let confirmed = true;
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const lifecycleTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -528,7 +522,6 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       const next = lane[0];
       if (next && next.generation === undefined) start(next);
     };
-    /** An erasure of ``id`` stops its running turn and drops its waiting ones, as erased. */
     function erase(id: string) {
       for (const lane of [...lanes.values()]) {
         for (const turn of lane.filter(item => item.conversation.id === id)) {

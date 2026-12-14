@@ -1,5 +1,3 @@
-"""The diagnostics bundle counts refused sends, realignments and long-sealed conversations."""
-
 from __future__ import annotations
 
 import json

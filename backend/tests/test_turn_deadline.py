@@ -83,8 +83,6 @@ def test_normal_turn_frames_match_main(app_client, fake_providers):
         ws.send_json({"type": "chat", "content": "おはよう"})
         frames = receive_turn(ws)
         identity = {key: frames[1][key] for key in ("conversation_id", "turn_id", "generation")}
-        # Captured on main dc145e0 before the deadline implementation; every
-        # send is now settled by turn.accepted first.
         assert frames == [
             {"type": "turn.accepted", "task_id": frames[0]["task_id"], "queued": False,
              "conversation_id": identity["conversation_id"], "worldline": "steins_gate"},

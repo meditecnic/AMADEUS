@@ -172,7 +172,6 @@ def test_frame_validation_draft_provider_and_config_guards(
         err = ws.receive_json()
         assert err["type"] == "conversation.switch_error"
         assert err["request_id"] == "invalid-1"
-        # A failed switch suspends implicit sends; the client names the conversation it kept.
         ws.send_json({"type": "chat.send", "content": "still on current", "conversation_id": current["id"]})
         frames = _drain_v2(ws)
         started = next(f for f in frames if f["type"] == "turn.started")

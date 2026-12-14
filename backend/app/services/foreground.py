@@ -1,20 +1,3 @@
-"""The chat foreground of a session: one immutable value, changed only by commits.
-
-Every change goes through a commit task owned by the session's
-``ForegroundManager``: it takes the session's ``commit_lock`` within a time
-budget, re-checks its preconditions, writes the durable selection and
-``session_worldlines`` in one control-database transaction when the change
-needs it, and then swaps the value synchronously. A requester that is cancelled
-only stops waiting; the commit task still finishes and releases the lock.
-
-Each chat connection has a binding: the value it last confirmed to its client.
-A binding is valid while it names the current generation, worldline, mode and
-conversation, and the connection is still the owner. Implicit requests (a send
-without a conversation id, a persona reset) need a valid binding that is not
-suspended; a switch failure suspends it until the connection's next
-confirmation.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -25,7 +8,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from itertools import chain, repeat
 
-from app.db import DEFAULT_TIMEOUT_SECONDS, get_db, normalize_identity_mode, normalize_worldline
+from app.db import DEFAULT_DB_BUDGET_SECONDS, get_db, normalize_identity_mode, normalize_worldline
 from app.services.conversation_slots import commit_lock, registry
 from app.services.conversations import ConversationNotFound, conversation_service
 
@@ -39,8 +22,6 @@ _SEALED_REPORT_SECONDS = 60.0
 
 
 class Counters:
-    """Process-wide foreground counts for the diagnostics bundle."""
-
     def __init__(self) -> None:
         self.send_rejections: Counter[str] = Counter()
         self.unaligned = 0
@@ -49,7 +30,7 @@ class Counters:
         return {
             "send_rejections": dict(self.send_rejections),
             "unaligned": self.unaligned,
-            "sealed_over_minute": registry.sealed_longer_than(_SEALED_REPORT_SECONDS),
+            "sealed_over_minute": registry.count_erasure_seals_older_than(_SEALED_REPORT_SECONDS),
         }
 
 
@@ -103,10 +84,7 @@ class ForegroundManager:
         self.seeded = False
         self._tasks: set[asyncio.Task] = set()
 
-    # --- bindings ------------------------------------------------------------
-
     def binding(self, connection_id: str) -> Binding | None:
-        """The connection's binding while it still names the current value."""
         binding = self.bindings.get(connection_id)
         current = self.current
         if (
@@ -123,15 +101,12 @@ class ForegroundManager:
         return None if binding is None or binding.suspended else binding
 
     def suspend(self, connection_id: str) -> None:
-        """Called in the same step that queues a switch failure for this connection."""
         binding = self.bindings.get(connection_id)
         if binding is not None:
             binding.suspended = True
 
     def forget(self, connection_id: str) -> None:
         self.bindings.pop(connection_id, None)
-
-    # --- commits -------------------------------------------------------------
 
     async def commit(
         self,
@@ -143,13 +118,6 @@ class ForegroundManager:
         applied: Callable[[Foreground, Foreground], None] | None = None,
         budget: float | None = COMMIT_BUDGET_SECONDS,
     ) -> Foreground:
-        """Run one commit in its own task and wait for its outcome.
-
-        ``change`` builds the candidate from the current value and raises
-        ``CommitFailed`` to refuse it; ``check`` re-reads what the candidate
-        depends on. With ``budget=None`` the commit only waits for the lock:
-        memory-only changes such as a release never fail.
-        """
         task = asyncio.get_running_loop().create_task(
             self._commit(change, check, persist, bind, applied, budget),
             name=f"foreground-commit:{self.session_id}",
@@ -200,12 +168,11 @@ class ForegroundManager:
             lock.release()
 
     async def _seed(self, deadline: float) -> None:
-        """Continue the generation from the stored revision, so ``messages.revision`` stays monotonic."""
         remaining = deadline - asyncio.get_running_loop().time()
         stored = None
         if remaining > 0:
             try:
-                stored = await asyncio.wait_for(_read_foreground(self.session_id, timeout=remaining), remaining)
+                stored = await asyncio.wait_for(_read_foreground(self.session_id, budget=remaining), remaining)
             except TimeoutError:
                 pass
         if stored is None:
@@ -220,7 +187,7 @@ class ForegroundManager:
             raise CommitFailed("the commit budget ran out")
         try:
             db = await asyncio.wait_for(
-                get_db("steins_gate", "control", timeout=remaining_ms / 1000), remaining_ms / 1000,
+                get_db("steins_gate", "control", budget=remaining_ms / 1000), remaining_ms / 1000,
             )
         except Exception as exc:
             raise CommitFailed("could not open the control database") from exc
@@ -261,14 +228,13 @@ class ForegroundManager:
         task.add_done_callback(self._tasks.discard)
 
     async def _realign(self, old: Foreground, candidate: Foreground) -> None:
-        """Settle an unknown commit: the stored revision says whether ``candidate`` or ``old`` is in front."""
         for delay in chain(_REALIGN_DELAYS, repeat(_REALIGN_MAX_DELAY)):
             await asyncio.sleep(delay)
             stored = await _read_foreground(self.session_id)
             if stored is None:
                 continue
             try:
-                target = await self._usable(candidate if _matches(stored, candidate) else old)
+                target = await self._live_target(candidate if _matches(stored, candidate) else old)
             except Exception as exc:
                 logger.warning("[Foreground] could not check the realigned target (%s)", type(exc).__name__)
                 continue
@@ -279,8 +245,7 @@ class ForegroundManager:
                 self.aligned = True
             return
 
-    async def _usable(self, target: Foreground) -> Foreground:
-        """``target`` with its conversation's identity, or its line's draft once that conversation is gone."""
+    async def _live_target(self, target: Foreground) -> Foreground:
         if target.mode != "history" or not target.conversation_id:
             return target
         if not registry.sealed(target.worldline, self.session_id, target.conversation_id):
@@ -294,11 +259,7 @@ class ForegroundManager:
                 return replace(target, identity_mode=normalize_identity_mode(record.get("identity_mode")))
         return replace(target, mode="draft", conversation_id=None)
 
-    # --- entry points that never fail ----------------------------------------
-
     async def release(self, connection_id: str) -> None:
-        """A disconnected owner leaves the foreground without an owner."""
-
         def change(old: Foreground) -> Foreground:
             if old.owner != connection_id:
                 return old
@@ -313,7 +274,6 @@ class ForegroundManager:
     async def conversation_removed(self, worldline: str, conversation_id: str, *,
                                    provider_id: str | None, model: str | None,
                                    identity_mode: str) -> bool:
-        """A deleted conversation in front turns the foreground into a draft on its line."""
         wl = normalize_worldline(worldline)
 
         def change(old: Foreground) -> Foreground:
@@ -345,7 +305,6 @@ async def _write_foreground(db, session_id: str, new: Foreground) -> None:
 
 
 async def stored_foreground(session_id: str) -> tuple[str, int]:
-    """The stored worldline and revision, for a session whose manager has not committed yet."""
     stored = await _read_foreground(session_id)
     if stored is None:
         raise RuntimeError("could not read the stored foreground")
@@ -353,11 +312,10 @@ async def stored_foreground(session_id: str) -> tuple[str, int]:
 
 
 async def _read_foreground(
-    session_id: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    session_id: str, *, budget: float = DEFAULT_DB_BUDGET_SECONDS,
 ) -> tuple[str, str | None, int] | None:
-    """The stored worldline, its selection and revision, read on a fresh connection."""
     try:
-        db = await get_db("steins_gate", "control", timeout=timeout)
+        db = await get_db("steins_gate", "control", budget=budget)
         try:
             row = await (await db.execute(
                 "SELECT worldline, revision FROM session_worldlines WHERE session_id=?", (session_id,),

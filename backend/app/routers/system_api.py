@@ -136,7 +136,6 @@ async def switch_worldline(request: SwitchRequest):
                 session, target, "history", {}, connection_id=None, bind=False,
             )
     except Exception as exc:
-        # Broad on purpose: a failed switch changed nothing; answer it instead of a 500.
         raise HTTPException(status_code=409, detail={"code": "worldline_switch_failed"}) from exc
     await settle_change(session, old.generation, new.generation)
     return {"session_id": request.session_id, "worldline": new.worldline, "revision": new.generation,

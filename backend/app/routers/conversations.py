@@ -45,7 +45,6 @@ def _conflict(code: str) -> HTTPException:
 
 async def _settle_foreground(conversation_id: str, session_id: str, worldline: str, *,
                              deleted: dict | None, neighbor: str | None) -> None:
-    """After the history step: a deletion turns a chat foreground on it into a draft, then repairs the selection."""
     if deleted is None:
         epoch = await models.get_conversation_content_epoch(session_id, worldline, conversation_id)
         registry.set_content_epoch(worldline, session_id, conversation_id, epoch)
@@ -68,18 +67,9 @@ async def _settle_foreground(conversation_id: str, session_id: str, worldline: s
 
 async def _erase(conversation_id: str, session_id: str, worldline: str, work, *,
                  deleting: bool = False, require_idle: bool = False):
-    """Seal the conversation, stop its turns without holding its admission, then erase.
-
-    Until the request can be stored, any failure or cancellation lifts this
-    erasure's seal. From then on the work runs in its own task, which the
-    request only awaits: once the request may be stored the conversation stays
-    sealed until its history step is known committed, here or in the
-    background, so a later write can never be removed by a replayed request.
-    """
     slot = registry.slot(worldline, session_id, conversation_id)
     checking = f"checking:{uuid4()}"
     if require_idle and slot.turns:
-        # A turn's late writer can hold the admission; answer busy without queueing behind it.
         raise _conflict("conversation_busy")
     try:
         async with conversation_admission(worldline, session_id, conversation_id):
@@ -131,9 +121,13 @@ async def _store_and_erase(slot, checking: str, record: dict, work, settled):
     attempted: dict | None = None
     stored: dict | None = None
 
-    def attempting(request: dict | None) -> None:
+    def attempting(request: dict) -> None:
         nonlocal attempted
         attempted = request
+
+    def not_stored() -> None:
+        nonlocal attempted
+        attempted = None
 
     def recorded(request: dict) -> None:
         nonlocal stored
@@ -150,7 +144,7 @@ async def _store_and_erase(slot, checking: str, record: dict, work, settled):
             recorded(request)
         spawn_settle(worldline, session_id, conversation_id, settled, request["request_id"])
 
-    erasure_progress.set(ErasureProgress(attempting, recorded, erased))
+    erasure_progress.set(ErasureProgress(attempting, not_stored, recorded, erased))
     async with conversation_admission(worldline, session_id, conversation_id):
         try:
             result = await work(record)

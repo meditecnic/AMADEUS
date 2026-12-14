@@ -122,13 +122,6 @@ CONNECTION_SETTINGS = (
 
 
 class ChatSession:
-    """A session's chat state, shared by its connections.
-
-    The foreground fields are read-only views of the foreground manager's
-    current value; only its commits change them. Turns run on their own
-    ``SessionState`` built by ``turn_state``.
-    """
-
     def __init__(self, session_id: str):
         from app.services.foreground import ForegroundManager
 
@@ -144,7 +137,6 @@ class ChatSession:
         self.self_name = ""
         self.client_type = "mobile"
         self.protocol_version = 1
-        # tts_debug runs one task per session, tied to the generation it started in.
         self.active_task = None
         self.active_task_connection_id: str | None = None
         self.active_task_generation: int | None = None
@@ -204,7 +196,6 @@ def render_system_prompt(base: str | None, worldline: str, client_type: str, ide
 
 
 def turn_state(chat: "ChatSession | None", session_id: str) -> SessionState:
-    """A private state for one turn, carrying the connection settings of ``chat``."""
     state = SessionState(session_id)
     if chat is not None:
         for name in CONNECTION_SETTINGS:

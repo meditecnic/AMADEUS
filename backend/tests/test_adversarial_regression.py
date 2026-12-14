@@ -289,7 +289,6 @@ def test_leak_after_prefix_v2_ws_events_and_persistence_stay_clean(app_client):
     assert ready[-1]["emotion"] == "intellectual"
     # 3. Single model call — the published prefix forbids retries.
     assert provider.call_count == 1
-    # 4. Durable persistence: the stored history ends on the safe prefix.
     conversation_id = frames[-1]["conversation_id"]
     assert conversation_id is not None
     stored = asyncio.run(

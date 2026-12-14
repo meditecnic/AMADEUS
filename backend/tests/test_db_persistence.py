@@ -49,7 +49,6 @@ async def test_turn_state_loads_the_selected_conversation(tmp_path, monkeypatch)
     await save_message(sid, "assistant", "Ok")
     await save_memory_summary(sid, "Past memory summary")
     
-    # A turn state built on application startup for the selected conversation
     from app.services.conversation_slots import load_turn_state
     from app.services.conversations import conversation_service
 

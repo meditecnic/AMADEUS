@@ -78,7 +78,6 @@ class SessionCoordinator:
         self._leases: dict[tuple[str, str, str], Any] = {}
 
     def claim(self, session_id: str, worldline: str, websocket: Any, kind: str = "chat") -> list[Any]:
-        """Make ``websocket`` the lease holder in one synchronous step; returns the replaced connections."""
         replaced = []
         for key, connection in list(self._leases.items()):
             if key[:2] == (session_id, kind):

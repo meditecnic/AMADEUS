@@ -48,7 +48,6 @@ function connected(overrides: Partial<UseAmadeusWSParams> = {}, conversationId: 
   return h;
 }
 
-/** No watchdog is left: a long silence neither closes the socket nor marks the session failed. */
 function expectNoWatchdog(h: ReturnType<typeof connected>, socket: Socket) {
   act(() => { vi.advanceTimersByTime(61_000); });
   expect(socket.readyState).toBe(1);

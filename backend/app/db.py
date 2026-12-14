@@ -101,21 +101,19 @@ def _resolve_path(worldline: str = "steins_gate", kind: DatabaseKind = "history"
     return str(root / "worldlines" / namespace / f"{kind}.sqlite3")
 
 
-DEFAULT_TIMEOUT_SECONDS = 30.0
+DEFAULT_DB_BUDGET_SECONDS = 30.0
 
 
 async def get_db(
     worldline: str = "steins_gate",
     kind: DatabaseKind = "history",
     *,
-    timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    budget: float = DEFAULT_DB_BUDGET_SECONDS,
 ) -> aiosqlite.Connection:
-    """Open a connection; the connect and its setup share one ``timeout`` in seconds, and each later
-    statement waits for a lock at most as long as was left of it once the connection was ready."""
     path = Path(_resolve_path(worldline, kind))
     path.parent.mkdir(parents=True, exist_ok=True)
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
+    deadline = loop.time() + budget
 
     def left_ms() -> int:
         left = int((deadline - loop.time()) * 1000)
@@ -123,7 +121,7 @@ async def get_db(
             raise sqlite3.OperationalError("database is locked")
         return left
 
-    pending_connection = aiosqlite.connect(str(path), timeout=timeout)
+    pending_connection = aiosqlite.connect(str(path), timeout=budget)
     try:
         db = await pending_connection
     except BaseException:

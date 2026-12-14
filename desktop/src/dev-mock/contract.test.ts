@@ -692,7 +692,6 @@ function exerciseScenario(
       vi.runAllTimers();
       expect(closedByServer).toBe(true);
     }
-    // Last: after a failed switch a send must name its conversation, so nothing above follows this.
     wsSend(socket, { type: 'conversation.switch', request_id: 'cs-missing', conversation_id: 'missing-conv' });
   }
 

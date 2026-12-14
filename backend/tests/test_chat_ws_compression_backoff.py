@@ -1,12 +1,3 @@
-"""Audit #11: history compression backs off after consecutive failures.
-
-A failed compression used to be re-requested on every following turn. Now
-each consecutive failure doubles the number of eligible turns skipped before
-the next request (capped), a success resets the backoff, and while backing
-off the cached prompt window is still bounded. The backoff belongs to the
-conversation, so it is shared by every connection that writes to it.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -130,7 +121,7 @@ async def test_failures_grow_backoff_to_cap_and_success_resets_it(isolated_store
     assert len(warnings) == 6
     assert all("provider down" not in message for message in warnings)
 
-    await _compress_once(slot, cache, adapter)  # success
+    await _compress_once(slot, cache, adapter)
     assert (cache.compression_failures, cache.compression_skip_turns) == (0, 0)
     assert cache.memory_summary == GOOD_SUMMARY
     assert cache.compressing is False
@@ -142,7 +133,7 @@ async def test_replaced_cache_skips_the_request_and_leaves_backoff(isolated_stor
     slot, cache = await _cached("backoff-stale", _history(25))
     cache.compression_failures, cache.compression_skip_turns = 2, 0
     adapter = _ScriptedCompressor(GOOD_SUMMARY)
-    slot.cache = None  # erased or reloaded before the request
+    slot.cache = None
     await _compress_once(slot, cache, adapter)
     assert adapter.calls == 0
     assert (cache.compression_failures, cache.compression_skip_turns) == (2, 0)
@@ -222,8 +213,6 @@ def _seal(slot) -> None:
 
 
 class _ChangesConversationMidRequest:
-    """compress_history that changes the conversation before its result arrives."""
-
     def __init__(self, slot, change, outcome: str):
         self.slot = slot
         self.change = change

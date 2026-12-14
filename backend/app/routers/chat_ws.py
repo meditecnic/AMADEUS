@@ -73,7 +73,6 @@ SEND_MISSING_CONTENT = _send_error("send_invalid", "聊天消息中缺失 'conte
 SEND_EMPTY = _send_error("send_invalid", "发送的内容不能为空")
 
 
-# In-memory session store: { session_id: ChatSession }
 sessions: dict[str, ChatSession] = {}
 
 
@@ -248,8 +247,6 @@ async def writer_loop(send_queue: asyncio.Queue, session: ChatSession, websocket
 
 
 class ChatConnection:
-    """One /ws/chat connection: its writer queue, its binding and its frame handlers."""
-
     def __init__(self, session: ChatSession, websocket: WebSocket):
         self.session = session
         self.websocket = websocket
@@ -298,7 +295,6 @@ class ChatConnection:
             self.reply(refused.frame)
             return
         except Exception as exc:
-            # Broad on purpose: a failed read or commit changed nothing; answer the auth and keep the reader.
             if not isinstance(exc, CommitFailed):
                 logger.warning("[Auth] could not claim session %s (%s)", session.session_id, type(exc).__name__)
             self.reply({"type": "error", "recoverable": True, "message": "连接暂时没能接管会话，请稍后重试。"})
@@ -338,7 +334,6 @@ class ChatConnection:
         })
 
     def switch_failed(self, frame: dict) -> None:
-        """Queue a switch failure and suspend the binding in the same step."""
         self.manager.suspend(self.connection_id)
         self.reply(frame)
 
@@ -363,7 +358,6 @@ class ChatConnection:
                                 "message": "请求的会话不存在或不属于当前世界线。"})
             return
         except Exception as exc:
-            # Broad on purpose: a failed switch changed nothing and must not end the reader.
             logger.warning("[Conversation] switch failed for session %s (%s)", session.session_id, type(exc).__name__)
             self.switch_failed(failure)
             return
@@ -401,7 +395,6 @@ class ChatConnection:
                     session, target, mode, data, connection_id=self.connection_id, bind=True,
                 )
         except Exception as exc:
-            # Broad on purpose: a failed switch changed nothing and must not end the reader.
             logger.warning("[Worldline] switch failed for session %s (%s)", session.session_id, type(exc).__name__)
             self.switch_failed({
                 "type": "worldline.switch_error",
@@ -427,7 +420,6 @@ class ChatConnection:
             self.subscribe_memory()
 
     async def reset(self, frames: list[dict]) -> bool:
-        """End the foreground turn and move to a new generation of the same target."""
         session = self.session
         turn_queue = session.turn_queue
         active = turn_queue.active()
@@ -473,7 +465,6 @@ class ChatConnection:
                         session, new_worldline, "history", data, connection_id=self.connection_id, bind=False,
                     )
             except Exception as exc:
-                # Broad on purpose: a failed switch changed nothing and must not end the reader.
                 logger.warning("[Worldline] config switch failed for session %s (%s)",
                                session.session_id, type(exc).__name__)
                 self.switch_failed({"type": "error", "recoverable": True,
@@ -684,7 +675,6 @@ class ChatConnection:
             )
 
     async def send_from_draft(self, content: str, binding) -> None:
-        """A draft's first send: create its conversation, select it in the same generation, then enqueue."""
         session = self.session
         try:
             conversation_id = await create_draft_conversation(session)
@@ -705,7 +695,6 @@ class ChatConnection:
                 still_valid=self.still_valid(conversation_id, False),
             )
             if turn is None:
-                # This generation now names a conversation the client never learned.
                 self.manager.forget(self.connection_id)
 
     async def disconnect(self) -> None:
@@ -746,7 +735,6 @@ async def websocket_chat_endpoint(websocket: WebSocket):
     turn_queue = session.turn_queue
     
     try:
-        # Reader coroutine (main loop): reads WebSocket frames and routes
         while True:
             try:
                 data = await websocket.receive_json()

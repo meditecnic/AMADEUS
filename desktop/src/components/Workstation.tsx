@@ -113,7 +113,6 @@ export type EntrancePhase = 'none' | 'locked' | 'hold' | 'draft' | 'docked' | 'd
 const MAX_USER_MESSAGE_LENGTH = 8000;
 const isUserMessageTooLong = (content: string) => Array.from(content.trim()).length > MAX_USER_MESSAGE_LENGTH;
 const AUDIO_INFO_REASONS = new Set(['action_only', 'tts_absent']);
-/** A line that did not go out goes back in front of what is already in the composer. */
 const withUnsent = (current: string, text: string) => {
   if (!current.trim()) return text;
   return current.trim() === text.trim() ? current : `${text}\n\n${current}`;
@@ -2322,7 +2321,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
         await flagIfRelocating(response);
         const body = response.status === 409 ? await response.json().catch(() => null) : null;
         erasurePending = body?.detail?.code === 'conversation_erasure_pending';
-        // 404 is already gone; a pending erasure finishes on its own. Only these count as deleted.
         if (response.status !== 404 && !erasurePending) {
           throw new Error(`conversation delete failed: ${response.status}`);
         }

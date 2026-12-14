@@ -267,7 +267,6 @@ def test_plain_chat_first_sentence_arrives_before_the_rest(app_client, monkeypat
             release.set()
             later = list(_turn_frames(ws, "turn.completed"))
             if interrupted:
-                # The failed turn ends once its interruption notice is stored.
                 later.append(ws.receive_json())
         finally:
             release.set()

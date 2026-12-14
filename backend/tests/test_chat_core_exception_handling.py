@@ -103,7 +103,6 @@ def test_conversation_switch_failure_is_logged_and_reader_survives(
             "conversation_mode": "draft",
         })
         assert websocket.receive_json()["type"] == "session.ready"
-        # The commit cannot open the control database to store the selection.
         monkeypatch.setattr(foreground, "get_db", AsyncMock(side_effect=RuntimeError(SECRET_TEXT)))
         with caplog.at_level(logging.WARNING, logger="app.routers.chat_ws"):
             websocket.send_json({

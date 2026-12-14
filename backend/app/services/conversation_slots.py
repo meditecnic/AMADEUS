@@ -1,11 +1,3 @@
-"""Process-local registry of conversation slots shared by chat and voice.
-
-A slot is keyed by ``(worldline, session_id, conversation_id)``. It records the
-turns registered on the conversation, the reasons it is sealed against writes,
-its current content epoch and a cache of its recent history. Registration and
-release are synchronous so a removed turn can never leave a stale entry behind.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -23,7 +15,6 @@ _commit_locks: WeakValueDictionary = WeakValueDictionary()
 
 
 def commit_lock(session_id: str) -> asyncio.Lock:
-    """The per-session lock shared by foreground commits and seal changes."""
     return _commit_locks.setdefault(session_id, asyncio.Lock())
 
 
@@ -66,7 +57,6 @@ class SlotEntry:
 
     @property
     def occupying(self) -> bool:
-        """A queued or running turn holds the conversation until its stored reply is reported done."""
         return not self.replied and (self.task is None or not self.task.done())
 
     def attach(self, task: asyncio.Task) -> None:
@@ -102,8 +92,6 @@ class SlotEntry:
 
 
 class Seals(set):
-    """The reasons a conversation is sealed, each with the time it was added."""
-
     def __init__(self) -> None:
         super().__init__()
         self.since: dict[str, float] = {}
@@ -185,7 +173,6 @@ class SlotRegistry:
 
     def register(self, worldline: str, session_id: str, conversation_id: str, kind: str,
                  connection_id: str | None) -> SlotEntry:
-        """Called with the conversation's admission held."""
         slot = self.slot(worldline, session_id, conversation_id)
         entry = SlotEntry(slot, kind, connection_id)
         slot.turns.add(entry)
@@ -234,8 +221,7 @@ class SlotRegistry:
     def sealed_keys(self) -> list[tuple[str, str, str]]:
         return [key for key, slot in self._slots.items() if slot.sealed]
 
-    def sealed_longer_than(self, seconds: float) -> int:
-        """Conversations held by a stored erasure request for more than ``seconds``."""
+    def count_erasure_seals_older_than(self, seconds: float) -> int:
         cutoff = time.monotonic() - seconds
         return sum(
             1 for slot in self._slots.values()
@@ -258,11 +244,6 @@ async def seal(worldline: str, session_id: str, conversation_id: str, reason: st
 
 
 async def refresh_cache(worldline: str, session_id: str, conversation_id: str) -> ConversationSlot:
-    """Bring the conversation's cache up to date; called with its admission held.
-
-    Rows written since the cached tail are appended, so the cache keeps growing
-    until compression trims it; an erased conversation is reloaded whole.
-    """
     from app import config, models
 
     epoch = await models.get_conversation_content_epoch(session_id, worldline, conversation_id)
@@ -288,7 +269,6 @@ async def refresh_cache(worldline: str, session_id: str, conversation_id: str) -
 
 
 async def load_turn_state(state, worldline: str, conversation_id: str) -> None:
-    """Fill a turn's history, summary and emotion fallback; called with the admission held."""
     cache = (await refresh_cache(worldline, state.session_id, conversation_id)).cache
     state.history = copy.deepcopy(cache.history)
     state.memory_summary = cache.memory_summary
@@ -300,7 +280,6 @@ async def load_turn_state(state, worldline: str, conversation_id: str) -> None:
 
 
 def keep_turn_emotion(slot: ConversationSlot, state) -> None:
-    """Carry a finished turn's emotion fallback to the conversation's next turn."""
     cache = slot.cache
     if cache is not None and cache.content_epoch == state.content_epoch:
         cache.no_emo_tags = state.consecutive_no_emo_tags
@@ -308,7 +287,6 @@ def keep_turn_emotion(slot: ConversationSlot, state) -> None:
 
 
 async def reset_window(worldline: str, session_id: str, conversation_id: str) -> None:
-    """Start the prompt window afresh after a persona change; stored rows stay."""
     cache = (await refresh_cache(worldline, session_id, conversation_id)).cache
     cache.history = []
     cache.no_emo_tags = 0

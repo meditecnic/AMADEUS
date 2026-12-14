@@ -475,7 +475,6 @@ def test_config_update_accepts_catalog_model_and_rejects_unknown(
                 "model": "deepseek-not-in-catalog",
             }
         )
-        # Model rejection is silent: the draft keeps the last catalog model.
         websocket.send_json({"type": "session.set_runtime", "request_id": "q", "read_only": True})
         assert websocket.receive_json()["model"] == "deepseek-v4-pro"
 

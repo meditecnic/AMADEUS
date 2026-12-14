@@ -90,12 +90,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     cancelled?: true;
   } | null>(null);
   const activeTurnIdRef = useRef<string>('');
-  /** Accepted tasks until their one ending frame, with the original text until a start or an ending. */
   const tasksRef = useRef(new Map<string, {
     conversationId: string; worldline: string; bubbleId: string; queued: boolean; started: boolean;
     content: string; onRejected?: () => void;
   }>());
-  /** The task whose turn watchdog is running; its ending frame clears the watchdog. */
   const watchedTaskRef = useRef('');
   const activeGenerationRef = useRef<number>(-1);
   const activeConversationIdRef = useRef<string | null>(params.conversationId || null);
@@ -387,8 +385,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
       let activeAssistantMessageId = '';
       let activeTurnNeedsHistory = false;
-      /** Re-authenticate toward what the screen shows once the current frame finishes; nothing is sent until the new session.ready. */
-      const realign = () => {
+      const realignAfterThisFrame = () => {
         setSessionReady(false);
         window.setTimeout(() => {
           if (wsRef.current !== ws || !canConnectRef.current) return;
@@ -396,7 +393,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           connect();
         }, 0);
       };
-      /** One ending frame per task: forget it and stop its watchdog. */
       const endTask = (turnId: string) => {
         const task = tasksRef.current.get(turnId);
         tasksRef.current.delete(turnId);
@@ -406,7 +402,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
         }
         return task;
       };
-      /** The screen's turn ended without its turn.completed: settle the reply and leave the busy state. */
       const settleScreenTurn = (turnId: string) => {
         if (activeTurnIdRef.current === turnId) activeTurnIdRef.current = '';
         setIsThinking(false);
@@ -554,9 +549,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
                 if (result.ok) {
                   confirm(result);
                 } else if (wsRef.current === ws && pendingConversationSwitchRef.current === pending) {
-                  // Without the target's runtime the entry cannot finish; realign to what the screen shows.
                   pendingConversationSwitchRef.current = null;
-                  realign();
+                  realignAfterThisFrame();
                 }
               });
             } else {
@@ -578,11 +572,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             if (accepted === false) break;
             pendingConversationSwitchRef.current = null;
             if (activeConversationIdRef.current) {
-              // The source conversation stays in front; the next send names it.
               setSessionReady(true);
             } else {
-              // The failed switch suspended this connection's binding; a draft re-authenticates before it sends.
-              realign();
+              realignAfterThisFrame();
             }
             break;
           }
@@ -657,7 +649,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             setMessages(pending.transcriptSnapshot);
             setEmotion(pending.emotionSnapshot);
             activeConversationIdRef.current = pending.conversationSnapshot;
-            if (!pending.conversationSnapshot) realign();
+            if (!pending.conversationSnapshot) realignAfterThisFrame();
             paramsRef.current.onWorldlineSwitchError?.({
               worldline: pending.worldline,
               requestId: pending.requestId,
@@ -677,9 +669,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               content: pending.content, onRejected: pending.onRejected,
             });
             clearWatchdog();
-            if (!activeConversationIdRef.current && !pendingConversationSwitchRef.current
-              && !pendingWorldlineSwitchRef.current) {
-              // A draft's first send created this conversation; it is now the one in front.
+            const draftFirstSend = !activeConversationIdRef.current && !pendingConversationSwitchRef.current
+              && !pendingWorldlineSwitchRef.current;
+            if (draftFirstSend) {
               activeConversationIdRef.current = msg.conversation_id;
               paramsRef.current.onTurnStarted?.(msg.conversation_id);
             }
@@ -702,7 +694,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               break;
             }
             if (pending.cancelled) {
-              // turn.cancel already followed this send; its turn.cancelled ends the task.
               setIsThinking(false);
               pending.onRejected?.();
               break;
@@ -875,7 +866,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               msg.generation !== activeGenerationRef.current
             ) {
               if (msg.conversation_id === activeConversationIdRef.current) {
-                // A start frame lost while a switch was pending: the ending still closes the screen's turn.
                 if (task && !pendingConversationSwitchRef.current && !pendingWorldlineSwitchRef.current
                   && (!activeTurnIdRef.current || activeTurnIdRef.current === msg.turn_id)) {
                   settleScreenTurn(msg.turn_id);
@@ -936,7 +926,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             if (task.started) {
               paramsRef.current.onBackgroundHistorySaved?.(task.conversationId);
             } else if (msg.reason !== 'withdrawn' && msg.reason !== 'erased') {
-              // Never started: the line did not go out and can be sent again.
               setMessages((prev) => [
                 ...prev.filter((message) => message.id !== `assist_${msg.turn_id}`),
                 {
@@ -1085,8 +1074,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               setIsThinking(false);
               rejectedSend?.onRejected?.();
               if (msg.code === 'send_conversation_mismatch') {
-                // The binding moved under this connection: realign before the next send.
-                realign();
+                realignAfterThisFrame();
                 break;
               }
               setStatus('READY');
@@ -1096,8 +1084,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               break;
             }
             if (msg.code === 'turn_scope_mismatch') {
-              // A stop or cancel met a target this connection no longer holds: realign first.
-              realign();
+              realignAfterThisFrame();
               break;
             }
             if (authTarget && sessionStateRef.current !== 'ready') {

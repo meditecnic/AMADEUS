@@ -34,7 +34,6 @@ def _runtime_error(data: dict, code: str, message: str) -> dict:
 
 
 async def foreground_runtime(session: "ChatSession") -> tuple[str, str]:
-    """The provider and model of the foreground: the conversation row, or the draft's own."""
     from app.services.conversations import conversation_service
 
     current = session.current
@@ -76,7 +75,6 @@ def invalid_runtime_fields(data: dict) -> dict | None:
 
 
 def resolve_runtime(data: dict, provider_id: str, model: str, effort):
-    """The provider and effort ``data`` asks for, from the current ones; validation only, never writes."""
     requested = data.get("provider_id", provider_id).strip()
     requested_model = data.get("model", None if requested != provider_id else model)
     try:
@@ -99,12 +97,6 @@ def resolve_runtime(data: dict, provider_id: str, model: str, effort):
 
 
 async def set_runtime(session: "ChatSession", connection_id: str, data: dict) -> dict:
-    """Apply ``session.set_runtime`` for the connection's bound conversation.
-
-    Called with the session's runtime lock held. A history conversation's
-    provider and model live in its row; a draft's live in the foreground and
-    change by a memory-only commit, as does the reasoning effort.
-    """
     from dataclasses import replace
 
     from app.services.conversation_admission import conversation_admission

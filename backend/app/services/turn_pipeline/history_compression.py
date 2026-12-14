@@ -57,12 +57,6 @@ def _compression_trigger_messages() -> int:
 
 
 def _cap_history_during_compression_backoff(cache: "ContentCache", label: str) -> None:
-    """Keep the prompt window bounded while compression is backing off.
-
-    Once history exceeds twice the trigger length, drop the oldest cached rows
-    back to the trigger length with the same front slice a compression applies.
-    Durable history and the stored summary are untouched.
-    """
     keep = _compression_trigger_messages()
     if cache.compressing or len(cache.history) <= 2 * keep:
         return
@@ -84,12 +78,6 @@ async def compress_and_update_history(
     api_key: str | None,
     identity_mode: str,
 ) -> None:
-    """Fold the oldest cached rows into the conversation's working summary.
-
-    The result is applied only while the slot still holds this cache at the
-    content epoch the request was made for, and only to the rows it was made
-    from: rows appended during the request stay in the cache.
-    """
     worldline, session_id, conversation_id = slot.key
     request_epoch = cache.content_epoch
     keep_count = config.HISTORY_RAW_KEEP_MESSAGES
@@ -110,9 +98,6 @@ async def compress_and_update_history(
             return
         prompt_history = _language_safe_prompt_history(to_compress)
         if not prompt_history:
-            # Durable/API history stays untouched. Only the prompt window
-            # discards old assistant output that never met the Japanese
-            # publication contract.
             trim()
             return
         print(f"[History Compression] Session {session_id}: Compressing {count} messages...")
@@ -137,8 +122,6 @@ async def compress_and_update_history(
         success, summary = normalize_generated_working_summary(raw)
         compression_succeeded = bool(success)
         if not success:
-            # Failure ('' / whitespace / provider error / reserved marker):
-            # no save, no trim; the previous safe summary stays.
             print(
                 f"[History Compression] Session {session_id}: "
                 "no working context (no save / no trim)",
@@ -185,7 +168,6 @@ async def compress_and_update_history(
 async def schedule_history_compression(
     slot: "ConversationSlot", provider: ProviderSnapshot, turn_state: SessionState,
 ) -> None:
-    """Called with the conversation's admission held, after a turn's rows are saved."""
     from app.services.conversation_slots import refresh_cache
 
     if slot.sealed:
@@ -198,7 +180,6 @@ async def schedule_history_compression(
         return
     credential = hashlib.sha256(f"{provider.provider_id}\0{turn_state.api_key or ''}".encode()).hexdigest()
     if cache.compression_credential != credential:
-        # A changed provider or key earns a fresh attempt.
         cache.compression_credential = credential
         cache.compression_failures = cache.compression_skip_turns = 0
     if cache.compression_skip_turns > 0:
