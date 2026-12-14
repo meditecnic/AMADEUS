@@ -632,6 +632,14 @@ async def restore_erasure_seals(worldline: str) -> None:
         registry.slot(worldline, request['session_id'], request['conversation_id']).seals.add(seal_reason(request))
 
 
+async def recover_erasures(worldline: str) -> None:
+    """At startup: seal what stored requests left unfinished, finish what can be, keep resuming the rest."""
+    await restore_erasure_seals(worldline)
+    await resume_erasures(worldline=worldline, isolate=True)
+    for session_id, conversation_id in await release_erasure_seals(worldline):
+        spawn_settle(worldline, session_id, conversation_id)
+
+
 async def release_erasure_seals(worldline: str, session_id: str | None = None,
                                 conversation_id: str | None = None) -> list[tuple[str, str]]:
     """Unseal conversations whose requests have all committed; return those still sealed."""

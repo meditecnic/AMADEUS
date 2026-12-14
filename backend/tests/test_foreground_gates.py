@@ -33,11 +33,17 @@ pytestmark = pytest.mark.timeout(30)
 
 
 def _restart(env) -> None:
-    """Run the startup erasure recovery the way a fresh process does."""
-    from app.services.conversation_erasure import resume_erasures
+    """A fresh process: no seals or background resumes held in memory, then the startup recovery."""
+    from app.services.conversation_erasure import cancel_settles, recover_erasures
+    from app.services.conversation_slots import registry
 
-    for worldline in (SG, BETA):
-        env.client.portal.call(lambda wl=worldline: resume_erasures(worldline=wl))
+    async def start() -> None:
+        cancel_settles()
+        registry.clear()
+        for worldline in (SG, BETA):
+            await recover_erasures(worldline)
+
+    env.client.portal.call(start)
 
 
 def truncate(env, cid: str, rows: list[dict]):
@@ -744,30 +750,34 @@ def test_a14_a_cancelled_turn_ends_once_after_its_notice_is_stored(env):
 
 
 def test_a16_writer_failure_does_not_hang_the_turn_or_its_conversation(env):
-    """A16: the writer dies on one frame with audio and completion behind it."""
+    """A16: the writer dies on one frame once the reply is stored, so its completion is queued behind it."""
     from starlette.websockets import WebSocket
 
     a = env.conv()
     real = WebSocket.send_json
     broken = {"done": False}
+    stored_reply = threading.Event()
 
     async def send_json(self, data, mode="text"):
         if data.get("type") == "segment.ready" and not broken["done"]:
             broken["done"] = True
+            while not stored_reply.is_set():
+                await asyncio.sleep(0.01)
             raise RuntimeError("transport failed")
         return await real(self, data, mode)
 
     env.monkeypatch.setattr(WebSocket, "send_json", send_json)
     with ExitStack() as stack:
         chat = env.chat(stack)
-        auth(chat, a)
+        auth(chat, a, tts=False)
         send(chat, "壊れる送信")
-        for _ in range(200):
-            if [role for role, _ in env.history(a)] == ["user", "assistant"]:
-                break
-            chat.drain(0.05)
-        else:
-            pytest.fail("the turn never stored its reply")
+        deadline = time.monotonic() + WAIT
+        while [role for role, _ in env.history(a)] != ["user", "assistant"]:
+            assert time.monotonic() < deadline, "the turn never stored its reply"
+            time.sleep(0.05)
+        stored_reply.set()
+        assert broken["done"]
+        assert "turn.completed" not in [f["type"] for f in chat.drain(0.5)]
     with ExitStack() as stack:
         chat = env.chat(stack)
         auth(chat, a)
@@ -808,16 +818,21 @@ def test_c4_erasing_a_voice_conversation_during_a_held_switch_ends_in_time(env, 
                 json={"from_message_id": rows[0]["id"], "expected_last_message_id": rows[0]["id"]},
             )
         assert time.monotonic() - started < 15
-        assert response.status_code in (200, 204, 409), response.text
+        # Delete and forget stop the voice turn and erase; truncate refuses a conversation with a turn.
+        expected = {"delete": 204, "forget": 200, "truncate": 409}[action]
+        assert response.status_code == expected, response.text
+        if action == "truncate":
+            assert response.json()["detail"]["code"] == "conversation_busy"
         gate.open()
         chat.expect("conversation.switched", conversation_id=b)
         spoken.finish.set()
         voice.drain(0.5)
-        erased = response.status_code != 409
-    if action == "delete" and erased:
+    if action == "delete":
         assert env.client.get(f"/api/conversations/{a}/messages", params=env.params()).status_code == 404
-    elif erased:
+    elif action == "forget":
         assert env.history(a) == []
+    else:
+        assert env.history(a)[0] == ("user", "音声の質問")
 
 
 def test_c7_deleting_a_background_worldline_conversation_does_not_block_the_front(env):
@@ -877,11 +892,17 @@ def test_c9_voice_draft_creates_without_selecting(env):
     assert len(spoken) == 1 and spoken[0]["is_selected"] is False
 
 
-@pytest.mark.parametrize("ending", ["withdraw", "missing", "disconnect", "cancel"])
+@pytest.mark.parametrize("ending", ["withdraw", "missing", "disconnect", "cancel", "created"])
 def test_c14_a_removed_queued_turn_releases_its_conversation(env, ending):
-    """C14: D waits behind A in one box; however D leaves, its conversation is free again."""
+    """C14: D waits behind A in one box; however D leaves, its conversation is free again: voice can
+    speak there, it can be truncated, and the backup and migration admission sees no work."""
     a, d = env.conv(), env.conv()
     held = env.provider.hold("A の質問")
+    if ending == "created":
+        # D's task will exist but its processor will not have run a step when it is cancelled.
+        from app.services.turn_pipeline import processor
+
+        created = env.gate(processor, "process_queued_turn", lambda state, *_a, **_k: state.conversation_id == d)
     with ExitStack() as stack:
         chat = env.chat(stack)
         auth(chat, a)
@@ -902,10 +923,14 @@ def test_c14_a_removed_queued_turn_releases_its_conversation(env, ending):
             gate.wait()
             chat.send({"type": "turn.cancel"})
             gate.open()
+        elif ending == "created":
+            held.finish.set()
+            created.wait()
+            chat.send({"type": "turn.cancel"})
         elif ending == "missing":
             held.finish.set()
         if ending != "disconnect":
-            reason = {"withdraw": "withdrawn", "missing": "failed", "cancel": "stopped"}[ending]
+            reason = {"withdraw": "withdrawn", "missing": "failed", "cancel": "stopped", "created": "stopped"}[ending]
             chat.expect("turn.cancelled", turn_id=queued["task_id"], reason=reason)
     held.finish.set()
     with ExitStack() as stack:
@@ -917,6 +942,11 @@ def test_c14_a_removed_queued_turn_releases_its_conversation(env, ending):
     rows = env.client.get(f"/api/conversations/{d}/messages", params=env.params()).json()
     truncated = truncate(env, d, rows)
     assert truncated.status_code == 200, truncated.text
+    assert users(env, d) == []
+    deadline = time.monotonic() + WAIT
+    while (backup := env.client.post("/api/data/backups")).status_code == 409 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert backup.status_code == 200, backup.text
 
 
 def test_c14_a_queued_turn_dropped_by_a_delete_is_ended_as_erased(env):
@@ -1258,11 +1288,24 @@ def test_a12_every_send_settles_once_in_order_and_other_errors_never_use_send_co
         chat.send({"type": "chat.send", "content": "一つ目"})
         chat.send({"type": "chat.send", "content": "二つ目"})
         chat.expect("turn.completed", conversation_id=a)
-    settled = [f for f in chat.frames if f["type"] == "turn.accepted"
+    frames = chat.frames
+    settled = [f for f in frames if f["type"] == "turn.accepted"
                or (f["type"] == "error" and str(f.get("code", "")).startswith("send_"))]
     assert [f["type"] for f in settled] == ["turn.accepted"] * 3
-    errors = [f.get("code") for f in chat.frames if f["type"] == "error"]
-    assert "turn_interrupted" in errors and "turn_failed" in errors
+    persona, one, two = (f["task_id"] for f in settled)
+
+    def at(test) -> int:
+        return next(i for i, frame in enumerate(frames) if test(frame))
+
+    # Round by round: the persona error comes before the send it preceded, and the failed
+    # preparation is reported after its own acceptance and before that task's single ending.
+    assert at(lambda f: f.get("code") == "turn_interrupted") < at(lambda f: f.get("task_id") == persona)
+    assert (at(lambda f: f.get("task_id") == one) < at(lambda f: f.get("code") == "turn_failed")
+            < at(lambda f: f["type"] == "turn.cancelled" and f["turn_id"] == one))
+    assert at(lambda f: f.get("task_id") == one) < at(lambda f: f.get("task_id") == two)
+    assert [ends(frames, task) for task in (persona, one, two)] == [
+        ["turn.completed"], ["turn.cancelled"], ["turn.completed"],
+    ]
     assert users(env, a) == ["人格変更後の質問", "二つ目"]
 
 
@@ -1294,7 +1337,8 @@ def test_b1_auth_and_an_old_switch_are_serialized(env, order):
             gate.open()
             new.expect("session.ready", conversation_id=c)
             reply = old.next()
-            assert reply["type"] in ("conversation.switch_error", "<closed>")
+            # The old connection was replaced: it either refuses its switch or is closed as replaced.
+            assert reply["type"] == "conversation.switch_error" or reply == {"type": "<closed>", "code": 4409}
         else:
             switch(old, b)
             gate.wait()
@@ -1304,14 +1348,18 @@ def test_b1_auth_and_an_old_switch_are_serialized(env, order):
             gate.open()
             old.expect("conversation.switched", conversation_id=b)
             new.expect("session.ready", conversation_id=c)
-        assert send(new, "C への一通目", c)["type"] == "turn.accepted"
+        first = send(new, "C への一通目", c)
+        assert first["type"] == "turn.accepted"
         new.expect("turn.completed", conversation_id=c)
-        assert send(new, "C への二通目")["type"] == "turn.accepted"
+        second = send(new, "C への二通目")
+        assert second["type"] == "turn.accepted"
         new.expect("turn.completed", conversation_id=c)
     assert selected_id(env) == c
     assert users(env, c) == ["C への一通目", "C への二通目"]
     assert users(env, b) == []
-    assert env.tts.await_count > 0
+    # Each send, the explicit first and the implicit second, is voiced on the new connection.
+    for accepted in (first, second):
+        assert "segment.audio" in turn_frames(new.frames, accepted["task_id"])
 
 
 @pytest.mark.parametrize("same_target", [True, False])
@@ -1573,6 +1621,32 @@ def test_b2_an_auth_whose_read_fails_is_answered_and_can_be_retried(env, mode):
         chat.expect("turn.completed")
 
 
+@pytest.mark.parametrize("lands", [True, False])
+def test_b9_an_implicit_send_written_behind_a_beta_switch_waits_for_its_answer(env, lands):
+    """B9 (as first reported): the draft switch to β and an implicit send leave back to back."""
+    a = env.conv()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        if not lands:
+            fail_selection_write(env)
+        switch_line(chat, BETA, "draft")
+        chat.send({"type": "chat.send", "content": "β への一通目"})
+        chat.expect("worldline.switched" if lands else "worldline.switch_error")
+        while True:
+            frame = chat.next()
+            if frame["type"] == "turn.accepted" or str(frame.get("code", "")).startswith("send_"):
+                break
+        if lands:
+            assert (frame["type"], frame["worldline"]) == ("turn.accepted", BETA)
+            chat.expect("turn.completed", conversation_id=frame["conversation_id"])
+        else:
+            assert frame.get("code") == "send_conversation_mismatch"
+    assert users(env, a) == []
+    beta = [row["id"] for row in env.listing(BETA) if users(env, row["id"], BETA)]
+    assert len(beta) == (1 if lands else 0)
+
+
 # --- C group: deletion and drafts against the manager ------------------------
 
 
@@ -1690,12 +1764,16 @@ def pause_after_create(env):
 
 @pytest.mark.parametrize("position", ["before_read", "after_create", "after_select"])
 def test_c5_http_switch_during_a_draft_first_send_keeps_the_created_conversation(env, position):
-    """C5: HTTP moves to β before the frame is read, after the row is created, or after it is selected."""
+    """C5: HTTP moves to β before the frame is read, after the row is created, or after it is selected.
+    An open SG voice connection then speaks: it stays on SG and never writes β or the chat's draft."""
     keep = selected_id(env)
     env.client.get("/api/conversations", params=env.params(BETA))
     with ExitStack() as stack:
         chat = env.chat(stack)
         auth(chat)
+        voice = env.voice(stack)
+        voice.send({"type": "auth"})
+        voice.expect("voice.ready")
         mark = chat.mark()
         if position == "before_read":
             assert http_switch(env, BETA).status_code == 200
@@ -1725,7 +1803,10 @@ def test_c5_http_switch_during_a_draft_first_send_keeps_the_created_conversation
             gate.open()
             assert chat.expect("error").get("code") == "send_conversation_mismatch"
         late = chat.since(mark) + chat.drain(0.3)
+        voice_commit(voice)
+        spoken = voice.expect("turn.completed")["conversation_id"]
     assert not [f for f in late if f.get("worldline") == BETA and f.get("conversation_id") in created]
+    assert spoken not in created and users(env, spoken) == ["音声の質問"]
     rows = [row["id"] for row in env.listing()]
     assert all(x in rows for x in created)
     assert all(users(env, x) == [] for x in created)
@@ -1954,31 +2035,11 @@ def test_e2_a_locked_control_database_bounds_both_sessions(env):
     assert selected_id(env) == a
 
 
-def test_e3_cancelled_request_cannot_release_the_commit(env):
-    """E3 ②: the HTTP switch is cancelled while its commit waits; a second switch waits for that commit."""
-    from app.services import foreground as manager_module
-
-    a = env.conv()
-    env.conv(BETA)
-    with ExitStack() as stack:
-        chat = env.chat(stack)
-        auth(chat, a)
-        env.client.get("/api/conversations", params=env.params(BETA))
-        gate = env.gate(manager_module, "_write_foreground")
-        first = in_thread(http_switch, env, BETA)
-        gate.wait()
-        second = in_thread(http_switch, env, SG)
-        time.sleep(0.3)
-        assert second.thread.is_alive()
-        gate.open()
-        assert first().status_code == 200
-        assert second().status_code == 200
-    assert stored(env)["worldline"] == SG
-    assert selected_id(env) == a
-
-
 def test_e5_runtime_change_waits_for_a_held_commit_instead_of_failing(env):
-    """E5: an HTTP switch holds the locks for 2.5 s and then fails; set_runtime waits and succeeds."""
+    """E5: an HTTP switch holds the locks for 2.5 s and then fails; set_runtime waits and succeeds.
+
+    Every commit a bound connection's set_runtime can meet holds the runtime lock as well: a draft's
+    first send, the only commit outside it, runs on the same reader as set_runtime."""
     a = env.conv()
     with ExitStack() as stack:
         chat = env.chat(stack)
@@ -1988,10 +2049,13 @@ def test_e5_runtime_change_waits_for_a_held_commit_instead_of_failing(env):
         moving = in_thread(http_switch, env, SG)
         gate.wait()
         threading.Timer(2.5, gate.open).start()
+        started = time.monotonic()
         chat.send({"type": "session.set_runtime", "request_id": "r", "model": "deepseek-v4-pro",
                    "reasoning_effort": "high", "worldline": SG, "conversation_id": a})
         updated = chat.expect("session.runtime_updated", timeout=6)
+        assert time.monotonic() - started >= 2.3, "set_runtime did not wait for the held commit"
         assert updated["model"] == "deepseek-v4-pro"
+        assert not [f for f in chat.frames if f["type"] == "session.runtime_error"]
         assert moving().status_code == 409
         chat.send({"type": "session.set_runtime", "request_id": "q", "read_only": True,
                    "worldline": SG, "conversation_id": a})
@@ -2098,7 +2162,7 @@ def test_e3_closing_the_requesting_socket_leaves_memory_and_storage_agreeing(env
 
 
 def test_e3_cancelled_request_cannot_release_the_commit(env):
-    """E3 ②: the HTTP switch's task is cancelled inside its commit; a second switch waits for that commit."""
+    """E3 ②: the HTTP switch's task is cancelled while its COMMIT is held; a second switch waits for it."""
     import httpx
 
     from app.main import app
@@ -2107,7 +2171,7 @@ def test_e3_cancelled_request_cannot_release_the_commit(env):
     env.client.get("/api/conversations", params=env.params(BETA))
     with ExitStack() as stack:
         auth(env.chat(stack), a)
-    gate = env.gate(foreground, "_write_foreground")
+    gate = hold_control_commit(env)
 
     async def scenario():
         transport = httpx.ASGITransport(app=app)
@@ -2135,6 +2199,31 @@ def test_e3_cancelled_request_cannot_release_the_commit(env):
     assert status == 200 and body["worldline"] == SG
     assert stored(env)["worldline"] == SG
     _consistent(env, a)
+
+
+class _ControlConnection:
+    """A control connection whose COMMIT a test can hold."""
+
+    def __init__(self, connection):
+        self._connection = connection
+
+    def __getattr__(self, name):
+        return getattr(self._connection, name)
+
+    async def commit(self):
+        await self._connection.commit()
+
+
+def hold_control_commit(env):
+    """Hold the foreground's COMMIT on the control database, after its rows are written."""
+    real = foreground.get_db
+
+    async def get_db(worldline="steins_gate", kind="history", **options):
+        connection = await real(worldline, kind, **options)
+        return _ControlConnection(connection) if kind == "control" else connection
+
+    env.monkeypatch.setattr(foreground, "get_db", get_db)
+    return env.gate(_ControlConnection, "commit")
 
 
 class _CommitThenRaise:
