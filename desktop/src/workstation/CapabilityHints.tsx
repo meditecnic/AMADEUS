@@ -9,13 +9,6 @@ import { Tip } from './Tip';
 import { CAPABILITY_NAMES, refreshCapabilities, useCapabilities, type Capabilities, type CapabilityHint, type CapabilityName } from './capabilities';
 import './capabilities.css';
 
-/*
- * What the model in use can do, said in two places: a row of marks on the composer's bar (each lit, ghosted or
- * dashed; the tip reads them out, a click opens 02 连接) and a group on 02 连接 with a line per ability. An ability
- * that has not passed its gate is greyed and marked 未验证; on a compatible endpoint or aggregator the group offers a
- * switch to turn it on anyway, and says what that risks before it does.
- */
-
 const GLYPH: Record<CapabilityName, AbilityGlyphKind> = {
   vision: 'vision', ocr: 'file', web_search: 'web', web_fetch: 'link', voice_input: 'mic', sheets: 'sheet',
 };
@@ -63,12 +56,12 @@ function OnSheet({ anchor, children }: { anchor: React.RefObject<HTMLElement | n
   return root ? createPortal(children, root) : <>{children}</>;
 }
 
-/** 02 连接: what the model in use can do, and the switches a compatible endpoint offers. */
-export function CapabilityGroup({ providerId, modelId, providerName, modelName, locked = false }: {
+export function CapabilityGroup({ providerId, modelId, providerName, modelName, baseUrl, locked = false }: {
   providerId: string;
   modelId: string;
   providerName: string;
   modelName: string;
+  baseUrl?: string | null;
   locked?: boolean;
 }) {
   const anchor = useRef<HTMLElement>(null);
@@ -80,10 +73,11 @@ export function CapabilityGroup({ providerId, modelId, providerName, modelName, 
   const riskId = useId();
 
   useEffect(() => { if (refreshKey) refreshCapabilities(); }, [refreshKey]);
-  useEffect(() => { setAsking(null); setError(null); }, [providerId, modelId]);
+  useEffect(() => { setAsking(null); setError(null); }, [providerId, modelId, baseUrl]);
+  useEffect(() => { if (!capabilities.manifest) setAsking(null); }, [capabilities.manifest]);
 
   const turn = async (hint: CapabilityHint, enabled: boolean) => {
-    if (busy) return;
+    if (busy || !capabilities.manifest) return;
     setBusy(hint.name);
     setError(null);
     try {
@@ -130,8 +124,13 @@ export function CapabilityGroup({ providerId, modelId, providerName, modelName, 
             </li>
           ))}
         </ul>
+      ) : capabilities.failed ? (
+        <p className="ws2-m-note" role="status">
+          读不到这个模型的能力。{' '}
+          <button type="button" className="ws2-m-link" onClick={capabilities.refresh}>重试</button>
+        </p>
       ) : (
-        <p className="ws2-m-note">{capabilities.failed ? '读不到这个模型的能力。' : '正在读取…'}</p>
+        <p className="ws2-m-note">正在读取…</p>
       )}
       {error && !asking ? <p className="ws2-m-note is-bad" role="alert">{error}</p> : null}
       <p className="ws2-m-note" id={riskId}>
@@ -139,7 +138,7 @@ export function CapabilityGroup({ providerId, modelId, providerName, modelName, 
           ? `灰着的能力还没验证过。${providerName} 是兼容端点或聚合平台，可以自行打开，打开前会说明风险。`
           : '灰着的能力还没验证过，验证通过后才会点亮。'}
       </p>
-      <PresenceModal value={asking}>
+      <PresenceModal value={capabilities.manifest ? asking : null}>
         {(current, { leaving, done }) => (
           <OnSheet anchor={anchor}>
             <ConfirmDialog
@@ -153,6 +152,7 @@ export function CapabilityGroup({ providerId, modelId, providerName, modelName, 
               onCancel={() => { if (!busy) { setAsking(null); setError(null); } }}
             >
               <p>{modelName} · {current.label}</p>
+              <p>{current.sendsTo.length ? `这项能力会把内容发往：${current.sendsTo.join('、')}。` : `这项能力会把内容发往「${providerName}」。`}</p>
               <p>{RISK}</p>
               <p className="ws2-dialog-hint">只对这个服务地址上的这个模型生效；换了地址会再问一次。</p>
             </ConfirmDialog>

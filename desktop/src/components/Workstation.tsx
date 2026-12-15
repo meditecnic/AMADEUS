@@ -815,7 +815,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   }, [loadConversations]);
 
   const providersRequestEpochRef = useRef(0);
-  const loadProviders = useCallback(async (refreshCapabilities = false) => {
+  const loadProviders = useCallback(async (refreshCatalog = false) => {
     const requestEpoch = ++providersRequestEpochRef.current;
     try {
       const response = await apiFetch('/api/providers');
@@ -824,7 +824,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       if (providersRequestEpochRef.current !== requestEpoch) return rows;
       adoptShelves(rows);
       setProviders(rows);
-      if (refreshCapabilities) {
+      if (refreshCatalog) {
         setAvailableModelsState(current => {
           const catalog = rows.find(row => row.id === current.providerId)?.catalog;
           if (!catalog) return current;
@@ -2568,6 +2568,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         throw new Error('web_search_credential_save_failed');
       }
       applyWebSearchSettings(await response.json() as WebSearchSettingsSnapshot);
+      refreshCapabilities();
       setWebSearchActiveProvider(newSettings.webSearchProvider);
     } else if (newSettings.webSearchProvider !== webSearchActiveProvider) {
       setWebSearchActiveProvider(newSettings.webSearchProvider);
@@ -2617,6 +2618,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
     // 3. Send config_update WS frame to backend
     if (credentialChanged || providerConfigurationChanged) {
+      refreshCapabilities(activeProviderId);
       await loadProviders();
       reconnect();
     } else {
@@ -3605,6 +3607,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           onReload: loadProviders,
           onConfigChanged: (providerId) => {
             bumpConfigVersion(providerId);
+            refreshCapabilities(providerId);
             if (providerId === activeProviderIdRef.current) {
               setPendingConfigReconnect((current) => ({ providerId, seq: (current?.seq ?? 0) + 1 }));
             }
@@ -3711,6 +3714,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
               }
               // Keep the current selection so the user sees「已停用/不可用」until
               // they explicitly pick another provider — never auto-jump to DeepSeek.
+              refreshCapabilities(providerId);
               await loadProviders();
               void loadProviderModels(providerId, true);
             }}

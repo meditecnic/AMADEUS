@@ -41,6 +41,8 @@ export interface CapabilityHint {
   text: string;
   /** A compatible endpoint's ungated ability: the user may turn it on (or has). */
   optIn: { required: boolean; enabled: boolean };
+  /** Known external recipient display names, if any. */
+  sendsTo: string[];
 }
 
 const SERVICE: Record<string, string> = {
@@ -59,35 +61,61 @@ const OFF_REASON: Record<string, string> = {
 };
 const offText = (reason: string | null) => (reason ? OFF_REASON[reason] ?? `用不了（${reason}）` : '用不了');
 
-export function capabilityHint(name: CapabilityName, entry: CapabilityEntry | undefined): CapabilityHint {
+export function capabilityHint(name: CapabilityName, entry: CapabilityEntry | undefined, failed = false): CapabilityHint {
   const label = CAPABILITY_LABEL[name];
-  if (!entry) return { name, label, usable: false, tone: 'off', text: '读取中', optIn: { required: false, enabled: false } };
-  const optIn = entry.opt_in;
-  if (entry.state === 'off' || entry.state === 'unavailable') {
-    return { name, label, usable: false, tone: 'off', text: offText(entry.reason), optIn };
+  if (!entry) {
+    return {
+      name, label, usable: false, tone: 'off',
+      text: failed ? '读取失败' : '读取中',
+      optIn: { required: false, enabled: false },
+      sendsTo: [],
+    };
   }
-  const names = entry.sends_to.map(serviceName).join('、');
+  const optIn = entry.opt_in;
+  const sendsTo = entry.sends_to.map(serviceName);
+  const names = sendsTo.join('、');
+  if (entry.state === 'off' && entry.reason === 'opt_in_required') {
+    const route = names ? `发往 ${names}` : '';
+    return {
+      name, label, usable: false, tone: 'unverified',
+      text: ['未验证', route, OFF_REASON.opt_in_required].filter(Boolean).join(' · '),
+      optIn, sendsTo,
+    };
+  }
+  if (entry.state === 'off' || entry.state === 'unavailable') {
+    return { name, label, usable: false, tone: 'off', text: offText(entry.reason), optIn, sendsTo: [] };
+  }
   const route = entry.state === 'via' ? `经 ${names || '另一家服务'} 处理` : names ? `发往 ${names}` : '';
   if (entry.gate === 'unverified' && !optIn.enabled) {
-    return { name, label, usable: false, tone: 'unverified', text: ['未验证', route].filter(Boolean).join(' · '), optIn };
+    return { name, label, usable: false, tone: 'unverified', text: ['未验证', route].filter(Boolean).join(' · '), optIn, sendsTo };
   }
   const head = entry.gate === 'unverified' ? '未验证 · 已自行打开' : entry.state === 'via' ? '' : '能用';
   return {
     name, label, usable: true, tone: entry.state === 'via' ? 'via' : 'ready',
-    text: [head, route].filter(Boolean).join(' · '), optIn,
+    text: [head, route].filter(Boolean).join(' · '), optIn, sendsTo,
   };
 }
 
-/* ---------- one shared copy per provider and model ---------- */
-
-type Slot = { manifest: CapabilityManifest | null; failed: boolean; loading: boolean; asked: number };
+type Slot = {
+  providerId: string;
+  manifest: CapabilityManifest | null;
+  failed: boolean;
+  loading: boolean;
+  asked: number;
+  seq: number;
+  appliedPatchSeq: number;
+};
 const slots = new Map<string, Slot>();
+const providerRev = new Map<string, number>();
 const listeners = new Set<() => void>();
-let revision = 0;
+let revCounter = 0;
+let globalRev = 0;
+let seqCounter = 0;
 let version = 0;
-const EMPTY: Slot = { manifest: null, failed: false, loading: false, asked: -1 };
+const EMPTY: Slot = { providerId: '', manifest: null, failed: false, loading: false, asked: -1, seq: 0, appliedPatchSeq: 0 };
 
 const keyOf = (providerId: string, model: string) => JSON.stringify([providerId, model]);
+const targetRev = (providerId: string) => Math.max(globalRev, providerRev.get(providerId) ?? 0);
 const notify = () => { version += 1; listeners.forEach((fn) => fn()); };
 const put = (key: string, slot: Slot) => { slots.set(key, slot); notify(); };
 
@@ -107,39 +135,77 @@ async function request(path: string, init?: RequestInit): Promise<CapabilityMani
 
 function load(providerId: string, model: string) {
   const key = keyOf(providerId, model);
+  const target = targetRev(providerId);
   const was = slots.get(key);
-  if (was && (was.loading || was.asked === revision)) return;
-  const asked = revision;
-  put(key, { manifest: was?.manifest ?? null, failed: false, loading: true, asked });
+  if (was && ((was.loading && was.asked === target) || (!was.loading && was.asked >= target))) return;
+  const seq = ++seqCounter;
+  put(key, {
+    providerId,
+    manifest: null,
+    failed: false,
+    loading: true,
+    asked: target,
+    seq,
+    appliedPatchSeq: was?.appliedPatchSeq ?? 0,
+  });
   const query = new URLSearchParams({ provider_id: providerId, model });
   request(`/api/capabilities?${query}`).then(
-    (manifest) => put(key, { manifest, failed: false, loading: false, asked }),
-    () => put(key, { manifest: was?.manifest ?? null, failed: true, loading: false, asked }),
-  ).finally(() => {
-    if (asked !== revision) load(providerId, model);
-  });
+    (manifest) => {
+      const current = slots.get(key);
+      if (!current || current.seq !== seq || targetRev(providerId) !== target) return;
+      put(key, { ...current, manifest, failed: false, loading: false, asked: target });
+    },
+    () => {
+      const current = slots.get(key);
+      if (!current || current.seq !== seq || targetRev(providerId) !== target) return;
+      put(key, { ...current, manifest: null, failed: true, loading: false, asked: target });
+    },
+  );
 }
 
-/** Read every manifest again (a search key, a switch or an ability changed what the backend would answer). */
-export function refreshCapabilities() {
-  revision += 1;
+/** Read manifests again (globally, or for one provider whose address, key, or profile changed). */
+export function refreshCapabilities(providerId?: string) {
+  revCounter += 1;
+  if (providerId) providerRev.set(providerId, revCounter);
+  else globalRev = revCounter;
+  for (const [key, slot] of slots) {
+    if (providerId && slot.providerId !== providerId) continue;
+    slots.set(key, { ...slot, manifest: null, failed: false, loading: false, seq: ++seqCounter });
+  }
   notify();
 }
 
 /** Tests: forget every manifest read so far. */
 export function resetCapabilities() {
   slots.clear();
-  revision = 0;
+  providerRev.clear();
+  revCounter = 0;
+  globalRev = 0;
+  seqCounter = 0;
   notify();
 }
 
 export async function setCapabilityOptIn(providerId: string, model: string, capability: CapabilityName, enabled: boolean) {
+  const startRev = targetRev(providerId);
+  const patchSeq = ++seqCounter;
   const manifest = await request('/api/capabilities/opt-in', {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ provider_id: providerId, model, capability, enabled }),
   });
-  put(keyOf(providerId, model), { manifest, failed: false, loading: false, asked: revision });
+  if (targetRev(providerId) !== startRev) return manifest;
+  const key = keyOf(providerId, model);
+  const current = slots.get(key);
+  if (current && current.appliedPatchSeq > patchSeq) return manifest;
+  put(key, {
+    providerId,
+    manifest,
+    failed: false,
+    loading: false,
+    asked: startRev,
+    seq: ++seqCounter,
+    appliedPatchSeq: patchSeq,
+  });
   return manifest;
 }
 
@@ -160,24 +226,31 @@ export function useCapabilities(providerId: string | null | undefined, model: st
   const key = providerId && model ? keyOf(providerId, model) : null;
   useSyncExternalStore(subscribe, snapshot, snapshot);
   const slot = key ? slots.get(key) ?? EMPTY : EMPTY;
-  const stale = slot.asked !== revision;
+  const target = providerId ? targetRev(providerId) : 0;
+  const stale = Boolean(key && slot.asked < target);
   useEffect(() => {
     if (providerId && model && stale) load(providerId, model);
-  }, [providerId, model, stale]);
-  // A manifest for another model never stands in for this one.
-  const manifest = slot.manifest && slot.manifest.provider_id === providerId && slot.manifest.model === model ? slot.manifest : null;
-  const hint = useCallback((name: CapabilityName) => capabilityHint(name, manifest?.capabilities[name]), [manifest]);
+  }, [providerId, model, stale, target]);
+  const manifest = !stale && !slot.failed && slot.manifest
+    && slot.manifest.provider_id === providerId && slot.manifest.model === model
+    ? slot.manifest
+    : null;
+  const failed = Boolean(key && !stale && slot.failed);
+  const hint = useCallback((name: CapabilityName) => capabilityHint(name, manifest?.capabilities[name], failed), [manifest, failed]);
   const setOptIn = useCallback((name: CapabilityName, enabled: boolean) => {
     if (!providerId || !model) return Promise.reject(new ApiError(0, 'no_model'));
     return setCapabilityOptIn(providerId, model, name, enabled);
   }, [providerId, model]);
+  const refresh = useCallback(() => {
+    refreshCapabilities(providerId ?? undefined);
+  }, [providerId]);
   return {
     manifest,
-    loading: slot.loading,
-    failed: slot.failed,
+    loading: Boolean(key && (slot.loading || stale)),
+    failed,
     hint,
     usable: (name) => hint(name).usable,
     setOptIn,
-    refresh: refreshCapabilities,
+    refresh,
   };
 }
