@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import models
@@ -438,20 +438,127 @@ def _not_open() -> HTTPException:
     return HTTPException(status_code=501, detail={"code": "not_open"})
 
 
+async def _read_bounded_body(request: Request, limit: int) -> bytes:
+    buf = bytearray()
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        buf.extend(chunk)
+        if len(buf) > limit:
+            raise HTTPException(status_code=413, detail={"code": "attachment_too_large"})
+    return bytes(buf)
+
+
 @router.post("/{conversation_id}/attachments", status_code=status.HTTP_201_CREATED)
-async def upload_attachment(conversation_id: str, session_id: str, name: str, worldline: str = "steins_gate",
-                            kind: Literal["file", "paste"] = "file"):
-    raise _not_open()
+async def upload_attachment(
+    conversation_id: str,
+    request: Request,
+    session_id: str,
+    name: str,
+    worldline: str = "steins_gate",
+    kind: Literal["file", "paste"] = "file",
+):
+    from app.services import attachments
+
+    wl = normalize_worldline(worldline)
+    try:
+        await conversation_service.require_owned(conversation_id, session_id, wl)
+    except ConversationNotFound as exc:
+        raise _not_found(exc) from exc
+    if registry.sealed(wl, session_id, conversation_id):
+        raise _conflict("conversation_erasure_pending")
+    mime = attachments.normalize_mime(request.headers.get("content-type"))
+    if mime not in attachments.EXTENSIONS:
+        raise HTTPException(status_code=415, detail={"code": "unsupported_attachment"})
+    try:
+        clean_name = attachments.sanitize_name(name)
+    except attachments.AttachmentError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
+    limit = attachments.max_bytes_for_mime(mime)
+    content_length = request.headers.get("content-length")
+    if content_length and content_length.isdigit() and int(content_length) > limit:
+        raise HTTPException(status_code=413, detail={"code": "attachment_too_large"})
+    raw = await _read_bounded_body(request, limit)
+    try:
+        prepared = await asyncio.to_thread(
+            attachments.prepare_upload, mime, raw, name=clean_name, kind=kind,
+        )
+    except attachments.AttachmentError as exc:
+        raise HTTPException(status_code=exc.status_code, detail={"code": exc.code}) from exc
+    async with conversation_admission(wl, session_id, conversation_id):
+        try:
+            await conversation_service.require_owned(conversation_id, session_id, wl)
+        except ConversationNotFound as exc:
+            raise _not_found(exc) from exc
+        if registry.sealed(wl, session_id, conversation_id):
+            raise _conflict("conversation_erasure_pending")
+        return await attachments.store(
+            wl,
+            session_id,
+            conversation_id,
+            kind=prepared.kind,
+            name=prepared.name,
+            mime=prepared.mime,
+            data=prepared.data,
+            pages=prepared.pages,
+            chars=prepared.chars,
+            thumbnail=prepared.thumbnail,
+        )
 
 
 @router.delete("/{conversation_id}/attachments/{attachment_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_attachment(conversation_id: str, attachment_id: str, session_id: str, worldline: str = "steins_gate"):
-    raise _not_open()
+async def delete_attachment(
+    conversation_id: str,
+    attachment_id: str,
+    session_id: str,
+    worldline: str = "steins_gate",
+):
+    from app.services import attachments
+
+    wl = normalize_worldline(worldline)
+    async with conversation_admission(wl, session_id, conversation_id):
+        try:
+            await conversation_service.require_owned(conversation_id, session_id, wl)
+        except ConversationNotFound as exc:
+            raise _not_found(exc) from exc
+        if registry.sealed(wl, session_id, conversation_id):
+            raise _conflict("conversation_erasure_pending")
+        if attachments.is_reserved(wl, session_id, conversation_id, attachment_id):
+            raise _conflict("conversation_busy")
+        existing = await attachments.get_attachment(wl, session_id, conversation_id, attachment_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail={"code": "attachment_not_found"})
+        if existing["message_id"] is not None:
+            raise _conflict("attachment_already_sent")
+        removed = await attachments.discard(wl, session_id, conversation_id, attachment_id)
+        if not removed:
+            raise HTTPException(status_code=404, detail={"code": "attachment_not_found"})
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/{conversation_id}/attachments/{attachment_id}/thumbnail")
-async def attachment_thumbnail(conversation_id: str, attachment_id: str, session_id: str, worldline: str = "steins_gate"):
-    raise _not_open()
+async def attachment_thumbnail(
+    conversation_id: str,
+    attachment_id: str,
+    session_id: str,
+    worldline: str = "steins_gate",
+):
+    from app.services import attachments
+
+    wl = normalize_worldline(worldline)
+    try:
+        await conversation_service.require_owned(conversation_id, session_id, wl)
+    except ConversationNotFound as exc:
+        raise _not_found(exc) from exc
+    path = await attachments.thumbnail_file(wl, session_id, conversation_id, attachment_id)
+    if path is None:
+        raise HTTPException(status_code=404, detail={"code": "attachment_missing"})
+    data = await asyncio.to_thread(path.read_bytes)
+    return Response(
+        content=data,
+        media_type="image/webp",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
 
 
 @router.post("/{conversation_id}/regenerate", status_code=status.HTTP_202_ACCEPTED)

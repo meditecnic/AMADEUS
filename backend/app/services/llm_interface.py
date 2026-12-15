@@ -12,11 +12,34 @@ TAIL_REMINDER_HEADER = "【今の時刻と前回から】"
 SEARCH_EXECUTED_HEADER = "【今回のネット検索：実施（検索語："
 
 
+def content_text(content: Any) -> str:
+    """Return text parts of a string or multimodal content list."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            str(part.get("text") or "")
+            for part in content
+            if isinstance(part, dict) and part.get("type") in {"text", "input_text"}
+        )
+    return str(content or "")
+
+
+def _append_content_text(content: Any, suffix: str) -> Any:
+    if isinstance(content, list):
+        parts = [dict(part) if isinstance(part, dict) else part for part in content]
+        parts.append({"type": "text", "text": suffix})
+        return parts
+    base = str(content or "")
+    return f"{base}\n\n{suffix}" if base else suffix
+
+
 def is_tail_reminder(message) -> bool:
     return (
         isinstance(message, dict)
         and message.get("role") == "system"
-        and str(message.get("content") or "").startswith(TAIL_REMINDER_HEADER)
+        and isinstance(message.get("content"), str)
+        and message["content"].startswith(TAIL_REMINDER_HEADER)
     )
 
 
@@ -29,7 +52,8 @@ def is_web_evidence(message) -> bool:
     return (
         isinstance(message, dict)
         and message.get("role") == "user"
-        and str(message.get("content") or "").startswith(SEARCH_EXECUTED_HEADER)
+        and isinstance(message.get("content"), str)
+        and message["content"].startswith(SEARCH_EXECUTED_HEADER)
     )
 
 
@@ -48,7 +72,7 @@ def fold_web_evidence(messages: list) -> list:
             target = folded[owner]
             folded[owner] = {
                 **target,
-                "content": f"{target.get('content') or ''}\n\n{message['content']}",
+                "content": _append_content_text(target.get("content"), message["content"]),
             }
             continue
         if isinstance(message, dict) and message.get("role") == "user" and not is_web_evidence(message):
@@ -71,9 +95,13 @@ def fold_tail_reminder(messages: list[dict]) -> list[dict]:
     if not reminders:
         return messages
     folded = [dict(message) for message in messages if not is_tail_reminder(message)]
+    reminder_text = "\n\n".join(reminders)
     for message in reversed(folded):
         if message.get("role") == "user":
-            message["content"] = "\n\n".join([str(message.get("content") or ""), *reminders])
+            if isinstance(message.get("content"), list):
+                message["content"] = _append_content_text(message["content"], reminder_text)
+            else:
+                message["content"] = "\n\n".join([str(message.get("content") or ""), *reminders])
             return folded
     return messages
 

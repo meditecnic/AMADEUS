@@ -1,4 +1,6 @@
 import type { MemoryChange, MemoryRefs } from '../../memory-space/chatMarkers';
+import type { AttachmentRecord } from '../../workstation/composer/attachmentApi';
+import type { SentAttachment } from '../../workstation/stage2/types';
 
 /** Client-only selection intent. requestEpoch is never sent over the wire. */
 export interface PendingConversationTarget {
@@ -74,6 +76,8 @@ export interface UseAmadeusWSParams {
   onUnsent?: (unsent: { worldline: string; conversationId: string; content: string }) => void;
   /** Decorative cue after this client actually writes chat.send, never on history/ACK. */
   onLocalSend?: (messageId: string) => void;
+  /** Non-vision model degraded historical images to text placeholders for this turn. */
+  onVisionDegraded?: () => void;
   /** Backend-normalized config after config_update (e.g. reasoning_effort aliases). */
   onConfigApplied?: (details: {
     reasoningEffort?: string | null;
@@ -107,6 +111,8 @@ export interface Message {
   memoryRefs?: MemoryRefs;
   /** memory.recorded from this user line, merged by record id. In memory only. */
   memoryRecorded?: MemoryChange[];
+  /** Files or images attached to this user line. */
+  attachments?: SentAttachment[];
 }
 
 export interface HistoryMessageRow {
@@ -115,6 +121,7 @@ export interface HistoryMessageRow {
   turn_id?: string | null;
   content: string;
   translation?: string | null;
+  attachments?: AttachmentRecord[];
 }
 
 export interface ConversationTurnState {
@@ -176,9 +183,14 @@ export interface UseAmadeusWSReturn {
   emotion: 'neutral' | 'tsundere' | 'embarrassed' | 'intellectual' | 'happy' | 'surprised' | 'annoyed' | 'disappointed' | 'sad';
   conversationTurns: Readonly<Record<string, ConversationTurnState>>;
   withdrawTurn: (taskId: string) => boolean;
-  sendChat: (content: string, onAccepted?: () => void, onRejected?: () => void) => boolean;
+  sendChat: (
+    content: string,
+    onAccepted?: () => void,
+    onRejected?: () => void,
+    options?: { attachmentIds?: readonly string[]; attachments?: SentAttachment[] },
+  ) => boolean;
   /** Same gate sendChat uses, without side effects. Optional so existing test doubles keep compiling. */
-  canSendChat?: (content: string) => boolean;
+  canSendChat?: (content: string, attachmentIds?: readonly string[]) => boolean;
   stopVoice: () => void;
   cancelTurn: () => void;
   sendDebugTts: (emotion: string, text: string) => void;

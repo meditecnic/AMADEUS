@@ -122,13 +122,22 @@ export function UsagePanel({
           <tbody>
             {report.groups.map((group) => (
               <tr key={`${group.provider_id}/${group.model_id}/${group.purpose}/${group.billing_tier}`}>
-                <th scope="row"><b>{group.model_id}</b><small>{providerName(group.provider_id)}{PURPOSE[group.purpose] ? ` · ${PURPOSE[group.purpose]}` : ''}</small></th>
+                <th scope="row">
+                  <b>{group.model_id}</b>
+                  <small>
+                    {providerName(group.provider_id)}
+                    {PURPOSE[group.purpose] ? ` · ${PURPOSE[group.purpose]}` : ''}
+                    {group.pages !== null ? ` · ${group.pages} 页` : ''}
+                  </small>
+                </th>
                 <td>{group.calls}</td>
                 <td>{count(group.input_tokens)}</td>
                 <td>{count(group.output_tokens)}</td>
                 <td>{count(group.cached_tokens)}</td>
                 <td className={group.estimated_cost === null ? 'na' : undefined}>
-                  {group.estimated_cost === null || !group.pricing ? (group.pricing ? '未估算' : '无价格') : money(group.pricing.currency, group.estimated_cost)}
+                  {group.estimated_cost === null || !group.pricing
+                    ? (group.pricing || group.purpose === 'ocr' ? '未估算' : '无价格')
+                    : money(group.pricing.currency, group.estimated_cost)}
                   {group.estimated_cost !== null && group.unestimated_calls > 0 ? <small>另 {group.unestimated_calls} 次未估算</small> : null}
                 </td>
               </tr>

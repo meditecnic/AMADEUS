@@ -28,4 +28,39 @@ describe('UsagePanel', () => {
     await waitFor(() => expect(screen.getAllByRole('row', { name: /gemini-flash/ })).toHaveLength(2));
     expect(errors.mock.calls.flat().join(' ')).not.toMatch(/same key/);
   });
+
+  it('shows OCR page count and marks unpriced OCR rows as 未估算 instead of 0 or 无价格', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      estimate: true,
+      range: 'all',
+      tz: 0,
+      groups: [{
+        provider_id: 'deepseek',
+        model_id: 'deepseek-ocr',
+        purpose: 'ocr',
+        billing_tier: 'paid',
+        calls: 1,
+        input_tokens: 120,
+        output_tokens: 80,
+        cached_tokens: null,
+        pages: 3,
+        duration_seconds: null,
+        unreported_calls: 0,
+        unestimated_calls: 1,
+        pricing: null,
+        estimated_cost: null,
+      }],
+      totals_by_currency: {},
+      unreported_calls: 0,
+      unpriced_models: [{ provider_id: 'deepseek', model_id: 'deepseek-ocr' }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+
+    render(<UsagePanel conversationId={null} providerName={() => 'DeepSeek'} />);
+
+    const row = await screen.findByRole('row', { name: /deepseek-ocr/ });
+    expect(row.textContent).toContain('3 页');
+    expect(row.textContent).toContain('未估算');
+    expect(row.textContent).not.toContain('无价格');
+    expect(row.textContent).not.toMatch(/[¥$€]0(\.0+)?/);
+  });
 });

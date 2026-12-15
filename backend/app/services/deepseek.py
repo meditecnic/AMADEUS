@@ -3,7 +3,7 @@ import json
 import httpx
 from typing import Any, Optional
 from app import config
-from app.services.llm_interface import LLMInterface, build_stream_messages
+from app.services.llm_interface import LLMInterface, build_stream_messages, content_text
 from app.services.model_catalog import model_catalog
 from app.services.model_usage import usage_call
 from app.services.model_headers import model_headers
@@ -251,7 +251,7 @@ class DeepSeekService(LLMInterface):
         conversation_text = ""
         for msg in history:
             role = "ユーザー" if msg["role"] == "user" else "紅莉栖"
-            conversation_text += f"{role}: {msg['content']}\n"
+            conversation_text += f"{role}: {content_text(msg.get('content'))}\n"
 
         system_prompt = compression_system_prompt(identity_mode)
 

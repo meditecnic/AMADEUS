@@ -13,9 +13,20 @@ export type MockAttachment = {
   available: boolean;
 };
 
+export type StoredMockAttachment = MockAttachment & {
+  messageId?: number;
+};
+
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
-const TEXT_TYPES = new Set(['text/plain', 'text/markdown']);
-export const ATTACHMENT_TYPES = new Set([...IMAGE_TYPES, ...TEXT_TYPES, 'application/pdf']);
+const OCR_TYPES = new Set([
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+]);
+const TEXT_TYPES = new Set(['text/plain', 'text/markdown', 'text/csv', 'application/json']);
+export const ATTACHMENT_TYPES = new Set([...IMAGE_TYPES, ...TEXT_TYPES, ...OCR_TYPES]);
+
+const MAX_BYTES = 20 * 1024 * 1024;
+const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 const TINY_WEBP = Uint8Array.from(atob('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA=='), (c) => c.charCodeAt(0));
 const PATH = /^\/api\/conversations\/([^/]+)\/attachments(?:\/([^/]+)(\/thumbnail)?)?$/;
 
@@ -23,12 +34,51 @@ const fail = (status: number, code: string): Reply => ({ status, body: { detail:
 
 let sequence = 0;
 
+export function toPublicAttachment(row: StoredMockAttachment): MockAttachment {
+  const { messageId: _messageId, ...pub } = row;
+  return pub;
+}
+
+export function bindMockAttachments(
+  store: { attachments: Map<string, StoredMockAttachment[]> },
+  conversationId: string,
+  attachmentIds: readonly string[],
+  messageId: number,
+): MockAttachment[] {
+  const list = store.attachments.get(conversationId) ?? [];
+  const bound: MockAttachment[] = [];
+  for (const id of attachmentIds) {
+    const row = list.find((item) => item.id === id && item.messageId === undefined);
+    if (!row) continue;
+    row.messageId = messageId;
+    bound.push(toPublicAttachment(row));
+  }
+  return bound;
+}
+
+export function eraseMockAttachments(
+  store: { attachments: Map<string, StoredMockAttachment[]> },
+  conversationId: string,
+  removedMessageIds?: ReadonlySet<number>,
+): void {
+  if (!removedMessageIds) {
+    store.attachments.delete(conversationId);
+    return;
+  }
+  const list = store.attachments.get(conversationId);
+  if (!list) return;
+  store.attachments.set(
+    conversationId,
+    list.filter((item) => item.messageId === undefined || !removedMessageIds.has(item.messageId)),
+  );
+}
+
 export function handleAttachments(
   path: string,
   method: string,
   url: URL,
   rows: { id: string }[],
-  store: { attachments: Map<string, MockAttachment[]>; busyConversations: Set<string> },
+  store: { attachments: Map<string, StoredMockAttachment[]>; busyConversations: Set<string> },
   meta?: AssetPackRequestMeta,
 ): Reply | null {
   const match = PATH.exec(path);
@@ -40,15 +90,19 @@ export function handleAttachments(
   if (!attachmentId) {
     if (method !== 'POST') return fail(405, 'method_not_allowed');
     if (store.busyConversations.has(conversationId)) return fail(409, 'conversation_busy');
-    const mime = meta?.contentType ?? '';
+    const mime = (meta?.contentType ?? '').split(';', 1)[0].trim().toLowerCase();
     if (!ATTACHMENT_TYPES.has(mime)) return fail(415, 'unsupported_attachment');
     const name = url.searchParams.get('name') ?? '';
     if (!name.trim()) return fail(422, 'invalid_attachment_name');
     const bytes = meta?.rawBody ?? new Uint8Array();
+    if (!bytes.byteLength) return fail(422, 'attachment_empty');
+    const limit = TEXT_TYPES.has(mime) ? MAX_TEXT_BYTES : MAX_BYTES;
+    if (bytes.byteLength > limit) return fail(413, 'attachment_too_large');
+    const queryKind = url.searchParams.get('kind');
     const text = TEXT_TYPES.has(mime) ? new TextDecoder().decode(bytes) : null;
-    const attachment: MockAttachment = {
+    const attachment: StoredMockAttachment = {
       id: `att-${++sequence}`,
-      kind: IMAGE_TYPES.has(mime) ? 'image' : 'file',
+      kind: IMAGE_TYPES.has(mime) ? 'image' : (TEXT_TYPES.has(mime) && queryKind === 'paste' ? 'paste' : 'file'),
       name,
       mime,
       size: bytes.byteLength,
@@ -58,7 +112,7 @@ export function handleAttachments(
       available: true,
     };
     list.push(attachment);
-    return { status: 201, body: attachment };
+    return { status: 201, body: toPublicAttachment(attachment) };
   }
   const index = list.findIndex((row) => row.id === attachmentId);
   if (thumbnail) {
@@ -70,6 +124,7 @@ export function handleAttachments(
   if (method !== 'DELETE') return fail(405, 'method_not_allowed');
   if (index < 0) return fail(404, 'attachment_not_found');
   if (store.busyConversations.has(conversationId)) return fail(409, 'conversation_busy');
+  if (list[index].messageId !== undefined) return fail(409, 'attachment_already_sent');
   list.splice(index, 1);
   return { status: 204, body: null };
 }
