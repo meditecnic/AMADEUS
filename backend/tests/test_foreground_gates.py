@@ -1208,7 +1208,13 @@ def test_c14_a_removed_queued_turn_releases_its_conversation(env, ending):
     assert moved.status_code == 200, moved.text
     data_relocation.abort()
     env.client.portal.call(data_relocation.resume_background)
-    assert (target / db._resolve_path(SG, "history")).exists()
+    moved_history = target / "worldlines" / "sg" / "history.sqlite3"
+    with sqlite3.connect(f"{moved_history.as_uri()}?mode=ro", uri=True) as copied:
+        conversations = {row[0] for row in copied.execute("SELECT id FROM conversations")}
+        counts = dict(copied.execute("SELECT conversation_id, COUNT(*) FROM messages GROUP BY conversation_id"))
+    assert {a, d} <= conversations
+    assert counts.get(a) == 2
+    assert d not in counts
 
 
 def test_c14_a_queued_turn_dropped_by_a_delete_is_ended_as_erased(env):
