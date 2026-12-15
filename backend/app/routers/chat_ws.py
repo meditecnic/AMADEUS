@@ -287,10 +287,22 @@ class ChatConnection:
 
     async def authenticate(self, data: dict) -> None:
         session = self.session
+        row_failed = False
         try:
             async with runtime_locked(session):
                 claim = await prepare_claim(session, data, self.runtime_scope)
                 new, replaced = await commit_claim(session, self.connection_id, self.websocket, claim)
+                if (claim.row_update is not None and session.current.owner == self.connection_id
+                        and session.current.generation == new.generation):
+                    try:
+                        async with conversation_admission(new.worldline, session.session_id, new.conversation_id):
+                            await conversation_service.update(
+                                new.conversation_id, session.session_id, new.worldline, claim.row_update,
+                            )
+                    except Exception as exc:
+                        logger.warning("[Runtime] could not update session %s (%s)",
+                                       session.session_id, type(exc).__name__)
+                        row_failed = True
         except ClaimRefused as refused:
             self.reply(refused.frame)
             return
@@ -306,18 +318,11 @@ class ChatConnection:
             await cancel_inflight(replaced.inflight)
         if session.current.owner != self.connection_id:
             return
-        if claim.row_update is not None:
-            try:
-                async with conversation_admission(new.worldline, session.session_id, new.conversation_id):
-                    await conversation_service.update(
-                        new.conversation_id, session.session_id, new.worldline, claim.row_update,
-                    )
-            except Exception as exc:
-                logger.warning("[Runtime] could not update session %s (%s)", session.session_id, type(exc).__name__)
-                self.runtime_scope[0] = (self.connection_id, new.generation, new.worldline, new.conversation_id)
-                self.reply({"type": "error", "code": "runtime_update_failed",
-                            "message": "无法更新会话设置，请稍后再试。"})
-                return
+        if row_failed:
+            self.runtime_scope[0] = (self.connection_id, new.generation, new.worldline, new.conversation_id)
+            self.reply({"type": "error", "code": "runtime_update_failed",
+                        "message": "无法更新会话设置，请稍后再试。"})
+            return
         if session.generation == new.generation:
             self.subscribe_memory()
         self.authenticated = True

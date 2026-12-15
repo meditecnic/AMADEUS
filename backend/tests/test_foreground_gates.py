@@ -1668,6 +1668,36 @@ def test_b8_runtime_update_at_auth_is_written_after_the_claim_and_retried(env):
     assert {row["id"]: row for row in env.listing()}[a]["model_id"] == "deepseek-v4-pro"
 
 
+def test_b8_a_held_runtime_update_cannot_change_the_next_owners_first_turn(env):
+    """[613] P1-2: connection 2's auth writes B's model; connection 3 takes B over while that write is held."""
+    from app.routers import providers
+    from app.services.model_catalog import ModelUnavailableError
+
+    a, b = env.conv(), env.conv()
+    frame = {"type": "auth", "protocol_version": 2, "client": "desktop", "conversation_id": b,
+             "conversation_mode": "history", "worldline": SG, "enable_tts": False}
+    update = {"request_id": "u1", "model": "deepseek-v4-pro", "worldline": SG, "conversation_id": b}
+    with ExitStack() as stack:
+        one = env.chat(stack)
+        auth(one, a, tts=False)
+        two = env.chat(stack)
+        env.fault(providers, "snapshot_with_model_discovery", ModelUnavailableError("model_unavailable"))
+        two.send(frame)
+        assert two.expect("error").get("code") == "model_unavailable"
+        held = env.gate(conversation_service, "update", lambda cid, *_a, **_k: cid == b)
+        two.send({**frame, "runtime_update": update})
+        held.wait()
+        three = env.chat(stack)
+        three.send(frame)
+        time.sleep(0.3)
+        held.open()
+        ready = three.expect("session.ready")
+        assert send(three, "三番目の最初の質問")["type"] == "turn.accepted"
+        three.expect("turn.completed", conversation_id=b)
+    row = {row["id"]: row for row in env.listing()}[b]["model_id"]
+    assert (ready["model"], row, env.provider.calls[-1]["model"]) == (row, row, row)
+
+
 @pytest.mark.parametrize("outcome", ["fails", "lands", "fail_then_land", "land_then_fail", "fails_then_id"])
 def test_b9_send_written_right_after_a_switch_follows_the_switch_outcome(env, outcome):
     """B9: a draft switch to β and an implicit send written back to back."""
