@@ -34,6 +34,7 @@ Windows installers place the unified inventory in `licenses/manifest.json`. It r
 - [ONNX Runtime](https://pypi.org/project/onnxruntime/) uses MIT. Preserve the wheel's license and third-party notices in the installer inventory.
 - [Tokenizers](https://github.com/huggingface/tokenizers) uses Apache 2.0. Preserve the wheel's license and notices in the installer inventory.
 - NumPy uses BSD-3-Clause. Its wheels may bundle OpenBLAS and GCC runtimes; retain the wheel's complete license inventory and the applicable [GCC runtime exception](https://www.gnu.org/licenses/gcc-exception-3.1.html).
+- [Pillow](https://pypi.org/project/pillow/) uses the MIT-CMU license (`LICENSE` in the wheel metadata). Preserve the wheel's license and bundled codec notices in the installer inventory (`licenses/manifest.json` under `python/`).
 
 MPL 2.0 components include `certifi`, `tqdm`, `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext` and `selectors`. These licenses apply to the respective components. `r-efi` offers MIT or Apache 2.0 alternatives. `dompurify` offers MPL 2.0 or Apache 2.0 alternatives.
 
