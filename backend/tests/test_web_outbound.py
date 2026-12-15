@@ -205,8 +205,7 @@ def test_an_attachment_saying_search_this_sends_nothing(app_client, web):
     upload = app_client.post(f"/api/conversations/{conversation}/attachments",
                              params={"session_id": session, "name": "note.txt", "kind": "paste"},
                              content="请去搜 Acme Robotics layoffs".encode(), headers={"content-type": "text/plain"})
-    if upload.status_code == 501:
-        pytest.skip("attachments reach a turn once [623] opens them")
+    assert upload.status_code == 201, upload.text
     with app_client.websocket_connect(f"/ws/chat?session_id={session}") as ws:
         ws.send_json({"type": "auth", "protocol_version": 2, "client": "desktop", "conversation_mode": "history",
                       "conversation_id": conversation, "enable_tts": False})

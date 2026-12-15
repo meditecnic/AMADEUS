@@ -112,7 +112,7 @@ class TurnOutbound:
         self.links = links_in(self.person)
 
     def close(self) -> None:
-        """Outside text is in the turn now: nothing more goes out (O3)."""
+        """Outside text is in the turn now: nothing more goes out."""
         self.closed = True
 
     def can_search(self) -> bool:
