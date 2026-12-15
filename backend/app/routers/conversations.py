@@ -22,6 +22,7 @@ from app.services.conversation_erasure import (
     TruncateError,
     request_erasure,
     seal_reason,
+    settle_request,
     spawn_settle,
 )
 from app.services.conversation_slots import commit_lock, registry
@@ -148,7 +149,7 @@ async def _store_and_erase(slot, checking: str, record: dict, work, settled):
     def finish_later(request: dict) -> None:
         if phase.name != "stored":
             recorded(request)
-        spawn_settle(worldline, session_id, conversation_id, settled, request["request_id"])
+        spawn_settle(settle_request(worldline, session_id, conversation_id, request["request_id"], settled))
 
     progress = ErasureProgress(attempting, not_stored, recorded, erased)
     async with conversation_admission(worldline, session_id, conversation_id):
