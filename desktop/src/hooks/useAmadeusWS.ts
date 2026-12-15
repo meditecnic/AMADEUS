@@ -1249,13 +1249,19 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     return true;
   }, []);
 
-  const sendChat = useCallback((content: string, onAccepted?: () => void, onRejected?: () => void) => {
+  const sendChat = useCallback((
+    content: string, onAccepted?: () => void, onRejected?: () => void, options?: { voicePreviewId?: string | null },
+  ) => {
     const ws = wsRef.current;
     if (!canSendChat(content) || !ws) return false;
 
     const text = content.trim();
     const conversationId = activeConversationIdRef.current;
-    ws.send(JSON.stringify({ type: 'chat.send', content: text, ...(conversationId ? { conversation_id: conversationId } : {}) }));
+    ws.send(JSON.stringify({
+      type: 'chat.send', content: text,
+      ...(conversationId ? { conversation_id: conversationId } : {}),
+      ...(options?.voicePreviewId ? { voice_preview_id: options.voicePreviewId } : {}),
+    }));
     const id = createRequestId('user');
     pendingSendRef.current = { id, content: text, onAccepted, onRejected };
     setMessages((prev) => [...prev, { id, role: 'user', content: text }]);

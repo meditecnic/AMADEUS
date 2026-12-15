@@ -1,40 +1,52 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Tip } from '../Tip';
 import { useReducedMotion } from '../../design-system/useReducedMotion';
-import { openEar, type Ear, type Transcriber } from './voice';
+import { joinSpoken, openEar, voiceUsable, type Ear, type Hearing, type Transcriber, type VoiceInputSettings } from './voice';
 import { createVoiceField, type VoiceField } from './voiceField';
 import './voice.css';
 
 type Phase = 'idle' | 'listening' | 'settling' | 'dropping';
 
+export interface VoiceScope {
+  sessionId: string;
+  worldline: 'steins_gate' | 'beta';
+  /** The line, heard to its end, and the preview id that sending it should carry. */
+  onText: (text: string, previewId: string | null) => void;
+  /** Runs just before listening starts (a reply still running is stopped first). */
+  beforeListen?: () => void;
+}
+
 /**
- * Speaking a line (design session 12-09, prototype only — see voice.ts). The mic key starts listening: the field gives
- * way to the mound of sound (voiceField.ts), a clock starts in its corner, and each word she hears is carried out of
- * the mound onto the line. The key again, or Enter, ends it: the mound drains into the floor, a light runs along it to
- * the send key, and the words stay in the field, ready to send. Esc drops them. Without a transcriber the key is the
- * engraved, inert hole it always was.
+ * Speaking a line (design session 12-09). The mic key starts listening: the field gives way to the mound of sound
+ * (voiceField.ts), a clock starts in its corner, and each utterance the backend recognises is carried out of the mound
+ * onto the line. The key again, or Enter, ends it: the mound drains into the floor, a light runs along it to the send
+ * key, and the words stay in the field, ready to change and send. Esc drops them. When recognition is not set up yet,
+ * the key opens the voice setup instead (VoiceSetup below).
  */
-export function useVoiceCapture(transcriber: Transcriber | null, worldline: 'steins_gate' | 'beta', onText: (text: string) => void) {
+export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceScope | null) {
+  const worldline = scope?.worldline ?? 'steins_gate';
   const [phase, setPhase] = useState<Phase>('idle');
   const [words, setWords] = useState<string[]>([]);
   const [seconds, setSeconds] = useState(0);
   const [handed, setHanded] = useState(false);
+  const [setup, setSetup] = useState<VoiceInputSettings | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const ear = useRef<Ear | null>(null);
-  const stopHearing = useRef<(() => void) | null>(null);
+  const hearing = useRef<Hearing | null>(null);
   const field = useRef<VoiceField | null>(null);
   const wordsRef = useRef<string[]>([]);
   wordsRef.current = words;
+  const previewRef = useRef<string | null>(null);
   const phaseRef = useRef<Phase>('idle');
   phaseRef.current = phase;
   const reduced = useReducedMotion();
-  const onTextRef = useRef(onText);
-  onTextRef.current = onText;
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
 
   const release = () => {
-    stopHearing.current?.(); stopHearing.current = null;
     ear.current?.close(); ear.current = null;
   };
-  useEffect(() => () => { release(); field.current?.stop(); }, []);
+  useEffect(() => () => { hearing.current?.cancel(); release(); field.current?.stop(); }, []);
 
   useEffect(() => {
     if (phase !== 'listening') return undefined;
@@ -62,31 +74,98 @@ export function useVoiceCapture(transcriber: Transcriber | null, worldline: 'ste
     else el.classList.add('is-landed');
   };
 
-  const start = async () => {
-    if (!transcriber || phaseRef.current !== 'idle') return;
-    setWords([]);
-    ear.current = await openEar();
-    setPhase('listening');
-    stopHearing.current = transcriber.start((piece) => setWords((was) => [...was, piece]));
-  };
-  const finish = (keep: boolean) => {
-    if (phaseRef.current !== 'listening') return;
-    release();
-    const text = wordsRef.current.join('');
-    const close = () => {
-      field.current = null;
-      setPhase('idle');
-      setWords([]);
-      if (keep && text) { onTextRef.current(text); setHanded(true); }
-    };
-    setPhase(keep ? 'settling' : 'dropping');
-    const live = field.current;
-    if (!live) { close(); return; }
-    if (keep) live.settle(close);
-    else live.scatter(close);
+  const openSetup = async (message: string | null) => {
+    const settings = transcriber ? await transcriber.settings() : null;
+    if (settings) { setSetup(settings); setNotice(message); } else setNotice(message ?? '语音输入现在连不上本地服务。');
   };
 
-  return { phase, words, seconds, handed, attach, land, start, finish, available: Boolean(transcriber) };
+  const drop = (message: string | null, code: string | null) => {
+    hearing.current = null;
+    release();
+    field.current?.stop(); field.current = null;
+    setPhase('idle');
+    setWords([]);
+    if (code === 'stt_unavailable') void openSetup(message);
+    else setNotice(message);
+  };
+
+  const start = async () => {
+    const at = scopeRef.current;
+    if (!transcriber || !at || phaseRef.current !== 'idle') return;
+    setNotice(null);
+    const settings = await transcriber.settings();
+    if (settings && !voiceUsable(settings)) { setSetup(settings); return; }
+    setSetup(null);
+    at.beforeListen?.();
+    setWords([]);
+    previewRef.current = null;
+    ear.current = await openEar();
+    setPhase('listening');
+    hearing.current = transcriber.listen({ sessionId: at.sessionId, worldline: at.worldline }, ear.current, {
+      text: (piece) => {
+        setWords((was) => [...was, piece.text]);
+        if (piece.previewId) previewRef.current = piece.previewId;
+      },
+      error: ({ code, message }) => drop(message, code),
+    });
+  };
+
+  const finish = (keep: boolean) => {
+    if (phaseRef.current !== 'listening') return;
+    const heard = hearing.current;
+    hearing.current = null;
+    release();
+    if (!keep) heard?.cancel();
+    setPhase(keep ? 'settling' : 'dropping');
+    const live = field.current;
+    const drained = new Promise<void>((done) => {
+      if (!live) done();
+      else if (keep) live.settle(done);
+      else live.scatter(done);
+    });
+    const recognised = keep && heard
+      ? heard.finish().then(() => null, (failure: { code: string | null; message: string }) => failure)
+      : Promise.resolve(null);
+    void Promise.all([recognised, drained]).then(([failure]) => {
+      field.current = null;
+      const text = wordsRef.current.reduce(joinSpoken, '');
+      setPhase('idle');
+      setWords([]);
+      if (keep && text) { scopeRef.current?.onText(text, previewRef.current); setHanded(true); }
+      if (failure?.code === 'stt_unavailable') void openSetup(failure.message);
+      else if (failure) setNotice(failure.message);
+    });
+  };
+
+  const download = async () => {
+    if (!transcriber) return;
+    const next = await transcriber.download();
+    if (next) setSetup(next);
+  };
+  const setFallback = async (enabled: boolean) => {
+    if (!transcriber) return;
+    const next = await transcriber.setFallback(enabled);
+    if (next) setSetup(next);
+  };
+
+  // While the model downloads, the setup reads its progress back from GET /api/voice/input.
+  const downloading = setup?.local_model.state === 'downloading';
+  useEffect(() => {
+    if (!downloading || !transcriber) return undefined;
+    let live = true;
+    const timer = window.setInterval(() => {
+      void transcriber.settings().then((next) => { if (live && next) setSetup(next); });
+    }, 700);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [downloading, transcriber]);
+
+  return {
+    phase, words, seconds, handed, attach, land, start, finish,
+    setup, notice, download, setFallback,
+    closeSetup: () => { setSetup(null); setNotice(null); },
+    dismissNotice: () => setNotice(null),
+    available: Boolean(transcriber && scope),
+  };
 }
 
 export type VoiceCaptureState = ReturnType<typeof useVoiceCapture>;
@@ -116,7 +195,7 @@ export function useStageGrowth(form: RefObject<HTMLElement | null>, phase: Phase
 export function VoiceKey({ voice }: { voice: VoiceCaptureState }) {
   if (!voice.available) {
     return (
-      <Tip label="语音输入 · 阶段 2 开放" side="top">
+      <Tip label="语音输入不可用" side="top">
         <button type="button" className="ws2-bar-key ws2-voice" aria-label="语音输入" aria-disabled="true" data-bar-item="">
           <MicGlyph />
         </button>
@@ -225,4 +304,69 @@ function Heard({ word, land }: { word: string; land: (el: HTMLElement) => void }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return <span ref={ref} className="w">{word}</span>;
+}
+
+const MB = 1024 * 1024;
+
+/**
+ * What voice input needs before it can hear: the local model (downloaded from GitHub or a mirror, each file checked
+ * against its SHA-256) or, if the user turns it on, DeepSeek's recognition, which sends the recording to DeepSeek.
+ */
+export function VoiceSetup({ voice }: { voice: VoiceCaptureState }) {
+  const { setup, notice } = voice;
+  if (!setup) {
+    if (!notice) return null;
+    return (
+      <p className="ws2-voice-note" role="alert">
+        <span>{notice}</span>
+        <button type="button" onClick={voice.dismissNotice}>知道了</button>
+      </p>
+    );
+  }
+  const model = setup.local_model;
+  const fallback = setup.deepseek_asr_fallback;
+  const ready = model.state === 'ready' || (fallback.enabled && fallback.available);
+  const percent = model.size_bytes ? Math.min(100, Math.round((model.downloaded_bytes / model.size_bytes) * 100)) : 0;
+  return (
+    <section className="ws2-voice-setup" role="dialog" aria-label="语音识别设置">
+      <p className="ws2-voice-setup-lead">
+        {notice ?? (ready ? '语音识别可以用了，再按一下麦克风就能说。' : '语音识别还没准备好。')}
+      </p>
+      <div className="ws2-voice-setup-row">
+        <strong>本机识别模型</strong>
+        {model.state === 'ready' && <span>已就绪，录音不出本机。</span>}
+        {model.state === 'downloading' && (
+          <>
+            <span>正在下载 {percent}%</span>
+            <progress aria-label="模型下载进度" max={100} value={percent} />
+          </>
+        )}
+        {(model.state === 'absent' || model.state === 'failed') && (
+          <>
+            <span>录音不出本机，约 {Math.round(model.size_bytes / MB)} MB，下载时逐个文件核对校验值。</span>
+            <button type="button" onClick={() => void voice.download()}>
+              {model.state === 'failed' ? '重新下载' : '下载模型'}
+            </button>
+          </>
+        )}
+        {model.state === 'failed' && model.error && <span className="ws2-voice-setup-error" role="alert">{model.error}</span>}
+        {model.state !== 'ready' && model.manual_path && (
+          <span className="ws2-voice-setup-path">也可以手动放进这个文件夹：<code>{model.manual_path}</code></span>
+        )}
+      </div>
+      {fallback.visible && (
+        <label className="ws2-voice-setup-row">
+          <input
+            type="checkbox"
+            checked={fallback.enabled}
+            disabled={!fallback.available && !fallback.enabled}
+            onChange={(event) => void voice.setFallback(event.target.checked)}
+          />
+          <strong>本机模型用不了时改用 DeepSeek 转写</strong>
+          <span>打开后，录音会发给 DeepSeek 转成文字。</span>
+        </label>
+      )}
+      <button type="button" className="ws2-voice-setup-close" onClick={voice.closeSetup}>关闭</button>
+    </section>
+  );
 }

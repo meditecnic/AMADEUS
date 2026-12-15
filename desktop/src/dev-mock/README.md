@@ -55,6 +55,12 @@ which no build contains. Lines that ask for code, a table or a look-up (with
 联网 on), or that carry a file, get a sheet; casual lines do not. The proposed
 Stage 2 fields are in `src/workstation/stage2/types.ts`, not in the contract.
 
+Every scenario serves `/ws/voice` and `/api/voice/input` (`voice.ts`). Recognition starts unset: the mic opens its
+setup, the model "downloads" in two seconds, and the DeepSeek fallback can be switched on instead. Once set up, each
+second of sound is answered with the next piece of a scripted line (Chinese, English, then Japanese, per session), and
+the mic's second press hands over the rest. Each client has its own state, so one journey's download never reaches
+another.
+
 For the silent status fixture, open `http://localhost:1420/__mock/status`.
 Its controls render the same `PresenceIndicator`, stage matrix classes and
 `ThinkingMark` used by Workstation, including speaking, voicing, connecting,

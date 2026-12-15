@@ -74,6 +74,8 @@ import {
 } from '../workstation/MessageMenu';
 import { hearKeystroke } from '../workstation/voiceEnvelope';
 import { Composer, type ComposerPreview } from '../workstation/composer/Composer';
+import type { VoiceScope } from '../workstation/composer/VoiceCapture';
+import { joinSpoken } from '../workstation/composer/voice';
 import { keepPreviews } from '../workstation/composer/sentPreviews';
 import { attachmentsLine } from '../workstation/composer/tray';
 import { useComposerTray } from '../workstation/composer/tray';
@@ -1781,6 +1783,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const relocatingRef = useRef(relocating);
   relocatingRef.current = relocating;
 
+  const voicePreviewRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!inputText.trim()) voicePreviewRef.current = null;
+  }, [inputText]);
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const attached = stage2.enabled ? tray.items : [];
@@ -1825,7 +1832,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
     // With the lookup pool (dev-mock) the backend picks the way through it, or says why there is none; else today's one service.
     const canLook = stage2.pool ? true : webSearchConfigured;
     if (stage2.enabled && !(await stage2.compose({ attachments: going, web: canLook && abilities.web !== 'unsupported' }))) return;
-    if (!sendChat(textToSend)) return;
+    const voicePreviewId = voicePreviewRef.current;
+    if (!(voicePreviewId ? sendChat(textToSend, undefined, undefined, { voicePreviewId }) : sendChat(textToSend))) return;
+    voicePreviewRef.current = null;
     if (stage2.enabled) {
       // The line shows what went with it at once, before the dev-mock has the turn to say so.
       sentNowRef.current = going.length ? { content: textToSend, extras: { attachments: going, web: false, sheets: [] } } : null;
@@ -2807,11 +2816,19 @@ export const Workstation: React.FC<WorkstationProps> = ({
       composerRef.current?.focus({ preventScroll: true });
     },
     dropOff: isSettingsOpen || isMemoryOpen,
-    onVoiceText: (text) => {
-      setInputText((current) => (current.trim() ? `${current.replace(/\s+$/, '')}${text}` : text));
+  } : null;
+  // A spoken line goes after whatever is already written, and leaves the tray alone. Its preview id rides with the next
+  // send, so her mood follows what was said only once the (possibly changed) line is really sent.
+  const voiceScope: VoiceScope = {
+    sessionId,
+    worldline,
+    onText: (text, previewId) => {
+      setInputText((current) => joinSpoken(current, text));
+      if (previewId) voicePreviewRef.current = previewId;
       composerRef.current?.focus({ preventScroll: true });
     },
-  } : null;
+    beforeListen: () => { if (stopMode) handleCancelTurn(); },
+  };
   replyRunningRef.current = replyRunning;
   queuedTurnsLengthRef.current = queuedTurns.length;
   const handleCancelTurnRef = useRef(handleCancelTurn);
@@ -3382,6 +3399,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           worldline={worldline}
           onSubmit={handleSend}
           preview={composerPreview}
+          voiceScope={voiceScope}
           field={(
             <TextFieldMenu fieldRef={composerRef}>
             <textarea

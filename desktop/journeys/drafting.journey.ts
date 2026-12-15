@@ -273,19 +273,38 @@ test.describe('drafting', () => {
     await expect(slip.getByRole('button', { name: '收起图纸 01' })).toHaveAttribute('aria-expanded', 'true');
   });
 
-  test('the prototype mic hears a line out of the heap of sound and leaves it in the field, ready to send', async ({ page, app }) => {
+  test('voice: the mic sets recognition up once, then a spoken line lands in the field, is changed by one character and sent', async ({ page, app }) => {
     await app.enter('drafting');
     await app.session('图纸样张').click();
     const mic = page.getByRole('button', { name: '语音输入' });
-    await expect(mic).toHaveAttribute('aria-pressed', 'false');
+
+    // Nothing is set up yet: the mic opens the setup instead of listening, and the model downloads with its progress.
+    await mic.click();
+    const setup = page.getByRole('dialog', { name: '语音识别设置' });
+    await expect(setup.getByText('语音识别还没准备好。')).toBeVisible();
+    await expect(setup.getByText('打开后，录音会发给 DeepSeek 转成文字。')).toBeVisible();
+    await setup.getByRole('button', { name: '下载模型' }).click();
+    await expect(setup.getByText('语音识别可以用了，再按一下麦克风就能说。')).toBeVisible();
+    await setup.getByRole('button', { name: '关闭' }).click();
+
     await mic.click();
     await expect(mic).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('status').filter({ hasText: '正在听' })).toHaveCount(1);
-    // The dev-mock's stand-in transcriber hands the line over piece by piece.
-    await expect(page.getByText('时间晶体', { exact: true })).toBeVisible({ timeout: 8000 });
+    // The dev-mock answers each second of sound with the next piece of its line, as the backend answers each pause.
+    await expect(page.getByText('帮我查一下', { exact: true })).toBeVisible();
     await mic.click();
     await expect(mic).toHaveAttribute('aria-pressed', 'false');
-    await expect(app.composer()).toHaveValue(/^帮我查一下/);
-    await expect(app.composer()).toBeFocused();
+    const field = app.composer();
+    await expect(field).toHaveValue('帮我查一下最近关于时间晶体的报道');
+    await expect(field).toBeFocused();
+    await expect(app.line('帮我查一下最近关于时间晶体的报道')).toHaveCount(0);
+
+    await field.press('End');
+    await field.press('Backspace');
+    await field.pressSequentially('导');
+    await expect(field).toHaveValue('帮我查一下最近关于时间晶体的报导');
+    await field.press('Enter');
+    await expect(app.line('帮我查一下最近关于时间晶体的报导')).toBeVisible();
+    await expect(field).toHaveValue('');
   });
 });

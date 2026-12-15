@@ -75,3 +75,25 @@
   .ws2 .ws2-c2 .ws2-voice.is-on .hole, .ws2 .ws2-voice-hint, .ws2 .ws2-voice-stage.is-listening .ws2-voice-clock i,
   .ws2 .ws2-c2 .ws2-voice .dot, .ws2 .ws2-c2.is-handed .ws2-send-box > * { animation: none; }
 }
+
+/* what voice input needs before it can hear (VoiceSetup): over the field, at its right end */
+.ws2 .ws2-voice-setup, .ws2 .ws2-voice-note {
+  position: absolute; right: 12px; bottom: calc(100% + 8px); z-index: 5; box-sizing: border-box; margin: 0;
+  width: min(380px, calc(100% - 24px)); padding: 12px 14px; display: grid; gap: 10px;
+  background: var(--ws-paper, #10161c); color: var(--ws-ink); border: 1px solid var(--ws-rule, rgba(143, 220, 255, .35));
+  font-size: 12.5px; line-height: 1.5;
+}
+.ws2 .ws2-voice-note { display: flex; align-items: baseline; gap: 10px; }
+.ws2 .ws2-voice-note span { flex: 1; }
+.ws2 .ws2-voice-setup-lead { margin: 0; }
+.ws2 .ws2-voice-setup-row { display: grid; gap: 4px; }
+.ws2 label.ws2-voice-setup-row { grid-template-columns: auto 1fr; column-gap: 8px; align-items: baseline; }
+.ws2 label.ws2-voice-setup-row > span { grid-column: 2; color: var(--ws-ink-2); }
+.ws2 .ws2-voice-setup-row progress { width: 100%; height: 4px; }
+.ws2 .ws2-voice-setup-error { color: #ff8f7a; }
+.ws2 .ws2-voice-setup-path code { font-family: var(--ws-mono); overflow-wrap: anywhere; }
+.ws2 .ws2-voice-setup button, .ws2 .ws2-voice-note button {
+  justify-self: start; padding: 3px 10px; font: inherit; color: inherit; background: transparent;
+  border: 1px solid currentColor; cursor: pointer;
+}
+.ws2 .ws2-voice-setup .ws2-voice-setup-close { justify-self: end; }

@@ -32,6 +32,9 @@ export default defineConfig({
     video: { mode: process.env.JOURNEY_VIDEO === 'retain-on-failure' ? 'retain-on-failure' : 'on', size: { width: 1440, height: 900 } },
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
+    // The voice journey speaks into Chromium's fake microphone (a steady tone), so the mic has sound to send.
+    permissions: ['microphone'],
+    launchOptions: { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] },
   },
   webServer: {
     command: `npx vite --port ${port} --strictPort`,

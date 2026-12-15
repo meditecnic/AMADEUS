@@ -176,7 +176,9 @@ export interface UseAmadeusWSReturn {
   emotion: 'neutral' | 'tsundere' | 'embarrassed' | 'intellectual' | 'happy' | 'surprised' | 'annoyed' | 'disappointed' | 'sad';
   conversationTurns: Readonly<Record<string, ConversationTurnState>>;
   withdrawTurn: (taskId: string) => boolean;
-  sendChat: (content: string, onAccepted?: () => void, onRejected?: () => void) => boolean;
+  sendChat: (
+    content: string, onAccepted?: () => void, onRejected?: () => void, options?: { voicePreviewId?: string | null },
+  ) => boolean;
   /** Same gate sendChat uses, without side effects. Optional so existing test doubles keep compiling. */
   canSendChat?: (content: string) => boolean;
   stopVoice: () => void;

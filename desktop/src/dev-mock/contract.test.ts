@@ -831,6 +831,7 @@ describe('chat.send settlement in dev-mock', () => {
     socket.receive({ type: 'auth', worldline: 'steins_gate' });
     for (const fields of [
       { content: 'first line' }, { content: 'second line' }, { content: '', attachment_ids: ['att-1'] },
+      { content: 'a spoken line, edited', voice_preview_id: 'mock-voice-1' },
       { content: 'elsewhere', conversation_id: 'mock-conv-elsewhere' }, { content: 'fails [MOCK_SEND_FAIL]' },
     ]) {
       frames = [];
@@ -847,6 +848,95 @@ describe('chat.send settlement in dev-mock', () => {
     expect(errors(frames).some(frame => rejections.has(String(frame.code)))).toBe(false);
     socket.close();
     mock.dispose();
+  });
+});
+
+describe('dev-mock /ws/voice and /api/voice/input', () => {
+  const VOICE_S2C = Object.keys(CONTRACT.websockets['/ws/voice'].server_to_client);
+
+  it('only transcribes, answers every frame the contract lists, and lets the line be sent with chat.send', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const seen = new Set<string>();
+    let frames: Frame[] = [];
+    let closed = 0;
+    const open = () => mock.listenVoice(new URL('/ws/voice?session_id=voice-contract&worldline=beta', BASE_URL), (raw) => {
+      const frame = validateWsFrameJson(CONTRACT, '/ws/voice', 'server_to_client', JSON.stringify(raw)) as Frame;
+      seen.add(String(frame.type));
+      frames.push(frame);
+    }, () => { closed += 1; });
+    const send = (socket: ReturnType<typeof open>, frame: Frame) => {
+      validateWsFrame(CONTRACT, '/ws/voice', 'client_to_server', frame);
+      socket.receive(frame);
+    };
+    const second = 16000 * 2;
+
+    const early = open();
+    send(early, { type: 'voice.commit' });
+    expect(frames).toEqual([expect.objectContaining({ type: 'voice.error', code: 'unauthorized' })]);
+    expect(closed).toBe(1);
+
+    frames = [];
+    const voice = open();
+    send(voice, { type: 'auth' });
+    send(voice, { type: 'ping' });
+    // A rate the contract does not list is answered with invalid_audio_format.
+    voice.receive({ type: 'voice.start', sample_rate: 11025, channels: 1 });
+    send(voice, { type: 'voice.start', sample_rate: 16000, channels: 1 });
+    voice.audio(second / 10);
+    send(voice, { type: 'voice.commit' });
+    voice.audio(second / 2);
+    send(voice, { type: 'voice.cancel' });
+    voice.audio(second);
+    expect(frames.map((frame) => frame.type)).toEqual([
+      'voice.ready', 'pong', 'voice.error', 'voice.discarded', 'voice.cancelled', 'voice.error',
+    ]);
+    expect(frames[0]).toMatchObject({ worldline: 'beta' });
+    expect(frames.at(-1)).toMatchObject({ code: 'stt_unavailable' });
+
+    frames = [];
+    expect(mock.rest(new URL('/api/voice/input', BASE_URL), 'PATCH', { deepseek_asr_fallback: true }).status).toBe(200);
+    voice.audio(second);
+    send(voice, { type: 'voice.commit' });
+    expect(frames.map((frame) => frame.type)).toEqual(['stt.status', 'stt.final']);
+    const final = frames[1];
+    expect(final.content).toBeTruthy();
+    expect(final.preview_id).toEqual(expect.any(String));
+
+    for (const type of VOICE_S2C) expect(seen, type).toContain(type);
+
+    const chat: Frame[] = [];
+    const socket = mock.connect(new URL('/ws/chat?session_id=voice-contract', BASE_URL), (frame) => chat.push(frame));
+    socket.receive({ type: 'auth', worldline: 'beta' });
+    socket.receive({ type: 'chat.send', content: `${final.content}！`, voice_preview_id: final.preview_id });
+    expect(chat.map((frame) => frame.type)).toContain('turn.accepted');
+    socket.close();
+    mock.dispose();
+    vi.useRealTimers();
+  });
+
+  it('downloads the model with progress, then refuses a second download as the backend does', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const call = (method: string, pathname: string, body: Frame = {}) => {
+      if (method === 'PATCH') validateHttpRequest(CONTRACT, method, pathname, body);
+      const wire = wireSerialize(mock.rest(new URL(pathname, BASE_URL), method, body));
+      validateHttpResponse(CONTRACT, method, pathname, wire.status, wire.body, { contentType: wire.contentType, headers: wire.headers });
+      return wire as { status: number; body: { local_model: { state: string; downloaded_bytes: number; size_bytes: number; manual_path: string | null } } };
+    };
+    expect(call('GET', '/api/voice/input').body.local_model).toMatchObject({ state: 'absent', downloaded_bytes: 0 });
+    expect(call('GET', '/api/voice/input').body.local_model.manual_path).toEqual(expect.any(String));
+    expect(call('POST', '/api/voice/input/model/download').status).toBe(202);
+    vi.advanceTimersByTime(1000);
+    const half = call('GET', '/api/voice/input').body.local_model;
+    expect(half.state).toBe('downloading');
+    expect(half.downloaded_bytes).toBeGreaterThan(0);
+    expect(half.downloaded_bytes).toBeLessThan(half.size_bytes);
+    vi.advanceTimersByTime(1500);
+    expect(call('GET', '/api/voice/input').body.local_model).toMatchObject({ state: 'ready' });
+    expect(call('POST', '/api/voice/input/model/download').status).toBe(409);
+    mock.dispose();
+    vi.useRealTimers();
   });
 });
 
@@ -1205,6 +1295,31 @@ describe('real Vite devMockPlugin wire entry contract validation', () => {
       const [serverCloseCode] = await closePromise;
       validateWsCloseCode(CONTRACT, '/ws/chat', serverCloseCode);
       expect(serverCloseCode).toBe(1012);
+
+      // 2b. /ws/voice over the real plugin: binary audio in, one stt.final with a preview id out.
+      const fallbackOn = await rawHttpCall(origin, 'PATCH', '/api/voice/input', {
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deepseek_asr_fallback: true }),
+      });
+      expect(fallbackOn.status).toBe(200);
+      const voiceWs = new WebSocket(`${wsOrigin}/ws/voice?session_id=vite-wire-voice`, ['amadeus.local.v1', `amadeus.token.${MOCK_LOCAL_TOKEN}`]);
+      await once(voiceWs, 'open');
+      const voiceFrames: Frame[] = [];
+      const pong = new Promise<void>((resolve) => {
+        voiceWs.on('message', (raw: Buffer) => {
+          const frame = validateWsFrameJson(CONTRACT, '/ws/voice', 'server_to_client', raw.toString('utf8')) as Frame;
+          voiceFrames.push(frame);
+          if (frame.type === 'pong') resolve();
+        });
+      });
+      voiceWs.send(JSON.stringify({ type: 'auth' }));
+      voiceWs.send(JSON.stringify({ type: 'voice.start', sample_rate: 16000, channels: 1 }));
+      voiceWs.send(Buffer.alloc(16000));
+      voiceWs.send(JSON.stringify({ type: 'voice.commit' }));
+      voiceWs.send(JSON.stringify({ type: 'ping' }));
+      await pong;
+      expect(voiceFrames.map((frame) => frame.type)).toEqual(['voice.ready', 'stt.status', 'stt.final', 'pong']);
+      voiceWs.close();
 
       // 3. Representative real HTTP responses directly from Vite middleware (real status, headers, raw bytes).
       const unauthHttp = await rawHttpCall(origin, 'GET', '/api/providers');

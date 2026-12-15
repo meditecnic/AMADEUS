@@ -3,13 +3,14 @@ import { createAssetPackStore, handleAssetPack, type AssetPackRequestMeta } from
 import { handleAttachments, type MockAttachment } from './attachments';
 import { createDataStore, dataUnavailable, handleData, type Reply } from './data';
 import {
-  capabilityManifest, firstOpen, fixedTime, isOpen, model, promote, searchSettings, voiceInputSettings,
+  capabilityManifest, firstOpen, fixedTime, isOpen, model, promote, searchSettings,
   type OpenSearchId, type SearchPoolId,
 } from './fixtures';
 import { createMemoryStore, handleMemory } from './memory';
 import { createProviderStore, handleProviders, modelsFor } from './providers';
 import { scenarios, selectScenario, type Scenario } from './scenarios';
 import { createStage2Store, type Script } from './stage2';
+import { createVoiceInput } from './voice';
 import { draftingGemini, draftingSeed } from './drafting-fixture';
 
 export type Frame = Record<string, unknown>;
@@ -78,7 +79,6 @@ function replayWavFor(durationSec?: number): string {
 }
 
 export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) {
-  const voiceInput = voiceInputSettings();
   const clients = new Map<string, {
     memory: ReturnType<typeof createMemoryStore>;
     conversations: Map<string, Conversation[]>;
@@ -94,6 +94,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     attachments: Map<string, MockAttachment[]>;
     nextMessageId: number;
     stage2: ReturnType<typeof createStage2Store>;
+    voice: ReturnType<typeof createVoiceInput>;
   }>();
   let counter = 0;
 
@@ -124,6 +125,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         attachments: new Map(),
         nextMessageId: 100,
         stage2: createStage2Store(scenarios[name].stage2 ? draftingSeed : {}),
+        voice: createVoiceInput(),
       };
       clients.set(key, current);
     }
@@ -272,13 +274,17 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     if (path === '/api/capabilities/opt-in' && method === 'PATCH') {
       return ok(capabilityManifest(String(body.provider_id ?? ''), String(body.model ?? ''), state(name, client).search));
     }
+    const voice = state(name, client).voice;
     if (path === '/api/voice/input') {
-      if (method === 'PATCH' && typeof body.deepseek_asr_fallback === 'boolean') voiceInput.deepseek_asr_fallback.enabled = body.deepseek_asr_fallback;
-      return method === 'GET' || method === 'PATCH' ? ok(structuredClone(voiceInput)) : fail(405, 'method_not_allowed');
+      if (method === 'GET') return ok(voice.read());
+      if (method !== 'PATCH') return fail(405, 'method_not_allowed');
+      const enabled = body.deepseek_asr_fallback;
+      if (enabled === undefined || enabled === null) return ok(voice.read());
+      return typeof enabled === 'boolean' ? ok(voice.setFallback(enabled)) : fail(422, 'invalid_voice_input_settings');
     }
     if (path === '/api/voice/input/model/download' && method === 'POST') {
-      voiceInput.local_model.state = 'downloading';
-      return ok(structuredClone(voiceInput), 202);
+      const started = voice.download();
+      return started.status === 409 ? fail(409, 'voice_model_ready') : ok(started.body, 202);
     }
     if (path === '/api/worldlines/summary') {
       if (method !== 'GET') return fail(405, 'method_not_allowed');
@@ -867,8 +873,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           remove(turn);
           emit({ type: 'turn.cancelled', ...scope(turn), generation, reason: 'withdrawn' });
         }
-      } else if (frame.type === 'chat.send' && ((Array.isArray(frame.attachment_ids) && frame.attachment_ids.length > 0) || frame.voice_preview_id)) {
-        emit({ type: 'error', code: 'send_not_open', recoverable: true, message: '附件和语音确认发送还没开放。' });
+      } else if (frame.type === 'chat.send' && Array.isArray(frame.attachment_ids) && frame.attachment_ids.length > 0) {
+        emit({ type: 'error', code: 'send_not_open', recoverable: true, message: '附件发送还没开放。' });
       } else if (frame.type === 'chat.send' && typeof frame.content === 'string' && frame.content.trim()) {
         const trimmed = frame.content.trim();
         if (typeof frame.conversation_id === 'string' ? frame.conversation_id !== conversationId : !confirmed) {
@@ -918,5 +924,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     return state(name, client).stage2.handle(url, method, body, Boolean(scenarios[name].stage2));
   }
 
-  return { rest, stage2, connect, dispose() { clients.clear(); } };
+  /** /ws/voice: the client's own recogniser, so one journey's download or fallback never reaches another's. */
+  function listenVoice(url: URL, send: (frame: Frame) => void, close: () => void, client = 'default', cookies = '') {
+    return state(selectScenario(url, cookies), client).voice.listen(url, send, close);
+  }
+
+  return { rest, stage2, connect, listenVoice, dispose() { clients.clear(); } };
 }
