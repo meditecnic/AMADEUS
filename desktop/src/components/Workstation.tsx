@@ -80,10 +80,16 @@ import {
   fetchCapabilities,
   resolveUploadMime,
   uploadAttachment,
-  type CapabilityManifest,
 } from '../workstation/composer/attachmentApi';
 import { attachmentsLine, useComposerTray, type TrayItem } from '../workstation/composer/tray';
 import { useStage2 } from '../workstation/stage2/source';
+import {
+  capabilityHint,
+  refreshCapabilities,
+  useCapabilities,
+  type CapabilityManifest,
+} from '../workstation/capabilities';
+import { CapabilityMarks } from '../workstation/CapabilityHints';
 import type { ModelAbilities, SentAttachment, TurnExtras } from '../workstation/stage2/types';
 import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
@@ -820,7 +826,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   }, [loadConversations]);
 
   const providersRequestEpochRef = useRef(0);
-  const loadProviders = useCallback(async (refreshCapabilities = false) => {
+  const loadProviders = useCallback(async (refreshCatalog = false) => {
     const requestEpoch = ++providersRequestEpochRef.current;
     try {
       const response = await apiFetch('/api/providers');
@@ -829,7 +835,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       if (providersRequestEpochRef.current !== requestEpoch) return rows;
       adoptShelves(rows);
       setProviders(rows);
-      if (refreshCapabilities) {
+      if (refreshCatalog) {
         setAvailableModelsState(current => {
           const catalog = rows.find(row => row.id === current.providerId)?.catalog;
           if (!catalog) return current;
@@ -1602,45 +1608,23 @@ export const Workstation: React.FC<WorkstationProps> = ({
     activeConversationId,
     visibleMessages.map((msg) => `${msg.turnId ?? ''}${msg.streaming ? '~' : ''}`).join(','),
   );
-  const [capabilityCache, setCapabilityCache] = useState<Record<string, CapabilityManifest>>({});
-  const [capabilityEpoch, setCapabilityEpoch] = useState(0);
-  const capabilityRequestedRef = useRef<Set<string>>(new Set());
-  const refreshCapabilityCache = useCallback(() => {
-    capabilityRequestedRef.current.clear();
-    setCapabilityEpoch((n) => n + 1);
-  }, []);
-  useEffect(() => {
-    if (locked || !activeProviderId || !activeModelId) return undefined;
-    const key = `${activeProviderId}\u0000${activeModelId}`;
-    if (capabilityRequestedRef.current.has(key)) return undefined;
-    const controller = new AbortController();
-    capabilityRequestedRef.current.add(key);
-    void fetchCapabilities(activeProviderId, activeModelId, controller.signal).then((manifest) => {
-      if (controller.signal.aborted) {
-        capabilityRequestedRef.current.delete(key);
-        return;
-      }
-      if (manifest) setCapabilityCache((current) => ({ ...current, [key]: manifest }));
-    });
-    return () => controller.abort();
-  }, [locked, activeProviderId, activeModelId, capabilityEpoch]);
+  const [altCapabilityCache, setAltCapabilityCache] = useState<Record<string, CapabilityManifest>>({});
+  const altCapabilityRequestedRef = useRef<Set<string>>(new Set());
 
   const capabilitiesOf = useCallback((modelId: string): ModelAbilities => {
-    const manifest = capabilityCache[`${activeProviderId}\u0000${modelId}`];
     const stage2Ability = stage2.enabled ? stage2.abilitiesOf(modelId) : null;
-    if (manifest?.capabilities?.vision && manifest?.model_supports) {
-      const vision = manifest.capabilities.vision.state === 'ready' || manifest.model_supports.image_input === true;
-      const webState = manifest.capabilities.web_search?.state;
-      const web = stage2Ability?.web
-        ?? (webState === 'ready'
-          ? 'ready'
-          : webState === 'via'
-            ? 'via'
-            : 'unsupported');
-      return { vision, web, ...(stage2Ability?.via ? { via: stage2Ability.via } : {}) };
+    if (stage2Ability) return stage2Ability;
+    const manifest = altCapabilityCache[`${activeProviderId}\u0000${modelId}`];
+    if (manifest?.capabilities?.vision) {
+      const vision = capabilityHint('vision', manifest.capabilities.vision).usable;
+      const webHint = capabilityHint('web_search', manifest.capabilities.web_search);
+      const web = webHint.usable
+        ? (manifest.capabilities.web_search.state === 'via' ? 'via' : 'ready')
+        : 'unsupported';
+      return { vision, web };
     }
-    return stage2Ability ?? { vision: false, web: 'unsupported' };
-  }, [activeProviderId, capabilityCache, stage2]);
+    return { vision: false, web: 'unsupported' };
+  }, [activeProviderId, altCapabilityCache, stage2]);
 
   const uploadTrayItem = useCallback(async (item: TrayItem, convId: string, wl: string) => {
     if (item.kind === 'paste') {
@@ -1698,7 +1682,14 @@ export const Workstation: React.FC<WorkstationProps> = ({
     const now = sentNowRef.current;
     return now && msg.id === lastUserLineId && msg.content === now.content ? now.extras : undefined;
   };
-  const abilities = capabilitiesOf(activeModelId);
+  const capabilities = useCapabilities(locked ? null : activeProviderId, activeModelId);
+  const activeStage2 = stage2.enabled ? stage2.abilitiesOf(activeModelId) : null;
+  const abilities: ModelAbilities = activeStage2 ?? {
+    vision: capabilities.usable('vision'),
+    web: capabilities.usable('web_search')
+      ? (capabilities.manifest?.capabilities.web_search.state === 'via' ? 'via' : 'ready')
+      : 'unsupported',
+  };
   const sheetsOf = (msg: Message) => (msg.role === 'assistant' && !msg.streaming && msg.turnId
     ? stage2.turns[msg.turnId]?.sheets ?? [] : []);
   // What she looked up is a footnote under the reply (SourcesNote), not a sheet for the sheet window.
@@ -1707,27 +1698,27 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const trayItems = tray.items;
   const trayBlind = !abilities.vision && trayItems.some((item) => item.kind === 'image');
   useEffect(() => {
-    if (locked || !activeProviderId || !trayBlind) return undefined;
+    if (locked || !activeProviderId || !trayBlind || stage2.enabled) return undefined;
     const missing = availableModels
       .filter((row) => row.callable && row.id !== activeModelId)
       .slice(0, 8)
       .map((row) => row.id)
-      .filter((modelId) => !capabilityRequestedRef.current.has(`${activeProviderId}\u0000${modelId}`));
+      .filter((modelId) => !altCapabilityRequestedRef.current.has(`${activeProviderId}\u0000${modelId}`));
     if (!missing.length) return undefined;
     const controller = new AbortController();
     for (const modelId of missing) {
       const key = `${activeProviderId}\u0000${modelId}`;
-      capabilityRequestedRef.current.add(key);
+      altCapabilityRequestedRef.current.add(key);
       void fetchCapabilities(activeProviderId, modelId, controller.signal).then((manifest) => {
         if (controller.signal.aborted) {
-          capabilityRequestedRef.current.delete(key);
+          altCapabilityRequestedRef.current.delete(key);
           return;
         }
-        if (manifest) setCapabilityCache((current) => ({ ...current, [key]: manifest }));
+        if (manifest) setAltCapabilityCache((current) => ({ ...current, [key]: manifest }));
       });
     }
     return () => controller.abort();
-  }, [locked, activeProviderId, activeModelId, availableModels, trayBlind, capabilityEpoch]);
+  }, [locked, activeProviderId, activeModelId, availableModels, trayBlind, stage2.enabled]);
   const trayHeld = trayBlind || tray.reading || uploadingDraftAttachments;
   const { clear: clearTray } = tray;
   const skipNextTrayClearRef = useRef(false);
@@ -2720,7 +2711,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
       setCredentialChecked(true);
       try { localStorage.removeItem('amadeus_pc_api_key'); } catch {}
     }
-    if (providerConfigurationChanged || credentialChanged) refreshCapabilityCache();
     if (newSettings.webSearchApiKey.trim()) {
       const response = await apiFetch('/api/search/credential', {
         method: 'PUT',
@@ -2736,6 +2726,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         throw new Error('web_search_credential_save_failed');
       }
       applyWebSearchSettings(await response.json() as WebSearchSettingsSnapshot);
+      refreshCapabilities();
       setWebSearchActiveProvider(newSettings.webSearchProvider);
     } else if (newSettings.webSearchProvider !== webSearchActiveProvider) {
       setWebSearchActiveProvider(newSettings.webSearchProvider);
@@ -2785,6 +2776,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
     // 3. Send config_update WS frame to backend
     if (credentialChanged || providerConfigurationChanged) {
+      altCapabilityRequestedRef.current.clear();
+      refreshCapabilities(activeProviderId === 'deepseek' ? undefined : activeProviderId);
       await loadProviders();
       reconnect();
     } else {
@@ -2824,6 +2817,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
     const settings = await response.json() as WebSearchSettingsSnapshot;
     applyWebSearchSettings(settings);
+    refreshCapabilities();
   };
 
   const handleSaveWebSearchKey = async (provider: WebSearchProviderId, key: string) => {
@@ -2834,6 +2828,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     });
     if (!response.ok) throw new Error('web_search_credential_save_failed');
     applyWebSearchSettings(await response.json() as WebSearchSettingsSnapshot);
+    refreshCapabilities();
   };
 
   const handleClearWebSearchCredential = async (provider: WebSearchProviderId) => {
@@ -2847,6 +2842,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
     setWebSearchApiKey('');
     applyWebSearchSettings(await response.json() as WebSearchSettingsSnapshot);
+    refreshCapabilities();
   };
 
   const handleAudioInit = () => {
@@ -3570,6 +3566,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           worldline={worldline}
           onSubmit={handleSend}
           preview={composerPreview}
+          abilities={<CapabilityMarks capabilities={capabilities} onOpen={() => openMenu('connections')} />}
           field={(
             <TextFieldMenu fieldRef={composerRef}>
             <textarea
@@ -3786,6 +3783,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
           onReload: loadProviders,
           onConfigChanged: (providerId) => {
             bumpConfigVersion(providerId);
+            altCapabilityRequestedRef.current.clear();
+            refreshCapabilities(providerId === 'deepseek' ? undefined : providerId);
             if (providerId === activeProviderIdRef.current) {
               setPendingConfigReconnect((current) => ({ providerId, seq: (current?.seq ?? 0) + 1 }));
             }
@@ -3892,6 +3891,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
               }
               // Keep the current selection so the user sees「已停用/不可用」until
               // they explicitly pick another provider — never auto-jump to DeepSeek.
+              refreshCapabilities(providerId);
               await loadProviders();
               void loadProviderModels(providerId, true);
             }}

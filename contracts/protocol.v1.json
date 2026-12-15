@@ -607,6 +607,7 @@
         "reason": { "type": ["string", "null"] },
         "opt_in": {
           "type": "object",
+          "description": "required: a compatible endpoint or aggregator (a custom profile) offers this ability without a passed gate, so it stays off (reason opt_in_required) until the user turns it on with PATCH /api/capabilities/opt-in. The choice is kept per provider, endpoint address, model and ability; a new address asks again.",
           "required": ["required", "enabled"],
           "properties": {
             "required": { "type": "boolean" },
@@ -3699,7 +3700,6 @@
         "method": "PATCH",
         "path": "/api/capabilities/opt-in",
         "frontend_used": true,
-        "availability": "planned",
         "request_body": {
           "type": "object",
           "required": ["provider_id", "model", "capability", "enabled"],
@@ -3717,8 +3717,8 @@
             "schema": { "$ref": "#/definitions/capability_manifest" }
           }
         },
-        "error_statuses": [404, 409, 422, 501],
-        "error_codes": ["not_open"]
+        "error_statuses": [404, 409, 422],
+        "error_codes": ["provider_not_found", "opt_in_not_required"]
       },
       "POST /api/conversations/{conversation_id}/attachments": {
         "method": "POST",

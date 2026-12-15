@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.services.capabilities import capability_manifest
+from app.services.capabilities import OptInRefused, capability_manifest, set_opt_in
 from app.services.search import search_service
 from app.services.speech import speech_service
 
@@ -36,7 +36,10 @@ async def get_capabilities(provider_id: str = Query(..., min_length=1), model: s
 
 @router.patch("/api/capabilities/opt-in")
 async def patch_capability_opt_in(update: OptInUpdate):
-    raise _not_open()
+    try:
+        return await set_opt_in(update.provider_id, update.model, update.capability, update.enabled)
+    except OptInRefused as refused:
+        raise HTTPException(status_code=refused.status, detail={"code": refused.code}) from None
 
 
 def _voice_input() -> dict:

@@ -1,4 +1,10 @@
-"""What each stage 2 ability can do right now for one provider and model."""
+"""What each stage 2 ability can do right now for one provider and model.
+
+Every ability has its own judge (`_vision`, `_ocr`, …, gathered in `JUDGES`); the line that opens an ability fills in
+its judge and nothing else. A judge sees the provider, the model and what the catalog says the model supports, and
+answers with `entry()`. The manifest then applies the user's opt-in on top: on a compatible endpoint or aggregator
+(a custom profile) an ability that has not passed its gate stays off until the user turns it on.
+"""
 
 from __future__ import annotations
 
@@ -6,13 +12,15 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from app.db import get_provider_configuration
+from app.db import capability_opt_ins, get_provider_configuration, save_capability_opt_in
 from app.services import credentials
 from app.services.model_catalog import is_user_custom_provider, model_catalog
 from app.services.provider_runtime import deepseek_service
 from app.services.search import search_service
 
 ABILITIES = ("vision", "ocr", "web_search", "web_fetch", "voice_input", "sheets")
+OPT_IN_ABILITIES = ("vision", "ocr", "web_search", "web_fetch")
+# (provider_id, model, ability) runs that passed the zero-tolerance gate; filled in as gate runs are signed off.
 VERIFIED_GATES: frozenset[tuple[str, str, str]] = frozenset()
 
 
@@ -85,6 +93,11 @@ JUDGES: dict[str, Judge] = {
     "voice_input": _voice_input,
     "sheets": _sheets,
 }
+class OptInRefused(Exception):
+    def __init__(self, status: int, code: str):
+        super().__init__(code)
+        self.status = status
+        self.code = code
 
 
 async def _saved_base_url(provider_id: str) -> str | None:
@@ -94,13 +107,53 @@ async def _saved_base_url(provider_id: str) -> str | None:
     return str(configuration["base_url"]) if configuration else None
 
 
+async def _endpoint(provider_id: str, saved: str | None) -> str:
+    if saved is not None or not is_user_custom_provider(provider_id):
+        return saved or ""
+    from app.services.provider_runtime import provider_registry
+
+    try:
+        return str(provider_registry.snapshot(provider_id, allow_unavailable=True).adapter.base_url)
+    except KeyError:
+        return ""
+
+
+def _apply_opt_in(name: str, found: dict[str, Any], context: AbilityContext, chosen: dict[str, bool]) -> None:
+    if not (context.compatible and name in OPT_IN_ABILITIES and found["gate"] == "unverified"
+            and found["state"] in ("ready", "via")):
+        return
+    enabled = chosen.get(name, False)
+    found["opt_in"] = {"required": True, "enabled": enabled}
+    if not enabled:
+        found["state"], found["reason"] = "off", "opt_in_required"
+
+
 async def capability_manifest(provider_id: str, model: str) -> dict[str, Any]:
-    found = model_catalog.metadata_for(provider_id, model, await _saved_base_url(provider_id))
+    saved = await _saved_base_url(provider_id)
+    endpoint = await _endpoint(provider_id, saved)
+    found = model_catalog.metadata_for(provider_id, model, saved)
     supports = {
         "image_input": found.image_input if found else None,
         "pdf_input": found.pdf_input if found else None,
         "source": "models_dev" if found else "unknown",
     }
     context = AbilityContext(provider_id, model, supports, is_user_custom_provider(provider_id))
-    capabilities = {name: await JUDGES[name](context) for name in ABILITIES}
+    chosen = await capability_opt_ins(provider_id, endpoint, model) if context.compatible else {}
+    capabilities = {}
+    for name in ABILITIES:
+        capabilities[name] = await JUDGES[name](context)
+        _apply_opt_in(name, capabilities[name], context, chosen)
     return {"provider_id": provider_id, "model": model, "model_supports": supports, "capabilities": capabilities}
+
+
+async def set_opt_in(provider_id: str, model: str, capability: str, enabled: bool) -> dict[str, Any]:
+    from app.services.provider_runtime import provider_registry
+
+    if not any(definition.id == provider_id for definition in provider_registry.list_definitions()):
+        raise OptInRefused(404, "provider_not_found")
+    current = await capability_manifest(provider_id, model)
+    if not current["capabilities"][capability]["opt_in"]["required"]:
+        raise OptInRefused(409, "opt_in_not_required")
+    endpoint = await _endpoint(provider_id, await _saved_base_url(provider_id))
+    await save_capability_opt_in(provider_id, endpoint, model, capability, enabled)
+    return await capability_manifest(provider_id, model)

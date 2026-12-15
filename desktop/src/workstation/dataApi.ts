@@ -82,6 +82,14 @@ export const listBackups = () => json<Backup[]>('/api/data/backups');
 export const createBackup = () => json<{ id: string }>('/api/data/backups', send('POST'));
 export const restoreBackup = (id: string) => json<{ restart_required: boolean }>(`/api/data/backups/${encodeURIComponent(id)}/restore`, send('POST'));
 export const deleteBackup = (id: string) => json<unknown>(`/api/data/backups/${encodeURIComponent(id)}`, send('DELETE'));
+export type ClearedBackups = {
+  cleared: number;
+  /** Not removed on purpose: manual ones, and automatic ones a restore or an unfinished upgrade still needs. */
+  kept: { id: string; reason: 'pending_restore' | 'pending_upgrade' | 'rescue' | 'manual' | string }[];
+  /** Could not be removed (a file in it is held open). */
+  failed: { id: string; reason: 'in_use' | string }[];
+};
+export const clearAutomaticBackups = () => json<ClearedBackups>('/api/data/backups/clear-automatic', send('POST'));
 /** Call off a restore that is scheduled but has not started. */
 export const cancelRestore = () => json<{ cancelled: boolean }>('/api/data/restore', send('DELETE'));
 /** The result of the last restore has been read: it is not said again, at this start or the next. */

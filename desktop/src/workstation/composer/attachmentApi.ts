@@ -1,4 +1,5 @@
 import { apiFetch } from '../../apiBase';
+import type { CapabilityManifest } from '../capabilities';
 
 export interface AttachmentRecord {
   id: string;
@@ -10,32 +11,6 @@ export interface AttachmentRecord {
   chars?: number;
   thumbnail: boolean;
   available: boolean;
-}
-
-export interface CapabilityEntry {
-  state: 'ready' | 'via' | 'off' | 'unavailable';
-  gate: 'verified' | 'unverified' | 'not_applicable';
-  sends_to: string[];
-  reason: string | null;
-  opt_in: { required: boolean; enabled: boolean };
-}
-
-export interface CapabilityManifest {
-  provider_id: string;
-  model: string;
-  model_supports: {
-    image_input: boolean | null;
-    pdf_input: boolean | null;
-    source: 'models_dev' | 'unknown';
-  };
-  capabilities: {
-    vision: CapabilityEntry;
-    ocr: CapabilityEntry;
-    web_search: CapabilityEntry;
-    web_fetch: CapabilityEntry;
-    voice_input: CapabilityEntry;
-    sheets: CapabilityEntry;
-  };
 }
 
 const IMAGE_EXT_MIME: Record<string, string> = {

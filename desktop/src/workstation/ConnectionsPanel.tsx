@@ -8,6 +8,8 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { chatCheckMessage, type ChatCheckState } from './ConnectionCheck';
 import { connectionLamp, type ConnectionLamp } from './ConnectionList';
 import { clearKey, connect, ConnectFailure, connectError, listModels, refreshModelCatalog, removeProfile, saveKey, updateProfile } from './connectApi';
+import { CapabilityGroup } from './CapabilityHints';
+import { refreshCapabilities } from './capabilities';
 import { ApiError } from './dataApi';
 import { setShelf, useModelShelf } from './modelShelf';
 import {
@@ -109,6 +111,7 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
   const rows = providers
     .filter((row) => connected(row, activeProviderId))
     .sort((a, b) => Number(b.id === activeProviderId) - Number(a.id === activeProviderId));
+  const activeRow = providers.find((row) => row.id === activeProviderId);
   const taken = new Set(rows.map((row) => entryFor(row)?.id).filter(Boolean));
   const addable = CATALOG.filter((entry) => entry.popular && !taken.has(entry.id));
 
@@ -119,6 +122,7 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
     try {
       const { catalog_verified_at } = await refreshModelCatalog();
       setCatalogDate(new Date(catalog_verified_at).toLocaleString());
+      refreshCapabilities();
       const updated = await props.onReload(true).then(() => true, () => false);
       setCatalogStatus(updated ? '型号信息已刷新' : '型号信息已刷新，菜单暂未更新。');
     } catch {
@@ -178,6 +182,17 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
           </span>
         </div>
       </section>
+
+      {activeRow && props.activeModelId ? (
+        <CapabilityGroup
+          providerId={activeRow.id}
+          modelId={props.activeModelId}
+          providerName={activeRow.display_name}
+          modelName={activeRow.catalog?.find((entry) => entry.id === props.activeModelId)?.display_name ?? props.activeModelId}
+          baseUrl={activeRow.base_url}
+          locked={props.relocating}
+        />
+      ) : null}
 
       {props.pool
         ? <SearchPoolGroup {...props.pool} relocating={props.relocating} />
@@ -302,6 +317,7 @@ function ConnectedRow({
     setNote(null);
     try {
       const result = await work();
+      refreshCapabilities(row.id);
       onConfigChanged(row.id);
       await onReload();
       const text = typeof done === 'function' ? done(result) : done;
@@ -723,6 +739,7 @@ function KeySheet({ anchor, entry, existing, providers, leaving = false, onExite
       if (custom) {
         profile.current = { id: got.provider_id, version: got.configuration_version ?? null, made: !providers.some((row) => row.id === got.provider_id) };
       }
+      refreshCapabilities(got.provider_id);
       onConfigChanged(got.provider_id);
       // An existing connection that only got a new key keeps its model and its place in the menu. Where the service
       // has no list to prove the key against, the backend said one sentence with that model first (check.ok).
@@ -771,6 +788,7 @@ function KeySheet({ anchor, entry, existing, providers, leaving = false, onExite
       if (custom && profile.current) {
         const set = await updateProfile(profile.current.id, { default_model: chosen });
         profile.current = { ...profile.current, version: set.configuration_version ?? profile.current.version };
+        refreshCapabilities(id);
         onConfigChanged(id);
       }
       const result = await onCheck(id, chosen);
