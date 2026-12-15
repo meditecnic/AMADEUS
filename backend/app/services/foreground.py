@@ -116,12 +116,14 @@ class ForegroundManager:
         persist: bool = False,
         bind: str | None = None,
         applied: Callable[[Foreground, Foreground], None] | None = None,
-        budget: float | None = COMMIT_BUDGET_SECONDS,
     ) -> Foreground:
-        task = asyncio.get_running_loop().create_task(
-            self._commit(change, check, persist, bind, applied, budget),
-            name=f"foreground-commit:{self.session_id}",
-        )
+        return await self._run(self._commit(change, check, persist, bind, applied, COMMIT_BUDGET_SECONDS))
+
+    async def apply(self, change: Change) -> Foreground:
+        return await self._run(self._commit(change, None, False, None, None, None))
+
+    async def _run(self, commit) -> Foreground:
+        task = asyncio.get_running_loop().create_task(commit, name=f"foreground-commit:{self.session_id}")
         self._tasks.add(task)
         task.add_done_callback(self._finished)
         return await asyncio.shield(task)
@@ -147,17 +149,17 @@ class ForegroundManager:
             if persist and not self.aligned:
                 raise CommitFailed("the foreground is being realigned")
             if persist and not self.seeded:
-                await self._seed(deadline if deadline is not None else loop.time() + COMMIT_BUDGET_SECONDS)
+                await self._seed(deadline)
             old = self.current
             if check is not None:
-                await check(old, deadline if deadline is not None else loop.time() + COMMIT_BUDGET_SECONDS)
+                await check(old, deadline)
             if self.current is not old:
                 raise CommitFailed("the foreground changed during the check")
             new = change(old)
             if new is old:
                 return old
             if persist:
-                await self._persist(old, new, deadline if deadline is not None else loop.time() + COMMIT_BUDGET_SECONDS)
+                await self._persist(old, new, deadline)
             self.current = new
             if bind is not None:
                 self.bindings[bind] = Binding.of(new)
@@ -269,10 +271,10 @@ class ForegroundManager:
             return replace(old, owner=None, generation=old.generation + 1)
 
         self.forget(connection_id)
-        await self.commit(change, budget=None)
+        await self.apply(change)
 
     async def shutdown(self) -> None:
-        await self.commit(lambda old: replace(old, owner=None, generation=old.generation + 1), budget=None)
+        await self.apply(lambda old: replace(old, owner=None, generation=old.generation + 1))
 
     async def conversation_removed(self, worldline: str, conversation_id: str, *,
                                    provider_id: str | None, model: str | None,
@@ -286,7 +288,7 @@ class ForegroundManager:
                            identity_mode=identity_mode, draft_provider_id=provider_id, draft_model=model)
 
         before = self.current
-        return (await self.commit(change, budget=None)) is not before
+        return (await self.apply(change)) is not before
 
 
 async def _write_foreground(db, session_id: str, new: Foreground) -> None:

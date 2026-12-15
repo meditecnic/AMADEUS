@@ -201,7 +201,7 @@ async def update_runtime(session: ChatSession, connection_id: str | None, **fiel
         return replace(current, **fields)
 
     try:
-        await manager.commit(change, budget=None)
+        await manager.apply(change)
     except CommitFailed:
         return False
     return True
