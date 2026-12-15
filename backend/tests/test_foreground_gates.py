@@ -251,6 +251,93 @@ def test_c10_a_delete_failing_before_its_request_unseals_at_once(env):
     assert env.client.delete(f"/api/conversations/{a}", params=env.params()).status_code == 204
 
 
+def _rows(path, sql: str, *args) -> int:
+    with sqlite3.connect(path) as connection:
+        return connection.execute(sql, args).fetchone()[0]
+
+
+@pytest.mark.parametrize("order", ["history_first", "memory_first"])
+@pytest.mark.parametrize("outlives", ["requester_left", "retrying", "admitted_before_the_move"])
+def test_c10_a_move_refuses_while_an_erasure_can_still_write(env, order, outlives):
+    """[613] P1-1: A's erasure outlives its DELETE and is let through between the two SG snapshots of a move."""
+    from uuid import uuid4
+
+    from app.services import backups, data_location, data_relocation
+
+    a = env.conv()
+    root = db.get_data_root()
+    history, memory = (root / db._resolve_path(SG, kind) for kind in ("history", "memory"))
+    target = root.parent / f"moved-{uuid4()}"
+    env.monkeypatch.setenv("AMADEUS_LOCATION_FILE", str(root.parent / f"location-{uuid4()}.json"))
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a, tts=False)
+        send(chat, "消すべき原文")
+        chat.expect("turn.completed", conversation_id=a)
+    failing = len(conversation_erasure._HISTORY_RETRY_DELAYS) + 1
+    if outlives == "requester_left":
+        held = env.gate(conversation_erasure, "_erase_history")
+        _cancel_request(env, "DELETE", f"/api/conversations/{a}", held.arrived)
+    elif outlives == "admitted_before_the_move":
+        env.fault(conversation_erasure, "_erase_history", sqlite3.OperationalError("database is locked"),
+                  times=failing)
+        held = env.gate(conversation_service, "read_selected")
+        deleting = in_thread(env.client.delete, f"/api/conversations/{a}", params=env.params())
+        held.wait()
+    else:
+        env.fault(conversation_erasure, "_erase_history", sqlite3.OperationalError("database is locked"),
+                  times=failing)
+        response = env.client.delete(f"/api/conversations/{a}", params=env.params())
+        assert response.json()["detail"]["code"] == "conversation_erasure_pending"
+        held = env.gate(conversation_erasure, "_erase_history")
+        held.wait(3 * WAIT)
+
+    real_walk, real_snapshot = data_location.walk_files, backups._snapshot
+
+    def walk(source, **kwargs):
+        yield from sorted(real_walk(source, **kwargs), key=lambda item: item[0].as_posix(),
+                          reverse=order == "memory_first")
+
+    def snapshot(source, copy, *args, **kwargs):
+        result = real_snapshot(source, copy, *args, **kwargs)
+        if source in (history, memory) and not held.release.is_set():
+            held.open()
+            deadline = time.monotonic() + WAIT
+            while _rows(memory, "SELECT count(*) FROM conversation_erasure_requests WHERE state='completed'") == 0:
+                assert time.monotonic() < deadline, "the erasure never finished"
+                time.sleep(0.05)
+        return result
+
+    env.monkeypatch.setattr(data_location, "walk_files", walk)
+    env.monkeypatch.setattr(backups, "_snapshot", snapshot)
+    move = {"path": str(target), "acknowledge_warnings": True}
+    if outlives == "admitted_before_the_move":
+        moving = in_thread(env.client.post, "/api/data/location/move", json=move)
+        deadline = time.monotonic() + WAIT
+        while not data_relocation.relocating():
+            assert time.monotonic() < deadline, "the move never closed admission"
+            time.sleep(0.01)
+        held.open()
+        response = moving(3 * WAIT)
+        assert deleting().json()["detail"]["code"] == "conversation_erasure_pending"
+    else:
+        response = env.client.post("/api/data/location/move", json=move)
+    assert (response.status_code, response.json().get("detail", {}).get("code")) == (409, "conversation_active")
+    assert not data_relocation.relocating()
+    held.open()
+    deadline = time.monotonic() + 3 * WAIT
+    while (response := env.client.post("/api/data/location/move", json=move)).status_code == 409:
+        assert time.monotonic() < deadline, response.text
+        time.sleep(0.1)
+    assert response.status_code == 200, response.text
+    data_relocation.abort()
+    env.client.portal.call(data_relocation.resume_background)
+    copied = target / history.relative_to(root)
+    assert _rows(copied, "SELECT count(*) FROM messages WHERE conversation_id=?", a) == 0
+    assert _rows(target / memory.relative_to(root),
+                 "SELECT count(*) FROM conversation_erasure_requests WHERE state='completed'") == 1
+
+
 def test_c10_cancelling_a_delete_while_turns_leave_unseals_at_once(env):
     from app import models
 

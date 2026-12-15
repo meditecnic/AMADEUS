@@ -666,6 +666,10 @@ async def settle_erasure(worldline: str, session_id: str, conversation_id: str,
             logger.warning("[Erasure] background resume failed (%s)", type(exc).__name__)
 
 
+def settles_pending() -> bool:
+    return any(not task.done() for task in _settle_tasks)
+
+
 def spawn_settle(worldline: str, session_id: str, conversation_id: str,
                  on_settled: Callable[[], Awaitable[None]] | None = None,
                  request_id: str | None = None) -> None:

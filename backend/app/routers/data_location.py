@@ -38,7 +38,9 @@ async def move_location(request: MoveRequest):
     import asyncio
     from app import db
     from app.routers.chat_ws import has_chat_work
+    from app.routers.conversations import erasures_running
     from app.services import backups, data_relocation, data_startup
+    from app.services.conversation_erasure import settles_pending
 
     if not data_location.location()["movable"]:
         raise HTTPException(409, detail={"code": "location_not_movable"})
@@ -52,7 +54,7 @@ async def move_location(request: MoveRequest):
     # No await between admission checks and closing the gate.
     if data_relocation.relocating():
         raise HTTPException(409, detail={"code": "data_relocating"})
-    if has_chat_work():
+    if has_chat_work() or erasures_running() or settles_pending():
         raise HTTPException(409, detail={"code": "conversation_active"})
     if (db.get_data_root() / "restore-request.json").exists():
         raise HTTPException(409, detail={"code": "restore_pending"})
@@ -66,6 +68,8 @@ async def move_location(request: MoveRequest):
     async def relocate():
         try:
             await data_relocation.drain(request_task)
+            if erasures_running() or settles_pending():
+                raise HTTPException(409, detail={"code": "conversation_active"})
             if (db.get_data_root() / "restore-request.json").exists():
                 raise HTTPException(409, detail={"code": "restore_pending"})
             return await _call(data_location.copy_and_switch, request.path)

@@ -110,6 +110,10 @@ async def _erase(conversation_id: str, session_id: str, worldline: str, work, *,
     return await asyncio.shield(task)
 
 
+def erasures_running() -> bool:
+    return any(not task.done() for task in _erasures)
+
+
 def _erasure_done(task: asyncio.Task) -> None:
     _erasures.discard(task)
     if not task.cancelled():
