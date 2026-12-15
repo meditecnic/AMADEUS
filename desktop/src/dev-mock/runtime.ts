@@ -1,6 +1,12 @@
 import { mockMemoryForTurn } from './chatMemory';
 import { createAssetPackStore, handleAssetPack, type AssetPackRequestMeta } from './assetPackMock';
-import { handleAttachments, type MockAttachment } from './attachments';
+import {
+  bindMockAttachments,
+  eraseMockAttachments,
+  handleAttachments,
+  type MockAttachment,
+  type StoredMockAttachment,
+} from './attachments';
 import { createDataStore, dataUnavailable, handleData, type Reply } from './data';
 import {
   capabilityManifest, firstOpen, fixedTime, isOpen, model, promote, searchSettings, voiceInputSettings,
@@ -14,7 +20,14 @@ import { draftingGemini, draftingSeed } from './drafting-fixture';
 
 export type Frame = Record<string, unknown>;
 const RECORDED_DELAY_MS = 1500;
-type HistoryMessage = { id?: number; turn_id?: string; role: string; content: string; translation?: string };
+type HistoryMessage = {
+  id?: number;
+  turn_id?: string;
+  role: string;
+  content: string;
+  translation?: string;
+  attachments?: MockAttachment[];
+};
 type Conversation = {
   id: string; title: string; title_source: string; is_default: boolean; is_pinned: boolean;
   provider_id: string; model_id: string; identity_mode: string; last_active_at: string; created_at: string;
@@ -25,6 +38,7 @@ type MockTurn = {
   worldline: 'steins_gate' | 'beta';
   conversation: Conversation;
   content: string;
+  attachmentIds?: string[];
   queued: boolean;
   generation?: number;
   hidden?: boolean;
@@ -91,7 +105,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     sealedConversations: Map<string, 'delete' | 'forget'>;
     erasers: Set<(conversationId: string) => void>;
     replayCache: Map<string, 'original' | 'synthesized'>;
-    attachments: Map<string, MockAttachment[]>;
+    attachments: Map<string, StoredMockAttachment[]>;
     nextMessageId: number;
     stage2: ReturnType<typeof createStage2Store>;
   }>();
@@ -371,7 +385,14 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       const cutIndex = conversation.messages.findIndex((msg) => msg.id === fromId);
       if (cutIndex < 0 || conversation.messages[cutIndex].role !== 'user') return fail(422, 'invalid_truncate_point');
       const removed = conversation.messages.splice(cutIndex);
-      removed.forEach((msg) => { if (msg.id) clientState.replayCache.delete(`${conversation.id}:${msg.id}`); });
+      const removedIds = new Set<number>();
+      removed.forEach((msg) => {
+        if (msg.id) {
+          clientState.replayCache.delete(`${conversation.id}:${msg.id}`);
+          removedIds.add(msg.id);
+        }
+      });
+      eraseMockAttachments(clientState, conversation.id, removedIds);
       return ok({ messages_deleted: removed.length, summaries_deleted: 0, core_facts_deleted: 0, episodic_deleted: 0 });
     }
     const eraseConversationDiaries = (conversationId: string) => {
@@ -390,6 +411,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     if (match[2] === 'forget' && method === 'POST') {
       const messagesDeleted = conversation.messages.length;
       conversation.messages = [];
+      eraseMockAttachments(clientState, conversation.id);
       if (body.forget_long_term === true) eraseConversationDiaries(conversation.id);
       return ok({ messages_deleted: messagesDeleted, summaries_deleted: 0 });
     }
@@ -402,6 +424,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     }
     if (!match[2] && method === 'DELETE') {
       rows.splice(rows.indexOf(conversation), 1);
+      eraseMockAttachments(clientState, conversation.id);
       eraseConversationDiaries(conversation.id);
       return { status: 204, body: null };
     }
@@ -539,8 +562,17 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       publish(turn);
       const clientState = state(name, client);
       const userId = ++clientState.nextMessageId;
+      const boundAttachments = turn.attachmentIds?.length
+        ? bindMockAttachments(clientState, turn.conversation.id, turn.attachmentIds, userId)
+        : [];
       const assistant: HistoryMessage = { turn_id: turn.id, role: 'assistant', content: '', translation: '' };
-      turn.conversation.messages.push({ id: userId, turn_id: turn.id, role: 'user', content: turn.content });
+      turn.conversation.messages.push({
+        id: userId,
+        turn_id: turn.id,
+        role: 'user',
+        content: turn.content,
+        ...(boundAttachments.length ? { attachments: boundAttachments } : {}),
+      });
       if (!turn.hidden) emit({ type: 'turn.started', ...scope(turn) });
       const running = () => lanes.get(boxOf(turn))?.[0] === turn;
       let elapsed = scenario.slowReplyTrigger && turn.content.includes(scenario.slowReplyTrigger) ? scenario.slowReplyMs ?? 0 : 0;
@@ -867,10 +899,22 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           remove(turn);
           emit({ type: 'turn.cancelled', ...scope(turn), generation, reason: 'withdrawn' });
         }
-      } else if (frame.type === 'chat.send' && ((Array.isArray(frame.attachment_ids) && frame.attachment_ids.length > 0) || frame.voice_preview_id)) {
-        emit({ type: 'error', code: 'send_not_open', recoverable: true, message: '附件和语音确认发送还没开放。' });
-      } else if (frame.type === 'chat.send' && typeof frame.content === 'string' && frame.content.trim()) {
+      } else if (frame.type === 'chat.send' && frame.voice_preview_id) {
+        emit({ type: 'error', code: 'send_not_open', recoverable: true, message: '语音确认发送还没开放。' });
+      } else if (frame.type === 'chat.send' && typeof frame.content === 'string') {
         const trimmed = frame.content.trim();
+        const rawIds = Array.isArray(frame.attachment_ids)
+          ? frame.attachment_ids.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          : [];
+        if (frame.attachment_ids !== undefined && (!Array.isArray(frame.attachment_ids) || rawIds.length !== frame.attachment_ids.length)) {
+          emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '附件无效，请重新添加。' });
+          return;
+        }
+        const attachmentIds = [...new Set(rawIds)];
+        if (!trimmed && !attachmentIds.length) {
+          emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '发送的内容不能为空' });
+          return;
+        }
         if (typeof frame.conversation_id === 'string' ? frame.conversation_id !== conversationId : !confirmed) {
           emit({ type: 'error', code: 'send_conversation_mismatch', recoverable: true, message: '这条消息属于另一个会话，没有发出。' });
           return;
@@ -889,13 +933,32 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         }
         let conversation = currentRows().find(row => row.id === conversationId);
         if (!conversation) {
+          if (attachmentIds.length) {
+            emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '附件无效或未绑定到当前会话。' });
+            return;
+          }
           conversation = makeConversation(identityMode);
           conversation.provider_id = selectedProviderId;
           conversation.model_id = selectedModel;
           currentRows().unshift(conversation);
           conversationId = conversation.id;
         }
-        const turn: MockTurn = { id: `mock-turn-${++counter}`, worldline, conversation, content: trimmed, queued: false };
+        if (attachmentIds.length) {
+          const available = state(name, client).attachments.get(conversation.id) ?? [];
+          const allUnbound = attachmentIds.every((id) => available.some((row) => row.id === id && row.messageId === undefined));
+          if (!allUnbound) {
+            emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '附件无效或已发送。' });
+            return;
+          }
+        }
+        const turn: MockTurn = {
+          id: `mock-turn-${++counter}`,
+          worldline,
+          conversation,
+          content: trimmed,
+          ...(attachmentIds.length ? { attachmentIds } : {}),
+          queued: false,
+        };
         const lane = lanes.get(boxOf(turn)) ?? [];
         lanes.set(boxOf(turn), lane);
         const queued = turn.queued = lane.length > 0;

@@ -69,11 +69,18 @@ export type AttachmentKind = 'image' | 'file' | 'paste';
 
 /** What went out with a line of yours: never the bytes, only what the line shows. */
 export interface SentAttachment {
+  id?: string;
   kind: AttachmentKind;
   name: string;
+  mime?: string;
   size: number;
+  pages?: number | null;
   /** A long paste: how many characters it held. */
   chars?: number;
+  thumbnail?: boolean;
+  available?: boolean;
+  /** Scope needed to load the authenticated WebP thumbnail from the backend. */
+  thumbnailScope?: { conversationId: string; sessionId: string; worldline: string };
 }
 
 export interface TurnExtras {

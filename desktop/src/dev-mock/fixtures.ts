@@ -70,7 +70,7 @@ export const voiceInputSettings = () => ({
   deepseek_asr_fallback: { enabled: false, visible: true, available: true, sends_to: 'deepseek' as const },
 });
 
-const VISION_MODELS = /gemini|gpt-4|gpt-5|claude|vl|vision/i;
+const VISION_MODELS = /gemini|gpt-4|gpt-5|gpt-6|claude|vl|vision|deepseek-flash|deepseek-v4-flash/i;
 
 /** GET /api/capabilities: the mock's guess from the model name; the backend reads the models.dev snapshot. */
 export function capabilityManifest(providerId: string, modelId: string, search: typeof searchSettings) {

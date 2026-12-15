@@ -34,6 +34,8 @@ export interface ComposerPreview {
   onRestorePaste: (text: string) => void;
   /** Ignore drags and drops (a page is open over the conversation). */
   dropOff?: boolean;
+  /** Whether the prototype voice key is enabled in this view. */
+  voiceEnabled?: boolean;
   /** A spoken line, heard to its end (prototype only: voice.ts). */
   onVoiceText?: (text: string) => void;
 }
@@ -60,7 +62,8 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview }
   const plain = !preview;
   const dropping = useFileDrop(Boolean(preview && !preview.dropOff), preview?.tray.addFiles);
   const transcriber = useTranscriber();
-  const voice = useVoiceCapture(preview ? transcriber : null, worldline, (text) => preview?.onVoiceText?.(text));
+  const voiceOn = Boolean(preview && preview.voiceEnabled !== false);
+  const voice = useVoiceCapture(voiceOn ? transcriber : null, worldline, (text) => preview?.onVoiceText?.(text));
   useStageGrowth(formRef, voice.phase);
 
   useEffect(() => {
@@ -102,20 +105,22 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview }
       onPaste={onPaste}
     >
       <span className="ws2-console" aria-hidden="true"><i className="c tl" /><i className="c tr" /><i className="c bl" /><i className="c br" /></span>
-      {tray && tray.items.length > 0 && (
+      {tray && (tray.items.length > 0 || tray.errorNote) && (
         <div className="ws2-tray">
-          <ul className="ws2-tray-list" aria-label="附件">
-            {tray.items.map((item) => (
-              <TrayChip
-                key={item.id}
-                item={item}
-                blind={item.kind === 'image' && !preview!.abilities.vision}
-                again={tray.again === item.id}
-                onRemove={() => tray.remove(item.id)}
-                onRestore={() => preview!.onRestorePaste(tray.unpaste(item.id))}
-              />
-            ))}
-          </ul>
+          {tray.items.length > 0 && (
+            <ul className="ws2-tray-list" aria-label="附件">
+              {tray.items.map((item) => (
+                <TrayChip
+                  key={item.id}
+                  item={item}
+                  blind={item.kind === 'image' && !preview!.abilities.vision}
+                  again={tray.again === item.id}
+                  onRemove={() => tray.remove(item.id)}
+                  onRestore={() => preview!.onRestorePaste(tray.unpaste(item.id))}
+                />
+              ))}
+            </ul>
+          )}
           {blind && (
             <p className="ws2-tray-note" role="status">
               <span>「{preview!.modelName}」看不到图片，这条发不出去。</span>
@@ -124,6 +129,11 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview }
                   换成 {preview!.visionModel.name}
                 </button>
               )}
+            </p>
+          )}
+          {tray.errorNote && (
+            <p className="ws2-tray-note" role="alert">
+              <span>{tray.errorNote}</span>
             </p>
           )}
         </div>
