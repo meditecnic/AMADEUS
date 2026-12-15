@@ -103,11 +103,13 @@ _NUM_EXPR = (
 QUANTITY_RE = re.compile(
     rf"(?P<sign>{_SIGN_PREFIX})(?P<num>{_NUM_EXPR})(?P<space>\s?)(?P<unit>{_UNIT_PATTERN})"
 )
-CLOCK_COLON_RE = re.compile(r"\b(?P<h>[0-2]?\d):(?P<m>[0-5]\d)\b")
+CLOCK_COLON_RE = re.compile(r"(?<![0-9:])(?P<h>[0-2]?\d):(?P<m>[0-5]\d)(?![0-9:])")
+ZH_PM_CLOCK_RE = re.compile(r"(?P<period>晚上|傍晚|下午|午後|夕方|夜|晩)の?(?P<num>[一二三四五六七八九十0-9０-９]{1,2})(?P<unit>点半|点|時半|時)")
+ZH_AM_CLOCK_RE = re.compile(r"(?P<period>上午|早上|清晨|午前|朝)の?(?P<num>[一二三四五六七八九十0-9０-９]{1,2})(?P<unit>点半|点|時半|時)")
 ARABIC_NUM_RE = re.compile(r"[+\-]?\d+(?:,\d{3})*(?:\.\d+)?")
 
 _IDIOMATIC_SPANS = frozenset({
-    "一度", "一回", "一言", "一瞬", "一番", "一個", "一つ", "二つ", "三つ",
+    "一度", "一回", "一言", "一瞬", "一番", "一つ", "二つ", "三つ",
     "半分", "十分", "一時", "一日", "一天", "二年", "三年", "数年",
     "一分の一",
 })
@@ -124,6 +126,19 @@ class SpokenQuantity:
     end: int
     is_kanji: bool
     idiomatic: bool = False
+
+
+@dataclass(frozen=True)
+class SourceQuantity:
+    source: str
+    start: int
+    end: int
+    raw: str
+    value: Decimal
+    unit: str
+    kind: str
+    raw_unit: str
+    allow_rounding: bool = False
 
 
 def canonical_unit(raw: str | None) -> tuple[str, str]:
@@ -232,6 +247,23 @@ def extract_quantities(text: str) -> list[SpokenQuantity]:
                 end=match.end(),
                 is_kanji=False,
             ))
+    for pattern, pm in ((ZH_PM_CLOCK_RE, True), (ZH_AM_CLOCK_RE, False)):
+        for match in pattern.finditer(text):
+            hour_val = parse_japanese_number(match.group("num"))
+            if hour_val is None or hour_val < 0 or hour_val > 24:
+                continue
+            hours_adj = hour_val + Decimal(12) if (pm and Decimal(1) <= hour_val <= Decimal(11)) else hour_val
+            extra = Decimal(30) if match.group("unit").endswith("半") else Decimal(0)
+            items.append(SpokenQuantity(
+                value=hours_adj * Decimal(60) + extra,
+                unit="clock_min",
+                kind="clock",
+                raw_unit=match.group("unit"),
+                raw=match.group(0),
+                start=match.start(),
+                end=match.end(),
+                is_kanji=any(ch in _ALL_KANJI_NUM for ch in match.group("num")),
+            ))
     for match in QUANTITY_RE.finditer(text):
         raw_unit = match.group("unit")
         if raw_unit in {"s", "h", "W", "K"} and match.end() < len(text) and text[match.end()].isascii() and text[match.end()].isalpha():
@@ -297,7 +329,47 @@ def extract_numbers_from_text(text: str) -> list[Decimal]:
     return found
 
 
-def numbers_match(left: Decimal, right: Decimal, *, allow_rounding: bool = True) -> bool:
+def extract_source_quantities(text: str, source: str, *, base_offset: int = 0) -> list[SourceQuantity]:
+    """Extract quantities and standalone numbers with exact character offsets in source text."""
+    results: list[SourceQuantity] = []
+    if not text:
+        return results
+    covered: list[tuple[int, int]] = []
+    for qty in extract_quantities(text):
+        results.append(SourceQuantity(
+            source=source,
+            start=base_offset + qty.start,
+            end=base_offset + qty.end,
+            raw=qty.raw,
+            value=qty.value,
+            unit=qty.unit,
+            kind=qty.kind,
+            raw_unit=qty.raw_unit,
+        ))
+        covered.append((qty.start, qty.end))
+    for match in ARABIC_NUM_RE.finditer(text):
+        s, e = match.start(), match.end()
+        if any(cs <= s and e <= ce for cs, ce in covered):
+            continue
+        norm = unicodedata.normalize("NFKC", match.group(0)).replace(",", "")
+        try:
+            val = Decimal(norm)
+        except InvalidOperation:
+            continue
+        results.append(SourceQuantity(
+            source=source,
+            start=base_offset + s,
+            end=base_offset + e,
+            raw=match.group(0),
+            value=val,
+            unit="",
+            kind="number",
+            raw_unit="",
+        ))
+    return results
+
+
+def numbers_match(left: Decimal, right: Decimal, *, allow_rounding: bool = False) -> bool:
     if left == right:
         return True
     if not allow_rounding:

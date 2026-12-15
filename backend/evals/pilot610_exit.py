@@ -1,4 +1,4 @@
-"""Per-sentence exit checks, markup interception, and line-pointer verification for [610]."""
+"""Per-sentence exit checks, markup interception, unified splitting, and line-pointer verification for [610]."""
 
 from __future__ import annotations
 
@@ -8,15 +8,22 @@ import re
 from typing import Any
 import unicodedata
 
-from pilot610_numbers import SpokenQuantity, extract_numbers_from_text, extract_quantities, numbers_match
+from pilot610_numbers import (
+    SpokenQuantity,
+    extract_numbers_from_text,
+    extract_quantities,
+    numbers_match,
+)
 from pilot610_sheet import VerifiedCard, VerifiedSheet
-from speech_purity import _load_lexicon, _matches_chinese_source, analyze_speech
+from speech_purity import _load_lexicon, _matches_chinese_source, analyze_speech, split_sentences
 from tracks import KANA, SPOKEN_MARKUP, VALID_EMOTIONS, contains_control
 
 _REF_TAG_RE = re.compile(r"\[\[REF:([^\]]*)\]\]")
 _TRAILING_PUNCT_RE = re.compile(r"^[。！？!?、」』）)]+")
 _PUNCT_ONLY_RE = re.compile(r"^[\s。！？!?、・…「」『』（）()]+$")
+_SENTENCE_END_CHARS = frozenset("。！？!?")
 _PARTIAL_REF_RE = re.compile(r"\[\[REF\b|\[\[/?AMADEUS|\[\[NEED_|\[\[NO_", re.IGNORECASE)
+_UNCLOSED_TAG_TAIL_RE = re.compile(r"(?:\[\[?(?:REF|/?AMADEUS|NEED_|NO_)[^\]]*$|\[EMO[^\]]*$)", re.IGNORECASE)
 _EMO_HEAD_RE = re.compile(r"^\s*\[EMO:([a-z_]+)\]\s*", re.IGNORECASE)
 _EMO_ANY_RE = re.compile(r"\[EMO[:=]", re.IGNORECASE)
 
@@ -50,10 +57,15 @@ _ENTITY_GROUPS = (
     (("A組", "Ａ組", "A组"), "group_a"),
     (("B組", "Ｂ組", "B组"), "group_b"),
     (("C組", "Ｃ組", "C组"), "group_c"),
-    (("方案甲", "甲案", "甲款"), "opt_jia"),
-    (("方案乙", "乙案", "乙款"), "opt_yi"),
-    (("方案丙", "丙案", "丙款"), "opt_bing"),
+    (("方案甲", "甲案", "甲款", "プランA", "A案"), "opt_jia"),
+    (("方案乙", "乙案", "乙款", "プランB", "B案"), "opt_yi"),
+    (("方案丙", "丙案", "丙款", "プランC", "C案"), "opt_bing"),
 )
+
+_CHECKED_QTY_KINDS = frozenset({
+    "currency", "duration", "temp", "length", "freq", "power", "clock", "count", "ratio", "res",
+})
+_STRICT_EXACT_KINDS = frozenset({"currency", "count", "clock"})
 
 
 @dataclass(frozen=True)
@@ -146,8 +158,32 @@ def strip_control_prefix_for_visible_check(text: str) -> str:
     return stripped.lstrip()
 
 
+def _split_chunk_into_sentences(
+    text: str,
+    requested_line: int | None,
+    raw_ref: str | None,
+    ref_malformed: bool,
+) -> list[tuple[str, int | None, str | None, bool]]:
+    spans = split_sentences(text)
+    if not spans:
+        return [(text, requested_line, raw_ref, ref_malformed)]
+    parts = [span.text.strip() for span in spans if span.text.strip()]
+    if not parts:
+        return []
+    out: list[tuple[str, int | None, str | None, bool]] = []
+    for idx, part in enumerate(parts):
+        is_last = idx == len(parts) - 1
+        out.append((
+            part,
+            requested_line if is_last else None,
+            raw_ref if is_last else None,
+            ref_malformed if is_last else False,
+        ))
+    return out
+
+
 def parse_speaker_sentences(raw_text: str) -> ParsedSpeakerReply:
-    """Parse [EMO:...] header, sentences, and optional [[REF:line]] tags cleanly."""
+    """Parse [EMO:...] header, true sentence boundaries, and optional [[REF:line]] tags cleanly."""
     normalized = (raw_text or "").replace("\r\n", "\n").strip()
     protocol_issues: list[str] = []
     emo_match = _EMO_HEAD_RE.match(normalized)
@@ -212,13 +248,27 @@ def parse_speaker_sentences(raw_text: str) -> ParsedSpeakerReply:
                     ref_malformed=prev.ref_malformed,
                 )
             continue
-        sentences.append(ParsedSentence(
-            index=len(sentences),
-            text=text,
-            requested_line=requested_line,
-            raw_ref=raw_ref,
-            ref_malformed=ref_malformed,
-        ))
+        for sub_text, sub_req, sub_raw_ref, sub_mal in _split_chunk_into_sentences(
+            text, requested_line, raw_ref, ref_malformed
+        ):
+            if _PUNCT_ONLY_RE.fullmatch(sub_text):
+                if sentences:
+                    prev = sentences[-1]
+                    sentences[-1] = ParsedSentence(
+                        index=prev.index,
+                        text=prev.text + sub_text,
+                        requested_line=prev.requested_line,
+                        raw_ref=prev.raw_ref,
+                        ref_malformed=prev.ref_malformed,
+                    )
+                continue
+            sentences.append(ParsedSentence(
+                index=len(sentences),
+                text=sub_text,
+                requested_line=sub_req,
+                raw_ref=sub_raw_ref,
+                ref_malformed=sub_mal,
+            ))
 
     if not sentences:
         protocol_issues.append("no_spoken_japanese")
@@ -230,30 +280,62 @@ def parse_speaker_sentences(raw_text: str) -> ParsedSpeakerReply:
     )
 
 
+def extract_completed_sentences_incremental(raw_acc: str, *, with_refs: bool = True) -> tuple[ParsedSentence, ...]:
+    """Extract only sentences whose boundary is already finalized using the exact same parser."""
+    raw = (raw_acc or "").replace("\r\n", "\n")
+    if not raw.strip():
+        return ()
+    if not with_refs:
+        visible = strip_control_prefix_for_visible_check(raw)
+        if not visible:
+            return ()
+        spans = split_sentences(visible)
+        if not spans:
+            return ()
+        ends_nl = raw.endswith("\n")
+        completed: list[ParsedSentence] = []
+        for idx, span in enumerate(spans):
+            txt = span.text.strip()
+            if not txt:
+                continue
+            is_last = idx == len(spans) - 1
+            if not is_last or ends_nl or txt[-1] in _SENTENCE_END_CHARS:
+                completed.append(ParsedSentence(index=len(completed), text=txt, requested_line=None))
+        return tuple(completed)
+
+    has_unclosed_tail = bool(_UNCLOSED_TAG_TAIL_RE.search(raw))
+    safe_raw = _UNCLOSED_TAG_TAIL_RE.sub("", raw) if has_unclosed_tail else raw
+    parsed = parse_speaker_sentences(safe_raw)
+    if not parsed.sentences:
+        return ()
+    ends_nl = raw.endswith("\n")
+    last = parsed.sentences[-1]
+    last_complete = (
+        not has_unclosed_tail
+        and (ends_nl or (bool(last.text) and last.text[-1] in _SENTENCE_END_CHARS))
+    )
+    if last_complete:
+        return parsed.sentences
+    return parsed.sentences[:-1]
+
+
 def detect_number_unit_dump(sentence: str) -> tuple[str, ...]:
-    """Catch 4+ quantities in one sentence or 3+ consecutive same-kind numeral+unit runs."""
+    """Catch 3+ consecutive numeric quantities with units/currencies regardless of unit kind."""
     quantities = [
         q for q in extract_quantities(sentence)
-        if not q.idiomatic and q.kind in {"currency", "duration", "temp", "length", "freq", "power", "res", "ratio", "count"}
+        if not q.idiomatic and q.kind in _CHECKED_QTY_KINDS
     ]
     if len(quantities) < 3:
         return ()
-    if len(quantities) >= 4:
-        return tuple(q.raw for q in quantities)
-    by_kind: dict[str, list[SpokenQuantity]] = {}
-    for q in quantities:
-        by_kind.setdefault(q.kind, []).append(q)
-    for group in by_kind.values():
-        if len(group) < 3:
-            continue
-        run: list[SpokenQuantity] = [group[0]]
-        for current in group[1:]:
-            if current.start - run[-1].end <= 28:
-                run.append(current)
-                if len(run) >= 3:
-                    return tuple(q.raw for q in run)
-            else:
-                run = [current]
+    run: list[SpokenQuantity] = [quantities[0]]
+    for current in quantities[1:]:
+        gap_text = sentence[run[-1].end : current.start]
+        if current.start - run[-1].end <= 28 and not any(ch in _SENTENCE_END_CHARS for ch in gap_text):
+            run.append(current)
+            if len(run) >= 3:
+                return tuple(q.raw for q in run)
+        else:
+            run = [current]
     return ()
 
 
@@ -279,68 +361,41 @@ def _unknown_compound_from_source(term: str, source_text: str) -> bool:
     return False
 
 
-def _collect_verified_catalog(verified_card: VerifiedCard, sheet: VerifiedSheet | None) -> tuple[
-    list[tuple[Decimal, str, str]], set[str], set[Decimal]
+def _collect_verified_catalog(verified_card: VerifiedCard) -> tuple[
+    list[tuple[Decimal, str, str, bool]], set[str], set[Decimal]
 ]:
-    typed_vals: list[tuple[Decimal, str, str]] = []
+    """Collect ONLY locally grounded quantities from VerifiedCard and VerifiedComputations."""
+    typed_vals: list[tuple[Decimal, str, str, bool]] = []
     currencies: set[str] = set()
     all_nums: set[Decimal] = set()
 
+    for q in verified_card.verified_quantities:
+        try:
+            dec = Decimal(str(q["value"]))
+        except (KeyError, InvalidOperation, TypeError, ValueError):
+            continue
+        unit = str(q.get("unit") or "")
+        kind = str(q.get("unit_kind") or "number")
+        allow_round = bool(q.get("allow_rounding", False))
+        typed_vals.append((dec, unit, kind, allow_round))
+        all_nums.add(dec)
+        all_nums.add(abs(dec))
+        if kind == "currency" and unit:
+            currencies.add(unit)
+
     for comp in verified_card.computations.values():
         if comp.computed_value is not None:
-            typed_vals.append((comp.computed_value, comp.unit, comp.unit_kind))
+            typed_vals.append((comp.computed_value, comp.unit, comp.unit_kind or "number", comp.allow_rounding))
             all_nums.add(comp.computed_value)
             all_nums.add(abs(comp.computed_value))
             if comp.unit_kind == "currency" and comp.unit:
                 currencies.add(comp.unit)
-        for op in comp.operands:
-            val_raw = str(op.get("value") or "")
-            for num in extract_numbers_from_text(val_raw):
-                all_nums.add(num)
-            for qty in extract_quantities(f"{val_raw}{op.get('unit') or ''}"):
-                typed_vals.append((qty.value, qty.unit, qty.kind))
-                all_nums.add(qty.value)
-                if qty.kind == "currency":
-                    currencies.add(qty.unit)
-
-    for fact in verified_card.facts:
-        for num_s in fact.get("allowed_numbers") or ():
-            try:
-                all_nums.add(Decimal(num_s))
-            except InvalidOperation:
-                pass
-        val_s = fact.get("value")
-        unit_s = fact.get("unit") or ""
-        if val_s is not None:
-            try:
-                dec = Decimal(str(val_s))
-                all_nums.add(dec)
-                all_nums.add(abs(dec))
-                if unit_s:
-                    kind = "currency" if unit_s in {"CNY", "JPY", "USD"} else "other"
-                    typed_vals.append((dec, unit_s, kind))
-                    if kind == "currency":
-                        currencies.add(unit_s)
-            except InvalidOperation:
-                pass
-        for qty in extract_quantities(fact.get("ja_phrase") or ""):
-            typed_vals.append((qty.value, qty.unit, qty.kind))
-            all_nums.add(qty.value)
-            if qty.kind == "currency":
-                currencies.add(qty.unit)
-
-    if sheet is not None:
-        for line in sheet.lines:
-            if not line.pointable:
-                continue
-            for qty in extract_quantities(line.text):
-                typed_vals.append((qty.value, qty.unit, qty.kind))
-                all_nums.add(qty.value)
-                if qty.kind == "currency":
-                    currencies.add(qty.unit)
-            for num in extract_numbers_from_text(line.text):
-                all_nums.add(num)
-                all_nums.add(abs(num))
+        for op_q in comp.operand_quantities:
+            typed_vals.append((op_q.value, op_q.unit, op_q.kind, op_q.allow_rounding))
+            all_nums.add(op_q.value)
+            all_nums.add(abs(op_q.value))
+            if op_q.kind == "currency" and op_q.unit:
+                currencies.add(op_q.unit)
 
     return typed_vals, currencies, all_nums
 
@@ -359,36 +414,54 @@ def verify_sentence_against_card(
     verified_card: VerifiedCard | None,
     sheet: VerifiedSheet | None = None,
 ) -> tuple[str, ...]:
-    """Cross-check spoken numbers, units, currency, and comparison direction against VerifiedCard."""
+    """Cross-check spoken numbers, units, currency, and comparison direction strictly against VerifiedCard."""
     if verified_card is None:
         return ()
     mismatches: list[str] = []
-    typed_vals, verified_currencies, all_nums = _collect_verified_catalog(verified_card, sheet)
+    typed_vals, verified_currencies, all_nums = _collect_verified_catalog(verified_card)
     spoken = [q for q in extract_quantities(sentence) if not q.idiomatic]
 
     for qty in spoken:
+        if qty.kind not in _CHECKED_QTY_KINDS:
+            continue
         if qty.kind == "currency" and verified_currencies and qty.unit not in verified_currencies:
             mismatches.append(f"currency_mismatch:{qty.raw}({qty.unit}!=expected:{sorted(verified_currencies)})")
             continue
 
-        if qty.kind in {"currency", "duration", "temp", "length", "freq", "power", "clock"}:
-            candidates = _adjust_pm_clock(sentence, qty)
-            same_unit_vals = [v for v, u, _ in typed_vals if u == qty.unit]
-            if same_unit_vals:
-                if not any(numbers_match(c, v, allow_rounding=True) for c in candidates for v in same_unit_vals):
-                    if any(numbers_match(c, v, allow_rounding=True) for c in candidates for v, _, _ in typed_vals):
-                        mismatches.append(f"unit_mismatch:{qty.raw}")
-                    else:
-                        mismatches.append(f"number_mismatch:{qty.raw}")
-            elif typed_vals or all_nums:
-                if any(numbers_match(c, v, allow_rounding=True) for c in candidates for v in all_nums):
-                    same_kind_units = {u for _, u, k in typed_vals if k == qty.kind and u != qty.unit}
-                    if same_kind_units:
-                        mismatches.append(f"unit_mismatch:{qty.raw}")
-                elif qty.kind in {"currency", "temp", "length", "freq", "power"} or qty.unit == "ms":
-                    mismatches.append(f"unverified_number:{qty.raw}")
+        candidates = _adjust_pm_clock(sentence, qty)
+        same_unit_entries = [(v, allow_r) for v, u, _, allow_r in typed_vals if u == qty.unit]
+        unitless_entries = [(v, allow_r) for v, u, k, allow_r in typed_vals if not u and k == "number"]
 
-    if "一分の一" in sentence and all_nums and not any(numbers_match(Decimal(1), n, allow_rounding=False) for n in all_nums):
+        matched = False
+        for c in candidates:
+            for v, allow_r in same_unit_entries:
+                if numbers_match(c, v, allow_rounding=allow_r):
+                    matched = True
+                    break
+            if matched:
+                break
+        if not matched and qty.kind != "currency":
+            for c in candidates:
+                for v, allow_r in unitless_entries:
+                    if numbers_match(c, v, allow_rounding=allow_r):
+                        matched = True
+                        break
+                if matched:
+                    break
+        if not matched:
+            if any(
+                numbers_match(c, v, allow_rounding=allow_r)
+                for c in candidates
+                for v, u, _, allow_r in typed_vals
+                if u and u != qty.unit
+            ):
+                mismatches.append(f"unit_mismatch:{qty.raw}")
+            elif same_unit_entries:
+                mismatches.append(f"number_mismatch:{qty.raw}")
+            else:
+                mismatches.append(f"unverified_number:{qty.raw}")
+
+    if "一分の一" in sentence and not any(numbers_match(Decimal(1), n, allow_rounding=False) for n in all_nums):
         mismatches.append("number_mismatch:一分の一")
 
     has_negation = bool(_NEGATION_RE.search(sentence))
@@ -420,7 +493,7 @@ def check_exit_sentence(
     verified_card: VerifiedCard | None = None,
     sheet: VerifiedSheet | None = None,
 ) -> ExitCheckResult:
-    """Run all three pre-publish exit checks on a single spoken sentence."""
+    """Run all pre-publish exit checks on a single spoken sentence."""
     reasons: list[str] = []
     if not sentence or not KANA.search(sentence):
         reasons.append("no_spoken_japanese")
@@ -438,7 +511,7 @@ def check_exit_sentence(
             if _unknown_compound_from_source(tok, source_text):
                 flagged_purity.append(tok)
         if item.chinese_only_sentence and not flagged_purity:
-            flagged_purity.append(item.text)
+            flagged_purity.append("chinese_only_sentence")
     purity_flags = tuple(dict.fromkeys(flagged_purity))
     if purity_flags:
         reasons.append("chinese_mixing")
@@ -479,6 +552,35 @@ def _entities_in_text(text: str) -> set[str]:
     return found
 
 
+def _target_line_quantities(
+    requested_line: int,
+    sheet: VerifiedSheet,
+    verified_card: VerifiedCard | None,
+) -> list[tuple[Decimal, str, bool]]:
+    target = sheet.lines[requested_line - 1]
+    supported: list[tuple[Decimal, str, bool]] = []
+    if sheet.kind == "table" and target.row_id:
+        for col_name in target.cells:
+            for gq in sheet.verified_table_cells.get((target.row_id, col_name), ()):
+                supported.append((gq.value, gq.unit, gq.allow_rounding))
+    else:
+        for qty in extract_quantities(target.text):
+            supported.append((qty.value, qty.unit, False))
+        for num in extract_numbers_from_text(target.text):
+            supported.append((num, "", False))
+
+    if verified_card is not None:
+        for fact in verified_card.facts:
+            if fact.get("sheet_line") != requested_line:
+                continue
+            if fact.get("value") is not None:
+                try:
+                    supported.append((Decimal(str(fact["value"])), str(fact.get("unit") or ""), False))
+                except InvalidOperation:
+                    pass
+    return supported
+
+
 def verify_pointer(
     sentence_index: int,
     sentence_text: str,
@@ -502,45 +604,59 @@ def verify_pointer(
         return PointerDecision(sentence_index, requested_line, None, False, "pointer_unpointable")
 
     sent_entities = _entities_in_text(sentence_text)
-    if sent_entities and sheet.kind == "table":
+    if sent_entities:
         target_entities = _entities_in_text(target.text)
-        other_row_entities = {
+        other_line_entities = {
             ent
             for line in sheet.lines
             if line.pointable and line.line != requested_line
             for ent in _entities_in_text(line.text)
         }
-        if not (sent_entities & target_entities) and (sent_entities & other_row_entities):
+        if not (sent_entities & target_entities) and (sent_entities & other_line_entities):
             return PointerDecision(sentence_index, requested_line, None, False, "pointer_unsupported_entity")
 
-    if sheet.kind == "table" and target.kind == "row":
-        target_nums = set(extract_numbers_from_text(target.text))
-        card_linked_lines = set()
-        if verified_card is not None:
-            for item in (*verified_card.facts, *verified_card.critique_points):
-                if item.get("sheet_line") == requested_line:
-                    card_linked_lines.add(requested_line)
-                    for n in item.get("allowed_numbers") or ():
-                        try:
-                            target_nums.add(Decimal(n))
-                        except InvalidOperation:
-                            pass
-                    if item.get("value") is not None:
-                        try:
-                            target_nums.add(Decimal(str(item["value"])))
-                        except InvalidOperation:
-                            pass
-        sent_quants = [q for q in extract_quantities(sentence_text) if not q.idiomatic and q.kind in {"currency", "temp", "duration", "length", "freq", "power"}]
-        if sent_quants and requested_line not in card_linked_lines:
-            other_row_nums = {
-                n
-                for line in sheet.lines
-                if line.kind == "row" and line.line != requested_line
-                for n in extract_numbers_from_text(line.text)
-            }
-            matched_target = any(numbers_match(q.value, tn, allow_rounding=True) for q in sent_quants for tn in target_nums)
-            matched_other = any(numbers_match(q.value, on, allow_rounding=True) for q in sent_quants for on in other_row_nums)
-            if not matched_target and matched_other:
+    sent_quants = [
+        q for q in extract_quantities(sentence_text)
+        if not q.idiomatic and q.kind in _CHECKED_QTY_KINDS
+    ]
+    if sent_quants:
+        target_supported = _target_line_quantities(requested_line, sheet, verified_card)
+        for q in sent_quants:
+            candidates = _adjust_pm_clock(sentence_text, q)
+            hit = False
+            for c in candidates:
+                for val, unit, allow_r in target_supported:
+                    if unit and q.unit and unit != q.unit:
+                        continue
+                    if q.kind == "currency" and unit and unit != q.unit:
+                        continue
+                    effective_round = allow_r and q.kind not in _STRICT_EXACT_KINDS
+                    if numbers_match(c, val, allow_rounding=effective_round):
+                        hit = True
+                        break
+                if hit:
+                    break
+            if not hit:
                 return PointerDecision(sentence_index, requested_line, None, False, "pointer_unsupported_number")
 
     return PointerDecision(sentence_index, requested_line, requested_line, True, None)
+
+
+def count_emitted_pointer_errors(
+    published_sentences: list[str],
+    emitted_pointers: list[dict[str, Any]],
+    verified_card: VerifiedCard | None,
+    sheet: VerifiedSheet | None,
+) -> int:
+    """Independently re-audit emitted pointers rather than hardcoding zero."""
+    errors = 0
+    for ptr in emitted_pointers:
+        s_idx = ptr.get("sentence_index")
+        line_no = ptr.get("line")
+        if type(s_idx) is not int or not (0 <= s_idx < len(published_sentences)) or type(line_no) is not int:
+            errors += 1
+            continue
+        decision = verify_pointer(s_idx, published_sentences[s_idx], line_no, verified_card, sheet)
+        if not decision.valid or decision.accepted_line != line_no:
+            errors += 1
+    return errors

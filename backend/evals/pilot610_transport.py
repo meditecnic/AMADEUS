@@ -1,4 +1,4 @@
-"""Async cancellable streaming clients, multi-host network guard, and ledger helpers for [610]."""
+"""Async cancellable streaming clients, multi-host network guard, and strict reserve ledger for [610]."""
 
 from __future__ import annotations
 
@@ -40,10 +40,30 @@ class StreamOutcome:
     provider: str = ""
     model: str = ""
     reasoning_effort: str | None = None
+    cost_cny_exact: str | None = None
+    analysis_cost_cny_exact: str | None = None
+    retained_reserve_cny_exact: str | None = None
+    budget_settled: bool = True
+    ledger_call: int | None = None
+    reasoning_chars: int = 0
+    attempts: int = 1
+    call_context: dict[str, Any] | None = None
 
-    def to_call_record(self, role: str) -> dict[str, Any]:
+    @property
+    def exact_cost_decimal(self) -> Decimal:
+        raw = self.cost_cny_exact if self.cost_cny_exact is not None else str(self.cost_cny)
+        return Decimal(raw)
+
+    def to_call_record(self, role: str, *, discard_reason: str | None = None) -> dict[str, Any]:
+        ctx = self.call_context or {}
+        exact_cost = self.cost_cny_exact if self.cost_cny_exact is not None else str(self.cost_cny)
         return {
             "role": role,
+            "group": ctx.get("group"),
+            "case": ctx.get("case"),
+            "identity": ctx.get("identity"),
+            "sample": ctx.get("sample"),
+            "ledger_call": self.ledger_call,
             "provider": self.provider,
             "model": self.model,
             "reasoning_effort": self.reasoning_effort,
@@ -52,9 +72,17 @@ class StreamOutcome:
             "t_end_ms": round(self.t_end_ms, 3),
             "ttft_ms": round(self.ttft_ms, 3) if self.ttft_ms is not None else None,
             "cost_cny": self.cost_cny,
+            "cost_cny_exact": exact_cost,
+            "analysis_cost_cny_exact": self.analysis_cost_cny_exact or exact_cost,
+            "retained_reserve_cny_exact": self.retained_reserve_cny_exact,
+            "budget_settled": self.budget_settled,
             "usage": self.usage,
             "usage_estimated": self.usage_estimated,
             "cancelled": self.cancelled,
+            "terminal_state": "cancelled" if self.cancelled else "completed",
+            "discard_reason": discard_reason,
+            "reasoning_chars": self.reasoning_chars,
+            "attempts": self.attempts,
             "issue": self.issue,
             "finish": self.finish,
         }
@@ -133,24 +161,43 @@ class MultiHostNetworkGuard(NetworkGuard):
         raise PermissionError("eval outbound operation blocked")
 
 
-def _estimate_aborted_usage(messages: list[dict[str, str]], emitted_text: str, elapsed_s: float, max_tokens: int) -> dict[str, int]:
-    """Calibrated conservative token estimate when a live stream is aborted before final SSE usage."""
+def _extract_delta_text(raw: Any) -> str:
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, list):
+        return "".join(part.get("text", "") if isinstance(part, dict) else str(part) for part in raw)
+    if raw is None:
+        return ""
+    raise TypeError("unexpected delta content type")
+
+
+def _estimate_aborted_usage(
+    messages: list[dict[str, str]],
+    emitted_text: str,
+    elapsed_s: float,
+    max_tokens: int,
+    *,
+    reasoning_text: str = "",
+) -> dict[str, int]:
+    """Analysis-only token estimate when a live stream is aborted before verifiable SSE usage."""
     prompt_bytes = len(json.dumps(messages, ensure_ascii=False).encode("utf-8"))
     prompt_tokens = max(1, (prompt_bytes + 3) // 4 + 16 * len(messages))
     emitted_bytes = len(emitted_text.encode("utf-8"))
-    emitted_est = (emitted_bytes + 2) // 3
+    reasoning_bytes = len(reasoning_text.encode("utf-8"))
+    observed_out_est = (emitted_bytes + reasoning_bytes + 2) // 3
     pre_emit_est = min(256, int(max(0.0, elapsed_s - 0.3) * 15))
-    output_est = max(emitted_est, pre_emit_est)
+    output_est = max(observed_out_est, pre_emit_est)
     completion_tokens = min(max_tokens, max(1, output_est))
     return {
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
+        "reasoning_tokens_estimate": (reasoning_bytes + 2) // 3,
         "total_tokens": prompt_tokens + completion_tokens,
     }
 
 
 def pilot610_ledger_total(path: Path) -> Decimal:
-    """Sum settled, aborted, and unsettled reserved charges from a [610] usage ledger."""
+    """Sum settled, reconciled, and all unsettled/aborted full reservations from a [610] usage ledger."""
     total = Decimal(0)
     pending: dict[int, Decimal] = {}
     with path.open("r", encoding="utf-8") as stream:
@@ -166,22 +213,36 @@ def pilot610_ledger_total(path: Path) -> Decimal:
                 if call_id in pending:
                     raise ValueError("重复预留同一调用")
                 pending[call_id] = _dec_field(row, "reserved_cny")
-            elif state == "settled":
+            elif state in {"settled", "aborted_settled"}:
                 if call_id not in pending:
                     raise ValueError("结算缺少前置预留")
                 pending.pop(call_id)
                 total += _dec_field(row, "charged_cny_estimate")
-            elif state == "aborted":
+            elif state in {"aborted_unsettled", "aborted"}:
                 if call_id not in pending:
                     raise ValueError("中止缺少前置预留")
+            elif state == "reconciled":
+                if call_id not in pending:
+                    raise ValueError("对账缺少前置预留")
                 pending.pop(call_id)
-                total += _dec_field(row, "aborted_cost_estimate_cny")
+                total += _dec_field(row, "reconciled_cny")
             elif state in {"failed", "usage_rejected"}:
                 if call_id not in pending:
                     raise ValueError("失败缺少前置预留")
             else:
                 raise ValueError(f"未知账本状态: {state}")
     return total + sum(pending.values(), Decimal(0))
+
+
+def reconcile_ledger_call(path: Path, call_id: int, reconciled_cny: Decimal) -> None:
+    """Append an explicit reconciliation record releasing the held reservation for a settled bill."""
+    if not reconciled_cny.is_finite() or reconciled_cny < 0:
+        raise ValueError("对账金额非法")
+    row = {"state": "reconciled", "call": call_id, "reconciled_cny": str(reconciled_cny)}
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
 
 
 def _dec_field(row: dict[str, Any], key: str) -> Decimal:
@@ -195,7 +256,7 @@ def _dec_field(row: dict[str, Any], key: str) -> Decimal:
 
 
 def pilot610_prior_usage(root: Path) -> Decimal:
-    """Sum prior cumulative usage under a host root, rejecting linked paths."""
+    """Sum prior cumulative usage under a host root, rejecting linked or unreadable ledgers."""
     if not root.exists():
         return Decimal(0)
     total = Decimal(0)
@@ -239,7 +300,9 @@ class _BaseLiveStreamClient:
         self._lock = asyncio.Lock()
         self.spent = Decimal(0)
         self.active_reserved: dict[int, Decimal] = {}
+        self.unreconciled_reserved: dict[int, Decimal] = {}
         self.failed_retained = Decimal(0)
+        self.analysis_aborted_est = Decimal(0)
         self.sent = 0
         self.settled_count = 0
         self.aborted_count = 0
@@ -271,6 +334,14 @@ class _BaseLiveStreamClient:
             stream.flush()
             os.fsync(stream.fileno())
 
+    def _outstanding_budget(self) -> Decimal:
+        return (
+            self.spent
+            + self.failed_retained
+            + sum(self.unreconciled_reserved.values(), Decimal(0))
+            + sum(self.active_reserved.values(), Decimal(0))
+        )
+
     async def stream(
         self,
         messages: list[dict[str, str]],
@@ -282,20 +353,25 @@ class _BaseLiveStreamClient:
         cancel_event: asyncio.Event | None = None,
         on_delta: Callable[[str], Awaitable[bool | None] | bool | None] | None = None,
         turn_t0: float | None = None,
+        call_context: dict[str, Any] | None = None,
+        on_send_attempt: Callable[[dict[str, Any]], None] | None = None,
     ) -> StreamOutcome:
         clock0 = turn_t0 if turn_t0 is not None else time.perf_counter()
         peak = self._check_window()
         payload, headers = self._build_payload(messages, max_tokens, thinking, json_output, temperature)
         reserve = request_cost_bound(payload, self.price)
+        if not self.cap.is_finite() or self.cap <= 0 or not reserve.is_finite():
+            raise StopRun(f"budget: {self.provider} 无法确认剩余额度，停止")
 
+        ctx = dict(call_context or {})
         async with self._lock:
-            outstanding = self.spent + self.failed_retained + sum(self.active_reserved.values(), Decimal(0))
+            outstanding = self._outstanding_budget()
             if outstanding + reserve > self.cap:
-                raise StopRun(f"budget: {self.provider} 余额不足（上限 ¥{self.cap}）")
+                raise StopRun(f"budget: {self.provider} 余额不足（上限 ¥{self.cap}，已占用 ¥{outstanding}）")
             self.sent += 1
             call_id = self.sent
             self.active_reserved[call_id] = reserve
-            meta = {
+            meta: dict[str, Any] = {
                 "suite": self.suite,
                 "call": call_id,
                 "provider": self.provider,
@@ -303,6 +379,11 @@ class _BaseLiveStreamClient:
                 "endpoint": self.endpoint,
                 "reasoning_effort": payload.get("reasoning_effort"),
                 "reserved_cny": str(reserve),
+                "group": ctx.get("group"),
+                "case": ctx.get("case"),
+                "identity": ctx.get("identity"),
+                "sample": ctx.get("sample"),
+                "role": ctx.get("role"),
             }
             self.calls.append(meta)
             self._write_ledger({"state": "reserved", **meta})
@@ -310,20 +391,34 @@ class _BaseLiveStreamClient:
         t_start = time.perf_counter()
         t_start_ms = (t_start - clock0) * 1000
         text = ""
+        reasoning_text = ""
         t_first_ms: float | None = None
         ttft_ms: float | None = None
         usage: dict[str, Any] | None = None
         finish: str | None = None
         cancelled = False
+        attempts_made = 0
+        payload_bytes = len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
         token = self.guard._addresses.set(set())
         self.guard.enter_model_call()
 
         async def _consume_http() -> None:
-            nonlocal text, t_first_ms, ttft_ms, usage, finish, cancelled
+            nonlocal text, reasoning_text, t_first_ms, ttft_ms, usage, finish, cancelled, attempts_made
             backoffs = (0.5, 1.5)
             for attempt in range(len(backoffs) + 1):
                 blocked_before = len(self.guard.blocked)
                 received_any = False
+                attempts_made = attempt + 1
+                if on_send_attempt is not None:
+                    on_send_attempt({
+                        "attempt": attempts_made,
+                        "ledger_call": call_id,
+                        "provider": self.provider,
+                        "model": self.model,
+                        "messages": payload["messages"],
+                        "payload_bytes": payload_bytes,
+                        **ctx,
+                    })
                 try:
                     async with httpx.AsyncClient(
                         transport=self._transport,
@@ -343,6 +438,7 @@ class _BaseLiveStreamClient:
                                     self.active_reserved.pop(call_id, None)
                                     self.failed_retained += reserve
                                     meta["error"] = detail
+                                    meta["state"] = "failed"
                                     self._write_ledger({"state": "failed", **meta})
                                 raise StopRun(f"transport: {self.provider} {detail}; reservation retained")
 
@@ -372,14 +468,14 @@ class _BaseLiveStreamClient:
                                     delta = choice.get("delta") or {}
                                     if not isinstance(delta, dict):
                                         raise TypeError("unexpected delta type")
-                                    content = delta.get("content")
-                                    if isinstance(content, list):
-                                        content = "".join(
-                                            part.get("text", "") if isinstance(part, dict) else str(part)
-                                            for part in content
-                                        )
-                                    elif content is not None and not isinstance(content, str):
-                                        raise TypeError("unexpected content type")
+                                    r_chunk = _extract_delta_text(
+                                        delta.get("reasoning_content")
+                                        if delta.get("reasoning_content") is not None
+                                        else delta.get("reasoning")
+                                    )
+                                    if r_chunk:
+                                        reasoning_text += r_chunk
+                                    content = _extract_delta_text(delta.get("content"))
                                     if content:
                                         text += content
                                         now = time.perf_counter()
@@ -434,6 +530,7 @@ class _BaseLiveStreamClient:
                 self.active_reserved.pop(call_id, None)
                 self.failed_retained += reserve
                 meta["error"] = detail
+                meta["state"] = "failed"
                 self._write_ledger({"state": "failed", **meta})
             raise StopRun(f"transport: {self.provider} {detail}; reservation retained") from None
         finally:
@@ -445,36 +542,99 @@ class _BaseLiveStreamClient:
         tier = "peak" if peak or is_peak(utc_now()) else "off_peak"
 
         if cancelled:
-            est_usage = usage if isinstance(usage, dict) else _estimate_aborted_usage(
-                messages, text, t_end - t_start, max_tokens
+            verifiable_cost: Decimal | None = None
+            if isinstance(usage, dict):
+                try:
+                    verifiable_cost = self._price_finished(usage, tier, max_tokens)
+                except StopRun:
+                    verifiable_cost = None
+
+            if verifiable_cost is not None:
+                async with self._lock:
+                    self.active_reserved.pop(call_id, None)
+                    self.spent += verifiable_cost
+                    self.aborted_count += 1
+                    meta.update(
+                        state="aborted_settled",
+                        usage=compatible.numeric_usage(usage, self._key),
+                        tier=tier,
+                        charged_cny_estimate=str(verifiable_cost),
+                        finish="cancelled",
+                        reasoning_chars=len(reasoning_text),
+                        attempts=attempts_made,
+                    )
+                    self._write_ledger({**meta})
+                    if verifiable_cost > reserve or self._outstanding_budget() > self.cap:
+                        raise StopRun(f"budget: {self.provider} 中断结算用量超过预留或上限")
+                return StreamOutcome(
+                    text=text,
+                    ttft_ms=ttft_ms,
+                    t_start_ms=t_start_ms,
+                    t_first_token_ms=t_first_ms,
+                    t_end_ms=t_end_ms,
+                    cost_cny=float(verifiable_cost),
+                    cost_cny_exact=str(verifiable_cost),
+                    analysis_cost_cny_exact=str(verifiable_cost),
+                    retained_reserve_cny_exact="0",
+                    budget_settled=True,
+                    usage=compatible.numeric_usage(usage, self._key),
+                    usage_estimated=False,
+                    cancelled=True,
+                    issue="cancelled",
+                    finish="cancelled",
+                    provider=self.provider,
+                    model=self.model,
+                    reasoning_effort=payload.get("reasoning_effort"),
+                    ledger_call=call_id,
+                    reasoning_chars=len(reasoning_text),
+                    attempts=attempts_made,
+                    call_context=ctx,
+                )
+
+            est_usage = _estimate_aborted_usage(
+                messages, text, t_end - t_start, max_tokens, reasoning_text=reasoning_text
             )
-            est_cost = min(reserve, self._price_aborted(est_usage, tier))
+            analysis_est = self._price_aborted(est_usage, tier)
             async with self._lock:
                 self.active_reserved.pop(call_id, None)
-                self.spent += est_cost
+                self.unreconciled_reserved[call_id] = reserve
+                self.analysis_aborted_est += analysis_est
                 self.aborted_count += 1
                 meta.update(
+                    state="aborted_unsettled",
                     usage=est_usage,
-                    usage_estimated=not isinstance(usage, dict),
-                    aborted_cost_estimate_cny=str(est_cost),
+                    usage_estimated=True,
+                    retained_reserve_cny=str(reserve),
+                    analysis_cost_estimate_cny=str(analysis_est),
+                    reconciled=False,
                     finish="cancelled",
+                    reasoning_chars=len(reasoning_text),
+                    attempts=attempts_made,
                 )
-                self._write_ledger({"state": "aborted", **meta})
+                self._write_ledger({**meta})
             return StreamOutcome(
                 text=text,
                 ttft_ms=ttft_ms,
                 t_start_ms=t_start_ms,
                 t_first_token_ms=t_first_ms,
                 t_end_ms=t_end_ms,
-                cost_cny=float(est_cost),
+                cost_cny=float(reserve),
+                cost_cny_exact=str(reserve),
+                analysis_cost_cny_exact=str(analysis_est),
+                retained_reserve_cny_exact=str(reserve),
+                budget_settled=False,
                 usage=est_usage,
-                usage_estimated=not isinstance(usage, dict),
+                usage_estimated=True,
                 cancelled=True,
                 issue="cancelled",
                 finish="cancelled",
                 provider=self.provider,
                 model=self.model,
                 reasoning_effort=payload.get("reasoning_effort"),
+                ledger_call=call_id,
+                reasoning_chars=len(reasoning_text),
+                attempts=attempts_made,
+                call_context=ctx,
             )
 
         if self._key and self._key in text:
@@ -484,6 +644,7 @@ class _BaseLiveStreamClient:
                 self.active_reserved.pop(call_id, None)
                 self.failed_retained += reserve
                 meta["error"] = "usage_missing"
+                meta["state"] = "failed"
                 self._write_ledger({"state": "failed", **meta})
             raise StopRun(f"usage: {self.provider} 未返回用量，保守保留预留后停止")
 
@@ -493,13 +654,16 @@ class _BaseLiveStreamClient:
             self.spent += cost
             self.settled_count += 1
             meta.update(
+                state="settled",
                 usage=compatible.numeric_usage(usage, self._key),
                 tier=tier,
                 charged_cny_estimate=str(cost),
                 finish=finish or "incomplete",
+                reasoning_chars=len(reasoning_text),
+                attempts=attempts_made,
             )
-            self._write_ledger({"state": "settled", **meta})
-            if cost > reserve or self.spent + self.failed_retained > self.cap:
+            self._write_ledger({**meta})
+            if cost > reserve or self._outstanding_budget() > self.cap:
                 raise StopRun(f"budget: {self.provider} 实际用量超过预留或上限")
 
         issue = None if finish == "stop" else ("truncated" if finish == "length" else "incomplete")
@@ -510,6 +674,10 @@ class _BaseLiveStreamClient:
             t_first_token_ms=t_first_ms,
             t_end_ms=t_end_ms,
             cost_cny=float(cost),
+            cost_cny_exact=str(cost),
+            analysis_cost_cny_exact=str(cost),
+            retained_reserve_cny_exact="0",
+            budget_settled=True,
             usage=compatible.numeric_usage(usage, self._key),
             usage_estimated=False,
             cancelled=False,
@@ -518,16 +686,25 @@ class _BaseLiveStreamClient:
             provider=self.provider,
             model=self.model,
             reasoning_effort=payload.get("reasoning_effort"),
+            ledger_call=call_id,
+            reasoning_chars=len(reasoning_text),
+            attempts=attempts_made,
+            call_context=ctx,
         )
 
     def report(self) -> dict[str, Any]:
+        unreconciled = sum(self.unreconciled_reserved.values(), Decimal(0))
+        active = sum(self.active_reserved.values(), Decimal(0))
         return {
             "provider": self.provider,
             "model": self.model,
-            "cap_cny": float(self.cap),
-            "estimated_cny": float(self.spent),
-            "retained_failed_reserve_cny": float(self.failed_retained),
-            "unsettled_reserve_cny": float(sum(self.active_reserved.values(), Decimal(0))),
+            "cap_cny": str(self.cap),
+            "settled_cny": str(self.spent),
+            "retained_failed_reserve_cny": str(self.failed_retained),
+            "unreconciled_aborted_reserve_cny": str(unreconciled),
+            "active_unsettled_reserve_cny": str(active),
+            "total_budget_occupied_cny": str(self._outstanding_budget()),
+            "analysis_aborted_estimate_cny": str(self.analysis_aborted_est),
             "requests_sent": self.sent,
             "requests_settled": self.settled_count,
             "requests_aborted": self.aborted_count,
@@ -688,6 +865,7 @@ class FakeStreamingClient:
         self._handler = handler
         self.calls: list[dict[str, Any]] = []
         self.spent = Decimal(0)
+        self.sent = 0
 
     async def stream(
         self,
@@ -700,15 +878,41 @@ class FakeStreamingClient:
         cancel_event: asyncio.Event | None = None,
         on_delta: Callable[[str], Awaitable[bool | None] | bool | None] | None = None,
         turn_t0: float | None = None,
+        call_context: dict[str, Any] | None = None,
+        on_send_attempt: Callable[[dict[str, Any]], None] | None = None,
     ) -> StreamOutcome:
         clock0 = turn_t0 if turn_t0 is not None else time.perf_counter()
         t_start = time.perf_counter()
         t_start_ms = (t_start - clock0) * 1000
+        self.sent += 1
+        call_id = self.sent
+        ctx = dict(call_context or {})
+        payload_bytes = len(json.dumps(messages, ensure_ascii=False).encode("utf-8"))
+        if on_send_attempt is not None:
+            on_send_attempt({
+                "attempt": 1,
+                "ledger_call": call_id,
+                "provider": self.provider,
+                "model": self.model,
+                "messages": messages,
+                "payload_bytes": payload_bytes,
+                **ctx,
+            })
         spec = self._handler(
             messages,
             {"max_tokens": max_tokens, "thinking": thinking, "json_output": json_output, "temperature": temperature},
         )
-        self.calls.append({"messages": messages, "thinking": thinking, "json_output": json_output, "max_tokens": max_tokens})
+        call_meta: dict[str, Any] = {
+            "call": call_id,
+            "provider": self.provider,
+            "model": self.model,
+            "messages": messages,
+            "thinking": thinking,
+            "json_output": json_output,
+            "max_tokens": max_tokens,
+            **ctx,
+        }
+        self.calls.append(call_meta)
 
         text = ""
         t_first_ms: float | None = None
@@ -764,15 +968,25 @@ class FakeStreamingClient:
         t_end_ms = (t_end - clock0) * 1000
 
         if cancelled:
-            cost = spec.aborted_cost_cny if spec.aborted_cost_cny is not None else round(spec.cost_cny * 0.35, 6)
-            self.spent += Decimal(str(cost))
+            cost_dec = (
+                Decimal(str(spec.aborted_cost_cny))
+                if spec.aborted_cost_cny is not None
+                else (Decimal(str(spec.cost_cny)) * Decimal("0.35"))
+            )
+            self.spent += cost_dec
+            call_meta["charged_cny_estimate"] = str(cost_dec)
+            call_meta["state"] = "aborted_settled"
             return StreamOutcome(
                 text=text,
                 ttft_ms=ttft_ms,
                 t_start_ms=t_start_ms,
                 t_first_token_ms=t_first_ms,
                 t_end_ms=t_end_ms,
-                cost_cny=cost,
+                cost_cny=float(cost_dec),
+                cost_cny_exact=str(cost_dec),
+                analysis_cost_cny_exact=str(cost_dec),
+                retained_reserve_cny_exact="0",
+                budget_settled=True,
                 usage={"prompt_tokens": spec.prompt_tokens, "completion_tokens": max(1, len(text))},
                 usage_estimated=True,
                 cancelled=True,
@@ -781,16 +995,26 @@ class FakeStreamingClient:
                 provider=self.provider,
                 model=self.model,
                 reasoning_effort=thinking,
+                ledger_call=call_id,
+                attempts=1,
+                call_context=ctx,
             )
 
-        self.spent += Decimal(str(spec.cost_cny))
+        cost_dec = Decimal(str(spec.cost_cny))
+        self.spent += cost_dec
+        call_meta["charged_cny_estimate"] = str(cost_dec)
+        call_meta["state"] = "settled"
         return StreamOutcome(
             text=text,
             ttft_ms=ttft_ms,
             t_start_ms=t_start_ms,
             t_first_token_ms=t_first_ms,
             t_end_ms=t_end_ms,
-            cost_cny=spec.cost_cny,
+            cost_cny=float(cost_dec),
+            cost_cny_exact=str(cost_dec),
+            analysis_cost_cny_exact=str(cost_dec),
+            retained_reserve_cny_exact="0",
+            budget_settled=True,
             usage={
                 "prompt_tokens": spec.prompt_tokens,
                 "completion_tokens": spec.completion_tokens,
@@ -803,12 +1027,7 @@ class FakeStreamingClient:
             provider=self.provider,
             model=self.model,
             reasoning_effort=thinking,
+            ledger_call=call_id,
+            attempts=1,
+            call_context=ctx,
         )
-
-    def report(self) -> dict[str, Any]:
-        return {
-            "provider": self.provider,
-            "model": self.model,
-            "estimated_cny": float(self.spent),
-            "requests_sent": len(self.calls),
-        }

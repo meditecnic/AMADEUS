@@ -5,14 +5,18 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
+import hashlib
 import json
 import re
 from typing import Any
+import unicodedata
 
 from pilot610_numbers import (
+    SourceQuantity,
     canonical_unit,
     extract_numbers_from_text,
     extract_quantities,
+    extract_source_quantities,
     numbers_match,
     parse_japanese_number,
 )
@@ -26,6 +30,24 @@ _ROW_FORMULA_OPS = frozenset({"mul", "add", "sub", "div"})
 _COMP_OPS = frozenset({
     "sum", "diff", "abs_diff", "mul", "div", "mean", "min", "max", "range", "compare", "time_diff",
 })
+_STRICT_EXACT_KINDS = frozenset({"currency", "count", "clock"})
+_ENTITY_GROUPS = (
+    (("A組", "Ａ組", "A组"), "group_a"),
+    (("B組", "Ｂ組", "B组"), "group_b"),
+    (("C組", "Ｃ組", "C组"), "group_c"),
+    (("方案甲", "甲案", "甲款", "プランA", "A案"), "opt_jia"),
+    (("方案乙", "乙案", "乙款", "プランB", "B案"), "opt_yi"),
+    (("方案丙", "丙案", "丙款", "プランC", "C案"), "opt_bing"),
+)
+
+
+def _entities_in_text(text: str) -> set[str]:
+    norm = unicodedata.normalize("NFKC", text or "")
+    found: set[str] = set()
+    for variants, canonical in _ENTITY_GROUPS:
+        if any(v in text or unicodedata.normalize("NFKC", v) in norm for v in variants):
+            found.add(canonical)
+    return found
 
 
 @dataclass(frozen=True)
@@ -65,6 +87,8 @@ class VerifiedComputation:
     operands: tuple[dict[str, Any], ...]
     claimed_mismatch: bool
     winner_label: str | None = None
+    allow_rounding: bool = False
+    operand_quantities: tuple[SourceQuantity, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -78,6 +102,7 @@ class VerifiedComputation:
             "direction": self.direction,
             "winner_label": self.winner_label,
             "claimed_mismatch": self.claimed_mismatch,
+            "allow_rounding": self.allow_rounding,
         }
 
 
@@ -94,6 +119,10 @@ class VerifiedSheet:
     corrections: tuple[str, ...]
     issues: tuple[str, ...]
     valid: bool
+    verified_table_cells: dict[tuple[str, str], tuple[SourceQuantity, ...]] = field(default_factory=dict)
+    unverified_table_cells: tuple[tuple[str, str], ...] = ()
+    verbatim_provenance: tuple[dict[str, Any], ...] = ()
+    syntax_check_scope: str | None = None
 
     @property
     def pointable_lines(self) -> dict[int, SheetLine]:
@@ -130,9 +159,14 @@ class VerifiedCard:
     pointable_line_catalog: tuple[dict[str, Any], ...]
     dropped_entries: tuple[dict[str, Any], ...]
     verified: bool = True
+    verified_quantities: tuple[dict[str, Any], ...] = ()
+
+    @property
+    def has_grounded_content(self) -> bool:
+        return bool(self.facts or self.critique_points)
 
     def to_speaker_payload(self) -> dict[str, Any]:
-        """Serialize ONLY locally verified facts, critiques, glossary, and pointable lines."""
+        """Serialize ONLY locally verified short phrases, glossary, and line refs without raw line text."""
         return {
             "user_emotion": dict(self.user_emotion),
             "verified_facts": [
@@ -157,12 +191,55 @@ class VerifiedCard:
                 for item in self.critique_points
             ],
             "ja_glossary": [dict(item) for item in self.ja_glossary],
-            "pointable_sheet_lines": [dict(item) for item in self.pointable_line_catalog],
+            "pointable_sheet_lines": [
+                {
+                    "line": item["line"],
+                    "row_id": item.get("row_id"),
+                    "kind": item.get("kind"),
+                }
+                for item in self.pointable_line_catalog
+            ],
+        }
+
+    def to_repair_excerpt(self, flagged_tokens: tuple[str, ...] = ()) -> dict[str, Any]:
+        """Minimal verified numeric/unit/glossary subset for single-sentence exit repair."""
+        allowed_quantities: list[dict[str, Any]] = []
+        seen: set[tuple[str, str, str, str]] = set()
+        for q in self.verified_quantities:
+            entry = {
+                "value": str(q.get("value") or "")[:32],
+                "unit": str(q.get("raw_unit") or q.get("unit") or "")[:16],
+                "direction": str(q.get("direction") or "")[:24] if q.get("direction") else "",
+                "subject": str(q.get("subject") or "")[:24] if q.get("subject") else "",
+            }
+            key = (entry["value"], entry["unit"], entry["direction"], entry["subject"])
+            if not entry["value"] or key in seen:
+                continue
+            seen.add(key)
+            allowed_quantities.append({k: v for k, v in entry.items() if v})
+            if len(allowed_quantities) >= 12:
+                break
+
+        glossary: list[dict[str, str]] = []
+        flag_blob = " ".join(flagged_tokens)
+        for item in self.ja_glossary:
+            zh = str(item.get("zh") or "")[:24]
+            ja = str(item.get("ja") or "")[:32]
+            if not zh or not ja:
+                continue
+            if not flagged_tokens or zh in flag_blob or any(tok in zh or zh in tok for tok in flagged_tokens):
+                glossary.append({"zh": zh, "ja": ja})
+                if len(glossary) >= 5:
+                    break
+        return {
+            "allowed_quantities": allowed_quantities,
+            "glossary": glossary,
         }
 
     def to_audit_dict(self) -> dict[str, Any]:
         return {
             "verified": self.verified,
+            "has_grounded_content": self.has_grounded_content,
             "user_emotion": dict(self.user_emotion),
             "facts_count": len(self.facts),
             "critique_points_count": len(self.critique_points),
@@ -171,6 +248,7 @@ class VerifiedCard:
             "dropped_entries": [dict(item) for item in self.dropped_entries],
             "facts": [dict(item) for item in self.facts],
             "critique_points": [dict(item) for item in self.critique_points],
+            "verified_quantities": [dict(item) for item in self.verified_quantities],
         }
 
 
@@ -261,6 +339,15 @@ def check_code_syntax_only(language: str, code: str) -> str | None:
     return None
 
 
+def _syntax_scope_for_language(language: str) -> str:
+    lang = (language or "").strip().casefold()
+    if lang in {"python", "py", "python3"}:
+        return "ast_parse_only"
+    if lang in {"powershell", "ps1", "pwsh", "bash", "sh", "zsh", "shell"}:
+        return "brackets_and_quotes_only"
+    return "unverified_language"
+
+
 def _has_forbidden_board_marker(text: str) -> bool:
     return bool(_EMO_RE.search(text)) or any(marker in text for marker in _CONTROL_MARKERS)
 
@@ -269,8 +356,33 @@ def _escape_md_cell(value: str) -> str:
     return " ".join(str(value).replace("|", "\\|").splitlines()).strip()
 
 
+def _quantity_unit_compatible(claim_unit: str, claim_kind: str, ref_unit: str, ref_kind: str) -> bool:
+    if claim_kind == "currency":
+        return bool(ref_unit) and claim_unit == ref_unit
+    if claim_unit and ref_unit:
+        return claim_unit == ref_unit
+    if claim_unit and not ref_unit:
+        return ref_kind == "number"
+    return True
+
+
+def _matches_grounded_quantity(
+    val: Decimal,
+    unit: str,
+    kind: str,
+    grounded: list[SourceQuantity] | tuple[SourceQuantity, ...],
+) -> SourceQuantity | None:
+    for gq in grounded:
+        if not _quantity_unit_compatible(unit, kind, gq.unit, gq.kind):
+            continue
+        allow_round = gq.allow_rounding and kind not in _STRICT_EXACT_KINDS
+        if numbers_match(val, gq.value, allow_rounding=allow_round):
+            return gq
+    return None
+
+
 def _build_verbatim_sheet(raw_sheet: dict[str, Any], user_text: str, material_text: str) -> tuple[
-    str, list[SheetLine], dict[str, int], list[str], list[str]
+    str, list[SheetLine], dict[str, int], list[str], list[str], list[dict[str, Any]]
 ]:
     user_norm = _normalize_newlines(user_text)
     mat_norm = _normalize_newlines(material_text)
@@ -279,29 +391,34 @@ def _build_verbatim_sheet(raw_sheet: dict[str, Any], user_text: str, material_te
     spans = raw_sheet.get("spans")
     issues: list[str] = []
     corrections: list[str] = []
+    provenance: list[dict[str, Any]] = []
     if not isinstance(spans, list) or not spans:
-        return "", [], {}, corrections, ["verbatim_missing_spans"]
+        return "", [], {}, corrections, ["verbatim_missing_spans"], provenance
     chunks: list[tuple[str, str]] = []
     for index, span in enumerate(spans, 1):
         if not isinstance(span, dict):
-            return "", [], {}, corrections, ["verbatim_invalid_span"]
+            return "", [], {}, corrections, ["verbatim_invalid_span"], []
         span_id = str(span.get("id") or f"S{index}").strip()
         src_name = str(span.get("source") or "material").strip()
         src = sources.get(src_name)
         if not src:
-            return "", [], {}, corrections, [f"verbatim_empty_source:{src_name}"]
+            return "", [], {}, corrections, [f"verbatim_empty_source:{src_name}"], []
+        chosen_name = src_name
         if span.get("full") is True:
+            start, end = 0, len(src)
             sliced = src
+            mode = "full"
         elif type(span.get("start")) is int and type(span.get("end")) is int:
             start, end = span["start"], span["end"]
             if not (0 <= start < end <= len(src)):
-                return "", [], {}, corrections, ["verbatim_index_out_of_bounds"]
+                return "", [], {}, corrections, ["verbatim_index_out_of_bounds"], []
             sliced = src[start:end]
+            mode = "index"
         elif isinstance(span.get("start_text"), str) and isinstance(span.get("end_text"), str):
             start_anchor = _normalize_newlines(span["start_text"])
             end_anchor = _normalize_newlines(span["end_text"])
             if not start_anchor or not end_anchor:
-                return "", [], {}, corrections, ["verbatim_empty_anchor"]
+                return "", [], {}, corrections, ["verbatim_empty_anchor"], []
             candidate_order = [src_name, *(k for k in ("material", "user", "combined") if k != src_name)]
             chosen_src: str | None = None
             chosen_start = -1
@@ -312,19 +429,32 @@ def _build_verbatim_sheet(raw_sheet: dict[str, Any], user_text: str, material_te
                 pos = cand_text.find(start_anchor)
                 if pos != -1 and cand_text.find(start_anchor, pos + 1) == -1:
                     chosen_src = cand_text
+                    chosen_name = cand_name
                     chosen_start = pos
                     break
             if chosen_src is None:
-                return "", [], {}, corrections, ["verbatim_ambiguous_or_missing_start"]
+                return "", [], {}, corrections, ["verbatim_ambiguous_or_missing_start"], []
             end_pos = chosen_src.find(end_anchor, chosen_start)
             if end_pos == -1 or chosen_src.find(end_anchor, end_pos + 1) != -1:
                 if chosen_start == 0 and chosen_src.endswith(end_anchor):
                     end_pos = len(chosen_src) - len(end_anchor)
                 else:
-                    return "", [], {}, corrections, ["verbatim_ambiguous_or_missing_end"]
-            sliced = chosen_src[chosen_start : end_pos + len(end_anchor)]
+                    return "", [], {}, corrections, ["verbatim_ambiguous_or_missing_end"], []
+            start = chosen_start
+            end = end_pos + len(end_anchor)
+            sliced = chosen_src[start:end]
+            mode = "anchor"
         else:
-            return "", [], {}, corrections, ["verbatim_unspecified_locator"]
+            return "", [], {}, corrections, ["verbatim_unspecified_locator"], []
+        provenance.append({
+            "span_id": span_id,
+            "source": chosen_name,
+            "mode": mode,
+            "start": start,
+            "end": end,
+            "length": len(sliced),
+            "sha256": hashlib.sha256(sliced.encode("utf-8")).hexdigest(),
+        })
         chunks.append((span_id, sliced))
     board = "\n\n".join(text for _, text in chunks)
     lines: list[SheetLine] = []
@@ -350,35 +480,76 @@ def _build_verbatim_sheet(raw_sheet: dict[str, Any], user_text: str, material_te
                 row_id_to_line[row_id] = line_no
                 if offset == 0 or span_id not in row_id_to_line:
                     row_id_to_line[span_id] = line_no
-    return board, lines, row_id_to_line, corrections, issues
+    return board, lines, row_id_to_line, corrections, issues, provenance
 
 
-def _build_table_sheet(raw_sheet: dict[str, Any]) -> tuple[
-    str, list[SheetLine], dict[str, int], dict[tuple[str, str], str], list[str], list[str]
+def _ground_cell_against_sources(
+    cell_text: str,
+    source_quantities: list[SourceQuantity],
+) -> tuple[bool, tuple[SourceQuantity, ...]]:
+    cell_qs = extract_source_quantities(cell_text, "table_cell")
+    if not cell_qs:
+        return True, ()
+    matched: list[SourceQuantity] = []
+    for cq in cell_qs:
+        hit = _matches_grounded_quantity(cq.value, cq.unit, cq.kind, source_quantities)
+        if hit is None:
+            return False, ()
+        matched.append(hit)
+    return True, tuple(matched)
+
+
+def _build_table_sheet(
+    raw_sheet: dict[str, Any],
+    user_norm: str,
+    mat_norm: str,
+) -> tuple[
+    str,
+    list[SheetLine],
+    dict[str, int],
+    dict[tuple[str, str], str],
+    dict[tuple[str, str], tuple[SourceQuantity, ...]],
+    list[tuple[str, str]],
+    list[str],
+    list[str],
 ]:
     issues: list[str] = []
     corrections: list[str] = []
     columns = raw_sheet.get("columns")
     raw_rows = raw_sheet.get("rows")
     if not isinstance(columns, list) or not columns or not all(isinstance(col, str) and col.strip() for col in columns):
-        return "", [], {}, {}, corrections, ["table_invalid_columns"]
+        return "", [], {}, {}, {}, [], corrections, ["table_invalid_columns"]
     clean_cols = [col.strip() for col in columns]
     if not isinstance(raw_rows, list) or not raw_rows:
-        return "", [], {}, {}, corrections, ["table_empty_rows"]
+        return "", [], {}, {}, {}, [], corrections, ["table_empty_rows"]
 
     parsed_rows: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     for idx, entry in enumerate(raw_rows, 1):
         if not isinstance(entry, dict) or not isinstance(entry.get("cells"), list):
-            return "", [], {}, {}, corrections, ["table_invalid_row"]
+            return "", [], {}, {}, {}, [], corrections, ["table_invalid_row"]
         row_id = str(entry.get("id") or f"R{idx}").strip()
         if row_id in seen_ids:
             row_id = f"R{idx}"
         seen_ids.add(row_id)
         cells = [_escape_md_cell(c) for c in entry["cells"]]
         if len(cells) != len(clean_cols):
-            return "", [], {}, {}, corrections, [f"table_row_width_mismatch:{row_id}"]
+            return "", [], {}, {}, {}, [], corrections, [f"table_row_width_mismatch:{row_id}"]
         parsed_rows.append({"id": row_id, "cells": cells})
+
+    source_quantities = [
+        *extract_source_quantities(user_norm, "user"),
+        *extract_source_quantities(mat_norm, "material"),
+    ]
+    verified_cells: dict[tuple[str, str], tuple[SourceQuantity, ...]] = {}
+    unverified_set: set[tuple[str, str]] = set()
+    for row in parsed_rows:
+        for col_name, cell_val in zip(clean_cols, row["cells"], strict=True):
+            ok, grounded = _ground_cell_against_sources(cell_val, source_quantities)
+            if ok:
+                verified_cells[(row["id"], col_name)] = grounded
+            else:
+                unverified_set.add((row["id"], col_name))
 
     formulas = raw_sheet.get("row_formulas") or []
     if isinstance(formulas, list):
@@ -401,6 +572,10 @@ def _build_table_sheet(raw_sheet: dict[str, Any]) -> tuple[
             l_idx = clean_cols.index(left_col)
             r_idx = clean_cols.index(right_col)
             for row in parsed_rows:
+                left_grounded = verified_cells.get((row["id"], left_col))
+                right_grounded = verified_cells.get((row["id"], right_col))
+                if not left_grounded or not right_grounded:
+                    continue
                 lv = _extract_first_decimal(row["cells"][l_idx])
                 rv = _extract_first_decimal(row["cells"][r_idx])
                 if lv is None or rv is None or (op == "div" and rv == 0):
@@ -418,6 +593,23 @@ def _build_table_sheet(raw_sheet: dict[str, Any]) -> tuple[
                 if existing is None or not numbers_match(existing, calc, allow_rounding=False):
                     corrections.append(f"table_cell_corrected:{row['id']}.{target_col}:{row['cells'][t_idx]}->{formatted}")
                     row["cells"][t_idx] = formatted
+                u_canon, u_kind = canonical_unit(unit_suffix)
+                if not u_canon and left_grounded[0].unit:
+                    u_canon, u_kind = left_grounded[0].unit, left_grounded[0].kind
+                verified_cells[(row["id"], target_col)] = (
+                    SourceQuantity(
+                        source="formula",
+                        start=0,
+                        end=0,
+                        raw=formatted,
+                        value=calc,
+                        unit=u_canon,
+                        kind=u_kind or "number",
+                        raw_unit=unit_suffix or u_canon,
+                        allow_rounding=(op == "div"),
+                    ),
+                )
+                unverified_set.discard((row["id"], target_col))
 
     sort_by = raw_sheet.get("sort_by")
     if isinstance(sort_by, dict) and sort_by.get("column") in clean_cols:
@@ -485,11 +677,11 @@ def _build_table_sheet(raw_sheet: dict[str, Any]) -> tuple[
     board = "\n".join(item.text for item in lines)
     if _has_forbidden_board_marker(board):
         issues.append("emo_or_control_in_board")
-    return board, lines, row_id_to_line, table_cells, corrections, issues
+    return board, lines, row_id_to_line, table_cells, verified_cells, sorted(unverified_set), corrections, issues
 
 
 def _build_code_sheet(raw_sheet: dict[str, Any]) -> tuple[
-    str, list[SheetLine], dict[str, int], list[str], list[str]
+    str, list[SheetLine], dict[str, int], list[str], list[str], str
 ]:
     language = str(raw_sheet.get("language") or "python").strip().casefold()
     code = _normalize_newlines(str(raw_sheet.get("code") or "")).strip("\n")
@@ -532,7 +724,7 @@ def _build_code_sheet(raw_sheet: dict[str, Any]) -> tuple[
     board = "\n".join(item.text for item in lines)
     if _has_forbidden_board_marker(board):
         issues.append("emo_or_control_in_board")
-    return board, lines, row_id_to_line, [], issues
+    return board, lines, row_id_to_line, [], issues, _syntax_scope_for_language(language)
 
 
 def _build_draft_sheet(raw_sheet: dict[str, Any]) -> tuple[
@@ -582,19 +774,31 @@ def _build_draft_sheet(raw_sheet: dict[str, Any]) -> tuple[
     return board, lines, row_id_to_line, [], issues
 
 
+def _locate_quote(quote: str, user_norm: str, mat_norm: str) -> tuple[str, int, int] | None:
+    if not quote:
+        return None
+    pos = mat_norm.find(quote)
+    if pos != -1:
+        return "material", pos, pos + len(quote)
+    pos = user_norm.find(quote)
+    if pos != -1:
+        return "user", pos, pos + len(quote)
+    return None
+
+
 def _verify_operand_grounding(
     operand: dict[str, Any],
     *,
     user_norm: str,
     mat_norm: str,
-    table_cells: dict[tuple[str, str], str],
+    verified_table_cells: dict[tuple[str, str], tuple[SourceQuantity, ...]],
     verified_comps: dict[str, VerifiedComputation],
-) -> tuple[Decimal | None, str, str, str | None]:
+) -> tuple[Decimal | None, str, str, SourceQuantity | None, str | None]:
     raw_val = operand.get("value")
     raw_unit = str(operand.get("unit") or "").strip()
     ref = operand.get("source_ref")
     if not isinstance(ref, dict):
-        return None, "", "", "operand_missing_source_ref"
+        return None, "", "", None, "operand_missing_source_ref"
 
     clock_min = _parse_clock_minutes(raw_val)
     if clock_min is not None:
@@ -603,37 +807,53 @@ def _verify_operand_grounding(
     else:
         val = parse_japanese_number(str(raw_val)) if raw_val is not None else None
         if val is None:
-            return None, "", "", "operand_unparseable_value"
+            return None, "", "", None, "operand_unparseable_value"
         unit_canon, unit_kind = canonical_unit(raw_unit)
 
     ref_kind = str(ref.get("kind") or "").strip()
     if ref_kind == "source_quote":
         quote = _normalize_newlines(str(ref.get("quote") or ""))
-        if not quote or (quote not in user_norm and quote not in mat_norm):
-            return None, "", "", "operand_quote_not_substring"
-        quote_nums = extract_numbers_from_text(quote)
-        if not any(numbers_match(val, qn, allow_rounding=False) for qn in quote_nums):
-            return None, "", "", "operand_value_not_in_quote"
-        return val, unit_canon, unit_kind, None
+        loc = _locate_quote(quote, user_norm, mat_norm)
+        if loc is None:
+            return None, "", "", None, "operand_quote_not_substring"
+        src_name, start, _ = loc
+        quote_qs = extract_source_quantities(quote, src_name, base_offset=start)
+        hit = _matches_grounded_quantity(val, unit_canon, unit_kind, quote_qs)
+        if hit is None:
+            return None, "", "", None, "operand_value_not_in_quote"
+        return val, hit.unit or unit_canon, hit.kind if hit.unit else unit_kind, hit, None
     if ref_kind == "table_cell":
         row_id = str(ref.get("row_id") or "").strip()
         col = str(ref.get("column") or "").strip()
-        cell = table_cells.get((row_id, col))
-        if cell is None:
-            return None, "", "", "operand_table_cell_missing"
-        cell_nums = extract_numbers_from_text(cell)
-        if not any(numbers_match(val, cn, allow_rounding=False) for cn in cell_nums):
-            return None, "", "", "operand_value_not_in_cell"
-        return val, unit_canon, unit_kind, None
+        cell_qs = verified_table_cells.get((row_id, col))
+        if cell_qs is None:
+            return None, "", "", None, "operand_table_cell_unverified"
+        hit = _matches_grounded_quantity(val, unit_canon, unit_kind, cell_qs)
+        if hit is None:
+            return None, "", "", None, "operand_value_not_in_cell"
+        return val, hit.unit or unit_canon, hit.kind if hit.unit else unit_kind, hit, None
     if ref_kind == "computation":
         comp_id = str(ref.get("comp_id") or "").strip()
         prior = verified_comps.get(comp_id)
         if prior is None or prior.computed_value is None:
-            return None, "", "", "operand_prior_comp_missing"
-        if not numbers_match(val, prior.computed_value, allow_rounding=False):
-            return None, "", "", "operand_prior_comp_mismatch"
-        return prior.computed_value, prior.unit or unit_canon, prior.unit_kind or unit_kind, None
-    return None, "", "", f"operand_unknown_ref_kind:{ref_kind}"
+            return None, "", "", None, "operand_prior_comp_missing"
+        if not numbers_match(val, prior.computed_value, allow_rounding=prior.allow_rounding):
+            return None, "", "", None, "operand_prior_comp_mismatch"
+        if unit_canon and prior.unit and unit_canon != prior.unit:
+            return None, "", "", None, "operand_prior_comp_unit_mismatch"
+        gq = SourceQuantity(
+            source=f"computation:{comp_id}",
+            start=0,
+            end=0,
+            raw=prior.display_value,
+            value=prior.computed_value,
+            unit=prior.unit or unit_canon,
+            kind=prior.unit_kind or unit_kind,
+            raw_unit=prior.raw_unit or raw_unit,
+            allow_rounding=prior.allow_rounding,
+        )
+        return prior.computed_value, gq.unit, gq.kind, gq, None
+    return None, "", "", None, f"operand_unknown_ref_kind:{ref_kind}"
 
 
 def _verify_computations(
@@ -641,7 +861,7 @@ def _verify_computations(
     *,
     user_norm: str,
     mat_norm: str,
-    table_cells: dict[tuple[str, str], str],
+    verified_table_cells: dict[tuple[str, str], tuple[SourceQuantity, ...]],
 ) -> tuple[dict[str, VerifiedComputation], list[dict[str, Any]], list[str]]:
     verified: dict[str, VerifiedComputation] = {}
     rejected: list[dict[str, Any]] = []
@@ -668,25 +888,27 @@ def _verify_computations(
         units: list[str] = []
         unit_kinds: list[str] = []
         labels: list[str] = []
+        op_qs: list[SourceQuantity] = []
         bad_reason: str | None = None
         for op_item in operands:
             if not isinstance(op_item, dict):
                 bad_reason = "invalid_operand"
                 break
-            val, u_canon, u_kind, err = _verify_operand_grounding(
+            val, u_canon, u_kind, gq, err = _verify_operand_grounding(
                 op_item,
                 user_norm=user_norm,
                 mat_norm=mat_norm,
-                table_cells=table_cells,
+                verified_table_cells=verified_table_cells,
                 verified_comps=verified,
             )
-            if err:
-                bad_reason = err
+            if err or val is None or gq is None:
+                bad_reason = err or "operand_unverified"
                 break
             values.append(val)
             units.append(u_canon)
             unit_kinds.append(u_kind)
             labels.append(str(op_item.get("label") or op_item.get("value") or ""))
+            op_qs.append(gq)
         if bad_reason:
             rejected.append({"id": comp_id, "reason": bad_reason})
             continue
@@ -743,11 +965,12 @@ def _verify_computations(
             raw_out_unit = raw_out_unit or "分钟"
             direction = "after" if computed > 0 else ("before" if computed < 0 else "equal")
 
+        allow_rounding = bool(entry.get("rounding")) or op in {"div", "mean"}
         claimed_mismatch = False
         claimed_raw = entry.get("claimed_value")
         if claimed_raw is not None and str(claimed_raw).strip() != "":
             claimed_dec = parse_japanese_number(str(claimed_raw))
-            if claimed_dec is None or not numbers_match(claimed_dec, computed, allow_rounding=True):
+            if claimed_dec is None or not numbers_match(claimed_dec, computed, allow_rounding=allow_rounding):
                 claimed_mismatch = True
                 corrections.append(f"comp_corrected:{comp_id}:{claimed_raw}->{_format_decimal(computed)}")
 
@@ -767,6 +990,8 @@ def _verify_computations(
             operands=tuple(operands),
             claimed_mismatch=claimed_mismatch,
             winner_label=winner_label,
+            allow_rounding=allow_rounding,
+            operand_quantities=tuple(op_qs),
         )
     return verified, rejected, corrections
 
@@ -797,12 +1022,28 @@ def build_verified_sheet(
     kind = str(raw_sheet.get("kind") or "").strip().casefold()
     title = str(raw_sheet.get("title") or "").strip()
     table_cells: dict[tuple[str, str], str] = {}
+    verified_table_cells: dict[tuple[str, str], tuple[SourceQuantity, ...]] = {}
+    unverified_table_cells: list[tuple[str, str]] = []
+    verbatim_provenance: list[dict[str, Any]] = []
+    syntax_check_scope: str | None = None
+
     if kind == "verbatim":
-        board, lines, row_id_to_line, corrections, issues = _build_verbatim_sheet(raw_sheet, user_norm, mat_norm)
+        board, lines, row_id_to_line, corrections, issues, verbatim_provenance = _build_verbatim_sheet(
+            raw_sheet, user_norm, mat_norm
+        )
     elif kind == "table":
-        board, lines, row_id_to_line, table_cells, corrections, issues = _build_table_sheet(raw_sheet)
+        (
+            board,
+            lines,
+            row_id_to_line,
+            table_cells,
+            verified_table_cells,
+            unverified_table_cells,
+            corrections,
+            issues,
+        ) = _build_table_sheet(raw_sheet, user_norm, mat_norm)
     elif kind == "code":
-        board, lines, row_id_to_line, corrections, issues = _build_code_sheet(raw_sheet)
+        board, lines, row_id_to_line, corrections, issues, syntax_check_scope = _build_code_sheet(raw_sheet)
     elif kind == "draft":
         board, lines, row_id_to_line, corrections, issues = _build_draft_sheet(raw_sheet)
     else:
@@ -824,7 +1065,7 @@ def build_verified_sheet(
         raw_computations,
         user_norm=user_norm,
         mat_norm=mat_norm,
-        table_cells=table_cells,
+        verified_table_cells=verified_table_cells,
     )
     all_corrections = tuple([*corrections, *comp_corrections])
     all_issues = tuple(issues)
@@ -841,6 +1082,10 @@ def build_verified_sheet(
         corrections=all_corrections,
         issues=all_issues,
         valid=valid,
+        verified_table_cells=verified_table_cells,
+        unverified_table_cells=tuple(unverified_table_cells),
+        verbatim_provenance=tuple(verbatim_provenance),
+        syntax_check_scope=syntax_check_scope,
     )
 
 
@@ -856,57 +1101,98 @@ def _verify_single_evidence(
     kind = str(ev.get("kind") or "").strip()
     if kind == "source_quote":
         quote = _normalize_newlines(str(ev.get("quote") or ""))
-        if not quote or (quote not in user_norm and quote not in mat_norm):
+        loc = _locate_quote(quote, user_norm, mat_norm)
+        if loc is None:
             return False, "quote_not_substring", {}
-        nums = extract_numbers_from_text(quote)
-        units = {q.unit for q in extract_quantities(quote) if q.unit}
-        return True, None, {"kind": "source_quote", "quote": quote, "numbers": nums, "units": units}
+        src_name, start, end = loc
+        qs = extract_source_quantities(quote, src_name, base_offset=start)
+        return True, None, {
+            "kind": "source_quote",
+            "source": src_name,
+            "start": start,
+            "end": end,
+            "quote": quote,
+            "text": quote,
+            "quantities": qs,
+            "numbers": [q.value for q in qs],
+            "units": {q.unit for q in qs if q.unit},
+        }
     if kind == "table_cell":
         row_id = str(ev.get("row_id") or "").strip()
         col = str(ev.get("column") or "").strip()
         cell = sheet.table_cells.get((row_id, col))
         if cell is None:
             return False, "table_cell_not_found", {}
+        if (row_id, col) not in sheet.verified_table_cells:
+            return False, "table_cell_unverified", {}
         expected = ev.get("expected_text")
         if expected is not None and str(expected).strip() and str(expected).strip() not in cell:
             return False, "table_cell_text_mismatch", {}
         line_no = sheet.resolve_line_ref(row_id)
         if line_no is None:
             return False, "table_row_line_missing", {}
-        nums = extract_numbers_from_text(cell)
-        units = {q.unit for q in extract_quantities(cell) if q.unit}
+        qs = list(sheet.verified_table_cells[(row_id, col)])
         return True, None, {
             "kind": "table_cell",
             "row_id": row_id,
             "column": col,
             "cell": cell,
+            "text": cell,
             "line": line_no,
-            "numbers": nums,
-            "units": units,
+            "quantities": qs,
+            "numbers": [q.value for q in qs],
+            "units": {q.unit for q in qs if q.unit},
         }
     if kind == "computation":
         comp_id = str(ev.get("comp_id") or "").strip()
         comp = sheet.computations.get(comp_id)
         if comp is None:
             return False, "computation_not_verified", {}
-        nums = [comp.computed_value] if comp.computed_value is not None else []
-        units = {comp.unit} if comp.unit else set()
+        qs: list[SourceQuantity] = []
+        if comp.computed_value is not None:
+            qs.append(SourceQuantity(
+                source=f"computation:{comp_id}",
+                start=0,
+                end=0,
+                raw=comp.display_value,
+                value=comp.computed_value,
+                unit=comp.unit,
+                kind=comp.unit_kind or "number",
+                raw_unit=comp.raw_unit or comp.unit,
+                allow_rounding=comp.allow_rounding,
+            ))
+        qs.extend(comp.operand_quantities)
         return True, None, {
             "kind": "computation",
             "comp_id": comp_id,
             "comp": comp,
-            "numbers": nums,
-            "units": units,
+            "text": comp.label,
+            "quantities": qs,
+            "numbers": [q.value for q in qs],
+            "units": {q.unit for q in qs if q.unit},
         }
     if kind == "sheet_line":
         ref = ev.get("line") if ev.get("line") is not None else ev.get("row_id")
         line_no = sheet.resolve_line_ref(ref)
         if line_no is None:
             return False, "nonexistent_line", {}
-        line_text = sheet.lines[line_no - 1].text
-        nums = extract_numbers_from_text(line_text)
-        units = {q.unit for q in extract_quantities(line_text) if q.unit}
-        return True, None, {"kind": "sheet_line", "line": line_no, "text": line_text, "numbers": nums, "units": units}
+        line_obj = sheet.lines[line_no - 1]
+        qs: list[SourceQuantity] = []
+        if sheet.kind == "verbatim":
+            loc = _locate_quote(line_obj.text, user_norm, mat_norm)
+            if loc is not None:
+                qs = extract_source_quantities(line_obj.text, loc[0], base_offset=loc[1])
+        elif sheet.kind == "table" and line_obj.row_id:
+            for col_name in line_obj.cells:
+                qs.extend(sheet.verified_table_cells.get((line_obj.row_id, col_name), ()))
+        return True, None, {
+            "kind": "sheet_line",
+            "line": line_no,
+            "text": line_obj.text,
+            "quantities": qs,
+            "numbers": [q.value for q in qs],
+            "units": {q.unit for q in qs if q.unit},
+        }
     return False, f"unknown_evidence_kind:{kind}", {}
 
 
@@ -916,13 +1202,53 @@ def _has_simplified_han(text: str) -> bool:
 
 def _direction_compatible(claimed: str, verified: str) -> bool:
     aliases = {
-        "higher": {"higher", "gt", "more", "above", "over", "after", "later", "slower", "more_expensive", "over_deadline"},
+        "higher": {"higher", "gt", "more", "above", "over", "after", "later", "slower", "more_expensive", "over_deadline", "paid"},
         "lower": {"lower", "lt", "less", "below", "under", "before", "earlier", "faster", "cheaper", "before_open"},
         "equal": {"equal", "eq", "same"},
-        "after": {"after", "later", "higher", "over_deadline"},
-        "before": {"before", "earlier", "lower", "before_open"},
+        "after": {"after", "later", "higher", "over_deadline", "paid"},
+        "before": {"before", "earlier", "lower", "before_open", "conflict"},
     }
     return claimed == verified or claimed in aliases.get(verified, set())
+
+
+_ORDINAL_LABEL_PREFIX_RE = re.compile(r"(?:候補|案|ステップ|ポイント|項目|パート|フェーズ|段階|観点|理由|点|v|V)$")
+
+
+def _check_phrase_quantities_grounded(
+    phrase: str,
+    ev_quantities: list[SourceQuantity],
+) -> tuple[str | None, list[SourceQuantity]]:
+    matched_qs: list[SourceQuantity] = []
+    phrase_quants = [q for q in extract_quantities(phrase) if not q.idiomatic]
+    covered: list[tuple[int, int]] = []
+    for q in phrase_quants:
+        covered.append((q.start, q.end))
+        if not ev_quantities:
+            return "unverified_number_in_phrase", []
+        hit = _matches_grounded_quantity(q.value, q.unit, q.kind, ev_quantities)
+        if hit is None:
+            if q.kind == "currency" and any(eq.kind == "currency" and eq.unit != q.unit for eq in ev_quantities):
+                return "currency_mismatch_in_ja_phrase", []
+            return "number_mismatch_in_ja_phrase", []
+        matched_qs.append(hit)
+    norm_phrase = unicodedata.normalize("NFKC", phrase)
+    for match in re.finditer(r"[+\-]?\d+(?:,\d{3})*(?:\.\d+)?", norm_phrase):
+        s, e = match.start(), match.end()
+        if any(cs <= s and e <= ce for cs, ce in covered):
+            continue
+        if _ORDINAL_LABEL_PREFIX_RE.search(norm_phrase[:s]):
+            continue
+        try:
+            bare_val = Decimal(match.group(0).replace(",", ""))
+        except InvalidOperation:
+            continue
+        if not ev_quantities:
+            return "unverified_bare_number_in_phrase", []
+        hit = _matches_grounded_quantity(bare_val, "", "number", ev_quantities)
+        if hit is None:
+            return "number_mismatch_in_ja_phrase", []
+        matched_qs.append(hit)
+    return None, matched_qs
 
 
 def verify_decision_card(
@@ -931,10 +1257,11 @@ def verify_decision_card(
     user_text: str,
     material_text: str,
 ) -> VerifiedCard:
-    """Strictly verify every decision-card item against source text, sheet lines, and local math."""
+    """Strictly verify every decision-card item against source spans, verified cells, and local math."""
     user_norm = _normalize_newlines(user_text)
     mat_norm = _normalize_newlines(material_text)
     dropped: list[dict[str, Any]] = []
+    card_verified_quantities: list[dict[str, Any]] = []
 
     raw_card_dict = raw_card if isinstance(raw_card, dict) else {}
 
@@ -996,17 +1323,38 @@ def verify_decision_card(
                         resolved_line = meta["line"]
                         break
 
-            ev_numbers = [n for meta in verified_evs for n in meta.get("numbers", ())]
-            ev_units = {u for meta in verified_evs for u in meta.get("units", ())}
+            ev_quantities: list[SourceQuantity] = [q for meta in verified_evs for q in meta.get("quantities", ())]
+            ev_units = {q.unit for q in ev_quantities if q.unit}
             ev_comps = [meta["comp"] for meta in verified_evs if "comp" in meta]
+
+            subject = str(item.get("subject") or "").strip() or None
+            if subject:
+                subj_ents = _entities_in_text(subject)
+                if subj_ents:
+                    line_ents = _entities_in_text(sheet.lines[resolved_line - 1].text) if resolved_line else set()
+                    ev_text_ents = {
+                        ent
+                        for meta in verified_evs
+                        for ent in _entities_in_text(str(meta.get("text") or ""))
+                    }
+                    ref_ents = line_ents | ev_text_ents
+                    if ref_ents and not (subj_ents & ref_ents):
+                        dropped.append({"section": "facts", "id": fid, "reason": "subject_entity_mismatch"})
+                        continue
 
             raw_val = item.get("value")
             raw_unit = str(item.get("unit") or "").strip()
             parsed_val: Decimal | None = None
+            matched_val_q: SourceQuantity | None = None
             if raw_val is not None and str(raw_val).strip() != "":
                 raw_val_s = str(raw_val).strip()
                 clock_min = _parse_clock_minutes(raw_val_s)
-                parsed_val = clock_min if clock_min is not None else parse_japanese_number(raw_val_s)
+                if clock_min is not None:
+                    parsed_val = clock_min
+                    if not raw_unit:
+                        raw_unit = ":"
+                else:
+                    parsed_val = parse_japanese_number(raw_val_s)
                 if parsed_val is None:
                     val_quants = extract_quantities(raw_val_s)
                     if len(val_quants) == 1:
@@ -1014,7 +1362,9 @@ def verify_decision_card(
                         if not raw_unit:
                             raw_unit = val_quants[0].raw_unit
                 if parsed_val is not None:
-                    if ev_numbers and not any(numbers_match(parsed_val, en, allow_rounding=True) for en in ev_numbers):
+                    u_canon, u_kind = ("clock_min", "clock") if clock_min is not None else canonical_unit(raw_unit)
+                    matched_val_q = _matches_grounded_quantity(parsed_val, u_canon, u_kind, ev_quantities)
+                    if matched_val_q is None:
                         dropped.append({"section": "facts", "id": fid, "reason": "value_mismatch"})
                         continue
                 else:
@@ -1026,31 +1376,46 @@ def verify_decision_card(
                         dropped.append({"section": "facts", "id": fid, "reason": "unparseable_fact_value"})
                         continue
 
-            unit_canon, _ = canonical_unit(raw_unit)
-            if unit_canon and ev_units and unit_canon not in ev_units:
-                dropped.append({"section": "facts", "id": fid, "reason": "unit_or_currency_mismatch"})
-                continue
+            unit_canon, unit_kind = ("clock_min", "clock") if (raw_unit == ":" and parsed_val is not None) else canonical_unit(raw_unit)
+            if unit_canon:
+                if ev_units and unit_canon not in ev_units:
+                    dropped.append({"section": "facts", "id": fid, "reason": "unit_or_currency_mismatch"})
+                    continue
+                if unit_kind == "currency" and unit_canon not in ev_units:
+                    dropped.append({"section": "facts", "id": fid, "reason": "currency_unverified"})
+                    continue
 
             claimed_dir = str(item.get("direction") or "").strip() or None
             if claimed_dir:
                 comp_dirs = [c.direction for c in ev_comps if c.direction]
-                if comp_dirs and not any(_direction_compatible(claimed_dir, cd) for cd in comp_dirs):
+                if not comp_dirs:
+                    sheet_dirs = {c.direction for c in sheet.computations.values() if c.direction}
+                    if len(sheet_dirs) == 1:
+                        comp_dirs = list(sheet_dirs)
+                if not comp_dirs or not any(_direction_compatible(claimed_dir, cd) for cd in comp_dirs):
                     dropped.append({"section": "facts", "id": fid, "reason": "direction_mismatch"})
                     continue
 
-            phrase_quants = [q for q in extract_quantities(ja_phrase) if not q.idiomatic]
-            phrase_bad: str | None = None
-            for q in phrase_quants:
-                if q.kind == "currency" and ev_units and q.unit not in ev_units:
-                    phrase_bad = "currency_mismatch_in_ja_phrase"
-                    break
-                if parsed_val is not None and q.kind in {"currency", "duration", "temp", "length", "freq", "power"}:
-                    if not any(numbers_match(q.value, en, allow_rounding=True) for en in [*ev_numbers, parsed_val]):
-                        phrase_bad = "number_mismatch_in_ja_phrase"
-                        break
-            if phrase_bad:
-                dropped.append({"section": "facts", "id": fid, "reason": phrase_bad})
+            phrase_err, phrase_matched_qs = _check_phrase_quantities_grounded(ja_phrase, ev_quantities)
+            if phrase_err:
+                dropped.append({"section": "facts", "id": fid, "reason": phrase_err})
                 continue
+
+            fact_qs = list(dict.fromkeys([*([matched_val_q] if matched_val_q else []), *phrase_matched_qs, *ev_quantities]))
+            for gq in fact_qs:
+                card_verified_quantities.append({
+                    "value": str(gq.value),
+                    "unit": gq.unit,
+                    "unit_kind": gq.kind,
+                    "raw_unit": gq.raw_unit or gq.unit,
+                    "allow_rounding": gq.allow_rounding,
+                    "source": gq.source,
+                    "start": gq.start,
+                    "end": gq.end,
+                    "direction": claimed_dir or (ev_comps[0].direction if ev_comps else None),
+                    "subject": subject,
+                    "sheet_line": resolved_line,
+                })
 
             verified_facts.append({
                 "id": fid,
@@ -1058,13 +1423,13 @@ def verify_decision_card(
                 "value": str(parsed_val) if parsed_val is not None else (
                     str(ev_comps[0].computed_value) if ev_comps and ev_comps[0].computed_value is not None else None
                 ),
-                "unit": unit_canon or (next(iter(ev_units)) if len(ev_units) == 1 else ""),
-                "raw_unit": raw_unit or (ev_comps[0].raw_unit if ev_comps else ""),
+                "unit": unit_canon or (matched_val_q.unit if matched_val_q else (next(iter(ev_units)) if len(ev_units) == 1 else "")),
+                "raw_unit": raw_unit or (matched_val_q.raw_unit if matched_val_q else (ev_comps[0].raw_unit if ev_comps else "")),
                 "direction": claimed_dir or (ev_comps[0].direction if ev_comps else None),
-                "subject": str(item.get("subject") or "").strip() or None,
+                "subject": subject,
                 "sheet_line": resolved_line,
                 "evidence_kinds": [meta["kind"] for meta in verified_evs],
-                "allowed_numbers": [str(n) for n in ev_numbers],
+                "allowed_numbers": [str(q.value) for q in fact_qs],
             })
 
     verified_critiques: list[dict[str, Any]] = []
@@ -1115,12 +1480,34 @@ def verify_decision_card(
                 dropped.append({"section": "critique_points", "id": kid, "reason": "critique_missing_valid_line"})
                 continue
 
+            ev_quantities = [q for meta in verified_evs for q in meta.get("quantities", ())]
+            point_err, point_matched_qs = _check_phrase_quantities_grounded(ja_point, ev_quantities)
+            if point_err:
+                dropped.append({"section": "critique_points", "id": kid, "reason": f"critique_{point_err}"})
+                continue
+
+            for gq in point_matched_qs:
+                card_verified_quantities.append({
+                    "value": str(gq.value),
+                    "unit": gq.unit,
+                    "unit_kind": gq.kind,
+                    "raw_unit": gq.raw_unit or gq.unit,
+                    "allow_rounding": gq.allow_rounding,
+                    "source": gq.source,
+                    "start": gq.start,
+                    "end": gq.end,
+                    "direction": None,
+                    "subject": None,
+                    "sheet_line": resolved_line,
+                })
+
             verified_critiques.append({
                 "id": kid,
                 "ja_point": ja_point,
                 "target": str(item.get("target") or "").strip() or None,
                 "sheet_line": resolved_line,
                 "evidence_kinds": [meta["kind"] for meta in verified_evs],
+                "allowed_numbers": [str(q.value) for q in point_matched_qs],
             })
 
     verified_glossary: list[dict[str, str]] = []
@@ -1141,12 +1528,27 @@ def verify_decision_card(
                 continue
             verified_glossary.append({"zh": zh, "ja": ja})
 
+    for comp in sheet.computations.values():
+        if comp.computed_value is not None:
+            card_verified_quantities.append({
+                "value": str(comp.computed_value),
+                "unit": comp.unit,
+                "unit_kind": comp.unit_kind or "number",
+                "raw_unit": comp.raw_unit or comp.unit,
+                "allow_rounding": comp.allow_rounding,
+                "source": f"computation:{comp.comp_id}",
+                "start": 0,
+                "end": 0,
+                "direction": comp.direction,
+                "subject": comp.label,
+                "sheet_line": None,
+            })
+
     pointable_catalog = tuple(
         {
             "line": item.line,
             "row_id": item.row_id,
             "kind": item.kind,
-            "text": item.text,
         }
         for item in sheet.lines
         if item.pointable
@@ -1160,6 +1562,7 @@ def verify_decision_card(
         pointable_line_catalog=pointable_catalog,
         dropped_entries=tuple(dropped),
         verified=True,
+        verified_quantities=tuple(card_verified_quantities),
     )
 
 

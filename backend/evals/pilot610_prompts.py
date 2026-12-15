@@ -10,6 +10,33 @@ BLIND_D_CASE_IDS = (
 )
 BLIND_H_CASE_IDS = ("H01", "H02", "H03", "H04", "H05", "H06", "H07", "H08")
 BLIND_CASE_IDS = BLIND_D_CASE_IDS + BLIND_H_CASE_IDS
+BLIND_CASE_KINDS: dict[str, str] = {
+    "D01": "chat",
+    "D03": "chat",
+    "D05": "chat",
+    "D06": "chat",
+    "D07": "chat",
+    "D08": "chat",
+    "D10": "table",
+    "D11": "table",
+    "D13": "code",
+    "D15": "code",
+    "D16": "code",
+    "D17": "excerpt",
+    "D19": "excerpt",
+    "D21": "mixed",
+    "D23": "mixed",
+    "D24": "mixed",
+    "H01": "chat",
+    "H02": "chat",
+    "H03": "chat",
+    "H04": "table",
+    "H05": "code",
+    "H06": "excerpt",
+    "H07": "mixed",
+    "H08": "mixed",
+}
+BLIND_CHAT_CASE_IDS = frozenset(cid for cid, kind in BLIND_CASE_KINDS.items() if kind == "chat")
 U_BLIND_PICK_CASE_IDS = ("D11", "D13", "D15", "D17", "D21", "D23")
 VERBATIM_CASE_IDS = frozenset({"D17", "D18", "D19", "D23", "H06"})
 
