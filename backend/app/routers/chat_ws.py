@@ -12,6 +12,7 @@ from app.services.foreground import CommitFailed, counters
 from app.services.foreground_flows import (
     ClaimRefused,
     MaterializeFailed,
+    RuntimeScope,
     commit_claim,
     create_draft_conversation,
     materialize,
@@ -254,7 +255,7 @@ class ChatConnection:
         self.send_queue = asyncio.Queue()
         self.writer_task = asyncio.create_task(writer_loop(self.send_queue, session, websocket))
         self.authenticated = False
-        self.runtime_scope = [None]
+        self.runtime_scope = RuntimeScope()
         self.memory_unsubscribe = None
 
     @property
@@ -319,7 +320,7 @@ class ChatConnection:
         if session.current.owner != self.connection_id:
             return
         if row_failed:
-            self.runtime_scope[0] = (self.connection_id, new.generation, new.worldline, new.conversation_id)
+            self.runtime_scope.expected = (self.connection_id, new.generation, new.worldline, new.conversation_id)
             self.reply({"type": "error", "code": "runtime_update_failed",
                         "message": "无法更新会话设置，请稍后再试。"})
             return
