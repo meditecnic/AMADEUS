@@ -11,7 +11,6 @@ import json
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
-from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from itertools import chain, groupby, repeat
@@ -59,7 +58,6 @@ class ErasureProgress:
     erased: Callable[[dict], None]
 
 
-erasure_progress: ContextVar[ErasureProgress | None] = ContextVar("erasure_progress", default=None)
 _HISTORY_RETRY_DELAYS = (0.5, 1.0, 2.0)
 _SETTLE_DELAYS = (0.5, 1.0, 2.0, 4.0, 8.0, 16.0)
 _SETTLE_MAX_DELAY = 30.0
@@ -83,7 +81,8 @@ class FactRecompute:
 
 async def request_erasure(*, session_id: str, identity_mode: str, worldline: str,
                           conversation_id: str, action: str, forget_long_term: bool,
-                          cutoff: tuple[int, int] | None = None) -> dict[str, int]:
+                          cutoff: tuple[int, int] | None = None,
+                          progress: ErasureProgress | None = None) -> dict[str, int]:
     await resume_erasures(worldline=worldline, session_id=session_id, conversation_id=conversation_id)
     history = await get_db(worldline, 'history')
     try:
@@ -112,7 +111,6 @@ async def request_erasure(*, session_id: str, identity_mode: str, worldline: str
                    action=action, forget_long_term=int(forget_long_term),
                    state='pending', created_at=datetime.now(timezone.utc).isoformat(),
                    cutoff_message_id=point if cutoff else None)
-    progress = erasure_progress.get()
     if progress is not None:
         progress.attempting(request)
     try:
@@ -133,7 +131,7 @@ async def request_erasure(*, session_id: str, identity_mode: str, worldline: str
         counts = {'episodic_deleted': 0, 'core_facts_deleted': 0}
     if progress is not None:
         progress.recorded(request)
-    return {**await _finish_erasure(request, worldline), **counts}
+    return {**await _finish_erasure(request, worldline, progress), **counts}
 
 
 async def _request_recorded(worldline: str, request_id: str) -> bool | None:
@@ -480,7 +478,8 @@ async def remove_truncated_audio(worldline: str, conversation_id: str, message_i
     await remove_conversation_audio(conversation_id, message_ids)
 
 
-async def _finish_erasure(request: dict, worldline: str) -> dict[str, int]:
+async def _finish_erasure(request: dict, worldline: str,
+                          progress: ErasureProgress | None = None) -> dict[str, int]:
     for delay in (*_HISTORY_RETRY_DELAYS, None):
         try:
             counts = await _erase_history(request, worldline)
@@ -490,7 +489,6 @@ async def _finish_erasure(request: dict, worldline: str) -> dict[str, int]:
                 raise ErasurePending(request) from exc
             logger.warning("[Erasure] history step failed (%s); retrying", type(exc).__name__)
             await asyncio.sleep(delay)
-    progress = erasure_progress.get()
     if progress is not None:
         progress.erased(request)
     try:

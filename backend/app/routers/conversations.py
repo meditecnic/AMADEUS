@@ -19,7 +19,6 @@ from app.services.conversation_erasure import (
     ErasurePending,
     ErasureProgress,
     TruncateError,
-    erasure_progress,
     request_erasure,
     seal_reason,
     spawn_settle,
@@ -148,10 +147,10 @@ async def _store_and_erase(slot, checking: str, record: dict, work, settled):
             recorded(request)
         spawn_settle(worldline, session_id, conversation_id, settled, request["request_id"])
 
-    erasure_progress.set(ErasureProgress(attempting, not_stored, recorded, erased))
+    progress = ErasureProgress(attempting, not_stored, recorded, erased)
     async with conversation_admission(worldline, session_id, conversation_id):
         try:
-            result = await work(record)
+            result = await work(record, progress)
         except ErasurePending as pending:
             finish_later(pending.args[0])
             raise _conflict("conversation_erasure_pending") from None
@@ -339,8 +338,9 @@ async def delete_conversation(
 ):
     wl = normalize_worldline(worldline)
 
-    async def work(_record):
-        await conversation_service.delete(conversation_id, session_id, wl, forget_long_term=forget_long_term)
+    async def work(_record, progress):
+        await conversation_service.delete(conversation_id, session_id, wl, forget_long_term=forget_long_term,
+                                          progress=progress)
 
     try:
         await _erase(conversation_id, session_id, wl, work, deleting=True)
@@ -376,9 +376,9 @@ async def forget_conversation(
 ):
     wl = normalize_worldline(worldline)
 
-    async def work(_record):
+    async def work(_record, progress):
         return await conversation_service.forget(
-            conversation_id, session_id, wl, forget_long_term=request.forget_long_term,
+            conversation_id, session_id, wl, forget_long_term=request.forget_long_term, progress=progress,
         )
 
     try:
@@ -394,12 +394,12 @@ async def truncate_conversation(
     wl = normalize_worldline(worldline)
     stored = {}
 
-    async def work(record):
+    async def work(record, progress):
         stored["record"] = record
         return await request_erasure(
             session_id=session_id, identity_mode=record["identity_mode"], worldline=wl,
             conversation_id=conversation_id, action="forget", forget_long_term=True,
-            cutoff=(request.from_message_id, request.expected_last_message_id),
+            cutoff=(request.from_message_id, request.expected_last_message_id), progress=progress,
         )
 
     try:
