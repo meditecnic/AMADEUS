@@ -574,7 +574,7 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
               >
                 <p>每周、升级前、恢复前自动做的备份会删掉，里面留着的旧对话和记忆副本也一起没了。</p>
                 <p>手动备份不受影响。</p>
-                <p className="ws2-dialog-hint">已经安排要恢复的那份、升级没做完还要用的那份会留着，删不掉的会照实告诉你。</p>
+                <p className="ws2-dialog-hint">还原要用的会留着：已安排恢复的那份、升级没做完要用的那份、留着恢复前原始数据的那份。删不掉的会一份份列出来。</p>
               </ConfirmDialog>
             ) : current.kind === 'restore' ? (
               <ConfirmDialog
