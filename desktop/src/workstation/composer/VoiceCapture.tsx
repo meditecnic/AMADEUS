@@ -25,8 +25,7 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
   const ear = useRef<Ear | null>(null);
   const hearing = useRef<Hearing | null>(null);
   const field = useRef<VoiceField | null>(null);
-  const wordsRef = useRef<string[]>([]);
-  wordsRef.current = words;
+  const heardRef = useRef<string[]>([]);
   const previewRef = useRef<string | null>(null);
   const phaseRef = useRef<Phase>('idle');
   phaseRef.current = phase;
@@ -88,13 +87,15 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
     if (settings && !voiceUsable(settings)) { setSetup(settings); return; }
     setSetup(null);
     at.beforeListen?.();
+    heardRef.current = [];
     setWords([]);
     previewRef.current = null;
     ear.current = await openEar();
     setPhase('listening');
     hearing.current = transcriber.listen({ sessionId: at.sessionId, worldline: at.worldline }, ear.current, {
       text: (piece) => {
-        setWords((was) => [...was, piece.text]);
+        heardRef.current = [...heardRef.current, piece.text];
+        setWords(heardRef.current);
         if (piece.previewId) previewRef.current = piece.previewId;
       },
       error: ({ code, message }) => drop(message, code),
@@ -119,7 +120,8 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
       : Promise.resolve(null);
     void Promise.all([recognised, drained]).then(([failure]) => {
       field.current = null;
-      const text = wordsRef.current.reduce(joinSpoken, '');
+      const text = heardRef.current.reduce(joinSpoken, '');
+      heardRef.current = [];
       setPhase('idle');
       setWords([]);
       if (keep && text) { scopeRef.current?.onText(text, previewRef.current); setHanded(true); }

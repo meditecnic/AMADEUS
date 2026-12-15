@@ -2091,6 +2091,17 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     expect(chat.sent.filter((f) => f.type === 'chat.send')).toEqual([{ type: 'chat.send', content: 'typed instead' }]);
   });
 
+  it('keeps the words that arrive in the same burst as the end of the line', async () => {
+    await mountReady();
+    const voice = await startSpeaking();
+    act(() => { voice.emit({ type: 'stt.final', content: '帮我查一下', emotion: 'NEUTRAL', confidence: 0.9, preview_id: 'preview-1' }); });
+    await act(async () => { fireEvent.click(mic()); });
+    voice.emit({ type: 'stt.final', content: '最近的报道', emotion: 'NEUTRAL', confidence: 0.9, preview_id: 'preview-2' });
+    voice.emit({ type: 'pong' });
+    await flush(50);
+    expect((screen.getByLabelText('输入消息') as HTMLTextAreaElement).value).toBe('帮我查一下最近的报道');
+  });
+
   it('speaking over a draft adds the line after it', async () => {
     await mountReady();
     const input = screen.getByLabelText('输入消息') as HTMLTextAreaElement;
