@@ -168,8 +168,8 @@ class PublicCatalog:
                 actual.get("compatibility", {}).get("reasoning_field"),
                 actual.get("compatibility", {}).get("max_tokens_field"),
                 _positive_int(reasoning.get("budget", {}).get("min")),
-                "image" in inputs,
-                "pdf" in inputs,
+                any(item == "image" or (isinstance(item, str) and item.startswith("image/")) for item in inputs),
+                any(item in {"pdf", "application/pdf"} for item in inputs),
             )
             yield protocol, actual.get("base_url"), result
 

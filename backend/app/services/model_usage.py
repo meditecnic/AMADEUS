@@ -131,3 +131,68 @@ async def record_lookup(provider_id: str, model_id: str, purpose: str, billing_t
             logger.warning("lookup_usage_write_failed")
 
     await asyncio.shield(asyncio.to_thread(save))
+
+
+def _save_ocr_usage_sync(
+    *,
+    time_utc: str,
+    worldline: str | None,
+    conversation_id: str | None,
+    provider_id: str,
+    model_id: str,
+    pages: int,
+    input_tokens: int | None,
+    output_tokens: int | None,
+) -> None:
+    try:
+        with closing(sqlite3.connect(db._resolve_path("steins_gate", "control"), timeout=1)) as conn:
+            conn.execute(
+                """INSERT INTO model_usage
+                (time_utc,worldline,conversation_id,category,source,provider_id,model_id,
+                 input_tokens,output_tokens,cached_tokens,reported,purpose,billing_tier,pages)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    time_utc,
+                    db.normalize_worldline(worldline) if worldline else None,
+                    conversation_id,
+                    "chat",
+                    "ocr",
+                    provider_id,
+                    model_id,
+                    _count(input_tokens),
+                    _count(output_tokens),
+                    None,
+                    1,
+                    "ocr",
+                    "paid",
+                    max(0, int(pages)),
+                ),
+            )
+            conn.commit()
+    except Exception:
+        logger.warning("model_usage_write_failed")
+
+
+async def record_ocr_usage(
+    *,
+    worldline: str | None,
+    conversation_id: str | None,
+    pages: int,
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
+    provider_id: str = "deepseek",
+    model_id: str = "deepseek-ocr",
+) -> None:
+    await asyncio.shield(
+        asyncio.to_thread(
+            _save_ocr_usage_sync,
+            time_utc=datetime.now(timezone.utc).isoformat(),
+            worldline=worldline,
+            conversation_id=conversation_id,
+            provider_id=provider_id,
+            model_id=model_id,
+            pages=pages,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+        )
+    )

@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
+from collections.abc import Collection
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 import hashlib
 import logging
 import os
 import re
 import time
-from collections import deque
-from collections.abc import Collection
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -39,6 +41,21 @@ SEARCH_CREDENTIAL_BY_PROVIDER: dict[str, str] = {
 }
 SEARCH_ACTIVE_PROVIDER_ID = "search.active_provider"
 SEARCH_ORDER_ID = "search.order"
+
+_OUTBOUND_SEARCH_BLOCKED: ContextVar[str | None] = ContextVar("amadeus_outbound_search_blocked", default=None)
+
+
+@contextmanager
+def block_outbound_search(reason: str = "attachment_context"):
+    token = _OUTBOUND_SEARCH_BLOCKED.set(reason)
+    try:
+        yield
+    finally:
+        _OUTBOUND_SEARCH_BLOCKED.reset(token)
+
+
+def is_outbound_search_blocked() -> bool:
+    return _OUTBOUND_SEARCH_BLOCKED.get() is not None
 SEARCH_ENABLED_ID = "search.enabled"
 SEARCH_KEYLESS_ID = "search.keyless_fallback"
 SEARCH_DEEPSEEK_ID = "search.deepseek_fallback"
@@ -490,6 +507,14 @@ class SearchService:
         return SearchResponse(query, "none", "Web lookup unavailable.", reason, hint=self.lookup_hint(reasons))
 
     async def search(self, query: str) -> SearchResponse:
+        blocked_reason = _OUTBOUND_SEARCH_BLOCKED.get()
+        if blocked_reason is not None:
+            return SearchResponse(
+                query,
+                "none",
+                "Web Search is disabled while external attachment content is in context.",
+                blocked_reason,
+            )
         query = " ".join((query or "").split())
         if not query:
             return SearchResponse(query, "none", "No query provided.", "empty_query")
@@ -532,6 +557,10 @@ class SearchService:
         return response
 
     async def fetch(self, url: str) -> SearchResponse:
+        blocked_reason = _OUTBOUND_SEARCH_BLOCKED.get()
+        if blocked_reason is not None:
+            return SearchResponse(url, "none", "Link reading is disabled while external attachment content is in context.",
+                                  blocked_reason)
         if not self.is_enabled():
             return SearchResponse(url, "none", "Web Search is turned off in settings.", "search_disabled")
         await self.start()

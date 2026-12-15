@@ -18,7 +18,7 @@ from app.services.model_usage import usage_call
 from app.services.model_headers import model_headers
 from app.services.model_response import visible_model_stream, visible_model_text
 from app.services.provider_wire import chat_text, shape_chat_tools
-from app.services.llm_interface import LLMInterface, build_stream_messages, fold_tail_reminder
+from app.services.llm_interface import LLMInterface, build_stream_messages, content_text, fold_tail_reminder
 
 
 _META_API_BASE_URL = "https://api.meta.ai/v1"
@@ -369,7 +369,7 @@ class OpenAICompatibleAdapter(LLMInterface):
         identity_mode: str = "okabe",
     ) -> str:
         conversation = "\n".join(
-            f"{'ユーザー' if message['role'] == 'user' else '紅莉栖'}: {message['content']}"
+            f"{'ユーザー' if message['role'] == 'user' else '紅莉栖'}: {content_text(message.get('content'))}"
             for message in history
         )
         prompt = ""
@@ -427,7 +427,7 @@ def _compression_messages(
     history: list, old_summary: str, identity_mode: str = "okabe"
 ) -> list[dict]:
     conversation = "\n".join(
-        f"{'ユーザー' if message['role'] == 'user' else '紅莉栖'}: {message['content']}"
+        f"{'ユーザー' if message['role'] == 'user' else '紅莉栖'}: {content_text(message.get('content'))}"
         for message in history
     )
     prompt = ""
@@ -484,7 +484,28 @@ class OpenAIResponsesAdapter(LLMInterface):
             for message in messages
             if message.get("role") == "system"
         )
-        inputs = [message for message in messages if message.get("role") != "system"]
+        inputs: list[dict] = []
+        for message in messages:
+            if message.get("role") == "system":
+                continue
+            raw_content = message.get("content")
+            if isinstance(raw_content, list):
+                converted_parts = []
+                for part in raw_content:
+                    if not isinstance(part, dict):
+                        continue
+                    part_type = part.get("type")
+                    if part_type == "text":
+                        converted_parts.append({"type": "input_text", "text": str(part.get("text") or "")})
+                    elif part_type == "image_url":
+                        url = (part.get("image_url") or {}).get("url") if isinstance(part.get("image_url"), dict) else part.get("image_url")
+                        if isinstance(url, str) and url:
+                            converted_parts.append({"type": "input_image", "image_url": url})
+                    else:
+                        converted_parts.append(part)
+                inputs.append({**message, "content": converted_parts})
+            else:
+                inputs.append(message)
         return instructions, inputs
 
     @staticmethod
@@ -743,15 +764,32 @@ class GeminiAdapter(LLMInterface):
         system_parts = []
         contents = []
         for message in messages:
-            text = str(message.get("content", ""))
             role = message.get("role")
+            raw_content = message.get("content", "")
             if role == "system":
-                system_parts.append(text)
+                system_parts.append(str(raw_content))
                 continue
+            if isinstance(raw_content, list):
+                parts = []
+                for part in raw_content:
+                    if not isinstance(part, dict):
+                        continue
+                    part_type = part.get("type")
+                    if part_type == "text":
+                        parts.append({"text": str(part.get("text") or "")})
+                    elif part_type == "image_url":
+                        url = (part.get("image_url") or {}).get("url") if isinstance(part.get("image_url"), dict) else part.get("image_url")
+                        if isinstance(url, str) and url.startswith("data:") and ";base64," in url:
+                            header, b64 = url[5:].split(";base64,", 1)
+                            parts.append({"inlineData": {"mimeType": header, "data": b64}})
+                if not parts:
+                    parts.append({"text": ""})
+            else:
+                parts = [{"text": str(raw_content)}]
             contents.append(
                 {
                     "role": "model" if role == "assistant" else "user",
-                    "parts": [{"text": text}],
+                    "parts": parts,
                 }
             )
         return {"parts": [{"text": "\n\n".join(system_parts)}]}, contents
