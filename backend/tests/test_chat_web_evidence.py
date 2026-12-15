@@ -4,13 +4,13 @@ import pytest
 
 from pipeline_patch import patch_pipeline
 from app.services.turn_pipeline.generation import get_clean_text_stream
-from app.routers import chat_ws
 from app.services.memory_v11.recall import unavailable_result
 from app.services.turn_tool_orchestrator import (
     build_v11_web_evidence_context,
     prepare_second_round_payload,
     web_evidence_message,
 )
+from app.services.turn_pipeline.session_state import SessionState
 
 
 @pytest.mark.parametrize('round_kind', ['forced', 'web_second', 'memory_web_second', 'memory_only_second'])
@@ -38,7 +38,7 @@ async def test_v11_web_rounds_buffer_but_memory_only_round_streams(monkeypatch, 
             yield {'content': '気温にも気をつけて出かけてちょうだい。', 'tool_calls': None}
 
     patch_pipeline(monkeypatch, "deepseek_service", Provider())
-    session = chat_ws.SessionState('buffer-evidence')
+    session = SessionState('buffer-evidence')
     text, _, _, _ = await get_clean_text_stream(
         history, '', session, on_text_delta=lambda text, emotion: published.append(text),
     )

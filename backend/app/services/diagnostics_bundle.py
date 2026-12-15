@@ -13,7 +13,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from app import db
 from app.security import local_transport
-from app.services import backups, credentials, data_location, data_startup
+from app.services import backups, credentials, data_location, data_startup, foreground
 from app.services.provider_runtime import provider_registry
 from app.services.search import SEARCH_CREDENTIAL_BY_PROVIDER, search_service
 
@@ -151,7 +151,8 @@ def _summary(settings: dict) -> dict:
             "data_status": status, "schema_versions": _schema_versions(), "disk_usage": disk,
             "providers": _providers(), "voice_enabled": bool(settings.get("enable_tts", True)),
             "web_search_enabled": search_service.any_paid_provider_configured(),
-            "asset_pack_installed": (asset_root / "manifest.json").is_file(), "errors": errors}
+            "asset_pack_installed": (asset_root / "manifest.json").is_file(),
+            "foreground": foreground.counters.report(), "errors": errors}
 
 
 def create_bundle(settings: dict) -> dict:

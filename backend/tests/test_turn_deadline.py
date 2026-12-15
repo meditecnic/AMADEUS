@@ -16,6 +16,7 @@ from app.routers import chat_ws
 from app.services.conversations import conversation_service
 from app.services.provider_adapters import ProviderStallError
 from app.services.memory_v11 import jobs
+from app.services.turn_pipeline.session_state import SessionState
 
 
 REPLY = "今日はいい天気ですね。"
@@ -81,9 +82,10 @@ def test_normal_turn_frames_match_main(app_client, fake_providers):
         authenticate(ws)
         ws.send_json({"type": "chat", "content": "おはよう"})
         frames = receive_turn(ws)
-        identity = {key: frames[0][key] for key in ("conversation_id", "turn_id", "generation")}
-        # Captured on main dc145e0 before the deadline implementation.
+        identity = {key: frames[1][key] for key in ("conversation_id", "turn_id", "generation")}
         assert frames == [
+            {"type": "turn.accepted", "task_id": frames[0]["task_id"], "queued": False,
+             "conversation_id": identity["conversation_id"], "worldline": "steins_gate"},
             {"type": "turn.started", **identity},
             {"type": "status", "dsk": "thinking", "state": "thinking", "tts": "idle"},
             {"type": "segment.ready", **identity, "segment_id": 0,
@@ -149,7 +151,7 @@ def test_deadline_cancels_stream_preserves_text_and_allows_next_chat(
                 ws.send_json({"type": "chat", "content": "おはよう"})
                 frames = receive_turn(ws)
                 assert frames[-1] == TIMEOUT_ERROR
-                assert frames[-2]["type"] == "turn.cancelled"
+                assert frames[-2]["type"] == "turn.history_saved"
                 assert not any(frame["type"] == "turn.completed" for frame in frames)
                 ready = [frame for frame in frames if frame["type"] == "segment.ready"]
                 assert bool(ready) == partial
@@ -157,17 +159,15 @@ def test_deadline_cancels_stream_preserves_text_and_allows_next_chat(
                     assert ready[0]["ja"] == REPLY
                 session = chat_ws.sessions[session_id]
                 assert closed == [True]
-                assert not session.active_streams
-                assert session.active_segment_pipeline is None
                 assert not session.is_busy
                 # A new turn on the same socket also flushes any late frames from the old one.
                 ws.send_json({"type": "chat", "content": "もう一度"})
                 following = receive_turn(ws)
-                assert following[0]["type"] == "turn.started"
-                assert following[0]["turn_id"] != frames[0]["turn_id"]
+                assert [frame["type"] for frame in following[:2]] == ["turn.accepted", "turn.started"]
+                assert following[1]["turn_id"] != frames[1]["turn_id"]
                 assert following[-1]["type"] == "turn.completed"
                 assert all(
-                    frame.get("turn_id") != frames[0]["turn_id"]
+                    frame.get("turn_id") != frames[1]["turn_id"]
                     for frame in following if frame["type"] == "segment.ready"
                 )
                 history = app_client.get(
@@ -212,7 +212,7 @@ async def test_background_translation_repair_uses_remaining_turn_budget(monkeypa
         finally:
             cancelled.append(True)
 
-    session = chat_ws.SessionState("repair-deadline")
+    session = SessionState("repair-deadline")
     update = AsyncMock()
     monkeypatch.setattr(models, "update_message_translation", update)
     result = await asyncio.wait_for(repair_turn_translation(
@@ -367,7 +367,6 @@ def test_disconnect_during_slow_pipeline_cancel_persists_abort(
     assert history.status_code == 200
     assert ABORTED_TURN_NOTICE in str(history.json())
     assert session.is_busy is False
-    assert session.active_segment_pipeline is None
 
 
 @pytest.mark.timeout(5)

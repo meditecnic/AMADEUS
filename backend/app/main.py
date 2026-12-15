@@ -76,10 +76,13 @@ async def lifespan(app: FastAPI):
         finally:
             await close_model_http_clients()
         return
-    from app.services.conversation_erasure import resume_erasures
+    from app.services.conversation_erasure import cancel_settles, recover_erasures
     from app.services.attachments import sweep_orphans
+    from app.services.conversation_slots import registry as conversation_slots
+
+    conversation_slots.clear()
     for worldline in ('steins_gate', 'beta'):
-        await resume_erasures(worldline=worldline)
+        await recover_erasures(worldline)
         await sweep_orphans(worldline)
     from app.db import checkpoint_all_databases
     await checkpoint_all_databases()
@@ -143,6 +146,7 @@ async def lifespan(app: FastAPI):
             data_relocation.pause_background = data_relocation.resume_background = None
             weekly_backup_stop.set()
             sidecar_warmup.cancel()
+            cancel_settles()
             await chat_ws.close_chat_sessions()
             if weekly_backup is not None:
                 await weekly_backup

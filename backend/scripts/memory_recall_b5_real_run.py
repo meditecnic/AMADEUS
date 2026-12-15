@@ -854,7 +854,7 @@ async def product_turn(plan: dict, entry: dict, directory: Path) -> dict:
     # Environment isolation happens in the parent before any app import here.
     from app import models
     from app.db import init_db, reset_initialization_cache
-    from app.routers.chat_ws import SessionState
+    from app.services.turn_pipeline.session_state import SessionState
     from app.services.turn_pipeline.generation import _request_system_prompt, get_clean_text_stream
     from app.services.turn_pipeline.language_gate import build_tool_result_context
     from app.services.turn_pipeline.routing import should_force_search
@@ -894,7 +894,7 @@ async def product_turn(plan: dict, entry: dict, directory: Path) -> dict:
     session.protocol_version, session.enable_tts, session.client_type = 1, False, "desktop"
     session.model = plan["model"]
     session.api_key = os.environ.get("DEEPSEEK_API_KEY") if plan["transport"] == "real" else None
-    selected = await conversation_service.create_and_select(owner, worldline, provider_id="deepseek",
+    selected = await conversation_service.create(owner, worldline, provider_id="deepseek",
         model_id=plan["model"], identity_mode=identity)
     session.conversation_id = str(selected["id"])
     for message in case["history"]:

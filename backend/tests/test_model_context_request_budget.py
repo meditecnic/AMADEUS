@@ -191,7 +191,7 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
     monkeypatch.setattr(orchestrator, "prepare_second_round_payload", prepare_capture)
     suppress_auto_title(monkeypatch)
     with caplog.at_level("INFO", logger=chat_ws.__name__):
-        await processor_loop(session, CURRENT, asyncio.Queue(), 0, 0)
+        await processor_loop(session, CURRENT, asyncio.Queue(), 0)
     if session.background_tasks:
         await asyncio.gather(*session.background_tasks)
 

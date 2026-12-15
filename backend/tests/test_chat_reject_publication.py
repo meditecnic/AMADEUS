@@ -9,7 +9,8 @@ import pytest
 from pipeline_patch import patch_pipeline
 from app.security.guard import contains_leak
 from app.routers import chat_ws
-from app.routers.chat_ws import SessionState, sessions
+from app.routers.chat_ws import sessions
+from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.generation import get_clean_text_stream
 
 PREFIX = "そうね。"
@@ -158,9 +159,7 @@ def _history_content(client, session_id):
         params={"session_id": session_id, "worldline": session.worldline},
     )
     assert response.status_code == 200
-    # The in-memory and durable assistant rows must match the wire subtitles.
-    content = [row["content"] for row in session.history if row["role"] == "assistant"][-1]
-    assert [row["content"] for row in response.json() if row["role"] == "assistant"][-1] == content
+    content = [row["content"] for row in response.json() if row["role"] == "assistant"][-1]
     return content.split("] ", 1)[-1]
 
 

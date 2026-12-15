@@ -59,6 +59,25 @@ test.describe('session list', () => {
     await expect(rows).toHaveCount(1);
   });
 
+  test('erasure-stuck: deleting a conversation whose erasure cannot finish yet stops its reply and keeps it out of the list', async ({ page, app, console }) => {
+    console.allow(/status of 409/);
+    await app.enter('erasure-stuck');
+    const sidebar = page.getByRole('navigation', { name: '会话' });
+    await app.session('实验记录').click();
+    await expect(app.line('记录很顺利。')).toBeVisible();
+    await app.send('删除前的回复 [MOCK_SLOW]');
+    await expect(app.conversation('实验记录').getByText('回复中', { exact: true })).toBeVisible();
+
+    await sidebar.getByRole('button', { name: '会话操作 实验记录' }).click();
+    await page.getByRole('menuitem', { name: '删除 实验记录' }).click();
+    await page.getByRole('alertdialog', { name: '删除这段对话？' }).getByRole('button', { name: '删除会话' }).click();
+    await expect(page.getByRole('status').filter({ hasText: '正在删除，稍后完成。' })).toBeVisible();
+    await expect(app.session('实验记录')).toHaveCount(0);
+    await expect(app.line('删除前的回复')).toHaveCount(0);
+    await expect(app.line('记录很顺利。')).toHaveCount(0);
+    await expect(app.composer()).toBeEnabled();
+  });
+
   test('streaming: a reply keeps going in the background, a queued line can be withdrawn, and unread replies are marked', async ({ page, app }) => {
     await app.enter('streaming');
     const sidebar = page.getByRole('navigation', { name: '会话' });

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from contextlib import asynccontextmanager
 from typing import Literal
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -14,7 +15,16 @@ from app.db import normalize_worldline
 from app.db import normalize_identity_mode
 from app.routers.providers import snapshot_with_model_discovery
 from app.services.conversation_admission import conversation_admission
-from app.services.conversation_erasure import TruncateError, request_erasure
+from app.services.conversation_erasure import (
+    ErasurePending,
+    ErasureProgress,
+    TruncateError,
+    erasure_progress,
+    request_erasure,
+    seal_reason,
+    spawn_settle,
+)
+from app.services.conversation_slots import commit_lock, registry
 from app.services.conversations import (
     ConversationNotFound,
     IdentityModeImmutableError,
@@ -25,60 +35,153 @@ from app.services.model_catalog import ModelUnavailableError
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
 logger = logging.getLogger(__name__)
+_ERASURE_WAIT_SECONDS = 10.0
+_erasures: set[asyncio.Task] = set()
 
 
-@asynccontextmanager
-async def _erasure_runtime(conversation_id: str, session_id: str, worldline: str, *, deleting: bool = False):
-    async with conversation_admission(worldline, session_id, conversation_id):
-        async with _clear_runtime(conversation_id, session_id, worldline, deleting=deleting):
-            yield
+def _conflict(code: str) -> HTTPException:
+    return HTTPException(status_code=409, detail={"code": code})
 
 
-def _matching_session(conversation_id: str, session_id: str, worldline: str):
-    from app.routers.chat_ws import sessions
-
-    session = sessions.get(session_id)
-    if session is not None and session.worldline == worldline and session.conversation_id == conversation_id:
-        return session
-    return None
-
-
-@asynccontextmanager
-async def _clear_runtime(conversation_id: str, session_id: str, worldline: str, *, deleting: bool):
-    await conversation_service.require_owned(conversation_id, session_id, worldline)
-    from app.routers.chat_ws import sessions
-    from app.services.session_manager import cancel_inflight
-
-    owner = sessions.get(session_id)
-    turn_queue = getattr(owner, "turn_queue", None)
-    if turn_queue is not None:
-        await turn_queue.erase(worldline, conversation_id)
-    session = _matching_session(conversation_id, session_id, worldline)
-    if session is None:
-        yield
+async def _settle_foreground(conversation_id: str, session_id: str, worldline: str, *,
+                             deleted: dict | None, neighbor: str | None) -> None:
+    if deleted is None:
+        epoch = await models.get_conversation_content_epoch(session_id, worldline, conversation_id)
+        registry.set_content_epoch(worldline, session_id, conversation_id, epoch)
         return
-    if getattr(session, 'erasure_pending', False):
-        raise HTTPException(status_code=409, detail={'code':'conversation_erasure_pending'})
-    session.erasure_pending = True
-    session.history_epoch += 1
-    session.current_epoch += 1
-    session.revision = session.current_epoch
+    from app.routers.chat_ws import sessions
+    from app.services.foreground_flows import settle_change
+
+    registry.slot(worldline, session_id, conversation_id).cache = None
+    session = sessions.get(session_id)
+    if session is not None:
+        before = session.generation
+        if await session.foreground.conversation_removed(
+            worldline, conversation_id,
+            provider_id=str(deleted.get("provider_id") or "deepseek"), model=deleted.get("model_id"),
+            identity_mode=normalize_identity_mode(session.default_identity_mode),
+        ):
+            await settle_change(session, before, session.generation)
+    conversation_service.repair_selection(session_id, worldline, conversation_id, neighbor or "")
+
+
+async def _erase(conversation_id: str, session_id: str, worldline: str, work, *,
+                 deleting: bool = False, require_idle: bool = False):
+    slot = registry.slot(worldline, session_id, conversation_id)
+    checking = f"checking:{uuid4()}"
+    if require_idle and slot.turns:
+        raise _conflict("conversation_busy")
     try:
-        if session.active_segment_pipeline is not None:
-            await session.active_segment_pipeline.cancel(reason='superseded_generation')
-        await cancel_inflight(session)
-        session.history = []
-        session.memory_summary = ''
-        session._reset_emotion()
-        yield
-        if deleting and session.worldline == worldline and session.conversation_id == conversation_id:
-            await session.load_from_db()
-        if not deleting and session.worldline == worldline and session.conversation_id == conversation_id:
-            session.content_epoch = await models.get_conversation_content_epoch(
-                session_id, worldline=worldline, conversation_id=conversation_id,
-            )
-    finally:
-        session.erasure_pending = False
+        async with conversation_admission(worldline, session_id, conversation_id):
+            record = await conversation_service.require_owned(conversation_id, session_id, worldline)
+            if slot.sealed:
+                raise _conflict("conversation_erasure_pending")
+            if require_idle and slot.turns:
+                raise _conflict("conversation_busy")
+            async with commit_lock(session_id):
+                slot.seals.add(checking)
+            neighbor = None
+            if deleting:
+                selected = await conversation_service.read_selected(session_id, worldline)
+                if selected is not None and selected["id"] == conversation_id:
+                    neighbor = await conversation_service.neighbor(conversation_id, session_id, worldline)
+            entries = list(slot.turns)
+            for entry in entries:
+                if entry.state is not None:
+                    entry.state.erasure_pending = True
+                if entry.task is None and entry.on_seal is not None:
+                    entry.on_seal()
+        for entry in entries:
+            entry.cancel()
+        if not await slot.wait_idle(_ERASURE_WAIT_SECONDS):
+            raise _conflict("conversation_busy")
+    except BaseException:
+        slot.seals.discard(checking)
+        raise
+
+    async def settled() -> None:
+        await _settle_foreground(conversation_id, session_id, worldline,
+                                 deleted=record if deleting else None, neighbor=neighbor)
+
+    task = asyncio.create_task(_store_and_erase(slot, checking, record, work, settled),
+                               name="conversation-erasure")
+    _erasures.add(task)
+    task.add_done_callback(_erasure_done)
+    return await asyncio.shield(task)
+
+
+def erasures_running() -> bool:
+    return any(not task.done() for task in _erasures)
+
+
+def _erasure_done(task: asyncio.Task) -> None:
+    _erasures.discard(task)
+    if not task.cancelled():
+        task.exception()
+
+
+async def _store_and_erase(slot, checking: str, record: dict, work, settled):
+    worldline, session_id, conversation_id = slot.key
+    attempted: dict | None = None
+    stored: dict | None = None
+
+    def attempting(request: dict) -> None:
+        nonlocal attempted
+        attempted = request
+
+    def not_stored() -> None:
+        nonlocal attempted
+        attempted = None
+
+    def recorded(request: dict) -> None:
+        nonlocal stored
+        stored = request
+        slot.seals.add(seal_reason(request))
+        slot.seals.discard(checking)
+
+    def erased(_request: dict) -> None:
+        slot.cache = None
+        slot.erasures += 1
+
+    def finish_later(request: dict) -> None:
+        if stored is None:
+            recorded(request)
+        spawn_settle(worldline, session_id, conversation_id, settled, request["request_id"])
+
+    erasure_progress.set(ErasureProgress(attempting, not_stored, recorded, erased))
+    async with conversation_admission(worldline, session_id, conversation_id):
+        try:
+            result = await work(record)
+        except ErasurePending as pending:
+            finish_later(pending.args[0])
+            raise _conflict("conversation_erasure_pending") from None
+        except Exception as exc:
+            if attempted is None:
+                slot.seals.discard(checking)
+                raise
+            logger.warning("[Erasure] outcome unknown (%s); finishing in the background", type(exc).__name__)
+            finish_later(attempted)
+            raise _conflict("conversation_erasure_pending") from None
+        except BaseException:
+            if attempted is None:
+                slot.seals.discard(checking)
+            else:
+                finish_later(attempted)
+            raise
+        try:
+            await settled()
+        except Exception as exc:
+            logger.warning("[Erasure] could not settle after erasing (%s); retrying in the background",
+                           type(exc).__name__)
+            if stored is None:
+                slot.seals.discard(checking)
+            else:
+                finish_later(stored)
+            return result
+        slot.seals.discard(checking)
+        if stored is not None:
+            slot.seals.discard(seal_reason(stored))
+    return result
 
 
 class ConversationCreate(BaseModel):
@@ -234,11 +337,13 @@ async def delete_conversation(
     worldline: str = "steins_gate",
     forget_long_term: bool = Query(default=False),
 ):
+    wl = normalize_worldline(worldline)
+
+    async def work(_record):
+        await conversation_service.delete(conversation_id, session_id, wl, forget_long_term=forget_long_term)
+
     try:
-        async with _erasure_runtime(conversation_id, session_id, normalize_worldline(worldline), deleting=True):
-            await conversation_service.delete(
-                conversation_id, session_id, normalize_worldline(worldline), forget_long_term=forget_long_term,
-            )
+        await _erase(conversation_id, session_id, wl, work, deleting=True)
     except ConversationNotFound as exc:
         raise _not_found(exc) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -269,12 +374,15 @@ async def forget_conversation(
     session_id: str,
     worldline: str = "steins_gate",
 ):
+    wl = normalize_worldline(worldline)
+
+    async def work(_record):
+        return await conversation_service.forget(
+            conversation_id, session_id, wl, forget_long_term=request.forget_long_term,
+        )
+
     try:
-        async with _erasure_runtime(conversation_id, session_id, normalize_worldline(worldline)):
-            return await conversation_service.forget(
-                conversation_id, session_id, normalize_worldline(worldline),
-                forget_long_term=request.forget_long_term,
-            )
+        return await _erase(conversation_id, session_id, wl, work)
     except ConversationNotFound as exc:
         raise _not_found(exc) from exc
 
@@ -284,38 +392,28 @@ async def truncate_conversation(
     conversation_id: str, request: ConversationTruncate, session_id: str, worldline: str = "steins_gate",
 ):
     wl = normalize_worldline(worldline)
-    async with conversation_admission(wl, session_id, conversation_id):
-        try:
-            record = await conversation_service.require_owned(conversation_id, session_id, wl)
-            session = _matching_session(conversation_id, session_id, wl)
-            from app.routers.chat_ws import sessions
+    stored = {}
 
-            turn_queue = getattr(sessions.get(session_id), "turn_queue", None)
-            if (session is not None and session.is_busy) or (
-                turn_queue is not None and turn_queue.busy(wl, conversation_id)
-            ):
-                raise TruncateError("conversation_busy")
-            counts = await request_erasure(
-                session_id=session_id, identity_mode=record["identity_mode"], worldline=wl,
-                conversation_id=conversation_id, action="forget", forget_long_term=True,
-                cutoff=(request.from_message_id, request.expected_last_message_id),
-            )
-        except ConversationNotFound as exc:
-            raise _not_found(exc) from exc
-        except TruncateError as exc:
-            code = str(exc)
-            raise HTTPException(422 if code == "invalid_truncate_point" else 409, detail={"code": code}) from exc
-        epoch = await models.get_conversation_content_epoch(session_id, wl, conversation_id)
-        session = _matching_session(conversation_id, session_id, wl)
-        if session is not None:
-            session.history_epoch += 1
-            session.content_epoch = epoch
-            await session.reload_history()
-        try:
-            await conversation_service.retitle_after_truncate(record, session_id, wl)
-        except Exception as exc:
-            logger.warning("Could not schedule title after truncation (%s)", type(exc).__name__)
-        return counts
+    async def work(record):
+        stored["record"] = record
+        return await request_erasure(
+            session_id=session_id, identity_mode=record["identity_mode"], worldline=wl,
+            conversation_id=conversation_id, action="forget", forget_long_term=True,
+            cutoff=(request.from_message_id, request.expected_last_message_id),
+        )
+
+    try:
+        counts = await _erase(conversation_id, session_id, wl, work, require_idle=True)
+    except ConversationNotFound as exc:
+        raise _not_found(exc) from exc
+    except TruncateError as exc:
+        code = str(exc)
+        raise HTTPException(422 if code == "invalid_truncate_point" else 409, detail={"code": code}) from exc
+    try:
+        await conversation_service.retitle_after_truncate(stored["record"], session_id, wl)
+    except Exception as exc:
+        logger.warning("Could not schedule title after truncation (%s)", type(exc).__name__)
+    return counts
 
 
 class RegenerateRequest(BaseModel):

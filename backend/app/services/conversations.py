@@ -6,9 +6,11 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone
+from itertools import chain, repeat
 
 from app.db import (
     DEFAULT_IDENTITY_MODE,
+    DEFAULT_DB_BUDGET_SECONDS,
     default_conversation_id,
     get_db,
     normalize_identity_mode,
@@ -47,10 +49,13 @@ def _record(row, worldline: str) -> dict[str, object]:
     result["identity_acknowledged"] = bool(result.get("identity_acknowledged") or 0)
     return result
 
+_REPAIR_DELAYS = (0.5, 1.0, 2.0, 4.0, 8.0, 16.0)
+_REPAIR_MAX_DELAY = 30.0
 
 class ConversationService:
     def __init__(self) -> None:
         self._title_tasks: set[asyncio.Task] = set()
+        self._repairs: set[asyncio.Task] = set()
 
     async def create(
         self,
@@ -88,38 +93,6 @@ class ConversationService:
         finally:
             await db.close()
         return await self.require_owned(conversation_id, session_id, wl)
-
-    async def create_and_select(
-        self,
-        session_id: str,
-        worldline: str,
-        *,
-        title: str | None = None,
-        provider_id: str | None = None,
-        model_id: str | None = None,
-        identity_mode: str | None = None,
-    ) -> dict[str, object]:
-        """Materialize a draft and compensate if durable selection fails."""
-        created = await self.create(
-            session_id,
-            worldline,
-            title=title,
-            provider_id=provider_id,
-            model_id=model_id,
-            identity_mode=identity_mode,
-        )
-        try:
-            return await self.select(
-                session_id,
-                worldline,
-                str(created["id"]),
-            )
-        except Exception:
-            try:
-                await self.delete(str(created["id"]), session_id, worldline)
-            except Exception as exc:
-                logger.warning("failed to compensate unselected draft conversation (%s)", type(exc).__name__)
-            raise
 
     async def get_or_create_default(self, session_id: str, worldline: str) -> dict[str, object]:
         wl = normalize_worldline(worldline)
@@ -175,9 +148,11 @@ class ConversationService:
         conversation_id: str,
         session_id: str,
         worldline: str,
+        *,
+        budget: float = DEFAULT_DB_BUDGET_SECONDS,
     ) -> dict[str, object]:
         wl = normalize_worldline(worldline)
-        db = await get_db(wl, "history")
+        db = await get_db(wl, "history", budget=budget)
         try:
             row = await (
                 await db.execute(
@@ -240,7 +215,10 @@ class ConversationService:
                     values,
                 )
             ).fetchall()
-            return [_record(row, wl) for row in rows]
+            from app.services.conversation_slots import registry
+
+            return [_record(row, wl) for row in rows
+                    if not registry.deleting(wl, session_id, str(row["id"]))]
         finally:
             await db.close()
 
@@ -428,7 +406,7 @@ class ConversationService:
         return task
 
     async def close(self) -> None:
-        tasks = list(self._title_tasks)
+        tasks = [*self._title_tasks, *self._repairs]
         for task in tasks:
             if not task.done():
                 task.cancel()
@@ -445,28 +423,18 @@ class ConversationService:
     ) -> None:
         wl = normalize_worldline(worldline)
         record = await self.require_owned(conversation_id, session_id, wl)
-        selected = await self.get_selected(session_id, wl)
-        neighbor_id = None
-        if selected is not None and selected["id"] == conversation_id:
-            rows = await self.list_for_session(session_id, wl)
-            ids = [str(row["id"]) for row in rows]
-            if conversation_id in ids:
-                index = ids.index(conversation_id)
-                neighbor_id = (
-                    ids[index + 1] if index + 1 < len(ids)
-                    else ids[index - 1] if index > 0 else None
-                )
         from app.services.conversation_erasure import request_erasure
         await request_erasure(session_id=session_id, identity_mode=str(record['identity_mode']),
                               worldline=wl, conversation_id=conversation_id,
                               action='delete', forget_long_term=forget_long_term)
-        if neighbor_id is not None:
-            try:
-                await self.select(session_id, wl, neighbor_id)
-                return
-            except ConversationNotFound:
-                pass
-        await self.get_selected(session_id, wl)
+
+    async def neighbor(self, conversation_id: str, session_id: str, worldline: str) -> str | None:
+        rows = await self.list_for_session(session_id, worldline)
+        ids = [str(row["id"]) for row in rows]
+        if conversation_id not in ids:
+            return None
+        index = ids.index(conversation_id)
+        return ids[index + 1] if index + 1 < len(ids) else ids[index - 1] if index > 0 else None
 
     async def forget(
         self,
@@ -483,77 +451,113 @@ class ConversationService:
                                      worldline=wl, conversation_id=conversation_id,
                                      action='forget', forget_long_term=forget_long_term)
 
-    async def select(
-        self,
-        session_id: str,
-        worldline: str,
-        conversation_id: str,
-    ) -> dict[str, object]:
+    async def replace_selection(self, session_id: str, worldline: str, expected: str, replacement: str) -> bool:
         wl = normalize_worldline(worldline)
-        record = await self.require_owned(conversation_id, session_id, wl)
+        db = await get_db("steins_gate", "control")
+        try:
+            cursor = await db.execute(
+                """UPDATE session_conversation_selections SET conversation_id=?, updated_at_utc=?
+                   WHERE session_id=? AND worldline=? AND conversation_id=?""",
+                (replacement, _utc_now(), session_id, wl, expected),
+            )
+            await db.commit()
+            return cursor.rowcount == 1
+        finally:
+            await db.close()
+
+    def repair_selection(self, session_id: str, worldline: str, expected: str, replacement: str) -> None:
+        async def repair() -> None:
+            for delay in chain((0.0,), _REPAIR_DELAYS, repeat(_REPAIR_MAX_DELAY)):
+                await asyncio.sleep(delay)
+                try:
+                    await self.replace_selection(session_id, worldline, expected, replacement)
+                    return
+                except Exception as exc:
+                    logger.warning("[Conversation] selection repair failed (%s)", type(exc).__name__)
+
+        task = asyncio.get_running_loop().create_task(repair())
+        self._repairs.add(task)
+        task.add_done_callback(self._repairs.discard)
+
+    async def _select_if_unset(self, session_id: str, worldline: str, conversation_id: str) -> None:
         db = await get_db("steins_gate", "control")
         try:
             await db.execute(
-                """INSERT INTO session_conversation_selections(
-                       session_id,worldline,conversation_id,updated_at_utc
-                   ) VALUES(?,?,?,?)
-                   ON CONFLICT(session_id,worldline) DO UPDATE SET
-                       conversation_id=excluded.conversation_id,
-                       updated_at_utc=excluded.updated_at_utc""",
-                (session_id, wl, conversation_id, _utc_now()),
+                """INSERT INTO session_conversation_selections(session_id,worldline,conversation_id,updated_at_utc)
+                   VALUES(?,?,?,?) ON CONFLICT(session_id,worldline) DO NOTHING""",
+                (session_id, worldline, conversation_id, _utc_now()),
             )
             await db.commit()
         finally:
             await db.close()
-        return record
 
-    async def get_selected(self, session_id: str, worldline: str) -> dict[str, object] | None:
-        wl = normalize_worldline(worldline)
+    async def _selection(self, session_id: str, worldline: str):
         db = await get_db("steins_gate", "control")
         try:
-            row = await (
+            return await (
                 await db.execute(
                     """SELECT conversation_id FROM session_conversation_selections
                        WHERE session_id=? AND worldline=?""",
-                    (session_id, wl),
+                    (session_id, worldline),
                 )
             ).fetchone()
         finally:
             await db.close()
-        if row is not None:
-            if row["conversation_id"]:
+
+    async def _replacement(self, session_id: str, worldline: str) -> dict[str, object] | None:
+        from app.services.conversation_slots import registry
+
+        history = await get_db(worldline, "history")
+        try:
+            rows = await (
+                await history.execute(
+                    """SELECT * FROM conversations WHERE session_id=?
+                       ORDER BY is_pinned DESC, last_active_at DESC, created_at DESC""",
+                    (session_id,),
+                )
+            ).fetchall()
+        finally:
+            await history.close()
+        for row in rows:
+            if not registry.sealed(worldline, session_id, str(row["id"])):
+                return _record(row, worldline)
+        return None
+
+    async def read_selected(self, session_id: str, worldline: str) -> dict[str, object] | None:
+        wl = normalize_worldline(worldline)
+        row = await self._selection(session_id, wl)
+        if row is None or not row["conversation_id"]:
+            return None
+        try:
+            return await self.require_owned(row["conversation_id"], session_id, wl)
+        except ConversationNotFound:
+            return None
+
+    async def get_selected(self, session_id: str, worldline: str) -> dict[str, object] | None:
+        wl = normalize_worldline(worldline)
+        for _attempt in range(3):
+            row = await self._selection(session_id, wl)
+            if row is None:
                 try:
-                    return await self.require_owned(row["conversation_id"], session_id, wl)
+                    default = await self.get_or_create_default(session_id, wl)
+                except ConversationNotFound:
+                    continue
+                await self._select_if_unset(session_id, wl, str(default["id"]))
+                continue
+            current = row["conversation_id"] or ""
+            if current:
+                try:
+                    return await self.require_owned(current, session_id, wl)
                 except ConversationNotFound:
                     pass
-            history = await get_db(wl, "history")
-            try:
-                replacement = await (
-                    await history.execute(
-                        """SELECT * FROM conversations WHERE session_id=?
-                           ORDER BY is_pinned DESC, last_active_at DESC, created_at DESC
-                           LIMIT 1""",
-                        (session_id,),
-                    )
-                ).fetchone()
-            finally:
-                await history.close()
-            if replacement is not None:
-                return await self.select(session_id, wl, str(replacement["id"]))
-            control = await get_db("steins_gate", "control")
-            try:
-                await control.execute(
-                    """UPDATE session_conversation_selections
-                       SET conversation_id='',updated_at_utc=?
-                       WHERE session_id=? AND worldline=?""",
-                    (_utc_now(), session_id, wl),
-                )
-                await control.commit()
-            finally:
-                await control.close()
-            return None
-        default = await self.get_or_create_default(session_id, wl)
-        return await self.select(session_id, wl, str(default["id"]))
+            replacement = await self._replacement(session_id, wl)
+            if replacement is None and not current:
+                return None
+            if await self.replace_selection(
+                session_id, wl, current, str(replacement["id"]) if replacement is not None else "",
+            ):
+                return replacement
+        return await self.read_selected(session_id, wl)
 
 
 conversation_service = ConversationService()

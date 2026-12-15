@@ -43,6 +43,7 @@ from app.services.turn_tool_orchestrator import (
     tool_status_payload,
     validate_tool_batch,
 )
+from foreground_gates import create_selected
 
 
 @pytest.fixture
@@ -471,14 +472,14 @@ async def test_fake_provider_two_round_recall(isolated_store, monkeypatch):
 
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", staticmethod(fake_title))
 
-    from app.routers.chat_ws import SessionState
+    from app.services.turn_pipeline.session_state import SessionState
 
     session = SessionState(owner)
     session.worldline = "steins_gate"
     session.identity_mode = "self"
     session.enable_tts = False
     session.api_key = "test"
-    selected = await conversation_service.create_and_select(
+    selected = await create_selected(
         owner,
         "steins_gate",
         provider_id="deepseek",
@@ -490,7 +491,7 @@ async def test_fake_provider_two_round_recall(isolated_store, monkeypatch):
     session.history = []
     session.append_message({"role": "user", "content": "家里的毛孩子是哪一位？", "id": None})
     queue: asyncio.Queue = asyncio.Queue()
-    await processor_loop(session, "家里的毛孩子是哪一位？", queue, session.current_epoch, session.history_epoch)
+    await processor_loop(session, "家里的毛孩子是哪一位？", queue, session.current_epoch)
     events = []
     while not queue.empty():
         events.append(queue.get_nowait()[1])
@@ -624,7 +625,7 @@ async def test_first_round_recall_envelope_carries_single_read_gate_rule_and_dro
     isolated_store, monkeypatch
 ):
     from app.agent_tools import MEMORY_RECALL_DECISION_RULE
-    from app.routers.chat_ws import SessionState
+    from app.services.turn_pipeline.session_state import SessionState
     from app.services.turn_pipeline.processor import processor_loop
     from app.services.conversations import conversation_service
     from app.services.model_catalog import model_catalog
@@ -678,13 +679,13 @@ async def test_first_round_recall_envelope_carries_single_read_gate_rule_and_dro
     session.identity_mode = "self"
     session.enable_tts = False
     session.api_key = "test"
-    selected = await conversation_service.create_and_select(
+    selected = await create_selected(
         owner, "steins_gate", provider_id="deepseek", model_id="deepseek-v4-flash", identity_mode="self"
     )
     session.conversation_id = str(selected["id"])
     session.append_message({"role": "user", "content": "我的宠物叫什么？", "id": None})
     queue: asyncio.Queue = asyncio.Queue()
-    await processor_loop(session, "我的宠物叫什么？", queue, session.current_epoch, session.history_epoch)
+    await processor_loop(session, "我的宠物叫什么？", queue, session.current_epoch)
     assert len(seen) == 2
     rule = MEMORY_RECALL_DECISION_RULE.strip()
     assert seen[0]["system_prompt"].count(rule) == 1
@@ -772,7 +773,7 @@ async def test_second_round_retry_drops_deleted_and_revised_candidates_and_keeps
     cat_fact = await _seed_candidate("pet", cat_text)
     city_fact = await _seed_candidate("city", city_text)
     await _seed_candidate("drink", coffee_text)
-    conv = await conversation_service.create_and_select(
+    conv = await create_selected(
         owner,
         "steins_gate",
         identity_mode="self",

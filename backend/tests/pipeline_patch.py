@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 _MODULES = (
     "app.routers.chat_ws",
+    "app.services.foreground_flows",
+    "app.services.chat_turn_queue",
     "app.services.turn_pipeline.session_state",
     "app.services.turn_pipeline.language_gate",
     "app.services.turn_pipeline.translation",

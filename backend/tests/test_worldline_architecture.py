@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from app import models
 from app.db import get_db, init_db, normalize_worldline, reset_initialization_cache, validate_schema
-from app.services.session_manager import session_coordinator
 from app.services.soul_engine import SpeechEmotionMapper, soul_engine
 
 
@@ -126,72 +124,28 @@ def test_speech_emotion_scale_and_caps_are_worldline_specific():
     assert abs(sg["trust"]) <= .03 and abs(beta["trust"]) <= .03
 
 
-@pytest.mark.asyncio
-async def test_switch_cancels_active_task_before_revision_change(isolated_store):
-    class FakeSession:
-        def __init__(self):
-            self.session_id = "okabe"
-            self.worldline = "steins_gate"
-            self.revision = 1
-            self.current_epoch = 1
-            self.history_epoch = 0
-            self.history = [{"role": "user", "content": "old"}]
-            self.memory_summary = "old"
-            self.active_streams = set()
-            self.is_busy = True
-            self.active_task = asyncio.create_task(asyncio.sleep(60))
+def test_http_worldline_switch_persists_its_revision_and_a_failure_changes_nothing(app_client, monkeypatch):
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
 
-        async def load_from_db(self):
-            self.history = await models.get_recent_messages(self.session_id, worldline=self.worldline)
+    from app.services import foreground
 
-    session = FakeSession()
-    result = await session_coordinator.switch(session, "beta")
-    assert result["cancelled_tasks"] == 1
-    assert session.active_task is None
-    assert session.worldline == "beta"
-    assert session.revision == 2
+    session_id = f"worldline-http-{uuid4()}"
 
+    def current():
+        response = app_client.get("/api/worldline/current", params={"session_id": session_id})
+        assert response.status_code == 200
+        return response.json()["worldline"], response.json()["revision"]
 
-@pytest.mark.asyncio
-async def test_failed_worldline_load_restores_runtime_and_persisted_mapping(isolated_store):
-    class FakeSession:
-        def __init__(self):
-            self.session_id = "rollback-user"
-            self.worldline = "steins_gate"
-            self.revision = 4
-            self.current_epoch = 4
-            self.history_epoch = 2
-            self.history = [{"role": "user", "content": "old"}]
-            self.memory_summary = "old summary"
-            self.conversation_id = "sg-conversation"
-            self.conversation_mode = "history"
-            self.provider_id = "deepseek"
-            self.model = "deepseek-v4-flash"
-            self.api_key = ""
-            self.last_assistant_emotion = "neutral"
-            self.consecutive_no_emo_tags = 0
-            self.active_streams = set()
-            self.active_task = None
-            self.is_busy = False
+    worldline, revision = current()
+    switched = app_client.post("/api/worldline/switch", json={"session_id": session_id, "worldline": "beta"})
+    assert switched.status_code == 200
+    assert (switched.json()["worldline"], switched.json()["revision"]) == ("beta", revision + 1)
+    assert current() == ("beta", revision + 1)
 
-        async def enter_draft(self):
-            self.provider_id = "changed-provider"
-            raise RuntimeError("target database unavailable")
-
-    session = FakeSession()
-    await session_coordinator.persist_current(
-        session.session_id,
-        session.worldline,
-        session.revision,
-    )
-
-    with pytest.raises(RuntimeError, match="target database unavailable"):
-        await session_coordinator.switch(session, "beta", conversation_mode="draft")
-
-    assert session.worldline == "steins_gate"
-    assert session.conversation_id == "sg-conversation"
-    assert session.history == [{"role": "user", "content": "old"}]
-    assert session.memory_summary == "old summary"
-    assert session.provider_id == "deepseek"
-    assert session.revision == 5
-    assert await session_coordinator.get_current(session.session_id) == ("steins_gate", 5)
+    monkeypatch.setattr(foreground, "get_db", AsyncMock(side_effect=RuntimeError("control unavailable")))
+    failed = app_client.post("/api/worldline/switch", json={"session_id": session_id, "worldline": "steins_gate"})
+    assert failed.status_code == 409
+    assert failed.json()["detail"]["code"] == "worldline_switch_failed"
+    assert current() == ("beta", revision + 1)
+    assert worldline == "steins_gate"

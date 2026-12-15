@@ -18,7 +18,7 @@ from app.domain.language_publication import (
     is_ui_publishable_segment,
     should_route_to_language_renderer,
 )
-from app.routers.chat_ws import SessionState
+from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.generation import get_clean_text_stream
 
 

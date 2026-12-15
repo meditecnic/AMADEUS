@@ -50,6 +50,26 @@ async def save_message(
         await db.close()
 
 
+async def find_turn_message(
+    session_id: str,
+    conversation_id: str,
+    turn_id: str,
+    role: str,
+    worldline: str = "steins_gate",
+) -> int | None:
+    db = await get_db(normalize_worldline(worldline), "history")
+    try:
+        row = await (await db.execute(
+            """SELECT id FROM messages
+               WHERE session_id=? AND conversation_id=? AND turn_id=? AND role=?
+               ORDER BY id LIMIT 1""",
+            (session_id, conversation_id, turn_id, role),
+        )).fetchone()
+        return int(row[0]) if row else None
+    finally:
+        await db.close()
+
+
 async def update_message_translation(
     message_id: int,
     session_id: str,
@@ -92,6 +112,28 @@ async def get_recent_messages(
         return [
             {"id": int(row["id"]), "role": row["role"], "content": row["content"]}
             for row in reversed(rows)
+        ]
+    finally:
+        await db.close()
+
+
+async def get_messages_after(
+    session_id: str,
+    worldline: str,
+    conversation_id: str,
+    after_id: int,
+):
+    wl = normalize_worldline(worldline)
+    db = await get_db(wl, "history")
+    try:
+        cur = await db.execute(
+            """SELECT id,role,content FROM messages
+               WHERE session_id=? AND conversation_id=? AND id>? ORDER BY id""",
+            (session_id, conversation_id, after_id),
+        )
+        return [
+            {"id": int(row["id"]), "role": row["role"], "content": row["content"]}
+            for row in await cur.fetchall()
         ]
     finally:
         await db.close()

@@ -21,6 +21,8 @@ from app.services.conversations import conversation_service
 from app.services.provider_adapters import ProviderRequestError
 from app.services.search import SearchEvidenceError
 from app.services.speech import speech_service
+from foreground_gates import create_selected
+from app.services.turn_pipeline.session_state import SessionState
 
 SECRET = "secret-marker-123 https://internal.invalid/private?payload=hidden"
 
@@ -41,14 +43,14 @@ def _assert_logged(capsys, prefix, error_type="RuntimeError", *, include_text=Fa
 
 @pytest.mark.parametrize("error", [RuntimeError(SECRET), ValueError(SECRET)])
 async def test_turn_failed_hides_exception_and_preserves_contract(monkeypatch, capsys, error):
-    session = chat_ws.SessionState("error-leak-turn")
+    session = SessionState("error-leak-turn")
     session.conversation_id = "conversation"
     monkeypatch.setattr(type(conversation_service), "require_owned", AsyncMock(return_value={}))
     # Earlier tests can leave a bound instance method that shadows class patches.
     # setitem installs the fault at the lookup site and restores the exact prior state.
     monkeypatch.setitem(vars(provider_registry), "snapshot", Mock(side_effect=error))
     queue = asyncio.Queue()
-    await processor_loop(session, "hello", queue, 0, 0)
+    await processor_loop(session, "hello", queue, 0)
     assert _frames(queue) == [{
         "type": "error", "code": "turn_failed", "recoverable": True, "message": "Server error",
     }]
@@ -57,14 +59,14 @@ async def test_turn_failed_hides_exception_and_preserves_contract(monkeypatch, c
 
 
 async def test_turn_setup_failure_releases_busy_and_discards_only_current_user(monkeypatch):
-    session = chat_ws.SessionState("turn-setup-failure")
+    session = SessionState("turn-setup-failure")
     previous = {"role": "user", "content": "same text", "id": 42}
     session.append_message(previous)
     session.append_message({"role": "user", "content": "same text", "id": None})
     monkeypatch.setitem(vars(conversation_service), "get_selected", AsyncMock(side_effect=OSError("injected")))
     queue = asyncio.Queue()
 
-    await processor_loop(session, "same text", queue, 0, session.history_epoch)
+    await processor_loop(session, "same text", queue, 0)
 
     assert _frames(queue) == [{
         "type": "error", "code": "turn_failed", "recoverable": True, "message": "Server error",
@@ -75,14 +77,14 @@ async def test_turn_setup_failure_releases_busy_and_discards_only_current_user(m
 
 async def test_turn_creates_and_selects_conversation_when_history_is_empty(monkeypatch):
     await init_db()
-    session = chat_ws.SessionState(f"empty-history-{uuid4()}")
-    existing = await conversation_service.create_and_select(session.session_id, session.worldline)
+    session = SessionState(f"empty-history-{uuid4()}")
+    existing = await create_selected(session.session_id, session.worldline)
     await conversation_service.delete(existing["id"], session.session_id, session.worldline)
     assert await conversation_service.get_selected(session.session_id, session.worldline) is None
     monkeypatch.setitem(vars(provider_registry), "snapshot", Mock(side_effect=KeyError))
     queue = asyncio.Queue()
 
-    await process_queued_turn(session, "hello", queue, 0, session.history_epoch)
+    await process_queued_turn(session, "hello", queue, 0)
 
     assert _frames(queue)[0]["code"] == "model_unavailable"
     selected = await conversation_service.get_selected(session.session_id, session.worldline)
@@ -93,8 +95,8 @@ async def test_turn_creates_and_selects_conversation_when_history_is_empty(monke
 
 async def test_turn_cancelled_during_compile_discards_the_unsaved_user(monkeypatch):
     await init_db()
-    session = chat_ws.SessionState(f"cancel-before-save-{uuid4()}")
-    selected = await conversation_service.create_and_select(session.session_id, session.worldline)
+    session = SessionState(f"cancel-before-save-{uuid4()}")
+    selected = await create_selected(session.session_id, session.worldline)
     session.conversation_id = selected["id"]
 
     async def cancel_during_compile(state, user_msg, *, provider):
@@ -103,7 +105,7 @@ async def test_turn_cancelled_during_compile_discards_the_unsaved_user(monkeypat
 
     patch_pipeline(monkeypatch, "compile_for_session", cancel_during_compile)
     with pytest.raises(asyncio.CancelledError):
-        await process_queued_turn(session, "hello", asyncio.Queue(), 0, session.history_epoch)
+        await process_queued_turn(session, "hello", asyncio.Queue(), 0)
 
     assert session.history == []
     assert await models.get_recent_messages(session.session_id, conversation_id=session.conversation_id) == []
@@ -112,13 +114,13 @@ async def test_turn_cancelled_during_compile_discards_the_unsaved_user(monkeypat
 
 @pytest.mark.parametrize("status", [401, 403, 500])
 async def test_turn_failed_preserves_safe_provider_status(monkeypatch, status):
-    session = chat_ws.SessionState("provider-error")
+    session = SessionState("provider-error")
     session.conversation_id = "conversation"
     monkeypatch.setattr(type(conversation_service), "require_owned", AsyncMock(return_value={}))
     error = ProviderRequestError("deepseek", status)
     monkeypatch.setitem(vars(provider_registry), "snapshot", Mock(side_effect=error))
     queue = asyncio.Queue()
-    await processor_loop(session, "hello", queue, 0, 0)
+    await processor_loop(session, "hello", queue, 0)
     assert _frames(queue) == [{
         "type": "error", "code": "turn_failed", "recoverable": True,
         "message": f"Server error: deepseek request failed with status {status}",
@@ -126,13 +128,13 @@ async def test_turn_failed_preserves_safe_provider_status(monkeypatch, status):
 
 
 async def test_search_error_keeps_fixed_domain_message(monkeypatch):
-    session = chat_ws.SessionState("search-error")
+    session = SessionState("search-error")
     session.conversation_id = "conversation"
     monkeypatch.setattr(type(conversation_service), "require_owned", AsyncMock(return_value={}))
     error = SearchEvidenceError("unavailable")
     monkeypatch.setitem(vars(provider_registry), "snapshot", Mock(side_effect=error))
     queue = asyncio.Queue()
-    await processor_loop(session, "hello", queue, 0, 0)
+    await processor_loop(session, "hello", queue, 0)
     assert _frames(queue) == [{
         "type": "error", "code": "web_search_unavailable", "recoverable": True,
         "message": str(error),
@@ -140,7 +142,7 @@ async def test_search_error_keeps_fixed_domain_message(monkeypatch):
 
 
 async def test_debug_tts_hides_exception(monkeypatch, capsys):
-    session = chat_ws.SessionState("debug-error")
+    session = SessionState("debug-error")
     monkeypatch.setattr(
         type(chat_ws.tts_manager), "reset_sequence", Mock(side_effect=RuntimeError(SECRET)),
     )
@@ -190,9 +192,10 @@ async def test_malformed_frame_hides_exception_and_reader_survives(monkeypatch, 
     queue_type = asyncio.Queue
 
     class RecordingQueue(queue_type):
-        async def put(self, item):
-            queued.append(item[1])
-            await super().put(item)
+        def put_nowait(self, item):
+            if item is not None:
+                queued.append(item[1])
+            super().put_nowait(item)
 
     websocket = SimpleNamespace(
         query_params={"session_id": f"invalid-frame-{uuid4()}"},
@@ -222,9 +225,10 @@ async def test_reader_boundary_hides_exception(monkeypatch, capsys):
     queue_type = asyncio.Queue
 
     class RecordingQueue(queue_type):
-        async def put(self, item):
-            queued.append(item[1])
-            await super().put(item)
+        def put_nowait(self, item):
+            if item is not None:
+                queued.append(item[1])
+            super().put_nowait(item)
 
     bad_frame = Mock(spec=dict)
     bad_frame.get.side_effect = RuntimeError(SECRET)

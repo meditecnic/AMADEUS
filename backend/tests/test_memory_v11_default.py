@@ -12,6 +12,7 @@ from pipeline_patch import patch_pipeline
 from app.services.provider_runtime import deepseek_service
 from app.db import init_db, reset_initialization_cache
 from app.services.memory_v11.repository import create_stable_fact
+from foreground_gates import create_selected
 
 SG = "steins_gate"
 
@@ -39,7 +40,8 @@ def test_app_startup_serves_v11_memory_status(app_client):
 async def test_turn_enqueues_v11_job_without_legacy_extraction(isolated_store, monkeypatch):
     import app.services.memory_v11.jobs as jobs
     from app.routers import chat_ws
-    from app.routers.chat_ws import SessionState, sessions
+    from app.routers.chat_ws import sessions
+    from app.services.turn_pipeline.session_state import SessionState
     from app.services.turn_pipeline.processor import processor_loop
     from app.services.conversations import conversation_service
     from app.services.memory import memory_service
@@ -73,7 +75,7 @@ async def test_turn_enqueues_v11_job_without_legacy_extraction(isolated_store, m
     session.identity_mode = "self"
     session.enable_tts = False
     session.api_key = "test-provider-credential"
-    selected = await conversation_service.create_and_select(
+    selected = await create_selected(
         session.session_id, SG, provider_id="deepseek", model_id="deepseek-v4-flash",
         identity_mode="self",
     )
@@ -82,7 +84,7 @@ async def test_turn_enqueues_v11_job_without_legacy_extraction(isolated_store, m
     try:
         session.append_message({"role": "user", "content": "質問です", "id": None})
         send_queue: asyncio.Queue = asyncio.Queue()
-        await processor_loop(session, "質問です", send_queue, session.current_epoch, session.history_epoch)
+        await processor_loop(session, "質問です", send_queue, session.current_epoch)
         if session.background_tasks:
             await asyncio.wait_for(
                 asyncio.gather(*list(session.background_tasks), return_exceptions=True), 5

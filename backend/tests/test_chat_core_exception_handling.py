@@ -79,14 +79,14 @@ async def test_tool_call_json_object_uses_query_field(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# chat_ws conversation.switch: rollback failures are logged, reader survives
+# chat_ws conversation.switch: a failed commit is logged, reader survives
 # ---------------------------------------------------------------------------
 
 
-def test_conversation_switch_restore_failure_is_logged_and_reader_survives(
+def test_conversation_switch_failure_is_logged_and_reader_survives(
     app_client, monkeypatch, caplog
 ):
-    from app.services.conversations import conversation_service
+    from app.services import foreground
 
     session_id = f"switch-restore-{uuid4()}"
     target = app_client.post(
@@ -103,14 +103,7 @@ def test_conversation_switch_restore_failure_is_logged_and_reader_survives(
             "conversation_mode": "draft",
         })
         assert websocket.receive_json()["type"] == "session.ready"
-        # Both the switch and the best-effort restore of the previous
-        # selection fail.
-        # Override any bound instance method left by earlier tests, then restore it exactly.
-        monkeypatch.setitem(
-            vars(conversation_service),
-            "select",
-            AsyncMock(side_effect=RuntimeError(SECRET_TEXT)),
-        )
+        monkeypatch.setattr(foreground, "get_db", AsyncMock(side_effect=RuntimeError(SECRET_TEXT)))
         with caplog.at_level(logging.WARNING, logger="app.routers.chat_ws"):
             websocket.send_json({
                 "type": "conversation.switch",
@@ -130,8 +123,7 @@ def test_conversation_switch_restore_failure_is_logged_and_reader_survives(
         assert "no.such.frame" in follow_up["message"]
 
     messages = _messages(caplog, "app.routers.chat_ws")
-    assert any("switch failed" in m and "RuntimeError" in m for m in messages), messages
-    assert any("could not restore previous selection" in m for m in messages), messages
+    assert any("switch failed" in m and "CommitFailed" in m for m in messages), messages
     assert all(SECRET_TEXT not in m for m in messages)
 
 
@@ -290,46 +282,6 @@ async def test_acquire_lease_logs_failed_close_of_replaced_connection(caplog):
         "closing replaced connection for session lease-session failed (RuntimeError)" in m
         for m in _messages(caplog, "app.services.session_manager")
     )
-
-
-async def test_switch_rollback_persist_failure_is_logged_and_original_error_raised(caplog):
-    coordinator = session_manager.SessionCoordinator()
-
-    async def failing_enter_draft():
-        raise LookupError("switch target unavailable")
-
-    session = SimpleNamespace(
-        session_id="rollback-session",
-        worldline="steins_gate",
-        conversation_id="conv-1",
-        conversation_mode="history",
-        history=[{"role": "user", "content": "x", "id": 1}],
-        memory_summary="summary",
-        provider_id="deepseek",
-        model="m",
-        api_key="k",
-        identity_mode="okabe",
-        last_assistant_emotion="neutral",
-        consecutive_no_emo_tags=0,
-        revision=1,
-        current_epoch=1,
-        history_epoch=0,
-        active_task=None,
-        active_streams=set(),
-        is_busy=False,
-        enter_draft=failing_enter_draft,
-    )
-    coordinator.persist_current = AsyncMock(side_effect=OSError(SECRET_TEXT))
-
-    with caplog.at_level(logging.WARNING, logger="app.services.session_manager"):
-        with pytest.raises(LookupError, match="switch target unavailable"):
-            await coordinator.switch(session, "beta", conversation_mode="draft")
-
-    assert session.worldline == "steins_gate", "runtime snapshot restored"
-    assert session.history == [{"role": "user", "content": "x", "id": 1}]
-    messages = _messages(caplog, "app.services.session_manager")
-    assert any("rollback persist failed for session rollback-session (OSError)" in m for m in messages)
-    assert all(SECRET_TEXT not in m for m in messages)
 
 
 # ---------------------------------------------------------------------------

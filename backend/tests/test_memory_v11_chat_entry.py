@@ -20,6 +20,8 @@ from app.services.conversations import conversation_service
 from app.services.memory import EmbeddingAdapter, memory_service
 from app.services.memory_v11 import jobs, recall, repository
 from app.services.provider_runtime import deepseek_service
+from foreground_gates import create_selected
+from app.services.turn_pipeline.session_state import SessionState
 
 SG = "steins_gate"
 
@@ -60,10 +62,10 @@ def _install_fake_chat_provider(monkeypatch, capture: list[dict]):
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", staticmethod(fake_title))
 
 
-async def _run_turn(session: chat_ws.SessionState, user_text: str) -> list[dict]:
+async def _run_turn(session: SessionState, user_text: str) -> list[dict]:
     session.append_message({"role": "user", "content": user_text, "id": None})
     queue: asyncio.Queue = asyncio.Queue()
-    await processor_loop(session, user_text, queue, session.current_epoch, session.history_epoch)
+    await processor_loop(session, user_text, queue, session.current_epoch)
     if session.background_tasks:
         await asyncio.wait_for(asyncio.gather(*list(session.background_tasks), return_exceptions=True), 5)
     events = []
@@ -72,13 +74,13 @@ async def _run_turn(session: chat_ws.SessionState, user_text: str) -> list[dict]
     return events
 
 
-async def _new_session(owner: str, *, identity_mode: str = "self") -> chat_ws.SessionState:
-    session = chat_ws.SessionState(owner)
+async def _new_session(owner: str, *, identity_mode: str = "self") -> SessionState:
+    session = SessionState(owner)
     session.worldline = SG
     session.identity_mode = identity_mode
     session.enable_tts = False
     session.api_key = "test-key"
-    selected = await conversation_service.create_and_select(
+    selected = await create_selected(
         owner, SG, provider_id="deepseek", model_id="deepseek-v4-flash", identity_mode=identity_mode
     )
     session.conversation_id = str(selected["id"])

@@ -35,6 +35,7 @@ type MockTurn = {
 const ok = (body: unknown, status = 200): Reply => ({ status, body });
 const fail = (status: number, code: string): Reply => ok({ detail: { code } }, status);
 const worldlineOf = (value: unknown) => value === 'beta' ? 'beta' : 'steins_gate';
+const MAX_USER_MESSAGE_LENGTH = 8000;
 const summary = ({ messages: _messages, ...conversation }: Conversation) => ({ ...conversation });
 
 /** Synthesize a tiny valid silent PCM WAV (mono 16-bit) as base64 for dev-mock replay. */
@@ -87,6 +88,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     providers: ReturnType<typeof createProviderStore>;
     assetPack: ReturnType<typeof createAssetPackStore>;
     busyConversations: Set<string>;
+    sealedConversations: Map<string, 'delete' | 'forget'>;
+    erasers: Set<(conversationId: string) => void>;
     replayCache: Map<string, 'original' | 'synthesized'>;
     attachments: Map<string, MockAttachment[]>;
     nextMessageId: number;
@@ -115,6 +118,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         // [210] the passcode lives with the client, so setting one on the system page holds at the next login
         data: createDataStore(scenarios[name].data, scenarios[name].login.passcodeSet ? scenarios[name].login.password : null),
         busyConversations: new Set(),
+        sealedConversations: new Map(),
+        erasers: new Set(),
         replayCache: new Map(),
         attachments: new Map(),
         nextMessageId: 100,
@@ -303,7 +308,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     const worldline = worldlineOf(body.worldline ?? url.searchParams.get('worldline'));
     const rows = conversations(name, client, session, worldline);
     if (path === '/api/conversations') {
-      if (method === 'GET') return ok(rows.map(summary));
+      const sealed = state(name, client).sealedConversations;
+      if (method === 'GET') return ok(rows.filter(row => sealed.get(row.id) !== 'delete').map(summary));
       if (method === 'POST') {
         const conversation = makeConversation(body.identity_mode === 'self' ? 'self' : 'okabe');
         conversation.provider_id = String(body.provider_id ?? 'deepseek');
@@ -344,8 +350,20 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     const conversation = rows.find(row => row.id === match?.[1]);
     if (!conversation || !match) return fail(404, 'conversation_not_found');
     if (match[2] === 'messages' && method === 'GET') return ok(structuredClone(conversation.messages));
-    if (match[2] === 'truncate' && method === 'POST') {
-      if (clientState.busyConversations.has(conversation.id)) return fail(409, 'conversation_busy');
+    const truncating = match[2] === 'truncate' && method === 'POST';
+    const removing = (match[2] === 'forget' && method === 'POST') || (!match[2] && method === 'DELETE');
+    if (truncating && clientState.busyConversations.has(conversation.id)) return fail(409, 'conversation_busy');
+    if ((truncating || removing) && clientState.sealedConversations.has(conversation.id)) {
+      return fail(409, 'conversation_erasure_pending');
+    }
+    if (removing) {
+      clientState.erasers.forEach((erase) => erase(conversation.id));
+      if (scenarios[name].erasureStuck) {
+        clientState.sealedConversations.set(conversation.id, match[2] === 'forget' ? 'forget' : 'delete');
+        return fail(409, 'conversation_erasure_pending');
+      }
+    }
+    if (truncating) {
       const fromId = Number(body.from_message_id);
       const expectedLastId = Number(body.expected_last_message_id);
       const lastId = conversation.messages.length ? Number(conversation.messages[conversation.messages.length - 1].id ?? 0) : 0;
@@ -404,7 +422,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     let selectedReasoningEffort: string | null = null;
     let closed = false;
     let generation = 0;
-    const lanes = new Map<MockTurn['worldline'], MockTurn[]>();
+    const lanes = new Map<string, MockTurn[]>();
+    const boxOf = (turn: MockTurn) => `${turn.worldline}:${turn.conversation.identity_mode}`;
+    let confirmed = true;
     const timers = new Set<ReturnType<typeof setTimeout>>();
     const lifecycleTimers = new Set<ReturnType<typeof setTimeout>>();
     const emit = (frame: Frame) => { if (!closed) send(frame); };
@@ -423,6 +443,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         for (const turn of lane) state(name, client).busyConversations.delete(turn.conversation.id);
       }
       lanes.clear();
+      state(name, client).erasers.delete(erase);
     };
     const currentRows = () => conversations(name, client, session, worldline);
     const selectionKey = (wl: string) => JSON.stringify([session, wl]);
@@ -470,8 +491,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     const scope = (turn: MockTurn) => ({
       conversation_id: turn.conversation.id, turn_id: turn.id, generation: turn.generation,
     });
-    const active = () => (lanes.get(worldline) ?? []).find(
-      turn => turn.generation !== undefined && turn.conversation.id === conversationId,
+    const active = () => [...lanes.values()].flat().find(
+      turn => turn.worldline === worldline && turn.generation !== undefined && turn.conversation.id === conversationId,
     );
     const hide = () => {
       const turn = active();
@@ -481,7 +502,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       }
     };
     const publish = (turn: MockTurn) => {
-      const matching = (lanes.get(turn.worldline) ?? []).filter(item => item.conversation === turn.conversation);
+      const matching = (lanes.get(boxOf(turn)) ?? []).filter(item => item.conversation === turn.conversation);
       const running = matching.some(item => item.generation !== undefined);
       const queued = matching.filter(item => item.generation === undefined).map(item => item.id);
       const id = turn.conversation.id;
@@ -494,13 +515,23 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       }
     };
     const remove = (turn: MockTurn) => {
-      const lane = lanes.get(turn.worldline);
+      const lane = lanes.get(boxOf(turn));
       if (!lane?.includes(turn)) return;
       lane.splice(lane.indexOf(turn), 1);
       publish(turn);
       const next = lane[0];
       if (next && next.generation === undefined) start(next);
     };
+    function erase(id: string) {
+      for (const lane of [...lanes.values()]) {
+        for (const turn of lane.filter(item => item.conversation.id === id)) {
+          const started = turn.generation !== undefined;
+          remove(turn);
+          emit({ type: 'turn.cancelled', ...scope(turn), generation: turn.generation ?? generation, reason: started ? 'stopped' : 'erased' });
+        }
+      }
+    }
+    state(name, client).erasers.add(erase);
 
     function start(turn: MockTurn) {
       turn.generation = generation;
@@ -511,7 +542,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       const assistant: HistoryMessage = { turn_id: turn.id, role: 'assistant', content: '', translation: '' };
       turn.conversation.messages.push({ id: userId, turn_id: turn.id, role: 'user', content: turn.content });
       if (!turn.hidden) emit({ type: 'turn.started', ...scope(turn) });
-      const running = () => lanes.get(turn.worldline)?.[0] === turn;
+      const running = () => lanes.get(boxOf(turn))?.[0] === turn;
       let elapsed = scenario.slowReplyTrigger && turn.content.includes(scenario.slowReplyTrigger) ? scenario.slowReplyMs ?? 0 : 0;
       const pause = scenario.pauseAfterFirstTrigger && turn.content.includes(scenario.pauseAfterFirstTrigger)
         ? scenario.pauseAfterFirstMs ?? 0 : 0;
@@ -621,6 +652,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       if (!authenticated) {
         if (frame.type === 'session.set_runtime') {
           runtimeError(frame.request_id, 'unauthenticated', '请先完成连接认证。');
+          return;
+        }
+        if (frame.type === 'chat.send') {
+          emit({ type: 'error', code: 'send_not_ready', recoverable: true, message: '连接还没准备好，请稍后再发。' });
           return;
         }
         emit({ type: 'error', message: '请先发送 auth。', recoverable: false });
@@ -736,8 +771,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         emit({ type: 'config_applied', reasoning_effort: frame.reasoning_effort ?? null });
       } else if (frame.type === 'conversation.switch') {
         const requestId = typeof frame.request_id === 'string' ? frame.request_id : '';
-        const target = currentRows().find(row => row.id === frame.conversation_id);
+        const target = currentRows().find(row => row.id === frame.conversation_id
+          && !state(name, client).sealedConversations.has(row.id));
         if (!target) {
+          confirmed = false;
           emit({
             type: 'conversation.switch_error',
             request_id: requestId,
@@ -746,6 +783,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           });
         } else {
           hide();
+          confirmed = true;
           conversationId = target.id;
           state(name, client).selectedConversations.set(selectionKey(worldline), target.id);
           selectedProviderId = target.provider_id;
@@ -774,6 +812,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         const hasExplicitEffort = 'reasoning_effort' in frame;
         schedule(scenario.shift.delayMs, () => {
           if (scenario.shift.fail) {
+            confirmed = false;
             emit({
               type: 'worldline.switch_error',
               request_id: requestId,
@@ -782,6 +821,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
             });
           } else {
             hide();
+            confirmed = true;
             worldline = target;
             conversationId = null;
             const targetSelectedId = state(name, client).selectedConversations.get(selectionKey(worldline));
@@ -817,25 +857,34 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           translation: '这一问中断了，没有收到回复。请再发一次。',
         });
         turn.conversation.last_active_at = new Date().toISOString();
-        emit({ type: 'turn.cancelled', ...scope(turn) });
         emit({ type: 'turn.history_saved', ...scope(turn) });
         if (turn.script) state(name, client).stage2.settle(turn.conversation.id, turn.id, false);
         remove(turn);
       } else if (frame.type === 'turn.withdraw') {
         for (const lane of lanes.values()) {
           const turn = lane.find(item => item.id === frame.task_id && item.generation === undefined);
-          if (turn) remove(turn);
+          if (!turn) continue;
+          remove(turn);
+          emit({ type: 'turn.cancelled', ...scope(turn), generation, reason: 'withdrawn' });
         }
       } else if (frame.type === 'chat.send' && ((Array.isArray(frame.attachment_ids) && frame.attachment_ids.length > 0) || frame.voice_preview_id)) {
-        emit({ type: 'error', code: 'not_open', recoverable: true, message: '附件和语音确认发送还没开放。' });
+        emit({ type: 'error', code: 'send_not_open', recoverable: true, message: '附件和语音确认发送还没开放。' });
       } else if (frame.type === 'chat.send' && typeof frame.content === 'string' && frame.content.trim()) {
         const trimmed = frame.content.trim();
-        if (typeof frame.conversation_id === 'string' && frame.conversation_id !== conversationId) {
-          emit({ type: 'error', code: 'conversation_mismatch', recoverable: true, message: '这条消息属于另一个会话，没有发出。' });
+        if (typeof frame.conversation_id === 'string' ? frame.conversation_id !== conversationId : !confirmed) {
+          emit({ type: 'error', code: 'send_conversation_mismatch', recoverable: true, message: '这条消息属于另一个会话，没有发出。' });
+          return;
+        }
+        if (Array.from(trimmed).length > MAX_USER_MESSAGE_LENGTH) {
+          emit({ type: 'error', code: 'send_too_long', recoverable: true, message: '消息太长了，请分几次发（上限 8000 字）。' });
+          return;
+        }
+        if (conversationId && state(name, client).sealedConversations.has(conversationId)) {
+          emit({ type: 'error', code: 'send_erasure_pending', recoverable: true, message: '这个会话正在清除，请稍后再试。' });
           return;
         }
         if (scenario.chatError && (!scenario.chatErrorTrigger || trimmed.includes(scenario.chatErrorTrigger))) {
-          emit({ type: 'error', message: scenario.chatError, recoverable: true });
+          emit({ type: 'error', code: 'send_failed', message: scenario.chatError, recoverable: true });
           return;
         }
         let conversation = currentRows().find(row => row.id === conversationId);
@@ -846,18 +895,17 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           currentRows().unshift(conversation);
           conversationId = conversation.id;
         }
-        const lane = lanes.get(worldline) ?? [];
-        lanes.set(worldline, lane);
-        const queued = lane.length > 0;
-        const turn: MockTurn = { id: `mock-turn-${++counter}`, worldline, conversation, content: frame.content.trim(), queued };
+        const turn: MockTurn = { id: `mock-turn-${++counter}`, worldline, conversation, content: trimmed, queued: false };
+        const lane = lanes.get(boxOf(turn)) ?? [];
+        lanes.set(boxOf(turn), lane);
+        const queued = turn.queued = lane.length > 0;
         if (scenario.stage2) turn.script = state(name, client).stage2.begin(conversation.id, turn.id, turn.content);
         lane.push(turn);
-        if (queued) {
-          emit({ type: 'turn.accepted', task_id: turn.id, conversation_id: conversation.id, worldline, queued });
-          publish(turn);
-        } else {
-          start(turn);
-        }
+        emit({ type: 'turn.accepted', task_id: turn.id, conversation_id: conversation.id, worldline, queued });
+        if (queued) publish(turn);
+        else start(turn);
+      } else if (frame.type === 'chat.send') {
+        emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '发送的内容不能为空' });
       }
       // voice.stop / tts_debug intentionally emit no audio in this silent mock.
     }

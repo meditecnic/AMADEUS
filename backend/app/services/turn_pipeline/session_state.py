@@ -6,9 +6,7 @@ from typing import Any
 
 from app import config
 from app import models
-from app.db import init_db
 from app.services.chat_turn_queue import ChatTurn, ChatTurnQueue
-from app.services.credentials import credential_store
 
 
 class SessionState:
@@ -19,11 +17,6 @@ class SessionState:
         self.memory_summary = ""
         self.lock = asyncio.Lock()
         self.runtime_lock = asyncio.Lock()
-        self.compressing = False
-        # Audit #11: consecutive history-compression failures and the number
-        # of eligible turns still to skip before the next attempt.
-        self.compression_failures = 0
-        self.compression_skip_turns = 0
         
         self.temperature = 0.75
         self.provider_id = "deepseek"
@@ -59,57 +52,14 @@ class SessionState:
         self.background_tasks = set()
         self.turn_queue = ChatTurnQueue(self)
         self.turn: ChatTurn | None = None
-        self.history_epoch = 0
+        self.slot_entry = None
+        self.turn_provider = None
         self.content_epoch = 0
         self.erasure_pending = False
         self.last_assistant_emotion = "neutral"
         self.consecutive_no_emo_tags = 0
         # M2: core extraction rhythm counter
         self.turns_since_last_core = 0
-
-    def _set_provider_credentials(self, provider_id: str, api_key: str | None) -> None:
-        if (self.provider_id, self.api_key or "") != (provider_id, api_key or ""):
-            self.compression_failures = 0
-            self.compression_skip_turns = 0
-        self.provider_id = provider_id
-        self.api_key = api_key
-
-    def _set_reasoning_effort(self, effort: str | None) -> None:
-        self.reasoning_effort = effort
-        for turn in self.turn_queue.turns(self.worldline):
-            if turn.task is None and turn.conversation_id == self.conversation_id:
-                turn.reasoning_effort = effort
-
-    async def load_from_db(self):
-        await init_db()
-        from app.db import normalize_identity_mode
-        from app.services.conversations import conversation_service
-
-        selected = await conversation_service.get_selected(self.session_id, self.worldline)
-        if selected is None:
-            await self.enter_draft()
-            return
-        self.conversation_id = str(selected["id"])
-        self.conversation_mode = "history"
-        provider_id = str(selected.get("provider_id") or "deepseek")
-        self._set_provider_credentials(provider_id, credential_store.get(provider_id))
-        self.model = str(selected.get("model_id") or self.model)
-        self.identity_mode = normalize_identity_mode(selected.get("identity_mode"))
-        self.content_epoch = await models.get_conversation_content_epoch(
-            self.session_id, worldline=self.worldline, conversation_id=self.conversation_id,
-        )
-        await self.reload_history()
-        if self.client_type == "voice":
-            from app.services.soul_engine import soul_engine
-            await soul_engine.restore_emotion(
-                self.session_id,
-                self.worldline,
-                identity_mode=self.identity_mode,
-            )
-
-    def _reset_emotion(self) -> None:
-        self.last_assistant_emotion = "neutral"
-        self.consecutive_no_emo_tags = 0
 
     def _sync_emotion_from_history(self) -> None:
         self.last_assistant_emotion = _extract_last_assistant_emotion(
@@ -131,34 +81,6 @@ class SessionState:
             conversation_id=self.conversation_id,
         )
         self._sync_emotion_from_history()
-
-    async def enter_draft(self):
-        """Load runtime defaults without activating any persisted conversation."""
-        await init_db()
-        from app.db import normalize_identity_mode
-        from app.services.conversations import conversation_service
-
-        selected = await conversation_service.get_selected(self.session_id, self.worldline)
-        provider_id = str((selected or {}).get("provider_id") or self.provider_id)
-        self._set_provider_credentials(provider_id, credential_store.get(provider_id))
-        self.model = str((selected or {}).get("model_id") or self.model)
-        self.conversation_id = None
-        self.conversation_mode = "draft"
-        # Draft materialize will stamp this mode (client settings default; never infer).
-        self.identity_mode = normalize_identity_mode(
-            getattr(self, "default_identity_mode", None)
-        )
-        self._history = []
-        self.memory_summary = ""
-        self.content_epoch = 0
-        self._reset_emotion()
-        if self.client_type == "voice":
-            from app.services.soul_engine import soul_engine
-            await soul_engine.restore_emotion(
-                self.session_id,
-                self.worldline,
-                identity_mode=self.identity_mode,
-            )
 
     @property
     def history(self):
@@ -187,6 +109,99 @@ class SessionState:
     @property
     def tts_key(self) -> str:
         return f"{self.session_id}:{self.worldline}:{self.conversation_id or 'default'}:{self.revision}"
+
+
+FOREGROUND_FIELDS = (
+    "worldline", "conversation_id", "conversation_mode", "identity_mode", "reasoning_effort",
+    "current_epoch", "revision", "generation",
+)
+CONNECTION_SETTINGS = (
+    "temperature", "base_system_prompt", "sovits_url", "enable_tts", "default_identity_mode",
+    "self_name", "client_type", "protocol_version",
+)
+
+
+class ChatSession:
+    def __init__(self, session_id: str):
+        from app.services.foreground import ForegroundManager
+
+        self.session_id = session_id
+        self.foreground = ForegroundManager(session_id)
+        self.runtime_lock = asyncio.Lock()
+        self.lock = asyncio.Lock()
+        self.temperature = 0.75
+        self.base_system_prompt = None
+        self.sovits_url = None
+        self.enable_tts = True
+        self.default_identity_mode = "okabe"
+        self.self_name = ""
+        self.client_type = "mobile"
+        self.protocol_version = 1
+        self.active_task = None
+        self.active_task_connection_id: str | None = None
+        self.active_task_generation: int | None = None
+        self.active_task_state = None
+        self.background_tasks = set()
+        self.turn_queue = ChatTurnQueue(self)
+
+    @property
+    def current(self):
+        return self.foreground.current
+
+    @property
+    def worldline(self) -> str:
+        return self.current.worldline
+
+    @property
+    def conversation_id(self) -> str | None:
+        return self.current.conversation_id
+
+    @property
+    def conversation_mode(self) -> str:
+        return self.current.mode
+
+    @property
+    def identity_mode(self) -> str:
+        return self.current.identity_mode
+
+    @property
+    def reasoning_effort(self) -> str | None:
+        return self.current.reasoning_effort
+
+    @property
+    def generation(self) -> int:
+        return self.current.generation
+
+    @property
+    def current_epoch(self) -> int:
+        return self.current.generation
+
+    @property
+    def revision(self) -> int:
+        return self.current.generation
+
+    @property
+    def is_busy(self) -> bool:
+        return self.active_task is not None and not self.active_task.done()
+
+    @property
+    def system_prompt(self) -> str:
+        return render_system_prompt(self.base_system_prompt, self.worldline, self.client_type, self.identity_mode)
+
+
+def render_system_prompt(base: str | None, worldline: str, client_type: str, identity_mode: str) -> str:
+    from app.security.prompt import SYSTEM_PROMPT_BASE, get_rendered_system_prompt
+
+    return get_rendered_system_prompt(base or SYSTEM_PROMPT_BASE, worldline, client_type, identity_mode=identity_mode)
+
+
+def turn_state(chat: "ChatSession | None", session_id: str) -> SessionState:
+    state = SessionState(session_id)
+    if chat is not None:
+        for name in CONNECTION_SETTINGS:
+            setattr(state, name, getattr(chat, name))
+        state.background_tasks = chat.background_tasks
+    return state
 
 
 # Regex patterns

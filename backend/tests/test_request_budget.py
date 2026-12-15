@@ -24,6 +24,8 @@ from app.services.turn_tool_orchestrator import (
     request_envelope_tokens,
     web_evidence_message,
 )
+from foreground_gates import create_selected
+from app.services.turn_pipeline.session_state import SessionState
 
 BUDGET = 32000
 CURRENT = "今の質問をそのまま残して。"
@@ -53,15 +55,14 @@ def suppress_auto_title(monkeypatch) -> None:
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", fake_schedule)
 
 
-async def new_session() -> chat_ws.SessionState:
-    from app.services.conversations import conversation_service
+async def new_session() -> SessionState:
 
-    session = chat_ws.SessionState(f"budget-turn-{uuid4()}")
+    session = SessionState(f"budget-turn-{uuid4()}")
     session.worldline = "steins_gate"
     session.identity_mode = "self"
     session.enable_tts = False
     session.api_key = "test-provider-credential"
-    selected = await conversation_service.create_and_select(
+    selected = await create_selected(
         session.session_id,
         "steins_gate",
         provider_id="deepseek",
@@ -181,7 +182,7 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", capture)
     patch_pipeline(monkeypatch, "translate_with_provider", AsyncMock(return_value="翻译"))
     with caplog.at_level("INFO", logger=chat_ws.__name__):
-        await processor_loop(session, CURRENT, asyncio.Queue(), 0, 0)
+        await processor_loop(session, CURRENT, asyncio.Queue(), 0)
     assert captures
     assert len(session.history) == len(original) + 1
     assert session.history[:-2] == original[:-1]
@@ -256,7 +257,7 @@ async def test_current_content_over_budget_logs_warning(isolated_store, monkeypa
 
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", capture)
     with caplog.at_level("WARNING", logger=chat_ws.__name__):
-        await processor_loop(session, session.history[0]["content"], asyncio.Queue(), 0, 0)
+        await processor_loop(session, session.history[0]["content"], asyncio.Queue(), 0)
     assert captures[0][0]["content"] == overbudget_text
     assert "budget=32000" in caplog.text
     assert "あ" * 10 not in caplog.text

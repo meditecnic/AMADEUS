@@ -12,7 +12,7 @@ import {
   resolveConversationEmotion,
   type AmadeusEmotion,
 } from '../workstation/emotion';
-import { createRequestId, getOrCreateAmadeusSessionId, runtimeFields } from './amadeusWS/session';
+import { SEND_REJECTION_CODES, createRequestId, getOrCreateAmadeusSessionId, runtimeFields } from './amadeusWS/session';
 import {
   settleMessage,
   settleStreaming,
@@ -90,6 +90,11 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     cancelled?: true;
   } | null>(null);
   const activeTurnIdRef = useRef<string>('');
+  const tasksRef = useRef(new Map<string, {
+    conversationId: string; worldline: string; bubbleId: string; queued: boolean; started: boolean;
+    content: string; onRejected?: () => void;
+  }>());
+  const watchedTaskRef = useRef('');
   const activeGenerationRef = useRef<number>(-1);
   const activeConversationIdRef = useRef<string | null>(params.conversationId || null);
   const [conversationTurns, setConversationTurns] = useState<Record<string, ConversationTurnState>>({});
@@ -114,6 +119,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     /** Pre-switch transcript for one pending switch; discarded on ACK, restored on correlated error. */
     transcriptSnapshot: Message[];
     emotionSnapshot: AmadeusEmotion;
+    conversationSnapshot: string | null;
   } | null>(null);
   const pendingRuntimeRequestsRef = useRef(new Map<string, (result: SetRuntimeResult) => void>());
   const queuedRuntimeRequestsRef = useRef<Array<{
@@ -268,6 +274,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     audioDegradedNotifiedRef.current = false;
     audioDegradedV2Ref.current = null;
     pendingSendRef.current = null;
+    tasksRef.current.clear();
+    watchedTaskRef.current = '';
     activeTurnIdRef.current = '';
     activeGenerationRef.current = -1;
     activeConversationIdRef.current = null;
@@ -377,6 +385,32 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
       let activeAssistantMessageId = '';
       let activeTurnNeedsHistory = false;
+      const realignAfterThisFrame = () => {
+        setSessionReady(false);
+        window.setTimeout(() => {
+          if (wsRef.current !== ws || !canConnectRef.current) return;
+          reconnectCountRef.current = 0;
+          connect();
+        }, 0);
+      };
+      const endTask = (turnId: string) => {
+        const task = tasksRef.current.get(turnId);
+        tasksRef.current.delete(turnId);
+        if (watchedTaskRef.current === turnId) {
+          watchedTaskRef.current = '';
+          clearWatchdog();
+        }
+        return task;
+      };
+      const settleScreenTurn = (turnId: string) => {
+        if (activeTurnIdRef.current === turnId) activeTurnIdRef.current = '';
+        setIsThinking(false);
+        setIsTurnActive(false);
+        setIsSynthesizing(false);
+        setActiveTool(null);
+        setActiveNotice(null);
+        setMessages((prev) => settleMessage(prev, `assist_${turnId}`));
+      };
 
       ws.onmessage = (event) => {
         if (wsRef.current !== ws) return;
@@ -511,7 +545,14 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
                 worldline: msg.worldline ?? paramsRef.current.worldline,
                 conversationId: pending.conversationId,
                 readOnly: true,
-              }, result => { if (result.ok) confirm(result); });
+              }, (result) => {
+                if (result.ok) {
+                  confirm(result);
+                } else if (wsRef.current === ws && pendingConversationSwitchRef.current === pending) {
+                  pendingConversationSwitchRef.current = null;
+                  realignAfterThisFrame();
+                }
+              });
             } else {
               confirm();
             }
@@ -530,8 +571,11 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             });
             if (accepted === false) break;
             pendingConversationSwitchRef.current = null;
-            // The server rolled back this live request; the source session is still usable.
-            setSessionReady(true);
+            if (activeConversationIdRef.current) {
+              setSessionReady(true);
+            } else {
+              realignAfterThisFrame();
+            }
             break;
           }
 
@@ -604,6 +648,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             pendingWorldlineSwitchRef.current = null;
             setMessages(pending.transcriptSnapshot);
             setEmotion(pending.emotionSnapshot);
+            activeConversationIdRef.current = pending.conversationSnapshot;
+            if (!pending.conversationSnapshot) realignAfterThisFrame();
             paramsRef.current.onWorldlineSwitchError?.({
               worldline: pending.worldline,
               requestId: pending.requestId,
@@ -614,31 +660,56 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           }
 
           case 'turn.accepted': {
-            if (!msg.queued || !pendingSendRef.current || typeof msg.task_id !== 'string'
-              || typeof msg.conversation_id !== 'string') break;
             const pending = pendingSendRef.current;
+            if (!pending || typeof msg.task_id !== 'string' || typeof msg.conversation_id !== 'string') break;
             pendingSendRef.current = null;
-            const previous = conversationTurnsRef.current[msg.conversation_id];
-            const current = { ...conversationTurnsRef.current, [msg.conversation_id]: {
-              running: previous?.running ?? false,
-              queued: [...(previous?.queued ?? []), msg.task_id],
-              queuedTexts: { ...previous?.queuedTexts, [msg.task_id]: pending.content },
-            } };
-            conversationTurnsRef.current = current;
-            setConversationTurns(current);
+            const queued = msg.queued === true;
+            tasksRef.current.set(msg.task_id, {
+              conversationId: msg.conversation_id, worldline: msg.worldline, bubbleId: pending.id, queued, started: false,
+              content: pending.content, onRejected: pending.onRejected,
+            });
             clearWatchdog();
-            setIsThinking(false);
-            setMessages((prev) => prev.filter((message) => message.id !== pending.id));
-            if (!activeConversationIdRef.current && !pendingConversationSwitchRef.current
-              && !pendingWorldlineSwitchRef.current) {
+            const draftFirstSend = !activeConversationIdRef.current && !pendingConversationSwitchRef.current
+              && !pendingWorldlineSwitchRef.current;
+            if (draftFirstSend) {
               activeConversationIdRef.current = msg.conversation_id;
               paramsRef.current.onTurnStarted?.(msg.conversation_id);
             }
-            if (pending.cancelled) {
-              ws.send(JSON.stringify({ type: 'turn.withdraw', task_id: msg.task_id }));
-            } else {
-              pending.onAccepted?.();
+            if (queued) {
+              const previous = conversationTurnsRef.current[msg.conversation_id];
+              const current = { ...conversationTurnsRef.current, [msg.conversation_id]: {
+                running: previous?.running ?? false,
+                queued: [...(previous?.queued ?? []), msg.task_id],
+                queuedTexts: { ...previous?.queuedTexts, [msg.task_id]: pending.content },
+              } };
+              conversationTurnsRef.current = current;
+              setConversationTurns(current);
+              setIsThinking(false);
+              setMessages((prev) => prev.filter((message) => message.id !== pending.id));
+              if (pending.cancelled) {
+                ws.send(JSON.stringify({ type: 'turn.withdraw', task_id: msg.task_id }));
+              } else {
+                pending.onAccepted?.();
+              }
+              break;
             }
+            if (pending.cancelled) {
+              setIsThinking(false);
+              pending.onRejected?.();
+              break;
+            }
+            activeTurnIdRef.current = msg.task_id;
+            activeTurnNeedsHistory = false;
+            activeAssistantMessageId = `assist_${msg.task_id}`;
+            lastSentenceIdRef.current = -1;
+            voiceStoppedRef.current = false;
+            audioDegradedNotifiedRef.current = false;
+            watchedTaskRef.current = msg.task_id;
+            startWatchdog();
+            setIsThinking(true);
+            setIsTurnActive(true);
+            setMessages((prev) => withReplyStarted(prev, pending.id, msg.task_id, activeAssistantMessageId));
+            pending.onAccepted?.();
             break;
           }
 
@@ -666,16 +737,18 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           }
 
           case 'turn.started': {
+            if (pendingWorldlineSwitchRef.current) break;
             if (paramsRef.current.pendingConversation
               && confirmedConversationEpochRef.current !== paramsRef.current.pendingConversation.requestEpoch) break;
-            clearWatchdog();
+            const task = tasksRef.current.get(msg.turn_id);
+            if (task) task.started = true;
+            watchedTaskRef.current = msg.turn_id;
             startWatchdog();
             if (msg.conversation_id) {
               activeConversationIdRef.current = msg.conversation_id;
             }
-            const pendingSend = pendingSendRef.current;
-            activeTurnNeedsHistory = !pendingSend;
-            pendingSendRef.current = null;
+            const replyShown = activeTurnIdRef.current === msg.turn_id;
+            if (!replyShown) activeTurnNeedsHistory = true;
             paramsRef.current.onTurnStarted?.(msg.conversation_id || null);
             activeTurnIdRef.current = msg.turn_id;
             activeGenerationRef.current = msg.generation;
@@ -687,8 +760,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             audioDegradedV2Ref.current = { turnId: msg.turn_id, generation: msg.generation, notified: false };
             setIsThinking(true);
             setIsTurnActive(true);
-            setMessages((prev) => withReplyStarted(prev, pendingSend?.id, msg.turn_id, activeAssistantMessageId));
-            pendingSend?.onAccepted?.();
+            if (!replyShown) {
+              setMessages((prev) => withReplyStarted(prev, undefined, msg.turn_id, activeAssistantMessageId));
+            }
             break;
           }
 
@@ -785,12 +859,17 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             break;
           }
 
-          case 'turn.completed':
+          case 'turn.completed': {
+            const task = endTask(msg.turn_id);
             if (
               msg.turn_id !== activeTurnIdRef.current ||
               msg.generation !== activeGenerationRef.current
             ) {
               if (msg.conversation_id === activeConversationIdRef.current) {
+                if (task && !pendingConversationSwitchRef.current && !pendingWorldlineSwitchRef.current
+                  && (!activeTurnIdRef.current || activeTurnIdRef.current === msg.turn_id)) {
+                  settleScreenTurn(msg.turn_id);
+                }
                 paramsRef.current.onBackgroundHistorySaved?.(msg.conversation_id);
               }
               break;
@@ -804,9 +883,11 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             setMessages((prev) => settleMessage(prev, activeAssistantMessageId));
             paramsRef.current.onTurnCompleted?.(activeTurnNeedsHistory);
             break;
+          }
 
           case 'turn.history_saved':
             if (typeof msg.turn_id === 'string' && typeof msg.conversation_id === 'string') {
+              endTask(msg.turn_id);
               if (msg.conversation_id === activeConversationIdRef.current) {
                 setMessages((prev) => prev.map((message) =>
                   message.role === 'assistant' && message.turnId === msg.turn_id && message.streaming
@@ -820,20 +901,41 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
                   dirtyHistoryRef.current.add(msg.conversation_id);
                 }
                 paramsRef.current.onBackgroundHistorySaved?.(msg.conversation_id);
+              } else {
+                settleScreenTurn(msg.turn_id);
               }
             }
             break;
 
-          case 'turn.cancelled':
-            if (msg.turn_id !== activeTurnIdRef.current) break;
-            clearWatchdog();
-            setIsThinking(false);
-            setIsTurnActive(false);
-            setIsSynthesizing(false);
-            setActiveTool(null);
-            setActiveNotice(null);
-            setMessages((prev) => settleMessage(prev, activeAssistantMessageId));
+          case 'turn.cancelled': {
+            const task = endTask(msg.turn_id);
+            const failed = task !== undefined && msg.reason === 'failed';
+            if (failed) {
+              if (task.onRejected) task.onRejected();
+              else paramsRef.current.onUnsent?.({
+                worldline: task.worldline, conversationId: task.conversationId, content: task.content,
+              });
+            }
+            if (msg.turn_id === activeTurnIdRef.current) {
+              clearWatchdog();
+              settleScreenTurn(msg.turn_id);
+              break;
+            }
+            if (!task || task.conversationId !== activeConversationIdRef.current
+              || pendingConversationSwitchRef.current || pendingWorldlineSwitchRef.current) break;
+            if (task.started) {
+              paramsRef.current.onBackgroundHistorySaved?.(task.conversationId);
+            } else if (msg.reason !== 'withdrawn' && msg.reason !== 'erased') {
+              setMessages((prev) => [
+                ...prev.filter((message) => message.id !== `assist_${msg.turn_id}`),
+                {
+                  id: `err_${Date.now()}`, role: 'assistant', systemError: true,
+                  content: failed ? 'SYSTEM ERROR: 这条消息没有发出，原文已放回输入框。' : 'SYSTEM ERROR: 这条消息没有发出，可以重新发送。',
+                },
+              ]);
+            }
             break;
+          }
 
           case 'config_applied': {
             // Backend may alias/normalize thinking controls; surface effective values
@@ -861,11 +963,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           }
 
           case 'status':
-            if (msg.state === 'cancelled' && pendingSendRef.current?.cancelled) {
-              const cancelledSend = pendingSendRef.current;
-              pendingSendRef.current = null;
-              cancelledSend.onRejected?.();
-            }
             if (msg.notice) {
               setActiveNotice(msg.notice);
               clearWatchdog();
@@ -970,9 +1067,26 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               pendingRuntimeRequestsRef.current.delete(recoveryRequestId);
               recoveryRequestId = null;
             }
-            const rejectedSend = pendingSendRef.current;
-            pendingSendRef.current = null;
-            rejectedSend?.onRejected?.();
+            if (typeof msg.code === 'string' && SEND_REJECTION_CODES.has(msg.code)) {
+              const rejectedSend = pendingSendRef.current;
+              pendingSendRef.current = null;
+              clearWatchdog();
+              setIsThinking(false);
+              rejectedSend?.onRejected?.();
+              if (msg.code === 'send_conversation_mismatch') {
+                realignAfterThisFrame();
+                break;
+              }
+              setStatus('READY');
+              setMessages((prev) => [...prev, {
+                id: `err_${Date.now()}`, role: 'assistant', content: `SYSTEM ERROR: ${msg.message}`, systemError: true,
+              }]);
+              break;
+            }
+            if (msg.code === 'turn_scope_mismatch') {
+              realignAfterThisFrame();
+              break;
+            }
             if (authTarget && sessionStateRef.current !== 'ready') {
               const code = msg.code || (msg.message === '请求的会话不存在或不属于当前世界线。'
                 ? 'conversation_not_found' : 'switch_failed');
@@ -1037,6 +1151,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       const droppedSend = pendingSendRef.current;
       pendingSendRef.current = null;
       droppedSend?.onRejected?.();
+      tasksRef.current.clear();
+      watchedTaskRef.current = '';
       const turnWasActive = Boolean(activeTurnIdRef.current);
       stopHeartbeat();
       clearWatchdog();
@@ -1124,7 +1240,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const canSendChat = useCallback((content: string) => {
     const pending = paramsRef.current.pendingConversation;
     if ((pending && confirmedConversationEpochRef.current !== pending.requestEpoch)
-      || pendingConversationSwitchRef.current?.requestEpoch !== undefined) return false;
+      || pendingConversationSwitchRef.current || pendingWorldlineSwitchRef.current
+      || sessionStateRef.current !== 'ready') return false;
     const turn = conversationTurnsRef.current[activeConversationIdRef.current ?? ''];
     if (turn?.running || turn?.queued.length || pendingSendRef.current
       || pendingRuntimeRequestsRef.current.size > 0
@@ -1137,7 +1254,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     if (!canSendChat(content) || !ws) return false;
 
     const text = content.trim();
-    ws.send(JSON.stringify({ type: 'chat.send', content: text }));
+    const conversationId = activeConversationIdRef.current;
+    ws.send(JSON.stringify({ type: 'chat.send', content: text, ...(conversationId ? { conversation_id: conversationId } : {}) }));
     const id = createRequestId('user');
     pendingSendRef.current = { id, content: text, onAccepted, onRejected };
     setMessages((prev) => [...prev, { id, role: 'user', content: text }]);
@@ -1346,6 +1464,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       return true;
     }
     const requestId = hostRequestId || createRequestId('worldline-switch');
+    const sourceConversation = pendingWorldlineSwitchRef.current
+      ? pendingWorldlineSwitchRef.current.conversationSnapshot
+      : activeConversationIdRef.current;
     clearWatchdog();
     activeTurnIdRef.current = '';
     activeGenerationRef.current = -1;
@@ -1370,7 +1491,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     const transcriptSnapshot = current.length > 0
       ? cloneMessages(current)
       : (inherited ? cloneMessages(inherited) : []);
-    pendingWorldlineSwitchRef.current = { requestId, worldline, transcriptSnapshot, emotionSnapshot };
+    pendingWorldlineSwitchRef.current = {
+      requestId, worldline, transcriptSnapshot, emotionSnapshot, conversationSnapshot: sourceConversation,
+    };
     setMessages([]);
     messagesRef.current = [];
     wsRef.current.send(JSON.stringify({

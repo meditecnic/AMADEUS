@@ -1,21 +1,20 @@
 from __future__ import annotations
 
 import asyncio
-import copy
 import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 from uuid import uuid4
 
-from app import models
 from app.db import normalize_identity_mode
-from app.services import credentials
+from app.services.credentials import credential_store
 from app.services.conversation_admission import conversation_admission
+from app.services.conversation_slots import SlotEntry, keep_turn_emotion, load_turn_state, registry
 from app.services.conversations import ConversationNotFound, conversation_service
 from app.services.session_manager import cancel_inflight
 
 if TYPE_CHECKING:
-    from app.services.turn_pipeline.session_state import SessionState
+    from app.services.turn_pipeline.session_state import ChatSession, SessionState
     from app.services.provider_runtime import ProviderSnapshot
 
 logger = logging.getLogger(__name__)
@@ -25,6 +24,23 @@ CONVERSATION_NOT_FOUND = {
     "message": "请求的会话不存在或不属于当前世界线。",
     "recoverable": True,
 }
+TURN_NOT_FOUND = {**CONVERSATION_NOT_FOUND, "code": "conversation_not_found"}
+TURN_FAILED = {**SERVER_ERROR, "code": "turn_failed"}
+SEND_FAILED = {**SERVER_ERROR, "code": "send_failed"}
+SEND_NOT_FOUND = {**CONVERSATION_NOT_FOUND, "code": "send_conversation_not_found"}
+SEND_ERASURE_PENDING = {
+    "type": "error",
+    "code": "send_erasure_pending",
+    "recoverable": True,
+    "message": "这个会话正在清除，请稍后再试。",
+}
+SEND_BUSY = {
+    "type": "error",
+    "code": "send_conversation_busy",
+    "recoverable": True,
+    "message": "这个会话正在语音回复，请稍后再发。",
+}
+TERMINAL_TYPES = frozenset({"turn.completed", "turn.history_saved", "turn.cancelled"})
 
 
 class Box(NamedTuple):
@@ -43,37 +59,92 @@ class ChatTurn:
     outbox: asyncio.Queue
     protocol: int
     queued: bool
+    revision: int = 0
     reasoning_effort: str | None = None
     state: SessionState | None = None
     provider: ProviderSnapshot | None = None
     task: asyncio.Task | None = None
-    hidden: bool = False
+    entry: SlotEntry | None = None
+    erasure_mark: int | None = None
+    queue: ChatTurnQueue | None = None
+    visible_generation: int | None = None
     cancelled: bool = False
     voice_stopped: bool = False
     reported: bool = False
+    ended: bool = False
+    # Why the task would end unsent: stopped, withdrawn, erased or failed.
+    reason: str = "stopped"
+    ending: asyncio.Future | None = None
+    held_end: dict | None = None
 
     @property
     def box(self) -> Box:
         return Box(self.worldline, self.identity_mode)
 
+    @property
+    def hidden(self) -> bool:
+        if self.visible_generation is None or self.queue is None:
+            return True
+        current = self.queue.view.current
+        return current.generation != self.visible_generation or current.owner != self.owner
+
     async def put(self, message: tuple[int, dict]) -> bool:
-        if self.hidden:
-            return False
         _, frame = message
-        if frame["type"] != "segment.audio":
+        terminal = frame["type"] in TERMINAL_TYPES
+        if terminal and (self.ended or self.ending is not None or frame["type"] == "turn.cancelled"):
+            return False
+        if self.hidden or getattr(self.outbox, "closed", False):
+            return False
+        if frame["type"] not in ("segment.audio", "turn.completed"):
             self.outbox.put_nowait((*message, self, None))
             return True
         delivered = asyncio.get_running_loop().create_future()
+        if terminal:
+            self.ending = delivered
+            delivered.add_done_callback(self._ending_settled)
         self.outbox.put_nowait((*message, self, delivered))
-        return await delivered
+        return await asyncio.shield(delivered)
+
+    def _ending_settled(self, delivered: asyncio.Future) -> None:
+        self.ending = None
+        if not delivered.cancelled() and delivered.result():
+            self.ended = True
+            self.held_end = None
+        elif self.held_end is not None:
+            frame, self.held_end = self.held_end, None
+            self.notify(frame)
+
+    def notify(self, frame: dict) -> None:
+        if self.queue is None or self.owner != self.queue.owner or self.protocol < 2:
+            return
+        if frame["type"] in TERMINAL_TYPES:
+            if self.ended:
+                return
+            if self.ending is not None:
+                self.held_end = self.held_end or frame
+                return
+            self.ended = True
+        self.outbox.put_nowait((None, frame))
+
+    def end(self) -> None:
+        self.notify({
+            "type": "turn.cancelled",
+            "conversation_id": self.conversation_id,
+            "turn_id": self.id,
+            "generation": self.revision,
+            "reason": self.reason,
+        })
 
 
 class ChatTurnQueue:
-    def __init__(self, view: SessionState):
+    def __init__(self, view: ChatSession):
         self.view = view
-        self.owner: str | None = None
         self.lanes: dict[Box, list[ChatTurn]] = {}
         self.runners: dict[Box, asyncio.Task] = {}
+
+    @property
+    def owner(self) -> str | None:
+        return self.view.current.owner
 
     def turns(self, worldline: str | None = None):
         return [
@@ -119,9 +190,6 @@ class ChatTurnQueue:
     def has_work(self) -> bool:
         return any(turn.task is None or not turn.task.done() for turn in self.turns())
 
-    def busy(self, worldline: str, conversation_id: str) -> bool:
-        return any(turn.conversation_id == conversation_id for turn in self.turns(worldline))
-
     def emit(self, turn: ChatTurn, frame: dict) -> None:
         if turn.owner == self.owner and turn.protocol >= 2:
             turn.outbox.put_nowait(
@@ -136,7 +204,7 @@ class ChatTurnQueue:
             )
 
     def publish(self, turn: ChatTurn) -> None:
-        if not (turn.queued or turn.hidden or turn.reported):
+        if not (turn.queued or turn.reported or (turn.hidden and not turn.ended)):
             return
         matching = [
             other
@@ -154,21 +222,36 @@ class ChatTurnQueue:
             },
         )
 
-    async def enqueue(self, owner: str, content: str, outbox: asyncio.Queue) -> None:
+    async def enqueue(
+        self,
+        owner: str,
+        content: str,
+        outbox: asyncio.Queue,
+        *,
+        worldline: str,
+        conversation_id: str,
+        reasoning_effort: str | None,
+        still_valid=None,
+    ) -> ChatTurn | None:
         view = self.view
-        worldline, conversation_id = view.worldline, view.conversation_id
-        protocol, reasoning_effort = view.protocol_version, view.reasoning_effort
+        protocol = view.protocol_version
         try:
-            record = await conversation_service.require_owned(
-                conversation_id, view.session_id, worldline
-            )
+            record = await conversation_service.require_owned(conversation_id, view.session_id, worldline)
         except ConversationNotFound:
-            outbox.put_nowait((view.current_epoch, CONVERSATION_NOT_FOUND))
-            return
+            outbox.put_nowait((None, SEND_NOT_FOUND if protocol >= 2 else CONVERSATION_NOT_FOUND))
+            return None
         except Exception as exc:
             logger.warning("[Turn] could not enqueue turn (%s)", type(exc).__name__)
-            outbox.put_nowait((view.current_epoch, SERVER_ERROR))
-            return
+            outbox.put_nowait((None, SEND_FAILED if protocol >= 2 else SERVER_ERROR))
+            return None
+        rejection = still_valid() if still_valid is not None else None
+        if rejection is None and registry.sealed(worldline, view.session_id, conversation_id):
+            rejection = SEND_ERASURE_PENDING
+        if rejection is None and registry.busy(worldline, view.session_id, conversation_id, kind="voice"):
+            rejection = SEND_BUSY
+        if rejection is not None:
+            outbox.put_nowait((None, rejection))
+            return None
         box = Box(worldline, normalize_identity_mode(record["identity_mode"]))
         lane = self.lanes.setdefault(box, [])
         turn = ChatTurn(
@@ -181,43 +264,48 @@ class ChatTurnQueue:
             outbox,
             protocol,
             queued=any(other.task is None or not other.task.done() for other in lane),
+            revision=max(view.generation, 1),
             reasoning_effort=reasoning_effort,
+            queue=self,
         )
+        turn.entry = registry.register(worldline, view.session_id, conversation_id, "chat", owner)
+        turn.entry.on_seal = lambda: self.drop(turn)
         lane.append(turn)
+        self.emit(turn, {"type": "turn.accepted", "task_id": turn.id, "queued": turn.queued})
         if turn.queued:
-            self.emit(turn, {"type": "turn.accepted", "task_id": turn.id, "queued": True})
             self.publish(turn)
         if box not in self.runners:
             self.runners[box] = asyncio.create_task(self.run(box))
+        return turn
 
     def remove(self, turn: ChatTurn) -> None:
         lane = self.lanes.get(turn.box, [])
         if turn in lane:
             lane.remove(turn)
+            if turn.task is None:
+                if turn.entry is not None:
+                    turn.entry.release()
+                turn.end()
             self.publish(turn)
+
+    def drop(self, turn: ChatTurn) -> None:
+        if turn.task is None:
+            turn.cancelled = True
+            turn.reason = "erased"
+            self.remove(turn)
 
     async def withdraw(self, owner: str, task_id: str) -> None:
         for turn in self.turns():
             if turn.owner == owner and turn.id == task_id and turn.task is None:
                 # Mark intent before waiting for the admission lock held during preparation.
                 turn.cancelled = True
+                turn.reason = "withdrawn"
                 async with conversation_admission(
                     turn.worldline, self.view.session_id, turn.conversation_id
                 ):
                     if turn.task is None:
                         self.remove(turn)
                 return
-
-    async def erase(self, worldline: str, conversation_id: str) -> None:
-        """Called with the target conversation's admission held."""
-        for turn in self.turns(worldline):
-            if turn.conversation_id == conversation_id:
-                self.remove(turn)
-                if turn.state is not None:
-                    turn.state.erasure_pending = True
-                    if turn.cancelled and not turn.task.done():
-                        turn.task.cancel()
-                    await self.cancel(turn)
 
     async def cancel(self, turn: ChatTurn) -> None:
         if not turn.cancelled:
@@ -229,12 +317,11 @@ class ChatTurnQueue:
 
     async def disconnect(self, owner: str) -> bool:
         owned = [turn for turn in self.turns() if turn.owner == owner]
-        if self.owner == owner:
-            self.owner = None
         if not owned:
             return False
         for turn in owned:
-            turn.hidden = True
+            if turn.task is None:
+                turn.cancelled = True
         # Cancel active turns across worldlines before waiting on their writes.
         await asyncio.gather(*(self.cancel(turn) for turn in owned if turn.task is not None))
         for turn in owned:
@@ -244,51 +331,51 @@ class ChatTurnQueue:
                 self.remove(turn)
         return True
 
-    async def hide_active(self) -> None:
-        turn = self.active()
-        if turn is None or turn.hidden:
-            return
+    async def hide_lost(self, generation: int) -> None:
         from app.services.turn_pipeline.tts_delivery import stop_turn_voice
 
-        turn.hidden = True
-        self.publish(turn)
-        if turn.state is not None:
-            await stop_turn_voice(turn.state)
+        for turn in self.turns():
+            if (turn.visible_generation == generation and turn.hidden and turn.task is not None
+                    and not turn.ended):
+                self.publish(turn)
+                if turn.state is not None:
+                    await stop_turn_voice(turn.state)
 
     async def snapshot(self, turn: ChatTurn, record: dict) -> SessionState:
+        from app.services.turn_pipeline.session_state import render_system_prompt, turn_state
+
         view = self.view
-        state = copy.copy(view)
+        state = turn_state(view, view.session_id)
         state.turn = turn
-        state.erasure_pending = False
-        state.is_busy = False
-        state.active_task = None
-        state.active_task_connection_id = None
         state.active_turn_id = turn.id
-        state.active_streams = set()
-        state.active_segment_pipeline = None
-        state.lock = asyncio.Lock()
         state.worldline = turn.worldline
         state.conversation_id = turn.conversation_id
         state.conversation_mode = "history"
-        state.history = view.history if not turn.hidden else []
         state.identity_mode = turn.identity_mode
-        if turn.hidden:
-            state.provider_id = record.get("provider_id") or state.provider_id
-            state.model = record.get("model_id") or state.model
-            state.reasoning_effort = turn.reasoning_effort
-            state.compression_failures = 0
-            state.compression_skip_turns = 0
-            state.compressing = False
-        state.api_key = credentials.credential_store.get(state.provider_id) or ""
-        epoch = await models.get_conversation_content_epoch(
-            state.session_id,
-            turn.worldline,
-            turn.conversation_id,
+        state.slot_entry = turn.entry
+        state.provider_id = record.get("provider_id") or state.provider_id
+        state.model = record.get("model_id") or state.model
+        state.reasoning_effort = turn.reasoning_effort
+        state.api_key = credential_store.get(state.provider_id) or ""
+        state.system_prompt = render_system_prompt(
+            view.base_system_prompt, turn.worldline, view.client_type, turn.identity_mode,
         )
-        if turn.queued or turn.hidden or state.content_epoch != epoch:
-            await state.reload_history()
-        state.content_epoch = epoch
+        state.current_epoch = state.revision = turn.revision
+        await load_turn_state(state, turn.worldline, turn.conversation_id)
+        turn.erasure_mark = registry.erasures(turn.worldline, state.session_id, turn.conversation_id)
         return state
+
+    def decide_visibility(self, turn: ChatTurn, state: SessionState) -> None:
+        current = self.view.current
+        in_front = (
+            current.owner == turn.owner
+            and (current.worldline, current.mode, current.conversation_id)
+            == (turn.worldline, "history", turn.conversation_id)
+            and not registry.sealed(turn.worldline, self.view.session_id, turn.conversation_id)
+        )
+        turn.visible_generation = current.generation if in_front else None
+        if in_front:
+            state.current_epoch = state.revision = current.generation
 
     async def run(self, box: Box) -> None:
         from app.services.turn_pipeline.history_compression import schedule_history_compression
@@ -304,7 +391,7 @@ class ChatTurnQueue:
                 async with lock:
                     if turn not in lane:
                         continue
-                    if turn.cancelled or turn.owner != self.owner:
+                    if turn.task is not None or turn.cancelled or turn.owner != self.owner:
                         self.remove(turn)
                         continue
                     try:
@@ -315,38 +402,26 @@ class ChatTurnQueue:
                         )
                         if normalize_identity_mode(record["identity_mode"]) != turn.identity_mode:
                             raise ConversationNotFound(turn.conversation_id)
-                        turn.hidden = (view.worldline, view.conversation_id) != (
-                            worldline,
-                            turn.conversation_id,
-                        )
                         state = await self.snapshot(turn, record)
-                    except ConversationNotFound:
-                        if (
-                            turn.owner == self.owner
-                            and not turn.queued
-                            and (view.worldline, view.conversation_id)
-                            == (worldline, turn.conversation_id)
-                        ):
-                            await turn.put((view.current_epoch, CONVERSATION_NOT_FOUND))
-                        self.remove(turn)
-                        continue
                     except Exception as exc:
-                        logger.warning(
-                            "[Turn] could not prepare queued turn (%s)", type(exc).__name__
-                        )
-                        if turn.owner == self.owner and not turn.hidden:
-                            await turn.put(
-                                (view.current_epoch, {"type": "error", "message": "Server error"})
+                        if not isinstance(exc, ConversationNotFound):
+                            logger.warning(
+                                "[Turn] could not prepare queued turn (%s)", type(exc).__name__
                             )
+                        current = view.current
+                        if turn.owner == current.owner and turn.protocol >= 2 and (
+                            current.worldline, current.conversation_id
+                        ) == (worldline, turn.conversation_id):
+                            failure = TURN_NOT_FOUND if isinstance(exc, ConversationNotFound) else TURN_FAILED
+                            turn.outbox.put_nowait((None, failure))
+                        if not turn.cancelled:
+                            turn.reason = "failed"
                         self.remove(turn)
                         continue
                     if turn.cancelled or turn.owner != self.owner or turn not in lane:
                         self.remove(turn)
                         continue
-                    turn.hidden |= view.current_epoch != state.current_epoch or (
-                        view.worldline,
-                        view.conversation_id,
-                    ) != (worldline, turn.conversation_id)
+                    self.decide_visibility(turn, state)
                     turn.state = state
                     state.voice_stopped_turn_id = turn.id if turn.voice_stopped else None
                     turn.task = state.active_task = asyncio.create_task(
@@ -355,30 +430,23 @@ class ChatTurnQueue:
                             turn.content,
                             turn,
                             state.current_epoch,
-                            state.history_epoch,
                         )
                     )
+                    turn.entry.attach(turn.task)
                     self.publish(turn)
                 await asyncio.gather(turn.task, return_exceptions=True)
+                turn.end()
                 async with lock:
-                    if (
-                        not state.erasure_pending
-                        and turn.owner == self.owner
-                        and (turn.hidden or view.history_epoch == state.history_epoch)
-                        and (view.worldline, view.conversation_id)
-                        == (worldline, turn.conversation_id)
-                    ):
-                        view.history = state.history
-                        if view.content_epoch <= state.content_epoch:
-                            view.memory_summary = state.memory_summary
-                            view.content_epoch = state.content_epoch
-                        view.last_assistant_emotion = state.last_assistant_emotion
-                        view.consecutive_no_emo_tags = state.consecutive_no_emo_tags
-                        if turn.provider is not None:
-                            await schedule_history_compression(
-                                view, turn.provider, turn_state=state
-                            )
-                    self.remove(turn)
+                    try:
+                        slot = registry.slot(worldline, view.session_id, turn.conversation_id)
+                        if not state.erasure_pending:
+                            keep_turn_emotion(slot, state)
+                        if not state.erasure_pending and turn.provider is not None:
+                            await schedule_history_compression(slot, turn.provider, state)
+                    except Exception as exc:
+                        logger.warning("[Turn] could not schedule compression (%s)", type(exc).__name__)
+                    finally:
+                        self.remove(turn)
         finally:
             self.runners.pop(box, None)
             if not lane:

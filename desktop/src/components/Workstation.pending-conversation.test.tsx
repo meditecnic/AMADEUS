@@ -1266,3 +1266,38 @@ it('dispatch337 rework 1: leaves unsaved Flash auth tier null so backend uses hi
   expect(effortFrames.length).toBeGreaterThan(0);
   expect(effortFrames.at(-1)?.reasoning_effort).toBeNull();
 });
+
+it.each([
+  { status: 409, code: 'conversation_erasure_pending', notice: '正在删除，稍后完成。' },
+  { status: 404, code: 'conversation_not_found', notice: null },
+])('599 item 11: DELETE answered $status ($code) treats the open conversation as deleted', async ({ status, code, notice }) => {
+  await startOld(false);
+  const baseFetch = globalThis.fetch;
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== 'DELETE') return baseFetch(input, init);
+    rows = rows.filter(row => row.id !== 'old');
+    return Promise.resolve(json({ detail: { code } }, status));
+  }));
+  await deleteHistoryConversation(oldRow.title);
+  expect(screen.queryByText('删除失败，会话仍然保留。请稍后重试。')).toBeNull();
+  expect(active()).toBeUndefined();
+  expect(document.querySelector('[data-conversation-id="old"]')).toBeNull();
+  expect(screen.queryByText('旧对话内容')).toBeNull();
+  if (notice) expect(screen.getByText(notice)).toBeInTheDocument();
+  const draft = latest();
+  await act(async () => draft.open());
+  expect(draft.sent.find(f => f.type === 'auth')).toMatchObject({ conversation_mode: 'draft' });
+});
+
+it('599 item 11: DELETE answered 409 conversation_busy keeps the conversation and says so', async () => {
+  await startOld(false);
+  const baseFetch = globalThis.fetch;
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => (
+    init?.method === 'DELETE' ? Promise.resolve(json({ detail: { code: 'conversation_busy' } }, 409)) : baseFetch(input, init)
+  )));
+  await deleteHistoryConversation(oldRow.title);
+  expect(screen.getByText('删除失败，会话仍然保留。请稍后重试。')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  expect(active()).toBe('old');
+  expect(screen.getByText('旧对话内容')).toBeInTheDocument();
+});

@@ -10,7 +10,7 @@ from app.services.provider_runtime import deepseek_service
 from app.services.search import search_service
 from app.db import init_db, reset_initialization_cache
 from app.routers import chat_ws
-from app.routers.chat_ws import SessionState
+from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.language_gate import build_tool_result_context
 from app.services.turn_pipeline.routing import execute_tool_call
 from app.services.turn_pipeline import processor
@@ -414,7 +414,6 @@ async def test_processor_loop_triggers_web_search_for_weather(tmp_path, monkeypa
 
     send_queue = asyncio.Queue()
     epoch = 1
-    start_history_epoch = session.history_epoch
     search = AsyncMock(return_value="地点: 北京\n当前实况: 晴, 24°C")
 
     async def fake_clean_stream(**kwargs):
@@ -442,7 +441,7 @@ async def test_processor_loop_triggers_web_search_for_weather(tmp_path, monkeypa
          patch.object(processor, "execute_tool_call", search), \
          patch.object(send_queue, "put", side_effect=capturing_put), \
          patch.object(type(deepseek_service), "translate_to_zh", new_callable=AsyncMock, return_value="北京晴，24度。"):
-        await processor_loop(session, "今天北京天气怎么样", send_queue, epoch, start_history_epoch)
+        await processor_loop(session, "今天北京天气怎么样", send_queue, epoch)
 
     # Verify execute_tool_call was invoked for web_search
     stream.assert_awaited_once()
@@ -483,7 +482,7 @@ async def test_a_weather_line_still_gets_an_answer_when_search_is_turned_off(tmp
 
     with patch.object(processor, "get_clean_text_stream", reply), \
          patch.object(type(deepseek_service), "translate_to_zh", new_callable=AsyncMock, return_value="下雨就在家看论文吧。"):
-        await processor_loop(session, "今天下雨了，我没出门", send_queue, 1, session.history_epoch)
+        await processor_loop(session, "今天下雨了，我没出门", send_queue, 1)
 
     payloads = []
     while not send_queue.empty():
@@ -523,7 +522,6 @@ async def test_processor_does_not_generate_answer_without_search_evidence(tmp_pa
             "请你web search一下今年的世界杯冠军是哪个国家队",
             send_queue,
             1,
-            session.history_epoch,
         )
 
     model_stream.assert_not_awaited()
@@ -599,7 +597,7 @@ async def test_native_stream_resumes_without_search_when_router_declines_or_fail
     search = AsyncMock(side_effect=AssertionError("no search expected"))
     patch_pipeline(monkeypatch, "execute_tool_call", search)
     await asyncio.wait_for(
-        processor_loop(session, user, queue, session.current_epoch, session.history_epoch),
+        processor_loop(session, user, queue, session.current_epoch),
         timeout=3.0,
     )
 

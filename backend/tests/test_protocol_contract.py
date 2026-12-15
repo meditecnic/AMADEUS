@@ -610,19 +610,20 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
         # Stage 2 chat.send fields: a line scoped to another conversation, or carrying
         # attachments / a voice preview before those open, is refused without a turn.
         for extra, code in (
-            ({"conversation_id": "another-conversation"}, "conversation_mismatch"),
-            ({"conversation_id": conv_id, "attachment_ids": ["a1"]}, "not_open"),
-            ({"voice_preview_id": "p1"}, "not_open"),
+            ({"conversation_id": "another-conversation"}, "send_conversation_not_found"),
+            ({"conversation_id": conv_id, "attachment_ids": ["a1"]}, "send_not_open"),
+            ({"voice_preview_id": "p1"}, "send_not_open"),
         ):
             _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "看看这个", **extra})
             refused = _ws_recv(ws, "/ws/chat")
             assert refused["type"] == "error"
             assert refused["code"] == code
+            assert refused["code"] in load_contract()["definitions"]["chat_send_rejection_code"]["enum"]
             assert refused["recoverable"] is True
 
         # A picture with no words is a valid send; it is refused only because attachments are not open yet.
         _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "", "attachment_ids": ["a1"]})
-        assert _ws_recv(ws, "/ws/chat")["code"] == "not_open"
+        assert _ws_recv(ws, "/ws/chat")["code"] == "send_not_open"
         with pytest.raises(ContractViolationError):
             _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": ""})
         with pytest.raises(ContractViolationError):
@@ -692,7 +693,8 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
     finally:
         stub_ds_q.release.set()
 
-    # --- 3C. Live turn.heartbeat + active turn.cancel -> turn.cancelled + turn.history_saved ---
+    # --- 3C. Live turn.heartbeat; a withdrawn queued task ends with turn.cancelled and a cancelled
+    # started task ends once, with turn.history_saved after its interruption notice is stored ---
     class _FastHeartbeatPipeline(SegmentPipeline):
         def __init__(self, *args, **kwargs):
             kwargs["heartbeat_interval"] = 0.08
@@ -712,18 +714,21 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
             assert stub_ds_hb.started.wait(timeout=5.0)
             hb_frames = _recv_until(ws, "/ws/chat", {"turn.heartbeat"})
             assert any(f["type"] == "turn.heartbeat" for f in hb_frames)
+            running = next(f["task_id"] for f in hb_frames if f["type"] == "turn.accepted")
 
-            # Cancel while turn is still gated in-flight -> deterministic turn.cancelled + turn.history_saved.
-            _ws_send(ws, "/ws/chat", {"type": "turn.cancel"})
-            cancel_seen: set[str] = set()
-            for _ in range(80):
-                frame = _ws_recv(ws, "/ws/chat")
-                cancel_seen.add(frame["type"])
-                if {"turn.cancelled", "turn.history_saved"}.issubset(cancel_seen):
-                    break
-            assert {"turn.cancelled", "turn.history_saved"}.issubset(cancel_seen), (
-                f"Expected turn.cancelled and turn.history_saved, saw {sorted(cancel_seen)}"
+            _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "排队后撤回"})
+            queued = next(
+                f for f in _recv_until(ws, "/ws/chat", {"turn.accepted"}) if f["type"] == "turn.accepted"
             )
+            assert queued["queued"] is True
+            _ws_send(ws, "/ws/chat", {"type": "turn.withdraw", "task_id": queued["task_id"]})
+            withdrawn = _recv_until(ws, "/ws/chat", {"turn.cancelled"})
+            assert withdrawn[-1]["turn_id"] == queued["task_id"]
+
+            _ws_send(ws, "/ws/chat", {"type": "turn.cancel"})
+            ended = _recv_until(ws, "/ws/chat", {"turn.history_saved"})
+            assert ended[-1]["turn_id"] == running
+            assert not [f for f in ended if f["type"] == "turn.cancelled"]
     finally:
         stub_ds_hb.release.set()
 
@@ -894,10 +899,10 @@ def test_ws_voice_all_contract_server_frames_emitted_and_validated(contract_clie
 
     transcript_state = {"text": "红莉栖你好"}
 
-    async def stub_transcribe(pcm: bytes, sample_rate: int, channels: int):
+    async def stub_transcribe(_self, pcm: bytes, sample_rate: int, channels: int):
         return (transcript_state["text"], "happy", 0.92)
 
-    monkeypatch.setattr(voice_ws.speech_service, "transcribe_pcm", stub_transcribe)
+    monkeypatch.setattr(type(voice_ws.speech_service), "transcribe_pcm", stub_transcribe)
 
     def _drain_voice_until(ws, stop_condition, *, limit: int = 80) -> tuple[list[dict[str, Any]], bool]:
         frames: list[dict[str, Any]] = []
@@ -1078,16 +1083,17 @@ def test_ws_voice_all_contract_server_frames_emitted_and_validated(contract_clie
             assert any(f["type"] == "segment.audio_error" for f in s2_frames)
             assert any(f["type"] == "turn.translation_repaired" for f in s2_frames)
 
-            # Shared utterance 3: gated stream cancelled via shared /ws/chat -> turn.cancelled + turn.history_saved on /ws/voice.
+            # Shared utterance 3: a gated stream reaches the turn deadline -> turn.cancelled +
+            # turn.history_saved on /ws/voice. Chat's turn.cancel only reaches chat turns.
             stub_shared_cancel = _StubDeepSeek(gate_first_turn=True)
             patch_pipeline(monkeypatch, "deepseek_service", stub_shared_cancel)
             patch_pipeline(monkeypatch, "tts_manager", _StubTTSManager())
+            patch_pipeline(monkeypatch, "TURN_TIMEOUT_SECONDS", 0.5)
             try:
                 _ws_send(voice_socket, "/ws/voice", {"type": "voice.start", "sample_rate": 16000, "channels": 1})
                 voice_socket.send_bytes(b"\x01\x00" * 16000)
                 _ws_send(voice_socket, "/ws/voice", {"type": "voice.commit"})
                 assert stub_shared_cancel.started.wait(timeout=5.0)
-                _ws_send(chat_socket, "/ws/chat", {"type": "turn.cancel"})
                 cancel_seen: set[str] = set()
                 for _ in range(40):
                     raw = voice_socket.receive()

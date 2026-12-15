@@ -21,11 +21,14 @@ from app import models
 from app.db import init_db, reset_initialization_cache
 from app import config
 from app.routers import chat_ws
+from app.services.conversation_slots import registry
 from app.services.turn_pipeline import history_compression
-from app.routers.chat_ws import SessionState, sessions, websocket_chat_endpoint
+from app.routers.chat_ws import sessions, websocket_chat_endpoint
+from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.processor import processor_loop
 from app.services.deepseek import build_stream_messages
 from app.services.provider_runtime import deepseek_service
+from foreground_gates import create_selected
 
 SG = "steins_gate"
 REPLY_JA = "そうですね、それは良いですね。"
@@ -92,14 +95,13 @@ def _suppress_auto_title(monkeypatch) -> None:
 
 
 async def _new_session() -> SessionState:
-    from app.services.conversations import conversation_service
 
     session = SessionState(f"bg-turn-{uuid4()}")
     session.worldline = SG
     session.identity_mode = "self"
     session.enable_tts = False
     session.api_key = "test-provider-credential"
-    selected = await conversation_service.create_and_select(
+    selected = await create_selected(
         session.session_id,
         SG,
         provider_id="deepseek",
@@ -114,7 +116,7 @@ async def _run_turn(session: SessionState, user_msg: str) -> list[dict]:
     session.append_message({"role": "user", "content": user_msg, "id": None})
     send_queue: asyncio.Queue = asyncio.Queue()
     await processor_loop(
-        session, user_msg, send_queue, session.current_epoch, session.history_epoch
+        session, user_msg, send_queue, session.current_epoch
     )
     events = []
     while not send_queue.empty():
@@ -145,7 +147,7 @@ async def test_memory_enqueue_and_compression_tasks_are_held_and_failures_logged
         running["enqueue"] = asyncio.current_task()
         await release.wait()
 
-    async def fake_compress(session_id, current_history, *args, **kwargs):
+    async def fake_compress(slot, cache, *args, **kwargs):
         running["compress"] = asyncio.current_task()
         await release.wait()
         raise RuntimeError("compression detail that must not be logged")
@@ -157,12 +159,14 @@ async def test_memory_enqueue_and_compression_tasks_are_held_and_failures_logged
     events = await _run_turn(session, "このすば")
     assert any(e.get("type") == "status" and e.get("state") == "done" for e in events)
     assert not [e for e in events if e.get("type") == "error"], events
+    slot = registry.slot(SG, session.session_id, session.conversation_id)
+    await history_compression.schedule_history_compression(slot, session.turn_provider, session)
 
     await _until(lambda: {"enqueue", "compress"} <= running.keys())
     gc.collect()
     assert running["enqueue"] in session.background_tasks
     assert running["compress"] in session.background_tasks
-    assert session.compressing is True
+    assert slot.cache.compressing is True
 
     with caplog.at_level(logging.ERROR, logger=CHAT_LOGGER):
         release.set()
@@ -180,7 +184,7 @@ async def test_memory_enqueue_and_compression_tasks_are_held_and_failures_logged
 async def test_aborted_turn_notice_is_held_when_the_shield_is_interrupted(
     isolated_store, monkeypatch
 ):
-    """The cancelled-turn notice survives a second cancel and still persists."""
+    """A second cancel neither drops the cancelled turn's notice nor ends the turn before it is stored."""
     _suppress_auto_title(monkeypatch)
     stream_started = asyncio.Event()
 
@@ -208,16 +212,16 @@ async def test_aborted_turn_notice_is_held_when_the_shield_is_interrupted(
     session.append_message({"role": "user", "content": user_msg, "id": None})
     processor = asyncio.create_task(
         processor_loop(
-            session, user_msg, asyncio.Queue(), session.current_epoch, session.history_epoch
+            session, user_msg, asyncio.Queue(), session.current_epoch
         )
     )
     await asyncio.wait_for(stream_started.wait(), 2)
 
     processor.cancel()  # turn cancelled after the user row was saved
     await _until(lambda: "notice" in running)
-    processor.cancel()  # interrupts the shield; the notice must keep running
-    with pytest.raises(asyncio.CancelledError):
-        await processor
+    processor.cancel()
+    await asyncio.sleep(0.05)
+    assert not processor.done()
 
     notice = running["notice"]
     try:
@@ -231,6 +235,8 @@ async def test_aborted_turn_notice_is_held_when_the_shield_is_interrupted(
     finally:
         release.set()
         await asyncio.wait_for(notice, 2)
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(processor, 2)
     await asyncio.sleep(0)
     assert notice not in session.background_tasks, "finished tasks are released"
 

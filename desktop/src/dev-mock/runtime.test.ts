@@ -138,6 +138,37 @@ describe('dev mock REST contracts', () => {
 });
 
 describe('dev mock protocol v2', () => {
+  it('keeps a conversation whose erasure never finished sealed, like the backend', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const stuck = `${scope}&scenario=erasure-stuck`;
+    const a = (mock.rest(url(`/api/conversations${stuck}`), 'POST', {}).body as { id: string }).id;
+    const frames: Array<Record<string, unknown>> = [];
+    const chat = mock.connect(url('/ws/chat?session_id=test-session&scenario=erasure-stuck'), frame => frames.push(frame));
+    chat.receive({ type: 'auth', worldline: 'steins_gate', conversation_mode: 'history', conversation_id: a });
+    vi.advanceTimersByTime(0);
+    chat.receive({ type: 'chat.send', content: '消える前に', conversation_id: a });
+    const task = frames.find(frame => frame.type === 'turn.accepted')?.task_id;
+    const code = (reply: { body: unknown }) => (reply.body as { detail: { code: string } }).detail.code;
+    const removed = mock.rest(url(`/api/conversations/${a}${stuck}`), 'DELETE');
+    expect([removed.status, code(removed)]).toEqual([409, 'conversation_erasure_pending']);
+    expect(frames.filter(frame => frame.type === 'turn.cancelled')).toEqual([expect.objectContaining({ turn_id: task, reason: 'stopped' })]);
+    chat.receive({ type: 'chat.send', content: 'まだ書く', conversation_id: a });
+    expect(frames.at(-1)).toMatchObject({ type: 'error', code: 'send_erasure_pending' });
+    for (const [path, method] of [[`/api/conversations/${a}`, 'DELETE'], [`/api/conversations/${a}/forget`, 'POST'], [`/api/conversations/${a}/truncate`, 'POST']]) {
+      const again = mock.rest(url(`${path}${stuck}`), method, { from_message_id: 1, expected_last_message_id: 1 });
+      expect([again.status, code(again)]).toEqual([409, 'conversation_erasure_pending']);
+    }
+    chat.receive({ type: 'conversation.switch', request_id: 'back', conversation_id: a });
+    expect(frames.at(-1)).toMatchObject({ type: 'conversation.switch_error', request_id: 'back', code: 'conversation_not_found' });
+    const b = (mock.rest(url(`/api/conversations${stuck}`), 'POST', {}).body as { id: string }).id;
+    expect(code(mock.rest(url(`/api/conversations/${b}/forget${stuck}`), 'POST', {}))).toBe('conversation_erasure_pending');
+    const listed = (mock.rest(url(`/api/conversations${stuck}`), 'GET').body as Array<{ id: string }>).map(row => row.id);
+    expect(listed).toContain(b);
+    expect(listed).not.toContain(a);
+    chat.close();
+  });
+
   it('delays ready and releases the lifecycle timer when closed before readiness', () => {
     vi.useFakeTimers();
     const mock = createMockRuntime();
@@ -209,7 +240,7 @@ describe('dev mock protocol v2', () => {
     send.mockClear();
     socket.receive({ type: 'chat.send', content: 'sent after a switch', conversation_id: 'mock-conv-elsewhere' });
     vi.runAllTimers();
-    expect(frames()).toEqual([expect.objectContaining({ type: 'error', code: 'conversation_mismatch', recoverable: true })]);
+    expect(frames()).toEqual([expect.objectContaining({ type: 'error', code: 'send_conversation_mismatch', recoverable: true })]);
 
     send.mockClear();
     socket.receive({ type: 'chat.send', content: 'same conversation', conversation_id: current });
@@ -228,7 +259,7 @@ describe('dev mock protocol v2', () => {
     socket.receive({ type: 'chat.send', content: '', attachment_ids: ['att-1'] });
     vi.runAllTimers();
     expect(send.mock.calls.map(([frame]) => frame)).toEqual([
-      expect.objectContaining({ type: 'error', code: 'not_open', recoverable: true }),
+      expect.objectContaining({ type: 'error', code: 'send_not_open', recoverable: true }),
     ]);
     socket.close();
   });
@@ -241,18 +272,19 @@ describe('dev mock protocol v2', () => {
     socket.receive({ type: 'auth', worldline: 'steins_gate', conversation_mode: 'draft' });
     expect(frames[0]).toMatchObject({ type: 'session.ready', conversation_mode: 'draft', conversation_id: null });
     socket.receive({ type: 'chat.send', content: 'こんにちは' });
-    expect(frames.map(frame => frame.type)).toEqual(['session.ready', 'turn.started']);
+    expect(frames.map(frame => frame.type)).toEqual(['session.ready', 'turn.accepted', 'turn.started']);
+    expect(frames[1]).toMatchObject({ queued: false, conversation_id: frames[2].conversation_id, task_id: frames[2].turn_id });
     const firstDelay = scenarios.streaming.dialogue.sentences[0].delayMs;
     vi.advanceTimersByTime(firstDelay - 1);
-    expect(frames).toHaveLength(2);
+    expect(frames).toHaveLength(3);
     vi.advanceTimersByTime(1);
-    expect(frames[2]).toMatchObject({ type: 'segment.ready', segment_id: 0, ja: expect.any(String), zh: expect.any(String) });
+    expect(frames[3]).toMatchObject({ type: 'segment.ready', segment_id: 0, ja: expect.any(String), zh: expect.any(String) });
     vi.runAllTimers();
     expect(frames.map(frame => frame.type)).toEqual([
-      'session.ready', 'turn.started', ...scenarios.streaming.dialogue.sentences.map(() => 'segment.ready'), 'turn.completed',
+      'session.ready', 'turn.accepted', 'turn.started', ...scenarios.streaming.dialogue.sentences.map(() => 'segment.ready'), 'turn.completed',
     ]);
-    const turn = frames[1];
-    expect(frames.slice(2).every(frame => frame.turn_id === turn.turn_id && frame.generation === turn.generation)).toBe(true);
+    const turn = frames[2];
+    expect(frames.slice(3).every(frame => frame.turn_id === turn.turn_id && frame.generation === turn.generation)).toBe(true);
     const history = mock.rest(url(`/api/conversations/${turn.conversation_id}/messages${scope}`), 'GET').body;
     expect(history).toEqual([
       expect.objectContaining({ id: expect.any(Number), role: 'user', content: 'こんにちは' }),
@@ -280,7 +312,7 @@ describe('dev mock protocol v2', () => {
       const socket = mock.connect(url('/ws/chat?session_id=marks'), frame => frames.push(frame));
       socket.receive({ type: 'auth', worldline: 'steins_gate', conversation_mode: 'draft' });
       socket.receive({ type: 'chat.send', content: '记住我最近在写分享，其实我改喝拿铁了' });
-      const turn = frames[1];
+      const turn = frames[2];
       const sentences = scenarios.streaming.dialogue.sentences;
       const done = sentences.reduce((sum, sentence) => sum + sentence.delayMs, 0) + scenarios.streaming.dialogue.completionDelayMs;
       vi.advanceTimersByTime(done);
@@ -374,7 +406,8 @@ describe('dev mock protocol v2', () => {
     const length = frames.length;
     vi.runAllTimers();
     expect(frames).toHaveLength(length);
-    expect(frames.slice(-2).map((frame) => frame.type)).toEqual(['turn.cancelled', 'turn.history_saved']);
+    expect(frames.filter((frame) => ['turn.completed', 'turn.history_saved', 'turn.cancelled'].includes(String(frame.type)))
+      .map((frame) => frame.type)).toEqual(['turn.history_saved']);
     const countBeforePing = frames.length;
     slow.receive({ type: 'ping' });
     expect(frames).toHaveLength(countBeforePing);
@@ -747,6 +780,32 @@ describe('dev mock protocol v2', () => {
       model: 'qwen3:8b',
       reasoning_effort: null,
     });
+    socket.close();
+  });
+});
+
+describe('599 send settlement and task endings in the mock', () => {
+  it('settles every chat.send once and ends every accepted task once', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const frames: Record<string, unknown>[] = [];
+    const socket = mock.connect(url('/ws/chat'), (frame) => frames.push(frame as Record<string, unknown>));
+    socket.receive({ type: 'chat.send', content: '認証前' });
+    socket.receive({ type: 'auth', worldline: 'steins_gate' });
+    socket.receive({ type: 'chat.send', content: '   ' });
+    socket.receive({ type: 'chat.send', content: '一つ目' });
+    socket.receive({ type: 'chat.send', content: '二つ目' });
+    const queued = frames.filter((frame) => frame.type === 'turn.accepted').at(-1)!;
+    expect(queued.queued).toBe(true);
+    socket.receive({ type: 'turn.withdraw', task_id: queued.task_id });
+    vi.runAllTimers();
+    const settled = frames.filter((frame) => frame.type === 'turn.accepted'
+      || (frame.type === 'error' && String(frame.code).startsWith('send_')));
+    expect(settled.map((frame) => frame.code ?? frame.type)).toEqual(['send_not_ready', 'send_invalid', 'turn.accepted', 'turn.accepted']);
+    const endings = (id: unknown) => frames.filter((frame) => frame.turn_id === id
+      && ['turn.completed', 'turn.history_saved', 'turn.cancelled'].includes(String(frame.type))).map((frame) => frame.type);
+    expect(endings(settled[2].task_id)).toEqual(['turn.completed']);
+    expect(endings(queued.task_id)).toEqual(['turn.cancelled']);
     socket.close();
   });
 });

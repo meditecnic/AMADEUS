@@ -62,8 +62,10 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
     const socket = FakeWebSocket.instances[0];
 
     act(() => socket.onopen?.());
+    act(() => socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'c', worldline: 'steins_gate' }));
     act(() => result.current.sendChat('hello'));
     act(() => {
+      socket.emit({ type: 'turn.accepted', task_id: 't', queued: false, conversation_id: 'c', worldline: 'steins_gate' });
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't', generation: 1 });
     });
 
@@ -90,8 +92,10 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
     const socket = FakeWebSocket.instances[0];
 
     act(() => socket.onopen?.());
+    act(() => socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'c', worldline: 'steins_gate' }));
     act(() => result.current.sendChat('first'));
     act(() => {
+      socket.emit({ type: 'turn.accepted', task_id: 'earlier', queued: false, conversation_id: 'c', worldline: 'steins_gate' });
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 'earlier', generation: 1 });
       socket.emit({
         type: 'segment.ready', conversation_id: 'c', turn_id: 'earlier', generation: 1,
@@ -101,6 +105,7 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
     });
     act(() => result.current.sendChat('second'));
     act(() => {
+      socket.emit({ type: 'turn.accepted', task_id: 't', queued: false, conversation_id: 'c', worldline: 'steins_gate' });
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't', generation: 2 });
     });
 
@@ -124,6 +129,7 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
     const socket = FakeWebSocket.instances[0];
 
     act(() => socket.onopen?.());
+    act(() => socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'c', worldline: 'steins_gate' }));
     act(() => {
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't', generation: 1 });
       socket.emit({
@@ -156,8 +162,10 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
     const socket = FakeWebSocket.instances[0];
 
     act(() => socket.onopen?.());
+    act(() => socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'c', worldline: 'steins_gate' }));
     act(() => result.current.sendChat('hello'));
     act(() => {
+      socket.emit({ type: 'turn.accepted', task_id: 't', queued: false, conversation_id: 'c', worldline: 'steins_gate' });
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't', generation: 1 });
       socket.emit({
         type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 1,
@@ -193,6 +201,7 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
     const socket = FakeWebSocket.instances[0];
 
     act(() => socket.onopen?.());
+    act(() => socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'c', worldline: 'steins_gate' }));
     act(() => {
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't1', generation: 1 });
       socket.emit({
@@ -234,6 +243,7 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
     const socket = FakeWebSocket.instances[0];
 
     act(() => socket.onopen?.());
+    act(() => socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'c', worldline: 'steins_gate' }));
     act(() => result.current.sendChat('a'));
     act(() => {
       socket.emit({ type: 'text_chunk', content: 'あ', emotion: 'neutral', audio_degraded: true, degraded_reason: 'service_error' });
@@ -256,6 +266,7 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
     const socket = FakeWebSocket.instances[0];
 
     act(() => socket.onopen?.());
+    act(() => socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'c', worldline: 'steins_gate' }));
     act(() => {
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't', generation: 1 });
       result.current.cancelTurn();

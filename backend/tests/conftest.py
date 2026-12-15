@@ -230,22 +230,22 @@ def _cached_shared_services():
 def _cached_credential_targets():
     cached = _CACHED_IMPORTS.get("credential_targets")
     if cached is None:
-        from app.routers import chat_ws, providers, system_api, voice_ws
-        from app.services import credentials, search
+        from app.routers import providers, system_api, voice_ws
+        from app.services import chat_turn_queue, credentials, foreground_flows, search
         from app.services.credentials import InMemoryCredentialStore
         from app.services.model_catalog import model_catalog
-        from app.services.turn_pipeline import session_runtime, session_state
+        from app.services.turn_pipeline import session_runtime
 
         cached = (
             credentials,
-            chat_ws,
+            chat_turn_queue,
+            foreground_flows,
             voice_ws,
             providers,
             system_api,
             search,
             InMemoryCredentialStore,
             model_catalog,
-            session_state,
             session_runtime,
         )
         _CACHED_IMPORTS["credential_targets"] = cached
@@ -576,22 +576,22 @@ def isolated_provider_credentials(monkeypatch):
     """Keep tests out of the user's real Windows Credential Manager."""
     (
         credentials,
-        chat_ws,
+        chat_turn_queue,
+        foreground_flows,
         voice_ws,
         providers,
         system_api,
         search,
         InMemoryCredentialStore,
         model_catalog,
-        session_state,
         session_runtime,
     ) = _cached_credential_targets()
 
     store = InMemoryCredentialStore()
     store.set("deepseek", "test-provider-credential")
     monkeypatch.setattr(credentials, "credential_store", store)
-    monkeypatch.setattr(chat_ws, "credential_store", store)
-    monkeypatch.setattr(session_state, "credential_store", store)
+    monkeypatch.setattr(foreground_flows, "credential_store", store)
+    monkeypatch.setattr(chat_turn_queue, "credential_store", store)
     monkeypatch.setattr(session_runtime, "credential_store", store)
     monkeypatch.setattr(voice_ws, "credential_store", store)
     monkeypatch.setattr(providers, "credential_store", store)

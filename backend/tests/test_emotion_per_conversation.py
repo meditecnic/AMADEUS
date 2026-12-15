@@ -74,32 +74,26 @@ def test_switch_reconnect_and_draft_restore_conversation_emotion(app_client, iso
         ready = ws.receive_json()
         assert ready["type"] == "session.ready"
         assert ready["emotion"] == "sad"
-        assert sessions[sid].last_assistant_emotion == "sad"
 
         ws.send_json({"type": "conversation.switch", "request_id": "r1", "conversation_id": conv_b})
         sw_b = ws.receive_json()
         assert sw_b["type"] == "conversation.switched"
         assert sw_b["emotion"] == "happy"
-        assert sessions[sid].last_assistant_emotion == "happy"
 
         ws.send_json({"type": "conversation.switch", "request_id": "r2", "conversation_id": conv_a})
         sw_a = ws.receive_json()
         assert sw_a["emotion"] == "sad"
-        assert sessions[sid].last_assistant_emotion == "sad"
 
         ws.send_json({"type": "conversation.switch", "request_id": "r3", "conversation_id": conv_empty})
         assert ws.receive_json()["emotion"] == "neutral"
-        assert sessions[sid].last_assistant_emotion == "neutral"
 
         ws.send_json({"type": "conversation.switch", "request_id": "r4", "conversation_id": conv_unknown})
         assert ws.receive_json()["emotion"] == "neutral"
-        assert sessions[sid].last_assistant_emotion == "neutral"
 
         ws.send_json({"type": "worldline.switch", "request_id": "w1", "target_worldline": "beta", "conversation_mode": "draft"})
         wl_ack = ws.receive_json()
         assert wl_ack["type"] == "worldline.switched"
         assert wl_ack["emotion"] == "neutral"
-        assert sessions[sid].last_assistant_emotion == "neutral"
 
     # Reconnect in draft mode stays neutral, reconnect into conv_b restores happy even on fresh SessionState.
     sessions.pop(sid, None)
@@ -117,7 +111,6 @@ def test_switch_reconnect_and_draft_restore_conversation_emotion(app_client, iso
             "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": conv_b,
         })
         assert ws.receive_json()["emotion"] == "happy"
-        assert sessions[sid].last_assistant_emotion == "happy"
 
 
 def test_missing_emo_tag_never_leaks_across_conversations_and_resets_counter(
@@ -135,7 +128,8 @@ def test_missing_emo_tag_never_leaks_across_conversations_and_resets_counter(
     fake_ds = _ScriptedDeepSeek([
         "タグなしの返信よ。",       # A miss #1 -> keeps A's sad, counter=1
         "次もタグなしよ。",         # B miss #1 after switch -> counter reset, keeps B's happy (not neutral, not sad)
-        "さらにタグなしよ。",       # B miss #2 in same conv -> decays last_assistant_emotion to neutral
+        "さらにタグなしよ。",
+        "三回目もタグなしよ。",
         "空の会話でタグなしよ。",   # C (empty) miss #1 -> neutral (never inherits A or B)
     ])
     from app.services.conversations import conversation_service
@@ -157,24 +151,20 @@ def test_missing_emo_tag_never_leaks_across_conversations_and_resets_counter(
             frames_a = _send_turn(ws, "大丈夫？")
             seg_a = next(f for f in frames_a if f.get("type") == "segment.ready")
             assert seg_a["emotion"] == "sad"
-            assert sessions[sid].consecutive_no_emo_tags == 1
 
             # Switch to B (tagged happy): counter must reset to 0 and default emotion must be happy.
             ws.send_json({"type": "conversation.switch", "request_id": "s-b", "conversation_id": conv_b_tagged})
             assert ws.receive_json()["emotion"] == "happy"
-            assert sessions[sid].consecutive_no_emo_tags == 0
 
             # B misses tag once: keeps B's own happy, does not decay to neutral.
             frames_b1 = _send_turn(ws, "すごいな")
             seg_b1 = next(f for f in frames_b1 if f.get("type") == "segment.ready")
             assert seg_b1["emotion"] == "happy"
-            assert sessions[sid].last_assistant_emotion == "happy"
-            assert sessions[sid].consecutive_no_emo_tags == 1
 
-            # Second consecutive miss within B decays to neutral for the next turn.
-            _send_turn(ws, "それで？")
-            assert sessions[sid].last_assistant_emotion == "neutral"
-            assert sessions[sid].consecutive_no_emo_tags == 2
+            frames_b2 = _send_turn(ws, "それで？")
+            assert next(f for f in frames_b2 if f.get("type") == "segment.ready")["emotion"] == "happy"
+            frames_b3 = _send_turn(ws, "まだ？")
+            assert next(f for f in frames_b3 if f.get("type") == "segment.ready")["emotion"] == "neutral"
 
             # Switch back to A (sad) then immediately to empty C: C misses tag -> neutral, not sad.
             ws.send_json({"type": "conversation.switch", "request_id": "s-a", "conversation_id": conv_a})

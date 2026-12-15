@@ -13,6 +13,7 @@ from app.domain.segments import SegmentPipeline
 from app import models
 from app.routers import chat_ws, voice_ws
 from app.services.session_manager import cancel_inflight
+from app.services.turn_pipeline.session_state import SessionState
 
 REPLY = "次の回答は正常に完了したわ。"
 ABORTED_TURN_NOTICE = "この質問は途中で止まった"
@@ -194,7 +195,7 @@ def test_tts_debug_records_owner_and_disconnect_cancels_own_task(app_client, mon
 
 
 async def test_cancel_inflight_clears_task_and_connection_owner():
-    session = chat_ws.SessionState("clear-owner")
+    session = SessionState("clear-owner")
     session.active_task = asyncio.create_task(asyncio.Event().wait())
     session.active_task_connection_id = "connection-id"
     session.is_busy = True
@@ -205,7 +206,7 @@ async def test_cancel_inflight_clears_task_and_connection_owner():
 
 
 async def test_cancel_preserves_replacement_turn_and_its_streams():
-    session = chat_ws.SessionState("cancel-replacement")
+    session = SessionState("cancel-replacement")
     started = asyncio.Event()
     replacement = None
     stream = AsyncMock()

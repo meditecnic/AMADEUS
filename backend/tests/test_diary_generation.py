@@ -16,7 +16,6 @@ import pytest
 from app.services.turn_pipeline.processor import process_queued_turn
 from app import models
 from app.db import get_db, init_db, reset_initialization_cache
-from app.routers import chat_ws
 from app.routers.conversations import router as conversations_router
 from app.routers.system_api import router as system_router
 from app.services import credentials
@@ -57,6 +56,8 @@ from app.services.provider_registry import (
 )
 from app.services.provider_runtime import deepseek_service, provider_registry
 from app.services.soul_engine import soul_engine
+from foreground_gates import create_selected, load_selected
+from app.services.turn_pipeline.session_state import SessionState
 
 T0 = datetime(2026, 3, 10, 12, 0, tzinfo=timezone.utc)
 SYNTHETIC_SEGMENTS = [
@@ -901,7 +902,7 @@ async def test_7_injection_dedupes_by_sent_message_ids_and_summary_and_drops_del
         (T0.isoformat(), diary_id),
     )
 
-    session = chat_ws.SessionState(session_id)
+    session = SessionState(session_id)
     session.worldline = "steins_gate"
     session.identity_mode = "self"
     session.conversation_id = cid
@@ -1044,7 +1045,6 @@ async def test_7_injection_dedupes_by_sent_message_ids_and_summary_and_drops_del
         "今の短い質問 古い回路図ノート",
         q7,
         session.current_epoch,
-        session.history_epoch,
     )
     if session.background_tasks:
         await asyncio.gather(*list(session.background_tasks))
@@ -1086,7 +1086,7 @@ async def test_8_cross_window_self_familiarity_counts_worldline_utterances_and_d
     ]
 
     async def run_turn(cid: str, text: str) -> str:
-        s = chat_ws.SessionState(session_id)
+        s = SessionState(session_id)
         s.worldline = "steins_gate"
         s.identity_mode = "self"
         s.conversation_id = cid
@@ -1116,7 +1116,7 @@ async def test_8_cross_window_self_familiarity_counts_worldline_utterances_and_d
     assert "対等な「です・ます」で話す。" in await run_turn(cid1, "窓1の4回目の発言")
     assert "自然な友人の口調で話す。" in await run_turn(cid2, "窓2の2回目・累計6句目")
 
-    s_check = chat_ws.SessionState(session_id)
+    s_check = SessionState(session_id)
     s_check.worldline = "steins_gate"
     s_check.identity_mode = "self"
     s_check.conversation_id = cid1
@@ -1176,7 +1176,7 @@ async def test_8_cross_window_self_familiarity_counts_worldline_utterances_and_d
             semantic_json={"subject": "user", "predicate": "note", "object": f"neg_{idx}"},
             confidence=0.92,
         )
-    neg_state = chat_ws.SessionState(neg_session)
+    neg_state = SessionState(neg_session)
     neg_state.worldline, neg_state.identity_mode = "steins_gate", "self"
     neg_prompt = await compile_for_session(neg_state, "こんにちは")
     assert "対等な「です・ます」で話す。" in neg_prompt and neg_prompt.count("<example>") == 6
@@ -1230,20 +1230,20 @@ async def test_9_non_json_model_skips_diary_while_chat_succeeds(monkeypatch):
             )
         ),
     )
-    conv = await conversation_service.create_and_select(
+    conv = await create_selected(
         session_id,
         "steins_gate",
         provider_id="custom",
         model_id="plain-chat-only",
         identity_mode="self",
     )
-    session = chat_ws.SessionState(session_id)
+    session = SessionState(session_id)
     queue: asyncio.Queue = asyncio.Queue()
     session.worldline = "steins_gate"
     session.provider_id = "custom"
     session.model = "plain-chat-only"
     session.enable_tts = False
-    await session.load_from_db()
+    await load_selected(session)
 
     for turn_idx in range(8):
         await process_queued_turn(
@@ -1251,7 +1251,6 @@ async def test_9_non_json_model_skips_diary_while_chat_succeeds(monkeypatch):
             f"メッセージ{turn_idx}",
             queue,
             session.current_epoch,
-            session.history_epoch,
         )
     if session.background_tasks:
         await asyncio.gather(*list(session.background_tasks))
@@ -1785,7 +1784,7 @@ async def test_self_familiarity_uses_direct_requests_in_saved_facts(fact, famili
         action="forget", forget_long_term=False,
     )
     fresh = await conversation_service.create(sid, "steins_gate", identity_mode="self")
-    session = chat_ws.SessionState(sid)
+    session = SessionState(sid)
     session.worldline, session.identity_mode, session.conversation_id = (
         "steins_gate", "self", fresh["id"],
     )

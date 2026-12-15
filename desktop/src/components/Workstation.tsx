@@ -113,6 +113,10 @@ export type EntrancePhase = 'none' | 'locked' | 'hold' | 'draft' | 'docked' | 'd
 const MAX_USER_MESSAGE_LENGTH = 8000;
 const isUserMessageTooLong = (content: string) => Array.from(content.trim()).length > MAX_USER_MESSAGE_LENGTH;
 const AUDIO_INFO_REASONS = new Set(['action_only', 'tts_absent']);
+const withUnsent = (current: string, text: string) => {
+  if (!current.trim()) return text;
+  return current.trim() === text.trim() ? current : `${text}\n\n${current}`;
+};
 
 interface WorkstationProps {
   worldline: 'steins_gate' | 'beta';
@@ -1301,6 +1305,14 @@ export const Workstation: React.FC<WorkstationProps> = ({
       refreshMessageIds(conversationId, true);
       void loadConversations().catch(() => undefined);
     },
+    onUnsent: ({ worldline: line, conversationId, content }) => {
+      const scope = `${line}:${conversationId}`;
+      if (scope === draftScopeRef.current) {
+        preserveEditDraft(content);
+        return;
+      }
+      draftsByScopeRef.current.set(scope, withUnsent(draftsByScopeRef.current.get(scope) ?? '', content));
+    },
     onLocalSend: (id) => setLocalSend({ id, scope: presentationScope }),
   });
   // isThinking drops at the first sentence; the turn itself (and its lock) lasts until it ends.
@@ -2304,11 +2316,17 @@ export const Workstation: React.FC<WorkstationProps> = ({
       const response = await apiFetch(`/api/conversations/${encodeURIComponent(conversation.id)}?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}${deleteForgetLongTerm ? '&forget_long_term=true' : ''}`,
         { method: 'DELETE' },
       );
+      let erasurePending = false;
       if (!response.ok) {
         await flagIfRelocating(response);
-        throw new Error(`conversation delete failed: ${response.status}`);
+        const body = response.status === 409 ? await response.json().catch(() => null) : null;
+        erasurePending = body?.detail?.code === 'conversation_erasure_pending';
+        if (response.status !== 404 && !erasurePending) {
+          throw new Error(`conversation delete failed: ${response.status}`);
+        }
       }
       if (presentationScopeRef.current !== presentationScope) return;
+      if (erasurePending) setMessageInfo({ text: '正在删除，稍后完成。' });
       // Commit the acknowledged deletion before optional list reconciliation.
       const deletedScope = `${worldline}:${conversation.id}`;
       draftsByScopeRef.current.delete(deletedScope);
@@ -2892,10 +2910,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   ]);
 
   const preserveEditDraft = (editedText: string, noticeText?: string) => {
-    setInputText((current) => {
-      if (!current.trim()) return editedText;
-      return current.trim() === editedText.trim() ? current : `${editedText}\n\n${current}`;
-    });
+    setInputText((current) => withUnsent(current, editedText));
     window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 0);
     if (noticeText) pushMessageNotice({ text: noticeText, kind: 'error' });
   };

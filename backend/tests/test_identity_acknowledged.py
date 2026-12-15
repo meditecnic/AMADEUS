@@ -4,6 +4,7 @@ import pytest
 
 from app.db import init_db, reset_initialization_cache
 from app.services.conversations import conversation_service
+from foreground_gates import create_selected
 
 
 @pytest.fixture
@@ -18,7 +19,7 @@ async def isolated_store(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_new_conversation_starts_false_and_mark_is_persistent(isolated_store):
     session_id = "ack-persist"
-    created = await conversation_service.create_and_select(
+    created = await create_selected(
         session_id, "steins_gate"
     )
     assert created["identity_acknowledged"] is False
@@ -37,7 +38,7 @@ async def test_new_conversation_starts_false_and_mark_is_persistent(isolated_sto
 @pytest.mark.asyncio
 async def test_mark_only_touches_the_flag_column(isolated_store):
     session_id = "ack-column"
-    created = await conversation_service.create_and_select(session_id, "steins_gate")
+    created = await create_selected(session_id, "steins_gate")
     before = await conversation_service.require_owned(
         str(created["id"]), session_id, "steins_gate"
     )
@@ -57,9 +58,9 @@ async def test_mark_only_touches_the_flag_column(isolated_store):
 @pytest.mark.asyncio
 async def test_state_never_leaks_across_conversations_or_worldlines(isolated_store):
     session_id = "ack-isolation"
-    sg_one = await conversation_service.create_and_select(session_id, "steins_gate")
+    sg_one = await create_selected(session_id, "steins_gate")
     sg_two = await conversation_service.create(session_id, "steins_gate")
-    beta_one = await conversation_service.create_and_select(session_id, "beta")
+    beta_one = await create_selected(session_id, "beta")
 
     await conversation_service.mark_identity_acknowledged(
         session_id, "steins_gate", str(sg_one["id"])

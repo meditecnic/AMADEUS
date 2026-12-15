@@ -50,6 +50,7 @@ from tests.test_memory_v11_resident_profile import (
     seed_fact,
     seed_forty,
 )
+from foreground_gates import create_selected
 
 PROVIDER = SimpleNamespace(provider_id="deepseek", model_id="m")
 
@@ -296,8 +297,7 @@ def _patch_turn_side_effects(monkeypatch, translate_targets) -> None:
 
 
 async def _processor_session(owner: str, *, provider_id: str, model: str):
-    from app.routers.chat_ws import SessionState
-    from app.services.conversations import conversation_service
+    from app.services.turn_pipeline.session_state import SessionState
 
     session = SessionState(owner)
     session.worldline = "steins_gate"
@@ -306,7 +306,7 @@ async def _processor_session(owner: str, *, provider_id: str, model: str):
     session.api_key = "offline"
     session.provider_id = provider_id
     session.model = model
-    selected = await conversation_service.create_and_select(
+    selected = await create_selected(
         owner, "steins_gate", provider_id="deepseek", model_id="deepseek-v4-flash", identity_mode="self"
     )
     session.conversation_id = str(selected["id"])
@@ -382,7 +382,7 @@ async def test_processor_deepseek_first_round_profile_and_recall_exclusion(
     session.protocol_version = 2
     session.append_message({"role": "user", "content": SUPPLEMENT_QUERY, "id": None})
     queue: asyncio.Queue = asyncio.Queue()
-    await processor_loop(session, SUPPLEMENT_QUERY, queue, session.current_epoch, session.history_epoch)
+    await processor_loop(session, SUPPLEMENT_QUERY, queue, session.current_epoch)
 
     assert len(calls) == 2 and all(call["tools"] is None for call in calls)
     assert web.await_count == int(forced and search_configured)
@@ -468,7 +468,7 @@ async def test_processor_glm_non_tool_profile_and_notice(isolated_store, monkeyp
     session = await _processor_session(owner, provider_id="glm", model=model)
     session.append_message({"role": "user", "content": SUPPLEMENT_QUERY, "id": None})
     queue: asyncio.Queue = asyncio.Queue()
-    await processor_loop(session, SUPPLEMENT_QUERY, queue, session.current_epoch, session.history_epoch)
+    await processor_loop(session, SUPPLEMENT_QUERY, queue, session.current_epoch)
 
     record = session.turn_execution
     assert record.tool_plan_status == "unsupported"

@@ -17,6 +17,8 @@ from app.routers import chat_ws
 from app.services.conversations import conversation_service
 from app.services.memory_v11 import jobs
 from app.services.turn_events import TurnModeState
+from foreground_gates import create_selected
+from app.services.turn_pipeline.session_state import SessionState
 
 BODY = "それはよかったわね。べ、別に心配してたわけじゃないけど。"
 TAG = "[EMO:embarrassed]"
@@ -27,7 +29,7 @@ RAW = f"[EMO:happy] {FIRST}{TAG}{BODY[len(FIRST):]}"
 @pytest.fixture
 async def conversation():
     await init_db()
-    row = await conversation_service.create_and_select(
+    row = await create_selected(
         "emo-test", "steins_gate", identity_mode="okabe",
         provider_id="deepseek", model_id="deepseek-v4-flash",
     )
@@ -57,7 +59,7 @@ async def run_turn(monkeypatch, conversation, chunks, *, protocol=2, client="des
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", staticmethod(lambda *a, **k: None))
     patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value="TEST"))
     monkeypatch.setattr("app.services.memory_v11.jobs.enqueue_memory_job", AsyncMock())
-    session = chat_ws.SessionState("emo-test")
+    session = SessionState("emo-test")
     session.client_type = client
     session.protocol_version = protocol
     session.enable_tts = True
@@ -65,7 +67,7 @@ async def run_turn(monkeypatch, conversation, chunks, *, protocol=2, client="des
     session.api_key = "test-key"
     session.append_message({"role": "user", "content": "元気？", "id": None})
     queue = asyncio.Queue()
-    await processor_loop(session, "元気？", queue, 0, 0)
+    await processor_loop(session, "元気？", queue, 0)
     if session.background_tasks:
         await asyncio.gather(*session.background_tasks)
     events = [queue.get_nowait()[1] for _ in range(queue.qsize())]
@@ -186,7 +188,7 @@ async def test_emo_prefix_before_tool_call_is_not_published(monkeypatch):
     publish = AsyncMock()
     mode = TurnModeState()
     text, _, calls, found = await get_clean_text_stream(
-        [], "", chat_ws.SessionState("emo-prefix-tool"),
+        [], "", SessionState("emo-prefix-tool"),
         on_text_delta=publish, mode_state=mode,
     )
     assert mode.mode == "tool_mode"

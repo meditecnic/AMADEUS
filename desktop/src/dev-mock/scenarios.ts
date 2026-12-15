@@ -8,6 +8,7 @@ import error from './scenarios/error.json';
 import offline from './scenarios/offline.json';
 import shiftFailure from './scenarios/shift-failure.json';
 import shiftSlow from './scenarios/shift-slow.json';
+import erasureStuck from './scenarios/erasure-stuck.json';
 import workstationLong from './scenarios/workstation-long.json';
 import readyDelay from './scenarios/ready-delay.json';
 import transportClose from './scenarios/transport-close.json';
@@ -60,6 +61,7 @@ export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' 
   update?: { version?: string; date?: string; notes?: string; fail?: string; size?: number };
   /** [511] The v0.2 prototype's side channel answers (/__mock/stage2/*, dev-mock/stage2.ts): sheets, attachments, web. */
   stage2?: boolean;
+  erasureStuck?: boolean;
 };
 type Override = Omit<Partial<Scenario>, 'login' | 'shift'> & {
   extends?: string;
@@ -69,7 +71,7 @@ type Override = Omit<Partial<Scenario>, 'login' | 'shift'> & {
 
 export const scenarios: Record<string, Scenario> = Object.fromEntries(
   [streaming, loginSuccess, loginFailure, sessionList, memory, memoryNew, memoryLarge, memoryHuge, memoryMid, memoryLoading, memoryUnavailable,
-    memoryError, empty, error, offline, shiftFailure, shiftSlow, workstationLong, readyDelay, transportClose, slice, loginPasscode,
+    memoryError, empty, error, offline, shiftFailure, shiftSlow, erasureStuck, workstationLong, readyDelay, transportClose, slice, loginPasscode,
     dataCorrupt, dataRestoreFailed, updateAvailable, updateBroken, loginPasscodeUnreadable, rollback, drafting]
     .map((override: Override) => [override.name!, {
       ...streaming, ...override,

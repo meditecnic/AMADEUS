@@ -86,7 +86,7 @@ def test_voice_manual_commit_bypasses_vad_wait(tmp_path, monkeypatch):
     reset_initialization_cache()
     sessions.clear()
 
-    async def fake_processor(session, text, queue, epoch, history_epoch):
+    async def fake_processor(session, text, queue, epoch):
         session.is_busy = False
         await queue.put((epoch, {"type": "status", "dsk": "idle", "state": "done", "tts": "idle"}))
 

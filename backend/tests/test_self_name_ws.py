@@ -44,7 +44,13 @@ def _auth_frame(**overrides):
 def _compile(session) -> str:
     # get_db opens a fresh aiosqlite connection per call, so a private loop
     # in the test thread is safe here (no external model is involved).
-    return asyncio.run(compile_for_session(session, "こんにちは"))
+    from app.services.turn_pipeline.session_state import turn_state
+
+    state = turn_state(session, session.session_id)
+    state.worldline = session.worldline
+    state.identity_mode = session.identity_mode
+    state.conversation_id = session.conversation_id
+    return asyncio.run(compile_for_session(state, "こんにちは"))
 
 
 def _barrier(ws, expect_ready=False):

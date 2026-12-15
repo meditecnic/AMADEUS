@@ -27,7 +27,7 @@ def test_ingest_window_constant_matches_contract():
 
 @pytest.mark.asyncio
 async def test_session_set_last_message_id_backfills_newest_row(isolated_store):
-    from app.routers.chat_ws import SessionState
+    from app.services.turn_pipeline.session_state import SessionState
 
     session = SessionState("sess-window")
     session.append_message({"role": "user", "content": "q1", "id": 1})

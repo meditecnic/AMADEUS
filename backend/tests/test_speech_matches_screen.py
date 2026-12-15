@@ -11,7 +11,7 @@ from pipeline_patch import patch_pipeline, pipeline_patch
 from app.domain.language_publication import is_ui_publishable_segment
 from app.domain.segments import AudioErrorCode, prepare_tts_text
 from app.routers import chat_ws
-from app.routers.chat_ws import SessionState, sessions
+from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.generation import get_clean_text_stream
 
 SIMPLIFIED_CHINESE_IN_JAPANESE = (
@@ -210,8 +210,11 @@ def _ws_turn(app_client, monkeypatch, outputs: list[str]):
         while (frame := ws.receive_json())["type"] not in {"turn.completed", "turn.cancelled", "error"}:
             events.append(frame)
         assert frame["type"] == "turn.completed", frame
+    stored = app_client.get(
+        f"/api/conversations/{frame['conversation_id']}/messages", params={"session_id": session_id},
+    ).json()
     screen = "".join(event["ja"] for event in events if event["type"] == "segment.ready")
-    reply = [row["content"] for row in sessions[session_id].history if row["role"] == "assistant"][-1]
+    reply = [row["content"] for row in stored if row["role"] == "assistant"][-1]
     errors = [event["reason"] for event in events if event["type"] == "segment.audio_error"]
     return provider, screen, reply.split("] ", 1)[-1], "".join(spoken), errors
 

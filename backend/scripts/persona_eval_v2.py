@@ -317,7 +317,7 @@ class Product:
         except ImportError:
             apply_subtitle_glossary_rewrites = None
         from app.routers import chat_ws
-        from app.services import deepseek, model_usage, provider_runtime, session_manager, usage_report
+        from app.services import deepseek, model_usage, provider_runtime, usage_report
         from app.services.conversations import conversation_service
         from app.services.model_catalog import model_catalog
         from app.services.prompt_compiler import compile_for_session, prompt_compiler
@@ -326,7 +326,7 @@ class Product:
         self.db, self.chat_ws, self.deepseek = db, chat_ws, deepseek
         self.apply_rewrites = apply_subtitle_glossary_rewrites
         self.model_usage, self.report = model_usage, usage_report.usage_report
-        self.coordinator, self.conversations = session_manager.session_coordinator, conversation_service
+        self.conversations = conversation_service
         self.compile, self.counter, self.web_context = compile_for_session, prompt_compiler.token_counter, build_v11_web_evidence_context
         self.model = profile.get("model", args.model)
         self.snapshot = provider_runtime.provider_registry.snapshot("deepseek", self.model, allow_unavailable=True)
@@ -417,12 +417,15 @@ class Product:
             self.settle_usage()
 
     async def session(self, worldline, identity_mode, context=None):
-        state = self.chat_ws.SessionState(uuid4().hex)
+        from app.services.turn_pipeline.session_state import SessionState
+
+        state = SessionState(uuid4().hex)
         state.default_identity_mode = identity_mode
         state.base_system_prompt = self.base_prompt
         state.client_type = "desktop"
-        await self.coordinator.switch(state, worldline, conversation_mode="draft")
-        selected = await self.conversations.create_and_select(
+        state.worldline = self.db.normalize_worldline(worldline)
+        state.provider_id, state.model = "deepseek", self.model
+        selected = await self.conversations.create(
             state.session_id, worldline, provider_id="deepseek", model_id=self.model, identity_mode=identity_mode,
         )
         state.conversation_id = str(selected["id"])

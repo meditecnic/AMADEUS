@@ -1,0 +1,6 @@
+{
+  "name": "erasure-stuck",
+  "extends": "streaming",
+  "description": "DELETE and forget store their request but never finish it: they answer 409 conversation_erasure_pending and the conversation stays sealed.",
+  "erasureStuck": true
+}

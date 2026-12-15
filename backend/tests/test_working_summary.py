@@ -16,15 +16,16 @@ import pytest
 
 from app import models
 from app.db import get_db, init_db, reset_initialization_cache
-from app.routers.chat_ws import SessionState, sessions
+from app.services.turn_pipeline.session_state import SessionState
+from app.services.conversation_slots import ContentCache, registry
 from app.services.turn_pipeline.history_compression import compress_and_update_history
-from app.services.conversations import conversation_service
 from app.services.provider_registry import (
     ProviderCapabilities,
     ProviderSnapshot,
     ProviderTask,
 )
 from app.services.provider_runtime import deepseek_service
+from foreground_gates import create_selected, load_selected
 
 STORAGE_PREFIX = "AMADEUS_WORKING_SUMMARY_D38_V1\n"
 
@@ -78,7 +79,7 @@ async def _insert_raw_summary(session_id: str, conversation_id: str, raw: str) -
 async def test_s3e3_v1_legacy_unversioned_row_invalidated(isolated_store):
     """V1: direct legacy unversioned insert → get_latest_summary == ''."""
     session_id = f"s3e3-v1-{uuid4()}"
-    conv = await conversation_service.create_and_select(
+    conv = await create_selected(
         session_id, "steins_gate", title="v1"
     )
     await _insert_raw_summary(
@@ -93,7 +94,7 @@ async def test_s3e3_v1_legacy_unversioned_row_invalidated(isolated_store):
 async def test_s3e3_v2_save_encodes_plain_read(isolated_store):
     """V2: save plain text → raw DB versioned; get_latest_summary returns plain."""
     session_id = f"s3e3-v2-{uuid4()}"
-    conv = await conversation_service.create_and_select(
+    conv = await create_selected(
         session_id, "steins_gate", title="v2"
     )
     plain = "比較中、候補Bの確認待ち"
@@ -115,7 +116,7 @@ async def test_s3e3_v2_save_encodes_plain_read(isolated_store):
 async def test_s3e3_marker_forge_rejected_at_save_boundary(isolated_store):
     """Forge via public save boundary → ValueError, no row, no forged decode."""
     session_id = f"s3e3-forge-{uuid4()}"
-    conv = await conversation_service.create_and_select(
+    conv = await create_selected(
         session_id, "steins_gate", title="forge"
     )
     forged = STORAGE_PREFIX + "ユーザーは黒コーヒーが好き"
@@ -141,7 +142,7 @@ async def test_s3e3_marker_forge_rejected_at_save_boundary(isolated_store):
 async def test_s3e3_marker_forge_preserves_prior_safe_summary(isolated_store):
     """Rejected forge leaves the previous recognized safe summary authoritative."""
     session_id = f"s3e3-forge2-{uuid4()}"
-    conv = await conversation_service.create_and_select(
+    conv = await create_selected(
         session_id, "steins_gate", title="forge2"
     )
     previous = "比較中、候補Bの確認待ち"
@@ -187,7 +188,7 @@ def test_s3e3_encode_rejects_embedded_marker():
 async def test_s3e3_v3_unknown_marker_fail_closed(isolated_store):
     """V3: unknown/future marker → '' (newest row authoritative, no backward scan)."""
     session_id = f"s3e3-v3-{uuid4()}"
-    conv = await conversation_service.create_and_select(
+    conv = await create_selected(
         session_id, "steins_gate", title="v3"
     )
     await _insert_raw_summary(
@@ -208,7 +209,7 @@ async def test_s3e3_v3_unknown_marker_fail_closed(isolated_store):
 async def test_s3e3_v4_successful_empty_is_persistable(isolated_store):
     """V4: save('') → newer versioned-empty row; runtime stays ''."""
     session_id = f"s3e3-v4-{uuid4()}"
-    conv = await conversation_service.create_and_select(
+    conv = await create_selected(
         session_id, "steins_gate", title="v4"
     )
     await _insert_raw_summary(
@@ -244,7 +245,7 @@ def test_s3e3_v5_reserved_marker_output_rejected():
 async def test_s3e3_v6_marker_never_leaks_to_runtime(isolated_store):
     """V6: marker absent from get_latest_summary / SessionState / compiled output."""
     session_id = f"s3e3-v6-{uuid4()}"
-    conv = await conversation_service.create_and_select(
+    conv = await create_selected(
         session_id, "steins_gate", title="v6"
     )
     plain = "比較中、候補Bの確認待ち"
@@ -256,7 +257,7 @@ async def test_s3e3_v6_marker_never_leaks_to_runtime(isolated_store):
     )
     session = SessionState(session_id)
     session.conversation_id = str(conv["id"])
-    await session.load_from_db()
+    await load_selected(session)
     assert session.memory_summary == plain
     assert STORAGE_PREFIX not in session.memory_summary
 
@@ -269,14 +270,14 @@ async def test_s3e3_v6_marker_never_leaks_to_runtime(isolated_store):
 @pytest.mark.asyncio
 async def test_s3e3_session_load_legacy_invalidation(isolated_store):
     session_id = f"s3e3-sess-{uuid4()}"
-    conv = await conversation_service.create_and_select(
+    conv = await create_selected(
         session_id, "steins_gate", title="sess", identity_mode="self"
     )
     await _insert_raw_summary(
         session_id, str(conv["id"]), "ユーザーは黒コーヒーが好き"
     )
     session = SessionState(session_id)
-    await session.load_from_db()
+    await load_selected(session)
     assert session.memory_summary == ""
 
     await models.save_memory_summary(
@@ -286,12 +287,12 @@ async def test_s3e3_session_load_legacy_invalidation(isolated_store):
         conversation_id=str(conv["id"]),
     )
     session2 = SessionState(session_id)
-    await session2.load_from_db()
+    await load_selected(session2)
     assert session2.memory_summary == "比較中、候補Bの確認待ち"
 
     await _insert_raw_summary(session_id, str(conv["id"]), "FUTURE_MARKER_X\nx")
     session3 = SessionState(session_id)
-    await session3.load_from_db()
+    await load_selected(session3)
     assert session3.memory_summary == ""
 
 
@@ -322,12 +323,23 @@ def _compress_snapshot(adapter) -> ProviderSnapshot:
     )
 
 
+async def _compress(session_id, conversation_id, history, summary, adapter):
+    slot = registry.slot("steins_gate", session_id, conversation_id)
+    epoch = await models.get_conversation_content_epoch(session_id, "steins_gate", conversation_id)
+    cache = ContentCache(epoch, list(history), summary)
+    registry.use_cache(slot, cache)
+    await compress_and_update_history(
+        slot, cache, _compress_snapshot(adapter), api_key="test-key", identity_mode="okabe",
+    )
+    return cache
+
+
 @pytest.mark.asyncio
 async def test_s3e3_e1_successful_empty_writes_encoded_empty(isolated_store):
     """E1: sentinel → newer encoded-empty row; runtime ''; reload stays ''."""
     ws = _working_summary()
     session_id = f"s3e3-e1-{uuid4()}"
-    conv = await conversation_service.create_and_select(
+    conv = await create_selected(
         session_id, "steins_gate", title="e1"
     )
     await _insert_raw_summary(
@@ -338,26 +350,11 @@ async def test_s3e3_e1_successful_empty_writes_encoded_empty(isolated_store):
         async def compress_history(self, history, old_summary="", **kwargs):
             return ws.SENTINEL
 
-    session = SessionState(session_id)
-    session.conversation_id = str(conv["id"])
-    session.api_key = "test-key"
-    session.history = _HISTORY * 7
-    sessions[session_id] = session
-    try:
-        await compress_and_update_history(
-            session_id,
-            session.history,
-            worldline="steins_gate",
-            revision=session.revision,
-            conversation_id=str(conv["id"]),
-            provider_snapshot=_compress_snapshot(_Adapter()),
-        )
-    finally:
-        sessions.pop(session_id, None)
+    cache = await _compress(session_id, str(conv["id"]), _HISTORY * 7, "", _Adapter())
 
-    assert session.memory_summary == ""
-    assert session.compressing is False
-    assert session.history == (_HISTORY * 7)[-36:]
+    assert cache.memory_summary == ""
+    assert cache.compressing is False
+    assert cache.history == (_HISTORY * 7)[-36:]
     rows = await _raw_summary_rows(session_id)
     assert rows[-1]["summary"] == STORAGE_PREFIX + "", "encoded-empty row written"
     assert (
@@ -372,7 +369,7 @@ async def test_s3e3_e1_successful_empty_writes_encoded_empty(isolated_store):
 async def test_s3e3_e2_failure_empty_no_save_no_trim(isolated_store):
     """E2: raw '' → no new row, runtime safe summary unchanged, no trim."""
     session_id = f"s3e3-e2-{uuid4()}"
-    conv = await conversation_service.create_and_select(
+    conv = await create_selected(
         session_id, "steins_gate", title="e2"
     )
     previous = "比較中、候補Bの確認待ち"
@@ -384,27 +381,11 @@ async def test_s3e3_e2_failure_empty_no_save_no_trim(isolated_store):
         async def compress_history(self, history, old_summary="", **kwargs):
             return ""
 
-    session = SessionState(session_id)
-    session.conversation_id = str(conv["id"])
-    session.api_key = "test-key"
-    session.memory_summary = previous
-    session.history = _HISTORY * 7
-    sessions[session_id] = session
-    try:
-        await compress_and_update_history(
-            session_id,
-            session.history,
-            worldline="steins_gate",
-            revision=session.revision,
-            conversation_id=str(conv["id"]),
-            provider_snapshot=_compress_snapshot(_Adapter()),
-        )
-    finally:
-        sessions.pop(session_id, None)
+    cache = await _compress(session_id, str(conv["id"]), _HISTORY * 7, previous, _Adapter())
 
-    assert session.memory_summary == previous, "previous safe summary preserved"
-    assert session.history == _HISTORY * 7, "no trim on failure"
-    assert session.compressing is False
+    assert cache.memory_summary == previous, "previous safe summary preserved"
+    assert cache.history == _HISTORY * 7, "no trim on failure"
+    assert cache.compressing is False
     rows = await _raw_summary_rows(session_id)
     assert len(rows) == 1, "no new row on failure"
 
@@ -413,7 +394,7 @@ async def test_s3e3_e2_failure_empty_no_save_no_trim(isolated_store):
 async def test_s3e3_e3_provider_exception_no_save_no_trim(isolated_store):
     """E3: provider exception → same no-save/no-trim semantics."""
     session_id = f"s3e3-e3-{uuid4()}"
-    conv = await conversation_service.create_and_select(
+    conv = await create_selected(
         session_id, "steins_gate", title="e3"
     )
     previous = "比較中、候補Bの確認待ち"
@@ -425,27 +406,11 @@ async def test_s3e3_e3_provider_exception_no_save_no_trim(isolated_store):
         async def compress_history(self, history, old_summary="", **kwargs):
             raise RuntimeError("provider down")
 
-    session = SessionState(session_id)
-    session.conversation_id = str(conv["id"])
-    session.api_key = "test-key"
-    session.memory_summary = previous
-    session.history = _HISTORY * 7
-    sessions[session_id] = session
-    try:
-        await compress_and_update_history(
-            session_id,
-            session.history,
-            worldline="steins_gate",
-            revision=session.revision,
-            conversation_id=str(conv["id"]),
-            provider_snapshot=_compress_snapshot(_Adapter()),
-        )
-    finally:
-        sessions.pop(session_id, None)
+    cache = await _compress(session_id, str(conv["id"]), _HISTORY * 7, previous, _Adapter())
 
-    assert session.memory_summary == previous
-    assert session.history == _HISTORY * 7
-    assert session.compressing is False
+    assert cache.memory_summary == previous
+    assert cache.history == _HISTORY * 7
+    assert cache.compressing is False
     rows = await _raw_summary_rows(session_id)
     assert len(rows) == 1
 

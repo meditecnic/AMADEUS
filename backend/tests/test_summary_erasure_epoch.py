@@ -5,10 +5,12 @@ from uuid import uuid4
 import pytest
 
 from app import models
-from app.routers.chat_ws import SessionState, sessions
+from app.services.turn_pipeline.session_state import SessionState
+from app.services.conversation_slots import ContentCache, registry
 from app.services.turn_pipeline.history_compression import compress_and_update_history
 from app.services.conversations import conversation_service
 from test_working_summary import isolated_store, _HISTORY, _compress_snapshot, _raw_summary_rows
+from foreground_gates import create_selected
 
 
 @pytest.mark.asyncio
@@ -18,7 +20,7 @@ async def test_processor_rejected_during_erasure_releases_busy_state(isolated_st
     session.erasure_pending = True
     session.is_busy = True
     queue = asyncio.Queue()
-    await processor_loop(session, 'rejected input', queue, 0, 0)
+    await processor_loop(session, 'rejected input', queue, 0)
     assert session.is_busy is False
     assert session.history == []
     _, event = await queue.get()
@@ -28,7 +30,7 @@ async def test_processor_rejected_during_erasure_releases_busy_state(isolated_st
 @pytest.mark.asyncio
 async def test_paused_summary_cannot_repopulate_forgotten_conversation(isolated_store):
     owner = f"summary-epoch-{uuid4()}"
-    conv = await conversation_service.create_and_select(owner, "steins_gate", title="epoch")
+    conv = await create_selected(owner, "steins_gate", title="epoch")
     cid = str(conv["id"])
     started, release = asyncio.Event(), asyncio.Event()
 
@@ -38,25 +40,21 @@ async def test_paused_summary_cannot_repopulate_forgotten_conversation(isolated_
             await release.wait()
             return "候補の確認待ち"
 
-    session = SessionState(owner)
-    session.conversation_id = cid
-    session.history = _HISTORY * 7
-    sessions[owner] = session
+    slot = registry.slot("steins_gate", owner, cid)
+    cache = ContentCache(await models.get_conversation_content_epoch(owner, conversation_id=cid), _HISTORY * 7, "")
+    registry.use_cache(slot, cache)
     adapter = Adapter()
     task = asyncio.create_task(compress_and_update_history(
-        owner, session.history, conversation_id=cid,
-        revision=session.revision, provider_snapshot=_compress_snapshot(adapter),
+        slot, cache, _compress_snapshot(adapter), api_key=None, identity_mode="okabe",
     ))
     try:
         await asyncio.wait_for(started.wait(), 5)
         await conversation_service.forget(cid, owner, "steins_gate", forget_long_term=False)
-        # Simulate the UI reload without helping the guard via a revision change.
-        session.history = []
-        session.memory_summary = ""
         release.set()
         await asyncio.wait_for(task, 5)
         assert await _raw_summary_rows(owner) == []
-        assert session.memory_summary == ""
+        assert cache.memory_summary == ""
+        assert cache.history == _HISTORY * 7
         # New-generation work remains usable after forgetting.
         epoch = await models.get_conversation_content_epoch(owner, conversation_id=cid)
         assert await models.save_memory_summary(owner, "新しい確認待ち", conversation_id=cid, expected_epoch=epoch)
@@ -65,4 +63,4 @@ async def test_paused_summary_cannot_repopulate_forgotten_conversation(isolated_
         if not task.done():
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-        sessions.pop(owner, None)
+        registry.clear()

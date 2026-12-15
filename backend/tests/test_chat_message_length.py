@@ -12,7 +12,7 @@ from test_chat_ws_turn_queue import receive
 
 
 def _install_stub_processor(monkeypatch):
-    async def process(session, content, send_queue, epoch, history_epoch):
+    async def process(session, content, send_queue, epoch):
         await send_queue.put((epoch, {"type": "test.processed"}))
         await asyncio.Event().wait()
 
@@ -51,7 +51,8 @@ def test_accepts_8000_code_points(app_client, monkeypatch):
                 ws.send_json({"type": frame_type, "content": content})
                 frames = receive(ws, "test.processed")
                 turn = session.turn_queue.active()
-                assert turn is not None and frames == [{"type": "test.processed"}]
+                assert turn is not None
+                assert [frame["type"] for frame in frames] == ["turn.accepted", "test.processed"]
                 assert turn.state.history[-1]["role"] == "user"
                 assert turn.state.history[-1]["content"] == content.strip()
                 processor.assert_awaited_once()
@@ -80,18 +81,14 @@ def test_rejects_over_8000_without_starting_a_turn(app_client, monkeypatch):
                     if frame["type"] == "session.ready":
                         break
                 session = chat_ws.sessions[session_id]
-                history = list(session.history)
                 ws.send_json({"type": frame_type, "content": content})
                 assert ws.receive_json() == {
                     "type": "error",
-                    "code": "message_too_long",
+                    "code": "send_too_long",
                     "recoverable": True,
                     "message": "消息太长了，请分几次发（上限 8000 字）。",
                 }
-                assert session.history == history
                 assert session.is_busy is False
-                assert session.active_turn_id is None
-                assert session.active_task is None
                 assert not session.turn_queue.turns()
                 processor.assert_not_called()
 

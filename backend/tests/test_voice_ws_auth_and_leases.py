@@ -22,7 +22,7 @@ async def test_replaced_voice_late_frame_exits_and_keeps_new_lease(monkeypatch):
         await socket.accept()
         return True
 
-    monkeypatch.setattr(chat_ws.SessionState, "load_from_db", load)
+    monkeypatch.setattr(voice_ws.VoiceForeground, "load", load)
     monkeypatch.setattr("app.security.local_transport.accept_local_websocket", accept)
     sockets, queues, tasks, sent_lists, pongs = [], [], [], [], []
     for _ in range(2):
@@ -67,7 +67,7 @@ def test_voice_rejects_before_loading_database(app_client, monkeypatch):
     async def unexpected_load(self):
         pytest.fail("voice loaded history before checking admission")
 
-    monkeypatch.setattr(chat_ws.SessionState, "load_from_db", unexpected_load)
+    monkeypatch.setattr(voice_ws.VoiceForeground, "load", unexpected_load)
     for code in ("data_unavailable", "data_relocating", "invalid_worldline"):
         path = "/ws/voice?session_id=voice-admission"
         with monkeypatch.context() as mp:

@@ -23,6 +23,7 @@ from app.services.provider_runtime import (
     provider_registry,
     unregister_custom_provider,
 )
+from app.services.turn_pipeline.session_state import SessionState
 
 
 _DEEPSEEK_TIERS = ("disabled", "low", "high", "max")
@@ -292,7 +293,7 @@ async def test_japanese_renderer_stream_prefers_low_tier(monkeypatch):
     for provider, url, model, spec in AUXILIARY_STREAM_CASES:
         captured.clear()
         snapshot = _build_auxiliary_snapshot(build, provider, url, model)
-        session = chat_ws.SessionState("thinking-protocol-renderer")
+        session = SessionState("thinking-protocol-renderer")
         session.api_key = "test-key"
         session.provider_id = snapshot.provider_id
         session.model = snapshot.model_id

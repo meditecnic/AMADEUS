@@ -16,7 +16,9 @@ from app.domain.segments import (
     meaningful_character_count,
     prepare_tts_text,
 )
-from app.routers.chat_ws import SessionState, sessions
+from app.routers.chat_ws import sessions
+from app.services.turn_pipeline.session_state import SessionState
+from app.services.conversation_slots import ContentCache, registry
 from app.services.turn_pipeline import processor
 from app.services.turn_pipeline.generation import get_clean_text_stream
 from app.services.turn_pipeline.history_compression import compress_and_update_history
@@ -594,11 +596,6 @@ async def test_invalid_assistant_history_excluded_from_projection_and_compressio
         capabilities=ProviderCapabilities(tasks=frozenset({ProviderTask.COMPRESSION})),
         adapter=adapter,
     )
-    session_id = "language-safe-compression"
-    comp_session = SessionState(session_id)
-    comp_session.api_key = "test-key"
-    comp_session.conversation_id = "compression-conversation"
-    comp_session.memory_summary = "用户最近在看《攻壳机动队SAC》。"
     raw_history = [
         {"role": "assistant", "content": "[EMO:neutral] 这是错误保存的中文回答。", "id": 1},
         {"role": "assistant", "content": "[EMO:neutral] これは正しい日本語の返事よ。", "id": 2},
@@ -610,23 +607,19 @@ async def test_invalid_assistant_history_excluded_from_projection_and_compressio
         {"role": "assistant", "content": "[EMO:neutral] 了解したわ。", "id": 8},
         *[{"role": "user", "content": "続き", "id": i} for i in range(9, 39)],
     ]
-    comp_session.history = raw_history
-    sessions[session_id] = comp_session
+    slot = registry.slot("steins_gate", "language-safe-compression", "compression-conversation")
+    cache = ContentCache(0, list(raw_history), "用户最近在看《攻壳机动队SAC》。")
+    registry.use_cache(slot, cache)
     try:
-        with patch("app.models.save_memory_summary", new=AsyncMock()) as save_summary:
+        with patch("app.models.save_memory_summary", new=AsyncMock(return_value=True)) as save_summary:
             await compress_and_update_history(
-                session_id,
-                comp_session.history,
-                worldline=comp_session.worldline,
-                revision=comp_session.revision,
-                conversation_id=comp_session.conversation_id,
-                provider_snapshot=snapshot,
+                slot, cache, snapshot, api_key="test-key", identity_mode="okabe",
             )
     finally:
-        sessions.pop(session_id, None)
+        registry.clear()
     assert adapter.history == [raw_history[1]]
     assert adapter.old_summary == "用户最近在看《攻壳机动队SAC》。"
-    assert comp_session.history == raw_history[2:]
+    assert cache.history == raw_history[2:]
     save_summary.assert_awaited_once()
 
 
@@ -792,5 +785,5 @@ def test_v1_ws_han_only_chinese_never_enters_chunks_history_or_tts(app_client):
     visible = "".join(f.get("content", "") for f in responses if f.get("type") == "text_chunk")
     assert "今天心情很好" not in visible and "今日は気分がいいわ" in visible
     assert tts.texts and all("今天心情很好" not in t for t in tts.texts)
-    assistant_content = [m["content"] for m in sessions[session_id].history if m["role"] == "assistant"][-1]
+    assistant_content = _last_persisted_assistant(app_client, session_id)
     assert "今天心情很好" not in assistant_content and "今日は気分がいいわ" in assistant_content

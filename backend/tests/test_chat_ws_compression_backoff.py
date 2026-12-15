@@ -1,38 +1,27 @@
-"""Audit #11: history compression backs off after consecutive failures.
-
-A failed compression used to be re-requested on every following turn. Now
-each consecutive failure doubles the number of eligible turns skipped before
-the next request (capped), a success resets the backoff, and while backing
-off the in-memory prompt window is still bounded.
-"""
-
 from __future__ import annotations
 
 import asyncio
 import logging
-from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 
-from pipeline_patch import patch_pipeline
+from app import config, models
 from app.db import init_db, reset_initialization_cache
-from app import config
-from app.routers import chat_ws
-from app.routers.chat_ws import SessionState, sessions
-from app.services.turn_pipeline.processor import processor_loop
-from app.services.turn_pipeline.history_compression import compress_and_update_history
-from app.services.conversations import conversation_service
-from app.services.deepseek import build_stream_messages
+from app.services.turn_pipeline.session_state import SessionState
+from app.services.conversation_slots import ContentCache, refresh_cache, registry
 from app.services.provider_registry import (
     ProviderCapabilities,
     ProviderSnapshot,
     ProviderTask,
 )
-from app.services.provider_runtime import deepseek_service
+from app.services.turn_pipeline.history_compression import (
+    compress_and_update_history,
+    schedule_history_compression,
+)
+from foreground_gates import create_selected
 
 SG = "steins_gate"
-REPLY_JA = "そうですね、それは良いですね。"
 GOOD_SUMMARY = "比較中、候補Bの確認待ち"
 
 
@@ -41,8 +30,10 @@ async def isolated_store(tmp_path, monkeypatch):
     monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
     monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
     reset_initialization_cache()
+    registry.clear()
     await init_db()
     yield tmp_path
+    registry.clear()
     reset_initialization_cache()
 
 
@@ -54,21 +45,21 @@ def _history(pairs: int) -> list[dict]:
     return rows
 
 
-async def _new_session(prefix: str) -> SessionState:
-    session = SessionState(f"{prefix}-{uuid4()}")
-    session.worldline = SG
-    session.identity_mode = "self"
-    session.enable_tts = False
-    session.api_key = "test-provider-credential"
-    selected = await conversation_service.create_and_select(
-        session.session_id,
-        SG,
-        provider_id="deepseek",
-        model_id="deepseek-v4-flash",
-        identity_mode="self",
+async def _new_conversation(prefix: str) -> tuple[str, str]:
+    owner = f"{prefix}-{uuid4()}"
+    selected = await create_selected(
+        owner, SG, provider_id="deepseek", model_id="deepseek-v4-flash", identity_mode="self",
     )
-    session.conversation_id = str(selected["id"])
-    return session
+    return owner, str(selected["id"])
+
+
+async def _cached(prefix: str, history: list[dict]):
+    owner, conversation_id = await _new_conversation(prefix)
+    slot = registry.slot(SG, owner, conversation_id)
+    epoch = await models.get_conversation_content_epoch(owner, SG, conversation_id)
+    cache = ContentCache(epoch, history, "")
+    registry.use_cache(slot, cache)
+    return slot, cache
 
 
 def _snapshot(adapter) -> ProviderSnapshot:
@@ -95,30 +86,20 @@ class _ScriptedCompressor:
         return result
 
 
+async def _compress_once(slot, cache, adapter) -> None:
+    cache.compressing = True
+    await compress_and_update_history(
+        slot, cache, _snapshot(adapter), api_key="test-provider-credential", identity_mode="self",
+    )
+
+
 # ---------------------------------------------------------------------------
 # compress_and_update_history feeds exponential backoff (doubling & capped)
 # ---------------------------------------------------------------------------
 
 
-async def _compress_once(session: SessionState, adapter) -> None:
-    sessions[session.session_id] = session
-    session.compressing = True
-    try:
-        await compress_and_update_history(
-            session.session_id,
-            session.history,
-            worldline=SG,
-            revision=session.revision,
-            conversation_id=session.conversation_id,
-            provider_snapshot=_snapshot(adapter),
-        )
-    finally:
-        sessions.pop(session.session_id, None)
-
-
 async def test_failures_grow_backoff_to_cap_and_success_resets_it(isolated_store, caplog):
-    session = await _new_session("backoff-direct")
-    session.history = _history(25)
+    slot, cache = await _cached("backoff-direct", _history(25))
     adapter = _ScriptedCompressor(
         "",
         RuntimeError("provider down"),
@@ -129,116 +110,43 @@ async def test_failures_grow_backoff_to_cap_and_success_resets_it(isolated_store
         GOOD_SUMMARY,
     )
 
-    with caplog.at_level(logging.WARNING, logger="app.routers.chat_ws"):
+    with caplog.at_level(logging.WARNING):
         expected_schedule = [(1, 1), (2, 2), (3, 4), (4, 8), (5, 16), (6, 16)]
         for expected in expected_schedule:
-            await _compress_once(session, adapter)
-            assert (session.compression_failures, session.compression_skip_turns) == expected
-        assert len(session.history) == 50, "failed compression never trims"
+            await _compress_once(slot, cache, adapter)
+            assert (cache.compression_failures, cache.compression_skip_turns) == expected
+        assert len(cache.history) == 50, "failed compression never trims"
 
     warnings = [r.getMessage() for r in caplog.records if "consecutive failure" in r.getMessage()]
     assert len(warnings) == 6
     assert all("provider down" not in message for message in warnings)
 
-    await _compress_once(session, adapter)  # success
-    assert (session.compression_failures, session.compression_skip_turns) == (0, 0)
-    assert session.memory_summary == GOOD_SUMMARY
-    assert session.compressing is False
+    await _compress_once(slot, cache, adapter)
+    assert (cache.compression_failures, cache.compression_skip_turns) == (0, 0)
+    assert cache.memory_summary == GOOD_SUMMARY
+    assert cache.compressing is False
     assert adapter.calls == 7
-    assert session.history == _history(25)[-36:]
+    assert cache.history == _history(25)[-36:]
 
 
-async def test_stale_snapshot_leaves_backoff_unchanged(isolated_store):
-    session = await _new_session("backoff-stale")
-    session.history = _history(25)
-    session.compression_failures, session.compression_skip_turns = 2, 0
+async def test_replaced_cache_skips_the_request_and_leaves_backoff(isolated_store):
+    slot, cache = await _cached("backoff-stale", _history(25))
+    cache.compression_failures, cache.compression_skip_turns = 2, 0
     adapter = _ScriptedCompressor(GOOD_SUMMARY)
-    sessions[session.session_id] = session
-    try:
-        await compress_and_update_history(
-            session.session_id,
-            session.history,
-            worldline=SG,
-            revision=session.revision + 1,  # superseded before the request
-            conversation_id=session.conversation_id,
-            provider_snapshot=_snapshot(adapter),
-        )
-    finally:
-        sessions.pop(session.session_id, None)
+    slot.cache = None
+    await _compress_once(slot, cache, adapter)
     assert adapter.calls == 0
-    assert (session.compression_failures, session.compression_skip_turns) == (2, 0)
+    assert (cache.compression_failures, cache.compression_skip_turns) == (2, 0)
 
 
 # ---------------------------------------------------------------------------
-# Real turns: requests are spaced out, history is capped, success resets
+# Turns: requests are spaced out, the cache is capped, success resets
 # ---------------------------------------------------------------------------
-
-
-def _install_fake_chat(monkeypatch) -> None:
-    async def fake_get_chat_stream(
-        self,
-        active_history=None,
-        memory_summary=None,
-        api_key=None,
-        system_prompt=None,
-        temperature=0.7,
-        tools=None,
-        tool_choice=None,
-        model=None,
-        reasoning_effort=None,
-        isolated=False,
-    ):
-        build_stream_messages(
-            deepseek_service.build_persona_messages,
-            active_history,
-            memory_summary,
-            system_prompt,
-            isolated=isolated,
-        )
-        yield {"content": REPLY_JA, "tool_calls": None}
-
-    async def fake_translate_to_zh(self, text, api_key=None, model=None):
-        return "中文翻译"
-
-    async def no_enqueue(**kwargs):
-        return None
-
-    def no_auto_title(self, *args, **kwargs):
-        async def _noop():
-            return None
-
-        return asyncio.get_running_loop().create_task(_noop())
-
-    import app.services.memory_v11.jobs as jobs
-
-    monkeypatch.setattr(jobs, "enqueue_memory_job", no_enqueue)
-    monkeypatch.setattr(type(conversation_service), "schedule_auto_title", no_auto_title)
-    patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value=""))
-    # Patch the classes, not the shared instances: undoing an instance patch
-    # would leave the original bound method shadowing later class patches.
-    monkeypatch.setattr(type(deepseek_service), "get_chat_stream", fake_get_chat_stream)
-    monkeypatch.setattr(type(deepseek_service), "translate_to_zh", fake_translate_to_zh)
-
-
-async def _turn(session: SessionState, text: str) -> list[dict]:
-    session.append_message({"role": "user", "content": text, "id": None})
-    send_queue: asyncio.Queue = asyncio.Queue()
-    await processor_loop(session, text, send_queue, session.current_epoch, session.history_epoch)
-    # Let the background compression (if any) finish before the next turn.
-    if session.background_tasks:
-        await asyncio.wait_for(
-            asyncio.gather(*list(session.background_tasks), return_exceptions=True), 5
-        )
-    events = []
-    while not send_queue.empty():
-        events.append(send_queue.get_nowait()[1])
-    return events
 
 
 async def test_turns_back_off_after_failures_cap_history_and_resume_after_success(
     isolated_store, monkeypatch, caplog
 ):
-    _install_fake_chat(monkeypatch)
     monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 3)  # trigger = 8 rows
     monkeypatch.setattr(config, "HISTORY_RAW_KEEP_MESSAGES", 6)
 
@@ -246,35 +154,41 @@ async def test_turns_back_off_after_failures_cap_history_and_resume_after_succes
     requested_on: list[int] = []
     current_turn = {"n": 0}
 
-    async def fake_compress_history(self, history, api_key=None, old_summary="", model=None, identity_mode="okabe"):
-        requested_on.append(current_turn["n"])
-        return outcomes["result"]
+    class Compressor:
+        async def compress_history(self, history, old_summary="", **kwargs):
+            requested_on.append(current_turn["n"])
+            return outcomes["result"]
 
-    monkeypatch.setattr(type(deepseek_service), "compress_history", fake_compress_history)
-
-    session = await _new_session("backoff-turns")
-    session.history = _history(3)  # 6 rows; each turn adds 2
-    sessions[session.session_id] = session
+    owner, conversation_id = await _new_conversation("backoff-turns")
+    for row in _history(3):
+        await models.save_message(owner, row["role"], row["content"], SG, conversation_id=conversation_id)
+    slot = await refresh_cache(SG, owner, conversation_id)
+    state = SessionState(owner)
+    state.api_key = "test-provider-credential"
+    state.identity_mode = "self"
+    provider = _snapshot(Compressor())
     lengths = []
-    try:
-        with caplog.at_level(logging.WARNING, logger="app.routers.chat_ws"):
-            for turn in range(1, 13):
-                current_turn["n"] = turn
-                if turn == 7:
-                    outcomes["result"] = GOOD_SUMMARY  # provider recovers
-                events = await _turn(session, f"質問です{turn}")
-                assert any(e.get("type") == "status" and e.get("state") == "done" for e in events)
-                assert not [e for e in events if e.get("type") == "error"], events
-                lengths.append(len(session.history))
-    finally:
-        sessions.pop(session.session_id, None)
+    with caplog.at_level(logging.WARNING):
+        for turn in range(1, 13):
+            current_turn["n"] = turn
+            if turn == 7:
+                outcomes["result"] = GOOD_SUMMARY  # provider recovers
+            await models.save_message(owner, "user", f"質問です{turn}", SG, conversation_id=conversation_id)
+            await models.save_message(
+                owner, "assistant", f"[EMO:neutral] 答えです{turn}。", SG, conversation_id=conversation_id,
+            )
+            await schedule_history_compression(slot, provider, state)
+            if state.background_tasks:
+                await asyncio.wait_for(asyncio.gather(*list(state.background_tasks)), 5)
+            lengths.append(len(slot.cache.history))
 
     # Failures on turns 1, 3, 6 back off 1, 2, then 4 eligible turns; the
     # recovered provider is retried on turn 11 and, with the backoff reset,
     # the very next eligible turn (12) compresses again.
     assert requested_on == [1, 3, 6, 11, 12]
-    assert (session.compression_failures, session.compression_skip_turns) == (0, 0)
-    assert session.memory_summary == GOOD_SUMMARY
+    assert (slot.cache.compression_failures, slot.cache.compression_skip_turns) == (0, 0)
+    assert slot.cache.memory_summary == GOOD_SUMMARY
+    assert await models.get_latest_summary(owner, worldline=SG, conversation_id=conversation_id) == GOOD_SUMMARY
     # Turn 7 exceeded 2 * trigger (20 > 16) while backing off -> trimmed to 8.
     assert lengths[6] == 8
     assert max(lengths) <= 18
@@ -282,31 +196,25 @@ async def test_turns_back_off_after_failures_cap_history_and_resume_after_succes
 
 
 # ---------------------------------------------------------------------------
-# Session changed while the request was in flight (PR #10 review, item 2)
+# Conversation content changed while the request was in flight
 # ---------------------------------------------------------------------------
 
 
-def _switch_worldline(session: SessionState) -> None:
-    session.worldline = "beta"
+def _drop_cache(slot) -> None:
+    slot.cache = None
 
 
-def _reconnect(session: SessionState) -> None:
-    session.revision += 1
+def _advance_content_epoch(slot) -> None:
+    registry.set_content_epoch(*slot.key, (slot.content_epoch or 0) + 1)
 
 
-def _switch_conversation(session: SessionState) -> None:
-    session.conversation_id = f"{session.conversation_id}-other"
+def _seal(slot) -> None:
+    slot.seals.add("checking:late-outcome")
 
 
-def _erase_content(session: SessionState) -> None:
-    session.content_epoch += 1
-
-
-class _ChangesSessionMidRequest:
-    """compress_history that changes the session before its result arrives."""
-
-    def __init__(self, session: SessionState, change, outcome: str):
-        self.session = session
+class _ChangesConversationMidRequest:
+    def __init__(self, slot, change, outcome: str):
+        self.slot = slot
         self.change = change
         self.outcome = outcome
         self.calls = 0
@@ -314,28 +222,27 @@ class _ChangesSessionMidRequest:
     async def compress_history(self, history, old_summary="", **kwargs):
         self.calls += 1
         await asyncio.sleep(0)
-        self.change(self.session)
+        self.change(self.slot)
         if self.outcome == "error":
             raise RuntimeError("late provider failure")
         return GOOD_SUMMARY if self.outcome == "success" else ""
 
 
-async def test_late_outcome_after_session_changed_leaves_backoff(isolated_store):
-    for change in (_switch_worldline, _reconnect, _switch_conversation, _erase_content):
+async def test_late_outcome_after_conversation_changed_leaves_backoff(isolated_store):
+    for change in (_drop_cache, _advance_content_epoch, _seal):
         for outcome in ("empty", "error", "success"):
-            session = await _new_session("backoff-late")
-            session.history = _history(25)
-            session.compression_failures, session.compression_skip_turns = 2, 0
-            adapter = _ChangesSessionMidRequest(session, change, outcome)
+            slot, cache = await _cached("backoff-late", _history(25))
+            cache.compression_failures, cache.compression_skip_turns = 2, 0
+            adapter = _ChangesConversationMidRequest(slot, change, outcome)
 
-            await _compress_once(session, adapter)
+            await _compress_once(slot, cache, adapter)
 
             assert adapter.calls == 1, "the request was issued against a valid snapshot"
             # A late failure must not count, a late (rejected) success must not reset.
-            assert (session.compression_failures, session.compression_skip_turns) == (2, 0)
-            assert session.compressing is False
-            assert len(session.history) == 50, "a late result never trims"
-            assert session.memory_summary != GOOD_SUMMARY
+            assert (cache.compression_failures, cache.compression_skip_turns) == (2, 0)
+            assert cache.compressing is False
+            assert len(cache.history) == 50, "a late result never trims"
+            assert cache.memory_summary != GOOD_SUMMARY
 
 
 # ---------------------------------------------------------------------------
@@ -346,15 +253,14 @@ PRIVATE_TEXT = "ユーザーの秘密メモ-7f3a"
 
 
 async def test_compression_error_is_logged_without_its_message(isolated_store, caplog, capsys):
-    session = await _new_session("backoff-redact")
-    session.history = _history(25)
+    slot, cache = await _cached("backoff-redact", _history(25))
     adapter = _ScriptedCompressor(RuntimeError(f"upstream echoed: {PRIVATE_TEXT}"))
 
     with caplog.at_level(logging.DEBUG):
-        await _compress_once(session, adapter)
+        await _compress_once(slot, cache, adapter)
 
     assert adapter.calls == 1
-    assert (session.compression_failures, session.compression_skip_turns) == (1, 1)
+    assert (cache.compression_failures, cache.compression_skip_turns) == (1, 1)
     assert any(
         r.getMessage().endswith("compression failed (RuntimeError)") for r in caplog.records
     )

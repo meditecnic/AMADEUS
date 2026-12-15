@@ -10,12 +10,22 @@ from uuid import uuid4
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from starlette.websockets import WebSocketState
 
-from app import config
-from app.db import normalize_worldline
+from app import config, models
+from app.db import normalize_identity_mode, normalize_worldline
 from app.services import data_relocation, data_startup
+from app.services.conversation_admission import conversation_admission
+from app.services.conversation_slots import keep_turn_emotion, load_turn_state, registry
+from app.services.conversations import ConversationNotFound, conversation_service
 from app.services.credentials import credential_store
 from app.services.provider_runtime import provider_registry
 from app.services.session_manager import session_coordinator
+from app.services.turn_pipeline.history_compression import schedule_history_compression
+from app.services.turn_pipeline.session_state import (
+    ChatSession,
+    SessionState,
+    render_system_prompt,
+    turn_state,
+)
 from app.services.soul_engine import soul_engine
 from app.services.speech import speech_service
 
@@ -44,6 +54,73 @@ async def _send_voice_payload(websocket: WebSocket, payload: dict) -> None:
             await websocket.send_json({"type": "voice.error", "message": "TTS returned invalid WAV data"})
         return
     await websocket.send_json(payload)
+
+
+class VoiceForeground:
+    """The voice connection's own foreground; it never changes the chat foreground."""
+
+    def __init__(self, session_id: str, worldline: str):
+        self.session_id = session_id
+        self.worldline = worldline
+        self.generation = 1
+        self.conversation_id: str | None = None
+        self.identity_mode = "okabe"
+        self.provider_id = "deepseek"
+        self.model = config.DEEPSEEK_MODEL
+
+    async def load(self) -> None:
+        selected = await conversation_service.read_selected(self.session_id, self.worldline)
+        if selected is None or registry.sealed(self.worldline, self.session_id, str(selected["id"])):
+            return
+        self.conversation_id = str(selected["id"])
+        self.identity_mode = normalize_identity_mode(selected.get("identity_mode"))
+        self.provider_id = str(selected.get("provider_id") or self.provider_id)
+        self.model = str(selected.get("model_id") or self.model)
+
+    async def content_epoch(self) -> int | None:
+        if self.conversation_id is None:
+            return None
+        return await models.get_conversation_content_epoch(self.session_id, self.worldline, self.conversation_id)
+
+    async def create_draft(self) -> str:
+        from app.routers.chat_ws import sessions
+
+        chat = sessions.get(self.session_id)
+        created = await conversation_service.create(
+            self.session_id, self.worldline, provider_id=self.provider_id, model_id=self.model,
+            identity_mode=getattr(chat, "default_identity_mode", None) or self.identity_mode,
+        )
+        return str(created["id"])
+
+    async def turn_state(self, conversation_id: str, chat: ChatSession | None) -> SessionState:
+        record = await conversation_service.require_owned(conversation_id, self.session_id, self.worldline)
+        state = turn_state(chat, self.session_id)
+        state.background_tasks = set()
+        state.client_type = "voice"
+        state.worldline = self.worldline
+        state.conversation_id = conversation_id
+        state.conversation_mode = "history"
+        state.identity_mode = normalize_identity_mode(record.get("identity_mode"))
+        state.provider_id = str(record.get("provider_id") or self.provider_id)
+        state.model = str(record.get("model_id") or self.model)
+        state.api_key = credential_store.get(state.provider_id) or ""
+        if chat is not None:
+            state.reasoning_effort = chat.reasoning_effort
+            state.system_prompt = render_system_prompt(
+                chat.base_system_prompt, self.worldline, chat.client_type, state.identity_mode,
+            )
+        state.current_epoch = state.revision = self.generation
+        await load_turn_state(state, self.worldline, conversation_id)
+        return state
+
+
+class _TurnFrames:
+    def __init__(self, queue: asyncio.Queue, conversation_id: str, erasures: int):
+        self.queue = queue
+        self.mark = (conversation_id, erasures)
+
+    async def put(self, item):
+        return await self.queue.put((*item, *self.mark))
 
 
 class _VoiceAdmission(WebSocket):
@@ -77,14 +154,16 @@ async def websocket_voice_endpoint(websocket: WebSocket):
     except ValueError:
         await _reject_voice(websocket, "invalid_worldline", "Unsupported worldline")
         return
-    from app.routers.chat_ws import SessionState, sessions, sessions_creation_lock
+    from app.routers.chat_ws import sessions
     from app.services.turn_pipeline.processor import process_queued_turn
-    from app.services.conversation_admission import session_admission
-    async with sessions_creation_lock:
-        session = sessions.setdefault(session_id, SessionState(session_id))
-    session.worldline = worldline
-    session.client_type = "voice"
-    await session.load_from_db()
+    voice = VoiceForeground(session_id, worldline)
+    try:
+        await voice.load()
+    except Exception as exc:
+        print(f"[Voice Error] ({type(exc).__name__})")
+        await websocket.send_json({"type": "voice.error", "message": "Voice is temporarily unavailable"})
+        await websocket.close()
+        return
     await session_coordinator.acquire_lease(session_id, worldline, websocket, kind="voice")
     buffer = bytearray()
     sample_rate = 16000
@@ -93,17 +172,32 @@ async def websocket_voice_endpoint(websocket: WebSocket):
     authenticated = False
     connection_id = str(uuid4())
     send_queue: asyncio.Queue = asyncio.Queue()
+    recognition = asyncio.Lock()
+    turns: set[asyncio.Task] = set()
 
     async def writer():
         while True:
             item = await send_queue.get()
             if item is None:
                 return
-            epoch, payload = item
-            if epoch == session.current_epoch:
-                await _send_voice_payload(websocket, payload)
+            epoch, payload, *mark = item
+            if epoch != voice.generation:
+                continue
+            if mark and registry.erasures(worldline, session_id, mark[0]) != mark[1]:
+                continue
+            await _send_voice_payload(websocket, payload)
 
     async def commit(reason: str):
+        async with recognition:
+            try:
+                await transcribe_and_dispatch(reason)
+            except Exception as exc:
+                if websocket.application_state == WebSocketState.DISCONNECTED:
+                    raise
+                print(f"[Voice Error] ({type(exc).__name__})")
+                await websocket.send_json({"type": "voice.error", "message": "Voice turn failed"})
+
+    async def transcribe_and_dispatch(reason: str):
         nonlocal buffer, last_speech_at
         pcm = bytes(buffer)
         buffer.clear()
@@ -113,32 +207,84 @@ async def websocket_voice_endpoint(websocket: WebSocket):
             await websocket.send_json({"type": "voice.discarded", "reason": "too_short"})
             return
         await websocket.send_json({"type": "stt.status", "state": "transcribing", "reason": reason})
-        transcription_history_epoch = session.history_epoch
+        start_generation, start_conversation = voice.generation, voice.conversation_id
+        try:
+            start_epoch = await voice.content_epoch()
+        except ConversationNotFound:
+            await websocket.send_json({"type": "voice.discarded", "reason": "context_changed"})
+            return
         try:
             text, emotion, confidence = await speech_service.transcribe_pcm(pcm, sample_rate, channels)
         except Exception as exc:
             print(f"[STT Error] ({type(exc).__name__})")
             await websocket.send_json({"type": "voice.error", "stage": "stt", "message": "Speech recognition failed", "degraded": True})
             return
-        if session.erasure_pending or session.history_epoch != transcription_history_epoch:
-            await websocket.send_json({'type':'voice.discarded', 'reason':'context_changed'})
+        if not session_coordinator.holds_lease(session_id, worldline, websocket, kind="voice"):
             return
-        await soul_engine.apply_speech_emotion(
-            session_id,
-            worldline,
-            emotion,
-            confidence,
-            identity_mode=getattr(session, "identity_mode", "okabe"),
-        )
-        await websocket.send_json({"type": "stt.final", "content": text, "emotion": emotion, "confidence": confidence})
-        async with session_admission(session):
-            if (text and not session.is_busy and not session.erasure_pending
-                    and not session.turn_queue.turns(session.worldline)):
-                session.is_busy = True
-                session.active_task = asyncio.create_task(
-                    process_queued_turn(session, text, send_queue, session.current_epoch, session.history_epoch)
+        if not text:
+            await websocket.send_json({"type": "stt.final", "content": text, "emotion": emotion, "confidence": confidence})
+            return
+        finishing = {entry.task for entry in registry.entries(session_id)
+                     if entry.connection_id == connection_id and entry.replied and not entry.task.done()}
+        if finishing:
+            await asyncio.wait(finishing)
+        conversation_id = start_conversation or await voice.create_draft()
+        async with conversation_admission(worldline, session_id, conversation_id):
+            slot = registry.slot(worldline, session_id, conversation_id)
+            try:
+                changed = (
+                    not session_coordinator.holds_lease(session_id, worldline, websocket, kind="voice")
+                    or voice.generation != start_generation
+                    or voice.conversation_id not in (start_conversation, None)
+                    or slot.sealed
+                    or (start_conversation is not None
+                        and await models.get_conversation_content_epoch(session_id, worldline, conversation_id)
+                        != start_epoch)
                 )
-                session.active_task_connection_id = connection_id
+            except ConversationNotFound:
+                changed = True
+            busy = not changed and slot.busy()
+            entry = None
+            if not changed and not busy:
+                state = await voice.turn_state(conversation_id, sessions.get(session_id))
+                frames = _TurnFrames(send_queue, conversation_id,
+                                     registry.erasures(worldline, session_id, conversation_id))
+                entry = registry.register(worldline, session_id, conversation_id, "voice", connection_id)
+                state.slot_entry = entry
+                entry.state = state
+                voice.conversation_id = conversation_id
+        if changed:
+            await websocket.send_json({"type": "voice.discarded", "reason": "context_changed"})
+            return
+        if busy:
+            await websocket.send_json({"type": "stt.final", "content": text, "emotion": emotion, "confidence": confidence})
+            await websocket.send_json({
+                "type": "error", "code": "conversation_busy", "recoverable": True,
+                "message": "这个会话正在生成回复，请稍后再说。",
+            })
+            return
+        try:
+            await soul_engine.apply_speech_emotion(
+                session_id, worldline, emotion, confidence, identity_mode=state.identity_mode,
+            )
+            await websocket.send_json({"type": "stt.final", "content": text, "emotion": emotion, "confidence": confidence})
+        except BaseException:
+            entry.release()
+            raise
+        task = asyncio.create_task(run_turn(state, text, conversation_id, frames))
+        entry.attach(task)
+        turns.add(task)
+        task.add_done_callback(turns.discard)
+
+    async def run_turn(state, text: str, conversation_id: str, frames: _TurnFrames) -> None:
+        await process_queued_turn(state, text, frames, voice.generation)
+        if state.erasure_pending:
+            return
+        async with conversation_admission(worldline, session_id, conversation_id):
+            slot = registry.slot(worldline, session_id, conversation_id)
+            keep_turn_emotion(slot, state)
+            if state.turn_provider is not None:
+                await schedule_history_compression(slot, state.turn_provider, state)
 
     async def vad_monitor():
         nonlocal last_speech_at
@@ -183,15 +329,14 @@ async def websocket_voice_endpoint(websocket: WebSocket):
                 await _reject_voice(websocket, "unauthorized", "Authentication required")
                 break
             if kind == "auth":
-                api_key = credential_store.get(session.provider_id)
+                api_key = credential_store.get(voice.provider_id)
                 provider_snapshot = provider_registry.snapshot(
-                    session.provider_id,
-                    session.model,
+                    voice.provider_id,
+                    voice.model,
                 )
                 if provider_snapshot.credential_required and not api_key:
                     await websocket.send_json({"type": "voice.error", "message": "API key required"})
                     continue
-                session._set_provider_credentials(session.provider_id, api_key or "")
                 authenticated = True
                 await websocket.send_json({"type": "voice.ready", "worldline": worldline, "vad_silence_ms": config.VAD_SILENCE_MS})
             elif kind == "voice.start":
@@ -213,8 +358,14 @@ async def websocket_voice_endpoint(websocket: WebSocket):
                 await websocket.send_json({"type": "pong"})
     except WebSocketDisconnect:
         pass
+    except RuntimeError:
+        # Sending on a socket the server already closed, e.g. after its lease was replaced.
+        if websocket.application_state != WebSocketState.DISCONNECTED:
+            raise
     finally:
         writer_task.cancel()
         monitor_task.cancel()
-        await asyncio.gather(writer_task, monitor_task, return_exceptions=True)
-        await session_coordinator.release_lease(session_id, worldline, websocket, kind="voice")
+        for task in turns:
+            task.cancel()
+        await asyncio.gather(writer_task, monitor_task, *turns, return_exceptions=True)
+        session_coordinator.release_lease(session_id, websocket, kind="voice")

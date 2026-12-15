@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
@@ -11,9 +12,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from pipeline_patch import pipeline_patch
-from app import config
+from app import config, models
 from app.domain.segments import AudioErrorCode
-from app.routers import chat_ws
 from app.services.tts_queue import EMOTION_REF_MAP, TTSQueueManager, TTSServiceError
 
 
@@ -281,7 +281,7 @@ def test_legacy_v1_dispatch_merges_short_fragment_without_duplicating_history(ap
 
     assert fake_tts.calls == [text]
     assistant_rows = [
-        row["content"] for row in chat_ws.sessions[session_id].history if row["role"] == "assistant"
+        row["content"] for row in asyncio.run(models.get_session_messages(session_id)) if row["role"] == "assistant"
     ]
     assert assistant_rows and assistant_rows[-1].endswith(text)
     assert assistant_rows[-1].count(text) == 1
