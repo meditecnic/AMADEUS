@@ -66,12 +66,17 @@ async def _settle_foreground(conversation_id: str, session_id: str, worldline: s
     conversation_service.repair_selection(session_id, worldline, conversation_id, neighbor or "")
 
 
+def _refuse_busy_without_queueing(slot) -> None:
+    if slot.turns:
+        raise _conflict("conversation_busy")
+
+
 async def _erase(conversation_id: str, session_id: str, worldline: str, work, *,
                  deleting: bool = False, require_idle: bool = False):
     slot = registry.slot(worldline, session_id, conversation_id)
     checking = f"checking:{uuid4()}"
-    if require_idle and slot.turns:
-        raise _conflict("conversation_busy")
+    if require_idle:
+        _refuse_busy_without_queueing(slot)
     try:
         async with conversation_admission(worldline, session_id, conversation_id):
             record = await conversation_service.require_owned(conversation_id, session_id, worldline)
