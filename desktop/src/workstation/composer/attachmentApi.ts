@@ -22,11 +22,20 @@ const IMAGE_EXT_MIME: Record<string, string> = {
 
 const DOC_EXT_MIME: Record<string, string> = {
   pdf: 'application/pdf',
-  doc: 'application/msword',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  ppt: 'application/vnd.ms-powerpoint',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 };
+
+const OCR_MIMES = new Set(Object.values(DOC_EXT_MIME));
+
+export function isOcrMime(mime: string | null | undefined): boolean {
+  if (!mime) return false;
+  return OCR_MIMES.has(mime.split(';', 1)[0].trim().toLowerCase());
+}
+
+export function isOcrItem(item: { kind: string; mime?: string | null; name: string }): boolean {
+  if (item.kind !== 'file') return false;
+  return isOcrMime(item.mime || resolveUploadMime({ name: item.name, type: '' }));
+}
 
 const TEXT_EXT_MIME: Record<string, string> = {
   txt: 'text/plain',

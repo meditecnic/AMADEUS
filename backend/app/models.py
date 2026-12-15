@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+import json
 import sqlite3
 
 from app.db import get_db, normalize_identity_mode, normalize_worldline
 from app.services.working_summary import decode_working_summary, encode_working_summary
+
+
+class AttachmentBindError(RuntimeError):
+    """Raised when one or more queued attachments disappeared before binding."""
 
 
 async def _resolve_conversation_id(
@@ -33,19 +39,34 @@ async def save_message(
     revision: int = 0,
     conversation_id: str | None = None,
     translation: str | None = None,
+    attachment_ids: Sequence[str] = (),
 ):
     wl = normalize_worldline(worldline)
     cid = await _resolve_conversation_id(session_id, wl, conversation_id)
     db = await get_db(wl, "history")
     try:
+        if attachment_ids:
+            await db.execute("BEGIN IMMEDIATE")
         cur = await db.execute(
             """INSERT INTO messages(
                    session_id,conversation_id,role,content,translation,turn_id,revision
                  ) VALUES(?,?,?,?,?,?,?)""",
             (session_id, cid, role, content, translation, turn_id, revision),
         )
+        message_id = cur.lastrowid
+        if attachment_ids:
+            unique_ids = list(dict.fromkeys(attachment_ids))
+            bound = await db.execute(
+                """UPDATE attachments SET message_id=?
+                   WHERE session_id=? AND conversation_id=? AND message_id IS NULL
+                     AND id IN (SELECT value FROM json_each(?))""",
+                (message_id, session_id, cid, json.dumps(unique_ids)),
+            )
+            if bound.rowcount != len(unique_ids):
+                await db.rollback()
+                raise AttachmentBindError("attachment_missing_on_bind")
         await db.commit()
-        return cur.lastrowid
+        return message_id
     finally:
         await db.close()
 

@@ -44,6 +44,19 @@ def entry(state: str, reason: str | None = None, *, gate: str = "unverified",
             "opt_in": {"required": False, "enabled": False}}
 
 
+def is_capability_allowed(entry_dict: dict[str, Any] | None) -> bool:
+    """Mirror frontend capabilityHint().usable: ready/via AND (verified/not_applicable OR opted-in)."""
+    if not isinstance(entry_dict, dict):
+        return False
+    if entry_dict.get("state") not in {"ready", "via"}:
+        return False
+    opt_in = entry_dict.get("opt_in")
+    enabled = isinstance(opt_in, dict) and bool(opt_in.get("enabled"))
+    if entry_dict.get("gate") == "unverified" and not enabled:
+        return False
+    return True
+
+
 async def _vision(context: AbilityContext) -> dict[str, Any]:
     image_input = context.model_supports.get("image_input")
     if image_input is True:

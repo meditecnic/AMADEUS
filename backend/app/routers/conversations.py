@@ -523,6 +523,8 @@ async def delete_attachment(
             raise _not_found(exc) from exc
         if registry.sealed(wl, session_id, conversation_id):
             raise _conflict("conversation_erasure_pending")
+        if attachments.is_reserved(wl, session_id, conversation_id, attachment_id):
+            raise _conflict("conversation_busy")
         existing = await attachments.get_attachment(wl, session_id, conversation_id, attachment_id)
         if existing is None:
             raise HTTPException(status_code=404, detail={"code": "attachment_not_found"})

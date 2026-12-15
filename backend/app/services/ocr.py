@@ -84,11 +84,6 @@ async def recognize_document(
     pages.sort(key=lambda item: int(item.get("index", 0)))
     raw_count = payload.get("page_count")
     page_count = int(raw_count) if isinstance(raw_count, int) and not isinstance(raw_count, bool) and raw_count >= 0 else len(pages)
-    if page_count > attachments.MAX_DOCUMENT_PAGES:
-        raise OcrError(
-            "attachment_too_many_pages",
-            f"文档页数超过上限（最多 {attachments.MAX_DOCUMENT_PAGES} 页）。",
-        )
 
     sections: list[str] = []
     for item in pages:
@@ -131,6 +126,11 @@ async def extract_attachment_text(
         input_tokens=result.input_tokens,
         output_tokens=result.output_tokens,
     )
+    if result.page_count > attachments.MAX_DOCUMENT_PAGES:
+        raise OcrError(
+            "attachment_too_many_pages",
+            f"文档页数超过上限（最多 {attachments.MAX_DOCUMENT_PAGES} 页）。",
+        )
     await attachments.save_ocr_text(
         worldline,
         str(row["id"]),

@@ -78,6 +78,7 @@ import { keepPreviews } from '../workstation/composer/sentPreviews';
 import {
   deleteAttachment,
   fetchCapabilities,
+  isOcrItem,
   resolveUploadMime,
   uploadAttachment,
 } from '../workstation/composer/attachmentApi';
@@ -1667,6 +1668,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
   const tray = useComposerTray(trayTransport);
   const [uploadingDraftAttachments, setUploadingDraftAttachments] = useState(false);
+  const [ocrCrossVendorConfirmed, setOcrCrossVendorConfirmed] = useState(false);
   const sentNowRef = useRef<{ content: string; extras: TurnExtras } | null>(null);
   const lastUserLineId = visibleMessages.reduce<string | null>((found, msg) => (msg.role === 'user' && !msg.systemError ? msg.id : found), null);
   const extrasOf = (msg: (typeof visibleMessages)[number]): TurnExtras | undefined => {
@@ -1697,6 +1699,18 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const freshSheets = useFreshSheets(activeConversationId, conversationSheets.map((sheet) => sheet.id), stage2.loadedFor === activeConversationId);
   const trayItems = tray.items;
   const trayBlind = !abilities.vision && trayItems.some((item) => item.kind === 'image');
+  const visionHint = capabilities.hint('vision');
+  const ocrEntry = capabilities.manifest?.capabilities.ocr;
+  const ocrHint = capabilities.hint('ocr');
+  const trayOcrIds = trayItems.filter((item) => isOcrItem(item)).map((item) => item.id).join(',');
+  const trayHasOcr = trayOcrIds.length > 0;
+  const ocrUsable = stage2.enabled ? true : capabilities.usable('ocr');
+  const ocrVia = !stage2.enabled && ocrEntry?.state === 'via';
+  const trayOcrBlocked = !stage2.enabled && trayHasOcr && !ocrUsable;
+  const trayOcrUnconfirmed = !stage2.enabled && trayHasOcr && ocrUsable && ocrVia && !ocrCrossVendorConfirmed;
+  useEffect(() => {
+    setOcrCrossVendorConfirmed(false);
+  }, [activeProviderId, activeModelId, activeConversationId, worldline, trayOcrIds]);
   useEffect(() => {
     if (locked || !activeProviderId || !trayBlind || stage2.enabled) return undefined;
     const missing = availableModels
@@ -1719,7 +1733,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
     return () => controller.abort();
   }, [locked, activeProviderId, activeModelId, availableModels, trayBlind, stage2.enabled]);
-  const trayHeld = trayBlind || tray.reading || uploadingDraftAttachments;
+  const trayHeld = trayBlind || trayOcrBlocked || trayOcrUnconfirmed || tray.reading || uploadingDraftAttachments;
   const { clear: clearTray } = tray;
   const skipNextTrayClearRef = useRef(false);
   useEffect(() => {
@@ -2968,6 +2982,17 @@ export const Workstation: React.FC<WorkstationProps> = ({
     abilities,
     modelName: availableModels.find((row) => row.id === activeModelId)?.display_name ?? activeModelId,
     visionModel: visionModel ? { id: visionModel.id, name: visionModel.display_name } : null,
+    visionHint: stage2.enabled ? undefined : visionHint,
+    ocr: stage2.enabled ? undefined : {
+      usable: ocrUsable,
+      via: ocrVia,
+      reasonText: ocrHint.text,
+      sendsTo: ocrHint.sendsTo,
+      providerName: activeProvider?.display_name || activeProviderId,
+      confirmed: ocrCrossVendorConfirmed,
+      onConfirmChange: setOcrCrossVendorConfirmed,
+    },
+    onOpenConnections: () => openMenu('connections'),
     onSwitchModel: changeModel,
     onRestorePaste: (text) => {
       setInputText((current) => (current.trim() ? `${current.replace(/\s+$/, '')}\n${text}` : text));

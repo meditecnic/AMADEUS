@@ -9,21 +9,19 @@ import io
 import json
 import os
 from pathlib import Path
-import re
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 
 from PIL import Image, ImageOps, UnidentifiedImageError
+from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 from app.db import get_data_root, get_db, normalize_worldline
 
 IMAGE_MIMES = frozenset({"image/png", "image/jpeg", "image/webp"})
 OCR_MIMES = frozenset({
     "application/pdf",
-    "application/msword",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/vnd.ms-powerpoint",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 })
 TEXT_MIMES = frozenset({
@@ -37,9 +35,6 @@ EXTENSIONS = {
     "image/jpeg": ".jpg",
     "image/webp": ".webp",
     "application/pdf": ".pdf",
-    "application/msword": ".doc",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
-    "application/vnd.ms-powerpoint": ".ppt",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
     "text/plain": ".txt",
     "text/markdown": ".md",
@@ -61,11 +56,39 @@ THUMBNAIL_MAX_EDGE = 512
 MAX_IMAGE_PIXELS = 50_000_000
 DRAFT_TTL = timedelta(hours=24)
 
-_PDF_PAGES_COUNT_RE = re.compile(rb"/Type\s*/Pages\b[^>]{0,2048}?/Count\s+(\d+)", re.DOTALL)
-_PDF_COUNT_PAGES_RE = re.compile(rb"/Count\s+(\d+)[^>]{0,2048}?/Type\s*/Pages\b", re.DOTALL)
-_PDF_PAGE_OBJ_RE = re.compile(rb"/Type\s*/Page(?![A-Za-z0-9_])")
-_PPTX_SLIDE_RE = re.compile(r"^ppt/slides/slide\d+\.xml$")
-_OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_RESERVED: dict[tuple[str, str, str, str], str] = {}
+_RESERVED_BY_TOKEN: dict[str, set[tuple[str, str, str, str]]] = {}
+
+
+def reserve(
+    worldline: str,
+    session_id: str,
+    conversation_id: str,
+    attachment_ids: list[str] | tuple[str, ...],
+    token: str,
+) -> bool:
+    wl = normalize_worldline(worldline)
+    keys = [(wl, session_id, conversation_id, aid) for aid in attachment_ids]
+    if any(key in _RESERVED for key in keys):
+        return False
+    bucket = _RESERVED_BY_TOKEN.setdefault(token, set())
+    for key in keys:
+        _RESERVED[key] = token
+        bucket.add(key)
+    return True
+
+
+def release(token: str) -> None:
+    keys = _RESERVED_BY_TOKEN.pop(token, None)
+    if not keys:
+        return
+    for key in keys:
+        if _RESERVED.get(key) == token:
+            _RESERVED.pop(key, None)
+
+
+def is_reserved(worldline: str, session_id: str, conversation_id: str, attachment_id: str) -> bool:
+    return (normalize_worldline(worldline), session_id, conversation_id, attachment_id) in _RESERVED
 
 
 class AttachmentError(ValueError):
@@ -137,62 +160,55 @@ def _make_webp_thumbnail(data: bytes, expected_mime: str) -> bytes:
     return out.getvalue()
 
 
-def _count_pdf_pages(data: bytes) -> int | None:
+def _count_pdf_pages(data: bytes) -> int:
     if b"%PDF-" not in data[:1024]:
         raise AttachmentError(422, "invalid_attachment_content", "不是有效的 PDF 文件。")
-    counts = [int(m) for m in _PDF_PAGES_COUNT_RE.findall(data)]
-    counts.extend(int(m) for m in _PDF_COUNT_PAGES_RE.findall(data))
-    if counts:
-        best = max(counts)
-        if best > 0:
-            return best
-    page_objs = len(_PDF_PAGE_OBJ_RE.findall(data))
-    return page_objs if page_objs > 0 else None
+    try:
+        reader = PdfReader(io.BytesIO(data), strict=True)
+        if reader.is_encrypted:
+            raise AttachmentError(422, "invalid_attachment_content", "不支持加密的 PDF 文件。")
+        pages = len(reader.pages)
+    except AttachmentError:
+        raise
+    except (PdfReadError, KeyError, ValueError, TypeError, OSError, RecursionError) as exc:
+        raise AttachmentError(422, "invalid_attachment_content", "PDF 文件损坏或无法确定页数。") from exc
+    if pages <= 0:
+        raise AttachmentError(422, "invalid_attachment_content", "PDF 文件没有可识别的页面。")
+    return pages
 
 
 def _count_pptx_pages(data: bytes) -> int:
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            names = zf.namelist()
-    except zipfile.BadZipFile as exc:
-        raise AttachmentError(422, "invalid_attachment_content", "不是有效的 PPTX 文件。") from exc
-    slides = sum(1 for name in names if _PPTX_SLIDE_RE.match(name))
-    if slides == 0 and "ppt/presentation.xml" not in names:
-        raise AttachmentError(422, "invalid_attachment_content", "不是有效的 PPTX 文件。")
-    return slides
-
-
-def _count_docx_pages(data: bytes) -> int | None:
-    try:
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
             names = set(zf.namelist())
-            if "word/document.xml" not in names:
-                raise AttachmentError(422, "invalid_attachment_content", "不是有效的 DOCX 文件。")
-            if "docProps/app.xml" in names:
-                try:
-                    root = ET.fromstring(zf.read("docProps/app.xml"))
-                    for elem in root.iter():
-                        if elem.tag.endswith("}Pages") or elem.tag == "Pages":
-                            if elem.text and elem.text.strip().isdigit():
-                                pages = int(elem.text.strip())
-                                if pages > 0:
-                                    return pages
-                except ET.ParseError:
-                    pass
-            doc_xml = zf.read("word/document.xml")
-            breaks = doc_xml.count(b'w:type="page"') + doc_xml.count(b"lastRenderedPageBreak")
-            if breaks > 0:
-                return breaks + 1
+            if "ppt/presentation.xml" not in names:
+                raise AttachmentError(422, "invalid_attachment_content", "不是有效的 PPTX 文件。")
+            pres_root = ET.fromstring(zf.read("ppt/presentation.xml"))
+            slide_rids = [
+                elem.attrib.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id")
+                for elem in pres_root.iter()
+                if elem.tag.endswith("}sldId") or elem.tag == "sldId"
+            ]
+            if not slide_rids:
+                raise AttachmentError(422, "invalid_attachment_content", "PPTX 文件没有可识别的幻灯片。")
+            if "ppt/_rels/presentation.xml.rels" in names:
+                rels_root = ET.fromstring(zf.read("ppt/_rels/presentation.xml.rels"))
+                targets = {
+                    elem.attrib.get("Id"): elem.attrib.get("Target", "")
+                    for elem in rels_root.iter()
+                    if elem.tag.endswith("}Relationship") or elem.tag == "Relationship"
+                }
+                for rid in slide_rids:
+                    target = targets.get(rid or "", "").lstrip("/")
+                    part = target if target.startswith("ppt/") else f"ppt/{target}"
+                    if part not in names:
+                        raise AttachmentError(422, "invalid_attachment_content", "PPTX 幻灯片引用不完整。")
+                    ET.fromstring(zf.read(part))
+            return len(slide_rids)
     except AttachmentError:
         raise
-    except zipfile.BadZipFile as exc:
-        raise AttachmentError(422, "invalid_attachment_content", "不是有效的 DOCX 文件。") from exc
-    return None
-
-
-def _validate_ole_document(data: bytes) -> None:
-    if not (data.startswith(_OLE_MAGIC) or data.lstrip().startswith(b"{\\rtf")):
-        raise AttachmentError(422, "invalid_attachment_content", "无法识别文档文件格式。")
+    except (zipfile.BadZipFile, ET.ParseError, KeyError, ValueError, OSError) as exc:
+        raise AttachmentError(422, "invalid_attachment_content", "不是有效的 PPTX 文件。") from exc
 
 
 def prepare_upload(
@@ -242,17 +258,14 @@ def prepare_upload(
             thumbnail=None,
         )
 
-    pages: int | None = None
     if normalized_mime == "application/pdf":
         pages = _count_pdf_pages(data)
     elif normalized_mime == "application/vnd.openxmlformats-officedocument.presentationml.presentation":
         pages = _count_pptx_pages(data)
-    elif normalized_mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
-        pages = _count_docx_pages(data)
     else:
-        _validate_ole_document(data)
+        raise AttachmentError(415, "unsupported_attachment", "暂不支持这种文件类型。")
 
-    if pages is not None and pages > MAX_DOCUMENT_PAGES:
+    if pages > MAX_DOCUMENT_PAGES:
         raise AttachmentError(
             422,
             "attachment_too_many_pages",
@@ -421,6 +434,18 @@ async def for_messages(worldline: str, conversation_id: str) -> dict[int, list[d
     for row in rows:
         grouped.setdefault(row["message_id"], []).append(describe(row))
     return grouped
+
+
+async def conversation_has_bound(worldline: str, conversation_id: str) -> bool:
+    db = await get_db(worldline, "history")
+    try:
+        row = await (await db.execute(
+            "SELECT 1 FROM attachments WHERE conversation_id=? AND message_id IS NOT NULL LIMIT 1",
+            (conversation_id,),
+        )).fetchone()
+        return row is not None
+    finally:
+        await db.close()
 
 
 async def raw_for_messages(worldline: str, conversation_id: str, message_ids: list[int]) -> dict[int, list[dict]]:

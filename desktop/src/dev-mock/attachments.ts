@@ -20,9 +20,6 @@ export type StoredMockAttachment = MockAttachment & {
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 const OCR_TYPES = new Set([
   'application/pdf',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/vnd.ms-powerpoint',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 ]);
 const TEXT_TYPES = new Set(['text/plain', 'text/markdown', 'text/csv', 'application/json']);

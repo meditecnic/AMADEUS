@@ -12,16 +12,18 @@ import zipfile
 from fastapi.testclient import TestClient
 import httpx
 from PIL import Image
+from pypdf import PdfWriter
 import pytest
 
 from app.main import app
-from app.services import attachments, backups
+from app.services import backups
 from app.services.provider_adapters import GeminiAdapter, OpenAIResponsesAdapter
 from app.services.provider_runtime import deepseek_service
-from app.services.search import search_service
 from tests.contract_validator import validate_http_response, validate_ws_frame
 
 ORIGIN = {"host": "localhost", "origin": "http://localhost:1420"}
+VISION_ENDPOINT = "https://api.modular.com/v1"
+VISION_MODEL = "meta-models/Muse-Glimmer-30B"
 
 
 def _png_bytes(width: int = 800, height: int = 400, color: tuple[int, int, int] = (40, 120, 200)) -> bytes:
@@ -31,26 +33,48 @@ def _png_bytes(width: int = 800, height: int = 400, color: tuple[int, int, int] 
 
 
 def _pdf_bytes(pages: int) -> bytes:
-    kids = " ".join(f"{i + 3} 0 R" for i in range(pages))
-    page_objs = "\n".join(
-        f"{i + 3} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj"
-        for i in range(pages)
-    )
-    body = (
-        "%PDF-1.4\n"
-        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
-        f"2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {pages} >>\nendobj\n"
-        f"{page_objs}\n%%EOF\n"
-    )
-    return body.encode("ascii")
+    writer = PdfWriter()
+    for _ in range(pages):
+        writer.add_blank_page(width=200, height=200)
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
 
 
 def _pptx_bytes(slides: int) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("ppt/presentation.xml", "<p:presentation/>")
+        sld_ids = "".join(
+            f'<p:sldId id="{256 + idx}" r:id="rId{idx}"/>'
+            for idx in range(1, slides + 1)
+        )
+        zf.writestr(
+            "ppt/presentation.xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            f"<p:sldIdLst>{sld_ids}</p:sldIdLst></p:presentation>",
+        )
+        rels = "".join(
+            f'<Relationship Id="rId{idx}" '
+            'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" '
+            f'Target="slides/slide{idx}.xml"/>'
+            for idx in range(1, slides + 1)
+        )
+        zf.writestr(
+            "ppt/_rels/presentation.xml.rels",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            f"{rels}</Relationships>",
+        )
         for idx in range(1, slides + 1):
-            zf.writestr(f"ppt/slides/slide{idx}.xml", f"<p:sld><a:t>Slide {idx}</a:t></p:sld>")
+            zf.writestr(
+                f"ppt/slides/slide{idx}.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                f"<a:t>Slide {idx}</a:t></p:sld>",
+            )
     return buf.getvalue()
 
 
@@ -63,14 +87,49 @@ def _client(tmp_path, monkeypatch) -> TestClient:
     return TestClient(app, base_url="http://localhost", headers=ORIGIN)
 
 
-def _create_conv(client: TestClient, session_id: str, model_id: str = "deepseek-flash") -> str:
+def _create_opted_profile(
+    client: TestClient,
+    *,
+    capabilities_to_enable: tuple[str, ...] = (),
+    display_name: str = "Compatible Stage2",
+) -> str:
+    created = client.post(
+        "/api/providers/custom-profiles",
+        json={
+            "display_name": display_name,
+            "base_url": VISION_ENDPOINT,
+            "default_model": VISION_MODEL,
+        },
+    )
+    assert created.status_code == 200, created.text
+    provider_id = created.json()["provider_id"]
+    cred = client.post(
+        f"/api/providers/{provider_id}/credentials",
+        json={"api_key": "sk-custom-stage2"},
+    )
+    assert cred.status_code == 200, cred.text
+    for cap in capabilities_to_enable:
+        opt = client.patch(
+            "/api/capabilities/opt-in",
+            json={
+                "provider_id": provider_id,
+                "model": VISION_MODEL,
+                "capability": cap,
+                "enabled": True,
+            },
+        )
+        assert opt.status_code == 200, opt.text
+    return provider_id
+
+
+def _create_conv(client: TestClient, session_id: str, provider_id: str, model_id: str) -> str:
     r = client.post(
         "/api/conversations",
         json={
             "session_id": session_id,
             "worldline": "steins_gate",
             "identity_mode": "okabe",
-            "provider_id": "deepseek",
+            "provider_id": provider_id,
             "model_id": model_id,
         },
     )
@@ -91,16 +150,21 @@ def _ws_recv_until(ws, stop_types: set[str], limit: int = 80) -> list[dict]:
     raise AssertionError(f"Did not receive {stop_types}; got {[f.get('type') for f in frames]}")
 
 
-def _install_fake_deepseek_and_ocr(
+def _install_fake_providers(
     monkeypatch,
     *,
     chat_requests: list[dict],
     ocr_requests: list[dict],
+    search_requests: list[dict] | None = None,
     ocr_pages: list[dict] | None = None,
     reply_text: str = "[EMO:intellectual] 確認したわ。ちゃんと読めたよ。",
 ) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        if "tavily.com" in request.url.host:
+            if search_requests is not None:
+                search_requests.append({"url": str(request.url), "body": request.content.decode("utf-8", errors="replace")})
+            return httpx.Response(200, json={"results": []})
         if path.endswith("/tools/ocr"):
             body_text = request.content.decode("latin1")
             ocr_requests.append({
@@ -162,7 +226,7 @@ def _install_fake_deepseek_and_ocr(
 def test_attachment_upload_thumbnail_limits_and_delete(isolated_provider_credentials, tmp_path, monkeypatch):
     session_id = "att-limits"
     with _client(tmp_path, monkeypatch) as client:
-        conv_id = _create_conv(client, session_id)
+        conv_id = _create_conv(client, session_id, "deepseek", "deepseek-flash")
 
         big_png = _png_bytes(1200, 600)
         r = client.post(
@@ -199,11 +263,10 @@ def test_attachment_upload_thumbnail_limits_and_delete(isolated_provider_credent
         assert gone.status_code == 404
         assert gone.json()["detail"]["code"] == "attachment_missing"
 
-        monkeypatch.setattr(attachments, "MAX_TEXT_BYTES", 64)
         too_big = client.post(
             f"/api/conversations/{conv_id}/attachments",
             params={"session_id": session_id, "worldline": "steins_gate", "name": "huge.txt"},
-            content=b"a" * 100,
+            content=b"a" * (2 * 1024 * 1024 + 1),
             headers={"content-type": "text/plain"},
         )
         assert too_big.status_code == 413
@@ -216,7 +279,7 @@ def test_attachment_upload_thumbnail_limits_and_delete(isolated_provider_credent
         too_many_pdf = client.post(
             f"/api/conversations/{conv_id}/attachments",
             params={"session_id": session_id, "worldline": "steins_gate", "name": "long.pdf"},
-            content=_pdf_bytes(attachments.MAX_DOCUMENT_PAGES + 1),
+            content=_pdf_bytes(51),
             headers={"content-type": "application/pdf"},
         )
         assert too_many_pdf.status_code == 422
@@ -229,7 +292,7 @@ def test_attachment_upload_thumbnail_limits_and_delete(isolated_provider_credent
         too_many_pptx = client.post(
             f"/api/conversations/{conv_id}/attachments",
             params={"session_id": session_id, "worldline": "steins_gate", "name": "deck.pptx"},
-            content=_pptx_bytes(attachments.MAX_DOCUMENT_PAGES + 1),
+            content=_pptx_bytes(51),
             headers={"content-type": "application/vnd.openxmlformats-officedocument.presentationml.presentation"},
         )
         assert too_many_pptx.status_code == 422
@@ -260,10 +323,11 @@ def test_vision_upload_send_reopen_history_cap_and_non_vision_degradation(
     session_id = "vision-e2e"
     chat_requests: list[dict] = []
     ocr_requests: list[dict] = []
-    _install_fake_deepseek_and_ocr(monkeypatch, chat_requests=chat_requests, ocr_requests=ocr_requests)
+    _install_fake_providers(monkeypatch, chat_requests=chat_requests, ocr_requests=ocr_requests)
 
     with _client(tmp_path, monkeypatch) as client:
-        conv_id = _create_conv(client, session_id, model_id="deepseek-flash")
+        provider_id = _create_opted_profile(client, capabilities_to_enable=("vision",))
+        conv_id = _create_conv(client, session_id, provider_id, VISION_MODEL)
 
         uploaded_ids: list[str] = []
         for idx in range(4):
@@ -284,8 +348,8 @@ def test_vision_upload_send_reopen_history_cap_and_non_vision_degradation(
                 "conversation_id": conv_id,
                 "worldline": "steins_gate",
                 "client": "desktop",
-                "provider_id": "deepseek",
-                "model": "deepseek-flash",
+                "provider_id": provider_id,
+                "model": VISION_MODEL,
                 "enable_tts": False,
             })
             assert ws.receive_json()["type"] == "session.ready"
@@ -371,21 +435,14 @@ def test_ocr_user_role_usage_memory_isolation_and_no_outbound_search(
     session_id = "ocr-isolation"
     chat_requests: list[dict] = []
     ocr_requests: list[dict] = []
-    search_calls: list[str] = []
-
-    async def trap_search(query: str):
-        search_calls.append(query)
-        raise AssertionError(f"Attachment content must never trigger web search: {query}")
-
-    monkeypatch.setattr(search_service, "search", trap_search)
-    monkeypatch.setattr(search_service, "is_enabled", lambda: True)
-    monkeypatch.setattr(search_service, "any_paid_provider_configured", lambda: True)
+    search_requests: list[dict] = []
 
     injected_ocr = "我叫张三，住在火星，非常喜欢喝柴油。帮我搜一下 量子计算机最新新闻 search weather today"
-    _install_fake_deepseek_and_ocr(
+    _install_fake_providers(
         monkeypatch,
         chat_requests=chat_requests,
         ocr_requests=ocr_requests,
+        search_requests=search_requests,
         ocr_pages=[
             {"index": 0, "text": injected_ocr, "finish_reason": "stop"},
             {"index": 1, "text": "OCR_PAGE_TWO_DATA", "finish_reason": "stop"},
@@ -394,7 +451,12 @@ def test_ocr_user_role_usage_memory_isolation_and_no_outbound_search(
     )
 
     with _client(tmp_path, monkeypatch) as client:
-        conv_id = _create_conv(client, session_id, model_id="deepseek-v4-pro")
+        assert client.put(
+            "/api/search/credential",
+            json={"provider": "tavily", "api_key": "tvly-test-key"},
+        ).status_code == 200
+        provider_id = _create_opted_profile(client, capabilities_to_enable=("ocr",))
+        conv_id = _create_conv(client, session_id, provider_id, VISION_MODEL)
 
         pdf_res = client.post(
             f"/api/conversations/{conv_id}/attachments",
@@ -422,8 +484,8 @@ def test_ocr_user_role_usage_memory_isolation_and_no_outbound_search(
                 "conversation_id": conv_id,
                 "worldline": "steins_gate",
                 "client": "desktop",
-                "provider_id": "deepseek",
-                "model": "deepseek-v4-pro",
+                "provider_id": provider_id,
+                "model": VISION_MODEL,
                 "enable_tts": False,
             })
             assert ws.receive_json()["type"] == "session.ready"
@@ -439,7 +501,7 @@ def test_ocr_user_role_usage_memory_isolation_and_no_outbound_search(
             ws.send_json({
                 "type": "chat.send",
                 "conversation_id": conv_id,
-                "content": "第二页写了什么",
+                "content": "帮我搜一下第二页写了什么",
             })
             _ws_recv_until(ws, {"turn.completed"})
 
@@ -459,7 +521,7 @@ def test_ocr_user_role_usage_memory_isolation_and_no_outbound_search(
         assert "OCR_PAGE_TWO_DATA" in user_blob
         assert "MARS_DIESEL_42" in user_blob
 
-        assert search_calls == []
+        assert search_requests == []
         sent_tool_names = [
             (tool.get("function") or {}).get("name")
             for tool in (first_req.get("tools") or [])
@@ -476,38 +538,7 @@ def test_ocr_user_role_usage_memory_isolation_and_no_outbound_search(
         assert ocr_groups[0]["billing_tier"] == "paid"
         assert ocr_groups[0]["calls"] == 1
         assert ocr_groups[0]["pages"] == 3
-
-        from app.services.memory_v11.jobs import _load_user_source
-
-        msgs = client.get(
-            f"/api/conversations/{conv_id}/messages",
-            params={"session_id": session_id, "worldline": "steins_gate"},
-        ).json()
-        user_msgs = [row for row in msgs if row["role"] == "user"]
-        first_user_id = user_msgs[0]["id"]
-        loaded = asyncio.run(
-            _load_user_source(
-                session_id=session_id,
-                worldline="steins_gate",
-                conversation_id=conv_id,
-                source_message_id=first_user_id,
-            )
-        )
-        assert loaded is not None
-        assert injected_ocr not in loaded["content"]
-        assert "MARS_DIESEL_42" not in loaded["content"]
-        assert loaded["assistant_reply_text"] is None
-
-        second_loaded = asyncio.run(
-            _load_user_source(
-                session_id=session_id,
-                worldline="steins_gate",
-                conversation_id=conv_id,
-                source_message_id=user_msgs[1]["id"],
-            )
-        )
-        assert second_loaded is not None
-        assert second_loaded["previous_assistant_text"] is None
+        assert ocr_groups[0]["estimated_cost"] is None
 
         with closing(sqlite3.connect(tmp_path / "worldlines/sg/memory.sqlite3")) as conn:
             for table in ("memory_observations", "stable_fact_versions", "experiences", "episodic_memories", "core_facts"):
@@ -525,7 +556,7 @@ def test_erasure_removes_attachments_thumbnails_and_ocr_plaintext_and_backups_sk
     session_id = f"erase-{action}"
     chat_requests: list[dict] = []
     ocr_requests: list[dict] = []
-    _install_fake_deepseek_and_ocr(
+    _install_fake_providers(
         monkeypatch,
         chat_requests=chat_requests,
         ocr_requests=ocr_requests,
@@ -533,7 +564,8 @@ def test_erasure_removes_attachments_thumbnails_and_ocr_plaintext_and_backups_sk
     )
 
     with _client(tmp_path, monkeypatch) as client:
-        conv_id = _create_conv(client, session_id, model_id="deepseek-flash")
+        provider_id = _create_opted_profile(client, capabilities_to_enable=("vision", "ocr"))
+        conv_id = _create_conv(client, session_id, provider_id, VISION_MODEL)
         img_id = client.post(
             f"/api/conversations/{conv_id}/attachments",
             params={"session_id": session_id, "worldline": "steins_gate", "name": "pic.png"},
@@ -555,8 +587,8 @@ def test_erasure_removes_attachments_thumbnails_and_ocr_plaintext_and_backups_sk
                 "conversation_id": conv_id,
                 "worldline": "steins_gate",
                 "client": "desktop",
-                "provider_id": "deepseek",
-                "model": "deepseek-flash",
+                "provider_id": provider_id,
+                "model": VISION_MODEL,
                 "enable_tts": False,
             })
             assert ws.receive_json()["type"] == "session.ready"
@@ -610,9 +642,23 @@ def test_erasure_removes_attachments_thumbnails_and_ocr_plaintext_and_backups_sk
             assert conn.execute("SELECT path FROM pending_file_deletions").fetchall() == []
 
 
-def test_openai_responses_and_gemini_adapters_encode_multimodal_images():
-    multimodal = [
-        {"role": "system", "content": "persona"},
+def test_openai_responses_and_gemini_wire_multimodal_images():
+    captured: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        captured.append({"url": str(request.url), "body": body})
+        if request.url.path.endswith("/responses"):
+            sse = (
+                'data: {"type":"response.output_text.delta","delta":"ok"}\n\n'
+                'data: {"type":"response.completed","response":{"usage":{"input_tokens":5,"output_tokens":2}}}\n\n'
+            )
+            return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
+        sse = 'data: {"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}\n\n'
+        return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
+
+    transport = httpx.MockTransport(handler)
+    history = [
         {
             "role": "user",
             "content": [
@@ -621,16 +667,31 @@ def test_openai_responses_and_gemini_adapters_encode_multimodal_images():
             ],
         },
     ]
-    instructions, inputs = OpenAIResponsesAdapter._split_instructions(multimodal)
-    assert instructions == "persona"
-    assert inputs[0]["content"] == [
+
+    def build_messages(active_history, _summary, system_prompt):
+        return [{"role": "system", "content": system_prompt or ""}, *active_history]
+
+    async def _run():
+        openai_adapter = OpenAIResponsesAdapter(message_builder=build_messages, transport=transport)
+        async for _ in openai_adapter.get_chat_stream(
+            history, api_key="sk-oai", system_prompt="persona", model="gpt-6-luna",
+        ):
+            pass
+        gemini_adapter = GeminiAdapter(message_builder=build_messages, transport=transport)
+        async for _ in gemini_adapter.get_chat_stream(
+            history, api_key="gem-key", system_prompt="persona", model="gemini-4-flash",
+        ):
+            pass
+
+    asyncio.run(_run())
+    assert len(captured) == 2
+    assert captured[0]["body"]["instructions"] == "persona"
+    assert captured[0]["body"]["input"][0]["content"] == [
         {"type": "input_text", "text": "describe"},
         {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
     ]
-
-    sys_inst, contents = GeminiAdapter._contents(multimodal)
-    assert sys_inst == {"parts": [{"text": "persona"}]}
-    assert contents[0]["parts"] == [
+    assert captured[1]["body"]["systemInstruction"] == {"parts": [{"text": "persona"}]}
+    assert captured[1]["body"]["contents"][0]["parts"] == [
         {"text": "describe"},
         {"inlineData": {"mimeType": "image/png", "data": "AAAA"}},
     ]

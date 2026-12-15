@@ -81,6 +81,12 @@ async def route_native_retrieval(
     can_recall: bool,
 ) -> dict[int, dict[str, Any]]:
     """Turn a bounded, untrusted routing response into the existing tool batch format."""
+    from app.services.search import is_outbound_search_blocked
+
+    if is_outbound_search_blocked():
+        can_search = False
+    if not can_search and not can_recall:
+        return {}
     recent = [
         {"role": row["role"], "content": row["content"][:500]}
         for row in history[-5:]
@@ -509,11 +515,13 @@ async def apply_v11_tool_batch(
         result = invalid_result(reason)
         result = _record_result(record, result)
         return ToolBatchOutcome(status="invalid", reason=reason, recall_result=result)
+    from app.services.search import is_outbound_search_blocked
+
     web_results: list[tuple[str, str]] = []
     web_calls = 0
     for call in calls:
         name = (call.get("function") or {}).get("name")
-        if name != "web_search":
+        if name != "web_search" or is_outbound_search_blocked():
             continue
         args = (call.get("function") or {}).get("arguments")
         body = await web_executor(name, args)
