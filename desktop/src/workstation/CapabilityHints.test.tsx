@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderMetadata } from '../components/ProviderControls';
 import { CapabilityGroup, CapabilityMarks } from './CapabilityHints';
 import { ConnectionsPanel, type ConnectionsPanelProps } from './ConnectionsPanel';
+import { SystemMenu } from './SystemMenu';
 import { refreshCapabilities, resetCapabilities, useCapabilities, type CapabilityEntry, type CapabilityName } from './capabilities';
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -424,5 +425,171 @@ describe('P1-2 / P1-3 / P2-2 regressions', () => {
     fireEvent.click(toggle);
     const dialog = await screen.findByRole('alertdialog', { name: '在「OpenRouter」上打开读文件？' });
     expect(dialog).toHaveTextContent('DeepSeek');
+  });
+});
+
+describe('[634] opt-in PATCH racing with refresh', () => {
+  function setupRaceHarness() {
+    let enabled = true;
+    let getCount = 0;
+    let holdGet: ReturnType<typeof deferred<Response>> | null = null;
+    const patchGate = deferred<void>();
+
+    const currentManifest = () => manifest('custom:abc', 'qwen4-max', {
+      vision: enabled
+        ? entry('ready', null, 'unverified', ['deepseek'], { required: true, enabled: true })
+        : entry('off', 'opt_in_required', 'unverified', ['deepseek'], { required: true, enabled: false }),
+    });
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      const method = init?.method ?? 'GET';
+      if (url.pathname === '/api/capabilities' && method === 'GET') {
+        getCount += 1;
+        if (holdGet) {
+          const gate = holdGet;
+          holdGet = null;
+          return gate.promise;
+        }
+        return json(200, currentManifest());
+      }
+      if (url.pathname === '/api/capabilities/opt-in' && method === 'PATCH') {
+        const body = JSON.parse(String(init?.body)) as { enabled: boolean };
+        await patchGate.promise;
+        enabled = body.enabled;
+        return json(200, currentManifest());
+      }
+      if (url.pathname === '/api/providers/model-catalog/refresh' && method === 'POST') {
+        return json(200, { catalog_verified_at: '2026-12-15T11:00:00Z' });
+      }
+      throw new Error(`unexpected fetch: ${method} ${url}`);
+    }));
+
+    function Harness() {
+      const [menuOpen, setMenuOpen] = useState(true);
+      const capabilities = useCapabilities('custom:abc', 'qwen4-max');
+      const provider: ProviderMetadata = {
+        id: 'custom:abc',
+        display_name: 'OpenRouter',
+        source: 'user_config',
+        base_url: 'https://a.example/v1',
+        default_model: 'qwen4-max',
+        configured: true,
+        credential_required: true,
+        model_discovery: false,
+        configuration_version: 'v1',
+      } as ProviderMetadata;
+      const panelProps: ConnectionsPanelProps = {
+        providers: [provider],
+        activeProviderId: 'custom:abc',
+        activeModelId: 'qwen4-max',
+        locked: false,
+        checkFor: () => undefined,
+        onCheck: vi.fn(async () => null),
+        onUse: vi.fn(),
+        onAdmit: vi.fn(async () => undefined),
+        onReload: vi.fn(async () => undefined),
+        onConfigChanged: vi.fn(),
+        search: {
+          active: 'tavily',
+          providers: { tavily: { id: 'tavily', label: 'Tavily', configured: false } },
+          onSelect: vi.fn(async () => undefined),
+          onSaveKey: vi.fn(async () => undefined),
+          onClear: vi.fn(async () => undefined),
+        },
+      };
+      return (
+        <div className="ws2">
+          <div data-testid="composer-usable">{String(capabilities.usable('vision'))}</div>
+          <CapabilityMarks capabilities={capabilities} onOpen={() => setMenuOpen(true)} />
+          <SystemMenu open={menuOpen} section="connections" onSection={vi.fn()} onClose={() => setMenuOpen(false)}>
+            <SystemMenu.Pane section="connections">
+              <ConnectionsPanel {...panelProps} />
+            </SystemMenu.Pane>
+          </SystemMenu>
+        </div>
+      );
+    }
+
+    return {
+      Harness,
+      patchGate,
+      getCount: () => getCount,
+      holdNextGet: () => {
+        const gate = deferred<Response>();
+        holdGet = gate;
+        return gate;
+      },
+      snapshotResponse: () => json(200, currentManifest()),
+    };
+  }
+
+  it('reopening connections from composer marks while an opt-in off PATCH is in flight settles both settings and composer to off without looping', async () => {
+    const { Harness, patchGate, getCount, holdNextGet, snapshotResponse } = setupRaceHarness();
+    render(<Harness />);
+
+    expect(await screen.findByRole('button', { name: '自行打开看图' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('composer-usable')).toHaveTextContent('true');
+    expect(screen.getByRole('button', { name: '能力' })).toHaveAttribute('aria-description', expect.stringContaining('看图：未验证 · 已自行打开 · 发往 DeepSeek'));
+
+    fireEvent.click(screen.getByRole('button', { name: '自行打开看图' }));
+
+    fireEvent.click(screen.getByRole('button', { name: /^返回对话/ }));
+    fireEvent.click(screen.getByRole('button', { name: '能力' }));
+
+    await waitFor(() => expect(getCount()).toBe(2));
+    expect(await screen.findByRole('button', { name: '自行打开看图' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('composer-usable')).toHaveTextContent('true');
+
+    const reread = holdNextGet();
+    await act(async () => {
+      patchGate.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(screen.getByTestId('composer-usable')).toHaveTextContent('false'));
+    expect(screen.queryByRole('button', { name: '自行打开看图' })).toBeNull();
+    expect(getCount()).toBe(3);
+
+    reread.resolve(snapshotResponse());
+    await waitFor(() => expect(screen.getByRole('button', { name: '自行打开看图' })).toHaveAttribute('aria-pressed', 'false'));
+    expect(screen.getByTestId('composer-usable')).toHaveTextContent('false');
+    expect(screen.getByRole('button', { name: '能力' })).toHaveAttribute('aria-description', expect.stringContaining('看图：未验证 · 发往 DeepSeek · 兼容端点默认关着'));
+
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    expect(getCount()).toBe(3);
+  });
+
+  it('refreshing model catalog while an opt-in off PATCH is in flight settles both settings and composer to off without looping', async () => {
+    const { Harness, patchGate, getCount, holdNextGet, snapshotResponse } = setupRaceHarness();
+    render(<Harness />);
+
+    expect(await screen.findByRole('button', { name: '自行打开看图' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('composer-usable')).toHaveTextContent('true');
+
+    fireEvent.click(screen.getByRole('button', { name: '自行打开看图' }));
+    fireEvent.click(screen.getByRole('button', { name: '刷新型号信息' }));
+
+    await waitFor(() => expect(getCount()).toBe(2));
+    expect(await screen.findByRole('button', { name: '自行打开看图' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('composer-usable')).toHaveTextContent('true');
+
+    const reread = holdNextGet();
+    await act(async () => {
+      patchGate.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(screen.getByTestId('composer-usable')).toHaveTextContent('false'));
+    expect(screen.queryByRole('button', { name: '自行打开看图' })).toBeNull();
+    expect(getCount()).toBe(3);
+
+    reread.resolve(snapshotResponse());
+    await waitFor(() => expect(screen.getByRole('button', { name: '自行打开看图' })).toHaveAttribute('aria-pressed', 'false'));
+    expect(screen.getByTestId('composer-usable')).toHaveTextContent('false');
+    expect(screen.getByRole('button', { name: '能力' })).toHaveAttribute('aria-description', expect.stringContaining('看图：未验证 · 发往 DeepSeek · 兼容端点默认关着'));
+
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    expect(getCount()).toBe(3);
   });
 });

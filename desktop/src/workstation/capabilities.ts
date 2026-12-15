@@ -193,7 +193,10 @@ export async function setCapabilityOptIn(providerId: string, model: string, capa
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ provider_id: providerId, model, capability, enabled }),
   });
-  if (targetRev(providerId) !== startRev) return manifest;
+  if (targetRev(providerId) !== startRev) {
+    refreshCapabilities(providerId);
+    return manifest;
+  }
   const key = keyOf(providerId, model);
   const current = slots.get(key);
   if (current && current.appliedPatchSeq > patchSeq) return manifest;
