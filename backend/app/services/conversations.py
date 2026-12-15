@@ -17,7 +17,7 @@ from app.db import (
     normalize_worldline,
 )
 from app.services.conversation_admission import conversation_admission
-from app.services.conversation_erasure import history_erasure_cursor
+from app.services.conversation_erasure import ErasureProgress, history_erasure_cursor
 
 
 logger = logging.getLogger(__name__)
@@ -420,13 +420,14 @@ class ConversationService:
         worldline: str,
         *,
         forget_long_term: bool = False,
+        progress: ErasureProgress | None = None,
     ) -> None:
         wl = normalize_worldline(worldline)
         record = await self.require_owned(conversation_id, session_id, wl)
         from app.services.conversation_erasure import request_erasure
         await request_erasure(session_id=session_id, identity_mode=str(record['identity_mode']),
                               worldline=wl, conversation_id=conversation_id,
-                              action='delete', forget_long_term=forget_long_term)
+                              action='delete', forget_long_term=forget_long_term, progress=progress)
 
     async def neighbor(self, conversation_id: str, session_id: str, worldline: str) -> str | None:
         rows = await self.list_for_session(session_id, worldline)
@@ -443,13 +444,14 @@ class ConversationService:
         worldline: str,
         *,
         forget_long_term: bool = False,
+        progress: ErasureProgress | None = None,
     ) -> dict[str, int]:
         wl = normalize_worldline(worldline)
         record = await self.require_owned(conversation_id, session_id, wl)
         from app.services.conversation_erasure import request_erasure
         return await request_erasure(session_id=session_id, identity_mode=str(record['identity_mode']),
                                      worldline=wl, conversation_id=conversation_id,
-                                     action='forget', forget_long_term=forget_long_term)
+                                     action='forget', forget_long_term=forget_long_term, progress=progress)
 
     async def replace_selection(self, session_id: str, worldline: str, expected: str, replacement: str) -> bool:
         wl = normalize_worldline(worldline)

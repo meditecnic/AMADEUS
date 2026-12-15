@@ -545,12 +545,17 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       if (next && next.generation === undefined) start(next);
     };
     function erase(id: string) {
-      for (const lane of [...lanes.values()]) {
-        for (const turn of lane.filter(item => item.conversation.id === id)) {
+      for (const lane of lanes.values()) {
+        const leaving = lane.filter(item => item.conversation.id === id);
+        if (!leaving.length) continue;
+        leaving.forEach(turn => lane.splice(lane.indexOf(turn), 1));
+        publish(leaving[0]);
+        for (const turn of leaving) {
           const started = turn.generation !== undefined;
-          remove(turn);
           emit({ type: 'turn.cancelled', ...scope(turn), generation: turn.generation ?? generation, reason: started ? 'stopped' : 'erased' });
         }
+        const next = lane[0];
+        if (next && next.generation === undefined) start(next);
       }
     }
     state(name, client).erasers.add(erase);
@@ -893,7 +898,13 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         emit({ type: 'error', code: 'send_not_open', recoverable: true, message: '附件和语音确认发送还没开放。' });
       } else if (frame.type === 'chat.send' && typeof frame.content === 'string' && frame.content.trim()) {
         const trimmed = frame.content.trim();
-        if (typeof frame.conversation_id === 'string' ? frame.conversation_id !== conversationId : !confirmed) {
+        const wanted = typeof frame.conversation_id === 'string' ? frame.conversation_id : null;
+        const removed = conversationId !== null && !currentRows().some(row => row.id === conversationId);
+        if (removed && wanted === conversationId) {
+          emit({ type: 'error', code: 'send_conversation_not_found', recoverable: true, message: '请求的会话不存在或不属于当前世界线。' });
+          return;
+        }
+        if (removed || (wanted !== null ? wanted !== conversationId : !confirmed)) {
           emit({ type: 'error', code: 'send_conversation_mismatch', recoverable: true, message: '这条消息属于另一个会话，没有发出。' });
           return;
         }
