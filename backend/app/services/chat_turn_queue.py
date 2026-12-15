@@ -74,6 +74,8 @@ class ChatTurn:
     ended: bool = False
     # Why the task would end unsent: stopped, withdrawn, erased or failed.
     reason: str = "stopped"
+    ending: asyncio.Future | None = None
+    held_end: dict | None = None
 
     @property
     def box(self) -> Box:
@@ -89,7 +91,7 @@ class ChatTurn:
     async def put(self, message: tuple[int, dict]) -> bool:
         _, frame = message
         terminal = frame["type"] in TERMINAL_TYPES
-        if terminal and (self.ended or frame["type"] == "turn.cancelled"):
+        if terminal and (self.ended or self.ending is not None or frame["type"] == "turn.cancelled"):
             return False
         if self.hidden or getattr(self.outbox, "closed", False):
             return False
@@ -97,17 +99,29 @@ class ChatTurn:
             self.outbox.put_nowait((*message, self, None))
             return True
         delivered = asyncio.get_running_loop().create_future()
+        if terminal:
+            self.ending = delivered
+            delivered.add_done_callback(self._ending_settled)
         self.outbox.put_nowait((*message, self, delivered))
-        if await delivered:
-            self.ended = self.ended or terminal
-            return True
-        return False
+        return await asyncio.shield(delivered)
+
+    def _ending_settled(self, delivered: asyncio.Future) -> None:
+        self.ending = None
+        if not delivered.cancelled() and delivered.result():
+            self.ended = True
+            self.held_end = None
+        elif self.held_end is not None:
+            frame, self.held_end = self.held_end, None
+            self.notify(frame)
 
     def notify(self, frame: dict) -> None:
         if self.queue is None or self.owner != self.queue.owner or self.protocol < 2:
             return
         if frame["type"] in TERMINAL_TYPES:
             if self.ended:
+                return
+            if self.ending is not None:
+                self.held_end = self.held_end or frame
                 return
             self.ended = True
         self.outbox.put_nowait((None, frame))

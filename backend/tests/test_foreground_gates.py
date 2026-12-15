@@ -725,6 +725,46 @@ def test_a14_a_cancelled_turn_ends_once_after_its_notice_is_stored(env):
     assert [role for role, _text in env.history(a)][:2] == ["user", "assistant"]
 
 
+@pytest.mark.parametrize("pause", ["before_completion", "inside_completion"])
+def test_a14_a_cancel_after_the_completion_is_queued_still_ends_once(env, pause):
+    """[613] P1-3: the writer is held before or inside sending A's turn.completed when turn.cancel arrives."""
+    from starlette.websockets import WebSocket
+
+    a = env.conv()
+    real = WebSocket.send_json
+    writer = env.event()
+    held_frame = threading.Event()
+    held_type = ("status", "done") if pause == "before_completion" else ("turn.completed", None)
+
+    async def send_json(self, data, mode="text"):
+        if (data.get("type"), data.get("state")) == held_type and not held_frame.is_set():
+            held_frame.set()
+            while not writer.is_set():
+                await asyncio.sleep(0.005)
+        return await real(self, data, mode)
+
+    env.monkeypatch.setattr(WebSocket, "send_json", send_json)
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a, tts=False)
+        accepted = send(chat, "A の質問")
+        assert held_frame.wait(WAIT)
+        deadline = time.monotonic() + WAIT
+        while [role for role, _text in env.history(a)] != ["user", "assistant"]:
+            assert time.monotonic() < deadline, "the reply was never stored"
+            time.sleep(0.02)
+        time.sleep(0.3)
+        chat.send({"type": "turn.cancel"})
+        deadline = time.monotonic() + WAIT
+        while env.client.post("/api/data/backups").status_code == 409:
+            assert time.monotonic() < deadline, "the cancelled turn never left the registry"
+            time.sleep(0.05)
+        writer.set()
+        chat.drain(0.8)
+    assert ends(chat.frames, accepted["task_id"]) == ["turn.completed"]
+    assert [role for role, _text in env.history(a)] == ["user", "assistant"]
+
+
 def test_a16_writer_failure_does_not_hang_the_turn_or_its_conversation(env):
     """A16: the writer dies on one frame once the reply is stored, so its completion is queued behind it."""
     from starlette.websockets import WebSocket
