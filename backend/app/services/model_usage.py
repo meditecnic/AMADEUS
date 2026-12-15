@@ -109,3 +109,25 @@ async def usage_call(provider_id: str, model_id: str):
         # response starts, retain the attempt even on cancellation or truncation.
         if usage.started:
             await asyncio.shield(asyncio.to_thread(usage.save))
+
+
+async def record_lookup(provider_id: str, model_id: str, purpose: str, billing_tier: str) -> None:
+    """One answered search or page read, counted per service in 06 用量; no query, link or text is kept."""
+    worldline, conversation_id, category, _source = _context.get()
+
+    def save() -> None:
+        try:
+            with closing(sqlite3.connect(db._resolve_path("steins_gate", "control"), timeout=1)) as conn:
+                conn.execute(
+                    """INSERT INTO model_usage
+                    (time_utc,worldline,conversation_id,category,source,provider_id,model_id,
+                     reported,purpose,billing_tier)
+                    VALUES (?,?,?,?,?,?,?,1,?,?)""",
+                    (datetime.now(timezone.utc).isoformat(), worldline, conversation_id, category, "web",
+                     provider_id, model_id, purpose, billing_tier),
+                )
+                conn.commit()
+        except Exception:
+            logger.warning("lookup_usage_write_failed")
+
+    await asyncio.shield(asyncio.to_thread(save))

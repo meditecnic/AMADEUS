@@ -11,8 +11,8 @@ from app.services.soul_engine import soul_engine
 from app.services.diagnostics import diagnostic_runtime
 from app.services.credentials import credential_store
 from app.services.search import (
+    LEGACY_PROVIDERS,
     SEARCH_CREDENTIAL_BY_PROVIDER,
-    SEARCH_PROVIDERS,
     search_service,
 )
 
@@ -57,11 +57,6 @@ def _not_open() -> HTTPException:
     return HTTPException(status_code=501, detail={"code": "not_open"})
 
 
-def _require_open(provider: str) -> None:
-    if provider not in SEARCH_PROVIDERS:
-        raise _not_open()
-
-
 @router.get("/api/search/settings")
 async def search_settings():
     return await search_service.snapshot()
@@ -69,10 +64,10 @@ async def search_settings():
 
 @router.patch("/api/search/settings")
 async def patch_search_settings(update: SearchSettingsUpdate):
-    if update.keyless_fallback or update.deepseek_search_fallback or update.model_native_paid_fallback:
+    if update.model_native_paid_fallback:
         raise _not_open()
     if update.order is not None:
-        first_open = next((item for item in update.order if item in SEARCH_PROVIDERS), None)
+        first_open = next((item for item in update.order if item in LEGACY_PROVIDERS), None)
         if update.active_provider is not None and update.active_provider != first_open:
             raise HTTPException(status_code=422, detail="active_provider disagrees with order")
         try:
@@ -83,17 +78,21 @@ async def patch_search_settings(update: SearchSettingsUpdate):
         search_service.promote(update.active_provider)
     if update.enabled is not None:
         search_service.set_enabled(update.enabled)
+    if update.keyless_fallback is not None:
+        search_service.set_keyless(update.keyless_fallback)
+    if update.deepseek_search_fallback is not None:
+        search_service.set_deepseek_search(update.deepseek_search_fallback)
     search_service.credentials_changed()
     return await search_service.snapshot()
 
 
 @router.put("/api/search/credential")
 async def save_search_credential(update: SearchCredentialUpdate):
-    _require_open(update.provider)
     secret = update.api_key.get_secret_value().strip()
     if secret:
         credential_store.set(SEARCH_CREDENTIAL_BY_PROVIDER[update.provider], secret)
-        if not search_service.provider_configured(search_service.get_active_provider()):
+        if update.provider in LEGACY_PROVIDERS and not search_service.provider_configured(
+                search_service.get_active_provider()):
             search_service.promote(update.provider)
         search_service.credentials_changed()
     return await _credential_result(update.provider)
@@ -103,10 +102,9 @@ async def save_search_credential(update: SearchCredentialUpdate):
 async def delete_search_credential(
     provider: SearchKeyedLiteral = Query("tavily"),
 ):
-    _require_open(provider)
     credential_store.delete(SEARCH_CREDENTIAL_BY_PROVIDER[provider])
     if search_service.get_active_provider() == provider:
-        replacement = next(iter(search_service.fallback_candidates()), None)
+        replacement = next((item for item in search_service.keyed_order() if item in LEGACY_PROVIDERS), None)
         if replacement is not None:
             search_service.promote(replacement)
     search_service.credentials_changed()

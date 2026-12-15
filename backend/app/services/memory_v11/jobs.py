@@ -612,6 +612,14 @@ def _sanitize_assistant_context(
     return context[:max_chars] or None
 
 
+async def _carries_web_text(db, message_id: int) -> bool:
+    """A reply written from web results or a read page: its words are never memory context (O2)."""
+    row = await (await db.execute(
+        "SELECT 1 FROM message_sheets WHERE message_id=? AND kind='sources' LIMIT 1", (int(message_id),),
+    )).fetchone()
+    return row is not None
+
+
 async def _load_user_source(
     *,
     session_id: str,
@@ -633,14 +641,15 @@ async def _load_user_source(
             return None
         previous = await (
             await db.execute(
-                """SELECT role, content FROM messages
+                """SELECT id, role, content FROM messages
                     WHERE session_id=? AND conversation_id=? AND id<?
                     ORDER BY id DESC LIMIT 1""",
                 (session_id, conversation_id, int(source_message_id)),
             )
         ).fetchone()
         previous_text = None
-        if previous is not None and str(previous["role"]) == "assistant":
+        if (previous is not None and str(previous["role"]) == "assistant"
+                and not await _carries_web_text(db, previous["id"])):
             previous_text = _sanitize_assistant_context(
                 previous["content"],
                 max_chars=PREVIOUS_ASSISTANT_MAX_CHARS,
@@ -652,14 +661,14 @@ async def _load_user_source(
         if turn_id:
             reply = await (
                 await db.execute(
-                    """SELECT content FROM messages
+                    """SELECT id, content FROM messages
                         WHERE session_id=? AND conversation_id=?
                           AND turn_id=? AND role='assistant' AND id>?
                         ORDER BY id DESC LIMIT 1""",
                     (session_id, conversation_id, turn_id, int(source_message_id)),
                 )
             ).fetchone()
-            if reply is not None:
+            if reply is not None and not await _carries_web_text(db, reply["id"]):
                 assistant_reply_text = _sanitize_assistant_context(
                     reply["content"],
                     max_chars=CURRENT_ASSISTANT_MAX_CHARS,

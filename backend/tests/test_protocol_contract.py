@@ -1384,11 +1384,14 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     assert r.json()["order"][0] == "tavily"
     _assert_http(r, "PATCH", "/api/search/settings", observed_http)
 
-    for closed in ({"keyless_fallback": True}, {"deepseek_search_fallback": True}, {"model_native_paid_fallback": True}):
-        r = app_client.patch("/api/search/settings", json=closed)
-        assert r.status_code == 501
-        assert r.json()["detail"]["code"] == "not_open"
+    for switch in ({"keyless_fallback": True}, {"deepseek_search_fallback": True}):
+        r = app_client.patch("/api/search/settings", json=switch)
+        assert r.status_code == 200
         _assert_http(r, "PATCH", "/api/search/settings")
+    r = app_client.patch("/api/search/settings", json={"model_native_paid_fallback": True})
+    assert r.status_code == 501
+    assert r.json()["detail"]["code"] == "not_open"
+    _assert_http(r, "PATCH", "/api/search/settings")
 
     search_cred = {"provider": "tavily", "api_key": "tvly-test-placeholder-0123456789012345"}
     validate_http_request("PUT", "/api/search/credential", search_cred)
@@ -1401,7 +1404,8 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     _assert_http(r, "DELETE", "/api/search/credential", observed_http)
 
     r = app_client.put("/api/search/credential", json={"provider": "exa", "api_key": "exa-placeholder"})
-    assert r.status_code == 501
+    assert r.status_code == 200
+    assert r.json()["providers"]["exa"]["configured"] is True
     _assert_http(r, "PUT", "/api/search/credential")
 
     r = app_client.get("/api/capabilities", params={"provider_id": "deepseek", "model": "deepseek-chat"})

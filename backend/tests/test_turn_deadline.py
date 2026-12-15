@@ -114,7 +114,7 @@ def test_deepseek_off_uses_normal_tool_route(app_client, fake_providers, monkeyp
                 authenticate(ws)
                 ws.send_json({"type": "config_update", "reasoning_effort": effort})
                 assert ws.receive_json() == {"type": "config_applied", "reasoning_effort": effort}
-                ws.send_json({"type": "chat", "content": "おはよう"})
+                ws.send_json({"type": "chat", "content": "この実験の考え方を説明して。"})
                 assert receive_turn(ws)[-1]["type"] == "turn.completed"
 
         assert calls[0]["reasoning_effort"] == effort
@@ -290,7 +290,8 @@ def test_deadline_includes_web_tools_and_renderer(app_client, fake_providers, mo
                 mp.setattr(type(deepseek_service), "get_chat_stream", staticmethod(foreign_draft))
             with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
                 authenticate(ws)
-                ws.send_json({"type": "chat", "content": "查一下今天新闻" if phase == "web" else "おはよう"})
+                content = {"web": "查一下今天新闻", "tool": "この実験の考え方を説明して。"}.get(phase, "おはよう")
+                ws.send_json({"type": "chat", "content": content})
                 assert receive_turn(ws)[-1] == TIMEOUT_ERROR
         assert cancelled == [phase]
 

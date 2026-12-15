@@ -2,15 +2,23 @@ from app.services.search import SearchEvidenceError, search_service
 from app.services.turn_tool_orchestrator import web_search_query
 
 
+class WebEvidence(str):
+    def __new__(cls, response):
+        evidence = super().__new__(cls, response.render())
+        evidence.response = response
+        return evidence
+
+
 async def execute_tool_call(name: str, arguments_str: str) -> str:
     if name == "web_search":
-        query = web_search_query(arguments_str)
-        response = await search_service.search(query)
-        if response.failure_code is not None:
-            raise SearchEvidenceError(response.failure_code)
-        return response.render()
+        response = await search_service.search(web_search_query(arguments_str))
+    elif name == "web_fetch":
+        response = await search_service.fetch(web_search_query(arguments_str))
     else:
         return f"Error: Tool {name} not found."
+    if response.failure_code is not None:
+        raise SearchEvidenceError(response.failure_code, reason=response.degraded_reason, hint=response.hint)
+    return WebEvidence(response)
 
 
 def should_force_search(user_msg: str) -> bool:

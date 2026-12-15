@@ -276,7 +276,7 @@ async def test_keyless_search_fails_closed_without_duckduckgo(tmp_path, monkeypa
     assert response.failure_code == "unavailable"
     assert any(
         token in (response.degraded_reason or "")
-        for token in ("tavily_key_missing", "firecrawl", "no_paid", "key_missing")
+        for token in ("tavily_key_missing", "firecrawl", "no_paid", "key_missing", "no_search_service")
     )
     assert requests == []
     mock_ddgs.assert_not_called()
@@ -494,7 +494,7 @@ async def test_a_weather_line_still_gets_an_answer_when_search_is_turned_off(tmp
 
 
 @pytest.mark.asyncio
-async def test_processor_does_not_generate_answer_without_search_evidence(tmp_path, monkeypatch):
+async def test_processor_says_plainly_when_a_forced_search_finds_nothing(tmp_path, monkeypatch):
     monkeypatch.setenv("AMADEUS_DB_PATH", str(tmp_path / "no-evidence.db"))
     await init_db()
 
@@ -508,7 +508,7 @@ async def test_processor_does_not_generate_answer_without_search_evidence(tmp_pa
     session.enable_tts = False
     chat_ws.sessions[session.session_id] = session
     send_queue = asyncio.Queue()
-    model_stream = AsyncMock()
+    model_stream = AsyncMock(return_value=("今は調べられなかったわ。", "neutral", {}, True))
     monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: True)
 
     with patch.object(
@@ -516,7 +516,8 @@ async def test_processor_does_not_generate_answer_without_search_evidence(tmp_pa
         "execute_tool_call",
         new_callable=AsyncMock,
         side_effect=SearchEvidenceError("no_results"),
-    ), patch.object(processor, "get_clean_text_stream", model_stream):
+    ), patch.object(processor, "get_clean_text_stream", model_stream), \
+         patch.object(type(deepseek_service), "translate_to_zh", new_callable=AsyncMock, return_value="现在查不了。"):
         await processor_loop(
             session,
             "请你web search一下今年的世界杯冠军是哪个国家队",
@@ -524,18 +525,15 @@ async def test_processor_does_not_generate_answer_without_search_evidence(tmp_pa
             1,
         )
 
-    model_stream.assert_not_awaited()
     payloads = []
     while not send_queue.empty():
         _, payload = await send_queue.get()
         payloads.append(payload)
-    errors = [payload for payload in payloads if payload.get("type") == "error"]
-    assert errors == [{
-        "type": "error",
-        "code": "web_search_no_results",
-        "recoverable": True,
-        "message": "Web Search 没有返回可验证的结果，本轮未生成答案。",
-    }]
+    assert [payload for payload in payloads if payload.get("type") == "error"] == []
+    assert [payload["reason"] for payload in payloads
+            if payload.get("tool") == "web_search" and payload.get("reason")] == ["lookup_failed"]
+    model_stream.assert_awaited()
+    assert "WEB_EVIDENCE_DATA" not in json.dumps(model_stream.await_args.kwargs["active_history"], ensure_ascii=False)
 
 
 @pytest.mark.asyncio

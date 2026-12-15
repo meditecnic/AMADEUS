@@ -297,6 +297,19 @@ BEFORE DELETE ON attachments BEGIN
   INSERT OR IGNORE INTO pending_file_deletions(path)
     SELECT old.thumbnail_path WHERE old.thumbnail_path IS NOT NULL;
 END;
+-- Sheets handed over with a reply (the sources of a web lookup, …): erased with their message.
+CREATE TABLE IF NOT EXISTS message_sheets (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    no INTEGER NOT NULL CHECK(no >= 1),
+    kind TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_message_sheets_message ON message_sheets(message_id);
+CREATE INDEX IF NOT EXISTS idx_message_sheets_conversation ON message_sheets(conversation_id, no);
 """
 
 MEMORY_SCHEMA = """

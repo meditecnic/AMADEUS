@@ -1,6 +1,5 @@
 import asyncio
 import base64
-import json
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -19,6 +18,7 @@ from app.domain.segments import (
     should_hard_reject_tts_source,
 )
 from app.security.guard import contains_leak
+from app.services import attachments, sheets
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_erasure import history_erasure_cursor
 from app.services.diagnostics import diagnostic_runtime
@@ -53,6 +53,7 @@ from app.services.turn_pipeline.tts_delivery import (
     _dispatch_tts_sentences,
 )
 from app.services.turn_tool_orchestrator import effective_request_budget, provider_message_builder
+from app.services.web_outbound import REPORTED_ONLY_WHEN_ASKED, TurnOutbound, first_round_web_tools, refusal_status
 
 
 # Normal turns finish far sooner; one provider read already allows 120 seconds.
@@ -257,6 +258,7 @@ async def processor_loop(
     streaming_splitter = None
     streamed_segments = []
     referenced_items = []
+    turn_sheets = []
     turn_provider = None
     turn_loop = asyncio.get_running_loop()
     processor_task = asyncio.current_task()
@@ -399,6 +401,8 @@ async def processor_loop(
                         "type": "memory.referenced", "items": referenced_items,
                         **{key: payload[key] for key in ("conversation_id", "turn_id", "generation")},
                     }))
+                if payload.get("type") == "turn.completed" and turn_sheets:
+                    payload["sheets"] = turn_sheets
                 delivered = await send_queue.put((epoch, payload))
                 if payload["type"] == "turn.completed":
                     completion_delivered = delivered is not False
@@ -622,8 +626,12 @@ async def processor_loop(
             injected_fact_ids=getattr(session, "turn_injected_fact_ids", ()),
         )
         session.turn_execution = turn_record
+        outbound = TurnOutbound(user_msg, execute_tool_call)
+        if user_message_id in await attachments.for_messages(turn_worldline, conversation_id):
+            outbound.close()
+        idle = not should_route_retrieval(user_msg)
         search_on = search_service.is_enabled()
-        force_now = search_on and should_force_search(user_msg)
+        force_now = search_on and not idle and should_force_search(user_msg)
         tool_plan = plan_first_round_tools(
             force_search=force_now,
             provider_id=turn_provider.provider_id,
@@ -642,12 +650,13 @@ async def processor_loop(
         )
         tools_to_use = tool_choice_to_use = None
         can_search = can_recall = False
+        direct_lookup = force_now or (
+            tool_plan.status == "unsupported" and bool(outbound.links) and search_on and not idle
+        )
         if native:
-            can_search = search_on and search_service.any_paid_provider_configured()
+            can_search = outbound.can_search()
             can_recall = compiled_prompt is not None and not compiled_prompt.resident_complete
-            direct_search = force_now and can_search
         else:
-            direct_search = force_now and tool_plan.status != "unsupported"
             if tool_plan.status == "unsupported":
                 notice = apply_unsupported_combo(
                     turn_record, reason=tool_plan.reason or "undeclared_combo"
@@ -661,8 +670,12 @@ async def processor_loop(
                     "notice": "Amadeus memory tools unsupported for this provider.",
                     "reason": notice.diagnostics.get("reason") or "undeclared_combo",
                 }))
-            else:
-                tools_to_use = tool_plan.tools
+            elif not idle:
+                tools_to_use = first_round_web_tools(
+                    tool_plan.tools,
+                    search=outbound.can_search() and not force_now,
+                    read=outbound.can_read_links() and not force_now,
+                )
                 tool_choice_to_use = "auto"
 
         async def report_tool(name: str) -> None:
@@ -674,17 +687,35 @@ async def processor_loop(
                 **tool_status_payload(name),
             }))
 
-        if direct_search:
-            await report_tool("web_search")
-            search_result = await execute_tool_call(
-                "web_search",
-                json.dumps({"query": user_msg}, ensure_ascii=False),
+        reported = 0
+
+        async def report_refusals(asked: bool) -> None:
+            nonlocal reported
+            for refusal in outbound.refusals[reported:]:
+                if asked or refusal.reason not in REPORTED_ONLY_WHEN_ASKED:
+                    await send_queue.put((epoch, refusal_status(refusal)))
+            reported = len(outbound.refusals)
+
+        async def web_call(name: str, arguments) -> str | None:
+            body = await outbound.run(name, arguments)
+            await report_refusals(asked=False)
+            return body
+
+        if direct_lookup:
+            lookups = (
+                [("web_fetch", {"url": link}) for link in outbound.links]
+                if outbound.links else [("web_search", {"query": user_msg})]
             )
-            turn_record.web_results.append((user_msg, search_result))
-            active_history = build_v11_web_evidence_context(
-                active_history,
-                [(user_msg, search_result)],
-            )
+            for name, arguments in lookups:
+                await report_tool(name)
+                body = await outbound.run(name, arguments)
+                if body is not None:
+                    turn_record.web_results.append((arguments.get("query") or arguments["url"], body))
+            await report_refusals(asked=True)
+            outbound.close()
+            if turn_record.web_results:
+                active_history = build_v11_web_evidence_context(active_history, list(turn_record.web_results))
+        direct_results = len(turn_record.web_results)
         
         async def generate(on_text_delta):
             text, emotion, calls, found = await get_clean_text_stream(
@@ -702,10 +733,11 @@ async def processor_loop(
 
         publish = submit_text_delta if session.protocol_version >= 2 else None
         route_search = can_search and not force_now
-        if native and (route_search or can_recall) and should_route_retrieval(user_msg):
+        route_links = tuple(outbound.links) if native and not direct_lookup and outbound.can_read_links() else ()
+        if native and (route_search or can_recall or route_links) and not idle:
             route = route_native_retrieval(
                 turn_provider, turn_api_key, user_msg, active_history,
-                can_search=route_search, can_recall=can_recall,
+                can_search=route_search, can_recall=can_recall, links=route_links,
             )
             generation = await generate_with_retrieval_router(route, generate, publish)
         else:
@@ -733,15 +765,12 @@ async def processor_loop(
                 session=session,
                 provider=turn_provider,
                 calls=calls,
-                web_executor=execute_tool_call,
+                web_executor=web_call,
                 cancelled=bool(getattr(session, "erasure_pending", False)),
             )
+            outbound.close()
             recall_result = outcome.recall_result
-            extra_web = (
-                turn_record.web_results[1:]
-                if direct_search
-                else turn_record.web_results
-            )
+            extra_web = turn_record.web_results[direct_results:]
             if recall_result is not None:
                 payload = prepare_second_round_payload(
                     active_history,
@@ -932,6 +961,11 @@ async def processor_loop(
                             turn_id=turn_id, revision=session.revision, conversation_id=conversation_id,
                             translation=history_translation or None,
                         )
+                        if assistant_message_id is not None and outbound.lookups:
+                            turn_sheets = await sheets.store(
+                                turn_worldline, session.session_id, conversation_id,
+                                int(assistant_message_id), outbound.sources(),
+                            )
                 if assistant_message_id is None:
                     interrupted_history_settled = True
                     if segment_pipeline is not None:

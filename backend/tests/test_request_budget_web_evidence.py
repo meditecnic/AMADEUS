@@ -11,6 +11,7 @@ from pipeline_patch import patch_pipeline
 from app.services.turn_pipeline.processor import processor_loop
 from app.routers import chat_ws
 from app.services import deepseek, turn_tool_orchestrator
+from app.services.search import search_service
 from app.services.turn_tool_orchestrator import ToolBatchOutcome
 from test_request_budget import isolated_store, new_session, suppress_auto_title  # noqa: F401
 
@@ -58,6 +59,7 @@ async def test_web_second_round_preserves_each_evidence_once(isolated_store, mon
     patch_pipeline(monkeypatch, "translate_with_provider", AsyncMock(return_value="天气。"))
     monkeypatch.setattr("app.services.memory_v11.jobs.enqueue_memory_job", AsyncMock())
     patch_pipeline(monkeypatch, "execute_tool_call", AsyncMock(side_effect=[FORCED, FRESH] if forced else [FRESH]))
+    monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: True)
     if not extra:
         # The tool round produced no additional evidence after the forced search.
         monkeypatch.setattr(turn_tool_orchestrator, "apply_v11_tool_batch",
@@ -73,7 +75,8 @@ async def test_web_second_round_preserves_each_evidence_once(isolated_store, mon
     assert session.turn_execution.recall_result is None
     messages = captured[1]["messages"]
     assert sum(row["content"].count(FORCED) for row in messages) == int(forced)
-    assert sum(row["content"].count(FRESH) for row in messages) == int(extra)
+    # Once the forced search has brought outside text in, the search the model asks for is not sent.
+    assert sum(row["content"].count(FRESH) for row in messages) == int(extra and not forced)
     assert buffered == [True]
     assert "segment.ready" in event_types
     assert "error" not in event_types
