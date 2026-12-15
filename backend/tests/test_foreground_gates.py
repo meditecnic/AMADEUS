@@ -1423,6 +1423,161 @@ def test_c15_voice_frames_from_before_an_erasure_finished_in_the_background_are_
     assert leaked == []
 
 
+def _settled_in_the_background() -> None:
+    for _ in range(400):
+        if not conversation_erasure.settles_pending():
+            return
+        time.sleep(0.05)
+    pytest.fail("the erasure was never finished in the background")
+
+
+def _erasure_requests() -> list[tuple[str, str]]:
+    memory = db.get_data_root() / "worldlines" / "sg" / "memory.sqlite3"
+    with sqlite3.connect(f"{memory.as_uri()}?mode=ro", uri=True) as stored:
+        return stored.execute("SELECT action, state FROM conversation_erasure_requests ORDER BY created_at").fetchall()
+
+
+def _forget_leaving_its_cleanup(env, cid: str, *, failures: int = 1) -> None:
+    env.fault(conversation_erasure, "remove_truncated_audio", RuntimeError("audio cleanup failed"), times=failures)
+    forgot = env.client.post(f"/api/conversations/{cid}/forget", params=env.params(), json={"forget_long_term": False})
+    assert forgot.status_code == 200, forgot.text
+    assert env.history(cid) == []
+    assert _erasure_requests() == [("forget", "pending")]
+
+
+def _answered(chat: Peer, cid: str, text: str) -> dict:
+    for _ in range(200):
+        accepted = send(chat, text, cid)
+        if accepted["type"] == "turn.accepted":
+            chat.expect("turn.completed", turn_id=accepted["task_id"])
+            return accepted
+        assert accepted.get("code") == "send_conversation_busy", accepted
+        time.sleep(0.05)
+    pytest.fail("the conversation stayed busy")
+
+
+def _history_step_fails(env) -> None:
+    env.fault(conversation_erasure, "_erase_history", sqlite3.OperationalError("database is locked"),
+              times=len(conversation_erasure._HISTORY_RETRY_DELAYS) + 1)
+
+
+def test_c15_an_older_cleanup_resumed_by_a_truncate_keeps_the_voice_turn_it_retains(env):
+    """[626] P1-1: a truncate of M fails while it resumes the cleanup of an earlier forget; V is kept."""
+    from app.routers import voice_ws
+
+    a = env.conv()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        _answered(chat, a, "忘れる質問")
+        _forget_leaving_its_cleanup(env, a)
+        voice = env.voice(stack)
+        voice.send({"type": "auth"})
+        voice.expect("voice.ready")
+        writer = env.gate(voice_ws, "_send_voice_payload", lambda _ws, payload: payload.get("type") == "turn.started")
+        voice_commit(voice)
+        writer.wait()
+        for _ in range(200):
+            if [role for role, _text in env.history(a)] == ["user", "assistant"]:
+                break
+            time.sleep(0.02)
+        _answered(chat, a, "切られる質問")
+        kept = env.history(a)
+        rows = env.client.get(f"/api/conversations/{a}/messages", params=env.params()).json()
+        assert [row["role"] for row in rows] == ["user", "assistant", "user", "assistant"]
+        _history_step_fails(env)
+        truncated = truncate(env, a, rows[2:])
+        assert truncated.status_code == 409, truncated.text
+        assert truncated.json()["detail"]["code"] == "conversation_erasure_pending"
+        _settled_in_the_background()
+        assert env.history(a) == kept
+        assert _erasure_requests() == [("forget", "completed")]
+        mark = voice.mark()
+        writer.open()
+        first = voice.expect("turn.started")
+        voice.expect("turn.completed", turn_id=first["turn_id"])
+        kinds = [frame["type"] for frame in voice.since(mark) if frame.get("turn_id") == first["turn_id"]]
+    assert {"segment.ready", "segment.audio", "turn.completed"} <= set(kinds)
+
+
+def test_c15_two_committed_erasures_move_the_delivery_mark_twice(env):
+    """[626] P1-1: the second forget is stored, fails in history and resumes the first one's cleanup with it."""
+    from app.services.conversation_slots import registry
+
+    a = env.conv()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        _answered(chat, a, "一度目に忘れる質問")
+        _forget_leaving_its_cleanup(env, a, failures=2)
+        _answered(chat, a, "二度目に忘れる質問")
+        env.fault(conversation_erasure, "_erase_history", sqlite3.OperationalError("database is locked"),
+                  skip=1, times=len(conversation_erasure._HISTORY_RETRY_DELAYS) + 1)
+        forgot = env.client.post(f"/api/conversations/{a}/forget", params=env.params(),
+                                 json={"forget_long_term": False})
+        assert forgot.status_code == 409, forgot.text
+        assert forgot.json()["detail"]["code"] == "conversation_erasure_pending"
+        _settled_in_the_background()
+        assert env.history(a) == []
+        assert _erasure_requests() == [("forget", "completed"), ("forget", "completed")]
+        assert registry.erasures(SG, env.owner, a) == 2
+
+
+def test_c15_a_forget_whose_history_commit_lands_before_its_error_still_drops_older_frames(env):
+    """[626] P1-1: the retry finds its own request already committed and must still invalidate once."""
+    from app.routers import voice_ws
+
+    a = env.conv()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        voice = env.voice(stack)
+        voice.send({"type": "auth"})
+        voice.expect("voice.ready")
+        writer = env.gate(voice_ws, "_send_voice_payload", lambda _ws, payload: payload.get("type") == "turn.started")
+        voice_commit(voice)
+        writer.wait()
+        for _ in range(200):
+            if [role for role, _text in env.history(a)] == ["user", "assistant"]:
+                break
+            time.sleep(0.02)
+        env.fault(conversation_erasure, "_erase_history", sqlite3.OperationalError("database is locked"), after=True)
+        for _ in range(200):
+            forgot = env.client.post(f"/api/conversations/{a}/forget", params=env.params(),
+                                     json={"forget_long_term": False})
+            if forgot.status_code != 409 or forgot.json()["detail"]["code"] != "conversation_busy":
+                break
+            time.sleep(0.05)
+        assert forgot.status_code == 200, forgot.text
+        assert env.history(a) == []
+        writer.open()
+        first = voice.expect("turn.started")
+        frames = voice.drain(1.0)
+    assert [f["type"] for f in frames if f.get("turn_id") == first["turn_id"] or f["type"] == "<binary>"] == []
+
+
+def test_c10_a_delete_that_never_ran_leaves_its_conversation_in_front(env):
+    """[626] P2-1: DELETE fails while it resumes an earlier forget's cleanup; only that cleanup finishes."""
+    a = env.conv()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        _answered(chat, a, "忘れる質問")
+        _forget_leaving_its_cleanup(env, a)
+        _answered(chat, a, "残る質問")
+        kept = env.history(a)
+        _history_step_fails(env)
+        deleted = env.client.delete(f"/api/conversations/{a}", params=env.params())
+        assert deleted.status_code == 409, deleted.text
+        assert deleted.json()["detail"]["code"] == "conversation_erasure_pending"
+        _settled_in_the_background()
+        assert env.history(a) == kept
+        assert _erasure_requests() == [("forget", "completed")]
+        assert selected_id(env) == a
+        _answered(chat, a, "削除されなかった会話")
+    assert users(env, a) == ["残る質問", "削除されなかった会話"]
+
+
 def test_d4_recognition_lands_only_where_it_started(env):
     """D4: forget during recognition, a replaced lease, and back-to-back commits."""
     from app.routers import voice_ws
