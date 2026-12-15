@@ -18,6 +18,7 @@ import threading
 import time
 from contextlib import ExitStack
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import pytest
 
@@ -70,6 +71,14 @@ class Chat:
 
 
 @dataclass
+class Erasure:
+    conversation_id: str
+    started: float
+    finished: float | None = None
+    erases: bool = False
+
+
+@dataclass
 class Run:
     env: object
     rng: random.Random
@@ -82,7 +91,8 @@ class Run:
     voices: list[TimedPeer] = field(default_factory=list)
     conversations: dict[str, list[str]] = field(default_factory=lambda: {SG: [], BETA: []})
     deleted: dict[str, float] = field(default_factory=dict)
-    erasure_requested: set[str] = field(default_factory=set)
+    erasures: list[Erasure] = field(default_factory=list)
+    interrupts: list[tuple[float, Chat | None]] = field(default_factory=list)
     withdrawn: set[str] = field(default_factory=set)
     held: list = field(default_factory=list)
     faults: list = field(default_factory=list)
@@ -99,6 +109,27 @@ class Run:
         if not live or self.rng.random() < 0.1:
             return worldline, self.rng.choice([*self.deleted, "missing-conversation"] or ["missing-conversation"])
         return worldline, self.rng.choice(live)
+
+    def interrupt(self, chat: Chat | None) -> None:
+        self.interrupts.append((time.monotonic(), chat))
+
+    def erase(self, cid: str, call, *, done: tuple[int, ...]) -> None:
+        erasure = Erasure(cid, time.monotonic())
+        self.erasures.append(erasure)
+
+        def tracked():
+            try:
+                response = call()
+            finally:
+                erasure.finished = time.monotonic()
+            pending = response.status_code == 409 and response.json()["detail"]["code"] == "conversation_erasure_pending"
+            if response.status_code in done or pending:
+                erasure.erases = True
+                if pending:
+                    erasure.finished = None
+            return response
+
+        self.background(tracked)
 
     def connect_chat(self, slot: int) -> Chat:
         session = self.stack.enter_context(
@@ -184,6 +215,7 @@ class Run:
         chat = self.open_chat()
         if chat is not None:
             _, cid = self.pick_conversation()
+            self.interrupt(chat)
             chat.peer.send({"type": "conversation.switch", "conversation_id": cid, "request_id": f"s{self.counter}"})
             self.log[-1] += f" {cid}"
 
@@ -191,6 +223,7 @@ class Run:
         chat = self.open_chat()
         if chat is not None:
             worldline, mode = self.rng.choice((SG, BETA)), self.rng.choice(("draft", "history"))
+            self.interrupt(chat)
             chat.peer.send({"type": "worldline.switch", "target_worldline": worldline,
                             "conversation_mode": mode, "request_id": f"w{self.counter}"})
             self.log[-1] += f" {worldline} {mode}"
@@ -208,6 +241,7 @@ class Run:
                  "worldline": worldline, "conversation_mode": mode}
         if mode == "history" and self.rng.random() < 0.7:
             frame["conversation_id"] = cid
+        self.interrupt(None)
         chat.peer.send(frame)
         self.log[-1] += f" slot{slot} {worldline} {mode} {frame.get('conversation_id', '-')}"
 
@@ -225,7 +259,6 @@ class Run:
         if cid not in self.conversations[worldline]:
             return
         self.conversations[worldline].remove(cid)
-        self.erasure_requested.add(cid)
 
         def call():
             response = self.env.client.delete(f"/api/conversations/{cid}", params=self.env.params(worldline))
@@ -235,21 +268,20 @@ class Run:
                 self.conversations[worldline].append(cid)
             return response
 
-        self.background(call)
+        self.erase(cid, call, done=(204,))
         self.log[-1] += f" {cid}"
         if len(self.conversations[worldline]) < 2:
             self.conversations[worldline].append(self.env.conv(worldline))
 
     def forget(self) -> None:
         worldline, cid = self.pick_conversation()
-        self.erasure_requested.add(cid)
-        self.background(self.env.client.post, f"/api/conversations/{cid}/forget",
-                        params=self.env.params(worldline), json={"forget_long_term": False})
+        self.erase(cid, lambda: self.env.client.post(f"/api/conversations/{cid}/forget",
+                                                    params=self.env.params(worldline),
+                                                    json={"forget_long_term": False}), done=(200,))
         self.log[-1] += f" {cid}"
 
     def truncate(self) -> None:
         worldline, cid = self.pick_conversation()
-        self.erasure_requested.add(cid)
 
         def call():
             rows = self.env.client.get(f"/api/conversations/{cid}/messages", params=self.env.params(worldline))
@@ -261,7 +293,7 @@ class Run:
                 json={"from_message_id": ids[-1], "expected_last_message_id": ids[-1]},
             )
 
-        self.background(call)
+        self.erase(cid, call, done=(200,))
         self.log[-1] += f" {cid}"
 
     def config_update(self) -> None:
@@ -273,12 +305,15 @@ class Run:
             {"type": "config_update", "default_identity_mode": self.rng.choice(("okabe", "self"))},
             {"type": "config_update", "worldline": self.rng.choice((SG, BETA))},
         ))
+        if "worldline" in frame:
+            self.interrupt(chat)
         chat.peer.send(frame)
         self.log[-1] += f" {sorted(frame)}"
 
     def cancel(self) -> None:
         chat = self.open_chat()
         if chat is not None:
+            self.interrupt(chat)
             chat.peer.send({"type": "turn.cancel"})
 
     def withdraw(self) -> None:
@@ -294,6 +329,7 @@ class Run:
 
     def http_switch(self) -> None:
         worldline = self.rng.choice((SG, BETA))
+        self.interrupt(None)
         self.background(self.env.client.post, "/api/worldline/switch",
                         json={"session_id": self.env.owner, "worldline": worldline})
         self.log[-1] += f" {worldline}"
@@ -322,6 +358,7 @@ class Run:
         if chat is None:
             return
         _, cid = self.pick_conversation()
+        self.interrupt(chat)
         chat.peer.send({"type": "conversation.switch", "conversation_id": cid, "request_id": "leaving"})
         chat.peer.leave()
         self.log[-1] += f" {cid}"
@@ -443,9 +480,11 @@ def reconcile(run: Run, env, chat: Chat, text: str, frame: dict) -> list[str]:
         return []
     ending = endings[0]
     stored = text in user_rows(env, worldline, cid)
-    erasure_requested = cid in run.erasure_requested
+    requested = [e for e in run.erasures if e.conversation_id == cid and e.started <= ending["@t"]]
     if ending["type"] != "turn.cancelled":
-        if not stored and not erasure_requested:
+        erased_later = any(e.erases and (e.finished is None or e.finished >= frame["@t"])
+                           for e in run.erasures if e.conversation_id == cid)
+        if not stored and not erased_later:
             return [f"{text} ended {ending['type']} but is not stored in {cid}"]
         return []
     reason = ending.get("reason")
@@ -453,12 +492,49 @@ def reconcile(run: Run, env, chat: Chat, text: str, frame: dict) -> list[str]:
         return [f"{text} ended cancelled ({reason}) but is stored in {cid}"]
     if reason == "withdrawn" and task not in run.withdrawn:
         return [f"{text} ended withdrawn but was never withdrawn"]
-    if reason == "erased" and not erasure_requested:
-        return [f"{text} ended erased but {cid} was never erased"]
+    if reason == "erased" and not requested:
+        return [f"{text} ended erased but {cid} was never erased before it"]
+    if reason == "stopped" and not requested and not any(
+        at <= ending["@t"] and source in (None, chat) for at, source in run.interrupts
+    ):
+        return [f"{text} ended stopped but nothing stopped it"]
     if reason not in ("stopped", "withdrawn", "erased", "failed"):
         return [f"{text} ended cancelled with reason {reason}"]
     return []
 
+
+
+def _one_send(env, ending: dict) -> tuple[Run, Chat, dict]:
+    cid = env.conv()
+    accepted = {"type": "turn.accepted", "task_id": "t1", "worldline": SG, "conversation_id": cid, "@t": 10.0}
+    chat = Chat(SimpleNamespace(frames=[accepted, {**ending, "conversation_id": cid, "turn_id": "t1", "@t": 11.0}]))
+    return Run(env, random.Random(0), ExitStack()), chat, accepted
+
+
+@pytest.mark.parametrize("erasure", ["none", "refused", "finished_before_acceptance"])
+def test_f1_reconcile_catches_a_completed_send_whose_row_is_missing(env, erasure):
+    """[613] P2-5: a completed send without its user row is excused only by an erasure that
+    actually erased the conversation after the send was accepted."""
+    run, chat, accepted = _one_send(env, {"type": "turn.completed"})
+    cid = accepted["conversation_id"]
+    if erasure == "refused":
+        run.erasures.append(Erasure(cid, 10.5, 10.6, erases=False))
+    elif erasure == "finished_before_acceptance":
+        run.erasures.append(Erasure(cid, 8.0, 9.0, erases=True))
+    assert reconcile(run, env, chat, "質問001", accepted) == [f"質問001 ended turn.completed but is not stored in {cid}"]
+    run.erasures.append(Erasure(cid, 10.5, 10.6, erases=True))
+    assert reconcile(run, env, chat, "質問001", accepted) == []
+
+
+def test_f1_reconcile_catches_a_stop_that_nothing_caused(env):
+    """[613] P2-5: a send ended as stopped needs a cancel, a move of the foreground or an erasure of
+    its conversation before the ending."""
+    run, chat, accepted = _one_send(env, {"type": "turn.cancelled", "reason": "stopped", "generation": 1})
+    run.interrupts.append((12.0, chat))
+    run.interrupts.append((10.5, Chat(SimpleNamespace(frames=[]))))
+    assert reconcile(run, env, chat, "質問001", accepted) == ["質問001 ended stopped but nothing stopped it"]
+    run.interrupts.append((10.5, chat))
+    assert reconcile(run, env, chat, "質問001", accepted) == []
 
 def check_registries(run: Run, env) -> None:
     """Once quiet, no conversation on either worldline is held by a turn or a seal, and backup sees no work."""

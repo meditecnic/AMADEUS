@@ -384,6 +384,20 @@ class ChatTurnQueue:
         except Exception as exc:
             logger.warning("[Turn] could not apply speech emotion (%s)", type(exc).__name__)
 
+    async def process(self, turn: ChatTurn, state: SessionState, epoch: int) -> None:
+        from app.services.turn_pipeline.processor import process_queued_turn
+
+        await self.apply_speech(turn)
+        await process_queued_turn(state, turn.content, turn, epoch)
+
+    def start(self, turn: ChatTurn, state: SessionState) -> None:
+        self.decide_visibility(turn, state)
+        turn.state = state
+        state.voice_stopped_turn_id = turn.id if turn.voice_stopped else None
+        turn.task = state.active_task = asyncio.create_task(self.process(turn, state, state.current_epoch))
+        turn.entry.attach(turn.task)
+        self.publish(turn)
+
     def decide_visibility(self, turn: ChatTurn, state: SessionState) -> None:
         current = self.view.current
         in_front = (
@@ -398,7 +412,6 @@ class ChatTurnQueue:
 
     async def run(self, box: Box) -> None:
         from app.services.turn_pipeline.history_compression import schedule_history_compression
-        from app.services.turn_pipeline.processor import process_queued_turn
 
         view = self.view
         worldline = box.worldline
@@ -440,20 +453,7 @@ class ChatTurnQueue:
                     if turn.cancelled or turn.owner != self.owner or turn not in lane:
                         self.remove(turn)
                         continue
-                    self.decide_visibility(turn, state)
-                    turn.state = state
-                    state.voice_stopped_turn_id = turn.id if turn.voice_stopped else None
-                    await self.apply_speech(turn)
-                    turn.task = state.active_task = asyncio.create_task(
-                        process_queued_turn(
-                            state,
-                            turn.content,
-                            turn,
-                            state.current_epoch,
-                        )
-                    )
-                    turn.entry.attach(turn.task)
-                    self.publish(turn)
+                    self.start(turn, state)
                 await asyncio.gather(turn.task, return_exceptions=True)
                 turn.end()
                 async with lock:

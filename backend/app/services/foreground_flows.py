@@ -201,7 +201,7 @@ async def update_runtime(session: ChatSession, connection_id: str | None, **fiel
         return replace(current, **fields)
 
     try:
-        await manager.commit(change, budget=None)
+        await manager.apply(change)
     except CommitFailed:
         return False
     return True
@@ -298,7 +298,14 @@ def claim_settings(session: ChatSession, data: dict) -> dict[str, Any]:
     return settings
 
 
-async def prepare_claim(session: ChatSession, data: dict, scope: list) -> Claim:
+@dataclass
+class RuntimeScope:
+    """The (owner, generation, worldline, conversation) an auth's runtime_update must name."""
+
+    expected: tuple | None = None
+
+
+async def prepare_claim(session: ChatSession, data: dict, scope: RuntimeScope) -> Claim:
     from app.routers.providers import snapshot_with_model_discovery
 
     runtime_update = data.get("runtime_update")
@@ -312,7 +319,7 @@ async def prepare_claim(session: ChatSession, data: dict, scope: list) -> Claim:
     current = session.current
     if runtime_update is not None and (
         not isinstance(runtime_update, dict)
-        or scope[0] != (current.owner, current.generation, worldline, requested_id)
+        or scope.expected != (current.owner, current.generation, worldline, requested_id)
         or (mode == "draft") != (requested_id is None)
         or runtime_update.get("worldline") != worldline
         or runtime_update.get("conversation_id") != requested_id
@@ -344,7 +351,7 @@ async def prepare_claim(session: ChatSession, data: dict, scope: list) -> Claim:
         identity = normalize_identity_mode(default_identity)
         provider_id = str((selected or {}).get("provider_id") or current.draft_provider_id or "deepseek")
         model = str((selected or {}).get("model_id") or current.draft_model or config.DEEPSEEK_MODEL)
-    scope[0] = (current.owner, current.generation, worldline, conversation_id)
+    scope.expected = (current.owner, current.generation, worldline, conversation_id)
 
     if mode == "draft" and runtime_update is None:
         requested_provider = str(data.get("provider_id") or provider_id).strip()

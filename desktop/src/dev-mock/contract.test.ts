@@ -692,10 +692,22 @@ function exerciseScenario(
       vi.runAllTimers();
       expect(closedByServer).toBe(true);
     }
-    wsSend(socket, { type: 'conversation.switch', request_id: 'cs-missing', conversation_id: 'missing-conv' });
   }
 
   socket.close();
+  if (!scenarioCfg.authError) {
+    const probe = mock.connect(
+      makeUrl('/ws/chat?session_id=ws-contract-session', scenarioName),
+      sendFrame,
+      `${wsClient}-switch-probe`,
+    );
+    wsSend(probe, { type: 'auth', worldline: 'steins_gate', conversation_mode: 'draft' });
+    if (scenarioCfg.transport.readyDelayMs) {
+      vi.advanceTimersByTime(scenarioCfg.transport.readyDelayMs);
+    }
+    wsSend(probe, { type: 'conversation.switch', request_id: 'cs-missing', conversation_id: 'missing-conv' });
+    probe.close();
+  }
   mock.dispose();
   return frames;
 }
