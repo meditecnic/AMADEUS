@@ -1610,27 +1610,20 @@ export const Workstation: React.FC<WorkstationProps> = ({
     setCapabilityEpoch((n) => n + 1);
   }, []);
   useEffect(() => {
-    if (locked || !activeProviderId) return undefined;
-    const candidateModels = [
-      activeModelId,
-      ...availableModels.filter((row) => row.callable && row.id !== activeModelId).slice(0, 8).map((row) => row.id),
-    ].filter((modelId, idx, all) => Boolean(modelId) && all.indexOf(modelId) === idx);
-    const missing = candidateModels.filter((modelId) => {
-      const key = `${activeProviderId}\u0000${modelId}`;
-      return !capabilityRequestedRef.current.has(key);
-    });
-    if (!missing.length) return undefined;
+    if (locked || !activeProviderId || !activeModelId) return undefined;
+    const key = `${activeProviderId}\u0000${activeModelId}`;
+    if (capabilityRequestedRef.current.has(key)) return undefined;
     const controller = new AbortController();
-    for (const modelId of missing) {
-      const key = `${activeProviderId}\u0000${modelId}`;
-      capabilityRequestedRef.current.add(key);
-      void fetchCapabilities(activeProviderId, modelId, controller.signal).then((manifest) => {
-        if (!manifest || controller.signal.aborted) return;
-        setCapabilityCache((current) => ({ ...current, [key]: manifest }));
-      });
-    }
+    capabilityRequestedRef.current.add(key);
+    void fetchCapabilities(activeProviderId, activeModelId, controller.signal).then((manifest) => {
+      if (controller.signal.aborted) {
+        capabilityRequestedRef.current.delete(key);
+        return;
+      }
+      if (manifest) setCapabilityCache((current) => ({ ...current, [key]: manifest }));
+    });
     return () => controller.abort();
-  }, [locked, activeProviderId, activeModelId, availableModels, capabilityEpoch]);
+  }, [locked, activeProviderId, activeModelId, capabilityEpoch]);
 
   const capabilitiesOf = useCallback((modelId: string): ModelAbilities => {
     const manifest = capabilityCache[`${activeProviderId}\u0000${modelId}`];
@@ -1713,6 +1706,28 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const freshSheets = useFreshSheets(activeConversationId, conversationSheets.map((sheet) => sheet.id), stage2.loadedFor === activeConversationId);
   const trayItems = tray.items;
   const trayBlind = !abilities.vision && trayItems.some((item) => item.kind === 'image');
+  useEffect(() => {
+    if (locked || !activeProviderId || !trayBlind) return undefined;
+    const missing = availableModels
+      .filter((row) => row.callable && row.id !== activeModelId)
+      .slice(0, 8)
+      .map((row) => row.id)
+      .filter((modelId) => !capabilityRequestedRef.current.has(`${activeProviderId}\u0000${modelId}`));
+    if (!missing.length) return undefined;
+    const controller = new AbortController();
+    for (const modelId of missing) {
+      const key = `${activeProviderId}\u0000${modelId}`;
+      capabilityRequestedRef.current.add(key);
+      void fetchCapabilities(activeProviderId, modelId, controller.signal).then((manifest) => {
+        if (controller.signal.aborted) {
+          capabilityRequestedRef.current.delete(key);
+          return;
+        }
+        if (manifest) setCapabilityCache((current) => ({ ...current, [key]: manifest }));
+      });
+    }
+    return () => controller.abort();
+  }, [locked, activeProviderId, activeModelId, availableModels, trayBlind, capabilityEpoch]);
   const trayHeld = trayBlind || tray.reading || uploadingDraftAttachments;
   const { clear: clearTray } = tray;
   const skipNextTrayClearRef = useRef(false);
