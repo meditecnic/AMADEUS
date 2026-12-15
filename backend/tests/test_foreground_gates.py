@@ -1303,6 +1303,95 @@ def test_c15_a_reused_voice_connection_never_replays_frames_from_before_a_clear(
     assert [role for role, _text in env.history(a)] == ["user", "assistant"]
 
 
+def _erase_through_a_conflict(env, cid: str, action: str) -> None:
+    rows = env.client.get(f"/api/conversations/{cid}/messages", params=env.params()).json()
+    env.fault(conversation_erasure, "_erase_history", sqlite3.OperationalError("database is locked"),
+              times=len(conversation_erasure._HISTORY_RETRY_DELAYS) + 1)
+    for _ in range(200):
+        if action == "forget":
+            response = env.client.post(f"/api/conversations/{cid}/forget", params=env.params(),
+                                       json={"forget_long_term": False})
+        elif action == "delete":
+            response = env.client.delete(f"/api/conversations/{cid}", params=env.params())
+        else:
+            response = truncate(env, cid, rows)
+        if response.status_code != 409 or response.json()["detail"]["code"] != "conversation_busy":
+            break
+        time.sleep(0.05)
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "conversation_erasure_pending"
+    for _ in range(400):
+        if not conversation_erasure.settles_pending():
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail("the erasure was never finished in the background")
+    if action == "delete":
+        assert env.client.get(f"/api/conversations/{cid}/messages", params=env.params()).status_code == 404
+    else:
+        assert env.history(cid) == []
+
+
+@pytest.mark.parametrize("action", ["forget", "delete"])
+def test_c15_chat_frames_from_before_an_erasure_finished_in_the_background_are_not_delivered(env, action):
+    from starlette.websockets import WebSocket
+
+    a = env.conv()
+    real = WebSocket.send_json
+    writer = env.event()
+    held_frame = threading.Event()
+
+    async def send_json(self, data, mode="text"):
+        if data.get("type") == "turn.started" and not held_frame.is_set():
+            held_frame.set()
+            while not writer.is_set():
+                await asyncio.sleep(0.005)
+        return await real(self, data, mode)
+
+    env.monkeypatch.setattr(WebSocket, "send_json", send_json)
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a, tts=False)
+        accepted = send(chat, "後で消える質問")
+        assert held_frame.wait(WAIT)
+        for _ in range(200):
+            if [role for role, _text in env.history(a)] == ["user", "assistant"]:
+                break
+            time.sleep(0.02)
+        _erase_through_a_conflict(env, a, action)
+        writer.set()
+        frames = chat.drain(1.0)
+    leaked = [f["type"] for f in frames if f.get("turn_id") == accepted["task_id"]
+              and f["type"] in ("segment.ready", "segment.audio", "turn.completed")]
+    assert leaked == []
+
+
+@pytest.mark.parametrize("action", ["forget", "delete", "truncate"])
+def test_c15_voice_frames_from_before_an_erasure_finished_in_the_background_are_not_delivered(env, action):
+    from app.routers import voice_ws
+
+    a = env.conv()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        voice = env.voice(stack)
+        voice.send({"type": "auth"})
+        voice.expect("voice.ready")
+        writer = env.gate(voice_ws, "_send_voice_payload", lambda _ws, payload: payload.get("type") == "turn.started")
+        voice_commit(voice)
+        writer.wait()
+        for _ in range(200):
+            if [role for role, _text in env.history(a)] == ["user", "assistant"]:
+                break
+            time.sleep(0.02)
+        _erase_through_a_conflict(env, a, action)
+        writer.open()
+        first = voice.expect("turn.started")
+        frames = voice.drain(1.0)
+    leaked = [f["type"] for f in frames if f.get("turn_id") == first["turn_id"] or f["type"] == "<binary>"]
+    assert leaked == []
+
+
 def test_d4_recognition_lands_only_where_it_started(env):
     """D4: forget during recognition, a replaced lease, and back-to-back commits."""
     from app.routers import voice_ws

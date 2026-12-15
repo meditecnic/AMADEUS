@@ -548,7 +548,8 @@ async def _erase_history(request: dict, worldline: str) -> dict[str, int]:
 
 
 async def resume_erasures(*, worldline: str, session_id: str | None = None,
-                         conversation_id: str | None = None, isolate: bool = False) -> None:
+                         conversation_id: str | None = None, isolate: bool = False,
+                         progress: ErasureProgress | None = None) -> None:
     db = await get_db(worldline, 'memory')
     try:
         rows = await (await db.execute(
@@ -563,7 +564,7 @@ async def resume_erasures(*, worldline: str, session_id: str | None = None,
         try:
             if not request['request_id'].startswith(_ATOMIC_REQUEST_PREFIX):
                 await _commit_erasure_memory(request, worldline, legacy_pending=True)
-            await _finish_erasure(request, worldline)
+            await _finish_erasure(request, worldline, progress)
         except Exception as exc:
             if not isolate:
                 raise
@@ -644,11 +645,12 @@ async def release_erasure_seals(worldline: str, session_id: str | None = None,
 
 
 async def settle_request(worldline: str, session_id: str, conversation_id: str, request_id: str,
-                         on_settled: Callable[[], Awaitable[None]]) -> None:
+                         on_settled: Callable[[], Awaitable[None]], progress: ErasureProgress) -> None:
     async def settled() -> bool:
         state = await erasure_state(worldline, request_id)
         if state != 'missing':
-            await resume_erasures(worldline=worldline, session_id=session_id, conversation_id=conversation_id)
+            await resume_erasures(worldline=worldline, session_id=session_id, conversation_id=conversation_id,
+                                  progress=progress)
             if await uncommitted_requests(worldline, session_id, conversation_id):
                 return False
             state = await erasure_state(worldline, request_id)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 from uuid import uuid4
 
@@ -130,6 +130,7 @@ def _erasure_done(task: asyncio.Task) -> None:
 class ErasurePhase:
     name: Literal["checking", "may_be_stored", "stored"] = "checking"
     request: dict | None = None
+    erased: set[str] = field(default_factory=set)
 
 
 async def _store_and_erase(slot, checking: str, record: dict, work, settled):
@@ -147,14 +148,17 @@ async def _store_and_erase(slot, checking: str, record: dict, work, settled):
         slot.seals.add(seal_reason(request))
         slot.seals.discard(checking)
 
-    def erased(_request: dict) -> None:
+    def erased(request: dict) -> None:
+        if request["request_id"] in phase.erased:
+            return
+        phase.erased.add(request["request_id"])
         slot.cache = None
         slot.erasures += 1
 
     def finish_later(request: dict) -> None:
         if phase.name != "stored":
             recorded(request)
-        spawn_settle(settle_request(worldline, session_id, conversation_id, request["request_id"], settled))
+        spawn_settle(settle_request(worldline, session_id, conversation_id, request["request_id"], settled, progress))
 
     progress = ErasureProgress(attempting, not_stored, recorded, erased)
     async with conversation_admission(worldline, session_id, conversation_id):
