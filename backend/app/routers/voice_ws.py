@@ -10,6 +10,7 @@ from starlette.websockets import WebSocketState
 from app import config
 from app.db import normalize_worldline
 from app.services import data_relocation, data_startup
+from app.services.model_usage import usage_scope
 from app.services.session_manager import session_coordinator
 from app.services.speech import SpeechUnavailable, speech_service
 from app.services.voice_previews import voice_previews
@@ -78,7 +79,8 @@ async def websocket_voice_endpoint(websocket: WebSocket):
             return
         await websocket.send_json({"type": "stt.status", "state": "transcribing", "reason": reason})
         try:
-            text, emotion, confidence = await speech_service.transcribe_pcm(pcm, sample_rate, channels)
+            with usage_scope(source="asr", worldline=worldline):
+                text, emotion, confidence = await speech_service.transcribe_pcm(pcm, sample_rate, channels)
         except SpeechUnavailable:
             await websocket.send_json({
                 "type": "voice.error", "code": "stt_unavailable", "stage": "stt",

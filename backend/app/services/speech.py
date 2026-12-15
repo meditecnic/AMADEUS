@@ -17,6 +17,7 @@ import httpx
 
 from app.db import get_data_root
 from app.services import credentials
+from app.services.model_usage import save_asr_usage
 
 
 MODEL_PACKAGE = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17'
@@ -24,6 +25,7 @@ MODEL_ID = 'sensevoice-small-int8'
 FALLBACK_SETTING = 'voice_input.deepseek_asr_fallback'
 DEEPSEEK_ASR_URL = 'https://api.deepseek.com/v1/tools/asr'
 DEEPSEEK_ASR_MAX_BYTES = 8 * 1024 * 1024
+DEEPSEEK_ASR_MODEL_ID = 'deepseek-asr'
 _RELEASES = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models'
 _MODELSCOPE = 'https://www.modelscope.cn/models'
 _ARCHIVE_MEMBERS = ('model.int8.onnx', 'tokens.txt', 'LICENSE', 'README.md')
@@ -267,6 +269,7 @@ class SpeechService:
             timeout=60,
         )
         response.raise_for_status()
+        save_asr_usage('deepseek', DEEPSEEK_ASR_MODEL_ID, len(samples) / sample_rate)
         text = response.json().get('text')
         if not isinstance(text, str):
             raise ValueError('DeepSeek ASR returned no text')

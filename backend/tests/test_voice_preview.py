@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from contextlib import ExitStack
 
 import pytest
@@ -105,3 +106,33 @@ def test_chinese_english_and_japanese_transcripts_arrive_unchanged(env, text):
         voice = _open_voice(env, stack)
         voice_commit(voice)
         assert voice.expect("stt.final")["content"] == text
+
+
+def _until_pong(voice) -> list[str]:
+    seen = []
+    while not seen or seen[-1] != "pong":
+        seen.append(voice.next()["type"])
+    return seen
+
+
+def test_the_pong_after_a_commit_follows_that_commits_transcript(env):
+    async def slow(_self, pcm, sample_rate, channels):
+        await asyncio.sleep(0.4)
+        return "最后半句也要到", "NEUTRAL", 0.5
+
+    env.monkeypatch.setattr(type(speech_service), "transcribe_pcm", slow)
+    with ExitStack() as stack:
+        voice = _open_voice(env, stack)
+        voice_commit(voice)
+        voice.send({"type": "ping"})
+        seen = _until_pong(voice)
+    assert seen[-2:] == ["stt.final", "pong"]
+
+
+def test_the_pong_after_an_empty_commit_follows_its_discard(env):
+    with ExitStack() as stack:
+        voice = _open_voice(env, stack)
+        voice.send({"type": "voice.commit"})
+        voice.send({"type": "ping"})
+        seen = _until_pong(voice)
+    assert seen == ["voice.discarded", "pong"]

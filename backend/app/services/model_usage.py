@@ -42,6 +42,23 @@ def _count(value):
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
+def save_asr_usage(provider_id: str, model_id: str, duration_seconds: float) -> None:
+    worldline = _context.get()[0]
+    try:
+        with closing(sqlite3.connect(db._resolve_path("steins_gate", "control"), timeout=1)) as conn:
+            conn.execute(
+                """INSERT INTO model_usage
+                (time_utc,worldline,conversation_id,category,source,provider_id,model_id,
+                 input_tokens,output_tokens,cached_tokens,reported,purpose,billing_tier,duration_seconds)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (datetime.now(timezone.utc).isoformat(), worldline, None, "chat", "asr", provider_id, model_id,
+                 None, None, None, 1, "asr", "paid", max(0.0, float(duration_seconds))),
+            )
+            conn.commit()
+    except Exception:
+        logger.warning("model_usage_write_failed")
+
+
 class Usage:
     def __init__(self, provider_id, model_id):
         self.provider_id, self.model_id = provider_id, model_id

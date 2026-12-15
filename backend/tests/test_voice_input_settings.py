@@ -107,6 +107,46 @@ def test_fallback_on_sends_the_recording_to_deepseek_only(env, server):
     assert b'name="file"' in request["body"] and b"RIFF" in request["body"] and b"WAVE" in request["body"]
 
 
+def _asr_usage(env) -> list[dict]:
+    report = env.client.get("/api/data/usage", params={"range": "all"}).json()
+    return [group for group in report["groups"] if group["purpose"] == "asr"]
+
+
+def test_a_deepseek_transcription_is_counted_in_usage_by_its_seconds(env, server):
+    _real_transcription(env.monkeypatch, server)
+    server.routes["/asr"] = (200, '{"text": "明日もよろしく"}'.encode())
+    env.client.patch("/api/voice/input", json={"deepseek_asr_fallback": True})
+    with ExitStack() as stack:
+        voice = _open_voice(env, stack)
+        voice_commit(voice)
+        voice.expect("stt.final")
+    [group] = _asr_usage(env)
+    assert (group["provider_id"], group["model_id"], group["billing_tier"]) == ("deepseek", "deepseek-asr", "paid")
+    assert group["calls"] == 1
+    assert group["duration_seconds"] == pytest.approx(1.0)
+    assert group["input_tokens"] is None and group["unreported_calls"] == 0
+
+
+def test_a_refused_deepseek_transcription_is_not_counted(env, server):
+    _real_transcription(env.monkeypatch, server)
+    server.routes["/asr"] = (500, b"busy")
+    env.client.patch("/api/voice/input", json={"deepseek_asr_fallback": True})
+    with ExitStack() as stack:
+        voice = _open_voice(env, stack)
+        voice_commit(voice)
+        voice.expect("voice.error")
+    assert len(server.requests) == 1
+    assert _asr_usage(env) == []
+
+
+def test_a_local_transcription_is_not_counted(env):
+    with ExitStack() as stack:
+        voice = _open_voice(env, stack)
+        voice_commit(voice)
+        voice.expect("stt.final")
+    assert _asr_usage(env) == []
+
+
 def test_voice_input_capability_reports_absent_model_by_default(app_client):
     manifest = app_client.get("/api/capabilities", params={"provider_id": "deepseek", "model": "deepseek-flash"})
     entry = manifest.json()["capabilities"]["voice_input"]
