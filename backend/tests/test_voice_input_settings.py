@@ -114,7 +114,7 @@ def test_voice_input_capability_reports_absent_model_by_default(app_client):
     manifest = app_client.get("/api/capabilities", params={"provider_id": "deepseek", "model": "deepseek-flash"})
     entry = manifest.json()["capabilities"]["voice_input"]
     assert entry["state"] == "unavailable"
-    assert entry["reason"] == "voice_model_absent"
+    assert entry["reason"] == "model_absent"
     assert entry["sends_to"] == []
 
 

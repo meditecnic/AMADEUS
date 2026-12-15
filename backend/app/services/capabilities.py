@@ -32,10 +32,10 @@ def _voice_input() -> dict[str, Any]:
     if speech_service.fallback_active():
         return _entry("via", "local_model_absent", gate="not_applicable", sends_to=["deepseek"])
     if speech_service.downloading():
-        return _entry("unavailable", "voice_model_downloading", gate="not_applicable")
+        return _entry("unavailable", "model_downloading", gate="not_applicable")
     if speech_service.model_ready():
         return _entry("unavailable", "speech_runtime_missing", gate="not_applicable")
-    return _entry("unavailable", "voice_model_absent", gate="not_applicable")
+    return _entry("unavailable", "model_absent", gate="not_applicable")
 
 
 async def _saved_base_url(provider_id: str) -> str | None:
