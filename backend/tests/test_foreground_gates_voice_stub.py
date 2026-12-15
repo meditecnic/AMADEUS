@@ -21,7 +21,6 @@ def test_a_gate_case_speaks(env):
         voice.expect("voice.ready")
         voice_commit(voice)
         assert voice.expect("stt.final")["content"] == "音声の質問"
-        voice.expect("status", state="done")
 
 
 def test_a_class_level_recognition_stub_is_heard_after_a_gate_case(app_client, monkeypatch):
@@ -38,4 +37,5 @@ def test_a_class_level_recognition_stub_is_heard_after_a_gate_case(app_client, m
         heard = voice.next()
         while heard["type"] == "stt.status":
             heard = voice.next()
-        assert heard == {"type": "stt.final", "content": "クラスの替身", "emotion": "neutral", "confidence": 0.9}
+        assert heard["type"] == "stt.final"
+        assert (heard["content"], heard["emotion"], heard["confidence"]) == ("クラスの替身", "neutral", 0.9)

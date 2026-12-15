@@ -143,36 +143,6 @@ def test_failed_auth_and_disconnect_do_not_cancel_another_connections_turn(
 
 
 @pytest.mark.timeout(15)
-def test_chat_disconnect_preserves_real_voice_owned_turn(app_client, monkeypatch):
-    provider = GatedProvider()
-    patch_pipeline(monkeypatch, "deepseek_service", provider)
-    monkeypatch.setattr(
-        type(voice_ws.speech_service), "transcribe_pcm", AsyncMock(return_value=("一問目", "neutral", 0.9))
-    )
-    session_id = f"voice-owner-{uuid4()}"
-    cid = app_client.post(
-        "/api/conversations", json={"session_id": session_id, "worldline": "steins_gate"}
-    ).json()["id"]
-    with ExitStack() as sockets:
-        chat_socket = sockets.enter_context(ExitStack())
-        chat = chat_socket.enter_context(app_client.websocket_connect(f"/ws/chat?session_id={session_id}"))
-        auth(chat, conversation_mode="history", conversation_id=cid)
-        voice = sockets.enter_context(app_client.websocket_connect(f"/ws/voice?session_id={session_id}"))
-        voice.send_json({"type": "auth"})
-        receive_until(voice, "voice.ready")
-        voice.send_json({"type": "voice.start", "sample_rate": 16000, "channels": 1})
-        voice.send_bytes(b"\0" * 16000)
-        voice.send_json({"type": "voice.commit"})
-        assert provider.started[0].wait(3)
-        chat_socket.close()
-        assert not provider.cancelled[0].is_set()
-        provider.release[0].set()
-        frames = receive_until(voice, "turn.completed")
-        assert "".join(frame["ja"] for frame in frames if frame["type"] == "segment.ready") == REPLY
-        assert rows(app_client, session_id, cid)[-1]["content"].endswith(REPLY)
-
-
-@pytest.mark.timeout(15)
 def test_tts_debug_records_owner_and_disconnect_cancels_own_task(app_client, monkeypatch):
     started = threading.Event()
     cancelled = threading.Event()

@@ -66,7 +66,7 @@ def _send_error(code: str, message: str) -> dict:
 SEND_MISMATCH = _send_error("send_conversation_mismatch", "这条消息属于另一个会话，没有发出。")
 SEND_NOT_READY = _send_error("send_not_ready", "连接还没准备好，请稍后再发。")
 SEND_TOO_LONG = _send_error("send_too_long", "消息太长了，请分几次发（上限 8000 字）。")
-SEND_NOT_OPEN = _send_error("send_not_open", "附件和语音确认发送还没开放。")
+SEND_NOT_OPEN = _send_error("send_not_open", "附件发送还没开放。")
 SEND_PROCESSING = _send_error("send_conversation_busy", "系统正在处理中，请稍后再试")
 SEND_OBSOLETE_FIELD = _send_error("send_invalid", "禁止使用已废弃的 'message' 字段")
 SEND_MISSING_CONTENT = _send_error("send_invalid", "聊天消息中缺失 'content' 字段")
@@ -625,9 +625,10 @@ class ChatConnection:
         if len(content) > MAX_USER_MESSAGE_LENGTH:
             self.reply(SEND_TOO_LONG)
             return
-        if data.get("attachment_ids") or data.get("voice_preview_id"):
+        if data.get("attachment_ids"):
             self.reply(SEND_NOT_OPEN)
             return
+        preview_id = data.get("voice_preview_id") if frame_type == "chat.send" else None
         if session.is_busy or (session.protocol_version < 2 and session.turn_queue.has_work()):
             self.reply(SEND_PROCESSING)
             return
@@ -647,16 +648,18 @@ class ChatConnection:
                     return
                 self.reply(SEND_MISMATCH)
                 return
-            await self.enqueue(content, binding.worldline, binding.conversation_id, explicit=True)
+            await self.enqueue(content, binding.worldline, binding.conversation_id, explicit=True,
+                               voice_preview_id=preview_id)
             return
         binding = manager.implicit(self.connection_id)
         if binding is None:
             self.reply(SEND_MISMATCH)
             return
         if binding.mode == "history":
-            await self.enqueue(content, binding.worldline, binding.conversation_id, explicit=False)
+            await self.enqueue(content, binding.worldline, binding.conversation_id, explicit=False,
+                               voice_preview_id=preview_id)
             return
-        await self.send_from_draft(content, binding)
+        await self.send_from_draft(content, binding, voice_preview_id=preview_id)
 
     def still_valid(self, conversation_id: str, explicit: bool):
         def check():
@@ -669,7 +672,8 @@ class ChatConnection:
 
         return check
 
-    async def enqueue(self, content: str, worldline: str, conversation_id: str, *, explicit: bool):
+    async def enqueue(self, content: str, worldline: str, conversation_id: str, *, explicit: bool,
+                      voice_preview_id: str | None = None):
         session = self.session
         async with conversation_admission(worldline, session.session_id, conversation_id):
             return await session.turn_queue.enqueue(
@@ -677,9 +681,10 @@ class ChatConnection:
                 worldline=worldline, conversation_id=conversation_id,
                 reasoning_effort=session.reasoning_effort,
                 still_valid=self.still_valid(conversation_id, explicit),
+                voice_preview_id=voice_preview_id,
             )
 
-    async def send_from_draft(self, content: str, binding) -> None:
+    async def send_from_draft(self, content: str, binding, *, voice_preview_id: str | None = None) -> None:
         session = self.session
         try:
             conversation_id = await create_draft_conversation(session)
@@ -698,6 +703,7 @@ class ChatConnection:
                 worldline=binding.worldline, conversation_id=conversation_id,
                 reasoning_effort=session.reasoning_effort,
                 still_valid=self.still_valid(conversation_id, False),
+                voice_preview_id=voice_preview_id,
             )
             if turn is None:
                 self.manager.forget(self.connection_id)

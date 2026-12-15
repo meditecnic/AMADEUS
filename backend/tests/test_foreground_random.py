@@ -5,8 +5,9 @@ session in a seeded order, with lease replacements, one-shot read and write
 faults and requesters that leave mid-request. Every wait is bounded. Once the
 run is quiet the case checks the invariants from outside: one settlement per
 send, one ending per accepted task while its connection owns the session,
-user rows only where their send was accepted, at most one chat owner, and a
-session that is idle and consistent for a fresh connection.
+user rows only where their send was accepted (never from voice alone), at
+most one chat owner, and a session that is idle and consistent for a fresh
+connection.
 """
 
 from __future__ import annotations
@@ -409,6 +410,8 @@ def check(run: Run, env) -> list[str]:
         for row in env.listing(worldline):
             for text in user_rows(env, worldline, row["id"]):
                 rows.setdefault(text, []).append((worldline, row["id"]))
+    if "音声の質問" in rows:
+        failures.append(f"a voice transcript was stored without a send: {rows['音声の質問']}")
     for text, places in rows.items():
         if not text.startswith("質問"):
             continue
@@ -499,8 +502,8 @@ def check_idle(run: Run, env) -> None:
         voice.expect("voice.ready")
         voice_commit(voice)
         final = voice.expect("stt.final")
-        follow = voice.next()
-        assert follow.get("code") != "conversation_busy", (final, follow, run.trace())
+        assert final.get("preview_id"), (final, run.trace())
+        assert voice.drain(0.3) == [], run.trace()
     for cid in run.deleted:
         for worldline in (SG, BETA):
             assert cid not in [row["id"] for row in env.listing(worldline)]
