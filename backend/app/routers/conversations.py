@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from typing import Literal
 from uuid import uuid4
 
@@ -119,22 +120,24 @@ def _erasure_done(task: asyncio.Task) -> None:
         task.exception()
 
 
+@dataclass
+class ErasurePhase:
+    name: Literal["checking", "may_be_stored", "stored"] = "checking"
+    request: dict | None = None
+
+
 async def _store_and_erase(slot, checking: str, record: dict, work, settled):
     worldline, session_id, conversation_id = slot.key
-    attempted: dict | None = None
-    stored: dict | None = None
+    phase = ErasurePhase()
 
     def attempting(request: dict) -> None:
-        nonlocal attempted
-        attempted = request
+        phase.name, phase.request = "may_be_stored", request
 
     def not_stored() -> None:
-        nonlocal attempted
-        attempted = None
+        phase.name, phase.request = "checking", None
 
     def recorded(request: dict) -> None:
-        nonlocal stored
-        stored = request
+        phase.name, phase.request = "stored", request
         slot.seals.add(seal_reason(request))
         slot.seals.discard(checking)
 
@@ -143,7 +146,7 @@ async def _store_and_erase(slot, checking: str, record: dict, work, settled):
         slot.erasures += 1
 
     def finish_later(request: dict) -> None:
-        if stored is None:
+        if phase.name != "stored":
             recorded(request)
         spawn_settle(worldline, session_id, conversation_id, settled, request["request_id"])
 
@@ -155,31 +158,31 @@ async def _store_and_erase(slot, checking: str, record: dict, work, settled):
             finish_later(pending.args[0])
             raise _conflict("conversation_erasure_pending") from None
         except Exception as exc:
-            if attempted is None:
+            if phase.name == "checking":
                 slot.seals.discard(checking)
                 raise
             logger.warning("[Erasure] outcome unknown (%s); finishing in the background", type(exc).__name__)
-            finish_later(attempted)
+            finish_later(phase.request)
             raise _conflict("conversation_erasure_pending") from None
         except BaseException:
-            if attempted is None:
+            if phase.name == "checking":
                 slot.seals.discard(checking)
             else:
-                finish_later(attempted)
+                finish_later(phase.request)
             raise
         try:
             await settled()
         except Exception as exc:
             logger.warning("[Erasure] could not settle after erasing (%s); retrying in the background",
                            type(exc).__name__)
-            if stored is None:
-                slot.seals.discard(checking)
+            if phase.name == "stored":
+                finish_later(phase.request)
             else:
-                finish_later(stored)
+                slot.seals.discard(checking)
             return result
         slot.seals.discard(checking)
-        if stored is not None:
-            slot.seals.discard(seal_reason(stored))
+        if phase.name == "stored":
+            slot.seals.discard(seal_reason(phase.request))
     return result
 
 
