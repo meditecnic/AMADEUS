@@ -234,7 +234,7 @@ class ForegroundManager:
             if stored is None:
                 continue
             try:
-                target = await self._live_target(candidate if _matches(stored, candidate) else old)
+                target = await self._live_target(candidate if _landed(stored, candidate) else old)
             except Exception as exc:
                 logger.warning("[Foreground] could not check the realigned target (%s)", type(exc).__name__)
                 continue
@@ -335,9 +335,11 @@ async def _read_foreground(
     return row["worldline"], (selected["conversation_id"] or None) if selected else None, int(row["revision"])
 
 
+def _landed(stored: tuple[str, str | None, int], new: Foreground) -> bool:
+    worldline, _conversation_id, revision = stored
+    return (worldline, revision) == (new.worldline, new.generation)
+
+
 def _matches(stored: tuple[str, str | None, int], new: Foreground) -> bool:
-    worldline, conversation_id, revision = stored
-    if (worldline, revision) != (new.worldline, new.generation):
-        return False
-    return new.mode != "history" or conversation_id == new.conversation_id
+    return _landed(stored, new) and (new.mode != "history" or stored[1] == new.conversation_id)
 

@@ -2517,6 +2517,40 @@ def test_e7_an_unknown_draft_switch_realigns_to_that_draft(env):
         assert stored(env) == realigned
 
 
+def test_e7_an_unknown_switch_whose_target_is_deleted_before_realigning_stays_on_that_line(env):
+    """E7 ④ / [613] P2-1: β keeps B selected; a switch to β's history lands with an unknown outcome,
+    then B is deleted and β's selection moves to C before memory realigns. Memory lands on β, not
+    back on SG's A."""
+    a = env.conv()
+    b, c = env.conv(BETA), env.conv(BETA)
+    reads_fail = threading.Event()
+    reads_fail.set()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        switch_line(chat, BETA, "history")
+        chat.expect("worldline.switched")
+        switch(chat, b)
+        chat.expect("conversation.switched", conversation_id=b)
+        switch_line(chat, SG, "history")
+        chat.expect("worldline.switched", worldline=SG)
+        before = stored(env)["revision"]
+        commit_lands_then_raises(env, reads_fail=reads_fail)
+        switch_line(chat, BETA, "history")
+        chat.expect("worldline.switch_error")
+        deleted = env.client.delete(f"/api/conversations/{b}", params=env.params(BETA))
+        assert deleted.status_code == 204, deleted.text
+        assert selected_id(env, BETA) == c
+        reads_fail.clear()
+        deadline = time.monotonic() + WAIT
+        while stored(env)["revision"] <= before + 1 and time.monotonic() < deadline:
+            time.sleep(0.1)
+        realigned = stored(env)
+        assert (realigned["worldline"], realigned["revision"] > before + 1) == (BETA, True)
+        switch(chat, c)
+        chat.expect("conversation.switched", conversation_id=c)
+
+
 @pytest.mark.parametrize("writers", [1, 4])
 def test_e4_switch_wait_while_generation_writes_the_control_database(env, writers):
     """E4 (measured): turns run while model_usage rows are written; each switch's wait is recorded."""
