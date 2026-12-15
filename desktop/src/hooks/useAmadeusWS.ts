@@ -909,7 +909,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
           case 'turn.cancelled': {
             const task = endTask(msg.turn_id);
-            const failed = task !== undefined && !task.started && msg.reason === 'failed';
+            const failed = task !== undefined && msg.reason === 'failed';
             if (failed) {
               if (task.onRejected) task.onRejected();
               else paramsRef.current.onUnsent?.({

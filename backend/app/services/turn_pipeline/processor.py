@@ -110,6 +110,13 @@ _ABORTED_TURN_JA = "この質問は途中で止まった。もう一度送って
 
 
 _ABORTED_TURN_ZH = "这一问中断了，没有收到回复。请再发一次。"
+_SETTLE_RETRY_DELAYS = (0.0, 0.2, 0.5, 1.0, 2.0)
+_NOTICE_FAILED = {
+    "type": "error",
+    "code": "turn_failed",
+    "recoverable": True,
+    "message": "这一问中断了，中断提示没能保存。",
+}
 
 
 async def _persist_aborted_turn(
@@ -120,16 +127,20 @@ async def _persist_aborted_turn(
     turn_id: str,
     revision: int,
     expected_erasure: int,
-) -> None:
+) -> bool:
     if session.erasure_pending:
-        return
+        return True
     content = f"[EMO:disappointed] {_ABORTED_TURN_JA}"
     try:
         async with conversation_admission(worldline, session.session_id, conversation_id):
             if session.erasure_pending or await history_erasure_cursor(
                 worldline, session.session_id, conversation_id,
             ) != expected_erasure:
-                return
+                return True
+            if await models.find_turn_message(
+                session.session_id, conversation_id, turn_id, "assistant", worldline,
+            ) is not None:
+                return True
             message_id = await models.save_message(
                 session.session_id, "assistant", content, worldline=worldline,
                 turn_id=turn_id, revision=revision, conversation_id=conversation_id,
@@ -142,10 +153,11 @@ async def _persist_aborted_turn(
             f"[Turn] aborted-turn notice failed ({type(exc).__name__})",
             flush=True,
         )
-    else:
-        if (message_id is not None and session.worldline == worldline
-                and session.conversation_id == conversation_id):
-            session.append_message({"role": "assistant", "content": content, "id": message_id})
+        return False
+    if (message_id is not None and session.worldline == worldline
+            and session.conversation_id == conversation_id):
+        session.append_message({"role": "assistant", "content": content, "id": message_id})
+    return True
 
 
 async def _bind_turn_conversation(session: SessionState) -> None:
@@ -188,6 +200,16 @@ async def _bind_turn_conversation(session: SessionState) -> None:
             )
 
 
+async def _find_turn_row(session: SessionState, worldline: str, conversation_id: str, turn_id: str) -> int | None:
+    for delay in _SETTLE_RETRY_DELAYS:
+        await asyncio.sleep(delay)
+        try:
+            return await models.find_turn_message(session.session_id, conversation_id, turn_id, "user", worldline)
+        except Exception as exc:
+            logger.warning("[Turn] could not read back the user row (%s)", type(exc).__name__)
+    return None
+
+
 async def _await_despite_cancels(task: asyncio.Task) -> None:
     while not task.done():
         try:
@@ -226,6 +248,8 @@ async def processor_loop(
     segment_count = 0
     history_translation = ""
     user_message_id = None
+    user_row = None
+    turn_failed = False
     assistant_message_id = None
     interrupted_history_settled = False
     completion_delivered = False
@@ -250,16 +274,33 @@ async def processor_loop(
         turn_deadline = turn_loop.time() + TURN_TIMEOUT_SECONDS
         deadline_handle = turn_loop.call_at(turn_deadline, expire_turn)
 
+    async def stored_user_row() -> int | None:
+        nonlocal user_message_id
+        if user_message_id is None and user_row is not None:
+            await _await_despite_cancels(user_row)
+            if not user_row.cancelled() and user_row.exception() is None:
+                user_message_id = user_row.result()
+            else:
+                user_message_id = await _find_turn_row(session, turn_worldline, conversation_id, turn_id)
+        return user_message_id if isinstance(user_message_id, int) and user_message_id > 0 else None
+
     async def settle_interrupted_history() -> None:
+        if await stored_user_row() is None:
+            return
         if assistant_message_id is None:
-            await _persist_aborted_turn(
-                session=session,
-                worldline=turn_worldline,
-                conversation_id=conversation_id,
-                turn_id=turn_id,
-                revision=epoch,
-                expected_erasure=expected_erasure,
-            )
+            for delay in _SETTLE_RETRY_DELAYS:
+                await asyncio.sleep(delay)
+                if await _persist_aborted_turn(
+                    session=session,
+                    worldline=turn_worldline,
+                    conversation_id=conversation_id,
+                    turn_id=turn_id,
+                    revision=epoch,
+                    expected_erasure=expected_erasure,
+                ):
+                    break
+            else:
+                await send_queue.put((epoch, _NOTICE_FAILED))
         await report_history_saved()
 
     async def report_history_saved() -> None:
@@ -539,7 +580,7 @@ async def processor_loop(
         session.turn_compiled_prompt = None
         session.system_prompt = await compile_for_session(session, user_msg, provider=turn_provider)
         compiled_prompt = session.turn_compiled_prompt
-        user_message_id = await models.save_message(
+        user_row = asyncio.ensure_future(models.save_message(
             session.session_id,
             "user",
             user_msg,
@@ -547,7 +588,8 @@ async def processor_loop(
             turn_id=turn_id,
             revision=session.revision,
             conversation_id=conversation_id,
-        )
+        ))
+        user_message_id = await asyncio.shield(user_row)
         if pending_user is not None:
             pending_user["id"] = int(user_message_id)
         
@@ -1061,12 +1103,7 @@ async def processor_loop(
             deadline_handle.cancel()
         if deadline_expired:
             processor_task.uncancel()
-        if (
-            not interrupted_history_settled
-            and isinstance(user_message_id, int)
-            and user_message_id > 0
-            and conversation_id
-        ):
+        if not interrupted_history_settled and user_row is not None and conversation_id:
             interrupted_history_settled = True
             await _await_despite_cancels(_schedule_background_task(session, settle_interrupted_history()))
         if segment_pipeline is not None:
@@ -1081,6 +1118,7 @@ async def processor_loop(
             "message": _UPSTREAM_TIMEOUT_MESSAGE,
         }))
     except SearchEvidenceError as e:
+        turn_failed = True
         if segment_pipeline is not None:
             await segment_pipeline.cancel(reason=None)
         if segment_pipeline is not None and diagnostic_observer is not None:
@@ -1095,6 +1133,7 @@ async def processor_loop(
     except Exception as e:
         # Broad on purpose: turn boundary. Any failure becomes the recoverable
         # turn_failed frame instead of killing the processor task.
+        turn_failed = True
         if segment_pipeline is not None:
             await segment_pipeline.cancel(reason=None)
         if segment_pipeline is not None and diagnostic_observer is not None:
@@ -1113,13 +1152,10 @@ async def processor_loop(
                 session._history.pop()
             if deadline_handle is not None:
                 deadline_handle.cancel()
-            if (
-                not interrupted_history_settled
-                and isinstance(user_message_id, int)
-                and user_message_id > 0
-                and conversation_id
-            ):
+            if not interrupted_history_settled and user_row is not None and conversation_id:
                 await settle_interrupted_history()
+            if turn_failed and user_message_id is None and session.turn is not None:
+                session.turn.reason = "failed"
             if session.active_segment_pipeline is segment_pipeline:
                 session.active_segment_pipeline = None
         finally:

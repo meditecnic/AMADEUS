@@ -80,17 +80,17 @@ async def _erase(conversation_id: str, session_id: str, worldline: str, work, *,
                 raise _conflict("conversation_busy")
             async with commit_lock(session_id):
                 slot.seals.add(checking)
+            neighbor = None
+            if deleting:
+                selected = await conversation_service.read_selected(session_id, worldline)
+                if selected is not None and selected["id"] == conversation_id:
+                    neighbor = await conversation_service.neighbor(conversation_id, session_id, worldline)
             entries = list(slot.turns)
             for entry in entries:
                 if entry.state is not None:
                     entry.state.erasure_pending = True
                 if entry.task is None and entry.on_seal is not None:
                     entry.on_seal()
-            neighbor = None
-            if deleting:
-                selected = await conversation_service.read_selected(session_id, worldline)
-                if selected is not None and selected["id"] == conversation_id:
-                    neighbor = await conversation_service.neighbor(conversation_id, session_id, worldline)
         for entry in entries:
             entry.cancel()
         if not await slot.wait_idle(_ERASURE_WAIT_SECONDS):

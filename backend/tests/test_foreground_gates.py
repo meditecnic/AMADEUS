@@ -13,7 +13,7 @@ from contextlib import ExitStack
 
 import pytest
 
-from app import db
+from app import db, models
 from app.services import conversation_erasure, foreground
 from app.services.conversations import ConversationNotFound, conversation_service
 from foreground_gates import (  # noqa: F401  (env is a fixture)
@@ -763,6 +763,117 @@ def test_a14_a_cancel_after_the_completion_is_queued_still_ends_once(env, pause)
         chat.drain(0.8)
     assert ends(chat.frames, accepted["task_id"]) == ["turn.completed"]
     assert [role for role, _text in env.history(a)] == ["user", "assistant"]
+
+
+@pytest.mark.parametrize("save", ["returns", "raises"])
+def test_a14_a_cancel_while_the_user_row_commits_ends_as_saved(env, save):
+    """[613] P1-5: A's user row is committed but its save has not reached the processor when turn.cancel arrives."""
+    a = env.conv()
+    real = models.save_message
+    committed = threading.Event()
+    release = env.event()
+
+    async def save_message(session_id, role, *args, **kwargs):
+        message_id = await real(session_id, role, *args, **kwargs)
+        if role == "user" and not committed.is_set():
+            committed.set()
+            while not release.is_set():
+                await asyncio.sleep(0.005)
+            if save == "raises":
+                raise sqlite3.OperationalError("disk I/O error")
+        return message_id
+
+    env.monkeypatch.setattr(models, "save_message", save_message)
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a, tts=False)
+        accepted = send(chat, "保存される質問")
+        assert committed.wait(WAIT)
+        assert [role for role, _text in env.history(a)] == ["user"]
+        chat.send({"type": "turn.cancel"})
+        time.sleep(0.3)
+        release.set()
+        deadline = time.monotonic() + WAIT
+        while not ends(chat.frames, accepted["task_id"]):
+            assert time.monotonic() < deadline, "the task never ended"
+            chat.next()
+        chat.drain(0.5)
+    assert ends(chat.frames, accepted["task_id"]) == ["turn.history_saved"]
+    assert [role for role, _text in env.history(a)] == ["user", "assistant"]
+
+
+@pytest.mark.parametrize("failures", [1, 100])
+def test_a14_an_interruption_notice_is_only_reported_saved_once_it_is_stored(env, failures):
+    """[613] P1-5: the provider started, turn.cancel arrives and the interruption notice write fails once or keeps failing."""
+    a = env.conv()
+    held = env.provider.hold("止める質問")
+    env.fault(models, "save_message", sqlite3.OperationalError("database is locked"),
+              lambda _sid, role, *_a, **_k: role == "assistant", times=failures)
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a, tts=False)
+        accepted = send(chat, "止める質問")
+        assert held.started.wait(WAIT)
+        chat.send({"type": "turn.cancel"})
+        deadline = time.monotonic() + 3 * WAIT
+        while not ends(chat.frames, accepted["task_id"]):
+            assert time.monotonic() < deadline, "the task never ended"
+            chat.next(timeout=3 * WAIT)
+        chat.drain(0.5)
+    assert ends(chat.frames, accepted["task_id"]) == ["turn.history_saved"]
+    errors = [f.get("code") for f in chat.frames if f["type"] == "error"]
+    if failures == 1:
+        assert [role for role, _text in env.history(a)] == ["user", "assistant"]
+        assert errors == []
+    else:
+        assert [role for role, _text in env.history(a)] == ["user"]
+        assert errors == ["turn_failed"]
+
+
+@pytest.mark.parametrize("failure", ["prepare_read", "erasure_cursor", "user_row", "delete_read"])
+def test_a10_a_queued_line_that_fails_before_its_row_is_stored_is_offered_back(env, failure):
+    """[613] P1-4: A runs, B's long line waits behind it in the same box, then one read or write for B fails."""
+    from app.services.turn_pipeline import processor
+
+    a, b = env.conv(), env.conv()
+    line = "長いメッセージ" * 40
+    held = env.provider.hold("A の質問")
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a, tts=False)
+        send(chat, "A の質問")
+        assert held.started.wait(WAIT)
+        switch(chat, b)
+        chat.expect("conversation.switched", conversation_id=b)
+        accepted = send(chat, line)
+        assert accepted["queued"] is True
+        if failure == "prepare_read":
+            env.fault(conversation_service, "require_owned", sqlite3.OperationalError("disk I/O error"),
+                      _runner_read(b), skip=1)
+        elif failure == "erasure_cursor":
+            env.fault(processor, "history_erasure_cursor", sqlite3.OperationalError("disk I/O error"),
+                      lambda _wl, _sid, cid, *_a, **_k: cid == b)
+        elif failure == "user_row":
+            env.fault(models, "save_message", sqlite3.OperationalError("disk I/O error"),
+                      lambda _sid, role, *_a, **k: role == "user" and k.get("conversation_id") == b)
+        else:
+            env.fault(conversation_service, "read_selected", sqlite3.OperationalError("database is locked"))
+            with pytest.raises(sqlite3.OperationalError):
+                env.client.delete(f"/api/conversations/{b}", params=env.params())
+        held.finish.set()
+        deadline = time.monotonic() + 2 * WAIT
+        while not ends(chat.frames, accepted["task_id"]):
+            assert time.monotonic() < deadline, "B's task never ended"
+            chat.next()
+        chat.drain(0.5)
+    ending = [f for f in chat.frames if f.get("turn_id") == accepted["task_id"]
+              and f["type"] in ("turn.completed", "turn.history_saved", "turn.cancelled")]
+    if failure == "delete_read":
+        assert [f["type"] for f in ending] == ["turn.completed"]
+        assert line in [text for role, text in env.history(b) if role == "user"]
+    else:
+        assert [(f["type"], f.get("reason")) for f in ending] == [("turn.cancelled", "failed")]
+        assert env.history(b) == []
 
 
 def test_a16_writer_failure_does_not_hang_the_turn_or_its_conversation(env):

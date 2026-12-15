@@ -152,6 +152,24 @@ describe('send settlement', () => {
     h.unmount();
   });
 
+  it('[613] P1-4: a queued send that fails after turn.started, before its row is stored, hands its text back', () => {
+    const onUnsent = vi.fn();
+    const h = connected({ onUnsent });
+    const socket = latest();
+    act(() => { h.result.current.sendChat('一つ目'); });
+    act(() => socket.emit(accepted('m1', 'A')));
+    act(() => socket.emit(started('m1', 'A')));
+    act(() => { h.result.current.sendChat('始まってから落ちた原文'); });
+    act(() => socket.emit(accepted('m2', 'A', true)));
+    act(() => socket.emit(ending('turn.completed', 'm1', 'A')));
+    act(() => socket.emit(started('m2', 'A')));
+    act(() => socket.emit({ type: 'error', code: 'turn_failed', recoverable: true, message: 'Server error' }));
+    act(() => socket.emit({ ...ending('turn.cancelled', 'm2', 'A'), reason: 'failed' }));
+    expect(onUnsent).toHaveBeenCalledExactlyOnceWith({ worldline: SG, conversationId: 'A', content: '始まってから落ちた原文' });
+    expect(h.result.current.isTurnActive).toBe(false);
+    h.unmount();
+  });
+
   it('P1-6: a failed send of another conversation is handed back for that conversation', () => {
     const onUnsent = vi.fn();
     const h = connected({ onUnsent });
