@@ -216,7 +216,10 @@ class ForegroundManager:
                 self._unalign(old, new)
                 raise CommitFailed("the control commit outcome is unknown") from exc
         finally:
-            await db.close()
+            try:
+                await db.close()
+            except Exception as exc:
+                logger.warning("[Foreground] closing the control database failed (%s)", type(exc).__name__)
 
     def _unalign(self, old: Foreground, new: Foreground) -> None:
         self.aligned = False

@@ -2551,6 +2551,44 @@ def test_e7_an_unknown_switch_whose_target_is_deleted_before_realigning_stays_on
         chat.expect("conversation.switched", conversation_id=c)
 
 
+class _CloseThenRaise:
+    def __init__(self, connection):
+        self._connection = connection
+
+    def __getattr__(self, name):
+        return getattr(self._connection, name)
+
+    async def close(self):
+        await self._connection.close()
+        raise sqlite3.OperationalError("disk I/O error on close")
+
+
+def test_e7_a_close_error_after_the_commit_landed_still_applies_the_switch(env):
+    """E7 ⑤ / [613] P2-2: the control commit lands and only closing the connection raises. The
+    switch is answered as applied and memory follows storage."""
+    a, b = env.conv(), env.conv()
+    real = foreground.get_db
+    armed = {"close": True}
+
+    async def get_db(worldline="steins_gate", kind="history", **options):
+        connection = await real(worldline, kind, **options)
+        if kind == "control" and armed["close"]:
+            armed["close"] = False
+            return _CloseThenRaise(connection)
+        return connection
+
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        env.monkeypatch.setattr(foreground, "get_db", get_db)
+        switch(chat, b)
+        switched = chat.expect("conversation.switched", conversation_id=b)
+        assert stored(env)["revision"] == switched["generation"]
+        assert send(chat, "B で")["type"] == "turn.accepted"
+        chat.expect("turn.completed", conversation_id=b)
+    assert selected_id(env) == b
+
+
 @pytest.mark.parametrize("writers", [1, 4])
 def test_e4_switch_wait_while_generation_writes_the_control_database(env, writers):
     """E4 (measured): turns run while model_usage rows are written; each switch's wait is recorded."""
