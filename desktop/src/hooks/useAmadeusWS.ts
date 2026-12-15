@@ -23,6 +23,7 @@ import {
   withReplyStarted,
   withSegment,
   withTurnTranslation,
+  withHandover,
 } from './amadeusWS/transcript';
 import type {
   PendingConversationTarget,
@@ -31,6 +32,7 @@ import type {
   Message,
   HistoryMessageRow,
   ConversationTurnState,
+  LookupMiss,
   ReconnectStopReason,
   ReconnectState,
   SessionRuntime,
@@ -385,6 +387,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
       let activeAssistantMessageId = '';
       let activeTurnNeedsHistory = false;
+      let lookupMisses: LookupMiss[] = [];
       const realignAfterThisFrame = () => {
         setSessionReady(false);
         window.setTimeout(() => {
@@ -701,6 +704,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             activeTurnIdRef.current = msg.task_id;
             activeTurnNeedsHistory = false;
             activeAssistantMessageId = `assist_${msg.task_id}`;
+            lookupMisses = [];
             lastSentenceIdRef.current = -1;
             voiceStoppedRef.current = false;
             audioDegradedNotifiedRef.current = false;
@@ -753,6 +757,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             activeTurnIdRef.current = msg.turn_id;
             activeGenerationRef.current = msg.generation;
             activeAssistantMessageId = `assist_${msg.turn_id}`;
+            lookupMisses = [];
             lastSentenceIdRef.current = -1;
             voiceStoppedRef.current = false;
             audioDegradedNotifiedRef.current = false;
@@ -880,7 +885,11 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             setIsSynthesizing(false);
             setActiveTool(null);
             setActiveNotice(null);
-            setMessages((prev) => settleMessage(prev, activeAssistantMessageId));
+            {
+              const sheets = Array.isArray(msg.sheets) ? msg.sheets : [];
+              const missed = lookupMisses;
+              setMessages((prev) => withHandover(settleMessage(prev, activeAssistantMessageId), activeAssistantMessageId, sheets, missed));
+            }
             paramsRef.current.onTurnCompleted?.(activeTurnNeedsHistory);
             break;
           }
@@ -976,7 +985,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             } else {
               setActiveNotice(null);
             }
-            if (msg.tool) {
+            if (msg.tool && typeof msg.reason === 'string' && msg.reason) {
+              lookupMisses = [...lookupMisses, { tool: msg.tool, reason: msg.reason }];
+              setActiveTool(null);
+            } else if (msg.tool) {
               setActiveTool(msg.tool);
             } else {
               setActiveTool(null);

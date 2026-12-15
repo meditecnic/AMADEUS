@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Streamdown, defaultRehypePlugins, type Components, type MermaidErrorComponentProps, type StreamdownTranslations } from 'streamdown';
+import type { Pluggable } from 'unified';
 import { createCodePlugin } from '@streamdown/code';
 import { math } from '@streamdown/math';
 import { cjk } from '@streamdown/cjk';
 import { createCssVariablesTheme } from 'shiki/core';
 import 'katex/dist/katex.min.css';
 import { lazyMermaid } from './lazyMermaid';
+import { OutLink } from '../OutLink';
 import './sheetMarkdown.css';
 
 /*
@@ -41,8 +43,14 @@ function rowHeaders() {
   return (tree: HastNode) => { walk(tree, false); };
 }
 
-// Streamdown's own (raw HTML, sanitize, harden) first: the prop replaces them, so they are carried over.
-const rehypePlugins = [...Object.values(defaultRehypePlugins), rowHeaders];
+// Streamdown's own (raw HTML, sanitize, harden) first: the prop replaces them, so they are carried over. Harden is
+// narrowed so a sheet loads no image from anywhere (its alt text stays); links are left to OutLink, http(s) only.
+function narrowed([name, plugin]: [string, Pluggable]): Pluggable {
+  if (name !== 'harden' || !Array.isArray(plugin)) return plugin;
+  const [harden, options] = plugin as [unknown, Record<string, unknown>];
+  return [harden, { ...options, allowedImagePrefixes: [], allowDataImages: false, imageBlockPolicy: 'text-only' }] as Pluggable;
+}
+const rehypePlugins = [...Object.entries(defaultRehypePlugins).map(narrowed), rowHeaders];
 
 const translations: Partial<StreamdownTranslations> = {
   mermaidAriaLabel: '流程图',
@@ -118,6 +126,7 @@ export default function SheetMarkdown({ markdown, kind, caption, wrap = false }:
         {children}
       </table>
     ),
+    a: ({ href, children }) => <OutLink url={href}>{children}</OutLink>,
   }), [caption]);
   const mermaid = useMemo(() => ({ config: { theme: 'base', themeVariables: inks ?? {} }, errorComponent: DiagramError }), [inks]);
 

@@ -1,4 +1,5 @@
 import type { MemoryChange, MemoryRefs } from '../../memory-space/chatMarkers';
+import type { Sheet } from '../../workstation/stage2/types';
 
 /** Client-only selection intent. requestEpoch is never sent over the wire. */
 export interface PendingConversationTarget {
@@ -107,6 +108,15 @@ export interface Message {
   memoryRefs?: MemoryRefs;
   /** memory.recorded from this user line, merged by record id. In memory only. */
   memoryRecorded?: MemoryChange[];
+  /** What she handed over with this reply (turn.completed, or the saved history): the sources of a lookup, … */
+  sheets?: Sheet[];
+  /** Lookups this reply asked for that could not run, by what you could do about it (status `reason`). */
+  lookupMissed?: LookupMiss[];
+}
+
+export interface LookupMiss {
+  tool: string;
+  reason: string;
 }
 
 export interface HistoryMessageRow {
@@ -115,6 +125,7 @@ export interface HistoryMessageRow {
   turn_id?: string | null;
   content: string;
   translation?: string | null;
+  sheets?: Sheet[];
 }
 
 export interface ConversationTurnState {
