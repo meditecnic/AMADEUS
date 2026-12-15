@@ -1556,6 +1556,61 @@ def test_c15_a_forget_whose_history_commit_lands_before_its_error_still_drops_ol
     assert [f["type"] for f in frames if f.get("turn_id") == first["turn_id"] or f["type"] == "<binary>"] == []
 
 
+def test_c15_chat_frames_from_before_a_truncate_finished_in_the_background_are_not_delivered(env):
+    """[626] P2-2: truncate is refused as busy, the turn is cancelled with its completion still queued, then
+    the truncate answers erasure pending and finishes in the background."""
+    from starlette.websockets import WebSocket
+
+    a = env.conv()
+    real_send, real_insert = WebSocket.send_json, asyncio.Queue.put_nowait
+    writer = env.event()
+    held_frame = threading.Event()
+    queued_completions: list[str] = []
+
+    async def send_json(self, data, mode="text"):
+        if data.get("type") == "turn.started" and not held_frame.is_set():
+            held_frame.set()
+            while not writer.is_set():
+                await asyncio.sleep(0.005)
+        return await real_send(self, data, mode)
+
+    def put_nowait(self, item):
+        real_insert(self, item)
+        frame = item[1] if isinstance(item, tuple) and len(item) > 1 else None
+        if isinstance(frame, dict) and frame.get("type") == "turn.completed":
+            queued_completions.append(frame.get("turn_id"))
+
+    env.monkeypatch.setattr(WebSocket, "send_json", send_json)
+    env.monkeypatch.setattr(asyncio.Queue, "put_nowait", put_nowait)
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a, tts=False)
+        accepted = send(chat, "後で切られる質問")
+        assert held_frame.wait(WAIT)
+        deadline = time.monotonic() + WAIT
+        while accepted["task_id"] not in queued_completions:
+            assert time.monotonic() < deadline, "the turn never queued its completion"
+            time.sleep(0.02)
+        rows = env.client.get(f"/api/conversations/{a}/messages", params=env.params()).json()
+        assert [row["role"] for row in rows] == ["user", "assistant"]
+        body = {"from_message_id": rows[0]["id"], "expected_last_message_id": rows[-1]["id"]}
+        busy = env.client.post(f"/api/conversations/{a}/truncate", params=env.params(), json=body)
+        assert busy.status_code == 409, busy.text
+        assert busy.json()["detail"]["code"] == "conversation_busy"
+        chat.send({"type": "turn.cancel"})
+        _history_step_fails(env)
+        truncated = truncate(env, a, rows)
+        assert truncated.status_code == 409, truncated.text
+        assert truncated.json()["detail"]["code"] == "conversation_erasure_pending"
+        _settled_in_the_background()
+        assert env.history(a) == []
+        writer.set()
+        frames = chat.drain(1.0)
+    leaked = [f["type"] for f in frames if f.get("turn_id") == accepted["task_id"]
+              and f["type"] in ("segment.ready", "segment.audio", "turn.completed")]
+    assert leaked == []
+
+
 def test_c10_a_delete_that_never_ran_leaves_its_conversation_in_front(env):
     """[626] P2-1: DELETE fails while it resumes an earlier forget's cleanup; only that cleanup finishes."""
     a = env.conv()
