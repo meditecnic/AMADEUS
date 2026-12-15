@@ -342,6 +342,25 @@ it('withdraws a queued message by task ID and keeps it out of the transcript', a
   expect(screen.getByLabelText('输入消息')).toHaveValue('撤回这句\n\n已有草稿');
 });
 
+it('[613] P2-3: a withdrawn queued message that ends as failed is handed back only once', async () => {
+  rows = [oldRow, newRow];
+  await startOld(false);
+  wireHistory.set('new', []);
+  await clickHistory('new');
+  sendText('撤回这句');
+  act(() => {
+    latest().emit({ type: 'turn.accepted', conversation_id: 'new', task_id: 'queued-id', queued: true, worldline: 'steins_gate' });
+    latest().emit({ type: 'conversation.turn_state', conversation_id: 'new', running: false, queued: ['queued-id'] });
+  });
+  fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '已有草稿' } });
+  fireEvent.click(screen.getByRole('button', { name: '撤回排队' }));
+  act(() => {
+    latest().emit({ type: 'turn.cancelled', conversation_id: 'new', turn_id: 'queued-id', generation: 1, reason: 'failed' });
+    latest().emit({ type: 'conversation.turn_state', conversation_id: 'new', running: false, queued: [] });
+  });
+  expect(screen.getByLabelText('输入消息')).toHaveValue('撤回这句\n\n已有草稿');
+});
+
 it('restores the saved user line when the queued reply runs in the foreground', async () => {
   rows = [oldRow, newRow];
   await startOld(false);

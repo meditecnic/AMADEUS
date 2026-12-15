@@ -964,42 +964,72 @@ def test_a10_a_queued_line_that_fails_before_its_row_is_stored_is_offered_back(e
 
 
 def test_a16_writer_failure_does_not_hang_the_turn_or_its_conversation(env):
-    """A16: the writer dies on one frame once the reply is stored, so its completion is queued behind it."""
+    """A16: the writer dies on one frame only once the completion is queued behind it."""
+    _writer_fails_behind_a_queued_completion(env)
+
+
+def test_a16_a_completion_that_never_reaches_the_queue_fails_the_check(env):
+    from app.services.chat_turn_queue import ChatTurn
+
+    real_put = ChatTurn.put
+    dropped = {"done": False}
+
+    async def put(self, message):
+        if message[1]["type"] == "turn.completed" and not dropped["done"]:
+            dropped["done"] = True
+            return False
+        return await real_put(self, message)
+
+    env.monkeypatch.setattr(ChatTurn, "put", put)
+    with pytest.raises(AssertionError, match="never queued its completion"):
+        _writer_fails_behind_a_queued_completion(env)
+    assert dropped["done"]
+
+
+def _writer_fails_behind_a_queued_completion(env) -> None:
     from starlette.websockets import WebSocket
 
     a = env.conv()
-    real = WebSocket.send_json
+    real_send, real_insert = WebSocket.send_json, asyncio.Queue.put_nowait
     broken = {"done": False}
-    stored_reply = threading.Event()
+    queued_completions: list[str] = []
+    completion_queued = threading.Event()
 
     async def send_json(self, data, mode="text"):
         if data.get("type") == "segment.ready" and not broken["done"]:
             broken["done"] = True
-            while not stored_reply.is_set():
+            deadline = time.monotonic() + WAIT
+            while not completion_queued.is_set() and time.monotonic() < deadline:
                 await asyncio.sleep(0.01)
             raise RuntimeError("transport failed")
-        return await real(self, data, mode)
+        return await real_send(self, data, mode)
+
+    def put_nowait(self, item):
+        real_insert(self, item)
+        frame = item[1] if isinstance(item, tuple) and len(item) > 1 else None
+        if isinstance(frame, dict) and frame.get("type") == "turn.completed":
+            queued_completions.append(frame.get("turn_id"))
+            completion_queued.set()
 
     env.monkeypatch.setattr(WebSocket, "send_json", send_json)
+    env.monkeypatch.setattr(asyncio.Queue, "put_nowait", put_nowait)
     with ExitStack() as stack:
         chat = env.chat(stack)
         auth(chat, a, tts=False)
-        send(chat, "壊れる送信")
-        deadline = time.monotonic() + WAIT
-        while [role for role, _ in env.history(a)] != ["user", "assistant"]:
-            assert time.monotonic() < deadline, "the turn never stored its reply"
-            time.sleep(0.05)
-        stored_reply.set()
-        assert broken["done"]
+        accepted = send(chat, "壊れる送信")
+        assert completion_queued.wait(WAIT), "the turn never queued its completion"
+        assert queued_completions == [accepted["task_id"]]
         assert "turn.completed" not in [f["type"] for f in chat.drain(0.5)]
-    with ExitStack() as stack:
-        chat = env.chat(stack)
-        auth(chat, a)
-        rows = env.client.get(f"/api/conversations/{a}/messages", params=env.params()).json()
-        truncated = truncate(env, a, rows)
-        assert truncated.status_code == 200, truncated.text
-        assert send(chat, "新しい接続で送る")["type"] == "turn.accepted"
-        chat.expect("turn.completed", conversation_id=a)
+        assert broken["done"]
+        assert [role for role, _ in env.history(a)] == ["user", "assistant"]
+        with ExitStack() as later:
+            fresh = env.chat(later)
+            auth(fresh, a)
+            rows = env.client.get(f"/api/conversations/{a}/messages", params=env.params()).json()
+            truncated = truncate(env, a, rows)
+            assert truncated.status_code == 200, truncated.text
+            assert send(fresh, "新しい接続で送る")["type"] == "turn.accepted"
+            fresh.expect("turn.completed", conversation_id=a)
 
 
 @pytest.mark.parametrize("action", ["delete", "forget", "truncate"])
@@ -1102,16 +1132,31 @@ def test_c9_voice_draft_creates_without_selecting(env):
     assert len(spoken) == 1 and spoken[0]["is_selected"] is False
 
 
-@pytest.mark.parametrize("ending", ["withdraw", "missing", "disconnect", "cancel", "created"])
+@pytest.mark.parametrize("ending", ["withdraw", "missing", "disconnect", "cancel", "created", "attached"])
 def test_c14_a_removed_queued_turn_releases_its_conversation(env, ending):
     """C14: D waits behind A in one box; however D leaves, its conversation is free again: voice can
-    speak there, it can be truncated, and the backup and migration admission sees no work."""
+    speak there, it can be truncated, a backup is taken and a move drains and copies the data."""
+    from uuid import uuid4
+
+    from app.services import conversation_slots, data_relocation
+
     a, d = env.conv(), env.conv()
     held = env.provider.hold("A の質問")
+    root = db.get_data_root()
+    env.monkeypatch.setenv("AMADEUS_LOCATION_FILE", str(root.parent / f"location-{uuid4()}.json"))
     if ending == "created":
         from app.services.turn_pipeline import processor
 
         created = env.gate(processor, "process_queued_turn", lambda state, *_a, **_k: state.conversation_id == d)
+    if ending == "attached":
+        real_attach = conversation_slots.SlotEntry.attach
+
+        def attach(entry, task):
+            real_attach(entry, task)
+            if entry.kind == "chat" and entry.slot.key[2] == d:
+                task.cancel()
+
+        env.monkeypatch.setattr(conversation_slots.SlotEntry, "attach", attach)
     with ExitStack() as stack:
         chat = env.chat(stack)
         auth(chat, a)
@@ -1136,11 +1181,13 @@ def test_c14_a_removed_queued_turn_releases_its_conversation(env, ending):
             held.finish.set()
             created.wait()
             chat.send({"type": "turn.cancel"})
-        elif ending == "missing":
+        elif ending in ("missing", "attached"):
             held.finish.set()
         if ending != "disconnect":
-            reason = {"withdraw": "withdrawn", "missing": "failed", "cancel": "stopped", "created": "stopped"}[ending]
+            reason = {"withdraw": "withdrawn", "missing": "failed", "cancel": "stopped", "created": "stopped",
+                      "attached": "stopped"}[ending]
             chat.expect("turn.cancelled", turn_id=queued["task_id"], reason=reason)
+            assert "turn.started" not in turn_frames(chat.frames, queued["task_id"])
     held.finish.set()
     with ExitStack() as stack:
         voice = env.voice(stack)
@@ -1156,6 +1203,18 @@ def test_c14_a_removed_queued_turn_releases_its_conversation(env, ending):
     while (backup := env.client.post("/api/data/backups")).status_code == 409 and time.monotonic() < deadline:
         time.sleep(0.05)
     assert backup.status_code == 200, backup.text
+    target = root.parent / f"moved-{uuid4()}"
+    moved = env.client.post("/api/data/location/move", json={"path": str(target), "acknowledge_warnings": True})
+    assert moved.status_code == 200, moved.text
+    data_relocation.abort()
+    env.client.portal.call(data_relocation.resume_background)
+    moved_history = target / "worldlines" / "sg" / "history.sqlite3"
+    with sqlite3.connect(f"{moved_history.as_uri()}?mode=ro", uri=True) as copied:
+        conversations = {row[0] for row in copied.execute("SELECT id FROM conversations")}
+        counts = dict(copied.execute("SELECT conversation_id, COUNT(*) FROM messages GROUP BY conversation_id"))
+    assert {a, d} <= conversations
+    assert counts.get(a) == 2
+    assert d not in counts
 
 
 def test_c14_a_queued_turn_dropped_by_a_delete_is_ended_as_erased(env):
@@ -1273,6 +1332,95 @@ def test_c15_a_reused_voice_connection_never_replays_frames_from_before_a_clear(
         second.finish.set()
         voice.expect("turn.completed", turn_id=frame["turn_id"])
     assert [role for role, _text in env.history(a)] == ["user", "assistant"]
+
+
+def _erase_through_a_conflict(env, cid: str, action: str) -> None:
+    rows = env.client.get(f"/api/conversations/{cid}/messages", params=env.params()).json()
+    env.fault(conversation_erasure, "_erase_history", sqlite3.OperationalError("database is locked"),
+              times=len(conversation_erasure._HISTORY_RETRY_DELAYS) + 1)
+    for _ in range(200):
+        if action == "forget":
+            response = env.client.post(f"/api/conversations/{cid}/forget", params=env.params(),
+                                       json={"forget_long_term": False})
+        elif action == "delete":
+            response = env.client.delete(f"/api/conversations/{cid}", params=env.params())
+        else:
+            response = truncate(env, cid, rows)
+        if response.status_code != 409 or response.json()["detail"]["code"] != "conversation_busy":
+            break
+        time.sleep(0.05)
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["code"] == "conversation_erasure_pending"
+    for _ in range(400):
+        if not conversation_erasure.settles_pending():
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail("the erasure was never finished in the background")
+    if action == "delete":
+        assert env.client.get(f"/api/conversations/{cid}/messages", params=env.params()).status_code == 404
+    else:
+        assert env.history(cid) == []
+
+
+@pytest.mark.parametrize("action", ["forget", "delete"])
+def test_c15_chat_frames_from_before_an_erasure_finished_in_the_background_are_not_delivered(env, action):
+    from starlette.websockets import WebSocket
+
+    a = env.conv()
+    real = WebSocket.send_json
+    writer = env.event()
+    held_frame = threading.Event()
+
+    async def send_json(self, data, mode="text"):
+        if data.get("type") == "turn.started" and not held_frame.is_set():
+            held_frame.set()
+            while not writer.is_set():
+                await asyncio.sleep(0.005)
+        return await real(self, data, mode)
+
+    env.monkeypatch.setattr(WebSocket, "send_json", send_json)
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a, tts=False)
+        accepted = send(chat, "後で消える質問")
+        assert held_frame.wait(WAIT)
+        for _ in range(200):
+            if [role for role, _text in env.history(a)] == ["user", "assistant"]:
+                break
+            time.sleep(0.02)
+        _erase_through_a_conflict(env, a, action)
+        writer.set()
+        frames = chat.drain(1.0)
+    leaked = [f["type"] for f in frames if f.get("turn_id") == accepted["task_id"]
+              and f["type"] in ("segment.ready", "segment.audio", "turn.completed")]
+    assert leaked == []
+
+
+@pytest.mark.parametrize("action", ["forget", "delete", "truncate"])
+def test_c15_voice_frames_from_before_an_erasure_finished_in_the_background_are_not_delivered(env, action):
+    from app.routers import voice_ws
+
+    a = env.conv()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        voice = env.voice(stack)
+        voice.send({"type": "auth"})
+        voice.expect("voice.ready")
+        writer = env.gate(voice_ws, "_send_voice_payload", lambda _ws, payload: payload.get("type") == "turn.started")
+        voice_commit(voice)
+        writer.wait()
+        for _ in range(200):
+            if [role for role, _text in env.history(a)] == ["user", "assistant"]:
+                break
+            time.sleep(0.02)
+        _erase_through_a_conflict(env, a, action)
+        writer.open()
+        first = voice.expect("turn.started")
+        frames = voice.drain(1.0)
+    leaked = [f["type"] for f in frames if f.get("turn_id") == first["turn_id"] or f["type"] == "<binary>"]
+    assert leaked == []
 
 
 def test_d4_recognition_lands_only_where_it_started(env):
@@ -1482,8 +1630,12 @@ def test_a12_every_send_settles_once_in_order_and_other_errors_never_use_send_co
         chat.expect("turn.completed", conversation_id=a)
         chat.drain(0.5)
         env.fault(conversation_service, "require_owned", RuntimeError("read failed"), _runner_read(a), skip=1)
+        preparing = env.gate(conversation_service, "require_owned", _runner_read(a), skip=1)
         chat.send({"type": "chat.send", "content": "一つ目"})
+        preparing.wait()
         chat.send({"type": "chat.send", "content": "二つ目"})
+        assert [f["type"] for f in chat.drain(0.3)] == ["turn.accepted"]
+        preparing.open()
         chat.expect("turn.completed", conversation_id=a)
     frames = chat.frames
     settled = [f for f in frames if f["type"] == "turn.accepted"
@@ -1497,7 +1649,8 @@ def test_a12_every_send_settles_once_in_order_and_other_errors_never_use_send_co
     assert at(lambda f: f.get("code") == "turn_interrupted") < at(lambda f: f.get("task_id") == persona)
     assert (at(lambda f: f.get("task_id") == one) < at(lambda f: f.get("code") == "turn_failed")
             < at(lambda f: f["type"] == "turn.cancelled" and f["turn_id"] == one))
-    assert at(lambda f: f.get("task_id") == one) < at(lambda f: f.get("task_id") == two)
+    assert (at(lambda f: f["type"] == "turn.cancelled" and f["turn_id"] == one)
+            < at(lambda f: f.get("task_id") == two))
     assert [ends(frames, task) for task in (persona, one, two)] == [
         ["turn.completed"], ["turn.cancelled"], ["turn.completed"],
     ]
@@ -1508,8 +1661,9 @@ def _history_read(cid: str):
     return lambda *_a, **kwargs: kwargs.get("conversation_id") == cid
 
 
+@pytest.mark.parametrize("explicit_first", [True, False])
 @pytest.mark.parametrize("order", ["auth_first", "switch_first"])
-def test_b1_auth_and_an_old_switch_are_serialized(env, order):
+def test_b1_auth_and_an_old_switch_are_serialized(env, order, explicit_first):
     """B1: a new auth and the old connection's switch never interleave; sends land where the new one confirmed."""
     from app import models
 
@@ -1528,8 +1682,7 @@ def test_b1_auth_and_an_old_switch_are_serialized(env, order):
             assert not [f for f in old.drain(0.3) if f["type"].startswith("conversation.switch")]
             gate.open()
             new.expect("session.ready", conversation_id=c)
-            reply = old.next()
-            assert reply["type"] == "conversation.switch_error" or reply == {"type": "<closed>", "code": LEASE_LOST}
+            assert old.next() == {"type": "<closed>", "code": LEASE_LOST}
         else:
             switch(old, b)
             gate.wait()
@@ -1539,10 +1692,10 @@ def test_b1_auth_and_an_old_switch_are_serialized(env, order):
             gate.open()
             old.expect("conversation.switched", conversation_id=b)
             new.expect("session.ready", conversation_id=c)
-        first = send(new, "C への一通目", c)
+        first = send(new, "C への一通目", c if explicit_first else None)
         assert first["type"] == "turn.accepted"
         new.expect("turn.completed", conversation_id=c)
-        second = send(new, "C への二通目")
+        second = send(new, "C への二通目", None if explicit_first else c)
         assert second["type"] == "turn.accepted"
         new.expect("turn.completed", conversation_id=c)
     assert selected_id(env) == c
@@ -2023,6 +2176,66 @@ def test_c5_http_switch_during_a_draft_first_send_keeps_the_created_conversation
     assert keep is not None and selected_id(env) in [keep, *created]
 
 
+def test_c5_voice_waiting_on_an_opened_conversation_writes_it_after_the_chat_send_is_refused(env):
+    """C5: a draft-first send has created and opened X; voice speaks before the send is queued."""
+    env.client.get("/api/conversations", params=env.params(BETA))
+    created: list[str] = []
+    real_create = conversation_service.create
+
+    async def create(*args, **kwargs):
+        record = await real_create(*args, **kwargs)
+        created.append(record["id"])
+        return record
+
+    env.monkeypatch.setattr(conversation_service, "create", create)
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat)
+        gate = env.gate(conversation_service, "require_owned", lambda cid, *_a, **_k: cid in created, skip=1)
+        chat.send({"type": "chat.send", "content": "草稿の一通目"})
+        gate.wait()
+        x = created[0]
+        assert selected_id(env) == x
+        voice = env.voice(stack)
+        voice.send({"type": "auth"})
+        voice.expect("voice.ready")
+        voice_commit(voice)
+        voice.expect("stt.status")
+        assert "stt.final" not in [f["type"] for f in voice.drain(0.3)]
+        assert http_switch(env, BETA).status_code == 200
+        gate.open()
+        assert chat.expect("error").get("code") == "send_conversation_mismatch"
+        voice.expect("turn.completed", conversation_id=x)
+    assert users(env, x) == ["音声の質問"]
+    assert all(users(env, row["id"], BETA) == [] for row in env.listing(BETA))
+
+
+def test_c5_voice_is_busy_on_an_opened_conversation_whose_chat_turn_finishes_after_a_switch(env):
+    """C5: the draft-first send's turn holds X; voice is refused; HTTP moves to β; the turn still lands on X."""
+    env.client.get("/api/conversations", params=env.params(BETA))
+    held = env.provider.hold("草稿の一通目")
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat)
+        accepted = send(chat, "草稿の一通目")
+        assert accepted["type"] == "turn.accepted"
+        x = accepted["conversation_id"]
+        assert held.started.wait(WAIT)
+        voice = env.voice(stack)
+        voice.send({"type": "auth"})
+        voice.expect("voice.ready")
+        voice_commit(voice)
+        assert voice.expect("error").get("code") == "conversation_busy"
+        assert http_switch(env, BETA).status_code == 200
+        held.finish.set()
+        deadline = time.monotonic() + WAIT
+        while [role for role, _ in env.history(x)] != ["user", "assistant"]:
+            assert time.monotonic() < deadline, "the chat turn never stored its reply"
+            time.sleep(0.05)
+    assert users(env, x) == ["草稿の一通目"]
+    assert all(users(env, row["id"], BETA) == [] for row in env.listing(BETA))
+
+
 def test_c6_draft_send_after_an_http_switch_never_writes_into_beta(env):
     """C6: the HTTP switch lands between the draft's create and its commit; β gets nothing until confirmed."""
     created, gate = pause_after_create(env)
@@ -2259,6 +2472,39 @@ def test_e5_runtime_change_waits_for_a_held_commit_instead_of_failing(env):
         assert updated["model"] == "deepseek-v4-pro"
         assert not [f for f in chat.frames if f["type"] == "session.runtime_error"]
         assert moving().status_code == 409
+        chat.send({"type": "session.set_runtime", "request_id": "q", "read_only": True,
+                   "worldline": SG, "conversation_id": a})
+        current = chat.expect("session.runtime_updated", request_id="q")
+        assert (current["model"], current["reasoning_effort"]) == ("deepseek-v4-pro", "high")
+        assert send(chat, "新しい設定で")["type"] == "turn.accepted"
+        chat.expect("turn.completed", conversation_id=a)
+    assert (env.provider.calls[-1]["model"], env.provider.calls[-1]["reasoning_effort"]) == ("deepseek-v4-pro", "high")
+
+
+def test_e5_runtime_change_waits_for_another_commit_holding_only_the_commit_lock(env):
+    """E5: a commit outside the runtime lock holds the commit lock for 2.5 s; set_runtime waits and succeeds."""
+    from app.services.conversation_slots import commit_lock
+
+    a = env.conv()
+    holding = threading.Event()
+
+    async def hold_commit_lock():
+        async with commit_lock(env.owner):
+            holding.set()
+            await asyncio.sleep(2.5)
+
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        env.client.portal.start_task_soon(hold_commit_lock)
+        assert holding.wait(WAIT)
+        started = time.monotonic()
+        chat.send({"type": "session.set_runtime", "request_id": "r", "model": "deepseek-v4-pro",
+                   "reasoning_effort": "high", "worldline": SG, "conversation_id": a})
+        updated = chat.expect("session.runtime_updated", timeout=6)
+        assert time.monotonic() - started >= 2.3, "set_runtime did not wait for the held commit"
+        assert (updated["model"], updated["reasoning_effort"]) == ("deepseek-v4-pro", "high")
+        assert not [f for f in chat.frames if f["type"] == "session.runtime_error"]
         chat.send({"type": "session.set_runtime", "request_id": "q", "read_only": True,
                    "worldline": SG, "conversation_id": a})
         current = chat.expect("session.runtime_updated", request_id="q")
@@ -2515,6 +2761,78 @@ def test_e7_an_unknown_draft_switch_realigns_to_that_draft(env):
         deleted = env.client.delete(f"/api/conversations/{b}", params=env.params(BETA))
         assert deleted.status_code == 204, deleted.text
         assert stored(env) == realigned
+
+
+def test_e7_an_unknown_switch_whose_target_is_deleted_before_realigning_stays_on_that_line(env):
+    """E7 ④ / [613] P2-1: β keeps B selected; a switch to β's history lands with an unknown outcome,
+    then B is deleted and β's selection moves to C before memory realigns. Memory lands on β, not
+    back on SG's A."""
+    a = env.conv()
+    b, c = env.conv(BETA), env.conv(BETA)
+    reads_fail = threading.Event()
+    reads_fail.set()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        switch_line(chat, BETA, "history")
+        chat.expect("worldline.switched")
+        switch(chat, b)
+        chat.expect("conversation.switched", conversation_id=b)
+        switch_line(chat, SG, "history")
+        chat.expect("worldline.switched", worldline=SG)
+        before = stored(env)["revision"]
+        commit_lands_then_raises(env, reads_fail=reads_fail)
+        switch_line(chat, BETA, "history")
+        chat.expect("worldline.switch_error")
+        deleted = env.client.delete(f"/api/conversations/{b}", params=env.params(BETA))
+        assert deleted.status_code == 204, deleted.text
+        assert selected_id(env, BETA) == c
+        reads_fail.clear()
+        deadline = time.monotonic() + WAIT
+        while stored(env)["revision"] <= before + 1 and time.monotonic() < deadline:
+            time.sleep(0.1)
+        realigned = stored(env)
+        assert (realigned["worldline"], realigned["revision"] > before + 1) == (BETA, True)
+        switch(chat, c)
+        chat.expect("conversation.switched", conversation_id=c)
+
+
+class _CloseThenRaise:
+    def __init__(self, connection):
+        self._connection = connection
+
+    def __getattr__(self, name):
+        return getattr(self._connection, name)
+
+    async def close(self):
+        await self._connection.close()
+        raise sqlite3.OperationalError("disk I/O error on close")
+
+
+def test_e7_a_close_error_after_the_commit_landed_still_applies_the_switch(env):
+    """E7 ⑤ / [613] P2-2: the control commit lands and only closing the connection raises. The
+    switch is answered as applied and memory follows storage."""
+    a, b = env.conv(), env.conv()
+    real = foreground.get_db
+    armed = {"close": True}
+
+    async def get_db(worldline="steins_gate", kind="history", **options):
+        connection = await real(worldline, kind, **options)
+        if kind == "control" and armed["close"]:
+            armed["close"] = False
+            return _CloseThenRaise(connection)
+        return connection
+
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        env.monkeypatch.setattr(foreground, "get_db", get_db)
+        switch(chat, b)
+        switched = chat.expect("conversation.switched", conversation_id=b)
+        assert stored(env)["revision"] == switched["generation"]
+        assert send(chat, "B で")["type"] == "turn.accepted"
+        chat.expect("turn.completed", conversation_id=b)
+    assert selected_id(env) == b
 
 
 @pytest.mark.parametrize("writers", [1, 4])

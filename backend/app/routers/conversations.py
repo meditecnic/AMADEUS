@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import dataclass, field
 from typing import Literal
 from uuid import uuid4
 
@@ -19,9 +20,9 @@ from app.services.conversation_erasure import (
     ErasurePending,
     ErasureProgress,
     TruncateError,
-    erasure_progress,
     request_erasure,
     seal_reason,
+    settle_request,
     spawn_settle,
 )
 from app.services.conversation_slots import commit_lock, registry
@@ -65,12 +66,17 @@ async def _settle_foreground(conversation_id: str, session_id: str, worldline: s
     conversation_service.repair_selection(session_id, worldline, conversation_id, neighbor or "")
 
 
+def _refuse_busy_without_queueing(slot) -> None:
+    if slot.turns:
+        raise _conflict("conversation_busy")
+
+
 async def _erase(conversation_id: str, session_id: str, worldline: str, work, *,
                  deleting: bool = False, require_idle: bool = False):
     slot = registry.slot(worldline, session_id, conversation_id)
     checking = f"checking:{uuid4()}"
-    if require_idle and slot.turns:
-        raise _conflict("conversation_busy")
+    if require_idle:
+        _refuse_busy_without_queueing(slot)
     try:
         async with conversation_admission(worldline, session_id, conversation_id):
             record = await conversation_service.require_owned(conversation_id, session_id, worldline)
@@ -120,67 +126,73 @@ def _erasure_done(task: asyncio.Task) -> None:
         task.exception()
 
 
+@dataclass
+class ErasurePhase:
+    name: Literal["checking", "may_be_stored", "stored"] = "checking"
+    request: dict | None = None
+    erased: set[str] = field(default_factory=set)
+
+
 async def _store_and_erase(slot, checking: str, record: dict, work, settled):
     worldline, session_id, conversation_id = slot.key
-    attempted: dict | None = None
-    stored: dict | None = None
+    phase = ErasurePhase()
 
     def attempting(request: dict) -> None:
-        nonlocal attempted
-        attempted = request
+        phase.name, phase.request = "may_be_stored", request
 
     def not_stored() -> None:
-        nonlocal attempted
-        attempted = None
+        phase.name, phase.request = "checking", None
 
     def recorded(request: dict) -> None:
-        nonlocal stored
-        stored = request
+        phase.name, phase.request = "stored", request
         slot.seals.add(seal_reason(request))
         slot.seals.discard(checking)
 
-    def erased(_request: dict) -> None:
+    def erased(request: dict) -> None:
+        if request["request_id"] in phase.erased:
+            return
+        phase.erased.add(request["request_id"])
         slot.cache = None
         slot.erasures += 1
 
     def finish_later(request: dict) -> None:
-        if stored is None:
+        if phase.name != "stored":
             recorded(request)
-        spawn_settle(worldline, session_id, conversation_id, settled, request["request_id"])
+        spawn_settle(settle_request(worldline, session_id, conversation_id, request["request_id"], settled, progress))
 
-    erasure_progress.set(ErasureProgress(attempting, not_stored, recorded, erased))
+    progress = ErasureProgress(attempting, not_stored, recorded, erased)
     async with conversation_admission(worldline, session_id, conversation_id):
         try:
-            result = await work(record)
+            result = await work(record, progress)
         except ErasurePending as pending:
             finish_later(pending.args[0])
             raise _conflict("conversation_erasure_pending") from None
         except Exception as exc:
-            if attempted is None:
+            if phase.name == "checking":
                 slot.seals.discard(checking)
                 raise
             logger.warning("[Erasure] outcome unknown (%s); finishing in the background", type(exc).__name__)
-            finish_later(attempted)
+            finish_later(phase.request)
             raise _conflict("conversation_erasure_pending") from None
         except BaseException:
-            if attempted is None:
+            if phase.name == "checking":
                 slot.seals.discard(checking)
             else:
-                finish_later(attempted)
+                finish_later(phase.request)
             raise
         try:
             await settled()
         except Exception as exc:
             logger.warning("[Erasure] could not settle after erasing (%s); retrying in the background",
                            type(exc).__name__)
-            if stored is None:
-                slot.seals.discard(checking)
+            if phase.name == "stored":
+                finish_later(phase.request)
             else:
-                finish_later(stored)
+                slot.seals.discard(checking)
             return result
         slot.seals.discard(checking)
-        if stored is not None:
-            slot.seals.discard(seal_reason(stored))
+        if phase.name == "stored":
+            slot.seals.discard(seal_reason(phase.request))
     return result
 
 
@@ -339,8 +351,9 @@ async def delete_conversation(
 ):
     wl = normalize_worldline(worldline)
 
-    async def work(_record):
-        await conversation_service.delete(conversation_id, session_id, wl, forget_long_term=forget_long_term)
+    async def work(_record, progress):
+        await conversation_service.delete(conversation_id, session_id, wl, forget_long_term=forget_long_term,
+                                          progress=progress)
 
     try:
         await _erase(conversation_id, session_id, wl, work, deleting=True)
@@ -376,9 +389,9 @@ async def forget_conversation(
 ):
     wl = normalize_worldline(worldline)
 
-    async def work(_record):
+    async def work(_record, progress):
         return await conversation_service.forget(
-            conversation_id, session_id, wl, forget_long_term=request.forget_long_term,
+            conversation_id, session_id, wl, forget_long_term=request.forget_long_term, progress=progress,
         )
 
     try:
@@ -394,12 +407,12 @@ async def truncate_conversation(
     wl = normalize_worldline(worldline)
     stored = {}
 
-    async def work(record):
+    async def work(record, progress):
         stored["record"] = record
         return await request_erasure(
             session_id=session_id, identity_mode=record["identity_mode"], worldline=wl,
             conversation_id=conversation_id, action="forget", forget_long_term=True,
-            cutoff=(request.from_message_id, request.expected_last_message_id),
+            cutoff=(request.from_message_id, request.expected_last_message_id), progress=progress,
         )
 
     try:

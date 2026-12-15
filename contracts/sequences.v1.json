@@ -73,6 +73,24 @@
         { "http": { "method": "DELETE", "path": "/api/conversations/$C" }, "status": 204 },
         { "expect": { "type": "turn.cancelled", "turn_id": "$WAITING", "reason": "erased" } }
       ]
+    },
+    {
+      "name": "deleting the open conversation ends its waiting task unstarted and refuses later sends to it",
+      "conversations": { "A": {} },
+      "steps": [
+        { "send": { "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
+        { "expect": { "type": "session.ready", "conversation_id": "$A" } },
+        { "send": { "type": "chat.send", "content": "A で続く", "conversation_id": "$A" }, "hold": true },
+        { "expect": { "type": "turn.started", "conversation_id": "$A" } },
+        { "send": { "type": "chat.send", "content": "A で待つ", "conversation_id": "$A" } },
+        { "expect": { "type": "turn.accepted", "conversation_id": "$A", "queued": true }, "capture": { "WAITING": "task_id" } },
+        { "http": { "method": "DELETE", "path": "/api/conversations/$A" }, "status": 204 },
+        { "expect": { "type": "turn.cancelled", "turn_id": "$WAITING", "reason": "erased" } },
+        { "send": { "type": "chat.send", "content": "名前あり", "conversation_id": "$A" } },
+        { "expect": { "type": "error", "code": "send_conversation_not_found" } },
+        { "send": { "type": "chat.send", "content": "名前なし" } },
+        { "expect": { "type": "error", "code": "send_conversation_mismatch" } }
+      ]
     }
   ]
 }

@@ -391,6 +391,22 @@ class ChatTurnQueue:
         turn.erasure_mark = registry.erasures(turn.worldline, state.session_id, turn.conversation_id)
         return state
 
+    def start(self, turn: ChatTurn, state: SessionState) -> None:
+        from app.services.turn_pipeline.processor import process_queued_turn
+
+        self.decide_visibility(turn, state)
+        turn.state = state
+        state.voice_stopped_turn_id = turn.id if turn.voice_stopped else None
+        turn.task = state.active_task = asyncio.create_task(
+            process_queued_turn(
+                state, turn.content, turn, state.current_epoch, attachment_ids=turn.attachment_ids,
+            )
+            if turn.attachment_ids
+            else process_queued_turn(state, turn.content, turn, state.current_epoch)
+        )
+        turn.entry.attach(turn.task)
+        self.publish(turn)
+
     def decide_visibility(self, turn: ChatTurn, state: SessionState) -> None:
         current = self.view.current
         in_front = (
@@ -405,7 +421,6 @@ class ChatTurnQueue:
 
     async def run(self, box: Box) -> None:
         from app.services.turn_pipeline.history_compression import schedule_history_compression
-        from app.services.turn_pipeline.processor import process_queued_turn
 
         view = self.view
         worldline = box.worldline
@@ -447,27 +462,7 @@ class ChatTurnQueue:
                     if turn.cancelled or turn.owner != self.owner or turn not in lane:
                         self.remove(turn)
                         continue
-                    self.decide_visibility(turn, state)
-                    turn.state = state
-                    state.voice_stopped_turn_id = turn.id if turn.voice_stopped else None
-                    turn.task = state.active_task = asyncio.create_task(
-                        process_queued_turn(
-                            state,
-                            turn.content,
-                            turn,
-                            state.current_epoch,
-                            attachment_ids=turn.attachment_ids,
-                        )
-                        if turn.attachment_ids
-                        else process_queued_turn(
-                            state,
-                            turn.content,
-                            turn,
-                            state.current_epoch,
-                        )
-                    )
-                    turn.entry.attach(turn.task)
-                    self.publish(turn)
+                    self.start(turn, state)
                 await asyncio.gather(turn.task, return_exceptions=True)
                 turn.end()
                 async with lock:
