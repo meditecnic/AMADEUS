@@ -935,7 +935,6 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     return state(name, client).stage2.handle(url, method, body, Boolean(scenarios[name].stage2));
   }
 
-  /** /ws/voice: the client's own recogniser, so one journey's download or fallback never reaches another's. */
   function listenVoice(url: URL, send: (frame: Frame) => void, close: () => void, client = 'default', cookies = '') {
     return state(selectScenario(url, cookies), client).voice.listen(url, send, close);
   }

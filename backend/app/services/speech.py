@@ -1,5 +1,3 @@
-"""Local SenseVoice transcription, its model download, and the DeepSeek ASR fallback."""
-
 from __future__ import annotations
 
 import asyncio
@@ -29,10 +27,11 @@ DEEPSEEK_ASR_MAX_BYTES = 8 * 1024 * 1024
 _RELEASES = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models'
 _MODELSCOPE = 'https://www.modelscope.cn/models'
 _ARCHIVE_MEMBERS = ('model.int8.onnx', 'tokens.txt', 'LICENSE', 'README.md')
+NO_SPEECH_EMOTION = ('NEUTRAL', 0.0)
 
 
 class SpeechUnavailable(RuntimeError):
-    """No transcriber can run: the local model is not ready and the fallback is off."""
+    pass
 
 
 @dataclass(frozen=True)
@@ -120,7 +119,6 @@ class SpeechService:
         return rms >= threshold
 
     async def has_speech(self, pcm: bytes, sample_rate: int = 16000, threshold: float = 0.5) -> bool:
-        """Use local Silero VAD when its model is on disk, otherwise an RMS threshold."""
         try:
             return await self._run(self._silero_has_speech, pcm, sample_rate, threshold)
         except (ImportError, OSError, RuntimeError, ValueError):
@@ -158,7 +156,6 @@ class SpeechService:
             return False
 
     async def transcribe_pcm(self, pcm: bytes, sample_rate: int = 16000, channels: int = 1) -> tuple[str, str, float]:
-        """Transcribe locally when the model is ready, else via DeepSeek when that fallback is on."""
         if self.local_usable():
             return await self._run(self._transcribe_sync, pcm, sample_rate, channels)
         if self.fallback_active():
@@ -219,8 +216,6 @@ class SpeechService:
         emotion = match.group(1).upper() if match else 'NEUTRAL'
         return re.sub(r'<[^>]+>', '', raw).strip(), emotion, 0.85 if match else 0.5
 
-    # DeepSeek ASR fallback ------------------------------------------------
-
     @staticmethod
     def _deepseek_key() -> str | None:
         try:
@@ -275,10 +270,7 @@ class SpeechService:
         text = response.json().get('text')
         if not isinstance(text, str):
             raise ValueError('DeepSeek ASR returned no text')
-        # DeepSeek returns no emotion; a zero-confidence NEUTRAL changes nothing on send.
-        return text.strip(), 'NEUTRAL', 0.0
-
-    # Model download --------------------------------------------------------
+        return (text.strip(), *NO_SPEECH_EMOTION)
 
     def downloading(self) -> bool:
         return self._download is not None and not self._download.done()
@@ -291,7 +283,6 @@ class SpeechService:
         self._download = asyncio.create_task(self._run(self._download_all))
 
     def _fetch(self, file: ModelFile, destination: Path) -> None:
-        """Stream one file to destination, publishing it only when its SHA-256 matches."""
         destination.parent.mkdir(parents=True, exist_ok=True)
         partial = destination.with_name(destination.name + '.part')
         digest = hashlib.sha256()
@@ -325,7 +316,7 @@ class SpeechService:
                 target = staging / (file.name or Path(file.url).name)
                 self._fetch(file, target)
                 if source.archive:
-                    self._extract(target, staging)
+                    self._copy_named_members(target, staging)
                     target.unlink()
             directory.mkdir(parents=True, exist_ok=True)
             for item in staging.iterdir():
@@ -334,10 +325,9 @@ class SpeechService:
             shutil.rmtree(staging, ignore_errors=True)
 
     @staticmethod
-    def _extract(archive: Path, directory: Path) -> None:
+    def _copy_named_members(archive: Path, directory: Path) -> None:
         try:
             with tarfile.open(archive, 'r:bz2') as package:
-                # Only named regular files are copied; archive paths are never extracted.
                 for name in _ARCHIVE_MEMBERS:
                     member = package.getmember(f'{MODEL_PACKAGE}/{name}')
                     if not member.isfile():

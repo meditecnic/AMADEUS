@@ -46,7 +46,6 @@ const FOLD_THINKING_PLAIN_PX = 300;
 
 export function Composer({ worldline, onSubmit, field, sendKey, model, preview, voiceScope }: {
   worldline: 'steins_gate' | 'beta';
-  /** Where a spoken line goes (VoiceCapture.tsx); without it the mic key is inert. */
   voiceScope?: VoiceScope | null;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   field: ReactNode;

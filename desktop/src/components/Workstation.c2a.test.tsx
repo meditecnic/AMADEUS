@@ -2034,7 +2034,6 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
   const voiceSockets = () => FakeWebSocket.instances.filter((ws) => ws.url.includes('/ws/voice'));
   const mic = () => screen.getByRole('button', { name: '语音输入' });
 
-  /** Presses the mic and answers the voice socket's handshake; returns that socket. */
   async function startSpeaking() {
     const before = voiceSockets().length;
     await act(async () => { fireEvent.click(mic()); });
@@ -2049,7 +2048,6 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     return voice;
   }
 
-  /** Ends the line with the mic key; the backend recognises `text` and answers the ping that follows the commit. */
   async function finishSpeaking(voice: FakeWebSocket, text: string, previewId = 'preview-1') {
     await act(async () => { fireEvent.click(mic()); });
     expect(voice.sent.slice(-2)).toEqual([{ type: 'voice.commit' }, { type: 'ping' }]);

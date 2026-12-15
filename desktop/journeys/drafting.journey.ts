@@ -278,7 +278,6 @@ test.describe('drafting', () => {
     await app.session('图纸样张').click();
     const mic = page.getByRole('button', { name: '语音输入' });
 
-    // Nothing is set up yet: the mic opens the setup instead of listening, and the model downloads with its progress.
     await mic.click();
     const setup = page.getByRole('dialog', { name: '语音识别设置' });
     await expect(setup.getByText('语音识别还没准备好。')).toBeVisible();
@@ -290,7 +289,6 @@ test.describe('drafting', () => {
     await mic.click();
     await expect(mic).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('status').filter({ hasText: '正在听' })).toHaveCount(1);
-    // The dev-mock answers each second of sound with the next piece of its line, as the backend answers each pause.
     await expect(page.getByText('帮我查一下', { exact: true })).toBeVisible();
     await mic.click();
     await expect(mic).toHaveAttribute('aria-pressed', 'false');

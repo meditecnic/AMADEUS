@@ -3,13 +3,6 @@ import { apiFetch, wsProtocols, wsUrl } from '../../apiBase';
 // A file of its own: the app's CSP lets scripts, worklets included, come only from the app itself.
 import tapModule from './pcm-tap.worklet.js?url&no-inline';
 
-/*
- * Where spoken words come from: the backend's /ws/voice. It only transcribes. Each utterance comes back as text with a
- * preview id; the line goes into the field, can be changed there, and is sent like typed text (chat.send carries the
- * preview id, so her mood follows what was said only once the line is really sent). Recognition is the local
- * SenseVoice model once it is downloaded, or DeepSeek's when the user turns that fallback on (GET/PATCH
- * /api/voice/input, POST /api/voice/input/model/download).
- */
 
 export interface VoiceInputSettings {
   local_model: {
@@ -29,7 +22,6 @@ export interface VoiceFailure { code: string | null; message: string }
 export interface Hearing {
   /** Ends the line: resolves once every word said so far has been recognised. */
   finish(): Promise<void>;
-  /** Drops the line. */
   cancel(): void;
 }
 
@@ -49,7 +41,6 @@ export function voiceUsable(settings: VoiceInputSettings): boolean {
   return settings.local_model.state === 'ready' || (fallback.enabled && fallback.available);
 }
 
-/** Joins two pieces of a line: a space between words of Latin script, nothing between CJK. */
 export function joinSpoken(before: string, piece: string): string {
   const head = before.replace(/\s+$/, '');
   const tail = piece.trim();
@@ -60,7 +51,6 @@ export function joinSpoken(before: string, piece: string): string {
 
 const SAMPLE_RATE = 16000;
 
-/** Float samples at the microphone's rate to 16 kHz signed 16-bit PCM, carrying the fractional position across chunks. */
 export function pcmResampler(fromRate: number) {
   const step = fromRate / SAMPLE_RATE;
   let pos = 0;
@@ -118,7 +108,6 @@ export const socketTranscriber: Transcriber = {
     let wantsEnd = false;
 
     const send = (data: string | ArrayBuffer) => { if (socket.readyState === WebSocket.OPEN) socket.send(data); };
-    // A manual commit is answered before the server reads the next frame, so the pong after it means every word is in.
     const commit = () => { send(JSON.stringify({ type: 'voice.commit' })); send(JSON.stringify({ type: 'ping' })); };
     const close = () => {
       over = true;
@@ -201,10 +190,8 @@ export function useTranscriber(): Transcriber | null {
   return found;
 }
 
-/** The microphone: its spectrum for the effect and its samples for recognition, when the browser lets us have them. */
 export interface Ear {
   analyser: AnalyserNode | null;
-  /** Hands over the microphone as 16 kHz PCM until the returned stop is called. */
   tap: (onChunk: (pcm: Int16Array) => void) => () => void;
   close: () => void;
 }

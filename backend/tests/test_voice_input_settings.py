@@ -1,5 +1,3 @@
-"""Voice input settings: the model download with its mirrors, and the DeepSeek fallback switch."""
-
 from __future__ import annotations
 
 import hashlib
@@ -28,7 +26,6 @@ def _open_voice(env, stack):
 
 
 class _Server:
-    """A local HTTP server that answers each path from a table and records requests."""
 
     def __init__(self):
         self.routes: dict[str, tuple[int, bytes]] = {}

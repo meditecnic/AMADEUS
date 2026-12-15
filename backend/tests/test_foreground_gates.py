@@ -952,7 +952,6 @@ def _writer_fails_behind_a_queued_completion(env) -> None:
 
 @pytest.mark.parametrize("action", ["delete", "forget", "truncate"])
 def test_c4_erasing_a_busy_conversation_during_a_held_switch_ends_in_time(env, action):
-    """C4: a turn wrote its user row on A; a chat switch to B waits; A is erased."""
     a, b = env.conv(), env.conv()
     spoken = env.provider.hold("音声の質問")
     with ExitStack() as stack:
@@ -1038,8 +1037,6 @@ def test_c8_audio_cleanup_failure_after_history_commit_is_finished_by_resume(env
 
 @pytest.mark.parametrize("ending", ["withdraw", "missing", "disconnect", "cancel", "created", "attached"])
 def test_c14_a_removed_queued_turn_releases_its_conversation(env, ending):
-    """C14: D waits behind A in one box; however D leaves, its conversation is free again: a new
-    turn can run there, it can be truncated, a backup is taken and a move drains and copies the data."""
     from uuid import uuid4
 
     from app.services import conversation_slots, data_relocation
@@ -1262,7 +1259,6 @@ def test_c15_chat_frames_from_before_an_erasure_finished_in_the_background_are_n
 
 
 def test_d4_recognition_lands_only_on_the_socket_holding_the_lease(env):
-    """D4: a replaced lease drops its pending transcript; back-to-back commits each get one preview."""
     from app.routers import voice_ws
 
     a = env.conv()
@@ -1952,7 +1948,6 @@ def pause_after_create(env):
 
 @pytest.mark.parametrize("position", ["before_read", "after_create", "after_select"])
 def test_c5_http_switch_during_a_draft_first_send_keeps_the_created_conversation(env, position):
-    """C5: HTTP moves to β before the frame is read, after the row is created, or after it is selected."""
     keep = selected_id(env)
     env.client.get("/api/conversations", params=env.params(BETA))
     with ExitStack() as stack:

@@ -1783,9 +1783,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const relocatingRef = useRef(relocating);
   relocatingRef.current = relocating;
 
-  const voicePreviewRef = useRef<string | null>(null);
+  const pendingVoicePreviewIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!inputText.trim()) voicePreviewRef.current = null;
+    if (!inputText.trim()) pendingVoicePreviewIdRef.current = null;
   }, [inputText]);
 
   const handleSend = async (e: React.FormEvent) => {
@@ -1832,9 +1832,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
     // With the lookup pool (dev-mock) the backend picks the way through it, or says why there is none; else today's one service.
     const canLook = stage2.pool ? true : webSearchConfigured;
     if (stage2.enabled && !(await stage2.compose({ attachments: going, web: canLook && abilities.web !== 'unsupported' }))) return;
-    const voicePreviewId = voicePreviewRef.current;
+    const voicePreviewId = pendingVoicePreviewIdRef.current;
     if (!(voicePreviewId ? sendChat(textToSend, undefined, undefined, { voicePreviewId }) : sendChat(textToSend))) return;
-    voicePreviewRef.current = null;
+    pendingVoicePreviewIdRef.current = null;
     if (stage2.enabled) {
       // The line shows what went with it at once, before the dev-mock has the turn to say so.
       sentNowRef.current = going.length ? { content: textToSend, extras: { attachments: going, web: false, sheets: [] } } : null;
@@ -2817,14 +2817,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
     },
     dropOff: isSettingsOpen || isMemoryOpen,
   } : null;
-  // A spoken line goes after whatever is already written, and leaves the tray alone. Its preview id rides with the next
-  // send, so her mood follows what was said only once the (possibly changed) line is really sent.
   const voiceScope: VoiceScope = {
     sessionId,
     worldline,
     onText: (text, previewId) => {
       setInputText((current) => joinSpoken(current, text));
-      if (previewId) voicePreviewRef.current = previewId;
+      if (previewId) pendingVoicePreviewIdRef.current = previewId;
       composerRef.current?.focus({ preventScroll: true });
     },
     beforeListen: () => { if (stopMode) handleCancelTurn(); },

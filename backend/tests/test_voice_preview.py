@@ -1,5 +1,3 @@
-"""R6: voice input is a preview; only the user's chat.send starts a turn and moves emotion."""
-
 from __future__ import annotations
 
 from contextlib import ExitStack

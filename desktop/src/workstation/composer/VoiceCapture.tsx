@@ -10,19 +10,10 @@ type Phase = 'idle' | 'listening' | 'settling' | 'dropping';
 export interface VoiceScope {
   sessionId: string;
   worldline: 'steins_gate' | 'beta';
-  /** The line, heard to its end, and the preview id that sending it should carry. */
   onText: (text: string, previewId: string | null) => void;
-  /** Runs just before listening starts (a reply still running is stopped first). */
   beforeListen?: () => void;
 }
 
-/**
- * Speaking a line (design session 12-09). The mic key starts listening: the field gives way to the mound of sound
- * (voiceField.ts), a clock starts in its corner, and each utterance the backend recognises is carried out of the mound
- * onto the line. The key again, or Enter, ends it: the mound drains into the floor, a light runs along it to the send
- * key, and the words stay in the field, ready to change and send. Esc drops them. When recognition is not set up yet,
- * the key opens the voice setup instead (VoiceSetup below).
- */
 export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceScope | null) {
   const worldline = scope?.worldline ?? 'steins_gate';
   const [phase, setPhase] = useState<Phase>('idle');
@@ -148,7 +139,6 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
     if (next) setSetup(next);
   };
 
-  // While the model downloads, the setup reads its progress back from GET /api/voice/input.
   const downloading = setup?.local_model.state === 'downloading';
   useEffect(() => {
     if (!downloading || !transcriber) return undefined;
@@ -308,10 +298,6 @@ function Heard({ word, land }: { word: string; land: (el: HTMLElement) => void }
 
 const MB = 1024 * 1024;
 
-/**
- * What voice input needs before it can hear: the local model (downloaded from GitHub or a mirror, each file checked
- * against its SHA-256) or, if the user turns it on, DeepSeek's recognition, which sends the recording to DeepSeek.
- */
 export function VoiceSetup({ voice }: { voice: VoiceCaptureState }) {
   const { setup, notice } = voice;
   if (!setup) {

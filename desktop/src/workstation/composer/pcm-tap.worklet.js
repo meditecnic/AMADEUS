@@ -1,8 +1,9 @@
-// Hands the microphone's samples to the page in batches of about 40 ms (voice.ts resamples and sends them).
+const SAMPLES_PER_BATCH = 2048;
+
 class PcmTap extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.batch = new Float32Array(2048);
+    this.batch = new Float32Array(SAMPLES_PER_BATCH);
     this.size = 0;
   }
 

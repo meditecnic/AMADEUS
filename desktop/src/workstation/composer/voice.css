@@ -76,7 +76,6 @@
   .ws2 .ws2-c2 .ws2-voice .dot, .ws2 .ws2-c2.is-handed .ws2-send-box > * { animation: none; }
 }
 
-/* what voice input needs before it can hear (VoiceSetup): over the field, at its right end */
 .ws2 .ws2-voice-setup, .ws2 .ws2-voice-note {
   position: absolute; right: 12px; bottom: calc(100% + 8px); z-index: 5; box-sizing: border-box; margin: 0;
   width: min(380px, calc(100% - 24px)); padding: 12px 14px; display: grid; gap: 10px;

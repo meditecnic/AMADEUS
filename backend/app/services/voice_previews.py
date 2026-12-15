@@ -1,5 +1,3 @@
-"""Speech emotion waiting for the user to send the transcript it came with."""
-
 from __future__ import annotations
 
 from collections import OrderedDict
@@ -28,7 +26,6 @@ class VoicePreviews:
         return preview_id
 
     def take(self, session_id: str, preview_id: object) -> VoicePreview | None:
-        """Return and forget a preview; it confirms at most one send."""
         if not isinstance(preview_id, str):
             return None
         previews = self._by_session.get(session_id)

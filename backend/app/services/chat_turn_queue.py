@@ -78,8 +78,7 @@ class ChatTurn:
     reason: str = "stopped"
     ending: asyncio.Future | None = None
     held_end: dict | None = None
-    # Emotion of the voice preview this message confirms, applied once when the turn starts.
-    speech: tuple[str, float] | None = None
+    confirmed_speech_emotion: tuple[str, float] | None = None
 
     @property
     def box(self) -> Box:
@@ -275,7 +274,7 @@ class ChatTurnQueue:
         )
         preview = voice_previews.take(view.session_id, voice_preview_id) if voice_preview_id else None
         if preview is not None and preview.worldline == worldline:
-            turn.speech = (preview.emotion, preview.confidence)
+            turn.confirmed_speech_emotion = (preview.emotion, preview.confidence)
         turn.entry = registry.register(worldline, view.session_id, conversation_id, "chat", owner)
         turn.entry.on_seal = lambda: self.drop(turn)
         lane.append(turn)
@@ -374,7 +373,7 @@ class ChatTurnQueue:
         return state
 
     async def apply_speech(self, turn: ChatTurn) -> None:
-        speech, turn.speech = turn.speech, None
+        speech, turn.confirmed_speech_emotion = turn.confirmed_speech_emotion, None
         if speech is None:
             return
         try:

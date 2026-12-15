@@ -1,12 +1,6 @@
 import { voiceInputSettings } from './fixtures';
 import type { Frame } from './runtime';
 
-/*
- * The dev-mock's /ws/voice and /api/voice/input. It recognises nothing: once a second of audio has come in it "hears"
- * the next piece of a scripted line, the way the backend answers each pause (VAD) with an stt.final, and voice.commit
- * hands over the rest. Like the backend it only transcribes; the text goes into the field and is sent with chat.send.
- * The model "downloads" in two seconds; DeepSeek's fallback counts as usable once switched on.
- */
 
 const LINES = [
   ['帮我查一下', '最近关于时间晶体的报道'],
