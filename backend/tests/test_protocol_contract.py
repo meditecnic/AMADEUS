@@ -1226,7 +1226,6 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     assert r.status_code == 200, r.text
     _assert_http(r, "POST", "/api/conversations/{conversation_id}/messages/{message_id}/replay", observed_http)
 
-    # Attachments upload -> thumbnail -> delete lifecycle.
     import base64 as _b64
 
     png_1px = _b64.b64decode(

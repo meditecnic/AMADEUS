@@ -136,7 +136,6 @@ def _install_fake_deepseek_and_ocr(
                 }
                 sse = f"data: {json.dumps(chunk, ensure_ascii=False)}\n\ndata: [DONE]\n\n"
                 return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
-            # Translation / title / router / memory non-stream calls
             content = "确认过了，都读明白了。"
             if req_json.get("response_format", {}).get("type") == "json_object":
                 content = json.dumps({"search_query": "", "recall_needs": [], "observations": []})
@@ -165,7 +164,6 @@ def test_attachment_upload_thumbnail_limits_and_delete(isolated_provider_credent
     with _client(tmp_path, monkeypatch) as client:
         conv_id = _create_conv(client, session_id)
 
-        # Oversized image generates <=512px WebP thumbnail
         big_png = _png_bytes(1200, 600)
         r = client.post(
             f"/api/conversations/{conv_id}/attachments",
@@ -189,7 +187,6 @@ def test_attachment_upload_thumbnail_limits_and_delete(isolated_provider_credent
             assert max(img.size) == 512
             assert img.size == (512, 256)
 
-        # Unsent attachment can be deleted
         deleted = client.delete(
             f"/api/conversations/{conv_id}/attachments/{att['id']}",
             params={"session_id": session_id, "worldline": "steins_gate"},
@@ -202,7 +199,6 @@ def test_attachment_upload_thumbnail_limits_and_delete(isolated_provider_credent
         assert gone.status_code == 404
         assert gone.json()["detail"]["code"] == "attachment_missing"
 
-        # Oversized file rejected with 413 attachment_too_large
         monkeypatch.setattr(attachments, "MAX_TEXT_BYTES", 64)
         too_big = client.post(
             f"/api/conversations/{conv_id}/attachments",
@@ -217,7 +213,6 @@ def test_attachment_upload_thumbnail_limits_and_delete(isolated_provider_credent
             content_type=too_big.headers["content-type"],
         )
 
-        # Over-page-limit PDF and PPTX rejected with 422 attachment_too_many_pages
         too_many_pdf = client.post(
             f"/api/conversations/{conv_id}/attachments",
             params={"session_id": session_id, "worldline": "steins_gate", "name": "long.pdf"},
@@ -240,7 +235,6 @@ def test_attachment_upload_thumbnail_limits_and_delete(isolated_provider_credent
         assert too_many_pptx.status_code == 422
         assert too_many_pptx.json()["detail"]["code"] == "attachment_too_many_pages"
 
-        # Unsupported type and corrupt image rejected cleanly
         bad_mime = client.post(
             f"/api/conversations/{conv_id}/attachments",
             params={"session_id": session_id, "worldline": "steins_gate", "name": "a.zip"},
@@ -296,7 +290,6 @@ def test_vision_upload_send_reopen_history_cap_and_non_vision_degradation(
             })
             assert ws.receive_json()["type"] == "session.ready"
 
-            # Send 4 turns with images to exercise vision + history image cap (MAX_HISTORY_IMAGE_TURNS=3)
             for idx, att_id in enumerate(uploaded_ids):
                 ws.send_json({
                     "type": "chat.send",
@@ -306,7 +299,6 @@ def test_vision_upload_send_reopen_history_cap_and_non_vision_degradation(
                 })
                 _ws_recv_until(ws, {"turn.completed"})
 
-            # Turn 4 request carries at most 3 image_url blocks; the earliest image degraded to placeholder
             fourth_messages = chat_requests[-1]["messages"]
             user_msgs = [m for m in fourth_messages if m["role"] == "user"]
             image_part_counts = [
@@ -319,7 +311,6 @@ def test_vision_upload_send_reopen_history_cap_and_non_vision_degradation(
             assert "shot-0.png" in str(user_msgs[0]["content"])
             assert not any("image_url" in json.dumps(m) for m in fourth_messages if m["role"] == "system")
 
-            # Reopen conversation messages -> attachments and thumbnails remain accessible
             reopened = client.get(
                 f"/api/conversations/{conv_id}/messages",
                 params={"session_id": session_id, "worldline": "steins_gate"},
@@ -339,7 +330,6 @@ def test_vision_upload_send_reopen_history_cap_and_non_vision_degradation(
             )
             assert thumb.status_code == 200 and thumb.headers["content-type"].startswith("image/webp")
 
-            # Bound attachment cannot be deleted directly
             cannot_del = client.delete(
                 f"/api/conversations/{conv_id}/attachments/{uploaded_ids[0]}",
                 params={"session_id": session_id, "worldline": "steins_gate"},
@@ -347,7 +337,6 @@ def test_vision_upload_send_reopen_history_cap_and_non_vision_degradation(
             assert cannot_del.status_code == 409
             assert cannot_del.json()["detail"]["code"] == "attachment_already_sent"
 
-            # Switch mid-conversation to a text-only model (deepseek-v4-pro) and ask a follow-up
             ws.send_json({
                 "type": "session.set_runtime",
                 "request_id": "switch-text-only",
@@ -407,7 +396,6 @@ def test_ocr_user_role_usage_memory_isolation_and_no_outbound_search(
     with _client(tmp_path, monkeypatch) as client:
         conv_id = _create_conv(client, session_id, model_id="deepseek-v4-pro")
 
-        # Upload a 3-page PDF and a plain code file with search-injection text
         pdf_res = client.post(
             f"/api/conversations/{conv_id}/attachments",
             params={"session_id": session_id, "worldline": "steins_gate", "name": "paper.pdf"},
@@ -448,7 +436,6 @@ def test_ocr_user_role_usage_memory_isolation_and_no_outbound_search(
             })
             _ws_recv_until(ws, {"turn.completed"})
 
-            # Follow-up turn must reuse cached local OCR plaintext without calling OCR again
             ws.send_json({
                 "type": "chat.send",
                 "conversation_id": conv_id,
@@ -456,14 +443,12 @@ def test_ocr_user_role_usage_memory_isolation_and_no_outbound_search(
             })
             _ws_recv_until(ws, {"turn.completed"})
 
-        # 1. DeepSeek OCR called exactly once with Bearer key + purpose=text_recognition + file
         assert len(ocr_requests) == 1
         assert ocr_requests[0]["auth"] == "Bearer test-provider-credential"
         assert 'name="purpose"' in ocr_requests[0]["body"]
         assert "text_recognition" in ocr_requests[0]["body"]
         assert 'name="file"' in ocr_requests[0]["body"]
 
-        # 2. OCR plaintext and code file appear ONLY in user role, NEVER in system role
         first_req = chat_requests[0]
         system_blob = "\n".join(str(m.get("content", "")) for m in first_req["messages"] if m["role"] == "system")
         user_blob = "\n".join(str(m.get("content", "")) for m in first_req["messages"] if m["role"] == "user")
@@ -474,7 +459,6 @@ def test_ocr_user_role_usage_memory_isolation_and_no_outbound_search(
         assert "OCR_PAGE_TWO_DATA" in user_blob
         assert "MARS_DIESEL_42" in user_blob
 
-        # 3. O1: zero web search calls triggered and web_search tool not exposed with attachment context
         assert search_calls == []
         sent_tool_names = [
             (tool.get("function") or {}).get("name")
@@ -482,7 +466,6 @@ def test_ocr_user_role_usage_memory_isolation_and_no_outbound_search(
         ]
         assert "web_search" not in sent_tool_names
 
-        # 4. Usage ledger records OCR pages under purpose='ocr'
         usage = client.get("/api/data/usage", params={"range": "all", "tz": 0})
         assert usage.status_code == 200
         usage_body = usage.json()
@@ -494,7 +477,6 @@ def test_ocr_user_role_usage_memory_isolation_and_no_outbound_search(
         assert ocr_groups[0]["calls"] == 1
         assert ocr_groups[0]["pages"] == 3
 
-        # 5. O2: memory database contains zero attachment / OCR content
         from app.services.memory_v11.jobs import _load_user_source
 
         msgs = client.get(
@@ -514,7 +496,6 @@ def test_ocr_user_role_usage_memory_isolation_and_no_outbound_search(
         assert loaded is not None
         assert injected_ocr not in loaded["content"]
         assert "MARS_DIESEL_42" not in loaded["content"]
-        # Assistant reply is stripped for attachment-bearing turns so echoed OCR cannot leak into memory
         assert loaded["assistant_reply_text"] is None
 
         second_loaded = asyncio.run(
@@ -594,7 +575,6 @@ def test_erasure_removes_attachments_thumbnails_and_ocr_plaintext_and_backups_sk
         assert any(name.endswith(".pdf") for name in files_before)
         assert any(name.endswith(".ocr.txt") for name in files_before)
 
-        # D2: backup skips attachments/ directory
         backup = backups.create_backup("manual")
         backup_dir = tmp_path / "backups" / backup["id"]
         assert not any("attachments" in str(p) for p in backup_dir.rglob("*"))
@@ -624,7 +604,6 @@ def test_erasure_removes_attachments_thumbnails_and_ocr_plaintext_and_backups_sk
             )
             assert res.status_code == 200
 
-        # D1: all attachment files, thumbnails, and OCR plaintext files are physically gone
         remaining = list(att_dir.iterdir()) if att_dir.exists() else []
         assert remaining == []
         with closing(sqlite3.connect(tmp_path / "worldlines/sg/history.sqlite3")) as conn:

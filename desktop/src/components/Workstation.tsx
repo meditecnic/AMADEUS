@@ -1603,7 +1603,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
     visibleMessages.map((msg) => `${msg.turnId ?? ''}${msg.streaming ? '~' : ''}`).join(','),
   );
   const [capabilityCache, setCapabilityCache] = useState<Record<string, CapabilityManifest>>({});
+  const [capabilityEpoch, setCapabilityEpoch] = useState(0);
   const capabilityRequestedRef = useRef<Set<string>>(new Set());
+  const refreshCapabilityCache = useCallback(() => {
+    capabilityRequestedRef.current.clear();
+    setCapabilityEpoch((n) => n + 1);
+  }, []);
   useEffect(() => {
     if (locked || !activeProviderId) return undefined;
     const candidateModels = [
@@ -1625,7 +1630,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       });
     }
     return () => controller.abort();
-  }, [locked, activeProviderId, activeModelId, availableModels]);
+  }, [locked, activeProviderId, activeModelId, availableModels, capabilityEpoch]);
 
   const capabilitiesOf = useCallback((modelId: string): ModelAbilities => {
     const manifest = capabilityCache[`${activeProviderId}\u0000${modelId}`];
@@ -1967,7 +1972,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
         y: box.top + (parseFloat(cs.paddingTop) || 0) - composer.scrollTop,
       };
     }
-    // [511] Keep the dev-mock prototype side channel informed when active.
     const canLook = stage2.pool ? true : webSearchConfigured;
     if (stage2.enabled && !(await stage2.compose({ attachments: going, web: canLook && abilities.web !== 'unsupported' }))) return;
     const sent = attachmentIds.length
@@ -2701,6 +2705,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       setCredentialChecked(true);
       try { localStorage.removeItem('amadeus_pc_api_key'); } catch {}
     }
+    if (providerConfigurationChanged || credentialChanged) refreshCapabilityCache();
     if (newSettings.webSearchApiKey.trim()) {
       const response = await apiFetch('/api/search/credential', {
         method: 'PUT',
