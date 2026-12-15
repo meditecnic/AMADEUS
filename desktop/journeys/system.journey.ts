@@ -73,7 +73,7 @@ test.describe('system pages', () => {
     await expect(backups).toHaveCount(6);
     await expect(backups.first()).toContainText('手动');
     await page.getByRole('button', { name: '清掉自动备份' }).click();
-    const slip = page.getByRole('alertdialog', { name: '清掉所有自动备份？' });
+    const slip = page.getByRole('alertdialog', { name: '清掉自动备份？' });
     await expect(slip).toContainText('手动备份不受影响。');
     await slip.getByRole('button', { name: '清掉' }).click();
     await expect(page.getByText('已清掉 4 份自动备份。')).toBeVisible();

@@ -96,7 +96,6 @@ async def _saved_base_url(provider_id: str) -> str | None:
 
 
 async def _endpoint(provider_id: str, saved: str | None) -> str:
-    """The address a custom profile sends to: a consent given at one address does not follow the profile elsewhere."""
     if saved is not None or not is_user_custom_provider(provider_id):
         return saved or ""
     from app.services.provider_runtime import provider_registry

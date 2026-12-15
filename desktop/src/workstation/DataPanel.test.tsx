@@ -112,8 +112,10 @@ describe('DataPanel clearing automatic backups', () => {
     expect(within(list).getAllByRole('listitem')).toHaveLength(2);
     expect(screen.getByText('每周、升级前、恢复前的 1 份；手动的不动')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '清掉自动备份' }));
-    const dialog = screen.getByRole('alertdialog', { name: '清掉所有自动备份？' });
+    const dialog = screen.getByRole('alertdialog', { name: '清掉自动备份？' });
+    expect(dialog).toHaveTextContent('每周、升级前、恢复前自动做的备份会删掉，里面留着的旧对话和记忆副本也一起没了。');
     expect(dialog).toHaveTextContent('手动备份不受影响。');
+    expect(dialog).toHaveTextContent('还原要用的会留着：已安排恢复的那份、升级没做完要用的那份、留着恢复前原始数据的那份。删不掉的会一份份列出来。');
     expect(calls.some((call) => call.url === '/api/data/backups/clear-automatic')).toBe(false);
     fireEvent.click(within(dialog).getByRole('button', { name: '清掉' }));
     expect(await screen.findByText('已清掉 1 份自动备份。')).toBeInTheDocument();

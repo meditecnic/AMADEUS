@@ -55,7 +55,6 @@ export function formatBackupDetail(detail: string): string {
 
 const KEPT: Record<string, string> = { pending_restore: '已安排恢复', pending_upgrade: '升级还没做完', rescue: '留着恢复前的原始数据' };
 
-/** What one-click clearing did, said plainly: how many went, which automatic ones stayed and why, which would not go. */
 export function clearedText(result: ClearedBackups, before: Backup[]): { text: string; bad?: boolean } {
   const when = (id: string) => formatStamp(before.find((row) => row.id === id)?.time ?? idTime(id));
   const kept = result.kept.filter((row) => row.reason !== 'manual');
@@ -561,7 +560,7 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
           <OnSheet anchor={anchor}>
             {current.kind === 'clear' ? (
               <ConfirmDialog
-                title="清掉所有自动备份？"
+                title="清掉自动备份？"
                 confirmLabel="清掉"
                 danger
                 stamp={<Stamp sub="AUTO">不可撤回</Stamp>}

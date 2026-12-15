@@ -1,5 +1,3 @@
-/* What the model in use can do: marks on the composer's bar, and a group on 02 连接. */
-
 .ws2 .ws2-c2 .ws2-caps { gap: 3px; padding: 0 4px; }
 .ws2 .ws2-caps .ws2-ability, .ws2 .ws2-caps-list .ws2-ability { width: 11px; height: 11px; }
 .ws2 .ws2-ability.is-unverified { opacity: .7; stroke-dasharray: 1.4 1.3; }

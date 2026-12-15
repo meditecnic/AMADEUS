@@ -94,7 +94,6 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     attachments: Map<string, MockAttachment[]>;
     nextMessageId: number;
     stage2: ReturnType<typeof createStage2Store>;
-    /** Kept per provider, address, model and ability, as the backend keeps it. */
     optIns: Map<string, boolean>;
   }>();
   const optInKey = (...parts: string[]) => JSON.stringify(parts);
