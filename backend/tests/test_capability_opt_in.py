@@ -1,4 +1,10 @@
-"""Opting in to an ungated ability on a compatible endpoint, through the HTTP surface."""
+"""Opting in to an ungated ability on a compatible endpoint, through the HTTP surface.
+
+Refusal paths (404/409/422) run directly against the real capability judges.
+Success paths below are simulated-judge integration tests (substituting
+`JUDGES["vision"]` until [623] wires a real judge); full black-box coverage of
+the 200 opt-in lifecycle will replace that fixture once [623] lands.
+"""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -86,9 +92,10 @@ def test_moving_the_profile_to_another_address_asks_again(
         assert _vision(client, provider_id)["opt_in"] == {"required": True, "enabled": False}
 
 
-def test_a_built_in_service_and_an_unknown_one_refuse_the_switch(
-        isolated_provider_credentials, tmp_path, monkeypatch, ungated_vision):
+def test_a_built_in_service_unknown_provider_and_invalid_capability_refuse_without_fake_judge(
+        isolated_provider_credentials, tmp_path, monkeypatch):
     with _client(tmp_path, monkeypatch) as client:
+        provider_id = _profile(client)
         built_in = _opt_in(client, "deepseek", True, model="deepseek-chat")
         assert built_in.status_code == 409
         assert built_in.json() == {"detail": {"code": "opt_in_not_required"}}
@@ -96,6 +103,9 @@ def test_a_built_in_service_and_an_unknown_one_refuse_the_switch(
         unknown = _opt_in(client, "custom:00000000-0000-4000-8000-000000000000", True)
         assert unknown.status_code == 404
         assert unknown.json() == {"detail": {"code": "provider_not_found"}}
+        for bad_capability in ("voice_input", "sheets", "not_a_capability"):
+            invalid = _opt_in(client, provider_id, True, capability=bad_capability)
+            assert invalid.status_code == 422
 
 
 def test_an_ability_with_nothing_to_turn_on_refuses_the_switch(isolated_provider_credentials, tmp_path, monkeypatch):

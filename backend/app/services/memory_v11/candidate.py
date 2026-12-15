@@ -146,13 +146,14 @@ _HISTORY_KNOWN_TABLES: frozenset[str] = frozenset(
         "attachments", "pending_file_deletions",
     }
 )
-_CONTROL_KNOWN_TABLES: frozenset[str] = frozenset(
+_CONTROL_REQUIRED_TABLES: frozenset[str] = frozenset(
     {
         "schema_meta", "session_worldlines", "session_conversation_selections",
         "search_usage", "provider_configurations", "provider_settings", "shared_user_facts", "model_usage",
         "search_ledger",
     }
 )
+_CONTROL_KNOWN_TABLES: frozenset[str] = _CONTROL_REQUIRED_TABLES | frozenset({"capability_opt_ins"})
 
 
 class CandidateBuildError(Exception):
@@ -469,7 +470,7 @@ def _validate_source(
     control = _connect_ro(paths["control"])
     try:
         _validate_schema_and_tables(
-            control, _CONTROL_KNOWN_TABLES, _CONTROL_KNOWN_TABLES, "control"
+            control, _CONTROL_KNOWN_TABLES, _CONTROL_REQUIRED_TABLES, "control"
         )
         report["table_counts"]["control"] = _all_table_counts(control, _CONTROL_KNOWN_TABLES)
     finally:

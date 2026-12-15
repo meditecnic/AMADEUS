@@ -1337,23 +1337,30 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     assert r.status_code == 200
     _assert_http(r, "PATCH", "/api/providers/custom-profiles/{provider_id}", observed_http)
 
+    opt_in = {"provider_id": profile["provider_id"], "model": "local-model", "capability": "vision", "enabled": True}
+    validate_http_request("PATCH", "/api/capabilities/opt-in", opt_in)
+    for refused, status, code in (
+        ({**opt_in, "provider_id": "deepseek", "model": "deepseek-chat"}, 409, "opt_in_not_required"),
+        ({**opt_in, "provider_id": "custom:missing"}, 404, "provider_not_found"),
+    ):
+        r = app_client.patch("/api/capabilities/opt-in", json=refused)
+        assert r.status_code == status
+        assert _assert_http(r, "PATCH", "/api/capabilities/opt-in")["detail"]["code"] == code
+    r = app_client.patch("/api/capabilities/opt-in", json={**opt_in, "capability": "voice_input"})
+    assert r.status_code == 422
+    _assert_http(r, "PATCH", "/api/capabilities/opt-in")
+
+    # Simulated-judge integration check for 200 opt-in contract until [623] wires a real judge.
     from app.services import capabilities
 
     async def ungated_vision(context):
         return capabilities.entry("ready")
 
     monkeypatch.setitem(capabilities.JUDGES, "vision", ungated_vision)
-    opt_in = {"provider_id": profile["provider_id"], "model": "local-model", "capability": "vision", "enabled": True}
-    validate_http_request("PATCH", "/api/capabilities/opt-in", opt_in)
     r = app_client.patch("/api/capabilities/opt-in", json=opt_in)
     assert r.status_code == 200
     assert _assert_http(r, "PATCH", "/api/capabilities/opt-in", observed_http)["capabilities"]["vision"]["opt_in"] == {
         "required": True, "enabled": True}
-    for refused, status, code in (({**opt_in, "provider_id": "deepseek", "model": "deepseek-chat"}, 409, "opt_in_not_required"),
-                                  ({**opt_in, "provider_id": "custom:missing"}, 404, "provider_not_found")):
-        r = app_client.patch("/api/capabilities/opt-in", json=refused)
-        assert r.status_code == status
-        assert _assert_http(r, "PATCH", "/api/capabilities/opt-in")["detail"]["code"] == code
 
     r = app_client.delete(f"/api/providers/custom-profiles/{profile['provider_id']}")
     assert r.status_code == 200
