@@ -64,6 +64,16 @@ def usage_report(period: str, conversation_id: str | None, tz: int, *, now=None)
                     group[name] = (group[name] or 0) + row[name]
             if free:
                 continue
+            if group["purpose"] == "ocr":
+                per_page = group["pricing"].get("per_page") if isinstance(group["pricing"], dict) else None
+                if per_page is None or row["pages"] is None:
+                    group["unestimated_calls"] += 1
+                    continue
+                amount = Decimal(row["pages"]) * Decimal(str(per_page))
+                group["estimated_cost"] = (group["estimated_cost"] or Decimal(0)) + amount
+                currency = group["pricing"]["currency"]
+                totals[currency] = totals.get(currency, Decimal(0)) + amount
+                continue
             price = _price_at(group["pricing"], row["time_utc"])
             limit = price.get("max_input_tokens") if price else None
             if not price or not row["reported"] or (limit is not None and row["input_tokens"] >= limit):

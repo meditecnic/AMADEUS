@@ -85,6 +85,30 @@ def test_edited_preview_is_sent_and_moves_emotion_once(env):
     assert _irritation(env) <= raised + 0.005
 
 
+def test_a_spoken_line_goes_out_with_its_attachment_and_moves_emotion_once(env):
+    _transcribe_as(env.monkeypatch, "这份笔记帮我看看")
+    cid = env.conv()
+    uploaded = env.client.post(
+        f"/api/conversations/{cid}/attachments",
+        params={**env.params(), "name": "notes.txt"},
+        content="实验记录：第三组温度偏高".encode(),
+        headers={"content-type": "text/plain"},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, cid)
+        voice = _open_voice(env, stack)
+        before = _irritation(env)
+        voice_commit(voice)
+        preview_id = voice.expect("stt.final")["preview_id"]
+        chat.send({"type": "chat.send", "content": "这份笔记帮我看看", "conversation_id": cid,
+                   "attachment_ids": [uploaded.json()["id"]], "voice_preview_id": preview_id})
+        chat.expect("turn.accepted")
+        chat.expect("turn.completed", conversation_id=cid)
+    assert "实验记录：第三组温度偏高" in str(env.provider.calls[-1]["history"])
+    assert _irritation(env) > before + 0.02
+
 def test_unknown_preview_id_sends_as_typed_text(env):
     cid = env.conv()
     with ExitStack() as stack:

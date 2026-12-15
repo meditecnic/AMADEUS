@@ -3511,28 +3511,46 @@
         "method": "POST",
         "path": "/api/conversations/{conversation_id}/attachments",
         "frontend_used": true,
-        "availability": "planned",
         "query": {
           "session_id": { "type": "string", "required": true },
           "worldline": { "$ref": "#/definitions/worldline", "required": false },
           "name": { "type": "string", "required": true },
           "kind": { "type": "string", "enum": ["file", "paste"], "required": false }
         },
-        "request_content_types": ["image/png", "image/jpeg", "image/webp", "application/pdf", "text/plain", "text/markdown"],
+        "request_content_types": [
+          "image/png",
+          "image/jpeg",
+          "image/webp",
+          "application/pdf",
+          "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+          "text/plain",
+          "text/markdown",
+          "text/csv",
+          "application/json"
+        ],
         "responses": {
           "201": {
             "content_type": "application/json",
             "schema": { "$ref": "#/definitions/attachment" }
           }
         },
-        "error_statuses": [404, 409, 413, 415, 422, 501],
-        "error_codes": ["not_open"]
+        "error_statuses": [404, 409, 413, 415, 422],
+        "error_codes": [
+          "conversation_not_found",
+          "conversation_busy",
+          "conversation_erasure_pending",
+          "attachment_too_large",
+          "unsupported_attachment",
+          "invalid_attachment_name",
+          "attachment_empty",
+          "invalid_attachment_content",
+          "attachment_too_many_pages"
+        ]
       },
       "DELETE /api/conversations/{conversation_id}/attachments/{attachment_id}": {
         "method": "DELETE",
         "path": "/api/conversations/{conversation_id}/attachments/{attachment_id}",
         "frontend_used": true,
-        "availability": "planned",
         "query": {
           "session_id": { "type": "string", "required": true },
           "worldline": { "$ref": "#/definitions/worldline", "required": false }
@@ -3540,14 +3558,19 @@
         "responses": {
           "204": { "content_type": "empty" }
         },
-        "error_statuses": [404, 409, 501],
-        "error_codes": ["not_open"]
+        "error_statuses": [404, 409],
+        "error_codes": [
+          "conversation_not_found",
+          "attachment_not_found",
+          "conversation_busy",
+          "conversation_erasure_pending",
+          "attachment_already_sent"
+        ]
       },
       "GET /api/conversations/{conversation_id}/attachments/{attachment_id}/thumbnail": {
         "method": "GET",
         "path": "/api/conversations/{conversation_id}/attachments/{attachment_id}/thumbnail",
         "frontend_used": true,
-        "availability": "planned",
         "query": {
           "session_id": { "type": "string", "required": true },
           "worldline": { "$ref": "#/definitions/worldline", "required": false }
@@ -3555,8 +3578,8 @@
         "responses": {
           "200": { "content_types": ["image/webp"] }
         },
-        "error_statuses": [404, 501],
-        "error_codes": ["attachment_missing", "not_open"]
+        "error_statuses": [404],
+        "error_codes": ["conversation_not_found", "attachment_missing"]
       },
       "POST /api/conversations/{conversation_id}/regenerate": {
         "method": "POST",

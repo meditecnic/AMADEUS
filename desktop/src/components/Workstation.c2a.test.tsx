@@ -2078,6 +2078,33 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     ]);
   });
 
+  it('a spoken line goes out together with the file on the tray', async () => {
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => (
+      String(input).includes('/attachments?') && init?.method === 'POST'
+        ? json({ id: 'att-1', kind: 'file', name: 'notes.txt', mime: 'text/plain', size: 12, chars: 12, thumbnail: false, available: true }, 201)
+        : answer(input, init)
+    ) as Response);
+    await mountReady();
+    await openHistory('conv-a');
+    const chat = latest();
+    const input = screen.getByLabelText('输入消息') as HTMLTextAreaElement;
+    const file = new File(['实验记录：第三组温度偏高'], 'notes.txt', { type: 'text/plain' });
+    await act(async () => { fireEvent.paste(input, { clipboardData: { files: [file], getData: () => '' } }); });
+    await flush(50);
+
+    const voice = await startSpeaking();
+    await finishSpeaking(voice, '这份笔记帮我看看');
+    expect(input.value).toBe('这份笔记帮我看看');
+    expect(screen.getByText('notes.txt')).toBeInTheDocument();
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })); });
+    await flush(50);
+    expect(chat.sent.filter((f) => f.type === 'chat.send')).toEqual([
+      expect.objectContaining({ content: '这份笔记帮我看看', attachment_ids: ['att-1'], voice_preview_id: 'preview-1' }),
+    ]);
+  });
+
   it('a typed line after a sent voice line carries no preview id', async () => {
     await mountReady();
     const chat = latest();

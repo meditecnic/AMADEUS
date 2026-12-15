@@ -40,10 +40,40 @@ def test_unopened_abilities_say_so(isolated_provider_credentials, tmp_path, monk
     with _client(tmp_path, monkeypatch) as client:
         r = client.get("/api/capabilities", params={"provider_id": "deepseek", "model": "deepseek-chat"})
         capabilities = r.json()["capabilities"]
-        for name in ("vision", "ocr", "web_fetch", "sheets"):
+        for name in ("web_fetch", "sheets"):
             assert capabilities[name]["state"] == "unavailable"
             assert capabilities[name]["reason"] == "not_open"
             assert capabilities[name]["sends_to"] == []
+
+
+def test_vision_and_ocr_capabilities_report_real_state(isolated_provider_credentials, tmp_path, monkeypatch):
+    isolated_provider_credentials.delete("deepseek")
+    with _client(tmp_path, monkeypatch) as client:
+        vision_ready = client.get("/api/capabilities", params={"provider_id": "deepseek", "model": "deepseek-flash"})
+        assert vision_ready.status_code == 200
+        body = vision_ready.json()
+        validate_http_response("GET", "/api/capabilities", 200, body, content_type=vision_ready.headers["content-type"])
+        assert body["model_supports"] == {"image_input": True, "pdf_input": False, "source": "models_dev"}
+        assert body["capabilities"]["vision"]["state"] == "ready"
+        assert body["capabilities"]["vision"]["sends_to"] == ["deepseek"]
+        assert body["capabilities"]["ocr"]["state"] == "off"
+        assert body["capabilities"]["ocr"]["reason"] == "no_deepseek_key"
+
+        text_only = client.get("/api/capabilities", params={"provider_id": "deepseek", "model": "deepseek-v4-pro"}).json()
+        assert text_only["model_supports"]["image_input"] is False
+        assert text_only["capabilities"]["vision"]["state"] == "off"
+        assert text_only["capabilities"]["vision"]["reason"] == "model_text_only"
+
+        isolated_provider_credentials.set("deepseek", "sk-ds-test")
+        ds_ocr = client.get("/api/capabilities", params={"provider_id": "deepseek", "model": "deepseek-v4-pro"}).json()
+        assert ds_ocr["capabilities"]["ocr"]["state"] == "ready"
+        assert ds_ocr["capabilities"]["ocr"]["sends_to"] == ["deepseek"]
+
+        other_ocr = client.get("/api/capabilities", params={"provider_id": "openai", "model": "gpt-6-luna"}).json()
+        assert other_ocr["model_supports"] == {"image_input": True, "pdf_input": True, "source": "models_dev"}
+        assert other_ocr["capabilities"]["vision"]["state"] == "ready"
+        assert other_ocr["capabilities"]["ocr"]["state"] == "via"
+        assert other_ocr["capabilities"]["ocr"]["sends_to"] == ["deepseek"]
 
 
 def test_search_order_keeps_every_service_once(isolated_provider_credentials, tmp_path, monkeypatch):
@@ -109,4 +139,17 @@ def test_a_custom_service_is_looked_up_at_its_saved_endpoint(isolated_provider_c
         assert created.status_code == 200, created.text
         r = client.get("/api/capabilities", params={"provider_id": created.json()["provider_id"],
                                                     "model": "meta-models/Muse-Glimmer-30B"})
-        assert r.json()["model_supports"] == {"image_input": True, "pdf_input": False, "source": "models_dev"}
+        body = r.json()
+        assert body["model_supports"] == {"image_input": True, "pdf_input": False, "source": "models_dev"}
+        assert body["capabilities"]["vision"]["state"] == "off"
+        assert body["capabilities"]["vision"]["reason"] == "opt_in_required"
+        assert body["capabilities"]["vision"]["opt_in"] == {"required": True, "enabled": False}
+        opted = client.patch("/api/capabilities/opt-in", json={
+            "provider_id": created.json()["provider_id"],
+            "model": "meta-models/Muse-Glimmer-30B",
+            "capability": "vision",
+            "enabled": True,
+        })
+        assert opted.status_code == 200
+        assert opted.json()["capabilities"]["vision"]["state"] == "ready"
+        assert opted.json()["capabilities"]["vision"]["opt_in"] == {"required": True, "enabled": True}

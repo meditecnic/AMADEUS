@@ -963,7 +963,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           }
 
           case 'status':
-            if (msg.notice) {
+            if (msg.reason === 'vision_degraded') {
+              paramsRef.current.onVisionDegraded?.();
+            } else if (msg.notice) {
               setActiveNotice(msg.notice);
               clearWatchdog();
               watchdogTimerRef.current = window.setTimeout(() => {
@@ -1237,34 +1239,45 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   }, [connect]);
 
   /** Side-effect-free send gate shared with sendChat, so callers can decide before stopping voice. */
-  const canSendChat = useCallback((content: string) => {
+  const canSendChat = useCallback((content: string, attachmentIds?: readonly string[]) => {
     const pending = paramsRef.current.pendingConversation;
     if ((pending && confirmedConversationEpochRef.current !== pending.requestEpoch)
       || pendingConversationSwitchRef.current || pendingWorldlineSwitchRef.current
       || sessionStateRef.current !== 'ready') return false;
     const turn = conversationTurnsRef.current[activeConversationIdRef.current ?? ''];
+    const hasAttachments = Boolean(attachmentIds && attachmentIds.length > 0);
     if (turn?.running || turn?.queued.length || pendingSendRef.current
       || pendingRuntimeRequestsRef.current.size > 0
-      || !content.trim() || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return false;
+      || (!content.trim() && !hasAttachments)
+      || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return false;
     return true;
   }, []);
 
   const sendChat = useCallback((
-    content: string, onAccepted?: () => void, onRejected?: () => void, options?: { voicePreviewId?: string | null },
+    content: string,
+    onAccepted?: () => void,
+    onRejected?: () => void,
+    options?: { attachmentIds?: readonly string[]; attachments?: Message['attachments']; voicePreviewId?: string | null },
   ) => {
     const ws = wsRef.current;
-    if (!canSendChat(content) || !ws) return false;
+    const attachmentIds = options?.attachmentIds?.filter(Boolean) ?? [];
+    if (!canSendChat(content, attachmentIds) || !ws) return false;
 
     const text = content.trim();
     const conversationId = activeConversationIdRef.current;
     ws.send(JSON.stringify({
-      type: 'chat.send', content: text,
+      type: 'chat.send',
+      content: text,
       ...(conversationId ? { conversation_id: conversationId } : {}),
+      ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}),
       ...(options?.voicePreviewId ? { voice_preview_id: options.voicePreviewId } : {}),
     }));
     const id = createRequestId('user');
     pendingSendRef.current = { id, content: text, onAccepted, onRejected };
-    setMessages((prev) => [...prev, { id, role: 'user', content: text }]);
+    setMessages((prev) => [
+      ...prev,
+      { id, role: 'user', content: text, ...(options?.attachments?.length ? { attachments: options.attachments } : {}) },
+    ]);
     setIsThinking(true);
     startWatchdog();
     audioDegradedNotifiedRef.current = false;

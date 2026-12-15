@@ -1,17 +1,21 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TurnExtras } from '../stage2/types';
+import * as attachmentApi from './attachmentApi';
 import { SentExtras, onlyAttachments } from './SentExtras';
 import { keepPreviews } from './sentPreviews';
 
 const extras = (attachments: TurnExtras['attachments']): TurnExtras => ({ attachments, web: false, sheets: [] });
 
-function Line({ turn }: { turn: TurnExtras }) {
-  return <div className="ws2"><article><SentExtras extras={turn} /></article></div>;
+function Line({ turn, scope }: { turn: TurnExtras; scope?: { conversationId: string; sessionId: string; worldline: string } }) {
+  return <div className="ws2"><article><SentExtras extras={turn} thumbnailScope={scope} /></article></div>;
 }
 
 describe('what went with your line', () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
 
   it('shows a picture sent from this window as the picture, and opens it whole until Esc', () => {
     keepPreviews([{ name: 'bench.png', size: 68, preview: 'blob:bench' }]);
@@ -30,6 +34,25 @@ describe('what went with your line', () => {
     expect(document.activeElement).toBe(look);
   });
 
+  it('loads a persisted thumbnail from the backend after reopening a conversation', async () => {
+    const fetchThumb = vi.spyOn(attachmentApi, 'fetchAttachmentThumbnail').mockResolvedValue('blob:reopened-thumb');
+    render(
+      <Line
+        turn={extras([{ id: 'att-42', kind: 'image', name: 'reopened.png', size: 2048, thumbnail: true, available: true }])}
+        scope={{ conversationId: 'conv-1', sessionId: 'sess-1', worldline: 'steins_gate' }}
+      />,
+    );
+    const look = await screen.findByRole('button', { name: '查看 reopened.png' });
+    expect(fetchThumb).toHaveBeenCalledWith(expect.objectContaining({
+      conversationId: 'conv-1',
+      attachmentId: 'att-42',
+      sessionId: 'sess-1',
+      worldline: 'steins_gate',
+    }));
+    fireEvent.click(look);
+    await waitFor(() => expect(screen.getByRole('dialog', { name: 'reopened.png' })).toBeTruthy());
+  });
+
   it('keeps the name of a picture whose bytes stayed in another window, with nothing to open', () => {
     render(<Line turn={extras([{ kind: 'image', name: 'elsewhere.png', size: 1200 }])} />);
     expect(screen.getByRole('img', { name: 'elsewhere.png' })).toBeTruthy();
@@ -43,8 +66,9 @@ describe('what went with your line', () => {
     expect(sent.textContent).toContain('粘贴文本 · 2.4k 字');
   });
 
-  it('treats the stand-in words of an attachments-only line as not yours', () => {
+  it('treats empty text or stand-in words of an attachments-only line as not yours', () => {
     const turn = extras([{ kind: 'image', name: 'bench.png', size: 68 }, { kind: 'paste', name: '粘贴文本', size: 10, chars: 10 }]);
+    expect(onlyAttachments('', turn)).toBe(true);
     expect(onlyAttachments('「bench.png」（一段粘贴的文字）', turn)).toBe(true);
     expect(onlyAttachments('看看这块板子', turn)).toBe(false);
     expect(onlyAttachments('「bench.png」', undefined)).toBe(false);

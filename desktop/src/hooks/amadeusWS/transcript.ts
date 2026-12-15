@@ -158,7 +158,10 @@ export function withHistoryIds(
     if (!row) return message;
     changed = true;
     const content = message.role === 'assistant' ? stripHistoryEmotionTags(row.content) : row.content;
-    if (message.content === content) return { ...message, dbId: row.id };
+    const attachments = row.attachments?.length ? row.attachments : message.attachments;
+    if (message.content === content) {
+      return { ...message, dbId: row.id, ...(attachments ? { attachments } : {}) };
+    }
     return {
       ...message,
       dbId: row.id,
@@ -166,6 +169,7 @@ export function withHistoryIds(
       translation: row.translation ?? undefined,
       segments: undefined,
       emotion: message.role === 'assistant' ? parseLeadingEmotion(row.content) : undefined,
+      ...(attachments ? { attachments } : {}),
     };
   });
   if (reconcile) {
@@ -174,15 +178,18 @@ export function withHistoryIds(
     for (const row of rows) {
       if (typeof row.id !== 'number' || row.id <= 0 || (row.role !== 'user' && row.role !== 'assistant')) continue;
       const existing = byId.get(row.id);
-      durable.push(existing ?? {
-        id: `history_${row.id}`,
-        dbId: row.id,
-        role: row.role,
-        content: row.role === 'assistant' ? stripHistoryEmotionTags(row.content) : row.content,
-        turnId: row.turn_id ?? undefined,
-        translation: row.translation ?? undefined,
-        emotion: row.role === 'assistant' ? parseLeadingEmotion(row.content) : undefined,
-      });
+      durable.push(existing
+        ? (row.attachments?.length ? { ...existing, attachments: row.attachments } : existing)
+        : {
+          id: `history_${row.id}`,
+          dbId: row.id,
+          role: row.role,
+          content: row.role === 'assistant' ? stripHistoryEmotionTags(row.content) : row.content,
+          turnId: row.turn_id ?? undefined,
+          translation: row.translation ?? undefined,
+          emotion: row.role === 'assistant' ? parseLeadingEmotion(row.content) : undefined,
+          ...(row.attachments?.length ? { attachments: row.attachments } : {}),
+        });
       byId.delete(row.id);
     }
     next = [...durable, ...next.filter((message) => byId.has(message.dbId))];

@@ -1,16 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SentAttachment } from '../stage2/types';
-
-/*
- * What waits on the composer's tray to go with the next line: images and files you picked, dropped or pasted, and a
- * long paste set aside as one chip so the field stays readable. Only the prototype's side channel takes them yet
- * (workstation/stage2); nothing here reads a file's bytes beyond an image's own preview.
- */
+import { resolveUploadMime, type AttachmentRecord } from './attachmentApi';
 
 /** A paste longer than this becomes a chip instead of filling the field. */
 export const PASTE_CHIP_CHARS = 1500;
 export const TRAY_LIMIT = 8;
-/** How long a new item shows as being read in, before it can be removed or sent. */
+/** How long a new local-only item shows as being read in, before it can be removed or sent. */
 const READ_MS = 520;
 const AGAIN_MS = 900;
 
@@ -19,8 +14,16 @@ export interface TrayItem {
   kind: SentAttachment['kind'];
   name: string;
   size: number;
+  mime?: string;
+  pages?: number | null;
   chars?: number;
-  /** A paste keeps its text, to be put back. */
+  /** Backend attachment id once uploaded. */
+  attachmentId?: string;
+  thumbnail?: boolean;
+  available?: boolean;
+  /** Original file reference for deferred upload (e.g. draft conversation). */
+  file?: File;
+  /** A paste keeps its text, to be put back or uploaded on send. */
   text?: string;
   /** An image's local preview (object URL), released with the item. */
   preview?: string;
@@ -31,10 +34,19 @@ export interface TrayItem {
   phase: 'reading' | 'ready';
 }
 
+export interface TrayTransport {
+  /** Upload one newly added item immediately when a conversation exists. */
+  upload?: (item: TrayItem) => Promise<AttachmentRecord>;
+  /** Delete an uploaded draft attachment when removed before sending. */
+  discard?: (attachmentId: string) => Promise<void>;
+}
+
 export interface Tray {
   items: TrayItem[];
   /** The last change, for the polite announcement under the tray. */
   said: string;
+  /** Visible error note when an upload is rejected (size, pages, unsupported type). */
+  errorNote: string | null;
   /** A chip that was just offered again: it stirs, once, instead of a second copy joining the tray. */
   again: string | null;
   reading: boolean;
@@ -44,6 +56,7 @@ export interface Tray {
   /** Takes a paste back off the tray and returns its text. */
   unpaste: (id: string) => string;
   clear: () => void;
+  clearError: () => void;
   /** Empties the tray once the line went out, handing over the images' previews instead of letting them go. */
   release: () => Array<{ name: string; size: number; preview: string }>;
   forSend: () => SentAttachment[];
@@ -61,7 +74,7 @@ export function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** chat.send needs words: a line that is only attachments names them this way, and shows them instead of the words. */
+/** Legacy prototype helper: names attachments when a side-channel line has no words. */
 export function attachmentsLine(items: Array<{ kind: SentAttachment['kind']; name: string }>): string {
   return items.map((item) => (item.kind === 'paste' ? '（一段粘贴的文字）' : `「${item.name}」`)).join('');
 }
@@ -70,13 +83,17 @@ export function formatChars(chars: number): string {
   return chars >= 1000 ? `${(chars / 1000).toFixed(1)}k 字` : `${chars} 字`;
 }
 
-export function useComposerTray(): Tray {
+export function useComposerTray(transport?: TrayTransport): Tray {
   const [items, setItems] = useState<TrayItem[]>([]);
   const [said, setSaid] = useState('');
+  const [errorNote, setErrorNote] = useState<string | null>(null);
   const [again, setAgain] = useState<string | null>(null);
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const timers = useRef(new Set<number>());
+  const transportRef = useRef(transport);
+  transportRef.current = transport;
+  const scopeEpochRef = useRef(0);
 
   const settleLater = useCallback((ids: string[]) => {
     const timer = window.setTimeout(() => {
@@ -86,7 +103,59 @@ export function useComposerTray(): Tray {
     timers.current.add(timer);
   }, []);
 
+  const uploadItems = useCallback((kept: TrayItem[]) => {
+    const upload = transportRef.current?.upload;
+    if (!upload) {
+      settleLater(kept.map((item) => item.id));
+      return;
+    }
+    const epoch = scopeEpochRef.current;
+    for (const item of kept) {
+      void upload(item).then((record) => {
+        if (epoch !== scopeEpochRef.current) {
+          void transportRef.current?.discard?.(record.id);
+          return;
+        }
+        setItems((current) => {
+          const exists = current.some((row) => row.id === item.id);
+          if (!exists) {
+            void transportRef.current?.discard?.(record.id);
+            return current;
+          }
+          return current.map((row) => (
+            row.id === item.id
+              ? {
+                ...row,
+                attachmentId: record.id,
+                kind: record.kind,
+                name: record.name,
+                mime: record.mime,
+                size: record.size,
+                ...(record.pages !== undefined ? { pages: record.pages } : {}),
+                ...(record.chars !== undefined ? { chars: record.chars } : {}),
+                thumbnail: record.thumbnail,
+                available: record.available,
+                phase: 'ready',
+              }
+              : row
+          ));
+        });
+      }).catch((err: unknown) => {
+        if (epoch !== scopeEpochRef.current) return;
+        const message = err instanceof Error && err.message ? err.message : '附件上传失败。';
+        setItems((current) => {
+          const target = current.find((row) => row.id === item.id);
+          if (target?.preview) URL.revokeObjectURL(target.preview);
+          return current.filter((row) => row.id !== item.id);
+        });
+        setErrorNote(`${item.name}：${message}`);
+        setSaid(`${item.name} 未附上：${message}`);
+      });
+    }
+  }, [settleLater]);
+
   const add = useCallback((offered: TrayItem[]) => {
+    setErrorNote(null);
     // The same file twice (in this batch, or already on the tray) is attached once.
     const seen = new Map(itemsRef.current.filter((item) => item.key).map((item) => [item.key!, item]));
     const repeats: TrayItem[] = [];
@@ -116,15 +185,16 @@ export function useComposerTray(): Tray {
     }
     setItems((current) => [...current, ...kept]);
     setSaid(`已附上 ${kept.map((item) => item.name).join('、')}${next.length > kept.length ? `；最多附 ${TRAY_LIMIT} 个` : ''}。${already}`);
-    settleLater(kept.map((item) => item.id));
-  }, [settleLater]);
+    uploadItems(kept);
+  }, [uploadItems]);
 
   const addFiles = useCallback((files: File[]) => {
     add(files.map((file) => {
-      const image = file.type.startsWith('image/');
+      const mime = resolveUploadMime(file);
+      const image = mime.startsWith('image/');
       const name = file.name || (image ? '粘贴的图片.png' : '未命名文件');
       return {
-        id: `tray-${++serial}`, kind: image ? 'image' : 'file', name, size: file.size, phase: 'reading',
+        id: `tray-${++serial}`, kind: image ? 'image' : 'file', name, size: file.size, mime, file, phase: 'reading',
         ...(file.name ? { key: `${file.name}\u0000${file.size}\u0000${file.lastModified}` } : {}),
         ...(image && typeof URL.createObjectURL === 'function' ? { preview: URL.createObjectURL(file) } : {}),
         ...(image ? {} : { ext: extOf(name) }),
@@ -133,12 +203,16 @@ export function useComposerTray(): Tray {
   }, [add]);
 
   const addPaste = useCallback((text: string) => {
-    add([{ id: `tray-${++serial}`, kind: 'paste', name: '粘贴文本', size: new Blob([text]).size, chars: [...text].length, text, phase: 'reading' }]);
+    add([{
+      id: `tray-${++serial}`, kind: 'paste', name: '粘贴文本.txt', mime: 'text/plain',
+      size: new Blob([text]).size, chars: [...text].length, text, phase: 'reading',
+    }]);
   }, [add]);
 
   const drop = useCallback((id: string) => {
     const item = itemsRef.current.find((row) => row.id === id);
     if (item?.preview) URL.revokeObjectURL(item.preview);
+    if (item?.attachmentId) void transportRef.current?.discard?.(item.attachmentId);
     setItems((current) => current.filter((row) => row.id !== id));
     return item;
   }, []);
@@ -155,21 +229,40 @@ export function useComposerTray(): Tray {
   }, [drop]);
 
   const clear = useCallback(() => {
-    itemsRef.current.forEach((item) => { if (item.preview) URL.revokeObjectURL(item.preview); });
+    scopeEpochRef.current += 1;
+    itemsRef.current.forEach((item) => {
+      if (item.preview) URL.revokeObjectURL(item.preview);
+      if (item.attachmentId) void transportRef.current?.discard?.(item.attachmentId);
+    });
     setItems([]);
     setSaid('');
+    setErrorNote(null);
   }, []);
 
+  const clearError = useCallback(() => setErrorNote(null), []);
+
   const release = useCallback(() => {
+    scopeEpochRef.current += 1;
     const kept = itemsRef.current.flatMap(({ name, size, preview }) => (preview ? [{ name, size, preview }] : []));
     itemsRef.current = [];
     setItems([]);
     setSaid('');
+    setErrorNote(null);
     return kept;
   }, []);
 
-  const forSend = useCallback(() => itemsRef.current.map(({ kind, name, size, chars }) => ({
-    kind, name, size, ...(chars !== undefined ? { chars } : {}),
+  const forSend = useCallback(() => itemsRef.current.map(({
+    attachmentId, kind, name, mime, size, pages, chars, thumbnail, available,
+  }) => ({
+    ...(attachmentId ? { id: attachmentId } : {}),
+    kind,
+    name,
+    ...(mime ? { mime } : {}),
+    size,
+    ...(pages !== undefined ? { pages } : {}),
+    ...(chars !== undefined ? { chars } : {}),
+    ...(thumbnail !== undefined ? { thumbnail } : {}),
+    ...(available !== undefined ? { available } : {}),
   })), []);
 
   useEffect(() => () => {
@@ -177,5 +270,9 @@ export function useComposerTray(): Tray {
     itemsRef.current.forEach((item) => { if (item.preview) URL.revokeObjectURL(item.preview); });
   }, []);
 
-  return { items, said, again, reading: items.some((item) => item.phase === 'reading'), addFiles, addPaste, remove, unpaste, clear, release, forSend };
+  return {
+    items, said, errorNote, again,
+    reading: items.some((item) => item.phase === 'reading'),
+    addFiles, addPaste, remove, unpaste, clear, clearError, release, forSend,
+  };
 }

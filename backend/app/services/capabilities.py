@@ -13,7 +13,9 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.db import capability_opt_ins, get_provider_configuration, save_capability_opt_in
+from app.services import credentials
 from app.services.model_catalog import is_user_custom_provider, model_catalog
+from app.services.provider_runtime import deepseek_service
 from app.services.search import search_service
 from app.services.speech import speech_service
 
@@ -43,12 +45,37 @@ def entry(state: str, reason: str | None = None, *, gate: str = "unverified",
             "opt_in": {"required": False, "enabled": False}}
 
 
+def is_capability_allowed(entry_dict: dict[str, Any] | None) -> bool:
+    """Mirror frontend capabilityHint().usable: ready/via AND (verified/not_applicable OR opted-in)."""
+    if not isinstance(entry_dict, dict):
+        return False
+    if entry_dict.get("state") not in {"ready", "via"}:
+        return False
+    opt_in = entry_dict.get("opt_in")
+    enabled = isinstance(opt_in, dict) and bool(opt_in.get("enabled"))
+    if entry_dict.get("gate") == "unverified" and not enabled:
+        return False
+    return True
+
+
 async def _vision(context: AbilityContext) -> dict[str, Any]:
-    return entry("unavailable", "not_open")
+    image_input = context.model_supports.get("image_input")
+    if image_input is True:
+        return entry("ready", gate=context.gate("vision"), sends_to=[context.provider_id])
+    if image_input is False:
+        return entry("off", "model_text_only", gate="not_applicable")
+    return entry("unavailable", "model_capability_unknown", gate="unverified")
 
 
 async def _ocr(context: AbilityContext) -> dict[str, Any]:
-    return entry("unavailable", "not_open")
+    has_deepseek_key = bool(
+        (credentials.credential_store.get("deepseek") or "").strip()
+        or (deepseek_service.api_key or "").strip()
+    )
+    if not has_deepseek_key:
+        return entry("off", "no_deepseek_key", gate="not_applicable")
+    state = "ready" if context.provider_id == "deepseek" else "via"
+    return entry(state, gate=context.gate("ocr"), sends_to=["deepseek"])
 
 
 async def _web_search(context: AbilityContext) -> dict[str, Any]:
@@ -88,8 +115,6 @@ JUDGES: dict[str, Judge] = {
     "voice_input": _voice_input,
     "sheets": _sheets,
 }
-
-
 class OptInRefused(Exception):
     def __init__(self, status: int, code: str):
         super().__init__(code)

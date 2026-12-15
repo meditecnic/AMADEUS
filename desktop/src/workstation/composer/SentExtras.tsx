@@ -1,21 +1,31 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { SentAttachment, TurnExtras } from '../stage2/types';
+import { fetchAttachmentThumbnail } from './attachmentApi';
 import { previewOf } from './sentPreviews';
 import { attachmentsLine, formatChars, formatSize } from './tray';
 import './sent.css';
 
-/** A line that is only its attachments: the words were stand-ins for chat.send, so they are not shown as yours. */
+/** A line that is only its attachments: empty text or legacy stand-in words are not shown as yours. */
 export function onlyAttachments(content: string, extras: TurnExtras | undefined): boolean {
-  return Boolean(extras?.attachments.length) && content === attachmentsLine(extras!.attachments);
+  if (!extras?.attachments.length) return false;
+  return content.trim() === '' || content === attachmentsLine(extras.attachments);
 }
 
 interface Looking { src: string; name: string; size: number; from: HTMLElement | null }
 
-/** Under a line of yours: what went with it. An image goes as the picture itself (U 12-09: a filename reads strange);
- *  a file or a long paste as a slip. Whether she looks anything up is hers to decide (U 12-09), so it is said under
- *  her reply (SourcesNote), not here. */
-export function SentExtras({ extras }: { extras: TurnExtras | undefined }) {
+export interface ThumbnailScope {
+  conversationId: string;
+  sessionId: string;
+  worldline: string;
+}
+
+/** Under a line of yours: what went with it. An image goes as the picture itself;
+ *  a file or a long paste as a slip. */
+export function SentExtras({ extras, thumbnailScope }: {
+  extras: TurnExtras | undefined;
+  thumbnailScope?: ThumbnailScope;
+}) {
   const [looking, setLooking] = useState<Looking | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
   if (!extras || !extras.attachments.length) return null;
@@ -23,9 +33,11 @@ export function SentExtras({ extras }: { extras: TurnExtras | undefined }) {
   const slips = extras.attachments.filter((item) => item.kind !== 'image');
   return (
     <ul ref={listRef} className={`ws2-sent${shots.length === 1 ? ' is-single' : ''}`} aria-label="随这句发出">
-      {shots.map((item, i) => <Shot key={`i-${item.name}-${i}`} item={item} onLook={setLooking} />)}
+      {shots.map((item, i) => (
+        <Shot key={`i-${item.id ?? item.name}-${i}`} item={item} scope={item.thumbnailScope ?? thumbnailScope} onLook={setLooking} />
+      ))}
       {slips.map((item, i) => (
-        <li key={`f-${item.name}-${i}`} className="ws2-sent-slip">
+        <li key={`f-${item.id ?? item.name}-${i}`} className="ws2-sent-slip">
           <span className="k" aria-hidden="true">{item.kind === 'paste' ? '¶' : extOf(item.name)}</span>
           {item.kind === 'paste' ? `粘贴文本 · ${formatChars(item.chars ?? 0)}` : `${item.name} · ${formatSize(item.size)}`}
         </li>
@@ -40,11 +52,49 @@ const extOf = (name: string) => {
   return dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).slice(0, 4).toUpperCase() : 'FILE';
 };
 
-function Shot({ item, onLook }: { item: SentAttachment; onLook: (looking: Looking) => void }) {
-  const src = previewOf(item);
+function Shot({ item, scope, onLook }: {
+  item: SentAttachment;
+  scope?: ThumbnailScope;
+  onLook: (looking: Looking) => void;
+}) {
+  const localSrc = previewOf(item);
+  const [remoteSrc, setRemoteSrc] = useState<string | null>(null);
   const [broken, setBroken] = useState(false);
+
+  const canFetchRemote = Boolean(
+    !localSrc
+    && item.id
+    && item.thumbnail
+    && item.available !== false
+    && scope?.conversationId,
+  );
+
+  useEffect(() => {
+    if (!canFetchRemote || !item.id || !scope) return undefined;
+    const controller = new AbortController();
+    let objectUrl: string | null = null;
+    void fetchAttachmentThumbnail({
+      conversationId: scope.conversationId,
+      attachmentId: item.id,
+      sessionId: scope.sessionId,
+      worldline: scope.worldline,
+      signal: controller.signal,
+    }).then((url) => {
+      if (controller.signal.aborted) {
+        if (url && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
+        return;
+      }
+      objectUrl = url;
+      setRemoteSrc(url);
+    });
+    return () => {
+      controller.abort();
+      if (objectUrl && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(objectUrl);
+    };
+  }, [canFetchRemote, item.id, scope?.conversationId, scope?.sessionId, scope?.worldline]);
+
+  const src = localSrc ?? remoteSrc;
   if (!src || broken) {
-    // Opened again later: the bytes never left this window, so the print is blank and keeps only the name.
     return (
       <li className="ws2-shot is-blank" title={item.name}>
         <span className="ws2-shot-blank" role="img" aria-label={item.name}><span aria-hidden="true">{item.name}</span></span>

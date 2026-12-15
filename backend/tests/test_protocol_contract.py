@@ -607,11 +607,10 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
         assert any(f["type"] == "status" and f["state"] == "done" for f in turn_frames)
         conv_id = next(f["conversation_id"] for f in turn_frames if f["type"] == "turn.started")
 
-        # Stage 2 chat.send fields: a line scoped to another conversation, or carrying
-        # attachments before those open, is refused without a turn.
+        # Stage 2 chat.send fields: another conversation, or unknown attachments.
         for extra, code in (
             ({"conversation_id": "another-conversation"}, "send_conversation_not_found"),
-            ({"conversation_id": conv_id, "attachment_ids": ["a1"]}, "send_not_open"),
+            ({"conversation_id": conv_id, "attachment_ids": ["a1"]}, "send_invalid"),
         ):
             _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "看看这个", **extra})
             refused = _ws_recv(ws, "/ws/chat")
@@ -620,9 +619,9 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
             assert refused["code"] in load_contract()["definitions"]["chat_send_rejection_code"]["enum"]
             assert refused["recoverable"] is True
 
-        # A picture with no words is a valid send; it is refused only because attachments are not open yet.
+        # A picture with no words is a valid send shape; an unknown attachment id is rejected as send_invalid.
         _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "", "attachment_ids": ["a1"]})
-        assert _ws_recv(ws, "/ws/chat")["code"] == "send_not_open"
+        assert _ws_recv(ws, "/ws/chat")["code"] == "send_invalid"
         with pytest.raises(ContractViolationError):
             _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": ""})
         with pytest.raises(ContractViolationError):
@@ -1067,6 +1066,35 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     )
     assert r.status_code == 200, r.text
     _assert_http(r, "POST", "/api/conversations/{conversation_id}/messages/{message_id}/replay", observed_http)
+
+    import base64 as _b64
+
+    png_1px = _b64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+    )
+    r = app_client.post(
+        f"/api/conversations/{conv_id}/attachments",
+        params={"session_id": "http-contract", "worldline": "steins_gate", "name": "shot.png"},
+        content=png_1px,
+        headers={"content-type": "image/png"},
+    )
+    assert r.status_code == 201, r.text
+    uploaded_att = _assert_http(r, "POST", "/api/conversations/{conversation_id}/attachments", observed_http)
+    att_id = uploaded_att["id"]
+
+    r = app_client.get(
+        f"/api/conversations/{conv_id}/attachments/{att_id}/thumbnail",
+        params={"session_id": "http-contract", "worldline": "steins_gate"},
+    )
+    assert r.status_code == 200, r.text
+    _assert_http(r, "GET", "/api/conversations/{conversation_id}/attachments/{attachment_id}/thumbnail", observed_http)
+
+    r = app_client.delete(
+        f"/api/conversations/{conv_id}/attachments/{att_id}",
+        params={"session_id": "http-contract", "worldline": "steins_gate"},
+    )
+    assert r.status_code == 204, r.text
+    _assert_http(r, "DELETE", "/api/conversations/{conversation_id}/attachments/{attachment_id}", observed_http)
 
     # Truncate from user message.
     trunc_body = {"from_message_id": user_msg_id, "expected_last_message_id": assistant_msg_id}
@@ -1744,11 +1772,6 @@ def test_http_all_frontend_endpoints_conform_to_contract(isolated_provider_crede
 
 
 _PLANNED_SAMPLES: dict[str, dict[str, Any]] = {
-    "POST /api/conversations/{conversation_id}/attachments": {
-        "params": {"session_id": "s", "name": "shot.png", "kind": "paste"}, "content": b"\x89PNG", "content_type": "image/png",
-    },
-    "DELETE /api/conversations/{conversation_id}/attachments/{attachment_id}": {"params": {"session_id": "s"}},
-    "GET /api/conversations/{conversation_id}/attachments/{attachment_id}/thumbnail": {"params": {"session_id": "s"}},
     "POST /api/conversations/{conversation_id}/regenerate": {"params": {"session_id": "s"}, "json": {"message_id": 2}},
 }
 

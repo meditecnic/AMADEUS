@@ -77,12 +77,23 @@ import { Composer, type ComposerPreview } from '../workstation/composer/Composer
 import type { VoiceScope } from '../workstation/composer/VoiceCapture';
 import { joinSpoken } from '../workstation/composer/voice';
 import { keepPreviews } from '../workstation/composer/sentPreviews';
-import { attachmentsLine } from '../workstation/composer/tray';
-import { useComposerTray } from '../workstation/composer/tray';
+import {
+  deleteAttachment,
+  fetchCapabilities,
+  isOcrItem,
+  resolveUploadMime,
+  uploadAttachment,
+} from '../workstation/composer/attachmentApi';
+import { attachmentsLine, useComposerTray, type TrayItem } from '../workstation/composer/tray';
 import { useStage2 } from '../workstation/stage2/source';
-import { refreshCapabilities, useCapabilities } from '../workstation/capabilities';
+import {
+  capabilityHint,
+  refreshCapabilities,
+  useCapabilities,
+  type CapabilityManifest,
+} from '../workstation/capabilities';
 import { CapabilityMarks } from '../workstation/CapabilityHints';
-import type { TurnExtras } from '../workstation/stage2/types';
+import type { ModelAbilities, SentAttachment, TurnExtras } from '../workstation/stage2/types';
 import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
 import { useFreshSheets } from '../workstation/sheets/useFreshSheets';
@@ -495,6 +506,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   // The plug at the end of the header is reached for out of curiosity too: it asks before it lets go.
   const [unplugAsk, setUnplugAsk] = useState(false);
   const [nextTurnNotice, setNextTurnNotice] = useState<string | null>(null);
+  const [visionDegradedNotice, setVisionDegradedNotice] = useState(false);
   const wsRootRef = useRef<HTMLDivElement>(null);
   // Tips and menus portal into the root so they carry the worldline palette (state, so portals re-render once it exists).
   const [overlayRoot, setOverlayRoot] = useState<HTMLDivElement | null>(null);
@@ -1318,6 +1330,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       draftsByScopeRef.current.set(scope, withUnsent(draftsByScopeRef.current.get(scope) ?? '', content));
     },
     onLocalSend: (id) => setLocalSend({ id, scope: presentationScope }),
+    onVisionDegraded: () => setVisionDegradedNotice(true),
   });
   // isThinking drops at the first sentence; the turn itself (and its lock) lasts until it ends.
   // Test doubles that only report isThinking still lock through it.
@@ -1592,34 +1605,146 @@ export const Workstation: React.FC<WorkstationProps> = ({
       }
       return true;
     });
-  // [511] v0.2 Stage 2 preview (workstation/stage2): drafting sheets, attachments and the web switch. Only the dev-mock's
-  // side channel feeds it; in a build there is no source, and none of it is drawn.
+  // [511] v0.2 Stage 2 preview (workstation/stage2): drafting sheets and the lookup pool stay on the dev-mock
+  // side channel; attachments and vision capabilities run on the live backend API in all builds.
   const stage2 = useStage2(
     activeConversationId,
     visibleMessages.map((msg) => `${msg.turnId ?? ''}${msg.streaming ? '~' : ''}`).join(','),
   );
-  const tray = useComposerTray();
-  // [511] What just went with your line, until the dev-mock's turn record says so itself.
+  const [altCapabilityCache, setAltCapabilityCache] = useState<Record<string, CapabilityManifest>>({});
+  const altCapabilityRequestedRef = useRef<Set<string>>(new Set());
+
+  const capabilitiesOf = useCallback((modelId: string): ModelAbilities => {
+    const stage2Ability = stage2.enabled ? stage2.abilitiesOf(modelId) : null;
+    if (stage2Ability) return stage2Ability;
+    const manifest = altCapabilityCache[`${activeProviderId}\u0000${modelId}`];
+    if (manifest?.capabilities?.vision) {
+      const vision = capabilityHint('vision', manifest.capabilities.vision).usable;
+      const webHint = capabilityHint('web_search', manifest.capabilities.web_search);
+      const web = webHint.usable
+        ? (manifest.capabilities.web_search.state === 'via' ? 'via' : 'ready')
+        : 'unsupported';
+      return { vision, web };
+    }
+    return { vision: false, web: 'unsupported' };
+  }, [activeProviderId, altCapabilityCache, stage2]);
+
+  const uploadTrayItem = useCallback(async (item: TrayItem, convId: string, wl: string) => {
+    if (item.kind === 'paste') {
+      return uploadAttachment({
+        conversationId: convId,
+        sessionId,
+        worldline: wl,
+        name: item.name || '粘贴文本.txt',
+        kind: 'paste',
+        mime: 'text/plain',
+        body: item.text ?? '',
+      });
+    }
+    const file = item.file;
+    if (!file) throw new Error('文件内容不可用，请重新选择。');
+    return uploadAttachment({
+      conversationId: convId,
+      sessionId,
+      worldline: wl,
+      name: item.name,
+      kind: 'file',
+      mime: item.mime || resolveUploadMime(file),
+      body: file,
+    });
+  }, [sessionId]);
+
+  const trayTransport = useMemo(() => (
+    activeConversationId
+      ? {
+        upload: (item: TrayItem) => uploadTrayItem(item, activeConversationId, worldline),
+        discard: (attachmentId: string) => deleteAttachment({
+          conversationId: activeConversationId,
+          attachmentId,
+          sessionId,
+          worldline,
+        }),
+      }
+      : undefined
+  ), [activeConversationId, sessionId, uploadTrayItem, worldline]);
+
+  const tray = useComposerTray(trayTransport);
+  const [uploadingDraftAttachments, setUploadingDraftAttachments] = useState(false);
+  const [ocrCrossVendorConfirmed, setOcrCrossVendorConfirmed] = useState(false);
   const sentNowRef = useRef<{ content: string; extras: TurnExtras } | null>(null);
   const lastUserLineId = visibleMessages.reduce<string | null>((found, msg) => (msg.role === 'user' && !msg.systemError ? msg.id : found), null);
   const extrasOf = (msg: (typeof visibleMessages)[number]): TurnExtras | undefined => {
     const recorded = msg.turnId ? stage2.turns[msg.turnId] : undefined;
+    if (msg.attachments?.length) {
+      return {
+        attachments: msg.attachments,
+        web: recorded?.web ?? false,
+        sheets: recorded?.sheets ?? [],
+      };
+    }
     if (recorded) return recorded;
     const now = sentNowRef.current;
     return now && msg.id === lastUserLineId && msg.content === now.content ? now.extras : undefined;
   };
-  const abilities = stage2.abilitiesOf(activeModelId);
   const capabilities = useCapabilities(locked ? null : activeProviderId, activeModelId);
+  const activeStage2 = stage2.enabled ? stage2.abilitiesOf(activeModelId) : null;
+  const abilities: ModelAbilities = activeStage2 ?? {
+    vision: capabilities.usable('vision'),
+    web: capabilities.usable('web_search')
+      ? (capabilities.manifest?.capabilities.web_search.state === 'via' ? 'via' : 'ready')
+      : 'unsupported',
+  };
   const sheetsOf = (msg: Message) => (msg.role === 'assistant' && !msg.streaming && msg.turnId
     ? stage2.turns[msg.turnId]?.sheets ?? [] : []);
   // What she looked up is a footnote under the reply (SourcesNote), not a sheet for the sheet window.
   const conversationSheets = stage2.enabled ? visibleMessages.flatMap(sheetsOf).filter((sheet) => sheet.kind !== 'sources') : [];
   const freshSheets = useFreshSheets(activeConversationId, conversationSheets.map((sheet) => sheet.id), stage2.loadedFor === activeConversationId);
-  const trayItems = stage2.enabled ? tray.items : [];
+  const trayItems = tray.items;
   const trayBlind = !abilities.vision && trayItems.some((item) => item.kind === 'image');
-  const trayHeld = trayBlind || (stage2.enabled && tray.reading);
+  const visionHint = capabilities.hint('vision');
+  const ocrEntry = capabilities.manifest?.capabilities.ocr;
+  const ocrHint = capabilities.hint('ocr');
+  const trayOcrIds = trayItems.filter((item) => isOcrItem(item)).map((item) => item.id).join(',');
+  const trayHasOcr = trayOcrIds.length > 0;
+  const ocrUsable = stage2.enabled ? true : capabilities.usable('ocr');
+  const ocrVia = !stage2.enabled && ocrEntry?.state === 'via';
+  const trayOcrBlocked = !stage2.enabled && trayHasOcr && !ocrUsable;
+  const trayOcrUnconfirmed = !stage2.enabled && trayHasOcr && ocrUsable && ocrVia && !ocrCrossVendorConfirmed;
+  useEffect(() => {
+    setOcrCrossVendorConfirmed(false);
+  }, [activeProviderId, activeModelId, activeConversationId, worldline, trayOcrIds]);
+  useEffect(() => {
+    if (locked || !activeProviderId || !trayBlind || stage2.enabled) return undefined;
+    const missing = availableModels
+      .filter((row) => row.callable && row.id !== activeModelId)
+      .slice(0, 8)
+      .map((row) => row.id)
+      .filter((modelId) => !altCapabilityRequestedRef.current.has(`${activeProviderId}\u0000${modelId}`));
+    if (!missing.length) return undefined;
+    const controller = new AbortController();
+    for (const modelId of missing) {
+      const key = `${activeProviderId}\u0000${modelId}`;
+      altCapabilityRequestedRef.current.add(key);
+      void fetchCapabilities(activeProviderId, modelId, controller.signal).then((manifest) => {
+        if (controller.signal.aborted) {
+          altCapabilityRequestedRef.current.delete(key);
+          return;
+        }
+        if (manifest) setAltCapabilityCache((current) => ({ ...current, [key]: manifest }));
+      });
+    }
+    return () => controller.abort();
+  }, [locked, activeProviderId, activeModelId, availableModels, trayBlind, stage2.enabled]);
+  const trayHeld = trayBlind || trayOcrBlocked || trayOcrUnconfirmed || tray.reading || uploadingDraftAttachments;
   const { clear: clearTray } = tray;
-  useEffect(() => { clearTray(); }, [activeConversationId, worldline, clearTray]);
+  const skipNextTrayClearRef = useRef(false);
+  useEffect(() => {
+    if (skipNextTrayClearRef.current) {
+      skipNextTrayClearRef.current = false;
+      return;
+    }
+    clearTray();
+  }, [activeConversationId, worldline, clearTray]);
   // Drawn ahead under the login it shows what it will show the moment it is unlocked: connecting.
   const sessionConnecting = locked || status === 'CONNECTING' || (status === 'READY' && sessionState === 'unknown');
   // Between automatic attempts the socket is closed but the app is still trying; once they run out only the user can.
@@ -1793,27 +1918,71 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
-    const attached = stage2.enabled ? tray.items : [];
+    const attached = tray.items;
     if ((!inputText.trim() && !attached.length) || messageTooLong || submitBlocked || trayHeld) return;
     // Draft materialize (no conversation_id) always stamps okabe on the backend.
-    // When the settings default is self, pre-create via API so mode is correct.
-    // Okabe default keeps the existing draft path (zero regression for most sessions).
-    if (!activeConversationId && normalizeIdentityMode(defaultIdentityMode) === 'self') {
+    // Pre-create via API when settings default is self, or when attachments must upload to a conversation first.
+    let targetConversationId = activeConversationId;
+    const targetWorldline = latestWorldlineRef.current;
+    if (!targetConversationId && (normalizeIdentityMode(defaultIdentityMode) === 'self' || attached.length > 0)) {
+      const mode = normalizeIdentityMode(defaultIdentityMode);
       materializeDraftFromRef.current = `${worldline}:draft`;
-      const created = await createConversation('self', { deferPlaybackStop: true });
+      if (attached.length > 0) skipNextTrayClearRef.current = true;
+      const created = await createConversation(mode, { deferPlaybackStop: true });
       if (created.status !== 'created' || !(await created.entered)
         || created.requestEpoch !== conversationEpochRef.current) {
+        skipNextTrayClearRef.current = false;
         materializeDraftFromRef.current = null;
         return;
       }
+      targetConversationId = activeConversationIdRef.current;
       if (replyRunningRef.current || queuedTurnsLengthRef.current > 0 || relocatingRef.current) return;
     }
-    // [511] With only attachments, the line names them (chat.send needs words; the files go by the side channel).
-    const textToSend = inputTextRef.current.trim() || attachmentsLine(attached);
-    if (!textToSend) return;
+
+    let going: SentAttachment[] = tray.forSend();
+    const attachmentIds: string[] = [];
+    if (attached.length > 0 && targetConversationId) {
+      const needsUpload = attached.some((item) => !item.attachmentId);
+      if (needsUpload) setUploadingDraftAttachments(true);
+      try {
+        const resolved: SentAttachment[] = [];
+        for (const item of attached) {
+          if (item.attachmentId) {
+            attachmentIds.push(item.attachmentId);
+            resolved.push({
+              id: item.attachmentId,
+              kind: item.kind,
+              name: item.name,
+              ...(item.mime ? { mime: item.mime } : {}),
+              size: item.size,
+              ...(item.pages !== undefined ? { pages: item.pages } : {}),
+              ...(item.chars !== undefined ? { chars: item.chars } : {}),
+              ...(item.thumbnail !== undefined ? { thumbnail: item.thumbnail } : {}),
+              ...(item.available !== undefined ? { available: item.available } : {}),
+            });
+          } else {
+            const uploaded = await uploadTrayItem(item, targetConversationId, targetWorldline);
+            attachmentIds.push(uploaded.id);
+            resolved.push({ ...uploaded });
+          }
+        }
+        going = resolved;
+      } catch (err) {
+        console.warn('Attachment upload before send failed:', err);
+        return;
+      } finally {
+        if (needsUpload) setUploadingDraftAttachments(false);
+      }
+    }
+
+    const trimmedInput = inputTextRef.current.trim();
+    const textToSend = stage2.enabled && !trimmedInput && attachmentIds.length === 0
+      ? attachmentsLine(attached)
+      : trimmedInput;
+    if (!textToSend && attachmentIds.length === 0) return;
     // Only a send that is certain to go out may stop voice or play the cue. voice.stop must
     // still precede chat.send, so the gate is checked first and sendChat runs last.
-    if (canSendChat && !canSendChat(textToSend)) return;
+    if (canSendChat && !(attachmentIds.length ? canSendChat(textToSend, attachmentIds) : canSendChat(textToSend))) return;
     // Turn text still gates send via submitBlocked (turnActive/isSynthesizing/queued). When only leftover
     // voice is playing, stop the existing playback path then start the new Turn.
     if (isPlaying) {
@@ -1830,17 +1999,23 @@ export const Workstation: React.FC<WorkstationProps> = ({
         y: box.top + (parseFloat(cs.paddingTop) || 0) - composer.scrollTop,
       };
     }
-    // [511] What goes with the line reaches the dev-mock before the line itself does.
-    const going = stage2.enabled ? tray.forSend() : [];
-    // With the lookup pool (dev-mock) the backend picks the way through it, or says why there is none; else today's one service.
     const canLook = stage2.pool ? true : webSearchConfigured;
     if (stage2.enabled && !(await stage2.compose({ attachments: going, web: canLook && abilities.web !== 'unsupported' }))) return;
     const voicePreviewId = pendingVoicePreviewIdRef.current;
-    if (!(voicePreviewId ? sendChat(textToSend, undefined, undefined, { voicePreviewId }) : sendChat(textToSend))) return;
+    const sendOptions = {
+      ...(attachmentIds.length ? { attachmentIds, attachments: going } : {}),
+      ...(voicePreviewId ? { voicePreviewId } : {}),
+    };
+    const sent = Object.keys(sendOptions).length
+      ? sendChat(textToSend, undefined, undefined, sendOptions)
+      : sendChat(textToSend);
+    if (!sent) return;
     pendingVoicePreviewIdRef.current = null;
-    if (stage2.enabled) {
-      // The line shows what went with it at once, before the dev-mock has the turn to say so.
-      sentNowRef.current = going.length ? { content: textToSend, extras: { attachments: going, web: false, sheets: [] } } : null;
+    if (going.length) {
+      sentNowRef.current = { content: textToSend, extras: { attachments: going, web: false, sheets: [] } };
+      keepPreviews(tray.release());
+    } else if (stage2.enabled) {
+      sentNowRef.current = null;
       keepPreviews(tray.release());
     }
     draftsByScopeRef.current.delete(`${latestWorldlineRef.current}:${activeConversationIdRef.current ?? 'draft'}`);
@@ -1959,6 +2134,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
             ...(row.turn_id ? { turnId: row.turn_id } : {}),
             translation: row.role === 'assistant' ? row.translation || '' : undefined,
             ...(parsedEmotion ? { emotion: parsedEmotion } : {}),
+            ...(row.attachments?.length ? { attachments: row.attachments } : {}),
             streaming: false,
           };
         });
@@ -2627,7 +2803,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
     // 3. Send config_update WS frame to backend
     if (credentialChanged || providerConfigurationChanged) {
-      refreshCapabilities(activeProviderId);
+      altCapabilityRequestedRef.current.clear();
+      refreshCapabilities(activeProviderId === 'deepseek' ? undefined : activeProviderId);
       await loadProviders();
       reconnect();
     } else {
@@ -2810,21 +2987,32 @@ export const Workstation: React.FC<WorkstationProps> = ({
     slip.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'auto' : 'smooth' });
     slip.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
   };
-  const visionModel = stage2.enabled
-    ? availableModels.find((row) => row.callable && row.id !== activeModelId && stage2.abilitiesOf(row.id).vision) ?? null
-    : null;
-  const composerPreview: ComposerPreview | null = stage2.enabled ? {
+  const visionModel = availableModels.find(
+    (row) => row.callable && row.id !== activeModelId && capabilitiesOf(row.id).vision,
+  ) ?? null;
+  const composerPreview: ComposerPreview = {
     tray,
     abilities,
     modelName: availableModels.find((row) => row.id === activeModelId)?.display_name ?? activeModelId,
     visionModel: visionModel ? { id: visionModel.id, name: visionModel.display_name } : null,
+    visionHint: stage2.enabled ? undefined : visionHint,
+    ocr: stage2.enabled ? undefined : {
+      usable: ocrUsable,
+      via: ocrVia,
+      reasonText: ocrHint.text,
+      sendsTo: ocrHint.sendsTo,
+      providerName: activeProvider?.display_name || activeProviderId,
+      confirmed: ocrCrossVendorConfirmed,
+      onConfirmChange: setOcrCrossVendorConfirmed,
+    },
+    onOpenConnections: () => openMenu('connections'),
     onSwitchModel: changeModel,
     onRestorePaste: (text) => {
       setInputText((current) => (current.trim() ? `${current.replace(/\s+$/, '')}\n${text}` : text));
       composerRef.current?.focus({ preventScroll: true });
     },
     dropOff: isSettingsOpen || isMemoryOpen,
-  } : null;
+  };
   const voiceScope: VoiceScope = {
     sessionId,
     worldline,
@@ -2844,6 +3032,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
   useEffect(() => {
     if (sendKeyDisabled) sendKeyPressRef.current = null;
   }, [sendKeyDisabled]);
+
+  useEffect(() => {
+    setVisionDegradedNotice(false);
+  }, [activeConversationId, worldline, activeModelId]);
 
   useEffect(() => {
     if (!replyRunning && nextTurnNotice) setNextTurnNotice(null);
@@ -3256,6 +3448,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
                       disabled={relocating}
                       speaker={userHudLabel}
                       extras={extrasOf(msg)}
+                      thumbnailScope={activeConversationId ? { conversationId: activeConversationId, sessionId, worldline } : undefined}
                       onCopy={handleCopyMessage}
                       onTruncateRequest={(target) => { setTruncateError(null); setTruncateTarget(target); }}
                       onOpenMemory={openMemoryFromMark}
@@ -3393,6 +3586,17 @@ export const Workstation: React.FC<WorkstationProps> = ({
           nextTurnNotice && {
             key: 'next-turn',
             node: <div className="ws2-pending" role="status"><span>{nextTurnNotice}</span></div>,
+          },
+          visionDegradedNotice && {
+            key: 'vision-degraded',
+            node: (
+              <div className="ws2-pending" role="status">
+                <span>当前模型不支持看图，历史图片已转为文字占位，对话照常继续。</span>
+                <span className="ws2-pending-actions">
+                  <button type="button" onClick={() => setVisionDegradedNotice(false)}>知道了</button>
+                </span>
+              </div>
+            ),
           },
           restoreFailure && {
             key: 'restore',
@@ -3624,7 +3828,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
           onReload: loadProviders,
           onConfigChanged: (providerId) => {
             bumpConfigVersion(providerId);
-            refreshCapabilities(providerId);
+            altCapabilityRequestedRef.current.clear();
+            refreshCapabilities(providerId === 'deepseek' ? undefined : providerId);
             if (providerId === activeProviderIdRef.current) {
               setPendingConfigReconnect((current) => ({ providerId, seq: (current?.seq ?? 0) + 1 }));
             }

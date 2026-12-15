@@ -1,5 +1,6 @@
 import asyncio
 import base64
+from contextlib import nullcontext
 import json
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -19,16 +20,23 @@ from app.domain.segments import (
     should_hard_reject_tts_source,
 )
 from app.security.guard import contains_leak
+from app.services import attachments
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_erasure import history_erasure_cursor
 from app.services.diagnostics import diagnostic_runtime
 from app.services.model_catalog import ModelUnavailableError, model_catalog
+from app.services.ocr import OcrError
 from app.services.prompt_compiler import compile_for_session
 from app.services.provider_adapters import ProviderRequestError, ProviderStallError
 from app.services.provider_registry import ProviderSnapshot, ProviderTask
 from app.services.provider_runtime import deepseek_service, provider_registry
-from app.services.search import SearchEvidenceError, search_service
+from app.services.search import SearchEvidenceError, block_outbound_search, search_service
 from app.services.tts_queue import TTSServiceError, tts_manager, tts_speech_surface
+from app.services.turn_pipeline.attachments_context import (
+    VISION_DEGRADED_NOTICE,
+    CapabilityNotAllowedError,
+    build_attachment_history,
+)
 from app.services.turn_pipeline.background_tasks import _schedule_background_task
 from app.services.turn_pipeline.generation import (
     _request_system_prompt,
@@ -221,11 +229,19 @@ async def _await_despite_cancels(task: asyncio.Task) -> None:
 
 
 async def process_queued_turn(
-    session: SessionState, user_msg: str, send_queue: asyncio.Queue, epoch: int,
+    session: SessionState,
+    user_msg: str,
+    send_queue: asyncio.Queue,
+    epoch: int,
+    *,
+    attachment_ids: tuple[str, ...] = (),
 ) -> None:
     # A task cancelled before it starts must leave no pending row in history.
     session.append_message({"role": "user", "content": user_msg})
-    await processor_loop(session, user_msg, send_queue, epoch)
+    if attachment_ids:
+        await processor_loop(session, user_msg, send_queue, epoch, attachment_ids=attachment_ids)
+    else:
+        await processor_loop(session, user_msg, send_queue, epoch)
 
 
 async def processor_loop(
@@ -233,6 +249,8 @@ async def processor_loop(
     user_msg: str,
     send_queue: asyncio.Queue,
     epoch: int,
+    *,
+    attachment_ids: tuple[str, ...] = (),
 ):
     """
     Processor Coroutine (In-flight Task):
@@ -580,19 +598,24 @@ async def processor_loop(
         session.turn_compiled_prompt = None
         session.system_prompt = await compile_for_session(session, user_msg, provider=turn_provider)
         compiled_prompt = session.turn_compiled_prompt
+        save_kwargs: dict = {
+            "worldline": session.worldline,
+            "turn_id": turn_id,
+            "revision": session.revision,
+            "conversation_id": conversation_id,
+        }
+        if attachment_ids:
+            save_kwargs["attachment_ids"] = attachment_ids
         user_row = asyncio.ensure_future(models.save_message(
             session.session_id,
             "user",
             user_msg,
-            worldline=session.worldline,
-            turn_id=turn_id,
-            revision=session.revision,
-            conversation_id=conversation_id,
+            **save_kwargs,
         ))
         user_message_id = await asyncio.shield(user_row)
         if pending_user is not None:
             pending_user["id"] = int(user_message_id)
-        
+
         from app.agent_tools import RECALL_MEMORY_TOOL_NAME
         from app.services.turn_events import TurnModeState
         from app.services.turn_tool_orchestrator import (
@@ -611,6 +634,38 @@ async def processor_loop(
             unsupported_failsoft_history,
         )
 
+        async def report_tool(name: str) -> None:
+            await send_queue.put((epoch, {
+                "type": "status",
+                "dsk": "thinking",
+                "state": "thinking",
+                "tts": "idle",
+                **tool_status_payload(name),
+            }))
+
+        prepared_attachments = await build_attachment_history(
+            active_history,
+            worldline=turn_worldline,
+            conversation_id=conversation_id,
+            provider_id=turn_provider.provider_id,
+            model_id=turn_provider.model_id,
+            base_url=getattr(turn_provider.adapter, "base_url", None),
+            fallback_deepseek_key=turn_api_key if turn_provider.provider_id == "deepseek" else None,
+            current_user_message_id=int(user_message_id) if isinstance(user_message_id, int) and user_message_id > 0 else None,
+            current_attachment_ids=attachment_ids,
+            on_ocr_start=lambda: report_tool("ocr"),
+        )
+        if prepared_attachments.vision_degraded:
+            await send_queue.put((epoch, {
+                "type": "status",
+                "dsk": "thinking",
+                "state": "thinking",
+                "tts": "idle",
+                "notice": VISION_DEGRADED_NOTICE,
+                "reason": "vision_degraded",
+            }))
+        model_history = prepared_attachments.history
+
         request_builder = provider_message_builder(turn_provider.adapter)
         turn_input_budget, _ = effective_request_budget(turn_provider)
 
@@ -622,7 +677,10 @@ async def processor_loop(
             injected_fact_ids=getattr(session, "turn_injected_fact_ids", ()),
         )
         session.turn_execution = turn_record
-        search_on = search_service.is_enabled()
+        outbound_blocked_by_attachment = prepared_attachments.has_external_data or (
+            bool(conversation_id) and await attachments.conversation_has_bound(turn_worldline, conversation_id)
+        )
+        search_on = search_service.is_enabled() and not outbound_blocked_by_attachment
         force_now = search_on and should_force_search(user_msg)
         tool_plan = plan_first_round_tools(
             force_search=force_now,
@@ -652,7 +710,7 @@ async def processor_loop(
                 notice = apply_unsupported_combo(
                     turn_record, reason=tool_plan.reason or "undeclared_combo"
                 )
-                active_history = unsupported_failsoft_history(active_history, notice)
+                model_history = unsupported_failsoft_history(model_history, notice)
                 await send_queue.put((epoch, {
                     "type": "status",
                     "dsk": "thinking",
@@ -665,136 +723,142 @@ async def processor_loop(
                 tools_to_use = tool_plan.tools
                 tool_choice_to_use = "auto"
 
-        async def report_tool(name: str) -> None:
-            await send_queue.put((epoch, {
-                "type": "status",
-                "dsk": "thinking",
-                "state": "thinking",
-                "tts": "idle",
-                **tool_status_payload(name),
-            }))
-
-        if direct_search:
-            await report_tool("web_search")
-            search_result = await execute_tool_call(
-                "web_search",
-                json.dumps({"query": user_msg}, ensure_ascii=False),
-            )
-            turn_record.web_results.append((user_msg, search_result))
-            active_history = build_v11_web_evidence_context(
-                active_history,
-                [(user_msg, search_result)],
-            )
-        
-        async def generate(on_text_delta):
-            text, emotion, calls, found = await get_clean_text_stream(
-                active_history=active_history,
-                memory_summary="",
-                session=session,
-                tools=tools_to_use,
-                tool_choice=tool_choice_to_use,
-                default_emotion=session.last_assistant_emotion,
-                on_text_delta=on_text_delta,
-                provider_snapshot=turn_provider,
-                mode_state=TurnModeState() if native else turn_record.mode_state,
-            )
-            return text, emotion, calls if tools_to_use is not None else {}, found
-
-        publish = submit_text_delta if session.protocol_version >= 2 else None
-        route_search = can_search and not force_now
-        if native and (route_search or can_recall) and should_route_retrieval(user_msg):
-            route = route_native_retrieval(
-                turn_provider, turn_api_key, user_msg, active_history,
-                can_search=route_search, can_recall=can_recall,
-            )
-            generation = await generate_with_retrieval_router(route, generate, publish)
-        else:
-            generation = await generate(publish)
-        final_text, final_emotion, merged_tool_calls, emo_tag_found = generation
-        print(f"[DEBUG] processor_loop: final_emotion='{final_emotion}' has_tool_call={bool(merged_tool_calls)} emo_tag_found={emo_tag_found}", flush=True)
-        
-        if merged_tool_calls:
-            call_names = []
-            for tc in merged_tool_calls.values():
-                call_names.append(str((tc.get("function") or {}).get("name") or "unknown_tool"))
-            shown = []
-            for name in call_names:
-                if name in shown:
-                    continue
-                shown.append(name)
-                await report_tool(name)
-
-            calls = list(merged_tool_calls.values())
-            turn_record.raw_calls = calls
-            if turn_record.mode_state.late_tool_calls:
-                turn_record.late_tool_call = True
-            outcome = await apply_v11_tool_batch(
-                record=turn_record,
-                session=session,
-                provider=turn_provider,
-                calls=calls,
-                web_executor=execute_tool_call,
-                cancelled=bool(getattr(session, "erasure_pending", False)),
-            )
-            recall_result = outcome.recall_result
-            extra_web = (
-                turn_record.web_results[1:]
-                if direct_search
-                else turn_record.web_results
-            )
-            if recall_result is not None:
-                payload = prepare_second_round_payload(
-                    active_history,
-                    recall_result,
-                    extra_web or None,
-                    system_prompt=_request_system_prompt(session, active_history, None, 0),
-                    message_builder=second_round_builder,
-                    input_budget=turn_input_budget,
+        search_guard = (
+            block_outbound_search("attachment_context")
+            if outbound_blocked_by_attachment
+            else nullcontext()
+        )
+        with search_guard:
+            if direct_search:
+                await report_tool("web_search")
+                search_result = await execute_tool_call(
+                    "web_search",
+                    json.dumps({"query": user_msg}, ensure_ascii=False),
                 )
-                turn_record.dropped_history_messages = max(
-                    turn_record.dropped_history_messages, payload.dropped_history_messages,
+                turn_record.web_results.append((user_msg, search_result))
+                model_history = build_v11_web_evidence_context(
+                    model_history,
+                    [(user_msg, search_result)],
                 )
-                if payload.result is not None:
-                    turn_record.recall_result = payload.result
-                    turn_record.ranked_items = list(payload.result.ranked_items or [])
-                tool_context = payload.history
-            elif turn_record.web_results:
-                tool_context = build_v11_web_evidence_context(
-                    active_history,
-                    list(extra_web),
+
+            async def generate(on_text_delta):
+                text, emotion, calls, found = await get_clean_text_stream(
+                    active_history=model_history,
+                    memory_summary="",
+                    session=session,
+                    tools=tools_to_use,
+                    tool_choice=tool_choice_to_use,
+                    default_emotion=session.last_assistant_emotion,
+                    on_text_delta=on_text_delta,
+                    provider_snapshot=turn_provider,
+                    mode_state=TurnModeState() if native else turn_record.mode_state,
                 )
+                return text, emotion, calls if tools_to_use is not None else {}, found
+
+            publish = submit_text_delta if session.protocol_version >= 2 else None
+            route_search = can_search and not force_now
+            if native and (route_search or can_recall) and should_route_retrieval(user_msg):
+                route = route_native_retrieval(
+                    turn_provider, turn_api_key, user_msg, active_history,
+                    can_search=route_search, can_recall=can_recall,
+                )
+                generation = await generate_with_retrieval_router(route, generate, publish)
             else:
-                tool_context = build_tool_result_context(active_history)
+                generation = await generate(publish)
+            final_text, final_emotion, merged_tool_calls, emo_tag_found = generation
+            print(f"[DEBUG] processor_loop: final_emotion='{final_emotion}' has_tool_call={bool(merged_tool_calls)} emo_tag_found={emo_tag_found}", flush=True)
 
-            async def _refresh_candidate_history(_attempt: int):
-                if recall_result is None:
-                    return None
-                refreshed = await refresh_candidates_for_send(
-                    turn_record, session, turn_provider
-                )
-                refreshed_payload = prepare_second_round_payload(
-                    active_history,
-                    refreshed,
-                    extra_web or None,
-                    system_prompt=_request_system_prompt(session, active_history, None, _attempt),
-                    message_builder=second_round_builder,
-                    input_budget=turn_input_budget,
-                )
-                turn_record.sent_recall_result = refreshed_payload.result
-                return refreshed_payload.history
+            if merged_tool_calls:
+                calls = [
+                    tc for tc in merged_tool_calls.values()
+                    if not (
+                        outbound_blocked_by_attachment
+                        and str((tc.get("function") or {}).get("name") or "") in {"web_search", "web_fetch"}
+                    )
+                ]
+                if not calls:
+                    merged_tool_calls = {}
+            if merged_tool_calls:
+                call_names = []
+                for tc in calls:
+                    call_names.append(str((tc.get("function") or {}).get("name") or "unknown_tool"))
+                shown = []
+                for name in call_names:
+                    if name in shown:
+                        continue
+                    shown.append(name)
+                    await report_tool(name)
 
-            final_text, final_emotion, _, emo_tag_found = await get_clean_text_stream(
-                active_history=tool_context,
-                memory_summary="",
-                session=session,
-                tools=None,
-                tool_choice=None,
-                default_emotion=session.last_assistant_emotion,
-                on_text_delta=publish,
-                provider_snapshot=turn_provider,
-                mode_state=TurnModeState(),
-                before_send=_refresh_candidate_history if recall_result is not None else None,
-            )
+                turn_record.raw_calls = calls
+                if turn_record.mode_state.late_tool_calls:
+                    turn_record.late_tool_call = True
+                outcome = await apply_v11_tool_batch(
+                    record=turn_record,
+                    session=session,
+                    provider=turn_provider,
+                    calls=calls,
+                    web_executor=execute_tool_call,
+                    cancelled=bool(getattr(session, "erasure_pending", False)),
+                )
+                recall_result = outcome.recall_result
+                extra_web = (
+                    turn_record.web_results[1:]
+                    if direct_search
+                    else turn_record.web_results
+                )
+                if recall_result is not None:
+                    payload = prepare_second_round_payload(
+                        model_history,
+                        recall_result,
+                        extra_web or None,
+                        system_prompt=_request_system_prompt(session, model_history, None, 0),
+                        message_builder=second_round_builder,
+                        input_budget=turn_input_budget,
+                    )
+                    turn_record.dropped_history_messages = max(
+                        turn_record.dropped_history_messages, payload.dropped_history_messages,
+                    )
+                    if payload.result is not None:
+                        turn_record.recall_result = payload.result
+                        turn_record.ranked_items = list(payload.result.ranked_items or [])
+                    tool_context = payload.history
+                elif turn_record.web_results:
+                    tool_context = build_v11_web_evidence_context(
+                        model_history,
+                        list(extra_web),
+                    )
+                else:
+                    tool_context = build_tool_result_context(model_history)
+
+                async def _refresh_candidate_history(_attempt: int):
+                    if recall_result is None:
+                        return None
+                    refreshed = await refresh_candidates_for_send(
+                        turn_record, session, turn_provider
+                    )
+                    refreshed_payload = prepare_second_round_payload(
+                        model_history,
+                        refreshed,
+                        extra_web or None,
+                        system_prompt=_request_system_prompt(session, model_history, None, _attempt),
+                        message_builder=second_round_builder,
+                        input_budget=turn_input_budget,
+                    )
+                    turn_record.sent_recall_result = refreshed_payload.result
+                    return refreshed_payload.history
+
+                final_text, final_emotion, _, emo_tag_found = await get_clean_text_stream(
+                    active_history=tool_context,
+                    memory_summary="",
+                    session=session,
+                    tools=None,
+                    tool_choice=None,
+                    default_emotion=session.last_assistant_emotion,
+                    on_text_delta=publish,
+                    provider_snapshot=turn_provider,
+                    mode_state=TurnModeState(),
+                    before_send=_refresh_candidate_history if recall_result is not None else None,
+                )
             
         # Persist detected emotion for next turn fallback, with decay to neutral
         # if the model forgets the EMO tag for multiple consecutive turns.
@@ -973,26 +1037,27 @@ async def processor_loop(
                 from app.services.memory_v11.jobs import enqueue_memory_job
 
                 async def _enqueue_memory_v11() -> None:
-                    try:
-                        provider_id = getattr(turn_provider, "provider_id", None) or "deepseek"
-                        model_id = getattr(turn_provider, "model_id", None) or ""
-                        await enqueue_memory_job(
-                            session_id=session.session_id,
-                            worldline=session.worldline,
-                            conversation_id=conversation_id,
-                            identity_mode=getattr(session, "identity_mode", "okabe"),
-                            source_message_id=int(user_message_id),
-                            provider_id=str(provider_id),
-                            model_id=str(model_id),
-                        )
-                    except Exception as exc:
-                        # Broad on purpose: memory enqueue is best-effort
-                        # background work and must never affect chat.
-                        # Type only: the error text can carry chat content.
-                        logger.warning(
-                            "[MemoryV11] enqueue failed (%s); chat continues",
-                            type(exc).__name__,
-                        )
+                    if user_msg.strip():
+                        try:
+                            provider_id = getattr(turn_provider, "provider_id", None) or "deepseek"
+                            model_id = getattr(turn_provider, "model_id", None) or ""
+                            await enqueue_memory_job(
+                                session_id=session.session_id,
+                                worldline=session.worldline,
+                                conversation_id=conversation_id,
+                                identity_mode=getattr(session, "identity_mode", "okabe"),
+                                source_message_id=int(user_message_id),
+                                provider_id=str(provider_id),
+                                model_id=str(model_id),
+                            )
+                        except Exception as exc:
+                            # Broad on purpose: memory enqueue is best-effort
+                            # background work and must never affect chat.
+                            # Type only: the error text can carry chat content.
+                            logger.warning(
+                                "[MemoryV11] enqueue failed (%s); chat continues",
+                                type(exc).__name__,
+                            )
                     try:
                         from app.services.memory_v11.diary_generation import (
                             sync_conversation_diary_windows,
@@ -1116,6 +1181,29 @@ async def processor_loop(
             "code": "upstream_timeout",
             "recoverable": True,
             "message": _UPSTREAM_TIMEOUT_MESSAGE,
+        }))
+    except (OcrError, CapabilityNotAllowedError) as e:
+        turn_failed = True
+        if segment_pipeline is not None:
+            await segment_pipeline.cancel(reason=None)
+        if segment_pipeline is not None and diagnostic_observer is not None:
+            diagnostic_observer.turn_error(segment_pipeline.identity, "generation_failed")
+        print(f"[Attachment Gate Error] Session {session.session_id}: {e.code}")
+        await send_queue.put((epoch, {
+            "type": "error",
+            "code": e.code,
+            "recoverable": True,
+            "message": str(e),
+        }))
+    except models.AttachmentBindError:
+        turn_failed = True
+        if segment_pipeline is not None:
+            await segment_pipeline.cancel(reason=None)
+        await send_queue.put((epoch, {
+            "type": "error",
+            "code": "send_invalid",
+            "recoverable": True,
+            "message": "附件在发送前已失效，请重新添加后再试。",
         }))
     except SearchEvidenceError as e:
         turn_failed = True
