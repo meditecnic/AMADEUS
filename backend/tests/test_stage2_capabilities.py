@@ -139,4 +139,17 @@ def test_a_custom_service_is_looked_up_at_its_saved_endpoint(isolated_provider_c
         assert created.status_code == 200, created.text
         r = client.get("/api/capabilities", params={"provider_id": created.json()["provider_id"],
                                                     "model": "meta-models/Muse-Glimmer-30B"})
-        assert r.json()["model_supports"] == {"image_input": True, "pdf_input": False, "source": "models_dev"}
+        body = r.json()
+        assert body["model_supports"] == {"image_input": True, "pdf_input": False, "source": "models_dev"}
+        assert body["capabilities"]["vision"]["state"] == "off"
+        assert body["capabilities"]["vision"]["reason"] == "opt_in_required"
+        assert body["capabilities"]["vision"]["opt_in"] == {"required": True, "enabled": False}
+        opted = client.patch("/api/capabilities/opt-in", json={
+            "provider_id": created.json()["provider_id"],
+            "model": "meta-models/Muse-Glimmer-30B",
+            "capability": "vision",
+            "enabled": True,
+        })
+        assert opted.status_code == 200
+        assert opted.json()["capabilities"]["vision"]["state"] == "ready"
+        assert opted.json()["capabilities"]["vision"]["opt_in"] == {"required": True, "enabled": True}
