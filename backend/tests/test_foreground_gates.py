@@ -965,35 +965,60 @@ def test_a10_a_queued_line_that_fails_before_its_row_is_stored_is_offered_back(e
 
 def test_a16_writer_failure_does_not_hang_the_turn_or_its_conversation(env):
     """A16: the writer dies on one frame only once the completion is queued behind it."""
-    from starlette.websockets import WebSocket
+    _writer_fails_behind_a_queued_completion(env)
 
+
+def test_a16_a_completion_that_never_reaches_the_queue_fails_the_check(env):
     from app.services.chat_turn_queue import ChatTurn
 
+    real_put = ChatTurn.put
+    dropped = {"done": False}
+
+    async def put(self, message):
+        if message[1]["type"] == "turn.completed" and not dropped["done"]:
+            dropped["done"] = True
+            return False
+        return await real_put(self, message)
+
+    env.monkeypatch.setattr(ChatTurn, "put", put)
+    with pytest.raises(AssertionError, match="never queued its completion"):
+        _writer_fails_behind_a_queued_completion(env)
+    assert dropped["done"]
+
+
+def _writer_fails_behind_a_queued_completion(env) -> None:
+    from starlette.websockets import WebSocket
+
     a = env.conv()
-    real_send, real_put = WebSocket.send_json, ChatTurn.put
+    real_send, real_insert = WebSocket.send_json, asyncio.Queue.put_nowait
     broken = {"done": False}
+    queued_completions: list[str] = []
     completion_queued = threading.Event()
 
     async def send_json(self, data, mode="text"):
         if data.get("type") == "segment.ready" and not broken["done"]:
             broken["done"] = True
-            while not completion_queued.is_set():
+            deadline = time.monotonic() + WAIT
+            while not completion_queued.is_set() and time.monotonic() < deadline:
                 await asyncio.sleep(0.01)
             raise RuntimeError("transport failed")
         return await real_send(self, data, mode)
 
-    async def put(self, message):
-        if message[1]["type"] == "turn.completed":
+    def put_nowait(self, item):
+        real_insert(self, item)
+        frame = item[1] if isinstance(item, tuple) and len(item) > 1 else None
+        if isinstance(frame, dict) and frame.get("type") == "turn.completed":
+            queued_completions.append(frame.get("turn_id"))
             completion_queued.set()
-        return await real_put(self, message)
 
     env.monkeypatch.setattr(WebSocket, "send_json", send_json)
-    env.monkeypatch.setattr(ChatTurn, "put", put)
+    env.monkeypatch.setattr(asyncio.Queue, "put_nowait", put_nowait)
     with ExitStack() as stack:
         chat = env.chat(stack)
         auth(chat, a, tts=False)
-        send(chat, "壊れる送信")
+        accepted = send(chat, "壊れる送信")
         assert completion_queued.wait(WAIT), "the turn never queued its completion"
+        assert queued_completions == [accepted["task_id"]]
         assert "turn.completed" not in [f["type"] for f in chat.drain(0.5)]
         assert broken["done"]
         assert [role for role, _ in env.history(a)] == ["user", "assistant"]
