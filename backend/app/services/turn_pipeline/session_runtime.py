@@ -173,7 +173,7 @@ async def set_runtime(session: "ChatSession", connection_id: str, data: dict) ->
         return replace(old, reasoning_effort=effective_effort)
 
     try:
-        await manager.commit(change, budget=None)
+        await manager.apply(change)
     except CommitFailed:
         return mismatch
     queued_effort(session, worldline, conversation_id, effective_effort)

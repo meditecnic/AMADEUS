@@ -92,7 +92,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const activeTurnIdRef = useRef<string>('');
   const tasksRef = useRef(new Map<string, {
     conversationId: string; worldline: string; bubbleId: string; queued: boolean; started: boolean;
-    content: string; onRejected?: () => void;
+    content: string; onRejected?: () => void; withdrawn?: true;
   }>());
   const watchedTaskRef = useRef('');
   const activeGenerationRef = useRef<number>(-1);
@@ -910,7 +910,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           case 'turn.cancelled': {
             const task = endTask(msg.turn_id);
             const failed = task !== undefined && msg.reason === 'failed';
-            if (failed) {
+            if (failed && !task.withdrawn) {
               if (task.onRejected) task.onRejected();
               else paramsRef.current.onUnsent?.({
                 worldline: task.worldline, conversationId: task.conversationId, content: task.content,
@@ -1354,6 +1354,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const withdrawTurn = useCallback((taskId: string) => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return false;
     wsRef.current.send(JSON.stringify({ type: 'turn.withdraw', task_id: taskId }));
+    const task = tasksRef.current.get(taskId);
+    if (task) task.withdrawn = true;
     return true;
   }, []);
 
