@@ -31,8 +31,18 @@ export function createVoiceInput(now: () => number = Date.now) {
   };
   const usable = () => read().local_model.state === 'ready' || settings.deepseek_asr_fallback.enabled;
 
+  const capability = () => {
+    const model = read().local_model;
+    const entry = (state: 'ready' | 'via' | 'unavailable', reason: string | null, sendsTo: string[] = []) =>
+      ({ state, gate: 'not_applicable' as const, sends_to: sendsTo, reason, opt_in: { required: false, enabled: false } });
+    if (model.state === 'ready') return entry('ready', null);
+    if (settings.deepseek_asr_fallback.enabled) return entry('via', 'local_model_absent', ['deepseek']);
+    return entry('unavailable', model.state === 'downloading' ? 'model_downloading' : 'model_absent');
+  };
+
   return {
     read,
+    capability,
     setFallback(enabled: boolean) {
       settings.deepseek_asr_fallback.enabled = enabled;
       return read();

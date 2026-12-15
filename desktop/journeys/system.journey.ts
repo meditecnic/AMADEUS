@@ -72,6 +72,14 @@ test.describe('system pages', () => {
     await page.getByRole('button', { name: '立即备份' }).click();
     await expect(backups).toHaveCount(6);
     await expect(backups.first()).toContainText('手动');
+    await page.getByRole('button', { name: '清掉自动备份' }).click();
+    const slip = page.getByRole('alertdialog', { name: '清掉自动备份？' });
+    await expect(slip).toContainText('手动备份不受影响。');
+    await slip.getByRole('button', { name: '清掉' }).click();
+    await expect(page.getByText('已清掉 4 份自动备份。')).toBeVisible();
+    await expect(backups).toHaveCount(2);
+    for (const row of await backups.all()) await expect(row).toContainText('手动');
+    await expect(page.getByRole('button', { name: '清掉自动备份' })).toBeDisabled();
     const kind = page.getByRole('radiogroup', { name: '导出内容' });
     await kind.getByRole('radio', { name: '记忆' }).check();
     await expect(kind.getByRole('radio', { name: '记忆' })).toBeChecked();

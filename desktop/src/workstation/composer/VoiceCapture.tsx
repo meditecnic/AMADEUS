@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Tip } from '../Tip';
+import { refreshCapabilities, type CapabilityHint } from '../capabilities';
 import { useReducedMotion } from '../../design-system/useReducedMotion';
 import { joinSpoken, openEar, voiceUsable, type Ear, type Hearing, type Transcriber, type VoiceInputSettings } from './voice';
 import { createVoiceField, type VoiceField } from './voiceField';
@@ -12,6 +13,7 @@ export interface VoiceScope {
   worldline: 'steins_gate' | 'beta';
   onText: (text: string, previewId: string | null) => void;
   beforeListen?: () => void;
+  capability?: CapabilityHint;
 }
 
 export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceScope | null) {
@@ -134,11 +136,13 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
     if (!transcriber) return;
     const next = await transcriber.download();
     if (next) setSetup(next);
+    refreshCapabilities();
   };
   const setFallback = async (enabled: boolean) => {
     if (!transcriber) return;
     const next = await transcriber.setFallback(enabled);
     if (next) setSetup(next);
+    refreshCapabilities();
   };
 
   const downloading = setup?.local_model.state === 'downloading';
@@ -148,7 +152,7 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
     const timer = window.setInterval(() => {
       void transcriber.settings().then((next) => { if (live && next) setSetup(next); });
     }, 700);
-    return () => { live = false; window.clearInterval(timer); };
+    return () => { live = false; window.clearInterval(timer); refreshCapabilities(); };
   }, [downloading, transcriber]);
 
   return {
@@ -157,6 +161,7 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
     closeSetup: () => { setSetup(null); setNotice(null); },
     dismissNotice: () => setNotice(null),
     available: Boolean(transcriber && scope),
+    capability: scope?.capability ?? null,
   };
 }
 
@@ -196,11 +201,13 @@ export function VoiceKey({ voice }: { voice: VoiceCaptureState }) {
   }
   const on = voice.phase === 'listening';
   const busy = voice.phase === 'settling' || voice.phase === 'dropping';
+  const unready = voice.capability !== null && !voice.capability.usable;
+  const idleLabel = unready ? `语音输入：${voice.capability!.text}。按一下去准备` : '说一句';
   return (
-    <Tip label={on ? '说完了' : '说一句'} side="top">
+    <Tip label={on ? '说完了' : idleLabel} side="top">
       <button
         type="button"
-        className={`ws2-bar-key ws2-voice is-live${on ? ' is-on' : ''}${busy ? ' is-busy' : ''}`}
+        className={`ws2-bar-key ws2-voice is-live${on ? ' is-on' : ''}${busy ? ' is-busy' : ''}${unready && !on && !busy ? ' is-unready' : ''}`}
         aria-label="语音输入"
         aria-pressed={on}
         data-bar-item=""

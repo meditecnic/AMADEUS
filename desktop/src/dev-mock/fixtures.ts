@@ -73,10 +73,26 @@ export const voiceInputSettings = () => ({
 const VISION_MODELS = /gemini|gpt-4|gpt-5|claude|vl|vision/i;
 
 /** GET /api/capabilities: the mock's guess from the model name; the backend reads the models.dev snapshot. */
-export function capabilityManifest(providerId: string, modelId: string, search: typeof searchSettings) {
+export const OPT_IN_CAPABILITIES = ['vision', 'ocr', 'web_search', 'web_fetch'] as const;
+
+/** `compatible`: a custom profile, whose ungated abilities stay off until `chosen` turns them on (as the backend). */
+export function capabilityManifest(providerId: string, modelId: string, search: typeof searchSettings,
+  optIn: { compatible: boolean; chosen: (capability: string) => boolean } = { compatible: false, chosen: () => false }) {
+  const manifest = guessedManifest(providerId, modelId, search);
+  for (const name of OPT_IN_CAPABILITIES) {
+    const found = manifest.capabilities[name];
+    if (!optIn.compatible || found.gate !== 'unverified' || (found.state !== 'ready' && found.state !== 'via')) continue;
+    const enabled = optIn.chosen(name);
+    found.opt_in = { required: true, enabled };
+    if (!enabled) { found.state = 'off'; found.reason = 'opt_in_required'; }
+  }
+  return manifest;
+}
+
+function guessedManifest(providerId: string, modelId: string, search: typeof searchSettings) {
   const entry = (state: 'ready' | 'via' | 'off' | 'unavailable', reason: string | null, sendsTo: string[] = [],
     gate: 'verified' | 'unverified' | 'not_applicable' = 'unverified') =>
-    ({ state, gate, sends_to: sendsTo, reason, opt_in: { required: false, enabled: false } });
+    ({ state, gate, sends_to: sendsTo, reason: reason as string | null, opt_in: { required: false, enabled: false } });
   const vision = VISION_MODELS.test(modelId);
   const keyed = search.order.filter((id) => search.providers[id].configured && id !== 'gemini_native');
   const deepseekVia = providerId !== 'deepseek' && search.deepseek_search_fallback.enabled;

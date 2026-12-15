@@ -2221,6 +2221,19 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     await startSpeaking();
   });
 
+  it('switching the DeepSeek fallback asks for the capability manifest again', async () => {
+    voiceInputHandler = (method, _url, body) => json(voiceSettings({ state: 'absent' }, { enabled: method === 'PATCH' && Boolean(body?.deepseek_asr_fallback) }));
+    await mountReady();
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    const setup = screen.getByRole('dialog', { name: '语音识别设置' });
+    await act(async () => { fireEvent.click(within(setup).getByRole('checkbox', { name: /改用 DeepSeek 转写/ })); });
+    await flush(20);
+    const patched = fetchLog.findIndex((call) => call.method === 'PATCH' && call.url === '/api/voice/input');
+    expect(patched).toBeGreaterThanOrEqual(0);
+    expect(fetchLog.slice(patched + 1).some((call) => call.url.startsWith('/api/capabilities?'))).toBe(true);
+  });
+
   it('an utterance the backend cannot recognise brings the setup up with its reason', async () => {
     await mountReady();
     const voice = await startSpeaking();

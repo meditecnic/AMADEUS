@@ -44,7 +44,7 @@ const FOLD_THINKING_PX = 330;
 /** Today's bar (no ＋) holds the model capsule and the voice slot: it folds only when really narrow. */
 const FOLD_THINKING_PLAIN_PX = 300;
 
-export function Composer({ worldline, onSubmit, field, sendKey, model, preview, voiceScope }: {
+export function Composer({ worldline, onSubmit, field, sendKey, model, preview, voiceScope, abilities }: {
   worldline: 'steins_gate' | 'beta';
   voiceScope?: VoiceScope | null;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
@@ -52,6 +52,8 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
   sendKey: ReactNode;
   model: (compact: boolean) => ReactNode;
   preview: ComposerPreview | null;
+  /** What the model in use can do (CapabilityHints.tsx), just left of the model. */
+  abilities?: ReactNode;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
@@ -137,6 +139,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
       <div ref={barRef} className="ws2-bar" role="toolbar" aria-label="输入工具" aria-orientation="horizontal">
         {preview && <AttachMenu preview={preview} />}
         <span className="ws2-bar-leader" aria-hidden="true" />
+        {abilities}
         <div className="ws2-bar-model">{model(compact)}</div>
         <VoiceKey voice={voice} />
       </div>

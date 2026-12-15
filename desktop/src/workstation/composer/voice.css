@@ -96,3 +96,4 @@
   border: 1px solid currentColor; cursor: pointer;
 }
 .ws2 .ws2-voice-setup .ws2-voice-setup-close { justify-self: end; }
+.ws2 .ws2-voice.is-unready { opacity: .5; }

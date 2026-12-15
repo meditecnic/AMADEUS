@@ -361,6 +361,11 @@ function exerciseScenario(
       body: { display_name: 'Mock Moonshot Updated' },
       validateRequest: true,
     });
+    const optedIn = callRest('PATCH', '/api/capabilities/opt-in', '/api/capabilities/opt-in', {
+      body: { provider_id: pid, model: 'kimi-k3.1-pro', capability: 'ocr', enabled: true },
+      validateRequest: true,
+    });
+    expect((optedIn.body as { capabilities: { ocr: { opt_in: unknown } } }).capabilities.ocr.opt_in).toEqual({ required: true, enabled: true });
     callRest('DELETE', '/api/providers/custom-profiles/{provider_id}', `/api/providers/custom-profiles/${pid}`);
   }
   callRest('GET', '/api/search/settings', '/api/search/settings');
@@ -1045,6 +1050,33 @@ describe('dev-mock 30-scenario contract validation against contracts/protocol.v1
 
     const removed = call('DELETE', '/api/search/credential?provider=firecrawl');
     expect(removed.body).toMatchObject({ configured: false, order: ['firecrawl', 'tavily', 'tinyfish', 'exa', 'gemini_native'] });
+    mock.dispose();
+  });
+
+  it('keeps a compatible endpoint\'s ungated ability off until it is turned on, per address, and refuses a built-in', () => {
+    const mock = createMockRuntime();
+    const call = (method: string, pathAndQuery: string, body: Frame = {}) => {
+      const [pathOnly] = pathAndQuery.split('?');
+      if (Object.keys(body).length) validateHttpRequest(CONTRACT, method, pathOnly, body);
+      const wire = wireSerialize(mock.rest(new URL(pathAndQuery, BASE_URL), method, body));
+      validateHttpResponse(CONTRACT, method, pathOnly, wire.status, wire.body, { contentType: wire.contentType, headers: wire.headers });
+      return wire;
+    };
+    type Ocr = { capabilities: { ocr: { state: string; reason: string | null; opt_in: { required: boolean; enabled: boolean } } } };
+    const pid = (call('POST', '/api/providers/custom-profiles', {
+      display_name: 'Aggregator', base_url: 'https://openrouter.ai/api/v1', default_model: 'qwen/qwen4-max',
+    }).body as { provider_id: string }).provider_id;
+    const ocr = () => (call('GET', `/api/capabilities?provider_id=${encodeURIComponent(pid)}&model=qwen%2Fqwen4-max`).body as Ocr).capabilities.ocr;
+    const turn = (enabled: boolean, providerId = pid) => call('PATCH', '/api/capabilities/opt-in',
+      { provider_id: providerId, model: 'qwen/qwen4-max', capability: 'ocr', enabled });
+
+    expect(ocr()).toMatchObject({ state: 'off', reason: 'opt_in_required', opt_in: { required: true, enabled: false } });
+    expect((turn(true).body as Ocr).capabilities.ocr).toMatchObject({ state: 'via', opt_in: { required: true, enabled: true } });
+    expect(ocr().opt_in.enabled).toBe(true);
+    expect(mock.rest(new URL(`/api/providers/custom-profiles/${pid}`, BASE_URL), 'PATCH', { base_url: 'https://opencode.ai/zen/go/v1' }).status).toBe(200);
+    expect(ocr()).toMatchObject({ state: 'off', opt_in: { required: true, enabled: false } });
+    expect(turn(true, 'deepseek').body).toEqual({ detail: { code: 'opt_in_not_required' } });
+    expect(turn(true, 'custom:missing').status).toBe(404);
     mock.dispose();
   });
 

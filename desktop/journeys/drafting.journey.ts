@@ -186,6 +186,24 @@ test.describe('drafting', () => {
     await expect(firecrawl).toHaveAttribute('aria-valuenow', String(left - 1));
   });
 
+  test('the composer says what the model in use can do, and the hints follow a model switch', async ({ page, app }) => {
+    await app.enter('drafting');
+    const abilities = page.getByRole('region', { name: /^当前模型能做什么/ }).getByRole('list', { name: '能力' });
+    const ability = (name: string) => abilities.getByRole('listitem').filter({ hasText: new RegExp(`^${name}`) });
+    await page.getByRole('button', { name: '能力', exact: true }).click();
+    await expect(page.getByRole('region', { name: /^当前模型能做什么/ })).toContainText('Mock Chat');
+    await expect(ability('看图')).toContainText('这个模型只读文字');
+    await expect(ability('联网搜索')).toContainText('能用 · 发往 Tavily');
+    await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: /^返回对话/ }).click();
+
+    await page.getByRole('button', { name: '模型', exact: true }).click();
+    await page.getByRole('listbox', { name: '模型' }).getByRole('option', { name: 'Mock Vision' }).click();
+    await expect(page.getByRole('button', { name: '模型', exact: true })).toContainText('Mock Vision');
+    await page.getByRole('button', { name: '能力', exact: true }).click();
+    await expect(page.getByRole('region', { name: /^当前模型能做什么/ })).toContainText('Mock Vision');
+    await expect(ability('看图')).toContainText('未验证');
+  });
+
   test('an image the model cannot see holds the line, with the switch to a model that can, one step away', async ({ page, app }) => {
     await app.enter('drafting');
     await app.session('图纸样张').click();
