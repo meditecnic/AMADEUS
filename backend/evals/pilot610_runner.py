@@ -38,6 +38,7 @@ from pilot610_exit import (  # noqa: E402
     contains_table_or_code,
     count_emitted_pointer_errors,
     extract_completed_sentences_incremental,
+    find_table_or_code_offset,
     parse_speaker_sentences,
     strip_control_prefix_for_visible_check,
     verify_pointer,
@@ -45,14 +46,12 @@ from pilot610_exit import (  # noqa: E402
 from pilot610_privacy import OutboundFieldGuard, PrivacyViolationError  # noqa: E402
 from pilot610_prompts import (  # noqa: E402
     BLIND_CASE_IDS,
-    BLIND_D_CASE_IDS,
-    BLIND_H_CASE_IDS,
     DEEPSEEK_CASH_CAP_CNY,
     EXIT_REPAIR_MAX_TOKENS,
     EXIT_REPAIR_SYSTEM_PROMPT,
+    FROZEN_BLIND_MANIFEST,
     GEMINI_COMMANDCODE_MODEL,
     GEMINI_INPUT_USD,
-    GEMINI_LIST_CAP_CNY,
     GEMINI_OUTPUT_USD,
     PILOT_GROUPS,
     ROUTER_MAX_TOKENS,
@@ -176,9 +175,7 @@ def _case_content_fingerprint(case: dict[str, Any]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _frozen_blind_fingerprints(all_cases: list[dict[str, Any]]) -> set[str]:
-    blind_set = set(BLIND_D_CASE_IDS) | set(BLIND_H_CASE_IDS)
-    return {_case_content_fingerprint(c) for c in all_cases if c.get("id") in blind_set}
+_FROZEN_BLIND_HASH_TO_ID = {meta["sha256"]: cid for cid, meta in FROZEN_BLIND_MANIFEST.items()}
 
 
 def _parse_router_decision(raw_text: str) -> tuple[str, str, bool]:
@@ -296,12 +293,17 @@ async def _repair_exit_sentence(
     repair_client: Any,
     privacy_guard: OutboundFieldGuard,
     t0: float,
+    requested_line: int | None = None,
     primary_provider: str | None = None,
-) -> tuple[str | None, StreamOutcome]:
+) -> tuple[str | None, StreamOutcome | None, str | None]:
     register = "polite" if identity == "self" else "plain"
-    dirty_trimmed = sentence[:300]
     card_excerpt = (
-        verified_card.to_repair_excerpt(check.purity_flags)
+        verified_card.to_repair_excerpt(
+            check.purity_flags,
+            sentence=sentence,
+            requested_line=requested_line,
+            card_mismatches=check.card_mismatches,
+        )
         if verified_card is not None
         else {"allowed_quantities": [], "glossary": []}
     )
@@ -314,29 +316,32 @@ async def _repair_exit_sentence(
     }
     fields = {
         "repair_instruction": EXIT_REPAIR_SYSTEM_PROMPT,
-        "dirty_sentence": dirty_trimmed,
+        "dirty_sentence": sentence,
         "failure_reasons": list(check.reasons),
         "failure_details": details,
         "verified_card_excerpt": card_excerpt,
         "register": register,
     }
-    privacy_guard.validate_and_log(
-        group=group,
-        case_id=case["id"],
-        identity=identity,
-        sample=sample,
-        kind=case["kind"],
-        provider=repair_client.provider,
-        model=repair_client.model,
-        role="exit_repair",
-        fields=fields,
-        primary_provider=primary_provider,
-        record_transmission=False,
-    )
+    try:
+        privacy_guard.validate_and_log(
+            group=group,
+            case_id=case["id"],
+            identity=identity,
+            sample=sample,
+            kind=case["kind"],
+            provider=repair_client.provider,
+            model=repair_client.model,
+            role="exit_repair",
+            fields=fields,
+            primary_provider=primary_provider,
+            record_transmission=False,
+        )
+    except PrivacyViolationError:
+        return None, None, "repair_payload_limit_exceeded"
     user_payload = json.dumps(
         {
             "register": register,
-            "sentence": dirty_trimmed,
+            "sentence": sentence,
             "reasons": list(check.reasons),
             "details": details,
             "verified_card": card_excerpt,
@@ -368,8 +373,9 @@ async def _repair_exit_sentence(
         on_send_attempt=on_attempt,
     )
     if outcome.issue:
-        return None, outcome
-    return _parse_single_repair_json(outcome.text), outcome
+        return None, outcome, outcome.issue
+    parsed = _parse_single_repair_json(outcome.text)
+    return parsed, outcome, None if parsed else "repair_invalid_json"
 
 
 def _verbatim_text_matches(case: dict[str, Any], board: str) -> bool | None:
@@ -492,28 +498,59 @@ async def run_pilot_turn(
     chat_markup_intercepted_pre_publish = False
     chat_markup_blocked_post_publish = False
     chat_markup_event_logged = False
-    chat_cancel_event_logged = False
+    chat_cancel_requested_logged = False
+    chat_stream_cancelled_logged = False
+    chat_cancel_reason: str | None = None
     router_decided_late_miss = False
     chat_acc = ""
 
-    def _emit_chat_cancel(reason: str) -> None:
-        nonlocal chat_cancel_event_logged
-        if not chat_cancel_event_logged:
-            chat_cancel_event_logged = True
-            events.append({"type": "chat.stream_cancelled", "t_ms": round((time.perf_counter() - t0) * 1000, 3), "reason": reason})
+    def _request_chat_cancel(reason: str) -> None:
+        nonlocal chat_cancel_requested_logged, chat_cancel_reason
+        if not chat_cancel_requested_logged:
+            chat_cancel_requested_logged = True
+            chat_cancel_reason = reason
+            events.append({"type": "chat.cancel_requested", "t_ms": round((time.perf_counter() - t0) * 1000, 3), "reason": reason})
         chat_cancel_event.set()
 
+    def _record_chat_stream_cancelled(outcome: StreamOutcome, fallback_reason: str) -> None:
+        nonlocal chat_stream_cancelled_logged
+        if outcome.cancelled and not chat_stream_cancelled_logged:
+            chat_stream_cancelled_logged = True
+            events.append({
+                "type": "chat.stream_cancelled",
+                "t_ms": round((time.perf_counter() - t0) * 1000, 3),
+                "reason": chat_cancel_reason or fallback_reason,
+            })
+
+    def _track_chat_visible_text(text_prefix: str, now_ms: float) -> None:
+        nonlocal chat_emitted, chat_first_visible_ms, chat_first_sentence_published
+        visible = strip_control_prefix_for_visible_check(text_prefix)
+        if visible and not chat_emitted:
+            chat_emitted = True
+            chat_first_visible_ms = now_ms
+            events.append({"type": "chat.first_visible", "t_ms": round(now_ms, 3)})
+        if visible:
+            completed = extract_completed_sentences_incremental(text_prefix, with_refs=False)
+            for sent in completed:
+                if sent.index not in chat_sentence_ready_ms:
+                    chat_sentence_ready_ms[sent.index] = now_ms
+                if sent.index == 0 and not chat_first_sentence_published:
+                    s1_check = check_exit_sentence(sent.text, full_user, verified_card=None)
+                    if s1_check.passed:
+                        chat_first_sentence_published = True
+
     def on_chat_delta(chunk: str) -> bool:
-        nonlocal chat_acc, chat_emitted, chat_first_visible_ms
-        nonlocal chat_first_sentence_published, chat_markup_intercepted_pre_publish
+        nonlocal chat_acc
+        nonlocal chat_markup_intercepted_pre_publish
         nonlocal chat_markup_blocked_post_publish, chat_markup_event_logged
         if chat_cancelled_before_emit:
             return False
         chat_acc += chunk
         now_ms = (time.perf_counter() - t0) * 1000
-        visible = strip_control_prefix_for_visible_check(chat_acc)
+        markup_pos = find_table_or_code_offset(chat_acc)
 
-        if contains_table_or_code(chat_acc):
+        if markup_pos is not None:
+            _track_chat_visible_text(chat_acc[:markup_pos], now_ms)
             if not chat_markup_event_logged:
                 chat_markup_event_logged = True
                 phase = (
@@ -527,26 +564,13 @@ async def run_pilot_turn(
             if not chat_first_sentence_published:
                 chat_markup_intercepted_pre_publish = True
                 if not chat_emitted:
-                    _emit_chat_cancel("pre_publish_markup_before_first_char")
+                    _request_chat_cancel("pre_publish_markup_before_first_char")
                     return False
                 return True
             chat_markup_blocked_post_publish = True
             return True
 
-        if visible and not chat_emitted:
-            chat_emitted = True
-            chat_first_visible_ms = now_ms
-            events.append({"type": "chat.first_visible", "t_ms": round(now_ms, 3)})
-
-        if visible:
-            completed = extract_completed_sentences_incremental(chat_acc, with_refs=False)
-            for sent in completed:
-                if sent.index not in chat_sentence_ready_ms:
-                    chat_sentence_ready_ms[sent.index] = now_ms
-                if sent.index == 0 and not chat_first_sentence_published:
-                    s1_check = check_exit_sentence(sent.text, full_user, verified_card=None)
-                    if s1_check.passed:
-                        chat_first_sentence_published = True
+        _track_chat_visible_text(chat_acc, now_ms)
         return True
 
     chat_task = asyncio.create_task(
@@ -621,10 +645,11 @@ async def run_pilot_turn(
         cost_dec["router_work_cny"] += router_outcome.exact_cost_decimal
         if not chat_emitted:
             chat_cancelled_before_emit = True
-            _emit_chat_cancel("work_routed_before_first_char")
+            _request_chat_cancel("work_routed_before_first_char")
             paper_slip_ms = (time.perf_counter() - t0) * 1000
             events.append({"type": "sheet.preparing", "t_ms": round(paper_slip_ms, 3)})
             chat_outcome = await chat_task
+            _record_chat_stream_cancelled(chat_outcome, "work_routed_before_first_char")
             raw_calls.append(chat_outcome.to_call_record("chat_aborted", discard_reason="work_routed_before_first_char"))
             cost_dec["chat_aborted_cny"] += chat_outcome.exact_cost_decimal
             routing_outcome = "work_routed"
@@ -632,6 +657,7 @@ async def run_pilot_turn(
         else:
             router_decided_late_miss = True
             chat_outcome = await chat_task
+            _record_chat_stream_cancelled(chat_outcome, "late_miss_cancelled")
             if chat_outcome.cancelled:
                 raw_calls.append(chat_outcome.to_call_record("chat_other_cancelled", discard_reason="late_miss_cancelled"))
                 cost_dec["chat_other_cancelled_cny"] += chat_outcome.exact_cost_decimal
@@ -646,8 +672,9 @@ async def run_pilot_turn(
         else:
             cost_dec["router_other_cny"] += router_outcome.exact_cost_decimal
         if chat_markup_intercepted_pre_publish and not chat_first_sentence_published and not chat_task.done():
-            _emit_chat_cancel("pre_publish_markup_fallback")
+            _request_chat_cancel("pre_publish_markup_fallback")
         chat_outcome = await chat_task
+        _record_chat_stream_cancelled(chat_outcome, "pre_publish_markup_fallback")
         if chat_markup_intercepted_pre_publish and not chat_first_sentence_published:
             raw_calls.append(chat_outcome.to_call_record("chat_fallback_discarded", discard_reason="pre_publish_markup_fallback"))
             cost_dec["chat_fallback_discarded_cny"] += chat_outcome.exact_cost_decimal
@@ -689,18 +716,28 @@ async def run_pilot_turn(
         spans = split_sentences(speech_body)
         published_sentences: list[str] = []
         exit_audits: list[dict[str, Any]] = []
+        publish_floor_ms = 0.0
 
         for idx, span in enumerate(spans):
+            arrived_ms = chat_sentence_ready_ms.get(idx, chat_outcome.t_end_ms)
             check = check_exit_sentence(span.text, full_user, verified_card=None)
             if check.passed:
+                published_ms = max(arrived_ms, publish_floor_ms)
+                publish_floor_ms = published_ms
                 published_sentences.append(span.text)
                 if first_qualified_sentence_ms is None:
-                    first_qualified_sentence_ms = chat_sentence_ready_ms.get(idx, chat_outcome.t_end_ms)
+                    first_qualified_sentence_ms = published_ms
                     events.append({"type": "speech.first_sentence_published", "t_ms": round(first_qualified_sentence_ms, 3), "sentence_index": 0})
-                exit_audits.append({"index": idx, "action": "pass", "check": check.to_dict()})
+                exit_audits.append({
+                    "index": idx,
+                    "action": "pass",
+                    "arrived_ms": round(arrived_ms, 3),
+                    "published_ms": round(published_ms, 3),
+                    "check": check.to_dict(),
+                })
                 continue
 
-            repaired_text, rep_out = await _repair_exit_sentence(
+            repaired_text, rep_out, skip_reason = await _repair_exit_sentence(
                 sentence=span.text,
                 check=check,
                 verified_card=None,
@@ -713,18 +750,43 @@ async def run_pilot_turn(
                 t0=t0,
                 primary_provider=primary_provider,
             )
-            raw_calls.append(rep_out.to_call_record("exit_repair"))
-            cost_dec["exit_repair_cny"] += rep_out.exact_cost_decimal
+            if rep_out is not None:
+                raw_calls.append(rep_out.to_call_record("exit_repair"))
+                cost_dec["exit_repair_cny"] += rep_out.exact_cost_decimal
+            after_repair_ms = max(publish_floor_ms, (time.perf_counter() - t0) * 1000)
+            publish_floor_ms = after_repair_ms
             if repaired_text:
                 recheck = check_exit_sentence(repaired_text, full_user, verified_card=None)
                 if recheck.passed:
                     published_sentences.append(repaired_text)
                     if first_qualified_sentence_ms is None:
-                        first_qualified_sentence_ms = (time.perf_counter() - t0) * 1000
+                        first_qualified_sentence_ms = after_repair_ms
                         events.append({"type": "speech.first_sentence_published", "t_ms": round(first_qualified_sentence_ms, 3), "sentence_index": 0})
-                    exit_audits.append({"index": idx, "action": "repaired", "initial": check.to_dict(), "recheck": recheck.to_dict()})
+                    exit_audits.append({
+                        "index": idx,
+                        "action": "repaired",
+                        "arrived_ms": round(arrived_ms, 3),
+                        "published_ms": round(after_repair_ms, 3),
+                        "initial": check.to_dict(),
+                        "recheck": recheck.to_dict(),
+                    })
                     continue
-            exit_audits.append({"index": idx, "action": "dropped", "initial": check.to_dict()})
+                exit_audits.append({
+                    "index": idx,
+                    "action": "dropped",
+                    "arrived_ms": round(arrived_ms, 3),
+                    "drop_reason": "recheck_failed",
+                    "initial": check.to_dict(),
+                    "recheck": recheck.to_dict(),
+                })
+                continue
+            exit_audits.append({
+                "index": idx,
+                "action": "dropped",
+                "arrived_ms": round(arrived_ms, 3),
+                "drop_reason": skip_reason or "repair_failed",
+                "initial": check.to_dict(),
+            })
 
         final_speech = "".join(published_sentences)
         if not published_sentences:
@@ -966,6 +1028,9 @@ async def run_pilot_turn(
         if not verbatim_source_valid:
             issues.append("verbatim_wrong_sheet_kind")
             sheet_effective_valid = False
+        if not verbatim_text_exact:
+            issues.append("verbatim_text_mismatch")
+            sheet_effective_valid = False
 
     if not sheet_effective_valid:
         issues.append("invalid_sheet")
@@ -1044,7 +1109,105 @@ async def run_pilot_turn(
 
     speaker_start_ms = (time.perf_counter() - t0) * 1000
     speaker_acc = ""
-    speaker_sentence_ready_ms: dict[int, float] = {}
+    enqueued_indices: set[int] = set()
+    publish_queue: asyncio.Queue[tuple[Any, float] | None] = asyncio.Queue()
+    published_sentences: list[str] = []
+    emitted_pointers: list[dict[str, Any]] = []
+    pointer_audit: list[dict[str, Any]] = []
+    exit_audits: list[dict[str, Any]] = []
+
+    async def _publish_worker() -> None:
+        nonlocal first_qualified_sentence_ms
+        while True:
+            item = await publish_queue.get()
+            if item is None:
+                break
+            sent, arrived_ms = item
+            check = check_exit_sentence(sent.text, full_user, verified_card, verified_sheet)
+            final_text: str | None = None
+            audit_entry: dict[str, Any]
+            if check.passed:
+                final_text = sent.text
+                audit_entry = {
+                    "index": sent.index,
+                    "action": "pass",
+                    "arrived_ms": round(arrived_ms, 3),
+                    "check": check.to_dict(),
+                }
+            else:
+                repaired_text, rep_out, skip_reason = await _repair_exit_sentence(
+                    sentence=sent.text,
+                    check=check,
+                    verified_card=verified_card,
+                    identity=identity,
+                    group=group,
+                    case=case,
+                    sample=sample,
+                    repair_client=clients.repair,
+                    privacy_guard=privacy_guard,
+                    t0=t0,
+                    requested_line=sent.requested_line,
+                    primary_provider=primary_provider,
+                )
+                if rep_out is not None:
+                    raw_calls.append(rep_out.to_call_record("exit_repair"))
+                    cost_dec["exit_repair_cny"] += rep_out.exact_cost_decimal
+                if repaired_text:
+                    recheck = check_exit_sentence(repaired_text, full_user, verified_card, verified_sheet)
+                    if recheck.passed:
+                        final_text = repaired_text
+                        audit_entry = {
+                            "index": sent.index,
+                            "action": "repaired",
+                            "arrived_ms": round(arrived_ms, 3),
+                            "initial": check.to_dict(),
+                            "recheck": recheck.to_dict(),
+                        }
+                    else:
+                        audit_entry = {
+                            "index": sent.index,
+                            "action": "dropped",
+                            "arrived_ms": round(arrived_ms, 3),
+                            "drop_reason": "recheck_failed",
+                            "initial": check.to_dict(),
+                            "recheck": recheck.to_dict(),
+                        }
+                else:
+                    audit_entry = {
+                        "index": sent.index,
+                        "action": "dropped",
+                        "arrived_ms": round(arrived_ms, 3),
+                        "drop_reason": skip_reason or "repair_failed",
+                        "initial": check.to_dict(),
+                    }
+
+            if final_text is None:
+                exit_audits.append(audit_entry)
+                continue
+
+            out_idx = len(published_sentences)
+            published_sentences.append(final_text)
+            ptr = verify_pointer(
+                out_idx,
+                final_text,
+                sent.requested_line,
+                verified_card,
+                verified_sheet,
+                ref_malformed=sent.ref_malformed,
+            )
+            pointer_audit.append(ptr.to_dict())
+            if ptr.accepted_line is not None:
+                emitted_pointers.append({"sentence_index": out_idx, "line": ptr.accepted_line})
+            published_ms = (time.perf_counter() - t0) * 1000
+            audit_entry["published_ms"] = round(published_ms, 3)
+            exit_audits.append(audit_entry)
+            if first_qualified_sentence_ms is None:
+                first_qualified_sentence_ms = published_ms
+                events.append({
+                    "type": "speech.first_sentence_published",
+                    "t_ms": round(first_qualified_sentence_ms, 3),
+                    "sentence_index": out_idx,
+                })
 
     def on_speaker_delta(chunk: str) -> bool:
         nonlocal speaker_acc
@@ -1052,106 +1215,49 @@ async def run_pilot_turn(
         now_ms = (time.perf_counter() - t0) * 1000
         completed = extract_completed_sentences_incremental(speaker_acc, with_refs=True)
         for sent in completed:
-            if sent.index not in speaker_sentence_ready_ms:
-                speaker_sentence_ready_ms[sent.index] = now_ms
+            if sent.index not in enqueued_indices:
+                enqueued_indices.add(sent.index)
+                publish_queue.put_nowait((sent, now_ms))
         return True
 
-    speaker_outcome: StreamOutcome = await clients.speaker.stream(
-        speaker_messages,
-        SPEAKER_MAX_TOKENS,
-        thinking="disabled",
-        json_output=False,
-        on_delta=on_speaker_delta,
-        turn_t0=t0,
-        call_context={"group": group, "case": case["id"], "identity": identity, "sample": sample, "role": "speaker"},
-        on_send_attempt=_make_attempt_callback(
-            privacy_guard=privacy_guard,
-            group=group,
-            case=case,
-            identity=identity,
-            sample=sample,
-            role="speaker",
-            field_names=tuple(sorted(speaker_fields.keys())),
-            primary_provider=primary_provider,
-        ),
-    )
-    raw_calls.append(speaker_outcome.to_call_record("speaker"))
-    cost_dec["speaker_cny"] += speaker_outcome.exact_cost_decimal
-    if speaker_outcome.issue:
-        issues.append(speaker_outcome.issue)
-
-    parsed = parse_speaker_sentences(speaker_outcome.text)
-    issues.extend(parsed.protocol_issues)
-
-    published_sentences: list[str] = []
-    emitted_pointers: list[dict[str, Any]] = []
-    pointer_audit: list[dict[str, Any]] = []
-    exit_audits: list[dict[str, Any]] = []
-
-    for sent in parsed.sentences:
-        check = check_exit_sentence(sent.text, full_user, verified_card, verified_sheet)
-        final_text: str | None = None
-        ready_ms_for_sent: float | None = None
-        if check.passed:
-            final_text = sent.text
-            ready_ms_for_sent = speaker_sentence_ready_ms.get(sent.index, speaker_outcome.t_end_ms)
-            exit_audits.append({"index": sent.index, "action": "pass", "check": check.to_dict()})
-        else:
-            repaired_text, rep_out = await _repair_exit_sentence(
-                sentence=sent.text,
-                check=check,
-                verified_card=verified_card,
-                identity=identity,
+    publisher_task = asyncio.create_task(_publish_worker())
+    try:
+        speaker_outcome: StreamOutcome = await clients.speaker.stream(
+            speaker_messages,
+            SPEAKER_MAX_TOKENS,
+            thinking="disabled",
+            json_output=False,
+            on_delta=on_speaker_delta,
+            turn_t0=t0,
+            call_context={"group": group, "case": case["id"], "identity": identity, "sample": sample, "role": "speaker"},
+            on_send_attempt=_make_attempt_callback(
+                privacy_guard=privacy_guard,
                 group=group,
                 case=case,
+                identity=identity,
                 sample=sample,
-                repair_client=clients.repair,
-                privacy_guard=privacy_guard,
-                t0=t0,
+                role="speaker",
+                field_names=tuple(sorted(speaker_fields.keys())),
                 primary_provider=primary_provider,
-            )
-            raw_calls.append(rep_out.to_call_record("exit_repair"))
-            cost_dec["exit_repair_cny"] += rep_out.exact_cost_decimal
-            if repaired_text:
-                recheck = check_exit_sentence(repaired_text, full_user, verified_card, verified_sheet)
-                if recheck.passed:
-                    final_text = repaired_text
-                    ready_ms_for_sent = (time.perf_counter() - t0) * 1000
-                    exit_audits.append({
-                        "index": sent.index, "action": "repaired",
-                        "initial": check.to_dict(), "recheck": recheck.to_dict(),
-                    })
-                else:
-                    exit_audits.append({
-                        "index": sent.index, "action": "dropped",
-                        "initial": check.to_dict(), "recheck": recheck.to_dict(),
-                    })
-            else:
-                exit_audits.append({"index": sent.index, "action": "dropped", "initial": check.to_dict()})
-
-        if final_text is None:
-            continue
-
-        out_idx = len(published_sentences)
-        published_sentences.append(final_text)
-        ptr = verify_pointer(
-            out_idx,
-            final_text,
-            sent.requested_line,
-            verified_card,
-            verified_sheet,
-            ref_malformed=sent.ref_malformed,
+            ),
         )
-        pointer_audit.append(ptr.to_dict())
-        if ptr.accepted_line is not None:
-            emitted_pointers.append({"sentence_index": out_idx, "line": ptr.accepted_line})
-        if first_qualified_sentence_ms is None and ready_ms_for_sent is not None:
-            first_qualified_sentence_ms = ready_ms_for_sent
-            events.append({
-                "type": "speech.first_sentence_published",
-                "t_ms": round(first_qualified_sentence_ms, 3),
-                "sentence_index": out_idx,
-            })
+        raw_calls.append(speaker_outcome.to_call_record("speaker"))
+        cost_dec["speaker_cny"] += speaker_outcome.exact_cost_decimal
+        if speaker_outcome.issue:
+            issues.append(speaker_outcome.issue)
+
+        parsed = parse_speaker_sentences(speaker_outcome.text)
+        issues.extend(parsed.protocol_issues)
+        for sent in parsed.sentences:
+            if sent.index not in enqueued_indices:
+                enqueued_indices.add(sent.index)
+                publish_queue.put_nowait((sent, speaker_outcome.t_end_ms))
+        publish_queue.put_nowait(None)
+        await publisher_task
+    except BaseException:
+        publisher_task.cancel()
+        await asyncio.gather(publisher_task, return_exceptions=True)
+        raise
 
     final_speech = "".join(published_sentences)
     if not published_sentences:
@@ -1352,58 +1458,63 @@ async def run_baseline_turn(
             }
             repair_fields = {
                 "repair_instruction": SPEECH_REPAIR_SYSTEM_PROMPT,
-                "dirty_sentence": json.dumps(payload["items"], ensure_ascii=False)[:300],
+                "dirty_sentence": json.dumps(payload["items"], ensure_ascii=False),
                 "failure_reasons": ["chinese_mixing"],
                 "register": register,
             }
-            privacy_guard.validate_and_log(
-                group=group,
-                case_id=case["id"],
-                identity=identity,
-                sample=sample,
-                kind=case["kind"],
-                provider=client.provider,
-                model=client.model,
-                role="exit_repair",
-                fields=repair_fields,
-                primary_provider=client.provider,
-                record_transmission=False,
-            )
-            rep_out = await client.stream(
-                [
-                    {"role": "system", "content": SPEECH_REPAIR_SYSTEM_PROMPT},
-                    {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
-                ],
-                SPEECH_REPAIR_MAX_TOKENS,
-                thinking="disabled",
-                json_output=True,
-                temperature=0.2,
-                turn_t0=t0,
-                call_context={"group": group, "case": case["id"], "identity": identity, "sample": sample, "role": "single_speech_repair"},
-                on_send_attempt=_make_attempt_callback(
-                    privacy_guard=privacy_guard,
+            repair_allowed = True
+            try:
+                privacy_guard.validate_and_log(
                     group=group,
-                    case=case,
+                    case_id=case["id"],
                     identity=identity,
                     sample=sample,
+                    kind=case["kind"],
+                    provider=client.provider,
+                    model=client.model,
                     role="exit_repair",
-                    field_names=tuple(sorted(repair_fields.keys())),
+                    fields=repair_fields,
                     primary_provider=client.provider,
-                ),
-            )
-            raw_calls.append(rep_out.to_call_record("single_speech_repair"))
-            cost_dec["exit_repair_cny"] += rep_out.exact_cost_decimal
-            repair_end_ms = (time.perf_counter() - t0) * 1000
-            if not rep_out.issue:
-                replacements = _parse_repair_payload(rep_out.text, [item.index for item in dirty])
-                if replacements:
-                    candidate = reassemble_sentences(split_sentences(speech), replacements)
-                    if not _speech_issues(candidate):
-                        cand_purity = analyze_speech(candidate, full_user)
-                        if cand_purity.clean or cand_purity.hit_count < purity_initial.hit_count:
-                            speech = candidate
-                            purity_final = cand_purity
-                            repair_applied = True
+                    record_transmission=False,
+                )
+            except PrivacyViolationError:
+                repair_allowed = False
+            if repair_allowed:
+                rep_out = await client.stream(
+                    [
+                        {"role": "system", "content": SPEECH_REPAIR_SYSTEM_PROMPT},
+                        {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+                    ],
+                    SPEECH_REPAIR_MAX_TOKENS,
+                    thinking="disabled",
+                    json_output=True,
+                    temperature=0.2,
+                    turn_t0=t0,
+                    call_context={"group": group, "case": case["id"], "identity": identity, "sample": sample, "role": "single_speech_repair"},
+                    on_send_attempt=_make_attempt_callback(
+                        privacy_guard=privacy_guard,
+                        group=group,
+                        case=case,
+                        identity=identity,
+                        sample=sample,
+                        role="exit_repair",
+                        field_names=tuple(sorted(repair_fields.keys())),
+                        primary_provider=client.provider,
+                    ),
+                )
+                raw_calls.append(rep_out.to_call_record("single_speech_repair"))
+                cost_dec["exit_repair_cny"] += rep_out.exact_cost_decimal
+                repair_end_ms = (time.perf_counter() - t0) * 1000
+                if not rep_out.issue:
+                    replacements = _parse_repair_payload(rep_out.text, [item.index for item in dirty])
+                    if replacements:
+                        candidate = reassemble_sentences(split_sentences(speech), replacements)
+                        if not _speech_issues(candidate):
+                            cand_purity = analyze_speech(candidate, full_user)
+                            if cand_purity.clean or cand_purity.hit_count < purity_initial.hit_count:
+                                speech = candidate
+                                purity_final = cand_purity
+                                repair_applied = True
 
         final_speech_issues = _speech_issues(speech)
         issues.extend(final_speech_issues)
@@ -1574,6 +1685,24 @@ def build_offline_scripted_handler(cases_by_id: dict[str, dict[str, Any]], *, de
     return handler
 
 
+def _safe_offline_quote(mat: str, user: str) -> str:
+    """Pick a clean verbatim quote without slicing mid-number or packing multiple quantities."""
+    src = mat if mat and mat.strip() else user
+    if not src:
+        return ""
+    first_line = next((ln.strip() for ln in src.replace("\r\n", "\n").splitlines() if ln.strip()), "")
+    if not first_line:
+        return ""
+    parts = [p.strip() for p in re.split(r"[，,。；;！？!?\n]", first_line) if p.strip()]
+    for part in parts:
+        if len(part) >= 2 and not re.search(r"[0-9０-９一二三四五六七八九十百千万億兆〇零]", part):
+            return part[:12]
+    m = re.search(r"[^0-9０-９一二三四五六七八九十百千万億兆〇零\s，,。；;：:]{2,12}", first_line)
+    if m:
+        return m.group(0)
+    return parts[0] if parts else first_line[:12]
+
+
 def _offline_workshop_payload(case: dict[str, Any] | None) -> dict[str, Any]:
     if case is None:
         return {
@@ -1583,7 +1712,7 @@ def _offline_workshop_payload(case: dict[str, Any] | None) -> dict[str, Any]:
         }
     kind = case["kind"]
     mat = case.get("material") or ""
-    quote = (mat.splitlines()[0][:12] if mat else case["user"][:12])
+    quote = _safe_offline_quote(mat, case["user"])
     if case["id"] in VERBATIM_CASE_IDS and mat:
         return {
             "sheet": {"kind": "verbatim", "spans": [{"id": "S1", "source": "material", "full": True}]},
@@ -1633,7 +1762,7 @@ def _offline_workshop_payload(case: dict[str, Any] | None) -> dict[str, Any]:
         }
     if case["id"] == "H07":
         return {
-            "sheet": {"kind": "draft", "plain_copy": True, "paragraphs": [{"id": "P1", "text": "关于接口字段变更，上周五 16:20 已在群内发布 v2.3 并注明调整。"}]},
+            "sheet": {"kind": "draft", "plain_copy": True, "paragraphs": [{"id": "P1", "text": f"关于接口字段变更说明：{quote}"}]},
             "computations": [],
             "decision_card": {
                 "user_emotion": {"present": True, "quote": "真是气死我了", "ja_note": "理不尽な指摘に腹を立てている"},
@@ -1989,7 +2118,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", type=Path)
     parser.add_argument("--ops-root", type=Path)
     parser.add_argument("--cap-cny", type=Decimal, help="单供应商运行时的累计上限简写")
-    parser.add_argument("--gemini-cap-cny", type=Decimal, default=Decimal(GEMINI_LIST_CAP_CNY))
+    parser.add_argument(
+        "--gemini-cap-cny",
+        type=Decimal,
+        default=None,
+        help="可选：Command Code 标价预算上限（默认不按标价拦停，仅在服务端返回额度耗尽时停机）",
+    )
     parser.add_argument("--deepseek-cap-cny", type=Decimal, default=Decimal(DEEPSEEK_CASH_CAP_CNY))
     parser.add_argument("--allow-peak", action="store_true", help="仅调试允许峰价；正式实跑必须谷价")
     parser.add_argument("--export-blind", action="store_true")
@@ -2024,12 +2158,20 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(exc))
 
     if args.mode == "live":
-        blind_id_set = set(BLIND_CASE_IDS)
-        blind_fingerprints = _frozen_blind_fingerprints(all_cases)
-        matched_blind_ids = [
-            c["id"] for c in cases
-            if c["id"] in blind_id_set or _case_content_fingerprint(c) in blind_fingerprints
-        ]
+        matched_blind_ids: list[str] = []
+        tampered_or_renamed: list[str] = []
+        for c in cases:
+            cid = str(c["id"])
+            fp = _case_content_fingerprint(c)
+            expected_meta = FROZEN_BLIND_MANIFEST.get(cid)
+            fp_owner = _FROZEN_BLIND_HASH_TO_ID.get(fp)
+            if expected_meta is not None or fp_owner is not None:
+                matched_blind_ids.append(cid)
+            if expected_meta is not None:
+                if c.get("kind") != expected_meta["kind"] or fp != expected_meta["sha256"]:
+                    tampered_or_renamed.append(f"{cid}(内容或题型与冻结清单不一致)")
+            elif fp_owner is not None:
+                tampered_or_renamed.append(f"{cid}(命中冻结盲测题 {fp_owner} 指纹)")
         if matched_blind_ids or args.split == "blind":
             if not args.allow_blind:
                 parser.error(
@@ -2037,6 +2179,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
             if args.samples != 2:
                 parser.error("正式盲测必须锁死两次采样（--samples 2）")
+            if tampered_or_renamed:
+                parser.error(f"冻结盲测清单核验失败: {', '.join(tampered_or_renamed)}")
 
     out_dir = path_guard(args.output) if args.output else None
     if out_dir and out_dir.is_relative_to(BACKEND.parent):
@@ -2059,8 +2203,8 @@ def main(argv: list[str] | None = None) -> int:
                     args.gemini_cap_cny = args.cap_cny
                 if need_deepseek:
                     args.deepseek_cap_cny = args.cap_cny
-            if need_gemini and (not args.gemini_cap_cny.is_finite() or not Decimal(0) < args.gemini_cap_cny <= Decimal(GEMINI_LIST_CAP_CNY)):
-                parser.error(f"--gemini-cap-cny 须在 (0, {GEMINI_LIST_CAP_CNY}] 内")
+            if need_gemini and args.gemini_cap_cny is not None and (not args.gemini_cap_cny.is_finite() or args.gemini_cap_cny <= Decimal(0)):
+                parser.error("--gemini-cap-cny 须为有限正数")
             if need_deepseek and (not args.deepseek_cap_cny.is_finite() or not Decimal(0) < args.deepseek_cap_cny <= Decimal(DEEPSEEK_CASH_CAP_CNY)):
                 parser.error(f"--deepseek-cap-cny 须在 (0, {DEEPSEEK_CASH_CAP_CNY}] 内")
             if need_deepseek and not args.allow_peak and not has_dual_window(utc_now()):
@@ -2093,11 +2237,13 @@ def main(argv: list[str] | None = None) -> int:
             cc_root = ledger_root / "commandcode"
             ds_root = ledger_root / "deepseek"
             try:
-                rem_cc = args.gemini_cap_cny - pilot610_prior_usage(cc_root)
-                rem_ds = args.deepseek_cap_cny - pilot610_prior_usage(ds_root)
+                cc_prior = pilot610_prior_usage(cc_root)
+                ds_prior = pilot610_prior_usage(ds_root)
+                rem_cc = (args.gemini_cap_cny - cc_prior) if args.gemini_cap_cny is not None else None
+                rem_ds = args.deepseek_cap_cny - ds_prior
             except (ValueError, OSError) as exc:
                 parser.error(f"无法确认剩余额度，停止运行: {exc}")
-            if need_gemini and rem_cc <= 0:
+            if need_gemini and rem_cc is not None and rem_cc <= 0:
                 parser.error("Gemini 标价累计预算已用尽")
             if need_deepseek and rem_ds <= 0:
                 parser.error("DeepSeek 实扣累计预算已用尽")

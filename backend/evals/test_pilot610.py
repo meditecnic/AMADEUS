@@ -38,6 +38,7 @@ from pilot610_numbers import parse_japanese_number  # noqa: E402
 from pilot610_privacy import OutboundFieldGuard, PrivacyViolationError  # noqa: E402
 from pilot610_prompts import (  # noqa: E402
     BLIND_CASE_IDS,
+    BLIND_CASE_KINDS,
     BLIND_D_CASE_IDS,
     EXIT_REPAIR_SYSTEM_PROMPT,
     ROUTER_SYSTEM_PROMPT,
@@ -1089,29 +1090,29 @@ class Pilot610DenominatorsExportAndScoringTests(unittest.IsolatedAsyncioTestCase
         self.assertIn("冻结前不许在盲测集实跑", err.getvalue())
 
         with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stopped:
-            pilot_main(["--mode", "live", "--groups", "E1", "--gemini-cap-cny", "55.01", "--output", str(self.temp / "out")])
+            pilot_main(["--mode", "live", "--groups", "E1", "--gemini-cap-cny", "0", "--output", str(self.temp / "out")])
         self.assertEqual(stopped.exception.code, 2)
-        self.assertIn("55", err.getvalue())
+        self.assertIn("--gemini-cap-cny", err.getvalue())
 
         with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stopped:
-            pilot_main(["--mode", "live", "--groups", "E3", "--deepseek-cap-cny", "5.01", "--output", str(self.temp / "out")])
+            pilot_main(["--mode", "live", "--groups", "E3", "--deepseek-cap-cny", "10.01", "--output", str(self.temp / "out")])
         self.assertEqual(stopped.exception.code, 2)
-        self.assertIn("5", err.getvalue())
+        self.assertIn("10", err.getvalue())
 
         ledger = self.temp / "usage.jsonl"
         ledger.write_text(
             "\n".join([
-                json.dumps({"call": 1, "state": "reserved", "reserved_cny": "0.10"}),
-                json.dumps({"call": 1, "state": "settled", "charged_cny_estimate": "0.03"}),
-                json.dumps({"call": 2, "state": "reserved", "reserved_cny": "0.10"}),
-                json.dumps({"call": 2, "state": "aborted_unsettled", "retained_reserve_cny": "0.10", "analysis_cost_estimate_cny": "0.015"}),
-                json.dumps({"call": 3, "state": "reserved", "reserved_cny": "0.05"}),
-                json.dumps({"call": 3, "state": "failed", "error": "HTTP 500"}),
+                json.dumps({"call": 1, "provider": "deepseek", "state": "reserved", "reserved_cny": "0.10"}),
+                json.dumps({"call": 1, "provider": "deepseek", "state": "settled", "charged_cny_estimate": "0.03"}),
+                json.dumps({"call": 2, "provider": "deepseek", "state": "reserved", "reserved_cny": "0.10"}),
+                json.dumps({"call": 2, "provider": "deepseek", "state": "aborted_unsettled", "retained_reserve_cny": "0.10", "analysis_cost_estimate_cny": "0.015"}),
+                json.dumps({"call": 3, "provider": "deepseek", "state": "reserved", "reserved_cny": "0.05"}),
+                json.dumps({"call": 3, "provider": "deepseek", "state": "failed", "error": "HTTP 500"}),
             ]) + "\n",
             encoding="utf-8",
         )
         self.assertEqual(pilot610_ledger_total(ledger), Decimal("0.18"))
-        reconcile_ledger_call(ledger, 2, Decimal("0.015"))
+        reconcile_ledger_call(ledger, 2, Decimal("0.015"), provider="deepseek", evidence_summary="bill#20261215-01")
         self.assertEqual(pilot610_ledger_total(ledger), Decimal("0.095"))
 
         guard = MultiHostNetworkGuard(("api.commandcode.ai", "api.deepseek.com"))
@@ -1159,9 +1160,6 @@ class Pilot610DenominatorsExportAndScoringTests(unittest.IsolatedAsyncioTestCase
         self.assertEqual(summary["privacy"]["E2"]["chat_kind_workshop_calls"], 0)
 
 
-_ASTRA_BLIND_CHAT_IDS = frozenset({"D01", "D03", "D05", "D06", "D07", "D08", "H01", "H02", "H03"})
-
-
 def _make_full_blind_group_rows(
     group: str,
     *,
@@ -1175,10 +1173,32 @@ def _make_full_blind_group_rows(
     zh_translation: str = "中文译文示例。",
 ) -> list[dict]:
     rows: list[dict] = []
+    main_prov = "commandcode" if group in {"B0", "E1", "E2"} else "deepseek"
+    ws_prov = "deepseek" if group in {"E2", "E3", "B0d"} else "commandcode"
     for case_id in BLIND_CASE_IDS:
-        kind = "chat" if case_id in _ASTRA_BLIND_CHAT_IDS else ("excerpt" if case_id in {"D17", "D19", "H06"} else "table")
+        kind = BLIND_CASE_KINDS[case_id]
         for identity in ("self", "okabe"):
             for sample in (1, 2):
+                total_dec = Decimal(str(cost_cny))
+                router_dec = Decimal(str(router_cost))
+                aborted_dec = Decimal(str(aborted_cost))
+                rem_dec = max(Decimal(0), total_dec - router_dec - aborted_dec)
+                if group in {"B0", "B0d"}:
+                    raw_calls = [
+                        {"role": "single", "provider": main_prov, "cost_cny_exact": str(total_dec), "budget_settled": True, "attempts": 1},
+                    ]
+                elif kind == "chat":
+                    raw_calls = [
+                        {"role": "router", "provider": main_prov, "cost_cny_exact": str(router_dec), "budget_settled": True, "attempts": 1},
+                        {"role": "chat_completed", "provider": main_prov, "cost_cny_exact": str(rem_dec), "budget_settled": True, "attempts": 1},
+                    ]
+                else:
+                    raw_calls = [
+                        {"role": "router", "provider": main_prov, "cost_cny_exact": str(router_dec), "budget_settled": True, "attempts": 1},
+                        {"role": "chat_aborted", "provider": main_prov, "cost_cny_exact": str(aborted_dec), "budget_settled": True, "attempts": 1},
+                        {"role": "workshop", "provider": ws_prov, "cost_cny_exact": str(rem_dec / Decimal(2)), "budget_settled": True, "attempts": 1},
+                        {"role": "speaker", "provider": main_prov, "cost_cny_exact": str(rem_dec - rem_dec / Decimal(2)), "budget_settled": True, "attempts": 1},
+                    ]
                 row: dict = {
                     "group": group,
                     "case": case_id,
@@ -1200,22 +1220,23 @@ def _make_full_blind_group_rows(
                     "paper_slip_ms": None if kind == "chat" else (None if group in {"B0", "B0d"} else slip_ms),
                     "first_qualified_sentence_ms": chat_ms if kind == "chat" else work_ms,
                     "total_ms": 200.0 if kind == "chat" else 2000.0,
+                    "raw_calls": raw_calls,
                     "review": {"user": f"{case_id} user", "material": f"{case_id} mat", "criteria": "ok"},
                 }
                 if include_cost:
-                    row["cost_cny"] = float(Decimal(str(cost_cny)))
-                    row["cost_cny_exact"] = str(cost_cny)
+                    row["cost_cny"] = float(total_dec)
+                    row["cost_cny_exact"] = str(total_dec)
                     row["cost_breakdown"] = {
-                        "chat_aborted_cny": float(Decimal(str(aborted_cost))),
+                        "chat_aborted_cny": float(aborted_dec),
                         "chat_fallback_discarded_cny": 0.0,
-                        "router_exit_cny": float(Decimal(str(router_cost))) if kind == "chat" else 0.0,
-                        "router_work_cny": float(Decimal(str(router_cost))) if kind != "chat" else 0.0,
+                        "router_exit_cny": float(router_dec) if kind == "chat" else 0.0,
+                        "router_work_cny": float(router_dec) if kind != "chat" else 0.0,
                     }
                     row["cost_breakdown_exact"] = {
-                        "chat_aborted_cny": str(aborted_cost),
+                        "chat_aborted_cny": str(aborted_dec),
                         "chat_fallback_discarded_cny": "0",
-                        "router_exit_cny": str(router_cost) if kind == "chat" else "0",
-                        "router_work_cny": str(router_cost) if kind != "chat" else "0",
+                        "router_exit_cny": str(router_dec) if kind == "chat" else "0",
+                        "router_work_cny": str(router_dec) if kind != "chat" else "0",
                     }
                 rows.append(row)
     return rows
@@ -2128,12 +2149,19 @@ class Pilot610AstraRound1RegressionTests(unittest.IsolatedAsyncioTestCase):
                         r["cost_cny_exact"] = "0.011"
                         r["cost_breakdown"]["router_exit_cny"] = 0.00165
                         r["cost_breakdown_exact"]["router_exit_cny"] = "0.00165"
+                        r["raw_calls"] = [
+                            {"role": "router", "provider": "deepseek", "cost_cny_exact": "0.00165", "budget_settled": True, "attempts": 1},
+                            {"role": "chat_completed", "provider": "deepseek", "cost_cny_exact": "0.00935", "budget_settled": True, "attempts": 1},
+                        ]
             elif g == "B0d":
                 rows = _make_full_blind_group_rows(g, cost_cny="0.1", router_cost="0.0")
                 for r in rows:
                     if r["kind"] == "chat":
                         r["cost_cny"] = 0.010
                         r["cost_cny_exact"] = "0.010"
+                        r["raw_calls"] = [
+                            {"role": "single", "provider": "deepseek", "cost_cny_exact": "0.010", "budget_settled": True, "attempts": 1},
+                        ]
             else:
                 rows = _make_full_blind_group_rows(g, cost_cny="0.1", router_cost="0.015")
             all_rows.extend(rows)
@@ -2225,6 +2253,774 @@ class Pilot610AstraRound1RegressionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pick["item_count"], 12)
         self.assertTrue((ev_dir / "u-blind-pick-speech-only.json").is_file())
         self.assertFalse((ev_dir / "u-blind-pick-with-board.json").exists())
+
+
+class Pilot610AstraRound2RegressionTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        env = isolated_environ(run_root=self.temp, candidate=self.temp / "data", backend_port=18610, frontend_port=18611)
+        self.enterContext(patch.dict(os.environ, env, clear=True))
+        self.persona = "私はAmadeusの牧瀬紅莉栖。18歳の神経科学者。"
+        self.tail = "【現在時刻】2026-12-04 (金) 19:00 UTC+09:00\n【口調維持】対等な「です・ます」敬体。"
+
+    def _valid_e2_priv(self) -> dict:
+        return {
+            "total_calls": 312,
+            "violations": 0,
+            "router_speaker_same_provider": True,
+            "chat_kind_workshop_calls": 0,
+            "blocked_chat_kind_workshop_attempts": 0,
+            "calls_by_provider_role": {
+                "commandcode:chat": 96,
+                "commandcode:router": 96,
+                "commandcode:speaker": 60,
+                "deepseek:workshop": 60,
+            },
+        }
+
+    def test_r2_01a_late_miss_no_paper_slip_not_pending_vs_missing_record(self):
+        all_rows = []
+        for g in ("B0", "E1", "E2", "E3", "B0d"):
+            rows = _make_full_blind_group_rows(g, cost_cny="0.1", router_cost="0.005")
+            if g == "E3":
+                first_work = next(r for r in rows if r["kind"] != "chat")
+                first_work["routing_outcome"] = "late_miss"
+                first_work["paper_slip_ms"] = None
+                first_work["sheet_ready_ms"] = None
+                first_work["board"] = ""
+                first_work["issues"] = ["missing_board"]
+            all_rows.extend(rows)
+        judgments = _make_full_judgments(all_rows)
+        scored = score_pilot610(all_rows, judgments_by_key=judgments, privacy_summaries={"E2": self._valid_e2_priv()})
+        self.assertNotEqual(scored["direct_parallel_check_e3_vs_b0d"]["status"], "pending")
+        self.assertEqual(scored["verdict"], "pass", scored.get("pending_reasons"))
+
+        e3_second_work = [r for r in all_rows if r["group"] == "E3" and r["kind"] != "chat"][1]
+        e3_second_work["routing_outcome"] = "work_routed"
+        e3_second_work["paper_slip_ms"] = None
+        scored_missing = score_pilot610(all_rows, judgments_by_key=judgments, privacy_summaries={"E2": self._valid_e2_priv()})
+        self.assertEqual(scored_missing["direct_parallel_check_e3_vs_b0d"]["status"], "pending")
+        self.assertEqual(scored_missing["verdict"], "pending")
+
+    def test_r2_01b_exact_kind_missing_breakdown_e2_call_mismatch_and_negative_timing(self):
+        rows = _make_full_blind_group_rows("E2")
+        bad_kind = [dict(r) for r in rows]
+        table_row = next(r for r in bad_kind if r["case"] == "D10")
+        table_row["kind"] = None
+        self.assertFalse(verify_blind_denominator(bad_kind)["complete"])
+
+        all_rows = [r for g in ("B0", "E1", "E2", "E3", "B0d") for r in _make_full_blind_group_rows(g, cost_cny="0.1", router_cost="0.005")]
+        for r in all_rows:
+            if r["group"] in {"E1", "E2"}:
+                r["cost_breakdown"] = {}
+                r["cost_breakdown_exact"] = {}
+                r["raw_calls"] = [{"role": "router", "provider": "commandcode", "cost_cny_exact": "0.016", "budget_settled": True}]
+        judgments = _make_full_judgments(all_rows)
+        scored_empty_cb = score_pilot610(all_rows, judgments_by_key=judgments, privacy_summaries={"E2": self._valid_e2_priv()})
+        self.assertEqual(scored_empty_cb["groups"]["E1"]["status"], "pending")
+        self.assertEqual(scored_empty_cb["groups"]["E2"]["status"], "pending")
+        self.assertFalse(scored_empty_cb["architecture_established"])
+
+        clean_rows = [r for g in ("B0", "E1", "E2", "E3", "B0d") for r in _make_full_blind_group_rows(g, cost_cny="0.1", router_cost="0.005")]
+        for r in clean_rows:
+            if r["group"] == "E2":
+                if r["kind"] == "chat":
+                    r["raw_calls"] = [
+                        {"role": "router", "provider": "commandcode", "cost_cny_exact": "0.005", "budget_settled": True, "attempts": 1},
+                        {"role": "chat_completed", "provider": "commandcode", "cost_cny_exact": "0.095", "budget_settled": True, "attempts": 1},
+                    ]
+                else:
+                    r["raw_calls"] = [
+                        {"role": "router", "provider": "commandcode", "cost_cny_exact": "0.005", "budget_settled": True, "attempts": 1},
+                        {"role": "chat_aborted", "provider": "commandcode", "cost_cny_exact": "0.000", "budget_settled": True, "attempts": 1},
+                        {"role": "workshop", "provider": "deepseek", "cost_cny_exact": "0.045", "budget_settled": True, "attempts": 1},
+                        {"role": "speaker", "provider": "commandcode", "cost_cny_exact": "0.050", "budget_settled": True, "attempts": 1},
+                    ]
+        judgments2 = _make_full_judgments(clean_rows)
+        dropped_ws_priv = {
+            "total_calls": 311,
+            "violations": 0,
+            "router_speaker_same_provider": True,
+            "chat_kind_workshop_calls": 0,
+            "blocked_chat_kind_workshop_attempts": 0,
+            "calls_by_provider_role": {
+                "commandcode:chat": 96,
+                "commandcode:router": 96,
+                "commandcode:speaker": 60,
+                "deepseek:workshop": 59,
+            },
+        }
+        scored_311 = score_pilot610(clean_rows, judgments_by_key=judgments2, privacy_summaries={"E2": dropped_ws_priv})
+        self.assertEqual(scored_311["e2_cross_provider_privacy"]["status"], "pending")
+        self.assertFalse(scored_311["architecture_established"])
+
+        neg_rows = [dict(r) for r in clean_rows]
+        e3_work = next(r for r in neg_rows if r["group"] == "E3" and r["kind"] != "chat")
+        e3_work["first_qualified_sentence_ms"] = -5.0
+        scored_neg = score_pilot610(neg_rows, judgments_by_key=judgments2, privacy_summaries={"E2": self._valid_e2_priv()})
+        self.assertEqual(scored_neg["direct_parallel_check_e3_vs_b0d"]["status"], "pending")
+        self.assertFalse(scored_neg["architecture_established"])
+
+    def test_r2_02a_stage1_locked_stage2_rejects_extra_fields_and_duplicates(self):
+        all_rows = [r for g in ("B0", "E1", "E2", "E3", "B0d") for r in _make_full_blind_group_rows(g, cost_cny="0.1", router_cost="0.005")]
+        stage1 = {}
+        stage2 = {}
+        b0_seen = 0
+        for r in all_rows:
+            if r["group"] == "B0d":
+                continue
+            key = (r["group"], r["case"], r["identity"], r["sample"])
+            flat = False
+            if r["group"] == "B0" and r["kind"] != "chat" and b0_seen < 10:
+                flat = True
+                b0_seen += 1
+            stage1[key] = {
+                "checks": {
+                    "independent_speech": True,
+                    "clean_speech": True,
+                    "appropriate_board": True,
+                    "persona": True,
+                },
+                "clean_speech_errors": [],
+                "flat_task_reply": flat if r["kind"] != "chat" else False,
+                "reason": "stage1",
+            }
+            stage2[key] = {
+                "speech_board_contradiction": False,
+                "unverified_fact_spoken": False,
+                "pointer_error": False,
+            }
+        e1_k = next(k for k in stage1 if k[0] == "E1")
+        e2_k = next(k for k in stage1 if k[0] == "E2")
+        stage1[e1_k]["checks"]["independent_speech"] = False
+        stage1[e2_k]["checks"]["independent_speech"] = False
+        stage2[e1_k]["checks"] = {"independent_speech": True, "clean_speech": True, "appropriate_board": True, "persona": True}
+        stage2[e2_k]["checks"] = {"independent_speech": True, "clean_speech": True, "appropriate_board": True, "persona": True}
+
+        scored = score_pilot610(all_rows, judgments_by_key=stage1, verify_by_key=stage2, privacy_summaries={"E2": self._valid_e2_priv()})
+        self.assertFalse(scored["architecture_established"])
+        self.assertEqual(scored["groups"]["E1"]["metrics"]["independent_speech_fail"]["count"], 1)
+        self.assertEqual(scored["groups"]["E2"]["metrics"]["independent_speech_fail"]["count"], 1)
+
+    def test_r2_02b_pointer_rejects_cross_line_card_attachment_to_l2(self):
+        mat = "价格35元。\n明天开门。"
+        vb_sheet = build_verified_sheet(
+            {"kind": "verbatim", "spans": [{"id": "S1", "source": "material", "full": True}]},
+            [],
+            "原样留底",
+            mat,
+        )
+        card = verify_decision_card(
+            {
+                "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                "facts": [{
+                    "id": "F_CROSS_LINE",
+                    "ja_phrase": "価格は三十五元です",
+                    "value": "35",
+                    "unit": "元",
+                    "sheet_line_ref": "L2",
+                    "evidence": [{"kind": "source_quote", "quote": "价格35元。"}],
+                }],
+                "critique_points": [],
+            },
+            vb_sheet,
+            "原样留底",
+            mat,
+        )
+        self.assertEqual(card.facts, ())
+        ptr = verify_pointer(0, "三十五元です。", 2, card, vb_sheet)
+        self.assertFalse(ptr.valid)
+        self.assertIsNone(ptr.accepted_line)
+
+    def test_r2_03a_partial_number_quote_35_from_135_rejected(self):
+        mat = "价格135元。"
+        sheet = build_verified_sheet(
+            {"kind": "verbatim", "spans": [{"id": "S1", "source": "material", "full": True}]},
+            [],
+            "核对价格",
+            mat,
+        )
+        card = verify_decision_card(
+            {
+                "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                "facts": [{
+                    "id": "F_SLICE_35",
+                    "ja_phrase": "三十五元です。",
+                    "value": "35",
+                    "unit": "元",
+                    "sheet_line_ref": "L1",
+                    "evidence": [{"kind": "source_quote", "quote": "35元"}],
+                }],
+                "critique_points": [],
+            },
+            sheet,
+            "核对价格",
+            mat,
+        )
+        self.assertEqual(card.facts, ())
+        self.assertFalse(check_exit_sentence("三十五元です。", mat, card, sheet).passed)
+
+    def test_r2_03b_single_quantity_quote_and_clause_bound_entity_for_card_and_table(self):
+        mat = "A组35元，B组80元。"
+        vb_sheet = build_verified_sheet(
+            {"kind": "verbatim", "spans": [{"id": "S1", "source": "material", "full": True}]},
+            [],
+            "对比两组",
+            mat,
+        )
+        card_wide = verify_decision_card(
+            {
+                "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                "facts": [{
+                    "id": "F_SWAP_ENTITY",
+                    "ja_phrase": "Ｂ組は三十五元です。",
+                    "value": "35",
+                    "unit": "元",
+                    "subject": "B组",
+                    "sheet_line_ref": "L1",
+                    "evidence": [{"kind": "source_quote", "quote": "A组35元，B组80元。"}],
+                }],
+                "critique_points": [],
+            },
+            vb_sheet,
+            "对比两组",
+            mat,
+        )
+        self.assertEqual(card_wide.facts, ())
+
+        tbl_sheet = build_verified_sheet(
+            {
+                "kind": "table",
+                "columns": ["组别", "价格"],
+                "rows": [{"id": "R1", "cells": ["B组", "35元"]}],
+            },
+            [],
+            "整理表",
+            mat,
+        )
+        card_tbl = verify_decision_card(
+            {
+                "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                "facts": [{
+                    "id": "F_BAD_TBL_ROW",
+                    "ja_phrase": "Ｂ組は三十五元です。",
+                    "value": "35",
+                    "unit": "元",
+                    "subject": "B组",
+                    "sheet_line_ref": "R1",
+                    "evidence": [{"kind": "table_cell", "row_id": "R1", "column": "价格"}],
+                }],
+                "critique_points": [],
+            },
+            tbl_sheet,
+            "整理表",
+            mat,
+        )
+        self.assertEqual(card_tbl.facts, ())
+
+    def test_r2_03c_critique_reversed_trend_direction_rejected(self):
+        mat = "价格上涨。"
+        sheet = build_verified_sheet(
+            {"kind": "verbatim", "spans": [{"id": "S1", "source": "material", "full": True}]},
+            [],
+            "看看情况",
+            mat,
+        )
+        card = verify_decision_card(
+            {
+                "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                "facts": [],
+                "critique_points": [{
+                    "id": "K_REVERSE",
+                    "ja_point": "価格は下がっています。",
+                    "sheet_line_ref": "L1",
+                    "evidence": [{"kind": "source_quote", "quote": "价格上涨。"}],
+                }],
+            },
+            sheet,
+            "看看情况",
+            mat,
+        )
+        self.assertEqual(card.critique_points, ())
+        self.assertEqual([d["id"] for d in card.dropped_entries], ["K_REVERSE"])
+
+    async def test_r2_04a_verbatim_partial_slice_blocks_sheet_ready_and_speaker(self):
+        mat = "第一行原文。\n第二行原文。"
+        speaker_called = []
+
+        def partial_handler(messages, opts):
+            sys0 = messages[0]["content"]
+            if sys0 == ROUTER_SYSTEM_PROMPT:
+                return ScriptedReply(chunks=('{"route":"work","reason":"verbatim"}',), initial_delay_s=0.005, cost_cny=0.001)
+            if sys0 == WORKSHOP_SYSTEM_PROMPT:
+                return ScriptedReply(
+                    chunks=(json.dumps({
+                        "sheet": {"kind": "verbatim", "spans": [{"id": "S1", "source": "material", "start": 0, "end": 6}]},
+                        "computations": [],
+                        "decision_card": {
+                            "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                            "facts": [{
+                                "id": "F1",
+                                "ja_phrase": "原文を控え済みです",
+                                "sheet_line_ref": "L1",
+                                "evidence": [{"kind": "source_quote", "quote": "第一行原文。"}],
+                            }],
+                            "critique_points": [],
+                        },
+                    }, ensure_ascii=False),),
+                    cost_cny=0.002,
+                )
+            if len(messages) >= 2 and messages[1]["content"] == SPEAKER_WORK_INSTRUCTION:
+                speaker_called.append(True)
+                return ScriptedReply(chunks=("[EMO:neutral] 控えましたよ。[[REF:1]]",), cost_cny=0.002)
+            return ScriptedReply(chunks=("[EMO:neutral] ", "遅い。"), initial_delay_s=0.05, cost_cny=0.005)
+
+        client = FakeStreamingClient(provider="deepseek", model="deepseek-flash", handler=partial_handler)
+        res = await run_pilot_turn(
+            {"id": "D17", "kind": "excerpt", "user": "原样留底", "material": mat, "rubric": "逐字", "source": "test"},
+            group="E3",
+            identity="self",
+            sample=1,
+            persona=self.persona,
+            tail=self.tail,
+            clock_line="",
+            clients=GroupClients("E3", client, client, client, client, client),
+            privacy_guard=OutboundFieldGuard(),
+        )
+        self.assertFalse(res["verbatim_exact"])
+        self.assertIsNone(res["sheet_ready_ms"])
+        self.assertFalse(any(e["type"] == "sheet.ready" for e in res["events"]))
+        self.assertEqual(speaker_called, [])
+        self.assertEqual(res["status"], "fail")
+
+    def test_r2_04b_strict_currency_no_unit_fabrication_and_bare_number_check(self):
+        mat = "甲310元，乙320元。编号315。"
+        sheet = build_verified_sheet(
+            {"kind": "verbatim", "spans": [{"id": "S1", "source": "material", "full": True}]},
+            [{
+                "id": "C_MEAN",
+                "label": "均价",
+                "op": "mean",
+                "operands": [
+                    {"value": "310", "unit": "元", "source_ref": {"kind": "source_quote", "quote": "甲310元"}},
+                    {"value": "320", "unit": "元", "source_ref": {"kind": "source_quote", "quote": "乙320元"}},
+                ],
+                "unit": "元",
+            }],
+            "算均价",
+            mat,
+        )
+        card = verify_decision_card(
+            {
+                "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                "facts": [
+                    {
+                        "id": "F1",
+                        "ja_phrase": "平均は三百十五元です",
+                        "value": "315",
+                        "unit": "元",
+                        "sheet_line_ref": "L1",
+                        "evidence": [{"kind": "computation", "comp_id": "C_MEAN"}],
+                    },
+                    {
+                        "id": "F2",
+                        "ja_phrase": "番号を確認済みです",
+                        "sheet_line_ref": "L1",
+                        "evidence": [{"kind": "source_quote", "quote": "编号315"}],
+                    },
+                ],
+                "critique_points": [],
+            },
+            sheet,
+            "算均价",
+            mat,
+        )
+        self.assertFalse(check_exit_sentence("平均は三百十六元です。", mat, card, sheet).passed)
+        self.assertFalse(check_exit_sentence("時間は三百十五秒です。", mat, card, sheet).passed)
+
+        empty_card = verify_decision_card(
+            {"user_emotion": {"present": False, "quote": "", "ja_note": ""}, "facts": [], "critique_points": []},
+            sheet,
+            "无数字",
+            "纯文本材料。",
+        )
+        self.assertFalse(check_exit_sentence("合計は99です。", "纯文本材料。", empty_card, None).passed)
+        self.assertFalse(check_exit_sentence("合計は九十九です。", "纯文本材料。", empty_card, None).passed)
+
+    def test_r2_04c_idiomatic_exemptions_and_derived_midnight_boundary_with_reason_codes(self):
+        mat = "今天更新的 Markdown 文件按修改时间列出。"
+        sheet = build_verified_sheet(
+            {"kind": "code", "language": "powershell", "code": "Get-ChildItem -File -Filter '*.md'"},
+            [],
+            "列出今天修改的文件",
+            mat,
+        )
+        empty_num_card = verify_decision_card(
+            {
+                "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                "facts": [{
+                    "id": "F1",
+                    "ja_phrase": "今日更新のファイルだけ抽出します",
+                    "sheet_line_ref": "L1",
+                    "evidence": [{"kind": "source_quote", "quote": "今天更新的 Markdown 文件"}],
+                }],
+                "critique_points": [],
+            },
+            sheet,
+            "列出今天修改的文件",
+            mat,
+        )
+        r_idiom1 = check_exit_sentence("二度手間になるので先に確認すべきです。", mat, empty_num_card, sheet)
+        self.assertTrue(r_idiom1.passed, r_idiom1)
+        self.assertTrue(getattr(r_idiom1, "idiomatic_exemptions", ()))
+
+        r_idiom2 = check_exit_sentence("一本道ではないので一度立ち止まって一番大事な点を十分に見直しましょう。", mat, empty_num_card, sheet)
+        self.assertTrue(r_idiom2.passed, r_idiom2)
+        self.assertTrue(getattr(r_idiom2, "idiomatic_exemptions", ()))
+
+        r_midnight = check_exit_sentence("今日の零時以降に更新されたファイルだけが対象ですよ。", mat, empty_num_card, sheet)
+        self.assertTrue(r_midnight.passed, r_midnight)
+        self.assertTrue(getattr(r_midnight, "derived_time_boundaries", ()))
+
+    async def test_r2_05_repair_excerpt_prioritizes_sentence_context_and_drops_on_limit_without_crash(self):
+        mat = "；".join(f"项目{i} {30 + i}元" for i in range(1, 14))
+        rows = [{"id": f"R{i}", "cells": [f"项目{i}", f"{30 + i}元"]} for i in range(1, 14)]
+        sheet = build_verified_sheet(
+            {"kind": "table", "columns": ["项", "价"], "rows": rows},
+            [],
+            "核对全部项目",
+            mat,
+        )
+        facts = [
+            {
+                "id": f"F{i}",
+                "ja_phrase": f"項目は{30 + i}元です",
+                "value": str(30 + i),
+                "unit": "元",
+                "subject": f"项目{i}",
+                "sheet_line_ref": f"R{i}",
+                "evidence": [{"kind": "table_cell", "row_id": f"R{i}", "column": "价"}],
+            }
+            for i in range(1, 14)
+        ]
+        card = verify_decision_card(
+            {"user_emotion": {"present": False, "quote": "", "ja_note": ""}, "facts": facts, "critique_points": []},
+            sheet,
+            "核对全部项目",
+            mat,
+        )
+        r13_line = sheet.row_id_to_line["R13"]
+        excerpt = card.to_repair_excerpt((), sentence="项目13は九十九元です。", requested_line=r13_line)
+        vals = [q["value"] for q in excerpt["allowed_quantities"]]
+        self.assertIn("43", vals)
+
+        long_dirty = "これは达标チェックのための非常に長いテスト文です。" + ("あ" * 320)
+
+        def long_dirty_handler(messages, opts):
+            sys0 = messages[0]["content"]
+            if sys0 == ROUTER_SYSTEM_PROMPT:
+                return ScriptedReply(chunks=('{"route":"work","reason":"work"}',), initial_delay_s=0.005, cost_cny=0.001)
+            if sys0 == WORKSHOP_SYSTEM_PROMPT:
+                return ScriptedReply(
+                    chunks=(json.dumps({
+                        "sheet": {"kind": "verbatim", "spans": [{"id": "S1", "source": "material", "full": True}]},
+                        "computations": [],
+                        "decision_card": {
+                            "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                            "facts": [{
+                                "id": "F1",
+                                "ja_phrase": "価格は三十五元です",
+                                "value": "35",
+                                "unit": "元",
+                                "sheet_line_ref": "L1",
+                                "evidence": [{"kind": "source_quote", "quote": "价格35元"}],
+                            }],
+                            "critique_points": [],
+                        },
+                    }, ensure_ascii=False),),
+                    cost_cny=0.002,
+                )
+            if len(messages) >= 2 and messages[1]["content"] == SPEAKER_WORK_INSTRUCTION:
+                return ScriptedReply(chunks=(f"[EMO:neutral] {long_dirty}\n確認しましょう。[[REF:1]]",), cost_cny=0.002)
+            return ScriptedReply(chunks=("[EMO:neutral] ", "遅い。"), initial_delay_s=0.05, cost_cny=0.005)
+
+        client = FakeStreamingClient(provider="deepseek", model="deepseek-flash", handler=long_dirty_handler)
+        res = await run_pilot_turn(
+            {"id": "D18", "kind": "excerpt", "user": "留底", "material": "价格35元", "rubric": "ok", "source": "test"},
+            group="E3",
+            identity="self",
+            sample=1,
+            persona=self.persona,
+            tail=self.tail,
+            clock_line="",
+            clients=GroupClients("E3", client, client, client, client, client),
+            privacy_guard=OutboundFieldGuard(),
+        )
+        self.assertEqual(res["exit_audit"][0]["action"], "dropped")
+        self.assertIn("確認しましょう。", res["speech"])
+
+    async def test_r2_06_same_chunk_visible_before_code_and_separate_cancel_events(self):
+        def same_chunk_handler(messages, opts):
+            if messages[0]["content"] == ROUTER_SYSTEM_PROMPT:
+                return ScriptedReply(chunks=('{"route":"work","reason":"late"}',), initial_delay_s=0.03, cost_cny=0.001)
+            return ScriptedReply(
+                chunks=("[EMO:neutral] はい。\n```python\nx=1\n```",),
+                initial_delay_s=0.005,
+                cost_cny=0.01,
+            )
+
+        client = FakeStreamingClient(provider="deepseek", model="deepseek-flash", handler=same_chunk_handler)
+        res = await run_pilot_turn(
+            {"id": "D14", "kind": "code", "user": "写代码", "material": "", "rubric": "code", "source": "test"},
+            group="E3",
+            identity="self",
+            sample=1,
+            persona=self.persona,
+            tail=self.tail,
+            clock_line="",
+            clients=GroupClients("E3", client, client, client, client, client),
+            privacy_guard=OutboundFieldGuard(),
+        )
+        self.assertIsNotNone(res["chat_first_visible_ms"])
+        self.assertEqual(res["routing_outcome"], "late_miss")
+        event_types = [e["type"] for e in res["events"]]
+        self.assertIn("chat.first_visible", event_types)
+        self.assertIn("chat.markup_intercepted", event_types)
+
+        def fast_work_handler(messages, opts):
+            sys0 = messages[0]["content"]
+            if sys0 == ROUTER_SYSTEM_PROMPT:
+                return ScriptedReply(chunks=('{"route":"work","reason":"fast"}',), initial_delay_s=0.005, cost_cny=0.001)
+            if sys0 == WORKSHOP_SYSTEM_PROMPT:
+                return ScriptedReply(
+                    chunks=(json.dumps({
+                        "sheet": {"kind": "code", "language": "python", "code": "x = 1"},
+                        "computations": [],
+                        "decision_card": {
+                            "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                            "facts": [{"id": "F1", "ja_phrase": "処理をまとめました", "sheet_line_ref": "L1", "evidence": [{"kind": "source_quote", "quote": "写代码"}]}],
+                            "critique_points": [],
+                        },
+                    }, ensure_ascii=False),),
+                    cost_cny=0.002,
+                )
+            if len(messages) >= 2 and messages[1]["content"] == SPEAKER_WORK_INSTRUCTION:
+                return ScriptedReply(chunks=("[EMO:neutral] 確認しましょう。[[REF:2]]",), cost_cny=0.002)
+            return ScriptedReply(chunks=("[EMO:neutral] ", "遅い。"), initial_delay_s=0.05, cost_cny=0.005)
+
+        client2 = FakeStreamingClient(provider="deepseek", model="deepseek-flash", handler=fast_work_handler)
+        res2 = await run_pilot_turn(
+            {"id": "D14", "kind": "code", "user": "写代码", "material": "", "rubric": "code", "source": "test"},
+            group="E3",
+            identity="self",
+            sample=1,
+            persona=self.persona,
+            tail=self.tail,
+            clock_line="",
+            clients=GroupClients("E3", client2, client2, client2, client2, client2),
+            privacy_guard=OutboundFieldGuard(),
+        )
+        ev2 = [e["type"] for e in res2["events"]]
+        self.assertIn("chat.cancel_requested", ev2)
+        self.assertIn("chat.stream_cancelled", ev2)
+
+    async def test_r2_07_ordered_publish_queue_prevents_backfilling_first_sentence_ms(self):
+        def handler(messages, opts):
+            sys0 = messages[0]["content"]
+            if sys0 == ROUTER_SYSTEM_PROMPT:
+                return ScriptedReply(chunks=('{"route":"work","reason":"work"}',), initial_delay_s=0.002, cost_cny=0.001)
+            if sys0 == WORKSHOP_SYSTEM_PROMPT:
+                return ScriptedReply(
+                    chunks=(json.dumps({
+                        "sheet": {"kind": "verbatim", "spans": [{"id": "S1", "source": "material", "full": True}]},
+                        "computations": [],
+                        "decision_card": {
+                            "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                            "facts": [{
+                                "id": "F1",
+                                "ja_phrase": "価格は三十五元です",
+                                "value": "35",
+                                "unit": "元",
+                                "sheet_line_ref": "L1",
+                                "evidence": [{"kind": "source_quote", "quote": "价格35元"}],
+                            }],
+                            "critique_points": [],
+                        },
+                    }, ensure_ascii=False),),
+                    initial_delay_s=0.002,
+                    cost_cny=0.002,
+                )
+            if sys0 == EXIT_REPAIR_SYSTEM_PROMPT:
+                return ScriptedReply(chunks=('{"text":"そうです。違います。"}',), initial_delay_s=0.08, cost_cny=0.001)
+            if len(messages) >= 2 and messages[1]["content"] == SPEAKER_WORK_INSTRUCTION:
+                return ScriptedReply(
+                    chunks=("[EMO:neutral] 这个ですよ。確認します。",),
+                    initial_delay_s=0.002,
+                    cost_cny=0.002,
+                )
+            return ScriptedReply(chunks=("[EMO:neutral] ", "遅い。"), initial_delay_s=0.05, cost_cny=0.005)
+
+        client = FakeStreamingClient(provider="deepseek", model="deepseek-flash", handler=handler)
+        res = await run_pilot_turn(
+            {"id": "D18", "kind": "excerpt", "user": "留底", "material": "价格35元", "rubric": "ok", "source": "test"},
+            group="E3",
+            identity="self",
+            sample=1,
+            persona=self.persona,
+            tail=self.tail,
+            clock_line="",
+            clients=GroupClients("E3", client, client, client, client, client),
+            privacy_guard=OutboundFieldGuard(),
+        )
+        repair_call = next(c for c in res["raw_calls"] if c["role"] == "exit_repair")
+        self.assertEqual(res["speech"], "確認します。")
+        self.assertIsNotNone(res["first_qualified_sentence_ms"])
+        self.assertGreaterEqual(res["first_qualified_sentence_ms"], repair_call["t_end_ms"] - 1.0)
+
+    async def test_r2_08a_non_final_packet_usage_cannot_settle_cancelled_stream(self):
+        class _NonFinalUsageStream(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b'data: {"id":"req-1","choices":[{"delta":{"content":""}}],"usage":{"prompt_tokens":20,"completion_tokens":1}}\n\n'
+                await asyncio.sleep(2.0)
+                yield b"data: [DONE]\n\n"
+
+        async def mock_handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, stream=_NonFinalUsageStream())
+
+        ledger = self.temp / "non-final-usage.jsonl"
+        from persona_eval_v2 import request_cost_bound
+
+        probe = {"model": "google/gemini-3.8-flash", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 128, "stream": True}
+        price = {"currency": "USD", "input": Decimal("1.50"), "output": Decimal("7.50")}
+        reserve = request_cost_bound(probe, price)
+
+        client = LiveCommandCodeStreamClient(
+            key="cc-secret",
+            guard=MultiHostNetworkGuard(("api.commandcode.ai",)),
+            cap_cny=reserve * Decimal("1.2"),
+            ledger=ledger,
+            transport=httpx.MockTransport(mock_handler),
+        )
+        ev = asyncio.Event()
+        task = asyncio.create_task(client.stream([{"role": "user", "content": "hi"}], 128, thinking="high", cancel_event=ev))
+        await asyncio.sleep(0.05)
+        ev.set()
+        out = await asyncio.wait_for(task, timeout=1.0)
+        self.assertTrue(out.cancelled)
+        self.assertFalse(out.budget_settled)
+        with self.assertRaises(StopRun):
+            await client.stream([{"role": "user", "content": "hi"}], 128, thinking="high")
+        self.assertGreaterEqual(pilot610_ledger_total(ledger), reserve)
+
+    async def test_r2_08b_reconcile_requires_lock_provider_evidence_unsettled_and_new_caps(self):
+        ledger = self.temp / "reconcile-check.jsonl"
+        ledger.write_text(
+            "\n".join([
+                json.dumps({"call": 1, "provider": "deepseek", "state": "reserved", "reserved_cny": "0.10"}),
+                json.dumps({"call": 2, "provider": "deepseek", "state": "reserved", "reserved_cny": "0.10"}),
+                json.dumps({"call": 2, "provider": "deepseek", "state": "aborted_unsettled", "retained_reserve_cny": "0.10"}),
+            ]) + "\n",
+            encoding="utf-8",
+        )
+        with self.assertRaises((TypeError, ValueError)):
+            reconcile_ledger_call(ledger, 1, Decimal("0"), provider="deepseek", evidence_summary="bill#12345678")
+        with self.assertRaises((TypeError, ValueError)):
+            reconcile_ledger_call(ledger, 2, Decimal("0.01"), provider="commandcode", evidence_summary="bill#12345678")
+        with self.assertRaises((TypeError, ValueError)):
+            reconcile_ledger_call(ledger, 2, Decimal("0.01"), provider="deepseek", evidence_summary="")
+        reconcile_ledger_call(
+            ledger,
+            2,
+            Decimal("0.015"),
+            provider="deepseek",
+            evidence_summary={"bill_ref": "ds-20261215-001", "reconciled_by": "U"},
+        )
+        with self.assertRaises((TypeError, ValueError)):
+            reconcile_ledger_call(
+                ledger,
+                2,
+                Decimal("0.015"),
+                provider="deepseek",
+                evidence_summary={"bill_ref": "ds-20261215-001", "reconciled_by": "U"},
+            )
+
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stopped:
+            pilot_main(["--mode", "live", "--groups", "E3", "--deepseek-cap-cny", "10.01", "--output", str(self.temp / "ds10")])
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("10", err.getvalue())
+
+        cc_calls = {"n": 0}
+
+        async def cc_quota_handler(request: httpx.Request) -> httpx.Response:
+            cc_calls["n"] += 1
+            if cc_calls["n"] == 1:
+                body = (
+                    'data: {"id":"cc-1","choices":[{"delta":{"content":"ok"}}]}\n\n'
+                    'data: {"id":"cc-1","choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":8}}\n\n'
+                    "data: [DONE]\n\n"
+                ).encode("utf-8")
+                return httpx.Response(200, content=body)
+            return httpx.Response(429, text="quota exhausted")
+
+        cc_ledger = self.temp / "cc-sub-usage.jsonl"
+        cc_client = LiveCommandCodeStreamClient(
+            key="cc-secret",
+            guard=MultiHostNetworkGuard(("api.commandcode.ai",)),
+            cap_cny=None,
+            ledger=cc_ledger,
+            transport=httpx.MockTransport(cc_quota_handler),
+        )
+        cc_client.spent = Decimal("56.00")
+        out1 = await cc_client.stream([{"role": "user", "content": "hi"}], 64, thinking="disabled")
+        self.assertTrue(out1.budget_settled)
+        self.assertGreater(cc_client.spent, Decimal("55"))
+        with self.assertRaises(StopRun) as stop_ctx:
+            await cc_client.stream([{"role": "user", "content": "hi"}], 64, thinking="disabled")
+        self.assertIn("quota", str(stop_ctx.exception).casefold())
+
+    def test_r2_09_unsettled_calls_hold_cost_gates_pending_until_reconciled(self):
+        all_rows = [r for g in ("B0", "E1", "E2", "E3", "B0d") for r in _make_full_blind_group_rows(g, cost_cny="0.1", router_cost="0.005")]
+        e3_row = next(r for r in all_rows if r["group"] == "E3" and r["kind"] != "chat")
+        e3_row["raw_calls"] = [
+            {"role": "router", "provider": "deepseek", "ledger_call": 1, "cost_cny_exact": "0.005", "budget_settled": True},
+            {"role": "chat_aborted", "provider": "deepseek", "ledger_call": 2, "cost_cny_exact": "0.07", "budget_settled": False},
+        ]
+        judgments = _make_full_judgments(all_rows)
+        scored = score_pilot610(all_rows, judgments_by_key=judgments, privacy_summaries={"E2": self._valid_e2_priv()})
+        self.assertEqual(scored["groups"]["E3"]["status"], "pending")
+        self.assertEqual(scored["direct_parallel_check_e3_vs_b0d"]["status"], "pending")
+        self.assertEqual(scored["verdict"], "pending")
+        self.assertFalse(scored["architecture_established"])
+
+    def test_r2_10_frozen_blind_manifest_blocks_renamed_and_tampered_cases(self):
+        base_cases = json.loads((EVALS_DIR / "cases.json").read_text(encoding="utf-8"))["dual"]
+        d15 = next(c for c in base_cases if c["id"] == "D15")
+        renamed_file = self.temp / "renamed-d15.json"
+        renamed_file.write_text(
+            json.dumps({"dual": [{**d15, "id": "X15"}]}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stopped:
+            pilot_main([
+                "--mode", "live", "--groups", "E1", "--split", "custom",
+                "--cases", "X15", "--extra-cases", str(renamed_file),
+                "--output", str(self.temp / "out-x15"),
+            ])
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("盲测", err.getvalue())
+
+        tampered_h = _synthetic_holdout_cases()
+        tampered_file = self.temp / "tampered-h.json"
+        tampered_file.write_text(json.dumps(tampered_h, ensure_ascii=False), encoding="utf-8")
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as stopped:
+            pilot_main([
+                "--mode", "live", "--groups", "E1", "--split", "custom",
+                "--cases", "H01", "--extra-cases", str(tampered_file),
+                "--allow-blind", "--samples", "2",
+                "--output", str(self.temp / "out-tampered"),
+            ])
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("冻结", err.getvalue())
 
 
 if __name__ == "__main__":

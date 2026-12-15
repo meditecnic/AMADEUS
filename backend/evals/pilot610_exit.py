@@ -10,9 +10,11 @@ import unicodedata
 
 from pilot610_numbers import (
     SpokenQuantity,
+    extract_clause_entities,
     extract_numbers_from_text,
     extract_quantities,
     numbers_match,
+    parse_japanese_number,
 )
 from pilot610_sheet import VerifiedCard, VerifiedSheet
 from speech_purity import _load_lexicon, _matches_chinese_source, analyze_speech, split_sentences
@@ -85,6 +87,15 @@ class ParsedSpeakerReply:
     protocol_issues: tuple[str, ...]
 
 
+_TODAY_REF_RE = re.compile(r"(?:今天|今日|当天|本日)")
+_ID_LABEL_PREFIX_RE = re.compile(r"(?:番号|编号|ID|Id|id|No\.?|NO\.?|R|L|P|C|F|K|S|N|候補|案|ステップ|ポイント|項目|项目|プラン|v|V)\s*$")
+_BARE_KANJI_STAT_RE = re.compile(
+    r"(?:合計|総計|平均|差|最大|最小|値|数|結果|答え|数値|スコア|価格|金額|コスト|小計)(?:は|が|も|で|に)?\s*"
+    r"(?P<num>[〇零一二三四五六七八九十百千万億兆]+)"
+)
+_CONTROL_MARKER_RE = re.compile(r"\[\[/?AMADEUS_SHEET\]\]|\[\[NEED_SHEET\]\]|\[\[NO_SHEET\]\]")
+
+
 @dataclass(frozen=True)
 class ExitCheckResult:
     passed: bool
@@ -94,6 +105,8 @@ class ExitCheckResult:
     card_mismatches: tuple[str, ...]
     empty_deixis: tuple[str, ...]
     code_syntax: tuple[str, ...] = ()
+    idiomatic_exemptions: tuple[str, ...] = ()
+    derived_time_boundaries: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -104,6 +117,8 @@ class ExitCheckResult:
             "card_mismatches": list(self.card_mismatches),
             "empty_deixis": list(self.empty_deixis),
             "code_syntax": list(self.code_syntax),
+            "idiomatic_exemptions": list(self.idiomatic_exemptions),
+            "derived_time_boundaries": list(self.derived_time_boundaries),
         }
 
 
@@ -125,26 +140,43 @@ class PointerDecision:
         }
 
 
-def contains_table_or_code(text: str) -> bool:
-    """Detect Markdown tables, fenced code blocks, or sheet controls before publishing chat."""
+def find_table_or_code_offset(text: str) -> int | None:
+    """Return the earliest character offset of a code fence, table, or sheet control marker."""
     if not text:
-        return False
+        return None
     normalized = text.replace("\r\n", "\n")
-    if _CODE_FENCE_RE.search(normalized) or "```" in normalized:
-        return True
-    if _TABLE_SEP_RE.search(normalized):
-        return True
-    if contains_control(normalized):
-        return True
+    candidates: list[int] = []
+    fence_idx = normalized.find("```")
+    if fence_idx != -1:
+        candidates.append(fence_idx)
+    sep_match = _TABLE_SEP_RE.search(normalized)
+    if sep_match:
+        candidates.append(sep_match.start())
+    ctrl_match = _CONTROL_MARKER_RE.search(normalized)
+    if ctrl_match:
+        candidates.append(ctrl_match.start())
     consecutive_piped = 0
-    for line in normalized.splitlines():
-        if _PIPED_LINE_RE.match(line) and line.count("|") >= 2:
+    first_piped_offset: int | None = None
+    offset = 0
+    for line in normalized.splitlines(keepends=True):
+        stripped_line = line.rstrip("\n")
+        if _PIPED_LINE_RE.match(stripped_line) and stripped_line.count("|") >= 2:
+            if consecutive_piped == 0:
+                first_piped_offset = offset
             consecutive_piped += 1
-            if consecutive_piped >= 2:
-                return True
+            if consecutive_piped >= 2 and first_piped_offset is not None:
+                candidates.append(first_piped_offset)
+                break
         else:
             consecutive_piped = 0
-    return False
+            first_piped_offset = None
+        offset += len(line)
+    return min(candidates) if candidates else None
+
+
+def contains_table_or_code(text: str) -> bool:
+    """Detect Markdown tables, fenced code blocks, or sheet controls before publishing chat."""
+    return find_table_or_code_offset(text) is not None or contains_control(text or "")
 
 
 def strip_control_prefix_for_visible_check(text: str) -> str:
@@ -362,10 +394,10 @@ def _unknown_compound_from_source(term: str, source_text: str) -> bool:
 
 
 def _collect_verified_catalog(verified_card: VerifiedCard) -> tuple[
-    list[tuple[Decimal, str, str, bool]], set[str], set[Decimal]
+    list[tuple[Decimal, str, str, bool, frozenset[str]]], set[str], set[Decimal]
 ]:
-    """Collect ONLY locally grounded quantities from VerifiedCard and VerifiedComputations."""
-    typed_vals: list[tuple[Decimal, str, str, bool]] = []
+    """Collect ONLY locally grounded quantities with clause entities from VerifiedCard and VerifiedComputations."""
+    typed_vals: list[tuple[Decimal, str, str, bool, frozenset[str]]] = []
     currencies: set[str] = set()
     all_nums: set[Decimal] = set()
 
@@ -377,7 +409,10 @@ def _collect_verified_catalog(verified_card: VerifiedCard) -> tuple[
         unit = str(q.get("unit") or "")
         kind = str(q.get("unit_kind") or "number")
         allow_round = bool(q.get("allow_rounding", False))
-        typed_vals.append((dec, unit, kind, allow_round))
+        ents = frozenset(q.get("clause_entities") or ())
+        if not ents and q.get("subject"):
+            ents = extract_clause_entities(str(q["subject"]))
+        typed_vals.append((dec, unit, kind, allow_round, ents))
         all_nums.add(dec)
         all_nums.add(abs(dec))
         if kind == "currency" and unit:
@@ -385,13 +420,14 @@ def _collect_verified_catalog(verified_card: VerifiedCard) -> tuple[
 
     for comp in verified_card.computations.values():
         if comp.computed_value is not None:
-            typed_vals.append((comp.computed_value, comp.unit, comp.unit_kind or "number", comp.allow_rounding))
+            comp_ents = extract_clause_entities(comp.label)
+            typed_vals.append((comp.computed_value, comp.unit, comp.unit_kind or "number", comp.allow_rounding, comp_ents))
             all_nums.add(comp.computed_value)
             all_nums.add(abs(comp.computed_value))
             if comp.unit_kind == "currency" and comp.unit:
                 currencies.add(comp.unit)
         for op_q in comp.operand_quantities:
-            typed_vals.append((op_q.value, op_q.unit, op_q.kind, op_q.allow_rounding))
+            typed_vals.append((op_q.value, op_q.unit, op_q.kind, op_q.allow_rounding, op_q.clause_entities))
             all_nums.add(op_q.value)
             all_nums.add(abs(op_q.value))
             if op_q.kind == "currency" and op_q.unit:
@@ -409,57 +445,100 @@ def _adjust_pm_clock(sentence: str, qty: SpokenQuantity) -> list[Decimal]:
     return candidates
 
 
-def verify_sentence_against_card(
+def _verify_sentence_against_card_detailed(
     sentence: str,
     verified_card: VerifiedCard | None,
     sheet: VerifiedSheet | None = None,
-) -> tuple[str, ...]:
-    """Cross-check spoken numbers, units, currency, and comparison direction strictly against VerifiedCard."""
+    *,
+    source_text: str = "",
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """Cross-check spoken numbers, units, currency, bare numbers, and direction strictly against VerifiedCard."""
     if verified_card is None:
-        return ()
+        return (), (), ()
     mismatches: list[str] = []
+    idiomatic_exemptions: list[str] = []
+    derived_boundaries: list[str] = []
     typed_vals, verified_currencies, all_nums = _collect_verified_catalog(verified_card)
-    spoken = [q for q in extract_quantities(sentence) if not q.idiomatic]
+    sent_entities = extract_clause_entities(sentence)
+    has_today_ref = bool(_TODAY_REF_RE.search(source_text or ""))
+
+    all_extracted = extract_quantities(sentence)
+    covered_spans: list[tuple[int, int]] = []
+    spoken: list[SpokenQuantity] = []
+    for q in all_extracted:
+        covered_spans.append((q.start, q.end))
+        if q.idiomatic:
+            idiomatic_exemptions.append(f"idiomatic_number_exempted:{q.raw}")
+        else:
+            spoken.append(q)
 
     for qty in spoken:
         if qty.kind not in _CHECKED_QTY_KINDS:
+            continue
+        if qty.kind == "clock" and qty.value == Decimal(0) and has_today_ref:
+            derived_boundaries.append(f"derived_time_boundary:today_midnight:{qty.raw}")
             continue
         if qty.kind == "currency" and verified_currencies and qty.unit not in verified_currencies:
             mismatches.append(f"currency_mismatch:{qty.raw}({qty.unit}!=expected:{sorted(verified_currencies)})")
             continue
 
         candidates = _adjust_pm_clock(sentence, qty)
-        same_unit_entries = [(v, allow_r) for v, u, _, allow_r in typed_vals if u == qty.unit]
-        unitless_entries = [(v, allow_r) for v, u, k, allow_r in typed_vals if not u and k == "number"]
+        same_unit_entries = [
+            (v, allow_r, ents) for v, u, _, allow_r, ents in typed_vals if u == qty.unit
+        ]
 
         matched = False
+        entity_conflict = False
         for c in candidates:
-            for v, allow_r in same_unit_entries:
-                if numbers_match(c, v, allow_rounding=allow_r):
+            for v, allow_r, ents in same_unit_entries:
+                effective_round = allow_r and (qty.kind not in _STRICT_EXACT_KINDS)
+                if numbers_match(c, v, allow_rounding=effective_round):
+                    if sent_entities and ents and not (sent_entities & ents):
+                        entity_conflict = True
+                        continue
                     matched = True
                     break
             if matched:
                 break
-        if not matched and qty.kind != "currency":
-            for c in candidates:
-                for v, allow_r in unitless_entries:
-                    if numbers_match(c, v, allow_rounding=allow_r):
-                        matched = True
-                        break
-                if matched:
-                    break
         if not matched:
-            if any(
-                numbers_match(c, v, allow_rounding=allow_r)
+            if entity_conflict:
+                mismatches.append(f"entity_number_mismatch:{qty.raw}")
+            elif any(
+                numbers_match(c, v, allow_rounding=(allow_r and qty.kind not in _STRICT_EXACT_KINDS))
                 for c in candidates
-                for v, u, _, allow_r in typed_vals
-                if u and u != qty.unit
+                for v, u, _, allow_r, _ in typed_vals
+                if u != qty.unit
             ):
                 mismatches.append(f"unit_mismatch:{qty.raw}")
             elif same_unit_entries:
                 mismatches.append(f"number_mismatch:{qty.raw}")
             else:
                 mismatches.append(f"unverified_number:{qty.raw}")
+
+    norm_sent = unicodedata.normalize("NFKC", sentence)
+    for match in re.finditer(r"[+\-]?\d+(?:,\d{3})*(?:\.\d+)?", norm_sent):
+        s, e = match.start(), match.end()
+        if any(cs <= s and e <= ce for cs, ce in covered_spans):
+            continue
+        if _ID_LABEL_PREFIX_RE.search(norm_sent[:s]):
+            continue
+        try:
+            bare_val = Decimal(match.group(0).replace(",", ""))
+        except InvalidOperation:
+            continue
+        if not any(numbers_match(bare_val, n, allow_rounding=False) for n in all_nums):
+            mismatches.append(f"unverified_bare_number:{match.group(0)}")
+
+    for match in _BARE_KANJI_STAT_RE.finditer(sentence):
+        s, e = match.start("num"), match.end("num")
+        if any(cs <= s and e <= ce for cs, ce in covered_spans):
+            continue
+        kanji_tok = match.group("num")
+        parsed_k = parse_japanese_number(kanji_tok)
+        if parsed_k is None:
+            continue
+        if not any(numbers_match(parsed_k, n, allow_rounding=False) for n in all_nums):
+            mismatches.append(f"unverified_bare_number:{kanji_tok}")
 
     if "一分の一" in sentence and not any(numbers_match(Decimal(1), n, allow_rounding=False) for n in all_nums):
         mismatches.append("number_mismatch:一分の一")
@@ -484,7 +563,25 @@ def verify_sentence_against_card(
             if subject and subject in sentence and re.search(r"(?:一番高い|最高値|上回)", sentence) and not has_negation:
                 mismatches.append(f"direction_mismatch:{fact['id']}:reversed_lower")
 
-    return tuple(dict.fromkeys(mismatches))
+    return (
+        tuple(dict.fromkeys(mismatches)),
+        tuple(dict.fromkeys(idiomatic_exemptions)),
+        tuple(dict.fromkeys(derived_boundaries)),
+    )
+
+
+def verify_sentence_against_card(
+    sentence: str,
+    verified_card: VerifiedCard | None,
+    sheet: VerifiedSheet | None = None,
+    *,
+    source_text: str = "",
+) -> tuple[str, ...]:
+    """Cross-check spoken numbers, units, currency, and comparison direction strictly against VerifiedCard."""
+    mismatches, _, _ = _verify_sentence_against_card_detailed(
+        sentence, verified_card, sheet, source_text=source_text
+    )
+    return mismatches
 
 
 def check_exit_sentence(
@@ -524,7 +621,9 @@ def check_exit_sentence(
     if dump_spans:
         reasons.append("number_unit_dump")
 
-    card_mismatches = verify_sentence_against_card(sentence, verified_card, sheet)
+    card_mismatches, idiomatic_exemptions, derived_time_boundaries = _verify_sentence_against_card_detailed(
+        sentence, verified_card, sheet, source_text=source_text
+    )
     if card_mismatches:
         reasons.append("card_mismatch")
 
@@ -540,16 +639,13 @@ def check_exit_sentence(
         card_mismatches=card_mismatches,
         empty_deixis=empty_deixis,
         code_syntax=code_syntax,
+        idiomatic_exemptions=idiomatic_exemptions,
+        derived_time_boundaries=derived_time_boundaries,
     )
 
 
 def _entities_in_text(text: str) -> set[str]:
-    norm = unicodedata.normalize("NFKC", text or "")
-    found: set[str] = set()
-    for variants, canonical in _ENTITY_GROUPS:
-        if any(v in text or unicodedata.normalize("NFKC", v) in norm for v in variants):
-            found.add(canonical)
-    return found
+    return set(extract_clause_entities(text))
 
 
 def _target_line_quantities(
@@ -557,6 +653,7 @@ def _target_line_quantities(
     sheet: VerifiedSheet,
     verified_card: VerifiedCard | None,
 ) -> list[tuple[Decimal, str, bool]]:
+    """Collect quantities grounded strictly on the pointed sheet line itself (never cross-line attachments)."""
     target = sheet.lines[requested_line - 1]
     supported: list[tuple[Decimal, str, bool]] = []
     if sheet.kind == "table" and target.row_id:
@@ -568,16 +665,6 @@ def _target_line_quantities(
             supported.append((qty.value, qty.unit, False))
         for num in extract_numbers_from_text(target.text):
             supported.append((num, "", False))
-
-    if verified_card is not None:
-        for fact in verified_card.facts:
-            if fact.get("sheet_line") != requested_line:
-                continue
-            if fact.get("value") is not None:
-                try:
-                    supported.append((Decimal(str(fact["value"])), str(fact.get("unit") or ""), False))
-                except InvalidOperation:
-                    pass
     return supported
 
 

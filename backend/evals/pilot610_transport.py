@@ -16,6 +16,7 @@ from typing import Any, Awaitable, Callable
 
 import httpx
 
+import budget
 import compatible
 from persona_eval_v2 import StopRun, USD_CNY, is_peak, request_cost_bound, thinking_payload, utc_now
 from pilot610_prompts import GEMINI_COMMANDCODE_MODEL, GEMINI_INPUT_USD, GEMINI_OUTPUT_USD
@@ -234,15 +235,91 @@ def pilot610_ledger_total(path: Path) -> Decimal:
     return total + sum(pending.values(), Decimal(0))
 
 
-def reconcile_ledger_call(path: Path, call_id: int, reconciled_cny: Decimal) -> None:
-    """Append an explicit reconciliation record releasing the held reservation for a settled bill."""
+def _validate_evidence_summary(evidence_summary: dict[str, Any] | str) -> dict[str, Any] | str:
+    if isinstance(evidence_summary, str):
+        cleaned = evidence_summary.strip()
+        if len(cleaned) < 8:
+            raise ValueError("对账凭据摘要过短或为空")
+        return cleaned
+    if isinstance(evidence_summary, dict):
+        if not evidence_summary:
+            raise ValueError("对账凭据摘要字典不能为空")
+        if not any(isinstance(v, str) and v.strip() for v in evidence_summary.values()):
+            raise ValueError("对账凭据摘要缺少有效凭据文本")
+        return dict(evidence_summary)
+    raise ValueError("对账凭据摘要必须为非空字符串或字典")
+
+
+def reconcile_ledger_call(
+    path: Path,
+    call_id: int,
+    reconciled_cny: Decimal,
+    *,
+    provider: str,
+    evidence_summary: dict[str, Any] | str,
+    lock_root: Path | None = None,
+) -> Decimal:
+    """Under the live run lock, verify unique unsettled terminal call, provider match, and evidence before reconciling."""
+    if type(call_id) is not int or call_id <= 0:
+        raise ValueError("对账调用号无效")
     if not reconciled_cny.is_finite() or reconciled_cny < 0:
         raise ValueError("对账金额非法")
-    row = {"state": "reconciled", "call": call_id, "reconciled_cny": str(reconciled_cny)}
-    with path.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(row, ensure_ascii=False) + "\n")
-        stream.flush()
-        os.fsync(stream.fileno())
+    clean_provider = (provider or "").strip()
+    if not clean_provider:
+        raise ValueError("对账必须指定厂商")
+    clean_evidence = _validate_evidence_summary(evidence_summary)
+    if not path.is_file():
+        raise ValueError("账本文件不存在")
+
+    lock_dir = lock_root if lock_root is not None else path.parent
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    with budget.lock(lock_dir):
+        pilot610_ledger_total(path)
+        reserved_rows: list[dict[str, Any]] = []
+        terminal_unsettled_rows: list[dict[str, Any]] = []
+        settled_rows: list[dict[str, Any]] = []
+        with path.open("r", encoding="utf-8") as stream:
+            for line in stream:
+                if not line.strip():
+                    continue
+                row = json.loads(line, parse_float=Decimal)
+                if row.get("call") != call_id:
+                    continue
+                state = row.get("state")
+                if state == "reserved":
+                    reserved_rows.append(row)
+                elif state in {"aborted_unsettled", "aborted", "failed", "usage_rejected"}:
+                    terminal_unsettled_rows.append(row)
+                elif state in {"settled", "aborted_settled", "reconciled"}:
+                    settled_rows.append(row)
+
+        if len(reserved_rows) != 1:
+            raise ValueError(f"调用 {call_id} 预留记录不唯一（找到 {len(reserved_rows)} 条）")
+        if settled_rows:
+            raise ValueError(f"调用 {call_id} 已结清或已对账，禁止重复对账")
+        if not terminal_unsettled_rows:
+            raise ValueError(f"调用 {call_id} 仍在进行中或无未结清终态，禁止销账")
+
+        recorded_provider = str(reserved_rows[0].get("provider") or terminal_unsettled_rows[-1].get("provider") or "").strip()
+        if not recorded_provider or recorded_provider != clean_provider:
+            raise ValueError(f"调用 {call_id} 厂商不匹配（账本={recorded_provider!r}，传入={clean_provider!r}）")
+
+        reserved_cny = _dec_field(reserved_rows[0], "reserved_cny")
+        rec_row = {
+            "state": "reconciled",
+            "call": call_id,
+            "provider": clean_provider,
+            "reserved_cny": str(reserved_cny),
+            "reconciled_cny": str(reconciled_cny),
+            "delta_cny": str(reserved_cny - reconciled_cny),
+            "evidence_summary": clean_evidence,
+            "reconciled_at_utc": utc_now().isoformat(),
+        }
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(rec_row, ensure_ascii=False) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        return pilot610_ledger_total(path)
 
 
 def _dec_field(row: dict[str, Any], key: str) -> Decimal:
@@ -282,7 +359,7 @@ class _BaseLiveStreamClient:
         key: str,
         guard: MultiHostNetworkGuard,
         price: dict[str, Any],
-        cap_cny: Decimal,
+        cap_cny: Decimal | None,
         ledger: Path,
         suite: str,
         transport: httpx.AsyncBaseTransport | None = None,
@@ -360,13 +437,15 @@ class _BaseLiveStreamClient:
         peak = self._check_window()
         payload, headers = self._build_payload(messages, max_tokens, thinking, json_output, temperature)
         reserve = request_cost_bound(payload, self.price)
-        if not self.cap.is_finite() or self.cap <= 0 or not reserve.is_finite():
+        if not reserve.is_finite():
+            raise StopRun(f"budget: {self.provider} 无法计算预留额度，停止")
+        if self.cap is not None and (not self.cap.is_finite() or self.cap <= 0):
             raise StopRun(f"budget: {self.provider} 无法确认剩余额度，停止")
 
         ctx = dict(call_context or {})
         async with self._lock:
             outstanding = self._outstanding_budget()
-            if outstanding + reserve > self.cap:
+            if self.cap is not None and outstanding + reserve > self.cap:
                 raise StopRun(f"budget: {self.provider} 余额不足（上限 ¥{self.cap}，已占用 ¥{outstanding}）")
             self.sent += 1
             call_id = self.sent
@@ -395,6 +474,10 @@ class _BaseLiveStreamClient:
         t_first_ms: float | None = None
         ttft_ms: float | None = None
         usage: dict[str, Any] | None = None
+        final_usage: dict[str, Any] | None = None
+        stream_packet_id: str | None = None
+        packet_id_mismatch = False
+        saw_done = False
         finish: str | None = None
         cancelled = False
         attempts_made = 0
@@ -403,7 +486,8 @@ class _BaseLiveStreamClient:
         self.guard.enter_model_call()
 
         async def _consume_http() -> None:
-            nonlocal text, reasoning_text, t_first_ms, ttft_ms, usage, finish, cancelled, attempts_made
+            nonlocal text, reasoning_text, t_first_ms, ttft_ms, usage, final_usage
+            nonlocal stream_packet_id, packet_id_mismatch, saw_done, finish, cancelled, attempts_made
             backoffs = (0.5, 1.5)
             for attempt in range(len(backoffs) + 1):
                 blocked_before = len(self.guard.blocked)
@@ -453,6 +537,7 @@ class _BaseLiveStreamClient:
                                 if not data_str:
                                     continue
                                 if data_str == "[DONE]":
+                                    saw_done = True
                                     break
                                 packet = json.loads(data_str)
                                 if not isinstance(packet, dict):
@@ -461,7 +546,12 @@ class _BaseLiveStreamClient:
                                     err = packet["error"]
                                     code = err.get("code") or err.get("type") if isinstance(err, dict) else "stream_error"
                                     raise ValueError(f"stream error ({code})")
-                                usage = packet.get("usage") or usage
+                                pkt_id = packet.get("id")
+                                if isinstance(pkt_id, str) and pkt_id:
+                                    if stream_packet_id is None:
+                                        stream_packet_id = pkt_id
+                                    elif pkt_id != stream_packet_id:
+                                        packet_id_mismatch = True
                                 for choice in packet.get("choices") or []:
                                     if not isinstance(choice, dict):
                                         raise TypeError("unexpected choice type")
@@ -490,6 +580,10 @@ class _BaseLiveStreamClient:
                                                 cancelled = True
                                                 break
                                     finish = choice.get("finish_reason") or finish
+                                if packet.get("usage"):
+                                    usage = packet["usage"]
+                                    if finish and not packet_id_mismatch:
+                                        final_usage = packet["usage"]
                                 if cancelled:
                                     break
                     return
@@ -543,28 +637,29 @@ class _BaseLiveStreamClient:
 
         if cancelled:
             verifiable_cost: Decimal | None = None
-            if isinstance(usage, dict):
+            if isinstance(final_usage, dict) and finish and not packet_id_mismatch:
                 try:
-                    verifiable_cost = self._price_finished(usage, tier, max_tokens)
+                    verifiable_cost = self._price_finished(final_usage, tier, max_tokens)
                 except StopRun:
                     verifiable_cost = None
 
-            if verifiable_cost is not None:
+            if verifiable_cost is not None and isinstance(final_usage, dict):
                 async with self._lock:
                     self.active_reserved.pop(call_id, None)
                     self.spent += verifiable_cost
                     self.aborted_count += 1
                     meta.update(
                         state="aborted_settled",
-                        usage=compatible.numeric_usage(usage, self._key),
+                        usage=compatible.numeric_usage(final_usage, self._key),
                         tier=tier,
                         charged_cny_estimate=str(verifiable_cost),
                         finish="cancelled",
                         reasoning_chars=len(reasoning_text),
                         attempts=attempts_made,
+                        stream_packet_id=stream_packet_id,
                     )
                     self._write_ledger({**meta})
-                    if verifiable_cost > reserve or self._outstanding_budget() > self.cap:
+                    if verifiable_cost > reserve or (self.cap is not None and self._outstanding_budget() > self.cap):
                         raise StopRun(f"budget: {self.provider} 中断结算用量超过预留或上限")
                 return StreamOutcome(
                     text=text,
@@ -577,7 +672,7 @@ class _BaseLiveStreamClient:
                     analysis_cost_cny_exact=str(verifiable_cost),
                     retained_reserve_cny_exact="0",
                     budget_settled=True,
-                    usage=compatible.numeric_usage(usage, self._key),
+                    usage=compatible.numeric_usage(final_usage, self._key),
                     usage_estimated=False,
                     cancelled=True,
                     issue="cancelled",
@@ -639,31 +734,32 @@ class _BaseLiveStreamClient:
 
         if self._key and self._key in text:
             raise StopRun("transport: unsafe response withheld")
-        if not isinstance(usage, dict):
+        if not isinstance(final_usage, dict) or not finish or not saw_done or packet_id_mismatch:
             async with self._lock:
                 self.active_reserved.pop(call_id, None)
                 self.failed_retained += reserve
-                meta["error"] = "usage_missing"
+                meta["error"] = "usage_missing_or_non_final"
                 meta["state"] = "failed"
                 self._write_ledger({"state": "failed", **meta})
-            raise StopRun(f"usage: {self.provider} 未返回用量，保守保留预留后停止")
+            raise StopRun(f"usage: {self.provider} 未返回带终态的最终用量，保守保留预留后停止")
 
-        cost = self._price_finished(usage, tier, max_tokens)
+        cost = self._price_finished(final_usage, tier, max_tokens)
         async with self._lock:
             self.active_reserved.pop(call_id, None)
             self.spent += cost
             self.settled_count += 1
             meta.update(
                 state="settled",
-                usage=compatible.numeric_usage(usage, self._key),
+                usage=compatible.numeric_usage(final_usage, self._key),
                 tier=tier,
                 charged_cny_estimate=str(cost),
                 finish=finish or "incomplete",
                 reasoning_chars=len(reasoning_text),
                 attempts=attempts_made,
+                stream_packet_id=stream_packet_id,
             )
             self._write_ledger({**meta})
-            if cost > reserve or self._outstanding_budget() > self.cap:
+            if cost > reserve or (self.cap is not None and self._outstanding_budget() > self.cap):
                 raise StopRun(f"budget: {self.provider} 实际用量超过预留或上限")
 
         issue = None if finish == "stop" else ("truncated" if finish == "length" else "incomplete")
@@ -678,7 +774,7 @@ class _BaseLiveStreamClient:
             analysis_cost_cny_exact=str(cost),
             retained_reserve_cny_exact="0",
             budget_settled=True,
-            usage=compatible.numeric_usage(usage, self._key),
+            usage=compatible.numeric_usage(final_usage, self._key),
             usage_estimated=False,
             cancelled=False,
             issue=issue,
@@ -698,7 +794,7 @@ class _BaseLiveStreamClient:
         return {
             "provider": self.provider,
             "model": self.model,
-            "cap_cny": str(self.cap),
+            "cap_cny": str(self.cap) if self.cap is not None else None,
             "settled_cny": str(self.spent),
             "retained_failed_reserve_cny": str(self.failed_retained),
             "unreconciled_aborted_reserve_cny": str(unreconciled),
@@ -776,14 +872,14 @@ class LiveDeepSeekStreamClient(_BaseLiveStreamClient):
 
 
 class LiveCommandCodeStreamClient(_BaseLiveStreamClient):
-    """Command Code streaming client with mandatory x-cmd-zdr: 1 and list-price hard cap."""
+    """Command Code streaming client with mandatory x-cmd-zdr: 1, list-price reporting, and quota-exhaustion stop."""
 
     def __init__(
         self,
         *,
         key: str,
         guard: MultiHostNetworkGuard,
-        cap_cny: Decimal,
+        cap_cny: Decimal | None = None,
         ledger: Path,
         model: str = GEMINI_COMMANDCODE_MODEL,
         input_usd: Decimal = Decimal(GEMINI_INPUT_USD),

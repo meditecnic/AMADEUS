@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from decimal import Decimal, InvalidOperation
 import json
+import math
 from pathlib import Path
 from random import SystemRandom
 import re
@@ -103,21 +104,88 @@ def _row_breakdown_cost(row: dict[str, Any], key: str) -> Decimal | None:
     return None
 
 
+_REQUIRED_PILOT_BREAKDOWN_KEYS = (
+    "chat_aborted_cny",
+    "chat_fallback_discarded_cny",
+    "router_exit_cny",
+    "router_work_cny",
+)
+_TIMING_FIELDS = (
+    "first_qualified_sentence_ms",
+    "paper_slip_ms",
+    "sheet_ready_ms",
+    "card_verified_ms",
+    "speaker_start_ms",
+    "chat_first_visible_ms",
+    "router_ms",
+    "total_ms",
+)
+_EMPTY_REPLY_FAILURE_ISSUES = frozenset({
+    "all_sentences_dropped",
+    "no_spoken_japanese",
+    "invalid_sheet",
+    "ungrounded_card",
+    "bad_delimiters",
+    "unauthorized_cross_provider_attempt",
+    "speech_purity_unclean",
+    "workshop_invalid_json",
+})
+_STAGE2_ALLOWED_KEYS = frozenset(ZERO_TOLERANCE_VERIFY_FIELDS)
+
+
+def _is_valid_nonneg_timing(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(value) and value >= 0.0
+
+
+def _quantiles_with_not_occurred(vals: list[float], not_occurred: int) -> dict[str, Any]:
+    total_n = len(vals) + not_occurred
+    if total_n == 0:
+        return {"n": 0, "observed_n": 0, "not_occurred": 0, "p50": None, "p90": None}
+    if not_occurred == 0:
+        q = quantiles(vals)
+        return {**q, "observed_n": len(vals), "not_occurred": 0}
+    ordered = sorted(vals) + [math.inf] * not_occurred
+    mid_lo = (total_n - 1) // 2
+    mid_hi = total_n // 2
+    p50_raw = ordered[mid_lo] if mid_lo == mid_hi else (ordered[mid_lo] + ordered[mid_hi]) / 2.0
+    p90_idx = min(total_n - 1, math.ceil(0.9 * total_n) - 1)
+    p90_raw = ordered[p90_idx]
+    return {
+        "n": total_n,
+        "observed_n": len(vals),
+        "not_occurred": not_occurred,
+        "p50": round(p50_raw, 3) if math.isfinite(p50_raw) else None,
+        "p90": round(p90_raw, 3) if math.isfinite(p90_raw) else None,
+        "p50_overflow": not math.isfinite(p50_raw),
+        "p90_overflow": not math.isfinite(p90_raw),
+    }
+
+
+def _canonical_audit_role(raw_role: str) -> str:
+    if raw_role in {"chat", "chat_completed", "chat_aborted", "chat_fallback_discarded", "chat_other_cancelled"}:
+        return "chat"
+    if raw_role in {"exit_repair", "single_speech_repair"}:
+        return "exit_repair"
+    return raw_role
+
+
 def verify_blind_denominator(rows: list[dict[str, Any]], *, expected_samples: int = 2) -> dict[str, Any]:
-    """Verify exact [610] blind-set cell-by-cell equality: (case, is_chat, identity, sample 1..N)."""
+    """Verify exact [610] blind-set cell-by-cell equality: (case, exact_kind, identity, sample 1..N)."""
     expected_cells = {
-        (cid, BLIND_CASE_KINDS[cid] == "chat", ident, sample)
+        (cid, BLIND_CASE_KINDS[cid], ident, sample)
         for cid in BLIND_CASE_IDS
         for ident in IDENTITIES
         for sample in range(1, expected_samples + 1)
     }
-    actual_cells: list[tuple[Any, bool, Any, Any]] = []
+    actual_cells: list[tuple[Any, Any, Any, Any]] = []
     invalid_sample_types = 0
     for r in rows:
         sample = r.get("sample")
         if type(sample) is not int:
             invalid_sample_types += 1
-        actual_cells.append((r.get("case"), r.get("kind") == "chat", r.get("identity"), sample))
+        actual_cells.append((r.get("case"), r.get("kind"), r.get("identity"), sample))
 
     unique_cells = set(actual_cells)
     missing_cells = sorted(expected_cells - unique_cells, key=lambda x: (str(x[0]), str(x[2]), int(x[3])))
@@ -129,7 +197,7 @@ def verify_blind_denominator(rows: list[dict[str, Any]], *, expected_samples: in
     seen_cases = {r.get("case") for r in rows}
     expected_cases = set(BLIND_CASE_IDS)
     expected_total = len(expected_cells)
-    expected_chat = sum(1 for c in expected_cells if c[1])
+    expected_chat = sum(1 for c in expected_cells if c[1] == "chat")
     expected_work = expected_total - expected_chat
     expected_per_id = len(BLIND_CASE_IDS) * expected_samples
 
@@ -162,7 +230,7 @@ def verify_blind_denominator(rows: list[dict[str, Any]], *, expected_samples: in
 
 
 def group_telemetry(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Compute latency quantiles, exact Decimal cost/waste breakdowns, and missing-data counts."""
+    """Compute latency quantiles, exact Decimal cost/waste breakdowns, and strict missing/invalid counts."""
     chat_rows = [r for r in rows if r.get("kind") == "chat"]
     work_rows = [r for r in rows if r.get("kind") != "chat"]
 
@@ -176,50 +244,142 @@ def group_telemetry(rows: list[dict[str, Any]]) -> dict[str, Any]:
     router_work_dec = Decimal(0)
     router_other_dec = Decimal(0)
     missing_cost_turns = 0
+    invalid_timing_turns = 0
     unreconciled_turns = 0
 
     for r in rows:
+        for t_field in _TIMING_FIELDS:
+            val = r.get(t_field)
+            if val is not None and not _is_valid_nonneg_timing(val):
+                invalid_timing_turns += 1
+                break
+        else:
+            slip = r.get("paper_slip_ms")
+            ready = r.get("sheet_ready_ms")
+            first_q = r.get("first_qualified_sentence_ms")
+            total_ms = r.get("total_ms")
+            if slip is not None and ready is not None and ready + 1.0 < slip:
+                invalid_timing_turns += 1
+            elif first_q is not None and total_ms is not None and first_q > total_ms + 5.0:
+                invalid_timing_turns += 1
+
+        raw_calls = r.get("raw_calls")
+        if r.get("budget_settled") is False or (
+            isinstance(raw_calls, list) and any(call.get("budget_settled") is False for call in raw_calls)
+        ):
+            unreconciled_turns += 1
+
         c = _row_exact_cost(r)
         is_pilot = r.get("group") not in {"B0", "B0d"}
-        has_breakdown = isinstance(r.get("cost_breakdown_exact"), dict) or isinstance(r.get("cost_breakdown"), dict)
-        if c is None or (is_pilot and not has_breakdown):
+        if c is None:
             missing_cost_turns += 1
             continue
+
+        if is_pilot:
+            req_vals = {k: _row_breakdown_cost(r, k) for k in _REQUIRED_PILOT_BREAKDOWN_KEYS}
+            if any(v is None for v in req_vals.values()):
+                missing_cost_turns += 1
+                continue
+            ab = req_vals["chat_aborted_cny"] or Decimal(0)
+            fb = req_vals["chat_fallback_discarded_cny"] or Decimal(0)
+            oc = _row_breakdown_cost(r, "chat_other_cancelled_cny") or Decimal(0)
+            re_c = req_vals["router_exit_cny"] or Decimal(0)
+            rw_c = req_vals["router_work_cny"] or Decimal(0)
+            ro_c = _row_breakdown_cost(r, "router_other_cny") or Decimal(0)
+            if isinstance(raw_calls, list) and raw_calls:
+                raw_router_sum = Decimal(0)
+                raw_call_bad = False
+                for call in raw_calls:
+                    cc = _parse_decimal_nonneg(call.get("cost_cny_exact") if call.get("cost_cny_exact") is not None else call.get("cost_cny"))
+                    if cc is None:
+                        raw_call_bad = True
+                        break
+                    if str(call.get("role") or "") == "router":
+                        raw_router_sum += cc
+                if raw_call_bad or abs(raw_router_sum - (re_c + rw_c + ro_c)) > Decimal("0.00001"):
+                    missing_cost_turns += 1
+                    continue
+            aborted_dec += ab
+            fallback_dec += fb
+            other_cancelled_dec += oc
+            router_exit_dec += re_c
+            router_work_dec += rw_c
+            router_other_dec += ro_c
+
         total_dec += c
         if r.get("kind") == "chat":
             chat_total_dec += c
         else:
             work_total_dec += c
 
-        if has_breakdown:
-            aborted_dec += _row_breakdown_cost(r, "chat_aborted_cny") or Decimal(0)
-            fallback_dec += _row_breakdown_cost(r, "chat_fallback_discarded_cny") or Decimal(0)
-            other_cancelled_dec += _row_breakdown_cost(r, "chat_other_cancelled_cny") or Decimal(0)
-            router_exit_dec += _row_breakdown_cost(r, "router_exit_cny") or Decimal(0)
-            router_work_dec += _row_breakdown_cost(r, "router_work_cny") or Decimal(0)
-            router_other_dec += _row_breakdown_cost(r, "router_other_cny") or Decimal(0)
-
-        if any(call.get("budget_settled") is False for call in (r.get("raw_calls") or ())):
-            unreconciled_turns += 1
-
     wasted_stream_dec = aborted_dec + fallback_dec + other_cancelled_dec
     router_total_dec = router_exit_dec + router_work_dec + router_other_dec
     waste_plus_router_total_dec = wasted_stream_dec + router_total_dec
     waste_plus_router_exit_dec = wasted_stream_dec + router_exit_dec
 
-    def _lat(subset: list[dict[str, Any]], field: str) -> dict[str, Any]:
-        vals = [r[field] for r in subset if isinstance(r.get(field), (int, float)) and not isinstance(r.get(field), bool)]
+    def _lat_simple(subset: list[dict[str, Any]], field: str) -> dict[str, Any]:
+        vals = [float(r[field]) for r in subset if _is_valid_nonneg_timing(r.get(field))]
         base = quantiles(vals) if vals else {"n": 0, "p50": None, "p90": None}
         base["expected_n"] = len(subset)
         base["missing"] = len(subset) - len(vals)
         return base
 
+    def _lat_first_qualified(subset: list[dict[str, Any]]) -> tuple[dict[str, Any], int, int]:
+        vals: list[float] = []
+        not_occurred = 0
+        missing_record = 0
+        for r in subset:
+            v = r.get("first_qualified_sentence_ms")
+            if _is_valid_nonneg_timing(v):
+                vals.append(float(v))
+            elif v is None:
+                speech_empty = not str(r.get("speech") or "").strip()
+                row_issues = set(r.get("issues") or ())
+                if speech_empty and bool(row_issues & _EMPTY_REPLY_FAILURE_ISSUES):
+                    not_occurred += 1
+                else:
+                    missing_record += 1
+            else:
+                missing_record += 1
+        q = _quantiles_with_not_occurred(vals, not_occurred)
+        q["expected_n"] = len(subset)
+        q["missing"] = missing_record
+        return q, missing_record, not_occurred
+
+    def _lat_paper_slip(subset: list[dict[str, Any]]) -> tuple[dict[str, Any], int, int]:
+        vals: list[float] = []
+        not_occurred = 0
+        missing_record = 0
+        for r in subset:
+            if r.get("group") in {"B0", "B0d"}:
+                continue
+            v = r.get("paper_slip_ms")
+            if _is_valid_nonneg_timing(v):
+                vals.append(float(v))
+            elif v is None:
+                route_out = r.get("routing_outcome")
+                ev_types = {e.get("type") for e in (r.get("events") or ()) if isinstance(e, dict)}
+                if (
+                    route_out in {"late_miss", "chat_direct", "chat_post_publish_markup_blocked"}
+                    and "sheet.preparing" not in ev_types
+                    and r.get("sheet_ready_ms") is None
+                ):
+                    not_occurred += 1
+                else:
+                    missing_record += 1
+            else:
+                missing_record += 1
+        q = _quantiles_with_not_occurred(vals, not_occurred)
+        q["expected_n"] = len(subset)
+        q["missing"] = missing_record
+        return q, missing_record, not_occurred
+
     chat_empty_speech = sum(1 for r in chat_rows if not str(r.get("speech") or "").strip())
     work_empty_speech = sum(1 for r in work_rows if not str(r.get("speech") or "").strip())
-    chat_lat = _lat(chat_rows, "first_qualified_sentence_ms")
-    work_slip_lat = _lat(work_rows, "paper_slip_ms")
-    work_sheet_lat = _lat(work_rows, "sheet_ready_ms")
-    work_first_lat = _lat(work_rows, "first_qualified_sentence_ms")
+    chat_lat, chat_missing_first, chat_not_occ_first = _lat_first_qualified(chat_rows)
+    work_first_lat, work_missing_first, work_not_occ_first = _lat_first_qualified(work_rows)
+    work_slip_lat, work_missing_slip, work_not_occ_slip = _lat_paper_slip(work_rows)
+    work_sheet_lat = _lat_simple(work_rows, "sheet_ready_ms")
 
     mean_turn = float((total_dec / Decimal(len(rows))).quantize(Decimal("0.000001"))) if rows and missing_cost_turns == 0 else None
     waste_share = float(waste_plus_router_total_dec / total_dec) if total_dec > 0 and missing_cost_turns == 0 else None
@@ -232,23 +392,27 @@ def group_telemetry(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "work_turns": len(work_rows),
         "missing_counts": {
             "missing_cost_turns": missing_cost_turns,
+            "invalid_timing_turns": invalid_timing_turns,
             "chat_empty_speech": chat_empty_speech,
             "work_empty_speech": work_empty_speech,
-            "chat_missing_first_qualified_ms": chat_lat["missing"],
-            "work_missing_first_qualified_ms": work_first_lat["missing"],
-            "work_missing_paper_slip_ms": work_slip_lat["missing"],
+            "chat_missing_first_qualified_ms": chat_missing_first,
+            "chat_not_occurred_first_qualified": chat_not_occ_first,
+            "work_missing_first_qualified_ms": work_missing_first,
+            "work_not_occurred_first_qualified": work_not_occ_first,
+            "work_missing_paper_slip_ms": work_missing_slip,
+            "work_paper_slip_not_occurred": work_not_occ_slip,
             "work_missing_sheet_ready_ms": work_sheet_lat["missing"],
             "unreconciled_budget_turns": unreconciled_turns,
         },
         "latency_ms": {
             "chat_first_qualified_sentence": chat_lat,
-            "chat_first_visible": _lat(chat_rows, "chat_first_visible_ms"),
+            "chat_first_visible": _lat_simple(chat_rows, "chat_first_visible_ms"),
             "work_paper_slip": work_slip_lat,
             "work_sheet_ready": work_sheet_lat,
-            "work_card_verified": _lat(work_rows, "card_verified_ms"),
+            "work_card_verified": _lat_simple(work_rows, "card_verified_ms"),
             "work_first_qualified_sentence": work_first_lat,
-            "work_total": _lat(work_rows, "total_ms"),
-            "chat_total": _lat(chat_rows, "total_ms"),
+            "work_total": _lat_simple(work_rows, "total_ms"),
+            "chat_total": _lat_simple(chat_rows, "total_ms"),
         },
         "cost_cny": {
             "total": round(float(total_dec), 6),
@@ -778,22 +942,161 @@ def _d15_sensitivity_summary(
     }
 
 
+def _merge_locked_stage1_with_stage2(
+    raw_judgments: dict[tuple[str, str, str, int], dict[str, Any]],
+    verify_map: dict[tuple[str, str, str, int], dict[str, Any]],
+    verify_records: list[dict[str, Any]] | None = None,
+) -> tuple[dict[tuple[str, str, str, int], dict[str, Any]], list[dict[str, Any]]]:
+    """Lock stage-1 judgments immutably; accept ONLY the 3 boolean fields from stage-2 without duplicates."""
+    stage2_errors: list[dict[str, Any]] = []
+    merged: dict[tuple[str, str, str, int], dict[str, Any]] = {}
+    for k, j in raw_judgments.items():
+        copied = dict(j)
+        if isinstance(j.get("checks"), dict):
+            copied["checks"] = dict(j["checks"])
+        merged[k] = copied
+
+    if verify_records is not None:
+        seen_ids: set[Any] = set()
+        for rec in verify_records:
+            if not isinstance(rec, dict):
+                stage2_errors.append({"reason": "stage2_record_not_dict"})
+                continue
+            rid = rec.get("id")
+            if rid in seen_ids:
+                stage2_errors.append({"id": rid, "reason": "stage2_duplicate_id"})
+            else:
+                seen_ids.add(rid)
+            extra = sorted(set(rec.keys()) - (_STAGE2_ALLOWED_KEYS | {"id"}))
+            if extra:
+                stage2_errors.append({"id": rid, "reason": f"stage2_extra_fields:{','.join(extra)}"})
+
+    for k, v in verify_map.items():
+        if not isinstance(v, dict):
+            stage2_errors.append({"key": list(k), "reason": "stage2_entry_not_dict"})
+            continue
+        extra = sorted(set(v.keys()) - _STAGE2_ALLOWED_KEYS)
+        missing = sorted(_STAGE2_ALLOWED_KEYS - set(v.keys()))
+        if extra:
+            stage2_errors.append({"key": list(k), "reason": f"stage2_extra_fields:{','.join(extra)}"})
+            continue
+        if missing:
+            stage2_errors.append({"key": list(k), "reason": f"stage2_missing_fields:{','.join(missing)}"})
+            continue
+        if any(type(v[f]) is not bool for f in ZERO_TOLERANCE_VERIFY_FIELDS):
+            stage2_errors.append({"key": list(k), "reason": "stage2_non_bool_value"})
+            continue
+        base = merged.setdefault(k, {})
+        for f in ZERO_TOLERANCE_VERIFY_FIELDS:
+            base[f] = v[f]
+    return merged, stage2_errors
+
+
+def rebuild_row_costs_from_ledger(
+    rows: list[dict[str, Any]],
+    ledger_by_provider: dict[str, Path],
+) -> list[dict[str, Any]]:
+    """Rebuild per-turn exact costs and budget_settled flags from reconciled ledgers."""
+    settled_by_call: dict[tuple[str, int], Decimal] = {}
+    for provider, path in ledger_by_provider.items():
+        if not path.is_file():
+            continue
+        with path.open("r", encoding="utf-8") as stream:
+            for line in stream:
+                if not line.strip():
+                    continue
+                rec = json.loads(line, parse_float=Decimal)
+                cid = rec.get("call")
+                state = rec.get("state")
+                if type(cid) is not int:
+                    continue
+                if state in {"settled", "aborted_settled"}:
+                    settled_by_call[(provider, cid)] = Decimal(str(rec["charged_cny_estimate"]))
+                elif state == "reconciled":
+                    settled_by_call[(provider, cid)] = Decimal(str(rec["reconciled_cny"]))
+
+    rebuilt: list[dict[str, Any]] = []
+    for row in rows:
+        updated = dict(row)
+        raw_calls = row.get("raw_calls")
+        if isinstance(raw_calls, list) and raw_calls:
+            new_calls = []
+            cb_dec: dict[str, Decimal] = {
+                "chat_completed_cny": Decimal(0),
+                "chat_aborted_cny": Decimal(0),
+                "chat_fallback_discarded_cny": Decimal(0),
+                "chat_other_cancelled_cny": Decimal(0),
+                "router_work_cny": Decimal(0),
+                "router_exit_cny": Decimal(0),
+                "router_other_cny": Decimal(0),
+                "workshop_cny": Decimal(0),
+                "speaker_cny": Decimal(0),
+                "exit_repair_cny": Decimal(0),
+                "single_cny": Decimal(0),
+            }
+            all_settled = True
+            for call in raw_calls:
+                c_copy = dict(call)
+                prov = str(c_copy.get("provider") or "")
+                cid = c_copy.get("ledger_call")
+                if type(cid) is int and (prov, cid) in settled_by_call:
+                    c_dec = settled_by_call[(prov, cid)]
+                    c_copy["cost_cny"] = float(c_dec)
+                    c_copy["cost_cny_exact"] = str(c_dec)
+                    c_copy["budget_settled"] = True
+                else:
+                    c_dec = _parse_decimal_nonneg(c_copy.get("cost_cny_exact") or c_copy.get("cost_cny")) or Decimal(0)
+                    if c_copy.get("budget_settled") is False:
+                        all_settled = False
+                role = str(c_copy.get("role") or "")
+                if role == "router":
+                    if row.get("routing_outcome") in {"work_routed", "late_miss"}:
+                        cb_dec["router_work_cny"] += c_dec
+                    else:
+                        cb_dec["router_exit_cny"] += c_dec
+                elif role == "chat_completed":
+                    cb_dec["chat_completed_cny"] += c_dec
+                elif role == "chat_aborted":
+                    cb_dec["chat_aborted_cny"] += c_dec
+                elif role == "chat_fallback_discarded":
+                    cb_dec["chat_fallback_discarded_cny"] += c_dec
+                elif role == "chat_other_cancelled":
+                    cb_dec["chat_other_cancelled_cny"] += c_dec
+                elif role == "workshop":
+                    cb_dec["workshop_cny"] += c_dec
+                elif role == "speaker":
+                    cb_dec["speaker_cny"] += c_dec
+                elif role in {"exit_repair", "single_speech_repair"}:
+                    cb_dec["exit_repair_cny"] += c_dec
+                elif role == "single":
+                    cb_dec["single_cny"] += c_dec
+                new_calls.append(c_copy)
+            tot = sum(cb_dec.values(), Decimal(0))
+            updated["raw_calls"] = new_calls
+            updated["budget_settled"] = all_settled
+            updated["cost_cny"] = round(float(tot), 6)
+            updated["cost_cny_exact"] = str(tot)
+            updated["cost_breakdown"] = {k: round(float(v), 6) for k, v in cb_dec.items()}
+            updated["cost_breakdown_exact"] = {k: str(v) for k, v in cb_dec.items()}
+        rebuilt.append(updated)
+    return rebuilt
+
+
 def score_pilot610(
     rows: list[dict[str, Any]],
     *,
     judgments_by_key: dict[tuple[str, str, str, int], dict[str, Any]] | None = None,
     verify_by_key: dict[tuple[str, str, str, int], dict[str, Any]] | None = None,
+    verify_records: list[dict[str, Any]] | None = None,
     privacy_summaries: dict[str, dict[str, Any]] | None = None,
     stopped: bool = False,
 ) -> dict[str, Any]:
     """Score all five groups strictly against frozen [610] thresholds with 3-state verdict (pass/fail/pending)."""
     raw_judgments = judgments_by_key or {}
     verify_map = verify_by_key or {}
-    merged_judgments: dict[tuple[str, str, str, int], dict[str, Any]] = {}
-    for k in set(raw_judgments) | set(verify_map):
-        merged = dict(raw_judgments.get(k) or {})
-        merged.update(verify_map.get(k) or {})
-        merged_judgments[k] = merged
+    merged_judgments, stage2_errors = _merge_locked_stage1_with_stage2(
+        raw_judgments, verify_map, verify_records=verify_records
+    )
 
     priv_map = privacy_summaries or {}
     by_group: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -818,6 +1121,10 @@ def score_pilot610(
             incomplete_reasons.append("incomplete_denominator")
         if telemetry["missing_counts"]["missing_cost_turns"] > 0:
             incomplete_reasons.append(f"missing_cost:{telemetry['missing_counts']['missing_cost_turns']}")
+        if telemetry["missing_counts"]["invalid_timing_turns"] > 0:
+            incomplete_reasons.append(f"invalid_timing:{telemetry['missing_counts']['invalid_timing_turns']}")
+        if telemetry["missing_counts"]["unreconciled_budget_turns"] > 0:
+            incomplete_reasons.append(f"unreconciled_budget:{telemetry['missing_counts']['unreconciled_budget_turns']}")
 
         if is_control_only:
             if telemetry["missing_counts"]["chat_missing_first_qualified_ms"] > 0:
@@ -834,8 +1141,10 @@ def score_pilot610(
                 "gates": {
                     "denominator_complete": denom["complete"],
                     "cost_complete": telemetry["missing_counts"]["missing_cost_turns"] == 0,
+                    "budget_settled": telemetry["missing_counts"]["unreconciled_budget_turns"] == 0,
                     "timing_complete": (
-                        telemetry["missing_counts"]["chat_missing_first_qualified_ms"] == 0
+                        telemetry["missing_counts"]["invalid_timing_turns"] == 0
+                        and telemetry["missing_counts"]["chat_missing_first_qualified_ms"] == 0
                         and telemetry["missing_counts"]["work_missing_first_qualified_ms"] == 0
                     ),
                 },
@@ -917,7 +1226,9 @@ def score_pilot610(
 
         exact_total = Decimal(telemetry["exact_cost_cny"]["total"])
         exact_waste_router = Decimal(telemetry["exact_cost_cny"]["waste_plus_router_total"])
-        if group == "B0":
+        if telemetry["missing_counts"]["unreconciled_budget_turns"] > 0:
+            waste_pass: bool | None = None
+        elif group == "B0":
             waste_pass = telemetry["missing_counts"]["missing_cost_turns"] == 0
         else:
             waste_pass = (
@@ -1031,6 +1342,14 @@ def score_pilot610(
             direct_incomplete.append("E3_missing_cost")
         if b0d_tel["missing_counts"]["missing_cost_turns"] > 0:
             direct_incomplete.append("B0d_missing_cost")
+        if e3_tel["missing_counts"]["unreconciled_budget_turns"] > 0:
+            direct_incomplete.append("E3_unreconciled_budget")
+        if b0d_tel["missing_counts"]["unreconciled_budget_turns"] > 0:
+            direct_incomplete.append("B0d_unreconciled_budget")
+        if e3_tel["missing_counts"]["invalid_timing_turns"] > 0:
+            direct_incomplete.append("E3_invalid_timing")
+        if b0d_tel["missing_counts"]["invalid_timing_turns"] > 0:
+            direct_incomplete.append("B0d_invalid_timing")
         if e3_tel["missing_counts"]["chat_missing_first_qualified_ms"] > 0:
             direct_incomplete.append("E3_missing_chat_timing")
         if b0d_tel["missing_counts"]["chat_missing_first_qualified_ms"] > 0:
@@ -1097,12 +1416,32 @@ def score_pilot610(
     elif "E2" in by_group:
         e2_rows = by_group["E2"]
         min_expected_calls = len(e2_rows) * 2
-        recorded_raw_calls = sum(len(r.get("raw_calls") or ()) for r in e2_rows)
-        expected_floor = max(min_expected_calls, recorded_raw_calls)
+        expected_by_pr: Counter[str] = Counter()
+        raw_attempt_total = 0
+        has_raw_calls = False
+        for r in e2_rows:
+            rc = r.get("raw_calls")
+            if isinstance(rc, list) and rc:
+                has_raw_calls = True
+                for call in rc:
+                    prov = str(call.get("provider") or "")
+                    role = _canonical_audit_role(str(call.get("role") or ""))
+                    atts = int(call.get("attempts") or 1)
+                    raw_attempt_total += atts
+                    if prov and role:
+                        expected_by_pr[f"{prov}:{role}"] += atts
+        expected_floor = max(min_expected_calls, raw_attempt_total)
         if int(e2_priv.get("total_calls", 0)) < expected_floor:
             priv_incomplete.append(
                 f"incomplete_e2_outbound_audit:{e2_priv.get('total_calls', 0)}<{expected_floor}"
             )
+        if has_raw_calls and expected_by_pr:
+            reported_by_pr = e2_priv.get("calls_by_provider_role") or {}
+            for pr_key, exp_cnt in expected_by_pr.items():
+                if int(reported_by_pr.get(pr_key, 0)) < exp_cnt:
+                    priv_incomplete.append(
+                        f"e2_outbound_role_mismatch:{pr_key}:{reported_by_pr.get(pr_key, 0)}<{exp_cnt}"
+                    )
 
     if priv_incomplete:
         e2_privacy_check: dict[str, Any] = {
@@ -1144,6 +1483,8 @@ def score_pilot610(
     pending_reasons: list[str] = []
     if stopped:
         pending_reasons.append("run_stopped_incomplete")
+    if stage2_errors:
+        pending_reasons.append(f"stage2_validation_rejected:{len(stage2_errors)}")
     missing_groups = [g for g in PILOT_GROUPS if g not in group_scores]
     if missing_groups:
         pending_reasons.append(f"missing_groups:{','.join(missing_groups)}")
@@ -1167,6 +1508,7 @@ def score_pilot610(
     return {
         "verdict": verdict,
         "pending_reasons": pending_reasons,
+        "stage2_validation_errors": stage2_errors,
         "groups": group_scores,
         "direct_parallel_check_e3_vs_b0d": direct_check,
         "e2_cross_provider_privacy": e2_privacy_check,

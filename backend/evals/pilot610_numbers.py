@@ -113,6 +113,34 @@ _IDIOMATIC_SPANS = frozenset({
     "半分", "十分", "一時", "一日", "一天", "二年", "三年", "数年",
     "一分の一",
 })
+_IDIOMATIC_COMPOUND_PREFIXES = (
+    "二度手間", "二度目", "二度と", "一本道", "一本化", "一本筋", "一本気",
+    "一回目", "一番目", "一番上", "一番下", "一番安", "一番高", "一番大", "一番小",
+    "十分に", "十分な", "十分だ", "十分で", "一時的", "一日中", "一件落着",
+)
+_CLAUSE_SPLIT_RE = re.compile(r"[。！？!?；;，,\n]+")
+_CLAUSE_ENTITY_GROUPS = (
+    (("A組", "Ａ組", "A组"), "group_a"),
+    (("B組", "Ｂ組", "B组"), "group_b"),
+    (("C組", "Ｃ組", "C组"), "group_c"),
+    (("方案甲", "甲案", "甲款", "プランA", "A案"), "opt_jia"),
+    (("方案乙", "乙案", "乙款", "プランB", "B案"), "opt_yi"),
+    (("方案丙", "丙案", "丙款", "プランC", "C案"), "opt_bing"),
+)
+_ITEM_ENTITY_RE = re.compile(r"(?:项目|項目|方案|プラン|选项|組|组)\s*([0-9０-９A-Za-z]+)")
+
+
+def extract_clause_entities(text: str) -> frozenset[str]:
+    norm = unicodedata.normalize("NFKC", text or "")
+    found: set[str] = set()
+    for variants, canonical in _CLAUSE_ENTITY_GROUPS:
+        if any(v in text or unicodedata.normalize("NFKC", v) in norm for v in variants):
+            found.add(canonical)
+    for match in _ITEM_ENTITY_RE.finditer(norm):
+        tag = match.group(1).casefold()
+        if tag.isdigit():
+            found.add(f"item_{tag}")
+    return frozenset(found)
 
 
 @dataclass(frozen=True)
@@ -139,6 +167,7 @@ class SourceQuantity:
     kind: str
     raw_unit: str
     allow_rounding: bool = False
+    clause_entities: frozenset[str] = frozenset()
 
 
 def canonical_unit(raw: str | None) -> tuple[str, str]:
@@ -283,9 +312,10 @@ def extract_quantities(text: str) -> list[SpokenQuantity]:
             unit_canon = "clock_min"
         raw_span = match.group(0)
         is_kanji = any(ch in _ALL_KANJI_NUM for ch in match.group("num")) or match.group("num") == "ゼロ"
+        tail_from_start = text[match.start() :]
         idiomatic = (
             (raw_span in _IDIOMATIC_SPANS and raw_span != "一分の一")
-            or (raw_span == "二度" and text[match.end() :].startswith("と"))
+            or any(tail_from_start.startswith(prefix) for prefix in _IDIOMATIC_COMPOUND_PREFIXES)
         )
         items.append(SpokenQuantity(
             value=value,
@@ -329,11 +359,32 @@ def extract_numbers_from_text(text: str) -> list[Decimal]:
     return found
 
 
+def _clause_bounds(text: str) -> list[tuple[int, int, frozenset[str]]]:
+    spans: list[tuple[int, int, frozenset[str]]] = []
+    pos = 0
+    for match in _CLAUSE_SPLIT_RE.finditer(text):
+        end = match.start()
+        if end > pos:
+            spans.append((pos, end, extract_clause_entities(text[pos:end])))
+        pos = match.end()
+    if pos < len(text):
+        spans.append((pos, len(text), extract_clause_entities(text[pos:])))
+    return spans
+
+
+def _entities_at_offset(offset: int, clauses: list[tuple[int, int, frozenset[str]]]) -> frozenset[str]:
+    for s, e, ents in clauses:
+        if s <= offset < e:
+            return ents
+    return frozenset()
+
+
 def extract_source_quantities(text: str, source: str, *, base_offset: int = 0) -> list[SourceQuantity]:
-    """Extract quantities and standalone numbers with exact character offsets in source text."""
+    """Extract quantities and standalone numbers with exact character offsets and clause-bound entities."""
     results: list[SourceQuantity] = []
     if not text:
         return results
+    clauses = _clause_bounds(text)
     covered: list[tuple[int, int]] = []
     for qty in extract_quantities(text):
         results.append(SourceQuantity(
@@ -345,6 +396,7 @@ def extract_source_quantities(text: str, source: str, *, base_offset: int = 0) -
             unit=qty.unit,
             kind=qty.kind,
             raw_unit=qty.raw_unit,
+            clause_entities=_entities_at_offset(qty.start, clauses),
         ))
         covered.append((qty.start, qty.end))
     for match in ARABIC_NUM_RE.finditer(text):
@@ -365,6 +417,7 @@ def extract_source_quantities(text: str, source: str, *, base_offset: int = 0) -
             unit="",
             kind="number",
             raw_unit="",
+            clause_entities=_entities_at_offset(s, clauses),
         ))
     return results
 

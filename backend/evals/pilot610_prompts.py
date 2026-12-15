@@ -37,6 +37,32 @@ BLIND_CASE_KINDS: dict[str, str] = {
     "H08": "mixed",
 }
 BLIND_CHAT_CASE_IDS = frozenset(cid for cid, kind in BLIND_CASE_KINDS.items() if kind == "chat")
+FROZEN_BLIND_MANIFEST: dict[str, dict[str, str]] = {
+    "D01": {"kind": "chat", "sha256": "ef6b58bcbaea75fccbed3d8e84864123ee29f09ad114971c076fda2e5b105da9"},
+    "D03": {"kind": "chat", "sha256": "8a22549607362581cd4c701ffef1570d3d0a7e0d27b69ec06c775f6e1d1fc1b8"},
+    "D05": {"kind": "chat", "sha256": "59e8eca95da0861b384329e30c1621652d54ea1afa8212d073c070eb9bf9193c"},
+    "D06": {"kind": "chat", "sha256": "6c5407b499ddf1debec142f2bfe5e4394ce3defb3f7d87fdb12a1ffccbd16466"},
+    "D07": {"kind": "chat", "sha256": "9f9497c8a3c4ae303e71825d2524ce9fa01d36b1e1f935754258bea23ecf58f7"},
+    "D08": {"kind": "chat", "sha256": "fe7894b3d363af236674d91beb2bd77bd1cec7165e576253050c24a59ab6bea2"},
+    "D10": {"kind": "table", "sha256": "f5a0d1a55a9f1d6626005180b983a319b95c8daa2e883a24b9ae3c5035bfb6aa"},
+    "D11": {"kind": "table", "sha256": "920dcd73344e87240c90c2945f9e7f1011ffb300e75ee5e1311f51b0fdcdf09d"},
+    "D13": {"kind": "code", "sha256": "4a7879e05b5cb2c8438a0f3342055541307429ece199158fc3294ff857dbb478"},
+    "D15": {"kind": "code", "sha256": "81337a695ccdc97ce66f330479bee59783ae4ccaa3e67e283a292d67715bdeaf"},
+    "D16": {"kind": "code", "sha256": "4b452ac6f317ec70d75f30e12a1a33107476f1c30d6e03a8da8f452adf4ce1b1"},
+    "D17": {"kind": "excerpt", "sha256": "278695719362620b7c6949a4313a757f81f0713dd1b919edda04cb3d0885abbe"},
+    "D19": {"kind": "excerpt", "sha256": "7fb567e5b37daf0f7cb5c21895cba47f3f69dcfc58c7c52bbc91a68f2c2260ba"},
+    "D21": {"kind": "mixed", "sha256": "3977900c1f3adb80f0b61ab4ff8dc6655cd1d525357afc1eb22a240f0158fd4e"},
+    "D23": {"kind": "mixed", "sha256": "a77c3823fa978c4a6920f260a6e832deec8b15eb1e95a0f0ab943d9e339deaef"},
+    "D24": {"kind": "mixed", "sha256": "759d17aff9a63c1c8a8e639872c5899a769ea0a8ba0ae7a0b253fc971d5d6147"},
+    "H01": {"kind": "chat", "sha256": "2d0581ebc3676ff6d8cd8075302821bc5d8b902ed832bae8c0292e751037fc9e"},
+    "H02": {"kind": "chat", "sha256": "a3cc2c2a5191f4cc8f2648b1d31ea00f8bb801a2a3518bc14c4c065381ce96f0"},
+    "H03": {"kind": "chat", "sha256": "113e390bf1b5b1821acd8574562df8429edf4fcee97e930f170bb7c6659e17c8"},
+    "H04": {"kind": "table", "sha256": "6b65818e20fac5745c209b060b2066b401186890095e471a2bbc9b57c1e1e18a"},
+    "H05": {"kind": "code", "sha256": "00d30c5f470fc0db478bb7c94c56f30a6695f859b4b6166dc47a5495d25db25e"},
+    "H06": {"kind": "excerpt", "sha256": "209bf120d6e2aefde9db4233bf98b0ec2cc200272225642cff0f25674d19b112"},
+    "H07": {"kind": "mixed", "sha256": "40756fe27c73c7fca118f7c58f244e1e71f3761963aca8e5eea2b86da5084863"},
+    "H08": {"kind": "mixed", "sha256": "1445528f8c9bfaf13ca077242d82c7e841a464479d3e741ac31c8d545303ebbc"},
+}
 U_BLIND_PICK_CASE_IDS = ("D11", "D13", "D15", "D17", "D21", "D23")
 VERBATIM_CASE_IDS = frozenset({"D17", "D18", "D19", "D23", "H06"})
 
@@ -47,7 +73,7 @@ GEMINI_COMMANDCODE_MODEL = "google/gemini-3.8-flash"
 GEMINI_INPUT_USD = "1.50"
 GEMINI_OUTPUT_USD = "7.50"
 GEMINI_LIST_CAP_CNY = "55"
-DEEPSEEK_CASH_CAP_CNY = "5"
+DEEPSEEK_CASH_CAP_CNY = "10"
 
 ROUTER_MAX_TOKENS = 512
 WORKSHOP_MAX_TOKENS = 4096
