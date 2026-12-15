@@ -2993,8 +2993,7 @@
             "schema": { "$ref": "#/definitions/search_settings_snapshot" }
           }
         },
-        "error_statuses": [422, 501],
-        "error_codes": ["not_open"]
+        "error_statuses": [422]
       },
       "DELETE /api/search/credential": {
         "method": "DELETE",
@@ -3013,8 +3012,7 @@
             "schema": { "$ref": "#/definitions/search_settings_snapshot" }
           }
         },
-        "error_statuses": [422, 501],
-        "error_codes": ["not_open"]
+        "error_statuses": [422]
       },
       "GET /api/memory/chart": {
         "method": "GET",
