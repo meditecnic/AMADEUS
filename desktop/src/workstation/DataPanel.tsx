@@ -7,10 +7,10 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { Stamp } from './Stamp';
 import { useSystemMenuRefreshKey } from './SystemMenu';
 import {
-  ApiError, authState, checkDataLocation, createBackup, dataLocation, dataStatus, deleteBackup, deletePreviousDataLocation,
+  ApiError, authState, checkDataLocation, clearAutomaticBackups, createBackup, dataLocation, dataStatus, deleteBackup, deletePreviousDataLocation,
   diskUsage, exportArchive, formatBytes, formatStamp, formatVersion, moveDataLocation,
   ackRestoreResult, cancelRestore, restoreBackup, setPasscode,
-  type AuthState, type Backup, type DataLocation, type DataLocationCheckResult, type DataLocationIssue,
+  type AuthState, type Backup, type ClearedBackups, type DataLocation, type DataLocationCheckResult, type DataLocationIssue,
   type DiskCategory, type DiskUsage, type ExportRequest,
 } from './dataApi';
 import { inShell, pickPath, restartApp, revealInFolder, saveBlob, saveFile } from './shell';
@@ -51,6 +51,20 @@ export function formatBackupDetail(detail: string): string {
     return '备份缺少必要的数据文件，不能用来恢复，可直接删除';
   }
   return '备份校验未通过，不能用来恢复，可直接删除';
+}
+
+const KEPT: Record<string, string> = { pending_restore: '已安排恢复', pending_upgrade: '升级还没做完', rescue: '留着恢复前的原始数据' };
+
+/** What one-click clearing did, said plainly: how many went, which automatic ones stayed and why, which would not go. */
+export function clearedText(result: ClearedBackups, before: Backup[]): { text: string; bad?: boolean } {
+  const when = (id: string) => formatStamp(before.find((row) => row.id === id)?.time ?? idTime(id));
+  const kept = result.kept.filter((row) => row.reason !== 'manual');
+  const parts = [result.cleared ? `已清掉 ${result.cleared} 份自动备份。` : '没有清掉自动备份。'];
+  if (kept.length) parts.push(`留下 ${kept.map((row) => `${when(row.id)}（${KEPT[row.reason] ?? row.reason}）`).join('、')}。`);
+  if (result.failed.length) {
+    parts.push(`${result.failed.map((row) => when(row.id)).join('、')} 没删掉（文件正被占用），稍后再试。`);
+  }
+  return { text: parts.join(''), bad: result.failed.length > 0 };
 }
 
 const ERRORS: Record<string, string> = {
@@ -340,7 +354,8 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
   const [making, setMaking] = useState(false);
   const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [scheduled, setScheduled] = useState<Backup | null>(null);
-  const [asking, setAsking] = useState<{ kind: 'restore' | 'delete'; backup: Backup } | null>(null);
+  const [asking, setAsking] = useState<{ kind: 'restore' | 'delete'; backup: Backup } | { kind: 'clear' } | null>(null);
+  const [cleared, setCleared] = useState<{ text: string; bad?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
 
@@ -351,6 +366,7 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
       setRestoreFailed(null);
       setLoadError(null);
       setNote(null);
+      setCleared(null);
       setAsking(null);
       return;
     }
@@ -392,6 +408,15 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
     setBusy(true);
     setAskError(null);
     try {
+      if (asking.kind === 'clear') {
+        const result = await clearAutomaticBackups();
+        setAsking(null);
+        setCleared(clearedText(result, backups ?? []));
+        const status = await dataStatus().catch(() => null);
+        setBackups(status ? status.backups : (rows) => rows?.filter((row) => row.reason === 'manual'
+          || result.kept.some((kept) => kept.id === row.id) || result.failed.some((failed) => failed.id === row.id)) ?? rows);
+        return;
+      }
       if (asking.kind === 'restore') {
         await restoreBackup(asking.backup.id);
         setScheduled(asking.backup);
@@ -402,7 +427,7 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
       setAsking(null);
     } catch (failure) {
       if (isDataRelocatingFailure(failure)) onRelocating();
-      setAskError(errorText(failure, asking.kind === 'restore' ? '没能安排恢复。' : '没能删除。'));
+      setAskError(errorText(failure, asking.kind === 'restore' ? '没能安排恢复。' : asking.kind === 'clear' ? '没能清掉自动备份。' : '没能删除。'));
     } finally {
       setBusy(false);
     }
@@ -438,6 +463,8 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
   const visibleNote = relocated ? null : note;
   const visibleAsking = relocated ? null : asking;
   const total = visibleBackups?.reduce((sum, row) => sum + row.size, 0) ?? 0;
+  const automatic = visibleBackups?.filter((row) => row.reason !== 'manual') ?? [];
+  const visibleCleared = relocated ? null : cleared;
   return (
     <section className="ws2-m-sec" aria-labelledby="ws2-data-backups">
       <div className="ws2-m-group" id="ws2-data-backups">
@@ -465,6 +492,23 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
         </div>
         <span className="ws2-m-acts">
           <button type="button" className="ws2-m-btn" onClick={() => { void make(); }} disabled={making || !visibleBackups || relocated}>{making ? '备份中…' : '立即备份'}</button>
+        </span>
+      </div>
+      <div className="ws2-m-row">
+        <div className="ws2-m-label">
+          <b>清掉自动备份</b>
+          {visibleCleared ? <small className={visibleCleared.bad ? 'is-bad' : 'is-done'} role="status">{visibleCleared.text}</small>
+            : <small>{automatic.length ? `每周、升级前、恢复前的 ${automatic.length} 份；手动的不动` : '现在没有自动备份'}</small>}
+        </div>
+        <span className="ws2-m-acts">
+          <button
+            type="button"
+            className="ws2-m-btn"
+            onClick={() => { setAskError(null); setCleared(null); setAsking({ kind: 'clear' }); }}
+            disabled={!automatic.length || relocated}
+          >
+            清掉自动备份
+          </button>
         </span>
       </div>
       {visibleLoadError ? <p className="ws2-m-note is-bad">{visibleLoadError}</p> : null}
@@ -515,7 +559,24 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
       <PresenceModal value={visibleAsking}>
         {(current, { leaving, done }) => (
           <OnSheet anchor={anchor}>
-            {current.kind === 'restore' ? (
+            {current.kind === 'clear' ? (
+              <ConfirmDialog
+                title="清掉所有自动备份？"
+                confirmLabel="清掉"
+                danger
+                stamp={<Stamp sub="AUTO">不可撤回</Stamp>}
+                leaving={leaving}
+                onExited={done}
+                busy={busy}
+                error={askError}
+                onConfirm={() => { void answer(); }}
+                onCancel={() => setAsking(null)}
+              >
+                <p>每周、升级前、恢复前自动做的备份会删掉，里面留着的旧对话和记忆副本也一起没了。</p>
+                <p>手动备份不受影响。</p>
+                <p className="ws2-dialog-hint">已经安排要恢复的那份、升级没做完还要用的那份会留着，删不掉的会照实告诉你。</p>
+              </ConfirmDialog>
+            ) : current.kind === 'restore' ? (
               <ConfirmDialog
                 title="恢复到这份备份？"
                 confirmLabel="安排恢复"

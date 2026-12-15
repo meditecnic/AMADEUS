@@ -94,7 +94,19 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     attachments: Map<string, MockAttachment[]>;
     nextMessageId: number;
     stage2: ReturnType<typeof createStage2Store>;
+    /** Kept per provider, address, model and ability, as the backend keeps it. */
+    optIns: Map<string, boolean>;
   }>();
+  const optInKey = (...parts: string[]) => JSON.stringify(parts);
+  const manifestFor = (current: { search: typeof searchSettings; providers: ReturnType<typeof createProviderStore>; optIns: Map<string, boolean> },
+    providerId: string, modelId: string) => {
+    const row = current.providers.rows.find((item) => item.id === providerId);
+    const address = String(row?.base_url ?? '');
+    return capabilityManifest(providerId, modelId, current.search, {
+      compatible: row?.source === 'user_config' || providerId === 'custom' || providerId.startsWith('custom:'),
+      chosen: (capability) => current.optIns.get(optInKey(providerId, address, modelId, capability)) === true,
+    });
+  };
   let counter = 0;
 
   const searchReady = () => {
@@ -124,6 +136,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         attachments: new Map(),
         nextMessageId: 100,
         stage2: createStage2Store(scenarios[name].stage2 ? draftingSeed : {}),
+        optIns: new Map(),
       };
       clients.set(key, current);
     }
@@ -267,10 +280,19 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       const providerId = url.searchParams.get('provider_id') ?? '';
       const modelId = url.searchParams.get('model') ?? '';
       if (!providerId || !modelId) return fail(422, 'provider_and_model_required');
-      return ok(capabilityManifest(providerId, modelId, state(name, client).search));
+      return ok(manifestFor(state(name, client), providerId, modelId));
     }
     if (path === '/api/capabilities/opt-in' && method === 'PATCH') {
-      return ok(capabilityManifest(String(body.provider_id ?? ''), String(body.model ?? ''), state(name, client).search));
+      const current = state(name, client);
+      const providerId = String(body.provider_id ?? '');
+      const modelId = String(body.model ?? '');
+      const capability = String(body.capability ?? '');
+      const row = current.providers.rows.find((item) => item.id === providerId && item.enabled !== false);
+      if (!row) return fail(404, 'provider_not_found');
+      const entry = (manifestFor(current, providerId, modelId).capabilities as Record<string, { opt_in: { required: boolean } }>)[capability];
+      if (!entry?.opt_in.required) return fail(409, 'opt_in_not_required');
+      current.optIns.set(optInKey(providerId, String(row.base_url ?? ''), modelId, capability), body.enabled === true);
+      return ok(manifestFor(current, providerId, modelId));
     }
     if (path === '/api/voice/input') {
       if (method === 'PATCH' && typeof body.deepseek_asr_fallback === 'boolean') voiceInput.deepseek_asr_fallback.enabled = body.deepseek_asr_fallback;

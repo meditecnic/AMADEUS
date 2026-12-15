@@ -39,11 +39,18 @@ type CallRecord = { url: string; method: string; body?: any; hasBody: boolean };
 let calls: CallRecord[];
 let locationHandler: ((url: string, method: string, body: any) => Promise<Response> | Response) | null;
 let exportDisposition: string | null;
+type ClearReply = { cleared: number; kept: { id: string; reason: string }[]; failed: { id: string; reason: string }[] };
+let clearReply: (rows: typeof BACKUPS) => ClearReply;
 
 beforeEach(() => {
   calls = [];
   locationHandler = null;
   exportDisposition = 'attachment; filename="amadeus-20261118-conversations-all.zip"';
+  clearReply = (rows) => ({
+    cleared: rows.filter((row) => row.reason !== 'manual').length,
+    kept: rows.filter((row) => row.reason === 'manual').map((row) => ({ id: row.id, reason: 'manual' })),
+    failed: [],
+  });
   shellMock.inShell = false;
   shellMock.pickPath.mockReset().mockResolvedValue(null);
   shellMock.restartApp.mockReset().mockResolvedValue(undefined);
@@ -71,6 +78,11 @@ beforeEach(() => {
         },
       });
     }
+    if (url === '/api/data/backups/clear-automatic' && method === 'POST') {
+      const reply = clearReply(rows);
+      rows = rows.filter((row) => row.reason === 'manual' || [...reply.kept, ...reply.failed].some((kept) => kept.id === row.id));
+      return json(200, reply);
+    }
     if (url.endsWith('/restore') && method === 'POST') return json(200, { restart_required: true });
     if (url.startsWith('/api/data/backups/') && method === 'DELETE') {
       rows = rows.filter((row) => !url.endsWith(row.id));
@@ -92,6 +104,41 @@ afterEach(() => {
 });
 
 const mount = () => render(<div className="ws2"><DataPanel /></div>);
+
+describe('DataPanel clearing automatic backups', () => {
+  it('confirms first, says manual backups are untouched, clears only the automatic ones and says how many', async () => {
+    mount();
+    const list = await screen.findByRole('list', { name: '备份' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getByText('每周、升级前、恢复前的 1 份；手动的不动')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '清掉自动备份' }));
+    const dialog = screen.getByRole('alertdialog', { name: '清掉所有自动备份？' });
+    expect(dialog).toHaveTextContent('手动备份不受影响。');
+    expect(calls.some((call) => call.url === '/api/data/backups/clear-automatic')).toBe(false);
+    fireEvent.click(within(dialog).getByRole('button', { name: '清掉' }));
+    expect(await screen.findByText('已清掉 1 份自动备份。')).toBeInTheDocument();
+    await waitFor(() => expect(within(list).getAllByRole('listitem')).toHaveLength(1));
+    expect(within(list).getByRole('listitem')).toHaveTextContent('手动');
+    expect(screen.getByRole('button', { name: '清掉自动备份' })).toBeDisabled();
+  });
+
+  it('names what it kept for a restore and what it could not remove', async () => {
+    clearReply = (rows) => ({
+      cleared: 0,
+      kept: [{ id: rows[0].id, reason: 'manual' }, { id: '20261101T030000000000Z-pre-restore', reason: 'pending_restore' }],
+      failed: [{ id: rows[1].id, reason: 'in_use' }],
+    });
+    mount();
+    await screen.findByRole('list', { name: '备份' });
+    fireEvent.click(screen.getByRole('button', { name: '清掉自动备份' }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '清掉' }));
+    const said = await screen.findByText(/^没有清掉自动备份。/);
+    expect(said).toHaveTextContent(/留下 2026-1[01]-\d{2} \d{2}:\d{2}（已安排恢复）。/);
+    expect(said).toHaveTextContent(/。2026-10-2\d \d{2}:\d{2} 没删掉（文件正被占用），稍后再试。$/);
+    expect(said).not.toHaveTextContent('手动');
+    expect(said).toHaveClass('is-bad');
+  });
+});
 
 describe('DataPanel', () => {
   it('says in one line that remembered content goes to the chosen model provider (moved here from the archive floor)', async () => {

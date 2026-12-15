@@ -78,6 +78,8 @@ import { keepPreviews } from '../workstation/composer/sentPreviews';
 import { attachmentsLine } from '../workstation/composer/tray';
 import { useComposerTray } from '../workstation/composer/tray';
 import { useStage2 } from '../workstation/stage2/source';
+import { refreshCapabilities, useCapabilities } from '../workstation/capabilities';
+import { CapabilityMarks } from '../workstation/CapabilityHints';
 import type { TurnExtras } from '../workstation/stage2/types';
 import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
@@ -1605,6 +1607,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     return now && msg.id === lastUserLineId && msg.content === now.content ? now.extras : undefined;
   };
   const abilities = stage2.abilitiesOf(activeModelId);
+  const capabilities = useCapabilities(locked ? null : activeProviderId, activeModelId);
   const sheetsOf = (msg: Message) => (msg.role === 'assistant' && !msg.streaming && msg.turnId
     ? stage2.turns[msg.turnId]?.sheets ?? [] : []);
   // What she looked up is a footnote under the reply (SourcesNote), not a sheet for the sheet window.
@@ -2653,6 +2656,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
     const settings = await response.json() as WebSearchSettingsSnapshot;
     applyWebSearchSettings(settings);
+    refreshCapabilities();
   };
 
   const handleSaveWebSearchKey = async (provider: WebSearchProviderId, key: string) => {
@@ -2663,6 +2667,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     });
     if (!response.ok) throw new Error('web_search_credential_save_failed');
     applyWebSearchSettings(await response.json() as WebSearchSettingsSnapshot);
+    refreshCapabilities();
   };
 
   const handleClearWebSearchCredential = async (provider: WebSearchProviderId) => {
@@ -2676,6 +2681,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
     setWebSearchApiKey('');
     applyWebSearchSettings(await response.json() as WebSearchSettingsSnapshot);
+    refreshCapabilities();
   };
 
   const handleAudioInit = () => {
@@ -3382,6 +3388,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           worldline={worldline}
           onSubmit={handleSend}
           preview={composerPreview}
+          abilities={<CapabilityMarks capabilities={capabilities} onOpen={() => openMenu('connections')} />}
           field={(
             <TextFieldMenu fieldRef={composerRef}>
             <textarea

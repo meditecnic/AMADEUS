@@ -8,6 +8,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { chatCheckMessage, type ChatCheckState } from './ConnectionCheck';
 import { connectionLamp, type ConnectionLamp } from './ConnectionList';
 import { clearKey, connect, ConnectFailure, connectError, listModels, refreshModelCatalog, removeProfile, saveKey, updateProfile } from './connectApi';
+import { CapabilityGroup } from './CapabilityHints';
 import { ApiError } from './dataApi';
 import { setShelf, useModelShelf } from './modelShelf';
 import {
@@ -109,6 +110,7 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
   const rows = providers
     .filter((row) => connected(row, activeProviderId))
     .sort((a, b) => Number(b.id === activeProviderId) - Number(a.id === activeProviderId));
+  const activeRow = providers.find((row) => row.id === activeProviderId);
   const taken = new Set(rows.map((row) => entryFor(row)?.id).filter(Boolean));
   const addable = CATALOG.filter((entry) => entry.popular && !taken.has(entry.id));
 
@@ -178,6 +180,16 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
           </span>
         </div>
       </section>
+
+      {activeRow && props.activeModelId ? (
+        <CapabilityGroup
+          providerId={activeRow.id}
+          modelId={props.activeModelId}
+          providerName={activeRow.display_name}
+          modelName={activeRow.catalog?.find((entry) => entry.id === props.activeModelId)?.display_name ?? props.activeModelId}
+          locked={props.relocating}
+        />
+      ) : null}
 
       {props.pool
         ? <SearchPoolGroup {...props.pool} relocating={props.relocating} />
