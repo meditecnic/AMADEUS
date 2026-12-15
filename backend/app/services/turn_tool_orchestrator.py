@@ -588,14 +588,33 @@ def provider_message_builder(adapter: Any) -> Any:
             or deepseek_service.build_persona_messages)
 
 
+_IMAGE_PART_TOKEN_ESTIMATE = 1024
+
+
+def _content_estimated_tokens(content: Any) -> int:
+    from app.services.prompt_compiler import PromptCompiler
+
+    if isinstance(content, list):
+        total = 0
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            part_type = part.get("type")
+            if part_type in {"text", "input_text"}:
+                total += PromptCompiler._estimate_tokens(str(part.get("text") or ""))
+            elif part_type in {"image_url", "input_image"}:
+                total += _IMAGE_PART_TOKEN_ESTIMATE
+        return total
+    return PromptCompiler._estimate_tokens(str(content or ""))
+
+
 def request_envelope_tokens(history, system_prompt, memory_summary, message_builder) -> int:
     from app.services.llm_interface import build_stream_messages
-    from app.services.prompt_compiler import PromptCompiler
 
     messages = build_stream_messages(
         message_builder, history, memory_summary, system_prompt or "", isolated=False,
     )
-    return sum(PromptCompiler._estimate_tokens(str(row.get("content") or "")) for row in messages)
+    return sum(_content_estimated_tokens(row.get("content")) for row in messages)
 
 
 def split_current_turn(history: list) -> tuple[list, list]:
@@ -625,8 +644,6 @@ def trim_request_history(
     memory_summary: str, message_builder: Any, budget: int,
 ) -> tuple[list, int]:
     """Drop whole oldest messages from a send-only copy, before any Memory cuts."""
-    from app.services.prompt_compiler import PromptCompiler
-
     complete = list(old_history) + list(turn_messages)
     envelope = []
 
@@ -646,10 +663,10 @@ def trim_request_history(
         cut = previous = 0
         while cut < len(old_history):
             previous = cut
-            total -= PromptCompiler._estimate_tokens(str(old_history[cut].get("content") or ""))
+            total -= _content_estimated_tokens(old_history[cut].get("content"))
             cut += 1
             while cut < len(old_history) and old_history[cut].get("role") == "assistant":
-                total -= PromptCompiler._estimate_tokens(str(old_history[cut].get("content") or ""))
+                total -= _content_estimated_tokens(old_history[cut].get("content"))
                 cut += 1
             if total <= budget:
                 break

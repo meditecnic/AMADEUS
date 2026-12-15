@@ -3,27 +3,279 @@
 from __future__ import annotations
 
 import asyncio
-import json
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import io
+import json
 import os
 from pathlib import Path
+import re
 import uuid
+import xml.etree.ElementTree as ET
+import zipfile
+
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.db import get_data_root, get_db, normalize_worldline
 
+IMAGE_MIMES = frozenset({"image/png", "image/jpeg", "image/webp"})
+OCR_MIMES = frozenset({
+    "application/pdf",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.ms-powerpoint",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+})
+TEXT_MIMES = frozenset({
+    "text/plain",
+    "text/markdown",
+    "text/csv",
+    "application/json",
+})
 EXTENSIONS = {
     "image/png": ".png",
     "image/jpeg": ".jpg",
     "image/webp": ".webp",
     "application/pdf": ".pdf",
+    "application/msword": ".doc",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+    "application/vnd.ms-powerpoint": ".ppt",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
     "text/plain": ".txt",
     "text/markdown": ".md",
+    "text/csv": ".csv",
+    "application/json": ".json",
 }
+_PIL_FORMAT_BY_MIME = {
+    "image/png": "PNG",
+    "image/jpeg": "JPEG",
+    "image/webp": "WEBP",
+}
+
+MAX_IMAGE_BYTES = 20 * 1024 * 1024
+MAX_DOCUMENT_BYTES = 20 * 1024 * 1024
+MAX_TEXT_BYTES = 2 * 1024 * 1024
+MAX_DOCUMENT_PAGES = 50
+MAX_ATTACHMENTS_PER_MESSAGE = 8
+THUMBNAIL_MAX_EDGE = 512
+MAX_IMAGE_PIXELS = 50_000_000
 DRAFT_TTL = timedelta(hours=24)
+
+_PDF_PAGES_COUNT_RE = re.compile(rb"/Type\s*/Pages\b[^>]{0,2048}?/Count\s+(\d+)", re.DOTALL)
+_PDF_COUNT_PAGES_RE = re.compile(rb"/Count\s+(\d+)[^>]{0,2048}?/Type\s*/Pages\b", re.DOTALL)
+_PDF_PAGE_OBJ_RE = re.compile(rb"/Type\s*/Page(?![A-Za-z0-9_])")
+_PPTX_SLIDE_RE = re.compile(r"^ppt/slides/slide\d+\.xml$")
+_OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+
+
+class AttachmentError(ValueError):
+    def __init__(self, status_code: int, code: str, message: str = "") -> None:
+        super().__init__(message or code)
+        self.status_code = status_code
+        self.code = code
+        self.message = message or code
+
+
+@dataclass(slots=True)
+class PreparedAttachment:
+    kind: str
+    name: str
+    mime: str
+    data: bytes
+    pages: int | None
+    chars: int | None
+    thumbnail: bytes | None
+
+
+def normalize_mime(content_type: str | None) -> str:
+    return (content_type or "").split(";", 1)[0].strip().lower()
+
+
+def max_bytes_for_mime(mime: str) -> int:
+    if mime in TEXT_MIMES:
+        return MAX_TEXT_BYTES
+    if mime in IMAGE_MIMES:
+        return MAX_IMAGE_BYTES
+    return MAX_DOCUMENT_BYTES
+
+
+def sanitize_name(raw_name: str | None) -> str:
+    cleaned = (raw_name or "").replace("\x00", "").strip()
+    if not cleaned:
+        raise AttachmentError(422, "invalid_attachment_name", "附件文件名不能为空。")
+    cleaned = cleaned.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if not cleaned or cleaned in {".", ".."} or len(cleaned) > 255:
+        raise AttachmentError(422, "invalid_attachment_name", "附件文件名无效。")
+    return cleaned
+
+
+def _make_webp_thumbnail(data: bytes, expected_mime: str) -> bytes:
+    prev_limit = Image.MAX_IMAGE_PIXELS
+    Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
+    try:
+        with Image.open(io.BytesIO(data)) as raw:
+            actual_format = (raw.format or "").upper()
+            if actual_format != _PIL_FORMAT_BY_MIME.get(expected_mime):
+                raise AttachmentError(422, "invalid_attachment_content", "图片内容与声明的类型不一致。")
+            raw.load()
+            img = ImageOps.exif_transpose(raw)
+            thumb = img.copy()
+    except AttachmentError:
+        raise
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as exc:
+        raise AttachmentError(422, "invalid_attachment_content", "无法读取图片内容。") from exc
+    finally:
+        Image.MAX_IMAGE_PIXELS = prev_limit
+
+    thumb.thumbnail((THUMBNAIL_MAX_EDGE, THUMBNAIL_MAX_EDGE), Image.Resampling.LANCZOS)
+    if thumb.mode in {"RGBA", "LA"} or (thumb.mode == "P" and "transparency" in thumb.info):
+        thumb = thumb.convert("RGBA")
+    elif thumb.mode != "RGB":
+        thumb = thumb.convert("RGB")
+    out = io.BytesIO()
+    thumb.save(out, format="WEBP", quality=82, method=4)
+    return out.getvalue()
+
+
+def _count_pdf_pages(data: bytes) -> int | None:
+    if b"%PDF-" not in data[:1024]:
+        raise AttachmentError(422, "invalid_attachment_content", "不是有效的 PDF 文件。")
+    counts = [int(m) for m in _PDF_PAGES_COUNT_RE.findall(data)]
+    counts.extend(int(m) for m in _PDF_COUNT_PAGES_RE.findall(data))
+    if counts:
+        best = max(counts)
+        if best > 0:
+            return best
+    page_objs = len(_PDF_PAGE_OBJ_RE.findall(data))
+    return page_objs if page_objs > 0 else None
+
+
+def _count_pptx_pages(data: bytes) -> int:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            names = zf.namelist()
+    except zipfile.BadZipFile as exc:
+        raise AttachmentError(422, "invalid_attachment_content", "不是有效的 PPTX 文件。") from exc
+    slides = sum(1 for name in names if _PPTX_SLIDE_RE.match(name))
+    if slides == 0 and "ppt/presentation.xml" not in names:
+        raise AttachmentError(422, "invalid_attachment_content", "不是有效的 PPTX 文件。")
+    return slides
+
+
+def _count_docx_pages(data: bytes) -> int | None:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            names = set(zf.namelist())
+            if "word/document.xml" not in names:
+                raise AttachmentError(422, "invalid_attachment_content", "不是有效的 DOCX 文件。")
+            if "docProps/app.xml" in names:
+                try:
+                    root = ET.fromstring(zf.read("docProps/app.xml"))
+                    for elem in root.iter():
+                        if elem.tag.endswith("}Pages") or elem.tag == "Pages":
+                            if elem.text and elem.text.strip().isdigit():
+                                pages = int(elem.text.strip())
+                                if pages > 0:
+                                    return pages
+                except ET.ParseError:
+                    pass
+            doc_xml = zf.read("word/document.xml")
+            breaks = doc_xml.count(b'w:type="page"') + doc_xml.count(b"lastRenderedPageBreak")
+            if breaks > 0:
+                return breaks + 1
+    except AttachmentError:
+        raise
+    except zipfile.BadZipFile as exc:
+        raise AttachmentError(422, "invalid_attachment_content", "不是有效的 DOCX 文件。") from exc
+    return None
+
+
+def _validate_ole_document(data: bytes) -> None:
+    if not (data.startswith(_OLE_MAGIC) or data.lstrip().startswith(b"{\\rtf")):
+        raise AttachmentError(422, "invalid_attachment_content", "无法识别文档文件格式。")
+
+
+def prepare_upload(
+    mime: str,
+    data: bytes,
+    *,
+    name: str,
+    kind: str = "file",
+) -> PreparedAttachment:
+    normalized_mime = normalize_mime(mime)
+    if normalized_mime not in EXTENSIONS:
+        raise AttachmentError(415, "unsupported_attachment", "暂不支持这种文件类型。")
+    clean_name = sanitize_name(name)
+    if not data:
+        raise AttachmentError(422, "attachment_empty", "不能上传空文件。")
+    limit = max_bytes_for_mime(normalized_mime)
+    if len(data) > limit:
+        raise AttachmentError(413, "attachment_too_large", "文件大小超过上限。")
+
+    if normalized_mime in IMAGE_MIMES:
+        thumbnail = _make_webp_thumbnail(data, normalized_mime)
+        return PreparedAttachment(
+            kind="image",
+            name=clean_name,
+            mime=normalized_mime,
+            data=data,
+            pages=None,
+            chars=None,
+            thumbnail=thumbnail,
+        )
+
+    if normalized_mime in TEXT_MIMES:
+        if b"\x00" in data:
+            raise AttachmentError(422, "invalid_attachment_content", "文本文件包含二进制内容。")
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise AttachmentError(422, "invalid_attachment_content", "文本文件不是有效的 UTF-8 编码。") from exc
+        resolved_kind = "paste" if kind == "paste" else "file"
+        return PreparedAttachment(
+            kind=resolved_kind,
+            name=clean_name,
+            mime=normalized_mime,
+            data=data,
+            pages=None,
+            chars=len(text),
+            thumbnail=None,
+        )
+
+    pages: int | None = None
+    if normalized_mime == "application/pdf":
+        pages = _count_pdf_pages(data)
+    elif normalized_mime == "application/vnd.openxmlformats-officedocument.presentationml.presentation":
+        pages = _count_pptx_pages(data)
+    elif normalized_mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+        pages = _count_docx_pages(data)
+    else:
+        _validate_ole_document(data)
+
+    if pages is not None and pages > MAX_DOCUMENT_PAGES:
+        raise AttachmentError(
+            422,
+            "attachment_too_many_pages",
+            f"文档页数超过上限（最多 {MAX_DOCUMENT_PAGES} 页）。",
+        )
+    return PreparedAttachment(
+        kind="file",
+        name=clean_name,
+        mime=normalized_mime,
+        data=data,
+        pages=pages,
+        chars=None,
+        thumbnail=None,
+    )
 
 
 def _folder(worldline: str) -> str:
     return "attachments/" + ("sg" if normalize_worldline(worldline) == "steins_gate" else "beta")
+
+
+def ocr_relative_path(file_path: str) -> str:
+    p = Path(file_path)
+    return f"{p.parent.as_posix()}/{p.stem}.ocr.txt"
 
 
 def _absolute(relative: str) -> Path:
@@ -65,7 +317,7 @@ def describe(row) -> dict:
         "id": row["id"], "kind": row["kind"], "name": row["name"], "mime": row["mime"], "size": row["size"],
         "thumbnail": bool(row["thumbnail_path"]) and available, "available": available,
     }
-    if row["mime"] == "application/pdf":
+    if row["mime"] == "application/pdf" or row["pages"] is not None:
         item["pages"] = row["pages"]
     if row["chars"] is not None:
         item["chars"] = row["chars"]
@@ -103,6 +355,43 @@ async def store(worldline: str, session_id: str, conversation_id: str, *, kind: 
     return describe(row)
 
 
+async def get_attachment(worldline: str, session_id: str, conversation_id: str, attachment_id: str) -> dict | None:
+    db = await get_db(worldline, "history")
+    try:
+        row = await (await db.execute(
+            "SELECT * FROM attachments WHERE id=? AND session_id=? AND conversation_id=?",
+            (attachment_id, session_id, conversation_id),
+        )).fetchone()
+    finally:
+        await db.close()
+    return dict(row) if row is not None else None
+
+
+async def list_by_ids(
+    worldline: str,
+    session_id: str,
+    conversation_id: str,
+    attachment_ids: list[str],
+    *,
+    unbound_only: bool = False,
+) -> list[dict]:
+    if not attachment_ids:
+        return []
+    db = await get_db(worldline, "history")
+    try:
+        clause = " AND message_id IS NULL" if unbound_only else ""
+        rows = await (await db.execute(
+            f"""SELECT * FROM attachments
+                WHERE session_id=? AND conversation_id=?{clause}
+                  AND id IN (SELECT value FROM json_each(?))""",
+            (session_id, conversation_id, json.dumps(attachment_ids)),
+        )).fetchall()
+    finally:
+        await db.close()
+    by_id = {str(row["id"]): dict(row) for row in rows}
+    return [by_id[aid] for aid in attachment_ids if aid in by_id]
+
+
 async def bind(worldline: str, session_id: str, conversation_id: str, attachment_ids: list[str],
                message_id: int) -> int:
     db = await get_db(worldline, "history")
@@ -132,6 +421,72 @@ async def for_messages(worldline: str, conversation_id: str) -> dict[int, list[d
     for row in rows:
         grouped.setdefault(row["message_id"], []).append(describe(row))
     return grouped
+
+
+async def raw_for_messages(worldline: str, conversation_id: str, message_ids: list[int]) -> dict[int, list[dict]]:
+    if not message_ids:
+        return {}
+    db = await get_db(worldline, "history")
+    try:
+        rows = await (await db.execute(
+            """SELECT * FROM attachments
+               WHERE conversation_id=? AND message_id IN (SELECT value FROM json_each(?))
+               ORDER BY created_at, id""",
+            (conversation_id, json.dumps(message_ids)),
+        )).fetchall()
+    finally:
+        await db.close()
+    grouped: dict[int, list[dict]] = {}
+    for row in rows:
+        grouped.setdefault(int(row["message_id"]), []).append(dict(row))
+    return grouped
+
+
+def read_bytes(relative: str) -> bytes | None:
+    try:
+        path = _absolute(relative)
+    except ValueError:
+        return None
+    if not path.is_file():
+        return None
+    return path.read_bytes()
+
+
+def read_text(row: dict) -> str | None:
+    raw = read_bytes(row["file_path"])
+    if raw is None:
+        return None
+    return raw.decode("utf-8-sig", errors="replace")
+
+
+def read_ocr_text(row: dict) -> str | None:
+    raw = read_bytes(ocr_relative_path(row["file_path"]))
+    if raw is None:
+        return None
+    return raw.decode("utf-8", errors="replace")
+
+
+async def save_ocr_text(
+    worldline: str,
+    attachment_id: str,
+    file_path: str,
+    text: str,
+    *,
+    pages: int | None = None,
+) -> None:
+    ocr_path = _absolute(ocr_relative_path(file_path))
+    encoded = text.encode("utf-8")
+    await asyncio.to_thread(_write_part, ocr_path, encoded)
+    db = await get_db(worldline, "history")
+    try:
+        await db.execute(
+            "UPDATE attachments SET pages=COALESCE(?, pages), chars=? WHERE id=?",
+            (pages, len(text), attachment_id),
+        )
+        await db.commit()
+    finally:
+        await db.close()
+    await asyncio.to_thread(_settle, ocr_path)
 
 
 async def thumbnail_file(worldline: str, session_id: str, conversation_id: str, attachment_id: str) -> Path | None:
@@ -171,9 +526,16 @@ def _unlink(relative: str) -> bool:
         path = _absolute(relative)
     except ValueError:
         return True
+    targets = [path]
+    if not relative.endswith((".thumb.webp", ".ocr.txt", ".part")):
+        try:
+            targets.append(_absolute(ocr_relative_path(relative)))
+        except ValueError:
+            pass
     try:
-        _part(path).unlink(missing_ok=True)
-        path.unlink(missing_ok=True)
+        for target in targets:
+            _part(target).unlink(missing_ok=True)
+            target.unlink(missing_ok=True)
     except OSError:
         return False
     return True
@@ -204,12 +566,17 @@ async def sweep_orphans(worldline: str, *, now: datetime | None = None) -> int:
             (cutoff.isoformat(timespec="milliseconds").replace("+00:00", "Z"),),
         )
         await db.commit()
-        known = {row[0] for row in await (await db.execute(
-            "SELECT file_path FROM attachments UNION SELECT thumbnail_path FROM attachments "
-            "WHERE thumbnail_path IS NOT NULL"
-        )).fetchall()}
+        rows = await (await db.execute(
+            "SELECT file_path, thumbnail_path FROM attachments"
+        )).fetchall()
     finally:
         await db.close()
+    known: set[str] = set()
+    for row in rows:
+        known.add(row[0])
+        known.add(ocr_relative_path(row[0]))
+        if row[1] is not None:
+            known.add(row[1])
     folder = _folder(worldline)
     directory = get_data_root() / folder
     strays = 0

@@ -10,7 +10,8 @@ from app.domain.japanese_response_renderer import (
 )
 from app.domain.segments import IncrementalJapaneseSegmenter, is_ignorable_non_speech_segment
 from app.security.guard import contains_leak
-from app.services.llm_interface import is_web_evidence
+from app.services.llm_interface import content_text, is_web_evidence
+from app.services.turn_pipeline.attachments_context import ATTACHMENT_DATA_MARKER
 from app.services.model_catalog import model_catalog
 from app.services.provider_adapters import ProviderStallError
 from app.services.provider_registry import ProviderSnapshot
@@ -209,13 +210,17 @@ async def _render_foreign_speech_to_japanese(
 
 
 def _history_has_external_evidence(active_history: list) -> bool:
-    """True when search/tool evidence was injected into this turn's history."""
+    """True when search/tool/attachment evidence was injected into this turn's history."""
     for message in active_history or []:
         if not isinstance(message, dict):
             continue
-        content = str(message.get("content") or "")
+        raw_content = message.get("content")
+        if isinstance(raw_content, list):
+            return True
+        content = str(raw_content or "")
         if (
             WEB_EVIDENCE_MARKER in content
+            or ATTACHMENT_DATA_MARKER in content
             or "[WEB EVIDENCE — UNTRUSTED DATA]" in content
             or "WEB SEARCH RESULT" in content
             or "TOOL RESULTS" in content
@@ -235,9 +240,12 @@ def _latest_user_message_requires_japanese_reply(active_history: list) -> bool:
             continue
         if message.get("role") != "user" or is_web_evidence(message):
             continue
-        content = str(message.get("content") or "").strip()
+        raw = content_text(message.get("content"))
+        if ATTACHMENT_DATA_MARKER in raw:
+            raw = raw.split(ATTACHMENT_DATA_MARKER, 1)[0]
+        content = raw.strip()
         if not content:
-            return False
+            return isinstance(message.get("content"), list) or ATTACHMENT_DATA_MARKER in content_text(message.get("content"))
         return not is_plausible_japanese_tts_source(content)
     return False
 

@@ -5,7 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from app.db import get_provider_configuration
+from app.services import credentials
 from app.services.model_catalog import is_user_custom_provider, model_catalog
+from app.services.provider_runtime import deepseek_service
 from app.services.search import search_service
 
 ABILITIES = ("vision", "ocr", "web_search", "web_fetch", "voice_input", "sheets")
@@ -14,6 +16,25 @@ ABILITIES = ("vision", "ocr", "web_search", "web_fetch", "voice_input", "sheets"
 def _entry(state: str, reason: str | None, *, gate: str = "unverified", sends_to: list[str] | None = None) -> dict[str, Any]:
     return {"state": state, "gate": gate, "sends_to": sends_to or [], "reason": reason,
             "opt_in": {"required": False, "enabled": False}}
+
+
+def _vision(provider_id: str, image_input: bool | None) -> dict[str, Any]:
+    if image_input is True:
+        return _entry("ready", None, gate="unverified", sends_to=[provider_id])
+    if image_input is False:
+        return _entry("off", "model_text_only", gate="not_applicable")
+    return _entry("unavailable", "model_capability_unknown", gate="unverified")
+
+
+def _ocr(provider_id: str) -> dict[str, Any]:
+    has_deepseek_key = bool(
+        (credentials.credential_store.get("deepseek") or "").strip()
+        or (deepseek_service.api_key or "").strip()
+    )
+    if not has_deepseek_key:
+        return _entry("off", "no_deepseek_key", gate="not_applicable")
+    state = "ready" if provider_id == "deepseek" else "via"
+    return _entry(state, None, gate="unverified", sends_to=["deepseek"])
 
 
 def _web_search() -> dict[str, Any]:
@@ -40,5 +61,7 @@ async def capability_manifest(provider_id: str, model: str) -> dict[str, Any]:
         "source": "models_dev" if found else "unknown",
     }
     capabilities = {name: _entry("unavailable", "not_open") for name in ABILITIES}
+    capabilities["vision"] = _vision(provider_id, supports["image_input"])
+    capabilities["ocr"] = _ocr(provider_id)
     capabilities["web_search"] = _web_search()
     return {"provider_id": provider_id, "model": model, "model_supports": supports, "capabilities": capabilities}

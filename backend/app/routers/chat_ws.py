@@ -66,7 +66,8 @@ def _send_error(code: str, message: str) -> dict:
 SEND_MISMATCH = _send_error("send_conversation_mismatch", "这条消息属于另一个会话，没有发出。")
 SEND_NOT_READY = _send_error("send_not_ready", "连接还没准备好，请稍后再发。")
 SEND_TOO_LONG = _send_error("send_too_long", "消息太长了，请分几次发（上限 8000 字）。")
-SEND_NOT_OPEN = _send_error("send_not_open", "附件和语音确认发送还没开放。")
+SEND_NOT_OPEN = _send_error("send_not_open", "语音确认发送还没开放。")
+SEND_INVALID_ATTACHMENTS = _send_error("send_invalid", "附件无效或已发送，请重新添加后再试。")
 SEND_PROCESSING = _send_error("send_conversation_busy", "系统正在处理中，请稍后再试")
 SEND_OBSOLETE_FIELD = _send_error("send_invalid", "禁止使用已废弃的 'message' 字段")
 SEND_MISSING_CONTENT = _send_error("send_invalid", "聊天消息中缺失 'content' 字段")
@@ -625,9 +626,23 @@ class ChatConnection:
         if len(content) > MAX_USER_MESSAGE_LENGTH:
             self.reply(SEND_TOO_LONG)
             return
-        if data.get("attachment_ids") or data.get("voice_preview_id"):
+        if data.get("voice_preview_id"):
             self.reply(SEND_NOT_OPEN)
             return
+        raw_attachments = data.get("attachment_ids")
+        attachment_ids: tuple[str, ...] = ()
+        if raw_attachments is not None:
+            from app.services.attachments import MAX_ATTACHMENTS_PER_MESSAGE
+
+            if (
+                frame_type != "chat.send"
+                or not isinstance(raw_attachments, list)
+                or len(raw_attachments) > MAX_ATTACHMENTS_PER_MESSAGE
+                or any(not isinstance(item, str) or not item.strip() for item in raw_attachments)
+            ):
+                self.reply(SEND_INVALID_ATTACHMENTS)
+                return
+            attachment_ids = tuple(dict.fromkeys(item.strip() for item in raw_attachments))
         if session.is_busy or (session.protocol_version < 2 and session.turn_queue.has_work()):
             self.reply(SEND_PROCESSING)
             return
@@ -647,14 +662,17 @@ class ChatConnection:
                     return
                 self.reply(SEND_MISMATCH)
                 return
-            await self.enqueue(content, binding.worldline, binding.conversation_id, explicit=True)
+            await self.enqueue(content, binding.worldline, binding.conversation_id, explicit=True, attachment_ids=attachment_ids)
             return
         binding = manager.implicit(self.connection_id)
         if binding is None:
             self.reply(SEND_MISMATCH)
             return
         if binding.mode == "history":
-            await self.enqueue(content, binding.worldline, binding.conversation_id, explicit=False)
+            await self.enqueue(content, binding.worldline, binding.conversation_id, explicit=False, attachment_ids=attachment_ids)
+            return
+        if attachment_ids:
+            self.reply(SEND_INVALID_ATTACHMENTS)
             return
         await self.send_from_draft(content, binding)
 
@@ -669,7 +687,15 @@ class ChatConnection:
 
         return check
 
-    async def enqueue(self, content: str, worldline: str, conversation_id: str, *, explicit: bool):
+    async def enqueue(
+        self,
+        content: str,
+        worldline: str,
+        conversation_id: str,
+        *,
+        explicit: bool,
+        attachment_ids: tuple[str, ...] = (),
+    ):
         session = self.session
         async with conversation_admission(worldline, session.session_id, conversation_id):
             return await session.turn_queue.enqueue(
@@ -677,6 +703,7 @@ class ChatConnection:
                 worldline=worldline, conversation_id=conversation_id,
                 reasoning_effort=session.reasoning_effort,
                 still_valid=self.still_valid(conversation_id, explicit),
+                attachment_ids=attachment_ids,
             )
 
     async def send_from_draft(self, content: str, binding) -> None:

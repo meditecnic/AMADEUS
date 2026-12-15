@@ -144,6 +144,8 @@ async def get_session_messages(
     worldline: str = "steins_gate",
     conversation_id: str | None = None,
 ):
+    from app.services import attachments
+
     wl = normalize_worldline(worldline)
     cid = await _resolve_conversation_id(session_id, wl, conversation_id)
     db = await get_db(wl, "history")
@@ -153,9 +155,15 @@ async def get_session_messages(
                FROM messages WHERE session_id=? AND conversation_id=? ORDER BY id""",
             (session_id, cid),
         )
-        return [dict(row) for row in await cur.fetchall()]
+        rows = [dict(row) for row in await cur.fetchall()]
     finally:
         await db.close()
+    by_message = await attachments.for_messages(wl, cid)
+    for row in rows:
+        attached = by_message.get(int(row["id"]))
+        if attached:
+            row["attachments"] = attached
+    return rows
 
 
 async def get_conversation_content_epoch(

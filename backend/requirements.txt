@@ -18,4 +18,5 @@ numpy>=2,<3
 huggingface-hub>=0.36,<1
 tavily-python>=0.5,<1
 sherpa-onnx>=1.13.8,<1.14
+pillow>=11,<14
 

@@ -40,6 +40,12 @@ SEND_BUSY = {
     "recoverable": True,
     "message": "这个会话正在语音回复，请稍后再发。",
 }
+SEND_INVALID_ATTACHMENTS = {
+    "type": "error",
+    "code": "send_invalid",
+    "recoverable": True,
+    "message": "附件无效或已发送，请重新添加后再试。",
+}
 TERMINAL_TYPES = frozenset({"turn.completed", "turn.history_saved", "turn.cancelled"})
 
 
@@ -61,6 +67,7 @@ class ChatTurn:
     queued: bool
     revision: int = 0
     reasoning_effort: str | None = None
+    attachment_ids: tuple[str, ...] = ()
     state: SessionState | None = None
     provider: ProviderSnapshot | None = None
     task: asyncio.Task | None = None
@@ -232,6 +239,7 @@ class ChatTurnQueue:
         conversation_id: str,
         reasoning_effort: str | None,
         still_valid=None,
+        attachment_ids: tuple[str, ...] = (),
     ) -> ChatTurn | None:
         view = self.view
         protocol = view.protocol_version
@@ -249,6 +257,23 @@ class ChatTurnQueue:
             rejection = SEND_ERASURE_PENDING
         if rejection is None and registry.busy(worldline, view.session_id, conversation_id, kind="voice"):
             rejection = SEND_BUSY
+        if rejection is None and attachment_ids:
+            from app.services import attachments
+
+            in_flight = {
+                aid
+                for existing in self.turns(worldline)
+                if existing.conversation_id == conversation_id and not existing.cancelled
+                for aid in existing.attachment_ids
+            }
+            if in_flight.intersection(attachment_ids):
+                rejection = SEND_INVALID_ATTACHMENTS
+            else:
+                found = await attachments.list_by_ids(
+                    worldline, view.session_id, conversation_id, list(attachment_ids), unbound_only=True,
+                )
+                if len(found) != len(attachment_ids):
+                    rejection = SEND_INVALID_ATTACHMENTS
         if rejection is not None:
             outbox.put_nowait((None, rejection))
             return None
@@ -266,6 +291,7 @@ class ChatTurnQueue:
             queued=any(other.task is None or not other.task.done() for other in lane),
             revision=max(view.generation, 1),
             reasoning_effort=reasoning_effort,
+            attachment_ids=attachment_ids,
             queue=self,
         )
         turn.entry = registry.register(worldline, view.session_id, conversation_id, "chat", owner)
@@ -426,6 +452,14 @@ class ChatTurnQueue:
                     state.voice_stopped_turn_id = turn.id if turn.voice_stopped else None
                     turn.task = state.active_task = asyncio.create_task(
                         process_queued_turn(
+                            state,
+                            turn.content,
+                            turn,
+                            state.current_epoch,
+                            attachment_ids=turn.attachment_ids,
+                        )
+                        if turn.attachment_ids
+                        else process_queued_turn(
                             state,
                             turn.content,
                             turn,
