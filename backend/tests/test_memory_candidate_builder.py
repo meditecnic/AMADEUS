@@ -261,3 +261,86 @@ def test_candidate_build_public_smoke(tmp_path):
     assert (output / "manifest.json").is_file()
     assert (output / "worldlines" / "sg" / "memory.sqlite3").is_file()
     assert (output / "worldlines" / "beta" / "memory.sqlite3").is_file()
+
+
+def test_candidate_build_accepts_legacy_control_snapshot_and_rejects_unknown_control_table(tmp_path):
+    snapshot = _make_snapshot(tmp_path / "legacy")
+    control_db = snapshot / "control.sqlite3"
+    conn = _open(control_db)
+    try:
+        conn.execute("DROP TABLE capability_opt_ins")
+        conn.commit()
+    finally:
+        conn.close()
+
+    preview_path = _make_preview(snapshot, tmp_path / "legacy-inputs")
+    output = tmp_path / "legacy-candidate"
+    result = cand.build_memory_candidate(
+        snapshot_dir=snapshot,
+        preview_path=preview_path,
+        output_dir=output,
+    )
+    assert result["ok"] is True
+    manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+    assert "capability_opt_ins" not in manifest["validation"]["source_table_counts"]["control"]
+
+    rogue_snapshot = _make_snapshot(tmp_path / "rogue")
+    conn = _open(rogue_snapshot / "control.sqlite3")
+    try:
+        conn.execute("CREATE TABLE rogue_control_table(id INTEGER)")
+        conn.commit()
+    finally:
+        conn.close()
+    rogue_preview = _make_preview(rogue_snapshot, tmp_path / "rogue-inputs")
+    try:
+        cand.build_memory_candidate(
+            snapshot_dir=rogue_snapshot,
+            preview_path=rogue_preview,
+            output_dir=tmp_path / "rogue-candidate",
+        )
+    except cand.CandidateBuildError as exc:
+        assert exc.code == "unknown_table"
+    else:
+        raise AssertionError("expected unknown_table for rogue_control_table")
+
+
+def test_candidate_build_preserves_capability_opt_ins_rows(tmp_path):
+    snapshot = _make_snapshot(tmp_path)
+    expected_rows = [
+        ("custom:agg", "https://a.example/v1", "qwen4-max", "vision", 1, NOW),
+        ("custom:agg", "https://a.example/v1", "qwen4-max", "ocr", 0, NOW),
+    ]
+    conn = _open(snapshot / "control.sqlite3")
+    try:
+        conn.executemany(
+            "INSERT INTO capability_opt_ins(provider_id,base_url,model,capability,enabled,updated_at_utc)"
+            " VALUES(?,?,?,?,?,?)",
+            expected_rows,
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    preview_path = _make_preview(snapshot, tmp_path / "inputs")
+    output = tmp_path / "candidate"
+    result = cand.build_memory_candidate(
+        snapshot_dir=snapshot,
+        preview_path=preview_path,
+        output_dir=output,
+    )
+    assert result["ok"] is True
+    manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["validation"]["source_table_counts"]["control"]["capability_opt_ins"] == 2
+
+    out_conn = _open(output / "control.sqlite3")
+    try:
+        rows = [
+            tuple(r)
+            for r in out_conn.execute(
+                "SELECT provider_id, base_url, model, capability, enabled, updated_at_utc "
+                "FROM capability_opt_ins ORDER BY capability DESC"
+            )
+        ]
+    finally:
+        out_conn.close()
+    assert rows == expected_rows
