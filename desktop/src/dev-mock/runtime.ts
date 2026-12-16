@@ -9,13 +9,14 @@ import {
 } from './attachments';
 import { createDataStore, dataUnavailable, handleData, type Reply } from './data';
 import {
-  capabilityManifest, firstOpen, fixedTime, isOpen, mockLookup, model, promote, searchSettings, voiceInputSettings, withUsage,
+  capabilityManifest, firstOpen, fixedTime, isOpen, mockLookup, model, promote, searchSettings, withUsage,
   type OpenSearchId, type SearchPoolId,
 } from './fixtures';
 import { createMemoryStore, handleMemory } from './memory';
 import { createProviderStore, handleProviders, modelsFor } from './providers';
 import { scenarios, selectScenario, type Scenario } from './scenarios';
 import { createStage2Store, type Script } from './stage2';
+import { createVoiceInput } from './voice';
 import { draftingGemini, draftingSeed } from './drafting-fixture';
 
 export type Frame = Record<string, unknown>;
@@ -93,7 +94,6 @@ function replayWavFor(durationSec?: number): string {
 }
 
 export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) {
-  const voiceInput = voiceInputSettings();
   const clients = new Map<string, {
     memory: ReturnType<typeof createMemoryStore>;
     conversations: Map<string, Conversation[]>;
@@ -109,17 +109,20 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     attachments: Map<string, StoredMockAttachment[]>;
     nextMessageId: number;
     stage2: ReturnType<typeof createStage2Store>;
+    voice: ReturnType<typeof createVoiceInput>;
     optIns: Map<string, boolean>;
   }>();
   const optInKey = (...parts: string[]) => JSON.stringify(parts);
-  const manifestFor = (current: { search: typeof searchSettings; providers: ReturnType<typeof createProviderStore>; optIns: Map<string, boolean> },
-    providerId: string, modelId: string) => {
+  const manifestFor = (current: { search: typeof searchSettings; providers: ReturnType<typeof createProviderStore>; optIns: Map<string, boolean>;
+    voice: ReturnType<typeof createVoiceInput> }, providerId: string, modelId: string) => {
     const row = current.providers.rows.find((item) => item.id === providerId);
     const address = String(row?.base_url ?? '');
-    return capabilityManifest(providerId, modelId, current.search, {
+    const manifest = capabilityManifest(providerId, modelId, current.search, {
       compatible: row?.source === 'user_config' || providerId === 'custom' || providerId.startsWith('custom:'),
       chosen: (capability) => current.optIns.get(optInKey(providerId, address, modelId, capability)) === true,
     });
+    manifest.capabilities.voice_input = current.voice.capability();
+    return manifest;
   };
   let counter = 0;
 
@@ -150,6 +153,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         attachments: new Map(),
         nextMessageId: 100,
         stage2: createStage2Store(scenarios[name].stage2 ? draftingSeed : {}),
+        voice: createVoiceInput(),
         optIns: new Map(),
       };
       clients.set(key, current);
@@ -309,13 +313,17 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       current.optIns.set(optInKey(providerId, String(row.base_url ?? ''), modelId, capability), body.enabled === true);
       return ok(manifestFor(current, providerId, modelId));
     }
+    const voice = state(name, client).voice;
     if (path === '/api/voice/input') {
-      if (method === 'PATCH' && typeof body.deepseek_asr_fallback === 'boolean') voiceInput.deepseek_asr_fallback.enabled = body.deepseek_asr_fallback;
-      return method === 'GET' || method === 'PATCH' ? ok(structuredClone(voiceInput)) : fail(405, 'method_not_allowed');
+      if (method === 'GET') return ok(voice.read());
+      if (method !== 'PATCH') return fail(405, 'method_not_allowed');
+      const enabled = body.deepseek_asr_fallback;
+      if (enabled === undefined || enabled === null) return ok(voice.read());
+      return typeof enabled === 'boolean' ? ok(voice.setFallback(enabled)) : fail(422, 'invalid_voice_input_settings');
     }
     if (path === '/api/voice/input/model/download' && method === 'POST') {
-      voiceInput.local_model.state = 'downloading';
-      return ok(structuredClone(voiceInput), 202);
+      const started = voice.download();
+      return started.status === 409 ? fail(409, 'voice_model_ready') : ok(started.body, 202);
     }
     if (path === '/api/worldlines/summary') {
       if (method !== 'GET') return fail(405, 'method_not_allowed');
@@ -931,8 +939,6 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           remove(turn);
           emit({ type: 'turn.cancelled', ...scope(turn), generation, reason: 'withdrawn' });
         }
-      } else if (frame.type === 'chat.send' && frame.voice_preview_id) {
-        emit({ type: 'error', code: 'send_not_open', recoverable: true, message: '语音确认发送还没开放。' });
       } else if (frame.type === 'chat.send' && typeof frame.content === 'string') {
         const trimmed = frame.content.trim();
         const rawIds = Array.isArray(frame.attachment_ids)
@@ -1019,5 +1025,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     return state(name, client).stage2.handle(url, method, body, Boolean(scenarios[name].stage2));
   }
 
-  return { rest, stage2, connect, dispose() { clients.clear(); } };
+  function listenVoice(url: URL, send: (frame: Frame) => void, close: () => void, client = 'default', cookies = '') {
+    return state(selectScenario(url, cookies), client).voice.listen(url, send, close);
+  }
+
+  return { rest, stage2, connect, listenVoice, dispose() { clients.clear(); } };
 }

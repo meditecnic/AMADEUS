@@ -40,7 +40,7 @@ def test_unopened_abilities_say_so(isolated_provider_credentials, tmp_path, monk
     with _client(tmp_path, monkeypatch) as client:
         r = client.get("/api/capabilities", params={"provider_id": "deepseek", "model": "deepseek-chat"})
         capabilities = r.json()["capabilities"]
-        for name in ("voice_input", "sheets"):
+        for name in ("sheets",):
             assert capabilities[name]["state"] == "unavailable"
             assert capabilities[name]["reason"] == "not_open"
             assert capabilities[name]["sends_to"] == []

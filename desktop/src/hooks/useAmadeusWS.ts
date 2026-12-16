@@ -1269,7 +1269,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     content: string,
     onAccepted?: () => void,
     onRejected?: () => void,
-    options?: { attachmentIds?: readonly string[]; attachments?: Message['attachments'] },
+    options?: { attachmentIds?: readonly string[]; attachments?: Message['attachments']; voicePreviewId?: string | null },
   ) => {
     const ws = wsRef.current;
     const attachmentIds = options?.attachmentIds?.filter(Boolean) ?? [];
@@ -1282,6 +1282,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       content: text,
       ...(conversationId ? { conversation_id: conversationId } : {}),
       ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}),
+      ...(options?.voicePreviewId ? { voice_preview_id: options.voicePreviewId } : {}),
     }));
     const id = createRequestId('user');
     pendingSendRef.current = { id, content: text, onAccepted, onRejected };

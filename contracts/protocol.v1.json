@@ -766,7 +766,7 @@
   },
   "websockets": {
     "/ws/chat": {
-      "notes": "Each v2 chat.send is settled exactly once, in receive order: turn.accepted (queued is the real per-box value; false means accepted and starting now, drafts included; conversation_id is where the message lands) or one error whose code is a chat_send_rejection_code. chat_send_rejection_code values are used only for chat.send settlement; configuration, turn, runtime, auth and frame errors never use them. chat.send.conversation_id must equal the conversation this connection last had confirmed (session.ready, conversation.switched, worldline.switched, or the turn.accepted of a draft's first message) and the current foreground, otherwise send_conversation_mismatch. A send without conversation_id uses that confirmed target only while it is still valid; after any conversation.switch_error or worldline.switch_error the connection must be confirmed again (or name the conversation) before a send without conversation_id is accepted. Every accepted task ends with exactly one of turn.completed, turn.history_saved or turn.cancelled (matched by turn_id) while the accepting connection still owns the session; turn.cancelled ends a task stopped or failed before its message was stored, including tasks that never started, and its reason says whether the text may be offered again; a task stopped or failed after its message was stored ends with turn.history_saved once its interruption notice is stored (if that notice still cannot be stored after a few attempts, an error{code: \"turn_failed\"} precedes the turn.history_saved), a task whose message write had an unknown outcome is settled by reading its stored rows, and a turn.completed the connection did not receive because the task left the foreground is replaced by turn.history_saved. turn.cancel and voice.stop act only on this connection's confirmed target; once that is no longer the foreground (for example after an HTTP worldline switch) they change nothing and answer error{code: \"turn_scope_mismatch\", recoverable: true}, and the client must be confirmed again. /ws/voice keeps its own foreground and never changes the chat foreground or the durable selection.",
+      "notes": "Each v2 chat.send is settled exactly once, in receive order: turn.accepted (queued is the real per-box value; false means accepted and starting now, drafts included; conversation_id is where the message lands) or one error whose code is a chat_send_rejection_code. chat_send_rejection_code values are used only for chat.send settlement; configuration, turn, runtime, auth and frame errors never use them. chat.send.conversation_id must equal the conversation this connection last had confirmed (session.ready, conversation.switched, worldline.switched, or the turn.accepted of a draft's first message) and the current foreground, otherwise send_conversation_mismatch. A send without conversation_id uses that confirmed target only while it is still valid; after any conversation.switch_error or worldline.switch_error the connection must be confirmed again (or name the conversation) before a send without conversation_id is accepted. Every accepted task ends with exactly one of turn.completed, turn.history_saved or turn.cancelled (matched by turn_id) while the accepting connection still owns the session; turn.cancelled ends a task stopped or failed before its message was stored, including tasks that never started, and its reason says whether the text may be offered again; a task stopped or failed after its message was stored ends with turn.history_saved once its interruption notice is stored (if that notice still cannot be stored after a few attempts, an error{code: \"turn_failed\"} precedes the turn.history_saved), a task whose message write had an unknown outcome is settled by reading its stored rows, and a turn.completed the connection did not receive because the task left the foreground is replaced by turn.history_saved. turn.cancel and voice.stop act only on this connection's confirmed target; once that is no longer the foreground (for example after an HTTP worldline switch) they change nothing and answer error{code: \"turn_scope_mismatch\", recoverable: true}, and the client must be confirmed again. chat.send.voice_preview_id names a transcript /ws/voice sent on the same session_id (stt.final.preview_id); the text sent is whatever is in content, edited or not, and the preview's speech emotion is applied once, when that turn starts. An unknown or already used preview id is ignored and the message is sent as typed text. /ws/voice only transcribes: it never starts a turn and never changes emotion, the chat foreground or the durable selection.",
       "query_params": {
         "session_id": { "type": "string", "required": false, "default": "default" }
       },
@@ -1369,8 +1369,8 @@
       }
     },
     "/ws/voice": {
-      "client_status": "no_desktop_client",
-      "notes": "desktop/src currently has no client connecting to /ws/voice. Standalone sessions emit tier='voice' frames; when sharing a session_id with an authenticated v2 /ws/chat session, the backend reuses SessionState.protocol_version and forwards tier='shared_chat_v2_passthrough' chat v2 frames onto the voice socket. Uvicorn graceful shutdown closes /ws/voice with 1012.",
+      "client_status": "desktop_client",
+      "notes": "The desktop composer's voice key. The socket only transcribes: voice.commit (or VAD silence, or the length cap) ends an utterance, stt.status says it is being transcribed, and stt.final carries the text and a preview_id. Nothing else happens until the user sends the (possibly edited) text with /ws/chat chat.send.voice_preview_id; no turn starts and no emotion changes here. Transcription uses the local SenseVoice-Small model when it is ready, otherwise DeepSeek ASR only when that fallback is switched on (GET /api/voice/input); with neither, voice.commit answers voice.error{code: \"stt_unavailable\"}. Order: voice.commit is settled before the socket reads its next frame. The commit's one outcome (stt.final, voice.discarded or voice.error) and the stt.final of any VAD or length-cap commit already under way are sent before the pong that answers a ping sent after the voice.commit, so a client may send voice.commit then ping and take that pong to mean every word of the utterance has arrived. A socket whose lease is replaced while it transcribes sends no stt.final and is closed. Each DeepSeek ASR fallback request that DeepSeek accepts is one GET /api/data/usage call with purpose asr, provider_id deepseek, model_id deepseek-asr and duration_seconds set to the audio sent; local transcription is not counted. Uvicorn graceful shutdown closes /ws/voice with 1012.",
       "query_params": {
         "session_id": { "type": "string", "required": false, "default": "default" },
         "worldline": { "$ref": "#/definitions/worldline", "required": false, "default": "steins_gate" }
@@ -1387,8 +1387,7 @@
         "4409": "Session connection replaced by a newer voice socket lease"
       },
       "binary_frames": {
-        "client_to_server": "Raw signed 16-bit little-endian PCM audio chunks matching voice.start sample_rate/channels (default 16000 Hz mono); requires prior auth.",
-        "server_to_client": "Raw PCM audio bytes immediately following an audio.format JSON frame."
+        "client_to_server": "Raw signed 16-bit little-endian PCM audio chunks matching voice.start sample_rate/channels (default 16000 Hz mono); requires prior auth."
       },
       "client_to_server": {
         "auth": {
@@ -1472,7 +1471,8 @@
                 "invalid_worldline",
                 "unauthorized",
                 "invalid_frame",
-                "invalid_audio_format"
+                "invalid_audio_format",
+                "stt_unavailable"
               ]
             },
             "stage": { "type": "string", "enum": ["stt"] },
@@ -1486,7 +1486,7 @@
           "required": ["type", "reason"],
           "properties": {
             "type": { "type": "string", "const": "voice.discarded" },
-            "reason": { "type": "string", "enum": ["too_short", "context_changed"] }
+            "reason": { "type": "string", "enum": ["too_short"] }
           },
           "additionalProperties": false
         },
@@ -1496,17 +1496,6 @@
           "required": ["type"],
           "properties": {
             "type": { "type": "string", "const": "voice.cancelled" }
-          },
-          "additionalProperties": false
-        },
-        "voice.audio_degraded": {
-          "tier": "voice",
-          "type": "object",
-          "required": ["type", "sentence_id", "reason"],
-          "properties": {
-            "type": { "type": "string", "const": "voice.audio_degraded" },
-            "sentence_id": { "type": "integer", "minimum": 0 },
-            "reason": { "type": "string", "minLength": 1 }
           },
           "additionalProperties": false
         },
@@ -1534,214 +1523,12 @@
           },
           "additionalProperties": false
         },
-        "llm.text": {
-          "tier": "voice",
-          "type": "object",
-          "required": ["type", "turn_id", "content", "emotion"],
-          "properties": {
-            "type": { "type": "string", "const": "llm.text" },
-            "turn_id": { "type": ["string", "null"] },
-            "content": { "type": "string" },
-            "emotion": { "$ref": "#/definitions/emotion" }
-          },
-          "additionalProperties": false
-        },
-        "audio.format": {
-          "tier": "voice",
-          "type": "object",
-          "required": ["type", "channels", "sample_rate", "sample_width"],
-          "properties": {
-            "type": { "type": "string", "const": "audio.format" },
-            "channels": { "type": "integer", "minimum": 1 },
-            "sample_rate": { "type": "integer", "minimum": 1 },
-            "sample_width": { "type": "integer", "minimum": 1 }
-          },
-          "additionalProperties": false
-        },
         "pong": {
           "tier": "voice",
           "type": "object",
           "required": ["type"],
           "properties": {
             "type": { "type": "string", "const": "pong" }
-          },
-          "additionalProperties": false
-        },
-        "status": {
-          "tier": "voice",
-          "$ref": "#/definitions/ws_status_frame"
-        },
-        "translation": {
-          "tier": "voice",
-          "$ref": "#/definitions/ws_translation_frame"
-        },
-        "error": {
-          "tier": "voice",
-          "$ref": "#/definitions/ws_error_frame"
-        },
-        "turn.started": {
-          "tier": "shared_chat_v2_passthrough",
-          "type": "object",
-          "required": ["type", "conversation_id", "turn_id", "generation"],
-          "properties": {
-            "type": { "type": "string", "const": "turn.started" },
-            "conversation_id": { "type": "string", "minLength": 1 },
-            "turn_id": { "type": "string", "minLength": 1 },
-            "generation": { "type": "integer", "minimum": 1 }
-          },
-          "additionalProperties": false
-        },
-        "turn.heartbeat": {
-          "tier": "shared_chat_v2_passthrough",
-          "type": "object",
-          "required": ["type", "conversation_id", "turn_id", "generation"],
-          "properties": {
-            "type": { "type": "string", "const": "turn.heartbeat" },
-            "conversation_id": { "type": "string", "minLength": 1 },
-            "turn_id": { "type": "string", "minLength": 1 },
-            "generation": { "type": "integer", "minimum": 1 }
-          },
-          "additionalProperties": false
-        },
-        "segment.ready": {
-          "tier": "shared_chat_v2_passthrough",
-          "type": "object",
-          "required": [
-            "type",
-            "conversation_id",
-            "turn_id",
-            "generation",
-            "segment_id",
-            "ja",
-            "zh",
-            "emotion"
-          ],
-          "properties": {
-            "type": { "type": "string", "const": "segment.ready" },
-            "conversation_id": { "type": "string", "minLength": 1 },
-            "turn_id": { "type": "string", "minLength": 1 },
-            "generation": { "type": "integer", "minimum": 1 },
-            "segment_id": { "type": "integer", "minimum": 0 },
-            "ja": { "type": "string" },
-            "zh": { "type": "string" },
-            "emotion": { "$ref": "#/definitions/emotion" },
-            "translation_error": { "$ref": "#/definitions/translation_error_code" }
-          },
-          "additionalProperties": false
-        },
-        "segment.audio": {
-          "tier": "shared_chat_v2_passthrough",
-          "type": "object",
-          "required": [
-            "type",
-            "conversation_id",
-            "turn_id",
-            "generation",
-            "segment_id",
-            "data",
-            "emotion"
-          ],
-          "properties": {
-            "type": { "type": "string", "const": "segment.audio" },
-            "conversation_id": { "type": "string", "minLength": 1 },
-            "turn_id": { "type": "string", "minLength": 1 },
-            "generation": { "type": "integer", "minimum": 1 },
-            "segment_id": { "type": "integer", "minimum": 0 },
-            "data": { "type": "string", "minLength": 1 },
-            "emotion": { "$ref": "#/definitions/emotion" }
-          },
-          "additionalProperties": false
-        },
-        "segment.audio_error": {
-          "tier": "shared_chat_v2_passthrough",
-          "type": "object",
-          "required": [
-            "type",
-            "conversation_id",
-            "turn_id",
-            "generation",
-            "segment_id",
-            "reason",
-            "emotion"
-          ],
-          "properties": {
-            "type": { "type": "string", "const": "segment.audio_error" },
-            "conversation_id": { "type": "string", "minLength": 1 },
-            "turn_id": { "type": "string", "minLength": 1 },
-            "generation": { "type": "integer", "minimum": 1 },
-            "segment_id": { "type": "integer", "minimum": 0 },
-            "reason": { "$ref": "#/definitions/audio_error_code" },
-            "emotion": { "$ref": "#/definitions/emotion" }
-          },
-          "additionalProperties": false
-        },
-        "turn.translation_repaired": {
-          "tier": "shared_chat_v2_passthrough",
-          "type": "object",
-          "required": ["type", "conversation_id", "turn_id", "generation", "content"],
-          "properties": {
-            "type": { "type": "string", "const": "turn.translation_repaired" },
-            "conversation_id": { "type": "string", "minLength": 1 },
-            "turn_id": { "type": "string", "minLength": 1 },
-            "generation": { "type": "integer", "minimum": 1 },
-            "content": { "type": "string", "minLength": 1 }
-          },
-          "additionalProperties": false
-        },
-        "turn.completed": {
-          "tier": "shared_chat_v2_passthrough",
-          "type": "object",
-          "required": ["type", "conversation_id", "turn_id", "generation", "segment_count"],
-          "properties": {
-            "type": { "type": "string", "const": "turn.completed" },
-            "conversation_id": { "type": "string", "minLength": 1 },
-            "turn_id": { "type": "string", "minLength": 1 },
-            "generation": { "type": "integer", "minimum": 1 },
-            "segment_count": { "type": "integer", "minimum": 0 },
-            "sheets": {
-              "type": "array",
-              "items": { "$ref": "#/definitions/sheet" }
-            }
-          },
-          "additionalProperties": false
-        },
-        "turn.cancelled": {
-          "tier": "shared_chat_v2_passthrough",
-          "type": "object",
-          "required": ["type", "conversation_id", "turn_id", "generation"],
-          "properties": {
-            "type": { "type": "string", "const": "turn.cancelled" },
-            "conversation_id": { "type": ["string", "null"] },
-            "turn_id": { "type": "string", "minLength": 1 },
-            "generation": { "type": "integer", "minimum": 0 }
-          },
-          "additionalProperties": false
-        },
-        "turn.history_saved": {
-          "tier": "shared_chat_v2_passthrough",
-          "type": "object",
-          "required": ["type", "conversation_id", "turn_id", "generation"],
-          "properties": {
-            "type": { "type": "string", "const": "turn.history_saved" },
-            "conversation_id": { "type": "string", "minLength": 1 },
-            "turn_id": { "type": "string", "minLength": 1 },
-            "generation": { "type": "integer", "minimum": 1 }
-          },
-          "additionalProperties": false
-        },
-        "memory.referenced": {
-          "tier": "shared_chat_v2_passthrough",
-          "type": "object",
-          "required": ["type", "conversation_id", "turn_id", "generation", "items"],
-          "properties": {
-            "type": { "type": "string", "const": "memory.referenced" },
-            "conversation_id": { "type": "string", "minLength": 1 },
-            "turn_id": { "type": "string", "minLength": 1 },
-            "generation": { "type": "integer", "minimum": 1 },
-            "items": {
-              "type": "array",
-              "items": { "$ref": "#/definitions/memory_referenced_item" }
-            }
           },
           "additionalProperties": false
         }
@@ -3884,7 +3671,6 @@
         "method": "PATCH",
         "path": "/api/voice/input",
         "frontend_used": true,
-        "availability": "planned",
         "request_body": {
           "type": "object",
           "required": [],
@@ -3899,22 +3685,20 @@
             "schema": { "$ref": "#/definitions/voice_input_settings" }
           }
         },
-        "error_statuses": [422, 501],
-        "error_codes": ["not_open"]
+        "error_statuses": [422]
       },
       "POST /api/voice/input/model/download": {
         "method": "POST",
         "path": "/api/voice/input/model/download",
         "frontend_used": true,
-        "availability": "planned",
         "responses": {
           "202": {
             "content_type": "application/json",
             "schema": { "$ref": "#/definitions/voice_input_settings" }
           }
         },
-        "error_statuses": [409, 501],
-        "error_codes": ["not_open"]
+        "error_statuses": [409],
+        "error_codes": ["voice_model_ready"]
       }
     },
     "legacy_backend_endpoints": [

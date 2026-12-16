@@ -7,7 +7,7 @@ import type { ModelAbilities } from '../stage2/types';
 import { isOcrItem } from './attachmentApi';
 import { PASTE_CHIP_CHARS, formatChars, formatSize, type Tray, type TrayItem } from './tray';
 import { useTranscriber } from './voice';
-import { VoiceKey, VoiceStage, useStageGrowth, useVoiceCapture } from './VoiceCapture';
+import { VoiceKey, VoiceSetup, VoiceStage, useStageGrowth, useVoiceCapture, type VoiceScope } from './VoiceCapture';
 import './composer.css';
 
 /*
@@ -49,10 +49,6 @@ export interface ComposerPreview {
   onRestorePaste: (text: string) => void;
   /** Ignore drags and drops (a page is open over the conversation). */
   dropOff?: boolean;
-  /** Whether the prototype voice key is enabled in this view. */
-  voiceEnabled?: boolean;
-  /** A spoken line, heard to its end (prototype only: voice.ts). */
-  onVoiceText?: (text: string) => void;
 }
 
 /*
@@ -63,8 +59,9 @@ const FOLD_THINKING_PX = 330;
 /** Today's bar (no ＋) holds the model capsule and the voice slot: it folds only when really narrow. */
 const FOLD_THINKING_PLAIN_PX = 300;
 
-export function Composer({ worldline, onSubmit, field, sendKey, model, preview, abilities }: {
+export function Composer({ worldline, onSubmit, field, sendKey, model, preview, voiceScope, abilities }: {
   worldline: 'steins_gate' | 'beta';
+  voiceScope?: VoiceScope | null;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   field: ReactNode;
   sendKey: ReactNode;
@@ -79,8 +76,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
   const plain = !preview;
   const dropping = useFileDrop(Boolean(preview && !preview.dropOff), preview?.tray.addFiles);
   const transcriber = useTranscriber();
-  const voiceOn = Boolean(preview && preview.voiceEnabled !== false);
-  const voice = useVoiceCapture(voiceOn ? transcriber : null, worldline, (text) => preview?.onVoiceText?.(text));
+  const voice = useVoiceCapture(transcriber, voiceScope ?? null);
   useStageGrowth(formRef, voice.phase);
 
   useEffect(() => {
@@ -193,6 +189,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
       <div className="ws2-field-box">
         {field}
         <VoiceStage voice={voice} />
+        <VoiceSetup voice={voice} />
         <i className="ws2-ul" aria-hidden="true" />
       </div>
       <div className="ws2-send-box">{sendKey}</div>

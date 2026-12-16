@@ -2,6 +2,9 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workstation } from './Workstation';
 import { chooseConnection } from '../test/modelDeck';
+import { setTranscriber, socketTranscriber } from '../workstation/composer/voice';
+import { audioPlayer } from '../hooks/useAudioPlayer';
+import { setStage2Source } from '../workstation/stage2/source';
 
 // Keep the real Workstation, ProviderControls, ModelPicker, SendKey, HistorySidebar and useAmadeusWS.
 const playback = vi.hoisted(() => ({ playing: false }));
@@ -361,6 +364,15 @@ let modelHandler: (() => Promise<Response> | Response) | null;
 let openaiConfigured = false;
 let listHandler: ((url: string) => Promise<Response> | Response) | null;
 let postCount: number;
+let voiceInputHandler: (method: string, url: string, body?: Record<string, unknown>) => Response;
+
+const voiceSettings = (model: Record<string, unknown> = {}, fallback: Record<string, unknown> = {}) => ({
+  local_model: {
+    id: 'sensevoice-small-int8', state: 'absent', size_bytes: 163_002_883, downloaded_bytes: 0, error: null,
+    manual_path: 'C:\\Amadeus\\models\\speech\\sherpa-onnx-sense-voice', ...model,
+  },
+  deepseek_asr_fallback: { enabled: false, visible: true, available: true, sends_to: 'deepseek', ...fallback },
+});
 
 const makeRow = (id: string, title: string, extra: Partial<ConvRow> = {}): ConvRow => ({
   id,
@@ -417,6 +429,7 @@ beforeEach(() => {
   modelHandler = null;
   openaiConfigured = false;
   postCount = 0;
+  voiceInputHandler = () => json(voiceSettings({ state: 'ready' }));
 
   vi.stubGlobal('WebSocket', FakeWebSocket);
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => window.setTimeout(() => cb(performance.now()), 16));
@@ -532,6 +545,7 @@ beforeEach(() => {
     if (url.startsWith('/api/data/restore/status')) {
       return json({ pending: false });
     }
+    if (url.startsWith('/api/voice/input')) return voiceInputHandler(method, url, body);
     return json({});
   }));
 });
@@ -2006,4 +2020,471 @@ describe('[420] rework 2: stop-key never submits draft; reconnect & offline PATC
     expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：中');
   });
 
+});
+
+const microphone = {
+  held: false,
+  refused: false,
+  tapBroken: false,
+  asked: 0,
+  tracks: [] as { live: boolean }[],
+  contexts: [] as { closed: boolean }[],
+  waiting: [] as (() => void)[],
+  open: () => microphone.tracks.filter((track) => track.live).length,
+  sounding: () => microphone.contexts.filter((context) => !context.closed).length,
+  allow() { microphone.held = false; microphone.waiting.splice(0).forEach((grant) => grant()); },
+};
+
+class FakeAudioContext {
+  sampleRate = 48000;
+  closed = false;
+  audioWorklet = {
+    addModule: async () => { if (microphone.tapBroken) throw new Error('worklet failed to load'); },
+  };
+  constructor() { microphone.contexts.push(this); }
+  createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+  createAnalyser() { return { fftSize: 0, smoothingTimeConstant: 0, connect() {} }; }
+  close() { this.closed = true; return Promise.resolve(); }
+}
+
+class FakeAudioWorkletNode {
+  port = { onmessage: null as unknown };
+}
+
+function installMicrophone() {
+  Object.assign(microphone, { held: false, refused: false, tapBroken: false, asked: 0, tracks: [], contexts: [], waiting: [] });
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  vi.stubGlobal('AudioWorkletNode', FakeAudioWorkletNode);
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: {
+      getUserMedia: () => {
+        microphone.asked += 1;
+        if (microphone.refused) return Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
+        const track = { live: true, stop() { track.live = false; } };
+        microphone.tracks.push(track);
+        const stream = { getTracks: () => [track] };
+        return new Promise((resolve) => {
+          if (microphone.held) microphone.waiting.push(() => resolve(stream));
+          else resolve(stream);
+        });
+      },
+    },
+  });
+}
+
+describe('[622] voice input: the spoken line is a preview until it is sent', () => {
+  beforeEach(() => {
+    setTranscriber(socketTranscriber);
+    setStage2Source(null);
+    installMicrophone();
+  });
+  afterEach(() => {
+    setTranscriber(undefined);
+    setStage2Source(undefined);
+    Reflect.deleteProperty(navigator, 'mediaDevices');
+  });
+
+  const voiceSockets = () => FakeWebSocket.instances.filter((ws) => ws.url.includes('/ws/voice'));
+  const mic = () => screen.getByRole('button', { name: '语音输入' });
+
+  async function startSpeaking() {
+    const before = voiceSockets().length;
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    expect(voiceSockets()).toHaveLength(before + 1);
+    const voice = voiceSockets()[before];
+    await act(async () => { voice.open(); });
+    expect(voice.sent.at(-1)).toEqual({ type: 'auth' });
+    act(() => { voice.emit({ type: 'voice.ready', worldline: 'steins_gate', vad_silence_ms: 600 }); });
+    expect(voice.sent.at(-1)).toEqual({ type: 'voice.start', sample_rate: 16000, channels: 1 });
+    expect(mic()).toHaveAttribute('aria-pressed', 'true');
+    return voice;
+  }
+
+  async function finishSpeaking(voice: FakeWebSocket, text: string, previewId = 'preview-1') {
+    await act(async () => { fireEvent.click(mic()); });
+    expect(voice.sent.slice(-2)).toEqual([{ type: 'voice.commit' }, { type: 'ping' }]);
+    act(() => {
+      voice.emit({ type: 'stt.status', state: 'transcribing', reason: 'manual_commit' });
+      voice.emit({ type: 'stt.final', content: text, emotion: 'NEUTRAL', confidence: 0.9, preview_id: previewId });
+      voice.emit({ type: 'pong' });
+    });
+    await flush(50);
+    expect(mic()).toHaveAttribute('aria-pressed', 'false');
+  }
+
+  it('puts the line in the field, sends nothing until Send, and the edited line carries its preview id', async () => {
+    await mountReady();
+    const chat = latest();
+    const voice = await startSpeaking();
+    await finishSpeaking(voice, '帮我查一下最近的报道');
+
+    const input = screen.getByLabelText('输入消息') as HTMLTextAreaElement;
+    expect(input.value).toBe('帮我查一下最近的报道');
+    expect(chat.sent.filter((f) => f.type === 'chat.send')).toHaveLength(0);
+
+    fireEvent.change(input, { target: { value: '帮我查一下最新的报道' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })); });
+    await flush(50);
+    expect(chat.sent.filter((f) => f.type === 'chat.send')).toEqual([
+      { type: 'chat.send', content: '帮我查一下最新的报道', voice_preview_id: 'preview-1' },
+    ]);
+  });
+
+  it('a spoken line goes out together with the file on the tray', async () => {
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => (
+      String(input).includes('/attachments?') && init?.method === 'POST'
+        ? json({ id: 'att-1', kind: 'file', name: 'notes.txt', mime: 'text/plain', size: 12, chars: 12, thumbnail: false, available: true }, 201)
+        : answer(input, init)
+    ) as Response);
+    await mountReady();
+    await openHistory('conv-a');
+    const chat = latest();
+    const input = screen.getByLabelText('输入消息') as HTMLTextAreaElement;
+    const file = new File(['实验记录：第三组温度偏高'], 'notes.txt', { type: 'text/plain' });
+    await act(async () => { fireEvent.paste(input, { clipboardData: { files: [file], getData: () => '' } }); });
+    await flush(50);
+
+    const voice = await startSpeaking();
+    await finishSpeaking(voice, '这份笔记帮我看看');
+    expect(input.value).toBe('这份笔记帮我看看');
+    expect(screen.getByText('notes.txt')).toBeInTheDocument();
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })); });
+    await flush(50);
+    expect(chat.sent.filter((f) => f.type === 'chat.send')).toEqual([
+      expect.objectContaining({ content: '这份笔记帮我看看', attachment_ids: ['att-1'], voice_preview_id: 'preview-1' }),
+    ]);
+  });
+
+  it('a typed line after a sent voice line carries no preview id', async () => {
+    await mountReady();
+    const chat = latest();
+    const voice = await startSpeaking();
+    await finishSpeaking(voice, 'Check the readings');
+    const input = screen.getByLabelText('输入消息') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.change(input, { target: { value: 'typed instead' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })); });
+    await flush(50);
+    expect(chat.sent.filter((f) => f.type === 'chat.send')).toEqual([{ type: 'chat.send', content: 'typed instead' }]);
+  });
+
+  it('keeps the words that arrive in the same burst as the end of the line', async () => {
+    await mountReady();
+    const voice = await startSpeaking();
+    act(() => { voice.emit({ type: 'stt.final', content: '帮我查一下', emotion: 'NEUTRAL', confidence: 0.9, preview_id: 'preview-1' }); });
+    await act(async () => { fireEvent.click(mic()); });
+    voice.emit({ type: 'stt.final', content: '最近的报道', emotion: 'NEUTRAL', confidence: 0.9, preview_id: 'preview-2' });
+    voice.emit({ type: 'pong' });
+    await flush(50);
+    expect((screen.getByLabelText('输入消息') as HTMLTextAreaElement).value).toBe('帮我查一下最近的报道');
+  });
+
+  it('speaking over a draft adds the line after it', async () => {
+    await mountReady();
+    const input = screen.getByLabelText('输入消息') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'Please check' } });
+    let voice = await startSpeaking();
+    await finishSpeaking(voice, 'the readings from last night');
+    expect(input.value).toBe('Please check the readings from last night');
+
+    fireEvent.change(input, { target: { value: '先看日志，' } });
+    voice = await startSpeaking();
+    await finishSpeaking(voice, '再整理成表格', 'preview-2');
+    expect(input.value).toBe('先看日志，再整理成表格');
+  });
+
+  it('speaking with attachments on the tray leaves them there', async () => {
+    setStage2Source({
+      state: async () => ({ enabled: true, abilities: {} }),
+      compose: async () => true,
+      turns: async () => ({}),
+    });
+    await mountReady();
+    await flush(20);
+    const input = screen.getByLabelText('输入消息') as HTMLTextAreaElement;
+    const long = '读数记录 '.repeat(400);
+    fireEvent.paste(input, { clipboardData: { files: [], getData: () => long } });
+    await flush(20);
+    const tray = screen.getByRole('list', { name: '附件' });
+    const chips = within(tray).getAllByRole('listitem').map((chip) => chip.textContent);
+    expect(chips).toHaveLength(1);
+
+    const voice = await startSpeaking();
+    await finishSpeaking(voice, '把这份读数整理成表格');
+    expect(input.value).toBe('把这份读数整理成表格');
+    expect(within(screen.getByRole('list', { name: '附件' })).getAllByRole('listitem').map((chip) => chip.textContent))
+      .toEqual(chips);
+  });
+
+  it('pressing the mic while she replies stops her before it listens', async () => {
+    await mountReady();
+    await openHistory('conv-a');
+    const chat = latest();
+    act(() => {
+      chat.emit({ type: 'turn.started', turn_id: 'turn-1', generation: 1, conversation_id: 'conv-a' });
+      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる', zh: '还在说' });
+    });
+    await flush(20);
+    expect(screen.getByRole('button', { name: '停止回复（Esc）' })).toBeInTheDocument();
+
+    const cancelsBefore = chat.sent.filter((f) => f.type === 'turn.cancel').length;
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    expect(chat.sent.filter((f) => f.type === 'turn.cancel')).toHaveLength(cancelsBefore + 1);
+    expect(voiceSockets()).toHaveLength(1);
+    expect(mic()).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('without the model or the fallback the mic opens the setup instead of listening; the download shows its progress', async () => {
+    let state = 'absent';
+    let downloaded = 0;
+    voiceInputHandler = (method, url) => {
+      if (method === 'POST' && url.endsWith('/model/download')) state = 'downloading';
+      return json(voiceSettings({ state, downloaded_bytes: downloaded }), method === 'POST' ? 202 : 200);
+    };
+    await mountReady();
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    expect(voiceSockets()).toHaveLength(0);
+    const setup = screen.getByRole('dialog', { name: '语音识别设置' });
+    expect(within(setup).getByText(/C:\\Amadeus\\models/)).toBeInTheDocument();
+
+    await act(async () => { fireEvent.click(within(setup).getByRole('button', { name: '下载模型' })); });
+    await flush(20);
+    downloaded = 163_002_883 / 2;
+    await flush(800);
+    expect(within(setup).getByRole('progressbar', { name: '模型下载进度' })).toHaveAttribute('value', '50');
+    state = 'ready';
+    await flush(800);
+    expect(within(setup).getByText('语音识别可以用了，再按一下麦克风就能说。')).toBeInTheDocument();
+    expect(fetchLog.filter((call) => call.url === '/api/voice/input/model/download')).toEqual([
+      { method: 'POST', url: '/api/voice/input/model/download', body: undefined },
+    ]);
+  });
+
+  it('a failed download says why and where the files can go by hand', async () => {
+    voiceInputHandler = () => json(voiceSettings({
+      state: 'failed', error: '所有下载源都失败了（GitHub：SHA-256 校验不符；ModelScope：HTTP 404）。',
+    }));
+    await mountReady();
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    const setup = screen.getByRole('dialog', { name: '语音识别设置' });
+    expect(within(setup).getByRole('alert')).toHaveTextContent('GitHub：SHA-256 校验不符');
+    expect(within(setup).getByText(/也可以手动放进这个文件夹/)).toHaveTextContent('C:\\Amadeus\\models\\speech');
+    expect(within(setup).getByRole('button', { name: '重新下载' })).toBeInTheDocument();
+  });
+
+  it('the DeepSeek fallback is off until switched on, and says the recording goes to DeepSeek', async () => {
+    let enabled = false;
+    voiceInputHandler = (method, _url, body) => {
+      if (method === 'PATCH') enabled = Boolean(body?.deepseek_asr_fallback);
+      return json(voiceSettings({ state: 'absent' }, { enabled }));
+    };
+    await mountReady();
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    const setup = screen.getByRole('dialog', { name: '语音识别设置' });
+    const toggle = within(setup).getByRole('checkbox', { name: /改用 DeepSeek 转写/ });
+    expect(toggle).not.toBeChecked();
+    expect(within(setup).getByText('打开后，录音会发给 DeepSeek 转成文字。')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(toggle); });
+    await flush(20);
+    expect(toggle).toBeChecked();
+    expect(fetchLog.filter((call) => call.method === 'PATCH' && call.url === '/api/voice/input'))
+      .toEqual([{ method: 'PATCH', url: '/api/voice/input', body: { deepseek_asr_fallback: true } }]);
+
+    fireEvent.click(within(setup).getByRole('button', { name: '关闭' }));
+    await startSpeaking();
+  });
+
+  it('switching the DeepSeek fallback asks for the capability manifest again', async () => {
+    voiceInputHandler = (method, _url, body) => json(voiceSettings({ state: 'absent' }, { enabled: method === 'PATCH' && Boolean(body?.deepseek_asr_fallback) }));
+    await mountReady();
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    const setup = screen.getByRole('dialog', { name: '语音识别设置' });
+    await act(async () => { fireEvent.click(within(setup).getByRole('checkbox', { name: /改用 DeepSeek 转写/ })); });
+    await flush(20);
+    const patched = fetchLog.findIndex((call) => call.method === 'PATCH' && call.url === '/api/voice/input');
+    expect(patched).toBeGreaterThanOrEqual(0);
+    expect(fetchLog.slice(patched + 1).some((call) => call.url.startsWith('/api/capabilities?'))).toBe(true);
+  });
+
+  it('an utterance the backend cannot recognise brings the setup up with its reason', async () => {
+    await mountReady();
+    const voice = await startSpeaking();
+    voiceInputHandler = () => json(voiceSettings({ state: 'absent' }));
+    await act(async () => {
+      voice.emit({ type: 'voice.error', code: 'stt_unavailable', stage: 'stt', message: '语音识别还不能用：本地模型没下载，DeepSeek 兜底也没打开。' });
+    });
+    await flush(20);
+    expect(mic()).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('dialog', { name: '语音识别设置' })).toHaveTextContent('本地模型没下载');
+    expect(screen.getByLabelText('输入消息')).toHaveValue('');
+  });
+
+  it('[639] the mic opens once however often it is pressed while it opens, and is let go when the line is dropped', async () => {
+    await mountReady();
+    microphone.held = true;
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    microphone.allow();
+    await flush(20);
+    expect(microphone.asked).toBe(1);
+    expect(voiceSockets()).toHaveLength(1);
+    expect(mic()).toHaveAttribute('aria-pressed', 'true');
+
+    await act(async () => { fireEvent.keyDown(mic(), { key: 'Escape' }); });
+    await flush(20);
+    expect(mic()).toHaveAttribute('aria-pressed', 'false');
+    expect(microphone.open()).toBe(0);
+    expect(microphone.sounding()).toBe(0);
+  });
+
+  it('[639] a mic that is refused or will not start says so, listens to nothing and leaves nothing open', async () => {
+    await mountReady();
+    for (const trouble of ['refused', 'tapBroken'] as const) {
+      microphone[trouble] = true;
+      await act(async () => { fireEvent.click(mic()); });
+      await flush(20);
+      expect(screen.getByRole('alert'), trouble).toHaveTextContent('麦克风打不开');
+      expect(voiceSockets(), trouble).toHaveLength(0);
+      expect(mic(), trouble).toHaveAttribute('aria-pressed', 'false');
+      expect(microphone.open(), trouble).toBe(0);
+      expect(microphone.sounding(), trouble).toBe(0);
+      microphone[trouble] = false;
+      fireEvent.click(screen.getByRole('button', { name: '知道了' }));
+    }
+  });
+
+  it('[639] a workstation that goes away while the mic is opening leaves no mic or audio behind', async () => {
+    const { view } = await mountReady();
+    microphone.held = true;
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    view.unmount();
+    microphone.allow();
+    await flush(20);
+    expect(voiceSockets()).toHaveLength(0);
+    expect(microphone.open()).toBe(0);
+    expect(microphone.sounding()).toBe(0);
+  });
+
+  it('[639] whatever ends a line, the mic and its audio are let go', async () => {
+    const { view } = await mountReady();
+    await openHistory('conv-a');
+    const endings: [string, (voice: FakeWebSocket) => Promise<void>][] = [
+      ['cancelled', async () => { fireEvent.keyDown(mic(), { key: 'Escape' }); }],
+      ['taken over by another window', async (voice) => { voice.close(4409); }],
+      ['another conversation opened', async () => { await openHistory('conv-b'); }],
+      ['the worldline shifted', async () => {
+        view.rerender(<Workstation worldline="beta" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+      }],
+      ['logged out', async () => { view.unmount(); }],
+    ];
+    for (const [how, end] of endings) {
+      const voice = await startSpeaking();
+      expect(microphone.open(), how).toBe(1);
+      await act(async () => { await end(voice); });
+      await flush(50);
+      expect(microphone.open(), how).toBe(0);
+      expect(microphone.sounding(), how).toBe(0);
+    }
+  });
+
+  it('[639] a line lands in the conversation it was spoken in, its preview id with it, and nowhere else', async () => {
+    const { view } = await mountReady();
+    const chat = latest();
+    const field = () => screen.getByLabelText('输入消息') as HTMLTextAreaElement;
+    await openHistory('conv-b');
+    fireEvent.change(field(), { target: { value: '在B打的字' } });
+    await openHistory('conv-a');
+
+    const voice = await startSpeaking();
+    await act(async () => { fireEvent.click(mic()); });
+    await openHistory('conv-b');
+    act(() => {
+      voice.emit({ type: 'stt.final', content: '在A说的话', emotion: 'NEUTRAL', confidence: 0.9, preview_id: 'preview-a' });
+      voice.emit({ type: 'pong' });
+    });
+    await flush(50);
+    expect(field().value).toBe('在B打的字');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })); });
+    await flush(50);
+
+    await openHistory('conv-a');
+    expect(field().value).toBe('在A说的话');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })); });
+    await flush(50);
+    expect(chat.sent.filter((f) => f.type === 'chat.send')).toEqual([
+      { type: 'chat.send', content: '在B打的字', conversation_id: 'conv-b' },
+      { type: 'chat.send', content: '在A说的话', conversation_id: 'conv-a', voice_preview_id: 'preview-a' },
+    ]);
+
+    const shifted = await startSpeaking();
+    view.rerender(<Workstation worldline="beta" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    await flush(50);
+    act(() => {
+      shifted.emit({ type: 'stt.final', content: '在SG说的话', emotion: 'NEUTRAL', confidence: 0.9, preview_id: 'preview-sg' });
+      shifted.emit({ type: 'pong' });
+    });
+    await flush(50);
+    expect(field().value).toBe('');
+    expect(mic()).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('[639] pressing the mic while her voice still plays after the text has ended stops the voice before it listens', async () => {
+    await mountReady();
+    await openHistory('conv-a');
+    const chat = latest();
+    playback.playing = true;
+    fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: ' ' } });
+    expect(screen.queryByRole('button', { name: '停止回复（Esc）' })).not.toBeInTheDocument();
+    vi.mocked(audioPlayer.stopAll).mockClear();
+
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    expect(chat.sent.filter((f) => f.type === 'voice.stop')).toHaveLength(1);
+    expect(audioPlayer.stopAll).toHaveBeenCalled();
+    expect(microphone.open()).toBe(1);
+  });
+
+  it('[639] pressing the mic during a replayed reply stops the replay before it listens', async () => {
+    const answer = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.startsWith('/api/conversations/conv-a/messages?')) {
+        return json([
+          { id: 1, role: 'user', content: '在吗' },
+          { id: 2, role: 'assistant', content: 'ここにいるわ', translation: '我在' },
+        ]);
+      }
+      if (url.includes('/replay?')) return json({ source: 'original', segments: ['c2VnbWVudA=='] });
+      return answer(input, init);
+    });
+    await mountReady();
+    await openHistory('conv-a');
+    const menu = screen.getByTestId('message-menu-trigger-history_conv-a_1');
+    menu.focus();
+    fireEvent.keyDown(menu, { key: 'Enter' });
+    await act(async () => { fireEvent.click(screen.getByRole('menuitem', { name: '重播' })); });
+    await flush(20);
+    expect(audioPlayer.playBase64).toHaveBeenCalled();
+    vi.mocked(audioPlayer.stopAll).mockClear();
+
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    expect(audioPlayer.stopAll).toHaveBeenCalled();
+    expect(microphone.open()).toBe(1);
+    menu.focus();
+    fireEvent.keyDown(menu, { key: 'Enter' });
+    expect(screen.getByRole('menuitem', { name: '重播' })).toBeInTheDocument();
+  });
 });

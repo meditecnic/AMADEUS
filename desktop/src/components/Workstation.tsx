@@ -74,6 +74,8 @@ import {
 } from '../workstation/MessageMenu';
 import { hearKeystroke } from '../workstation/voiceEnvelope';
 import { Composer, type ComposerPreview } from '../workstation/composer/Composer';
+import type { VoiceScope } from '../workstation/composer/VoiceCapture';
+import { joinSpoken } from '../workstation/composer/voice';
 import { keepPreviews } from '../workstation/composer/sentPreviews';
 import {
   deleteAttachment,
@@ -1932,6 +1934,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const relocatingRef = useRef(relocating);
   relocatingRef.current = relocating;
 
+  const voicePreviewsRef = useRef(new Map<string, string>());
+  const draftScopeKeyRef = useRef(draftScopeKey);
+  draftScopeKeyRef.current = draftScopeKey;
+  useEffect(() => {
+    if (!inputText.trim()) voicePreviewsRef.current.delete(draftScopeKeyRef.current);
+  }, [inputText]);
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     const attached = tray.items;
@@ -2017,10 +2026,16 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
     const canLook = stage2.pool ? true : webSearchConfigured;
     if (stage2.enabled && !(await stage2.compose({ attachments: going, web: canLook && abilities.web !== 'unsupported' }))) return;
-    const sent = attachmentIds.length
-      ? sendChat(textToSend, undefined, undefined, { attachmentIds, attachments: going })
+    const voicePreviewId = voicePreviewsRef.current.get(draftScopeKey) ?? null;
+    const sendOptions = {
+      ...(attachmentIds.length ? { attachmentIds, attachments: going } : {}),
+      ...(voicePreviewId ? { voicePreviewId } : {}),
+    };
+    const sent = Object.keys(sendOptions).length
+      ? sendChat(textToSend, undefined, undefined, sendOptions)
       : sendChat(textToSend);
     if (!sent) return;
+    voicePreviewsRef.current.delete(draftScopeKey);
     if (going.length) {
       sentNowRef.current = { content: textToSend, extras: { attachments: going, web: false, sheets: [] } };
       keepPreviews(tray.release());
@@ -3023,11 +3038,25 @@ export const Workstation: React.FC<WorkstationProps> = ({
       composerRef.current?.focus({ preventScroll: true });
     },
     dropOff: isSettingsOpen || isMemoryOpen,
-    voiceEnabled: stage2.enabled,
-    onVoiceText: (text) => {
-      setInputText((current) => (current.trim() ? `${current.replace(/\s+$/, '')}${text}` : text));
+  };
+  const voiceScope: VoiceScope = {
+    sessionId,
+    worldline,
+    draftKey: draftScopeKey,
+    onText: (text, previewId, spokenIn) => {
+      if (previewId) voicePreviewsRef.current.set(spokenIn, previewId);
+      if (spokenIn !== draftScopeKey) {
+        draftsByScopeRef.current.set(spokenIn, joinSpoken(draftsByScopeRef.current.get(spokenIn) ?? '', text));
+        return;
+      }
+      setInputText((current) => joinSpoken(current, text));
       composerRef.current?.focus({ preventScroll: true });
     },
+    beforeListen: () => {
+      if (stopMode) handleCancelTurn();
+      else if (isPlaying || replayStatus || audioPlayer.hasPendingPlayback()) handleStopVoice();
+    },
+    capability: capabilities.hint('voice_input'),
   };
   replyRunningRef.current = replyRunning;
   queuedTurnsLengthRef.current = queuedTurns.length;
@@ -3615,6 +3644,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           worldline={worldline}
           onSubmit={handleSend}
           preview={composerPreview}
+          voiceScope={voiceScope}
           abilities={<CapabilityMarks capabilities={capabilities} onOpen={() => openMenu('connections')} />}
           field={(
             <TextFieldMenu fieldRef={composerRef}>

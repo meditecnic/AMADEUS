@@ -18,8 +18,8 @@ from fastapi.testclient import TestClient
 # User-directory isolation (audit P0).
 #
 # Some paths are resolved at import time (for example
-# app.config.DEFAULT_REF_AUDIO_DIR and speech_service._cache_dir both call
-# get_data_root() while the module is imported, and app.config loads
+# app.config.DEFAULT_REF_AUDIO_DIR calls get_data_root() while the module is
+# imported, and app.config loads
 # backend/.env on import). Test modules import app code during collection,
 # before any fixture runs, so the environment is prepared here, when pytest
 # imports this conftest and before any test module (and therefore any app
@@ -230,7 +230,7 @@ def _cached_shared_services():
 def _cached_credential_targets():
     cached = _CACHED_IMPORTS.get("credential_targets")
     if cached is None:
-        from app.routers import providers, system_api, voice_ws
+        from app.routers import providers, system_api
         from app.services import chat_turn_queue, credentials, foreground_flows, search
         from app.services.credentials import InMemoryCredentialStore
         from app.services.model_catalog import model_catalog
@@ -240,7 +240,6 @@ def _cached_credential_targets():
             credentials,
             chat_turn_queue,
             foreground_flows,
-            voice_ws,
             providers,
             system_api,
             search,
@@ -578,7 +577,6 @@ def isolated_provider_credentials(monkeypatch):
         credentials,
         chat_turn_queue,
         foreground_flows,
-        voice_ws,
         providers,
         system_api,
         search,
@@ -593,7 +591,6 @@ def isolated_provider_credentials(monkeypatch):
     monkeypatch.setattr(foreground_flows, "credential_store", store)
     monkeypatch.setattr(chat_turn_queue, "credential_store", store)
     monkeypatch.setattr(session_runtime, "credential_store", store)
-    monkeypatch.setattr(voice_ws, "credential_store", store)
     monkeypatch.setattr(providers, "credential_store", store)
     monkeypatch.setattr(system_api, "credential_store", store)
     monkeypatch.setattr(search, "credential_store", store)

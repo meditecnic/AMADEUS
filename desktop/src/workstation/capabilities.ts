@@ -60,6 +60,8 @@ const OFF_REASON: Record<string, string> = {
   model_capability_unknown: '目录里没有这个模型的看图信息',
   model_reads_images: '模型自己能看图，不用另外识别',
   model_absent: '本机语音模型还没下载',
+  model_downloading: '本机语音模型正在下载',
+  speech_runtime_missing: '本机缺语音识别运行库',
 };
 const offText = (reason: string | null) => (reason ? OFF_REASON[reason] ?? `用不了（${reason}）` : '用不了');
 

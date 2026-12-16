@@ -26,7 +26,7 @@ class OptInUpdate(BaseModel):
 
 class VoiceInputUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    deepseek_asr_fallback: bool | None = None
+    deepseek_asr_fallback: bool | None = Field(default=None, strict=True)
 
 
 @router.get("/api/capabilities")
@@ -43,12 +43,13 @@ async def patch_capability_opt_in(update: OptInUpdate):
 
 
 def _voice_input() -> dict:
+    key = speech_service.deepseek_key_configured()
     return {
         "local_model": speech_service.local_model_state(),
         "deepseek_asr_fallback": {
-            "enabled": False,
-            "visible": search_service.settings_snapshot()["deepseek_search_fallback"]["visible"],
-            "available": False,
+            "enabled": speech_service.fallback_enabled(),
+            "visible": key,
+            "available": key,
             "sends_to": "deepseek",
         },
     }
@@ -61,9 +62,14 @@ async def get_voice_input():
 
 @router.patch("/api/voice/input")
 async def patch_voice_input(update: VoiceInputUpdate):
-    raise _not_open()
+    if update.deepseek_asr_fallback is not None:
+        speech_service.set_fallback_enabled(update.deepseek_asr_fallback)
+    return _voice_input()
 
 
 @router.post("/api/voice/input/model/download", status_code=202)
 async def download_voice_input_model():
-    raise _not_open()
+    if speech_service.model_ready():
+        raise HTTPException(status_code=409, detail={"code": "voice_model_ready"})
+    speech_service.start_download()
+    return _voice_input()

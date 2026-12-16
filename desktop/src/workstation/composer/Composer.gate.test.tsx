@@ -55,7 +55,6 @@ describe('Composer capability gate', () => {
       onOpenConnections,
       onSwitchModel: vi.fn(),
       onRestorePaste: vi.fn(),
-      voiceEnabled: false,
     };
 
     render(
@@ -106,7 +105,6 @@ describe('Composer capability gate', () => {
         },
         onSwitchModel: vi.fn(),
         onRestorePaste: vi.fn(),
-        voiceEnabled: false,
       };
       return (
         <Composer
@@ -160,7 +158,6 @@ describe('Composer capability gate', () => {
       onOpenConnections,
       onSwitchModel: vi.fn(),
       onRestorePaste: vi.fn(),
-      voiceEnabled: false,
     };
 
     render(

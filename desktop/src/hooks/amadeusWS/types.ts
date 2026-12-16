@@ -197,7 +197,7 @@ export interface UseAmadeusWSReturn {
     content: string,
     onAccepted?: () => void,
     onRejected?: () => void,
-    options?: { attachmentIds?: readonly string[]; attachments?: SentAttachment[] },
+    options?: { attachmentIds?: readonly string[]; attachments?: SentAttachment[]; voicePreviewId?: string | null },
   ) => boolean;
   /** Same gate sendChat uses, without side effects. Optional so existing test doubles keep compiling. */
   canSendChat?: (content: string, attachmentIds?: readonly string[]) => boolean;

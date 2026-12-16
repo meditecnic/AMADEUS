@@ -12,6 +12,8 @@ from app.services.conversation_admission import conversation_admission
 from app.services.conversation_slots import SlotEntry, keep_turn_emotion, load_turn_state, registry
 from app.services.conversations import ConversationNotFound, conversation_service
 from app.services.session_manager import cancel_inflight
+from app.services.soul_engine import soul_engine
+from app.services.voice_previews import voice_previews
 
 if TYPE_CHECKING:
     from app.services.turn_pipeline.session_state import ChatSession, SessionState
@@ -83,6 +85,7 @@ class ChatTurn:
     reason: str = "stopped"
     ending: asyncio.Future | None = None
     held_end: dict | None = None
+    confirmed_speech_emotion: tuple[str, float] | None = None
 
     @property
     def box(self) -> Box:
@@ -243,6 +246,7 @@ class ChatTurnQueue:
         conversation_id: str,
         reasoning_effort: str | None,
         still_valid=None,
+        voice_preview_id: str | None = None,
         attachment_ids: tuple[str, ...] = (),
     ) -> ChatTurn | None:
         view = self.view
@@ -298,6 +302,9 @@ class ChatTurnQueue:
             attachment_ids=attachment_ids,
             queue=self,
         )
+        preview = voice_previews.take(view.session_id, voice_preview_id) if voice_preview_id else None
+        if preview is not None and preview.worldline == worldline:
+            turn.confirmed_speech_emotion = (preview.emotion, preview.confidence)
         turn.entry = registry.register(worldline, view.session_id, conversation_id, "chat", owner)
         turn.entry.on_seal = lambda: self.drop(turn)
         lane.append(turn)
@@ -399,19 +406,31 @@ class ChatTurnQueue:
         turn.erasure_mark = registry.erasures(turn.worldline, state.session_id, turn.conversation_id)
         return state
 
-    def start(self, turn: ChatTurn, state: SessionState) -> None:
+    async def apply_speech(self, turn: ChatTurn) -> None:
+        speech, turn.confirmed_speech_emotion = turn.confirmed_speech_emotion, None
+        if speech is None:
+            return
+        try:
+            await soul_engine.apply_speech_emotion(
+                self.view.session_id, turn.worldline, *speech, identity_mode=turn.identity_mode,
+            )
+        except Exception as exc:
+            logger.warning("[Turn] could not apply speech emotion (%s)", type(exc).__name__)
+
+    async def process(self, turn: ChatTurn, state: SessionState, epoch: int) -> None:
         from app.services.turn_pipeline.processor import process_queued_turn
 
+        await self.apply_speech(turn)
+        if turn.attachment_ids:
+            await process_queued_turn(state, turn.content, turn, epoch, attachment_ids=turn.attachment_ids)
+        else:
+            await process_queued_turn(state, turn.content, turn, epoch)
+
+    def start(self, turn: ChatTurn, state: SessionState) -> None:
         self.decide_visibility(turn, state)
         turn.state = state
         state.voice_stopped_turn_id = turn.id if turn.voice_stopped else None
-        turn.task = state.active_task = asyncio.create_task(
-            process_queued_turn(
-                state, turn.content, turn, state.current_epoch, attachment_ids=turn.attachment_ids,
-            )
-            if turn.attachment_ids
-            else process_queued_turn(state, turn.content, turn, state.current_epoch)
-        )
+        turn.task = state.active_task = asyncio.create_task(self.process(turn, state, state.current_epoch))
         turn.entry.attach(turn.task)
         self.publish(turn)
 

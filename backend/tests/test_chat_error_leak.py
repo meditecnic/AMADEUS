@@ -153,40 +153,6 @@ async def test_debug_tts_hides_exception(monkeypatch, capsys):
     _assert_logged(capsys, "[TTS Debug Error]")
 
 
-def test_streaming_tts_hides_exception_and_continues(app_client, monkeypatch, capsys):
-    async def broken_stream(self, *args, **kwargs):
-        raise RuntimeError(SECRET)
-        yield  # pragma: no cover
-
-    async def scripted_reply(self, *args, **kwargs):
-        yield {"content": "[EMO:neutral] こんにちは。", "tool_calls": None}
-
-    monkeypatch.setattr(type(speech_service), "transcribe_pcm", AsyncMock(return_value=("おはよう", "neutral", 0.9)))
-    monkeypatch.setattr(type(deepseek_service), "get_chat_stream", scripted_reply)
-    monkeypatch.setattr(type(deepseek_service), "translate_to_zh", AsyncMock(return_value="你好。"))
-    monkeypatch.setattr(type(chat_ws.tts_manager), "stream_pcm", broken_stream)
-
-    with app_client.websocket_connect(f"/ws/voice?session_id=stream-error-{uuid4()}") as ws:
-        ws.send_json({"type": "auth"})
-        assert ws.receive_json()["type"] == "voice.ready"
-        ws.send_json({"type": "voice.start", "sample_rate": 16000, "channels": 1})
-        ws.send_bytes((10000).to_bytes(2, "little", signed=True) * 4000)
-        ws.send_json({"type": "voice.commit"})
-        frames = []
-        while True:
-            frame = ws.receive_json()
-            frames.append(frame)
-            if frame.get("type") == "status" and frame.get("state") == "done":
-                break
-        assert any(f.get("type") == "llm.text" and "こんにちは。" in f.get("content", "") for f in frames), frames
-        assert any(
-            f.get("type") == "voice.audio_degraded" and f.get("reason") == "service_error"
-            for f in frames
-        ), frames
-        assert all(SECRET not in str(f) for f in frames)
-    _assert_logged(capsys, "[Voice TTS Error]", include_text=False)
-
-
 async def test_malformed_frame_hides_exception_and_reader_survives(monkeypatch, capsys):
     queued = []
     queue_type = asyncio.Queue

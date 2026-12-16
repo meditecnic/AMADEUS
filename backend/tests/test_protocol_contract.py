@@ -319,7 +319,7 @@ def test_contract_metadata_and_owner():
     assert contract["owner"]["authority"]
     assert contract["owner"]["change_policy"]
     assert set(contract["websockets"]) == {"/ws/chat", "/ws/voice"}
-    assert contract["websockets"]["/ws/voice"]["client_status"] == "no_desktop_client"
+    assert contract["websockets"]["/ws/voice"]["client_status"] == "desktop_client"
 
 
 def test_validator_rejects_undocumented_ws_message_type():
@@ -607,11 +607,10 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
         assert any(f["type"] == "status" and f["state"] == "done" for f in turn_frames)
         conv_id = next(f["conversation_id"] for f in turn_frames if f["type"] == "turn.started")
 
-        # Stage 2 chat.send fields: another conversation, unknown attachments, or an unopened voice preview.
+        # Stage 2 chat.send fields: another conversation, or unknown attachments.
         for extra, code in (
             ({"conversation_id": "another-conversation"}, "send_conversation_not_found"),
             ({"conversation_id": conv_id, "attachment_ids": ["a1"]}, "send_invalid"),
-            ({"voice_preview_id": "p1"}, "send_not_open"),
         ):
             _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "看看这个", **extra})
             refused = _ws_recv(ws, "/ws/chat")
@@ -881,45 +880,30 @@ def test_ws_close_codes_conform_to_contract(contract_client, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 4. Live /ws/voice ASGI-boundary validation (standalone + shared v2 session)
+# 4. Live /ws/voice ASGI-boundary validation (transcription only)
 # ---------------------------------------------------------------------------
 
 def test_ws_voice_all_contract_server_frames_emitted_and_validated(contract_client, monkeypatch):
-    from app import models
-    from app.routers import chat_ws, voice_ws
-    from app.services.conversations import conversation_service
-    from app.services.memory_v11 import jobs as memory_jobs
+    from app.routers import voice_ws
 
     client, validator = contract_client
-    stub_ds = _StubDeepSeek()
-    stub_tts = _StubTTSManager()
-    patch_pipeline(monkeypatch, "deepseek_service", stub_ds)
-    patch_pipeline(monkeypatch, "tts_manager", stub_tts)
-
-    transcript_state = {"text": "红莉栖你好"}
+    patch_pipeline(monkeypatch, "deepseek_service", _StubDeepSeek())
+    patch_pipeline(monkeypatch, "tts_manager", _StubTTSManager())
+    real_transcribe = type(voice_ws.speech_service).transcribe_pcm
 
     async def stub_transcribe(_self, pcm: bytes, sample_rate: int, channels: int):
-        return (transcript_state["text"], "happy", 0.92)
+        return ("红莉栖你好", "happy", 0.92)
 
     monkeypatch.setattr(type(voice_ws.speech_service), "transcribe_pcm", stub_transcribe)
 
-    def _drain_voice_until(ws, stop_condition, *, limit: int = 80) -> tuple[list[dict[str, Any]], bool]:
-        frames: list[dict[str, Any]] = []
-        got_binary = False
-        for _ in range(limit):
-            raw = ws.receive()
-            if raw.get("bytes") is not None:
-                got_binary = True
-                continue
-            if raw.get("text") is not None:
-                payload = json.loads(raw["text"])
-                validate_ws_frame("/ws/voice", "server_to_client", payload)
-                frames.append(payload)
-                if stop_condition(payload):
-                    return frames, got_binary
-        raise AssertionError(f"Voice drain hit limit={limit}; got {[f['type'] for f in frames]}")
+    def utterance(ws) -> dict[str, Any]:
+        _ws_send(ws, "/ws/voice", {"type": "voice.start", "sample_rate": 16000, "channels": 1})
+        ws.send_bytes(b"\x01\x00" * 16000)
+        _ws_send(ws, "/ws/voice", {"type": "voice.commit"})
+        status = _ws_recv(ws, "/ws/voice")
+        assert (status["type"], status["state"], status["reason"]) == ("stt.status", "transcribing", "manual_commit")
+        return _ws_recv(ws, "/ws/voice")
 
-    # --- 4A. Standalone /ws/voice session (13 native voice frames) ---
     with client.websocket_connect("/ws/voice?session_id=contract-voice&worldline=steins_gate", headers=ORIGIN) as ws:
         _ws_send(ws, "/ws/voice", {"type": "ping"})
         assert _ws_recv(ws, "/ws/voice")["type"] == "pong"
@@ -946,169 +930,26 @@ def test_ws_voice_all_contract_server_frames_emitted_and_validated(contract_clie
         _ws_send(ws, "/ws/voice", {"type": "voice.cancel"})
         assert _ws_recv(ws, "/ws/voice")["type"] == "voice.cancelled"
 
-        # Utterance 1: full success -> stt.status, stt.final, status, llm.text, audio.format + binary PCM, translation, status(done).
-        _ws_send(ws, "/ws/voice", {"type": "voice.start", "sample_rate": 16000, "channels": 1})
-        ws.send_bytes(b"\x01\x00" * 16000)
-        _ws_send(ws, "/ws/voice", {"type": "voice.commit"})
-        u1_frames, seen_binary = _drain_voice_until(
-            ws, lambda p: p["type"] == "status" and p.get("state") == "done"
-        )
-        assert {"stt.status", "stt.final", "llm.text", "audio.format", "translation", "status"}.issubset(
-            {f["type"] for f in u1_frames}
-        )
-        assert seen_binary is True
+        # A full utterance ends at stt.final with a preview id; nothing else follows.
+        final = utterance(ws)
+        assert final["type"] == "stt.final"
+        assert final["content"] == "红莉栖你好"
+        assert final["preview_id"]
 
-        # Utterance 2: TTS stream raises -> live voice.audio_degraded.
-        stub_tts.fail_voice_stream = True
-        _ws_send(ws, "/ws/voice", {"type": "voice.start", "sample_rate": 16000, "channels": 1})
-        ws.send_bytes(b"\x01\x00" * 16000)
-        _ws_send(ws, "/ws/voice", {"type": "voice.commit"})
-        u2_frames, _ = _drain_voice_until(
-            ws, lambda p: p["type"] == "status" and p.get("state") == "done"
-        )
-        assert any(f["type"] == "voice.audio_degraded" and f["reason"] == "service_error" for f in u2_frames)
-        stub_tts.fail_voice_stream = False
+        # Without a local model or the fallback, transcription is unavailable.
+        monkeypatch.setattr(type(voice_ws.speech_service), "transcribe_pcm", real_transcribe)
+        unavailable = utterance(ws)
+        assert (unavailable["type"], unavailable["code"]) == ("voice.error", "stt_unavailable")
 
-        # Utterance 3: LLM raises -> live pass-through error frame.
-        stub_ds.fail_chat = True
-        _ws_send(ws, "/ws/voice", {"type": "voice.start", "sample_rate": 16000, "channels": 1})
-        ws.send_bytes(b"\x01\x00" * 16000)
-        _ws_send(ws, "/ws/voice", {"type": "voice.commit"})
-        u3_frames, _ = _drain_voice_until(ws, lambda p: p["type"] == "error")
-        assert any(f["type"] == "error" and f.get("code") == "turn_failed" for f in u3_frames)
+    # The preview is confirmed through /ws/chat chat.send.voice_preview_id.
+    with client.websocket_connect("/ws/chat?session_id=contract-voice", headers=ORIGIN) as chat:
+        _ws_send(chat, "/ws/chat", {"type": "auth", "protocol_version": 2, "conversation_mode": "draft",
+                                    "worldline": "steins_gate", "client": "desktop", "enable_tts": False})
+        assert _ws_recv(chat, "/ws/chat")["type"] == "session.ready"
+        _ws_send(chat, "/ws/chat", {"type": "chat.send", "content": "红莉栖，你好",
+                                    "voice_preview_id": final["preview_id"]})
+        assert _ws_recv(chat, "/ws/chat")["type"] == "turn.accepted"
 
-    # --- 4B. Shared session_id with v2 /ws/chat -> forwards chat v2 frames onto /ws/voice ---
-    shared_sid = "contract-voice-shared-v2"
-
-    async def _seed_shared_episodic() -> None:
-        conv = await conversation_service.create(shared_sid, "steins_gate", identity_mode="self")
-        mid = await models.save_message(
-            shared_sid, "user", "今天在秋叶原喝了抹茶拿铁", worldline="steins_gate", conversation_id=conv["id"], turn_id="seed-v2"
-        )
-        job = await memory_jobs.enqueue_memory_job(
-            session_id=shared_sid,
-            worldline="steins_gate",
-            identity_mode="self",
-            conversation_id=conv["id"],
-            source_message_id=mid,
-            pipeline_version="memory-v11-1",
-            provider_id="deepseek",
-            model_id="deepseek-chat",
-        )
-
-        async def _seed_completion(**kwargs):
-            return {
-                "observations": [
-                    {
-                        "observation_ref": "0",
-                        "display_text": "今天在秋叶原喝了抹茶拿铁",
-                        "semantic": {"subject": "user", "predicate": "drank", "object": {"name": "抹茶拿铁"}},
-                        "evidence_kind": "direct_user",
-                        "memory_class": "episodic",
-                        "confidence": 0.97,
-                    }
-                ],
-                "operations": [
-                    {"op": "CREATE", "observation_ref": "0", "target_fact_id": None, "expected_version": None, "reason_code": "direct_durable_statement"}
-                ],
-            }
-
-        res = await memory_jobs.process_memory_job(job_id=job["job_id"], memory_completion=_seed_completion)
-        assert res["state"] == "completed"
-        return conv["id"]
-
-    seeded_conv_id = client.portal.call(_seed_shared_episodic)
-
-    class _FastVoiceHeartbeatPipeline(SegmentPipeline):
-        def __init__(self, *args, **kwargs):
-            kwargs["heartbeat_interval"] = 0.05
-            super().__init__(*args, **kwargs)
-
-    patch_pipeline(monkeypatch, "SegmentPipeline", _FastVoiceHeartbeatPipeline)
-
-    # First authenticate v2 on /ws/chat with shared_sid, then open /ws/voice on the same session_id.
-    with client.websocket_connect(f"/ws/chat?session_id={shared_sid}", headers=ORIGIN) as chat_socket:
-        _ws_send(
-            chat_socket,
-            "/ws/chat",
-            {
-                "type": "auth",
-                "protocol_version": 2,
-                "conversation_mode": "history",
-                "conversation_id": seeded_conv_id,
-                "worldline": "steins_gate",
-                "default_identity_mode": "self",
-                "client": "desktop",
-                "enable_tts": True,
-            },
-        )
-        assert _ws_recv(chat_socket, "/ws/chat")["type"] == "session.ready"
-
-        with client.websocket_connect(
-            f"/ws/voice?session_id={shared_sid}&worldline=steins_gate", headers=ORIGIN
-        ) as voice_socket:
-            _ws_send(voice_socket, "/ws/voice", {"type": "auth"})
-            assert _ws_recv(voice_socket, "/ws/voice")["type"] == "voice.ready"
-
-            # Shared utterance 1: gated stream -> turn.started, turn.heartbeat, segment.ready,
-            # segment.audio, memory.referenced, turn.completed.
-            stub_shared_1 = _StubDeepSeek(gate_first_turn=True)
-            patch_pipeline(monkeypatch, "deepseek_service", stub_shared_1)
-            patch_pipeline(monkeypatch, "tts_manager", _StubTTSManager())
-            transcript_state["text"] = "今天在秋叶原喝了抹茶拿铁还记得吗？"
-            try:
-                _ws_send(voice_socket, "/ws/voice", {"type": "voice.start", "sample_rate": 16000, "channels": 1})
-                voice_socket.send_bytes(b"\x01\x00" * 16000)
-                _ws_send(voice_socket, "/ws/voice", {"type": "voice.commit"})
-                assert stub_shared_1.started.wait(timeout=5.0)
-                hb_frames, _ = _drain_voice_until(voice_socket, lambda p: p["type"] == "turn.heartbeat")
-                assert any(f["type"] == "turn.started" for f in hb_frames)
-                stub_shared_1.release.set()
-                s1_frames, _ = _drain_voice_until(voice_socket, lambda p: p["type"] == "turn.completed")
-                assert {"segment.ready", "segment.audio", "memory.referenced", "turn.completed"}.issubset(
-                    {f["type"] for f in s1_frames}
-                )
-            finally:
-                stub_shared_1.release.set()
-
-            # Shared utterance 2: TTS fails + first translation fails -> segment.audio_error + turn.translation_repaired.
-            patch_pipeline(monkeypatch, "SegmentPipeline", SegmentPipeline)
-            patch_pipeline(monkeypatch, "deepseek_service", _StubDeepSeek(fail_first_translation=True))
-            patch_pipeline(monkeypatch, "tts_manager", _StubTTSManager(fail_code=AudioErrorCode.SERVICE_UNAVAILABLE))
-            _ws_send(voice_socket, "/ws/voice", {"type": "voice.start", "sample_rate": 16000, "channels": 1})
-            voice_socket.send_bytes(b"\x01\x00" * 16000)
-            _ws_send(voice_socket, "/ws/voice", {"type": "voice.commit"})
-            s2_frames, _ = _drain_voice_until(voice_socket, lambda p: p["type"] == "turn.translation_repaired")
-            assert any(f["type"] == "segment.audio_error" for f in s2_frames)
-            assert any(f["type"] == "turn.translation_repaired" for f in s2_frames)
-
-            # Shared utterance 3: a gated stream reaches the turn deadline -> turn.cancelled +
-            # turn.history_saved on /ws/voice. Chat's turn.cancel only reaches chat turns.
-            stub_shared_cancel = _StubDeepSeek(gate_first_turn=True)
-            patch_pipeline(monkeypatch, "deepseek_service", stub_shared_cancel)
-            patch_pipeline(monkeypatch, "tts_manager", _StubTTSManager())
-            patch_pipeline(monkeypatch, "TURN_TIMEOUT_SECONDS", 0.5)
-            try:
-                _ws_send(voice_socket, "/ws/voice", {"type": "voice.start", "sample_rate": 16000, "channels": 1})
-                voice_socket.send_bytes(b"\x01\x00" * 16000)
-                _ws_send(voice_socket, "/ws/voice", {"type": "voice.commit"})
-                assert stub_shared_cancel.started.wait(timeout=5.0)
-                cancel_seen: set[str] = set()
-                for _ in range(40):
-                    raw = voice_socket.receive()
-                    if raw.get("text") is not None:
-                        payload = json.loads(raw["text"])
-                        validate_ws_frame("/ws/voice", "server_to_client", payload)
-                        cancel_seen.add(payload["type"])
-                        if {"turn.cancelled", "turn.history_saved"}.issubset(cancel_seen):
-                            break
-                assert {"turn.cancelled", "turn.history_saved"}.issubset(cancel_seen), (
-                    f"Expected turn.cancelled + turn.history_saved on shared /ws/voice, saw {sorted(cancel_seen)}"
-                )
-            finally:
-                stub_shared_cancel.release.set()
-
-    # Exact coverage gate measured at the ASGI outbound boundary (23/23 frames).
     assert not validator.violations
     expected_voice = set(load_contract()["websockets"]["/ws/voice"]["server_to_client"])
     observed_voice = validator.observed_ws["/ws/voice"]
@@ -1443,6 +1284,33 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     r = app_client.get("/api/voice/input")
     assert r.status_code == 200
     _assert_http(r, "GET", "/api/voice/input", observed_http)
+
+    validate_http_request("PATCH", "/api/voice/input", {"deepseek_asr_fallback": True})
+    r = app_client.patch("/api/voice/input", json={"deepseek_asr_fallback": True})
+    assert r.status_code == 200
+    assert r.json()["deepseek_asr_fallback"]["enabled"] is True
+    _assert_http(r, "PATCH", "/api/voice/input", observed_http)
+    r = app_client.patch("/api/voice/input", json={"deepseek_asr_fallback": "yes"})
+    assert r.status_code == 422
+    _assert_http(r, "PATCH", "/api/voice/input")
+
+    from app.services.speech import MODEL_PACKAGE, ModelFile, ModelSource, speech_service
+
+    unreachable = ModelSource("GitHub", (ModelFile("http://127.0.0.1:9/model.tar.bz2", "0" * 64, 10),), archive=True)
+    monkeypatch.setattr(speech_service, "sources", (unreachable,))
+    monkeypatch.setattr(speech_service, "vad_sources", ())
+    r = app_client.post("/api/voice/input/model/download")
+    assert r.status_code == 202
+    _assert_http(r, "POST", "/api/voice/input/model/download", observed_http)
+    package = Path(app_client.get("/api/voice/input").json()["local_model"]["manual_path"])
+    assert package.name == MODEL_PACKAGE
+    package.mkdir(parents=True, exist_ok=True)
+    (package / "model.int8.onnx").write_bytes(b"onnx")
+    (package / "tokens.txt").write_bytes(b"tokens")
+    r = app_client.post("/api/voice/input/model/download")
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "voice_model_ready"
+    _assert_http(r, "POST", "/api/voice/input/model/download")
 
     # 5.7 Data, backups, usage, export, diagnostics, asset-pack lifecycle + Range + error branches (18)
     for path in (
@@ -1909,8 +1777,6 @@ def test_http_all_frontend_endpoints_conform_to_contract(isolated_provider_crede
 
 _PLANNED_SAMPLES: dict[str, dict[str, Any]] = {
     "POST /api/conversations/{conversation_id}/regenerate": {"params": {"session_id": "s"}, "json": {"message_id": 2}},
-    "PATCH /api/voice/input": {"json": {"deepseek_asr_fallback": True}},
-    "POST /api/voice/input/model/download": {},
 }
 
 

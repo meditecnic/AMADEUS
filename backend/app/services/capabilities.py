@@ -17,6 +17,7 @@ from app.services import credentials
 from app.services.model_catalog import is_user_custom_provider, model_catalog
 from app.services.provider_runtime import deepseek_service
 from app.services.search import search_service
+from app.services.speech import speech_service
 
 ABILITIES = ("vision", "ocr", "web_search", "web_fetch", "voice_input", "sheets")
 OPT_IN_ABILITIES = ("vision", "ocr", "web_search", "web_fetch")
@@ -96,7 +97,15 @@ async def _web_fetch(context: AbilityContext) -> dict[str, Any]:
 
 
 async def _voice_input(context: AbilityContext) -> dict[str, Any]:
-    return entry("unavailable", "not_open")
+    if speech_service.local_usable():
+        return entry("ready", gate="not_applicable")
+    if speech_service.fallback_active():
+        return entry("via", "local_model_absent", gate="not_applicable", sends_to=["deepseek"])
+    if speech_service.downloading():
+        return entry("unavailable", "model_downloading", gate="not_applicable")
+    if speech_service.model_ready():
+        return entry("unavailable", "speech_runtime_missing", gate="not_applicable")
+    return entry("unavailable", "model_absent", gate="not_applicable")
 
 
 async def _sheets(context: AbilityContext) -> dict[str, Any]:
