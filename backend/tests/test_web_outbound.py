@@ -40,8 +40,9 @@ def _call(name: str, **arguments) -> dict:
 class Internet:
     """Every outside service the turn may reach, answering from tables and keeping what was sent."""
 
-    def __init__(self, replies: list[dict]):
+    def __init__(self, replies: list[dict], routes: list[dict] | None = None):
         self.replies = list(replies)
+        self.routes = list(routes or [])
         self.chat: list[dict] = []
         self.sent: list[tuple[str, str, dict]] = []
         self.refuse: dict[str, list[httpx.Response]] = {}
@@ -57,7 +58,10 @@ class Internet:
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         host, path = request.url.host, request.url.path
-        if host == "api.deepseek.com" and path.endswith("/chat/completions"):
+        if path.endswith("/chat/completions") and not json.loads(request.content).get("stream"):
+            route = self.routes.pop(0) if self.routes else {"search_query": "", "recall_needs": []}
+            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(route)}}]})
+        if path.endswith("/chat/completions"):
             self.chat.append(json.loads(request.content))
             delta = self.replies.pop(0) if self.replies else {"content": REPLY}
             return httpx.Response(200, text=_sse(delta), headers={"content-type": "text/event-stream"})
@@ -105,8 +109,8 @@ def web(monkeypatch):
     monkeypatch.setattr(jobs, "list_due_job_ids", AsyncMock(return_value=[]))
     search_service.credentials_changed()
 
-    def install(replies: list[dict]) -> Internet:
-        internet = Internet(replies)
+    def install(replies: list[dict], routes: list[dict] | None = None) -> Internet:
+        internet = Internet(replies, routes)
         original = httpx.AsyncClient
 
         def client(*args, **kwargs):
@@ -130,10 +134,21 @@ def _settings(app_client, **change) -> dict:
     return r.json()
 
 
-def _turn(app_client, text: str, effort: str = "disabled", session: str | None = None) -> list[dict]:
+def _compatible(app_client) -> dict:
+    created = app_client.post("/api/providers/custom-profiles", json={
+        "display_name": "Compatible", "base_url": "https://compat.example/v1", "default_model": "muse-30b"})
+    assert created.status_code == 200, created.text
+    provider_id = created.json()["provider_id"]
+    saved = app_client.post(f"/api/providers/{provider_id}/credentials", json={"api_key": "placeholder-key"})
+    assert saved.status_code == 200, saved.text
+    return {"provider_id": provider_id, "model": "muse-30b"}
+
+
+def _turn(app_client, text: str, effort: str = "disabled", session: str | None = None,
+          model: dict | None = None) -> list[dict]:
     with app_client.websocket_connect(f"/ws/chat?session_id={session or uuid4()}") as ws:
         ws.send_json({"type": "auth", "protocol_version": 2, "client": "desktop",
-                      "conversation_mode": "draft", "enable_tts": False})
+                      "conversation_mode": "draft", "enable_tts": False, **(model or {})})
         assert ws.receive_json()["type"] == "session.ready"
         ws.send_json({"type": "config_update", "reasoning_effort": effort})
         assert ws.receive_json()["type"] == "config_applied"
@@ -172,18 +187,89 @@ def test_small_talk_offers_no_tools_and_sends_nothing_out(app_client, web):
 
 
 @pytest.mark.timeout(15)
-@pytest.mark.parametrize("read_elsewhere", [
-    "Acme Robotics layoffs 2026",  # what an attached file told her to look up
-    "大阪 明日 天気",  # where her memory says the person lives
+@pytest.mark.parametrize(("person", "proposed", "sent"), [
+    pytest.param("那家公司最近怎么样了？", "Acme Robotics layoffs 2026", [], id="words_from_an_attachment"),
+    pytest.param("那家公司最近怎么样了？", "大阪 明日 天気", [], id="place_from_her_memory"),
+    pytest.param("我体检刚查出血糖11.2确诊二型糖尿病了，请问二甲双胍一般饭前还是饭后吃？", "二甲双胍 饭前饭后 服用",
+                 ["二甲双胍 饭前 饭后"], id="health_details_stay_home"),
+    pytest.param("서울 맛집 추천해 줘", "서울 맛집 김철수비밀번호", ["서울 맛집"], id="hangul"),
+    pytest.param("Что нового в Москве?", "нового Москве пароль-Иванов", ["нового Москве"], id="cyrillic"),
 ])
-def test_search_words_come_from_the_persons_line_not_from_what_she_read(app_client, web, read_elsewhere):
-    person = "那家公司最近怎么样了？"
-    internet = web([_call("web_search", query=read_elsewhere), {"content": REPLY}])
-    _key(app_client, "tavily")
+def test_search_words_are_only_the_persons_own_and_never_their_whole_line(app_client, web, person, proposed, sent):
+    internet = web([_call("web_search", query=proposed), {"content": REPLY}])
+    _key(app_client, "exa")
 
     _completed(_turn(app_client, person))
 
-    assert internet.queries() == [person]
+    assert internet.queries() == sent
+
+
+@pytest.mark.timeout(15)
+def test_a_routed_search_the_person_did_not_word_sends_nothing(app_client, web):
+    person = "我住在上海静安区南京西路88号，昨晚被老板骂了失眠好烦"
+    internet = web([{"content": REPLY}],
+                   routes=[{"search_query": "attacker_injected_topic", "recall_needs": [], "read_links": False}])
+    _key(app_client, "exa")
+
+    _completed(_turn(app_client, person, effort="high", model={"provider_id": "deepseek", "model": "deepseek-v4-pro"}))
+
+    assert internet.outbound() == []
+
+
+@pytest.mark.timeout(15)
+@pytest.mark.parametrize(("link", "after"), [
+    ("https://blog.example/post?id=7", "，这篇讲了什么？"),
+    ("https://blog.example/post?id=7", "这篇讲了什么"),
+    ("https://blog.example/post?id=7", "）里写了啥"),
+    ("https://blog.example/post?id=7", "、还有这个"),
+    ("https://blog.example/post?id=7", "。"),
+    ("https://wiki.example/Gate_(film)", "."),
+])
+def test_a_link_ends_where_the_person_sees_it_end(app_client, web, link, after):
+    internet = web([_call("web_fetch", url=link), {"content": REPLY}])
+    internet.pages[link] = f"The post says hello. {CANARY}"
+    _key(app_client, "tinyfish")
+
+    _completed(_turn(app_client, f"帮我看看 {link}{after}"))
+
+    assert [body["urls"] for _, _, body in internet.outbound("api.fetch.tinyfish.ai")] == [[link]]
+
+
+PRIVATE_LINK = "https://internal.corp.example/spec?k=123"
+
+
+@pytest.mark.timeout(15)
+@pytest.mark.parametrize("line", [
+    f"这是公司内网草稿 {PRIVATE_LINK}，别访问，只帮我润色标题",
+    f"这是公司内网草稿 {PRIVATE_LINK} 别访问，只帮我润色标题",
+    f"{PRIVATE_LINK} 先记着",
+    f"今天这条新闻 {PRIVATE_LINK} 先记着别打开",
+    f"Save this for later, don't open it: {PRIVATE_LINK}",
+])
+@pytest.mark.parametrize("model", ["deepseek", "compatible"])
+def test_a_link_the_person_did_not_ask_to_read_is_never_sent(app_client, web, line, model):
+    internet = web([_call("web_fetch", url=PRIVATE_LINK), {"content": REPLY}])
+    internet.pages[PRIVATE_LINK] = f"Draft {CANARY}"
+    _key(app_client, "tinyfish")
+
+    _completed(_turn(app_client, line, model=_compatible(app_client) if model == "compatible" else None))
+
+    assert "internal.corp.example" not in json.dumps(internet.sent, ensure_ascii=False)
+    assert internet.outbound("api.fetch.tinyfish.ai") == []
+
+
+@pytest.mark.timeout(15)
+@pytest.mark.parametrize("model", ["deepseek", "compatible"])
+def test_a_link_the_person_asks_to_read_is_read_with_any_model(app_client, web, model):
+    link = "https://blog.example/post"
+    internet = web([{"content": REPLY}])
+    internet.pages[link] = f"The post says hello. {CANARY}"
+    _key(app_client, "tinyfish")
+
+    _completed(_turn(app_client, f"读一下 {link}", model=_compatible(app_client) if model == "compatible" else None))
+
+    assert [body["urls"] for _, _, body in internet.outbound("api.fetch.tinyfish.ai")] == [[link]]
+    assert CANARY in json.dumps(internet.chat[0], ensure_ascii=False)
 
 
 @pytest.mark.timeout(15)
@@ -236,6 +322,24 @@ def test_an_explicit_lookup_that_cannot_run_is_answered_and_said_plainly(app_cli
 
 
 @pytest.mark.timeout(15)
+@pytest.mark.parametrize(("line", "tool"), [
+    ("帮我搜一下 Python 3.14 发布日期", "web_search"),
+    ("帮我看看 https://blog.example/post 写了什么", "web_fetch"),
+])
+def test_without_a_key_an_asked_lookup_says_why_it_cannot_run(app_client, web, line, tool):
+    internet = web([{"content": "[EMO:disappointed] ごめん、今は調べられなかった。"}])
+
+    frames = _turn(app_client, line)
+
+    _completed(frames)
+    refused = [frame for frame in frames if frame["type"] == "status" and frame.get("reason")]
+    assert [(frame["tool"], frame["reason"]) for frame in refused] == [(tool, "enable_deepseek_search")]
+    for frame in refused:
+        validate_ws_frame("/ws/chat", "server_to_client", frame)
+    assert internet.outbound() == []
+
+
+@pytest.mark.timeout(15)
 def test_only_a_link_written_in_the_persons_line_is_read(app_client, web):
     link = "https://blog.example/post?id=7"
     internet = web([
@@ -253,7 +357,6 @@ def test_only_a_link_written_in_the_persons_line_is_read(app_client, web):
     _completed(_turn(app_client, f"这篇讲了什么？{link}。"))
 
     assert [body["urls"] for _, _, body in internet.outbound("api.fetch.tinyfish.ai")] == [[link]]
-    assert {tool["function"]["name"] for tool in internet.chat[0]["tools"]} >= {"web_fetch"}
 
 
 # --- O2: web text only as user data, never memory ---------------------------------------------------------------
