@@ -933,12 +933,18 @@ export const Workstation: React.FC<WorkstationProps> = ({
   useEffect(() => {
     const provider = providers.find((row) => row.id === draftProviderId);
     let foreignModel = false;
+    let retiredKimiCode = false;
     if (provider && !storedPairCheckedRef.current) {
       storedPairCheckedRef.current = true;
       foreignModel = !provider.catalog?.some((entry) => entry.id === model)
         && providers.some((row) => row.id !== provider.id && row.catalog?.some((entry) => entry.id === model));
+      const base = (provider.base_url ?? '').replace(/\/+$/, '').toLowerCase();
+      retiredKimiCode = (base === 'https://api.kimi.com/coding/v1' || base === 'https://api.kimi.ai/coding/v1')
+        && (model === 'k3' || model === 'k3-256k')
+        && provider.default_model !== 'k3'
+        && provider.default_model !== 'k3-256k';
     }
-    if (modelWasStoredRef.current && model.trim() && !foreignModel) return;
+    if (modelWasStoredRef.current && model.trim() && !foreignModel && !retiredKimiCode) return;
     if (!provider?.default_model) return;
     modelWasStoredRef.current = true;
     if (provider.default_model === model) return;

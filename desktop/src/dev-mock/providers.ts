@@ -56,6 +56,7 @@ export function modelsFor(row: Row): string[] {
   if (row.id === 'glm' || row.id === 'openai') return [row.default_model];
   if (row.id === 'gemini') return [row.default_model, 'gemini-4-neon'];
   if (/moonshot/.test(url)) return ['kimi-k3.1-pro', 'kimi-k3.1-pro-highspeed', 'kimi-k3'];
+  if (/api\.kimi\.(com|ai)\/coding/.test(url)) return ['k3.1-pro', 'k3.1-pro-highspeed', 'kimi-for-coding', 'kimi-for-coding-highspeed'];
   if (/dashscope/.test(url)) return ['qwen4-max', 'qwen3.8-flash', 'qwen3.7-plus', 'text-embedding-v4'];
   if (/siliconflow/.test(url)) return ['deepseek-ai/DeepSeek-V3.2', 'Qwen/Qwen3.6-27B', 'zai-org/GLM-5.1', 'moonshotai/Kimi-K2.6', 'BAAI/bge-m3'];
   if (/openrouter/.test(url)) return ['anthropic/claude-sonnet-5.5', 'openai/gpt-6.2-astra', 'google/gemini-4-neon', 'deepseek/deepseek-v4.1-flash', 'qwen/qwen4-max', 'x-ai/grok-4.7', 'meta-llama/llama-4-maverick', 'mistralai/mistral-large-4-0'];

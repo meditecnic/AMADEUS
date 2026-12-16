@@ -546,3 +546,66 @@ def test_pending_profile_requires_model_before_conversation(app_client):
     assert app_client.post("/api/conversations", json={
         "session_id": "pending-model", "provider_id": profile["provider_id"],
     }).status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_restore_migrates_retiring_kimi_code_models_preserving_admission(app_client):
+    cn = app_client.post("/api/providers/custom-profiles", json={
+        "display_name": "Kimi Code CN",
+        "base_url": "https://api.kimi.com/coding/v1",
+        "default_model": "k3",
+    }).json()
+    intl = app_client.post("/api/providers/custom-profiles", json={
+        "display_name": "Kimi Code Intl",
+        "base_url": "https://api.kimi.ai/coding/v1",
+        "default_model": "k3-256k",
+    }).json()
+    other = app_client.post("/api/providers/custom-profiles", json={
+        "display_name": "Other Compatible",
+        "base_url": "http://127.0.0.1:9099/v1",
+        "default_model": "k3",
+    }).json()
+
+    try:
+        admitted = app_client.patch(f"/api/providers/custom-profiles/{cn['provider_id']}", json={
+            "selector_admission": "admitted",
+            "expected_configuration_version": cn["configuration_version"],
+        })
+        assert admitted.status_code == 200
+        assert app_client.patch(
+            f"/api/providers/{cn['provider_id']}/settings",
+            json={"visible_models": ["k3", "k3-256k", "kimi-for-coding"]},
+        ).status_code == 200
+
+        for worldline in ("steins_gate", "beta"):
+            created = app_client.post("/api/conversations", json={
+                "session_id": "kimi-migrate",
+                "worldline": worldline,
+                "provider_id": cn["provider_id"],
+                "model_id": "k3",
+            })
+            assert created.status_code == 201
+
+        for pid in (cn["provider_id"], intl["provider_id"], other["provider_id"]):
+            unregister_custom_provider(pid)
+
+        await restore_custom_provider_configuration()
+
+        rows = {row["id"]: row for row in app_client.get("/api/providers").json()}
+        assert rows[cn["provider_id"]]["default_model"] == "k3.1-pro"
+        assert rows[cn["provider_id"]]["selector_admission"] == "admitted"
+        assert rows[cn["provider_id"]]["visible_models"] == ["k3.1-pro", "kimi-for-coding"]
+        assert rows[intl["provider_id"]]["default_model"] == "k3.1-pro"
+        assert rows[intl["provider_id"]]["selector_admission"] == "pending"
+        assert rows[other["provider_id"]]["default_model"] == "k3"
+
+        for worldline in ("steins_gate", "beta"):
+            convs = app_client.get(
+                f"/api/conversations?session_id=kimi-migrate&worldline={worldline}",
+            ).json()
+            kimi_convs = [row for row in convs if row["provider_id"] == cn["provider_id"]]
+            assert len(kimi_convs) == 1 and kimi_convs[0]["model_id"] == "k3.1-pro"
+    finally:
+        for pid in (cn["provider_id"], intl["provider_id"], other["provider_id"]):
+            app_client.delete(f"/api/providers/custom-profiles/{pid}")
+            unregister_custom_provider(pid)

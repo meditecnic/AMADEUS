@@ -155,7 +155,7 @@ export const CATALOG: CatalogEntry[] = [
     plan: { fit: 'ok', note: '官方写明除 Go 档外都能调用 API，从套餐额度里扣。', url: 'https://commandcode.ai/docs/provider' } },
   { id: 'kimi-code', name: 'Kimi Code（Kimi 会员）', blurb: 'Kimi 会员附带的编程额度，Plus 档起可用。', group: 'plan',
     regions: [{ label: '国内', baseUrl: 'https://api.kimi.com/coding/v1' }, { label: '海外', baseUrl: 'https://api.kimi.ai/coding/v1' }],
-    keyUrl: 'https://www.kimi.com/code', prefer: ['k3', 'kimi-for-coding'], aliases: 'kimi code moonshot 会员 coding plan 套餐 订阅',
+    keyUrl: 'https://www.kimi.com/code', prefer: ['k3.1-pro', 'kimi-for-coding'], aliases: 'kimi code moonshot 会员 coding plan 套餐 订阅',
     keyHint: '在 Kimi Code 控制台新建 API Key（最多 5 个，只显示一次）；它和开放平台的密钥不通用。',
     plan: { fit: 'coding', note: '会员权益按编程场景设计，官方允许接第三方工具。在这里聊天同样计入会员额度，受 5 小时频率限制。', url: 'https://www.kimi.com/help/kimi-code/membership-guide' } },
   { id: 'mimo-plan', name: '小米 MiMo Token Plan', blurb: '小米 MiMo 的包月套餐。', group: 'plan',
