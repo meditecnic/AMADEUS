@@ -11,9 +11,7 @@ from app.services.turn_pipeline.generation import (
     _request_system_prompt,
     turn_tail_message,
 )
-from app.services.turn_pipeline.language_gate import (
-    build_tool_result_context,
-)
+from app.services.turn_pipeline.language_gate import build_tool_result_context
 from app.services.turn_tool_orchestrator import (
     TurnExecutionRecord,
     apply_unsupported_combo,

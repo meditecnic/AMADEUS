@@ -23,27 +23,18 @@ from app.services.conversation_admission import conversation_admission
 from app.services.conversation_erasure import history_erasure_cursor
 from app.services.diagnostics import diagnostic_runtime
 from app.services.model_catalog import ModelUnavailableError, model_catalog
-from app.services.ocr import OcrError
 from app.services.prompt_compiler import compile_for_session
-from app.services.provider_adapters import ProviderRequestError, ProviderStallError
 from app.services.provider_registry import ProviderSnapshot, ProviderTask
 from app.services.provider_runtime import deepseek_service, provider_registry
-from app.services.search import (
-    SearchEvidenceError,
-    search_service,
-)
+from app.services.search import search_service
 from app.services.tts_queue import TTSServiceError, tts_manager, tts_speech_surface
-from app.services.turn_pipeline.attachments_context import (
-    CapabilityNotAllowedError,
-)
 from app.services.turn_pipeline.background_tasks import _schedule_background_task
-from app.services.turn_pipeline.generation import (
-    get_clean_text_stream,
-)
+from app.services.turn_pipeline.generation import get_clean_text_stream
 from app.services.turn_pipeline.language_gate import (
     _LEAK_FALLBACK,
     _is_publishable_japanese,
 )
+from app.services.turn_pipeline.lifecycle import TurnLifecycle
 from app.services.turn_pipeline.log import logger
 from app.services.turn_pipeline.requests import TurnRequests
 from app.services.turn_pipeline.routing import execute_tool_call, should_force_search
@@ -60,17 +51,10 @@ from app.services.turn_pipeline.tts_delivery import (
     _dispatch_streaming_voice_tts,
     _dispatch_tts_sentences,
 )
-from app.services.turn_tool_orchestrator import (
-    effective_request_budget,
-)
+from app.services.turn_tool_orchestrator import effective_request_budget
 
 # Normal turns finish far sooner; one provider read already allows 120 seconds.
 TURN_TIMEOUT_SECONDS = 300.0
-
-
-_UPSTREAM_TIMEOUT_MESSAGE = (
-    "上游模型太久没有响应，这一轮已停止。可以稍后再试，或在设置里换一个模型。"
-)
 
 
 _V2_DELIVERY_TYPES = frozenset(
@@ -113,62 +97,6 @@ async def _previous_user_interaction(session: SessionState) -> datetime | None:
         await db.close()
 
 
-# Durable stand-in when a turn saved the user row and then died before the
-# assistant row. History must not stay user-only with no visible outcome.
-_ABORTED_TURN_JA = "この質問は途中で止まった。もう一度送って。"
-
-
-_ABORTED_TURN_ZH = "这一问中断了，没有收到回复。请再发一次。"
-_SETTLE_RETRY_DELAYS = (0.0, 0.2, 0.5, 1.0, 2.0)
-_NOTICE_FAILED = {
-    "type": "error",
-    "code": "turn_failed",
-    "recoverable": True,
-    "message": "这一问中断了，中断提示没能保存。",
-}
-
-
-async def _persist_aborted_turn(
-    *,
-    session: SessionState,
-    worldline: str,
-    conversation_id: str,
-    turn_id: str,
-    revision: int,
-    expected_erasure: int,
-) -> bool:
-    if session.erasure_pending:
-        return True
-    content = f"[EMO:disappointed] {_ABORTED_TURN_JA}"
-    try:
-        async with conversation_admission(worldline, session.session_id, conversation_id):
-            if session.erasure_pending or await history_erasure_cursor(
-                worldline, session.session_id, conversation_id,
-            ) != expected_erasure:
-                return True
-            if await models.find_turn_message(
-                session.session_id, conversation_id, turn_id, "assistant", worldline,
-            ) is not None:
-                return True
-            message_id = await models.save_message(
-                session.session_id, "assistant", content, worldline=worldline,
-                turn_id=turn_id, revision=revision, conversation_id=conversation_id,
-                translation=_ABORTED_TURN_ZH,
-            )
-    except Exception as exc:
-        # Broad on purpose: runs while the turn is being cancelled; a DB error
-        # here must not replace the CancelledError being propagated.
-        print(
-            f"[Turn] aborted-turn notice failed ({type(exc).__name__})",
-            flush=True,
-        )
-        return False
-    if (message_id is not None and session.worldline == worldline
-            and session.conversation_id == conversation_id):
-        session.append_message({"role": "assistant", "content": content, "id": message_id})
-    return True
-
-
 async def _bind_turn_conversation(session: SessionState) -> None:
     from app.db import normalize_identity_mode
     from app.services.conversations import ConversationNotFound, conversation_service
@@ -207,26 +135,6 @@ async def _bind_turn_conversation(session: SessionState) -> None:
             session.identity_mode = normalize_identity_mode(
                 getattr(session, "identity_mode", None)
             )
-
-
-async def _find_turn_row(session: SessionState, worldline: str, conversation_id: str, turn_id: str) -> int | None:
-    for delay in _SETTLE_RETRY_DELAYS:
-        await asyncio.sleep(delay)
-        try:
-            return await models.find_turn_message(session.session_id, conversation_id, turn_id, "user", worldline)
-        except Exception as exc:
-            logger.warning("[Turn] could not read back the user row (%s)", type(exc).__name__)
-    return None
-
-
-async def _await_despite_cancels(task: asyncio.Task) -> None:
-    while not task.done():
-        try:
-            await asyncio.shield(task)
-        except asyncio.CancelledError:
-            pass
-        except Exception:
-            return
 
 
 async def process_queued_turn(
@@ -600,6 +508,13 @@ class TurnState:
         if self.pending_user is not None:
             self.pending_user["id"] = int(self.user_message_id)
 
+    def requests(self) -> TurnRequests:
+        return TurnRequests(
+            self, execute_tool_call=execute_tool_call, should_force_search=should_force_search,
+            get_clean_text_stream=get_clean_text_stream, effective_request_budget=effective_request_budget,
+            search_service=search_service, model_catalog=model_catalog,
+        )
+
     async def enqueue_memory(self, turn_record):
         session, user_msg = self.session, self.user_msg
         from app.services.memory_v11.jobs import enqueue_memory_job
@@ -790,6 +705,20 @@ class TurnState:
             session.turn.provider = self.turn_provider
 
 
+def _update_emotion(session, final_emotion, emo_tag_found):
+    allowed = get_session_allowed_emotions(session)
+    if emo_tag_found:
+        session.consecutive_no_emo_tags = 0
+        if final_emotion in allowed:
+            session.last_assistant_emotion = final_emotion
+    else:
+        session.consecutive_no_emo_tags += 1
+        if session.consecutive_no_emo_tags >= 2:
+            session.last_assistant_emotion = "neutral"
+        elif final_emotion in allowed:
+            session.last_assistant_emotion = final_emotion
+
+
 async def processor_loop(
     session: SessionState,
     user_msg: str,
@@ -798,183 +727,22 @@ async def processor_loop(
     *,
     attachment_ids: tuple[str, ...] = (),
 ):
-    session.is_busy = True
     turn = TurnState(session, user_msg, send_queue, epoch, attachment_ids)
-    delivery = turn.delivery
-    turn_failed = False
-    turn_loop = asyncio.get_running_loop()
-    processor_task = asyncio.current_task()
-    deadline_handle = None
-    turn_deadline = None
-    deadline_expired = False
-
-    def expire_turn() -> None:
-        nonlocal deadline_expired
-        deadline_expired = True
-        processor_task.cancel()
-
-    def start_turn_deadline() -> None:
-        nonlocal deadline_handle, turn_deadline
-        turn_deadline = turn_loop.time() + TURN_TIMEOUT_SECONDS
-        deadline_handle = turn_loop.call_at(turn_deadline, expire_turn)
-
-    async def stored_user_row() -> int | None:
-        if turn.user_message_id is None and turn.user_row is not None:
-            await _await_despite_cancels(turn.user_row)
-            if not turn.user_row.cancelled() and turn.user_row.exception() is None:
-                turn.user_message_id = turn.user_row.result()
-            else:
-                turn.user_message_id = await _find_turn_row(session, turn.turn_worldline, turn.conversation_id, turn.turn_id)
-        return turn.user_message_id if isinstance(turn.user_message_id, int) and turn.user_message_id > 0 else None
-
-    async def settle_interrupted_history() -> None:
-        if await stored_user_row() is None:
-            return
-        if turn.assistant_message_id is None:
-            for delay in _SETTLE_RETRY_DELAYS:
-                await asyncio.sleep(delay)
-                if await _persist_aborted_turn(
-                    session=session,
-                    worldline=turn.turn_worldline,
-                    conversation_id=turn.conversation_id,
-                    turn_id=turn.turn_id,
-                    revision=epoch,
-                    expected_erasure=turn.expected_erasure,
-                ):
-                    break
-            else:
-                await send_queue.put((epoch, _NOTICE_FAILED))
-        await report_history_saved()
-
-    async def report_history_saved() -> None:
-        if delivery.segment_pipeline is None:
-            return
-        frame = {
-            "type": "turn.history_saved",
-            "conversation_id": turn.conversation_id,
-            "turn_id": turn.turn_id,
-            "generation": delivery.segment_pipeline.identity.generation,
-        }
-        if session.turn is not None:
-            session.turn.notify(frame)
-        else:
-            await send_queue.put((epoch, frame))
-
-    turn.pending_user = session._history[-1] if session._history else None
-    if turn.pending_user is not None and (
-        turn.pending_user.get("role") != "user" or turn.pending_user.get("content") != user_msg
-        or turn.pending_user.get("id") is not None
-    ):
-        turn.pending_user = None
-    try:
-        if not await turn.receive(start_turn_deadline):
+    lifecycle = TurnLifecycle(turn, TURN_TIMEOUT_SECONDS, tts_manager)
+    async with lifecycle.run():
+        if not await turn.receive(lifecycle.start_turn_deadline):
             return
         await turn.prepare_context()
-        requests = TurnRequests(
-            turn, execute_tool_call=execute_tool_call, should_force_search=should_force_search,
-            get_clean_text_stream=get_clean_text_stream, effective_request_budget=effective_request_budget,
-            search_service=search_service, model_catalog=model_catalog,
-        )
+        requests = turn.requests()
         await requests.prepare()
         final_text, final_emotion, emo_tag_found = await requests.generate()
-        allowed = get_session_allowed_emotions(session)
-        if emo_tag_found:
-            session.consecutive_no_emo_tags = 0
-            if final_emotion in allowed:
-                session.last_assistant_emotion = final_emotion
-        else:
-            session.consecutive_no_emo_tags += 1
-            if session.consecutive_no_emo_tags >= 2:
-                session.last_assistant_emotion = "neutral"
-            elif final_emotion in allowed:
-                session.last_assistant_emotion = final_emotion
-
-        await delivery.finish(session, send_queue, epoch, final_text, final_emotion,
-                              user_msg, turn.turn_provider, turn.turn_identity_mode)
-        if deadline_handle is not None:
-            deadline_handle.cancel()
-        await turn.persist(final_emotion, requests.outbound, requests.turn_record, turn_deadline, report_history_saved)
-    except (asyncio.CancelledError, ProviderStallError) as exc:
-        upstream_timeout = deadline_expired or isinstance(exc, ProviderStallError)
-        if deadline_handle is not None:
-            deadline_handle.cancel()
-        if deadline_expired:
-            processor_task.uncancel()
-        if not turn.interrupted_history_settled and turn.user_row is not None and turn.conversation_id:
-            turn.interrupted_history_settled = True
-            await _await_despite_cancels(_schedule_background_task(session, settle_interrupted_history()))
-        if delivery.segment_pipeline is not None:
-            await delivery.segment_pipeline.cancel(reason=None)
-        tts_manager.cancel_pending(session.tts_key)
-        if not upstream_timeout:
-            raise
-        await send_queue.put((epoch, {
-            "type": "error",
-            "code": "upstream_timeout",
-            "recoverable": True,
-            "message": _UPSTREAM_TIMEOUT_MESSAGE,
-        }))
-    except (OcrError, CapabilityNotAllowedError) as e:
-        turn_failed = True
-        if delivery.segment_pipeline is not None:
-            await delivery.segment_pipeline.cancel(reason=None)
-        if delivery.segment_pipeline is not None and delivery.diagnostic_observer is not None:
-            delivery.diagnostic_observer.turn_error(delivery.segment_pipeline.identity, "generation_failed")
-        print(f"[Attachment Gate Error] Session {session.session_id}: {e.code}")
-        await send_queue.put((epoch, {
-            "type": "error",
-            "code": e.code,
-            "recoverable": True,
-            "message": str(e),
-        }))
-    except models.AttachmentBindError:
-        turn_failed = True
-        if delivery.segment_pipeline is not None:
-            await delivery.segment_pipeline.cancel(reason=None)
-        await send_queue.put((epoch, {
-            "type": "error",
-            "code": "send_invalid",
-            "recoverable": True,
-            "message": "附件在发送前已失效，请重新添加后再试。",
-        }))
-    except SearchEvidenceError as e:
-        turn_failed = True
-        if delivery.segment_pipeline is not None:
-            await delivery.segment_pipeline.cancel(reason=None)
-        if delivery.segment_pipeline is not None and delivery.diagnostic_observer is not None:
-            delivery.diagnostic_observer.turn_error(delivery.segment_pipeline.identity, "generation_failed")
-        print(f"[Search Evidence Error] Session {session.session_id}: {e.code}")
-        await send_queue.put((epoch, {
-            "type": "error",
-            "code": f"web_search_{e.code}",
-            "recoverable": True,
-            "message": str(e),
-        }))
-    except Exception as e:
-        turn_failed = True
-        if delivery.segment_pipeline is not None:
-            await delivery.segment_pipeline.cancel(reason=None)
-        if delivery.segment_pipeline is not None and delivery.diagnostic_observer is not None:
-            delivery.diagnostic_observer.turn_error(delivery.segment_pipeline.identity, "generation_failed")
-        print(f"[Processor Error] Session {session.session_id}: ({type(e).__name__})")
-        await send_queue.put((epoch, {
-            "type": "error",
-            "code": "turn_failed",
-            "recoverable": True,
-            "message": f"Server error: {e}" if isinstance(e, ProviderRequestError) else "Server error",
-        }))
-    finally:
-        try:
-            if (turn.pending_user is not None and turn.pending_user.get("id") is None
-                    and session._history and session._history[-1] is turn.pending_user):
-                session._history.pop()
-            if deadline_handle is not None:
-                deadline_handle.cancel()
-            if not turn.interrupted_history_settled and turn.user_row is not None and turn.conversation_id:
-                await settle_interrupted_history()
-            if turn_failed and turn.user_message_id is None and session.turn is not None:
-                session.turn.reason = "failed"
-            if session.active_segment_pipeline is delivery.segment_pipeline:
-                session.active_segment_pipeline = None
-        finally:
-            session.is_busy = False
+        _update_emotion(session, final_emotion, emo_tag_found)
+        await turn.delivery.finish(
+            session, send_queue, epoch, final_text, final_emotion,
+            user_msg, turn.turn_provider, turn.turn_identity_mode,
+        )
+        lifecycle.stop_deadline()
+        await turn.persist(
+            final_emotion, requests.outbound, requests.turn_record,
+            lifecycle.turn_deadline, lifecycle.report_history_saved,
+        )
