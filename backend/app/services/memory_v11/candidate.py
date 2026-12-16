@@ -48,7 +48,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from app.db import MEMORY_V17_COLUMNS, SCHEMA_VERSION
+from app.db import MEMORY_V17_COLUMNS, SCHEMA_VERSION, CandidateRole, candidate_tables
 from app.services.memory_v11 import migration as mig
 
 BUILDER_VERSION: str = "memory-candidate-builder/1"
@@ -67,32 +67,11 @@ _SNAPSHOT_FILES: dict[str, Path] = {
 }
 
 # Memory tables preserved verbatim (plus the FTS/vec0 index families).
-_MEMORY_PRESERVED_TABLES: tuple[str, ...] = (
-    "core_facts",
-    "episodic_memories",
-    "memory_embeddings",
-    "emotion_states",
-    "conversation_erasure_requests",
-    "memory_tombstones",
-    "memory_ingest_receipts",
-    "memory_diaries",
-)
-# Old v11 CONTENT tables, cleared in dependency order (children first).
-_V11_CONTENT_CLEAR_ORDER: tuple[str, ...] = (
-    "stable_fact_version_embeddings",
-    "stable_fact_evidence",
-    "experiences",
-    "memory_observation_sources",
-    "memory_observations",
-    "stable_fact_versions",
-    "stable_facts",
-    "memory_topic_aliases",
-    "memory_topics",
-    "memory_consolidation_proposals",
-    # Old import ledger: not loaded into the new content set (C contract #5);
-    # the candidate ledger comes from this build's donor import.
-    "legacy_core_fact_imports",
-)
+_MEMORY_PRESERVED_TABLES: tuple[str, ...] = candidate_tables("memory", CandidateRole.PRESERVE)
+# Old v11 CONTENT tables, cleared in dependency order (children first). The old
+# import ledger is among them: it is not loaded into the new content set (C
+# contract #5); the candidate ledger comes from this build's donor import.
+_V11_CONTENT_CLEAR_ORDER: tuple[str, ...] = candidate_tables("memory", CandidateRole.REBUILD)
 # Donor tables transferred into staging (insert order respects FKs).
 _DONOR_TRANSFER_ORDER: tuple[str, ...] = (
     "memory_observations",
@@ -103,18 +82,7 @@ _DONOR_TRANSFER_ORDER: tuple[str, ...] = (
     "legacy_core_fact_imports",
 )
 
-_MEMORY_KNOWN_TABLES: frozenset[str] = frozenset(
-    {
-        "schema_meta", "episodic_memories", "episodic_fts", "core_facts",
-        "memory_embeddings", "emotion_states", "memory_ingest_jobs",
-        "conversation_erasure_requests", "memory_observations",
-        "memory_observation_sources", "memory_topics", "memory_topic_aliases",
-        "stable_facts", "stable_fact_versions", "stable_fact_evidence",
-        "memory_tombstones", "memory_consolidation_proposals",
-        "stable_fact_version_embeddings", "experiences", "memory_ingest_receipts",
-        "legacy_core_fact_imports", "memory_diaries",
-    }
-)
+_MEMORY_KNOWN_TABLES: frozenset[str] = frozenset(candidate_tables("memory"))
 _INDEX_FAMILY_PREFIXES: tuple[str, ...] = (
     "episodic_fts",
     "episodic_vec",
@@ -139,13 +107,7 @@ _MEMORY_RECEIPT_COLUMNS: frozenset[str] = frozenset(
         "pipeline_version", "receipt_kind", "created_at",
     }
 )
-_HISTORY_KNOWN_TABLES: frozenset[str] = frozenset(
-    {
-        "schema_meta", "conversations", "messages", "memory_summaries",
-        "conversation_content_epochs", "conversation_erasure_commits",
-        "attachments", "pending_file_deletions", "message_sheets",
-    }
-)
+_HISTORY_KNOWN_TABLES: frozenset[str] = frozenset(candidate_tables("history"))
 _CONTROL_REQUIRED_TABLES: frozenset[str] = frozenset(
     {
         "schema_meta", "session_worldlines", "session_conversation_selections",
@@ -153,7 +115,7 @@ _CONTROL_REQUIRED_TABLES: frozenset[str] = frozenset(
         "search_ledger",
     }
 )
-_CONTROL_KNOWN_TABLES: frozenset[str] = _CONTROL_REQUIRED_TABLES | frozenset({"capability_opt_ins"})
+_CONTROL_KNOWN_TABLES: frozenset[str] = frozenset(candidate_tables("control"))
 
 
 class CandidateBuildError(Exception):
