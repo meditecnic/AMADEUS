@@ -2,7 +2,6 @@ import { apiFetch } from '../apiBase';
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useExitPresence } from '../design-system/useExitPresence';
 import { useReducedMotion } from '../design-system/useReducedMotion';
-import { useScrollPinning } from '../hooks/useScrollPinning';
 import {
   getOrCreateAmadeusSessionId,
   useAmadeusWS,
@@ -21,13 +20,11 @@ import {
 import { HistorySidebar } from './HistorySidebar';
 import { TtsDebugPanel } from './TtsDebugPanel';
 import * as assetPackMod from '../assetPack';
-import { sentenceArrivals, useArrivalMemory } from '../workstation/arrivalMemory';
 import { Atmosphere } from '../workstation/Atmosphere';
 import { DIVERGENCE, useTunedValue } from '../workstation/Nixie';
 import { WorkstationHeader } from '../workstation/WorkstationHeader';
 import { type MenuSection } from '../workstation/SystemMenu';
 import { WorkstationSystemMenu } from '../workstation/WorkstationSystemMenu';
-import { EmptyNote, ErrorLine, KurisuLine, QueuedTurnNotice, UserLine } from '../workstation/WorkstationTranscript';
 import { useWorldlineLedger } from '../workstation/worldlineLedger';
 import { WorldlineShift } from '../workstation/WorldlineShift';
 import { scheduleShiftPrewarm } from '../workstation/shiftStage';
@@ -36,24 +33,16 @@ import { ShiftTransaction } from '../workstation/shiftTransaction';
 import { sessionDialogFallback } from '../workstation/focusHandoff';
 import { SideColumn, SideGrip, SIDE_WIDTH_KEY, loadSideWidth } from '../workstation/SideGrip';
 import { PresenceModal } from '../design-system/PresenceModal';
-import { RelocationRestartBanner, type DataRelocationState } from '../workstation/DataPanel';
-import { RestoreNotice, useRestoreFailure } from '../workstation/RestoreNotice';
-import { NoticeSlot } from '../workstation/NoticeSlot';
+import { type DataRelocationState } from '../workstation/DataPanel';
+import { useRestoreFailure } from '../workstation/RestoreNotice';
 import { WorkstationToasts } from '../workstation/WorkstationToasts';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
 import { StageColumn, type StagePreview } from '../workstation/StageColumn';
-import { ACT_WORDS, actOf, knownAct } from '../workstation/ActGlyph';
 import { SendKey } from '../workstation/SendKey';
 import { conversationNo } from '../workstation/numbering';
 import { OverlayRootContext, Tip, TipProvider } from '../workstation/Tip';
-import { SelectionCopyMenu, TextFieldMenu } from '../workstation/menus';
-import {
-  TruncateConfirmDialog,
-  copyText,
-  formatTruncateError,
-  resolveTruncateFromHistory,
-  type TruncateTarget,
-} from '../workstation/MessageMenu';
+import { TextFieldMenu } from '../workstation/menus';
+import { TruncateConfirmDialog } from '../workstation/MessageMenu';
 import { hearKeystroke } from '../workstation/voiceEnvelope';
 import { Composer, type ComposerPreview } from '../workstation/composer/Composer';
 import type { VoiceScope } from '../workstation/composer/VoiceCapture';
@@ -75,7 +64,7 @@ import {
   type CapabilityManifest,
 } from '../workstation/capabilities';
 import { CapabilityMarks } from '../workstation/CapabilityHints';
-import type { ModelAbilities, SentAttachment, TurnExtras } from '../workstation/stage2/types';
+import type { ModelAbilities, SentAttachment } from '../workstation/stage2/types';
 import { focusConnectionRow, focusConnectionsTarget } from '../workstation/connections/connectionFocus';
 import { SearchSettingsContext, useSearchSettings } from '../workstation/useSearchSettings';
 import { useWorkstationPlayback } from '../workstation/useWorkstationPlayback';
@@ -86,12 +75,19 @@ import {
   useConversationReconnects,
   type ConversationManagerBridge,
 } from '../workstation/useConversationManager';
+import { isUserMessageTooLong, useMessageTruncate } from '../workstation/useMessageTruncate';
+import {
+  filterVisibleMessages,
+  sheetsOfMessage,
+  TranscriptPane,
+  type TranscriptPaneHandle,
+} from '../workstation/TranscriptPane';
+import { WorkstationNotices } from '../workstation/WorkstationNotices';
 import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
-import { useFreshSheets } from '../workstation/sheets/useFreshSheets';
 import '../workstation/sheets/sheets.css';
 import { wsTransition } from '../workstation/motionTokens';
-import { MotionConfig, animate } from 'motion/react';
+import { MotionConfig } from 'motion/react';
 import { ForgetConversationModal } from './ForgetConversationModal';
 import { DeleteConversationDialog, ShiftDialog, UnplugDialog } from '../workstation/WorkstationDialogs';
 import { MemorySpace, type MemoryLink, type MemorySpaceControl } from '../memory-space/MemorySpace';
@@ -108,9 +104,6 @@ import { ProviderControls } from './ProviderControls';
  */
 export type EntrancePhase = 'none' | 'locked' | 'hold' | 'draft' | 'docked' | 'done';
 
-// Keep in sync with backend chat_ws.MAX_USER_MESSAGE_LENGTH.
-const MAX_USER_MESSAGE_LENGTH = 8000;
-const isUserMessageTooLong = (content: string) => Array.from(content.trim()).length > MAX_USER_MESSAGE_LENGTH;
 const withUnsent = (current: string, text: string) => {
   if (!current.trim()) return text;
   return current.trim() === text.trim() ? current : `${text}\n\n${current}`;
@@ -128,13 +121,6 @@ interface WorkstationProps {
   onPrepared?: () => void;
   /** The original's line was typed at the login: the meter rolls its digits like dice before it settles. */
   easterEgg?: boolean;
-}
-
-/** Q14: map known tool ids to Title Case labels; never render raw unknown tool names. */
-function activityOperationLabel(activeTool: string | null | undefined): string | null {
-  // Known tools are said by their act (ActGlyph.tsx); an unknown one is never said by its raw name.
-  const act = knownAct(activeTool);
-  return act ? ACT_WORDS[act].zh : null;
 }
 
 // Memory sessions opened in this run of the app. Kept outside the workstation, which is mounted afresh after a re-login.
@@ -319,17 +305,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
     setInputText(draftsByScopeRef.current.get(draftScopeKey) ?? '');
   }, [draftScopeKey]);
-  const [truncateTarget, setTruncateTarget] = useState<TruncateTarget | null>(null);
-  const [truncateBusy, setTruncateBusy] = useState(false);
-  const [truncateError, setTruncateError] = useState<string | null>(null);
-  const failedEditDraftRef = useRef<string | null>(null);
   const presentationScope = `${sessionId}:${worldline}:${activeConversationId ?? 'draft'}`;
   useLayoutEffect(() => {
     presentationScopeRef.current = presentationScope;
     return () => { presentationScopeRef.current = null; };
   }, [presentationScope]);
-  const [localSend, setLocalSend] = useState<{ id: string; scope: string } | null>(null);
-  const transcriptViewportRef = useRef<HTMLDivElement>(null);
+  const transcriptRef = useRef<TranscriptPaneHandle>(null);
   const previousWorldlineRef = useRef(worldline);
   const committedWorldlineRef = useRef(worldline);
   const pendingWorldlineRollbackRef = useRef<'steins_gate' | 'beta' | null>(null);
@@ -375,8 +356,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
   }, []);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const sendKeyPressRef = useRef<{ mode: 'send' | 'stop'; source: 'pointer' | 'mouse' | 'key' } | null>(null);
-  /** Where the sent text sat in the composer, so the new line can rise from there into the transcript. */
-  const sendOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const preserveEditDraft = useCallback((editedText: string, noticeText?: string) => {
+    setInputText((current) => withUnsent(current, editedText));
+    window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 0);
+    if (noticeText) pushMessageNotice({ text: noticeText, kind: 'error' });
+  }, [pushMessageNotice]);
   // The header wordmark that arrives with the entrance is already inked; a later worldline change redraws it.
   const inkedLine = useRef<string | null>(entering ? worldline : null);
   useEffect(() => {
@@ -599,8 +583,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
             providerRuntime.commitRuntime(runtime, latestWorldlineRef.current, conversationId);
           }
         }
-        setLocalSend(current => current?.scope === presentationScope
-          ? { ...current, scope: `${sessionId}:${worldline}:${conversationId}` } : current);
+        transcriptRef.current?.remapLocalSendScope(`${sessionId}:${worldline}:${conversationId}`);
         conv.selectConversationRow(conversationId);
         conv.scheduleConversationRefresh();
       }
@@ -712,7 +695,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       setSessionError({ kind: 'worldline', code });
     },
     onTurnCompleted: (reconcileHistory) => {
-      setLocalSend(null);
+      transcriptRef.current?.clearLocalSend();
       searchSettings.bumpUsage();
       const conversationId = activeConversationIdRef.current;
       if (conversationId) conv.refreshMessageIds(conversationId, reconcileHistory);
@@ -731,7 +714,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       }
       draftsByScopeRef.current.set(scope, withUnsent(draftsByScopeRef.current.get(scope) ?? '', content));
     },
-    onLocalSend: (id) => setLocalSend({ id, scope: presentationScope }),
+    onLocalSend: (id) => transcriptRef.current?.markLocalSend(id),
     onVisionDegraded: () => setVisionDegradedNotice(true),
   });
   // isThinking drops at the first sentence; the turn itself (and its lock) lasts until it ends.
@@ -762,17 +745,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
   }, [onWorldlineChange, switchWorldline, worldline]);
 
   const presentationMessages = shift && !shift.committed ? shiftSourceMessages.current : messages;
-  const visibleMessages = providerRuntime.needsApiKey
-    ? presentationMessages.filter((message) => !message.systemError || message.conversationEntryError || !/(API\s*Key|未认证|缺失\s*API)/i.test(message.content))
-    : presentationMessages.filter((message) => {
-      if (!message.systemError || message.conversationEntryError) return true;
-      const missing = /缺失\s*(\S+)\s*API\s*Key/i.exec(message.content);
-      if (missing) return missing[1] === providerRuntime.activeProviderId && (!providerRuntime.credentialConfigured || sessionState === 'rejected');
-      if (/未认证.*请打开设置.*API\s*Key/i.test(message.content)) {
-        return !providerRuntime.credentialConfigured || sessionState === 'rejected';
-      }
-      return true;
-    });
+  const visibleMessages = filterVisibleMessages(presentationMessages, {
+    needsApiKey: providerRuntime.needsApiKey,
+    activeProviderId: providerRuntime.activeProviderId,
+    credentialConfigured: providerRuntime.credentialConfigured,
+    sessionState,
+  });
   // [511] v0.2 Stage 2 preview (workstation/stage2): drafting sheets and the lookup pool stay on the dev-mock
   // side channel; attachments and vision capabilities run on the live backend API in all builds.
   const stage2 = useStage2(
@@ -839,21 +817,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const tray = useComposerTray(trayTransport);
   const [uploadingDraftAttachments, setUploadingDraftAttachments] = useState(false);
   const [ocrCrossVendorConfirmed, setOcrCrossVendorConfirmed] = useState(false);
-  const sentNowRef = useRef<{ content: string; extras: TurnExtras } | null>(null);
-  const lastUserLineId = visibleMessages.reduce<string | null>((found, msg) => (msg.role === 'user' && !msg.systemError ? msg.id : found), null);
-  const extrasOf = (msg: (typeof visibleMessages)[number]): TurnExtras | undefined => {
-    const recorded = msg.turnId ? stage2.turns[msg.turnId] : undefined;
-    if (msg.attachments?.length) {
-      return {
-        attachments: msg.attachments,
-        web: recorded?.web ?? false,
-        sheets: recorded?.sheets ?? [],
-      };
-    }
-    if (recorded) return recorded;
-    const now = sentNowRef.current;
-    return now && msg.id === lastUserLineId && msg.content === now.content ? now.extras : undefined;
-  };
   const capabilities = useCapabilities(locked ? null : providerRuntime.activeProviderId, providerRuntime.activeModelId);
   const activeStage2 = stage2.enabled ? stage2.abilitiesOf(providerRuntime.activeModelId) : null;
   const abilities: ModelAbilities = activeStage2 ?? {
@@ -862,11 +825,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
       ? (capabilities.manifest?.capabilities.web_search.state === 'via' ? 'via' : 'ready')
       : 'unsupported',
   };
-  const sheetsOf = (msg: Message) => (msg.role !== 'assistant' || msg.streaming ? []
-    : msg.sheets ?? (msg.turnId ? stage2.turns[msg.turnId]?.sheets ?? [] : []));
-  // What she looked up is a footnote under the reply (SourcesNote), not a sheet for the sheet window.
-  const conversationSheets = stage2.enabled ? visibleMessages.flatMap(sheetsOf).filter((sheet) => sheet.kind !== 'sources') : [];
-  const freshSheets = useFreshSheets(activeConversationId, conversationSheets.map((sheet) => sheet.id), stage2.loadedFor === activeConversationId);
+  const conversationSheets = stage2.enabled
+    ? visibleMessages.flatMap((msg) => sheetsOfMessage(msg, stage2.turns)).filter((sheet) => sheet.kind !== 'sources')
+    : [];
   const trayItems = tray.items;
   const trayBlind = !abilities.vision && trayItems.some((item) => item.kind === 'image');
   const visionHint = capabilities.hint('vision');
@@ -930,29 +891,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const sessionUsable = status === 'READY' && sessionState !== 'unknown' && sessionState !== 'rejected';
   const showSetupStatus = providerRuntime.needsApiKey && !reconnectStopped && !reconnecting && !linkLost
     && !sessionConnecting;
-  const emptyStateKind = showSetupStatus ? 'setup' : sessionConnecting || reconnecting ? 'connecting' : status.toLowerCase();
-  const emptyStateMessage = reconnectStopMessage
-    ? `> ${reconnectStopMessage}`
-    : showSetupStatus
-    ? `> 还没有配置 ${providerRuntime.activeProvider?.display_name || providerRuntime.activeProviderId} 的密钥，填写后即可连接。`
-    : sessionState === 'rejected'
-      ? '> 会话未被接受，请检查连接与模型。'
-      : reconnecting
-        ? `> 连接中断，正在自动重连（${retryCount}）。`
-      : linkLost
-        ? `> 自动重连 ${retry?.max ?? 5} 次都没有接通。请确认后端服务已启动，再重新连接。`
-      : sessionConnecting
-        ? '> 正在建立与 Amadeus 核心的连接，请稍候...'
-        : status === 'CLOSED'
-          ? '> 会话连接已关闭，系统将尝试重新连接。'
-          : status === 'ERROR'
-            ? '> 暂时无法连接，请检查后端服务与密钥。'
-            : '> Amadeus 系统连接已建立。等待用户输入...';
-
-  // Q14 single activity surface: known tools override Thinking; unknown tools fall back.
-  // Raw activeNotice strings are never used as visible labels.
-  const operationLabel = activityOperationLabel(activeTool) ?? (isThinking ? '思考中' : null);
-  const activityBusy = Boolean(operationLabel || activeNotice);
 
   const [glitchState, setGlitchState] = useState<'none' | 'light' | 'heavy'>('none');
 
@@ -963,46 +901,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
       setGlitchState('none');
     }, duration);
   }, []);
-
-  const transcriptScroll = useScrollPinning({
-    viewportRef: transcriptViewportRef,
-    scope: presentationScope,
-    content: presentationMessages,
-    messageCount: visibleMessages.length,
-    activity: `${isThinking}:${isSynthesizing}`,
-    reducedMotion,
-    paused: Boolean(shift && !shift.committed),
-  });
-  const { showJumpToLatest, scrollToLatest: scrollTranscriptToLatest } = transcriptScroll;
-  // First-seen live lines/sentences, scoped like the scroll state; history and repairs never replay.
-  const arrival = useArrivalMemory(presentationScope);
-  // The line just sent rises from where it was typed into its place in the log, so the eye follows it there.
-  const localSendId = localSend?.id;
-  useLayoutEffect(() => {
-    const origin = sendOriginRef.current;
-    if (!origin || !localSendId) return;
-    const text = transcriptViewportRef.current
-      ?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(localSendId)}"] .ws2-user-text`);
-    if (!text) return;
-    sendOriginRef.current = null;
-    // Measure the first line of glyphs, not the block: the user's lines are set flush right.
-    const range = document.createRange();
-    range.selectNodeContents(text);
-    const box = range.getClientRects()[0] ?? text.getBoundingClientRect();
-    const dx = origin.x - box.left;
-    const dy = origin.y - box.top;
-    if (Math.abs(dx) + Math.abs(dy) < 2) return;
-    const rise = animate(text, { x: [dx, 0], y: [dy, 0], opacity: [0.35, 1] }, wsTransition(worldline, 'panel'));
-    return () => rise.complete();
-  }, [localSendId, worldline]);
-
-  useEffect(() => {
-    if (status !== 'READY' || sessionState === 'rejected'
-      || (!isThinking && !isSynthesizing && !messages.some(message => message.streaming))) setLocalSend(null);
-  }, [status, sessionState, messages, isThinking, isSynthesizing]);
-  useLayoutEffect(() => {
-    setLocalSend(current => current?.scope === presentationScope ? current : null);
-  }, [presentationScope]);
 
   convBridgeRef.current = {
     status,
@@ -1022,8 +920,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     invalidatePendingRuntime: providerRuntime.invalidatePendingRuntime,
     stopAllPlayback: playback.stopAllPlayback,
     stopPlayerOnly: playback.stopPlayerOnly,
-    cancelPendingScroll: transcriptScroll.cancelPending,
-    clearLocalSend: () => setLocalSend(null),
+    cancelPendingScroll: () => transcriptRef.current?.cancelPendingScroll(),
+    clearLocalSend: () => transcriptRef.current?.clearLocalSend(),
     onDraftConversationDeleted: (deletedScope, wasActive) => {
       draftsByScopeRef.current.delete(deletedScope);
       if (wasActive) {
@@ -1054,10 +952,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     relocating,
     reconnect,
   });
-
-  const handleJumpToLatest = useCallback(() => {
-    scrollTranscriptToLatest({ smooth: true });
-  }, [scrollTranscriptToLatest]);
 
   const prevEmotionRef = useRef(emotion);
 
@@ -1170,10 +1064,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
     if (composer && !reducedMotion) {
       const box = composer.getBoundingClientRect();
       const cs = window.getComputedStyle(composer);
-      sendOriginRef.current = {
+      transcriptRef.current?.setSendOrigin({
         x: box.left + (parseFloat(cs.paddingLeft) || 0),
         y: box.top + (parseFloat(cs.paddingTop) || 0) - composer.scrollTop,
-      };
+      });
     }
     const canLook = stage2.pool ? true : searchSettings.configured;
     if (stage2.enabled && !(await stage2.compose({ attachments: going, web: canLook && abilities.web !== 'unsupported' }))) return;
@@ -1188,14 +1082,14 @@ export const Workstation: React.FC<WorkstationProps> = ({
     if (!sent) return;
     voicePreviewsRef.current.delete(draftScopeKey);
     if (going.length) {
-      sentNowRef.current = { content: textToSend, extras: { attachments: going, web: false, sheets: [] } };
+      transcriptRef.current?.setSentNow({ content: textToSend, extras: { attachments: going, web: false, sheets: [] } });
       keepPreviews(tray.release());
     } else if (stage2.enabled) {
-      sentNowRef.current = null;
+      transcriptRef.current?.setSentNow(null);
       keepPreviews(tray.release());
     }
     draftsByScopeRef.current.delete(`${latestWorldlineRef.current}:${activeConversationIdRef.current ?? 'draft'}`);
-    scrollTranscriptToLatest();
+    transcriptRef.current?.scrollToLatest();
     setInputText('');
     composerHandoffUntil.current = Number.POSITIVE_INFINITY;
     if (document.activeElement instanceof HTMLElement && document.activeElement !== composerRef.current) {
@@ -1210,17 +1104,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
   };
 
   const handleCancelTurn = () => {
-    setLocalSend(null);
-    transcriptScroll.cancelPending();
+    transcriptRef.current?.clearLocalSend();
+    transcriptRef.current?.cancelPendingScroll();
     playback.stopAllPlayback();
     cancelTurn();
   };
-
-  const handleCopyMessage = useCallback((text: string, label: string) => {
-    void copyText(text).then((ok) => {
-      pushMessageNotice(ok ? { text: label, kind: 'info' } : { text: '复制失败，请手动选中复制。', kind: 'error' });
-    });
-  }, [pushMessageNotice]);
 
   const handleSaveSettings = async (newSettings: {
     worldline: 'steins_gate' | 'beta';
@@ -1449,19 +1337,46 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const desk = useSheetDesk({
     sheets: conversationSheets,
     regions: () => [
-      transcriptViewportRef.current,
+      transcriptRef.current?.viewportElement() ?? null,
       document.querySelector<HTMLElement>('.ws2 [data-desk-body]'),
       composerRef.current,
     ],
     replyStoppable: stopMode,
     blocked: isSettingsOpen || isMemoryOpen,
   });
-  const jumpToSheet = (sheetId: string) => {
-    const slip = document.querySelector<HTMLElement>(`.ws2-transcript [data-sheet-id="${CSS.escape(sheetId)}"]`);
-    if (!slip) return;
-    slip.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'auto' : 'smooth' });
-    slip.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
-  };
+  const truncate = useMessageTruncate({
+    sessionId,
+    relocating,
+    sessionState,
+    providerGone: providerRuntime.providerGone,
+    turnActive,
+    isSynthesizing,
+    activeConversationRunning: Boolean(activeConversationTurns?.running),
+    queuedTurnsCount: queuedTurns.length,
+    latestWorldlineRef,
+    activeConversationIdRef,
+    conversationEpochRef: conv.conversationEpochRef,
+    conversations: conv.conversations,
+    conversationBusy: conv.conversationBusy,
+    conversationReconnectEpoch: conv.conversationReconnectEpoch,
+    messageIdRefreshRef: conv.messageIdRefreshRef,
+    messageHistoryReadRef: conv.messageHistoryReadRef,
+    fetchMessageIds: conv.fetchMessageIds,
+    selectConversation: conv.selectConversation,
+    scheduleConversationRefresh: conv.scheduleConversationRefresh,
+    flagIfRelocating,
+    pushMessageNotice,
+    stopAllPlayback: playback.stopAllPlayback,
+    isPlaying: playback.isPlaying,
+    stopVoice,
+    hydrateMessageIds,
+    applyTruncate,
+    canSendChat,
+    sendChat,
+    scrollTranscriptToLatest: () => transcriptRef.current?.scrollToLatest(),
+    preserveEditDraft,
+    lockComposerHandoff: () => { composerHandoffUntil.current = Number.POSITIVE_INFINITY; },
+  });
   const visionModel = providerRuntime.availableModels.find(
     (row) => row.callable && row.id !== providerRuntime.activeModelId && capabilitiesOf(row.id).vision,
   ) ?? null;
@@ -1543,7 +1458,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         || Boolean(shiftConfirm)
         || Boolean(conv.deleteTarget)
         || Boolean(conv.forgetTarget)
-        || Boolean(truncateTarget)
+        || Boolean(truncate.target)
       ) return;
       if (document.querySelector(
         '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .ws2-picker.open, .conversation-rename-input',
@@ -1564,7 +1479,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     shiftConfirm,
     conv.deleteTarget,
     conv.forgetTarget,
-    truncateTarget,
+    truncate.target,
   ]);
 
   // Ctrl+\ folds and reopens the session list, under the same scope as the composer's Esc: not while composing, while
@@ -1584,7 +1499,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         || Boolean(shiftConfirm)
         || Boolean(conv.deleteTarget)
         || Boolean(conv.forgetTarget)
-        || Boolean(truncateTarget)
+        || Boolean(truncate.target)
       ) return;
       if (document.querySelector(
         '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .ws2-picker.open, .conversation-rename-input',
@@ -1605,143 +1520,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     shiftConfirm,
     conv.deleteTarget,
     conv.forgetTarget,
-    truncateTarget,
+    truncate.target,
   ]);
-
-  const preserveEditDraft = (editedText: string, noticeText?: string) => {
-    setInputText((current) => withUnsent(current, editedText));
-    window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 0);
-    if (noticeText) pushMessageNotice({ text: noticeText, kind: 'error' });
-  };
-
-  const handleConfirmTruncate = async (editedText?: string) => {
-    const target = truncateTarget;
-    const convId = activeConversationIdRef.current;
-    if (!target || !convId || truncateBusy || relocating) return;
-    if (editedText && isUserMessageTooLong(editedText)) {
-      setTruncateError(`消息太长了，请分几次发（上限 ${MAX_USER_MESSAGE_LENGTH} 字）。`);
-      return;
-    }
-    const entryEpoch = conv.conversationEpochRef.current;
-    const wl = latestWorldlineRef.current;
-    const activeReplyBusy = (
-      turnActive
-      || isSynthesizing
-      || Boolean(activeConversationTurns?.running)
-      || queuedTurns.length > 0
-    );
-    if (activeReplyBusy) {
-      if (target.mode === 'edit' && editedText) failedEditDraftRef.current = editedText;
-      setTruncateError(formatTruncateError('conversation_busy', queuedTurns.length > 0));
-      return;
-    }
-    const closeAndReloadStale = () => {
-      failedEditDraftRef.current = null;
-      setTruncateTarget(null);
-      if (target.mode === 'edit' && editedText) {
-        preserveEditDraft(editedText);
-        pushMessageNotice({ text: '对话内容刚刚有更新，改好的话已留在输入框里，请重新选择消息后再确认。', kind: 'info' });
-      } else {
-        pushMessageNotice({ text: '对话内容刚刚有更新，请重新选择消息后再确认。', kind: 'info' });
-      }
-      const currentConv = conv.conversations.find((row) => row.id === convId);
-      if (currentConv) void conv.selectConversation(currentConv, true);
-    };
-    setTruncateBusy(true);
-    setTruncateError(null);
-    try {
-      const inflight = conv.messageIdRefreshRef.current;
-      const hasInflightRefresh = Boolean(inflight && inflight.convId === convId && inflight.epoch === entryEpoch);
-      const rows = hasInflightRefresh ? await inflight!.promise : await conv.fetchMessageIds(convId, true);
-      if (
-        activeConversationIdRef.current !== convId
-        || conv.conversationEpochRef.current !== entryEpoch
-        || latestWorldlineRef.current !== wl
-      ) return;
-      if (!rows) {
-        if (target.mode === 'edit' && editedText) failedEditDraftRef.current = editedText;
-        setTruncateError('回退对话时连接失败，请稍后再试。');
-        return;
-      }
-      const verified = resolveTruncateFromHistory(rows, target);
-      if (!verified) {
-        closeAndReloadStale();
-        return;
-      }
-      if (verified.deletedTurns !== target.deletedTurns || verified.fromMessageId !== target.fromMessageId) {
-        if (hasInflightRefresh) hydrateMessageIds?.(rows, true);
-        if (target.mode === 'edit' && editedText) failedEditDraftRef.current = editedText;
-        setTruncateTarget(verified);
-        setTruncateError(formatTruncateError('conversation_changed'));
-        return;
-      }
-      playback.stopAllPlayback();
-      if (playback.isPlaying) stopVoice();
-
-      const response = await apiFetch(
-        `/api/conversations/${encodeURIComponent(convId)}/truncate?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(wl)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            from_message_id: verified.fromMessageId,
-            expected_last_message_id: verified.expectedLastMessageId,
-          }),
-        },
-      );
-      if (!response.ok) {
-        await flagIfRelocating(response);
-        const body = await response.json().catch(() => null);
-        const code = body?.detail?.code as string | undefined;
-        if (code === 'conversation_changed') {
-          closeAndReloadStale();
-        } else {
-          if (target.mode === 'edit' && editedText) failedEditDraftRef.current = editedText;
-          setTruncateError(formatTruncateError(code, queuedTurns.length > 0));
-        }
-        return;
-      }
-      failedEditDraftRef.current = null;
-      conv.messageHistoryReadRef.current += 1;
-      applyTruncate?.(verified.fromMessageId);
-      setTruncateTarget(null);
-      setTruncateError(null);
-      conv.scheduleConversationRefresh();
-
-      if (target.mode === 'edit' && editedText) {
-        const restoreEditDraft = () => preserveEditDraft(
-          editedText,
-          '已回到这句之前，但消息未能发出，改好的话已留在输入框里。',
-        );
-        const readyToSend = (
-          !conv.conversationBusy
-          && conv.conversationReconnectEpoch === null
-          && sessionState !== 'rejected'
-          && sessionState !== 'unknown'
-          && !providerRuntime.providerGone
-          && !relocating
-          && (!canSendChat || canSendChat(editedText))
-        );
-        try {
-          if (readyToSend && sendChat(editedText, undefined, () => {
-            if (activeConversationIdRef.current === convId) restoreEditDraft();
-          })) {
-            scrollTranscriptToLatest();
-            composerHandoffUntil.current = Number.POSITIVE_INFINITY;
-            return;
-          }
-        } catch {
-          // A synchronous WebSocket write failure leaves the composer draft available.
-        }
-        restoreEditDraft();
-      }
-    } catch {
-      if (target.mode === 'edit' && editedText) failedEditDraftRef.current = editedText;
-      setTruncateError('回退对话时连接失败，请稍后再试。');
-    } finally {
-      setTruncateBusy(false);
-    }
-  };
 
   return (
     <SearchSettingsContext.Provider value={searchSettings}>
@@ -1808,7 +1588,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         titleNo={conv.activeConversationNo ? conversationNo(conv.activeConversationNo) : undefined}
         sheets={conversationSheets}
         canPinSheet={desk.canPin}
-        onJumpSheet={(sheet) => jumpToSheet(sheet.id)}
+        onJumpSheet={(sheet) => transcriptRef.current?.jumpToSheet(sheet.id)}
         onPinSheet={(sheet) => desk.pin(sheet)}
         memoryOpen={isMemoryOpen}
         relocating={relocating}
@@ -1880,205 +1660,92 @@ export const Workstation: React.FC<WorkstationProps> = ({
       />
 
       <section className="ws2-talk" inert={isSettingsOpen || isMemoryOpen}>
-        <div className="ws2-transcript-wrap">
-          <SelectionCopyMenu>
-          <div
-            ref={transcriptViewportRef}
-            className="terminal-chat-viewport ws2-transcript"
-            data-testid="transcript-viewport"
-            onScroll={transcriptScroll.onScroll}
-            onWheel={transcriptScroll.onUserIntent}
-            onTouchStart={transcriptScroll.onUserIntent}
-            onPointerDown={transcriptScroll.onUserIntent}
-            onKeyDown={transcriptScroll.onKeyDown}
-            data-scroll-overflow={transcriptScroll.overflow}
-            data-scroll-start={transcriptScroll.atStart}
-            data-scroll-end={transcriptScroll.atEnd}
-          >
-            {visibleMessages.length === 0 && queuedTurns.length === 0 ? (
-              <EmptyNote
-                worldline={worldline}
-                kind={emptyStateKind}
-                dateLabel={dateLabel}
-                dayLabel={dayLabel}
-                setupPending={showSetupStatus}
-                usable={sessionUsable}
-                connecting={sessionConnecting || reconnecting}
-                needsApiKey={providerRuntime.needsApiKey}
-                message={emptyStateMessage}
-                canReconnect={reconnectStopped || linkLost}
-                onOpenConnections={openConnectionsAt}
-                onReconnect={handleReconnect}
-              />
-            ) : (
-              <div className="ws2-lines">
-                {visibleMessages.map((msg) => (
-                  msg.systemError ? (
-                    <ErrorLine key={msg.id} message={msg} />
-                  ) : msg.role === 'user' ? (
-                    <UserLine
-                      key={msg.id}
-                      message={msg}
-                      messages={visibleMessages}
-                      replay={playback.replayStatus}
-                      disabled={relocating}
-                      speaker={userHudLabel}
-                      extras={extrasOf(msg)}
-                      thumbnailScope={activeConversationId ? { conversationId: activeConversationId, sessionId, worldline } : undefined}
-                      onCopy={handleCopyMessage}
-                      onTruncateRequest={(target) => { setTruncateError(null); setTruncateTarget(target); }}
-                      onOpenMemory={openMemoryFromMark}
-                    />
-                  ) : (
-                    <KurisuLine
-                      key={msg.id}
-                      message={msg}
-                      messages={visibleMessages}
-                      replay={playback.replayStatus}
-                      disabled={relocating}
-                      worldline={worldline}
-                      arriving={arrival.arriving(`m:${msg.id}`, Boolean(msg.streaming))}
-                      sentences={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
-                      speakingId={playback.isPlaying && playback.replayStatus?.phase !== 'playing' && msg.id === lastAssistantId ? playback.speakingId : null}
-                      sheets={sheetsOf(msg)}
-                      pinnedSheetId={desk.sheet?.id}
-                      canPin={desk.canPin}
-                      freshSheets={freshSheets}
-                      act={msg.streaming && isThinking && operationLabel ? actOf(activeTool, isThinking) ?? 'thinking' : null}
-                      activityBusy={activityBusy}
-                      voicing={Boolean(msg.streaming && isSynthesizing && !isThinking)}
-                      canStopVoice={msg.id === lastAssistantId && !showRunningNotice
-                        && (isSynthesizing || (playback.isPlaying && playback.replayStatus?.phase !== 'playing'))}
-                      onPin={desk.pin}
-                      onReplay={(targetMsg) => { void playback.replayMessage(targetMsg); }}
-                      onStopReplay={() => playback.stopReplay(true)}
-                      onStopVoice={handleStopVoice}
-                      onCopy={handleCopyMessage}
-                      onTruncateRequest={(target) => { setTruncateError(null); setTruncateTarget(target); }}
-                      onOpenMemory={openMemoryFromMark}
-                    />
-                  )
-                ))}
-              </div>
-            )}
-            {queuedTurns.map((taskId) => {
-              const text = activeConversationTurns?.queuedTexts?.[taskId];
-              return (
-                <QueuedTurnNotice
-                  key={taskId}
-                  taskId={taskId}
-                  text={text}
-                  onWithdraw={() => {
-                    if (withdrawTurn(taskId) && text) {
-                      composerHandoffUntil.current = Date.now() + 3000;
-                      preserveEditDraft(text);
-                    }
-                  }}
-                />
-              );
-            })}
-            {showRunningNotice && (
-              <div className="ws2-replay-bar ws2-turn-notice">
-                <span role="status">她还在回复。</span>
-              </div>
-            )}
-          </div>
-          </SelectionCopyMenu>
-          {/* Back to the latest entry: a pencil arrow in the log's lower right corner, over the faded band, never over a line. */}
-          {showJumpToLatest && (
-            <button
-              type="button"
-              className="ws2-to-latest"
-              data-testid="jump-to-latest"
-              aria-label="跳到最新"
-              onClick={handleJumpToLatest}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault();
-                  handleJumpToLatest();
-                }
-              }}
-            >
-              回到最新
-            </button>
-          )}
-        </div>
+        <TranscriptPane
+          ref={transcriptRef}
+          worldline={worldline}
+          sessionId={sessionId}
+          activeConversationId={activeConversationId}
+          presentationScope={presentationScope}
+          presentationMessages={presentationMessages}
+          visibleMessages={visibleMessages}
+          messages={messages}
+          stage2Turns={stage2.turns}
+          stage2LoadedFor={stage2.loadedFor}
+          conversationSheetIds={conversationSheets.map((sheet) => sheet.id)}
+          pinnedSheetId={desk.sheet?.id}
+          canPinSheet={desk.canPin}
+          onPinSheet={desk.pin}
+          status={status}
+          sessionState={sessionState}
+          isThinking={isThinking}
+          isSynthesizing={isSynthesizing}
+          activeTool={activeTool}
+          activeNotice={activeNotice}
+          reducedMotion={reducedMotion}
+          paused={Boolean(shift && !shift.committed)}
+          relocating={relocating}
+          userHudLabel={userHudLabel}
+          lastAssistantId={lastAssistantId}
+          replayStatus={playback.replayStatus}
+          isPlaying={playback.isPlaying}
+          speakingId={playback.speakingId}
+          onReplay={(targetMsg) => { void playback.replayMessage(targetMsg); }}
+          onStopReplay={() => playback.stopReplay(true)}
+          onStopVoice={handleStopVoice}
+          onTruncateRequest={truncate.request}
+          onOpenMemory={openMemoryFromMark}
+          pushMessageNotice={pushMessageNotice}
+          queuedTurns={queuedTurns}
+          queuedTexts={activeConversationTurns?.queuedTexts}
+          onWithdrawTurn={(taskId, text) => {
+            if (withdrawTurn(taskId) && text) {
+              composerHandoffUntil.current = Date.now() + 3000;
+              preserveEditDraft(text);
+            }
+          }}
+          showRunningNotice={Boolean(showRunningNotice)}
+          dateLabel={dateLabel}
+          dayLabel={dayLabel}
+          showSetupStatus={showSetupStatus}
+          sessionUsable={sessionUsable}
+          sessionConnecting={sessionConnecting}
+          reconnecting={reconnecting}
+          linkLost={linkLost}
+          reconnectStopped={reconnectStopped}
+          reconnectStopMessage={reconnectStopMessage}
+          retryCount={retryCount}
+          retryMax={retry?.max ?? 5}
+          needsApiKey={providerRuntime.needsApiKey}
+          activeProviderLabel={providerRuntime.activeProvider?.display_name || providerRuntime.activeProviderId}
+          onOpenConnections={openConnectionsAt}
+          onReconnect={handleReconnect}
+        />
 
-        {/* One notice line over the composer: whatever stands highest is said, the rest wait their turn. Order: data
-            moved and waiting for a restart > the conversation's connection was removed > the link to the local service >
-            no key > this message is too long > a switch that did not apply > a switch that waits for the next turn > a
-            restore that failed at startup. */}
-        <NoticeSlot notices={[
-          !isSettingsOpen && dataRelocation && {
-            key: 'relocation',
-            node: <RelocationRestartBanner state={dataRelocation} onUpdate={setDataRelocation} />,
-          },
-          providerRuntime.providerGone && {
-            key: 'provider-gone',
-            node: (
-              <div className="ws2-provider-gone" role="status">
-                这段对话原来使用的「{providerRuntime.activeProvider?.display_name || '接入'}」已被移除。聊天记录仍在；请在下方重新选择模型后继续，不会自动换到其他厂商。
-              </div>
-            ),
-          },
-          (reconnectStopped || reconnecting || linkLost) && visibleMessages.length > 0 && {
-            key: 'link',
-            node: (
-              <div className={`ws2-link-state${linkLost || reconnectStopped ? ' is-lost' : ''}`} role="status">
-                <span>{reconnectStopMessage ?? (linkLost ? '自动重连没有成功。' : `连接中断，正在自动重连（${retryCount}）。`)}</span>
-                {(linkLost || reconnectStopped) && (
-                  <span className="ws2-notice-ways"><button type="button" onClick={handleReconnect}>重新连接</button></span>
-                )}
-              </div>
-            ),
-          },
-          providerRuntime.needsApiKey && !providerRuntime.providerGone && visibleMessages.length > 0 && {
-            key: 'key-missing',
-            node: (
-              <div className="ws2-key-missing" role="status">
-                <span>「{providerRuntime.activeProvider?.display_name || providerRuntime.activeProviderId}」还没有密钥，她现在听不到你。</span>
-                <span className="ws2-notice-ways">
-                  <button type="button" onClick={() => openConnectionsAt('key')}>填写密钥</button>
-                  <button type="button" onClick={() => openConnectionsAt('list')}>换一个接入</button>
-                </span>
-              </div>
-            ),
-          },
-          messageTooLong && {
-            key: 'too-long',
-            node: <div className="ws2-apply-error" role="alert"><span>消息太长了，请分几次发（上限 8000 字）。</span></div>,
-          },
-          providerRuntime.modelApplyError && {
-            key: 'apply-error',
-            node: (
-              <div className="ws2-apply-error" role="alert">
-                <span>{providerRuntime.modelApplyError}</span>
-                <span className="ws2-notice-ways">
-                  <button type="button" aria-label="关闭提示" onClick={() => providerRuntime.setModelApplyError(null)}>知道了</button>
-                </span>
-              </div>
-            ),
-          },
-          providerRuntime.nextTurnNotice && {
-            key: 'next-turn',
-            node: <div className="ws2-pending" role="status"><span>{providerRuntime.nextTurnNotice}</span></div>,
-          },
-          visionDegradedNotice && {
-            key: 'vision-degraded',
-            node: (
-              <div className="ws2-pending" role="status">
-                <span>当前模型不支持看图，历史图片已转为文字占位，对话照常继续。</span>
-                <span className="ws2-pending-actions">
-                  <button type="button" onClick={() => setVisionDegradedNotice(false)}>知道了</button>
-                </span>
-              </div>
-            ),
-          },
-          restoreFailure && {
-            key: 'restore',
-            node: <RestoreNotice onOpen={() => openMenu('data')} onDismiss={restoreFailure.dismiss} />,
-          },
-        ]} />
+        <WorkstationNotices
+          isSettingsOpen={isSettingsOpen}
+          dataRelocation={dataRelocation}
+          onRelocationChange={setDataRelocation}
+          providerGone={providerRuntime.providerGone}
+          activeProviderDisplayName={providerRuntime.activeProvider?.display_name}
+          activeProviderId={providerRuntime.activeProviderId}
+          reconnectStopped={reconnectStopped}
+          reconnecting={reconnecting}
+          linkLost={linkLost}
+          reconnectStopMessage={reconnectStopMessage}
+          retryCount={retryCount}
+          hasVisibleMessages={visibleMessages.length > 0}
+          onReconnect={handleReconnect}
+          needsApiKey={providerRuntime.needsApiKey}
+          onOpenConnections={openConnectionsAt}
+          messageTooLong={messageTooLong}
+          modelApplyError={providerRuntime.modelApplyError}
+          onDismissModelApplyError={() => providerRuntime.setModelApplyError(null)}
+          nextTurnNotice={providerRuntime.nextTurnNotice}
+          visionDegradedNotice={visionDegradedNotice}
+          onDismissVisionDegraded={() => setVisionDegradedNotice(false)}
+          restoreFailure={restoreFailure}
+          onOpenData={() => openMenu('data')}
+        />
         {/* The composer: one console under the log (workstation/composer/Composer.tsx, v0.2 C2) — the text, a tray for what
             goes with it, one bar holding every capability and the model, closed at its right end by the sheet's own send
             key (SG a clock hand, β a Nixie filament; workstation/SendKey.tsx). */}
@@ -2486,26 +2153,18 @@ export const Workstation: React.FC<WorkstationProps> = ({
       </PresenceModal>
 
       <PresenceModal
-        value={truncateTarget}
-        resetKey={truncateTarget ? `${truncateTarget.mode}:${truncateTarget.message.id}` : undefined}
+        value={truncate.target}
+        resetKey={truncate.target ? `${truncate.target.mode}:${truncate.target.message.id}` : undefined}
       >
         {(target, { leaving, done }) => (
           <TruncateConfirmDialog
             target={target}
             leaving={leaving}
             onExited={done}
-            busy={truncateBusy}
-            error={truncateError}
-            onConfirm={(editedText) => { void handleConfirmTruncate(editedText); }}
-            onCancel={() => {
-              if (!truncateBusy) {
-                const failedEdit = failedEditDraftRef.current;
-                failedEditDraftRef.current = null;
-                setTruncateTarget(null);
-                setTruncateError(null);
-                if (failedEdit) preserveEditDraft(failedEdit);
-              }
-            }}
+            busy={truncate.busy}
+            error={truncate.error}
+            onConfirm={(editedText) => { void truncate.confirm(editedText); }}
+            onCancel={truncate.cancel}
           />
         )}
       </PresenceModal>
