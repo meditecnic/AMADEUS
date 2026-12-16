@@ -61,7 +61,13 @@ from app.services.turn_pipeline.tts_delivery import (
     _dispatch_tts_sentences,
 )
 from app.services.turn_tool_orchestrator import effective_request_budget, provider_message_builder
-from app.services.web_outbound import REPORTED_ONLY_WHEN_ASKED, TurnOutbound, first_round_web_tools, refusal_status
+from app.services.web_outbound import (
+    REPORTED_ONLY_WHEN_ASKED,
+    TurnOutbound,
+    first_round_web_tools,
+    refusal_status,
+    without_links,
+)
 
 
 # Normal turns finish far sooner; one provider read already allows 120 seconds.
@@ -689,7 +695,8 @@ async def processor_loop(
             outbound.close()
         idle = not should_route_retrieval(user_msg)
         search_on = search_service.is_enabled() and not outbound_blocked_by_attachment
-        direct_lookup = search_on and not idle and (should_force_search(user_msg) or bool(outbound.links))
+        forced_search = should_force_search(without_links(user_msg))
+        direct_lookup = search_on and not idle and (forced_search or bool(outbound.asked_links))
         tool_plan = plan_first_round_tools(
             force_search=direct_lookup,
             provider_id=turn_provider.provider_id,
@@ -726,7 +733,9 @@ async def processor_loop(
                     "reason": notice.diagnostics.get("reason") or "undeclared_combo",
                 }))
             elif not idle:
-                tools_to_use = first_round_web_tools(tool_plan.tools, search=outbound.can_search())
+                tools_to_use = first_round_web_tools(
+                    tool_plan.tools, search=outbound.can_search(), read=outbound.can_read_links()
+                )
                 tool_choice_to_use = "auto"
 
         reported = 0
@@ -750,10 +759,9 @@ async def processor_loop(
         )
         with search_guard:
             if direct_lookup:
-                lookups = (
-                    [("web_fetch", {"url": link}) for link in outbound.links]
-                    if outbound.links else [("web_search", {"query": user_msg})]
-                )
+                lookups = [("web_fetch", {"url": link}) for link in outbound.asked_links]
+                if forced_search:
+                    lookups.append(("web_search", {"query": user_msg}))
                 for name, arguments in lookups:
                     await report_tool(name)
                     body = await outbound.run(name, arguments)
@@ -781,10 +789,11 @@ async def processor_loop(
 
             publish = submit_text_delta if session.protocol_version >= 2 else None
             route_search = can_search and not direct_lookup
-            if native and (route_search or can_recall) and not idle:
+            route_links = tuple(outbound.links) if native and not direct_lookup and outbound.can_read_links() else ()
+            if native and (route_search or can_recall or route_links) and not idle:
                 route = route_native_retrieval(
                     turn_provider, turn_api_key, user_msg, active_history,
-                    can_search=route_search, can_recall=can_recall,
+                    can_search=route_search, can_recall=can_recall, links=route_links,
                 )
                 generation = await generate_with_retrieval_router(route, generate, publish)
             else:

@@ -2,8 +2,9 @@
 
 Search words and links come only from the person's own line. A search query the model or the router proposes is cut
 down to the words that appear in that line; when none do, nothing is searched. Links never go out as search words.
-A link is read only when the line asks for it to be read, and it ends where the person sees it end. One round of
-lookups per turn: once outside text has entered the turn, nothing more goes out.
+A link ends where the person sees it end. It is read at once only when the line asks the assistant to read it; a
+model that can call tools may also choose to read it. A line saying not to open or send the link out stops both.
+One round of lookups per turn: once outside text has entered the turn, nothing more goes out.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.agent_tools import WEB_FETCH_TOOL
 from app.services.search import SearchEvidenceError, SearchResponse, search_service
 
 WebExecutor = Callable[[str, str], Awaitable[str]]
@@ -28,17 +30,26 @@ _WIDE_MARKS = "\u2000-\u206f\u3000-\u303f\ufe30-\ufe4f\uff00-\uff65\uffe0-\uffef
 _LINK = re.compile(f"https?://[^\\s<>\"'`{_DENSE}{_WIDE_MARKS}]+", re.IGNORECASE)
 _LINK_TAIL = ".,;:!?)]}>"
 _PIECE = re.compile(f"(?P<dense>[{_DENSE}]+)|(?P<word>[^\\W_{_DENSE}]+)")
+_READ_VERB = r"(?:看看|看一下|看下|看一看|瞧瞧|读一下|读读|读下|读一读|阅读|总结|概括|归纳|摘要|翻译|解读)(?![完过了好])"
+_CLAUSE_MARKS = "，,。.!！?？;；:："
 _READ_ASKED = re.compile(
-    r"看看|看一下|看下|看一看|瞧瞧|读一下|读读|读下|读一读|阅读|打开|点开|查一下|查查|查看|"
-    r"(?:讲|写|说)(?:了|的)?(?:什么|啥)|什么内容|内容是|总结|概括|摘要|归纳|翻译|解读|"
-    r"読んで|見て|開いて|要約|まとめて|書いてある|調べて|"
-    r"\b(?:read|open|check|summari[sz]e|summary|translate|look\s+(?:at|up)|search)\b|\bwhat\b.*\bsays?\b|\btl;?dr\b",
+    rf"(?:帮我|帮忙|替我|给我|请你|请帮|麻烦你|麻烦帮|你)[^{_CLAUSE_MARKS}我自]{{0,12}}?{_READ_VERB}"
+    rf"|(?:^|[{_CLAUSE_MARKS}\n])\s*(?:请|麻烦)?{_READ_VERB}"
+    r"|(?:讲|写|说)(?:了|的)?(?:什么|啥)|什么内容|内容是(?:什么|啥)"
+    r"|読んで(?:くれ|ください|ほしい|みて|$|[\s。、！？!?])|見て(?:くれ|ください|ほしい|みて)"
+    r"|要約して|まとめて(?:くれ|ください|ほしい|$|[\s。、！？!?])|何が書いて|何て書いて"
+    r"|\b(?:can|could|would|will)\s+you\b[^.!?\n]{0,40}?\b(?:read|open|check|summari[sz]e|translate|look\s+at)\b"
+    r"|(?:^|[.!?;:\n])\s*(?:please\s+)?(?:read|open|check|summari[sz]e|translate|look\s+at)\b"
+    r"|\bplease\s+(?:read|open|check|summari[sz]e|translate|look\s+at)\b"
+    r"|\bwhat\b[^.!?\n]*\bsays?\b|\bwhat'?s\s+(?:this|it|that)\s+about\b|\btl;?dr\b",
     re.IGNORECASE,
 )
 _READ_DECLINED = re.compile(
-    r"(?:别|不要|不用|勿)(?:去)?(?:访问|打开|点开|点|看|读|查|抓)|先记着|先存着|先收着|记一下|存一下|"
-    r"開かないで|読まないで|見ないで|アクセスしないで|"
-    r"\b(?:don'?t|do\s+not|never)\s+(?:open|read|visit|click|fetch|check)\b|\bsave\s+(?:this|it)\b|\bfor\s+later\b",
+    r"(?<![要用])(?:别|不要|不用|勿|不许|不准)(?:去|帮我)?(?:访问|打开|点开|点|看|读|查|抓)|"
+    r"(?:别|不要|不许|不准|勿)把[\s\S]{0,40}?(?:发|传|给|贴|泄露)|先记着|先存着|先收着|记一下|存一下|"
+    r"開かないで|読まないで|見ないで|アクセスしないで|送らないで|"
+    r"\b(?:don'?t|do\s+not|never)\s+(?:open|read|visit|click|fetch|check|send|share|post)\b|"
+    r"\bsave\s+(?:this|it)\b|\bfor\s+later\b",
     re.IGNORECASE,
 )
 
@@ -57,9 +68,8 @@ def links_in(text: str) -> list[str]:
     return found[:MAX_LINKS]
 
 
-def asks_to_read(person: str) -> bool:
-    words = _LINK.sub(" ", person or "")
-    return bool(_READ_ASKED.search(words)) and not _READ_DECLINED.search(words)
+def without_links(text: str) -> str:
+    return " ".join(_LINK.sub(" ", text or "").split())
 
 
 def _dense_spans(run: str, haystack: str) -> Iterator[str]:
@@ -96,10 +106,12 @@ def _tool_name(tool: Any) -> str:
     return str(((tool or {}).get("function") or {}).get("name") or "")
 
 
-def first_round_web_tools(planned: list | None, *, search: bool) -> list | None:
-    if planned is None or search:
-        return planned
-    return [tool for tool in planned if _tool_name(tool) not in WEB_TOOL_NAMES]
+def first_round_web_tools(planned: list | None, *, search: bool, read: bool) -> list | None:
+    if planned is None:
+        return None
+    web_capable = any(_tool_name(tool) == "web_search" for tool in planned)
+    tools = planned if search else [tool for tool in planned if _tool_name(tool) not in WEB_TOOL_NAMES]
+    return [*tools, WEB_FETCH_TOOL] if web_capable and read else tools
 
 
 def _arguments(raw: Any) -> dict[str, Any]:
@@ -132,11 +144,14 @@ class TurnOutbound:
     execute: WebExecutor
     closed: bool = False
     links: list[str] = field(init=False)
+    asked_links: list[str] = field(init=False)
     lookups: list[Lookup] = field(default_factory=list)
     refusals: list[Refusal] = field(default_factory=list)
 
     def __post_init__(self) -> None:
-        self.links = links_in(self.person) if asks_to_read(self.person) else []
+        words = _LINK.sub("\n", self.person or "")
+        self.links = [] if _READ_DECLINED.search(words) else links_in(self.person)
+        self.asked_links = self.links if _READ_ASKED.search(words) else []
 
     def close(self) -> None:
         """Outside text is in the turn now: nothing more goes out."""
@@ -144,6 +159,9 @@ class TurnOutbound:
 
     def can_search(self) -> bool:
         return not self.closed and search_service.can_search()
+
+    def can_read_links(self) -> bool:
+        return not self.closed and bool(self.links) and search_service.can_fetch()
 
     async def run(self, name: str, arguments: Any) -> str | None:
         args = _arguments(arguments)
