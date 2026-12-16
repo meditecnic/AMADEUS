@@ -72,7 +72,7 @@ export interface ProviderRuntimeController {
   lastEnabledThinking: string | null;
   credentialChecked: boolean;
   setCredentialChecked: (checked: boolean) => void;
-  legacyMigrationPending: boolean;
+  initialSynced: boolean;
   credentialStatus: CredentialStatus;
   setCredentialStatus: (status: CredentialStatus) => void;
   credentialConfigured: boolean;
@@ -155,11 +155,7 @@ export function useProviderRuntime({
 }): ProviderRuntimeController {
   const [credentialChecked, setCredentialChecked] = useState(false);
   const [credentialStatus, setCredentialStatus] = useState<CredentialStatus>('checking');
-  const [legacyMigrationSettled, setLegacyMigrationSettled] = useState(false);
-  const migrationInFlightRef = useRef(false);
-  const legacyMigrationPending = !locked
-    && !legacyMigrationSettled
-    && (migrationInFlightRef.current || Boolean(readLegacyApiKey()));
+  const [initialSynced, setInitialSynced] = useState(false);
   const [providers, setProviders] = useState<ProviderMetadata[]>([]);
   const providersRef = useRef(providers);
   providersRef.current = providers;
@@ -431,8 +427,7 @@ export function useProviderRuntime({
 
   useEffect(() => {
     if (locked) {
-      migrationInFlightRef.current = false;
-      setLegacyMigrationSettled(false);
+      setInitialSynced(false);
       return undefined;
     }
     let cancelled = false;
@@ -441,7 +436,6 @@ export function useProviderRuntime({
       const legacyKey = readLegacyApiKey();
       try {
         if (legacyKey) {
-          migrationInFlightRef.current = true;
           const response = await apiFetch('/api/providers/deepseek/credentials', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -450,9 +444,7 @@ export function useProviderRuntime({
           if (!response.ok) throw new Error(`credential migration failed: ${response.status}`);
           try { localStorage.removeItem('amadeus_pc_api_key'); } catch {}
           if (!cancelled) {
-            migrationInFlightRef.current = false;
             refreshCapabilities();
-            setLegacyMigrationSettled(true);
             await loadProviders();
             if (!cancelled) wsBridgeRef.current.reconnect();
           }
@@ -463,9 +455,8 @@ export function useProviderRuntime({
         if (!cancelled) setCredentialStatus('error');
         console.warn('Credential synchronization failed:', error);
       } finally {
-        migrationInFlightRef.current = false;
         if (!cancelled) {
-          setLegacyMigrationSettled(true);
+          setInitialSynced(true);
           setCredentialChecked(true);
         }
       }
@@ -473,7 +464,6 @@ export function useProviderRuntime({
     void synchronizeCredential();
     return () => {
       cancelled = true;
-      migrationInFlightRef.current = false;
     };
   }, [locked, loadProviders, wsBridgeRef]);
 
@@ -855,7 +845,7 @@ export function useProviderRuntime({
     lastEnabledThinking,
     credentialChecked,
     setCredentialChecked,
-    legacyMigrationPending,
+    initialSynced,
     credentialStatus,
     setCredentialStatus,
     credentialConfigured,

@@ -34,6 +34,22 @@ class TurnRequests:
         self.search_service = search_service
         self.model_catalog = model_catalog
         self.reported = 0
+        self.model_history = []
+        self.request_builder = None
+        self.turn_input_budget = None
+        self.turn_record = None
+        self.outbound = None
+        self.outbound_blocked_by_attachment = False
+        self.idle = False
+        self.forced_search = False
+        self.direct_lookup = False
+        self.native = False
+        self.tools_to_use = None
+        self.tool_choice_to_use = None
+        self.can_search = False
+        self.can_recall = False
+        self.direct_results = 0
+        self.publish = None
 
     async def report_tool(self, name: str) -> None:
         await self.turn.send_queue.put((self.turn.epoch, {
@@ -202,8 +218,6 @@ class TurnRequests:
 
     async def resolve_calls(self, generation):
         final_text, final_emotion, merged_tool_calls, emo_tag_found = generation
-        print(f"[DEBUG] processor_loop: final_emotion='{final_emotion}' has_tool_call={bool(merged_tool_calls)} emo_tag_found={emo_tag_found}", flush=True)
-
         if not merged_tool_calls:
             return final_text, final_emotion, emo_tag_found
         calls = [
@@ -237,7 +251,7 @@ class TurnRequests:
             provider=self.provider,
             calls=calls,
             web_executor=self.web_call,
-            cancelled=bool(getattr(self.turn.session, "erasure_pending", False)),
+            cancelled=bool(self.turn.session.erasure_pending),
         )
         self.outbound.close()
         recall_result = outcome.recall_result

@@ -103,8 +103,7 @@ async def _bind_turn_conversation(session: SessionState) -> None:
 
     if session.conversation_id is None:
         draft_mode = normalize_identity_mode(
-            getattr(session, "default_identity_mode", None)
-            or getattr(session, "identity_mode", None)
+            session.default_identity_mode or session.identity_mode
         )
         selected = None
         if session.conversation_mode != "draft":
@@ -132,9 +131,7 @@ async def _bind_turn_conversation(session: SessionState) -> None:
             )
             session.identity_mode = normalize_identity_mode(owned.get("identity_mode"))
         except ConversationNotFound:
-            session.identity_mode = normalize_identity_mode(
-                getattr(session, "identity_mode", None)
-            )
+            session.identity_mode = normalize_identity_mode(session.identity_mode)
 
 
 async def process_queued_turn(
@@ -166,6 +163,9 @@ class TurnDelivery:
         self.streamed_segments = []
         self.referenced_items = []
         self.turn_sheets = []
+        self.pending_neutral_tts: list[str] = []
+        self.full_ja_text = ""
+        self.history_content = ""
 
     async def start(self, session, send_queue, epoch, turn_id, conversation_id,
                     user_msg, turn_provider, turn_identity_mode, start_turn_deadline):
@@ -203,7 +203,7 @@ class TurnDelivery:
             emotion_tag = (
                 segment.emotion
                 if segment is not None
-                else getattr(session, "last_assistant_emotion", None)
+                else session.last_assistant_emotion
             )
             context = _build_translation_context(
                 emotion_tag=emotion_tag,
@@ -272,7 +272,7 @@ class TurnDelivery:
             await self.segment_pipeline.stop_voice()
         self.streaming_splitter = IncrementalJapaneseSegmenter()
 
-        self.pending_neutral_tts: list[str] = []
+        self.pending_neutral_tts.clear()
 
     def _flush_neutral_prefix(self, speech_text: str) -> str:
         if not self.pending_neutral_tts:
@@ -405,6 +405,12 @@ class TurnState:
         self.assistant_message_id = None
         self.interrupted_history_settled = False
         self.turn_provider = None
+        self.turn_id = None
+        self.turn_api_key = None
+        self.turn_identity_mode = None
+        self.active_history = []
+        self.compiled_prompt = None
+        self.pending_user = None
 
     async def receive(self, start_turn_deadline) -> bool:
         session, send_queue, epoch = self.session, self.send_queue, self.epoch
@@ -420,7 +426,7 @@ class TurnState:
 
         set_chat_context(self.turn_worldline, self.conversation_id)
         self.turn_api_key = session.api_key
-        self.turn_identity_mode = getattr(session, "identity_mode", None)
+        self.turn_identity_mode = session.identity_mode
         try:
             registered_provider = provider_registry.snapshot(
                 session.provider_id,
@@ -520,13 +526,17 @@ class TurnState:
         from app.services.memory_v11.jobs import enqueue_memory_job
         if user_msg.strip():
             try:
-                provider_id = getattr(self.turn_provider, "provider_id", None) or "deepseek"
-                model_id = getattr(self.turn_provider, "model_id", None) or ""
+                provider_id = (
+                    self.turn_provider.provider_id if self.turn_provider is not None else None
+                ) or "deepseek"
+                model_id = (
+                    self.turn_provider.model_id if self.turn_provider is not None else None
+                ) or ""
                 await enqueue_memory_job(
                     session_id=session.session_id,
                     worldline=session.worldline,
                     conversation_id=self.conversation_id,
-                    identity_mode=getattr(session, "identity_mode", "okabe"),
+                    identity_mode=session.identity_mode,
                     source_message_id=int(self.user_message_id),
                     provider_id=str(provider_id),
                     model_id=str(model_id),
@@ -586,7 +596,7 @@ class TurnState:
                         and (session.turn is None or not session.turn.hidden)):
                     staged_segments = delivery.turn_audio.complete_segments(
                         voice_stopped=bool(
-                            getattr(delivery.segment_pipeline, "_voice_stopped", False)
+                            delivery.segment_pipeline.voice_stopped
                             or session.voice_stopped_turn_id == self.turn_id
                         ),
                         tts_enabled=bool(session.enable_tts),
