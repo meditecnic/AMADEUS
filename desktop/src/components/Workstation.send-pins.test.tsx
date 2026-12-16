@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workstation } from './Workstation';
 import { setStage2Source } from '../workstation/stage2/source';
+import { setTranscriber, socketTranscriber } from '../workstation/composer/voice';
 
 vi.mock('../hooks/useAudioPlayer', () => ({
   useAudioPlayer: () => ({ currentVolume: 0, isPlaying: false }),
@@ -212,13 +213,14 @@ const makeRow = (id: string, title: string): ConvRow => ({
 
 let rows: ConvRow[];
 let uploads: Array<{ conversationId: string; done: ReturnType<typeof deferred<Response>> }>;
+let creationHeld: ReturnType<typeof deferred<void>> | null;
 
 const attachmentRecord = (id: string) => ({
   id, kind: 'file', name: 'notes.txt', mime: 'text/plain', size: 36, chars: 12, thumbnail: false, available: true,
 });
 
 const allSends = () => FakeWebSocket.instances.flatMap((ws) => ws.sent).filter((f) => f.type === 'chat.send');
-const latest = () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+const latest = () => FakeWebSocket.instances.filter((ws) => !ws.url.includes('/ws/voice')).at(-1)!;
 const input = () => screen.getByLabelText('输入消息') as HTMLTextAreaElement;
 const trayNames = () => {
   const tray = screen.queryByRole('list', { name: '附件' });
@@ -249,6 +251,7 @@ beforeEach(() => {
   FakeWebSocket.holdSwitch = false;
   rows = [makeRow('conv-a', '会话 A'), makeRow('conv-b', '会话 B')];
   uploads = [];
+  creationHeld = null;
   let created = 0;
 
   vi.stubGlobal('WebSocket', FakeWebSocket);
@@ -285,6 +288,7 @@ beforeEach(() => {
     if (url.startsWith('/api/providers/deepseek/models')) return json({ catalog: [FLASH_MODEL], discovery_status: 'live' });
     if (url.startsWith('/api/conversations?')) return json(rows.map((row) => ({ ...row })));
     if (url === '/api/conversations' && method === 'POST') {
+      if (creationHeld) await creationHeld.promise;
       created += 1;
       const row = makeRow(`created-${created}`, `新会话 ${created}`);
       rows = [row, ...rows];
@@ -480,27 +484,142 @@ describe('[651] a send keeps what was there when Send was pressed', () => {
     expect(input().value).toBe('A 的原话');
   });
 
-  it('opening another conversation before the new one is entered leaves that conversation\'s draft alone', async () => {
-    await mountReady();
-    fireEvent.change(input(), { target: { value: '甲：请看这份笔记' } });
+  it('switching world line while the new conversation is being created leaves the draft and file on the original line', async () => {
+    creationHeld = deferred<void>();
+    const view = await mountReady();
+    fireEvent.change(input(), { target: { value: 'SG 空白页草稿' } });
     await attachNotes();
-    FakeWebSocket.holdSwitch = true;
     await pressSend();
-    const socket = latest();
-    expect(socket.heldSwitches.map((frame) => frame.conversation_id)).toEqual(['created-1']);
+    view.rerender(<Workstation worldline="beta" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    await flush(50);
+    await act(async () => { latest().open(); });
+    await flush(50);
+    await act(async () => { creationHeld!.resolve(); });
     await flush(300);
-    await openHistory('conv-b');
-    await flush(300);
-    const entering = latest();
-    expect(entering).not.toBe(socket);
-    await act(async () => { entering.open(); });
-    await flush(300);
-    expect(entering.sent[0]).toMatchObject({ type: 'auth', conversation_id: 'conv-b' });
 
-    expect(screen.getByText('B 的旧回复')).toBeInTheDocument();
     expect(allSends()).toEqual([]);
     expect(uploads).toEqual([]);
     expect(input().value).toBe('');
     expect(trayNames()).toEqual([]);
+
+    view.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    await flush(50);
+    await act(async () => { latest().open(); });
+    await flush(50);
+    expect(input().value).toBe('SG 空白页草稿');
+    expect(trayNames().join('')).toContain('notes.txt');
+  });
+});
+
+function installMicrophone() {
+  class FakeAudioContext {
+    sampleRate = 48000;
+    audioWorklet = { addModule: async () => {} };
+    createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+    createAnalyser() { return { fftSize: 0, smoothingTimeConstant: 0, connect() {} }; }
+    close() { return Promise.resolve(); }
+  }
+  class FakeAudioWorkletNode {
+    port = { onmessage: null as unknown };
+  }
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+  vi.stubGlobal('AudioWorkletNode', FakeAudioWorkletNode);
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: {
+      getUserMedia: async () => {
+        const track = { stop() {} };
+        return { getTracks: () => [track] };
+      },
+    },
+  });
+}
+
+async function speak(text: string, previewId: string) {
+  const mic = () => screen.getByRole('button', { name: '语音输入' });
+  const before = FakeWebSocket.instances.length;
+  await act(async () => { fireEvent.click(mic()); });
+  await flush(20);
+  const voice = FakeWebSocket.instances.slice(before).find((ws) => ws.url.includes('/ws/voice'));
+  expect(voice).toBeDefined();
+  await act(async () => { voice!.open(); });
+  act(() => { voice!.emit({ type: 'voice.ready', worldline: 'steins_gate', vad_silence_ms: 600 }); });
+  await act(async () => { fireEvent.click(mic()); });
+  act(() => {
+    voice!.emit({ type: 'stt.status', state: 'transcribing', reason: 'manual_commit' });
+    voice!.emit({ type: 'stt.final', content: text, emotion: 'NEUTRAL', confidence: 0.9, preview_id: previewId });
+    voice!.emit({ type: 'pong' });
+  });
+  await flush(50);
+  expect(input().value).toBe(text);
+}
+
+describe('[654] a send that left its conversation stays unsent, even after coming back', () => {
+  beforeEach(() => {
+    setTranscriber(socketTranscriber);
+    installMicrophone();
+  });
+  afterEach(() => {
+    setTranscriber(undefined);
+    Reflect.deleteProperty(navigator, 'mediaDevices');
+  });
+
+  it('coming back before the upload finishes sends nothing, and what the user then changed is what goes out', async () => {
+    await mountReady();
+    await sendFromBlankWithNotes('甲：原计划发送');
+    await openHistory('conv-b');
+    await openHistory('created-1');
+    expect(input().value).toBe('甲：原计划发送');
+    expect(trayNames().join('')).toContain('notes.txt');
+    fireEvent.click(screen.getByRole('button', { name: '移除 notes.txt' }));
+    fireEvent.change(input(), { target: { value: '改主意了不发旧话' } });
+    await finishUpload(0, json(attachmentRecord('att-1'), 201));
+
+    expect(allSends()).toEqual([]);
+    expect(input().value).toBe('改主意了不发旧话');
+    expect(trayNames()).toEqual([]);
+    expect(screen.getByRole('alert')).toHaveTextContent('没有发出去');
+
+    await pressSend();
+    expect(allSends()).toHaveLength(1);
+    expect(allSends()[0]).toMatchObject({ type: 'chat.send', content: '改主意了不发旧话', conversation_id: 'created-1' });
+    expect(allSends()[0]).not.toHaveProperty('attachment_ids');
+  });
+
+  it('a spoken line left unsent keeps its preview in its own conversation and nowhere else', async () => {
+    await mountReady();
+    await speak('甲：语音说的这句', 'vp-1');
+    await attachNotes();
+    await pressSend();
+    expect(uploads).toHaveLength(1);
+    await openHistory('conv-b');
+    await finishUpload(0, json(attachmentRecord('att-1'), 201));
+    expect(allSends()).toEqual([]);
+
+    await openHistory('created-1');
+    expect(input().value).toBe('甲：语音说的这句');
+    await pressSend();
+    expect(allSends()).toEqual([
+      {
+        type: 'chat.send',
+        content: '甲：语音说的这句',
+        conversation_id: 'created-1',
+        attachment_ids: ['att-1'],
+        voice_preview_id: 'vp-1',
+      },
+    ]);
+
+    await flush(300);
+    fireEvent.keyDown(screen.getByRole('button', { name: '会话操作 新会话 1' }), { key: 'Enter' });
+    fireEvent.click(screen.getByRole('menuitem', { name: '删除 新会话 1' }));
+    fireEvent.click(screen.getByRole('button', { name: '删除会话' }));
+    await flush(100);
+    await act(async () => { latest().open(); });
+    await flush(50);
+    fireEvent.change(input(), { target: { value: '全新手打的一句话' } });
+    await pressSend();
+    expect(allSends()).toHaveLength(2);
+    expect(allSends()[1]).toMatchObject({ type: 'chat.send', content: '全新手打的一句话' });
+    expect(allSends()[1]).not.toHaveProperty('voice_preview_id');
   });
 });
