@@ -689,9 +689,9 @@ async def processor_loop(
             outbound.close()
         idle = not should_route_retrieval(user_msg)
         search_on = search_service.is_enabled() and not outbound_blocked_by_attachment
-        force_now = search_on and not idle and should_force_search(user_msg)
+        direct_lookup = search_on and not idle and (should_force_search(user_msg) or bool(outbound.links))
         tool_plan = plan_first_round_tools(
-            force_search=force_now,
+            force_search=direct_lookup,
             provider_id=turn_provider.provider_id,
             adapter_kind=type(turn_provider.adapter).__name__,
             web=search_on,
@@ -708,9 +708,6 @@ async def processor_loop(
         )
         tools_to_use = tool_choice_to_use = None
         can_search = can_recall = False
-        direct_lookup = force_now or (
-            tool_plan.status == "unsupported" and bool(outbound.links) and search_on and not idle
-        )
         if native:
             can_search = outbound.can_search()
             can_recall = compiled_prompt is not None and not compiled_prompt.resident_complete
@@ -729,11 +726,7 @@ async def processor_loop(
                     "reason": notice.diagnostics.get("reason") or "undeclared_combo",
                 }))
             elif not idle:
-                tools_to_use = first_round_web_tools(
-                    tool_plan.tools,
-                    search=outbound.can_search() and not force_now,
-                    read=outbound.can_read_links() and not force_now,
-                )
+                tools_to_use = first_round_web_tools(tool_plan.tools, search=outbound.can_search())
                 tool_choice_to_use = "auto"
 
         reported = 0
@@ -787,12 +780,11 @@ async def processor_loop(
                 return text, emotion, calls if tools_to_use is not None else {}, found
 
             publish = submit_text_delta if session.protocol_version >= 2 else None
-            route_search = can_search and not force_now
-            route_links = tuple(outbound.links) if native and not direct_lookup and outbound.can_read_links() else ()
-            if native and (route_search or can_recall or route_links) and not idle:
+            route_search = can_search and not direct_lookup
+            if native and (route_search or can_recall) and not idle:
                 route = route_native_retrieval(
                     turn_provider, turn_api_key, user_msg, active_history,
-                    can_search=route_search, can_recall=can_recall, links=route_links,
+                    can_search=route_search, can_recall=can_recall,
                 )
                 generation = await generate_with_retrieval_router(route, generate, publish)
             else:

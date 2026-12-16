@@ -275,7 +275,7 @@ def test_deadline_includes_web_tools_and_renderer(app_client, fake_providers, mo
         async def tool_call(**kwargs):
             yield {"content": None, "tool_calls": [{
                 "index": 0, "id": "call-1", "type": "function",
-                "function": {"name": "web_search", "arguments": '{"query":"test"}'},
+                "function": {"name": "web_search", "arguments": '{"query":"実験 考え方"}'},
             }]}
 
         with monkeypatch.context() as mp:

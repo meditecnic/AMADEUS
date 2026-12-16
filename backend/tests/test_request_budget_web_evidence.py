@@ -48,7 +48,7 @@ async def test_web_second_round_preserves_each_evidence_once(isolated_store, mon
         captured.append(json.loads(request.content))
         if len(captured) == 1:
             delta = {"tool_calls": [{"index": 0, "id": "web182r1", "type": "function",
-                                     "function": {"name": "web_search", "arguments": '{"query":"weather"}'}}]}
+                                     "function": {"name": "web_search", "arguments": '{"query":"今日 天気"}'}}]}
             return httpx.Response(200, content=frame(delta) + b"data: [DONE]\n\n")
         return httpx.Response(200, stream=ReplyStream())
 

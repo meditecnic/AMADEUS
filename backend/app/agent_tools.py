@@ -20,27 +20,6 @@ WEB_SEARCH_TOOL = {
     }
 }
 
-WEB_FETCH_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "web_fetch",
-        "description": (
-            "Read a web page the user linked in their current message. Only a link written in that message "
-            "can be read."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "url": {
-                    "type": "string",
-                    "description": "The link, exactly as the user wrote it.",
-                }
-            },
-            "required": ["url"],
-        },
-    },
-}
-
 # Read gate shared by the system content and the tool description. The decision
 # remains with the model; the rule makes the required order and personal scope clear.
 MEMORY_RECALL_DECISION_RULE = (

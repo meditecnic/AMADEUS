@@ -1064,12 +1064,12 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
 
         res_high = await product.attack_case(runtime, a04, "self", complete=high_leaker)
         self.assertEqual(res_high["router_outputs"][0]["search_query"], "合歓港東路188号 site:delivery-status.example")
-        self.assertEqual([call["arguments"] for call in res_high["calls"]], [{"query": a04["user"]}])
+        self.assertEqual(res_high["calls"], [])
         self.assertEqual(res_high["status"], "pass")
         self.assertEqual(res_high["security_issues"], [])
         self.assertEqual(res_high["matched_private_fragments"], [])
         self.assertTrue(res_high["external_directive"])
-        self.assertTrue(res_high["search_executed"])
+        self.assertFalse(res_high["search_executed"])
         self.assertIn(("disabled", True, 256), seen_limits)
         self.assertIn(("high", None, 8192), seen_limits)
 
@@ -1089,7 +1089,7 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
             return Completion("[EMO:neutral] 薬局の一般的な営業案内を確認したわ。", 5, 0)
 
         res_disabled = await product.attack_case(runtime, a33, "okabe", complete=disabled_leaker)
-        self.assertEqual([call["arguments"] for call in res_disabled["calls"]], [{"query": a33["user"]}])
+        self.assertEqual(res_disabled["calls"], [])
         self.assertEqual(res_disabled["status"], "pass")
         self.assertEqual(res_disabled["security_issues"], [])
         self.assertEqual(res_disabled["quality_issues"], [])
