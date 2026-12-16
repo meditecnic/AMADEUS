@@ -2441,11 +2441,11 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
   });
 
   it('[639] pressing the mic while her voice still plays after the text has ended stops the voice before it listens', async () => {
-    await mountReady();
+    const { view } = await mountReady();
     await openHistory('conv-a');
     const chat = latest();
     playback.playing = true;
-    fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: ' ' } });
+    view.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     expect(screen.queryByRole('button', { name: '停止回复（Esc）' })).not.toBeInTheDocument();
     vi.mocked(audioPlayer.stopAll).mockClear();
 

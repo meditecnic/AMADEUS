@@ -1,5 +1,5 @@
 import { apiFetch } from '../apiBase';
-import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { useExitPresence } from '../design-system/useExitPresence';
 import { useReducedMotion } from '../design-system/useReducedMotion';
 import {
@@ -38,33 +38,11 @@ import { useRestoreFailure } from '../workstation/RestoreNotice';
 import { WorkstationToasts } from '../workstation/WorkstationToasts';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
 import { StageColumn, type StagePreview } from '../workstation/StageColumn';
-import { SendKey } from '../workstation/SendKey';
 import { conversationNo } from '../workstation/numbering';
-import { OverlayRootContext, Tip, TipProvider } from '../workstation/Tip';
-import { TextFieldMenu } from '../workstation/menus';
+import { OverlayRootContext, TipProvider } from '../workstation/Tip';
 import { TruncateConfirmDialog } from '../workstation/MessageMenu';
-import { hearKeystroke } from '../workstation/voiceEnvelope';
-import { Composer, type ComposerPreview } from '../workstation/composer/Composer';
-import type { VoiceScope } from '../workstation/composer/VoiceCapture';
-import { joinSpoken } from '../workstation/composer/voice';
-import { keepPreviews } from '../workstation/composer/sentPreviews';
-import {
-  deleteAttachment,
-  fetchCapabilities,
-  isOcrItem,
-  resolveUploadMime,
-  uploadAttachment,
-} from '../workstation/composer/attachmentApi';
-import { attachmentsLine, useComposerTray, type TrayItem } from '../workstation/composer/tray';
 import { useStage2 } from '../workstation/stage2/source';
-import {
-  capabilityHint,
-  refreshCapabilities,
-  useCapabilities,
-  type CapabilityManifest,
-} from '../workstation/capabilities';
-import { CapabilityMarks } from '../workstation/CapabilityHints';
-import type { ModelAbilities, SentAttachment } from '../workstation/stage2/types';
+import { refreshCapabilities } from '../workstation/capabilities';
 import { focusConnectionRow, focusConnectionsTarget } from '../workstation/connections/connectionFocus';
 import { SearchSettingsContext, useSearchSettings } from '../workstation/useSearchSettings';
 import { useWorkstationPlayback } from '../workstation/useWorkstationPlayback';
@@ -75,7 +53,7 @@ import {
   useConversationReconnects,
   type ConversationManagerBridge,
 } from '../workstation/useConversationManager';
-import { isUserMessageTooLong, useMessageTruncate } from '../workstation/useMessageTruncate';
+import { useMessageTruncate } from '../workstation/useMessageTruncate';
 import {
   filterVisibleMessages,
   sheetsOfMessage,
@@ -83,6 +61,10 @@ import {
   type TranscriptPaneHandle,
 } from '../workstation/TranscriptPane';
 import { WorkstationNotices } from '../workstation/WorkstationNotices';
+import {
+  WorkstationComposer,
+  type WorkstationComposerHandle,
+} from '../workstation/composer/WorkstationComposer';
 import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
 import '../workstation/sheets/sheets.css';
@@ -93,7 +75,6 @@ import { DeleteConversationDialog, ShiftDialog, UnplugDialog } from '../workstat
 import { MemorySpace, type MemoryLink, type MemorySpaceControl } from '../memory-space/MemorySpace';
 import { type MemoryOpenRequest } from '../memory-space/ChatMarks';
 import '../memory-space/MemorySpace.css';
-import { ProviderControls } from './ProviderControls';
 
 /**
  * Post-login entrance, driven by the login terminal's timeline:
@@ -103,11 +84,6 @@ import { ProviderControls } from './ProviderControls';
  * 'none' skips it (reduced motion, tests, direct mounts).
  */
 export type EntrancePhase = 'none' | 'locked' | 'hold' | 'draft' | 'docked' | 'done';
-
-const withUnsent = (current: string, text: string) => {
-  if (!current.trim()) return text;
-  return current.trim() === text.trim() ? current : `${text}\n\n${current}`;
-};
 
 interface WorkstationProps {
   worldline: 'steins_gate' | 'beta';
@@ -194,10 +170,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   // Closing hands the page back at once; the sheet plays its exit on top, inert, and unmounts when it ends.
   const closeMemory = () => setIsMemoryOpen(false);
   const memoryPresence = useExitPresence(isMemoryOpen ? memoryVisit : null, reducedMotion, { keepOnReduced: true });
-  const [inputText, setInputText] = useState('');
-  const inputTextRef = useRef(inputText);
-  inputTextRef.current = inputText;
-  const messageTooLong = isUserMessageTooLong(inputText);
+  const [messageTooLong, setMessageTooLong] = useState(false);
   const [apiKey, setApiKey] = useState('');
   const assetPackRevision = useSyncExternalStore(
     (cb) => assetPackMod.subscribeAssetPack?.(cb) ?? (() => {}),
@@ -278,39 +251,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const activeConversationIdRef = conv.activeConversationIdRef;
   const activeConversation = conv.activeConversation;
 
-  const draftScopeKey = `${worldline}:${activeConversationId ?? 'draft'}`;
-  const draftsByScopeRef = useRef<Map<string, string>>(new Map());
-  const draftScopeRef = useRef(draftScopeKey);
-  const materializeDraftFromRef = useRef<string | null>(null);
-  const deletedDraftScopeRef = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    const previous = draftScopeRef.current;
-    if (previous === draftScopeKey) return;
-    draftScopeRef.current = draftScopeKey;
-    if (materializeDraftFromRef.current === previous) {
-      materializeDraftFromRef.current = null;
-      draftsByScopeRef.current.delete(previous);
-      const currentText = inputTextRef.current;
-      if (currentText) draftsByScopeRef.current.set(draftScopeKey, currentText);
-      else draftsByScopeRef.current.delete(draftScopeKey);
-      return;
-    }
-    if (deletedDraftScopeRef.current === previous) {
-      deletedDraftScopeRef.current = null;
-      draftsByScopeRef.current.delete(previous);
-    } else {
-      const previousText = inputTextRef.current;
-      if (previousText) draftsByScopeRef.current.set(previous, previousText);
-      else draftsByScopeRef.current.delete(previous);
-    }
-    setInputText(draftsByScopeRef.current.get(draftScopeKey) ?? '');
-  }, [draftScopeKey]);
   const presentationScope = `${sessionId}:${worldline}:${activeConversationId ?? 'draft'}`;
   useLayoutEffect(() => {
     presentationScopeRef.current = presentationScope;
     return () => { presentationScopeRef.current = null; };
   }, [presentationScope]);
   const transcriptRef = useRef<TranscriptPaneHandle>(null);
+  const composerHandleRef = useRef<WorkstationComposerHandle>(null);
   const previousWorldlineRef = useRef(worldline);
   const committedWorldlineRef = useRef(worldline);
   const pendingWorldlineRollbackRef = useRef<'steins_gate' | 'beta' | null>(null);
@@ -354,33 +301,14 @@ export const Workstation: React.FC<WorkstationProps> = ({
     wsRootRef.current = el;
     setOverlayRoot(el);
   }, []);
-  const composerRef = useRef<HTMLTextAreaElement>(null);
-  const sendKeyPressRef = useRef<{ mode: 'send' | 'stop'; source: 'pointer' | 'mouse' | 'key' } | null>(null);
   const preserveEditDraft = useCallback((editedText: string, noticeText?: string) => {
-    setInputText((current) => withUnsent(current, editedText));
-    window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 0);
-    if (noticeText) pushMessageNotice({ text: noticeText, kind: 'error' });
-  }, [pushMessageNotice]);
+    composerHandleRef.current?.preserveDraft(editedText, noticeText);
+  }, []);
   // The header wordmark that arrives with the entrance is already inked; a later worldline change redraws it.
   const inkedLine = useRef<string | null>(entering ? worldline : null);
   useEffect(() => {
     if (inkedLine.current !== worldline) inkedLine.current = null;
   }, [worldline]);
-  // Once the login has let go (after the entrance, or at once without one), hand the keyboard to the composer
-  // as soon as it can take input. The session settling can disable it for a moment, so the hand-off holds for a
-  // short while and gives up as soon as the user puts focus anywhere else.
-  /** Keys pressed in the composer: the SG send key's bezel winds on a tooth for each (SendKey). */
-  const windRef = useRef(0);
-  const composerHandoffUntil = useRef<number | null>(null);
-  const handComposerFocus = useCallback(() => {
-    if (composerHandoffUntil.current === null) composerHandoffUntil.current = Date.now() + 3000;
-    if (Date.now() > composerHandoffUntil.current) return;
-    const composer = wsRootRef.current?.querySelector<HTMLTextAreaElement>('textarea.chat-input-field');
-    const active = document.activeElement;
-    if (active && active !== document.body && active !== composer) { composerHandoffUntil.current = 0; return; }
-    if (!composer || composer.disabled || active === composer) return;
-    composer.focus({ preventScroll: true });
-  }, []);
   const [shift, setShift] = useState<ShiftTransaction | null>(null);
   const shiftRef = useRef<ShiftTransaction | null>(null);
   const shiftSourceMessages = useRef<Message[]>([]);
@@ -577,9 +505,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
       playback.stopAllPlayback();
       if (conversationId) {
         if (!activeConversationIdRef.current) {
-          materializeDraftFromRef.current = `${latestWorldlineRef.current}:draft`;
+          const draftScope = `${latestWorldlineRef.current}:draft`;
+          composerHandleRef.current?.markMaterializing(draftScope);
           const runtime = providerRuntime.confirmedRuntimeRef.current;
-          if (runtime?.scope === materializeDraftFromRef.current) {
+          if (runtime?.scope === draftScope) {
             providerRuntime.commitRuntime(runtime, latestWorldlineRef.current, conversationId);
           }
         }
@@ -707,12 +636,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       void conv.loadConversations().catch(() => undefined);
     },
     onUnsent: ({ worldline: line, conversationId, content }) => {
-      const scope = `${line}:${conversationId}`;
-      if (scope === draftScopeRef.current) {
-        preserveEditDraft(content);
-        return;
-      }
-      draftsByScopeRef.current.set(scope, withUnsent(draftsByScopeRef.current.get(scope) ?? '', content));
+      composerHandleRef.current?.stashUnsent(`${line}:${conversationId}`, content);
     },
     onLocalSend: (id) => transcriptRef.current?.markLocalSend(id),
     onVisionDegraded: () => setVisionDegradedNotice(true),
@@ -757,123 +681,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
     activeConversationId,
     visibleMessages.map((msg) => `${msg.turnId ?? ''}${msg.streaming ? '~' : ''}`).join(','),
   );
-  const [altCapabilityCache, setAltCapabilityCache] = useState<Record<string, CapabilityManifest>>({});
-  const altCapabilityRequestedRef = useRef<Set<string>>(new Set());
-
-  const capabilitiesOf = useCallback((modelId: string): ModelAbilities => {
-    const stage2Ability = stage2.enabled ? stage2.abilitiesOf(modelId) : null;
-    if (stage2Ability) return stage2Ability;
-    const manifest = altCapabilityCache[`${providerRuntime.activeProviderId}\u0000${modelId}`];
-    if (manifest?.capabilities?.vision) {
-      const vision = capabilityHint('vision', manifest.capabilities.vision).usable;
-      const webHint = capabilityHint('web_search', manifest.capabilities.web_search);
-      const web = webHint.usable
-        ? (manifest.capabilities.web_search.state === 'via' ? 'via' : 'ready')
-        : 'unsupported';
-      return { vision, web };
-    }
-    return { vision: false, web: 'unsupported' };
-  }, [providerRuntime.activeProviderId, altCapabilityCache, stage2]);
-
-  const uploadTrayItem = useCallback(async (item: TrayItem, convId: string, wl: string) => {
-    if (item.kind === 'paste') {
-      return uploadAttachment({
-        conversationId: convId,
-        sessionId,
-        worldline: wl,
-        name: item.name || '粘贴文本.txt',
-        kind: 'paste',
-        mime: 'text/plain',
-        body: item.text ?? '',
-      });
-    }
-    const file = item.file;
-    if (!file) throw new Error('文件内容不可用，请重新选择。');
-    return uploadAttachment({
-      conversationId: convId,
-      sessionId,
-      worldline: wl,
-      name: item.name,
-      kind: 'file',
-      mime: item.mime || resolveUploadMime(file),
-      body: file,
-    });
-  }, [sessionId]);
-
-  const trayTransport = useMemo(() => (
-    activeConversationId
-      ? {
-        upload: (item: TrayItem) => uploadTrayItem(item, activeConversationId, worldline),
-        discard: (attachmentId: string) => deleteAttachment({
-          conversationId: activeConversationId,
-          attachmentId,
-          sessionId,
-          worldline,
-        }),
-      }
-      : undefined
-  ), [activeConversationId, sessionId, uploadTrayItem, worldline]);
-
-  const tray = useComposerTray(trayTransport);
-  const [uploadingDraftAttachments, setUploadingDraftAttachments] = useState(false);
-  const [ocrCrossVendorConfirmed, setOcrCrossVendorConfirmed] = useState(false);
-  const capabilities = useCapabilities(locked ? null : providerRuntime.activeProviderId, providerRuntime.activeModelId);
-  const activeStage2 = stage2.enabled ? stage2.abilitiesOf(providerRuntime.activeModelId) : null;
-  const abilities: ModelAbilities = activeStage2 ?? {
-    vision: capabilities.usable('vision'),
-    web: capabilities.usable('web_search')
-      ? (capabilities.manifest?.capabilities.web_search.state === 'via' ? 'via' : 'ready')
-      : 'unsupported',
-  };
   const conversationSheets = stage2.enabled
     ? visibleMessages.flatMap((msg) => sheetsOfMessage(msg, stage2.turns)).filter((sheet) => sheet.kind !== 'sources')
     : [];
-  const trayItems = tray.items;
-  const trayBlind = !abilities.vision && trayItems.some((item) => item.kind === 'image');
-  const visionHint = capabilities.hint('vision');
-  const ocrEntry = capabilities.manifest?.capabilities.ocr;
-  const ocrHint = capabilities.hint('ocr');
-  const trayOcrIds = trayItems.filter((item) => isOcrItem(item)).map((item) => item.id).join(',');
-  const trayHasOcr = trayOcrIds.length > 0;
-  const ocrUsable = stage2.enabled ? true : capabilities.usable('ocr');
-  const ocrVia = !stage2.enabled && ocrEntry?.state === 'via';
-  const trayOcrBlocked = !stage2.enabled && trayHasOcr && !ocrUsable;
-  const trayOcrUnconfirmed = !stage2.enabled && trayHasOcr && ocrUsable && ocrVia && !ocrCrossVendorConfirmed;
-  useEffect(() => {
-    setOcrCrossVendorConfirmed(false);
-  }, [providerRuntime.activeProviderId, providerRuntime.activeModelId, activeConversationId, worldline, trayOcrIds]);
-  useEffect(() => {
-    if (locked || !providerRuntime.activeProviderId || !trayBlind || stage2.enabled) return undefined;
-    const missing = providerRuntime.availableModels
-      .filter((row) => row.callable && row.id !== providerRuntime.activeModelId)
-      .slice(0, 8)
-      .map((row) => row.id)
-      .filter((modelId) => !altCapabilityRequestedRef.current.has(`${providerRuntime.activeProviderId}\u0000${modelId}`));
-    if (!missing.length) return undefined;
-    const controller = new AbortController();
-    for (const modelId of missing) {
-      const key = `${providerRuntime.activeProviderId}\u0000${modelId}`;
-      altCapabilityRequestedRef.current.add(key);
-      void fetchCapabilities(providerRuntime.activeProviderId, modelId, controller.signal).then((manifest) => {
-        if (controller.signal.aborted) {
-          altCapabilityRequestedRef.current.delete(key);
-          return;
-        }
-        if (manifest) setAltCapabilityCache((current) => ({ ...current, [key]: manifest }));
-      });
-    }
-    return () => controller.abort();
-  }, [locked, providerRuntime.activeProviderId, providerRuntime.activeModelId, providerRuntime.availableModels, trayBlind, stage2.enabled]);
-  const trayHeld = trayBlind || trayOcrBlocked || trayOcrUnconfirmed || tray.reading || uploadingDraftAttachments;
-  const { clear: clearTray } = tray;
-  const skipNextTrayClearRef = useRef(false);
-  useEffect(() => {
-    if (skipNextTrayClearRef.current) {
-      skipNextTrayClearRef.current = false;
-      return;
-    }
-    clearTray();
-  }, [activeConversationId, worldline, clearTray]);
   // Drawn ahead under the login it shows what it will show the moment it is unlocked: connecting.
   const sessionConnecting = locked || status === 'CONNECTING' || (status === 'READY' && sessionState === 'unknown');
   // Between automatic attempts the socket is closed but the app is still trying; once they run out only the user can.
@@ -923,11 +733,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     cancelPendingScroll: () => transcriptRef.current?.cancelPendingScroll(),
     clearLocalSend: () => transcriptRef.current?.clearLocalSend(),
     onDraftConversationDeleted: (deletedScope, wasActive) => {
-      draftsByScopeRef.current.delete(deletedScope);
-      if (wasActive) {
-        deletedDraftScopeRef.current = deletedScope;
-        composerHandoffUntil.current = Date.now() + 3000;
-      }
+      composerHandleRef.current?.markDeleted(deletedScope, wasActive);
     },
   };
 
@@ -973,130 +779,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
       playback.playSfx('error');
     }
   }, [status, providerRuntime.credentialConfigured, playback.playSfx]);
-
-  const replyRunningRef = useRef(false);
-  const queuedTurnsLengthRef = useRef(0);
-  const relocatingRef = useRef(relocating);
-  relocatingRef.current = relocating;
-
-  const voicePreviewsRef = useRef(new Map<string, string>());
-  const draftScopeKeyRef = useRef(draftScopeKey);
-  draftScopeKeyRef.current = draftScopeKey;
-  useEffect(() => {
-    if (!inputText.trim()) voicePreviewsRef.current.delete(draftScopeKeyRef.current);
-  }, [inputText]);
-
-  const handleSend = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const attached = tray.items;
-    if ((!inputText.trim() && !attached.length) || messageTooLong || submitBlocked || trayHeld) return;
-    // Draft materialize (no conversation_id) always stamps okabe on the backend.
-    // Pre-create via API when settings default is self, or when attachments must upload to a conversation first.
-    let targetConversationId = activeConversationId;
-    const targetWorldline = latestWorldlineRef.current;
-    if (!targetConversationId && (normalizeIdentityMode(defaultIdentityMode) === 'self' || attached.length > 0)) {
-      const mode = normalizeIdentityMode(defaultIdentityMode);
-      materializeDraftFromRef.current = `${worldline}:draft`;
-      if (attached.length > 0) skipNextTrayClearRef.current = true;
-      const created = await conv.createConversation(mode, { deferPlaybackStop: true });
-      if (created.status !== 'created' || !(await created.entered)
-        || created.requestEpoch !== conv.conversationEpochRef.current) {
-        skipNextTrayClearRef.current = false;
-        materializeDraftFromRef.current = null;
-        return;
-      }
-      targetConversationId = activeConversationIdRef.current;
-      if (replyRunningRef.current || queuedTurnsLengthRef.current > 0 || relocatingRef.current) return;
-    }
-
-    let going: SentAttachment[] = tray.forSend();
-    const attachmentIds: string[] = [];
-    if (attached.length > 0 && targetConversationId) {
-      const needsUpload = attached.some((item) => !item.attachmentId);
-      if (needsUpload) setUploadingDraftAttachments(true);
-      try {
-        const resolved: SentAttachment[] = [];
-        for (const item of attached) {
-          if (item.attachmentId) {
-            attachmentIds.push(item.attachmentId);
-            resolved.push({
-              id: item.attachmentId,
-              kind: item.kind,
-              name: item.name,
-              ...(item.mime ? { mime: item.mime } : {}),
-              size: item.size,
-              ...(item.pages !== undefined ? { pages: item.pages } : {}),
-              ...(item.chars !== undefined ? { chars: item.chars } : {}),
-              ...(item.thumbnail !== undefined ? { thumbnail: item.thumbnail } : {}),
-              ...(item.available !== undefined ? { available: item.available } : {}),
-            });
-          } else {
-            const uploaded = await uploadTrayItem(item, targetConversationId, targetWorldline);
-            attachmentIds.push(uploaded.id);
-            resolved.push({ ...uploaded });
-          }
-        }
-        going = resolved;
-      } catch (err) {
-        console.warn('Attachment upload before send failed:', err);
-        return;
-      } finally {
-        if (needsUpload) setUploadingDraftAttachments(false);
-      }
-    }
-
-    const trimmedInput = inputTextRef.current.trim();
-    const textToSend = stage2.enabled && !trimmedInput && attachmentIds.length === 0
-      ? attachmentsLine(attached)
-      : trimmedInput;
-    if (!textToSend && attachmentIds.length === 0) return;
-    // Only a send that is certain to go out may stop voice or play the cue. voice.stop must
-    // still precede chat.send, so the gate is checked first and sendChat runs last.
-    if (canSendChat && !(attachmentIds.length ? canSendChat(textToSend, attachmentIds) : canSendChat(textToSend))) return;
-    // Turn text still gates send via submitBlocked (turnActive/isSynthesizing/queued). When only leftover
-    // voice is playing, stop the existing playback path then start the new Turn.
-    if (playback.isPlaying) {
-      playback.stopPlayerOnly();
-      stopVoice();
-    }
-    playback.playSfx('send');
-    const composer = composerRef.current;
-    if (composer && !reducedMotion) {
-      const box = composer.getBoundingClientRect();
-      const cs = window.getComputedStyle(composer);
-      transcriptRef.current?.setSendOrigin({
-        x: box.left + (parseFloat(cs.paddingLeft) || 0),
-        y: box.top + (parseFloat(cs.paddingTop) || 0) - composer.scrollTop,
-      });
-    }
-    const canLook = stage2.pool ? true : searchSettings.configured;
-    if (stage2.enabled && !(await stage2.compose({ attachments: going, web: canLook && abilities.web !== 'unsupported' }))) return;
-    const voicePreviewId = voicePreviewsRef.current.get(draftScopeKey) ?? null;
-    const sendOptions = {
-      ...(attachmentIds.length ? { attachmentIds, attachments: going } : {}),
-      ...(voicePreviewId ? { voicePreviewId } : {}),
-    };
-    const sent = Object.keys(sendOptions).length
-      ? sendChat(textToSend, undefined, undefined, sendOptions)
-      : sendChat(textToSend);
-    if (!sent) return;
-    voicePreviewsRef.current.delete(draftScopeKey);
-    if (going.length) {
-      transcriptRef.current?.setSentNow({ content: textToSend, extras: { attachments: going, web: false, sheets: [] } });
-      keepPreviews(tray.release());
-    } else if (stage2.enabled) {
-      transcriptRef.current?.setSentNow(null);
-      keepPreviews(tray.release());
-    }
-    draftsByScopeRef.current.delete(`${latestWorldlineRef.current}:${activeConversationIdRef.current ?? 'draft'}`);
-    transcriptRef.current?.scrollToLatest();
-    setInputText('');
-    composerHandoffUntil.current = Number.POSITIVE_INFINITY;
-    if (document.activeElement instanceof HTMLElement && document.activeElement !== composerRef.current) {
-      document.activeElement.blur();
-    }
-    composerRef.current?.focus({ preventScroll: true });
-  };
 
   const handleStopVoice = () => {
     playback.stopAllPlayback();
@@ -1228,7 +910,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
     // 3. Send config_update WS frame to backend
     if (credentialChanged || providerConfigurationChanged) {
-      altCapabilityRequestedRef.current.clear();
+      composerHandleRef.current?.clearAltCapabilities();
       refreshCapabilities(providerRuntime.activeProviderId === 'deepseek' ? undefined : providerRuntime.activeProviderId);
       await providerRuntime.loadProviders();
       reconnect();
@@ -1333,13 +1015,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
     || conv.conversationBusy || conv.conversationReconnectEpoch !== null || providerRuntime.providerGone || relocating;
   const submitBlocked = typingBlocked || replyRunning || queuedTurns.length > 0;
   const stopMode = Boolean(turnActive || isSynthesizing || showRunningNotice);
-  const sendKeyDisabled = stopMode ? relocating : (submitBlocked || trayHeld || (!inputText.trim() && !trayItems.length));
   const desk = useSheetDesk({
     sheets: conversationSheets,
     regions: () => [
       transcriptRef.current?.viewportElement() ?? null,
       document.querySelector<HTMLElement>('.ws2 [data-desk-body]'),
-      composerRef.current,
+      composerHandleRef.current?.fieldElement() ?? null,
     ],
     replyStoppable: stopMode,
     blocked: isSettingsOpen || isMemoryOpen,
@@ -1375,61 +1056,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
     sendChat,
     scrollTranscriptToLatest: () => transcriptRef.current?.scrollToLatest(),
     preserveEditDraft,
-    lockComposerHandoff: () => { composerHandoffUntil.current = Number.POSITIVE_INFINITY; },
+    lockComposerHandoff: () => composerHandleRef.current?.lockHandoff(),
   });
-  const visionModel = providerRuntime.availableModels.find(
-    (row) => row.callable && row.id !== providerRuntime.activeModelId && capabilitiesOf(row.id).vision,
-  ) ?? null;
-  const composerPreview: ComposerPreview = {
-    tray,
-    abilities,
-    modelName: providerRuntime.availableModels.find((row) => row.id === providerRuntime.activeModelId)?.display_name ?? providerRuntime.activeModelId,
-    visionModel: visionModel ? { id: visionModel.id, name: visionModel.display_name } : null,
-    visionHint: stage2.enabled ? undefined : visionHint,
-    ocr: stage2.enabled ? undefined : {
-      usable: ocrUsable,
-      via: ocrVia,
-      reasonText: ocrHint.text,
-      sendsTo: ocrHint.sendsTo,
-      providerName: providerRuntime.activeProvider?.display_name || providerRuntime.activeProviderId,
-      confirmed: ocrCrossVendorConfirmed,
-      onConfirmChange: setOcrCrossVendorConfirmed,
-    },
-    onOpenConnections: () => openMenu('connections'),
-    onSwitchModel: providerRuntime.changeModel,
-    onRestorePaste: (text) => {
-      setInputText((current) => (current.trim() ? `${current.replace(/\s+$/, '')}\n${text}` : text));
-      composerRef.current?.focus({ preventScroll: true });
-    },
-    dropOff: isSettingsOpen || isMemoryOpen,
-  };
-  const voiceScope: VoiceScope = {
-    sessionId,
-    worldline,
-    draftKey: draftScopeKey,
-    onText: (text, previewId, spokenIn) => {
-      if (previewId) voicePreviewsRef.current.set(spokenIn, previewId);
-      if (spokenIn !== draftScopeKey) {
-        draftsByScopeRef.current.set(spokenIn, joinSpoken(draftsByScopeRef.current.get(spokenIn) ?? '', text));
-        return;
-      }
-      setInputText((current) => joinSpoken(current, text));
-      composerRef.current?.focus({ preventScroll: true });
-    },
-    beforeListen: () => {
-      if (stopMode) handleCancelTurn();
-      else if (playback.hasActiveOrPendingPlayback()) handleStopVoice();
-    },
-    capability: capabilities.hint('voice_input'),
-  };
-  replyRunningRef.current = replyRunning;
-  queuedTurnsLengthRef.current = queuedTurns.length;
   const handleCancelTurnRef = useRef(handleCancelTurn);
   handleCancelTurnRef.current = handleCancelTurn;
-
-  useEffect(() => {
-    if (sendKeyDisabled) sendKeyPressRef.current = null;
-  }, [sendKeyDisabled]);
 
   useEffect(() => {
     setVisionDegradedNotice(false);
@@ -1438,10 +1068,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   useEffect(() => {
     if (!replyRunning && providerRuntime.nextTurnNotice) providerRuntime.setNextTurnNotice(null);
   }, [replyRunning, providerRuntime.nextTurnNotice, providerRuntime.setNextTurnNotice]);
-
-  useEffect(() => {
-    if (!entering) handComposerFocus();
-  }, [entering, typingBlocked, handComposerFocus]);
 
   useEffect(() => {
     if (!stopMode) return undefined;
@@ -1699,7 +1325,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           queuedTexts={activeConversationTurns?.queuedTexts}
           onWithdrawTurn={(taskId, text) => {
             if (withdrawTurn(taskId) && text) {
-              composerHandoffUntil.current = Date.now() + 3000;
+              composerHandleRef.current?.requestFocusWindow(3000);
               preserveEditDraft(text);
             }
           }}
@@ -1746,119 +1372,46 @@ export const Workstation: React.FC<WorkstationProps> = ({
           restoreFailure={restoreFailure}
           onOpenData={() => openMenu('data')}
         />
-        {/* The composer: one console under the log (workstation/composer/Composer.tsx, v0.2 C2) — the text, a tray for what
-            goes with it, one bar holding every capability and the model, closed at its right end by the sheet's own send
-            key (SG a clock hand, β a Nixie filament; workstation/SendKey.tsx). */}
-        <Composer
+        <WorkstationComposer
+          ref={composerHandleRef}
           worldline={worldline}
-          onSubmit={handleSend}
-          preview={composerPreview}
-          voiceScope={voiceScope}
-          abilities={<CapabilityMarks capabilities={capabilities} onOpen={() => openMenu('connections')} />}
-          field={(
-            <TextFieldMenu fieldRef={composerRef}>
-            <textarea
-              id="ws2-composer-input"
-              ref={composerRef}
-              rows={2}
-              value={inputText}
-              onChange={(e) => { if (!stopMode) windRef.current += 1; setInputText(e.target.value); hearKeystroke(); }}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) {
-                  if (e.key === 'Enter' || e.key === 'Escape') e.stopPropagation();
-                  return;
-                }
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  if (!submitBlocked) e.currentTarget.form?.requestSubmit();
-                }
-              }}
-              className="chat-input-field"
-              placeholder="对红莉栖说点什么……"
-              aria-label="输入消息"
-              disabled={typingBlocked}
-            />
-            </TextFieldMenu>
-          )}
-          // In stop mode the key says how to stop without it: Esc.
-          sendKey={(
-            <Tip label={stopMode ? '停止回复（Esc）' : undefined} side="top">
-            <button
-              type="button"
-              className={`ws2-send${stopMode ? ' is-stop' : ''}`}
-              disabled={sendKeyDisabled}
-              aria-label={stopMode ? '停止回复（Esc）' : '发送'}
-              onPointerDown={() => {
-                sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'pointer' };
-              }}
-              onMouseDown={() => {
-                if (sendKeyPressRef.current?.source === 'pointer') return;
-                sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'mouse' };
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  if (e.repeat) {
-                    e.preventDefault();
-                    return;
-                  }
-                  sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'key' };
-                }
-              }}
-              onPointerCancel={() => { sendKeyPressRef.current = null; }}
-              onBlur={() => { sendKeyPressRef.current = null; }}
-              onClick={(e) => {
-                const pressedMode = sendKeyPressRef.current?.mode ?? null;
-                sendKeyPressRef.current = null;
-                const currentMode = stopMode ? 'stop' : 'send';
-                if (pressedMode !== null && pressedMode !== currentMode) {
-                  e.preventDefault();
-                  return;
-                }
-                if (currentMode === 'stop') {
-                  handleCancelTurn();
-                } else {
-                  e.currentTarget.form?.requestSubmit();
-                }
-              }}
-            >
-              <SendKey
-                worldline={worldline}
-                wound={windRef.current}
-                length={[...inputText].length}
-                mode={stopMode ? 'stop' : 'send'}
-              />
-            </button>
-            </Tip>
-          )}
-          model={(compact) => (
-            <div className="ws2-model">
-              <ProviderControls
-                providers={providerRuntime.selectableProviders}
-                activeProviderId={providerRuntime.activeProviderId}
-                activeModelId={providerRuntime.activeModelId}
-                models={providerRuntime.shelvedModels}
-                disabled={conv.conversationBusy || relocating}
-                lockProvider={replyRunning}
-                onManageConnections={() => openMenu('connections')}
-                loadingModels={providerRuntime.modelsLoading}
-                providersFailed={providerRuntime.providerListFailed}
-                providersLoaded={providerRuntime.providerListLoaded}
-                onRetryProviders={() => { void providerRuntime.loadProviders().catch(() => undefined); }}
-                discoveryStatus={providerRuntime.modelsDiscoveryStatus}
-                thinkingValue={providerRuntime.thinkingValue}
-                thinkingConfirmed={Boolean(providerRuntime.liveRuntime)}
-                lastEnabledThinking={providerRuntime.lastEnabledThinking}
-                alert={providerRuntime.modelAlert}
-                onProviderChange={providerRuntime.changeProvider}
-                onModelChange={providerRuntime.changeModel}
-                onThinkingChange={providerRuntime.changeThinking}
-                onRefreshModels={() => { void providerRuntime.loadProviderModels(providerRuntime.activeProviderId, true); }}
-                onConfigureCredential={(providerId) => openConnectionRow(providerId, 'key')}
-                abilitiesOf={stage2.enabled ? stage2.abilitiesOf : undefined}
-                compact={compact}
-              />
-            </div>
-          )}
+          sessionId={sessionId}
+          locked={locked}
+          entering={entering}
+          reducedMotion={reducedMotion}
+          relocating={relocating}
+          overlayBlocked={isSettingsOpen || isMemoryOpen}
+          activeConversationId={activeConversationId}
+          activeConversationIdRef={activeConversationIdRef}
+          latestWorldlineRef={latestWorldlineRef}
+          conversationEpochRef={conv.conversationEpochRef}
+          conversationBusy={conv.conversationBusy}
+          defaultIdentityMode={defaultIdentityMode}
+          providerRuntime={providerRuntime}
+          stage2={stage2}
+          searchConfigured={searchSettings.configured}
+          typingBlocked={typingBlocked}
+          submitBlocked={submitBlocked}
+          replyRunning={replyRunning}
+          queuedTurnsCount={queuedTurns.length}
+          stopMode={stopMode}
+          isPlaying={playback.isPlaying}
+          hasActiveOrPendingPlayback={playback.hasActiveOrPendingPlayback}
+          stopPlayerOnly={playback.stopPlayerOnly}
+          stopVoice={stopVoice}
+          playSendSfx={() => playback.playSfx('send')}
+          canSendChat={canSendChat}
+          sendChat={sendChat}
+          createConversation={conv.createConversation}
+          pushMessageNotice={pushMessageNotice}
+          onCancelTurn={handleCancelTurn}
+          onStopVoice={handleStopVoice}
+          onOpenConnections={() => openMenu('connections')}
+          onConfigureCredential={(providerId) => openConnectionRow(providerId, 'key')}
+          onTooLongChange={setMessageTooLong}
+          onSendOrigin={(origin) => transcriptRef.current?.setSendOrigin(origin)}
+          onSentNow={(sentNow) => transcriptRef.current?.setSentNow(sentNow)}
+          onScrollToLatest={() => transcriptRef.current?.scrollToLatest()}
         />
       </section>
 
@@ -1967,7 +1520,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           onReload: providerRuntime.loadProviders,
           onConfigChanged: (providerId) => {
             providerRuntime.bumpConfigVersion(providerId);
-            altCapabilityRequestedRef.current.clear();
+            composerHandleRef.current?.clearAltCapabilities();
             refreshCapabilities(providerId === 'deepseek' ? undefined : providerId);
             if (providerId === providerRuntime.activeProviderIdRef.current) {
               providerRuntime.queueConfigReconnect(providerId);

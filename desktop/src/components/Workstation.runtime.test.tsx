@@ -965,7 +965,7 @@ describe('Workstation provider runtime changes', () => {
   });
 
   it('scrolls the transcript to the latest thinking area when sending from history', async () => {
-    const sendChat = vi.fn();
+    const sendChat = vi.fn(() => true);
     wsSpies.useAmadeusWS.mockImplementation((_params: unknown) => {
       return {
         status: 'READY',
