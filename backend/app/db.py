@@ -13,6 +13,7 @@ import sqlite3
 import uuid
 from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
+from enum import Enum
 from pathlib import Path
 from typing import Literal
 
@@ -191,6 +192,87 @@ async def checkpoint_all_databases() -> bool:
     control = await checkpoint_erased("steins_gate", "control")
     worldlines = [await checkpoint_erased(wl, "history", "memory") for wl in ("steins_gate", "beta")]
     return control and all(worldlines)
+
+
+class CandidateRole(Enum):
+    """What the memory candidate builder does with a table found in a source snapshot."""
+
+    PRESERVE = "preserve"  # carried over untouched; row counts must match after the build
+    META = "meta"  # carried over untouched; not row-counted
+    INDEX = "index"  # FTS/vec0 index family; carried over untouched, counted via its shadow tables
+    FREEZE = "freeze"  # rows kept; in-flight ingest jobs are frozen to cancelled
+    REBUILD = "rebuild"  # cleared, then refilled only from the donor import
+
+
+_P, _M, _I, _F, _R = (
+    CandidateRole.PRESERVE,
+    CandidateRole.META,
+    CandidateRole.INDEX,
+    CandidateRole.FREEZE,
+    CandidateRole.REBUILD,
+)
+
+# Every table a migration or the runtime can create in a store must be declared here,
+# or tests/test_table_registry.py fails. The candidate builder refuses a snapshot that
+# holds an undeclared table. REBUILD entries are cleared top to bottom, so list children
+# before the tables they reference.
+CANDIDATE_TABLES: dict[DatabaseKind, dict[str, CandidateRole]] = {
+    "history": {
+        "schema_meta": _P,
+        "conversations": _P,
+        "messages": _P,
+        "memory_summaries": _P,
+        "conversation_content_epochs": _P,
+        "conversation_erasure_commits": _P,
+        "attachments": _P,
+        "pending_file_deletions": _P,
+        "message_sheets": _P,
+    },
+    "control": {
+        "schema_meta": _P,
+        "session_worldlines": _P,
+        "session_conversation_selections": _P,
+        "search_usage": _P,
+        "provider_configurations": _P,
+        "provider_settings": _P,
+        "shared_user_facts": _P,
+        "model_usage": _P,
+        "search_ledger": _P,
+        "capability_opt_ins": _P,
+    },
+    "memory": {
+        "schema_meta": _M,
+        "core_facts": _P,
+        "episodic_memories": _P,
+        "memory_embeddings": _P,
+        "emotion_states": _P,
+        "conversation_erasure_requests": _P,
+        "memory_tombstones": _P,
+        "memory_ingest_receipts": _P,
+        "memory_ingest_operation_results": _P,
+        "memory_diaries": _P,
+        "memory_deleted_sources": _P,
+        "episodic_fts": _I,
+        "episodic_vec": _I,
+        "core_vec": _I,
+        "memory_ingest_jobs": _F,
+        "stable_fact_version_embeddings": _R,
+        "stable_fact_evidence": _R,
+        "experiences": _R,
+        "memory_observation_sources": _R,
+        "memory_observations": _R,
+        "stable_fact_versions": _R,
+        "stable_facts": _R,
+        "memory_topic_aliases": _R,
+        "memory_topics": _R,
+        "memory_consolidation_proposals": _R,
+        "legacy_core_fact_imports": _R,
+    },
+}
+
+
+def candidate_tables(kind: DatabaseKind, role: CandidateRole | None = None) -> tuple[str, ...]:
+    return tuple(name for name, declared in CANDIDATE_TABLES[kind].items() if role in (None, declared))
 
 
 HISTORY_SCHEMA = """
