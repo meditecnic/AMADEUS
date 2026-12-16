@@ -1,7 +1,5 @@
 import asyncio
 import base64
-from contextlib import nullcontext
-import json
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -20,7 +18,7 @@ from app.domain.segments import (
     should_hard_reject_tts_source,
 )
 from app.security.guard import contains_leak
-from app.services import attachments, sheets
+from app.services import sheets
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_erasure import history_erasure_cursor
 from app.services.diagnostics import diagnostic_runtime
@@ -30,27 +28,29 @@ from app.services.prompt_compiler import compile_for_session
 from app.services.provider_adapters import ProviderRequestError, ProviderStallError
 from app.services.provider_registry import ProviderSnapshot, ProviderTask
 from app.services.provider_runtime import deepseek_service, provider_registry
-from app.services.search import SearchEvidenceError, block_outbound_search, search_service
+from app.services.search import (
+    SearchEvidenceError,
+    search_service,
+)
 from app.services.tts_queue import TTSServiceError, tts_manager, tts_speech_surface
 from app.services.turn_pipeline.attachments_context import (
-    VISION_DEGRADED_NOTICE,
     CapabilityNotAllowedError,
-    build_attachment_history,
 )
 from app.services.turn_pipeline.background_tasks import _schedule_background_task
 from app.services.turn_pipeline.generation import (
-    _request_system_prompt,
     get_clean_text_stream,
-    turn_tail_message,
 )
 from app.services.turn_pipeline.language_gate import (
     _LEAK_FALLBACK,
     _is_publishable_japanese,
-    build_tool_result_context,
 )
 from app.services.turn_pipeline.log import logger
+from app.services.turn_pipeline.requests import TurnRequests
 from app.services.turn_pipeline.routing import execute_tool_call, should_force_search
-from app.services.turn_pipeline.session_state import SessionState, get_session_allowed_emotions
+from app.services.turn_pipeline.session_state import (
+    SessionState,
+    get_session_allowed_emotions,
+)
 from app.services.turn_pipeline.translation import (
     _build_translation_context,
     repair_turn_translation,
@@ -60,15 +60,9 @@ from app.services.turn_pipeline.tts_delivery import (
     _dispatch_streaming_voice_tts,
     _dispatch_tts_sentences,
 )
-from app.services.turn_tool_orchestrator import effective_request_budget, provider_message_builder
-from app.services.web_outbound import (
-    REPORTED_ONLY_WHEN_ASKED,
-    TurnOutbound,
-    first_round_web_tools,
-    refusal_status,
-    without_links,
+from app.services.turn_tool_orchestrator import (
+    effective_request_budget,
 )
-
 
 # Normal turns finish far sooner; one provider read already allows 120 seconds.
 TURN_TIMEOUT_SECONDS = 300.0
@@ -876,269 +870,13 @@ async def processor_loop(
         if not await turn.receive(start_turn_deadline):
             return
         await turn.prepare_context()
-        from app.services.turn_events import TurnModeState
-        from app.services.turn_tool_orchestrator import (
-            TurnExecutionRecord,
-            apply_unsupported_combo,
-            apply_v11_tool_batch,
-            build_v11_web_evidence_context,
-            generate_with_retrieval_router,
-            plan_first_round_tools,
-            prepare_second_round_payload,
-            refresh_candidates_for_send,
-            route_native_retrieval,
-            should_route_retrieval,
-            snapshot_from_session,
-            tool_status_payload,
-            unsupported_failsoft_history,
+        requests = TurnRequests(
+            turn, execute_tool_call=execute_tool_call, should_force_search=should_force_search,
+            get_clean_text_stream=get_clean_text_stream, effective_request_budget=effective_request_budget,
+            search_service=search_service, model_catalog=model_catalog,
         )
-
-        async def report_tool(name: str) -> None:
-            await send_queue.put((epoch, {
-                "type": "status",
-                "dsk": "thinking",
-                "state": "thinking",
-                "tts": "idle",
-                **tool_status_payload(name),
-            }))
-
-        prepared_attachments = await build_attachment_history(
-            turn.active_history,
-            worldline=turn.turn_worldline,
-            conversation_id=turn.conversation_id,
-            provider_id=turn.turn_provider.provider_id,
-            model_id=turn.turn_provider.model_id,
-            base_url=getattr(turn.turn_provider.adapter, "base_url", None),
-            fallback_deepseek_key=turn.turn_api_key if turn.turn_provider.provider_id == "deepseek" else None,
-            current_user_message_id=int(turn.user_message_id) if isinstance(turn.user_message_id, int) and turn.user_message_id > 0 else None,
-            current_attachment_ids=attachment_ids,
-            on_ocr_start=lambda: report_tool("ocr"),
-        )
-        if prepared_attachments.vision_degraded:
-            await send_queue.put((epoch, {
-                "type": "status",
-                "dsk": "thinking",
-                "state": "thinking",
-                "tts": "idle",
-                "notice": VISION_DEGRADED_NOTICE,
-                "reason": "vision_degraded",
-            }))
-        model_history = prepared_attachments.history
-
-        request_builder = provider_message_builder(turn.turn_provider.adapter)
-        turn_input_budget, _ = effective_request_budget(turn.turn_provider)
-
-        def second_round_builder(history, summary, system):
-            return request_builder([*history, turn_tail_message(session, history)], summary, system)
-
-        turn_record = TurnExecutionRecord(
-            snapshot=snapshot_from_session(session, turn.turn_provider),
-            injected_fact_ids=getattr(session, "turn_injected_fact_ids", ()),
-        )
-        session.turn_execution = turn_record
-        outbound = TurnOutbound(user_msg, execute_tool_call)
-        outbound_blocked_by_attachment = prepared_attachments.has_external_data or (
-            bool(turn.conversation_id) and await attachments.conversation_has_bound(turn.turn_worldline, turn.conversation_id)
-        )
-        if outbound_blocked_by_attachment:
-            outbound.close()
-        idle = not should_route_retrieval(user_msg)
-        search_on = search_service.is_enabled() and not outbound_blocked_by_attachment
-        forced_search = should_force_search(without_links(user_msg))
-        direct_lookup = search_on and not idle and (forced_search or bool(outbound.asked_links))
-        tool_plan = plan_first_round_tools(
-            force_search=direct_lookup,
-            provider_id=turn.turn_provider.provider_id,
-            adapter_kind=type(turn.turn_provider.adapter).__name__,
-            web=search_on,
-        )
-        turn_record.tool_plan_status = tool_plan.status
-        turn_record.tool_plan_reason = tool_plan.reason
-        native = (
-            tool_plan.status != "unsupported"
-            and turn.turn_provider.reasoning_effort not in {"none", "disabled"}
-            and model_catalog.uses_native_reasoning(
-                turn.turn_provider.provider_id, turn.turn_provider.model_id,
-                getattr(turn.turn_provider.adapter, "base_url", None),
-            )
-        )
-        tools_to_use = tool_choice_to_use = None
-        can_search = can_recall = False
-        if native:
-            can_search = outbound.can_search()
-            can_recall = turn.compiled_prompt is not None and not turn.compiled_prompt.resident_complete
-        else:
-            if tool_plan.status == "unsupported":
-                notice = apply_unsupported_combo(
-                    turn_record, reason=tool_plan.reason or "undeclared_combo"
-                )
-                model_history = unsupported_failsoft_history(model_history, notice)
-                await send_queue.put((epoch, {
-                    "type": "status",
-                    "dsk": "thinking",
-                    "state": "thinking",
-                    "tts": "idle",
-                    "notice": "Amadeus memory tools unsupported for this provider.",
-                    "reason": notice.diagnostics.get("reason") or "undeclared_combo",
-                }))
-            elif not idle:
-                tools_to_use = first_round_web_tools(
-                    tool_plan.tools, search=outbound.can_search(), read=outbound.can_read_links()
-                )
-                tool_choice_to_use = "auto"
-
-        reported = 0
-
-        async def report_refusals(asked: bool) -> None:
-            nonlocal reported
-            for refusal in outbound.refusals[reported:]:
-                if asked or refusal.reason not in REPORTED_ONLY_WHEN_ASKED:
-                    await send_queue.put((epoch, refusal_status(refusal)))
-            reported = len(outbound.refusals)
-
-        async def web_call(name: str, arguments) -> str | None:
-            body = await outbound.run(name, arguments)
-            await report_refusals(asked=False)
-            return body
-
-        search_guard = (
-            block_outbound_search("attachment_context")
-            if outbound_blocked_by_attachment
-            else nullcontext()
-        )
-        with search_guard:
-            if direct_lookup:
-                lookups = [("web_fetch", {"url": link}) for link in outbound.asked_links]
-                if forced_search:
-                    lookups.append(("web_search", {"query": user_msg}))
-                for name, arguments in lookups:
-                    await report_tool(name)
-                    body = await outbound.run(name, arguments)
-                    if body is not None:
-                        turn_record.web_results.append((arguments.get("query") or arguments["url"], body))
-                await report_refusals(asked=True)
-                outbound.close()
-                if turn_record.web_results:
-                    model_history = build_v11_web_evidence_context(model_history, list(turn_record.web_results))
-            direct_results = len(turn_record.web_results)
-
-            async def generate(on_text_delta):
-                text, emotion, calls, found = await get_clean_text_stream(
-                    active_history=model_history,
-                    memory_summary="",
-                    session=session,
-                    tools=tools_to_use,
-                    tool_choice=tool_choice_to_use,
-                    default_emotion=session.last_assistant_emotion,
-                    on_text_delta=on_text_delta,
-                    provider_snapshot=turn.turn_provider,
-                    mode_state=TurnModeState() if native else turn_record.mode_state,
-                )
-                return text, emotion, calls if tools_to_use is not None else {}, found
-
-            publish = delivery.submit_text_delta if session.protocol_version >= 2 else None
-            route_search = can_search and not direct_lookup
-            route_links = tuple(outbound.links) if native and not direct_lookup and outbound.can_read_links() else ()
-            if native and (route_search or can_recall or route_links) and not idle:
-                route = route_native_retrieval(
-                    turn.turn_provider, turn.turn_api_key, user_msg, turn.active_history,
-                    can_search=route_search, can_recall=can_recall, links=route_links,
-                )
-                generation = await generate_with_retrieval_router(route, generate, publish)
-            else:
-                generation = await generate(publish)
-            final_text, final_emotion, merged_tool_calls, emo_tag_found = generation
-            print(f"[DEBUG] processor_loop: final_emotion='{final_emotion}' has_tool_call={bool(merged_tool_calls)} emo_tag_found={emo_tag_found}", flush=True)
-
-            if merged_tool_calls:
-                calls = [
-                    tc for tc in merged_tool_calls.values()
-                    if not (
-                        outbound_blocked_by_attachment
-                        and str((tc.get("function") or {}).get("name") or "") in {"web_search", "web_fetch"}
-                    )
-                ]
-                if not calls:
-                    merged_tool_calls = {}
-            if merged_tool_calls:
-                call_names = []
-                for tc in calls:
-                    call_names.append(str((tc.get("function") or {}).get("name") or "unknown_tool"))
-                shown = []
-                for name in call_names:
-                    if name in shown:
-                        continue
-                    shown.append(name)
-                    await report_tool(name)
-
-                turn_record.raw_calls = calls
-                if turn_record.mode_state.late_tool_calls:
-                    turn_record.late_tool_call = True
-                outcome = await apply_v11_tool_batch(
-                    record=turn_record,
-                    session=session,
-                    provider=turn.turn_provider,
-                    calls=calls,
-                    web_executor=web_call,
-                    cancelled=bool(getattr(session, "erasure_pending", False)),
-                )
-                outbound.close()
-                recall_result = outcome.recall_result
-                extra_web = turn_record.web_results[direct_results:]
-                if recall_result is not None:
-                    payload = prepare_second_round_payload(
-                        model_history,
-                        recall_result,
-                        extra_web or None,
-                        system_prompt=_request_system_prompt(session, model_history, None, 0),
-                        message_builder=second_round_builder,
-                        input_budget=turn_input_budget,
-                    )
-                    turn_record.dropped_history_messages = max(
-                        turn_record.dropped_history_messages, payload.dropped_history_messages,
-                    )
-                    if payload.result is not None:
-                        turn_record.recall_result = payload.result
-                        turn_record.ranked_items = list(payload.result.ranked_items or [])
-                    tool_context = payload.history
-                elif turn_record.web_results:
-                    tool_context = build_v11_web_evidence_context(
-                        model_history,
-                        list(extra_web),
-                    )
-                else:
-                    tool_context = build_tool_result_context(model_history)
-
-                async def _refresh_candidate_history(_attempt: int):
-                    if recall_result is None:
-                        return None
-                    refreshed = await refresh_candidates_for_send(
-                        turn_record, session, turn.turn_provider
-                    )
-                    refreshed_payload = prepare_second_round_payload(
-                        model_history,
-                        refreshed,
-                        extra_web or None,
-                        system_prompt=_request_system_prompt(session, model_history, None, _attempt),
-                        message_builder=second_round_builder,
-                        input_budget=turn_input_budget,
-                    )
-                    turn_record.sent_recall_result = refreshed_payload.result
-                    return refreshed_payload.history
-
-                final_text, final_emotion, _, emo_tag_found = await get_clean_text_stream(
-                    active_history=tool_context,
-                    memory_summary="",
-                    session=session,
-                    tools=None,
-                    tool_choice=None,
-                    default_emotion=session.last_assistant_emotion,
-                    on_text_delta=publish,
-                    provider_snapshot=turn.turn_provider,
-                    mode_state=TurnModeState(),
-                    before_send=_refresh_candidate_history if recall_result is not None else None,
-                )
-
+        await requests.prepare()
+        final_text, final_emotion, emo_tag_found = await requests.generate()
         allowed = get_session_allowed_emotions(session)
         if emo_tag_found:
             session.consecutive_no_emo_tags = 0
@@ -1155,7 +893,7 @@ async def processor_loop(
                               user_msg, turn.turn_provider, turn.turn_identity_mode)
         if deadline_handle is not None:
             deadline_handle.cancel()
-        await turn.persist(final_emotion, outbound, turn_record, turn_deadline, report_history_saved)
+        await turn.persist(final_emotion, requests.outbound, requests.turn_record, turn_deadline, report_history_saved)
     except (asyncio.CancelledError, ProviderStallError) as exc:
         upstream_timeout = deadline_expired or isinstance(exc, ProviderStallError)
         if deadline_handle is not None:
