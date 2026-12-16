@@ -491,11 +491,13 @@ describe('[651] a send keeps what was there when Send was pressed', () => {
     await flush(300);
     await openHistory('conv-b');
     await flush(300);
-    const entering = [...FakeWebSocket.instances].reverse()
-      .find((ws) => ws.heldSwitches.some((frame) => frame.conversation_id === 'conv-b'));
-    expect(entering).toBeDefined();
-    const toB = entering!.heldSwitches.filter((frame) => frame.conversation_id === 'conv-b').pop()!;
-    await act(async () => { entering!.acknowledgeSwitch(toB); });
+    const entering = latest();
+    expect(entering).not.toBe(socket);
+    await act(async () => { entering.open(); });
+    await flush(300);
+    const toB = entering.heldSwitches.find((frame) => frame.conversation_id === 'conv-b');
+    expect(toB).toBeDefined();
+    await act(async () => { entering.acknowledgeSwitch(toB!); });
     await flush(50);
 
     expect(screen.getByText('B 的旧回复')).toBeInTheDocument();
