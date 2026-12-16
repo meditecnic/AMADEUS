@@ -1,6 +1,7 @@
 from contextlib import nullcontext
 
 from app.services import attachments
+from app.services import turn_tool_orchestrator as orchestrator
 from app.services.search import block_outbound_search
 from app.services.turn_events import TurnModeState
 from app.services.turn_pipeline.attachments_context import (
@@ -12,22 +13,6 @@ from app.services.turn_pipeline.generation import (
     turn_tail_message,
 )
 from app.services.turn_pipeline.language_gate import build_tool_result_context
-from app.services.turn_tool_orchestrator import (
-    TurnExecutionRecord,
-    apply_unsupported_combo,
-    apply_v11_tool_batch,
-    build_v11_web_evidence_context,
-    generate_with_retrieval_router,
-    plan_first_round_tools,
-    prepare_second_round_payload,
-    provider_message_builder,
-    refresh_candidates_for_send,
-    route_native_retrieval,
-    should_route_retrieval,
-    snapshot_from_session,
-    tool_status_payload,
-    unsupported_failsoft_history,
-)
 from app.services.web_outbound import (
     REPORTED_ONLY_WHEN_ASKED,
     TurnOutbound,
@@ -56,7 +41,7 @@ class TurnRequests:
             "dsk": "thinking",
             "state": "thinking",
             "tts": "idle",
-            **tool_status_payload(name),
+            **orchestrator.tool_status_payload(name),
         }))
 
     async def report_refusals(self, asked: bool) -> None:
@@ -98,11 +83,11 @@ class TurnRequests:
         await self.plan_tools(prepared_attachments)
 
     async def plan_tools(self, prepared_attachments):
-        self.request_builder = provider_message_builder(self.provider.adapter)
+        self.request_builder = orchestrator.provider_message_builder(self.provider.adapter)
         self.turn_input_budget, _ = self.effective_request_budget(self.provider)
 
-        self.turn_record = TurnExecutionRecord(
-            snapshot=snapshot_from_session(self.turn.session, self.provider),
+        self.turn_record = orchestrator.TurnExecutionRecord(
+            snapshot=orchestrator.snapshot_from_session(self.turn.session, self.provider),
             injected_fact_ids=getattr(self.turn.session, "turn_injected_fact_ids", ()),
         )
         self.turn.session.turn_execution = self.turn_record
@@ -112,11 +97,11 @@ class TurnRequests:
         )
         if self.outbound_blocked_by_attachment:
             self.outbound.close()
-        self.idle = not should_route_retrieval(self.turn.user_msg)
+        self.idle = not orchestrator.should_route_retrieval(self.turn.user_msg)
         search_on = self.search_service.is_enabled() and not self.outbound_blocked_by_attachment
         self.forced_search = self.should_force_search(without_links(self.turn.user_msg))
         self.direct_lookup = search_on and not self.idle and (self.forced_search or bool(self.outbound.asked_links))
-        tool_plan = plan_first_round_tools(
+        tool_plan = orchestrator.plan_first_round_tools(
             force_search=self.direct_lookup,
             provider_id=self.provider.provider_id,
             adapter_kind=type(self.provider.adapter).__name__,
@@ -139,10 +124,10 @@ class TurnRequests:
             self.can_recall = self.turn.compiled_prompt is not None and not self.turn.compiled_prompt.resident_complete
         else:
             if tool_plan.status == "unsupported":
-                notice = apply_unsupported_combo(
+                notice = orchestrator.apply_unsupported_combo(
                     self.turn_record, reason=tool_plan.reason or "undeclared_combo"
                 )
-                self.model_history = unsupported_failsoft_history(self.model_history, notice)
+                self.model_history = orchestrator.unsupported_failsoft_history(self.model_history, notice)
                 await self.turn.send_queue.put((self.turn.epoch, {
                     "type": "status",
                     "dsk": "thinking",
@@ -173,7 +158,7 @@ class TurnRequests:
             await self.report_refusals(asked=True)
             self.outbound.close()
             if self.turn_record.web_results:
-                self.model_history = build_v11_web_evidence_context(self.model_history, list(self.turn_record.web_results))
+                self.model_history = orchestrator.build_v11_web_evidence_context(self.model_history, list(self.turn_record.web_results))
         self.direct_results = len(self.turn_record.web_results)
 
     async def generate(self):
@@ -206,11 +191,11 @@ class TurnRequests:
         route_search = self.can_search and not self.direct_lookup
         route_links = tuple(self.outbound.links) if self.native and not self.direct_lookup and self.outbound.can_read_links() else ()
         if self.native and (route_search or self.can_recall or route_links) and not self.idle:
-            route = route_native_retrieval(
+            route = orchestrator.route_native_retrieval(
                 self.provider, self.turn.turn_api_key, self.turn.user_msg, self.turn.active_history,
                 can_search=route_search, can_recall=self.can_recall, links=route_links,
             )
-            generation = await generate_with_retrieval_router(route, generate, self.publish)
+            generation = await orchestrator.generate_with_retrieval_router(route, generate, self.publish)
         else:
             generation = await generate(self.publish)
         return generation
@@ -246,7 +231,7 @@ class TurnRequests:
         self.turn_record.raw_calls = calls
         if self.turn_record.mode_state.late_tool_calls:
             self.turn_record.late_tool_call = True
-        outcome = await apply_v11_tool_batch(
+        outcome = await orchestrator.apply_v11_tool_batch(
             record=self.turn_record,
             session=self.turn.session,
             provider=self.provider,
@@ -258,7 +243,7 @@ class TurnRequests:
         recall_result = outcome.recall_result
         extra_web = self.turn_record.web_results[self.direct_results:]
         if recall_result is not None:
-            payload = prepare_second_round_payload(
+            payload = orchestrator.prepare_second_round_payload(
                 self.model_history,
                 recall_result,
                 extra_web or None,
@@ -274,7 +259,7 @@ class TurnRequests:
                 self.turn_record.ranked_items = list(payload.result.ranked_items or [])
             tool_context = payload.history
         elif self.turn_record.web_results:
-            tool_context = build_v11_web_evidence_context(
+            tool_context = orchestrator.build_v11_web_evidence_context(
                 self.model_history,
                 list(extra_web),
             )
@@ -284,10 +269,10 @@ class TurnRequests:
         async def _refresh_candidate_history(_attempt: int):
             if recall_result is None:
                 return None
-            refreshed = await refresh_candidates_for_send(
+            refreshed = await orchestrator.refresh_candidates_for_send(
                 self.turn_record, self.turn.session, self.provider
             )
-            refreshed_payload = prepare_second_round_payload(
+            refreshed_payload = orchestrator.prepare_second_round_payload(
                 self.model_history,
                 refreshed,
                 extra_web or None,
