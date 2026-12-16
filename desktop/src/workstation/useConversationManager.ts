@@ -29,7 +29,7 @@ export type ConversationCreateResult =
       entered: Promise<boolean>;
     };
 
-export type ConversationEntryOptions = { deferPlaybackStop?: boolean };
+export type ConversationEntryOptions = { deferPlaybackStop?: boolean; onCreated?: (conversationId: string) => void };
 
 export interface ConversationManagerBridge {
   status: WSStatus;
@@ -507,6 +507,7 @@ export function useConversationManager({
         throw new Error(failure);
       }
       const created = await response.json() as ConversationSummary;
+      options.onCreated?.(created.id);
       const entered = enterConversation(created, [], epoch, options);
       scheduleConversationRefresh();
       return { status: 'created', conversation: created, requestEpoch: epoch, entered };
