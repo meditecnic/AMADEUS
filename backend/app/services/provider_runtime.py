@@ -257,11 +257,24 @@ def ensure_default_custom_singleton() -> None:
     )
 
 
+_KIMI_CODE_ENDPOINTS = frozenset({
+    "https://api.kimi.com/coding/v1",
+    "https://api.kimi.ai/coding/v1",
+})
+_RETIRING_KIMI_CODE_MODELS = frozenset({"k3", "k3-256k"})
+_KIMI_CODE_REPLACEMENT = "k3.1-pro"
+
+
 async def restore_custom_provider_configuration() -> None:
-    from app.db import list_provider_configurations
+    from app.db import (
+        list_provider_configurations,
+        migrate_provider_models,
+        save_provider_configuration,
+    )
 
     rows = await list_provider_configurations(include_disabled=True)
     enabled_ids: set[str] = set()
+    kimi_code_ids: set[str] = set()
     has_custom_row = False
     for row in rows:
         provider_id = str(row["provider_id"])
@@ -277,13 +290,34 @@ async def restore_custom_provider_configuration() -> None:
             has_custom_row = True
         if not bool(row.get("enabled")):
             continue
+        base_url = str(row["base_url"])
+        default_model = str(row["default_model"])
+        display_name = str(row.get("display_name") or "") or None
+        if base_url.rstrip("/").lower() in _KIMI_CODE_ENDPOINTS:
+            kimi_code_ids.add(provider_id)
+            if default_model.strip() in _RETIRING_KIMI_CODE_MODELS:
+                default_model = _KIMI_CODE_REPLACEMENT
+                await save_provider_configuration(
+                    provider_id,
+                    base_url=base_url,
+                    default_model=default_model,
+                    display_name=display_name,
+                    enabled=True,
+                )
         configure_custom_provider(
             provider_id=provider_id,
-            base_url=str(row["base_url"]),
-            default_model=str(row["default_model"]),
-            display_name=str(row.get("display_name") or "") or None,
+            base_url=base_url,
+            default_model=default_model,
+            display_name=display_name,
         )
         enabled_ids.add(provider_id)
+
+    if kimi_code_ids:
+        await migrate_provider_models(
+            kimi_code_ids,
+            _RETIRING_KIMI_CODE_MODELS,
+            _KIMI_CODE_REPLACEMENT,
+        )
 
     # Drop any custom runtime entries that are disabled or absent from enabled set.
     for definition in list(provider_registry.list_definitions()):
