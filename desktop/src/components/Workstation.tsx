@@ -1,6 +1,5 @@
 import { apiFetch } from '../apiBase';
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
-import { flushSync } from 'react-dom';
 import { useExitPresence } from '../design-system/useExitPresence';
 import { useReducedMotion } from '../design-system/useReducedMotion';
 import { useScrollPinning } from '../hooks/useScrollPinning';
@@ -21,12 +20,9 @@ import {
   persistIdentityMode,
   persistSelfName,
   SettingsModal,
-  firstWebSearchProvider,
   type CredentialStatus,
   type IdentityMode,
   type WebSearchProviderId,
-  type WebSearchProviderInfo,
-  type WebSearchSettingsSnapshot,
 } from './SettingsModal';
 import { HistorySidebar, type ConversationSummary } from './HistorySidebar';
 import { TtsDebugPanel } from './TtsDebugPanel';
@@ -93,8 +89,9 @@ import {
   type CapabilityManifest,
 } from '../workstation/capabilities';
 import { CapabilityMarks } from '../workstation/CapabilityHints';
-import type { ModelAbilities, SearchPool, SearchPoolChange, SentAttachment, TurnExtras } from '../workstation/stage2/types';
-import { poolFromSettings, settingsRequest } from '../workstation/searchSettings';
+import type { ModelAbilities, SentAttachment, TurnExtras } from '../workstation/stage2/types';
+import { focusConnectionRow, focusConnectionsTarget } from '../workstation/connections/connectionFocus';
+import { SearchSettingsContext, useSearchSettings } from '../workstation/useSearchSettings';
 import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
 import { useFreshSheets } from '../workstation/sheets/useFreshSheets';
@@ -286,14 +283,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   inputTextRef.current = inputText;
   const messageTooLong = isUserMessageTooLong(inputText);
   const [apiKey, setApiKey] = useState('');
-  const [webSearchApiKey, setWebSearchApiKey] = useState('');
-  const [webSearchConfigured, setWebSearchConfigured] = useState(false);
-  const [webSearchCredentialStatus, setWebSearchCredentialStatus] = useState<CredentialStatus>('checking');
-  const [webSearchActiveProvider, setWebSearchActiveProvider] = useState<WebSearchProviderId>('tavily');
-  const [webSearchProviders, setWebSearchProviders] = useState<Partial<Record<WebSearchProviderId, WebSearchProviderInfo>>>({});
-  const webSearchOrder = useRef<string[]>([]);
-  const [searchPool, setSearchPool] = useState<SearchPool | null>(null);
-  const [searchUse, setSearchUse] = useState(0);
   const [credentialChecked, setCredentialChecked] = useState(false);
   const [credentialStatus, setCredentialStatus] = useState<CredentialStatus>('checking');
   const [providers, setProviders] = useState<ProviderMetadata[]>([]);
@@ -501,6 +490,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     const body = await response.clone().json().catch(() => null);
     if (body?.detail?.code === 'data_relocating') markDataRelocating();
   }, [markDataRelocating]);
+  const searchSettings = useSearchSettings({ enabled: !locked, onRelocating: flagIfRelocating });
   // The quiet update check, once per run; a waiting version is marked on the 系统 key and under 关于.
   const updates = useUpdates();
   const updateMark = updateWaiting(updates);
@@ -601,57 +591,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
   }, [entering]);
   const closeMenu = useCallback(() => setIsSettingsOpen(false), []);
   const worldlineLedger = useWorldlineLedger(sessionId, isSettingsOpen && menuSection === 'worldline' && !relocating);
-  /** Lands on the connections page with focus on either the key field or the first usable other connection. */
   const openConnectionsAt = useCallback((target: 'key' | 'list') => {
     openMenu('connections');
-    const selector = target === 'key'
-      ? '[data-testid="credential-input"]'
-      : '.ws2-cx-row:not(.is-active) .main';
-    // A conversation's provider switch lands asynchronously, so the key field may appear a moment later.
-    let tries = 0;
-    const attempt = () => {
-      const el = document.querySelector<HTMLElement>(selector);
-      if (el) {
-        // Scroll only the menu body: scrolling the clipped `.ws2` root would shift the whole page.
-        el.focus({ preventScroll: true });
-        const body = el.closest<HTMLElement>('.ws2-sys-body');
-        if (body) body.scrollTop += el.getBoundingClientRect().top - body.getBoundingClientRect().top - body.clientHeight / 2;
-      } else if (++tries < 20) {
-        window.setTimeout(attempt, 100);
-      }
-    };
-    window.setTimeout(attempt, 100);
+    focusConnectionsTarget(target);
   }, [openMenu]);
-  /** Lands on 02 连接 at one connection, found by its provider ID (two connections can share a name): a
-   *  connected one unfolds with focus on its key action (「填写」/「更换」) or on the row itself; a built-in service
-   *  without its key is listed under 添加, so its entry opens the connect window at the key field. */
   const openConnectionRow = useCallback((providerId: string, focus: 'key' | 'row') => {
     openMenu('connections');
-    const byId = (selector: string) => Array.from(document.querySelectorAll<HTMLElement>(selector))
-      .find((el) => el.dataset.providerId === providerId);
-    let tries = 0;
-    const attempt = () => {
-      const row = byId('.ws2-cx-row');
-      const main = row?.querySelector<HTMLButtonElement>('.main');
-      const entry = row ? undefined : byId('.ws2-cx-entry');
-      if (entry instanceof HTMLButtonElement) {
-        entry.click();
-        return;
-      }
-      if (!row || !main) {
-        if (++tries < 20) window.setTimeout(attempt, 100);
-        return;
-      }
-      // The unfolding is committed before focus moves: until then the detail is inert and the browser will not focus in.
-      if (main.getAttribute('aria-expanded') !== 'true') flushSync(() => main.click());
-      const keyAction = Array.from(row.querySelectorAll<HTMLButtonElement>('.detail button'))
-        .find((button) => button.textContent === '填写' || button.textContent === '更换');
-      const el = focus === 'key' && keyAction ? keyAction : main;
-      el.focus({ preventScroll: true });
-      const body = el.closest<HTMLElement>('.ws2-sys-body');
-      if (body) body.scrollTop += el.getBoundingClientRect().top - body.getBoundingClientRect().top - body.clientHeight / 2;
-    };
-    window.setTimeout(attempt, 100);
+    focusConnectionRow(providerId, focus);
   }, [openMenu]);
   // Chat verification results are local and keyed by provider + model + config version.
   const [chatChecks, setChatChecks] = useState<Record<string, ChatCheckState>>({});
@@ -1321,7 +1267,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     },
     onTurnCompleted: (reconcileHistory) => {
       setLocalSend(null);
-      setSearchUse((value) => value + 1);
+      searchSettings.bumpUsage();
       const conversationId = activeConversationIdRef.current;
       if (conversationId) refreshMessageIds(conversationId, reconcileHistory);
       scheduleConversationRefresh();
@@ -1434,55 +1380,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     void synchronizeCredential();
     return () => { cancelled = true; };
   }, [locked, loadProviders, reconnect]);
-
-  const applyWebSearchSettings = useCallback((settings: WebSearchSettingsSnapshot) => {
-    const order = settings.order || [];
-    const active = firstWebSearchProvider(order);
-    const providers = settings.providers || {};
-    webSearchOrder.current = order;
-    setSearchPool(poolFromSettings(settings));
-    setWebSearchActiveProvider(active);
-    setWebSearchProviders(providers);
-    const activeConfigured = Boolean(providers[active]?.configured);
-    const anyConfigured = Boolean(
-      settings.configured
-      || activeConfigured
-      || Object.values(providers).some((row) => row?.configured),
-    );
-    setWebSearchConfigured(activeConfigured || anyConfigured);
-    setWebSearchCredentialStatus(activeConfigured ? 'configured' : 'not_configured');
-  }, []);
-
-  useEffect(() => {
-    if (locked) return undefined;
-    let cancelled = false;
-    const loadWebSearchSettings = async () => {
-      if (!searchUse) setWebSearchCredentialStatus('checking');
-      try {
-        const response = await apiFetch('/api/search/settings');
-        if (!response.ok) throw new Error(`web search settings query failed: ${response.status}`);
-        const settings = await response.json() as WebSearchSettingsSnapshot;
-        if (!cancelled) applyWebSearchSettings(settings);
-      } catch (error) {
-        if (!cancelled) setWebSearchCredentialStatus('error');
-        console.warn('Web Search credential synchronization failed:', error);
-      }
-    };
-    void loadWebSearchSettings();
-    return () => { cancelled = true; };
-  }, [locked, applyWebSearchSettings, searchUse]);
-
-  const updateSearchPool = useCallback(async (change: SearchPoolChange) => {
-    const { path, init } = settingsRequest(change, webSearchOrder.current);
-    const response = await apiFetch(path, init);
-    if (!response.ok) {
-      await flagIfRelocating(response);
-      return false;
-    }
-    applyWebSearchSettings(await response.json() as WebSearchSettingsSnapshot);
-    refreshCapabilities();
-    return true;
-  }, [applyWebSearchSettings, flagIfRelocating]);
 
   useEffect(() => {
     if (!credentialChecked || !activeProvider || credentialStatus === 'saving') return;
@@ -2024,7 +1921,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         y: box.top + (parseFloat(cs.paddingTop) || 0) - composer.scrollTop,
       };
     }
-    const canLook = stage2.pool ? true : webSearchConfigured;
+    const canLook = stage2.pool ? true : searchSettings.configured;
     if (stage2.enabled && !(await stage2.compose({ attachments: going, web: canLook && abilities.web !== 'unsupported' }))) return;
     const voicePreviewId = voicePreviewsRef.current.get(draftScopeKey) ?? null;
     const sendOptions = {
@@ -2765,26 +2662,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
       try { localStorage.removeItem('amadeus_pc_api_key'); } catch {}
     }
     if (newSettings.webSearchApiKey.trim()) {
-      const response = await apiFetch('/api/search/credential', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider: newSettings.webSearchProvider,
-          api_key: newSettings.webSearchApiKey.trim(),
-        }),
-      });
-      if (!response.ok) {
-        await flagIfRelocating(response);
-        setWebSearchCredentialStatus('error');
-        throw new Error('web_search_credential_save_failed');
-      }
-      applyWebSearchSettings(await response.json() as WebSearchSettingsSnapshot);
-      refreshCapabilities();
-      setWebSearchActiveProvider(newSettings.webSearchProvider);
-    } else if (newSettings.webSearchProvider !== webSearchActiveProvider) {
-      setWebSearchActiveProvider(newSettings.webSearchProvider);
+      await searchSettings.saveKeyFromSettings(newSettings.webSearchProvider, newSettings.webSearchApiKey.trim());
+    } else if (newSettings.webSearchProvider !== searchSettings.activeProvider) {
+      searchSettings.setActiveProvider(newSettings.webSearchProvider);
     }
-    setWebSearchApiKey('');
+    searchSettings.setApiKey('');
     setApiKey('');
     setSystemPrompt(newSettings.systemPrompt);
     if (newSettings.enableTts !== enableTts) {
@@ -2855,47 +2737,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
       setCredentialStatus('error');
       throw error;
     }
-  };
-
-  const handleSelectWebSearchProvider = async (provider: WebSearchProviderId) => {
-    setWebSearchCredentialStatus('saving');
-    const response = await apiFetch('/api/search/settings', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ order: [provider, ...webSearchOrder.current.filter((id) => id !== provider)] }),
-    });
-    if (!response.ok) {
-      setWebSearchCredentialStatus('error');
-      throw new Error('web_search_provider_switch_failed');
-    }
-    const settings = await response.json() as WebSearchSettingsSnapshot;
-    applyWebSearchSettings(settings);
-    refreshCapabilities();
-  };
-
-  const handleSaveWebSearchKey = async (provider: WebSearchProviderId, key: string) => {
-    const response = await apiFetch('/api/search/credential', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider, api_key: key }),
-    });
-    if (!response.ok) throw new Error('web_search_credential_save_failed');
-    applyWebSearchSettings(await response.json() as WebSearchSettingsSnapshot);
-    refreshCapabilities();
-  };
-
-  const handleClearWebSearchCredential = async (provider: WebSearchProviderId) => {
-    setWebSearchCredentialStatus('saving');
-    const response = await apiFetch(`/api/search/credential?provider=${encodeURIComponent(provider)}`,
-      { method: 'DELETE' },
-    );
-    if (!response.ok) {
-      setWebSearchCredentialStatus('error');
-      throw new Error('web_search_credential_clear_failed');
-    }
-    setWebSearchApiKey('');
-    applyWebSearchSettings(await response.json() as WebSearchSettingsSnapshot);
-    refreshCapabilities();
   };
 
   const handleAudioInit = () => {
@@ -3296,6 +3137,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   };
 
   return (
+    <SearchSettingsContext.Provider value={searchSettings}>
     <OverlayRootContext.Provider value={overlayRoot}>
     <TipProvider>
     <div
@@ -3868,15 +3710,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
               setPendingConfigReconnect((current) => ({ providerId, seq: (current?.seq ?? 0) + 1 }));
             }
           },
-          search: {
-            active: webSearchActiveProvider,
-            providers: webSearchProviders,
-            onSelect: handleSelectWebSearchProvider,
-            onSaveKey: handleSaveWebSearchKey,
-            onClear: handleClearWebSearchCredential,
-          },
-          pool: stage2.pool ? { pool: stage2.pool, update: stage2.updatePool }
-            : searchPool ? { pool: searchPool, update: updateSearchPool } : undefined,
+          pool: stage2.pool ? { pool: stage2.pool, update: stage2.updatePool } : undefined,
         }}
         sound={{
           voiceVolume,
@@ -3910,12 +3744,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
             apiKey={apiKey}
             credentialConfigured={credentialConfigured}
             credentialStatus={credentialStatus}
-            webSearchApiKey={webSearchApiKey}
-            webSearchConfigured={webSearchConfigured}
-            webSearchStatus={webSearchCredentialStatus}
-            webSearchActiveProvider={webSearchActiveProvider}
-            webSearchProviders={webSearchProviders}
-            onSelectWebSearchProvider={handleSelectWebSearchProvider}
+            webSearchApiKey={searchSettings.apiKey}
+            webSearchConfigured={searchSettings.configured}
+            webSearchStatus={searchSettings.credentialStatus}
+            webSearchActiveProvider={searchSettings.activeProvider}
+            webSearchProviders={searchSettings.providers}
+            onSelectWebSearchProvider={searchSettings.selectProvider}
             systemPrompt={systemPrompt}
             enableTts={enableTts}
             sovitsUrl={sovitsUrl}
@@ -3980,7 +3814,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
                 // An embedded patch carries only its own fields; everything else is the live state, so a connection
                 // switched or a search provider picked since the menu opened is never written back.
                 await handleSaveSettings({
-                  worldline, apiKey: '', webSearchApiKey: '', webSearchProvider: webSearchActiveProvider,
+                  worldline, apiKey: '', webSearchApiKey: '', webSearchProvider: searchSettings.activeProvider,
                   systemPrompt, enableTts, sovitsUrl, enableBgm, bgmVolume, enableSfx, sfxVolume,
                   identityMode: defaultIdentityMode, selfName, baseUrl: '', model: '', reasoningEffort,
                   ...settings,
@@ -3993,7 +3827,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
               const version = bumpConfigVersion(activeProviderId);
               void runChatCheck(activeProviderId, settings.model || activeModelId, version);
             }}
-            onClearWebSearchCredential={handleClearWebSearchCredential}
+            onClearWebSearchCredential={searchSettings.clearCredential}
           />
         )}
         character={{
@@ -4107,5 +3941,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     </div>
     </TipProvider>
     </OverlayRootContext.Provider>
+    </SearchSettingsContext.Provider>
   );
 };
