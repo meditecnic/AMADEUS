@@ -1,5 +1,4 @@
 import asyncio
-import sqlite3
 from contextlib import asynccontextmanager
 
 from app import models
@@ -75,7 +74,7 @@ async def _find_turn_row(session: SessionState, worldline: str, conversation_id:
         await asyncio.sleep(delay)
         try:
             return await models.find_turn_message(session.session_id, conversation_id, turn_id, "user", worldline)
-        except (sqlite3.Error, OSError) as exc:
+        except Exception as exc:
             logger.warning("[Turn] could not read back the user row (%s)", type(exc).__name__)
     return None
 

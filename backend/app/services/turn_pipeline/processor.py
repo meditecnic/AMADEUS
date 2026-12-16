@@ -1,6 +1,5 @@
 import asyncio
 import base64
-import sqlite3
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -615,7 +614,7 @@ class TurnState:
                                 segments=staged_segments,
                                 source="original",
                             )
-                        except (OSError, sqlite3.Error, ValueError, RuntimeError) as exc:
+                        except Exception as exc:
                             logger.warning("[VoiceCache] archive failed (%s); chat continues", type(exc).__name__)
                 session.append_message(
                     {
