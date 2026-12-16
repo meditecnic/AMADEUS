@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Literal
 from uuid import uuid4
 
@@ -22,6 +22,7 @@ from app.services.conversation_erasure import (
     TruncateError,
     request_erasure,
     seal_reason,
+    settle_conversation,
     settle_request,
     spawn_settle,
 )
@@ -131,7 +132,10 @@ def _erasure_done(task: asyncio.Task) -> None:
 class ErasurePhase:
     name: Literal["checking", "may_be_stored", "stored"] = "checking"
     request: dict | None = None
-    erased: set[str] = field(default_factory=set)
+    erased: bool = False
+
+    def owns(self, request: dict) -> bool:
+        return self.request is not None and request["request_id"] == self.request["request_id"]
 
 
 async def _store_and_erase(slot, checking: str, record: dict, work, settled):
@@ -150,9 +154,9 @@ async def _store_and_erase(slot, checking: str, record: dict, work, settled):
         slot.seals.discard(checking)
 
     def erased(request: dict) -> None:
-        if request["request_id"] in phase.erased:
+        if phase.erased or not phase.owns(request):
             return
-        phase.erased.add(request["request_id"])
+        phase.erased = True
         slot.cache = None
         slot.erasures += 1
 
@@ -166,7 +170,11 @@ async def _store_and_erase(slot, checking: str, record: dict, work, settled):
         try:
             result = await work(record, progress)
         except ErasurePending as pending:
-            finish_later(pending.args[0])
+            if phase.owns(pending.args[0]):
+                finish_later(pending.args[0])
+            else:
+                slot.seals.discard(checking)
+                spawn_settle(settle_conversation(worldline, session_id, conversation_id))
             raise _conflict("conversation_erasure_pending") from None
         except Exception as exc:
             if phase.name == "checking":

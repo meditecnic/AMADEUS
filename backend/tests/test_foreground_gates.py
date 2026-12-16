@@ -1258,6 +1258,242 @@ def test_c15_chat_frames_from_before_an_erasure_finished_in_the_background_are_n
     assert leaked == []
 
 
+def _settled_in_the_background() -> None:
+    for _ in range(400):
+        if not conversation_erasure.settles_pending():
+            return
+        time.sleep(0.05)
+    pytest.fail("the erasure was never finished in the background")
+
+
+def _erasure_requests() -> list[tuple[str, str]]:
+    memory = db.get_data_root() / "worldlines" / "sg" / "memory.sqlite3"
+    with sqlite3.connect(f"{memory.as_uri()}?mode=ro", uri=True) as stored:
+        return stored.execute("SELECT action, state FROM conversation_erasure_requests ORDER BY created_at").fetchall()
+
+
+def _forget_leaving_its_cleanup(env, cid: str, *, failures: int = 1) -> None:
+    env.fault(conversation_erasure, "remove_truncated_audio", RuntimeError("audio cleanup failed"), times=failures)
+    forgot = env.client.post(f"/api/conversations/{cid}/forget", params=env.params(), json={"forget_long_term": False})
+    assert forgot.status_code == 200, forgot.text
+    assert env.history(cid) == []
+    assert _erasure_requests() == [("forget", "pending")]
+
+
+def _answered(chat: Peer, cid: str, text: str) -> dict:
+    for _ in range(200):
+        accepted = send(chat, text, cid)
+        if accepted["type"] == "turn.accepted":
+            chat.expect("turn.completed", turn_id=accepted["task_id"])
+            return accepted
+        assert accepted.get("code") == "send_conversation_busy", accepted
+        time.sleep(0.05)
+    pytest.fail("the conversation stayed busy")
+
+
+def _history_step_fails(env) -> None:
+    env.fault(conversation_erasure, "_erase_history", sqlite3.OperationalError("database is locked"),
+              times=len(conversation_erasure._HISTORY_RETRY_DELAYS) + 1)
+
+
+def test_c15_an_older_cleanup_resumed_by_a_truncate_keeps_the_turn_it_retains(env):
+    """[626] P1-1: V's frames wait in the writer while a truncate of M fails resuming an earlier forget's cleanup."""
+    from starlette.websockets import WebSocket
+
+    a = env.conv()
+    real_send, real_insert = WebSocket.send_json, asyncio.Queue.put_nowait
+    held = {"armed": False}
+    writer = env.event()
+    held_frame = threading.Event()
+    queued_completions: list[str] = []
+
+    async def send_json(self, data, mode="text"):
+        if held["armed"] and data.get("type") == "turn.started" and not held_frame.is_set():
+            held_frame.set()
+            while not writer.is_set():
+                await asyncio.sleep(0.005)
+        return await real_send(self, data, mode)
+
+    def put_nowait(self, item):
+        real_insert(self, item)
+        frame = item[1] if isinstance(item, tuple) and len(item) > 1 else None
+        if isinstance(frame, dict) and frame.get("type") == "turn.completed":
+            queued_completions.append(frame.get("turn_id"))
+
+    def completion_queued(count: int) -> None:
+        deadline = time.monotonic() + WAIT
+        while len(queued_completions) < count:
+            assert time.monotonic() < deadline, "the turn never queued its completion"
+            time.sleep(0.02)
+
+    env.monkeypatch.setattr(WebSocket, "send_json", send_json)
+    env.monkeypatch.setattr(asyncio.Queue, "put_nowait", put_nowait)
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a, tts=False)
+        _answered(chat, a, "忘れる質問")
+        _forget_leaving_its_cleanup(env, a)
+        held["armed"] = True
+        kept = send(chat, "残る質問")
+        assert held_frame.wait(WAIT)
+        completion_queued(2)
+        chat.send({"type": "turn.cancel"})
+        chat.send({"type": "chat.send", "content": "切られる質問", "conversation_id": a})
+        completion_queued(3)
+        chat.send({"type": "turn.cancel"})
+        rows = env.client.get(f"/api/conversations/{a}/messages", params=env.params()).json()
+        assert [(row["role"], row["content"]) for row in rows][::2] == [("user", "残る質問"), ("user", "切られる質問")]
+        _history_step_fails(env)
+        truncated = truncate(env, a, rows[2:])
+        assert truncated.status_code == 409, truncated.text
+        assert truncated.json()["detail"]["code"] == "conversation_erasure_pending"
+        _settled_in_the_background()
+        assert [row["id"] for row in env.client.get(f"/api/conversations/{a}/messages",
+                                                    params=env.params()).json()] == [row["id"] for row in rows]
+        assert _erasure_requests() == [("forget", "completed")]
+        writer.set()
+        chat.expect("turn.completed", turn_id=kept["task_id"])
+    assert "segment.ready" in turn_frames(chat.frames, kept["task_id"])
+
+
+def test_c15_two_committed_erasures_move_the_delivery_mark_twice(env):
+    """[626] P1-1: the second forget is stored, fails in history and resumes the first one's cleanup with it."""
+    from app.services.conversation_slots import registry
+
+    a = env.conv()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        _answered(chat, a, "一度目に忘れる質問")
+        _forget_leaving_its_cleanup(env, a, failures=2)
+        _answered(chat, a, "二度目に忘れる質問")
+        env.fault(conversation_erasure, "_erase_history", sqlite3.OperationalError("database is locked"),
+                  skip=1, times=len(conversation_erasure._HISTORY_RETRY_DELAYS) + 1)
+        forgot = env.client.post(f"/api/conversations/{a}/forget", params=env.params(),
+                                 json={"forget_long_term": False})
+        assert forgot.status_code == 409, forgot.text
+        assert forgot.json()["detail"]["code"] == "conversation_erasure_pending"
+        _settled_in_the_background()
+        assert env.history(a) == []
+        assert _erasure_requests() == [("forget", "completed"), ("forget", "completed")]
+        assert registry.erasures(SG, env.owner, a) == 2
+
+
+def test_c15_a_forget_whose_history_commit_lands_before_its_error_still_drops_older_frames(env):
+    """[626] P1-1: the retry finds its own request already committed and must still invalidate once."""
+    from starlette.websockets import WebSocket
+
+    a = env.conv()
+    real = WebSocket.send_json
+    writer = env.event()
+    held_frame = threading.Event()
+
+    async def send_json(self, data, mode="text"):
+        if data.get("type") == "turn.started" and not held_frame.is_set():
+            held_frame.set()
+            while not writer.is_set():
+                await asyncio.sleep(0.005)
+        return await real(self, data, mode)
+
+    env.monkeypatch.setattr(WebSocket, "send_json", send_json)
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a, tts=False)
+        accepted = send(chat, "忘れる質問")
+        assert held_frame.wait(WAIT)
+        for _ in range(200):
+            if [role for role, _text in env.history(a)] == ["user", "assistant"]:
+                break
+            time.sleep(0.02)
+        env.fault(conversation_erasure, "_erase_history", sqlite3.OperationalError("database is locked"), after=True)
+        forgot = env.client.post(f"/api/conversations/{a}/forget", params=env.params(),
+                                 json={"forget_long_term": False})
+        assert forgot.status_code == 200, forgot.text
+        assert env.history(a) == []
+        writer.set()
+        frames = chat.drain(1.0)
+    leaked = [f["type"] for f in frames if f.get("turn_id") == accepted["task_id"]
+              and f["type"] in ("segment.ready", "segment.audio", "turn.completed")]
+    assert leaked == []
+
+
+def test_c15_chat_frames_from_before_a_truncate_finished_in_the_background_are_not_delivered(env):
+    """[626] P2-2: truncate is refused as busy, the turn is cancelled with its completion still queued, then
+    the truncate answers erasure pending and finishes in the background."""
+    from starlette.websockets import WebSocket
+
+    a = env.conv()
+    real_send, real_insert = WebSocket.send_json, asyncio.Queue.put_nowait
+    writer = env.event()
+    held_frame = threading.Event()
+    queued_completions: list[str] = []
+
+    async def send_json(self, data, mode="text"):
+        if data.get("type") == "turn.started" and not held_frame.is_set():
+            held_frame.set()
+            while not writer.is_set():
+                await asyncio.sleep(0.005)
+        return await real_send(self, data, mode)
+
+    def put_nowait(self, item):
+        real_insert(self, item)
+        frame = item[1] if isinstance(item, tuple) and len(item) > 1 else None
+        if isinstance(frame, dict) and frame.get("type") == "turn.completed":
+            queued_completions.append(frame.get("turn_id"))
+
+    env.monkeypatch.setattr(WebSocket, "send_json", send_json)
+    env.monkeypatch.setattr(asyncio.Queue, "put_nowait", put_nowait)
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a, tts=False)
+        accepted = send(chat, "後で切られる質問")
+        assert held_frame.wait(WAIT)
+        deadline = time.monotonic() + WAIT
+        while accepted["task_id"] not in queued_completions:
+            assert time.monotonic() < deadline, "the turn never queued its completion"
+            time.sleep(0.02)
+        rows = env.client.get(f"/api/conversations/{a}/messages", params=env.params()).json()
+        assert [row["role"] for row in rows] == ["user", "assistant"]
+        body = {"from_message_id": rows[0]["id"], "expected_last_message_id": rows[-1]["id"]}
+        busy = env.client.post(f"/api/conversations/{a}/truncate", params=env.params(), json=body)
+        assert busy.status_code == 409, busy.text
+        assert busy.json()["detail"]["code"] == "conversation_busy"
+        chat.send({"type": "turn.cancel"})
+        _history_step_fails(env)
+        truncated = truncate(env, a, rows)
+        assert truncated.status_code == 409, truncated.text
+        assert truncated.json()["detail"]["code"] == "conversation_erasure_pending"
+        _settled_in_the_background()
+        assert env.history(a) == []
+        writer.set()
+        frames = chat.drain(1.0)
+    leaked = [f["type"] for f in frames if f.get("turn_id") == accepted["task_id"]
+              and f["type"] in ("segment.ready", "segment.audio", "turn.completed")]
+    assert leaked == []
+
+
+def test_c10_a_delete_that_never_ran_leaves_its_conversation_in_front(env):
+    """[626] P2-1: DELETE fails while it resumes an earlier forget's cleanup; only that cleanup finishes."""
+    a = env.conv()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        _answered(chat, a, "忘れる質問")
+        _forget_leaving_its_cleanup(env, a)
+        _answered(chat, a, "残る質問")
+        kept = env.history(a)
+        _history_step_fails(env)
+        deleted = env.client.delete(f"/api/conversations/{a}", params=env.params())
+        assert deleted.status_code == 409, deleted.text
+        assert deleted.json()["detail"]["code"] == "conversation_erasure_pending"
+        _settled_in_the_background()
+        assert env.history(a) == kept
+        assert _erasure_requests() == [("forget", "completed")]
+        assert selected_id(env) == a
+        _answered(chat, a, "削除されなかった会話")
+    assert users(env, a) == ["残る質問", "削除されなかった会話"]
+
+
 def test_d4_recognition_lands_only_on_the_socket_holding_the_lease(env):
     from app.routers import voice_ws
 
