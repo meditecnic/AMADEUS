@@ -142,7 +142,6 @@ export function useWorkstationPlayback({
         if (cancelled || body.dependencies?.tts?.ok !== false) return;
         setAudioError('service_unavailable');
       } catch {
-        // Health check is advisory.
       }
     })();
     return () => { cancelled = true; };

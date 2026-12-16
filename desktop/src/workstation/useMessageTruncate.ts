@@ -227,7 +227,6 @@ export function useMessageTruncate({
             return;
           }
         } catch {
-          // A synchronous WebSocket write failure leaves the composer draft available.
         }
         restoreEditDraft();
       }

@@ -798,10 +798,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     ));
   };
 
-  const handleReconnect = () => {
-    reconnect();
-  };
-
   // The header meter keeps the source reading while the shift covers it, then tunes in view.
   const meter = useTunedValue(dice ?? DIVERGENCE[worldline], { hold: !!shift, duration: eggNote ? 2800 : 1100 });
 
@@ -1130,7 +1126,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           needsApiKey={providerRuntime.needsApiKey}
           activeProviderLabel={providerRuntime.activeProvider?.display_name || providerRuntime.activeProviderId}
           onOpenConnections={openConnectionsAt}
-          onReconnect={handleReconnect}
+          onReconnect={reconnect}
         />
 
         <WorkstationNotices
@@ -1146,7 +1142,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           reconnectStopMessage={reconnectStopMessage}
           retryCount={retryCount}
           hasVisibleMessages={visibleMessages.length > 0}
-          onReconnect={handleReconnect}
+          onReconnect={reconnect}
           needsApiKey={providerRuntime.needsApiKey}
           onOpenConnections={openConnectionsAt}
           messageTooLong={messageTooLong}

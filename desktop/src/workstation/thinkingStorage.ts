@@ -28,7 +28,6 @@ export function writeStoredThinking(providerId: string, modelId: string, value: 
       localStorage.removeItem(key);
     }
   } catch {
-    // LocalStorage may be blocked; session state still tracks the applied value.
   }
 }
 
