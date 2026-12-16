@@ -251,6 +251,242 @@ async def process_queued_turn(
         await processor_loop(session, user_msg, send_queue, epoch)
 
 
+class TurnDelivery:
+    def __init__(self):
+        self.segment_pipeline = None
+        self.turn_audio = None
+        self.diagnostic_observer = None
+        self.segment_count = 0
+        self.history_translation = ""
+        self.completion_delivered = False
+        self.needs_translation_repair = False
+        self.streaming_splitter = None
+        self.streamed_segments = []
+        self.referenced_items = []
+        self.turn_sheets = []
+
+    async def start(self, session, send_queue, epoch, turn_id, conversation_id,
+                    user_msg, turn_provider, turn_identity_mode, start_turn_deadline):
+        from app.services.voice_cache import TurnAudioRecorder
+
+        self.turn_audio = TurnAudioRecorder(foreground=session.turn is None or not session.turn.hidden)
+
+        async def emit_segment_event(event: dict):
+            payload = dict(event)
+            if isinstance(payload.get("data"), bytes):
+                payload["data"] = base64.b64encode(payload["data"]).decode("utf-8")
+            if payload.get("type") == "turn.completed" and self.referenced_items:
+                await send_queue.put((epoch, {
+                    "type": "memory.referenced", "items": self.referenced_items,
+                    **{key: payload[key] for key in ("conversation_id", "turn_id", "generation")},
+                }))
+            if payload.get("type") == "turn.completed" and self.turn_sheets:
+                payload["sheets"] = self.turn_sheets
+            delivered = await send_queue.put((epoch, payload))
+            if payload["type"] == "turn.completed":
+                self.completion_delivered = delivered is not False
+            if delivered is not False:
+                self.turn_audio.on_event(event)
+            elif payload["type"] in _V2_TERMINAL_TYPES:
+                diagnostic_runtime.release_turn_observer(turn_id, session.revision)
+            if payload["type"] == "turn.started":
+                start_turn_deadline()
+
+        async def translate_segment(text: str, segment: Segment | None = None) -> str:
+            prior_ja = (
+                [item.text for item in self.streamed_segments[:segment.id]]
+                if segment is not None and segment.id > 0
+                else None
+            )
+            emotion_tag = (
+                segment.emotion
+                if segment is not None
+                else getattr(session, "last_assistant_emotion", None)
+            )
+            context = _build_translation_context(
+                emotion_tag=emotion_tag,
+                identity_mode=turn_identity_mode,
+                user_turn=user_msg,
+                prior_ja=prior_ja,
+            )
+            return await translate_with_provider(
+                turn_provider,
+                text,
+                session.api_key,
+                context=context or None,
+            )
+
+        async def synthesize_segment(text: str, emotion: str) -> bytes:
+            from app.domain.language_publication import is_neutral_data_fragment
+
+            if should_hard_reject_tts_source(text):
+                raise TTSServiceError(AudioErrorCode.DISPLAY_ONLY)
+            if session.turn is not None and session.turn.hidden:
+                raise TTSServiceError(AudioErrorCode.DISPLAY_ONLY)
+            if not session.enable_tts:
+                raise TTSServiceError(AudioErrorCode.USER_DISABLED)
+            prepared = prepare_tts_text(text)
+            if prepared.error is not None:
+                if prepared.error is AudioErrorCode.INVALID_LANGUAGE and (
+                    is_neutral_data_fragment(text) or is_unspoken_formula(text)
+                ):
+                    raise TTSServiceError(AudioErrorCode.DISPLAY_ONLY)
+                raise TTSServiceError(prepared.error)
+            try:
+                speech_kwargs = (
+                    {"quoted_source": user_msg}
+                    if tts_speech_surface(prepared.text, user_msg)
+                    != tts_speech_surface(prepared.text)
+                    else {}
+                )
+                return await tts_manager.synthesize_async(
+                    prepared.text,
+                    emotion,
+                    sovits_url=session.sovits_url,
+                    **speech_kwargs,
+                )
+            except TTSServiceError as exc:
+                if exc.retryable:
+                    raise TransientSegmentError(exc.code.value) from exc
+                raise
+
+        turn_identity = TurnIdentity(conversation_id, turn_id, session.revision)
+        self.diagnostic_observer = diagnostic_runtime.create_turn_observer(turn_identity)
+        self.segment_pipeline = SegmentPipeline(
+            turn_identity,
+            emit=emit_segment_event,
+            translate=translate_segment,
+            synthesize=synthesize_segment,
+            tts_concurrency=2,
+            tts_retries=1,
+            translation_retries=1,
+            translation_timeout=10.0,
+            tts_observer=self.diagnostic_observer,
+            turn_observer=self.diagnostic_observer,
+        )
+        session.active_segment_pipeline = self.segment_pipeline
+        await self.segment_pipeline.start()
+        if session.voice_stopped_turn_id == turn_id:
+            await self.segment_pipeline.stop_voice()
+        self.streaming_splitter = IncrementalJapaneseSegmenter()
+
+        self.pending_neutral_tts: list[str] = []
+
+    def _flush_neutral_prefix(self, speech_text: str) -> str:
+        if not self.pending_neutral_tts:
+            return speech_text
+        prefix = "".join(self.pending_neutral_tts)
+        self.pending_neutral_tts.clear()
+        return prefix + speech_text
+
+    async def submit_text_delta(self, delta: str, emotion: str):
+        self._submit(self.streaming_splitter.feed(delta, emotion=emotion), emotion)
+
+    def _submit(self, segments, emotion):
+        from app.domain.language_publication import is_neutral_data_fragment
+
+        for segment in segments:
+            delivered = segment
+            if is_ignorable_non_speech_segment(segment.text):
+                continue
+            if contains_leak(segment.text):
+                delivered = Segment(
+                    segment.id,
+                    _LEAK_FALLBACK,
+                    "neutral",
+                )
+                self.pending_neutral_tts.clear()
+            elif should_hard_reject_tts_source(segment.text):
+                while self.pending_neutral_tts:
+                    label = Segment(
+                        len(self.streamed_segments), self.pending_neutral_tts.pop(0), emotion
+                    )
+                    self.streamed_segments.append(label)
+                    self.segment_pipeline.submit(label)
+            else:
+                prepared = prepare_tts_text(segment.text)
+                if prepared.error is not None:
+                    if prepared.error in {
+                        AudioErrorCode.EMPTY_TEXT,
+                        AudioErrorCode.ACTION_ONLY,
+                    }:
+                        continue
+                    if (
+                        prepared.error is AudioErrorCode.INVALID_LANGUAGE
+                        and is_neutral_data_fragment(segment.text)
+                    ):
+                        self.pending_neutral_tts.append(segment.text)
+                        continue
+                    if (
+                        prepared.error is AudioErrorCode.INVALID_LANGUAGE
+                        and not _is_publishable_japanese(segment.text)
+                    ):
+                        continue
+                merged = self._flush_neutral_prefix(delivered.text)
+                if merged != delivered.text:
+                    delivered = Segment(
+                        delivered.id, merged, delivered.emotion
+                    )
+            delivered = Segment(
+                len(self.streamed_segments),
+                delivered.text,
+                delivered.emotion,
+            )
+            self.streamed_segments.append(delivered)
+            self.segment_pipeline.submit(delivered)
+
+    async def finish(self, session, send_queue, epoch, final_text, final_emotion,
+                     user_msg, turn_provider, turn_identity_mode):
+        if session.protocol_version >= 2 and self.segment_pipeline is not None:
+            self._submit(self.streaming_splitter.finish(), final_emotion)
+            while self.pending_neutral_tts:
+                label = self.pending_neutral_tts.pop(0)
+                tail = Segment(len(self.streamed_segments), label, final_emotion)
+                self.streamed_segments.append(tail)
+                self.segment_pipeline.submit(tail)
+            if not self.streamed_segments:
+                recovery = "ごめん。応答を正しく生成できなかった。もう一度試して。"
+                recovery_emotion = "disappointed"
+                recovery_segment = Segment(0, recovery, recovery_emotion)
+                self.streamed_segments.append(recovery_segment)
+                self.segment_pipeline.submit(recovery_segment)
+                print(
+                    f"[Recovery] empty v2 turn forced recovery segment "
+                    f"(len={len(recovery)})",
+                    flush=True,
+                )
+            self.segment_count = len(self.streamed_segments)
+            await self.segment_pipeline.finish(segment_count=self.segment_count, emit_completed=False)
+            self.full_ja_text = "".join(segment.text for segment in self.streamed_segments)
+            self.history_translation = self.segment_pipeline.translation_text
+            self.needs_translation_repair = self.segment_pipeline.has_translation_errors
+        elif session.client_type == "voice" and (session.turn is None or not session.turn.hidden):
+            self.full_ja_text = await _dispatch_streaming_voice_tts(session, final_text, final_emotion, send_queue, epoch)
+        else:
+            self.full_ja_text = await _dispatch_tts_sentences(session, final_text, final_emotion, send_queue, epoch)
+
+        self.history_content = f"[EMO:{final_emotion}] {self.full_ja_text}" if self.full_ja_text.strip() else self.full_ja_text
+
+        if self.full_ja_text.strip() and session.protocol_version < 2:
+            try:
+                self.history_translation = await translate_with_provider(
+                    turn_provider,
+                    self.full_ja_text,
+                    session.api_key,
+                    context=_build_translation_context(
+                        emotion_tag=final_emotion,
+                        identity_mode=turn_identity_mode,
+                        user_turn=user_msg,
+                    ) or None,
+                )
+            except Exception as exc:
+                print(
+                    f"[Translation] unavailable; chat continues ({type(exc).__name__})",
+                    flush=True,
+                )
+                self.history_translation = ""
+
+
 async def processor_loop(
     session: SessionState,
     user_msg: str,
@@ -259,30 +495,16 @@ async def processor_loop(
     *,
     attachment_ids: tuple[str, ...] = (),
 ):
-    """
-    Processor Coroutine (In-flight Task):
-    Executes deepseek chat streaming, sentence extraction, launches TTS tasks, and queues results.
-    """
     session.is_busy = True
     conversation_id = None
     expected_erasure = 0
     turn_worldline = session.worldline
-    segment_pipeline = None
-    turn_audio = None
-    diagnostic_observer = None
-    segment_count = 0
-    history_translation = ""
+    delivery = TurnDelivery()
     user_message_id = None
     user_row = None
     turn_failed = False
     assistant_message_id = None
     interrupted_history_settled = False
-    completion_delivered = False
-    needs_translation_repair = False
-    streaming_splitter = None
-    streamed_segments = []
-    referenced_items = []
-    turn_sheets = []
     turn_provider = None
     turn_loop = asyncio.get_running_loop()
     processor_task = asyncio.current_task()
@@ -330,13 +552,13 @@ async def processor_loop(
         await report_history_saved()
 
     async def report_history_saved() -> None:
-        if segment_pipeline is None:
+        if delivery.segment_pipeline is None:
             return
         frame = {
             "type": "turn.history_saved",
             "conversation_id": conversation_id,
             "turn_id": turn_id,
-            "generation": segment_pipeline.identity.generation,
+            "generation": delivery.segment_pipeline.identity.generation,
         }
         if session.turn is not None:
             session.turn.notify(frame)
@@ -411,187 +633,8 @@ async def processor_loop(
         expected_erasure = await history_erasure_cursor(turn_worldline, session.session_id, conversation_id)
         active_history = session.history
         if session.protocol_version >= 2:
-            from app.services.voice_cache import TurnAudioRecorder
-
-            turn_audio = TurnAudioRecorder(foreground=session.turn is None or not session.turn.hidden)
-
-            async def emit_segment_event(event: dict):
-                nonlocal completion_delivered
-                payload = dict(event)
-                if isinstance(payload.get("data"), bytes):
-                    payload["data"] = base64.b64encode(payload["data"]).decode("utf-8")
-                if payload.get("type") == "turn.completed" and referenced_items:
-                    await send_queue.put((epoch, {
-                        "type": "memory.referenced", "items": referenced_items,
-                        **{key: payload[key] for key in ("conversation_id", "turn_id", "generation")},
-                    }))
-                if payload.get("type") == "turn.completed" and turn_sheets:
-                    payload["sheets"] = turn_sheets
-                delivered = await send_queue.put((epoch, payload))
-                if payload["type"] == "turn.completed":
-                    completion_delivered = delivered is not False
-                if delivered is not False:
-                    turn_audio.on_event(event)
-                elif payload["type"] in _V2_TERMINAL_TYPES:
-                    diagnostic_runtime.release_turn_observer(turn_id, session.revision)
-                if payload["type"] == "turn.started":
-                    start_turn_deadline()
-
-            async def translate_segment(text: str, segment: Segment | None = None) -> str:
-                prior_ja = (
-                    [item.text for item in streamed_segments[:segment.id]]
-                    if segment is not None and segment.id > 0
-                    else None
-                )
-                emotion_tag = (
-                    segment.emotion
-                    if segment is not None
-                    else getattr(session, "last_assistant_emotion", None)
-                )
-                context = _build_translation_context(
-                    emotion_tag=emotion_tag,
-                    identity_mode=turn_identity_mode,
-                    user_turn=user_msg,
-                    prior_ja=prior_ja,
-                )
-                return await translate_with_provider(
-                    turn_provider,
-                    text,
-                    session.api_key,
-                    context=context or None,
-                )
-
-            async def synthesize_segment(text: str, emotion: str) -> bytes:
-                from app.domain.language_publication import is_neutral_data_fragment
-
-                if should_hard_reject_tts_source(text):
-                    raise TTSServiceError(AudioErrorCode.DISPLAY_ONLY)
-                if session.turn is not None and session.turn.hidden:
-                    raise TTSServiceError(AudioErrorCode.DISPLAY_ONLY)
-                if not session.enable_tts:
-                    raise TTSServiceError(AudioErrorCode.USER_DISABLED)
-                prepared = prepare_tts_text(text)
-                if prepared.error is not None:
-                    # Neutral labels and LaTeX-only lines: display-only (no sidecar,
-                    # no audio_error toast — pipeline silences DISPLAY_ONLY).
-                    if prepared.error is AudioErrorCode.INVALID_LANGUAGE and (
-                        is_neutral_data_fragment(text) or is_unspoken_formula(text)
-                    ):
-                        raise TTSServiceError(AudioErrorCode.DISPLAY_ONLY)
-                    raise TTSServiceError(prepared.error)
-                try:
-                    speech_kwargs = (
-                        {"quoted_source": user_msg}
-                        if tts_speech_surface(prepared.text, user_msg)
-                        != tts_speech_surface(prepared.text)
-                        else {}
-                    )
-                    return await tts_manager.synthesize_async(
-                        prepared.text,
-                        emotion,
-                        sovits_url=session.sovits_url,
-                        **speech_kwargs,
-                    )
-                except TTSServiceError as exc:
-                    if exc.retryable:
-                        raise TransientSegmentError(exc.code.value) from exc
-                    raise
-
-            turn_identity = TurnIdentity(conversation_id, turn_id, session.revision)
-            diagnostic_observer = diagnostic_runtime.create_turn_observer(turn_identity)
-            segment_pipeline = SegmentPipeline(
-                turn_identity,
-                emit=emit_segment_event,
-                translate=translate_segment,
-                synthesize=synthesize_segment,
-                tts_concurrency=2,
-                tts_retries=1,
-                translation_retries=1,
-                translation_timeout=10.0,
-                tts_observer=diagnostic_observer,
-                turn_observer=diagnostic_observer,
-            )
-            session.active_segment_pipeline = segment_pipeline
-            await segment_pipeline.start()
-            if session.voice_stopped_turn_id == turn_id:
-                await segment_pipeline.stop_voice()
-            streaming_splitter = IncrementalJapaneseSegmenter()
-
-            # Defer neutral data labels until the next Japanese speech unit so
-            # GPT-SoVITS never receives a bare non-Japanese fragment alone.
-            pending_neutral_tts: list[str] = []
-
-            def _flush_neutral_prefix(speech_text: str) -> str:
-                if not pending_neutral_tts:
-                    return speech_text
-                prefix = "".join(pending_neutral_tts)
-                pending_neutral_tts.clear()
-                return prefix + speech_text
-
-            async def submit_text_delta(delta: str, emotion: str):
-                """Accept UI-safe segments into the v2 pipeline.
-
-                Neutral data is deferred and merged into the next Japanese unit
-                when possible; standalone labels submit as DISPLAY_ONLY (ready
-                without audio_error toast). TTS rejects stay visible; leaks sanitize.
-                """
-                from app.domain.language_publication import is_neutral_data_fragment
-
-                for segment in streaming_splitter.feed(delta, emotion=emotion):
-                    delivered = segment
-                    if is_ignorable_non_speech_segment(segment.text):
-                        continue
-                    if contains_leak(segment.text):
-                        delivered = Segment(
-                            segment.id,
-                            _LEAK_FALLBACK,
-                            "neutral",
-                        )
-                        pending_neutral_tts.clear()
-                    elif should_hard_reject_tts_source(segment.text):
-                        # Publication already accepted these words. Keep this
-                        # unit visible and let synthesize_segment skip its audio.
-                        while pending_neutral_tts:
-                            label = Segment(
-                                len(streamed_segments), pending_neutral_tts.pop(0), emotion
-                            )
-                            streamed_segments.append(label)
-                            segment_pipeline.submit(label)
-                    else:
-                        prepared = prepare_tts_text(segment.text)
-                        if prepared.error is not None:
-                            if prepared.error in {
-                                AudioErrorCode.EMPTY_TEXT,
-                                AudioErrorCode.ACTION_ONLY,
-                            }:
-                                continue
-                            if (
-                                prepared.error is AudioErrorCode.INVALID_LANGUAGE
-                                and is_neutral_data_fragment(segment.text)
-                            ):
-                                # Defer label; merge into next speakable unit.
-                                pending_neutral_tts.append(segment.text)
-                                continue
-                            if (
-                                prepared.error is AudioErrorCode.INVALID_LANGUAGE
-                                and not _is_publishable_japanese(segment.text)
-                            ):
-                                continue
-                            # TOO_SHORT / TEXT_TOO_LONG: still try submit after merge.
-                        merged = _flush_neutral_prefix(delivered.text)
-                        if merged != delivered.text:
-                            delivered = Segment(
-                                delivered.id, merged, delivered.emotion
-                            )
-                    # Pipeline commits in segment.id order starting at 0. Deferred
-                    # neutral labels skip ids, so renumber on submit.
-                    delivered = Segment(
-                        len(streamed_segments),
-                        delivered.text,
-                        delivered.emotion,
-                    )
-                    streamed_segments.append(delivered)
-                    segment_pipeline.submit(delivered)
+            await delivery.start(session, send_queue, epoch, turn_id, conversation_id,
+                                 user_msg, turn_provider, turn_identity_mode, start_turn_deadline)
 
         if session.protocol_version < 2:
             start_turn_deadline()
@@ -601,7 +644,7 @@ async def processor_loop(
             "state": "thinking",
             "tts": "idle"
         }))
-        
+
         now = datetime.now()
         session.turn_now_local = now.astimezone() if now.tzinfo is None else now
         session.turn_previous_user_at = await _previous_user_interaction(session)
@@ -787,7 +830,7 @@ async def processor_loop(
                 )
                 return text, emotion, calls if tools_to_use is not None else {}, found
 
-            publish = submit_text_delta if session.protocol_version >= 2 else None
+            publish = delivery.submit_text_delta if session.protocol_version >= 2 else None
             route_search = can_search and not direct_lookup
             route_links = tuple(outbound.links) if native and not direct_lookup and outbound.can_read_links() else ()
             if native and (route_search or can_recall or route_links) and not idle:
@@ -889,9 +932,7 @@ async def processor_loop(
                     mode_state=TurnModeState(),
                     before_send=_refresh_candidate_history if recall_result is not None else None,
                 )
-            
-        # Persist detected emotion for next turn fallback, with decay to neutral
-        # if the model forgets the EMO tag for multiple consecutive turns.
+
         allowed = get_session_allowed_emotions(session)
         if emo_tag_found:
             session.consecutive_no_emo_tags = 0
@@ -904,116 +945,12 @@ async def processor_loop(
             elif final_emotion in allowed:
                 session.last_assistant_emotion = final_emotion
 
-        if session.protocol_version >= 2 and segment_pipeline is not None:
-            from app.domain.language_publication import is_neutral_data_fragment
-
-            for segment in streaming_splitter.finish():
-                delivered = segment
-                if is_ignorable_non_speech_segment(segment.text):
-                    continue
-                if contains_leak(segment.text):
-                    delivered = Segment(
-                        segment.id,
-                        _LEAK_FALLBACK,
-                        "neutral",
-                    )
-                    pending_neutral_tts.clear()
-                elif should_hard_reject_tts_source(segment.text):
-                    while pending_neutral_tts:
-                        label = Segment(
-                            len(streamed_segments), pending_neutral_tts.pop(0), final_emotion
-                        )
-                        streamed_segments.append(label)
-                        segment_pipeline.submit(label)
-                else:
-                    prepared = prepare_tts_text(segment.text)
-                    if prepared.error is not None:
-                        if prepared.error in {
-                            AudioErrorCode.EMPTY_TEXT,
-                            AudioErrorCode.ACTION_ONLY,
-                        }:
-                            continue
-                        if (
-                            prepared.error is AudioErrorCode.INVALID_LANGUAGE
-                            and is_neutral_data_fragment(segment.text)
-                        ):
-                            pending_neutral_tts.append(segment.text)
-                            continue
-                        if (
-                            prepared.error is AudioErrorCode.INVALID_LANGUAGE
-                            and not _is_publishable_japanese(segment.text)
-                        ):
-                            continue
-                    merged = _flush_neutral_prefix(delivered.text)
-                    if merged != delivered.text:
-                        delivered = Segment(
-                            delivered.id, merged, delivered.emotion
-                        )
-                delivered = Segment(
-                    len(streamed_segments),
-                    delivered.text,
-                    delivered.emotion,
-                )
-                streamed_segments.append(delivered)
-                segment_pipeline.submit(delivered)
-            # Trailing labels with no following Japanese: UI-only, silent audio.
-            while pending_neutral_tts:
-                label = pending_neutral_tts.pop(0)
-                tail = Segment(len(streamed_segments), label, final_emotion)
-                streamed_segments.append(tail)
-                segment_pipeline.submit(tail)
-            # Never leave the user with only an empty assistant shell (e.g. Chinese
-            # body rejected without a published fallback, or empty model stream).
-            # Never seed recovery from unvalidated final_text (may contain garbage).
-            if not streamed_segments:
-                recovery = "ごめん。応答を正しく生成できなかった。もう一度試して。"
-                recovery_emotion = "disappointed"
-                recovery_segment = Segment(0, recovery, recovery_emotion)
-                streamed_segments.append(recovery_segment)
-                segment_pipeline.submit(recovery_segment)
-                print(
-                    f"[Recovery] empty v2 turn forced recovery segment "
-                    f"(len={len(recovery)})",
-                    flush=True,
-                )
-            segment_count = len(streamed_segments)
-            await segment_pipeline.finish(segment_count=segment_count, emit_completed=False)
-            full_ja_text = "".join(segment.text for segment in streamed_segments)
-            history_translation = segment_pipeline.translation_text
-            needs_translation_repair = segment_pipeline.has_translation_errors
-        elif session.client_type == "voice" and (session.turn is None or not session.turn.hidden):
-            full_ja_text = await _dispatch_streaming_voice_tts(session, final_text, final_emotion, send_queue, epoch)
-        else:
-            full_ja_text = await _dispatch_tts_sentences(session, final_text, final_emotion, send_queue, epoch)
-        
-        history_content = f"[EMO:{final_emotion}] {full_ja_text}" if full_ja_text.strip() else full_ja_text
-
-        if full_ja_text.strip() and session.protocol_version < 2:
-            try:
-                history_translation = await translate_with_provider(
-                    turn_provider,
-                    full_ja_text,
-                    session.api_key,
-                    context=_build_translation_context(
-                        emotion_tag=final_emotion,
-                        identity_mode=turn_identity_mode,
-                        user_turn=user_msg,
-                    ) or None,
-                )
-            except Exception as exc:
-                # Broad on purpose: translation is optional for v1 turns; any
-                # provider error degrades to an empty subtitle.
-                print(
-                    f"[Translation] unavailable; chat continues ({type(exc).__name__})",
-                    flush=True,
-                )
-                history_translation = ""
-        
-        # Final text and its required attachments have now been published.
+        await delivery.finish(session, send_queue, epoch, final_text, final_emotion,
+                              user_msg, turn_provider, turn_identity_mode)
         if deadline_handle is not None:
             deadline_handle.cancel()
         if session.conversation_id == conversation_id:
-            if full_ja_text.strip():
+            if delivery.full_ja_text.strip():
                 async with conversation_admission(turn_worldline, session.session_id, conversation_id):
                     if (
                         session.worldline == turn_worldline and session.conversation_id == conversation_id
@@ -1022,26 +959,26 @@ async def processor_loop(
                         ) == expected_erasure
                     ):
                         assistant_message_id = await models.save_message(
-                            session.session_id, "assistant", history_content, worldline=turn_worldline,
+                            session.session_id, "assistant", delivery.history_content, worldline=turn_worldline,
                             turn_id=turn_id, revision=session.revision, conversation_id=conversation_id,
-                            translation=history_translation or None,
+                            translation=delivery.history_translation or None,
                         )
                         if assistant_message_id is not None and outbound.lookups:
-                            turn_sheets = await sheets.store(
+                            delivery.turn_sheets = await sheets.store(
                                 turn_worldline, session.session_id, conversation_id,
                                 int(assistant_message_id), outbound.sources(),
                             )
                 if assistant_message_id is None:
                     interrupted_history_settled = True
-                    if segment_pipeline is not None:
-                        await segment_pipeline.cancel(reason="superseded_generation")
+                    if delivery.segment_pipeline is not None:
+                        await delivery.segment_pipeline.cancel(reason="superseded_generation")
                     await send_queue.put((epoch, {"type": "status", "dsk": "idle", "state": "done", "tts": "idle"}))
                     return
-                if (turn_audio is not None and segment_pipeline is not None
+                if (delivery.turn_audio is not None and delivery.segment_pipeline is not None
                         and (session.turn is None or not session.turn.hidden)):
-                    staged_segments = turn_audio.complete_segments(
+                    staged_segments = delivery.turn_audio.complete_segments(
                         voice_stopped=bool(
-                            getattr(segment_pipeline, "_voice_stopped", False)
+                            getattr(delivery.segment_pipeline, "_voice_stopped", False)
                             or session.voice_stopped_turn_id == turn_id
                         ),
                         tts_enabled=bool(session.enable_tts),
@@ -1064,11 +1001,10 @@ async def processor_loop(
                 session.append_message(
                     {
                         "role": "assistant",
-                        "content": history_content,
+                        "content": delivery.history_content,
                         "id": int(assistant_message_id),
                     }
                 )
-                # MEMORY-V11: durable enqueue; the worker starts at app lifespan.
                 from app.services.memory_v11.jobs import enqueue_memory_job
 
                 async def _enqueue_memory_v11() -> None:
@@ -1086,9 +1022,6 @@ async def processor_loop(
                                 model_id=str(model_id),
                             )
                         except Exception as exc:
-                            # Broad on purpose: memory enqueue is best-effort
-                            # background work and must never affect chat.
-                            # Type only: the error text can carry chat content.
                             logger.warning(
                                 "[MemoryV11] enqueue failed (%s); chat continues",
                                 type(exc).__name__,
@@ -1114,7 +1047,7 @@ async def processor_loop(
                 if isinstance(user_message_id, int) and user_message_id > 0:
                     _schedule_background_task(session, _enqueue_memory_v11())
             else:
-                session.append_message({"role": "assistant", "content": history_content, "id": None})
+                session.append_message({"role": "assistant", "content": delivery.history_content, "id": None})
 
             from app.services.conversations import conversation_service
 
@@ -1123,18 +1056,18 @@ async def processor_loop(
                 session.session_id,
                 session.worldline,
                 user_text=user_msg,
-                assistant_text=history_content,
+                assistant_text=delivery.history_content,
                 api_key=session.api_key,
                 provider_snapshot=turn_provider,
                 expected_erasure=expected_erasure,
             )
-        
-        if history_translation and session.protocol_version < 2:
+
+        if delivery.history_translation and session.protocol_version < 2:
             await send_queue.put((epoch, {
                 "type": "translation",
-                "content": history_translation
+                "content": delivery.history_translation
             }))
-            
+
         slot_entry = session.slot_entry
         if slot_entry is not None and assistant_message_id is not None:
             slot_entry.replied = True
@@ -1145,25 +1078,25 @@ async def processor_loop(
             "tts": "idle"
         }))
 
-        if segment_pipeline is not None:
-            if (assistant_message_id is not None and full_ja_text.strip()
+        if delivery.segment_pipeline is not None:
+            if (assistant_message_id is not None and delivery.full_ja_text.strip()
                     and session.current_epoch == epoch
                     and session.conversation_id == conversation_id):
                 from app.services.memory_v11.events import referenced_items_for_turn
-                referenced_items = await referenced_items_for_turn(
+                delivery.referenced_items = await referenced_items_for_turn(
                     (session.session_id, turn_worldline, turn_record.snapshot.identity_mode),
                     session.turn_compiled_prompt or compiled_prompt,
                     turn_record.sent_recall_fact_ids,
                 )
-            await segment_pipeline.complete(segment_count=segment_count)
+            await delivery.segment_pipeline.complete(segment_count=delivery.segment_count)
             interrupted_history_settled = True
-            if assistant_message_id is not None and not completion_delivered:
+            if assistant_message_id is not None and not delivery.completion_delivered:
                 await report_history_saved()
 
         if (
-            needs_translation_repair
+            delivery.needs_translation_repair
             and assistant_message_id is not None
-            and full_ja_text.strip()
+            and delivery.full_ja_text.strip()
         ):
             async def translate_whole_turn(text: str) -> str:
                 return await translate_with_provider(
@@ -1181,7 +1114,7 @@ async def processor_loop(
                 session,
                 repair_turn_translation(
                     session,
-                    text=full_ja_text,
+                    text=delivery.full_ja_text,
                     message_id=assistant_message_id,
                     conversation_id=conversation_id,
                     worldline=turn_worldline,
@@ -1192,11 +1125,11 @@ async def processor_loop(
                     deadline=turn_deadline,
                 ),
             )
-        
+
         session.turn_provider = turn_provider
         if session.turn is not None:
             session.turn.provider = turn_provider
-            
+
     except (asyncio.CancelledError, ProviderStallError) as exc:
         upstream_timeout = deadline_expired or isinstance(exc, ProviderStallError)
         if deadline_handle is not None:
@@ -1206,8 +1139,8 @@ async def processor_loop(
         if not interrupted_history_settled and user_row is not None and conversation_id:
             interrupted_history_settled = True
             await _await_despite_cancels(_schedule_background_task(session, settle_interrupted_history()))
-        if segment_pipeline is not None:
-            await segment_pipeline.cancel(reason=None)
+        if delivery.segment_pipeline is not None:
+            await delivery.segment_pipeline.cancel(reason=None)
         tts_manager.cancel_pending(session.tts_key)
         if not upstream_timeout:
             raise
@@ -1219,10 +1152,10 @@ async def processor_loop(
         }))
     except (OcrError, CapabilityNotAllowedError) as e:
         turn_failed = True
-        if segment_pipeline is not None:
-            await segment_pipeline.cancel(reason=None)
-        if segment_pipeline is not None and diagnostic_observer is not None:
-            diagnostic_observer.turn_error(segment_pipeline.identity, "generation_failed")
+        if delivery.segment_pipeline is not None:
+            await delivery.segment_pipeline.cancel(reason=None)
+        if delivery.segment_pipeline is not None and delivery.diagnostic_observer is not None:
+            delivery.diagnostic_observer.turn_error(delivery.segment_pipeline.identity, "generation_failed")
         print(f"[Attachment Gate Error] Session {session.session_id}: {e.code}")
         await send_queue.put((epoch, {
             "type": "error",
@@ -1232,8 +1165,8 @@ async def processor_loop(
         }))
     except models.AttachmentBindError:
         turn_failed = True
-        if segment_pipeline is not None:
-            await segment_pipeline.cancel(reason=None)
+        if delivery.segment_pipeline is not None:
+            await delivery.segment_pipeline.cancel(reason=None)
         await send_queue.put((epoch, {
             "type": "error",
             "code": "send_invalid",
@@ -1242,10 +1175,10 @@ async def processor_loop(
         }))
     except SearchEvidenceError as e:
         turn_failed = True
-        if segment_pipeline is not None:
-            await segment_pipeline.cancel(reason=None)
-        if segment_pipeline is not None and diagnostic_observer is not None:
-            diagnostic_observer.turn_error(segment_pipeline.identity, "generation_failed")
+        if delivery.segment_pipeline is not None:
+            await delivery.segment_pipeline.cancel(reason=None)
+        if delivery.segment_pipeline is not None and delivery.diagnostic_observer is not None:
+            delivery.diagnostic_observer.turn_error(delivery.segment_pipeline.identity, "generation_failed")
         print(f"[Search Evidence Error] Session {session.session_id}: {e.code}")
         await send_queue.put((epoch, {
             "type": "error",
@@ -1254,13 +1187,11 @@ async def processor_loop(
             "message": str(e),
         }))
     except Exception as e:
-        # Broad on purpose: turn boundary. Any failure becomes the recoverable
-        # turn_failed frame instead of killing the processor task.
         turn_failed = True
-        if segment_pipeline is not None:
-            await segment_pipeline.cancel(reason=None)
-        if segment_pipeline is not None and diagnostic_observer is not None:
-            diagnostic_observer.turn_error(segment_pipeline.identity, "generation_failed")
+        if delivery.segment_pipeline is not None:
+            await delivery.segment_pipeline.cancel(reason=None)
+        if delivery.segment_pipeline is not None and delivery.diagnostic_observer is not None:
+            delivery.diagnostic_observer.turn_error(delivery.segment_pipeline.identity, "generation_failed")
         print(f"[Processor Error] Session {session.session_id}: ({type(e).__name__})")
         await send_queue.put((epoch, {
             "type": "error",
@@ -1279,7 +1210,7 @@ async def processor_loop(
                 await settle_interrupted_history()
             if turn_failed and user_message_id is None and session.turn is not None:
                 session.turn.reason = "failed"
-            if session.active_segment_pipeline is segment_pipeline:
+            if session.active_segment_pipeline is delivery.segment_pipeline:
                 session.active_segment_pipeline = None
         finally:
             session.is_busy = False
