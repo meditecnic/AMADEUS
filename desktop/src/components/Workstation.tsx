@@ -9,9 +9,6 @@ import {
   type HistoryMessageRow,
   type Message,
   type PendingConversationTarget,
-  type SessionRuntime,
-  type SetRuntimeRequest,
-  type SetRuntimeResult,
 } from '../hooks/useAmadeusWS';
 import {
   loadStoredIdentityMode,
@@ -20,7 +17,6 @@ import {
   persistIdentityMode,
   persistSelfName,
   SettingsModal,
-  type CredentialStatus,
   type IdentityMode,
   type WebSearchProviderId,
 } from './SettingsModal';
@@ -36,7 +32,6 @@ import { type MenuSection } from '../workstation/SystemMenu';
 import { WorkstationSystemMenu } from '../workstation/WorkstationSystemMenu';
 import { EmptyNote, ErrorLine, KurisuLine, QueuedTurnNotice, UserLine } from '../workstation/WorkstationTranscript';
 import { useWorldlineLedger } from '../workstation/worldlineLedger';
-import { adoptShelves, shelved, useModelShelf } from '../workstation/modelShelf';
 import { WorldlineShift } from '../workstation/WorldlineShift';
 import { scheduleShiftPrewarm } from '../workstation/shiftStage';
 import { rememberWorkstationFonts } from '../workstation/fontWarmup';
@@ -44,11 +39,10 @@ import { ShiftTransaction } from '../workstation/shiftTransaction';
 import { sessionDialogFallback } from '../workstation/focusHandoff';
 import { SideColumn, SideGrip, SIDE_WIDTH_KEY, loadSideWidth } from '../workstation/SideGrip';
 import { PresenceModal } from '../design-system/PresenceModal';
-import { chatCheckMessage, requestChatCheck, type ChatCheckState } from '../workstation/ConnectionCheck';
 import { RelocationRestartBanner, type DataRelocationState } from '../workstation/DataPanel';
 import { RestoreNotice, useRestoreFailure } from '../workstation/RestoreNotice';
 import { NoticeSlot } from '../workstation/NoticeSlot';
-import { createErrorText, runtimeErrorText } from '../workstation/errorCopy';
+import { createErrorText } from '../workstation/errorCopy';
 import { WorkstationToasts } from '../workstation/WorkstationToasts';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
 import { StageColumn, type StagePreview } from '../workstation/StageColumn';
@@ -89,6 +83,8 @@ import type { ModelAbilities, SentAttachment, TurnExtras } from '../workstation/
 import { focusConnectionRow, focusConnectionsTarget } from '../workstation/connections/connectionFocus';
 import { SearchSettingsContext, useSearchSettings } from '../workstation/useSearchSettings';
 import { useWorkstationPlayback } from '../workstation/useWorkstationPlayback';
+import { readStoredThinking } from '../workstation/thinkingStorage';
+import { usePendingConfigReconnect, useProviderRuntime, type RuntimeWSBridge } from '../workstation/useProviderRuntime';
 import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
 import { useFreshSheets } from '../workstation/sheets/useFreshSheets';
@@ -100,15 +96,7 @@ import { DeleteConversationDialog, ShiftDialog, UnplugDialog } from '../workstat
 import { MemorySpace, type MemoryLink, type MemorySpaceControl } from '../memory-space/MemorySpace';
 import { type MemoryOpenRequest } from '../memory-space/ChatMarks';
 import '../memory-space/MemorySpace.css';
-import {
-  ProviderControls,
-  resolveThinkingValue,
-  thinkingOptionLabel,
-  type ModelAlert,
-  type ModelCatalogEntry,
-  type ModelDiscoveryStatus,
-  type ProviderMetadata,
-} from './ProviderControls';
+import { ProviderControls } from './ProviderControls';
 
 /**
  * Post-login entrance, driven by the login terminal's timeline:
@@ -158,47 +146,8 @@ function activityOperationLabel(activeTool: string | null | undefined): string |
   return act ? ACT_WORDS[act].zh : null;
 }
 
-function readStoredThinking(providerId: string, modelId: string, lastEnabled = false): string | null {
-  if (!providerId || !modelId) return null;
-  try {
-    const key = `amadeus_pc_reasoning_effort_${providerId}_${modelId}`;
-    return localStorage.getItem(lastEnabled ? `${key}_last_enabled` : key);
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredThinking(providerId: string, modelId: string, value: string | null): void {
-  if (!providerId || !modelId) return;
-  try {
-    const key = `amadeus_pc_reasoning_effort_${providerId}_${modelId}`;
-    if (value) {
-      localStorage.setItem('amadeus_pc_reasoning_effort', value);
-      const lastEnabled = value === 'disabled' || value === 'none' ? localStorage.getItem(key) : value;
-      localStorage.setItem(key, value);
-      if (lastEnabled && lastEnabled !== 'disabled' && lastEnabled !== 'none') {
-        localStorage.setItem(`${key}_last_enabled`, lastEnabled);
-      }
-    } else {
-      localStorage.removeItem('amadeus_pc_reasoning_effort');
-      localStorage.removeItem(key);
-    }
-  } catch {
-    // LocalStorage may be blocked; session state still tracks the applied value.
-  }
-}
-
-function buildProviderFallbackModels(provider: ProviderMetadata | undefined): ModelCatalogEntry[] {
-  if (provider?.catalog?.length) return [...provider.catalog];
-  if (provider?.default_model_capability) return [provider.default_model_capability];
-  return [];
-}
-
 // Memory sessions opened in this run of the app. Kept outside the workstation, which is mounted afresh after a re-login.
 const memorySeenThisRun = new Set<string>();
-
-/** `session.runtime_error` codes that concern only the request that failed: a newer thinking level still goes out. */
-const THINKING_RETRY_CODES = new Set(['runtime_update_failed', 'invalid_request']);
 
 export const Workstation: React.FC<WorkstationProps> = ({
   worldline,
@@ -273,21 +222,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   inputTextRef.current = inputText;
   const messageTooLong = isUserMessageTooLong(inputText);
   const [apiKey, setApiKey] = useState('');
-  const [credentialChecked, setCredentialChecked] = useState(false);
-  const [credentialStatus, setCredentialStatus] = useState<CredentialStatus>('checking');
-  const [providers, setProviders] = useState<ProviderMetadata[]>([]);
-  const providersRef = useRef(providers);
-  providersRef.current = providers;
-  const [providerListFailed, setProviderListFailed] = useState(false);
-  const [providerListLoaded, setProviderListLoaded] = useState(false);
-  const [availableModelsState, setAvailableModelsState] = useState<{
-    providerId: string;
-    models: ModelCatalogEntry[];
-  }>({ providerId: '', models: [] });
-  const modelShelf = useModelShelf();
-  const [modelsLoading, setModelsLoading] = useState(false);
-  const [modelsDiscoveryStatus, setModelsDiscoveryStatus] = useState<ModelDiscoveryStatus>('idle');
-  const providerModelsRequestEpochRef = useRef(0);
   const assetPackRevision = useSyncExternalStore(
     (cb) => assetPackMod.subscribeAssetPack?.(cb) ?? (() => {}),
     () => assetPackMod.getAssetPackRevision?.() ?? 0,
@@ -404,27 +338,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   );
   /** Slice B: app-level self-mode call name (validated in SettingsModal; empty = unset). */
   const [selfName, setSelfName] = useState<string>(() => loadStoredSelfName());
-  const [model, setModel] = useState<string>(() =>
-    localStorage.getItem('amadeus_pc_model') || 'deepseek-flash');
-  const modelRef = useRef(model);
-  modelRef.current = model;
-  const [draftProviderId, setDraftProviderId] = useState<string>(() => {
-    try { return localStorage.getItem('amadeus_pc_provider') || 'deepseek'; } catch { return 'deepseek'; }
-  });
-  const draftProviderIdRef = useRef(draftProviderId);
-  draftProviderIdRef.current = draftProviderId;
-  const [confirmedRuntime, setConfirmedRuntime] = useState<(SessionRuntime & { scope: string }) | null>(null);
-  const confirmedRuntimeRef = useRef(confirmedRuntime);
-  const runtimeRequestSeqRef = useRef(0);
-  // A thinking level picked and not yet confirmed (changeThinking): shown at once, sent once the one before is answered.
-  type ThinkingWant = { value: string; providerId: string; model: string };
-  const thinkingWantRef = useRef<ThinkingWant | null>(null);
-  const thinkingBusyRef = useRef(false);
-  const [thinkingWant, setThinkingWant] = useState<ThinkingWant | null>(null);
-  // Model and connection switches still waiting for the server: a thinking level is only sent once they are answered.
-  const switchesOutRef = useRef(0);
-  const switchesSettledRef = useRef<Promise<unknown>>(Promise.resolve());
-  const setRuntimeRef = useRef<((patch: SetRuntimeRequest) => Promise<SetRuntimeResult>) | undefined>(undefined);
   const pinOpsRef = useRef<Map<string, { chain: Promise<void>; committed: boolean; seq: number }>>(new Map());
   const [conversationCreateError, setConversationCreateError] = useState<string | null>(null);
   /** Why opening a history conversation failed: "HTTP <status>" or "network". */
@@ -472,7 +385,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [shiftConfirm, setShiftConfirm] = useState<'steins_gate' | 'beta' | null>(null);
   // The plug at the end of the header is reached for out of curiosity too: it asks before it lets go.
   const [unplugAsk, setUnplugAsk] = useState(false);
-  const [nextTurnNotice, setNextTurnNotice] = useState<string | null>(null);
   const [visionDegradedNotice, setVisionDegradedNotice] = useState(false);
   const wsRootRef = useRef<HTMLDivElement>(null);
   // Tips and menus portal into the root so they carry the worldline palette (state, so portals re-render once it exists).
@@ -571,36 +483,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     openMenu('connections');
     focusConnectionRow(providerId, focus);
   }, [openMenu]);
-  // Chat verification results are local and keyed by provider + model + config version.
-  const [chatChecks, setChatChecks] = useState<Record<string, ChatCheckState>>({});
-  const [configVersions, setConfigVersions] = useState<Record<string, number>>({});
-  const configVersionsRef = useRef(configVersions);
-  configVersionsRef.current = configVersions;
-  const checkKey = (providerId: string, modelId: string, version = configVersionsRef.current[providerId] ?? 0) =>
-    `${providerId}::${modelId}::${version}`;
-  const runChatCheck = useCallback(async (providerId: string, modelId: string, version?: number): Promise<ChatCheckState | null> => {
-    if (!providerId || !modelId) return null;
-    const key = checkKey(providerId, modelId, version);
-    setChatChecks((current) => ({ ...current, [key]: { status: 'checking' } }));
-    const result = await requestChatCheck(providerId, modelId);
-    setChatChecks((current) => ({ ...current, [key]: result }));
-    // Only a result for the configuration that is still current may admit anything.
-    return key === checkKey(providerId, modelId) ? result : null;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  /* Chat-selector admission is stored by the backend (`selector_admission`): a new connection is pending until
-   * its first chat-check passes or the user enables it by hand. */
-  const pendingProviders = providers.filter((row) => row.selector_admission === 'pending').map((row) => row.id);
-  const [modelApplyError, setModelApplyError] = useState<string | null>(null);
-  const [pendingConfigReconnect, setPendingConfigReconnect] = useState<{ providerId: string; seq: number } | null>(null);
-  /** Address, key or model changes invalidate earlier results for that provider. */
-  const bumpConfigVersion = useCallback((providerId: string) => {
-    const next = (configVersionsRef.current[providerId] ?? 0) + 1;
-    configVersionsRef.current = { ...configVersionsRef.current, [providerId]: next };
-    setConfigVersions(configVersionsRef.current);
-    return next;
-  }, []);
   const [isHistoryCollapsed, setIsHistoryCollapsed] = useState(() => {
     // Narrow windows open with the rail so the floating list never covers the conversation on arrival.
     if (typeof window !== 'undefined' && window.innerWidth < 1240) return true;
@@ -709,236 +591,45 @@ export const Workstation: React.FC<WorkstationProps> = ({
     conversationRefreshTimersRef.current.add(id);
   }, [loadConversations]);
 
-  const providersRequestEpochRef = useRef(0);
-  const loadProviders = useCallback(async (refreshCatalog = false) => {
-    const requestEpoch = ++providersRequestEpochRef.current;
-    try {
-      const response = await apiFetch('/api/providers');
-      if (!response.ok) throw new Error(`provider query failed: ${response.status}`);
-      const rows = await response.json() as ProviderMetadata[];
-      if (providersRequestEpochRef.current !== requestEpoch) return rows;
-      adoptShelves(rows);
-      setProviders(rows);
-      if (refreshCatalog) {
-        setAvailableModelsState(current => {
-          const catalog = rows.find(row => row.id === current.providerId)?.catalog;
-          if (!catalog) return current;
-          const updated = new Map(catalog.map(row => [row.id, row]));
-          return { ...current, models: current.models.map(row => updated.get(row.id) ?? row) };
-        });
-      }
-      setProviderListLoaded(true);
-      setProviderListFailed(false);
-      return rows;
-    } catch (error) {
-      if (providersRequestEpochRef.current === requestEpoch) setProviderListFailed(true);
-      throw error;
-    }
-  }, []);
-
-  /** false when the connection changed since `version` was read (409) or the write failed. */
-  const writeAdmission = useCallback(async (
-    providerId: string,
-    admission: 'pending' | 'admitted' | 'manual',
-    version: string | null | undefined,
-  ): Promise<boolean> => {
-    if (!version) return false;
-    try {
-      const response = await apiFetch(`/api/providers/custom-profiles/${encodeURIComponent(providerId)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ selector_admission: admission, expected_configuration_version: version }),
-      });
-      return response.ok;
-    } catch {
-      return false;
-    } finally {
-      await loadProviders().catch(() => undefined);
-    }
-  }, [loadProviders]);
-
-  // One-time move of the pre-backend admission lists; the keys are dropped only after every write succeeded.
-  const admissionMigratedRef = useRef(false);
-  useEffect(() => {
-    if (admissionMigratedRef.current || providers.length === 0) return;
-    admissionMigratedRef.current = true;
-    const read = (key: string): string[] => {
-      try { const raw = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(raw) ? raw.filter((x) => typeof x === 'string') : []; } catch { return []; }
-    };
-    const legacy = [
-      ...read('amadeus_pc_pending_providers').map((id) => [id, 'pending'] as const),
-      ...read('amadeus_pc_manual_providers').map((id) => [id, 'manual'] as const),
-    ];
-    if (legacy.length === 0) return;
-    void (async () => {
-      let ok = true;
-      for (const [id, admission] of legacy) {
-        const row = providers.find((p) => p.id === id);
-        if (!row || row.enabled === false || row.selector_admission !== 'admitted') continue;
-        if (!(await writeAdmission(id, admission, row.configuration_version))) ok = false;
-      }
-      if (!ok) return;
-      try {
-        localStorage.removeItem('amadeus_pc_pending_providers');
-        localStorage.removeItem('amadeus_pc_manual_providers');
-      } catch {}
-    })();
-  }, [providers, writeAdmission]);
-
-  useEffect(() => {
-    if (
-      providers.length === 0
-      || providers.some((provider) => provider.id === draftProviderId)
-    ) return;
-    const fallback = (
-      providers.find((provider) => provider.id === 'deepseek')
-      || providers[0]
-    );
-    if (!fallback) return;
-    setDraftProviderId(fallback.id);
-    setModel(fallback.default_model);
-    try {
-      localStorage.setItem('amadeus_pc_provider', fallback.id);
-      localStorage.setItem('amadeus_pc_model', fallback.default_model);
-    } catch {}
-  }, [draftProviderId, providers]);
-
-  // No stored model (cleared storage / older bug wrote '') → use the draft connection's default, not the global
-  // 'deepseek-flash' placeholder, which a custom connection's server rejects.
-  const modelWasStoredRef = useRef(Boolean(localStorage.getItem('amadeus_pc_model')));
-  // Older builds stored only the model when opening a conversation, leaving pairs like (Mock, glm-5.2) that the
-  // server rejects. Checked once against the first provider list; live discovery may legitimately add models
-  // outside the static catalog, so only a model owned by another provider's catalog counts as foreign.
-  const storedPairCheckedRef = useRef(false);
-  useEffect(() => {
-    const provider = providers.find((row) => row.id === draftProviderId);
-    let foreignModel = false;
-    let retiredKimiCode = false;
-    if (provider && !storedPairCheckedRef.current) {
-      storedPairCheckedRef.current = true;
-      foreignModel = !provider.catalog?.some((entry) => entry.id === model)
-        && providers.some((row) => row.id !== provider.id && row.catalog?.some((entry) => entry.id === model));
-      const base = (provider.base_url ?? '').replace(/\/+$/, '').toLowerCase();
-      retiredKimiCode = (base === 'https://api.kimi.com/coding/v1' || base === 'https://api.kimi.ai/coding/v1')
-        && (model === 'k3' || model === 'k3-256k')
-        && provider.default_model !== 'k3'
-        && provider.default_model !== 'k3-256k';
-    }
-    if (modelWasStoredRef.current && model.trim() && !foreignModel && !retiredKimiCode) return;
-    if (!provider?.default_model) return;
-    modelWasStoredRef.current = true;
-    if (provider.default_model === model) return;
-    setModel(provider.default_model);
-    try { localStorage.setItem('amadeus_pc_model', provider.default_model); } catch {}
-    window.setTimeout(() => reconnect(), 0);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, draftProviderId, providers]);
-
   const activeConversation = conversations.find((row) => row.id === activeConversationId);
   const activeConversationRef = useRef(activeConversation);
   activeConversationRef.current = activeConversation;
   const conversationNos = useMemo(() => conversationNumbers(conversations), [conversations]);
   const activeConversationNo = activeConversation ? conversationNos.get(activeConversation.id) : undefined;
   const numberOf = (id: string) => { const n = conversationNos.get(id); return n ? conversationNo(n) : undefined; };
-  const runtimeScope = `${worldline}:${activeConversationId ?? 'draft'}`;
-  const liveRuntime = confirmedRuntime?.scope === runtimeScope ? confirmedRuntime : null;
-  const activeProviderId = liveRuntime?.providerId || activeConversation?.provider_id || draftProviderId;
-  const activeProviderIdRef = useRef(activeProviderId);
-  activeProviderIdRef.current = activeProviderId;
-  const activeProvider = providers.find((provider) => provider.id === activeProviderId);
-  const activeModelId = liveRuntime?.model || activeConversation?.model_id || model;
-  const activeModelIdRef = useRef(activeModelId);
-  activeModelIdRef.current = activeModelId;
-  /** Q21: HUD label follows the active conversation's immutable mode; drafts inherit the
-   *  settings default (the mode a materialized draft receives). Unknown/missing → okabe. */
+
+  const wsBridgeRef = useRef<RuntimeWSBridge>({ reconnect: () => undefined });
+  const handleConversationRuntimeCommitted = useCallback((conversationId: string, providerId: string, nextModel: string) => {
+    conversationRequestRef.current += 1;
+    setConversations((current) => current.map((row) => (
+      row.id === conversationId ? { ...row, provider_id: providerId, model_id: nextModel } : row
+    )));
+  }, []);
+  const providerRuntime = useProviderRuntime({
+    locked,
+    relocating,
+    worldline,
+    activeConversationId,
+    activeConversation,
+    conversationBusy,
+    workstationMountedRef,
+    latestWorldlineRef,
+    activeConversationIdRef,
+    conversationEpochRef,
+    pendingConversationRef,
+    shiftRef,
+    wsBridgeRef,
+    openConnectionsAt,
+    openConnectionRow,
+    onConversationRuntimeCommitted: handleConversationRuntimeCommitted,
+  });
+
   const activeIdentityMode = normalizeIdentityMode(
     activeConversation ? activeConversation.identity_mode : defaultIdentityMode,
   );
-  /** S4-DS speaker contract: OKABE or configured self name only — never USER ID / user. */
   const userHudLabel = activeIdentityMode === 'self'
     ? (selfName.trim() ? selfName.trim() : '——')
     : 'OKABE';
-  const credentialConfigured = Boolean(
-    activeProvider && (!activeProvider.credential_required || activeProvider.configured)
-  );
-  const availableModels = useMemo(() => {
-    const base = activeProvider?.model_discovery && availableModelsState.providerId === activeProviderId
-      ? availableModelsState.models
-      : buildProviderFallbackModels(activeProvider);
-    if (!activeModelId || base.some((row) => row.id === activeModelId)) return base;
-    const fromDiscovery = Boolean(activeProvider?.model_discovery)
-      && availableModelsState.providerId === activeProviderId
-      && modelsDiscoveryStatus !== 'idle'
-      && modelsDiscoveryStatus !== 'credential_missing'
-      && modelsDiscoveryStatus !== 'failed';
-    const userCustom = activeProviderId === 'custom' || activeProviderId.startsWith('custom:');
-    const providerEnabled = activeProvider?.enabled !== false;
-    const allowUnverified = !fromDiscovery && userCustom && providerEnabled;
-    return [
-      ...base,
-      {
-        id: activeModelId,
-        ...(fromDiscovery ? { request_id: activeModelId } : {}),
-        display_name: activeModelId,
-        lifecycle: allowUnverified ? ('unverified' as const) : ('unavailable' as const),
-        // Disabled custom connections must never appear selectable.
-        callable: allowUnverified,
-        source: 'dynamic' as const,
-        thinking_control: null,
-      },
-    ];
-  }, [
-    availableModelsState,
-    activeProviderId,
-    activeProvider,
-    activeModelId,
-    modelsDiscoveryStatus,
-  ]);
-  const activeModelCapability = availableModels.find(
-    (row) => row.id === activeModelId,
-  ) || (
-    activeProvider?.default_model_capability?.id === activeModelId
-      ? activeProvider.default_model_capability
-      : null
-  );
-  const storedReasoningEffort = readStoredThinking(activeProviderId, activeModelId);
-  const reasoningEffort = liveRuntime
-    ? liveRuntime.reasoningEffort
-    : resolveThinkingValue(activeModelCapability?.thinking_control, storedReasoningEffort, storedReasoningEffort);
-
-  const getAuthRuntime = useCallback(() => {
-    const providerId = activeProviderIdRef.current;
-    const modelId = activeModelIdRef.current;
-    const scope = `${latestWorldlineRef.current}:${activeConversationIdRef.current ?? 'draft'}`;
-    const runtime = confirmedRuntimeRef.current;
-    const reasoningEffort = runtime?.scope === scope && runtime.model === modelId && runtime.providerId === providerId
-      ? runtime.reasoningEffort : readStoredThinking(providerId, modelId);
-    return { providerId, model: modelId, reasoningEffort };
-  }, []);
-
-  const commitRuntime = (runtime: SessionRuntime, scopeWorldline: typeof worldline, conversationId: string | null) => {
-    const { providerId, model, reasoningEffort } = runtime;
-    modelWasStoredRef.current = true;
-    storedPairCheckedRef.current = true;
-    const confirmed = { providerId, model, reasoningEffort, scope: `${scopeWorldline}:${conversationId ?? 'draft'}` };
-    confirmedRuntimeRef.current = confirmed;
-    setConfirmedRuntime(confirmed);
-    draftProviderIdRef.current = providerId;
-    modelRef.current = model;
-    activeProviderIdRef.current = providerId;
-    activeModelIdRef.current = model;
-    setDraftProviderId(providerId);
-    setModel(model);
-    try {
-      localStorage.setItem('amadeus_pc_model', model);
-      localStorage.setItem('amadeus_pc_provider', providerId);
-    } catch {}
-    if (conversationId) {
-      conversationRequestRef.current += 1;
-      setConversations(current => current.map(row => row.id === conversationId
-        ? { ...row, provider_id: providerId, model_id: model } : row));
-    }
-  };
 
   const acceptConversationEntry = ({ conversationId, worldline: confirmedWorldline, requestEpoch }: {
     conversationId?: string | null; worldline?: 'steins_gate' | 'beta'; requestEpoch?: number;
@@ -948,8 +639,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     if (target.requestEpoch !== requestEpoch || conversationEpochRef.current !== requestEpoch
       || target.conversationId !== conversationId || target.worldline !== latestWorldlineRef.current
       || (confirmedWorldline !== undefined && target.worldline !== confirmedWorldline)) return false;
-    runtimeRequestSeqRef.current += 1;
-    setNextTurnNotice(null);
+    providerRuntime.invalidatePendingRuntime();
     activeConversationIdRef.current = target.conversationId;
     setActiveConversationId(target.conversationId);
     setConversations(current => {
@@ -1006,10 +696,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
     selfName,
     enableTts: playback.enableTts,
     sovitsUrl: playback.sovitsUrl,
-    providerId: activeProviderId,
-    model: activeModelId,
-    reasoningEffort,
-    getAuthRuntime,
+    providerId: providerRuntime.activeProviderId,
+    model: providerRuntime.activeModelId,
+    reasoningEffort: providerRuntime.reasoningEffort,
+    getAuthRuntime: providerRuntime.getAuthRuntime,
     onAudioChunk: playback.enqueueAudioChunk,
     onAudioDegraded: playback.handleAudioDegraded,
     onTurnStarted: (conversationId) => {
@@ -1017,9 +707,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
       if (conversationId) {
         if (!activeConversationIdRef.current) {
           materializeDraftFromRef.current = `${latestWorldlineRef.current}:draft`;
-          const runtime = confirmedRuntimeRef.current;
+          const runtime = providerRuntime.confirmedRuntimeRef.current;
           if (runtime?.scope === materializeDraftFromRef.current) {
-            commitRuntime(runtime, latestWorldlineRef.current, conversationId);
+            providerRuntime.commitRuntime(runtime, latestWorldlineRef.current, conversationId);
           }
         }
         activeConversationIdRef.current = conversationId;
@@ -1047,7 +737,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         const id = conversationId === undefined ? activeConversationIdRef.current : conversationId;
         activeConversationIdRef.current = id;
         setActiveConversationId(id);
-        commitRuntime(runtime, wl, id);
+        providerRuntime.commitRuntime(runtime, wl, id);
       }
       return true;
     },
@@ -1063,11 +753,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
       activeConversationIdRef.current = conversationId;
       setActiveConversationId(conversationId);
       setConversationBusy(false);
-      setNextTurnNotice(null);
+      providerRuntime.setNextTurnNotice(null);
       const row = conversationsRef.current.find((row) => row.id === conversationId);
-      const providerId = target?.providerId || row?.provider_id || draftProviderIdRef.current;
-      const model = target?.model || row?.model_id || modelRef.current;
-      commitRuntime(runtime ?? {
+      const providerId = target?.providerId || row?.provider_id || providerRuntime.draftProviderIdRef.current;
+      const model = target?.model || row?.model_id || providerRuntime.modelRef.current;
+      providerRuntime.commitRuntime(runtime ?? {
         providerId, model,
         reasoningEffort: switchedEffort === undefined ? readStoredThinking(providerId, model) : switchedEffort,
       }, switchedWorldline ?? latestWorldlineRef.current, conversationId);
@@ -1105,65 +795,34 @@ export const Workstation: React.FC<WorkstationProps> = ({
       model: switchedModel,
       reasoningEffort: switchedEffort,
     }) => {
-      runtimeRequestSeqRef.current += 1;
-      const targetProvider = switchedProviderId || draftProviderIdRef.current;
-      const targetModel = switchedModel || modelRef.current;
-      commitRuntime({
+      const targetProvider = switchedProviderId || providerRuntime.draftProviderIdRef.current;
+      const targetModel = switchedModel || providerRuntime.modelRef.current;
+      const run = shiftRef.current;
+      if (!run) providerRuntime.invalidatePendingRuntime();
+      providerRuntime.commitRuntime({
         providerId: targetProvider, model: targetModel,
         reasoningEffort: switchedEffort === undefined ? readStoredThinking(targetProvider, targetModel) : switchedEffort,
       }, switchedWorldline, null);
-      const run = shiftRef.current;
       if (!run) {
-        setNextTurnNotice(null);
         committedWorldlineRef.current = switchedWorldline;
         pendingWorldlineRollbackRef.current = null;
         setConversationBusy(false);
         activeConversationIdRef.current = null;
-        activeProviderIdRef.current = targetProvider;
-        activeModelIdRef.current = targetModel;
+        providerRuntime.activeProviderIdRef.current = targetProvider;
+        providerRuntime.activeModelIdRef.current = targetModel;
         setActiveConversationId(null);
         setConversations((current) => current.map((row) => ({
           ...row,
           is_selected: false,
         })));
       }
-      const storedTargetEffort = readStoredThinking(targetProvider, targetModel);
-      if (storedTargetEffort !== null && switchedEffort !== undefined) {
-        const targetProviderRow = providersRef.current.find((row) => row.id === targetProvider);
-        const targetCap = targetProviderRow?.catalog?.find((row) => row.id === targetModel)
-          ?? (targetProviderRow?.default_model_capability?.id === targetModel
-            ? targetProviderRow.default_model_capability
-            : null);
-        const desiredEffort = targetCap
-          ? resolveThinkingValue(targetCap.thinking_control, storedTargetEffort, storedTargetEffort)
-          : storedTargetEffort;
-        if (desiredEffort !== switchedEffort) {
-          void setRuntimeRef.current?.({
-            worldline: switchedWorldline,
-            conversationId: null,
-            reasoningEffort: desiredEffort,
-          }).then((res) => {
-            if (
-              !res?.ok
-              || !workstationMountedRef.current
-              || pendingConversationRef.current !== null
-              || res.providerId !== targetProvider
-              || res.model !== targetModel
-            ) return;
-            const activeShift = shiftRef.current;
-            const sameTargetDraft = activeShift
-              ? activeShift.to === switchedWorldline
-              : (
-                  activeConversationIdRef.current === null
-                  && latestWorldlineRef.current === switchedWorldline
-                  && committedWorldlineRef.current === switchedWorldline
-                );
-            if (!sameTargetDraft) return;
-            commitRuntime(res, switchedWorldline, null);
-            writeStoredThinking(res.providerId, res.model, res.reasoningEffort);
-          });
-        }
-      }
+      providerRuntime.reconcileWorldlineThinking({
+        switchedWorldline,
+        targetProvider,
+        targetModel,
+        switchedEffort,
+        committedWorldlineRef,
+      });
       if (run && requestId) run.accept(requestId, switchedWorldline, 'success');
     },
     onWorldlineSwitchError: ({ worldline: targetWorldline, requestId, code }) => {
@@ -1209,7 +868,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   // isThinking drops at the first sentence; the turn itself (and its lock) lasts until it ends.
   // Test doubles that only report isThinking still lock through it.
   hydrateMessageIdsRef.current = hydrateMessageIds;
-  setRuntimeRef.current = setRuntime;
+  wsBridgeRef.current = { reconnect, setRuntime, clearConversationEntryErrors };
   const turnActive = Boolean(isTurnActive || isThinking);
   turnBusyRef.current = { turnActive, isSynthesizing };
 
@@ -1246,162 +905,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
   }, [onWorldlineChange, switchWorldline, worldline]);
 
-  useEffect(() => {
-    if (locked) return undefined;
-    let cancelled = false;
-    const synchronizeCredential = async () => {
-      setCredentialStatus('checking');
-      let legacyKey = '';
-      try {
-        legacyKey = localStorage.getItem('amadeus_pc_api_key') || '';
-      } catch {}
-      try {
-        if (legacyKey.trim()) {
-          const response = await apiFetch('/api/providers/deepseek/credentials', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ api_key: legacyKey.trim() }),
-          });
-          if (!response.ok) throw new Error(`credential migration failed: ${response.status}`);
-          try { localStorage.removeItem('amadeus_pc_api_key'); } catch {}
-          if (!cancelled) {
-            await loadProviders();
-            reconnect();
-          }
-        } else {
-          await loadProviders();
-        }
-      } catch (error) {
-        if (!cancelled) setCredentialStatus('error');
-        console.warn('Credential synchronization failed:', error);
-      } finally {
-        if (!cancelled) setCredentialChecked(true);
-      }
-    };
-    void synchronizeCredential();
-    return () => { cancelled = true; };
-  }, [locked, loadProviders, reconnect]);
-
-  useEffect(() => {
-    if (!credentialChecked || !activeProvider || credentialStatus === 'saving') return;
-    setCredentialStatus(
-      activeProvider.credential_required && !activeProvider.configured
-        ? 'not_configured'
-        : 'configured',
-    );
-  }, [activeProvider, credentialChecked, credentialStatus]);
-
-  const loadProviderModels = useCallback(async (
-    providerId: string,
-    refresh = false,
-  ) => {
-    const requestEpoch = ++providerModelsRequestEpochRef.current;
-    const provider = providersRef.current.find((row) => row.id === providerId);
-    const fallback = buildProviderFallbackModels(provider);
-    if (
-      !provider?.model_discovery ||
-      (provider.credential_required && !provider.configured)
-    ) {
-      if (providerModelsRequestEpochRef.current === requestEpoch) {
-        setAvailableModelsState({ providerId, models: fallback });
-        setModelsLoading(false);
-        setModelsDiscoveryStatus(
-          provider?.credential_required && !provider.configured
-            ? 'credential_missing'
-            : 'idle',
-        );
-      }
-      return;
-    }
-    setModelsLoading(true);
-    try {
-      const response = await apiFetch(
-        `/api/providers/${encodeURIComponent(providerId)}/models?refresh=${refresh ? 'true' : 'false'}`
-      );
-      if (providerModelsRequestEpochRef.current !== requestEpoch) return;
-      if (response.status === 409) {
-        setAvailableModelsState({ providerId, models: fallback });
-        setModelsDiscoveryStatus('credential_missing');
-        return;
-      }
-      if (!response.ok) throw new Error(`model query failed: ${response.status}`);
-      const payload = await response.json() as {
-        catalog?: ModelCatalogEntry[];
-        discovery_status?: ModelDiscoveryStatus;
-        id_only?: boolean;
-      };
-      if (providerModelsRequestEpochRef.current !== requestEpoch) return;
-      const catalog = payload.catalog?.length ? [...payload.catalog] : fallback;
-      setAvailableModelsState({ providerId, models: catalog });
-      setModelsDiscoveryStatus(
-        payload.discovery_status === 'failed_using_cache'
-          ? 'failed_using_cache'
-          : (payload.id_only ? 'id_only' : (payload.discovery_status || 'live')),
-      );
-    } catch (error) {
-      if (providerModelsRequestEpochRef.current === requestEpoch) {
-        setAvailableModelsState((current) => (
-          current.providerId === providerId && current.models.length
-            ? current
-            : { providerId, models: fallback }
-        ));
-        setModelsDiscoveryStatus('failed');
-        console.warn('Provider model discovery failed:', error);
-      }
-    } finally {
-      if (providerModelsRequestEpochRef.current === requestEpoch) {
-        setModelsLoading(false);
-      }
-    }
-  }, []);
-
-  // Scalar signature avoids refetches on same-provider model switches or unrelated providers array refreshes (C2a #1/#2).
-  const providerDiscoverySignature = activeProvider
-    ? [
-        activeProvider.id,
-        activeProvider.model_discovery ? '1' : '0',
-        activeProvider.credential_required ? '1' : '0',
-        activeProvider.configured ? '1' : '0',
-        activeProvider.enabled === false ? '0' : '1',
-        activeProvider.configuration_version ?? '',
-      ].join('|')
-    : `${activeProviderId}|missing`;
-
-  useEffect(() => {
-    if (!locked && !relocating) void loadProviderModels(activeProviderId);
-  }, [locked, relocating, activeProviderId, providerDiscoverySignature, loadProviderModels]);
-
-  // A missing API key is an onboarding state, not chat history. The socket can
-  // emit more than one authentication-related notice while it reconnects;
-  // keeping those notices out of the transcript prevents a blank workspace
-  // from looking like a failed conversation.
-  const needsApiKey = credentialChecked && Boolean(activeProvider) && !credentialConfigured;
-  // The composer row says nothing while things work: only a missing key or a failed last test gets a word by the model.
-  const activeCheck = chatChecks[checkKey(activeProviderId, activeModelId)];
-  const activeProviderName = activeProvider?.display_name || activeProviderId;
-  const modelAlert: ModelAlert | null = needsApiKey
-    ? {
-      label: '填写密钥',
-      description: `「${activeProviderName}」还没有密钥，点这里去「系统 → 02 连接」填写。`,
-      onClick: () => openConnectionRow(activeProviderId, 'key'),
-    }
-    : activeCheck?.status === 'failed'
-      ? {
-        label: '连接异常',
-        description: `刚才的连接测试没通过：${chatCheckMessage(activeCheck.code)}点这里去「系统 → 02 连接」查看。`,
-        onClick: () => openConnectionRow(activeProviderId, 'row'),
-      }
-      : null;
   const presentationMessages = shift && !shift.committed ? shiftSourceMessages.current : messages;
-  const visibleMessages = needsApiKey
+  const visibleMessages = providerRuntime.needsApiKey
     ? presentationMessages.filter((message) => !message.systemError || message.conversationEntryError || !/(API\s*Key|未认证|缺失\s*API)/i.test(message.content))
-    // After switching away or configuring the key, prior missing-key / unauthenticated system notices no longer describe the active session.
     : presentationMessages.filter((message) => {
       if (!message.systemError || message.conversationEntryError) return true;
       const missing = /缺失\s*(\S+)\s*API\s*Key/i.exec(message.content);
-      if (missing) return missing[1] === activeProviderId && (!credentialConfigured || sessionState === 'rejected');
+      if (missing) return missing[1] === providerRuntime.activeProviderId && (!providerRuntime.credentialConfigured || sessionState === 'rejected');
       if (/未认证.*请打开设置.*API\s*Key/i.test(message.content)) {
-        return !credentialConfigured || sessionState === 'rejected';
+        return !providerRuntime.credentialConfigured || sessionState === 'rejected';
       }
       return true;
     });
@@ -1417,7 +929,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const capabilitiesOf = useCallback((modelId: string): ModelAbilities => {
     const stage2Ability = stage2.enabled ? stage2.abilitiesOf(modelId) : null;
     if (stage2Ability) return stage2Ability;
-    const manifest = altCapabilityCache[`${activeProviderId}\u0000${modelId}`];
+    const manifest = altCapabilityCache[`${providerRuntime.activeProviderId}\u0000${modelId}`];
     if (manifest?.capabilities?.vision) {
       const vision = capabilityHint('vision', manifest.capabilities.vision).usable;
       const webHint = capabilityHint('web_search', manifest.capabilities.web_search);
@@ -1427,7 +939,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       return { vision, web };
     }
     return { vision: false, web: 'unsupported' };
-  }, [activeProviderId, altCapabilityCache, stage2]);
+  }, [providerRuntime.activeProviderId, altCapabilityCache, stage2]);
 
   const uploadTrayItem = useCallback(async (item: TrayItem, convId: string, wl: string) => {
     if (item.kind === 'paste') {
@@ -1486,8 +998,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     const now = sentNowRef.current;
     return now && msg.id === lastUserLineId && msg.content === now.content ? now.extras : undefined;
   };
-  const capabilities = useCapabilities(locked ? null : activeProviderId, activeModelId);
-  const activeStage2 = stage2.enabled ? stage2.abilitiesOf(activeModelId) : null;
+  const capabilities = useCapabilities(locked ? null : providerRuntime.activeProviderId, providerRuntime.activeModelId);
+  const activeStage2 = stage2.enabled ? stage2.abilitiesOf(providerRuntime.activeModelId) : null;
   const abilities: ModelAbilities = activeStage2 ?? {
     vision: capabilities.usable('vision'),
     web: capabilities.usable('web_search')
@@ -1512,20 +1024,20 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const trayOcrUnconfirmed = !stage2.enabled && trayHasOcr && ocrUsable && ocrVia && !ocrCrossVendorConfirmed;
   useEffect(() => {
     setOcrCrossVendorConfirmed(false);
-  }, [activeProviderId, activeModelId, activeConversationId, worldline, trayOcrIds]);
+  }, [providerRuntime.activeProviderId, providerRuntime.activeModelId, activeConversationId, worldline, trayOcrIds]);
   useEffect(() => {
-    if (locked || !activeProviderId || !trayBlind || stage2.enabled) return undefined;
-    const missing = availableModels
-      .filter((row) => row.callable && row.id !== activeModelId)
+    if (locked || !providerRuntime.activeProviderId || !trayBlind || stage2.enabled) return undefined;
+    const missing = providerRuntime.availableModels
+      .filter((row) => row.callable && row.id !== providerRuntime.activeModelId)
       .slice(0, 8)
       .map((row) => row.id)
-      .filter((modelId) => !altCapabilityRequestedRef.current.has(`${activeProviderId}\u0000${modelId}`));
+      .filter((modelId) => !altCapabilityRequestedRef.current.has(`${providerRuntime.activeProviderId}\u0000${modelId}`));
     if (!missing.length) return undefined;
     const controller = new AbortController();
     for (const modelId of missing) {
-      const key = `${activeProviderId}\u0000${modelId}`;
+      const key = `${providerRuntime.activeProviderId}\u0000${modelId}`;
       altCapabilityRequestedRef.current.add(key);
-      void fetchCapabilities(activeProviderId, modelId, controller.signal).then((manifest) => {
+      void fetchCapabilities(providerRuntime.activeProviderId, modelId, controller.signal).then((manifest) => {
         if (controller.signal.aborted) {
           altCapabilityRequestedRef.current.delete(key);
           return;
@@ -1534,7 +1046,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       });
     }
     return () => controller.abort();
-  }, [locked, activeProviderId, activeModelId, availableModels, trayBlind, stage2.enabled]);
+  }, [locked, providerRuntime.activeProviderId, providerRuntime.activeModelId, providerRuntime.availableModels, trayBlind, stage2.enabled]);
   const trayHeld = trayBlind || trayOcrBlocked || trayOcrUnconfirmed || tray.reading || uploadingDraftAttachments;
   const { clear: clearTray } = tray;
   const skipNextTrayClearRef = useRef(false);
@@ -1560,13 +1072,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
         : null;
   const retryCount = retry ? `${retry.attempt}/${retry.max}` : '';
   const sessionUsable = status === 'READY' && sessionState !== 'unknown' && sessionState !== 'rejected';
-  const showSetupStatus = needsApiKey && !reconnectStopped && !reconnecting && !linkLost
+  const showSetupStatus = providerRuntime.needsApiKey && !reconnectStopped && !reconnecting && !linkLost
     && !sessionConnecting;
   const emptyStateKind = showSetupStatus ? 'setup' : sessionConnecting || reconnecting ? 'connecting' : status.toLowerCase();
   const emptyStateMessage = reconnectStopMessage
     ? `> ${reconnectStopMessage}`
     : showSetupStatus
-    ? `> 还没有配置 ${activeProvider?.display_name || activeProviderId} 的密钥，填写后即可连接。`
+    ? `> 还没有配置 ${providerRuntime.activeProvider?.display_name || providerRuntime.activeProviderId} 的密钥，填写后即可连接。`
     : sessionState === 'rejected'
       ? '> 会话未被接受，请检查连接与模型。'
       : reconnecting
@@ -1652,34 +1164,19 @@ export const Workstation: React.FC<WorkstationProps> = ({
     setConversationReconnectEpoch(null);
   }, [conversationReconnectEpoch, pendingConversation, reconnect, status, worldline]);
 
-  // Any running, streaming or queued work on this connection (including background conversations) must finish
-  // before a config-triggered reconnect drops the socket and cancels the connection's turn queue.
   const hasConnectionTurns = turnActive
     || isSynthesizing
     || messages.some((message) => message.streaming)
     || Object.values(conversationTurns ?? {}).some((turn) => turn.running || turn.queued.length > 0);
-  useEffect(() => {
-    if (!pendingConfigReconnect) return;
-    const { providerId } = pendingConfigReconnect;
-    if (relocating || providerId !== activeProviderId) {
-      setPendingConfigReconnect(null);
-      return;
-    }
-    if (hasConnectionTurns || conversationBusy || Boolean(pendingConversation) || Boolean(shift)) return;
-    setPendingConfigReconnect(null);
-    void loadProviderModels(providerId, true);
-    reconnect();
-  }, [
-    pendingConfigReconnect,
-    activeProviderId,
+  usePendingConfigReconnect({
+    runtime: providerRuntime,
     hasConnectionTurns,
     conversationBusy,
-    pendingConversation,
-    shift,
+    hasPendingConversation: Boolean(pendingConversation),
+    hasShift: Boolean(shift),
     relocating,
-    loadProviderModels,
     reconnect,
-  ]);
+  });
 
   const handleJumpToLatest = useCallback(() => {
     scrollTranscriptToLatest({ smooth: true });
@@ -1701,10 +1198,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
   // Play error SFX on WebSocket error
   useEffect(() => {
     // Missing credentials are an expected setup state, not a runtime failure.
-    if (status === 'ERROR' && credentialConfigured) {
+    if (status === 'ERROR' && providerRuntime.credentialConfigured) {
       playback.playSfx('error');
     }
-  }, [status, credentialConfigured, playback.playSfx]);
+  }, [status, providerRuntime.credentialConfigured, playback.playSfx]);
 
   const replyRunningRef = useRef(false);
   const queuedTurnsLengthRef = useRef(0);
@@ -1851,7 +1348,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     if (requestEpoch !== conversationEpochRef.current || worldline !== latestWorldlineRef.current) return Promise.resolve(false);
     const target: ConversationEntry = {
       conversation, conversationId: conversation.id, worldline, requestEpoch, history,
-      providerId: conversation.provider_id || draftProviderId, model: conversation.model_id || model,
+      providerId: conversation.provider_id || providerRuntime.draftProviderId, model: conversation.model_id || providerRuntime.model,
       switchDispatched: false,
     };
     const entered = new Promise<boolean>(resolve => { pendingEntryRef.current = { epoch: requestEpoch, resolve }; });
@@ -1974,8 +1471,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
         body: JSON.stringify({
           session_id: sessionId,
           worldline,
-          provider_id: active?.provider_id || draftProviderId,
-          model_id: active?.model_id || model,
+          provider_id: active?.provider_id || providerRuntime.draftProviderId,
+          model_id: active?.model_id || providerRuntime.model,
           // Never infer from nickname/session — only settings default or explicit UI.
           identity_mode: mode,
         }),
@@ -2023,216 +1520,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     if (latestWorldlineRef.current === worldline) conversationRequestRef.current += 1;
     return updated;
   };
-
-  /** Applies a runtime change; answers with the server's result, or null when nothing was sent or it no longer applies.
-   *  `queued`: a thinking level picked while an earlier one was still out (changeThinking), sent even if it equals the
-   *  level this render last saw confirmed, since a newer confirmation may not have rendered yet. */
-  /** After a thinking change failed: whether a newer level for the same model is still waiting and the failure was
-   *  about that one request (not the connection, the model or the conversation), so the newer level goes out next
-   *  instead of the failure being said (Sol on #178). */
-  const thinkingGoesOn = (code: string, sent: string | null | undefined) => {
-    const want = thinkingWantRef.current;
-    return THINKING_RETRY_CODES.has(code) && want !== null && want.value !== sent
-      && want.providerId === activeProviderIdRef.current && want.model === activeModelIdRef.current;
-  };
-
-  const applyRuntimeChange = async (
-    kind: 'provider' | 'model' | 'thinking',
-    target: { providerId?: string; model?: string; reasoningEffort?: string | null },
-    queued = false,
-  ): Promise<SetRuntimeResult | null> => {
-    if (relocating || conversationBusy || !setRuntime) return null;
-    const originConversationId = activeConversationIdRef.current;
-    const originConversationEpoch = conversationEpochRef.current;
-    const originWorldline = worldline;
-    const originProviderId = activeProviderId;
-    const originModelId = activeModelId;
-    if (kind === 'provider' && (!target.providerId || target.providerId === originProviderId)) return null;
-    if (kind === 'model' && (!target.model || target.model === originModelId)) return null;
-    if (kind === 'thinking' && (target.reasoningEffort === undefined || (!queued && target.reasoningEffort === reasoningEffort))) return null;
-
-    const providerName = (id: string) => providersRef.current.find((row) => row.id === id)?.display_name || id;
-    const modelName = (providerId: string, modelId: string) => {
-      if (providerId === activeProviderIdRef.current) {
-        const hit = availableModels.find((row) => row.id === modelId);
-        if (hit) return hit.display_name;
-      }
-      const provider = providersRef.current.find((row) => row.id === providerId);
-      return provider?.catalog?.find((row) => row.id === modelId)?.display_name
-        || (provider?.default_model_capability?.id === modelId ? provider.default_model_capability.display_name : modelId);
-    };
-    const fallbackErrorText = () => (
-      kind === 'provider'
-        ? `没能切换到 ${providerName(target.providerId!)}，这段对话仍在使用 ${providerName(activeProviderIdRef.current)}。`
-        : kind === 'model'
-          ? `没能切换到 ${modelName(activeProviderIdRef.current, target.model!)}，这段对话仍在使用 ${modelName(activeProviderIdRef.current, activeModelIdRef.current)}。`
-          : '没能切换思考档，已保留原配置。'
-    );
-    const sameScope = () => (
-      (originConversationId === null || activeConversationIdRef.current === originConversationId)
-      && conversationEpochRef.current === originConversationEpoch
-      && latestWorldlineRef.current === originWorldline
-      && pendingConversationRef.current === null
-      && shiftRef.current === null
-    );
-    const applyNextTurnNotice = (res: Extract<SetRuntimeResult, { ok: true }>) => {
-      if (res.effective === 'next_turn') {
-        if (kind === 'model') {
-          setNextTurnNotice(`下一轮生效：${modelName(res.providerId, res.model)}（本轮仍用原配置）`);
-        } else if (kind === 'thinking') {
-          const thinkingOption = activeModelCapability?.thinking_control?.options.find(
-            (opt) => opt.value === res.reasoningEffort,
-          );
-          const thinkingLabel = thinkingOption ? thinkingOptionLabel(thinkingOption) : res.reasoningEffort ?? '默认';
-          setNextTurnNotice(`下一轮生效：思考 ${thinkingLabel}（本轮仍用原配置）`);
-        } else {
-          setNextTurnNotice(`下一轮生效：${providerName(res.providerId)} · ${modelName(res.providerId, res.model)}（本轮仍用原配置）`);
-        }
-      } else {
-        setNextTurnNotice(null);
-      }
-    };
-    const surfaceRuntimeError = (code: string, message?: string) => {
-      // Codes are said in words (errorCopy.ts); the backend's own message only stands in for a code without them.
-      const currentProvider = providerName(activeProviderIdRef.current);
-      const targetProvider = kind === 'provider' ? providerName(target.providerId!) : currentProvider;
-      const text = runtimeErrorText(code, {
-        kind,
-        target: kind === 'model' ? modelName(activeProviderIdRef.current, target.model!) : targetProvider,
-        targetProvider,
-        currentProvider,
-        currentModel: modelName(activeProviderIdRef.current, activeModelIdRef.current),
-      }, message);
-      if (code === 'runtime_scope_mismatch') return;
-      setModelApplyError(text || fallbackErrorText());
-      if (code === 'missing_credential') openConnectionsAt('key');
-    };
-    const reqSeq = ++runtimeRequestSeqRef.current;
-    setModelApplyError(null);
-    const nextProvider = providersRef.current.find((row) => row.id === target.providerId);
-    const expectedModel = target.model ?? nextProvider?.default_model ?? originModelId;
-    const result = await setRuntime({
-      worldline: originWorldline,
-      conversationId: originConversationId,
-      providerId: target.providerId ?? originProviderId,
-      ...(kind !== 'provider' || target.model ? { model: target.model ?? originModelId } : {}),
-      reasoningEffort: target.reasoningEffort !== undefined
-        ? target.reasoningEffort : readStoredThinking(target.providerId ?? originProviderId, expectedModel),
-    });
-    if (!workstationMountedRef.current || !sameScope()) return null;
-
-    if (result.ok) {
-      commitRuntime(result, originWorldline, activeConversationIdRef.current);
-      if (kind === 'thinking' || target.reasoningEffort !== undefined || readStoredThinking(result.providerId, result.model) !== null) {
-        writeStoredThinking(result.providerId, result.model, result.reasoningEffort);
-      }
-    }
-    if (runtimeRequestSeqRef.current !== reqSeq) return result;
-    if (result.ok) {
-      clearConversationEntryErrors?.();
-      setModelApplyError(null);
-      applyNextTurnNotice(result);
-    } else if (!(kind === 'thinking' && thinkingGoesOn(result.code, target.reasoningEffort))) {
-      surfaceRuntimeError(result.code, result.message);
-    }
-    return result;
-  };
-  const applyRuntimeChangeRef = useRef(applyRuntimeChange);
-  applyRuntimeChangeRef.current = applyRuntimeChange;
-
-  /** A model or connection switch: a thinking level picked for the model in use and not sent yet is void (Sol on
-   *  #178), and levels picked while the switch is out wait for its answer (changeThinking). */
-  const startSwitch = <T,>(run: Promise<T>): Promise<T> => {
-    thinkingWantRef.current = null;
-    setThinkingWant(null);
-    switchesOutRef.current += 1;
-    const settled = run.then(() => undefined, () => undefined).finally(() => { switchesOutRef.current -= 1; });
-    switchesSettledRef.current = Promise.all([switchesSettledRef.current, settled]);
-    return run;
-  };
-
-  const changeProvider = (providerId: string, model?: string) => {
-    void startSwitch(applyRuntimeChange('provider', model ? { providerId, model } : { providerId }));
-  };
-
-  const changeModel = (modelId: string) => {
-    void startSwitch(applyRuntimeChange('model', { model: modelId }));
-  };
-
-  // The last thinking level picked wins (Sol on #178): a level picked while an earlier one is still waiting for the
-  // server is kept, shown at once, and sent as soon as the earlier one is answered, even when it is the level you
-  // started from. Nothing is sent while a model or connection switch is out, and a pick for a model that is no
-  // longer in use is dropped, so a late level never takes the conversation back to the model it came from.
-  const changeThinking = (value: string) => {
-    const want = { value, providerId: activeProviderIdRef.current, model: activeModelIdRef.current };
-    thinkingWantRef.current = want;
-    setThinkingWant(want);
-    if (thinkingBusyRef.current) return;
-    thinkingBusyRef.current = true;
-    void (async () => {
-      try {
-        // Whether the last level sent was confirmed: the next one then goes out even if it is the level this render
-        // shows as confirmed, as the newer confirmation may not have rendered yet.
-        let afterConfirmed = false;
-        for (;;) {
-          while (switchesOutRef.current > 0) await switchesSettledRef.current;
-          const want = thinkingWantRef.current;
-          if (!want || want.providerId !== activeProviderIdRef.current || want.model !== activeModelIdRef.current) break;
-          const result = await applyRuntimeChangeRef.current('thinking', { reasoningEffort: want.value }, afterConfirmed);
-          // Not sent, or nothing newer picked while it was out: done. A failure stops here too, unless it was only
-          // about that request and a newer level is waiting.
-          if (!result || thinkingWantRef.current?.value === want.value) break;
-          if (!result.ok && !thinkingGoesOn(result.code, want.value)) break;
-          afterConfirmed = result.ok;
-        }
-      } finally {
-        thinkingBusyRef.current = false;
-        thinkingWantRef.current = null;
-        if (workstationMountedRef.current) setThinkingWant(null);
-      }
-    })();
-  };
-
-  /** Put a connection into the chat selector and select it for the draft, as creation used to do unconditionally. */
-  const admitProvider = async (
-    providerId: string,
-    modelId: string,
-    version: string | null | undefined,
-    admission: 'admitted' | 'manual' = 'admitted',
-  ) => {
-    // `version` is the one the check started from, so a late pass never admits an edited connection.
-    if (!(await writeAdmission(providerId, admission, version))) return;
-    if (!workstationMountedRef.current) return;
-    runtimeRequestSeqRef.current += 1;
-    draftProviderIdRef.current = providerId;
-    modelRef.current = modelId;
-    if (activeConversationIdRef.current === null) {
-      activeProviderIdRef.current = providerId;
-      activeModelIdRef.current = modelId;
-      confirmedRuntimeRef.current = null;
-      setConfirmedRuntime(null);
-    }
-    setDraftProviderId(providerId);
-    setModel(modelId);
-    try {
-      localStorage.setItem('amadeus_pc_provider', providerId);
-      localStorage.setItem('amadeus_pc_model', modelId);
-    } catch {}
-    setPendingConfigReconnect(null);
-    reconnect();
-  };
-
-  // A next-turn runtime notice belongs to the conversation and worldline it was set in.
-  const nextTurnScopeRef = useRef<{ conversation: string | null; worldline: string }>({ conversation: activeConversationId, worldline });
-  useEffect(() => {
-    const previous = nextTurnScopeRef.current;
-    const movedConversation = previous.conversation !== null && previous.conversation !== activeConversationId;
-    if (movedConversation || previous.worldline !== worldline) {
-      runtimeRequestSeqRef.current += 1;
-      setNextTurnNotice(null);
-    }
-    nextTurnScopeRef.current = { conversation: activeConversationId, worldline };
-  }, [activeConversationId, worldline]);
 
   const toggleConversationPin = (conversation: ConversationSummary) => {
     if (relocating) return;
@@ -2377,7 +1664,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           forgetTarget.id,
           [],
           undefined,
-          readStoredThinking(forgetTarget.provider_id || draftProviderId, forgetTarget.model_id || model),
+          readStoredThinking(forgetTarget.provider_id || providerRuntime.draftProviderId, forgetTarget.model_id || providerRuntime.model),
         );
       }
       setForgetTarget(null);
@@ -2427,7 +1714,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     reasoningEffort: string | null;
   }) => {
     const savedRuntimeScope = presentationScope;
-    setCredentialStatus('saving');
+    providerRuntime.setCredentialStatus('saving');
     try {
     // 1. Sync React parent state if worldline changed
     if (newSettings.worldline !== worldline) {
@@ -2437,38 +1724,37 @@ export const Workstation: React.FC<WorkstationProps> = ({
     // 2. Sync local states
     let providerConfigurationChanged = false;
     if (
-      activeProvider?.base_url_configurable &&
+      providerRuntime.activeProvider?.base_url_configurable &&
       newSettings.baseUrl.trim() &&
       (
-        newSettings.baseUrl.trim().replace(/\/+$/, '') !== activeProvider.base_url?.replace(/\/+$/, '') ||
-        (newSettings.model && newSettings.model !== activeProvider.default_model)
+        newSettings.baseUrl.trim().replace(/\/+$/, '') !== providerRuntime.activeProvider.base_url?.replace(/\/+$/, '') ||
+        (newSettings.model && newSettings.model !== providerRuntime.activeProvider.default_model)
       )
     ) {
-      const endpoint = activeProviderId === 'custom'
+      const endpoint = providerRuntime.activeProviderId === 'custom'
         ? '/api/providers/custom/configuration'
-        : `/api/providers/custom-profiles/${encodeURIComponent(activeProviderId)}`;
+        : `/api/providers/custom-profiles/${encodeURIComponent(providerRuntime.activeProviderId)}`;
       const response = await apiFetch(endpoint, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           base_url: newSettings.baseUrl.trim(),
-          // An untouched model field arrives empty; keep the connection's own default.
-          default_model: newSettings.model.trim() || activeProvider.default_model,
-          display_name: activeProvider.display_name,
+          default_model: newSettings.model.trim() || providerRuntime.activeProvider.default_model,
+          display_name: providerRuntime.activeProvider.display_name,
         }),
       });
       if (!response.ok) {
         await flagIfRelocating(response);
         playback.setAudioError('provider_config_save_failed');
-        setCredentialStatus('error');
+        providerRuntime.setCredentialStatus('error');
         throw new Error('provider_config_save_failed');
       }
       providerConfigurationChanged = true;
-      await loadProviders();
+      await providerRuntime.loadProviders();
     }
     let credentialChanged = false;
     if (newSettings.apiKey.trim()) {
-      const response = await apiFetch(`/api/providers/${encodeURIComponent(activeProviderId)}/credentials`, {
+      const response = await apiFetch(`/api/providers/${encodeURIComponent(providerRuntime.activeProviderId)}/credentials`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ api_key: newSettings.apiKey.trim() }),
@@ -2476,11 +1762,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
       if (!response.ok) {
         await flagIfRelocating(response);
         playback.setAudioError('credential_save_failed');
-        setCredentialStatus('error');
+        providerRuntime.setCredentialStatus('error');
         throw new Error('credential_save_failed');
       }
       credentialChanged = true;
-      setCredentialChecked(true);
+      providerRuntime.setCredentialChecked(true);
       try { localStorage.removeItem('amadeus_pc_api_key'); } catch {}
     }
     if (newSettings.webSearchApiKey.trim()) {
@@ -2505,11 +1791,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
     setSelfName(newSettings.selfName);
 
     if (newSettings.worldline === latestWorldlineRef.current && savedRuntimeScope === presentationScopeRef.current) {
-      const changedEffort = newSettings.reasoningEffort !== reasoningEffort;
-      if (newSettings.model && newSettings.model !== activeModelId) {
-        await startSwitch(applyRuntimeChange('model', { model: newSettings.model, reasoningEffort: newSettings.reasoningEffort }));
+      const changedEffort = newSettings.reasoningEffort !== providerRuntime.reasoningEffort;
+      if (newSettings.model && newSettings.model !== providerRuntime.activeModelId) {
+        await providerRuntime.startSwitch(providerRuntime.applyRuntimeChange('model', { model: newSettings.model, reasoningEffort: newSettings.reasoningEffort }));
       } else if (changedEffort) {
-        await applyRuntimeChange('thinking', { reasoningEffort: newSettings.reasoningEffort });
+        await providerRuntime.applyRuntimeChange('thinking', { reasoningEffort: newSettings.reasoningEffort });
       }
     }
 
@@ -2528,8 +1814,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     // 3. Send config_update WS frame to backend
     if (credentialChanged || providerConfigurationChanged) {
       altCapabilityRequestedRef.current.clear();
-      refreshCapabilities(activeProviderId === 'deepseek' ? undefined : activeProviderId);
-      await loadProviders();
+      refreshCapabilities(providerRuntime.activeProviderId === 'deepseek' ? undefined : providerRuntime.activeProviderId);
+      await providerRuntime.loadProviders();
       reconnect();
     } else {
       const configPatch: Parameters<typeof updateConfig>[0] = {
@@ -2548,9 +1834,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
       }
       updateConfig(configPatch);
     }
-    setCredentialStatus(newSettings.apiKey.trim() || credentialConfigured ? 'configured' : 'not_configured');
+    providerRuntime.setCredentialStatus(newSettings.apiKey.trim() || providerRuntime.credentialConfigured ? 'configured' : 'not_configured');
     } catch (error) {
-      setCredentialStatus('error');
+      providerRuntime.setCredentialStatus('error');
       throw error;
     }
   };
@@ -2602,7 +1888,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const sessionPending = status === 'READY' && sessionState === 'unknown';
   // The shift animation ends on its own clock; until the server confirms the target line we say so.
   const awaitingWorldline = conversationBusy && committedWorldlineRef.current !== worldline;
-  const online = status === 'READY' && !needsApiKey && !sessionRejected && !sessionPending && !awaitingWorldline;
+  const online = status === 'READY' && !providerRuntime.needsApiKey && !sessionRejected && !sessionPending && !awaitingWorldline;
   // C11: a working link keeps its one word, ONLINE; every other state is said plainly.
   const connectionLabel = reconnectStopped ? '未连接 · 已停止重连'
     : awaitingWorldline ? '等待世界线确认…'
@@ -2627,8 +1913,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
       : '';
     return { text, thinking: isThinking, voicing: playback.isPlaying || isSynthesizing };
   };
-  // An old conversation whose connection was removed keeps its history but must be re-pointed by the user.
-  const providerGone = Boolean(activeConversation) && providers.length > 0 && (!activeProvider || activeProvider.enabled === false);
   const activeConversationTurns = activeConversationId ? conversationTurns?.[activeConversationId] : undefined;
   const queuedTurns = activeConversationTurns?.queued ?? [];
   const listedTurns = activeConversationId && turnActive
@@ -2637,7 +1921,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const showRunningNotice = activeConversationTurns?.running && !messages.some((message) => message.streaming);
   const replyRunning = turnActive || isSynthesizing || Boolean(activeConversationTurns?.running);
   const typingBlocked = status !== 'READY' || sessionState === 'rejected' || sessionState === 'unknown'
-    || conversationBusy || conversationReconnectEpoch !== null || providerGone || relocating;
+    || conversationBusy || conversationReconnectEpoch !== null || providerRuntime.providerGone || relocating;
   const submitBlocked = typingBlocked || replyRunning || queuedTurns.length > 0;
   const stopMode = Boolean(turnActive || isSynthesizing || showRunningNotice);
   const sendKeyDisabled = stopMode ? relocating : (submitBlocked || trayHeld || (!inputText.trim() && !trayItems.length));
@@ -2657,13 +1941,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
     slip.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'auto' : 'smooth' });
     slip.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
   };
-  const visionModel = availableModels.find(
-    (row) => row.callable && row.id !== activeModelId && capabilitiesOf(row.id).vision,
+  const visionModel = providerRuntime.availableModels.find(
+    (row) => row.callable && row.id !== providerRuntime.activeModelId && capabilitiesOf(row.id).vision,
   ) ?? null;
   const composerPreview: ComposerPreview = {
     tray,
     abilities,
-    modelName: availableModels.find((row) => row.id === activeModelId)?.display_name ?? activeModelId,
+    modelName: providerRuntime.availableModels.find((row) => row.id === providerRuntime.activeModelId)?.display_name ?? providerRuntime.activeModelId,
     visionModel: visionModel ? { id: visionModel.id, name: visionModel.display_name } : null,
     visionHint: stage2.enabled ? undefined : visionHint,
     ocr: stage2.enabled ? undefined : {
@@ -2671,12 +1955,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
       via: ocrVia,
       reasonText: ocrHint.text,
       sendsTo: ocrHint.sendsTo,
-      providerName: activeProvider?.display_name || activeProviderId,
+      providerName: providerRuntime.activeProvider?.display_name || providerRuntime.activeProviderId,
       confirmed: ocrCrossVendorConfirmed,
       onConfirmChange: setOcrCrossVendorConfirmed,
     },
     onOpenConnections: () => openMenu('connections'),
-    onSwitchModel: changeModel,
+    onSwitchModel: providerRuntime.changeModel,
     onRestorePaste: (text) => {
       setInputText((current) => (current.trim() ? `${current.replace(/\s+$/, '')}\n${text}` : text));
       composerRef.current?.focus({ preventScroll: true });
@@ -2713,11 +1997,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
   useEffect(() => {
     setVisionDegradedNotice(false);
-  }, [activeConversationId, worldline, activeModelId]);
+  }, [activeConversationId, worldline, providerRuntime.activeModelId]);
 
   useEffect(() => {
-    if (!replyRunning && nextTurnNotice) setNextTurnNotice(null);
-  }, [replyRunning, nextTurnNotice]);
+    if (!replyRunning && providerRuntime.nextTurnNotice) providerRuntime.setNextTurnNotice(null);
+  }, [replyRunning, providerRuntime.nextTurnNotice, providerRuntime.setNextTurnNotice]);
 
   useEffect(() => {
     if (!entering) handComposerFocus();
@@ -2913,7 +2197,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           && conversationReconnectEpoch === null
           && sessionState !== 'rejected'
           && sessionState !== 'unknown'
-          && !providerGone
+          && !providerRuntime.providerGone
           && !relocating
           && (!canSendChat || canSendChat(editedText))
         );
@@ -3106,7 +2390,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
                 setupPending={showSetupStatus}
                 usable={sessionUsable}
                 connecting={sessionConnecting || reconnecting}
-                needsApiKey={needsApiKey}
+                needsApiKey={providerRuntime.needsApiKey}
                 message={emptyStateMessage}
                 canReconnect={reconnectStopped || linkLost}
                 onOpenConnections={openConnectionsAt}
@@ -3215,11 +2499,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
             key: 'relocation',
             node: <RelocationRestartBanner state={dataRelocation} onUpdate={setDataRelocation} />,
           },
-          providerGone && {
+          providerRuntime.providerGone && {
             key: 'provider-gone',
             node: (
               <div className="ws2-provider-gone" role="status">
-                这段对话原来使用的「{activeProvider?.display_name || '接入'}」已被移除。聊天记录仍在；请在下方重新选择模型后继续，不会自动换到其他厂商。
+                这段对话原来使用的「{providerRuntime.activeProvider?.display_name || '接入'}」已被移除。聊天记录仍在；请在下方重新选择模型后继续，不会自动换到其他厂商。
               </div>
             ),
           },
@@ -3234,11 +2518,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
               </div>
             ),
           },
-          needsApiKey && !providerGone && visibleMessages.length > 0 && {
+          providerRuntime.needsApiKey && !providerRuntime.providerGone && visibleMessages.length > 0 && {
             key: 'key-missing',
             node: (
               <div className="ws2-key-missing" role="status">
-                <span>「{activeProvider?.display_name || activeProviderId}」还没有密钥，她现在听不到你。</span>
+                <span>「{providerRuntime.activeProvider?.display_name || providerRuntime.activeProviderId}」还没有密钥，她现在听不到你。</span>
                 <span className="ws2-notice-ways">
                   <button type="button" onClick={() => openConnectionsAt('key')}>填写密钥</button>
                   <button type="button" onClick={() => openConnectionsAt('list')}>换一个接入</button>
@@ -3250,20 +2534,20 @@ export const Workstation: React.FC<WorkstationProps> = ({
             key: 'too-long',
             node: <div className="ws2-apply-error" role="alert"><span>消息太长了，请分几次发（上限 8000 字）。</span></div>,
           },
-          modelApplyError && {
+          providerRuntime.modelApplyError && {
             key: 'apply-error',
             node: (
               <div className="ws2-apply-error" role="alert">
-                <span>{modelApplyError}</span>
+                <span>{providerRuntime.modelApplyError}</span>
                 <span className="ws2-notice-ways">
-                  <button type="button" aria-label="关闭提示" onClick={() => setModelApplyError(null)}>知道了</button>
+                  <button type="button" aria-label="关闭提示" onClick={() => providerRuntime.setModelApplyError(null)}>知道了</button>
                 </span>
               </div>
             ),
           },
-          nextTurnNotice && {
+          providerRuntime.nextTurnNotice && {
             key: 'next-turn',
-            node: <div className="ws2-pending" role="status"><span>{nextTurnNotice}</span></div>,
+            node: <div className="ws2-pending" role="status"><span>{providerRuntime.nextTurnNotice}</span></div>,
           },
           visionDegradedNotice && {
             key: 'vision-degraded',
@@ -3368,30 +2652,26 @@ export const Workstation: React.FC<WorkstationProps> = ({
           model={(compact) => (
             <div className="ws2-model">
               <ProviderControls
-                providers={providers.filter((row) => (
-                  // Removed and not-yet-admitted connections leave the selector; the current one stays visible as the history source.
-                  (row.enabled !== false && !pendingProviders.includes(row.id)) || row.id === activeProviderId
-                ))}
-                activeProviderId={activeProviderId}
-                activeModelId={activeModelId}
-                models={shelved(modelShelf, activeProviderId, availableModels, activeModelId)}
+                providers={providerRuntime.selectableProviders}
+                activeProviderId={providerRuntime.activeProviderId}
+                activeModelId={providerRuntime.activeModelId}
+                models={providerRuntime.shelvedModels}
                 disabled={conversationBusy || relocating}
                 lockProvider={replyRunning}
                 onManageConnections={() => openMenu('connections')}
-                loadingModels={modelsLoading}
-                providersFailed={providerListFailed}
-                providersLoaded={providerListLoaded}
-                onRetryProviders={() => { void loadProviders().catch(() => undefined); }}
-                discoveryStatus={modelsDiscoveryStatus}
-                thinkingValue={thinkingWant && thinkingWant.providerId === activeProviderId && thinkingWant.model === activeModelId
-                  ? thinkingWant.value : reasoningEffort}
-                thinkingConfirmed={Boolean(liveRuntime)}
-                lastEnabledThinking={readStoredThinking(activeProviderId, activeModelId, true)}
-                alert={modelAlert}
-                onProviderChange={changeProvider}
-                onModelChange={changeModel}
-                onThinkingChange={changeThinking}
-                onRefreshModels={() => { void loadProviderModels(activeProviderId, true); }}
+                loadingModels={providerRuntime.modelsLoading}
+                providersFailed={providerRuntime.providerListFailed}
+                providersLoaded={providerRuntime.providerListLoaded}
+                onRetryProviders={() => { void providerRuntime.loadProviders().catch(() => undefined); }}
+                discoveryStatus={providerRuntime.modelsDiscoveryStatus}
+                thinkingValue={providerRuntime.thinkingValue}
+                thinkingConfirmed={Boolean(providerRuntime.liveRuntime)}
+                lastEnabledThinking={providerRuntime.lastEnabledThinking}
+                alert={providerRuntime.modelAlert}
+                onProviderChange={providerRuntime.changeProvider}
+                onModelChange={providerRuntime.changeModel}
+                onThinkingChange={providerRuntime.changeThinking}
+                onRefreshModels={() => { void providerRuntime.loadProviderModels(providerRuntime.activeProviderId, true); }}
                 onConfigureCredential={(providerId) => openConnectionRow(providerId, 'key')}
                 abilitiesOf={stage2.enabled ? stage2.abilitiesOf : undefined}
                 compact={compact}
@@ -3493,23 +2773,23 @@ export const Workstation: React.FC<WorkstationProps> = ({
           },
         }}
         connections={{
-          providers,
-          activeProviderId,
-          activeModelId,
+          providers: providerRuntime.providers,
+          activeProviderId: providerRuntime.activeProviderId,
+          activeModelId: providerRuntime.activeModelId,
           locked: turnActive || isSynthesizing || conversationBusy || relocating,
           relocating,
           onRelocating: () => markDataRelocating(),
-          checkFor: (providerId, modelId) => chatChecks[checkKey(providerId, modelId)],
-          onCheck: (providerId, modelId) => runChatCheck(providerId, modelId),
-          onUse: changeProvider,
-          onAdmit: admitProvider,
-          onReload: loadProviders,
+          checkFor: providerRuntime.checkFor,
+          onCheck: providerRuntime.runChatCheck,
+          onUse: providerRuntime.changeProvider,
+          onAdmit: providerRuntime.admitProvider,
+          onReload: providerRuntime.loadProviders,
           onConfigChanged: (providerId) => {
-            bumpConfigVersion(providerId);
+            providerRuntime.bumpConfigVersion(providerId);
             altCapabilityRequestedRef.current.clear();
             refreshCapabilities(providerId === 'deepseek' ? undefined : providerId);
-            if (providerId === activeProviderIdRef.current) {
-              setPendingConfigReconnect((current) => ({ providerId, seq: (current?.seq ?? 0) + 1 }));
+            if (providerId === providerRuntime.activeProviderIdRef.current) {
+              providerRuntime.queueConfigReconnect(providerId);
             }
           },
           pool: stage2.pool ? { pool: stage2.pool, update: stage2.updatePool } : undefined,
@@ -3517,7 +2797,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         sound={playback.soundPanelProps}
         usage={{
           conversationId: activeConversationId,
-          providerName: (id) => providers.find((row) => row.id === id)?.display_name ?? id,
+          providerName: (id) => providerRuntime.providers.find((row) => row.id === id)?.display_name ?? id,
           relocating,
         }}
         about={{ relocating, onRelocating: () => markDataRelocating() }}
@@ -3531,8 +2811,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
             worldline={worldline}
             sessionId={sessionId}
             apiKey={apiKey}
-            credentialConfigured={credentialConfigured}
-            credentialStatus={credentialStatus}
+            credentialConfigured={providerRuntime.credentialConfigured}
+            credentialStatus={providerRuntime.credentialStatus}
             webSearchApiKey={searchSettings.apiKey}
             webSearchConfigured={searchSettings.configured}
             webSearchStatus={searchSettings.credentialStatus}
@@ -3548,14 +2828,14 @@ export const Workstation: React.FC<WorkstationProps> = ({
             sfxVolume={playback.sfxVolume}
             identityMode={defaultIdentityMode}
             selfName={selfName}
-            providerDisplayName={activeProvider?.display_name || activeProviderId}
-            providerBaseUrl={activeProvider?.base_url}
-            providerDefaultModel={activeProvider?.default_model}
-            credentialRequired={activeProvider?.credential_required !== false}
-            baseUrlConfigurable={Boolean(activeProvider?.base_url_configurable)}
-            modelOptions={availableModels}
-            reasoningEffort={reasoningEffort}
-            customProfiles={providers
+            providerDisplayName={providerRuntime.activeProvider?.display_name || providerRuntime.activeProviderId}
+            providerBaseUrl={providerRuntime.activeProvider?.base_url}
+            providerDefaultModel={providerRuntime.activeProvider?.default_model}
+            credentialRequired={providerRuntime.activeProvider?.credential_required !== false}
+            baseUrlConfigurable={Boolean(providerRuntime.activeProvider?.base_url_configurable)}
+            modelOptions={providerRuntime.availableModels}
+            reasoningEffort={providerRuntime.reasoningEffort}
+            customProfiles={providerRuntime.providers
               .filter((row) => row.source === 'user_config' || row.id === 'custom' || row.id.startsWith('custom:'))
               .map((row) => ({
                 id: row.id,
@@ -3576,12 +2856,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
                 await flagIfRelocating(response);
                 throw new Error('profile_create_failed');
               }
-              // The backend creates it as pending; it joins the chat selector once the check passes or it is enabled by hand.
               const created = await response.json() as { provider_id: string; default_model?: string; configuration_version?: string | null };
-              await loadProviders();
+              await providerRuntime.loadProviders();
               if (!created.default_model) return;
-              const result = await runChatCheck(created.provider_id, created.default_model, bumpConfigVersion(created.provider_id));
-              if (result?.status === 'ok') await admitProvider(created.provider_id, created.default_model, created.configuration_version);
+              const result = await providerRuntime.runChatCheck(created.provider_id, created.default_model, providerRuntime.bumpConfigVersion(created.provider_id));
+              if (result?.status === 'ok') await providerRuntime.admitProvider(created.provider_id, created.default_model, created.configuration_version);
             }}
             onDisableCustomProfile={async (providerId) => {
               if (relocating) throw new Error('data_relocating');
@@ -3592,31 +2871,26 @@ export const Workstation: React.FC<WorkstationProps> = ({
                 await flagIfRelocating(response);
                 throw new Error('profile_disable_failed');
               }
-              // Keep the current selection so the user sees「已停用/不可用」until
-              // they explicitly pick another provider — never auto-jump to DeepSeek.
               refreshCapabilities(providerId);
-              await loadProviders();
-              void loadProviderModels(providerId, true);
+              await providerRuntime.loadProviders();
+              void providerRuntime.loadProviderModels(providerId, true);
             }}
             onSaveSettings={async (settings) => {
               if (!('apiKey' in settings)) {
-                // An embedded patch carries only its own fields; everything else is the live state, so a connection
-                // switched or a search provider picked since the menu opened is never written back.
                 await handleSaveSettings({
                   worldline, apiKey: '', webSearchApiKey: '', webSearchProvider: searchSettings.activeProvider,
                   systemPrompt, enableTts: playback.enableTts, sovitsUrl: playback.sovitsUrl,
                   enableBgm: playback.enableBgm, bgmVolume: playback.bgmVolume,
                   enableSfx: playback.enableSfx, sfxVolume: playback.sfxVolume,
-                  identityMode: defaultIdentityMode, selfName, baseUrl: '', model: '', reasoningEffort,
+                  identityMode: defaultIdentityMode, selfName, baseUrl: '', model: '', reasoningEffort: providerRuntime.reasoningEffort,
                   ...settings,
                 });
                 return;
               }
               await handleSaveSettings(settings);
               if (menuSection !== 'connections') return;
-              // Saving connection details invalidates the old result and verifies the selected model once.
-              const version = bumpConfigVersion(activeProviderId);
-              void runChatCheck(activeProviderId, settings.model || activeModelId, version);
+              const version = providerRuntime.bumpConfigVersion(providerRuntime.activeProviderId);
+              void providerRuntime.runChatCheck(providerRuntime.activeProviderId, settings.model || providerRuntime.activeModelId, version);
             }}
             onClearWebSearchCredential={searchSettings.clearCredential}
           />
