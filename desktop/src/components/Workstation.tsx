@@ -1,4 +1,3 @@
-import { apiFetch } from '../apiBase';
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { useExitPresence } from '../design-system/useExitPresence';
 import { useReducedMotion } from '../design-system/useReducedMotion';
@@ -11,11 +10,7 @@ import {
   loadStoredIdentityMode,
   loadStoredSelfName,
   normalizeIdentityMode,
-  persistIdentityMode,
-  persistSelfName,
-  SettingsModal,
   type IdentityMode,
-  type WebSearchProviderId,
 } from './SettingsModal';
 import { HistorySidebar } from './HistorySidebar';
 import { TtsDebugPanel } from './TtsDebugPanel';
@@ -24,8 +19,7 @@ import { Atmosphere } from '../workstation/Atmosphere';
 import { DIVERGENCE, useTunedValue } from '../workstation/Nixie';
 import { WorkstationHeader } from '../workstation/WorkstationHeader';
 import { type MenuSection } from '../workstation/SystemMenu';
-import { WorkstationSystemMenu } from '../workstation/WorkstationSystemMenu';
-import { useWorldlineLedger } from '../workstation/worldlineLedger';
+import { SettingsOverlay } from '../workstation/SettingsOverlay';
 import { WorldlineShift } from '../workstation/WorldlineShift';
 import { scheduleShiftPrewarm } from '../workstation/shiftStage';
 import { rememberWorkstationFonts } from '../workstation/fontWarmup';
@@ -42,7 +36,6 @@ import { conversationNo } from '../workstation/numbering';
 import { OverlayRootContext, TipProvider } from '../workstation/Tip';
 import { TruncateConfirmDialog } from '../workstation/MessageMenu';
 import { useStage2 } from '../workstation/stage2/source';
-import { refreshCapabilities } from '../workstation/capabilities';
 import { focusConnectionRow, focusConnectionsTarget } from '../workstation/connections/connectionFocus';
 import { SearchSettingsContext, useSearchSettings } from '../workstation/useSearchSettings';
 import { useWorkstationPlayback } from '../workstation/useWorkstationPlayback';
@@ -134,10 +127,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   }, [eggNote]);
   const [systemPrompt, setSystemPrompt] = useState('');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  // The system page's sections are built the first time it opens (or in idle time once the entrance is over), not
-  // with the rest of the workstation: they are not on screen, and the entrance should not wait for them.
-  const [menuMounted, setMenuMounted] = useState(false);
-  if (isSettingsOpen && !menuMounted) setMenuMounted(true);
   const [isMemoryOpen, setIsMemoryOpen] = useState(false);
   const memoryControlRef = useRef<MemorySpaceControl | null>(null);
   const [memoryLink, setMemoryLink] = useState<MemoryLink | null>(null);
@@ -171,7 +160,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const closeMemory = () => setIsMemoryOpen(false);
   const memoryPresence = useExitPresence(isMemoryOpen ? memoryVisit : null, reducedMotion, { keepOnReduced: true });
   const [messageTooLong, setMessageTooLong] = useState(false);
-  const [apiKey, setApiKey] = useState('');
   const assetPackRevision = useSyncExternalStore(
     (cb) => assetPackMod.subscribeAssetPack?.(cb) ?? (() => {}),
     () => assetPackMod.getAssetPackRevision?.() ?? 0,
@@ -351,11 +339,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
   }, [entrance]);
-  useEffect(() => {
-    if (entering || menuMounted || typeof window.requestIdleCallback !== 'function') return undefined;
-    const id = window.requestIdleCallback(() => setMenuMounted(true), { timeout: 6000 });
-    return () => window.cancelIdleCallback(id);
-  }, [entering, menuMounted]);
   // ...and once the entrance has settled, in idle time (never on top of it).
   useEffect(() => {
     if (entering) return undefined;
@@ -366,7 +349,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     return () => { cancelPrewarm(); window.clearTimeout(fonts); };
   }, [entering]);
   const closeMenu = useCallback(() => setIsSettingsOpen(false), []);
-  const worldlineLedger = useWorldlineLedger(sessionId, isSettingsOpen && menuSection === 'worldline' && !relocating);
   const openConnectionsAt = useCallback((target: 'key' | 'list') => {
     openMenu('connections');
     focusConnectionsTarget(target);
@@ -792,152 +774,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     cancelTurn();
   };
 
-  const handleSaveSettings = async (newSettings: {
-    worldline: 'steins_gate' | 'beta';
-    apiKey: string;
-    webSearchApiKey: string;
-    webSearchProvider: WebSearchProviderId;
-    systemPrompt: string;
-    enableTts: boolean;
-    sovitsUrl: string;
-    enableBgm: boolean;
-    bgmVolume: number;
-    enableSfx: boolean;
-    sfxVolume: number;
-    identityMode: IdentityMode;
-    selfName: string;
-    baseUrl: string;
-    model: string;
-    reasoningEffort: string | null;
-  }) => {
-    const savedRuntimeScope = presentationScope;
-    providerRuntime.setCredentialStatus('saving');
-    try {
-    // 1. Sync React parent state if worldline changed
-    if (newSettings.worldline !== worldline) {
-      onWorldlineChange(newSettings.worldline);
-    }
-    
-    // 2. Sync local states
-    let providerConfigurationChanged = false;
-    if (
-      providerRuntime.activeProvider?.base_url_configurable &&
-      newSettings.baseUrl.trim() &&
-      (
-        newSettings.baseUrl.trim().replace(/\/+$/, '') !== providerRuntime.activeProvider.base_url?.replace(/\/+$/, '') ||
-        (newSettings.model && newSettings.model !== providerRuntime.activeProvider.default_model)
-      )
-    ) {
-      const endpoint = providerRuntime.activeProviderId === 'custom'
-        ? '/api/providers/custom/configuration'
-        : `/api/providers/custom-profiles/${encodeURIComponent(providerRuntime.activeProviderId)}`;
-      const response = await apiFetch(endpoint, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          base_url: newSettings.baseUrl.trim(),
-          default_model: newSettings.model.trim() || providerRuntime.activeProvider.default_model,
-          display_name: providerRuntime.activeProvider.display_name,
-        }),
-      });
-      if (!response.ok) {
-        await flagIfRelocating(response);
-        playback.setAudioError('provider_config_save_failed');
-        providerRuntime.setCredentialStatus('error');
-        throw new Error('provider_config_save_failed');
-      }
-      providerConfigurationChanged = true;
-      await providerRuntime.loadProviders();
-    }
-    let credentialChanged = false;
-    if (newSettings.apiKey.trim()) {
-      const response = await apiFetch(`/api/providers/${encodeURIComponent(providerRuntime.activeProviderId)}/credentials`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ api_key: newSettings.apiKey.trim() }),
-      });
-      if (!response.ok) {
-        await flagIfRelocating(response);
-        playback.setAudioError('credential_save_failed');
-        providerRuntime.setCredentialStatus('error');
-        throw new Error('credential_save_failed');
-      }
-      credentialChanged = true;
-      providerRuntime.setCredentialChecked(true);
-      try { localStorage.removeItem('amadeus_pc_api_key'); } catch {}
-    }
-    if (newSettings.webSearchApiKey.trim()) {
-      await searchSettings.saveKeyFromSettings(newSettings.webSearchProvider, newSettings.webSearchApiKey.trim());
-    } else if (newSettings.webSearchProvider !== searchSettings.activeProvider) {
-      searchSettings.setActiveProvider(newSettings.webSearchProvider);
-    }
-    searchSettings.setApiKey('');
-    setApiKey('');
-    setSystemPrompt(newSettings.systemPrompt);
-    playback.applySettingsAudio({
-      enableTts: newSettings.enableTts,
-      sovitsUrl: newSettings.sovitsUrl,
-      enableBgm: newSettings.enableBgm,
-      bgmVolume: newSettings.bgmVolume,
-      enableSfx: newSettings.enableSfx,
-      sfxVolume: newSettings.sfxVolume,
-    });
-    const nextIdentityMode = normalizeIdentityMode(newSettings.identityMode);
-    setDefaultIdentityMode(nextIdentityMode);
-    // Slice B: already validated by SettingsModal (reserved/overlong never arrive here).
-    setSelfName(newSettings.selfName);
-
-    if (newSettings.worldline === latestWorldlineRef.current && savedRuntimeScope === presentationScopeRef.current) {
-      const changedEffort = newSettings.reasoningEffort !== providerRuntime.reasoningEffort;
-      if (newSettings.model && newSettings.model !== providerRuntime.activeModelId) {
-        await providerRuntime.startSwitch(providerRuntime.applyRuntimeChange('model', { model: newSettings.model, reasoningEffort: newSettings.reasoningEffort }));
-      } else if (changedEffort) {
-        await providerRuntime.applyRuntimeChange('thinking', { reasoningEffort: newSettings.reasoningEffort });
-      }
-    }
-
-    try {
-      persistIdentityMode(nextIdentityMode);
-      persistSelfName(newSettings.selfName);
-      if (newSettings.reasoningEffort) {
-        localStorage.setItem('amadeus_pc_reasoning_effort', newSettings.reasoningEffort);
-      } else {
-        localStorage.removeItem('amadeus_pc_reasoning_effort');
-      }
-    } catch (e) {
-      console.warn('LocalStorage save failed:', e);
-    }
-
-    // 3. Send config_update WS frame to backend
-    if (credentialChanged || providerConfigurationChanged) {
-      composerHandleRef.current?.clearAltCapabilities();
-      refreshCapabilities(providerRuntime.activeProviderId === 'deepseek' ? undefined : providerRuntime.activeProviderId);
-      await providerRuntime.loadProviders();
-      reconnect();
-    } else {
-      const configPatch: Parameters<typeof updateConfig>[0] = {
-        enableTts: newSettings.enableTts,
-        sovitsUrl: newSettings.sovitsUrl,
-        identityMode: nextIdentityMode,
-        selfName: newSettings.selfName,
-      };
-      // An unchanged prompt must not ride along. The server treats a real
-      // persona change as a history reset and would drop an in-flight reply.
-      if (newSettings.systemPrompt !== systemPrompt) {
-        configPatch.systemPrompt = newSettings.systemPrompt;
-      }
-      if (newSettings.worldline === worldline) {
-        configPatch.worldline = newSettings.worldline;
-      }
-      updateConfig(configPatch);
-    }
-    providerRuntime.setCredentialStatus(newSettings.apiKey.trim() || providerRuntime.credentialConfigured ? 'configured' : 'not_configured');
-    } catch (error) {
-      providerRuntime.setCredentialStatus('error');
-      throw error;
-    }
-  };
-
   const startShift = (to: 'steins_gate' | 'beta') => {
     if (relocating || shiftRef.current || to === worldline) return;
     entryInterruptedByShiftRef.current = conv.pendingConversationRef.current !== null;
@@ -1069,85 +905,35 @@ export const Workstation: React.FC<WorkstationProps> = ({
     if (!replyRunning && providerRuntime.nextTurnNotice) providerRuntime.setNextTurnNotice(null);
   }, [replyRunning, providerRuntime.nextTurnNotice, providerRuntime.setNextTurnNotice]);
 
-  useEffect(() => {
-    if (!stopMode) return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (
-        relocating
-        || entering
-        || isSettingsOpen
-        || isMemoryOpen
-        || Boolean(shift)
-        || unplugAsk
-        || Boolean(shiftConfirm)
-        || Boolean(conv.deleteTarget)
-        || Boolean(conv.forgetTarget)
-        || Boolean(truncate.target)
-      ) return;
-      if (document.querySelector(
-        '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .ws2-picker.open, .conversation-rename-input',
-      )) return;
-      event.preventDefault();
-      handleCancelTurnRef.current();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    stopMode,
-    relocating,
-    entering,
-    isSettingsOpen,
-    isMemoryOpen,
-    shift,
-    unplugAsk,
-    shiftConfirm,
-    conv.deleteTarget,
-    conv.forgetTarget,
-    truncate.target,
-  ]);
+  const shortcutBlocked = relocating
+    || entering
+    || isSettingsOpen
+    || isMemoryOpen
+    || Boolean(shift)
+    || unplugAsk
+    || Boolean(shiftConfirm)
+    || Boolean(conv.deleteTarget)
+    || Boolean(conv.forgetTarget)
+    || Boolean(truncate.target);
 
-  // Ctrl+\ folds and reopens the session list, under the same scope as the composer's Esc: not while composing, while
-  // another page, dialog or menu is up, or while the room is entering or relocating.
   useEffect(() => {
-    if (locked) return undefined;
+    if (!stopMode && locked) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== 'Backslash' || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
-      if (event.repeat || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (
-        relocating
-        || entering
-        || isSettingsOpen
-        || isMemoryOpen
-        || Boolean(shift)
-        || unplugAsk
-        || Boolean(shiftConfirm)
-        || Boolean(conv.deleteTarget)
-        || Boolean(conv.forgetTarget)
-        || Boolean(truncate.target)
-      ) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || shortcutBlocked) return;
+      const isCancel = stopMode && event.key === 'Escape';
+      const isToggleRail = !locked && !event.repeat
+        && event.code === 'Backslash' && event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey;
+      if (!isCancel && !isToggleRail) return;
       if (document.querySelector(
         '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .ws2-picker.open, .conversation-rename-input',
       )) return;
       event.preventDefault();
-      setIsHistoryCollapsed((v) => !v);
+      if (isCancel) handleCancelTurnRef.current();
+      else setIsHistoryCollapsed((v) => !v);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    locked,
-    relocating,
-    entering,
-    isSettingsOpen,
-    isMemoryOpen,
-    shift,
-    unplugAsk,
-    shiftConfirm,
-    conv.deleteTarget,
-    conv.forgetTarget,
-    truncate.target,
-  ]);
+  }, [stopMode, locked, shortcutBlocked]);
 
   return (
     <SearchSettingsContext.Provider value={searchSettings}>
@@ -1486,9 +1272,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
         </div>
       ) : null}
 
-      <WorkstationSystemMenu
+      <SettingsOverlay
         open={isSettingsOpen}
-        mounted={menuMounted}
+        entering={entering}
         section={menuSection}
         onSection={setMenuSection}
         onClose={closeMenu}
@@ -1496,145 +1282,40 @@ export const Workstation: React.FC<WorkstationProps> = ({
         updateMark={updateMark}
         relocation={dataRelocation}
         onRelocationChange={setDataRelocation}
-        worldline={{
-          worldline,
-          busy: Boolean(shift) || relocating,
-          ledger: worldlineLedger,
-          onShift: (to) => {
-            if (relocating) return;
-            if (turnActive || isSynthesizing || playback.isPlaying) setShiftConfirm(to);
-            else startShift(to);
-          },
+        markDataRelocating={markDataRelocating}
+        flagIfRelocating={flagIfRelocating}
+        worldline={worldline}
+        onWorldlineChange={onWorldlineChange}
+        latestWorldlineRef={latestWorldlineRef}
+        sessionId={sessionId}
+        activeConversationId={activeConversationId}
+        presentationScope={presentationScope}
+        presentationScopeRef={presentationScopeRef}
+        shiftActive={Boolean(shift)}
+        turnActive={turnActive}
+        isSynthesizing={isSynthesizing}
+        conversationBusy={conv.conversationBusy}
+        systemPrompt={systemPrompt}
+        onSystemPromptChange={setSystemPrompt}
+        defaultIdentityMode={defaultIdentityMode}
+        onDefaultIdentityModeChange={setDefaultIdentityMode}
+        selfName={selfName}
+        onSelfNameChange={setSelfName}
+        providerRuntime={providerRuntime}
+        playback={playback}
+        searchSettings={searchSettings}
+        stage2Pool={stage2.pool ? { pool: stage2.pool, update: stage2.updatePool } : undefined}
+        onShift={(to) => {
+          if (relocating) return;
+          if (turnActive || isSynthesizing || playback.isPlaying) setShiftConfirm(to);
+          else startShift(to);
         }}
-        connections={{
-          providers: providerRuntime.providers,
-          activeProviderId: providerRuntime.activeProviderId,
-          activeModelId: providerRuntime.activeModelId,
-          locked: turnActive || isSynthesizing || conv.conversationBusy || relocating,
-          relocating,
-          onRelocating: () => markDataRelocating(),
-          checkFor: providerRuntime.checkFor,
-          onCheck: providerRuntime.runChatCheck,
-          onUse: providerRuntime.changeProvider,
-          onAdmit: providerRuntime.admitProvider,
-          onReload: providerRuntime.loadProviders,
-          onConfigChanged: (providerId) => {
-            providerRuntime.bumpConfigVersion(providerId);
-            composerHandleRef.current?.clearAltCapabilities();
-            refreshCapabilities(providerId === 'deepseek' ? undefined : providerId);
-            if (providerId === providerRuntime.activeProviderIdRef.current) {
-              providerRuntime.queueConfigReconnect(providerId);
-            }
-          },
-          pool: stage2.pool ? { pool: stage2.pool, update: stage2.updatePool } : undefined,
-        }}
-        sound={playback.soundPanelProps}
-        usage={{
-          conversationId: activeConversationId,
-          providerName: (id) => providerRuntime.providers.find((row) => row.id === id)?.display_name ?? id,
-          relocating,
-        }}
-        about={{ relocating, onRelocating: () => markDataRelocating() }}
-        settings={(
-          <SettingsModal
-            variant="embedded"
-            tab={menuSection === 'sound' ? 'voice' : 'basic'}
-            active={menuSection === 'sound' || menuSection === 'character'}
-            isOpen={isSettingsOpen}
-            onClose={closeMenu}
-            worldline={worldline}
-            sessionId={sessionId}
-            apiKey={apiKey}
-            credentialConfigured={providerRuntime.credentialConfigured}
-            credentialStatus={providerRuntime.credentialStatus}
-            webSearchApiKey={searchSettings.apiKey}
-            webSearchConfigured={searchSettings.configured}
-            webSearchStatus={searchSettings.credentialStatus}
-            webSearchActiveProvider={searchSettings.activeProvider}
-            webSearchProviders={searchSettings.providers}
-            onSelectWebSearchProvider={searchSettings.selectProvider}
-            systemPrompt={systemPrompt}
-            enableTts={playback.enableTts}
-            sovitsUrl={playback.sovitsUrl}
-            enableBgm={playback.enableBgm}
-            bgmVolume={playback.bgmVolume}
-            enableSfx={playback.enableSfx}
-            sfxVolume={playback.sfxVolume}
-            identityMode={defaultIdentityMode}
-            selfName={selfName}
-            providerDisplayName={providerRuntime.activeProvider?.display_name || providerRuntime.activeProviderId}
-            providerBaseUrl={providerRuntime.activeProvider?.base_url}
-            providerDefaultModel={providerRuntime.activeProvider?.default_model}
-            credentialRequired={providerRuntime.activeProvider?.credential_required !== false}
-            baseUrlConfigurable={Boolean(providerRuntime.activeProvider?.base_url_configurable)}
-            modelOptions={providerRuntime.availableModels}
-            reasoningEffort={providerRuntime.reasoningEffort}
-            customProfiles={providerRuntime.providers
-              .filter((row) => row.source === 'user_config' || row.id === 'custom' || row.id.startsWith('custom:'))
-              .map((row) => ({
-                id: row.id,
-                display_name: row.display_name,
-                default_model: row.default_model,
-                base_url: row.base_url,
-                enabled: row.enabled !== false,
-                configured: Boolean(row.configured),
-              }))}
-            onCreateCustomProfile={async (input) => {
-              if (relocating) throw new Error('data_relocating');
-              const response = await apiFetch('/api/providers/custom-profiles', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(input),
-              });
-              if (!response.ok) {
-                await flagIfRelocating(response);
-                throw new Error('profile_create_failed');
-              }
-              const created = await response.json() as { provider_id: string; default_model?: string; configuration_version?: string | null };
-              await providerRuntime.loadProviders();
-              if (!created.default_model) return;
-              const result = await providerRuntime.runChatCheck(created.provider_id, created.default_model, providerRuntime.bumpConfigVersion(created.provider_id));
-              if (result?.status === 'ok') await providerRuntime.admitProvider(created.provider_id, created.default_model, created.configuration_version);
-            }}
-            onDisableCustomProfile={async (providerId) => {
-              if (relocating) throw new Error('data_relocating');
-              const response = await apiFetch(`/api/providers/custom-profiles/${encodeURIComponent(providerId)}`,
-                { method: 'DELETE' },
-              );
-              if (!response.ok) {
-                await flagIfRelocating(response);
-                throw new Error('profile_disable_failed');
-              }
-              refreshCapabilities(providerId);
-              await providerRuntime.loadProviders();
-              void providerRuntime.loadProviderModels(providerId, true);
-            }}
-            onSaveSettings={async (settings) => {
-              if (!('apiKey' in settings)) {
-                await handleSaveSettings({
-                  worldline, apiKey: '', webSearchApiKey: '', webSearchProvider: searchSettings.activeProvider,
-                  systemPrompt, enableTts: playback.enableTts, sovitsUrl: playback.sovitsUrl,
-                  enableBgm: playback.enableBgm, bgmVolume: playback.bgmVolume,
-                  enableSfx: playback.enableSfx, sfxVolume: playback.sfxVolume,
-                  identityMode: defaultIdentityMode, selfName, baseUrl: '', model: '', reasoningEffort: providerRuntime.reasoningEffort,
-                  ...settings,
-                });
-                return;
-              }
-              await handleSaveSettings(settings);
-              if (menuSection !== 'connections') return;
-              const version = providerRuntime.bumpConfigVersion(providerRuntime.activeProviderId);
-              void providerRuntime.runChatCheck(providerRuntime.activeProviderId, settings.model || providerRuntime.activeModelId, version);
-            }}
-            onClearWebSearchCredential={searchSettings.clearCredential}
-          />
-        )}
-        character={{
-          relocating,
-          onNotice: (text, kind = 'info') => {
-            if (kind === 'error') setAssetPackError(text);
-            else setAssetPackInfo({ text });
-          },
+        onClearAltCapabilities={() => composerHandleRef.current?.clearAltCapabilities()}
+        updateConfig={updateConfig}
+        reconnect={reconnect}
+        onAssetPackNotice={(text, kind = 'info') => {
+          if (kind === 'error') setAssetPackError(text);
+          else setAssetPackInfo({ text });
         }}
       />
 
