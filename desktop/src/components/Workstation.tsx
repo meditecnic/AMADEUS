@@ -27,8 +27,6 @@ import {
 import { HistorySidebar, type ConversationSummary } from './HistorySidebar';
 import { TtsDebugPanel } from './TtsDebugPanel';
 import * as assetPackMod from '../assetPack';
-import { useAudioPlayer, audioPlayer } from '../hooks/useAudioPlayer';
-import { audioService } from '../services/AudioService';
 import { sentenceArrivals, useArrivalMemory } from '../workstation/arrivalMemory';
 import { parseLeadingEmotion, stripHistoryEmotionTags } from '../workstation/emotion';
 import { Atmosphere } from '../workstation/Atmosphere';
@@ -62,10 +60,8 @@ import { SelectionCopyMenu, TextFieldMenu } from '../workstation/menus';
 import {
   TruncateConfirmDialog,
   copyText,
-  formatReplayError,
   formatTruncateError,
   resolveTruncateFromHistory,
-  type ReplayStatus,
   type TruncateTarget,
 } from '../workstation/MessageMenu';
 import { hearKeystroke } from '../workstation/voiceEnvelope';
@@ -92,6 +88,7 @@ import { CapabilityMarks } from '../workstation/CapabilityHints';
 import type { ModelAbilities, SentAttachment, TurnExtras } from '../workstation/stage2/types';
 import { focusConnectionRow, focusConnectionsTarget } from '../workstation/connections/connectionFocus';
 import { SearchSettingsContext, useSearchSettings } from '../workstation/useSearchSettings';
+import { useWorkstationPlayback } from '../workstation/useWorkstationPlayback';
 import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
 import { useFreshSheets } from '../workstation/sheets/useFreshSheets';
@@ -125,7 +122,6 @@ export type EntrancePhase = 'none' | 'locked' | 'hold' | 'draft' | 'docked' | 'd
 // Keep in sync with backend chat_ws.MAX_USER_MESSAGE_LENGTH.
 const MAX_USER_MESSAGE_LENGTH = 8000;
 const isUserMessageTooLong = (content: string) => Array.from(content.trim()).length > MAX_USER_MESSAGE_LENGTH;
-const AUDIO_INFO_REASONS = new Set(['action_only', 'tts_absent']);
 const withUnsent = (current: string, text: string) => {
   if (!current.trim()) return text;
   return current.trim() === text.trim() ? current : `${text}\n\n${current}`;
@@ -235,12 +231,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     return () => window.clearTimeout(id);
   }, [eggNote]);
   const [systemPrompt, setSystemPrompt] = useState('');
-  const storedTtsChoice = useRef<string | null>(null);
-  const [enableTts, setEnableTts] = useState(() => {
-    try { storedTtsChoice.current = localStorage.getItem('amadeus_pc_enable_tts'); } catch {}
-    return storedTtsChoice.current === 'true';
-  });
-  const [sovitsUrl, setSovitsUrl] = useState('http://127.0.0.1:9880');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   // The system page's sections are built the first time it opens (or in idle time once the entrance is over), not
   // with the rest of the workstation: they are not on screen, and the entrance should not wait for them.
@@ -347,10 +337,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
     setInputText(draftsByScopeRef.current.get(draftScopeKey) ?? '');
   }, [draftScopeKey]);
-  const [replayStatus, setReplayStatus] = useState<ReplayStatus | null>(null);
-  const replayAbortRef = useRef<AbortController | null>(null);
-  const replayRunIdRef = useRef(0);
-  const replayPlayingRef = useRef(false);
   const [truncateTarget, setTruncateTarget] = useState<TruncateTarget | null>(null);
   const [truncateBusy, setTruncateBusy] = useState(false);
   const [truncateError, setTruncateError] = useState<string | null>(null);
@@ -412,28 +398,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     pendingEntryRef.current?.resolve(false);
   }, []);
 
-  const [enableBgm, setEnableBgm] = useState(() => {
-    try { return localStorage.getItem('amadeus_pc_enable_bgm') !== 'false'; } catch { return true; }
-  });
-  const [bgmVolume, setBgmVolume] = useState(() => {
-    try { const v = localStorage.getItem('amadeus_pc_bgm_volume'); return v ? parseFloat(v) : 0.15; } catch { return 0.15; }
-  });
-  const [enableSfx, setEnableSfx] = useState(() => {
-    try { return localStorage.getItem('amadeus_pc_enable_sfx') !== 'false'; } catch { return true; }
-  });
-  const [sfxVolume, setSfxVolume] = useState(() => {
-    try { const v = localStorage.getItem('amadeus_pc_sfx_volume'); return v ? parseFloat(v) : 1.0; } catch { return 1.0; }
-  });
-  const [voiceVolume, setVoiceVolume] = useState(() => {
-    try {
-      const v = localStorage.getItem('amadeus_pc_voice_volume');
-      return v ? Math.max(0, Math.min(1, parseFloat(v))) : 1.0;
-    } catch { return 1.0; }
-  });
-  /** Muting her voice keeps the level for restore and does not touch TTS/autoplay preferences. */
-  const [voiceMuted, setVoiceMuted] = useState(() => {
-    try { return localStorage.getItem('amadeus_pc_voice_muted') === 'true'; } catch { return false; }
-  });
   /** Default for *new* conversations only (Q20-A). Active conversation mode is immutable (Q21). */
   const [defaultIdentityMode, setDefaultIdentityMode] = useState<IdentityMode>(() =>
     loadStoredIdentityMode(),
@@ -462,8 +426,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const switchesSettledRef = useRef<Promise<unknown>>(Promise.resolve());
   const setRuntimeRef = useRef<((patch: SetRuntimeRequest) => Promise<SetRuntimeResult>) | undefined>(undefined);
   const pinOpsRef = useRef<Map<string, { chain: Promise<void>; committed: boolean; seq: number }>>(new Map());
-  const [audioError, setAudioError] = useState<string | null>(null);
-  const [audioInfo, setAudioInfo] = useState<{ code: string } | null>(null);
   const [conversationCreateError, setConversationCreateError] = useState<string | null>(null);
   /** Why opening a history conversation failed: "HTTP <status>" or "network". */
   const [conversationOpenError, setConversationOpenError] = useState<string | null>(null);
@@ -491,6 +453,18 @@ export const Workstation: React.FC<WorkstationProps> = ({
     if (body?.detail?.code === 'data_relocating') markDataRelocating();
   }, [markDataRelocating]);
   const searchSettings = useSearchSettings({ enabled: !locked, onRelocating: flagIfRelocating });
+  const turnBusyRef = useRef({ turnActive: false, isSynthesizing: false });
+  const playback = useWorkstationPlayback({
+    locked,
+    relocating,
+    worldline,
+    sessionId,
+    assetPackRevision,
+    activeConversationIdRef,
+    turnBusyRef,
+    flagIfRelocating,
+    pushMessageNotice,
+  });
   // The quiet update check, once per run; a waiting version is marked on the 系统 key and under 关于.
   const updates = useUpdates();
   const updateMark = updateWaiting(updates);
@@ -511,8 +485,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const sendKeyPressRef = useRef<{ mode: 'send' | 'stop'; source: 'pointer' | 'mouse' | 'key' } | null>(null);
   /** Where the sent text sat in the composer, so the new line can rise from there into the transcript. */
   const sendOriginRef = useRef<{ x: number; y: number } | null>(null);
-  const speakingQueueRef = useRef<number[]>([]);
-  const [speakingId, setSpeakingId] = useState<number | null>(null);
   // The header wordmark that arrives with the entrance is already inked; a later worldline change redraws it.
   const inkedLine = useRef<string | null>(entering ? worldline : null);
   useEffect(() => {
@@ -670,35 +642,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     try { return localStorage.getItem('amadeus_pc_debug_tts') === 'true'; } catch { return false; }
   })();
 
-  // Sync AudioService with state
-  useEffect(() => {
-    if (locked) return;
-    audioService.setEnableBGM(enableBgm);
-    audioService.setBGMVolume(bgmVolume);
-    audioService.setEnableSFX(enableSfx);
-    audioService.setSFXVolume(sfxVolume);
-  }, [locked, enableBgm, bgmVolume, enableSfx, sfxVolume]);
-
-  // Start the worldline playlist on mount, switch it when the line changes,
-  // and resume it when BGM is enabled again in the settings panel.
-  useEffect(() => {
-    // The login's own theme plays while this waits under it.
-    if (locked) return undefined;
-    if (enableBgm) audioService.playBGMForWorldline(worldline, bgmVolume);
-    else audioService.stopBGM();
-    return () => {
-      audioService.stopBGM();
-    };
-  }, [locked, worldline, enableBgm, assetPackRevision]);
-
-  // B07: info/success toasts live in their own ephemeral slots (4s auto-dismiss); persistent error
-  // toasts stay untouched until manually closed and are never overwritten by info notices.
-  useEffect(() => {
-    if (!audioInfo) return;
-    const timer = window.setTimeout(() => setAudioInfo(null), 4000);
-    return () => window.clearTimeout(timer);
-  }, [audioInfo]);
-
   useEffect(() => {
     if (!assetPackInfo) return;
     const timer = window.setTimeout(() => setAssetPackInfo(null), 4000);
@@ -710,17 +653,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     const timer = window.setTimeout(() => setMessageInfo(null), 4000);
     return () => window.clearTimeout(timer);
   }, [messageInfo]);
-
-  const stopReplay = useCallback((stopPlayer = true) => {
-    replayRunIdRef.current += 1;
-    replayAbortRef.current?.abort();
-    replayAbortRef.current = null;
-    setReplayStatus(null);
-    if (stopPlayer && replayPlayingRef.current) audioPlayer.stopAll();
-    replayPlayingRef.current = false;
-  }, []);
-
-  useEffect(() => () => { stopReplay(); }, [stopReplay]);
 
   latestWorldlineRef.current = worldline;
 
@@ -1072,30 +1004,16 @@ export const Workstation: React.FC<WorkstationProps> = ({
     worldline,
     identityMode: defaultIdentityMode,
     selfName,
-    enableTts,
-    sovitsUrl,
+    enableTts: playback.enableTts,
+    sovitsUrl: playback.sovitsUrl,
     providerId: activeProviderId,
     model: activeModelId,
     reasoningEffort,
     getAuthRuntime,
-    onAudioChunk: (sentenceId, base64Data) => {
-      // Chunks play in arrival order; the head of this queue is the sentence being heard.
-      speakingQueueRef.current.push(sentenceId);
-      setSpeakingId(speakingQueueRef.current[0] ?? null);
-      audioPlayer.playBase64(base64Data, () => {
-        speakingQueueRef.current.shift();
-        setSpeakingId(speakingQueueRef.current[0] ?? null);
-      });
-    },
-    onAudioDegraded: (reason: string) => {
-      // Read-aloud being off is a known state, not a per-reply event.
-      if (reason === 'user_disabled') return;
-      if (AUDIO_INFO_REASONS.has(reason)) setAudioInfo({ code: reason });
-      else setAudioError(reason);
-    },
+    onAudioChunk: playback.enqueueAudioChunk,
+    onAudioDegraded: playback.handleAudioDegraded,
     onTurnStarted: (conversationId) => {
-      stopReplay(false);
-      audioPlayer.stopAll();
+      playback.stopAllPlayback();
       if (conversationId) {
         if (!activeConversationIdRef.current) {
           materializeDraftFromRef.current = `${latestWorldlineRef.current}:draft`;
@@ -1293,24 +1211,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   hydrateMessageIdsRef.current = hydrateMessageIds;
   setRuntimeRef.current = setRuntime;
   const turnActive = Boolean(isTurnActive || isThinking);
-
-  // Check the service when read-aloud is enabled without changing the user's saved choice.
-  useEffect(() => {
-    if (!enableTts || locked || relocating) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const response = await apiFetch('/health/dependencies');
-        if (!response.ok) return;
-        const body = await response.json() as { dependencies?: { tts?: { ok?: boolean } } };
-        if (cancelled || body.dependencies?.tts?.ok !== false) return;
-        setAudioError('service_unavailable');
-      } catch {
-        // Health is advisory; the per-turn TTS error path still applies.
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [enableTts, locked, relocating]);
+  turnBusyRef.current = { turnActive, isSynthesizing };
 
   useEffect(() => {
     if (locked) return;
@@ -1334,7 +1235,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     const rollbackWorldline = committedWorldlineRef.current;
     previousWorldlineRef.current = worldline;
     pendingWorldlineRollbackRef.current = rollbackWorldline;
-    audioPlayer.stopAll();
+    playback.stopPlayerOnly();
     setConversationBusy(true);
     setActiveConversationId(null);
     if (!switchWorldline(worldline) && pendingWorldlineRollbackRef.current !== null) {
@@ -1469,27 +1370,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   useEffect(() => {
     if (!locked && !relocating) void loadProviderModels(activeProviderId);
   }, [locked, relocating, activeProviderId, providerDiscoverySignature, loadProviderModels]);
-
-  const { isPlaying } = useAudioPlayer();
-  // stopAll() drops queued chunks without their onEnded; after a quiet moment the speaking queue is stale.
-  useEffect(() => {
-    if (isPlaying) return;
-    const t = window.setTimeout(() => { speakingQueueRef.current = []; setSpeakingId(null); }, 800);
-    return () => window.clearTimeout(t);
-  }, [isPlaying]);
-
-  useEffect(() => {
-    // setVoiceVolume persists the level, so mute goes through setMuted to keep the level for restore.
-    audioPlayer.setVoiceVolume?.(voiceVolume);
-    audioPlayer.setMuted?.(voiceMuted);
-    try { localStorage.setItem('amadeus_pc_voice_muted', String(voiceMuted)); } catch {}
-  }, [voiceVolume, voiceMuted]);
-
-  const handleVoiceVolumeChange = useCallback((value: number) => {
-    const next = Math.max(0, Math.min(1, value));
-    setVoiceVolume(next);
-    try { localStorage.setItem('amadeus_pc_voice_volume', String(next)); } catch {}
-  }, []);
 
   // A missing API key is an onboarding state, not chat history. The socket can
   // emit more than one authentication-related notice while it reconnects;
@@ -1822,9 +1702,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
   useEffect(() => {
     // Missing credentials are an expected setup state, not a runtime failure.
     if (status === 'ERROR' && credentialConfigured) {
-      audioService.playSFX('error', sfxVolume);
+      playback.playSfx('error');
     }
-  }, [status, credentialConfigured, sfxVolume]);
+  }, [status, credentialConfigured, playback.playSfx]);
 
   const replyRunningRef = useRef(false);
   const queuedTurnsLengthRef = useRef(0);
@@ -1907,11 +1787,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
     if (canSendChat && !(attachmentIds.length ? canSendChat(textToSend, attachmentIds) : canSendChat(textToSend))) return;
     // Turn text still gates send via submitBlocked (turnActive/isSynthesizing/queued). When only leftover
     // voice is playing, stop the existing playback path then start the new Turn.
-    if (isPlaying) {
-      audioPlayer.stopAll();
+    if (playback.isPlaying) {
+      playback.stopPlayerOnly();
       stopVoice();
     }
-    audioService.playSFX('send', sfxVolume);
+    playback.playSfx('send');
     const composer = composerRef.current;
     if (composer && !reducedMotion) {
       const box = composer.getBoundingClientRect();
@@ -1978,7 +1858,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     pendingConversationRef.current = target;
     setPendingConversation(target);
     // Self first-send preparation leaves playback to handleSend, after confirmation and its send gate.
-    if (!options.deferPlaybackStop) audioPlayer.stopAll();
+    if (!options.deferPlaybackStop) playback.stopPlayerOnly();
     target.switchDispatched = switchConversation(
       conversation.id,
       history,
@@ -2033,8 +1913,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     // Stays null for network errors: a thrown fetch has no status code to show.
     let failedStatus: number | null = null;
     try {
-      stopReplay(false);
-      audioPlayer.stopAll();
+      playback.stopAllPlayback();
       const response = await apiFetch(
         `/api/conversations/${encodeURIComponent(conversation.id)}/messages?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}`
       );
@@ -2451,7 +2330,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         abandonConversationEntry(false);
         // Q51: deleting the open conversation returns to a blank draft; never silently open another one.
         if (turnActive || isSynthesizing || messages.some(message => message.streaming)) cancelTurn();
-        audioPlayer.stopAll();
+        playback.stopPlayerOnly();
         transcriptScroll.cancelPending();
         setLocalSend(null);
         setActiveConversationId(null);
@@ -2493,7 +2372,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         throw new Error(`conversation forget failed: ${response.status}`);
       }
       if (forgetTarget.id === activeConversationId) {
-        audioPlayer.stopAll();
+        playback.stopPlayerOnly();
         waitingForSwitchAck = switchConversation(
           forgetTarget.id,
           [],
@@ -2512,16 +2391,14 @@ export const Workstation: React.FC<WorkstationProps> = ({
   };
 
   const handleStopVoice = () => {
-    stopReplay(false);
-    audioPlayer.stopAll();
+    playback.stopAllPlayback();
     stopVoice();
   };
 
   const handleCancelTurn = () => {
     setLocalSend(null);
     transcriptScroll.cancelPending();
-    stopReplay(false);
-    audioPlayer.stopAll();
+    playback.stopAllPlayback();
     cancelTurn();
   };
 
@@ -2530,61 +2407,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
       pushMessageNotice(ok ? { text: label, kind: 'info' } : { text: '复制失败，请手动选中复制。', kind: 'error' });
     });
   }, [pushMessageNotice]);
-
-  const handleReplayMessage = useCallback(async (message: Message) => {
-    const convId = activeConversationIdRef.current;
-    if (!convId || !message.dbId || relocating) return;
-    if (turnActive || isSynthesizing || (!replayPlayingRef.current && (isPlaying || audioPlayer.hasPendingPlayback()))) {
-      pushMessageNotice({ text: '她正在回复这一轮，等这轮结束后再重播。', kind: 'info' });
-      return;
-    }
-    stopReplay();
-    const runId = replayRunIdRef.current;
-    const controller = new AbortController();
-    replayAbortRef.current = controller;
-    setReplayStatus({ messageId: message.id, phase: 'loading' });
-    try {
-      const response = await apiFetch(
-        `/api/conversations/${encodeURIComponent(convId)}/messages/${message.dbId}/replay?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}`,
-        { method: 'POST', signal: controller.signal },
-      );
-      if (replayRunIdRef.current !== runId) return;
-      if (!response.ok) {
-        await flagIfRelocating(response);
-        const code = (await response.json().catch(() => null))?.detail?.code as string | undefined;
-        setReplayStatus(null);
-        pushMessageNotice(formatReplayError(code));
-        return;
-      }
-      const data = await response.json() as { source?: 'original' | 'synthesized'; segments?: string[] };
-      if (replayRunIdRef.current !== runId) return;
-      const segments = Array.isArray(data.segments) ? data.segments.filter((s): s is string => typeof s === 'string' && s.length > 0) : [];
-      if (!segments.length) { setReplayStatus(null); pushMessageNotice({ text: '这条回复没有可播放的语音。', kind: 'info' }); return; }
-      if (audioPlayer.hasPendingPlayback()) {
-        stopReplay();
-        pushMessageNotice({ text: '她正在回复这一轮，等这轮结束后再重播。', kind: 'info' });
-        return;
-      }
-      replayPlayingRef.current = true;
-      setReplayStatus({ messageId: message.id, phase: 'playing', source: data.source });
-      const finishReplay = () => {
-        if (replayRunIdRef.current === runId) {
-          replayPlayingRef.current = false;
-          setReplayStatus(null);
-        }
-      };
-      segments.forEach((seg, index) => {
-        const onSettled = index === segments.length - 1 ? finishReplay : undefined;
-        void audioPlayer.playBase64(seg, undefined, onSettled);
-      });
-    } catch (error) {
-      if ((error as { name?: string })?.name === 'AbortError' || replayRunIdRef.current !== runId) return;
-      setReplayStatus(null);
-      pushMessageNotice({ text: '连不上语音服务，暂时无法重播。', kind: 'error' });
-    } finally {
-      if (replayAbortRef.current === controller) replayAbortRef.current = null;
-    }
-  }, [flagIfRelocating, isPlaying, isSynthesizing, pushMessageNotice, relocating, sessionId, stopReplay, turnActive, worldline]);
 
   const handleSaveSettings = async (newSettings: {
     worldline: 'steins_gate' | 'beta';
@@ -2637,7 +2459,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       });
       if (!response.ok) {
         await flagIfRelocating(response);
-        setAudioError('provider_config_save_failed');
+        playback.setAudioError('provider_config_save_failed');
         setCredentialStatus('error');
         throw new Error('provider_config_save_failed');
       }
@@ -2653,7 +2475,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       });
       if (!response.ok) {
         await flagIfRelocating(response);
-        setAudioError('credential_save_failed');
+        playback.setAudioError('credential_save_failed');
         setCredentialStatus('error');
         throw new Error('credential_save_failed');
       }
@@ -2669,16 +2491,14 @@ export const Workstation: React.FC<WorkstationProps> = ({
     searchSettings.setApiKey('');
     setApiKey('');
     setSystemPrompt(newSettings.systemPrompt);
-    if (newSettings.enableTts !== enableTts) {
-      storedTtsChoice.current = String(newSettings.enableTts);
-      try { localStorage.setItem('amadeus_pc_enable_tts', String(newSettings.enableTts)); } catch {}
-    }
-    setEnableTts(newSettings.enableTts);
-    setSovitsUrl(newSettings.sovitsUrl);
-    setEnableBgm(newSettings.enableBgm);
-    setBgmVolume(newSettings.bgmVolume);
-    setEnableSfx(newSettings.enableSfx);
-    setSfxVolume(newSettings.sfxVolume);
+    playback.applySettingsAudio({
+      enableTts: newSettings.enableTts,
+      sovitsUrl: newSettings.sovitsUrl,
+      enableBgm: newSettings.enableBgm,
+      bgmVolume: newSettings.bgmVolume,
+      enableSfx: newSettings.enableSfx,
+      sfxVolume: newSettings.sfxVolume,
+    });
     const nextIdentityMode = normalizeIdentityMode(newSettings.identityMode);
     setDefaultIdentityMode(nextIdentityMode);
     // Slice B: already validated by SettingsModal (reserved/overlong never arrive here).
@@ -2694,10 +2514,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
 
     try {
-      localStorage.setItem('amadeus_pc_enable_bgm', String(newSettings.enableBgm));
-      localStorage.setItem('amadeus_pc_bgm_volume', String(newSettings.bgmVolume));
-      localStorage.setItem('amadeus_pc_enable_sfx', String(newSettings.enableSfx));
-      localStorage.setItem('amadeus_pc_sfx_volume', String(newSettings.sfxVolume));
       persistIdentityMode(nextIdentityMode);
       persistSelfName(newSettings.selfName);
       if (newSettings.reasoningEffort) {
@@ -2739,25 +2555,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
   };
 
-  const handleAudioInit = () => {
-    audioPlayer.init();
-  };
-
   /** Dispatch once now. Only ACK + final lock may publish the outer worldline. */
   const startShift = (to: 'steins_gate' | 'beta') => {
     if (relocating || shiftRef.current || to === worldline) return;
     entryInterruptedByShiftRef.current = pendingConversationRef.current !== null;
     if (entryInterruptedByShiftRef.current) abandonConversationEntry(false);
-    // Leftover voice fades out (well before the commit point of the animation), then stops.
-    if (isPlaying) {
-      const stopPlayback = () => {
-        stopReplay(false);
-        audioPlayer.stopAll();
-      };
-      const fade = audioPlayer.fadeOut?.(400);
-      if (fade) void fade.then(stopPlayback);
-      else stopPlayback();
-    }
+    playback.fadeOutAndStop(400);
     // The menu closes under the overlay once it is covered (WorldlineShift onCovered).
     const run = new ShiftTransaction(`shift-${crypto.randomUUID()}`, worldline, to, () => {
       if (shiftRef.current !== run) return;
@@ -2809,7 +2612,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     : showSetupStatus ? '未连接 · 待配置'
     : sessionRejected ? '未连接 · 会话被拒绝'
     : status === 'CONNECTING' || sessionPending ? '连接中…' : '未连接';
-  const presence = isThinking ? 'thinking' : isPlaying ? 'speaking' : isSynthesizing ? 'voicing' : online ? 'listening' : sessionConnecting || reconnecting ? 'connecting' : 'offline';
+  const presence = isThinking ? 'thinking' : playback.isPlaying ? 'speaking' : isSynthesizing ? 'voicing' : online ? 'listening' : sessionConnecting || reconnecting ? 'connecting' : 'offline';
   /** The sheet's own reading of the link: down (nothing is coming back) stamps the sheet and stops its clock. */
   const linkState = online ? 'up'
     : sessionConnecting || reconnecting ? 'connecting'
@@ -2822,7 +2625,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     const text = latest
       ? ((latest.segments || []).map((segment) => segment.zh).join('') || latest.translation || latest.content)
       : '';
-    return { text, thinking: isThinking, voicing: isPlaying || isSynthesizing };
+    return { text, thinking: isThinking, voicing: playback.isPlaying || isSynthesizing };
   };
   // An old conversation whose connection was removed keeps its history but must be re-pointed by the user.
   const providerGone = Boolean(activeConversation) && providers.length > 0 && (!activeProvider || activeProvider.enabled === false);
@@ -2895,7 +2698,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     },
     beforeListen: () => {
       if (stopMode) handleCancelTurn();
-      else if (isPlaying || replayStatus || audioPlayer.hasPendingPlayback()) handleStopVoice();
+      else if (playback.hasActiveOrPendingPlayback()) handleStopVoice();
     },
     capability: capabilities.hint('voice_input'),
   };
@@ -3067,9 +2870,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
         setTruncateError(formatTruncateError('conversation_changed'));
         return;
       }
-      stopReplay(false);
-      audioPlayer.stopAll();
-      if (isPlaying) stopVoice();
+      playback.stopAllPlayback();
+      if (playback.isPlaying) stopVoice();
 
       const response = await apiFetch(
         `/api/conversations/${encodeURIComponent(convId)}/truncate?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(wl)}`,
@@ -3157,7 +2959,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       data-hold={entrance === 'hold' || locked || undefined}
       inert={entering || undefined}
       aria-hidden={locked || undefined}
-      onMouseDown={handleAudioInit}
+      onMouseDown={playback.initAudio}
       // A shipped desktop app has no use for the browser's page menu (Back, Reload, Inspect); text fields and the
       // transcript bring their own menus, and development builds keep the native one for DevTools.
       onContextMenu={(e) => {
@@ -3224,7 +3026,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         updateMark={updateMark}
         updateVersion={updateMark && 'update' in updates && updates.update ? updates.update.version : undefined}
         onSystem={() => {
-          audioService.playSFX('ui', sfxVolume);
+          playback.playSfx('ui');
           if (isSettingsOpen) closeMenu(); else openMenu();
         }}
         systemButtonRef={systemButtonRef}
@@ -3320,7 +3122,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
                       key={msg.id}
                       message={msg}
                       messages={visibleMessages}
-                      replay={replayStatus}
+                      replay={playback.replayStatus}
                       disabled={relocating}
                       speaker={userHudLabel}
                       extras={extrasOf(msg)}
@@ -3334,12 +3136,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
                       key={msg.id}
                       message={msg}
                       messages={visibleMessages}
-                      replay={replayStatus}
+                      replay={playback.replayStatus}
                       disabled={relocating}
                       worldline={worldline}
                       arriving={arrival.arriving(`m:${msg.id}`, Boolean(msg.streaming))}
                       sentences={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
-                      speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === lastAssistantId ? speakingId : null}
+                      speakingId={playback.isPlaying && playback.replayStatus?.phase !== 'playing' && msg.id === lastAssistantId ? playback.speakingId : null}
                       sheets={sheetsOf(msg)}
                       pinnedSheetId={desk.sheet?.id}
                       canPin={desk.canPin}
@@ -3348,10 +3150,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
                       activityBusy={activityBusy}
                       voicing={Boolean(msg.streaming && isSynthesizing && !isThinking)}
                       canStopVoice={msg.id === lastAssistantId && !showRunningNotice
-                        && (isSynthesizing || (isPlaying && replayStatus?.phase !== 'playing'))}
+                        && (isSynthesizing || (playback.isPlaying && playback.replayStatus?.phase !== 'playing'))}
                       onPin={desk.pin}
-                      onReplay={(targetMsg) => { void handleReplayMessage(targetMsg); }}
-                      onStopReplay={() => stopReplay(true)}
+                      onReplay={(targetMsg) => { void playback.replayMessage(targetMsg); }}
+                      onStopReplay={() => playback.stopReplay(true)}
                       onStopVoice={handleStopVoice}
                       onCopy={handleCopyMessage}
                       onTruncateRequest={(target) => { setTruncateError(null); setTruncateTarget(target); }}
@@ -3604,13 +3406,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
         inert={isMemoryOpen}
         offline={linkState === 'down'}
         emotion={emotion}
-        speaking={isPlaying}
+        speaking={playback.isPlaying}
         glitchState={glitchState}
-        voiceVolume={voiceVolume}
-        voiceMuted={voiceMuted}
-        onVoiceVolume={handleVoiceVolumeChange}
-        onToggleMute={() => setVoiceMuted((m) => !m)}
-        onScopeStop={() => { audioService.playSFX('ui', sfxVolume); handleStopVoice(); }}
+        voiceVolume={playback.voiceVolume}
+        voiceMuted={playback.voiceMuted}
+        onVoiceVolume={playback.setVoiceVolume}
+        onToggleMute={playback.toggleVoiceMute}
+        onScopeStop={() => { playback.playSfx('ui'); handleStopVoice(); }}
         packInstalled={packInstalled}
         onInstallPack={() => openMenu('character')}
         preview={isSettingsOpen ? stagePreview() : null}
@@ -3638,9 +3440,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
         onDismissOpenError={() => setConversationOpenError(null)}
         createError={conversationCreateError}
         onDismissCreateError={() => setConversationCreateError(null)}
-        audioError={audioError}
-        onDismissAudioError={() => setAudioError(null)}
-        audioInfo={audioInfo}
+        audioError={playback.audioError}
+        onDismissAudioError={() => playback.setAudioError(null)}
+        audioInfo={playback.audioInfo}
         assetPackError={assetPackError}
         onDismissAssetPackError={() => setAssetPackError(null)}
         assetPackInfo={assetPackInfo}
@@ -3686,7 +3488,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           ledger: worldlineLedger,
           onShift: (to) => {
             if (relocating) return;
-            if (turnActive || isSynthesizing || isPlaying) setShiftConfirm(to);
+            if (turnActive || isSynthesizing || playback.isPlaying) setShiftConfirm(to);
             else startShift(to);
           },
         }}
@@ -3712,20 +3514,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           },
           pool: stage2.pool ? { pool: stage2.pool, update: stage2.updatePool } : undefined,
         }}
-        sound={{
-          voiceVolume,
-          onVoiceVolume: handleVoiceVolumeChange,
-          voiceOn: !voiceMuted,
-          onVoiceOn: (on) => setVoiceMuted(!on),
-          bgmVolume,
-          onBgmVolume: setBgmVolume,
-          bgmOn: enableBgm,
-          onBgmOn: setEnableBgm,
-          sfxVolume,
-          onSfxVolume: setSfxVolume,
-          sfxOn: enableSfx,
-          onSfxOn: setEnableSfx,
-        }}
+        sound={playback.soundPanelProps}
         usage={{
           conversationId: activeConversationId,
           providerName: (id) => providers.find((row) => row.id === id)?.display_name ?? id,
@@ -3751,12 +3540,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
             webSearchProviders={searchSettings.providers}
             onSelectWebSearchProvider={searchSettings.selectProvider}
             systemPrompt={systemPrompt}
-            enableTts={enableTts}
-            sovitsUrl={sovitsUrl}
-            enableBgm={enableBgm}
-            bgmVolume={bgmVolume}
-            enableSfx={enableSfx}
-            sfxVolume={sfxVolume}
+            enableTts={playback.enableTts}
+            sovitsUrl={playback.sovitsUrl}
+            enableBgm={playback.enableBgm}
+            bgmVolume={playback.bgmVolume}
+            enableSfx={playback.enableSfx}
+            sfxVolume={playback.sfxVolume}
             identityMode={defaultIdentityMode}
             selfName={selfName}
             providerDisplayName={activeProvider?.display_name || activeProviderId}
@@ -3815,7 +3604,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
                 // switched or a search provider picked since the menu opened is never written back.
                 await handleSaveSettings({
                   worldline, apiKey: '', webSearchApiKey: '', webSearchProvider: searchSettings.activeProvider,
-                  systemPrompt, enableTts, sovitsUrl, enableBgm, bgmVolume, enableSfx, sfxVolume,
+                  systemPrompt, enableTts: playback.enableTts, sovitsUrl: playback.sovitsUrl,
+                  enableBgm: playback.enableBgm, bgmVolume: playback.bgmVolume,
+                  enableSfx: playback.enableSfx, sfxVolume: playback.sfxVolume,
                   identityMode: defaultIdentityMode, selfName, baseUrl: '', model: '', reasoningEffort,
                   ...settings,
                 });
@@ -3860,7 +3651,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
       <UnplugDialog
         open={unplugAsk}
-        replying={turnActive || isSynthesizing || isPlaying}
+        replying={turnActive || isSynthesizing || playback.isPlaying}
         onConfirm={() => {
           setUnplugAsk(false);
           if (turnActive || isSynthesizing) handleCancelTurn();
@@ -3935,7 +3726,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         <TtsDebugPanel
           sendDebugTts={sendDebugTts}
           isSynthesizing={isSynthesizing}
-          isPlaying={isPlaying}
+          isPlaying={playback.isPlaying}
         />
       )}
     </div>
