@@ -87,7 +87,12 @@ async def _web_search(context: AbilityContext) -> dict[str, Any]:
 
 
 async def _web_fetch(context: AbilityContext) -> dict[str, Any]:
-    return entry("unavailable", "not_open")
+    if not search_service.is_enabled():
+        return entry("off", "search_disabled", gate="not_applicable")
+    candidates = search_service.fetch_candidates()
+    if candidates:
+        return entry("ready", gate="not_applicable", sends_to=candidates)
+    return entry("off", "no_search_key", gate="not_applicable")
 
 
 async def _voice_input(context: AbilityContext) -> dict[str, Any]:

@@ -1,12 +1,13 @@
-"""Rate-limited multi-provider web search (Tavily / Firecrawl only; no DDG fallback)."""
+"""Web search and link reading: the free pool in the user's order, then only the switches the user turned on."""
 
 from __future__ import annotations
 
 import asyncio
 from collections import deque
+from collections.abc import Collection
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import hashlib
 import logging
@@ -14,17 +15,22 @@ import os
 import re
 import time
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import httpx
 
 from app.db import get_db
 from app.services.credentials import credential_store
+from app.services.model_usage import record_lookup
 
 logger = logging.getLogger(__name__)
 
-SearchProviderId = Literal["tavily", "firecrawl"]
+SearchProviderId = Literal["tinyfish", "exa", "tavily", "firecrawl"]
 
-SEARCH_PROVIDERS: tuple[SearchProviderId, ...] = ("tavily", "firecrawl")
+SEARCH_PROVIDERS: tuple[SearchProviderId, ...] = ("tinyfish", "exa", "tavily", "firecrawl")
+# Protocol v1 let the user pick one of these two; `active_provider` stays an alias for whichever comes first.
+LEGACY_PROVIDERS: tuple[SearchProviderId, ...] = ("tavily", "firecrawl")
+FETCH_PROVIDERS: tuple[SearchProviderId, ...] = ("tinyfish", "tavily")
 # Legacy single-key id remains the Tavily slot so existing installs keep working.
 SEARCH_CREDENTIAL_ID = "search.tavily"
 SEARCH_CREDENTIAL_BY_PROVIDER: dict[str, str] = {
@@ -51,6 +57,9 @@ def block_outbound_search(reason: str = "attachment_context"):
 def is_outbound_search_blocked() -> bool:
     return _OUTBOUND_SEARCH_BLOCKED.get() is not None
 SEARCH_ENABLED_ID = "search.enabled"
+SEARCH_KEYLESS_ID = "search.keyless_fallback"
+SEARCH_DEEPSEEK_ID = "search.deepseek_fallback"
+DEEPSEEK_CREDENTIAL_ID = "deepseek"
 
 SearchPoolId = Literal["tinyfish", "exa", "tavily", "firecrawl", "gemini_native"]
 SEARCH_POOL: tuple[SearchPoolId, ...] = ("tinyfish", "exa", "tavily", "firecrawl", "gemini_native")
@@ -67,10 +76,10 @@ _MIGRATION_RESERVE = "从旧版升级的那个月，本机用量含迁移预留�
 # Free allowances as each service published them in 2026-12; the console stays the authority.
 SEARCH_POOL_INFO: dict[SearchPoolId, dict[str, Any]] = {
     "tinyfish": {
-        "label": "TinyFish", "docs_url": "https://www.tinyfish.ai/", "retains_queries": False,
+        "label": "TinyFish", "docs_url": "https://agent.tinyfish.ai/api-keys", "retains_queries": False,
         "shared_allowance": False,
-        "hint": "TinySearch 另有每分钟 30 次、每小时 500 次的限速。",
-        "search": _allowance("requests", "day", None), "fetch": _allowance("requests", "day", 1000),
+        "hint": "搜索每天免费 12,000 次、每分钟 30 次；读网页每天免费 1,000 个网址。每天 0 点（UTC）重置。",
+        "search": _allowance("requests", "day", 12000), "fetch": _allowance("requests", "day", 1000),
     },
     "exa": {
         "label": "Exa", "docs_url": "https://dashboard.exa.ai/api-keys", "retains_queries": True,
@@ -97,12 +106,25 @@ SEARCH_POOL_INFO: dict[SearchPoolId, dict[str, Any]] = {
         "search": _allowance("requests", "month", 5000), "fetch": None,
     },
 }
-SEARCH_FALLBACK_NOTE = "按顺序试已配好的搜索服务，一家没结果或出错就换下一家。"
+SEARCH_FALLBACK_NOTE = "按顺序试已配好的搜索服务，一家用完、没结果或出错就换下一家。"
 SEARCH_ENV_KEYS: dict[str, str] = {
     "tinyfish": "TINYFISH_API_KEY",
     "exa": "EXA_API_KEY",
     "tavily": "TAVILY_API_KEY",
     "firecrawl": "FIRECRAWL_API_KEY",
+}
+
+VIA_LABEL: dict[str, str] = {
+    "tinyfish": "TinyFish", "exa": "Exa", "tavily": "Tavily", "firecrawl": "Firecrawl",
+    "tavily_keyless": "Tavily", "deepseek": "DeepSeek",
+}
+_USAGE_NAME: dict[tuple[str, str], str] = {
+    ("tinyfish", "search"): "TinySearch", ("tinyfish", "fetch"): "TinyFetch",
+    ("exa", "search"): "Exa Search",
+    ("tavily", "search"): "Tavily Search", ("tavily", "fetch"): "Tavily Extract",
+    ("tavily_keyless", "search"): "Tavily Search (keyless)", ("tavily_keyless", "fetch"): "Tavily Extract (keyless)",
+    ("firecrawl", "search"): "Firecrawl Search",
+    ("deepseek", "search"): "DeepSeek Search", ("deepseek", "fetch"): "DeepSeek Fetch",
 }
 
 INJECTION_PATTERNS = re.compile(
@@ -125,16 +147,25 @@ _WORLD_CUP_RESULT = re.compile(
 _YEAR = re.compile(r"(?<!\d)(20\d{2})(?!\d)")
 _RELATIVE_YEAR = re.compile(r"今年|本届|this\s+year|current", re.I)
 
+RESULT_LIMIT = 5
+EXCERPT_CHARS = 280
+SNIPPET_CHARS = 1200
+PAGE_CHARS = 8000
+DEEPSEEK_QUERY_CHARS = 128
+
 
 class SearchEvidenceError(RuntimeError):
     """A stable, redacted failure raised when search produced no usable evidence."""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, *, reason: str | None = None, hint: str | None = None):
         self.code = code if code in _SEARCH_FAILURE_MESSAGES else "unavailable"
+        self.reason = reason or code
+        self.hint = hint
         super().__init__(_SEARCH_FAILURE_MESSAGES[self.code])
 
 
 _ALLOWANCE_SPENT = {402, 432, 433}
+_KEYLESS_LIMITED = {429, 432, 433}
 
 
 def _period(period: str, moment: datetime) -> tuple[str, str]:
@@ -157,9 +188,18 @@ def _key_tag(api_key: str) -> str:
     return hashlib.sha256(api_key.encode()).hexdigest()[:16]
 
 
+def _spent(provider: str, exc: Exception) -> bool:
+    if not isinstance(exc, httpx.HTTPStatusError):
+        return False
+    status = exc.response.status_code
+    if status in _ALLOWANCE_SPENT:
+        return True
+    return provider == "tinyfish" and status == 429 and "free_allowance_exhausted" in exc.response.text
+
+
 def normalize_search_provider(value: str | None) -> SearchProviderId:
     candidate = (value or "").strip().lower()
-    if candidate in SEARCH_PROVIDERS:
+    if candidate in LEGACY_PROVIDERS:
         return candidate  # type: ignore[return-value]
     return "tavily"
 
@@ -180,6 +220,32 @@ def prepare_search_query(query: str, now: datetime | None = None) -> str:
     )
 
 
+def _clip(text: Any, limit: int) -> str:
+    value = " ".join(str(text or "").split())
+    return value if len(value) <= limit else value[:limit].rstrip() + "…"
+
+
+def source_item(title: Any, url: Any, excerpt: Any, site: Any = None, date: Any = None) -> dict[str, str]:
+    """One row of a reply's sources (contract `source_item`)."""
+    link = str(url or "").strip()
+    host = urlsplit(link).hostname or ""
+    item = {
+        "title": _clip(title, 200) or host or link,
+        "site": _clip(site, 80) or host,
+        "url": link,
+        "excerpt": _clip(excerpt, EXCERPT_CHARS),
+    }
+    if date:
+        item["date"] = str(date)[:10]
+    return item
+
+
+def _evidence(rows: list[tuple[dict[str, str], str]]) -> str:
+    return "\n\n".join(
+        f"Title: {item['title']}\nURL: {item['url']}\nContent: {content}" for item, content in rows
+    )
+
+
 @dataclass(slots=True)
 class SearchResponse:
     query: str
@@ -187,6 +253,12 @@ class SearchResponse:
     evidence: str
     degraded_reason: str | None = None
     cached: bool = False
+    items: list[dict[str, str]] = field(default_factory=list)
+    hint: str | None = None
+
+    @property
+    def via(self) -> str:
+        return VIA_LABEL.get(self.source, self.source)
 
     @property
     def failure_code(self) -> str | None:
@@ -261,21 +333,65 @@ class SearchService:
     def set_enabled(enabled: bool) -> None:
         credential_store.set(SEARCH_ENABLED_ID, "1" if enabled else "0")
 
+    def keyless_enabled(self) -> bool:
+        return self._stored(SEARCH_KEYLESS_ID) == "1"
+
+    @staticmethod
+    def set_keyless(enabled: bool) -> None:
+        credential_store.set(SEARCH_KEYLESS_ID, "1" if enabled else "0")
+
+    def deepseek_search_enabled(self) -> bool:
+        return self._stored(SEARCH_DEEPSEEK_ID) == "1"
+
+    @staticmethod
+    def set_deepseek_search(enabled: bool) -> None:
+        credential_store.set(SEARCH_DEEPSEEK_ID, "1" if enabled else "0")
+
+    def keyless_usable(self) -> bool:
+        return self.keyless_enabled() and not self.any_paid_provider_configured()
+
+    def deepseek_usable(self) -> bool:
+        return self.deepseek_search_enabled() and self._model_key_configured(DEEPSEEK_CREDENTIAL_ID)
+
     def get_active_provider(self) -> SearchProviderId:
-        return self._provider_order()[0]
+        return self._legacy_order()[0]
 
     def promote(self, provider: SearchProviderId) -> None:
-        """Try `provider` before the other open services, leaving the rest of the order where it was."""
+        """Try `provider` before the other legacy service, leaving the rest of the order where it was."""
         order = self.get_order()
-        slots = [index for index, item in enumerate(order) if item in SEARCH_PROVIDERS]
+        slots = [index for index, item in enumerate(order) if item in LEGACY_PROVIDERS]
         ranked = [provider, *(order[index] for index in slots if order[index] != provider)]
         for index, item in zip(slots, ranked):
             order[index] = item
         self.set_order(order)
 
-    def fallback_candidates(self) -> list[SearchProviderId]:
+    def keyed_order(self) -> list[SearchProviderId]:
+        return [item for item in self.get_order() if item in SEARCH_PROVIDERS and self.provider_configured(item)]  # type: ignore[misc]
+
+    def fallback_candidates(self) -> list[str]:
         """Every service one search may reach, in the order it tries them."""
-        return [provider for provider in self._provider_order() if self.provider_configured(provider)]
+        candidates: list[str] = list(self.keyed_order())
+        if self.keyless_usable():
+            candidates.append("tavily")
+        if self.deepseek_usable():
+            candidates.append("deepseek")
+        return candidates
+
+    def fetch_candidates(self) -> list[str]:
+        candidates: list[str] = [item for item in self.keyed_order() if item in FETCH_PROVIDERS]
+        if self.keyless_usable():
+            candidates.append("tavily")
+        if self.deepseek_usable():
+            candidates.append("deepseek")
+        return candidates
+
+    def can_search(self) -> bool:
+        return self.is_enabled() and (
+            self.any_paid_provider_configured() or self.keyless_usable() or self.deepseek_usable()
+        )
+
+    def can_fetch(self) -> bool:
+        return self.is_enabled() and bool(self.fetch_candidates())
 
     def provider_configured(self, provider: str) -> bool:
         return bool(self.configured_key(provider))
@@ -318,6 +434,7 @@ class SearchService:
                 "fetch": dict(info["fetch"]) if info["fetch"] else None,
             }
         active = self.get_active_provider()
+        deepseek_key = self._model_key_configured(DEEPSEEK_CREDENTIAL_ID)
         return {
             "enabled": self.is_enabled(),
             "active_provider": active,
@@ -326,10 +443,10 @@ class SearchService:
             "fallback_note": SEARCH_FALLBACK_NOTE,
             "order": self.get_order(),
             "providers": providers,
-            "keyless_fallback": {"enabled": False, "available": False, "scope": "no_key_only",
-                                 "sends_to": "tavily", "retains_queries": True},
-            "deepseek_search_fallback": {"enabled": False, "visible": self._model_key_configured("deepseek"),
-                                         "available": False, "sends_to": "deepseek"},
+            "keyless_fallback": {"enabled": self.keyless_enabled(), "available": not self.any_paid_provider_configured(),
+                                 "scope": "no_key_only", "sends_to": "tavily", "retains_queries": True},
+            "deepseek_search_fallback": {"enabled": self.deepseek_search_enabled(), "visible": deepseek_key,
+                                         "available": deepseek_key, "sends_to": "deepseek"},
             "model_native_paid_fallback": {"enabled": False, "available": False},
             "configured": self.any_paid_provider_configured(),
         }
@@ -374,8 +491,20 @@ class SearchService:
         if self._client and not self._client.is_closed:
             await self._client.aclose()
 
-    def _provider_order(self) -> list[SearchProviderId]:
-        return [item for item in self.get_order() if item in SEARCH_PROVIDERS]  # type: ignore[misc]
+    def _legacy_order(self) -> list[SearchProviderId]:
+        return [item for item in self.get_order() if item in LEGACY_PROVIDERS]  # type: ignore[misc]
+
+    def lookup_hint(self, reasons: Collection[str] = ()) -> str | None:
+        if not self.deepseek_search_enabled() and self._model_key_configured(DEEPSEEK_CREDENTIAL_ID):
+            return "enable_deepseek_search"
+        if "keyless_rate_limited" in reasons or not self.any_paid_provider_configured():
+            return "add_search_key"
+        return None
+
+    def _failed(self, query: str, reasons: list[str], fallback: str) -> SearchResponse:
+        reason = next((item for item in reasons if item == "keyless_rate_limited"), None) or (
+            reasons[-1] if reasons else fallback)
+        return SearchResponse(query, "none", "Web lookup unavailable.", reason, hint=self.lookup_hint(reasons))
 
     async def search(self, query: str) -> SearchResponse:
         blocked_reason = _OUTBOUND_SEARCH_BLOCKED.get()
@@ -399,63 +528,115 @@ class SearchService:
         if not self.is_enabled():
             return SearchResponse(query, "none", "Web Search is turned off in settings.", "search_disabled")
         provider_query = prepare_search_query(query)
-        key = f"{self.get_active_provider()}::{query.casefold()}"
+        key = f"{','.join(self.fallback_candidates())}::{query.casefold()}"
         cached = self._cache.get(key)
         if cached and cached[0] > time.monotonic():
             response = cached[1]
             return SearchResponse(
-                response.query,
-                response.source,
-                response.evidence,
-                response.degraded_reason,
-                True,
+                response.query, response.source, response.evidence, response.degraded_reason, True,
+                list(response.items), response.hint,
             )
         await self.start()
 
-        last_reason: str | None = None
-        for provider in self._provider_order():
-            api_key = self.configured_key(provider)
-            if not api_key:
-                last_reason = f"{provider}_key_missing"
-                continue
-            sent_at = datetime.now(timezone.utc)
-            allowed, reason = await self._consume_search_credit(provider, moment=sent_at, api_key=api_key)
-            if not allowed:
-                last_reason = reason or "rate_limited"
-                continue
-            try:
-                if provider == "tavily":
-                    response = await self._tavily(provider_query, api_key)
-                else:
-                    response = await self._firecrawl(provider_query, api_key)
-                if response.failure_code is None:
-                    self._cache[key] = (time.monotonic() + 600, response)
-                    return SearchResponse(
-                        query,
-                        response.source,
-                        response.evidence,
-                        response.degraded_reason,
-                    )
-                last_reason = response.degraded_reason or response.failure_code
-            except Exception as exc:
-                # Broad on purpose: HTTP/JSON/response-shape errors of any type
-                # fail closed to the next provider or a degraded response.
-                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in _ALLOWANCE_SPENT:
-                    await self._mark_exhausted(provider, api_key, sent_at)
-                elif isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
-                    await self._refund(provider, sent_at)
-                last_reason = f"{provider}_error:{type(exc).__name__}"
+        reasons: list[str] = []
+        attempts = [(provider, self._keyed_search) for provider in self.keyed_order()]
+        if self.keyless_usable():
+            attempts.append(("tavily_keyless", self._keyless_search))
+        if self.deepseek_usable():
+            attempts.append(("deepseek", self._deepseek_search))
+        for provider, run in attempts:
+            response, reason = await run(provider, provider_query)
+            if response is not None and response.failure_code is None:
+                self._cache[key] = (time.monotonic() + 600, response)
+                return SearchResponse(query, response.source, response.evidence, items=response.items)
+            reasons.append(reason or (response.failure_code if response else "unavailable"))
 
         # No DuckDuckGo (or other free HTML) degradation path — fail closed.
-        reason = last_reason or "no_paid_provider"
-        response = SearchResponse(
-            query,
-            "none",
-            "Web Search unavailable: configure Tavily or Firecrawl.",
-            reason,
-        )
+        response = self._failed(query, reasons, "no_search_service")
         self._cache[key] = (time.monotonic() + 120, response)
         return response
+
+    async def fetch(self, url: str) -> SearchResponse:
+        blocked_reason = _OUTBOUND_SEARCH_BLOCKED.get()
+        if blocked_reason is not None:
+            return SearchResponse(url, "none", "Link reading is disabled while external attachment content is in context.",
+                                  blocked_reason)
+        if not self.is_enabled():
+            return SearchResponse(url, "none", "Web Search is turned off in settings.", "search_disabled")
+        await self.start()
+        reasons: list[str] = []
+        attempts = [(provider, self._keyed_fetch) for provider in self.keyed_order() if provider in FETCH_PROVIDERS]
+        if self.keyless_usable():
+            attempts.append(("tavily_keyless", self._keyless_fetch))
+        if self.deepseek_usable():
+            attempts.append(("deepseek", self._deepseek_fetch))
+        for provider, run in attempts:
+            response, reason = await run(provider, url)
+            if response is not None and response.failure_code is None:
+                return response
+            reasons.append(reason or "no_results")
+        return self._failed(url, reasons, "no_fetch_service")
+
+    async def _keyed_search(self, provider: str, query: str) -> tuple[SearchResponse | None, str | None]:
+        return await self._keyed(provider, "search", query, self._SEARCHERS[provider])
+
+    async def _keyed_fetch(self, provider: str, url: str) -> tuple[SearchResponse | None, str | None]:
+        return await self._keyed(provider, "fetch", url, self._FETCHERS[provider])
+
+    async def _keyed(self, provider: str, capability: str, target: str, send) -> tuple[SearchResponse | None, str | None]:
+        api_key = self.configured_key(provider)
+        sent_at = datetime.now(timezone.utc)
+        allowed, reason = await self._consume_search_credit(provider, capability, moment=sent_at, api_key=api_key)
+        if not allowed:
+            return None, reason
+        try:
+            response = await send(self, target, api_key)
+        except Exception as exc:
+            await self._refund(provider, sent_at, capability)
+            if _spent(provider, exc):
+                await self._mark_exhausted(provider, api_key, sent_at, capability)
+                return None, f"{provider}_exhausted"
+            return None, f"{provider}_error:{type(exc).__name__}"
+        await record_lookup(provider, _USAGE_NAME[(provider, capability)], capability, "free_pool")
+        return response, None
+
+    async def _keyless_search(self, provider: str, query: str) -> tuple[SearchResponse | None, str | None]:
+        return await self._unmetered(provider, "search", query, self._tavily_keyless, "free_pool")
+
+    async def _keyless_fetch(self, provider: str, url: str) -> tuple[SearchResponse | None, str | None]:
+        return await self._unmetered(provider, "fetch", url, self._tavily_extract_keyless, "free_pool")
+
+    async def _deepseek_search(self, provider: str, query: str) -> tuple[SearchResponse | None, str | None]:
+        return await self._unmetered(provider, "search", query, self._deepseek_tool_search, "paid")
+
+    async def _deepseek_fetch(self, provider: str, url: str) -> tuple[SearchResponse | None, str | None]:
+        return await self._unmetered(provider, "fetch", url, self._deepseek_tool_fetch, "paid")
+
+    async def _unmetered(self, provider: str, capability: str, target: str, send,
+                         tier: str) -> tuple[SearchResponse | None, str | None]:
+        async with self._lock:
+            if not self._take_minute_slot():
+                return None, "minute_limit"
+        try:
+            response = await send(target)
+        except Exception as exc:
+            if provider == "tavily_keyless" and isinstance(exc, httpx.HTTPStatusError) \
+                    and exc.response.status_code in _KEYLESS_LIMITED:
+                return None, "keyless_rate_limited"
+            return None, f"{provider}_error:{type(exc).__name__}"
+        if response.failure_code is None:
+            await record_lookup(provider.removesuffix("_keyless"), _USAGE_NAME[(provider, capability)],
+                                capability, tier)
+        return response, None
+
+    def _take_minute_slot(self) -> bool:
+        now = time.monotonic()
+        while self._calls and now - self._calls[0] >= 60:
+            self._calls.popleft()
+        if len(self._calls) >= self.minute_limit:
+            return False
+        self._calls.append(now)
+        return True
 
     async def _consume_search_credit(self, provider: str, capability: str = "search",
                                      moment: datetime | None = None,
@@ -492,7 +673,7 @@ class SearchService:
             return True, None
 
     async def _refund(self, provider: str, sent_at: datetime, capability: str = "search") -> None:
-        """A request that never reached the service gives its units back."""
+        """A request the service did not answer gives its units back: only answered requests are counted."""
         allowance = SEARCH_POOL_INFO[provider][capability]
         period_key, _ = _period(allowance["period"], sent_at)
         db = await get_db("steins_gate", "control")
@@ -525,90 +706,140 @@ class SearchService:
         finally:
             await db.close()
 
-    async def _tavily(self, query: str, api_key: str) -> SearchResponse:
+    async def _post(self, url: str, headers: dict[str, str], body: dict[str, Any]) -> Any:
         assert self._client is not None
-        response = await self._client.post(
-            "https://api.tavily.com/search",
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            json={
-                "query": query,
-                "search_depth": "basic",
-                "max_results": 5,
-                "include_answer": True,
-            },
+        response = await self._client.post(url, headers={**headers, "Content-Type": "application/json"}, json=body)
+        response.raise_for_status()
+        return response.json() if response.content else {}
+
+    @staticmethod
+    def _results(query: str, source: str, rows: list[tuple[dict[str, str], str]], lead: str = "") -> SearchResponse:
+        rows = [(item, content) for item, content in rows if item["url"]][:RESULT_LIMIT]
+        evidence = "\n\n".join(part for part in (lead, _evidence(rows)) if part)
+        return SearchResponse(query, source, evidence or "No results.", items=[item for item, _ in rows])
+
+    @staticmethod
+    def _page(url: str, source: str, title: Any, content: Any, date: Any = None) -> SearchResponse:
+        text = str(content or "").strip()
+        if not text:
+            return SearchResponse(url, source, "No results.")
+        item = source_item(title, url, text, date=date)
+        page = text if len(text) <= PAGE_CHARS else text[:PAGE_CHARS] + "…"
+        return SearchResponse(url, source, f"Title: {item['title']}\nURL: {url}\nContent: {page}", items=[item])
+
+    async def _tinyfish(self, query: str, api_key: str) -> SearchResponse:
+        assert self._client is not None
+        response = await self._client.get(
+            "https://api.search.tinyfish.ai", params={"query": query}, headers={"X-API-Key": api_key},
         )
         response.raise_for_status()
-        payload = response.json()
-        evidence: list[str] = []
-        if payload.get("answer"):
-            evidence.append(str(payload["answer"]))
-        for item in payload.get("results", [])[:5]:
-            evidence.append(
-                f"Title: {item.get('title', '')}\n"
-                f"URL: {item.get('url', '')}\n"
-                f"Content: {item.get('content', '')}"
-            )
-        return SearchResponse(query, "tavily", "\n\n".join(evidence) or "No results.")
+        rows = (response.json() or {}).get("results") or []
+        return self._results(query, "tinyfish", [
+            (source_item(row.get("title"), row.get("url"), row.get("snippet"), row.get("site_name"), row.get("date")),
+             _clip(row.get("snippet"), SNIPPET_CHARS))
+            for row in rows if isinstance(row, dict)
+        ])
+
+    async def _exa(self, query: str, api_key: str) -> SearchResponse:
+        payload = await self._post("https://api.exa.ai/search", {"x-api-key": api_key}, {
+            "query": query, "type": "auto", "numResults": RESULT_LIMIT, "contents": {"highlights": True},
+        })
+        rows = []
+        for row in payload.get("results") or []:
+            if not isinstance(row, dict):
+                continue
+            highlights = " … ".join(str(part) for part in row.get("highlights") or [] if part)
+            text = highlights or row.get("summary") or row.get("text") or ""
+            rows.append((source_item(row.get("title"), row.get("url"), text, None, row.get("publishedDate")),
+                         _clip(text, SNIPPET_CHARS)))
+        return self._results(query, "exa", rows)
+
+    async def _tavily(self, query: str, api_key: str, *, keyless: bool = False) -> SearchResponse:
+        headers = {"X-Tavily-Access-Mode": "keyless"} if keyless else {"Authorization": f"Bearer {api_key}"}
+        payload = await self._post("https://api.tavily.com/search", headers, {
+            "query": query, "search_depth": "basic", "max_results": RESULT_LIMIT, "include_answer": True,
+        })
+        rows = [
+            (source_item(row.get("title"), row.get("url"), row.get("content"), None, row.get("published_date")),
+             _clip(row.get("content"), SNIPPET_CHARS))
+            for row in payload.get("results") or [] if isinstance(row, dict)
+        ]
+        source = "tavily_keyless" if keyless else "tavily"
+        return self._results(query, source, rows, lead=str(payload.get("answer") or ""))
+
+    async def _tavily_keyless(self, query: str) -> SearchResponse:
+        return await self._tavily(query, "", keyless=True)
 
     async def _firecrawl(self, query: str, api_key: str) -> SearchResponse:
         """Firecrawl /v2/search — Bearer auth, returns web hits with snippets/markdown."""
-        assert self._client is not None
-        response = await self._client.post(
-            "https://api.firecrawl.dev/v2/search",
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
-            json={"query": query, "limit": 5},
-        )
-        response.raise_for_status()
-        payload = response.json() if response.content else {}
-        evidence = self._format_firecrawl_evidence(payload)
-        return SearchResponse(query, "firecrawl", evidence or "No results.")
-
-    @staticmethod
-    def _format_firecrawl_evidence(payload: dict[str, Any]) -> str:
+        payload = await self._post("https://api.firecrawl.dev/v2/search",
+                                   {"Authorization": f"Bearer {api_key}"}, {"query": query, "limit": RESULT_LIMIT})
         data = payload.get("data", payload)
-        rows: list[Any]
         if isinstance(data, dict):
             rows = data.get("web") or data.get("results") or data.get("organic") or []
         elif isinstance(data, list):
             rows = data
         else:
             rows = []
-        chunks: list[str] = []
-        for item in rows[:5]:
-            if not isinstance(item, dict):
+        hits = []
+        for row in rows:
+            if not isinstance(row, dict):
                 continue
-            title = item.get("title") or item.get("name") or ""
-            url = item.get("url") or item.get("link") or item.get("href") or ""
-            content = (
-                item.get("description")
-                or item.get("snippet")
-                or item.get("markdown")
-                or item.get("content")
-                or item.get("text")
-                or ""
-            )
-            if isinstance(content, str) and len(content) > 1200:
-                content = content[:1200] + "…"
-            chunks.append(f"Title: {title}\nURL: {url}\nContent: {content}")
-        return "\n\n".join(chunks)
+            content = (row.get("description") or row.get("snippet") or row.get("markdown")
+                       or row.get("content") or row.get("text") or "")
+            url = row.get("url") or row.get("link") or row.get("href") or ""
+            hits.append((source_item(row.get("title") or row.get("name"), url, content),
+                         _clip(content, SNIPPET_CHARS)))
+        return self._results(query, "firecrawl", hits)
+
+    async def _deepseek_tool_search(self, query: str) -> SearchResponse:
+        key = credential_store.get(DEEPSEEK_CREDENTIAL_ID) or ""
+        payload = await self._post("https://api.deepseek.com/v1/tools/search", {"Authorization": f"Bearer {key}"},
+                                   {"query": query[:DEEPSEEK_QUERY_CHARS], "count": RESULT_LIMIT})
+        rows = [
+            (source_item(row.get("title"), row.get("url"), row.get("snippet") or row.get("summary"),
+                         row.get("site_name"), row.get("date")),
+             _clip(row.get("summary") or row.get("snippet"), SNIPPET_CHARS))
+            for row in payload.get("results") or [] if isinstance(row, dict)
+        ]
+        return self._results(query, "deepseek", rows)
+
+    async def _tinyfetch(self, url: str, api_key: str) -> SearchResponse:
+        payload = await self._post("https://api.fetch.tinyfish.ai", {"X-API-Key": api_key},
+                                   {"urls": [url], "format": "markdown"})
+        row = next((item for item in payload.get("results") or [] if isinstance(item, dict)), None)
+        if row is None:
+            return SearchResponse(url, "tinyfish", "No results.")
+        return self._page(url, "tinyfish", row.get("title"), row.get("text"), row.get("published_date"))
+
+    async def _tavily_extract(self, url: str, api_key: str, *, keyless: bool = False) -> SearchResponse:
+        headers = {"X-Tavily-Access-Mode": "keyless"} if keyless else {"Authorization": f"Bearer {api_key}"}
+        payload = await self._post("https://api.tavily.com/extract", headers, {"urls": [url], "format": "markdown"})
+        row = next((item for item in payload.get("results") or [] if isinstance(item, dict)), None)
+        source = "tavily_keyless" if keyless else "tavily"
+        if row is None:
+            return SearchResponse(url, source, "No results.")
+        return self._page(url, source, row.get("title"), row.get("raw_content"))
+
+    async def _tavily_extract_keyless(self, url: str) -> SearchResponse:
+        return await self._tavily_extract(url, "", keyless=True)
+
+    async def _deepseek_tool_fetch(self, url: str) -> SearchResponse:
+        key = credential_store.get(DEEPSEEK_CREDENTIAL_ID) or ""
+        payload = await self._post("https://api.deepseek.com/v1/tools/fetch", {"Authorization": f"Bearer {key}"},
+                                   {"url": url})
+        return self._page(url, "deepseek", payload.get("title"), payload.get("content"))
+
+    _SEARCHERS = {"tinyfish": _tinyfish, "exa": _exa, "tavily": _tavily, "firecrawl": _firecrawl}
+    _FETCHERS = {"tinyfish": _tinyfetch, "tavily": _tavily_extract}
 
     async def health(self) -> dict[str, object]:
         snapshot = await self.snapshot()
         active = self.get_active_provider()
-        if self.provider_configured(active):
-            primary = active
-        elif self.provider_configured("tavily"):
-            primary = "tavily"
-        elif self.provider_configured("firecrawl"):
-            primary = "firecrawl"
-        else:
-            primary = "none"
+        keyed = self.keyed_order()
         return {
             "ok": True,
-            "primary": primary,
+            "primary": keyed[0] if keyed else "none",
             "active_provider": active,
             "tavily_configured": self.provider_configured("tavily"),
             "firecrawl_configured": self.provider_configured("firecrawl"),

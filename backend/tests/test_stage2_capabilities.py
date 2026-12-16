@@ -40,7 +40,7 @@ def test_unopened_abilities_say_so(isolated_provider_credentials, tmp_path, monk
     with _client(tmp_path, monkeypatch) as client:
         r = client.get("/api/capabilities", params={"provider_id": "deepseek", "model": "deepseek-chat"})
         capabilities = r.json()["capabilities"]
-        for name in ("web_fetch", "voice_input", "sheets"):
+        for name in ("voice_input", "sheets"):
             assert capabilities[name]["state"] == "unavailable"
             assert capabilities[name]["reason"] == "not_open"
             assert capabilities[name]["sends_to"] == []
@@ -87,15 +87,17 @@ def test_search_order_keeps_every_service_once(isolated_provider_credentials, tm
         assert moved.json()["order"][0] == "firecrawl"
 
 
-def test_paid_and_keyless_fallbacks_stay_closed(isolated_provider_credentials, tmp_path, monkeypatch):
+def test_fallback_switches_start_off_and_the_models_own_search_stays_closed(isolated_provider_credentials, tmp_path,
+                                                                           monkeypatch):
     with _client(tmp_path, monkeypatch) as client:
-        for change in ({"keyless_fallback": True}, {"deepseek_search_fallback": True},
-                       {"model_native_paid_fallback": True}):
-            r = client.patch("/api/search/settings", json=change)
-            assert r.status_code == 501
         snapshot = client.get("/api/search/settings").json()
         assert not snapshot["keyless_fallback"]["enabled"]
         assert not snapshot["deepseek_search_fallback"]["enabled"]
+        assert client.patch("/api/search/settings", json={"model_native_paid_fallback": True}).status_code == 501
+        for change in ({"keyless_fallback": True}, {"deepseek_search_fallback": True}):
+            assert client.patch("/api/search/settings", json=change).status_code == 200
+        snapshot = client.get("/api/search/settings").json()
+        assert snapshot["keyless_fallback"]["enabled"] and snapshot["deepseek_search_fallback"]["enabled"]
         assert not snapshot["model_native_paid_fallback"]["enabled"]
 
 

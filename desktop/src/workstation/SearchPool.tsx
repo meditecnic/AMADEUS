@@ -9,8 +9,8 @@ import './searchPool.css';
  * 02 连接 · 联网搜索, as the Stage 2 prototype ([511], U 12-09): the services she looks things up with, in the order
  * she tries them. Read top to bottom it is the whole route of a lookup — each service while its free allowance lasts,
  * then the model's own search if you let it charge, then none — and the row that will take the next lookup is marked
- * as the connection in use is above it. Drag a row by its grip (or arrow keys on the grip) to change the order. Only
- * the dev-mock feeds it (stage2/source.ts); a build keeps today's single-service group.
+ * as the connection in use is above it. Drag a row by its grip (or arrow keys on the grip) to change the order. A build
+ * feeds it from GET /api/search/settings (searchSettings.ts); the dev-mock drafting scenario from its side channel.
  */
 
 export interface SearchPoolPreview {
@@ -21,7 +21,7 @@ export interface SearchPoolPreview {
 const count = (n: number) => n.toLocaleString('en-US');
 
 function renewal(service: SearchService) {
-  const at = new Date(service.renews_at);
+  const at = new Date(service.spent_until || service.renews_at);
   if (Number.isNaN(at.getTime())) return { short: '', long: '' };
   if (service.period === 'day') {
     const hm = `${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}`;
@@ -41,6 +41,7 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
   const [note, setNote] = useState<{ bad?: boolean; text: string } | null>(null);
   const [said, setSaid] = useState('');
   const whyId = useId();
+  const deepseekId = useId();
   const rows = useRef(new Map<SearchServiceId, HTMLLIElement>());
   const grips = useRef(new Map<SearchServiceId, HTMLButtonElement>());
   const refocus = useRef<SearchServiceId | null>(null);
@@ -227,15 +228,29 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
             onClick={() => { void run({ keyless_fallback: !pool.keyless_fallback }); }}><i />开启</button>
           <p className="ws2-sp-why" id={whyId}>搜索词会发给 Tavily，Tavily 可能保留这些搜索词，用于改进服务和训练模型。</p>
         </div>
-        <div className={`ws2-sp-link is-paid${pool.enabled && route.kind === 'paid' ? ' is-next' : ''}${pool.paid_fallback ? '' : ' is-skipped'}`}
-          aria-current={pool.enabled && route.kind === 'paid' ? 'true' : undefined}>
-          <i className="node" aria-hidden="true" />
-          <b>模型自带搜索</b>
-          <Tip label="免费额度都用完后才会用；每次查询由模型服务商计费"><span className="ws2-sp-cost" tabIndex={-1}>按次计费</span></Tip>
-          <button type="button" className={`ws2-led${pool.paid_fallback ? ' on' : ''}`} aria-pressed={pool.paid_fallback}
-            aria-label="免费额度用完后用模型自带搜索（按次计费）" disabled={locked || !pool.enabled}
-            onClick={() => { void run({ paid_fallback: !pool.paid_fallback }); }}><i />开启</button>
-        </div>
+        {pool.deepseek_fallback !== undefined ? (
+          <div className={`ws2-sp-link is-paid${pool.enabled && route.kind === 'deepseek' ? ' is-next' : ''}${pool.deepseek_fallback ? '' : ' is-skipped'}`}
+            aria-current={pool.enabled && route.kind === 'deepseek' ? 'true' : undefined}>
+            <i className="node" aria-hidden="true" />
+            <b>DeepSeek 搜索</b>
+            <Tip label="免费额度都用完后才会用；每次查询由 DeepSeek 计费"><span className="ws2-sp-cost" tabIndex={-1}>按次计费</span></Tip>
+            <button type="button" className={`ws2-led${pool.deepseek_fallback ? ' on' : ''}`} aria-pressed={pool.deepseek_fallback}
+              aria-label="免费额度用完后用 DeepSeek 搜索（按次计费）" aria-describedby={deepseekId} disabled={locked || !pool.enabled}
+              onClick={() => { void run({ deepseek_fallback: !pool.deepseek_fallback }); }}><i />开启</button>
+            <p className="ws2-sp-why" id={deepseekId}>搜索词和要读的网址会发给 DeepSeek，用你的 DeepSeek 密钥按次计费。</p>
+          </div>
+        ) : null}
+        {pool.paid_open !== false ? (
+          <div className={`ws2-sp-link is-paid${pool.enabled && route.kind === 'paid' ? ' is-next' : ''}${pool.paid_fallback ? '' : ' is-skipped'}`}
+            aria-current={pool.enabled && route.kind === 'paid' ? 'true' : undefined}>
+            <i className="node" aria-hidden="true" />
+            <b>模型自带搜索</b>
+            <Tip label="免费额度都用完后才会用；每次查询由模型服务商计费"><span className="ws2-sp-cost" tabIndex={-1}>按次计费</span></Tip>
+            <button type="button" className={`ws2-led${pool.paid_fallback ? ' on' : ''}`} aria-pressed={pool.paid_fallback}
+              aria-label="免费额度用完后用模型自带搜索（按次计费）" disabled={locked || !pool.enabled}
+              onClick={() => { void run({ paid_fallback: !pool.paid_fallback }); }}><i />开启</button>
+          </div>
+        ) : null}
         <div className={`ws2-sp-link is-end${route.kind === 'none' ? ' is-next' : ''}`} aria-current={route.kind === 'none' ? 'true' : undefined}>
           <i className="node" aria-hidden="true" />
           <b>不联网</b>

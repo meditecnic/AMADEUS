@@ -428,7 +428,7 @@ def test_a_key_from_another_account_is_tried_after_the_old_one_was_spent(tmp_pat
         assert _run_search("third question").source == "tavily"
         assert reached[-1] == ("api.tavily.com", "tvly-new-account")
         used = client.get("/api/search/settings").json()["providers"]["tavily"]["search"]["used_local"]
-        assert used == 2
+        assert used == 1
 
         client.put("/api/search/credential", json={"provider": "tavily", "api_key": "tvly-old-account"})
         assert _run_search("fourth question").source == "none"
@@ -447,7 +447,7 @@ def test_restoring_a_backup_does_not_give_back_spent_searches(tmp_path, monkeypa
 
     with _running_app(tmp_path, monkeypatch) as client:
         restored = client.get("/api/search/settings").json()["providers"]["tavily"]["search"]
-        assert restored["used_local"] == spent["used_local"] == 2
+        assert restored["used_local"] == spent["used_local"] == 1
         assert restored["exhausted_until"] == spent["exhausted_until"] is not None
 
 
