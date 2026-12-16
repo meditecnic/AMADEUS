@@ -1,0 +1,813 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { apiFetch } from '../apiBase';
+import type { ConversationSummary } from '../components/HistorySidebar';
+import { normalizeIdentityMode, type IdentityMode } from '../components/SettingsModal';
+import type {
+  HistoryMessageRow,
+  Message,
+  PendingConversationTarget,
+  WSStatus,
+} from '../hooks/useAmadeusWS';
+import { parseLeadingEmotion, stripHistoryEmotionTags } from './emotion';
+import { createErrorText } from './errorCopy';
+import { conversationNo, conversationNumbers } from './numbering';
+import { readStoredThinking } from './thinkingStorage';
+
+type Worldline = 'steins_gate' | 'beta';
+
+export type ConversationEntry = PendingConversationTarget & {
+  conversation: ConversationSummary;
+  switchDispatched: boolean;
+};
+
+export type ConversationCreateResult =
+  | { status: 'failed' }
+  | {
+      status: 'created';
+      conversation: ConversationSummary;
+      requestEpoch: number;
+      entered: Promise<boolean>;
+    };
+
+export type ConversationEntryOptions = { deferPlaybackStop?: boolean };
+
+export interface ConversationManagerBridge {
+  status: WSStatus;
+  sessionState: 'unknown' | 'ready' | 'rejected' | undefined;
+  turnActive: boolean;
+  isSynthesizing: boolean;
+  hasStreamingMessages: boolean;
+  draftProviderId: string;
+  model: string;
+  defaultIdentityMode: IdentityMode;
+  presentationScope: string;
+  presentationScopeRef: MutableRefObject<string | null>;
+  switchConversation: (
+    conversationId: string,
+    history: Message[],
+    requestEpoch?: number,
+    reasoningEffort?: string | null,
+  ) => boolean;
+  cancelTurn: () => void;
+  resetToDraft?: () => void;
+  hydrateMessageIds?: (rows: ReadonlyArray<HistoryMessageRow>, reconcile?: boolean) => void;
+  invalidatePendingRuntime: () => void;
+  stopAllPlayback: () => void;
+  stopPlayerOnly: () => void;
+  cancelPendingScroll: () => void;
+  clearLocalSend: () => void;
+  onDraftConversationDeleted: (deletedScope: string, wasActive: boolean) => void;
+}
+
+export interface ConversationManagerController {
+  conversations: ConversationSummary[];
+  conversationsRef: MutableRefObject<ConversationSummary[]>;
+  activeConversationId: string | null;
+  activeConversationIdRef: MutableRefObject<string | null>;
+  activeConversation: ConversationSummary | undefined;
+  activeConversationNo: number | undefined;
+  numberOf: (id: string) => string | undefined;
+  conversationSearch: string;
+  setConversationSearch: (query: string) => void;
+  conversationBusy: boolean;
+  setConversationBusy: (busy: boolean) => void;
+  conversationListFailed: boolean;
+  conversationListWorldline: Worldline | null;
+  deletedRefreshWorldline: string | null;
+  setDeletedRefreshWorldline: (wl: string | null) => void;
+  conversationCreateError: string | null;
+  setConversationCreateError: (error: string | null) => void;
+  conversationOpenError: string | null;
+  setConversationOpenError: (error: string | null) => void;
+  pendingConversation: ConversationEntry | null;
+  pendingConversationRef: MutableRefObject<ConversationEntry | null>;
+  conversationEpochRef: MutableRefObject<number>;
+  conversationReconnectEpoch: number | null;
+  setConversationReconnectEpoch: (epoch: number | null) => void;
+  draftReconnectScope: string | null;
+  setDraftReconnectScope: (scope: string | null) => void;
+  messageHistoryReadRef: MutableRefObject<number>;
+  messageIdRefreshRef: MutableRefObject<{ convId: string; epoch: number; promise: Promise<HistoryMessageRow[] | null> } | null>;
+  forgetTarget: ConversationSummary | null;
+  setForgetTarget: (target: ConversationSummary | null) => void;
+  forgetError: string | null;
+  setForgetError: (error: string | null) => void;
+  deleteTarget: ConversationSummary | null;
+  setDeleteTarget: (target: ConversationSummary | null) => void;
+  deleteBusy: boolean;
+  deleteForgetLongTerm: boolean;
+  setDeleteForgetLongTerm: (value: boolean) => void;
+  deleteError: string | null;
+  setDeleteError: (error: string | null) => void;
+  loadConversations: () => Promise<ConversationSummary[]>;
+  scheduleConversationRefresh: () => void;
+  abandonConversationEntry: (reconnectToSource?: boolean) => number;
+  acceptConversationEntry: (details: {
+    conversationId?: string | null;
+    worldline?: Worldline;
+    requestEpoch?: number;
+  }) => boolean;
+  markActiveConversation: (conversationId: string | null) => void;
+  selectConversationRow: (conversationId: string) => void;
+  clearSelectedConversations: () => void;
+  clearConversationsForShift: () => void;
+  updateConversationRuntime: (conversationId: string, providerId: string, model: string) => void;
+  fetchMessageIds: (conversationId: string, reconcile?: boolean) => Promise<HistoryMessageRow[] | null>;
+  refreshMessageIds: (conversationId: string, reconcile?: boolean) => void;
+  selectConversation: (conversation: ConversationSummary, force?: boolean) => Promise<boolean>;
+  createConversation: (identityMode?: IdentityMode, options?: ConversationEntryOptions) => Promise<ConversationCreateResult>;
+  renameConversation: (conversation: ConversationSummary, title: string) => Promise<void>;
+  toggleConversationPin: (conversation: ConversationSummary) => void;
+  requestDeleteConversation: (conversation: ConversationSummary) => void;
+  confirmDeleteConversation: () => Promise<void>;
+  forgetConversation: (forgetLongTerm: boolean) => Promise<void>;
+}
+
+export function useConversationManager({
+  locked,
+  relocating,
+  worldline,
+  sessionId,
+  workstationMountedRef,
+  latestWorldlineRef,
+  flagIfRelocating,
+  pushMessageNotice,
+  bridgeRef,
+}: {
+  locked: boolean;
+  relocating: boolean;
+  worldline: Worldline;
+  sessionId: string;
+  workstationMountedRef: MutableRefObject<boolean>;
+  latestWorldlineRef: MutableRefObject<Worldline>;
+  flagIfRelocating: (response: Response) => Promise<void>;
+  pushMessageNotice: (notice: { text: string; kind: 'info' | 'error' }) => void;
+  bridgeRef: MutableRefObject<ConversationManagerBridge>;
+}): ConversationManagerController {
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const conversationsRef = useRef(conversations);
+  conversationsRef.current = conversations;
+  const [conversationListFailed, setConversationListFailed] = useState(false);
+  const [conversationListWorldline, setConversationListWorldline] = useState<Worldline | null>(null);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const activeConversationIdRef = useRef<string | null>(null);
+  activeConversationIdRef.current = activeConversationId;
+
+  const [conversationSearch, setConversationSearch] = useState('');
+  const [conversationBusy, setConversationBusy] = useState(false);
+  const [forgetTarget, setForgetTarget] = useState<ConversationSummary | null>(null);
+  const [forgetError, setForgetError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ConversationSummary | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteForgetLongTerm, setDeleteForgetLongTerm] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deletedRefreshWorldline, setDeletedRefreshWorldline] = useState<string | null>(null);
+  const [conversationCreateError, setConversationCreateError] = useState<string | null>(null);
+  const [conversationOpenError, setConversationOpenError] = useState<string | null>(null);
+
+  const conversationRequestRef = useRef(0);
+  const [pendingConversation, setPendingConversation] = useState<ConversationEntry | null>(null);
+  const pendingConversationRef = useRef<ConversationEntry | null>(null);
+  const conversationEpochRef = useRef(0);
+  const pendingEntryRef = useRef<{ epoch: number; resolve: (entered: boolean) => void } | null>(null);
+  const [conversationReconnectEpoch, setConversationReconnectEpoch] = useState<number | null>(null);
+  const [draftReconnectScope, setDraftReconnectScope] = useState<string | null>(null);
+  const pinOpsRef = useRef<Map<string, { chain: Promise<void>; committed: boolean; seq: number }>>(new Map());
+  const conversationRefreshTimersRef = useRef<Set<number>>(new Set());
+  const messageHistoryReadRef = useRef(0);
+  const messageIdRefreshRef = useRef<{ convId: string; epoch: number; promise: Promise<HistoryMessageRow[] | null> } | null>(null);
+
+  const abandonConversationEntry = useCallback((reconnectToSource = true) => {
+    const hadTarget = pendingConversationRef.current !== null;
+    const epoch = ++conversationEpochRef.current;
+    pendingEntryRef.current?.resolve(false);
+    pendingEntryRef.current = null;
+    pendingConversationRef.current = null;
+    setPendingConversation(null);
+    setConversationReconnectEpoch(null);
+    setConversationBusy(false);
+    if (hadTarget && reconnectToSource) setConversationReconnectEpoch(epoch);
+    return epoch;
+  }, []);
+
+  useEffect(() => () => {
+    conversationEpochRef.current += 1;
+    pendingEntryRef.current?.resolve(false);
+    conversationRefreshTimersRef.current.forEach((id) => window.clearTimeout(id));
+    conversationRefreshTimersRef.current.clear();
+  }, []);
+
+  const loadConversations = useCallback(async () => {
+    const requestId = ++conversationRequestRef.current;
+    const requestedWorldline = worldline;
+    setConversationListFailed(false);
+    try {
+      const response = await apiFetch(
+        `/api/conversations?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(requestedWorldline)}`,
+      );
+      if (!response.ok) throw new Error(`conversation query failed: ${response.status}`);
+      const rows = await response.json() as ConversationSummary[];
+      if (
+        !workstationMountedRef.current
+        || requestId !== conversationRequestRef.current
+        || requestedWorldline !== latestWorldlineRef.current
+      ) return [];
+      setConversations(rows);
+      setConversationListWorldline(requestedWorldline);
+      setConversationListFailed(false);
+      setDeletedRefreshWorldline(null);
+      return rows;
+    } catch (error) {
+      if (
+        workstationMountedRef.current
+        && requestId === conversationRequestRef.current
+        && requestedWorldline === latestWorldlineRef.current
+      ) {
+        setConversationListFailed(true);
+      }
+      throw error;
+    }
+  }, [latestWorldlineRef, sessionId, workstationMountedRef, worldline]);
+
+  const scheduleConversationRefresh = useCallback(() => {
+    if (!workstationMountedRef.current) return;
+    const id = window.setTimeout(() => {
+      conversationRefreshTimersRef.current.delete(id);
+      if (!workstationMountedRef.current) return;
+      void loadConversations().catch(() => undefined);
+    }, 250);
+    conversationRefreshTimersRef.current.add(id);
+  }, [loadConversations, workstationMountedRef]);
+
+  useEffect(() => {
+    if (locked) return;
+    if (pendingConversationRef.current?.worldline !== worldline
+      && pendingConversationRef.current !== null) abandonConversationEntry(false);
+    setActiveConversationId(null);
+    setConversationOpenError(null);
+    void loadConversations().catch((error) => {
+      console.warn('Conversation synchronization failed:', error);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locked, loadConversations]);
+
+  const activeConversation = conversations.find((row) => row.id === activeConversationId);
+  const conversationNos = useMemo(() => conversationNumbers(conversations), [conversations]);
+  const activeConversationNo = activeConversation ? conversationNos.get(activeConversation.id) : undefined;
+  const numberOf = useCallback((id: string) => {
+    const n = conversationNos.get(id);
+    return n ? conversationNo(n) : undefined;
+  }, [conversationNos]);
+
+  const markActiveConversation = useCallback((conversationId: string | null) => {
+    activeConversationIdRef.current = conversationId;
+    setActiveConversationId(conversationId);
+  }, []);
+
+  const selectConversationRow = useCallback((conversationId: string) => {
+    activeConversationIdRef.current = conversationId;
+    setActiveConversationId(conversationId);
+    setConversations((current) => current.map((row) => ({
+      ...row,
+      is_selected: row.id === conversationId,
+    })));
+  }, []);
+
+  const clearSelectedConversations = useCallback(() => {
+    activeConversationIdRef.current = null;
+    setActiveConversationId(null);
+    setConversations((current) => current.map((row) => ({ ...row, is_selected: false })));
+  }, []);
+
+  const clearConversationsForShift = useCallback(() => {
+    activeConversationIdRef.current = null;
+    setActiveConversationId(null);
+    setConversations([]);
+    setConversationListWorldline(null);
+    setConversationBusy(false);
+  }, []);
+
+  const updateConversationRuntime = useCallback((conversationId: string, providerId: string, model: string) => {
+    conversationRequestRef.current += 1;
+    setConversations((current) => current.map((row) => (
+      row.id === conversationId ? { ...row, provider_id: providerId, model_id: model } : row
+    )));
+  }, []);
+
+  const acceptConversationEntry = useCallback(({
+    conversationId,
+    worldline: confirmedWorldline,
+    requestEpoch,
+  }: {
+    conversationId?: string | null;
+    worldline?: Worldline;
+    requestEpoch?: number;
+  }) => {
+    const target = pendingConversationRef.current;
+    if (!target) return requestEpoch === undefined;
+    if (
+      target.requestEpoch !== requestEpoch
+      || conversationEpochRef.current !== requestEpoch
+      || target.conversationId !== conversationId
+      || target.worldline !== latestWorldlineRef.current
+      || (confirmedWorldline !== undefined && target.worldline !== confirmedWorldline)
+    ) return false;
+    bridgeRef.current.invalidatePendingRuntime();
+    activeConversationIdRef.current = target.conversationId;
+    setActiveConversationId(target.conversationId);
+    setConversations((current) => {
+      const rows = current.some((row) => row.id === target.conversationId)
+        ? current
+        : [target.conversation, ...current];
+      return rows.map((row) => ({ ...row, is_selected: row.id === target.conversationId }));
+    });
+    pendingConversationRef.current = null;
+    setPendingConversation(null);
+    setConversationReconnectEpoch(null);
+    setConversationBusy(false);
+    pendingEntryRef.current?.resolve(true);
+    pendingEntryRef.current = null;
+    return true;
+  }, [bridgeRef, latestWorldlineRef]);
+
+  const beginConversationEntry = () => {
+    const target = pendingConversationRef.current;
+    const epoch = abandonConversationEntry(false);
+    const { status, sessionState } = bridgeRef.current;
+    if (target && (target.switchDispatched || status !== 'READY' || sessionState === 'unknown' || sessionState === 'rejected')) {
+      setConversationReconnectEpoch(epoch);
+    }
+    setConversationOpenError(null);
+    setConversationBusy(true);
+    return epoch;
+  };
+
+  const enterConversation = (
+    conversation: ConversationSummary,
+    history: Message[],
+    requestEpoch: number,
+    options: ConversationEntryOptions = {},
+  ) => {
+    if (requestEpoch !== conversationEpochRef.current || worldline !== latestWorldlineRef.current) {
+      return Promise.resolve(false);
+    }
+    const bridge = bridgeRef.current;
+    const target: ConversationEntry = {
+      conversation,
+      conversationId: conversation.id,
+      worldline,
+      requestEpoch,
+      history,
+      providerId: conversation.provider_id || bridge.draftProviderId,
+      model: conversation.model_id || bridge.model,
+      switchDispatched: false,
+    };
+    const entered = new Promise<boolean>((resolve) => { pendingEntryRef.current = { epoch: requestEpoch, resolve }; });
+    pendingConversationRef.current = target;
+    setPendingConversation(target);
+    if (!options.deferPlaybackStop) bridge.stopPlayerOnly();
+    target.switchDispatched = bridge.switchConversation(
+      conversation.id,
+      history,
+      requestEpoch,
+      readStoredThinking(target.providerId, target.model),
+    );
+    if (!target.switchDispatched) setConversationReconnectEpoch(requestEpoch);
+    return entered;
+  };
+
+  const fetchMessageIds = useCallback((conversationId: string, reconcile = false): Promise<HistoryMessageRow[] | null> => {
+    if (activeConversationIdRef.current !== conversationId) return Promise.resolve(null);
+    const readId = ++messageHistoryReadRef.current;
+    const entryEpoch = conversationEpochRef.current;
+    const wl = latestWorldlineRef.current;
+    const promise = apiFetch(
+      `/api/conversations/${encodeURIComponent(conversationId)}/messages?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(wl)}`,
+    )
+      .then((res) => (res.ok ? res.json() : null))
+      .then((rows) => {
+        if (
+          Array.isArray(rows)
+          && readId === messageHistoryReadRef.current
+          && entryEpoch === conversationEpochRef.current
+          && activeConversationIdRef.current === conversationId
+          && latestWorldlineRef.current === wl
+        ) {
+          if (reconcile) bridgeRef.current.hydrateMessageIds?.(rows, true);
+          else bridgeRef.current.hydrateMessageIds?.(rows);
+          return rows as HistoryMessageRow[];
+        }
+        return null;
+      })
+      .catch(() => null)
+      .then((rows) => {
+        if (messageIdRefreshRef.current?.promise === promise) messageIdRefreshRef.current = null;
+        return rows;
+      });
+    messageIdRefreshRef.current = { convId: conversationId, epoch: entryEpoch, promise };
+    return promise;
+  }, [bridgeRef, latestWorldlineRef, sessionId]);
+
+  const refreshMessageIds = useCallback((conversationId: string, reconcile = false) => {
+    void fetchMessageIds(conversationId, reconcile);
+  }, [fetchMessageIds]);
+
+  const selectConversation = async (conversation: ConversationSummary, force = false) => {
+    if (relocating) return false;
+    if (!force && conversation.id === pendingConversationRef.current?.conversationId) return false;
+    if (!force && conversation.id === activeConversationId) {
+      if (pendingConversationRef.current) abandonConversationEntry();
+      return false;
+    }
+    if (conversationBusy && !pendingConversationRef.current) return false;
+    const epoch = beginConversationEntry();
+    let failedStatus: number | null = null;
+    try {
+      bridgeRef.current.stopAllPlayback();
+      const response = await apiFetch(
+        `/api/conversations/${encodeURIComponent(conversation.id)}/messages?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}`,
+      );
+      if (!response.ok) {
+        failedStatus = response.status;
+        await flagIfRelocating(response);
+        throw new Error(`history query failed: ${response.status}`);
+      }
+      const rows = await response.json() as HistoryMessageRow[];
+      const history: Message[] = rows
+        .filter((row) => row.role === 'user' || row.role === 'assistant')
+        .map((row, index) => {
+          const parsedEmotion = row.role === 'assistant' ? parseLeadingEmotion(row.content) : undefined;
+          return {
+            id: `history_${conversation.id}_${index}`,
+            ...(typeof row.id === 'number' && row.id > 0 ? { dbId: row.id } : {}),
+            role: row.role as 'user' | 'assistant',
+            content: row.role === 'assistant' ? stripHistoryEmotionTags(row.content) : row.content,
+            ...(row.turn_id ? { turnId: row.turn_id } : {}),
+            translation: row.role === 'assistant' ? row.translation || '' : undefined,
+            ...(parsedEmotion ? { emotion: parsedEmotion } : {}),
+            ...(row.attachments?.length ? { attachments: row.attachments } : {}),
+            ...(row.role === 'assistant' && row.sheets?.length ? { sheets: row.sheets } : {}),
+            streaming: false,
+          };
+        });
+      return await enterConversation(conversation, history, epoch);
+    } catch (error) {
+      console.warn('Conversation switch failed:', error);
+      if (epoch === conversationEpochRef.current) {
+        if (worldline === latestWorldlineRef.current) {
+          setConversationOpenError(failedStatus === null ? 'network' : `HTTP ${failedStatus}`);
+        }
+        setConversationBusy(false);
+      }
+      return false;
+    }
+  };
+
+  const createConversation = async (
+    identityMode: IdentityMode = bridgeRef.current.defaultIdentityMode,
+    options: ConversationEntryOptions = {},
+  ): Promise<ConversationCreateResult> => {
+    if (relocating) return { status: 'failed' };
+    if (conversationBusy && !pendingConversationRef.current) return { status: 'failed' };
+    const epoch = beginConversationEntry();
+    setConversationCreateError(null);
+    let failure: string | undefined;
+    try {
+      const bridge = bridgeRef.current;
+      const active = conversations.find((row) => row.id === activeConversationId);
+      const mode = normalizeIdentityMode(identityMode);
+      const response = await apiFetch('/api/conversations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          session_id: sessionId,
+          worldline,
+          provider_id: active?.provider_id || bridge.draftProviderId,
+          model_id: active?.model_id || bridge.model,
+          identity_mode: mode,
+        }),
+      });
+      if (!response.ok) {
+        await flagIfRelocating(response);
+        const body = await response.json().catch(() => null);
+        const code = body?.detail?.code;
+        console.warn(`Conversation creation failed: HTTP ${response.status}${code ? ` ${code}` : ''}`);
+        failure = createErrorText(code);
+        throw new Error(failure);
+      }
+      const created = await response.json() as ConversationSummary;
+      const entered = enterConversation(created, [], epoch, options);
+      scheduleConversationRefresh();
+      return { status: 'created', conversation: created, requestEpoch: epoch, entered };
+    } catch (error) {
+      console.warn('Conversation creation failed:', error);
+      if (epoch === conversationEpochRef.current) {
+        setConversationCreateError(failure ?? createErrorText());
+        setConversationBusy(false);
+      }
+      return { status: 'failed' };
+    }
+  };
+
+  const patchConversation = async (conversation: ConversationSummary, patch: Record<string, unknown>) => {
+    if (relocating) throw new Error('data_relocating');
+    const response = await apiFetch(
+      `/api/conversations/${encodeURIComponent(conversation.id)}?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      },
+    );
+    if (!response.ok) {
+      await flagIfRelocating(response);
+      throw new Error(`conversation update failed: ${response.status}`);
+    }
+    const updated = await response.json() as ConversationSummary;
+    if (latestWorldlineRef.current === worldline) conversationRequestRef.current += 1;
+    return updated;
+  };
+
+  const renameConversation = async (conversation: ConversationSummary, title: string) => {
+    if (relocating) return;
+    const updated = await patchConversation(conversation, { title });
+    if (!workstationMountedRef.current || latestWorldlineRef.current !== worldline) return;
+    setConversations((current) => current.map((row) => (
+      row.id === updated.id ? { ...row, title: updated.title } : row
+    )));
+  };
+
+  const toggleConversationPin = (conversation: ConversationSummary) => {
+    if (relocating) return;
+    const id = conversation.id;
+    const targetWorldline = worldline;
+    const currentRow = conversationsRef.current.find((row) => row.id === id) ?? conversation;
+    const nextPinned = !Boolean(currentRow.is_pinned);
+    let entry = pinOpsRef.current.get(id);
+    if (!entry) {
+      entry = { chain: Promise.resolve(), committed: Boolean(currentRow.is_pinned), seq: 0 };
+      pinOpsRef.current.set(id, entry);
+    }
+    const seq = ++entry.seq;
+    const currentEntry = entry;
+
+    setConversations((current) => current.map((row) => (
+      row.id === id ? { ...row, is_pinned: nextPinned } : row
+    )));
+
+    const run = currentEntry.chain.then(async () => {
+      if (!workstationMountedRef.current || latestWorldlineRef.current !== targetWorldline) return;
+      try {
+        const updated = await patchConversation(conversation, { is_pinned: nextPinned });
+        currentEntry.committed = Boolean(updated.is_pinned);
+        if (
+          workstationMountedRef.current
+          && latestWorldlineRef.current === targetWorldline
+          && currentEntry.seq === seq
+        ) {
+          setConversations((current) => current.map((row) => (
+            row.id === id ? { ...row, is_pinned: currentEntry.committed } : row
+          )));
+        }
+      } catch (error) {
+        console.warn('Conversation pin update failed:', error);
+        if (!workstationMountedRef.current || latestWorldlineRef.current !== targetWorldline) return;
+        if (currentEntry.seq === seq) {
+          setConversations((current) => current.map((row) => (
+            row.id === id ? { ...row, is_pinned: currentEntry.committed } : row
+          )));
+          pushMessageNotice({
+            text: nextPinned
+              ? `置顶「${conversation.title}」失败，已恢复原状态，请稍后重试。`
+              : `取消置顶「${conversation.title}」失败，已恢复原状态，请稍后重试。`,
+            kind: 'error',
+          });
+        }
+      }
+    }).finally(() => {
+      if (pinOpsRef.current.get(id) === currentEntry && currentEntry.seq === seq) {
+        pinOpsRef.current.delete(id);
+      }
+    });
+    currentEntry.chain = run;
+  };
+
+  const requestDeleteConversation = (conversation: ConversationSummary) => {
+    if (relocating) return;
+    setDeleteError(null);
+    setDeleteForgetLongTerm(false);
+    setDeleteTarget(conversation);
+  };
+
+  const confirmDeleteConversation = async () => {
+    const conversation = deleteTarget;
+    if (!conversation || deleteBusy || relocating) return;
+    setDeleteBusy(true);
+    setDeleteError(null);
+    const wasActive = conversation.id === activeConversationId;
+    const bridge = bridgeRef.current;
+    const startScope = bridge.presentationScope;
+    try {
+      const response = await apiFetch(
+        `/api/conversations/${encodeURIComponent(conversation.id)}?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}${deleteForgetLongTerm ? '&forget_long_term=true' : ''}`,
+        { method: 'DELETE' },
+      );
+      let erasurePending = false;
+      if (!response.ok) {
+        await flagIfRelocating(response);
+        const body = response.status === 409 ? await response.json().catch(() => null) : null;
+        erasurePending = body?.detail?.code === 'conversation_erasure_pending';
+        if (response.status !== 404 && !erasurePending) {
+          throw new Error(`conversation delete failed: ${response.status}`);
+        }
+      }
+      if (bridge.presentationScopeRef.current !== startScope) return;
+      if (erasurePending) pushMessageNotice({ text: '正在删除，稍后完成。', kind: 'info' });
+      const deletedScope = `${worldline}:${conversation.id}`;
+      bridge.onDraftConversationDeleted(deletedScope, wasActive);
+      conversationRequestRef.current += 1;
+      setConversations((current) => current.filter((row) => row.id !== conversation.id));
+      setDeleteTarget(null);
+      if (pendingConversationRef.current?.conversationId === conversation.id) abandonConversationEntry();
+      if (wasActive) {
+        abandonConversationEntry(false);
+        const live = bridgeRef.current;
+        if (live.turnActive || live.isSynthesizing || live.hasStreamingMessages) live.cancelTurn();
+        live.stopPlayerOnly();
+        live.cancelPendingScroll();
+        live.clearLocalSend();
+        setActiveConversationId(null);
+        live.resetToDraft?.();
+        setDraftReconnectScope(`${sessionId}:${worldline}:draft`);
+      }
+      const refresh = loadConversations();
+      const refreshRequest = conversationRequestRef.current;
+      await refresh.catch((error) => {
+        console.warn('Conversation deleted; list refresh failed:', error);
+        if (latestWorldlineRef.current === worldline && refreshRequest === conversationRequestRef.current) {
+          setDeletedRefreshWorldline(worldline);
+        }
+      });
+    } catch (error) {
+      console.warn('Conversation deletion failed:', error);
+      setDeleteError('删除失败，会话仍然保留。请稍后重试。');
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const forgetConversation = async (forgetLongTerm: boolean) => {
+    if (!forgetTarget || conversationBusy || relocating) return;
+    setConversationBusy(true);
+    setForgetError(null);
+    let waitingForSwitchAck = false;
+    try {
+      const response = await apiFetch(
+        `/api/conversations/${encodeURIComponent(forgetTarget.id)}/forget?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ forget_long_term: forgetLongTerm }),
+        },
+      );
+      if (!response.ok) {
+        await flagIfRelocating(response);
+        throw new Error(`conversation forget failed: ${response.status}`);
+      }
+      if (forgetTarget.id === activeConversationId) {
+        const bridge = bridgeRef.current;
+        bridge.stopPlayerOnly();
+        waitingForSwitchAck = bridge.switchConversation(
+          forgetTarget.id,
+          [],
+          undefined,
+          readStoredThinking(forgetTarget.provider_id || bridge.draftProviderId, forgetTarget.model_id || bridge.model),
+        );
+      }
+      setForgetTarget(null);
+      await loadConversations();
+    } catch (error) {
+      console.warn('Conversation forget failed:', error);
+      setForgetError('清空失败，聊天记录仍然保留。请稍后重试。');
+    } finally {
+      if (!waitingForSwitchAck) setConversationBusy(false);
+    }
+  };
+
+  return {
+    conversations,
+    conversationsRef,
+    activeConversationId,
+    activeConversationIdRef,
+    activeConversation,
+    activeConversationNo,
+    numberOf,
+    conversationSearch,
+    setConversationSearch,
+    conversationBusy,
+    setConversationBusy,
+    conversationListFailed,
+    conversationListWorldline,
+    deletedRefreshWorldline,
+    setDeletedRefreshWorldline,
+    conversationCreateError,
+    setConversationCreateError,
+    conversationOpenError,
+    setConversationOpenError,
+    pendingConversation,
+    pendingConversationRef,
+    conversationEpochRef,
+    conversationReconnectEpoch,
+    setConversationReconnectEpoch,
+    draftReconnectScope,
+    setDraftReconnectScope,
+    messageHistoryReadRef,
+    messageIdRefreshRef,
+    forgetTarget,
+    setForgetTarget,
+    forgetError,
+    setForgetError,
+    deleteTarget,
+    setDeleteTarget,
+    deleteBusy,
+    deleteForgetLongTerm,
+    setDeleteForgetLongTerm,
+    deleteError,
+    setDeleteError,
+    loadConversations,
+    scheduleConversationRefresh,
+    abandonConversationEntry,
+    acceptConversationEntry,
+    markActiveConversation,
+    selectConversationRow,
+    clearSelectedConversations,
+    clearConversationsForShift,
+    updateConversationRuntime,
+    fetchMessageIds,
+    refreshMessageIds,
+    selectConversation,
+    createConversation,
+    renameConversation,
+    toggleConversationPin,
+    requestDeleteConversation,
+    confirmDeleteConversation,
+    forgetConversation,
+  };
+}
+
+export function useConversationReconnects({
+  conv,
+  presentationScope,
+  worldline,
+  status,
+  reconnect,
+}: {
+  conv: Pick<
+    ConversationManagerController,
+    | 'draftReconnectScope'
+    | 'setDraftReconnectScope'
+    | 'conversationReconnectEpoch'
+    | 'setConversationReconnectEpoch'
+    | 'conversationEpochRef'
+    | 'pendingConversation'
+  >;
+  presentationScope: string;
+  worldline: Worldline;
+  status: WSStatus;
+  reconnect: () => void;
+}) {
+  const {
+    draftReconnectScope,
+    setDraftReconnectScope,
+    conversationReconnectEpoch,
+    setConversationReconnectEpoch,
+    conversationEpochRef,
+    pendingConversation,
+  } = conv;
+
+  useEffect(() => {
+    if (!draftReconnectScope) return;
+    if (draftReconnectScope === presentationScope) reconnect();
+    setDraftReconnectScope(null);
+  }, [draftReconnectScope, presentationScope, reconnect, setDraftReconnectScope]);
+
+  useEffect(() => {
+    if (conversationReconnectEpoch === null) return;
+    if (
+      conversationReconnectEpoch === conversationEpochRef.current
+      && (!pendingConversation || pendingConversation.worldline === worldline)
+      && status !== 'CONNECTING'
+    ) {
+      reconnect();
+    }
+    setConversationReconnectEpoch(null);
+  }, [
+    conversationEpochRef,
+    conversationReconnectEpoch,
+    pendingConversation,
+    reconnect,
+    setConversationReconnectEpoch,
+    status,
+    worldline,
+  ]);
+}

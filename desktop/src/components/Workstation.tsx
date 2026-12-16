@@ -6,9 +6,7 @@ import { useScrollPinning } from '../hooks/useScrollPinning';
 import {
   getOrCreateAmadeusSessionId,
   useAmadeusWS,
-  type HistoryMessageRow,
   type Message,
-  type PendingConversationTarget,
 } from '../hooks/useAmadeusWS';
 import {
   loadStoredIdentityMode,
@@ -20,11 +18,10 @@ import {
   type IdentityMode,
   type WebSearchProviderId,
 } from './SettingsModal';
-import { HistorySidebar, type ConversationSummary } from './HistorySidebar';
+import { HistorySidebar } from './HistorySidebar';
 import { TtsDebugPanel } from './TtsDebugPanel';
 import * as assetPackMod from '../assetPack';
 import { sentenceArrivals, useArrivalMemory } from '../workstation/arrivalMemory';
-import { parseLeadingEmotion, stripHistoryEmotionTags } from '../workstation/emotion';
 import { Atmosphere } from '../workstation/Atmosphere';
 import { DIVERGENCE, useTunedValue } from '../workstation/Nixie';
 import { WorkstationHeader } from '../workstation/WorkstationHeader';
@@ -42,13 +39,12 @@ import { PresenceModal } from '../design-system/PresenceModal';
 import { RelocationRestartBanner, type DataRelocationState } from '../workstation/DataPanel';
 import { RestoreNotice, useRestoreFailure } from '../workstation/RestoreNotice';
 import { NoticeSlot } from '../workstation/NoticeSlot';
-import { createErrorText } from '../workstation/errorCopy';
 import { WorkstationToasts } from '../workstation/WorkstationToasts';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
 import { StageColumn, type StagePreview } from '../workstation/StageColumn';
 import { ACT_WORDS, actOf, knownAct } from '../workstation/ActGlyph';
 import { SendKey } from '../workstation/SendKey';
-import { conversationNo, conversationNumbers } from '../workstation/numbering';
+import { conversationNo } from '../workstation/numbering';
 import { OverlayRootContext, Tip, TipProvider } from '../workstation/Tip';
 import { SelectionCopyMenu, TextFieldMenu } from '../workstation/menus';
 import {
@@ -85,6 +81,11 @@ import { SearchSettingsContext, useSearchSettings } from '../workstation/useSear
 import { useWorkstationPlayback } from '../workstation/useWorkstationPlayback';
 import { readStoredThinking } from '../workstation/thinkingStorage';
 import { usePendingConfigReconnect, useProviderRuntime, type RuntimeWSBridge } from '../workstation/useProviderRuntime';
+import {
+  useConversationManager,
+  useConversationReconnects,
+  type ConversationManagerBridge,
+} from '../workstation/useConversationManager';
 import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
 import { useFreshSheets } from '../workstation/sheets/useFreshSheets';
@@ -128,16 +129,6 @@ interface WorkstationProps {
   /** The original's line was typed at the login: the meter rolls its digits like dice before it settles. */
   easterEgg?: boolean;
 }
-
-type ConversationEntry = PendingConversationTarget & {
-  conversation: ConversationSummary;
-  switchDispatched: boolean;
-};
-type ConversationCreateResult = { status: 'failed' } | {
-  status: 'created'; conversation: ConversationSummary; requestEpoch: number; entered: Promise<boolean>;
-};
-
-type ConversationEntryOptions = { deferPlaybackStop?: boolean };
 
 /** Q14: map known tool ids to Title Case labels; never render raw unknown tool names. */
 function activityOperationLabel(activeTool: string | null | undefined): string | null {
@@ -234,16 +225,73 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [assetPackError, setAssetPackError] = useState<string | null>(null);
   const [assetPackInfo, setAssetPackInfo] = useState<{ text: string } | null>(null);
   const [sessionId] = useState(getOrCreateAmadeusSessionId);
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
-  const conversationsRef = useRef(conversations);
-  conversationsRef.current = conversations;
-  const [conversationListFailed, setConversationListFailed] = useState(false);
-  const [conversationListWorldline, setConversationListWorldline] = useState<typeof worldline | null>(null);
-  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
-  const activeConversationIdRef = useRef<string | null>(null);
-  activeConversationIdRef.current = activeConversationId;
-  // B04: keep each conversation's unsent draft isolated (including the blank draft per worldline),
-  // publishing the matching draft before paint.
+  const workstationMountedRef = useRef(true);
+  useEffect(() => {
+    workstationMountedRef.current = true;
+    return () => { workstationMountedRef.current = false; };
+  }, []);
+  const latestWorldlineRef = useRef(worldline);
+  latestWorldlineRef.current = worldline;
+  const [messageError, setMessageError] = useState<string | null>(null);
+  const [messageInfo, setMessageInfo] = useState<{ text: string } | null>(null);
+  const pushMessageNotice = useCallback((notice: { text: string; kind: 'info' | 'error' }) => {
+    if (notice.kind === 'error') setMessageError(notice.text);
+    else setMessageInfo({ text: notice.text });
+  }, []);
+  const [dataRelocation, setDataRelocation] = useState<DataRelocationState | null>(null);
+  const restoreFailure = useRestoreFailure(!locked && !dataRelocation);
+  const relocating = Boolean(dataRelocation);
+  const markDataRelocating = useCallback((path?: string) => {
+    setDataRelocation((cur) => {
+      if (cur) return path && !cur.path ? { ...cur, path } : cur;
+      return {
+        ...(path ? { path } : {}),
+        restartNote: '数据已迁移至新位置，需要重启 AMADEUS 才能继续使用。',
+      };
+    });
+  }, []);
+  const flagIfRelocating = useCallback(async (response: Response) => {
+    if (response.status !== 503) return;
+    const body = await response.clone().json().catch(() => null);
+    if (body?.detail?.code === 'data_relocating') markDataRelocating();
+  }, [markDataRelocating]);
+
+  const presentationScopeRef = useRef<string | null>(null);
+  const convBridgeRef = useRef<ConversationManagerBridge>({
+    status: 'CONNECTING',
+    sessionState: 'unknown',
+    turnActive: false,
+    isSynthesizing: false,
+    hasStreamingMessages: false,
+    draftProviderId: 'deepseek',
+    model: 'deepseek-flash',
+    defaultIdentityMode: 'okabe',
+    presentationScope: '',
+    presentationScopeRef,
+    switchConversation: () => false,
+    cancelTurn: () => undefined,
+    invalidatePendingRuntime: () => undefined,
+    stopAllPlayback: () => undefined,
+    stopPlayerOnly: () => undefined,
+    cancelPendingScroll: () => undefined,
+    clearLocalSend: () => undefined,
+    onDraftConversationDeleted: () => undefined,
+  });
+  const conv = useConversationManager({
+    locked,
+    relocating,
+    worldline,
+    sessionId,
+    workstationMountedRef,
+    latestWorldlineRef,
+    flagIfRelocating,
+    pushMessageNotice,
+    bridgeRef: convBridgeRef,
+  });
+  const activeConversationId = conv.activeConversationId;
+  const activeConversationIdRef = conv.activeConversationIdRef;
+  const activeConversation = conv.activeConversation;
+
   const draftScopeKey = `${worldline}:${activeConversationId ?? 'draft'}`;
   const draftsByScopeRef = useRef<Map<string, string>>(new Map());
   const draftScopeRef = useRef(draftScopeKey);
@@ -274,97 +322,29 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [truncateTarget, setTruncateTarget] = useState<TruncateTarget | null>(null);
   const [truncateBusy, setTruncateBusy] = useState(false);
   const [truncateError, setTruncateError] = useState<string | null>(null);
-  const [messageError, setMessageError] = useState<string | null>(null);
-  const [messageInfo, setMessageInfo] = useState<{ text: string } | null>(null);
-  const pushMessageNotice = useCallback((notice: { text: string; kind: 'info' | 'error' }) => {
-    if (notice.kind === 'error') setMessageError(notice.text);
-    else setMessageInfo({ text: notice.text });
-  }, []);
-  const hydrateMessageIdsRef = useRef<((rows: ReadonlyArray<HistoryMessageRow>, reconcile?: boolean) => void) | undefined>(undefined);
-  const messageHistoryReadRef = useRef(0);
-  const messageIdRefreshRef = useRef<{ convId: string; epoch: number; promise: Promise<HistoryMessageRow[] | null> } | null>(null);
   const failedEditDraftRef = useRef<string | null>(null);
   const presentationScope = `${sessionId}:${worldline}:${activeConversationId ?? 'draft'}`;
-  const presentationScopeRef = useRef<string | null>(presentationScope);
   useLayoutEffect(() => {
     presentationScopeRef.current = presentationScope;
     return () => { presentationScopeRef.current = null; };
   }, [presentationScope]);
   const [localSend, setLocalSend] = useState<{ id: string; scope: string } | null>(null);
-  const [draftReconnectScope, setDraftReconnectScope] = useState<string | null>(null);
-  const [conversationSearch, setConversationSearch] = useState('');
-  const [conversationBusy, setConversationBusy] = useState(false);
-  const [forgetTarget, setForgetTarget] = useState<ConversationSummary | null>(null);
-  const [forgetError, setForgetError] = useState<string | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<ConversationSummary | null>(null);
-  const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteForgetLongTerm, setDeleteForgetLongTerm] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [deletedRefreshWorldline, setDeletedRefreshWorldline] = useState<string | null>(null);
   const transcriptViewportRef = useRef<HTMLDivElement>(null);
   const previousWorldlineRef = useRef(worldline);
   const committedWorldlineRef = useRef(worldline);
   const pendingWorldlineRollbackRef = useRef<'steins_gate' | 'beta' | null>(null);
   const suppressedWorldlineEffectRef = useRef<'steins_gate' | 'beta' | null>(null);
-  const latestWorldlineRef = useRef(worldline);
-  const conversationRequestRef = useRef(0);
-  const [pendingConversation, setPendingConversation] = useState<ConversationEntry | null>(null);
-  const pendingConversationRef = useRef<ConversationEntry | null>(null);
-  const conversationEpochRef = useRef(0);
-  const pendingEntryRef = useRef<{ epoch: number; resolve: (entered: boolean) => void } | null>(null);
-  const [conversationReconnectEpoch, setConversationReconnectEpoch] = useState<number | null>(null);
   const entryInterruptedByShiftRef = useRef(false);
 
-  const abandonConversationEntry = useCallback((reconnectToSource = true) => {
-    const hadTarget = pendingConversationRef.current !== null;
-    const epoch = ++conversationEpochRef.current;
-    pendingEntryRef.current?.resolve(false);
-    pendingEntryRef.current = null;
-    pendingConversationRef.current = null;
-    setPendingConversation(null);
-    setConversationReconnectEpoch(null);
-    setConversationBusy(false);
-    if (hadTarget && reconnectToSource) setConversationReconnectEpoch(epoch);
-    return epoch;
-  }, []);
-  useEffect(() => () => {
-    conversationEpochRef.current += 1;
-    pendingEntryRef.current?.resolve(false);
-  }, []);
-
-  /** Default for *new* conversations only (Q20-A). Active conversation mode is immutable (Q21). */
   const [defaultIdentityMode, setDefaultIdentityMode] = useState<IdentityMode>(() =>
     loadStoredIdentityMode(),
   );
-  /** Slice B: app-level self-mode call name (validated in SettingsModal; empty = unset). */
   const [selfName, setSelfName] = useState<string>(() => loadStoredSelfName());
-  const pinOpsRef = useRef<Map<string, { chain: Promise<void>; committed: boolean; seq: number }>>(new Map());
-  const [conversationCreateError, setConversationCreateError] = useState<string | null>(null);
-  /** Why opening a history conversation failed: "HTTP <status>" or "network". */
-  const [conversationOpenError, setConversationOpenError] = useState<string | null>(null);
   const [sessionError, setSessionError] = useState<{
     kind: 'session' | 'worldline';
     code: string;
   } | null>(null);
   const [menuSection, setMenuSection] = useState<MenuSection>('worldline');
-  const [dataRelocation, setDataRelocation] = useState<DataRelocationState | null>(null);
-  // A restore that failed at startup is read once the login has unlocked the data status, and waits out a relocation.
-  const restoreFailure = useRestoreFailure(!locked && !dataRelocation);
-  const relocating = Boolean(dataRelocation);
-  const markDataRelocating = useCallback((path?: string) => {
-    setDataRelocation((cur) => {
-      if (cur) return path && !cur.path ? { ...cur, path } : cur;
-      return {
-        ...(path ? { path } : {}),
-        restartNote: '数据已迁移至新位置，需要重启 AMADEUS 才能继续使用。',
-      };
-    });
-  }, []);
-  const flagIfRelocating = useCallback(async (response: Response) => {
-    if (response.status !== 503) return;
-    const body = await response.clone().json().catch(() => null);
-    if (body?.detail?.code === 'data_relocating') markDataRelocating();
-  }, [markDataRelocating]);
   const searchSettings = useSearchSettings({ enabled: !locked, onRelocating: flagIfRelocating });
   const turnBusyRef = useRef({ turnActive: false, isSynthesizing: false });
   const playback = useWorkstationPlayback({
@@ -536,92 +516,24 @@ export const Workstation: React.FC<WorkstationProps> = ({
     return () => window.clearTimeout(timer);
   }, [messageInfo]);
 
-  latestWorldlineRef.current = worldline;
-
-  const loadConversations = useCallback(async () => {
-    const requestId = ++conversationRequestRef.current;
-    const requestedWorldline = worldline;
-    setConversationListFailed(false);
-    try {
-      const response = await apiFetch(
-        `/api/conversations?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(requestedWorldline)}`
-      );
-      if (!response.ok) throw new Error(`conversation query failed: ${response.status}`);
-      const rows = await response.json() as ConversationSummary[];
-      if (
-        !workstationMountedRef.current
-        || requestId !== conversationRequestRef.current
-        || requestedWorldline !== latestWorldlineRef.current
-      ) return [];
-      setConversations(rows);
-      setConversationListWorldline(requestedWorldline);
-      setConversationListFailed(false);
-      setDeletedRefreshWorldline(null);
-      return rows;
-    } catch (error) {
-      if (
-        workstationMountedRef.current
-        && requestId === conversationRequestRef.current
-        && requestedWorldline === latestWorldlineRef.current
-      ) {
-        setConversationListFailed(true);
-      }
-      throw error;
-    }
-  }, [sessionId, worldline]);
-
-  const workstationMountedRef = useRef(true);
-  const conversationRefreshTimersRef = useRef<Set<number>>(new Set());
-  useEffect(() => {
-    workstationMountedRef.current = true;
-    const timers = conversationRefreshTimersRef.current;
-    return () => {
-      workstationMountedRef.current = false;
-      timers.forEach((id) => window.clearTimeout(id));
-      timers.clear();
-    };
-  }, []);
-  const scheduleConversationRefresh = useCallback(() => {
-    if (!workstationMountedRef.current) return;
-    const id = window.setTimeout(() => {
-      conversationRefreshTimersRef.current.delete(id);
-      if (!workstationMountedRef.current) return;
-      void loadConversations().catch(() => undefined);
-    }, 250);
-    conversationRefreshTimersRef.current.add(id);
-  }, [loadConversations]);
-
-  const activeConversation = conversations.find((row) => row.id === activeConversationId);
-  const activeConversationRef = useRef(activeConversation);
-  activeConversationRef.current = activeConversation;
-  const conversationNos = useMemo(() => conversationNumbers(conversations), [conversations]);
-  const activeConversationNo = activeConversation ? conversationNos.get(activeConversation.id) : undefined;
-  const numberOf = (id: string) => { const n = conversationNos.get(id); return n ? conversationNo(n) : undefined; };
-
   const wsBridgeRef = useRef<RuntimeWSBridge>({ reconnect: () => undefined });
-  const handleConversationRuntimeCommitted = useCallback((conversationId: string, providerId: string, nextModel: string) => {
-    conversationRequestRef.current += 1;
-    setConversations((current) => current.map((row) => (
-      row.id === conversationId ? { ...row, provider_id: providerId, model_id: nextModel } : row
-    )));
-  }, []);
   const providerRuntime = useProviderRuntime({
     locked,
     relocating,
     worldline,
     activeConversationId,
     activeConversation,
-    conversationBusy,
+    conversationBusy: conv.conversationBusy,
     workstationMountedRef,
     latestWorldlineRef,
     activeConversationIdRef,
-    conversationEpochRef,
-    pendingConversationRef,
+    conversationEpochRef: conv.conversationEpochRef,
+    pendingConversationRef: conv.pendingConversationRef,
     shiftRef,
     wsBridgeRef,
     openConnectionsAt,
     openConnectionRow,
-    onConversationRuntimeCommitted: handleConversationRuntimeCommitted,
+    onConversationRuntimeCommitted: conv.updateConversationRuntime,
   });
 
   const activeIdentityMode = normalizeIdentityMode(
@@ -630,31 +542,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const userHudLabel = activeIdentityMode === 'self'
     ? (selfName.trim() ? selfName.trim() : '——')
     : 'OKABE';
-
-  const acceptConversationEntry = ({ conversationId, worldline: confirmedWorldline, requestEpoch }: {
-    conversationId?: string | null; worldline?: 'steins_gate' | 'beta'; requestEpoch?: number;
-  }) => {
-    const target = pendingConversationRef.current;
-    if (!target) return requestEpoch === undefined;
-    if (target.requestEpoch !== requestEpoch || conversationEpochRef.current !== requestEpoch
-      || target.conversationId !== conversationId || target.worldline !== latestWorldlineRef.current
-      || (confirmedWorldline !== undefined && target.worldline !== confirmedWorldline)) return false;
-    providerRuntime.invalidatePendingRuntime();
-    activeConversationIdRef.current = target.conversationId;
-    setActiveConversationId(target.conversationId);
-    setConversations(current => {
-      const rows = current.some(row => row.id === target.conversationId)
-        ? current : [target.conversation, ...current];
-      return rows.map(row => ({ ...row, is_selected: row.id === target.conversationId }));
-    });
-    pendingConversationRef.current = null;
-    setPendingConversation(null);
-    setConversationReconnectEpoch(null);
-    setConversationBusy(false);
-    pendingEntryRef.current?.resolve(true);
-    pendingEntryRef.current = null;
-    return true;
-  };
 
   // WebSocket hook connection management
   const {
@@ -689,7 +576,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     enabled: !locked,
     sessionId,
     conversationId: activeConversationId,
-    pendingConversation,
+    pendingConversation: conv.pendingConversation,
     systemPrompt,
     worldline,
     identityMode: defaultIdentityMode,
@@ -712,22 +599,16 @@ export const Workstation: React.FC<WorkstationProps> = ({
             providerRuntime.commitRuntime(runtime, latestWorldlineRef.current, conversationId);
           }
         }
-        activeConversationIdRef.current = conversationId;
-        // Materializing this draft continues the same local send, unlike a history switch.
         setLocalSend(current => current?.scope === presentationScope
           ? { ...current, scope: `${sessionId}:${worldline}:${conversationId}` } : current);
-        setActiveConversationId(conversationId);
-        setConversations((current) => current.map((row) => ({
-          ...row,
-          is_selected: row.id === conversationId,
-        })));
-        scheduleConversationRefresh();
+        conv.selectConversationRow(conversationId);
+        conv.scheduleConversationRefresh();
       }
     },
     onSessionReady: ({ conversationId, conversationMode, worldline: readyWorldline, requestEpoch, runtime }) => {
-      const target = pendingConversationRef.current;
+      const target = conv.pendingConversationRef.current;
       if (target && (target.worldline !== readyWorldline || conversationMode !== 'history')) return false;
-      if (!acceptConversationEntry({ conversationId, worldline: readyWorldline, requestEpoch })) return false;
+      if (!conv.acceptConversationEntry({ conversationId, worldline: readyWorldline, requestEpoch })) return false;
       if (target && !runtime) {
         runtime = { providerId: target.providerId, model: target.model,
           reasoningEffort: readStoredThinking(target.providerId, target.model) };
@@ -735,8 +616,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       if (runtime) {
         const wl = readyWorldline ?? latestWorldlineRef.current;
         const id = conversationId === undefined ? activeConversationIdRef.current : conversationId;
-        activeConversationIdRef.current = id;
-        setActiveConversationId(id);
+        conv.markActiveConversation(id);
         providerRuntime.commitRuntime(runtime, wl, id);
       }
       return true;
@@ -748,13 +628,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
       reasoningEffort: switchedEffort,
       runtime,
     }) => {
-      const target = pendingConversationRef.current;
-      if (!acceptConversationEntry({ conversationId, worldline: switchedWorldline, requestEpoch })) return false;
-      activeConversationIdRef.current = conversationId;
-      setActiveConversationId(conversationId);
-      setConversationBusy(false);
+      const target = conv.pendingConversationRef.current;
+      if (!conv.acceptConversationEntry({ conversationId, worldline: switchedWorldline, requestEpoch })) return false;
+      conv.markActiveConversation(conversationId);
+      conv.setConversationBusy(false);
       providerRuntime.setNextTurnNotice(null);
-      const row = conversationsRef.current.find((row) => row.id === conversationId);
+      const row = conv.conversationsRef.current.find((item) => item.id === conversationId);
       const providerId = target?.providerId || row?.provider_id || providerRuntime.draftProviderIdRef.current;
       const model = target?.model || row?.model_id || providerRuntime.modelRef.current;
       providerRuntime.commitRuntime(runtime ?? {
@@ -764,28 +643,24 @@ export const Workstation: React.FC<WorkstationProps> = ({
       return true;
     },
     onConversationSwitchError: ({ code, requestEpoch, conversationId, phase }) => {
-      const target = pendingConversationRef.current;
+      const target = conv.pendingConversationRef.current;
       if (target && target.requestEpoch === requestEpoch && target.conversationId === conversationId
-        && conversationEpochRef.current === requestEpoch) {
+        && conv.conversationEpochRef.current === requestEpoch) {
         if (phase === 'switch') {
-          // A live switch_error means the server has already restored the source session.
-          abandonConversationEntry(false);
+          conv.abandonConversationEntry(false);
         } else if (phase === 'auth') {
-          // A rejected target auth cannot be used; reauthenticate the committed source.
-          abandonConversationEntry();
+          conv.abandonConversationEntry();
         } else if (code === 'socket_not_ready' || code === 'connection_closed') {
-          // Disconnect retires a socket, not the user's selection intent.
-          setConversationReconnectEpoch(requestEpoch);
+          conv.setConversationReconnectEpoch(requestEpoch);
         } else {
-          abandonConversationEntry();
+          conv.abandonConversationEntry();
         }
-        if (code === 'conversation_not_found') void loadConversations().catch(() => undefined);
+        if (code === 'conversation_not_found') void conv.loadConversations().catch(() => undefined);
         setSessionError({ kind: 'session', code });
         return true;
       }
       if (requestEpoch !== undefined) return false;
-      setConversationBusy(false);
-      // Do not use the TTS toast channel for session lifecycle failures.
+      conv.setConversationBusy(false);
       setSessionError({ kind: 'session', code });
     },
     onWorldlineSwitched: ({
@@ -806,15 +681,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
       if (!run) {
         committedWorldlineRef.current = switchedWorldline;
         pendingWorldlineRollbackRef.current = null;
-        setConversationBusy(false);
-        activeConversationIdRef.current = null;
+        conv.setConversationBusy(false);
         providerRuntime.activeProviderIdRef.current = targetProvider;
         providerRuntime.activeModelIdRef.current = targetModel;
-        setActiveConversationId(null);
-        setConversations((current) => current.map((row) => ({
-          ...row,
-          is_selected: false,
-        })));
+        conv.clearSelectedConversations();
       }
       providerRuntime.reconcileWorldlineThinking({
         switchedWorldline,
@@ -838,21 +708,20 @@ export const Workstation: React.FC<WorkstationProps> = ({
         suppressedWorldlineEffectRef.current = rollback;
         onWorldlineChange(rollback);
       }
-      setConversationBusy(false);
-      // Keep audioError untouched so a concurrent TTS failure is not overwritten.
+      conv.setConversationBusy(false);
       setSessionError({ kind: 'worldline', code });
     },
     onTurnCompleted: (reconcileHistory) => {
       setLocalSend(null);
       searchSettings.bumpUsage();
       const conversationId = activeConversationIdRef.current;
-      if (conversationId) refreshMessageIds(conversationId, reconcileHistory);
-      scheduleConversationRefresh();
+      if (conversationId) conv.refreshMessageIds(conversationId, reconcileHistory);
+      conv.scheduleConversationRefresh();
     },
-    onTurnHistorySaved: refreshMessageIds,
+    onTurnHistorySaved: conv.refreshMessageIds,
     onBackgroundHistorySaved: (conversationId) => {
-      refreshMessageIds(conversationId, true);
-      void loadConversations().catch(() => undefined);
+      conv.refreshMessageIds(conversationId, true);
+      void conv.loadConversations().catch(() => undefined);
     },
     onUnsent: ({ worldline: line, conversationId, content }) => {
       const scope = `${line}:${conversationId}`;
@@ -867,23 +736,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
   });
   // isThinking drops at the first sentence; the turn itself (and its lock) lasts until it ends.
   // Test doubles that only report isThinking still lock through it.
-  hydrateMessageIdsRef.current = hydrateMessageIds;
   wsBridgeRef.current = { reconnect, setRuntime, clearConversationEntryErrors };
   const turnActive = Boolean(isTurnActive || isThinking);
   turnBusyRef.current = { turnActive, isSynthesizing };
 
-  useEffect(() => {
-    if (locked) return;
-    if (pendingConversationRef.current?.worldline !== worldline
-      && pendingConversationRef.current !== null) abandonConversationEntry(false);
-    setActiveConversationId(null);
-    setConversationOpenError(null);
-    void loadConversations().catch((error) => {
-      console.warn('Conversation synchronization failed:', error);
-    });
-  }, [locked, loadConversations]);
-
-  // Compatibility only: production SettingsModal is embedded and cannot change the parent worldline directly.
   useEffect(() => {
     if (previousWorldlineRef.current === worldline) return;
     if (suppressedWorldlineEffectRef.current === worldline) {
@@ -895,13 +751,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
     previousWorldlineRef.current = worldline;
     pendingWorldlineRollbackRef.current = rollbackWorldline;
     playback.stopPlayerOnly();
-    setConversationBusy(true);
-    setActiveConversationId(null);
+    conv.setConversationBusy(true);
+    conv.markActiveConversation(null);
     if (!switchWorldline(worldline) && pendingWorldlineRollbackRef.current !== null) {
       pendingWorldlineRollbackRef.current = null;
       suppressedWorldlineEffectRef.current = rollbackWorldline;
       onWorldlineChange(rollbackWorldline);
-      setConversationBusy(false);
+      conv.setConversationBusy(false);
     }
   }, [onWorldlineChange, switchWorldline, worldline]);
 
@@ -1148,21 +1004,42 @@ export const Workstation: React.FC<WorkstationProps> = ({
     setLocalSend(current => current?.scope === presentationScope ? current : null);
   }, [presentationScope]);
 
-  // Reconnect only after the blank draft's hook params have committed.
-  useEffect(() => {
-    if (!draftReconnectScope) return;
-    if (draftReconnectScope === presentationScope) reconnect();
-    setDraftReconnectScope(null);
-  }, [draftReconnectScope, presentationScope, reconnect]);
+  convBridgeRef.current = {
+    status,
+    sessionState,
+    turnActive,
+    isSynthesizing,
+    hasStreamingMessages: messages.some((message) => message.streaming),
+    draftProviderId: providerRuntime.draftProviderId,
+    model: providerRuntime.model,
+    defaultIdentityMode,
+    presentationScope,
+    presentationScopeRef,
+    switchConversation,
+    cancelTurn,
+    resetToDraft,
+    hydrateMessageIds,
+    invalidatePendingRuntime: providerRuntime.invalidatePendingRuntime,
+    stopAllPlayback: playback.stopAllPlayback,
+    stopPlayerOnly: playback.stopPlayerOnly,
+    cancelPendingScroll: transcriptScroll.cancelPending,
+    clearLocalSend: () => setLocalSend(null),
+    onDraftConversationDeleted: (deletedScope, wasActive) => {
+      draftsByScopeRef.current.delete(deletedScope);
+      if (wasActive) {
+        deletedDraftScopeRef.current = deletedScope;
+        composerHandoffUntil.current = Date.now() + 3000;
+      }
+    },
+  };
 
-  // The hook's layout effect commits the target/runtime params before this reconnect.
-  useEffect(() => {
-    if (conversationReconnectEpoch === null) return;
-    if (conversationReconnectEpoch === conversationEpochRef.current
-      && (!pendingConversation || pendingConversation.worldline === worldline)
-      && status !== 'CONNECTING') reconnect();
-    setConversationReconnectEpoch(null);
-  }, [conversationReconnectEpoch, pendingConversation, reconnect, status, worldline]);
+  useConversationReconnects({
+    conv,
+    presentationScope,
+    worldline,
+    status,
+    reconnect,
+  });
 
   const hasConnectionTurns = turnActive
     || isSynthesizing
@@ -1171,8 +1048,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
   usePendingConfigReconnect({
     runtime: providerRuntime,
     hasConnectionTurns,
-    conversationBusy,
-    hasPendingConversation: Boolean(pendingConversation),
+    conversationBusy: conv.conversationBusy,
+    hasPendingConversation: Boolean(conv.pendingConversation),
     hasShift: Boolean(shift),
     relocating,
     reconnect,
@@ -1227,9 +1104,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
       const mode = normalizeIdentityMode(defaultIdentityMode);
       materializeDraftFromRef.current = `${worldline}:draft`;
       if (attached.length > 0) skipNextTrayClearRef.current = true;
-      const created = await createConversation(mode, { deferPlaybackStop: true });
+      const created = await conv.createConversation(mode, { deferPlaybackStop: true });
       if (created.status !== 'created' || !(await created.entered)
-        || created.requestEpoch !== conversationEpochRef.current) {
+        || created.requestEpoch !== conv.conversationEpochRef.current) {
         skipNextTrayClearRef.current = false;
         materializeDraftFromRef.current = null;
         return;
@@ -1325,356 +1202,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
       document.activeElement.blur();
     }
     composerRef.current?.focus({ preventScroll: true });
-  };
-
-  const beginConversationEntry = () => {
-    const target = pendingConversationRef.current;
-    const epoch = abandonConversationEntry(false);
-    // A dispatched switch may already have changed the server session. Retire that
-    // socket before replacing the intent, even while the next HTTP request is pending.
-    if (target && (target.switchDispatched || status !== 'READY'
-      || sessionState === 'unknown' || sessionState === 'rejected')) {
-      setConversationReconnectEpoch(epoch);
-    }
-    setConversationOpenError(null);
-    setConversationBusy(true);
-    return epoch;
-  };
-
-  const enterConversation = (
-    conversation: ConversationSummary, history: Message[], requestEpoch: number,
-    options: ConversationEntryOptions = {},
-  ) => {
-    if (requestEpoch !== conversationEpochRef.current || worldline !== latestWorldlineRef.current) return Promise.resolve(false);
-    const target: ConversationEntry = {
-      conversation, conversationId: conversation.id, worldline, requestEpoch, history,
-      providerId: conversation.provider_id || providerRuntime.draftProviderId, model: conversation.model_id || providerRuntime.model,
-      switchDispatched: false,
-    };
-    const entered = new Promise<boolean>(resolve => { pendingEntryRef.current = { epoch: requestEpoch, resolve }; });
-    pendingConversationRef.current = target;
-    setPendingConversation(target);
-    // Self first-send preparation leaves playback to handleSend, after confirmation and its send gate.
-    if (!options.deferPlaybackStop) playback.stopPlayerOnly();
-    target.switchDispatched = switchConversation(
-      conversation.id,
-      history,
-      requestEpoch,
-      readStoredThinking(target.providerId, target.model),
-    );
-    if (!target.switchDispatched) setConversationReconnectEpoch(requestEpoch);
-    return entered;
-  };
-
-  function fetchMessageIds(conversationId: string, reconcile = false): Promise<HistoryMessageRow[] | null> {
-    if (activeConversationIdRef.current !== conversationId) return Promise.resolve(null);
-    const readId = ++messageHistoryReadRef.current;
-    const entryEpoch = conversationEpochRef.current;
-    const wl = latestWorldlineRef.current;
-    const promise = apiFetch(
-      `/api/conversations/${encodeURIComponent(conversationId)}/messages?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(wl)}`,
-    )
-      .then((res) => (res.ok ? res.json() : null))
-      .then((rows) => {
-        if (Array.isArray(rows) && readId === messageHistoryReadRef.current
-          && entryEpoch === conversationEpochRef.current
-          && activeConversationIdRef.current === conversationId && latestWorldlineRef.current === wl) {
-          if (reconcile) hydrateMessageIdsRef.current?.(rows, true);
-          else hydrateMessageIdsRef.current?.(rows);
-          return rows as HistoryMessageRow[];
-        }
-        return null;
-      })
-      .catch(() => null)
-      .then((rows) => {
-        if (messageIdRefreshRef.current?.promise === promise) messageIdRefreshRef.current = null;
-        return rows;
-      });
-    messageIdRefreshRef.current = { convId: conversationId, epoch: entryEpoch, promise };
-    return promise;
-  }
-
-  function refreshMessageIds(conversationId: string, reconcile = false) {
-    void fetchMessageIds(conversationId, reconcile);
-  }
-
-  const selectConversation = async (conversation: ConversationSummary, force = false) => {
-    if (relocating) return false;
-    if (!force && conversation.id === pendingConversationRef.current?.conversationId) return false;
-    if (!force && conversation.id === activeConversationId) {
-      if (pendingConversationRef.current) abandonConversationEntry();
-      return false;
-    }
-    if (conversationBusy && !pendingConversationRef.current) return false;
-    const epoch = beginConversationEntry();
-    // Stays null for network errors: a thrown fetch has no status code to show.
-    let failedStatus: number | null = null;
-    try {
-      playback.stopAllPlayback();
-      const response = await apiFetch(
-        `/api/conversations/${encodeURIComponent(conversation.id)}/messages?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}`
-      );
-      if (!response.ok) {
-        failedStatus = response.status;
-        await flagIfRelocating(response);
-        throw new Error(`history query failed: ${response.status}`);
-      }
-      const rows = await response.json() as HistoryMessageRow[];
-      const history: Message[] = rows
-        .filter((row) => row.role === 'user' || row.role === 'assistant')
-        .map((row, index) => {
-          const parsedEmotion = row.role === 'assistant' ? parseLeadingEmotion(row.content) : undefined;
-          return {
-            id: `history_${conversation.id}_${index}`,
-            ...(typeof row.id === 'number' && row.id > 0 ? { dbId: row.id } : {}),
-            role: row.role as 'user' | 'assistant',
-            content: row.role === 'assistant' ? stripHistoryEmotionTags(row.content) : row.content,
-            ...(row.turn_id ? { turnId: row.turn_id } : {}),
-            translation: row.role === 'assistant' ? row.translation || '' : undefined,
-            ...(parsedEmotion ? { emotion: parsedEmotion } : {}),
-            ...(row.attachments?.length ? { attachments: row.attachments } : {}),
-            ...(row.role === 'assistant' && row.sheets?.length ? { sheets: row.sheets } : {}),
-            streaming: false,
-          };
-        });
-      return await enterConversation(conversation, history, epoch);
-    } catch (error) {
-      console.warn('Conversation switch failed:', error);
-      if (epoch === conversationEpochRef.current) {
-        // A request replaced by a newer click stays silent; only the latest one reports,
-        // and not into a worldline the user has already left.
-        if (worldline === latestWorldlineRef.current) {
-          setConversationOpenError(failedStatus === null ? 'network' : `HTTP ${failedStatus}`);
-        }
-        setConversationBusy(false);
-      }
-      return false;
-    }
-  };
-
-  const createConversation = async (
-    identityMode: IdentityMode = defaultIdentityMode,
-    options: ConversationEntryOptions = {},
-  ): Promise<ConversationCreateResult> => {
-    if (relocating) return { status: 'failed' };
-    if (conversationBusy && !pendingConversationRef.current) return { status: 'failed' };
-    const epoch = beginConversationEntry();
-    setConversationCreateError(null);
-    // What the toast says when the server answered with a failure; anything else (no answer at all) is the general line.
-    let failure: string | undefined;
-    try {
-      const active = conversations.find((row) => row.id === activeConversationId);
-      const mode = normalizeIdentityMode(identityMode);
-      const response = await apiFetch('/api/conversations', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          session_id: sessionId,
-          worldline,
-          provider_id: active?.provider_id || providerRuntime.draftProviderId,
-          model_id: active?.model_id || providerRuntime.model,
-          // Never infer from nickname/session — only settings default or explicit UI.
-          identity_mode: mode,
-        }),
-      });
-      if (!response.ok) {
-        await flagIfRelocating(response);
-        const body = await response.json().catch(() => null);
-        const code = body?.detail?.code;
-        // The status and code go to the log; the toast says it in words.
-        console.warn(`Conversation creation failed: HTTP ${response.status}${code ? ` ${code}` : ''}`);
-        failure = createErrorText(code);
-        throw new Error(failure);
-      }
-      const created = await response.json() as ConversationSummary;
-      const entered = enterConversation(created, [], epoch, options);
-      scheduleConversationRefresh();
-      return { status: 'created', conversation: created, requestEpoch: epoch, entered };
-    } catch (error) {
-      console.warn('Conversation creation failed:', error);
-      if (epoch === conversationEpochRef.current) {
-        setConversationCreateError(failure ?? createErrorText());
-        setConversationBusy(false);
-      }
-      return { status: 'failed' };
-    }
-  };
-
-  const patchConversation = async (
-    conversation: ConversationSummary,
-    patch: Record<string, unknown>,
-  ) => {
-    if (relocating) throw new Error('data_relocating');
-    const response = await apiFetch(`/api/conversations/${encodeURIComponent(conversation.id)}?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}`,
-      {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(patch),
-      },
-    );
-    if (!response.ok) {
-      await flagIfRelocating(response);
-      throw new Error(`conversation update failed: ${response.status}`);
-    }
-    const updated = await response.json() as ConversationSummary;
-    if (latestWorldlineRef.current === worldline) conversationRequestRef.current += 1;
-    return updated;
-  };
-
-  const toggleConversationPin = (conversation: ConversationSummary) => {
-    if (relocating) return;
-    const id = conversation.id;
-    const targetWorldline = worldline;
-    const currentRow = conversationsRef.current.find((row) => row.id === id) ?? conversation;
-    const nextPinned = !Boolean(currentRow.is_pinned);
-    let entry = pinOpsRef.current.get(id);
-    if (!entry) {
-      entry = { chain: Promise.resolve(), committed: Boolean(currentRow.is_pinned), seq: 0 };
-      pinOpsRef.current.set(id, entry);
-    }
-    const seq = ++entry.seq;
-    const currentEntry = entry;
-
-    setConversations((current) => current.map((row) => (
-      row.id === id ? { ...row, is_pinned: nextPinned } : row
-    )));
-
-    const run = currentEntry.chain.then(async () => {
-      if (!workstationMountedRef.current || latestWorldlineRef.current !== targetWorldline) return;
-      try {
-        const updated = await patchConversation(conversation, { is_pinned: nextPinned });
-        currentEntry.committed = Boolean(updated.is_pinned);
-        if (
-          workstationMountedRef.current
-          && latestWorldlineRef.current === targetWorldline
-          && currentEntry.seq === seq
-        ) {
-          setConversations((current) => current.map((row) => (
-            row.id === id ? { ...row, is_pinned: currentEntry.committed } : row
-          )));
-        }
-      } catch (error) {
-        console.warn('Conversation pin update failed:', error);
-        if (!workstationMountedRef.current || latestWorldlineRef.current !== targetWorldline) return;
-        if (currentEntry.seq === seq) {
-          setConversations((current) => current.map((row) => (
-            row.id === id ? { ...row, is_pinned: currentEntry.committed } : row
-          )));
-          pushMessageNotice({
-            text: nextPinned
-              ? `置顶「${conversation.title}」失败，已恢复原状态，请稍后重试。`
-              : `取消置顶「${conversation.title}」失败，已恢复原状态，请稍后重试。`,
-            kind: 'error',
-          });
-        }
-      }
-    }).finally(() => {
-      if (pinOpsRef.current.get(id) === currentEntry && currentEntry.seq === seq) {
-        pinOpsRef.current.delete(id);
-      }
-    });
-    currentEntry.chain = run;
-  };
-
-  const deleteConversation = (conversation: ConversationSummary) => {
-    if (relocating) return;
-    setDeleteError(null);
-    setDeleteForgetLongTerm(false);
-    setDeleteTarget(conversation);
-  };
-
-  const confirmDeleteConversation = async () => {
-    const conversation = deleteTarget;
-    if (!conversation || deleteBusy || relocating) return;
-    setDeleteBusy(true);
-    setDeleteError(null);
-    const wasActive = conversation.id === activeConversationId;
-    try {
-      const response = await apiFetch(`/api/conversations/${encodeURIComponent(conversation.id)}?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}${deleteForgetLongTerm ? '&forget_long_term=true' : ''}`,
-        { method: 'DELETE' },
-      );
-      let erasurePending = false;
-      if (!response.ok) {
-        await flagIfRelocating(response);
-        const body = response.status === 409 ? await response.json().catch(() => null) : null;
-        erasurePending = body?.detail?.code === 'conversation_erasure_pending';
-        if (response.status !== 404 && !erasurePending) {
-          throw new Error(`conversation delete failed: ${response.status}`);
-        }
-      }
-      if (presentationScopeRef.current !== presentationScope) return;
-      if (erasurePending) setMessageInfo({ text: '正在删除，稍后完成。' });
-      // Commit the acknowledged deletion before optional list reconciliation.
-      const deletedScope = `${worldline}:${conversation.id}`;
-      draftsByScopeRef.current.delete(deletedScope);
-      if (wasActive) deletedDraftScopeRef.current = deletedScope;
-      conversationRequestRef.current += 1;
-      setConversations(current => current.filter(row => row.id !== conversation.id));
-      setDeleteTarget(null);
-      if (pendingConversationRef.current?.conversationId === conversation.id) abandonConversationEntry();
-      if (wasActive) {
-        // Deletion supersedes entry even before its HTTP history request has staged a target.
-        abandonConversationEntry(false);
-        // Q51: deleting the open conversation returns to a blank draft; never silently open another one.
-        if (turnActive || isSynthesizing || messages.some(message => message.streaming)) cancelTurn();
-        playback.stopPlayerOnly();
-        transcriptScroll.cancelPending();
-        setLocalSend(null);
-        setActiveConversationId(null);
-        resetToDraft?.();
-        setDraftReconnectScope(`${sessionId}:${worldline}:draft`);
-        // The blank draft reconnects before it takes input; the keyboard follows to the composer once it can.
-        composerHandoffUntil.current = Date.now() + 3000;
-      }
-      const refresh = loadConversations();
-      const refreshRequest = conversationRequestRef.current;
-      await refresh.catch(error => {
-        // loadConversations exposes its real refresh failure in the sidebar.
-        console.warn('Conversation deleted; list refresh failed:', error);
-        if (latestWorldlineRef.current === worldline && refreshRequest === conversationRequestRef.current) setDeletedRefreshWorldline(worldline);
-      });
-    } catch (error) {
-      console.warn('Conversation deletion failed:', error);
-      setDeleteError('删除失败，会话仍然保留。请稍后重试。');
-    } finally {
-      setDeleteBusy(false);
-    }
-  };
-
-  const forgetConversation = async (forgetLongTerm: boolean) => {
-    if (!forgetTarget || conversationBusy || relocating) return;
-    setConversationBusy(true);
-    setForgetError(null);
-    let waitingForSwitchAck = false;
-    try {
-      const response = await apiFetch(`/api/conversations/${encodeURIComponent(forgetTarget.id)}/forget?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ forget_long_term: forgetLongTerm }),
-        },
-      );
-      if (!response.ok) {
-        await flagIfRelocating(response);
-        throw new Error(`conversation forget failed: ${response.status}`);
-      }
-      if (forgetTarget.id === activeConversationId) {
-        playback.stopPlayerOnly();
-        waitingForSwitchAck = switchConversation(
-          forgetTarget.id,
-          [],
-          undefined,
-          readStoredThinking(forgetTarget.provider_id || providerRuntime.draftProviderId, forgetTarget.model_id || providerRuntime.model),
-        );
-      }
-      setForgetTarget(null);
-      await loadConversations();
-    } catch (error) {
-      console.warn('Conversation forget failed:', error);
-      setForgetError('清空失败，聊天记录仍然保留。请稍后重试。');
-    } finally {
-      if (!waitingForSwitchAck) setConversationBusy(false);
-    }
   };
 
   const handleStopVoice = () => {
@@ -1841,30 +1368,24 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
   };
 
-  /** Dispatch once now. Only ACK + final lock may publish the outer worldline. */
   const startShift = (to: 'steins_gate' | 'beta') => {
     if (relocating || shiftRef.current || to === worldline) return;
-    entryInterruptedByShiftRef.current = pendingConversationRef.current !== null;
-    if (entryInterruptedByShiftRef.current) abandonConversationEntry(false);
+    entryInterruptedByShiftRef.current = conv.pendingConversationRef.current !== null;
+    if (entryInterruptedByShiftRef.current) conv.abandonConversationEntry(false);
     playback.fadeOutAndStop(400);
-    // The menu closes under the overlay once it is covered (WorldlineShift onCovered).
     const run = new ShiftTransaction(`shift-${crypto.randomUUID()}`, worldline, to, () => {
       if (shiftRef.current !== run) return;
       committedWorldlineRef.current = to;
       suppressedWorldlineEffectRef.current = to;
       pendingWorldlineRollbackRef.current = null;
-      setActiveConversationId(null);
-      // A slow target list fetch must never expose source rows in the new theme.
-      setConversations([]);
-      setConversationListWorldline(null);
-      setConversationBusy(false);
+      conv.clearConversationsForShift();
       onWorldlineChange(to);
     });
     shiftSourceMessages.current = messages;
     shiftRef.current = run;
     setSessionError(null);
-    setConversationOpenError(null);
-    setConversationBusy(true);
+    conv.setConversationOpenError(null);
+    conv.setConversationBusy(true);
     setShift(run);
     run.start((toLine, requestId) => (
       switchWorldline(toLine, requestId, null)
@@ -1887,7 +1408,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   // (undefined = test doubles without the field.)
   const sessionPending = status === 'READY' && sessionState === 'unknown';
   // The shift animation ends on its own clock; until the server confirms the target line we say so.
-  const awaitingWorldline = conversationBusy && committedWorldlineRef.current !== worldline;
+  const awaitingWorldline = conv.conversationBusy && committedWorldlineRef.current !== worldline;
   const online = status === 'READY' && !providerRuntime.needsApiKey && !sessionRejected && !sessionPending && !awaitingWorldline;
   // C11: a working link keeps its one word, ONLINE; every other state is said plainly.
   const connectionLabel = reconnectStopped ? '未连接 · 已停止重连'
@@ -1921,7 +1442,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const showRunningNotice = activeConversationTurns?.running && !messages.some((message) => message.streaming);
   const replyRunning = turnActive || isSynthesizing || Boolean(activeConversationTurns?.running);
   const typingBlocked = status !== 'READY' || sessionState === 'rejected' || sessionState === 'unknown'
-    || conversationBusy || conversationReconnectEpoch !== null || providerRuntime.providerGone || relocating;
+    || conv.conversationBusy || conv.conversationReconnectEpoch !== null || providerRuntime.providerGone || relocating;
   const submitBlocked = typingBlocked || replyRunning || queuedTurns.length > 0;
   const stopMode = Boolean(turnActive || isSynthesizing || showRunningNotice);
   const sendKeyDisabled = stopMode ? relocating : (submitBlocked || trayHeld || (!inputText.trim() && !trayItems.length));
@@ -2020,8 +1541,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
         || Boolean(shift)
         || unplugAsk
         || Boolean(shiftConfirm)
-        || Boolean(deleteTarget)
-        || Boolean(forgetTarget)
+        || Boolean(conv.deleteTarget)
+        || Boolean(conv.forgetTarget)
         || Boolean(truncateTarget)
       ) return;
       if (document.querySelector(
@@ -2041,8 +1562,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     shift,
     unplugAsk,
     shiftConfirm,
-    deleteTarget,
-    forgetTarget,
+    conv.deleteTarget,
+    conv.forgetTarget,
     truncateTarget,
   ]);
 
@@ -2061,8 +1582,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
         || Boolean(shift)
         || unplugAsk
         || Boolean(shiftConfirm)
-        || Boolean(deleteTarget)
-        || Boolean(forgetTarget)
+        || Boolean(conv.deleteTarget)
+        || Boolean(conv.forgetTarget)
         || Boolean(truncateTarget)
       ) return;
       if (document.querySelector(
@@ -2082,8 +1603,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     shift,
     unplugAsk,
     shiftConfirm,
-    deleteTarget,
-    forgetTarget,
+    conv.deleteTarget,
+    conv.forgetTarget,
     truncateTarget,
   ]);
 
@@ -2101,7 +1622,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       setTruncateError(`消息太长了，请分几次发（上限 ${MAX_USER_MESSAGE_LENGTH} 字）。`);
       return;
     }
-    const entryEpoch = conversationEpochRef.current;
+    const entryEpoch = conv.conversationEpochRef.current;
     const wl = latestWorldlineRef.current;
     const activeReplyBusy = (
       turnActive
@@ -2123,18 +1644,18 @@ export const Workstation: React.FC<WorkstationProps> = ({
       } else {
         pushMessageNotice({ text: '对话内容刚刚有更新，请重新选择消息后再确认。', kind: 'info' });
       }
-      const currentConv = conversations.find((row) => row.id === convId);
-      if (currentConv) void selectConversation(currentConv, true);
+      const currentConv = conv.conversations.find((row) => row.id === convId);
+      if (currentConv) void conv.selectConversation(currentConv, true);
     };
     setTruncateBusy(true);
     setTruncateError(null);
     try {
-      const inflight = messageIdRefreshRef.current;
+      const inflight = conv.messageIdRefreshRef.current;
       const hasInflightRefresh = Boolean(inflight && inflight.convId === convId && inflight.epoch === entryEpoch);
-      const rows = hasInflightRefresh ? await inflight!.promise : await fetchMessageIds(convId, true);
+      const rows = hasInflightRefresh ? await inflight!.promise : await conv.fetchMessageIds(convId, true);
       if (
         activeConversationIdRef.current !== convId
-        || conversationEpochRef.current !== entryEpoch
+        || conv.conversationEpochRef.current !== entryEpoch
         || latestWorldlineRef.current !== wl
       ) return;
       if (!rows) {
@@ -2148,7 +1669,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         return;
       }
       if (verified.deletedTurns !== target.deletedTurns || verified.fromMessageId !== target.fromMessageId) {
-        if (hasInflightRefresh) hydrateMessageIdsRef.current?.(rows, true);
+        if (hasInflightRefresh) hydrateMessageIds?.(rows, true);
         if (target.mode === 'edit' && editedText) failedEditDraftRef.current = editedText;
         setTruncateTarget(verified);
         setTruncateError(formatTruncateError('conversation_changed'));
@@ -2181,11 +1702,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
         return;
       }
       failedEditDraftRef.current = null;
-      messageHistoryReadRef.current += 1;
+      conv.messageHistoryReadRef.current += 1;
       applyTruncate?.(verified.fromMessageId);
       setTruncateTarget(null);
       setTruncateError(null);
-      scheduleConversationRefresh();
+      conv.scheduleConversationRefresh();
 
       if (target.mode === 'edit' && editedText) {
         const restoreEditDraft = () => preserveEditDraft(
@@ -2193,8 +1714,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
           '已回到这句之前，但消息未能发出，改好的话已留在输入框里。',
         );
         const readyToSend = (
-          !conversationBusy
-          && conversationReconnectEpoch === null
+          !conv.conversationBusy
+          && conv.conversationReconnectEpoch === null
           && sessionState !== 'rejected'
           && sessionState !== 'unknown'
           && !providerRuntime.providerGone
@@ -2284,7 +1805,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         onToggleSide={() => setIsHistoryCollapsed((v) => !v)}
         sideToggleRef={sideToggleRef}
         title={activeConversation?.title || undefined}
-        titleNo={activeConversationNo ? conversationNo(activeConversationNo) : undefined}
+        titleNo={conv.activeConversationNo ? conversationNo(conv.activeConversationNo) : undefined}
         sheets={conversationSheets}
         canPinSheet={desk.canPin}
         onJumpSheet={(sheet) => jumpToSheet(sheet.id)}
@@ -2324,34 +1845,27 @@ export const Workstation: React.FC<WorkstationProps> = ({
           conversationTurns={listedTurns}
           isCollapsed={rail}
           onToggle={() => setIsHistoryCollapsed((v) => !v)}
-          conversations={conversations}
-          activeId={pendingConversation?.conversationId ?? activeConversationId}
-          searchQuery={conversationSearch}
-          onSearchChange={setConversationSearch}
+          conversations={conv.conversations}
+          activeId={conv.pendingConversation?.conversationId ?? activeConversationId}
+          searchQuery={conv.conversationSearch}
+          onSearchChange={conv.setConversationSearch}
           onSelect={(conversation) => {
             if (relocating) return;
             if (window.innerWidth < 1240) {
               setIsHistoryCollapsed(true);
-              // The drawer's rows leave with it; the keyboard returns to the control that opened it.
               sideToggleRef.current?.focus({ preventScroll: true });
             }
-            void selectConversation(conversation);
+            void conv.selectConversation(conversation);
           }}
-          onNew={() => { if (!relocating) void createConversation(defaultIdentityMode); }}
-          onRename={async (conversation, title) => {
-            if (relocating) return;
-            const updated = await patchConversation(conversation, { title });
-            if (!workstationMountedRef.current || latestWorldlineRef.current !== worldline) return;
-            setConversations(current => current.map(row => row.id === updated.id
-              ? { ...row, title: updated.title } : row));
-          }}
-          onTogglePin={toggleConversationPin}
-          onDelete={(conversation) => { void deleteConversation(conversation); }}
-          onForget={(conversation) => { if (relocating) return; setForgetError(null); setForgetTarget(conversation); }}
-          busy={relocating || (conversationBusy && !pendingConversation)}
-          loadFailed={conversationListFailed && conversationListWorldline !== worldline}
-          refreshFailed={conversationListFailed && conversationListWorldline === worldline}
-          onRetry={() => { void loadConversations().catch(() => undefined); }}
+          onNew={() => { if (!relocating) void conv.createConversation(defaultIdentityMode); }}
+          onRename={(conversation, title) => conv.renameConversation(conversation, title)}
+          onTogglePin={conv.toggleConversationPin}
+          onDelete={(conversation) => { conv.requestDeleteConversation(conversation); }}
+          onForget={(conversation) => { if (relocating) return; conv.setForgetError(null); conv.setForgetTarget(conversation); }}
+          busy={relocating || (conv.conversationBusy && !conv.pendingConversation)}
+          loadFailed={conv.conversationListFailed && conv.conversationListWorldline !== worldline}
+          refreshFailed={conv.conversationListFailed && conv.conversationListWorldline === worldline}
+          onRetry={() => { void conv.loadConversations().catch(() => undefined); }}
         />
         </MotionConfig>
       )} />
@@ -2656,7 +2170,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
                 activeProviderId={providerRuntime.activeProviderId}
                 activeModelId={providerRuntime.activeModelId}
                 models={providerRuntime.shelvedModels}
-                disabled={conversationBusy || relocating}
+                disabled={conv.conversationBusy || relocating}
                 lockProvider={replyRunning}
                 onManageConnections={() => openMenu('connections')}
                 loadingModels={providerRuntime.modelsLoading}
@@ -2711,15 +2225,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
       )}
 
       <WorkstationToasts
-        deletedRefreshFailed={deletedRefreshWorldline === worldline && conversationListFailed}
-        onRetryRefresh={() => { void loadConversations().catch(() => undefined); }}
-        onDismissDeletedRefresh={() => setDeletedRefreshWorldline(null)}
+        deletedRefreshFailed={conv.deletedRefreshWorldline === worldline && conv.conversationListFailed}
+        onRetryRefresh={() => { void conv.loadConversations().catch(() => undefined); }}
+        onDismissDeletedRefresh={() => conv.setDeletedRefreshWorldline(null)}
         sessionError={sessionError}
         onDismissSessionError={() => setSessionError(null)}
-        openError={conversationOpenError}
-        onDismissOpenError={() => setConversationOpenError(null)}
-        createError={conversationCreateError}
-        onDismissCreateError={() => setConversationCreateError(null)}
+        openError={conv.conversationOpenError}
+        onDismissOpenError={() => conv.setConversationOpenError(null)}
+        createError={conv.conversationCreateError}
+        onDismissCreateError={() => conv.setConversationCreateError(null)}
         audioError={playback.audioError}
         onDismissAudioError={() => playback.setAudioError(null)}
         audioInfo={playback.audioInfo}
@@ -2776,7 +2290,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           providers: providerRuntime.providers,
           activeProviderId: providerRuntime.activeProviderId,
           activeModelId: providerRuntime.activeModelId,
-          locked: turnActive || isSynthesizing || conversationBusy || relocating,
+          locked: turnActive || isSynthesizing || conv.conversationBusy || relocating,
           relocating,
           onRelocating: () => markDataRelocating(),
           checkFor: providerRuntime.checkFor,
@@ -2913,11 +2427,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
             if (shift.error) setSessionError({ kind: 'worldline', code: shift.error });
             if (entryInterruptedByShiftRef.current) {
               entryInterruptedByShiftRef.current = false;
-              setConversationReconnectEpoch(conversationEpochRef.current);
+              conv.setConversationReconnectEpoch(conv.conversationEpochRef.current);
             }
             shift.dispose();
             shiftRef.current = null;
-            setConversationBusy(false);
+            conv.setConversationBusy(false);
             setShift(null);
           }}
         />
@@ -2945,28 +2459,28 @@ export const Workstation: React.FC<WorkstationProps> = ({
       />
 
       <DeleteConversationDialog
-        target={deleteTarget}
-        numberOf={numberOf}
+        target={conv.deleteTarget}
+        numberOf={conv.numberOf}
         returnFocus={(id) => sessionDialogFallback(wsRootRef.current, id, activeConversationId === null)}
-        busy={deleteBusy}
-        error={deleteError}
-        forgetLongTerm={deleteForgetLongTerm}
-        onForgetLongTerm={setDeleteForgetLongTerm}
-        onConfirm={() => { void confirmDeleteConversation(); }}
-        onCancel={() => { setDeleteTarget(null); setDeleteError(null); }}
+        busy={conv.deleteBusy}
+        error={conv.deleteError}
+        forgetLongTerm={conv.deleteForgetLongTerm}
+        onForgetLongTerm={conv.setDeleteForgetLongTerm}
+        onConfirm={() => { void conv.confirmDeleteConversation(); }}
+        onCancel={() => { conv.setDeleteTarget(null); conv.setDeleteError(null); }}
       />
 
-      <PresenceModal value={forgetTarget} resetKey={forgetTarget?.id}>
+      <PresenceModal value={conv.forgetTarget} resetKey={conv.forgetTarget?.id}>
         {(target, { leaving, done }) => (
           <ForgetConversationModal
             title={target.title}
-            no={numberOf(target.id)}
+            no={conv.numberOf(target.id)}
             leaving={leaving}
             onExited={done}
-            busy={conversationBusy}
-            error={forgetError}
-            onClose={() => { if (!conversationBusy) { setForgetTarget(null); setForgetError(null); } }}
-            onConfirm={(forgetLongTerm) => { void forgetConversation(forgetLongTerm); }}
+            busy={conv.conversationBusy}
+            error={conv.forgetError}
+            onClose={() => { if (!conv.conversationBusy) { conv.setForgetTarget(null); conv.setForgetError(null); } }}
+            onConfirm={(forgetLongTerm) => { void conv.forgetConversation(forgetLongTerm); }}
           />
         )}
       </PresenceModal>
