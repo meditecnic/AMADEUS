@@ -261,7 +261,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     code: string;
   } | null>(null);
   const [menuSection, setMenuSection] = useState<MenuSection>('worldline');
-  const searchSettings = useSearchSettings({ enabled: !locked, onRelocating: flagIfRelocating });
   const turnBusyRef = useRef({ turnActive: false, isSynthesizing: false });
   const playback = useWorkstationPlayback({
     locked,
@@ -429,6 +428,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
     openConnectionRow,
     onConversationRuntimeCommitted: conv.updateConversationRuntime,
   });
+  const searchSettings = useSearchSettings({ enabled: !locked, onRelocating: flagIfRelocating });
+  const [startupSyncReady, setStartupSyncReady] = useState(false);
+  useEffect(() => {
+    setStartupSyncReady(!locked);
+  }, [locked]);
 
   const activeIdentityMode = normalizeIdentityMode(
     activeConversation ? activeConversation.identity_mode : defaultIdentityMode,
@@ -1158,7 +1162,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           ref={composerHandleRef}
           worldline={worldline}
           sessionId={sessionId}
-          locked={locked}
+          capabilitiesEnabled={!locked && startupSyncReady && !providerRuntime.legacyMigrationPending}
           entering={entering}
           reducedMotion={reducedMotion}
           relocating={relocating}

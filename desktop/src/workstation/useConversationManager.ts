@@ -607,6 +607,7 @@ export function useConversationManager({
     const wasActive = conversation.id === activeConversationId;
     const bridge = bridgeRef.current;
     const startScope = bridge.presentationScope;
+    const cancelTurnAtClick = bridge.turnActive || bridge.isSynthesizing || bridge.hasStreamingMessages;
     try {
       const response = await apiFetch(
         `/api/conversations/${encodeURIComponent(conversation.id)}?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}${deleteForgetLongTerm ? '&forget_long_term=true' : ''}`,
@@ -632,7 +633,7 @@ export function useConversationManager({
       if (wasActive) {
         abandonConversationEntry(false);
         const live = bridgeRef.current;
-        if (live.turnActive || live.isSynthesizing || live.hasStreamingMessages) live.cancelTurn();
+        if (cancelTurnAtClick) live.cancelTurn();
         live.stopPlayerOnly();
         live.cancelPendingScroll();
         live.clearLocalSend();

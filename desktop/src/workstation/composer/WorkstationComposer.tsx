@@ -54,7 +54,7 @@ export interface WorkstationComposerHandle {
 export interface WorkstationComposerProps {
   worldline: 'steins_gate' | 'beta';
   sessionId: string;
-  locked: boolean;
+  capabilitiesEnabled: boolean;
   entering: boolean;
   reducedMotion: boolean;
   relocating: boolean;
@@ -97,7 +97,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     {
       worldline,
       sessionId,
-      locked,
+      capabilitiesEnabled,
       entering,
       reducedMotion,
       relocating,
@@ -210,7 +210,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     const [ocrCrossVendorConfirmed, setOcrCrossVendorConfirmed] = useState(false);
 
     const capabilities = useCapabilities(
-      locked ? null : providerRuntime.activeProviderId,
+      capabilitiesEnabled ? providerRuntime.activeProviderId : null,
       providerRuntime.activeModelId,
     );
     const activeStage2 = stage2.enabled ? stage2.abilitiesOf(providerRuntime.activeModelId) : null;
@@ -238,7 +238,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     }, [providerRuntime.activeProviderId, providerRuntime.activeModelId, activeConversationId, worldline, trayOcrIds]);
 
     useEffect(() => {
-      if (locked || !providerRuntime.activeProviderId || !trayBlind || stage2.enabled) return undefined;
+      if (!capabilitiesEnabled || !providerRuntime.activeProviderId || !trayBlind || stage2.enabled) return undefined;
       const missing = providerRuntime.availableModels
         .filter((row) => row.callable && row.id !== providerRuntime.activeModelId)
         .slice(0, 8)
@@ -258,7 +258,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
         });
       }
       return () => controller.abort();
-    }, [locked, providerRuntime.activeProviderId, providerRuntime.activeModelId, providerRuntime.availableModels, trayBlind, stage2.enabled]);
+    }, [capabilitiesEnabled, providerRuntime.activeProviderId, providerRuntime.activeModelId, providerRuntime.availableModels, trayBlind, stage2.enabled]);
 
     const trayHeld = trayBlind || trayOcrBlocked || trayOcrUnconfirmed || tray.reading || uploadingDraftAttachments;
     const { clear: clearTray } = tray;

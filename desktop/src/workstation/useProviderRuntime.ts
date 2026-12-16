@@ -16,6 +16,7 @@ import type {
   SetRuntimeRequest,
   SetRuntimeResult,
 } from '../hooks/useAmadeusWS';
+import { refreshCapabilities } from './capabilities';
 import { chatCheckMessage, requestChatCheck, type ChatCheckState } from './ConnectionCheck';
 import { runtimeErrorText } from './errorCopy';
 import { adoptShelves, shelved, useModelShelf } from './modelShelf';
@@ -26,6 +27,14 @@ import {
   THINKING_RETRY_CODES,
   writeStoredThinking,
 } from './thinkingStorage';
+
+const readLegacyApiKey = () => {
+  try {
+    return localStorage.getItem('amadeus_pc_api_key')?.trim() || '';
+  } catch {
+    return '';
+  }
+};
 
 type Worldline = 'steins_gate' | 'beta';
 
@@ -63,6 +72,7 @@ export interface ProviderRuntimeController {
   lastEnabledThinking: string | null;
   credentialChecked: boolean;
   setCredentialChecked: (checked: boolean) => void;
+  legacyMigrationPending: boolean;
   credentialStatus: CredentialStatus;
   setCredentialStatus: (status: CredentialStatus) => void;
   credentialConfigured: boolean;
@@ -145,6 +155,11 @@ export function useProviderRuntime({
 }): ProviderRuntimeController {
   const [credentialChecked, setCredentialChecked] = useState(false);
   const [credentialStatus, setCredentialStatus] = useState<CredentialStatus>('checking');
+  const [legacyMigrationSettled, setLegacyMigrationSettled] = useState(false);
+  const migrationInFlightRef = useRef(false);
+  const legacyMigrationPending = !locked
+    && !legacyMigrationSettled
+    && (migrationInFlightRef.current || Boolean(readLegacyApiKey()));
   const [providers, setProviders] = useState<ProviderMetadata[]>([]);
   const providersRef = useRef(providers);
   providersRef.current = providers;
@@ -415,24 +430,31 @@ export function useProviderRuntime({
   }, []);
 
   useEffect(() => {
-    if (locked) return undefined;
+    if (locked) {
+      migrationInFlightRef.current = false;
+      setLegacyMigrationSettled(false);
+      return undefined;
+    }
     let cancelled = false;
     const synchronizeCredential = async () => {
       setCredentialStatus('checking');
-      let legacyKey = '';
-      try { legacyKey = localStorage.getItem('amadeus_pc_api_key') || ''; } catch {}
+      const legacyKey = readLegacyApiKey();
       try {
-        if (legacyKey.trim()) {
+        if (legacyKey) {
+          migrationInFlightRef.current = true;
           const response = await apiFetch('/api/providers/deepseek/credentials', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ api_key: legacyKey.trim() }),
+            body: JSON.stringify({ api_key: legacyKey }),
           });
           if (!response.ok) throw new Error(`credential migration failed: ${response.status}`);
           try { localStorage.removeItem('amadeus_pc_api_key'); } catch {}
           if (!cancelled) {
+            migrationInFlightRef.current = false;
+            refreshCapabilities();
+            setLegacyMigrationSettled(true);
             await loadProviders();
-            wsBridgeRef.current.reconnect();
+            if (!cancelled) wsBridgeRef.current.reconnect();
           }
         } else {
           await loadProviders();
@@ -441,11 +463,18 @@ export function useProviderRuntime({
         if (!cancelled) setCredentialStatus('error');
         console.warn('Credential synchronization failed:', error);
       } finally {
-        if (!cancelled) setCredentialChecked(true);
+        migrationInFlightRef.current = false;
+        if (!cancelled) {
+          setLegacyMigrationSettled(true);
+          setCredentialChecked(true);
+        }
       }
     };
     void synchronizeCredential();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      migrationInFlightRef.current = false;
+    };
   }, [locked, loadProviders, wsBridgeRef]);
 
   useEffect(() => {
@@ -826,6 +855,7 @@ export function useProviderRuntime({
     lastEnabledThinking,
     credentialChecked,
     setCredentialChecked,
+    legacyMigrationPending,
     credentialStatus,
     setCredentialStatus,
     credentialConfigured,
