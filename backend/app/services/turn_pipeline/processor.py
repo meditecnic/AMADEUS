@@ -487,105 +487,38 @@ class TurnDelivery:
                 self.history_translation = ""
 
 
-async def processor_loop(
-    session: SessionState,
-    user_msg: str,
-    send_queue: asyncio.Queue,
-    epoch: int,
-    *,
-    attachment_ids: tuple[str, ...] = (),
-):
-    session.is_busy = True
-    conversation_id = None
-    expected_erasure = 0
-    turn_worldline = session.worldline
-    delivery = TurnDelivery()
-    user_message_id = None
-    user_row = None
-    turn_failed = False
-    assistant_message_id = None
-    interrupted_history_settled = False
-    turn_provider = None
-    turn_loop = asyncio.get_running_loop()
-    processor_task = asyncio.current_task()
-    deadline_handle = None
-    turn_deadline = None
-    deadline_expired = False
+class TurnState:
+    def __init__(self, session, user_msg, send_queue, epoch, attachment_ids):
+        self.session = session
+        self.user_msg = user_msg
+        self.send_queue = send_queue
+        self.epoch = epoch
+        self.attachment_ids = attachment_ids
+        self.delivery = TurnDelivery()
+        self.conversation_id = None
+        self.expected_erasure = 0
+        self.turn_worldline = session.worldline
+        self.user_message_id = None
+        self.user_row = None
+        self.assistant_message_id = None
+        self.interrupted_history_settled = False
+        self.turn_provider = None
 
-    def expire_turn() -> None:
-        nonlocal deadline_expired
-        deadline_expired = True
-        processor_task.cancel()
-
-    def start_turn_deadline() -> None:
-        nonlocal deadline_handle, turn_deadline
-        turn_deadline = turn_loop.time() + TURN_TIMEOUT_SECONDS
-        deadline_handle = turn_loop.call_at(turn_deadline, expire_turn)
-
-    async def stored_user_row() -> int | None:
-        nonlocal user_message_id
-        if user_message_id is None and user_row is not None:
-            await _await_despite_cancels(user_row)
-            if not user_row.cancelled() and user_row.exception() is None:
-                user_message_id = user_row.result()
-            else:
-                user_message_id = await _find_turn_row(session, turn_worldline, conversation_id, turn_id)
-        return user_message_id if isinstance(user_message_id, int) and user_message_id > 0 else None
-
-    async def settle_interrupted_history() -> None:
-        if await stored_user_row() is None:
-            return
-        if assistant_message_id is None:
-            for delay in _SETTLE_RETRY_DELAYS:
-                await asyncio.sleep(delay)
-                if await _persist_aborted_turn(
-                    session=session,
-                    worldline=turn_worldline,
-                    conversation_id=conversation_id,
-                    turn_id=turn_id,
-                    revision=epoch,
-                    expected_erasure=expected_erasure,
-                ):
-                    break
-            else:
-                await send_queue.put((epoch, _NOTICE_FAILED))
-        await report_history_saved()
-
-    async def report_history_saved() -> None:
-        if delivery.segment_pipeline is None:
-            return
-        frame = {
-            "type": "turn.history_saved",
-            "conversation_id": conversation_id,
-            "turn_id": turn_id,
-            "generation": delivery.segment_pipeline.identity.generation,
-        }
-        if session.turn is not None:
-            session.turn.notify(frame)
-        else:
-            await send_queue.put((epoch, frame))
-
-    pending_user = session._history[-1] if session._history else None
-    if pending_user is not None and (
-        pending_user.get("role") != "user" or pending_user.get("content") != user_msg
-        or pending_user.get("id") is not None
-    ):
-        pending_user = None
-
-    try:
+    async def receive(self, start_turn_deadline) -> bool:
+        session, send_queue, epoch = self.session, self.send_queue, self.epoch
         if session.erasure_pending:
             await send_queue.put((epoch, {'type': 'error', 'message': '正在清空会话，请稍后再试。'}))
-            return
-        turn_id = session.active_turn_id or str(uuid4())
-        session.active_turn_id = turn_id
+            return False
+        self.turn_id = session.active_turn_id or str(uuid4())
+        session.active_turn_id = self.turn_id
         if session.turn is None:
             await _bind_turn_conversation(session)
-        conversation_id = session.conversation_id
+        self.conversation_id = session.conversation_id
         from app.services.model_usage import set_chat_context
 
-        set_chat_context(turn_worldline, conversation_id)
-        turn_api_key = session.api_key
-        turn_identity_mode = getattr(session, "identity_mode", None)
+        set_chat_context(self.turn_worldline, self.conversation_id)
+        self.turn_api_key = session.api_key
+        self.turn_identity_mode = getattr(session, "identity_mode", None)
         try:
             registered_provider = provider_registry.snapshot(
                 session.provider_id,
@@ -598,8 +531,8 @@ async def processor_loop(
                 "recoverable": True,
                 "message": "所选模型当前不可用，请刷新模型列表或选择其他模型。",
             }))
-            return
-        turn_provider = ProviderSnapshot(
+            return False
+        self.turn_provider = ProviderSnapshot(
             provider_id=registered_provider.provider_id,
             model_id=registered_provider.model_id,
             capabilities=registered_provider.capabilities,
@@ -620,22 +553,23 @@ async def processor_loop(
                 getattr(registered_provider.adapter, "base_url", None),
             ),
         )
-        turn_provider.require(ProviderTask.CHAT)
+        self.turn_provider.require(ProviderTask.CHAT)
         content_epoch = await models.get_conversation_content_epoch(
-            session.session_id, turn_worldline, conversation_id,
+            session.session_id, self.turn_worldline, self.conversation_id,
         )
         if content_epoch != session.content_epoch:
             await session.reload_history()
-            if pending_user is not None:
-                session.append_message(pending_user)
-                pending_user = session._history[-1]
+            if self.pending_user is not None:
+                session.append_message(self.pending_user)
+                self.pending_user = session._history[-1]
             session.content_epoch = content_epoch
-        expected_erasure = await history_erasure_cursor(turn_worldline, session.session_id, conversation_id)
-        active_history = session.history
+        self.expected_erasure = await history_erasure_cursor(self.turn_worldline, session.session_id, self.conversation_id)
+        self.active_history = session.history
         if session.protocol_version >= 2:
-            await delivery.start(session, send_queue, epoch, turn_id, conversation_id,
-                                 user_msg, turn_provider, turn_identity_mode, start_turn_deadline)
-
+            await self.delivery.start(
+                session, send_queue, epoch, self.turn_id, self.conversation_id,
+                self.user_msg, self.turn_provider, self.turn_identity_mode, start_turn_deadline,
+            )
         if session.protocol_version < 2:
             start_turn_deadline()
         await send_queue.put((epoch, {
@@ -644,32 +578,304 @@ async def processor_loop(
             "state": "thinking",
             "tts": "idle"
         }))
+        return True
 
+    async def prepare_context(self):
+        session, user_msg = self.session, self.user_msg
         now = datetime.now()
         session.turn_now_local = now.astimezone() if now.tzinfo is None else now
         session.turn_previous_user_at = await _previous_user_interaction(session)
         session.turn_compiled_prompt = None
-        session.system_prompt = await compile_for_session(session, user_msg, provider=turn_provider)
-        compiled_prompt = session.turn_compiled_prompt
+        session.system_prompt = await compile_for_session(session, user_msg, provider=self.turn_provider)
+        self.compiled_prompt = session.turn_compiled_prompt
         save_kwargs: dict = {
             "worldline": session.worldline,
-            "turn_id": turn_id,
+            "turn_id": self.turn_id,
             "revision": session.revision,
-            "conversation_id": conversation_id,
+            "conversation_id": self.conversation_id,
         }
-        if attachment_ids:
-            save_kwargs["attachment_ids"] = attachment_ids
-        user_row = asyncio.ensure_future(models.save_message(
+        if self.attachment_ids:
+            save_kwargs["attachment_ids"] = self.attachment_ids
+        self.user_row = asyncio.ensure_future(models.save_message(
             session.session_id,
             "user",
             user_msg,
             **save_kwargs,
         ))
-        user_message_id = await asyncio.shield(user_row)
-        if pending_user is not None:
-            pending_user["id"] = int(user_message_id)
+        self.user_message_id = await asyncio.shield(self.user_row)
+        if self.pending_user is not None:
+            self.pending_user["id"] = int(self.user_message_id)
 
-        from app.agent_tools import RECALL_MEMORY_TOOL_NAME
+    async def enqueue_memory(self, turn_record):
+        session, user_msg = self.session, self.user_msg
+        from app.services.memory_v11.jobs import enqueue_memory_job
+        if user_msg.strip():
+            try:
+                provider_id = getattr(self.turn_provider, "provider_id", None) or "deepseek"
+                model_id = getattr(self.turn_provider, "model_id", None) or ""
+                await enqueue_memory_job(
+                    session_id=session.session_id,
+                    worldline=session.worldline,
+                    conversation_id=self.conversation_id,
+                    identity_mode=getattr(session, "identity_mode", "okabe"),
+                    source_message_id=int(self.user_message_id),
+                    provider_id=str(provider_id),
+                    model_id=str(model_id),
+                )
+            except Exception as exc:
+                logger.warning(
+                    "[MemoryV11] enqueue failed (%s); chat continues",
+                    type(exc).__name__,
+                )
+        try:
+            from app.services.memory_v11.diary_generation import (
+                sync_conversation_diary_windows,
+            )
+
+            await sync_conversation_diary_windows(
+                session_id=session.session_id,
+                identity_mode=turn_record.snapshot.identity_mode,
+                worldline=self.turn_worldline,
+                conversation_id=self.conversation_id,
+                through_message_id=self.assistant_message_id,
+            )
+        except Exception as exc:
+            logger.warning(
+                "[MemoryV11] diary window sync failed (%s); chat continues",
+                type(exc).__name__,
+            )
+
+    async def persist(self, final_emotion, outbound, turn_record, turn_deadline, report_history_saved):
+        session, user_msg = self.session, self.user_msg
+        send_queue, epoch, delivery = self.send_queue, self.epoch, self.delivery
+        if session.conversation_id == self.conversation_id:
+            if delivery.full_ja_text.strip():
+                async with conversation_admission(self.turn_worldline, session.session_id, self.conversation_id):
+                    if (
+                        session.worldline == self.turn_worldline and session.conversation_id == self.conversation_id
+                        and await history_erasure_cursor(
+                            self.turn_worldline, session.session_id, self.conversation_id,
+                        ) == self.expected_erasure
+                    ):
+                        self.assistant_message_id = await models.save_message(
+                            session.session_id, "assistant", delivery.history_content, worldline=self.turn_worldline,
+                            turn_id=self.turn_id, revision=session.revision, conversation_id=self.conversation_id,
+                            translation=delivery.history_translation or None,
+                        )
+                        if self.assistant_message_id is not None and outbound.lookups:
+                            delivery.turn_sheets = await sheets.store(
+                                self.turn_worldline, session.session_id, self.conversation_id,
+                                int(self.assistant_message_id), outbound.sources(),
+                            )
+                if self.assistant_message_id is None:
+                    self.interrupted_history_settled = True
+                    if delivery.segment_pipeline is not None:
+                        await delivery.segment_pipeline.cancel(reason="superseded_generation")
+                    await send_queue.put((epoch, {"type": "status", "dsk": "idle", "state": "done", "tts": "idle"}))
+                    return
+                if (delivery.turn_audio is not None and delivery.segment_pipeline is not None
+                        and (session.turn is None or not session.turn.hidden)):
+                    staged_segments = delivery.turn_audio.complete_segments(
+                        voice_stopped=bool(
+                            getattr(delivery.segment_pipeline, "_voice_stopped", False)
+                            or session.voice_stopped_turn_id == self.turn_id
+                        ),
+                        tts_enabled=bool(session.enable_tts),
+                    )
+                    if staged_segments:
+                        try:
+                            from app.services.voice_cache import archive_audio
+
+                            await archive_audio(
+                                worldline=self.turn_worldline,
+                                session_id=session.session_id,
+                                conversation_id=self.conversation_id,
+                                message_id=int(self.assistant_message_id),
+                                expected_erasure=self.expected_erasure,
+                                segments=staged_segments,
+                                source="original",
+                            )
+                        except Exception as exc:
+                            logger.warning("[VoiceCache] archive failed (%s); chat continues", type(exc).__name__)
+                session.append_message(
+                    {
+                        "role": "assistant",
+                        "content": delivery.history_content,
+                        "id": int(self.assistant_message_id),
+                    }
+                )
+                if isinstance(self.user_message_id, int) and self.user_message_id > 0:
+                    _schedule_background_task(session, self.enqueue_memory(turn_record))
+            else:
+                session.append_message({"role": "assistant", "content": delivery.history_content, "id": None})
+
+            from app.services.conversations import conversation_service
+
+            conversation_service.schedule_auto_title(
+                self.conversation_id,
+                session.session_id,
+                session.worldline,
+                user_text=user_msg,
+                assistant_text=delivery.history_content,
+                api_key=session.api_key,
+                provider_snapshot=self.turn_provider,
+                expected_erasure=self.expected_erasure,
+            )
+
+        await self.complete(final_emotion, turn_record, turn_deadline, report_history_saved)
+
+    async def complete(self, final_emotion, turn_record, turn_deadline, report_history_saved):
+        session, user_msg = self.session, self.user_msg
+        send_queue, epoch, delivery = self.send_queue, self.epoch, self.delivery
+        if delivery.history_translation and session.protocol_version < 2:
+            await send_queue.put((epoch, {
+                "type": "translation",
+                "content": delivery.history_translation
+            }))
+
+        slot_entry = session.slot_entry
+        if slot_entry is not None and self.assistant_message_id is not None:
+            slot_entry.replied = True
+        await send_queue.put((epoch, {
+            "type": "status",
+            "dsk": "idle",
+            "state": "done",
+            "tts": "idle"
+        }))
+
+        if delivery.segment_pipeline is not None:
+            if (self.assistant_message_id is not None and delivery.full_ja_text.strip()
+                    and session.current_epoch == epoch
+                    and session.conversation_id == self.conversation_id):
+                from app.services.memory_v11.events import referenced_items_for_turn
+                delivery.referenced_items = await referenced_items_for_turn(
+                    (session.session_id, self.turn_worldline, turn_record.snapshot.identity_mode),
+                    session.turn_compiled_prompt or self.compiled_prompt,
+                    turn_record.sent_recall_fact_ids,
+                )
+            await delivery.segment_pipeline.complete(segment_count=delivery.segment_count)
+            self.interrupted_history_settled = True
+            if self.assistant_message_id is not None and not delivery.completion_delivered:
+                await report_history_saved()
+
+        if (
+            delivery.needs_translation_repair
+            and self.assistant_message_id is not None
+            and delivery.full_ja_text.strip()
+        ):
+            async def translate_whole_turn(text: str) -> str:
+                return await translate_with_provider(
+                    self.turn_provider,
+                    text,
+                    self.turn_api_key,
+                    context=_build_translation_context(
+                        emotion_tag=final_emotion,
+                        identity_mode=self.turn_identity_mode,
+                        user_turn=user_msg,
+                    ) or None,
+                )
+
+            _schedule_background_task(
+                session,
+                repair_turn_translation(
+                    session,
+                    text=delivery.full_ja_text,
+                    message_id=self.assistant_message_id,
+                    conversation_id=self.conversation_id,
+                    worldline=self.turn_worldline,
+                    turn_id=self.turn_id,
+                    generation=epoch,
+                    send_queue=send_queue,
+                    translate=translate_whole_turn,
+                    deadline=turn_deadline,
+                ),
+            )
+
+        session.turn_provider = self.turn_provider
+        if session.turn is not None:
+            session.turn.provider = self.turn_provider
+
+
+async def processor_loop(
+    session: SessionState,
+    user_msg: str,
+    send_queue: asyncio.Queue,
+    epoch: int,
+    *,
+    attachment_ids: tuple[str, ...] = (),
+):
+    session.is_busy = True
+    turn = TurnState(session, user_msg, send_queue, epoch, attachment_ids)
+    delivery = turn.delivery
+    turn_failed = False
+    turn_loop = asyncio.get_running_loop()
+    processor_task = asyncio.current_task()
+    deadline_handle = None
+    turn_deadline = None
+    deadline_expired = False
+
+    def expire_turn() -> None:
+        nonlocal deadline_expired
+        deadline_expired = True
+        processor_task.cancel()
+
+    def start_turn_deadline() -> None:
+        nonlocal deadline_handle, turn_deadline
+        turn_deadline = turn_loop.time() + TURN_TIMEOUT_SECONDS
+        deadline_handle = turn_loop.call_at(turn_deadline, expire_turn)
+
+    async def stored_user_row() -> int | None:
+        if turn.user_message_id is None and turn.user_row is not None:
+            await _await_despite_cancels(turn.user_row)
+            if not turn.user_row.cancelled() and turn.user_row.exception() is None:
+                turn.user_message_id = turn.user_row.result()
+            else:
+                turn.user_message_id = await _find_turn_row(session, turn.turn_worldline, turn.conversation_id, turn.turn_id)
+        return turn.user_message_id if isinstance(turn.user_message_id, int) and turn.user_message_id > 0 else None
+
+    async def settle_interrupted_history() -> None:
+        if await stored_user_row() is None:
+            return
+        if turn.assistant_message_id is None:
+            for delay in _SETTLE_RETRY_DELAYS:
+                await asyncio.sleep(delay)
+                if await _persist_aborted_turn(
+                    session=session,
+                    worldline=turn.turn_worldline,
+                    conversation_id=turn.conversation_id,
+                    turn_id=turn.turn_id,
+                    revision=epoch,
+                    expected_erasure=turn.expected_erasure,
+                ):
+                    break
+            else:
+                await send_queue.put((epoch, _NOTICE_FAILED))
+        await report_history_saved()
+
+    async def report_history_saved() -> None:
+        if delivery.segment_pipeline is None:
+            return
+        frame = {
+            "type": "turn.history_saved",
+            "conversation_id": turn.conversation_id,
+            "turn_id": turn.turn_id,
+            "generation": delivery.segment_pipeline.identity.generation,
+        }
+        if session.turn is not None:
+            session.turn.notify(frame)
+        else:
+            await send_queue.put((epoch, frame))
+
+    turn.pending_user = session._history[-1] if session._history else None
+    if turn.pending_user is not None and (
+        turn.pending_user.get("role") != "user" or turn.pending_user.get("content") != user_msg
+        or turn.pending_user.get("id") is not None
+    ):
+        turn.pending_user = None
+    try:
+        if not await turn.receive(start_turn_deadline):
+            return
+        await turn.prepare_context()
         from app.services.turn_events import TurnModeState
         from app.services.turn_tool_orchestrator import (
             TurnExecutionRecord,
@@ -697,14 +903,14 @@ async def processor_loop(
             }))
 
         prepared_attachments = await build_attachment_history(
-            active_history,
-            worldline=turn_worldline,
-            conversation_id=conversation_id,
-            provider_id=turn_provider.provider_id,
-            model_id=turn_provider.model_id,
-            base_url=getattr(turn_provider.adapter, "base_url", None),
-            fallback_deepseek_key=turn_api_key if turn_provider.provider_id == "deepseek" else None,
-            current_user_message_id=int(user_message_id) if isinstance(user_message_id, int) and user_message_id > 0 else None,
+            turn.active_history,
+            worldline=turn.turn_worldline,
+            conversation_id=turn.conversation_id,
+            provider_id=turn.turn_provider.provider_id,
+            model_id=turn.turn_provider.model_id,
+            base_url=getattr(turn.turn_provider.adapter, "base_url", None),
+            fallback_deepseek_key=turn.turn_api_key if turn.turn_provider.provider_id == "deepseek" else None,
+            current_user_message_id=int(turn.user_message_id) if isinstance(turn.user_message_id, int) and turn.user_message_id > 0 else None,
             current_attachment_ids=attachment_ids,
             on_ocr_start=lambda: report_tool("ocr"),
         )
@@ -719,20 +925,20 @@ async def processor_loop(
             }))
         model_history = prepared_attachments.history
 
-        request_builder = provider_message_builder(turn_provider.adapter)
-        turn_input_budget, _ = effective_request_budget(turn_provider)
+        request_builder = provider_message_builder(turn.turn_provider.adapter)
+        turn_input_budget, _ = effective_request_budget(turn.turn_provider)
 
         def second_round_builder(history, summary, system):
             return request_builder([*history, turn_tail_message(session, history)], summary, system)
 
         turn_record = TurnExecutionRecord(
-            snapshot=snapshot_from_session(session, turn_provider),
+            snapshot=snapshot_from_session(session, turn.turn_provider),
             injected_fact_ids=getattr(session, "turn_injected_fact_ids", ()),
         )
         session.turn_execution = turn_record
         outbound = TurnOutbound(user_msg, execute_tool_call)
         outbound_blocked_by_attachment = prepared_attachments.has_external_data or (
-            bool(conversation_id) and await attachments.conversation_has_bound(turn_worldline, conversation_id)
+            bool(turn.conversation_id) and await attachments.conversation_has_bound(turn.turn_worldline, turn.conversation_id)
         )
         if outbound_blocked_by_attachment:
             outbound.close()
@@ -742,25 +948,25 @@ async def processor_loop(
         direct_lookup = search_on and not idle and (forced_search or bool(outbound.asked_links))
         tool_plan = plan_first_round_tools(
             force_search=direct_lookup,
-            provider_id=turn_provider.provider_id,
-            adapter_kind=type(turn_provider.adapter).__name__,
+            provider_id=turn.turn_provider.provider_id,
+            adapter_kind=type(turn.turn_provider.adapter).__name__,
             web=search_on,
         )
         turn_record.tool_plan_status = tool_plan.status
         turn_record.tool_plan_reason = tool_plan.reason
         native = (
             tool_plan.status != "unsupported"
-            and turn_provider.reasoning_effort not in {"none", "disabled"}
+            and turn.turn_provider.reasoning_effort not in {"none", "disabled"}
             and model_catalog.uses_native_reasoning(
-                turn_provider.provider_id, turn_provider.model_id,
-                getattr(turn_provider.adapter, "base_url", None),
+                turn.turn_provider.provider_id, turn.turn_provider.model_id,
+                getattr(turn.turn_provider.adapter, "base_url", None),
             )
         )
         tools_to_use = tool_choice_to_use = None
         can_search = can_recall = False
         if native:
             can_search = outbound.can_search()
-            can_recall = compiled_prompt is not None and not compiled_prompt.resident_complete
+            can_recall = turn.compiled_prompt is not None and not turn.compiled_prompt.resident_complete
         else:
             if tool_plan.status == "unsupported":
                 notice = apply_unsupported_combo(
@@ -825,7 +1031,7 @@ async def processor_loop(
                     tool_choice=tool_choice_to_use,
                     default_emotion=session.last_assistant_emotion,
                     on_text_delta=on_text_delta,
-                    provider_snapshot=turn_provider,
+                    provider_snapshot=turn.turn_provider,
                     mode_state=TurnModeState() if native else turn_record.mode_state,
                 )
                 return text, emotion, calls if tools_to_use is not None else {}, found
@@ -835,7 +1041,7 @@ async def processor_loop(
             route_links = tuple(outbound.links) if native and not direct_lookup and outbound.can_read_links() else ()
             if native and (route_search or can_recall or route_links) and not idle:
                 route = route_native_retrieval(
-                    turn_provider, turn_api_key, user_msg, active_history,
+                    turn.turn_provider, turn.turn_api_key, user_msg, turn.active_history,
                     can_search=route_search, can_recall=can_recall, links=route_links,
                 )
                 generation = await generate_with_retrieval_router(route, generate, publish)
@@ -871,7 +1077,7 @@ async def processor_loop(
                 outcome = await apply_v11_tool_batch(
                     record=turn_record,
                     session=session,
-                    provider=turn_provider,
+                    provider=turn.turn_provider,
                     calls=calls,
                     web_executor=web_call,
                     cancelled=bool(getattr(session, "erasure_pending", False)),
@@ -907,7 +1113,7 @@ async def processor_loop(
                     if recall_result is None:
                         return None
                     refreshed = await refresh_candidates_for_send(
-                        turn_record, session, turn_provider
+                        turn_record, session, turn.turn_provider
                     )
                     refreshed_payload = prepare_second_round_payload(
                         model_history,
@@ -928,7 +1134,7 @@ async def processor_loop(
                     tool_choice=None,
                     default_emotion=session.last_assistant_emotion,
                     on_text_delta=publish,
-                    provider_snapshot=turn_provider,
+                    provider_snapshot=turn.turn_provider,
                     mode_state=TurnModeState(),
                     before_send=_refresh_candidate_history if recall_result is not None else None,
                 )
@@ -946,198 +1152,18 @@ async def processor_loop(
                 session.last_assistant_emotion = final_emotion
 
         await delivery.finish(session, send_queue, epoch, final_text, final_emotion,
-                              user_msg, turn_provider, turn_identity_mode)
+                              user_msg, turn.turn_provider, turn.turn_identity_mode)
         if deadline_handle is not None:
             deadline_handle.cancel()
-        if session.conversation_id == conversation_id:
-            if delivery.full_ja_text.strip():
-                async with conversation_admission(turn_worldline, session.session_id, conversation_id):
-                    if (
-                        session.worldline == turn_worldline and session.conversation_id == conversation_id
-                        and await history_erasure_cursor(
-                            turn_worldline, session.session_id, conversation_id,
-                        ) == expected_erasure
-                    ):
-                        assistant_message_id = await models.save_message(
-                            session.session_id, "assistant", delivery.history_content, worldline=turn_worldline,
-                            turn_id=turn_id, revision=session.revision, conversation_id=conversation_id,
-                            translation=delivery.history_translation or None,
-                        )
-                        if assistant_message_id is not None and outbound.lookups:
-                            delivery.turn_sheets = await sheets.store(
-                                turn_worldline, session.session_id, conversation_id,
-                                int(assistant_message_id), outbound.sources(),
-                            )
-                if assistant_message_id is None:
-                    interrupted_history_settled = True
-                    if delivery.segment_pipeline is not None:
-                        await delivery.segment_pipeline.cancel(reason="superseded_generation")
-                    await send_queue.put((epoch, {"type": "status", "dsk": "idle", "state": "done", "tts": "idle"}))
-                    return
-                if (delivery.turn_audio is not None and delivery.segment_pipeline is not None
-                        and (session.turn is None or not session.turn.hidden)):
-                    staged_segments = delivery.turn_audio.complete_segments(
-                        voice_stopped=bool(
-                            getattr(delivery.segment_pipeline, "_voice_stopped", False)
-                            or session.voice_stopped_turn_id == turn_id
-                        ),
-                        tts_enabled=bool(session.enable_tts),
-                    )
-                    if staged_segments:
-                        try:
-                            from app.services.voice_cache import archive_audio
-
-                            await archive_audio(
-                                worldline=turn_worldline,
-                                session_id=session.session_id,
-                                conversation_id=conversation_id,
-                                message_id=int(assistant_message_id),
-                                expected_erasure=expected_erasure,
-                                segments=staged_segments,
-                                source="original",
-                            )
-                        except Exception as exc:
-                            logger.warning("[VoiceCache] archive failed (%s); chat continues", type(exc).__name__)
-                session.append_message(
-                    {
-                        "role": "assistant",
-                        "content": delivery.history_content,
-                        "id": int(assistant_message_id),
-                    }
-                )
-                from app.services.memory_v11.jobs import enqueue_memory_job
-
-                async def _enqueue_memory_v11() -> None:
-                    if user_msg.strip():
-                        try:
-                            provider_id = getattr(turn_provider, "provider_id", None) or "deepseek"
-                            model_id = getattr(turn_provider, "model_id", None) or ""
-                            await enqueue_memory_job(
-                                session_id=session.session_id,
-                                worldline=session.worldline,
-                                conversation_id=conversation_id,
-                                identity_mode=getattr(session, "identity_mode", "okabe"),
-                                source_message_id=int(user_message_id),
-                                provider_id=str(provider_id),
-                                model_id=str(model_id),
-                            )
-                        except Exception as exc:
-                            logger.warning(
-                                "[MemoryV11] enqueue failed (%s); chat continues",
-                                type(exc).__name__,
-                            )
-                    try:
-                        from app.services.memory_v11.diary_generation import (
-                            sync_conversation_diary_windows,
-                        )
-
-                        await sync_conversation_diary_windows(
-                            session_id=session.session_id,
-                            identity_mode=turn_record.snapshot.identity_mode,
-                            worldline=turn_worldline,
-                            conversation_id=conversation_id,
-                            through_message_id=assistant_message_id,
-                        )
-                    except Exception as exc:
-                        logger.warning(
-                            "[MemoryV11] diary window sync failed (%s); chat continues",
-                            type(exc).__name__,
-                        )
-
-                if isinstance(user_message_id, int) and user_message_id > 0:
-                    _schedule_background_task(session, _enqueue_memory_v11())
-            else:
-                session.append_message({"role": "assistant", "content": delivery.history_content, "id": None})
-
-            from app.services.conversations import conversation_service
-
-            conversation_service.schedule_auto_title(
-                conversation_id,
-                session.session_id,
-                session.worldline,
-                user_text=user_msg,
-                assistant_text=delivery.history_content,
-                api_key=session.api_key,
-                provider_snapshot=turn_provider,
-                expected_erasure=expected_erasure,
-            )
-
-        if delivery.history_translation and session.protocol_version < 2:
-            await send_queue.put((epoch, {
-                "type": "translation",
-                "content": delivery.history_translation
-            }))
-
-        slot_entry = session.slot_entry
-        if slot_entry is not None and assistant_message_id is not None:
-            slot_entry.replied = True
-        await send_queue.put((epoch, {
-            "type": "status",
-            "dsk": "idle",
-            "state": "done",
-            "tts": "idle"
-        }))
-
-        if delivery.segment_pipeline is not None:
-            if (assistant_message_id is not None and delivery.full_ja_text.strip()
-                    and session.current_epoch == epoch
-                    and session.conversation_id == conversation_id):
-                from app.services.memory_v11.events import referenced_items_for_turn
-                delivery.referenced_items = await referenced_items_for_turn(
-                    (session.session_id, turn_worldline, turn_record.snapshot.identity_mode),
-                    session.turn_compiled_prompt or compiled_prompt,
-                    turn_record.sent_recall_fact_ids,
-                )
-            await delivery.segment_pipeline.complete(segment_count=delivery.segment_count)
-            interrupted_history_settled = True
-            if assistant_message_id is not None and not delivery.completion_delivered:
-                await report_history_saved()
-
-        if (
-            delivery.needs_translation_repair
-            and assistant_message_id is not None
-            and delivery.full_ja_text.strip()
-        ):
-            async def translate_whole_turn(text: str) -> str:
-                return await translate_with_provider(
-                    turn_provider,
-                    text,
-                    turn_api_key,
-                    context=_build_translation_context(
-                        emotion_tag=final_emotion,
-                        identity_mode=turn_identity_mode,
-                        user_turn=user_msg,
-                    ) or None,
-                )
-
-            _schedule_background_task(
-                session,
-                repair_turn_translation(
-                    session,
-                    text=delivery.full_ja_text,
-                    message_id=assistant_message_id,
-                    conversation_id=conversation_id,
-                    worldline=turn_worldline,
-                    turn_id=turn_id,
-                    generation=epoch,
-                    send_queue=send_queue,
-                    translate=translate_whole_turn,
-                    deadline=turn_deadline,
-                ),
-            )
-
-        session.turn_provider = turn_provider
-        if session.turn is not None:
-            session.turn.provider = turn_provider
-
+        await turn.persist(final_emotion, outbound, turn_record, turn_deadline, report_history_saved)
     except (asyncio.CancelledError, ProviderStallError) as exc:
         upstream_timeout = deadline_expired or isinstance(exc, ProviderStallError)
         if deadline_handle is not None:
             deadline_handle.cancel()
         if deadline_expired:
             processor_task.uncancel()
-        if not interrupted_history_settled and user_row is not None and conversation_id:
-            interrupted_history_settled = True
+        if not turn.interrupted_history_settled and turn.user_row is not None and turn.conversation_id:
+            turn.interrupted_history_settled = True
             await _await_despite_cancels(_schedule_background_task(session, settle_interrupted_history()))
         if delivery.segment_pipeline is not None:
             await delivery.segment_pipeline.cancel(reason=None)
@@ -1201,14 +1227,14 @@ async def processor_loop(
         }))
     finally:
         try:
-            if (pending_user is not None and pending_user.get("id") is None
-                    and session._history and session._history[-1] is pending_user):
+            if (turn.pending_user is not None and turn.pending_user.get("id") is None
+                    and session._history and session._history[-1] is turn.pending_user):
                 session._history.pop()
             if deadline_handle is not None:
                 deadline_handle.cancel()
-            if not interrupted_history_settled and user_row is not None and conversation_id:
+            if not turn.interrupted_history_settled and turn.user_row is not None and turn.conversation_id:
                 await settle_interrupted_history()
-            if turn_failed and user_message_id is None and session.turn is not None:
+            if turn_failed and turn.user_message_id is None and session.turn is not None:
                 session.turn.reason = "failed"
             if session.active_segment_pipeline is delivery.segment_pipeline:
                 session.active_segment_pipeline = None
