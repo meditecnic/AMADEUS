@@ -957,6 +957,49 @@ describe('dev-mock /ws/voice and /api/voice/input', () => {
   });
 });
 
+describe('an explicit lookup in dev-mock, as the backend answers it', () => {
+  it('without a search key says why under the reply; with one, hands the sources over with the reply and keeps them in history', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const client = 'lookup-client';
+    const rest = (method: string, pathAndQuery: string, body: Frame = {}) => {
+      const [pathOnly] = pathAndQuery.split('?');
+      const wire = wireSerialize(mock.rest(new URL(pathAndQuery, BASE_URL), method, body, client));
+      return { ...wire, pathOnly };
+    };
+    let frames: Frame[] = [];
+    const socket = mock.connect(new URL('/ws/chat?session_id=lookup', BASE_URL), (frame) => {
+      validateWsFrame(CONTRACT, '/ws/chat', 'server_to_client', frame);
+      frames.push(frame);
+    }, client);
+    socket.receive({ type: 'auth', worldline: 'steins_gate' });
+    vi.runAllTimers();
+
+    frames = [];
+    socket.receive({ type: 'chat.send', content: '帮我搜一下今天的新闻' });
+    vi.runAllTimers();
+    expect(frames.filter((frame) => frame.reason)).toEqual([
+      { type: 'status', dsk: 'thinking', state: 'thinking', tool: 'web_search', reason: 'enable_deepseek_search' },
+    ]);
+    expect(frames.find((frame) => frame.type === 'turn.completed')).not.toHaveProperty('sheets');
+
+    expect(rest('PUT', '/api/search/credential', { provider: 'exa', api_key: 'exa-key' }).status).toBe(200);
+    frames = [];
+    socket.receive({ type: 'chat.send', content: '再搜一下今天的新闻' });
+    vi.runAllTimers();
+    expect(frames.some((frame) => frame.reason)).toBe(false);
+    const completed = frames.find((frame) => frame.type === 'turn.completed') as { conversation_id: string; sheets: Array<{ via: string }> };
+    expect(completed.sheets.map((sheet) => sheet.via)).toEqual(['Exa']);
+    const history = rest('GET', `/api/conversations/${completed.conversation_id}/messages?session_id=lookup`);
+    validateHttpResponse(CONTRACT, 'GET', '/api/conversations/{conversation_id}/messages', history.status, history.body, {
+      contentType: history.contentType, headers: history.headers,
+    });
+    expect((history.body as Array<{ role: string; sheets?: unknown }>).filter((row) => row.sheets).map((row) => row.role)).toEqual(['assistant']);
+    socket.close();
+    mock.dispose();
+  });
+});
+
 describe('dev-mock 30-scenario contract validation against contracts/protocol.v1.json', () => {
   it('covers exactly 30 dev-mock scenarios', () => {
     expect(ALL_SCENARIO_NAMES).toHaveLength(30);
@@ -1050,6 +1093,13 @@ describe('dev-mock 30-scenario contract validation against contracts/protocol.v1
 
     const removed = call('DELETE', '/api/search/credential?provider=firecrawl');
     expect(removed.body).toMatchObject({ configured: false, order: ['firecrawl', 'tavily', 'tinyfish', 'exa', 'gemini_native'] });
+
+    expect(call('PUT', '/api/search/credential', { provider: 'exa', api_key: 'exa-key' }).body)
+      .toMatchObject({ provider: 'exa', configured: true, providers: { exa: { search: { used_local: 0, quota: 1400 } } } });
+    expect(call('PATCH', '/api/search/settings', { deepseek_search_fallback: true }).body)
+      .toMatchObject({ deepseek_search_fallback: { enabled: true } });
+    const closed = call('PATCH', '/api/search/settings', { model_native_paid_fallback: true });
+    expect([closed.status, closed.body]).toEqual([501, { detail: { code: 'not_open' } }]);
     mock.dispose();
   });
 

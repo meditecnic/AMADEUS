@@ -8,6 +8,7 @@ import { ErrorText } from './logParts';
 import { MessageMenu, type ReplayStatus, type TruncateTarget } from './MessageMenu';
 import { DIVERGENCE } from './Nixie';
 import { SheetSlip } from './sheets/SheetSlip';
+import { LookupMissNote } from './sheets/LookupMissNote';
 import { SourcesNote } from './sheets/SourcesNote';
 import type { Sheet, TurnExtras } from './stage2/types';
 
@@ -201,6 +202,7 @@ export function KurisuLine({
           onPin={onPin}
         />
       )))}
+      {!message.streaming && message.lookupMissed?.length ? <LookupMissNote missed={message.lookupMissed} /> : null}
       {replay?.messageId === message.id && (
         <div className="ws2-replay-bar" data-testid="replay-status-bar" role="status">
           {replay.phase === 'loading' ? (

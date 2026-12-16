@@ -1,12 +1,13 @@
 import { useId, useState, type CSSProperties } from 'react';
 import type { SourcesSheet } from '../stage2/types';
+import { OutLink } from './OutLink';
 import './sources.css';
 
 /**
  * What she looked up for a reply, said as a footnote under it (U 12-09, decision 2A: no web switch on the composer;
  * with a search service set up she decides for herself, and afterwards the reply says「查了 N 个来源」). Folded it is
  * one quiet line beside the memory marks; unfolded, the sources in the order she read them: title, site, date and
- * the line she took from it. Links open outside the app.
+ * the line she took from it. Links open outside the app, and only http(s) ones are links (OutLink).
  */
 export function SourcesNote({ sheet }: { sheet: SourcesSheet }) {
   const [open, setOpen] = useState(false);
@@ -31,7 +32,7 @@ export function SourcesNote({ sheet }: { sheet: SourcesSheet }) {
         {sheet.items.map((item, i) => (
           <li key={item.url} style={{ '--i': i } as CSSProperties}>
             <span className="n" aria-hidden="true">{String(i + 1).padStart(2, '0')}</span>
-            <a href={item.url} target="_blank" rel="noreferrer noopener">{item.title}</a>
+            <OutLink url={item.url}>{item.title}</OutLink>
             <small>{item.site}{item.date ? ` · ${item.date}` : ''}</small>
             <q>{item.excerpt}</q>
           </li>

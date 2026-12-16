@@ -32,6 +32,7 @@ from app.services.conversations import (
     conversation_service,
 )
 from app.services.model_catalog import ModelUnavailableError
+from app.services import sheets
 
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
@@ -373,11 +374,16 @@ async def get_conversation_messages(
         await conversation_service.require_owned(conversation_id, session_id, wl)
     except ConversationNotFound as exc:
         raise _not_found(exc) from exc
-    return await models.get_session_messages(
+    rows = await models.get_session_messages(
         session_id,
         worldline=wl,
         conversation_id=conversation_id,
     )
+    handed_over = await sheets.for_conversation(wl, conversation_id)
+    for row in rows:
+        if row["id"] in handed_over:
+            row["sheets"] = handed_over[row["id"]]
+    return rows
 
 
 @router.post("/{conversation_id}/forget")

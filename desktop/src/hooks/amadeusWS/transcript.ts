@@ -1,5 +1,6 @@
 import { ALLOWED_EMOTIONS, parseLeadingEmotion, stripHistoryEmotionTags } from '../../workstation/emotion';
-import type { HistoryMessageRow, Message } from './types';
+import type { Sheet } from '../../workstation/stage2/types';
+import type { HistoryMessageRow, LookupMiss, Message } from './types';
 
 /** How the transcript changes as frames arrive. Each step takes the current list and returns the next one. */
 
@@ -15,6 +16,15 @@ export function settleMessage(messages: Message[], id: string): Message[] {
   return messages.map((message) =>
     message.id === id ? { ...message, streaming: false } : message
   );
+}
+
+export function withHandover(messages: Message[], id: string, sheets: Sheet[], missed: LookupMiss[]): Message[] {
+  if (!sheets.length && !missed.length) return messages;
+  return messages.map((message) => (message.id === id ? {
+    ...message,
+    ...(sheets.length ? { sheets } : {}),
+    ...(missed.length ? { lookupMissed: missed } : {}),
+  } : message));
 }
 
 /** Settles whatever was streaming and, unless this turn already has a reply or the notice, says it was cut off. */
@@ -158,9 +168,10 @@ export function withHistoryIds(
     if (!row) return message;
     changed = true;
     const content = message.role === 'assistant' ? stripHistoryEmotionTags(row.content) : row.content;
+    const sheets = !message.sheets && row.sheets?.length ? { sheets: row.sheets } : {};
     const attachments = row.attachments?.length ? row.attachments : message.attachments;
     if (message.content === content) {
-      return { ...message, dbId: row.id, ...(attachments ? { attachments } : {}) };
+      return { ...message, dbId: row.id, ...sheets, ...(attachments ? { attachments } : {}) };
     }
     return {
       ...message,
@@ -169,6 +180,7 @@ export function withHistoryIds(
       translation: row.translation ?? undefined,
       segments: undefined,
       emotion: message.role === 'assistant' ? parseLeadingEmotion(row.content) : undefined,
+      ...sheets,
       ...(attachments ? { attachments } : {}),
     };
   });
@@ -189,6 +201,7 @@ export function withHistoryIds(
           translation: row.translation ?? undefined,
           emotion: row.role === 'assistant' ? parseLeadingEmotion(row.content) : undefined,
           ...(row.attachments?.length ? { attachments: row.attachments } : {}),
+          ...(row.sheets?.length ? { sheets: row.sheets } : {}),
         });
       byId.delete(row.id);
     }

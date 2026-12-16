@@ -9,7 +9,7 @@ import {
 } from './attachments';
 import { createDataStore, dataUnavailable, handleData, type Reply } from './data';
 import {
-  capabilityManifest, firstOpen, fixedTime, isOpen, model, promote, searchSettings,
+  capabilityManifest, firstOpen, fixedTime, isOpen, mockLookup, model, promote, searchSettings, withUsage,
   type OpenSearchId, type SearchPoolId,
 } from './fixtures';
 import { createMemoryStore, handleMemory } from './memory';
@@ -28,6 +28,7 @@ type HistoryMessage = {
   content: string;
   translation?: string;
   attachments?: MockAttachment[];
+  sheets?: unknown[];
 };
 type Conversation = {
   id: string; title: string; title_source: string; is_default: boolean; is_pinned: boolean;
@@ -270,12 +271,13 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           search.active_provider = search.provider = firstOpen(order);
         }
         if (active) promote(search, active);
+        if (body.model_native_paid_fallback === true) return fail(501, 'not_open');
         if (typeof body.enabled === 'boolean') search.enabled = body.enabled;
-        for (const toggle of ['keyless_fallback', 'deepseek_search_fallback', 'model_native_paid_fallback'] as const) {
+        for (const toggle of ['keyless_fallback', 'deepseek_search_fallback'] as const) {
           if (typeof body[toggle] === 'boolean') search[toggle].enabled = body[toggle] as boolean;
         }
       }
-      return method === 'GET' || method === 'PATCH' ? ok(structuredClone(search)) : fail(405, 'method_not_allowed');
+      return method === 'GET' || method === 'PATCH' ? ok(withUsage(search)) : fail(405, 'method_not_allowed');
     }
     // Credentials are never retained, echoed, or sent to a real service.
     if (path === '/api/search/credential' && (method === 'PUT' || method === 'DELETE')) {
@@ -291,7 +293,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         if (isOpen(provider) && !search.providers[search.active_provider].configured) promote(search, provider);
       }
       search.configured = Object.values(search.providers).some((row) => row.id !== 'gemini_native' && row.configured);
-      return ok({ ...structuredClone(search), provider, configured: search.providers[provider].configured });
+      return ok({ ...withUsage(search), provider, configured: search.providers[provider].configured });
     }
     if (path === '/api/capabilities' && method === 'GET') {
       const providerId = url.searchParams.get('provider_id') ?? '';
@@ -615,7 +617,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       const sentences = turn.script?.sentences ?? scenario.dialogue.sentences;
       // What she does before her first line is said with the contract's own status frame (its `tool` is a free
       // string), one act after another, then cleared: a lookup searches, reads and weighs; a sheet is drafted.
-      const acts = turn.script?.acts ?? (turn.script?.searchMs ? [{ tool: 'web_search', ms: turn.script.searchMs }] : []);
+      const lookup = turn.script ? null : mockLookup(turn.content, clientState.search, turn.id);
+      if (lookup?.reason && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking', tool: 'web_search', reason: lookup.reason });
+      const acts = turn.script?.acts ?? (turn.script?.searchMs ? [{ tool: 'web_search', ms: turn.script.searchMs }]
+        : lookup?.sheet ? [{ tool: 'web_search', ms: 400 }] : []);
       acts.forEach((act, i) => {
         const say = () => {
           if (running() && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking', ...(act.tool ? { tool: act.tool } : {}) });
@@ -643,6 +648,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       schedule(elapsed + scenario.dialogue.completionDelayMs, () => {
         if (!running()) return;
         assistant.id = ++clientState.nextMessageId;
+        if (lookup?.sheet) assistant.sheets = [lookup.sheet];
         turn.conversation.messages.push(assistant);
         turn.conversation.last_active_at = new Date().toISOString();
         if (turn.hidden) {
@@ -650,7 +656,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         } else {
           if (memory.referenced) emit({ type: 'memory.referenced', ...scope(turn), items: memory.referenced });
           clientState.replayCache.set(`${turn.conversation.id}:${assistant.id}`, 'original');
-          emit({ type: 'turn.completed', ...scope(turn), segment_count: sentences.length });
+          emit({ type: 'turn.completed', ...scope(turn), segment_count: sentences.length, ...(lookup?.sheet ? { sheets: [lookup.sheet] } : {}) });
         }
         if (turn.script) clientState.stage2.settle(turn.conversation.id, turn.id, true);
         remove(turn);

@@ -93,7 +93,8 @@ import {
   type CapabilityManifest,
 } from '../workstation/capabilities';
 import { CapabilityMarks } from '../workstation/CapabilityHints';
-import type { ModelAbilities, SentAttachment, TurnExtras } from '../workstation/stage2/types';
+import type { ModelAbilities, SearchPool, SearchPoolChange, SentAttachment, TurnExtras } from '../workstation/stage2/types';
+import { poolFromSettings, settingsRequest } from '../workstation/searchSettings';
 import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
 import { useFreshSheets } from '../workstation/sheets/useFreshSheets';
@@ -291,6 +292,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [webSearchActiveProvider, setWebSearchActiveProvider] = useState<WebSearchProviderId>('tavily');
   const [webSearchProviders, setWebSearchProviders] = useState<Partial<Record<WebSearchProviderId, WebSearchProviderInfo>>>({});
   const webSearchOrder = useRef<string[]>([]);
+  const [searchPool, setSearchPool] = useState<SearchPool | null>(null);
+  const [searchUse, setSearchUse] = useState(0);
   const [credentialChecked, setCredentialChecked] = useState(false);
   const [credentialStatus, setCredentialStatus] = useState<CredentialStatus>('checking');
   const [providers, setProviders] = useState<ProviderMetadata[]>([]);
@@ -1318,6 +1321,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     },
     onTurnCompleted: (reconcileHistory) => {
       setLocalSend(null);
+      setSearchUse((value) => value + 1);
       const conversationId = activeConversationIdRef.current;
       if (conversationId) refreshMessageIds(conversationId, reconcileHistory);
       scheduleConversationRefresh();
@@ -1436,6 +1440,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     const active = firstWebSearchProvider(order);
     const providers = settings.providers || {};
     webSearchOrder.current = order;
+    setSearchPool(poolFromSettings(settings));
     setWebSearchActiveProvider(active);
     setWebSearchProviders(providers);
     const activeConfigured = Boolean(providers[active]?.configured);
@@ -1452,7 +1457,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     if (locked) return undefined;
     let cancelled = false;
     const loadWebSearchSettings = async () => {
-      setWebSearchCredentialStatus('checking');
+      if (!searchUse) setWebSearchCredentialStatus('checking');
       try {
         const response = await apiFetch('/api/search/settings');
         if (!response.ok) throw new Error(`web search settings query failed: ${response.status}`);
@@ -1465,7 +1470,19 @@ export const Workstation: React.FC<WorkstationProps> = ({
     };
     void loadWebSearchSettings();
     return () => { cancelled = true; };
-  }, [locked, applyWebSearchSettings]);
+  }, [locked, applyWebSearchSettings, searchUse]);
+
+  const updateSearchPool = useCallback(async (change: SearchPoolChange) => {
+    const { path, init } = settingsRequest(change, webSearchOrder.current);
+    const response = await apiFetch(path, init);
+    if (!response.ok) {
+      await flagIfRelocating(response);
+      return false;
+    }
+    applyWebSearchSettings(await response.json() as WebSearchSettingsSnapshot);
+    refreshCapabilities();
+    return true;
+  }, [applyWebSearchSettings, flagIfRelocating]);
 
   useEffect(() => {
     if (!credentialChecked || !activeProvider || credentialStatus === 'saving') return;
@@ -1700,8 +1717,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
       ? (capabilities.manifest?.capabilities.web_search.state === 'via' ? 'via' : 'ready')
       : 'unsupported',
   };
-  const sheetsOf = (msg: Message) => (msg.role === 'assistant' && !msg.streaming && msg.turnId
-    ? stage2.turns[msg.turnId]?.sheets ?? [] : []);
+  const sheetsOf = (msg: Message) => (msg.role !== 'assistant' || msg.streaming ? []
+    : msg.sheets ?? (msg.turnId ? stage2.turns[msg.turnId]?.sheets ?? [] : []));
   // What she looked up is a footnote under the reply (SourcesNote), not a sheet for the sheet window.
   const conversationSheets = stage2.enabled ? visibleMessages.flatMap(sheetsOf).filter((sheet) => sheet.kind !== 'sources') : [];
   const freshSheets = useFreshSheets(activeConversationId, conversationSheets.map((sheet) => sheet.id), stage2.loadedFor === activeConversationId);
@@ -2143,6 +2160,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
             translation: row.role === 'assistant' ? row.translation || '' : undefined,
             ...(parsedEmotion ? { emotion: parsedEmotion } : {}),
             ...(row.attachments?.length ? { attachments: row.attachments } : {}),
+            ...(row.role === 'assistant' && row.sheets?.length ? { sheets: row.sheets } : {}),
             streaming: false,
           };
         });
@@ -3857,7 +3875,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
             onSaveKey: handleSaveWebSearchKey,
             onClear: handleClearWebSearchCredential,
           },
-          pool: stage2.pool ? { pool: stage2.pool, update: stage2.updatePool } : undefined,
+          pool: stage2.pool ? { pool: stage2.pool, update: stage2.updatePool }
+            : searchPool ? { pool: searchPool, update: updateSearchPool } : undefined,
         }}
         sound={{
           voiceVolume,
