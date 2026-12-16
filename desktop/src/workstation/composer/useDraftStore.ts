@@ -34,7 +34,7 @@ export interface DraftStoreController {
   draftsByScopeRef: MutableRefObject<Map<string, string>>;
   preserveDraft: (editedText: string, noticeText?: string) => void;
   stashUnsent: (scope: string, content: string) => void;
-  markMaterializing: (scope: string | null) => void;
+  markMaterializing: (scope: string | null, target?: string | null) => void;
   markDeleted: (deletedScope: string, wasActive: boolean) => void;
   clearScope: (scope: string) => void;
   requestFocusWindow: (ms: number) => void;
@@ -57,6 +57,7 @@ export function useDraftStore({
   const draftsByScopeRef = useRef<Map<string, string>>(new Map());
   const draftScopeRef = useRef(draftScopeKey);
   const materializeDraftFromRef = useRef<string | null>(null);
+  const materializeDraftToRef = useRef<string | null>(null);
   const deletedDraftScopeRef = useRef<string | null>(null);
 
   useLayoutEffect(() => {
@@ -65,11 +66,13 @@ export function useDraftStore({
     draftScopeRef.current = draftScopeKey;
     if (materializeDraftFromRef.current === previous) {
       materializeDraftFromRef.current = null;
-      draftsByScopeRef.current.delete(previous);
-      const currentText = inputTextRef.current;
-      if (currentText) draftsByScopeRef.current.set(draftScopeKey, currentText);
-      else draftsByScopeRef.current.delete(draftScopeKey);
-      return;
+      if (materializeDraftToRef.current === draftScopeKey) {
+        draftsByScopeRef.current.delete(previous);
+        const currentText = inputTextRef.current;
+        if (currentText) draftsByScopeRef.current.set(draftScopeKey, currentText);
+        else draftsByScopeRef.current.delete(draftScopeKey);
+        return;
+      }
     }
     if (deletedDraftScopeRef.current === previous) {
       deletedDraftScopeRef.current = null;
@@ -124,8 +127,9 @@ export function useDraftStore({
     draftsByScopeRef.current.set(scope, withUnsent(draftsByScopeRef.current.get(scope) ?? '', content));
   }, [preserveDraft]);
 
-  const markMaterializing = useCallback((scope: string | null) => {
+  const markMaterializing = useCallback((scope: string | null, target: string | null = null) => {
     materializeDraftFromRef.current = scope;
+    materializeDraftToRef.current = target;
   }, []);
 
   const markDeleted = useCallback((deletedScope: string, wasActive: boolean) => {

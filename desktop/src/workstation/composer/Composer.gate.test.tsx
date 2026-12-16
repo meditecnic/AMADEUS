@@ -22,6 +22,7 @@ function makeTray(items: TrayItem[]): Tray {
     clear: vi.fn(),
     clearError: vi.fn(),
     release: () => [],
+    restore: vi.fn(),
     forSend: () => [],
   };
 }
