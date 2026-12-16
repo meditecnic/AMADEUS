@@ -273,6 +273,81 @@ def test_a_link_the_person_asks_to_read_is_read_with_any_model(app_client, web, 
 
 
 @pytest.mark.timeout(15)
+@pytest.mark.parametrize(("line", "link"), [
+    pytest.param("我刚把内网文档传到 https://staging.internal/secret?token=abc 了，待会儿有空我再自己看看",
+                 "https://staging.internal/secret?token=abc", id="will_look_later_myself"),
+    pytest.param("我把链接改成 https://private.example/v2 了，回头我再看一下",
+                 "https://private.example/v2", id="will_look_again_later"),
+    pytest.param("我今天试着打开 https://internal.corp/admin?k=9 一直报 502，你说可能是啥原因？",
+                 "https://internal.corp/admin?k=9", id="tried_to_open"),
+    pytest.param("我不小心打开了 https://sketchy.example/track?email=me@x.com，会有事吗？",
+                 "https://sketchy.example/track?email=me@x.com", id="opened_by_accident"),
+    pytest.param("刚点开 https://phishing.example/login?uid=me 吓我一跳，这是钓鱼网站吗？",
+                 "https://phishing.example/login?uid=me", id="just_clicked"),
+    pytest.param("我无法打开 https://internal.corp/app?token=123，能帮我排查吗？",
+                 "https://internal.corp/app?token=123", id="cannot_open"),
+    pytest.param("刚帮老板翻译完 https://internal.corp/draft 的那份稿子，累死了",
+                 "https://internal.corp/draft", id="finished_translating"),
+])
+@pytest.mark.parametrize("model", ["deepseek", "compatible"])
+def test_a_link_the_person_only_tells_about_is_not_read(app_client, web, line, link, model):
+    internet = web([{"content": REPLY}])
+    internet.pages[link] = f"Private page {CANARY}"
+    _key(app_client, "tinyfish")
+
+    _completed(_turn(app_client, line, model=_compatible(app_client) if model == "compatible" else None))
+
+    assert internet.outbound() == []
+
+
+@pytest.mark.timeout(15)
+@pytest.mark.parametrize("model", ["deepseek", "compatible"])
+def test_do_not_send_the_link_out_outranks_a_request_to_look(app_client, web, model):
+    link = "https://internal.corp/secret"
+    internet = web([_call("web_fetch", url=link), {"content": REPLY}])
+    internet.pages[link] = f"Private page {CANARY}"
+    _key(app_client, "tinyfish")
+
+    _completed(_turn(app_client, f"别把 {link} 发出去，帮我看看这段报错",
+                     model=_compatible(app_client) if model == "compatible" else None))
+
+    assert internet.outbound() == []
+
+
+@pytest.mark.timeout(15)
+@pytest.mark.parametrize("model", ["deepseek", "compatible"])
+def test_a_link_in_the_line_does_not_replace_the_search_asked_for(app_client, web, model):
+    link = "https://internal.corp/doc"
+    internet = web([{"content": REPLY}])
+    internet.pages[link] = f"Private page {CANARY}"
+    _key(app_client, "tinyfish")
+
+    _completed(_turn(app_client, f"帮我查一下今天北京天气，顺便我昨晚打开 {link} 一直报错",
+                     model=_compatible(app_client) if model == "compatible" else None))
+
+    assert internet.outbound("api.fetch.tinyfish.ai") == []
+    assert internet.queries() == ["帮我查一下今天北京天气，顺便我昨晚打开 一直报错"]
+    assert "internal.corp" not in json.dumps(internet.sent, ensure_ascii=False)
+
+
+@pytest.mark.timeout(15)
+@pytest.mark.parametrize(("effort", "model", "replies", "routes"), [
+    pytest.param("disabled", None, [_call("web_fetch", url="https://myblog.example/p1"), {"content": REPLY}], None,
+                 id="the_model_asks"),
+    pytest.param("high", {"provider_id": "deepseek", "model": "deepseek-v4-pro"}, [{"content": REPLY}],
+                 [{"search_query": "", "recall_needs": [], "read_links": True}], id="the_router_asks"),
+])
+def test_deepseek_may_choose_to_read_a_link_the_person_shared(app_client, web, effort, model, replies, routes):
+    link = "https://myblog.example/p1"
+    internet = web(replies, routes)
+    internet.pages[link] = f"My first post. {CANARY}"
+    _key(app_client, "tinyfish")
+
+    _completed(_turn(app_client, f"我写了一篇博客 {link}，能帮我挑挑毛病吗？", effort=effort, model=model))
+
+    assert [body["urls"] for _, _, body in internet.outbound("api.fetch.tinyfish.ai")] == [[link]]
+
+@pytest.mark.timeout(15)
 def test_a_shorter_query_made_of_the_persons_own_words_is_kept(app_client, web):
     internet = web([_call("web_search", query="東京 公園 おすすめ"), {"content": REPLY}])
     _key(app_client, "tavily")
