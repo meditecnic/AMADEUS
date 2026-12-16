@@ -969,6 +969,10 @@ class SegmentPipeline:
         """Whether any committed segment exhausted its translation attempts."""
         return self._translation_error_count > 0
 
+    @property
+    def voice_stopped(self) -> bool:
+        return self._voice_stopped
+
     async def run(self, segments: Iterable[Segment]) -> None:
         await self.start()
         items = list(segments)

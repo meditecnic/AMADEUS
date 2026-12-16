@@ -121,6 +121,7 @@ export interface ConversationManagerController {
   requestDeleteConversation: (conversation: ConversationSummary) => void;
   confirmDeleteConversation: () => Promise<void>;
   forgetConversation: (forgetLongTerm: boolean) => Promise<void>;
+  initialSynced: boolean;
 }
 
 export function useConversationManager({
@@ -164,6 +165,7 @@ export function useConversationManager({
   const [deletedRefreshWorldline, setDeletedRefreshWorldline] = useState<string | null>(null);
   const [conversationCreateError, setConversationCreateError] = useState<string | null>(null);
   const [conversationOpenError, setConversationOpenError] = useState<string | null>(null);
+  const [initialSynced, setInitialSynced] = useState(false);
 
   const conversationRequestRef = useRef(0);
   const [pendingConversation, setPendingConversation] = useState<ConversationEntry | null>(null);
@@ -240,14 +242,23 @@ export function useConversationManager({
   }, [loadConversations, workstationMountedRef]);
 
   useEffect(() => {
-    if (locked) return;
+    if (locked) {
+      setInitialSynced(false);
+      return undefined;
+    }
+    let cancelled = false;
     if (pendingConversationRef.current?.worldline !== worldline
       && pendingConversationRef.current !== null) abandonConversationEntry(false);
     setActiveConversationId(null);
     setConversationOpenError(null);
-    void loadConversations().catch((error) => {
-      console.warn('Conversation synchronization failed:', error);
-    });
+    void loadConversations()
+      .catch((error) => {
+        console.warn('Conversation synchronization failed:', error);
+      })
+      .finally(() => {
+        if (!cancelled && workstationMountedRef.current) setInitialSynced(true);
+      });
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [locked, loadConversations]);
 
@@ -753,6 +764,7 @@ export function useConversationManager({
     requestDeleteConversation,
     confirmDeleteConversation,
     forgetConversation,
+    initialSynced,
   };
 }
 
