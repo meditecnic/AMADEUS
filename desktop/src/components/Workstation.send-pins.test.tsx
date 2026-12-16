@@ -495,10 +495,7 @@ describe('[651] a send keeps what was there when Send was pressed', () => {
     expect(entering).not.toBe(socket);
     await act(async () => { entering.open(); });
     await flush(300);
-    const toB = entering.heldSwitches.find((frame) => frame.conversation_id === 'conv-b');
-    expect(toB).toBeDefined();
-    await act(async () => { entering.acknowledgeSwitch(toB!); });
-    await flush(50);
+    expect(entering.sent[0]).toMatchObject({ type: 'auth', conversation_id: 'conv-b' });
 
     expect(screen.getByText('B 的旧回复')).toBeInTheDocument();
     expect(allSends()).toEqual([]);
