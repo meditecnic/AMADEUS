@@ -295,6 +295,9 @@ beforeEach(() => {
       uploads.push({ conversationId: url.split('/')[3], done });
       return done.promise;
     }
+    if (url.startsWith('/api/conversations/conv-b/messages?')) {
+      return json([{ id: 1, role: 'assistant', content: 'B 的旧回复' }]);
+    }
     if (url.startsWith('/api/conversations/') && url.includes('/messages?')) return json([]);
     if (url.startsWith('/api/conversations/') && method === 'DELETE') {
       const id = url.split('/')[3].split('?')[0];
@@ -487,10 +490,14 @@ describe('[651] a send keeps what was there when Send was pressed', () => {
     expect(socket.heldSwitches.map((frame) => frame.conversation_id)).toEqual(['created-1']);
     await flush(300);
     await openHistory('conv-b');
-    expect(socket.heldSwitches.map((frame) => frame.conversation_id)).toEqual(['created-1', 'conv-b']);
-    await act(async () => { socket.acknowledgeSwitch(socket.heldSwitches[1]); });
+    await flush(300);
+    const entering = latest();
+    const toB = entering.heldSwitches.find((frame) => frame.conversation_id === 'conv-b');
+    expect(toB).toBeDefined();
+    await act(async () => { entering.acknowledgeSwitch(toB!); });
     await flush(50);
 
+    expect(screen.getByText('B 的旧回复')).toBeInTheDocument();
     expect(allSends()).toEqual([]);
     expect(uploads).toEqual([]);
     expect(input().value).toBe('');
