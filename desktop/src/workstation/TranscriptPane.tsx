@@ -1,0 +1,430 @@
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { animate } from 'motion/react';
+import { useScrollPinning } from '../hooks/useScrollPinning';
+import type { Message, WSStatus } from '../hooks/useAmadeusWS';
+import type { MemoryOpenRequest } from '../memory-space/ChatMarks';
+import { ACT_WORDS, actOf, knownAct } from './ActGlyph';
+import { sentenceArrivals, useArrivalMemory } from './arrivalMemory';
+import { SelectionCopyMenu } from './menus';
+import { copyText, type ReplayStatus, type TruncateTarget } from './MessageMenu';
+import { wsTransition } from './motionTokens';
+import { useFreshSheets } from './sheets/useFreshSheets';
+import type { Sheet, TurnExtras } from './stage2/types';
+import { EmptyNote, ErrorLine, KurisuLine, QueuedTurnNotice, UserLine } from './WorkstationTranscript';
+
+/** Q14: map known tool ids to Title Case labels; never render raw unknown tool names. */
+function activityOperationLabel(activeTool: string | null | undefined): string | null {
+  const act = knownAct(activeTool);
+  return act ? ACT_WORDS[act].zh : null;
+}
+
+export function filterVisibleMessages(
+  presentationMessages: readonly Message[],
+  {
+    needsApiKey,
+    activeProviderId,
+    credentialConfigured,
+    sessionState,
+  }: {
+    needsApiKey: boolean;
+    activeProviderId: string;
+    credentialConfigured: boolean;
+    sessionState: 'unknown' | 'ready' | 'rejected' | undefined;
+  },
+): Message[] {
+  return needsApiKey
+    ? presentationMessages.filter((message) => !message.systemError || message.conversationEntryError || !/(API\s*Key|未认证|缺失\s*API)/i.test(message.content))
+    : presentationMessages.filter((message) => {
+      if (!message.systemError || message.conversationEntryError) return true;
+      const missing = /缺失\s*(\S+)\s*API\s*Key/i.exec(message.content);
+      if (missing) return missing[1] === activeProviderId && (!credentialConfigured || sessionState === 'rejected');
+      if (/未认证.*请打开设置.*API\s*Key/i.test(message.content)) {
+        return !credentialConfigured || sessionState === 'rejected';
+      }
+      return true;
+    });
+}
+
+export function sheetsOfMessage(
+  msg: Message,
+  stage2Turns: Readonly<Record<string, TurnExtras>>,
+): Sheet[] {
+  return msg.role !== 'assistant' || msg.streaming
+    ? []
+    : msg.sheets ?? (msg.turnId ? stage2Turns[msg.turnId]?.sheets ?? [] : []);
+}
+
+export interface TranscriptPaneHandle {
+  viewportElement: () => HTMLDivElement | null;
+  scrollToLatest: (options?: { smooth?: boolean }) => void;
+  cancelPendingScroll: () => void;
+  jumpToSheet: (sheetId: string) => void;
+  setSendOrigin: (origin: { x: number; y: number } | null) => void;
+  setSentNow: (sentNow: { content: string; extras: TurnExtras } | null) => void;
+  markLocalSend: (id: string) => void;
+  remapLocalSendScope: (nextScope: string) => void;
+  clearLocalSend: () => void;
+}
+
+export interface TranscriptPaneProps {
+  worldline: 'steins_gate' | 'beta';
+  sessionId: string;
+  activeConversationId: string | null;
+  presentationScope: string;
+  presentationMessages: readonly Message[];
+  visibleMessages: readonly Message[];
+  messages: readonly Message[];
+  stage2Turns: Readonly<Record<string, TurnExtras>>;
+  stage2LoadedFor: string | null;
+  conversationSheetIds: string[];
+  pinnedSheetId: string | undefined;
+  canPinSheet: boolean;
+  onPinSheet: (sheet: Sheet, from: HTMLElement) => void;
+  status: WSStatus;
+  sessionState: 'unknown' | 'ready' | 'rejected' | undefined;
+  isThinking: boolean;
+  isSynthesizing: boolean;
+  activeTool: string | null | undefined;
+  activeNotice: string | null | undefined;
+  reducedMotion: boolean;
+  paused: boolean;
+  relocating: boolean;
+  userHudLabel: string;
+  lastAssistantId: string | undefined;
+  replayStatus: ReplayStatus | null;
+  isPlaying: boolean;
+  speakingId: number | null;
+  onReplay: (message: Message) => void;
+  onStopReplay: () => void;
+  onStopVoice: () => void;
+  onTruncateRequest: (target: TruncateTarget) => void;
+  onOpenMemory: (request: MemoryOpenRequest) => void;
+  pushMessageNotice: (notice: { text: string; kind: 'info' | 'error' }) => void;
+  queuedTurns: readonly string[];
+  queuedTexts: Readonly<Record<string, string>> | undefined;
+  onWithdrawTurn: (taskId: string, text: string | undefined) => void;
+  showRunningNotice: boolean;
+  dateLabel: string;
+  dayLabel: string;
+  showSetupStatus: boolean;
+  sessionUsable: boolean;
+  sessionConnecting: boolean;
+  reconnecting: boolean;
+  linkLost: boolean;
+  reconnectStopped: boolean;
+  reconnectStopMessage: string | null;
+  retryCount: string;
+  retryMax: number;
+  needsApiKey: boolean;
+  activeProviderLabel: string;
+  onOpenConnections: (target: 'key' | 'list') => void;
+  onReconnect: () => void;
+}
+
+export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPaneProps>(function TranscriptPane(
+  {
+    worldline,
+    sessionId,
+    activeConversationId,
+    presentationScope,
+    presentationMessages,
+    visibleMessages,
+    messages,
+    stage2Turns,
+    stage2LoadedFor,
+    conversationSheetIds,
+    pinnedSheetId,
+    canPinSheet,
+    onPinSheet,
+    status,
+    sessionState,
+    isThinking,
+    isSynthesizing,
+    activeTool,
+    activeNotice,
+    reducedMotion,
+    paused,
+    relocating,
+    userHudLabel,
+    lastAssistantId,
+    replayStatus,
+    isPlaying,
+    speakingId,
+    onReplay,
+    onStopReplay,
+    onStopVoice,
+    onTruncateRequest,
+    onOpenMemory,
+    pushMessageNotice,
+    queuedTurns,
+    queuedTexts,
+    onWithdrawTurn,
+    showRunningNotice,
+    dateLabel,
+    dayLabel,
+    showSetupStatus,
+    sessionUsable,
+    sessionConnecting,
+    reconnecting,
+    linkLost,
+    reconnectStopped,
+    reconnectStopMessage,
+    retryCount,
+    retryMax,
+    needsApiKey,
+    activeProviderLabel,
+    onOpenConnections,
+    onReconnect,
+  },
+  ref,
+) {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const scopeRef = useRef(presentationScope);
+  scopeRef.current = presentationScope;
+
+  const [localSend, setLocalSend] = useState<{ id: string; scope: string } | null>(null);
+  const sendOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const sentNowRef = useRef<{ content: string; extras: TurnExtras } | null>(null);
+
+  const transcriptScroll = useScrollPinning({
+    viewportRef,
+    scope: presentationScope,
+    content: presentationMessages,
+    messageCount: visibleMessages.length,
+    activity: `${isThinking}:${isSynthesizing}`,
+    reducedMotion,
+    paused,
+  });
+  const { showJumpToLatest, scrollToLatest, cancelPending } = transcriptScroll;
+
+  const arrival = useArrivalMemory(presentationScope);
+  const freshSheets = useFreshSheets(activeConversationId, conversationSheetIds, stage2LoadedFor === activeConversationId);
+
+  const localSendId = localSend?.id;
+  useLayoutEffect(() => {
+    const origin = sendOriginRef.current;
+    if (!origin || !localSendId) return;
+    const text = viewportRef.current
+      ?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(localSendId)}"] .ws2-user-text`);
+    if (!text) return;
+    sendOriginRef.current = null;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const box = range.getClientRects()[0] ?? text.getBoundingClientRect();
+    const dx = origin.x - box.left;
+    const dy = origin.y - box.top;
+    if (Math.abs(dx) + Math.abs(dy) < 2) return;
+    const rise = animate(text, { x: [dx, 0], y: [dy, 0], opacity: [0.35, 1] }, wsTransition(worldline, 'panel'));
+    return () => rise.complete();
+  }, [localSendId, worldline]);
+
+  useEffect(() => {
+    if (status !== 'READY' || sessionState === 'rejected'
+      || (!isThinking && !isSynthesizing && !messages.some((message) => message.streaming))) {
+      setLocalSend(null);
+    }
+  }, [status, sessionState, messages, isThinking, isSynthesizing]);
+
+  useLayoutEffect(() => {
+    setLocalSend((current) => (current?.scope === presentationScope ? current : null));
+  }, [presentationScope]);
+
+  const jumpToSheet = useCallback((sheetId: string) => {
+    const slip = document.querySelector<HTMLElement>(`.ws2-transcript [data-sheet-id="${CSS.escape(sheetId)}"]`);
+    if (!slip) return;
+    slip.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'auto' : 'smooth' });
+    slip.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
+  }, [reducedMotion]);
+
+  useImperativeHandle(ref, () => ({
+    viewportElement: () => viewportRef.current,
+    scrollToLatest,
+    cancelPendingScroll: cancelPending,
+    jumpToSheet,
+    setSendOrigin: (origin) => { sendOriginRef.current = origin; },
+    setSentNow: (sentNow) => { sentNowRef.current = sentNow; },
+    markLocalSend: (id) => setLocalSend({ id, scope: scopeRef.current }),
+    remapLocalSendScope: (nextScope) => {
+      setLocalSend((current) => (current?.scope === scopeRef.current ? { ...current, scope: nextScope } : current));
+    },
+    clearLocalSend: () => setLocalSend(null),
+  }), [cancelPending, jumpToSheet, scrollToLatest]);
+
+  const handleJumpToLatest = useCallback(() => {
+    scrollToLatest({ smooth: true });
+  }, [scrollToLatest]);
+
+  const handleCopyMessage = useCallback((text: string, label: string) => {
+    void copyText(text).then((ok) => {
+      pushMessageNotice(ok ? { text: label, kind: 'info' } : { text: '复制失败，请手动选中复制。', kind: 'error' });
+    });
+  }, [pushMessageNotice]);
+
+  const lastUserLineId = visibleMessages.reduce<string | null>(
+    (found, msg) => (msg.role === 'user' && !msg.systemError ? msg.id : found),
+    null,
+  );
+  const extrasOf = (msg: Message): TurnExtras | undefined => {
+    const recorded = msg.turnId ? stage2Turns[msg.turnId] : undefined;
+    if (msg.attachments?.length) {
+      return {
+        attachments: msg.attachments,
+        web: recorded?.web ?? false,
+        sheets: recorded?.sheets ?? [],
+      };
+    }
+    if (recorded) return recorded;
+    const now = sentNowRef.current;
+    return now && msg.id === lastUserLineId && msg.content === now.content ? now.extras : undefined;
+  };
+
+  const operationLabel = activityOperationLabel(activeTool) ?? (isThinking ? '思考中' : null);
+  const activityBusy = Boolean(operationLabel || activeNotice);
+
+  const emptyStateKind = showSetupStatus ? 'setup' : sessionConnecting || reconnecting ? 'connecting' : status.toLowerCase();
+  const emptyStateMessage = reconnectStopMessage
+    ? `> ${reconnectStopMessage}`
+    : showSetupStatus
+      ? `> 还没有配置 ${activeProviderLabel} 的密钥，填写后即可连接。`
+      : sessionState === 'rejected'
+        ? '> 会话未被接受，请检查连接与模型。'
+        : reconnecting
+          ? `> 连接中断，正在自动重连（${retryCount}）。`
+          : linkLost
+            ? `> 自动重连 ${retryMax} 次都没有接通。请确认后端服务已启动，再重新连接。`
+            : sessionConnecting
+              ? '> 正在建立与 Amadeus 核心的连接，请稍候...'
+              : status === 'CLOSED'
+                ? '> 会话连接已关闭，系统将尝试重新连接。'
+                : status === 'ERROR'
+                  ? '> 暂时无法连接，请检查后端服务与密钥。'
+                  : '> Amadeus 系统连接已建立。等待用户输入...';
+
+  return (
+    <div className="ws2-transcript-wrap">
+      <SelectionCopyMenu>
+        <div
+          ref={viewportRef}
+          className="terminal-chat-viewport ws2-transcript"
+          data-testid="transcript-viewport"
+          onScroll={transcriptScroll.onScroll}
+          onWheel={transcriptScroll.onUserIntent}
+          onTouchStart={transcriptScroll.onUserIntent}
+          onPointerDown={transcriptScroll.onUserIntent}
+          onKeyDown={transcriptScroll.onKeyDown}
+          data-scroll-overflow={transcriptScroll.overflow}
+          data-scroll-start={transcriptScroll.atStart}
+          data-scroll-end={transcriptScroll.atEnd}
+        >
+          {visibleMessages.length === 0 && queuedTurns.length === 0 ? (
+            <EmptyNote
+              worldline={worldline}
+              kind={emptyStateKind}
+              dateLabel={dateLabel}
+              dayLabel={dayLabel}
+              setupPending={showSetupStatus}
+              usable={sessionUsable}
+              connecting={sessionConnecting || reconnecting}
+              needsApiKey={needsApiKey}
+              message={emptyStateMessage}
+              canReconnect={reconnectStopped || linkLost}
+              onOpenConnections={onOpenConnections}
+              onReconnect={onReconnect}
+            />
+          ) : (
+            <div className="ws2-lines">
+              {visibleMessages.map((msg) => (
+                msg.systemError ? (
+                  <ErrorLine key={msg.id} message={msg} />
+                ) : msg.role === 'user' ? (
+                  <UserLine
+                    key={msg.id}
+                    message={msg}
+                    messages={visibleMessages}
+                    replay={replayStatus}
+                    disabled={relocating}
+                    speaker={userHudLabel}
+                    extras={extrasOf(msg)}
+                    thumbnailScope={activeConversationId ? { conversationId: activeConversationId, sessionId, worldline } : undefined}
+                    onCopy={handleCopyMessage}
+                    onTruncateRequest={onTruncateRequest}
+                    onOpenMemory={onOpenMemory}
+                  />
+                ) : (
+                  <KurisuLine
+                    key={msg.id}
+                    message={msg}
+                    messages={visibleMessages}
+                    replay={replayStatus}
+                    disabled={relocating}
+                    worldline={worldline}
+                    arriving={arrival.arriving(`m:${msg.id}`, Boolean(msg.streaming))}
+                    sentences={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
+                    speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === lastAssistantId ? speakingId : null}
+                    sheets={sheetsOfMessage(msg, stage2Turns)}
+                    pinnedSheetId={pinnedSheetId}
+                    canPin={canPinSheet}
+                    freshSheets={freshSheets}
+                    act={msg.streaming && isThinking && operationLabel ? actOf(activeTool, isThinking) ?? 'thinking' : null}
+                    activityBusy={activityBusy}
+                    voicing={Boolean(msg.streaming && isSynthesizing && !isThinking)}
+                    canStopVoice={msg.id === lastAssistantId && !showRunningNotice
+                      && (isSynthesizing || (isPlaying && replayStatus?.phase !== 'playing'))}
+                    onPin={onPinSheet}
+                    onReplay={onReplay}
+                    onStopReplay={onStopReplay}
+                    onStopVoice={onStopVoice}
+                    onCopy={handleCopyMessage}
+                    onTruncateRequest={onTruncateRequest}
+                    onOpenMemory={onOpenMemory}
+                  />
+                )
+              ))}
+            </div>
+          )}
+          {queuedTurns.map((taskId) => {
+            const text = queuedTexts?.[taskId];
+            return (
+              <QueuedTurnNotice
+                key={taskId}
+                taskId={taskId}
+                text={text}
+                onWithdraw={() => onWithdrawTurn(taskId, text)}
+              />
+            );
+          })}
+          {showRunningNotice && (
+            <div className="ws2-replay-bar ws2-turn-notice">
+              <span role="status">她还在回复。</span>
+            </div>
+          )}
+        </div>
+      </SelectionCopyMenu>
+      {showJumpToLatest && (
+        <button
+          type="button"
+          className="ws2-to-latest"
+          data-testid="jump-to-latest"
+          aria-label="跳到最新"
+          onClick={handleJumpToLatest}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              handleJumpToLatest();
+            }
+          }}
+        >
+          回到最新
+        </button>
+      )}
+    </div>
+  );
+});
