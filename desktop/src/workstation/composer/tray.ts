@@ -59,8 +59,6 @@ export interface Tray {
   clearError: () => void;
   /** Empties the tray once the line went out, handing over the images' previews instead of letting them go. */
   release: () => Array<{ name: string; size: number; preview: string }>;
-  /** Puts items set aside earlier back on the tray as they were, without uploading them again. */
-  restore: (items: TrayItem[]) => void;
   forSend: () => SentAttachment[];
 }
 
@@ -83,22 +81,6 @@ export function attachmentsLine(items: Array<{ kind: SentAttachment['kind']; nam
 
 export function formatChars(chars: number): string {
   return chars >= 1000 ? `${(chars / 1000).toFixed(1)}k 字` : `${chars} 字`;
-}
-
-export function uploadedItem(item: TrayItem, record: AttachmentRecord): TrayItem {
-  return {
-    ...item,
-    attachmentId: record.id,
-    kind: record.kind,
-    name: record.name,
-    mime: record.mime,
-    size: record.size,
-    ...(record.pages !== undefined ? { pages: record.pages } : {}),
-    ...(record.chars !== undefined ? { chars: record.chars } : {}),
-    thumbnail: record.thumbnail,
-    available: record.available,
-    phase: 'ready',
-  };
 }
 
 export function useComposerTray(transport?: TrayTransport): Tray {
@@ -140,7 +122,23 @@ export function useComposerTray(transport?: TrayTransport): Tray {
             void transportRef.current?.discard?.(record.id);
             return current;
           }
-          return current.map((row) => (row.id === item.id ? uploadedItem(row, record) : row));
+          return current.map((row) => (
+            row.id === item.id
+              ? {
+                ...row,
+                attachmentId: record.id,
+                kind: record.kind,
+                name: record.name,
+                mime: record.mime,
+                size: record.size,
+                ...(record.pages !== undefined ? { pages: record.pages } : {}),
+                ...(record.chars !== undefined ? { chars: record.chars } : {}),
+                thumbnail: record.thumbnail,
+                available: record.available,
+                phase: 'ready',
+              }
+              : row
+          ));
         });
       }).catch((err: unknown) => {
         if (epoch !== scopeEpochRef.current) return;
@@ -253,14 +251,6 @@ export function useComposerTray(transport?: TrayTransport): Tray {
     return kept;
   }, []);
 
-  const restore = useCallback((kept: TrayItem[]) => {
-    scopeEpochRef.current += 1;
-    itemsRef.current = kept;
-    setItems(kept);
-    setSaid('');
-    setErrorNote(null);
-  }, []);
-
   const forSend = useCallback(() => itemsRef.current.map(({
     attachmentId, kind, name, mime, size, pages, chars, thumbnail, available,
   }) => ({
@@ -283,6 +273,6 @@ export function useComposerTray(transport?: TrayTransport): Tray {
   return {
     items, said, errorNote, again,
     reading: items.some((item) => item.phase === 'reading'),
-    addFiles, addPaste, remove, unpaste, clear, clearError, release, restore, forSend,
+    addFiles, addPaste, remove, unpaste, clear, clearError, release, forSend,
   };
 }

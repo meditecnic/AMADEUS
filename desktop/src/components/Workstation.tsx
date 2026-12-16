@@ -489,7 +489,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       if (conversationId) {
         if (!activeConversationIdRef.current) {
           const draftScope = `${latestWorldlineRef.current}:draft`;
-          composerHandleRef.current?.markMaterializing(draftScope, `${latestWorldlineRef.current}:${conversationId}`);
+          composerHandleRef.current?.markMaterializing(draftScope);
           const runtime = providerRuntime.confirmedRuntimeRef.current;
           if (runtime?.scope === draftScope) {
             providerRuntime.commitRuntime(runtime, latestWorldlineRef.current, conversationId);
