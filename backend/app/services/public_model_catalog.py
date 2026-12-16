@@ -75,7 +75,7 @@ _LEGACY_MODELS = {
         (endpoint, model): canonical
         for endpoint in _KIMI_CODE_ENDPOINTS
         for model, canonical in {
-            "kimi-k3": "k3",
+            "kimi-k3": "k3.1-pro",
             "kimi-k3.1": "k3.1-pro",
             "kimi-k3.1-pro": "k3.1-pro",
             "kimi-k3.1-pro-highspeed": "k3.1-pro-highspeed",

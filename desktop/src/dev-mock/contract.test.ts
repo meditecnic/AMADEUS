@@ -1243,6 +1243,7 @@ describe('dev-mock 30-scenario contract validation against contracts/protocol.v1
     const lists = {
       gemini: modelsFor({ id: 'gemini', display_name: 'Gemini', default_model: 'gemini-4-hydrogen', configured: true }),
       moonshot: modelsFor({ id: 'custom:1', display_name: 'Kimi', default_model: '', configured: true, base_url: 'https://api.moonshot.ai/v1' }),
+      kimiCode: modelsFor({ id: 'custom:6', display_name: 'Kimi Code', default_model: '', configured: true, base_url: 'https://api.kimi.com/coding/v1' }),
       dashscope: modelsFor({ id: 'custom:2', display_name: 'Qwen', default_model: '', configured: true, base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' }),
       siliconflow: modelsFor({ id: 'custom:3', display_name: 'SF', default_model: '', configured: true, base_url: 'https://api.siliconflow.cn/v1' }),
       openrouter: modelsFor({ id: 'custom:4', display_name: 'OR', default_model: '', configured: true, base_url: 'https://openrouter.ai/api/v1' }),
@@ -1258,6 +1259,9 @@ describe('dev-mock 30-scenario contract validation against contracts/protocol.v1
     }
     expect(lists.openrouter).toContain('anthropic/claude-sonnet-5.5');
     expect(lists.moonshot).toContain('kimi-k3.1-pro');
+    expect(lists.kimiCode).toContain('k3.1-pro');
+    expect(lists.kimiCode).not.toContain('k3');
+    expect(lists.kimiCode).not.toContain('k3-256k');
     mock.dispose();
   });
 });
