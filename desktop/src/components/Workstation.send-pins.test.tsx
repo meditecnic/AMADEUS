@@ -136,6 +136,7 @@ class FakeWebSocket {
     const frame = JSON.parse(raw) as Frame;
     this.sent.push(frame);
     if (frame.type === 'auth') {
+      if (this.url.includes('/ws/voice')) return;
       this.conversationId = frame.conversation_id ?? null;
       this.worldline = frame.worldline ?? 'steins_gate';
       queueMicrotask(() => this.emit({
@@ -307,6 +308,14 @@ beforeEach(() => {
       const id = url.split('/')[3].split('?')[0];
       rows = rows.filter((row) => row.id !== id);
       return json(null, 204);
+    }
+    if (url.startsWith('/api/voice/input')) {
+      return json({
+        local_model: {
+          id: 'sensevoice-small-int8', state: 'ready', size_bytes: 1, downloaded_bytes: 1, error: null, manual_path: '',
+        },
+        deepseek_asr_fallback: { enabled: false, visible: true, available: true, sends_to: 'deepseek' },
+      });
     }
     if (url === '/api/search/settings') return json({ active_provider: 'tavily', configured: false, providers: {} });
     if (url.startsWith('/api/data/restore/status')) return json({ pending: false });
