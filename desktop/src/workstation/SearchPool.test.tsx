@@ -24,8 +24,12 @@ const seed = (): SearchPool => ({
 });
 
 /** A stand-in for the side channel: applies a change to its own copy and answers with it, unless told to refuse. */
-function Harness({ refuse = false, onChange }: { refuse?: boolean; onChange: (change: SearchPoolChange) => void }) {
-  const [pool, setPool] = useState(seed);
+function Harness({ refuse = false, onChange, start }: {
+  refuse?: boolean;
+  onChange: (change: SearchPoolChange) => void;
+  start?: Partial<SearchPool>;
+}) {
+  const [pool, setPool] = useState(() => ({ ...seed(), ...start }));
   const update = async (change: SearchPoolChange) => {
     onChange(change);
     if (refuse) return false;
@@ -35,6 +39,7 @@ function Harness({ refuse = false, onChange }: { refuse?: boolean; onChange: (ch
       if ('enabled' in change) next.enabled = change.enabled;
       if ('paid_fallback' in change) next.paid_fallback = change.paid_fallback;
       if ('keyless_fallback' in change) next.keyless_fallback = change.keyless_fallback;
+      if ('deepseek_fallback' in change) next.deepseek_fallback = change.deepseek_fallback;
       if ('key' in change) next.services[change.key.id].configured = change.key.value !== null;
       return next;
     });
@@ -119,5 +124,27 @@ describe('search pool', () => {
     expect(onChange).toHaveBeenLastCalledWith({ enabled: false });
     await waitFor(() => expect(screen.getByText('不联网').closest('[aria-current="true"]')).not.toBeNull());
     expect(current()).toBeUndefined();
+  });
+  it('shows DeepSeek search only with a DeepSeek key, off until turned on, and hides the model\'s own search while it is not open', async () => {
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} start={{ deepseek_fallback: false, paid_open: false }} />);
+    expect(screen.queryByRole('button', { name: '免费额度用完后用模型自带搜索（按次计费）' })).toBeNull();
+    const deepseek = screen.getByRole('button', { name: '免费额度用完后用 DeepSeek 搜索（按次计费）' });
+    expect(deepseek).toHaveAttribute('aria-pressed', 'false');
+    expect(deepseek).toHaveAccessibleDescription('搜索词和要读的网址会发给 DeepSeek，用你的 DeepSeek 密钥按次计费。');
+    fireEvent.click(deepseek);
+    expect(onChange).toHaveBeenLastCalledWith({ deepseek_fallback: true });
+    await waitFor(() => expect(deepseek).toHaveAttribute('aria-pressed', 'true'));
+  });
+
+  it('passes over a service that said its allowance is gone until it renews, and hands the lookup on to DeepSeek last', () => {
+    const spent = seed();
+    spent.services.tinyfish.spent_until = '2026-12-10T00:00:00';
+    spent.services.firecrawl.used = 500;
+    render(<Harness onChange={vi.fn()} start={{ ...spent, deepseek_fallback: true, paid_open: false }} />);
+    const tinyfish = screen.getAllByRole('listitem').find((row) => within(row).queryByText('TinyFish'))!;
+    expect(within(tinyfish).getByText('用完')).toBeInTheDocument();
+    expect(current()).toBeUndefined();
+    expect(screen.getByText('DeepSeek 搜索').closest('[aria-current="true"]')).not.toBeNull();
   });
 });

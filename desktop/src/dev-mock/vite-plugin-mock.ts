@@ -72,11 +72,30 @@ export function devMockPlugin(): Plugin {
       const sockets = new Map<WebSocket, ReturnType<typeof runtime.connect>>();
       const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
         const url = new URL(request.url || '/', 'http://localhost');
-        if (url.pathname !== '/ws' && url.pathname !== '/ws/chat') return;
+        if (url.pathname !== '/ws' && url.pathname !== '/ws/chat' && url.pathname !== '/ws/voice') return;
         wss.handleUpgrade(request, socket, head, ws => {
           const protocols = (request.headers['sec-websocket-protocol'] || '').split(',').map(value => value.trim());
           if (!protocols.includes('amadeus.local.v1') || !protocols.includes(`amadeus.token.${MOCK_LOCAL_TOKEN}`)) {
             ws.close(4401, 'local auth required');
+            return;
+          }
+          if (url.pathname === '/ws/voice') {
+            const listener = runtime.listenVoice(url, frame => {
+              if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame));
+            }, () => ws.close(1000), readCookie(request.headers.cookie || '', 'amadeus_mock_client') || 'default', request.headers.cookie || '');
+            ws.on('message', (raw, isBinary) => {
+              if (isBinary) {
+                listener.audio(Array.isArray(raw) ? raw.reduce((sum, part) => sum + part.byteLength, 0) : raw.byteLength);
+                return;
+              }
+              try {
+                const frame: unknown = JSON.parse(raw.toString());
+                if (!frame || typeof frame !== 'object' || Array.isArray(frame)) throw new Error('invalid_frame');
+                listener.receive(frame as Frame);
+              } catch {
+                if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'voice.error', code: 'invalid_frame', message: 'invalid JSON object' }));
+              }
+            });
             return;
           }
           const cookies = request.headers.cookie || '';

@@ -45,6 +45,9 @@ describe('provider catalog', () => {
     const moonshot = catalogEntry('moonshot');
     expect(suggestModel(moonshot, ['kimi-k2-turbo-preview', 'kimi-k3', 'kimi-k3.1-pro'])).toBe('kimi-k3.1-pro');
     expect(suggestModel(moonshot, ['kimi-k2-turbo-preview', 'kimi-k3'])).toBe('kimi-k3');
+    const kimiCode = catalogEntry('kimi-code');
+    expect(suggestModel(kimiCode, ['k3', 'k3-256k', 'k3.1-pro', 'kimi-for-coding'])).toBe('k3.1-pro');
+    expect(suggestModel(kimiCode, ['k3', 'kimi-for-coding'])).toBe('kimi-for-coding');
     expect(suggestModel(catalogEntry('deepseek'), ['deepseek-chat', 'deepseek-flash'])).toBe('deepseek-flash');
     expect(suggestModel(undefined, ['b', 'a'])).toBe('b');
   });

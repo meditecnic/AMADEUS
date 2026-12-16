@@ -3,11 +3,12 @@ import type { Message } from '../hooks/useAmadeusWS';
 import { RecordedMarks, ReferencedMarks, type MemoryOpenRequest } from '../memory-space/ChatMarks';
 import { ActStatus, type Act } from './ActGlyph';
 import type { SentenceArrivals } from './arrivalMemory';
-import { SentExtras, onlyAttachments } from './composer/SentExtras';
+import { SentExtras, onlyAttachments, type ThumbnailScope } from './composer/SentExtras';
 import { ErrorText } from './logParts';
 import { MessageMenu, type ReplayStatus, type TruncateTarget } from './MessageMenu';
 import { DIVERGENCE } from './Nixie';
 import { SheetSlip } from './sheets/SheetSlip';
+import { LookupMissNote } from './sheets/LookupMissNote';
 import { SourcesNote } from './sheets/SourcesNote';
 import type { Sheet, TurnExtras } from './stage2/types';
 
@@ -92,7 +93,7 @@ export function ErrorLine({ message }: { message: Message }) {
 }
 
 export function UserLine({
-  message, messages, replay, disabled, speaker, extras, onCopy, onTruncateRequest, onOpenMemory,
+  message, messages, replay, disabled, speaker, extras, thumbnailScope, onCopy, onTruncateRequest, onOpenMemory,
 }: {
   message: Message;
   messages: readonly Message[];
@@ -100,6 +101,7 @@ export function UserLine({
   disabled: boolean;
   speaker: string;
   extras: TurnExtras | undefined;
+  thumbnailScope?: ThumbnailScope;
   onCopy: (text: string, label: string) => void;
   onTruncateRequest: (target: TruncateTarget) => void;
   onOpenMemory: (request: MemoryOpenRequest) => void;
@@ -115,7 +117,7 @@ export function UserLine({
         onCopy={onCopy}
         onTruncateRequest={onTruncateRequest}
       />
-      <SentExtras extras={extras} />
+      <SentExtras extras={extras} thumbnailScope={thumbnailScope} />
       {!onlyAttachments(message.content, extras) && (
         <p
           className="ws2-user-text"
@@ -200,6 +202,7 @@ export function KurisuLine({
           onPin={onPin}
         />
       )))}
+      {!message.streaming && message.lookupMissed?.length ? <LookupMissNote missed={message.lookupMissed} /> : null}
       {replay?.messageId === message.id && (
         <div className="ws2-replay-bar" data-testid="replay-status-bar" role="status">
           {replay.phase === 'loading' ? (

@@ -107,6 +107,7 @@ def mock_upstream(monkeypatch):
 @pytest.mark.parametrize(("base_url", "model_id", "mode", "default"), [
     ("https://api.moonshot.cn/v1", "kimi-k3", "openai_reasoning_effort", "max"),
     ("https://api.kimi.ai/coding/v1", "k3.1-pro", "openai_reasoning_effort", "high"),
+    ("https://api.kimi.ai/coding/v1", "kimi-k3", "openai_reasoning_effort", "max"),
     ("https://api.kimi.ai/coding/v1", "kimi-k3.1", "openai_reasoning_effort", "max"),
     ("https://api.minimax.cn/v1", "MiniMax-M3", "thinking_and_effort", "enabled"),
     ("https://api.minimax.io/v1", "MiniMax-M4", "openai_reasoning_effort", "max"),

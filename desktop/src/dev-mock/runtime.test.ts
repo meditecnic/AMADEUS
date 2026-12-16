@@ -249,18 +249,45 @@ describe('dev mock protocol v2', () => {
     socket.close();
   });
 
-  it('answers a picture-only send the way the backend does instead of dropping it', () => {
+  it('accepts an uploaded picture-only send, binds it to history, and rejects unknown ids', () => {
     vi.useFakeTimers();
     const mock = createMockRuntime();
+    const created = mock.rest(
+      url('/api/conversations'),
+      'POST',
+      { session_id: 'test-session', worldline: 'steins_gate', identity_mode: 'okabe' },
+    );
+    const convId = (created.body as { id: string }).id;
+    const uploaded = mock.rest(
+      url(`/api/conversations/${convId}/attachments?session_id=test-session&worldline=steins_gate&name=shot.png`),
+      'POST',
+      {},
+      'default',
+      '',
+      { contentType: 'image/png', rawBody: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) },
+    );
+    expect(uploaded.status).toBe(201);
+    const attId = (uploaded.body as { id: string }).id;
+
     const send = vi.fn();
     const socket = mock.connect(url('/ws/chat?session_id=test-session'), send);
-    socket.receive({ type: 'auth', worldline: 'steins_gate' });
+    socket.receive({ type: 'auth', worldline: 'steins_gate', conversation_id: convId });
     send.mockClear();
-    socket.receive({ type: 'chat.send', content: '', attachment_ids: ['att-1'] });
-    vi.runAllTimers();
+    socket.receive({ type: 'chat.send', content: '', attachment_ids: ['att-missing'] });
     expect(send.mock.calls.map(([frame]) => frame)).toEqual([
-      expect.objectContaining({ type: 'error', code: 'send_not_open', recoverable: true }),
+      expect.objectContaining({ type: 'error', code: 'send_invalid', recoverable: true }),
     ]);
+
+    send.mockClear();
+    socket.receive({ type: 'chat.send', content: '', conversation_id: convId, attachment_ids: [attId] });
+    vi.runAllTimers();
+    expect(send.mock.calls.map(([frame]) => (frame as { type: string }).type)).toContain('turn.completed');
+
+    const msgs = mock.rest(
+      url(`/api/conversations/${convId}/messages?session_id=test-session&worldline=steins_gate`),
+      'GET',
+    ).body as Array<{ role: string; content: string; attachments?: Array<{ id: string }> }>;
+    expect(msgs[0]).toMatchObject({ role: 'user', content: '', attachments: [expect.objectContaining({ id: attId })] });
     socket.close();
   });
 

@@ -612,6 +612,14 @@ def _sanitize_assistant_context(
     return context[:max_chars] or None
 
 
+async def _carries_web_text(db, message_id: int) -> bool:
+    """A reply written from web results or a read page: its words are never memory context."""
+    row = await (await db.execute(
+        "SELECT 1 FROM message_sheets WHERE message_id=? AND kind='sources' LIMIT 1", (int(message_id),),
+    )).fetchone()
+    return row is not None
+
+
 async def _load_user_source(
     *,
     session_id: str,
@@ -631,35 +639,58 @@ async def _load_user_source(
         row = await cur.fetchone()
         if row is None or str(row["role"]) != "user":
             return None
+        user_content = str(row["content"] or "")
+        if not user_content.strip():
+            return None
+        has_attachments = await (
+            await db.execute(
+                "SELECT 1 FROM attachments WHERE message_id=? LIMIT 1",
+                (int(source_message_id),),
+            )
+        ).fetchone() is not None
         previous = await (
             await db.execute(
-                """SELECT role, content FROM messages
+                """SELECT id, role, content, turn_id FROM messages
                     WHERE session_id=? AND conversation_id=? AND id<?
                     ORDER BY id DESC LIMIT 1""",
                 (session_id, conversation_id, int(source_message_id)),
             )
         ).fetchone()
         previous_text = None
-        if previous is not None and str(previous["role"]) == "assistant":
-            previous_text = _sanitize_assistant_context(
-                previous["content"],
-                max_chars=PREVIOUS_ASSISTANT_MAX_CHARS,
-                keep_tail=True,
-            )
+        if (previous is not None and str(previous["role"]) == "assistant"
+                and not await _carries_web_text(db, previous["id"])):
+            prev_turn_id = str(previous["turn_id"] or "").strip()
+            prev_has_attachments = False
+            if prev_turn_id:
+                prev_has_attachments = await (
+                    await db.execute(
+                        """SELECT 1 FROM attachments a
+                            JOIN messages m ON m.id = a.message_id
+                           WHERE m.conversation_id=? AND m.turn_id=?
+                           LIMIT 1""",
+                        (conversation_id, prev_turn_id),
+                    )
+                ).fetchone() is not None
+            if not prev_has_attachments:
+                previous_text = _sanitize_assistant_context(
+                    previous["content"],
+                    max_chars=PREVIOUS_ASSISTANT_MAX_CHARS,
+                    keep_tail=True,
+                )
         raw_turn_id = row["turn_id"]
         turn_id = str(raw_turn_id).strip() if raw_turn_id is not None else ""
         assistant_reply_text = None
-        if turn_id:
+        if turn_id and not has_attachments:
             reply = await (
                 await db.execute(
-                    """SELECT content FROM messages
+                    """SELECT id, content FROM messages
                         WHERE session_id=? AND conversation_id=?
                           AND turn_id=? AND role='assistant' AND id>?
                         ORDER BY id DESC LIMIT 1""",
                     (session_id, conversation_id, turn_id, int(source_message_id)),
                 )
             ).fetchone()
-            if reply is not None:
+            if reply is not None and not await _carries_web_text(db, reply["id"]):
                 assistant_reply_text = _sanitize_assistant_context(
                     reply["content"],
                     max_chars=CURRENT_ASSISTANT_MAX_CHARS,
@@ -670,7 +701,7 @@ async def _load_user_source(
             "assistant_reply_text": assistant_reply_text,
             "source_message_id": int(row["id"]),
             "role": "user",
-            "content": str(row["content"] or ""),
+            "content": user_content,
             "conversation_id": str(row["conversation_id"]),
             "session_id": str(row["session_id"]),
             "created_at": row["created_at"],

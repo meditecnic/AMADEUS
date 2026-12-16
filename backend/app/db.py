@@ -11,6 +11,7 @@ import re
 import shutil
 import sqlite3
 import uuid
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
@@ -297,6 +298,19 @@ BEFORE DELETE ON attachments BEGIN
   INSERT OR IGNORE INTO pending_file_deletions(path)
     SELECT old.thumbnail_path WHERE old.thumbnail_path IS NOT NULL;
 END;
+-- Sheets handed over with a reply (the sources of a web lookup, …): erased with their message.
+CREATE TABLE IF NOT EXISTS message_sheets (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    no INTEGER NOT NULL CHECK(no >= 1),
+    kind TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS idx_message_sheets_message ON message_sheets(message_id);
+CREATE INDEX IF NOT EXISTS idx_message_sheets_conversation ON message_sheets(conversation_id, no);
 """
 
 MEMORY_SCHEMA = """
@@ -768,6 +782,15 @@ CREATE TABLE IF NOT EXISTS provider_configurations (
 CREATE TABLE IF NOT EXISTS provider_settings (
     provider_id TEXT PRIMARY KEY,
     visible_models TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS capability_opt_ins (
+    provider_id TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    model TEXT NOT NULL,
+    capability TEXT NOT NULL CHECK(capability IN ('vision','ocr','web_search','web_fetch')),
+    enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
+    updated_at_utc TEXT NOT NULL,
+    PRIMARY KEY(provider_id, base_url, model, capability)
 );
 """
 
@@ -2218,6 +2241,33 @@ async def provider_visible_models(provider_id: str, models: list[str] | None = N
         await db.close()
 
 
+async def capability_opt_ins(provider_id: str, base_url: str, model: str) -> dict[str, bool]:
+    db = await get_db("steins_gate", "control")
+    try:
+        cur = await db.execute(
+            "SELECT capability, enabled FROM capability_opt_ins WHERE provider_id=? AND base_url=? AND model=?",
+            (provider_id, base_url, model),
+        )
+        return {str(row[0]): bool(row[1]) for row in await cur.fetchall()}
+    finally:
+        await db.close()
+
+
+async def save_capability_opt_in(provider_id: str, base_url: str, model: str, capability: str, enabled: bool) -> None:
+    db = await get_db("steins_gate", "control")
+    try:
+        await db.execute(
+            """INSERT INTO capability_opt_ins(provider_id,base_url,model,capability,enabled,updated_at_utc)
+               VALUES(?,?,?,?,?,?)
+               ON CONFLICT(provider_id,base_url,model,capability)
+               DO UPDATE SET enabled=excluded.enabled, updated_at_utc=excluded.updated_at_utc""",
+            (provider_id, base_url, model, capability, int(enabled), datetime.now(timezone.utc).isoformat()),
+        )
+        await db.commit()
+    finally:
+        await db.close()
+
+
 async def restore_provider_configuration(provider_id: str, previous: dict | None) -> None:
     """Compensate connect with the exact pre-call durable row (including version)."""
     db = await get_db("steins_gate", "control")
@@ -2234,3 +2284,60 @@ async def restore_provider_configuration(provider_id: str, previous: dict | None
         await db.commit()
     finally:
         await db.close()
+
+
+async def migrate_provider_models(
+    provider_ids: Iterable[str],
+    retiring: Iterable[str],
+    replacement: str,
+) -> None:
+    pids = sorted({pid for pid in provider_ids if pid})
+    old_models = sorted({model for model in retiring if model and model != replacement})
+    if not pids or not old_models:
+        return
+    old_set = frozenset(old_models)
+    db = await get_db("steins_gate", "control")
+    try:
+        for pid in pids:
+            row = await (await db.execute(
+                "SELECT visible_models FROM provider_settings WHERE provider_id=?",
+                (pid,),
+            )).fetchone()
+            if not row:
+                continue
+            try:
+                items = json.loads(row[0])
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(items, list) or not any(item in old_set for item in items):
+                continue
+            updated = list(dict.fromkeys(replacement if item in old_set else item for item in items))
+            await db.execute(
+                "UPDATE provider_settings SET visible_models=? WHERE provider_id=?",
+                (json.dumps(updated), pid),
+            )
+        await db.commit()
+    finally:
+        await db.close()
+
+    pid_placeholders = ",".join("?" for _ in pids)
+    model_placeholders = ",".join("?" for _ in old_models)
+    for worldline in ("steins_gate", "beta"):
+        history_path = Path(_resolve_path(worldline, "history"))
+        if not history_path.exists():
+            continue
+        db = await get_db(worldline, "history")
+        try:
+            has_table = await (await db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversations'"
+            )).fetchone()
+            if not has_table:
+                continue
+            await db.execute(
+                f"UPDATE conversations SET model_id=? "
+                f"WHERE provider_id IN ({pid_placeholders}) AND model_id IN ({model_placeholders})",
+                (replacement, *pids, *old_models),
+            )
+            await db.commit()
+        finally:
+            await db.close()

@@ -42,6 +42,23 @@ def _count(value):
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
+def save_asr_usage(provider_id: str, model_id: str, duration_seconds: float) -> None:
+    worldline = _context.get()[0]
+    try:
+        with closing(sqlite3.connect(db._resolve_path("steins_gate", "control"), timeout=1)) as conn:
+            conn.execute(
+                """INSERT INTO model_usage
+                (time_utc,worldline,conversation_id,category,source,provider_id,model_id,
+                 input_tokens,output_tokens,cached_tokens,reported,purpose,billing_tier,duration_seconds)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (datetime.now(timezone.utc).isoformat(), worldline, None, "chat", "asr", provider_id, model_id,
+                 None, None, None, 1, "asr", "paid", max(0.0, float(duration_seconds))),
+            )
+            conn.commit()
+    except Exception:
+        logger.warning("model_usage_write_failed")
+
+
 class Usage:
     def __init__(self, provider_id, model_id):
         self.provider_id, self.model_id = provider_id, model_id
@@ -109,3 +126,90 @@ async def usage_call(provider_id: str, model_id: str):
         # response starts, retain the attempt even on cancellation or truncation.
         if usage.started:
             await asyncio.shield(asyncio.to_thread(usage.save))
+
+
+async def record_lookup(provider_id: str, model_id: str, purpose: str, billing_tier: str) -> None:
+    """One answered search or page read, counted per service in 06 用量; no query, link or text is kept."""
+    worldline, conversation_id, category, _source = _context.get()
+
+    def save() -> None:
+        try:
+            with closing(sqlite3.connect(db._resolve_path("steins_gate", "control"), timeout=1)) as conn:
+                conn.execute(
+                    """INSERT INTO model_usage
+                    (time_utc,worldline,conversation_id,category,source,provider_id,model_id,
+                     reported,purpose,billing_tier)
+                    VALUES (?,?,?,?,?,?,?,1,?,?)""",
+                    (datetime.now(timezone.utc).isoformat(), worldline, conversation_id, category, "web",
+                     provider_id, model_id, purpose, billing_tier),
+                )
+                conn.commit()
+        except Exception:
+            logger.warning("lookup_usage_write_failed")
+
+    await asyncio.shield(asyncio.to_thread(save))
+
+
+def _save_ocr_usage_sync(
+    *,
+    time_utc: str,
+    worldline: str | None,
+    conversation_id: str | None,
+    provider_id: str,
+    model_id: str,
+    pages: int,
+    input_tokens: int | None,
+    output_tokens: int | None,
+) -> None:
+    try:
+        with closing(sqlite3.connect(db._resolve_path("steins_gate", "control"), timeout=1)) as conn:
+            conn.execute(
+                """INSERT INTO model_usage
+                (time_utc,worldline,conversation_id,category,source,provider_id,model_id,
+                 input_tokens,output_tokens,cached_tokens,reported,purpose,billing_tier,pages)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    time_utc,
+                    db.normalize_worldline(worldline) if worldline else None,
+                    conversation_id,
+                    "chat",
+                    "ocr",
+                    provider_id,
+                    model_id,
+                    _count(input_tokens),
+                    _count(output_tokens),
+                    None,
+                    1,
+                    "ocr",
+                    "paid",
+                    max(0, int(pages)),
+                ),
+            )
+            conn.commit()
+    except Exception:
+        logger.warning("model_usage_write_failed")
+
+
+async def record_ocr_usage(
+    *,
+    worldline: str | None,
+    conversation_id: str | None,
+    pages: int,
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
+    provider_id: str = "deepseek",
+    model_id: str = "deepseek-ocr",
+) -> None:
+    await asyncio.shield(
+        asyncio.to_thread(
+            _save_ocr_usage_sync,
+            time_utc=datetime.now(timezone.utc).isoformat(),
+            worldline=worldline,
+            conversation_id=conversation_id,
+            provider_id=provider_id,
+            model_id=model_id,
+            pages=pages,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+        )
+    )

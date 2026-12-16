@@ -186,6 +186,24 @@ test.describe('drafting', () => {
     await expect(firecrawl).toHaveAttribute('aria-valuenow', String(left - 1));
   });
 
+  test('the composer says what the model in use can do, and the hints follow a model switch', async ({ page, app }) => {
+    await app.enter('drafting');
+    const abilities = page.getByRole('region', { name: /^当前模型能做什么/ }).getByRole('list', { name: '能力' });
+    const ability = (name: string) => abilities.getByRole('listitem').filter({ hasText: new RegExp(`^${name}`) });
+    await page.getByRole('button', { name: '能力', exact: true }).click();
+    await expect(page.getByRole('region', { name: /^当前模型能做什么/ })).toContainText('Mock Chat');
+    await expect(ability('看图')).toContainText('这个模型只读文字');
+    await expect(ability('联网搜索')).toContainText('能用 · 发往 Tavily');
+    await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: /^返回对话/ }).click();
+
+    await page.getByRole('button', { name: '模型', exact: true }).click();
+    await page.getByRole('listbox', { name: '模型' }).getByRole('option', { name: 'Mock Vision' }).click();
+    await expect(page.getByRole('button', { name: '模型', exact: true })).toContainText('Mock Vision');
+    await page.getByRole('button', { name: '能力', exact: true }).click();
+    await expect(page.getByRole('region', { name: /^当前模型能做什么/ })).toContainText('Mock Vision');
+    await expect(ability('看图')).toContainText('未验证');
+  });
+
   test('an image the model cannot see holds the line, with the switch to a model that can, one step away', async ({ page, app }) => {
     await app.enter('drafting');
     await app.session('图纸样张').click();
@@ -273,19 +291,36 @@ test.describe('drafting', () => {
     await expect(slip.getByRole('button', { name: '收起图纸 01' })).toHaveAttribute('aria-expanded', 'true');
   });
 
-  test('the prototype mic hears a line out of the heap of sound and leaves it in the field, ready to send', async ({ page, app }) => {
+  test('voice: the mic sets recognition up once, then a spoken line lands in the field, is changed by one character and sent', async ({ page, app }) => {
     await app.enter('drafting');
     await app.session('图纸样张').click();
     const mic = page.getByRole('button', { name: '语音输入' });
-    await expect(mic).toHaveAttribute('aria-pressed', 'false');
+
+    await mic.click();
+    const setup = page.getByRole('dialog', { name: '语音识别设置' });
+    await expect(setup.getByText('语音识别还没准备好。')).toBeVisible();
+    await expect(setup.getByText('打开后，录音会发给 DeepSeek 转成文字。')).toBeVisible();
+    await setup.getByRole('button', { name: '下载模型' }).click();
+    await expect(setup.getByText('语音识别可以用了，再按一下麦克风就能说。')).toBeVisible();
+    await setup.getByRole('button', { name: '关闭' }).click();
+
     await mic.click();
     await expect(mic).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('status').filter({ hasText: '正在听' })).toHaveCount(1);
-    // The dev-mock's stand-in transcriber hands the line over piece by piece.
-    await expect(page.getByText('时间晶体', { exact: true })).toBeVisible({ timeout: 8000 });
+    await expect(page.getByText('帮我查一下', { exact: true })).toBeVisible();
     await mic.click();
     await expect(mic).toHaveAttribute('aria-pressed', 'false');
-    await expect(app.composer()).toHaveValue(/^帮我查一下/);
-    await expect(app.composer()).toBeFocused();
+    const field = app.composer();
+    await expect(field).toHaveValue('帮我查一下最近关于时间晶体的报道');
+    await expect(field).toBeFocused();
+    await expect(app.line('帮我查一下最近关于时间晶体的报道')).toHaveCount(0);
+
+    await field.press('End');
+    await field.press('Backspace');
+    await field.pressSequentially('导');
+    await expect(field).toHaveValue('帮我查一下最近关于时间晶体的报导');
+    await field.press('Enter');
+    await expect(app.line('帮我查一下最近关于时间晶体的报导')).toBeVisible();
+    await expect(field).toHaveValue('');
   });
 });

@@ -23,6 +23,7 @@ import {
   withReplyStarted,
   withSegment,
   withTurnTranslation,
+  withHandover,
 } from './amadeusWS/transcript';
 import type {
   PendingConversationTarget,
@@ -31,6 +32,7 @@ import type {
   Message,
   HistoryMessageRow,
   ConversationTurnState,
+  LookupMiss,
   ReconnectStopReason,
   ReconnectState,
   SessionRuntime,
@@ -385,6 +387,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
       let activeAssistantMessageId = '';
       let activeTurnNeedsHistory = false;
+      let lookupMisses: LookupMiss[] = [];
       const realignAfterThisFrame = () => {
         setSessionReady(false);
         window.setTimeout(() => {
@@ -701,6 +704,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             activeTurnIdRef.current = msg.task_id;
             activeTurnNeedsHistory = false;
             activeAssistantMessageId = `assist_${msg.task_id}`;
+            lookupMisses = [];
             lastSentenceIdRef.current = -1;
             voiceStoppedRef.current = false;
             audioDegradedNotifiedRef.current = false;
@@ -753,6 +757,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             activeTurnIdRef.current = msg.turn_id;
             activeGenerationRef.current = msg.generation;
             activeAssistantMessageId = `assist_${msg.turn_id}`;
+            lookupMisses = [];
             lastSentenceIdRef.current = -1;
             voiceStoppedRef.current = false;
             audioDegradedNotifiedRef.current = false;
@@ -880,7 +885,11 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             setIsSynthesizing(false);
             setActiveTool(null);
             setActiveNotice(null);
-            setMessages((prev) => settleMessage(prev, activeAssistantMessageId));
+            {
+              const sheets = Array.isArray(msg.sheets) ? msg.sheets : [];
+              const missed = lookupMisses;
+              setMessages((prev) => withHandover(settleMessage(prev, activeAssistantMessageId), activeAssistantMessageId, sheets, missed));
+            }
             paramsRef.current.onTurnCompleted?.(activeTurnNeedsHistory);
             break;
           }
@@ -963,7 +972,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           }
 
           case 'status':
-            if (msg.notice) {
+            if (msg.reason === 'vision_degraded') {
+              paramsRef.current.onVisionDegraded?.();
+            } else if (msg.notice) {
               setActiveNotice(msg.notice);
               clearWatchdog();
               watchdogTimerRef.current = window.setTimeout(() => {
@@ -976,7 +987,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             } else {
               setActiveNotice(null);
             }
-            if (msg.tool) {
+            if (msg.tool && typeof msg.reason === 'string' && msg.reason) {
+              lookupMisses = [...lookupMisses, { tool: msg.tool, reason: msg.reason }];
+              setActiveTool(null);
+            } else if (msg.tool) {
               setActiveTool(msg.tool);
             } else {
               setActiveTool(null);
@@ -1237,28 +1251,45 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   }, [connect]);
 
   /** Side-effect-free send gate shared with sendChat, so callers can decide before stopping voice. */
-  const canSendChat = useCallback((content: string) => {
+  const canSendChat = useCallback((content: string, attachmentIds?: readonly string[]) => {
     const pending = paramsRef.current.pendingConversation;
     if ((pending && confirmedConversationEpochRef.current !== pending.requestEpoch)
       || pendingConversationSwitchRef.current || pendingWorldlineSwitchRef.current
       || sessionStateRef.current !== 'ready') return false;
     const turn = conversationTurnsRef.current[activeConversationIdRef.current ?? ''];
+    const hasAttachments = Boolean(attachmentIds && attachmentIds.length > 0);
     if (turn?.running || turn?.queued.length || pendingSendRef.current
       || pendingRuntimeRequestsRef.current.size > 0
-      || !content.trim() || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return false;
+      || (!content.trim() && !hasAttachments)
+      || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return false;
     return true;
   }, []);
 
-  const sendChat = useCallback((content: string, onAccepted?: () => void, onRejected?: () => void) => {
+  const sendChat = useCallback((
+    content: string,
+    onAccepted?: () => void,
+    onRejected?: () => void,
+    options?: { attachmentIds?: readonly string[]; attachments?: Message['attachments']; voicePreviewId?: string | null },
+  ) => {
     const ws = wsRef.current;
-    if (!canSendChat(content) || !ws) return false;
+    const attachmentIds = options?.attachmentIds?.filter(Boolean) ?? [];
+    if (!canSendChat(content, attachmentIds) || !ws) return false;
 
     const text = content.trim();
     const conversationId = activeConversationIdRef.current;
-    ws.send(JSON.stringify({ type: 'chat.send', content: text, ...(conversationId ? { conversation_id: conversationId } : {}) }));
+    ws.send(JSON.stringify({
+      type: 'chat.send',
+      content: text,
+      ...(conversationId ? { conversation_id: conversationId } : {}),
+      ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}),
+      ...(options?.voicePreviewId ? { voice_preview_id: options.voicePreviewId } : {}),
+    }));
     const id = createRequestId('user');
     pendingSendRef.current = { id, content: text, onAccepted, onRejected };
-    setMessages((prev) => [...prev, { id, role: 'user', content: text }]);
+    setMessages((prev) => [
+      ...prev,
+      { id, role: 'user', content: text, ...(options?.attachments?.length ? { attachments: options.attachments } : {}) },
+    ]);
     setIsThinking(true);
     startWatchdog();
     audioDegradedNotifiedRef.current = false;

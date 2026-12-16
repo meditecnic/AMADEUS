@@ -1,6 +1,7 @@
 import { Fragment, lazy, Suspense } from 'react';
 import type { CodeSheet, Sheet, SourcesSheet, TableSheet } from '../stage2/types';
 import { equations, sheetMarkdown } from './markdown/toMarkdown';
+import { OutLink } from './OutLink';
 
 /*
  * What a drafting sheet holds, set for reading: code with its line numbers in the margin, a table whose numbers line
@@ -137,7 +138,7 @@ function SourcesBody({ sheet, limit }: { sheet: SourcesSheet; limit?: number }) 
       {items.map((item, i) => (
         <li key={item.url}>
           <span className="n" aria-hidden="true">{pad2(i + 1)}</span>
-          <a href={item.url} target="_blank" rel="noreferrer noopener">{item.title}</a>
+          <OutLink url={item.url}>{item.title}</OutLink>
           <span className="where">{item.site}{item.date ? ` · ${item.date}` : ''}</span>
           {limit === undefined && <p>{item.excerpt}</p>}
         </li>

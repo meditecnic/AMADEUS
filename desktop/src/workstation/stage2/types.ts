@@ -69,11 +69,18 @@ export type AttachmentKind = 'image' | 'file' | 'paste';
 
 /** What went out with a line of yours: never the bytes, only what the line shows. */
 export interface SentAttachment {
+  id?: string;
   kind: AttachmentKind;
   name: string;
+  mime?: string;
   size: number;
+  pages?: number | null;
   /** A long paste: how many characters it held. */
   chars?: number;
+  thumbnail?: boolean;
+  available?: boolean;
+  /** Scope needed to load the authenticated WebP thumbnail from the backend. */
+  thumbnailScope?: { conversationId: string; sessionId: string; worldline: string };
 }
 
 export interface TurnExtras {
@@ -127,6 +134,8 @@ export interface SearchService {
   used: number;
   /** When the allowance next renews (ISO 8601). */
   renews_at: string;
+  /** The service said this key's allowance is gone: passed over until then (ISO 8601), whatever the count says. */
+  spent_until?: string | null;
   docs_url?: string;
 }
 
@@ -137,6 +146,10 @@ export interface SearchPool {
   services: Record<SearchServiceId, SearchService>;
   /** When every free allowance is spent: the model's own search, charged per lookup. */
   paid_fallback: boolean;
+  /** False where the model's own search is not open yet: its switch is not shown. */
+  paid_open?: boolean;
+  /** When the free pool has nothing left: DeepSeek's own search, charged per lookup. Absent without a DeepSeek key. */
+  deepseek_fallback?: boolean;
   /** With no key saved anywhere: Tavily's keyless mode, at a limited rate. Off until you turn it on: the search words
    *  go to Tavily, which may keep them (U 12-09). */
   keyless_fallback: boolean;
@@ -147,6 +160,7 @@ export type SearchPoolChange =
   | { order: SearchServiceId[] }
   | { paid_fallback: boolean }
   | { keyless_fallback: boolean }
+  | { deepseek_fallback: boolean }
   | { key: { id: SearchServiceId; value: string | null } };
 
 /** The prototype's side channel. Production has none: every Stage 2 control stays out of the page. */

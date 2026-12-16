@@ -83,6 +83,13 @@ export function ModelPicker({
   // Typing filters in place; only the opening plays the cascade.
   const [typed, setTyped] = useState(false);
   const [browse, setBrowse] = useState(CURRENT);
+  const prevSourceRef = useRef(sourceId);
+  useEffect(() => {
+    if (prevSourceRef.current !== sourceId) {
+      prevSourceRef.current = sourceId;
+      setBrowse(sourceId ?? CURRENT);
+    }
+  }, [sourceId]);
   const [dir, setDir] = useState(0);
   const [held, setHeld] = useState(false);
   const reducedMotion = useReducedMotion();

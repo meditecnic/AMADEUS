@@ -63,9 +63,6 @@ def test_c10_delete_stuck_in_history_keeps_the_conversation_sealed(env):
         auth(chat, a)
         assert send(chat, "最初の質問")["type"] == "turn.accepted"
         chat.expect("turn.completed", conversation_id=a)
-        voice = env.voice(stack)
-        voice.send({"type": "auth"})
-        voice.expect("voice.ready")
         real = conversation_erasure.get_db
         calls = {"history": 0}
 
@@ -82,8 +79,6 @@ def test_c10_delete_stuck_in_history_keeps_the_conversation_sealed(env):
         assert deleted.json()["detail"]["code"] == "conversation_erasure_pending"
         rejected = [send(chat, "封印中の質問"), send(chat, "封印中の質問2", a)]
         assert [frame.get("code") for frame in rejected] == ["send_erasure_pending"] * 2
-        voice_commit(voice)
-        voice.expect("voice.discarded", reason="context_changed")
         assert a not in [row["id"] for row in env.listing()]
         env.monkeypatch.setattr(conversation_erasure, "get_db", real)
         _restart(env)
@@ -465,71 +460,6 @@ def test_d1_a_stale_screen_cannot_stop_a_turn_on_the_other_line(env, command):
     assert [role for role, _text in env.history(sg)] == ["user", "assistant"]
 
 
-def test_d2_voice_and_chat_share_only_different_conversations(env):
-    a, b = env.conv(), env.conv()
-    held = env.provider.hold("チャットが先")
-    with ExitStack() as stack:
-        chat = env.chat(stack)
-        auth(chat, a)
-        send(chat, "チャットが先")
-        assert held.started.wait(5)
-        voice = env.voice(stack)
-        voice.send({"type": "auth"})
-        voice.expect("voice.ready")
-        voice_commit(voice)
-        voice.expect("stt.final")
-        busy = voice.expect("error")
-        assert busy["code"] == "conversation_busy" and busy["recoverable"] is True
-        held.finish.set()
-        chat.expect("turn.completed", conversation_id=a)
-        switch(chat, b)
-        chat.expect("conversation.switched", conversation_id=b)
-        voice_reply = env.provider.hold("音声の質問")
-        voice_commit(voice)
-        assert voice_reply.started.wait(5)
-        assert send(chat, "別の会話で並行")["type"] == "turn.accepted"
-        chat.expect("turn.completed", conversation_id=b)
-        voice_reply.finish.set()
-        voice.expect("turn.completed")
-    assert ("user", "音声の質問") in env.history(a)
-    assert ("user", "別の会話で並行") in env.history(b)
-
-
-def test_d3_busy_conversation_keeps_text_and_emotion_on_both_sides(env):
-    """D3: voice holds A while chat sends to A, then chat (queued) holds A while voice commits."""
-    a, other = env.conv(), env.conv()
-    voice_reply = env.provider.hold("音声の質問")
-    with ExitStack() as stack:
-        chat = env.chat(stack)
-        auth(chat, a)
-        voice = env.voice(stack)
-        voice.send({"type": "auth"})
-        voice.expect("voice.ready")
-        voice_commit(voice)
-        assert voice_reply.started.wait(5)
-        assert send(chat, "音声中のチャット").get("code") == "send_conversation_busy"
-        voice_reply.finish.set()
-        voice.expect("turn.completed")
-        first, queued = env.provider.hold("先のチャット"), env.provider.hold("並んだチャット")
-        send(chat, "先のチャット")
-        assert first.started.wait(5)
-        assert send(chat, "並んだチャット")["queued"] is True
-        voice_commit(voice)
-        final = voice.expect("stt.final")
-        assert final["content"] == "音声の質問"
-        assert voice.expect("error")["code"] == "conversation_busy"
-        first.finish.set()
-        queued.finish.set()
-        chat.expect("turn.completed", conversation_id=a)
-        chat.expect("turn.completed", conversation_id=a)
-        switch(chat, other)
-        chat.expect("conversation.switched", conversation_id=other)
-        assert send(chat, "他の会話")["type"] == "turn.accepted"
-        chat.expect("turn.completed", conversation_id=other)
-    users = [text for role, text in env.history(a) if role == "user"]
-    assert users == ["音声の質問", "先のチャット", "並んだチャット"]
-
-
 def test_a13_draft_send_behind_a_running_box_is_queued_with_its_conversation(env):
     a = env.conv(identity_mode="okabe")
     held = env.provider.hold("A の質問")
@@ -715,18 +645,6 @@ def test_a11_reply_finished_in_the_background_reaches_the_next_turn(env):
         chat.expect("turn.completed", conversation_id=a)
         context = [m["content"] for m in env.provider.calls[-1]["history"]]
         assert any("背景で書いた返事よ。" in text for text in context)
-        voice = env.voice(stack)
-        voice.send({"type": "auth"})
-        voice.expect("voice.ready")
-        spoken = env.provider.hold("音声の質問")
-        spoken.text = "音声で返した言葉よ。"
-        spoken.finish.set()
-        voice_commit(voice)
-        voice.expect("turn.completed")
-        send(chat, "音声の後の質問")
-        chat.expect("turn.completed", conversation_id=a)
-        context = [m["content"] for m in env.provider.calls[-1]["history"]]
-        assert any("音声で返した言葉よ。" in text for text in context)
 
 
 @pytest.mark.parametrize("switch_succeeds", [False, True])
@@ -1033,17 +951,13 @@ def _writer_fails_behind_a_queued_completion(env) -> None:
 
 
 @pytest.mark.parametrize("action", ["delete", "forget", "truncate"])
-def test_c4_erasing_a_voice_conversation_during_a_held_switch_ends_in_time(env, action):
-    """C4: voice wrote its user row on A; a chat switch to B waits; A is erased."""
+def test_c4_erasing_a_busy_conversation_during_a_held_switch_ends_in_time(env, action):
     a, b = env.conv(), env.conv()
     spoken = env.provider.hold("音声の質問")
     with ExitStack() as stack:
         chat = env.chat(stack)
         auth(chat, a)
-        voice = env.voice(stack)
-        voice.send({"type": "auth"})
-        voice.expect("voice.ready")
-        voice_commit(voice)
+        assert send(chat, "音声の質問")["type"] == "turn.accepted"
         assert spoken.started.wait(5)
         rows = env.client.get(f"/api/conversations/{a}/messages", params=env.params()).json()
         assert [row["role"] for row in rows] == ["user"]
@@ -1069,7 +983,7 @@ def test_c4_erasing_a_voice_conversation_during_a_held_switch_ends_in_time(env, 
         gate.open()
         chat.expect("conversation.switched", conversation_id=b)
         spoken.finish.set()
-        voice.drain(0.5)
+        chat.drain(0.5)
     if action == "delete":
         assert env.client.get(f"/api/conversations/{a}/messages", params=env.params()).status_code == 404
     elif action == "forget":
@@ -1121,21 +1035,8 @@ def test_c8_audio_cleanup_failure_after_history_commit_is_finished_by_resume(env
     assert [row["id"] for row in env.listing()] == [neighbour]
 
 
-def test_c9_voice_draft_creates_without_selecting(env):
-    with ExitStack() as stack:
-        voice = env.voice(stack)
-        voice.send({"type": "auth"})
-        voice.expect("voice.ready")
-        voice_commit(voice)
-        voice.expect("status", dsk="idle")
-    spoken = [row for row in env.listing() if env.history(row["id"])[:1] == [("user", "音声の質問")]]
-    assert len(spoken) == 1 and spoken[0]["is_selected"] is False
-
-
 @pytest.mark.parametrize("ending", ["withdraw", "missing", "disconnect", "cancel", "created", "attached"])
 def test_c14_a_removed_queued_turn_releases_its_conversation(env, ending):
-    """C14: D waits behind A in one box; however D leaves, its conversation is free again: voice can
-    speak there, it can be truncated, a backup is taken and a move drains and copies the data."""
     from uuid import uuid4
 
     from app.services import conversation_slots, data_relocation
@@ -1189,12 +1090,13 @@ def test_c14_a_removed_queued_turn_releases_its_conversation(env, ending):
             chat.expect("turn.cancelled", turn_id=queued["task_id"], reason=reason)
             assert "turn.started" not in turn_frames(chat.frames, queued["task_id"])
     held.finish.set()
+    if ending == "attached":
+        env.monkeypatch.setattr(conversation_slots.SlotEntry, "attach", real_attach)
     with ExitStack() as stack:
-        voice = env.voice(stack)
-        voice.send({"type": "auth"})
-        voice.expect("voice.ready")
-        voice_commit(voice)
-        voice.expect("turn.completed")
+        chat = env.chat(stack)
+        auth(chat, d)
+        assert send(chat, "D の次の質問")["type"] == "turn.accepted"
+        chat.expect("turn.completed", conversation_id=d)
     rows = env.client.get(f"/api/conversations/{d}/messages", params=env.params()).json()
     truncated = truncate(env, d, rows)
     assert truncated.status_code == 200, truncated.text
@@ -1293,47 +1195,6 @@ def test_c15_frames_queued_before_a_forget_are_not_delivered_after_it(env):
     assert env.history(a) == []
 
 
-@pytest.mark.parametrize("action", ["forget", "truncate"])
-def test_c15_a_reused_voice_connection_never_replays_frames_from_before_a_clear(env, action):
-    from app.routers import voice_ws
-
-    a = env.conv()
-    with ExitStack() as stack:
-        chat = env.chat(stack)
-        auth(chat, a)
-        voice = env.voice(stack)
-        voice.send({"type": "auth"})
-        voice.expect("voice.ready")
-        writer = env.gate(voice_ws, "_send_voice_payload", lambda _ws, payload: payload.get("type") == "turn.started")
-        voice_commit(voice)
-        writer.wait()
-        for _ in range(200):
-            if [role for role, _text in env.history(a)] == ["user", "assistant"]:
-                break
-            time.sleep(0.02)
-        if action == "forget":
-            cleared = env.client.post(f"/api/conversations/{a}/forget", params=env.params(),
-                                      json={"forget_long_term": False})
-        else:
-            cleared = truncate(env, a, env.client.get(f"/api/conversations/{a}/messages", params=env.params()).json())
-        assert cleared.status_code == 200, cleared.text
-        assert env.history(a) == []
-        second = env.provider.hold("音声の質問")
-        voice_commit(voice)
-        assert second.started.wait(WAIT)
-        mark = voice.mark()
-        writer.open()
-        first = voice.expect("turn.started")
-        frame = voice.next()
-        while not (frame["type"] == "turn.started" and frame.get("turn_id") != first["turn_id"]):
-            frame = voice.next()
-        between = [f for f in voice.since(mark) if f is not first and f is not frame]
-        assert [f["type"] for f in between if f.get("turn_id") == first["turn_id"] or f["type"] == "<binary>"] == []
-        second.finish.set()
-        voice.expect("turn.completed", turn_id=frame["turn_id"])
-    assert [role for role, _text in env.history(a)] == ["user", "assistant"]
-
-
 def _erase_through_a_conflict(env, cid: str, action: str) -> None:
     rows = env.client.get(f"/api/conversations/{cid}/messages", params=env.params()).json()
     env.fault(conversation_erasure, "_erase_history", sqlite3.OperationalError("database is locked"),
@@ -1397,32 +1258,6 @@ def test_c15_chat_frames_from_before_an_erasure_finished_in_the_background_are_n
     assert leaked == []
 
 
-@pytest.mark.parametrize("action", ["forget", "delete", "truncate"])
-def test_c15_voice_frames_from_before_an_erasure_finished_in_the_background_are_not_delivered(env, action):
-    from app.routers import voice_ws
-
-    a = env.conv()
-    with ExitStack() as stack:
-        chat = env.chat(stack)
-        auth(chat, a)
-        voice = env.voice(stack)
-        voice.send({"type": "auth"})
-        voice.expect("voice.ready")
-        writer = env.gate(voice_ws, "_send_voice_payload", lambda _ws, payload: payload.get("type") == "turn.started")
-        voice_commit(voice)
-        writer.wait()
-        for _ in range(200):
-            if [role for role, _text in env.history(a)] == ["user", "assistant"]:
-                break
-            time.sleep(0.02)
-        _erase_through_a_conflict(env, a, action)
-        writer.open()
-        first = voice.expect("turn.started")
-        frames = voice.drain(1.0)
-    leaked = [f["type"] for f in frames if f.get("turn_id") == first["turn_id"] or f["type"] == "<binary>"]
-    assert leaked == []
-
-
 def _settled_in_the_background() -> None:
     for _ in range(400):
         if not conversation_erasure.settles_pending():
@@ -1461,43 +1296,64 @@ def _history_step_fails(env) -> None:
               times=len(conversation_erasure._HISTORY_RETRY_DELAYS) + 1)
 
 
-def test_c15_an_older_cleanup_resumed_by_a_truncate_keeps_the_voice_turn_it_retains(env):
-    """[626] P1-1: a truncate of M fails while it resumes the cleanup of an earlier forget; V is kept."""
-    from app.routers import voice_ws
+def test_c15_an_older_cleanup_resumed_by_a_truncate_keeps_the_turn_it_retains(env):
+    """[626] P1-1: V's frames wait in the writer while a truncate of M fails resuming an earlier forget's cleanup."""
+    from starlette.websockets import WebSocket
 
     a = env.conv()
+    real_send, real_insert = WebSocket.send_json, asyncio.Queue.put_nowait
+    held = {"armed": False}
+    writer = env.event()
+    held_frame = threading.Event()
+    queued_completions: list[str] = []
+
+    async def send_json(self, data, mode="text"):
+        if held["armed"] and data.get("type") == "turn.started" and not held_frame.is_set():
+            held_frame.set()
+            while not writer.is_set():
+                await asyncio.sleep(0.005)
+        return await real_send(self, data, mode)
+
+    def put_nowait(self, item):
+        real_insert(self, item)
+        frame = item[1] if isinstance(item, tuple) and len(item) > 1 else None
+        if isinstance(frame, dict) and frame.get("type") == "turn.completed":
+            queued_completions.append(frame.get("turn_id"))
+
+    def completion_queued(count: int) -> None:
+        deadline = time.monotonic() + WAIT
+        while len(queued_completions) < count:
+            assert time.monotonic() < deadline, "the turn never queued its completion"
+            time.sleep(0.02)
+
+    env.monkeypatch.setattr(WebSocket, "send_json", send_json)
+    env.monkeypatch.setattr(asyncio.Queue, "put_nowait", put_nowait)
     with ExitStack() as stack:
         chat = env.chat(stack)
-        auth(chat, a)
+        auth(chat, a, tts=False)
         _answered(chat, a, "忘れる質問")
         _forget_leaving_its_cleanup(env, a)
-        voice = env.voice(stack)
-        voice.send({"type": "auth"})
-        voice.expect("voice.ready")
-        writer = env.gate(voice_ws, "_send_voice_payload", lambda _ws, payload: payload.get("type") == "turn.started")
-        voice_commit(voice)
-        writer.wait()
-        for _ in range(200):
-            if [role for role, _text in env.history(a)] == ["user", "assistant"]:
-                break
-            time.sleep(0.02)
-        _answered(chat, a, "切られる質問")
-        kept = env.history(a)
+        held["armed"] = True
+        kept = send(chat, "残る質問")
+        assert held_frame.wait(WAIT)
+        completion_queued(2)
+        chat.send({"type": "turn.cancel"})
+        chat.send({"type": "chat.send", "content": "切られる質問", "conversation_id": a})
+        completion_queued(3)
+        chat.send({"type": "turn.cancel"})
         rows = env.client.get(f"/api/conversations/{a}/messages", params=env.params()).json()
-        assert [row["role"] for row in rows] == ["user", "assistant", "user", "assistant"]
+        assert [(row["role"], row["content"]) for row in rows][::2] == [("user", "残る質問"), ("user", "切られる質問")]
         _history_step_fails(env)
         truncated = truncate(env, a, rows[2:])
         assert truncated.status_code == 409, truncated.text
         assert truncated.json()["detail"]["code"] == "conversation_erasure_pending"
         _settled_in_the_background()
-        assert env.history(a) == kept
+        assert [row["id"] for row in env.client.get(f"/api/conversations/{a}/messages",
+                                                    params=env.params()).json()] == [row["id"] for row in rows]
         assert _erasure_requests() == [("forget", "completed")]
-        mark = voice.mark()
-        writer.open()
-        first = voice.expect("turn.started")
-        voice.expect("turn.completed", turn_id=first["turn_id"])
-        kinds = [frame["type"] for frame in voice.since(mark) if frame.get("turn_id") == first["turn_id"]]
-    assert {"segment.ready", "segment.audio", "turn.completed"} <= set(kinds)
+        writer.set()
+        chat.expect("turn.completed", turn_id=kept["task_id"])
+    assert "segment.ready" in turn_frames(chat.frames, kept["task_id"])
 
 
 def test_c15_two_committed_erasures_move_the_delivery_mark_twice(env):
@@ -1525,35 +1381,40 @@ def test_c15_two_committed_erasures_move_the_delivery_mark_twice(env):
 
 def test_c15_a_forget_whose_history_commit_lands_before_its_error_still_drops_older_frames(env):
     """[626] P1-1: the retry finds its own request already committed and must still invalidate once."""
-    from app.routers import voice_ws
+    from starlette.websockets import WebSocket
 
     a = env.conv()
+    real = WebSocket.send_json
+    writer = env.event()
+    held_frame = threading.Event()
+
+    async def send_json(self, data, mode="text"):
+        if data.get("type") == "turn.started" and not held_frame.is_set():
+            held_frame.set()
+            while not writer.is_set():
+                await asyncio.sleep(0.005)
+        return await real(self, data, mode)
+
+    env.monkeypatch.setattr(WebSocket, "send_json", send_json)
     with ExitStack() as stack:
         chat = env.chat(stack)
-        auth(chat, a)
-        voice = env.voice(stack)
-        voice.send({"type": "auth"})
-        voice.expect("voice.ready")
-        writer = env.gate(voice_ws, "_send_voice_payload", lambda _ws, payload: payload.get("type") == "turn.started")
-        voice_commit(voice)
-        writer.wait()
+        auth(chat, a, tts=False)
+        accepted = send(chat, "忘れる質問")
+        assert held_frame.wait(WAIT)
         for _ in range(200):
             if [role for role, _text in env.history(a)] == ["user", "assistant"]:
                 break
             time.sleep(0.02)
         env.fault(conversation_erasure, "_erase_history", sqlite3.OperationalError("database is locked"), after=True)
-        for _ in range(200):
-            forgot = env.client.post(f"/api/conversations/{a}/forget", params=env.params(),
-                                     json={"forget_long_term": False})
-            if forgot.status_code != 409 or forgot.json()["detail"]["code"] != "conversation_busy":
-                break
-            time.sleep(0.05)
+        forgot = env.client.post(f"/api/conversations/{a}/forget", params=env.params(),
+                                 json={"forget_long_term": False})
         assert forgot.status_code == 200, forgot.text
         assert env.history(a) == []
-        writer.open()
-        first = voice.expect("turn.started")
-        frames = voice.drain(1.0)
-    assert [f["type"] for f in frames if f.get("turn_id") == first["turn_id"] or f["type"] == "<binary>"] == []
+        writer.set()
+        frames = chat.drain(1.0)
+    leaked = [f["type"] for f in frames if f.get("turn_id") == accepted["task_id"]
+              and f["type"] in ("segment.ready", "segment.audio", "turn.completed")]
+    assert leaked == []
 
 
 def test_c15_chat_frames_from_before_a_truncate_finished_in_the_background_are_not_delivered(env):
@@ -1633,8 +1494,7 @@ def test_c10_a_delete_that_never_ran_leaves_its_conversation_in_front(env):
     assert users(env, a) == ["残る質問", "削除されなかった会話"]
 
 
-def test_d4_recognition_lands_only_where_it_started(env):
-    """D4: forget during recognition, a replaced lease, and back-to-back commits."""
+def test_d4_recognition_lands_only_on_the_socket_holding_the_lease(env):
     from app.routers import voice_ws
 
     a = env.conv()
@@ -1647,34 +1507,22 @@ def test_d4_recognition_lands_only_where_it_started(env):
         gate = env.gate(type(voice_ws.speech_service), "transcribe_pcm")
         voice_commit(voice)
         gate.wait()
-        forgot = env.client.post(f"/api/conversations/{a}/forget", params=env.params(),
-                                 json={"forget_long_term": False})
-        assert forgot.status_code == 200
-        gate.open()
-        voice.expect("voice.discarded", reason="context_changed")
-        assert env.history(a) == []
-
-        gate = env.gate(type(voice_ws.speech_service), "transcribe_pcm")
-        voice_commit(voice)
-        gate.wait()
         replacement = env.voice(stack)
         replacement.send({"type": "auth"})
         replacement.expect("voice.ready")
         gate.open()
-        voice.drain(0.5)
-        assert env.history(a) == []
+        assert "stt.final" not in [frame["type"] for frame in voice.drain(0.5)]
 
         first = env.gate(type(voice_ws.speech_service), "transcribe_pcm")
         voice_commit(replacement)
         first.wait()
         voice_commit(replacement)
         replacement.drain(0.3)
-        calls = len([1 for f in replacement.frames if f["type"] == "stt.final"])
-        assert calls == 0
+        assert "stt.final" not in [frame["type"] for frame in replacement.frames]
         first.open()
-        replacement.expect("turn.completed")
-    users = [text for role, text in env.history(a) if role == "user"]
-    assert users and len(users) <= 2
+        finals = [replacement.expect("stt.final"), replacement.expect("stt.final")]
+        assert len({final["preview_id"] for final in finals}) == 2
+    assert env.history(a) == []
 
 
 def selected_id(env, worldline: str = SG) -> str | None:
@@ -2336,16 +2184,11 @@ def pause_after_create(env):
 
 @pytest.mark.parametrize("position", ["before_read", "after_create", "after_select"])
 def test_c5_http_switch_during_a_draft_first_send_keeps_the_created_conversation(env, position):
-    """C5: HTTP moves to β before the frame is read, after the row is created, or after it is selected.
-    An open SG voice connection then speaks: it stays on SG and never writes β or the chat's draft."""
     keep = selected_id(env)
     env.client.get("/api/conversations", params=env.params(BETA))
     with ExitStack() as stack:
         chat = env.chat(stack)
         auth(chat)
-        voice = env.voice(stack)
-        voice.send({"type": "auth"})
-        voice.expect("voice.ready")
         mark = chat.mark()
         if position == "before_read":
             assert http_switch(env, BETA).status_code == 200
@@ -2375,75 +2218,12 @@ def test_c5_http_switch_during_a_draft_first_send_keeps_the_created_conversation
             gate.open()
             assert chat.expect("error").get("code") == "send_conversation_mismatch"
         late = chat.since(mark) + chat.drain(0.3)
-        voice_commit(voice)
-        spoken = voice.expect("turn.completed")["conversation_id"]
     assert not [f for f in late if f.get("worldline") == BETA and f.get("conversation_id") in created]
-    assert spoken not in created and users(env, spoken) == ["音声の質問"]
     rows = [row["id"] for row in env.listing()]
     assert all(x in rows for x in created)
     assert all(users(env, x) == [] for x in created)
     assert all(users(env, row["id"], BETA) == [] for row in env.listing(BETA))
     assert keep is not None and selected_id(env) in [keep, *created]
-
-
-def test_c5_voice_waiting_on_an_opened_conversation_writes_it_after_the_chat_send_is_refused(env):
-    """C5: a draft-first send has created and opened X; voice speaks before the send is queued."""
-    env.client.get("/api/conversations", params=env.params(BETA))
-    created: list[str] = []
-    real_create = conversation_service.create
-
-    async def create(*args, **kwargs):
-        record = await real_create(*args, **kwargs)
-        created.append(record["id"])
-        return record
-
-    env.monkeypatch.setattr(conversation_service, "create", create)
-    with ExitStack() as stack:
-        chat = env.chat(stack)
-        auth(chat)
-        gate = env.gate(conversation_service, "require_owned", lambda cid, *_a, **_k: cid in created, skip=1)
-        chat.send({"type": "chat.send", "content": "草稿の一通目"})
-        gate.wait()
-        x = created[0]
-        assert selected_id(env) == x
-        voice = env.voice(stack)
-        voice.send({"type": "auth"})
-        voice.expect("voice.ready")
-        voice_commit(voice)
-        voice.expect("stt.status")
-        assert "stt.final" not in [f["type"] for f in voice.drain(0.3)]
-        assert http_switch(env, BETA).status_code == 200
-        gate.open()
-        assert chat.expect("error").get("code") == "send_conversation_mismatch"
-        voice.expect("turn.completed", conversation_id=x)
-    assert users(env, x) == ["音声の質問"]
-    assert all(users(env, row["id"], BETA) == [] for row in env.listing(BETA))
-
-
-def test_c5_voice_is_busy_on_an_opened_conversation_whose_chat_turn_finishes_after_a_switch(env):
-    """C5: the draft-first send's turn holds X; voice is refused; HTTP moves to β; the turn still lands on X."""
-    env.client.get("/api/conversations", params=env.params(BETA))
-    held = env.provider.hold("草稿の一通目")
-    with ExitStack() as stack:
-        chat = env.chat(stack)
-        auth(chat)
-        accepted = send(chat, "草稿の一通目")
-        assert accepted["type"] == "turn.accepted"
-        x = accepted["conversation_id"]
-        assert held.started.wait(WAIT)
-        voice = env.voice(stack)
-        voice.send({"type": "auth"})
-        voice.expect("voice.ready")
-        voice_commit(voice)
-        assert voice.expect("error").get("code") == "conversation_busy"
-        assert http_switch(env, BETA).status_code == 200
-        held.finish.set()
-        deadline = time.monotonic() + WAIT
-        while [role for role, _ in env.history(x)] != ["user", "assistant"]:
-            assert time.monotonic() < deadline, "the chat turn never stored its reply"
-            time.sleep(0.05)
-    assert users(env, x) == ["草稿の一通目"]
-    assert all(users(env, row["id"], BETA) == [] for row in env.listing(BETA))
 
 
 def test_c6_draft_send_after_an_http_switch_never_writes_into_beta(env):
@@ -3088,44 +2868,3 @@ def test_e4_switch_wait_while_generation_writes_the_control_database(env, writer
           f"p50={waits[len(waits) // 2]:.3f}s p95={waits[int(len(waits) * 0.95)]:.3f}s max={waits[-1]:.3f}s")
     assert not failed
     assert waits[-1] < foreground.COMMIT_BUDGET_SECONDS
-
-
-
-def test_d2_next_utterance_runs_while_the_previous_turns_memory_job_is_still_queued(env):
-    from app.services.memory_v11 import jobs
-
-    with ExitStack() as stack:
-        voice = env.voice(stack)
-        voice.send({"type": "auth"})
-        voice.expect("voice.ready")
-        memory_job = env.gate(jobs, "enqueue_memory_job")
-        voice_commit(voice)
-        voice.expect("status", state="done")
-        memory_job.wait()
-        voice_commit(voice)
-        voice.expect("stt.final")
-        reply = voice.next()
-        while reply["type"] not in ("llm.text", "error"):
-            reply = voice.next()
-        assert reply["type"] == "llm.text", reply
-        voice.expect("status", state="done")
-
-
-def test_d2_chat_sends_right_after_a_voice_turn_whose_memory_job_is_still_queued(env):
-    """D2: chat is not told the conversation is busy once the voice turn on it has finished."""
-    from app.services.memory_v11 import jobs
-
-    a = env.conv()
-    with ExitStack() as stack:
-        chat = env.chat(stack)
-        auth(chat, a)
-        voice = env.voice(stack)
-        voice.send({"type": "auth"})
-        voice.expect("voice.ready")
-        memory_job = env.gate(jobs, "enqueue_memory_job")
-        voice_commit(voice)
-        voice.expect("turn.completed")
-        memory_job.wait()
-        accepted = send(chat, "音声の後のチャット")
-        assert accepted["type"] == "turn.accepted", accepted
-        chat.expect("turn.completed", conversation_id=a)

@@ -12,6 +12,8 @@ from app.services.conversation_admission import conversation_admission
 from app.services.conversation_slots import SlotEntry, keep_turn_emotion, load_turn_state, registry
 from app.services.conversations import ConversationNotFound, conversation_service
 from app.services.session_manager import cancel_inflight
+from app.services.soul_engine import soul_engine
+from app.services.voice_previews import voice_previews
 
 if TYPE_CHECKING:
     from app.services.turn_pipeline.session_state import ChatSession, SessionState
@@ -40,6 +42,12 @@ SEND_BUSY = {
     "recoverable": True,
     "message": "这个会话正在语音回复，请稍后再发。",
 }
+SEND_INVALID_ATTACHMENTS = {
+    "type": "error",
+    "code": "send_invalid",
+    "recoverable": True,
+    "message": "附件无效或已发送，请重新添加后再试。",
+}
 TERMINAL_TYPES = frozenset({"turn.completed", "turn.history_saved", "turn.cancelled"})
 
 
@@ -61,6 +69,7 @@ class ChatTurn:
     queued: bool
     revision: int = 0
     reasoning_effort: str | None = None
+    attachment_ids: tuple[str, ...] = ()
     state: SessionState | None = None
     provider: ProviderSnapshot | None = None
     task: asyncio.Task | None = None
@@ -76,6 +85,7 @@ class ChatTurn:
     reason: str = "stopped"
     ending: asyncio.Future | None = None
     held_end: dict | None = None
+    confirmed_speech_emotion: tuple[str, float] | None = None
 
     @property
     def box(self) -> Box:
@@ -127,6 +137,10 @@ class ChatTurn:
         self.outbox.put_nowait((None, frame))
 
     def end(self) -> None:
+        if self.attachment_ids:
+            from app.services import attachments
+
+            attachments.release(self.id)
         self.notify({
             "type": "turn.cancelled",
             "conversation_id": self.conversation_id,
@@ -232,6 +246,8 @@ class ChatTurnQueue:
         conversation_id: str,
         reasoning_effort: str | None,
         still_valid=None,
+        voice_preview_id: str | None = None,
+        attachment_ids: tuple[str, ...] = (),
     ) -> ChatTurn | None:
         view = self.view
         protocol = view.protocol_version
@@ -249,13 +265,30 @@ class ChatTurnQueue:
             rejection = SEND_ERASURE_PENDING
         if rejection is None and registry.busy(worldline, view.session_id, conversation_id, kind="voice"):
             rejection = SEND_BUSY
+        turn_id = str(uuid4())
+        if rejection is None and attachment_ids:
+            from app.services import attachments
+
+            if any(
+                attachments.is_reserved(worldline, view.session_id, conversation_id, aid)
+                for aid in attachment_ids
+            ):
+                rejection = SEND_INVALID_ATTACHMENTS
+            else:
+                found = await attachments.list_by_ids(
+                    worldline, view.session_id, conversation_id, list(attachment_ids), unbound_only=True,
+                )
+                if len(found) != len(attachment_ids):
+                    rejection = SEND_INVALID_ATTACHMENTS
+                elif not attachments.reserve(worldline, view.session_id, conversation_id, attachment_ids, turn_id):
+                    rejection = SEND_INVALID_ATTACHMENTS
         if rejection is not None:
             outbox.put_nowait((None, rejection))
             return None
         box = Box(worldline, normalize_identity_mode(record["identity_mode"]))
         lane = self.lanes.setdefault(box, [])
         turn = ChatTurn(
-            str(uuid4()),
+            turn_id,
             owner,
             worldline,
             box.identity_mode,
@@ -266,8 +299,12 @@ class ChatTurnQueue:
             queued=any(other.task is None or not other.task.done() for other in lane),
             revision=max(view.generation, 1),
             reasoning_effort=reasoning_effort,
+            attachment_ids=attachment_ids,
             queue=self,
         )
+        preview = voice_previews.take(view.session_id, voice_preview_id) if voice_preview_id else None
+        if preview is not None and preview.worldline == worldline:
+            turn.confirmed_speech_emotion = (preview.emotion, preview.confidence)
         turn.entry = registry.register(worldline, view.session_id, conversation_id, "chat", owner)
         turn.entry.on_seal = lambda: self.drop(turn)
         lane.append(turn)
@@ -279,6 +316,10 @@ class ChatTurnQueue:
         return turn
 
     def remove(self, turn: ChatTurn) -> None:
+        if turn.attachment_ids:
+            from app.services import attachments
+
+            attachments.release(turn.id)
         lane = self.lanes.get(turn.box, [])
         if turn in lane:
             lane.remove(turn)
@@ -365,15 +406,31 @@ class ChatTurnQueue:
         turn.erasure_mark = registry.erasures(turn.worldline, state.session_id, turn.conversation_id)
         return state
 
-    def start(self, turn: ChatTurn, state: SessionState) -> None:
+    async def apply_speech(self, turn: ChatTurn) -> None:
+        speech, turn.confirmed_speech_emotion = turn.confirmed_speech_emotion, None
+        if speech is None:
+            return
+        try:
+            await soul_engine.apply_speech_emotion(
+                self.view.session_id, turn.worldline, *speech, identity_mode=turn.identity_mode,
+            )
+        except Exception as exc:
+            logger.warning("[Turn] could not apply speech emotion (%s)", type(exc).__name__)
+
+    async def process(self, turn: ChatTurn, state: SessionState, epoch: int) -> None:
         from app.services.turn_pipeline.processor import process_queued_turn
 
+        await self.apply_speech(turn)
+        if turn.attachment_ids:
+            await process_queued_turn(state, turn.content, turn, epoch, attachment_ids=turn.attachment_ids)
+        else:
+            await process_queued_turn(state, turn.content, turn, epoch)
+
+    def start(self, turn: ChatTurn, state: SessionState) -> None:
         self.decide_visibility(turn, state)
         turn.state = state
         state.voice_stopped_turn_id = turn.id if turn.voice_stopped else None
-        turn.task = state.active_task = asyncio.create_task(
-            process_queued_turn(state, turn.content, turn, state.current_epoch)
-        )
+        turn.task = state.active_task = asyncio.create_task(self.process(turn, state, state.current_epoch))
         turn.entry.attach(turn.task)
         self.publish(turn)
 

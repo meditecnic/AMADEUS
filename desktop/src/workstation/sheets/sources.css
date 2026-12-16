@@ -27,6 +27,7 @@
 .ws2 .ws2-sources-list .n { grid-row: 1 / 4; padding-top: 2px; font-family: var(--ws-mono); font-size: 10px; letter-spacing: .1em; color: var(--ws-ink-3); }
 .ws2 .ws2-sources-list a { font-size: 13px; line-height: 1.45; color: var(--ws-ink); text-decoration: none; background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat; transition: background-size var(--dur-quick) var(--ease-main); }
 .ws2 .ws2-sources-list a:is(:hover, :focus-visible) { background-size: 100% 1px; outline: none; }
+.ws2 .ws2-sources-list .ws2-out-plain { font-size: 13px; line-height: 1.45; color: var(--ws-ink); }
 .ws2 .ws2-sources-list small { font-family: var(--ws-mono); font-size: 10px; letter-spacing: .04em; color: var(--ws-ink-3); }
 .ws2 .ws2-sources-list q { margin-top: 3px; font-size: 12px; line-height: 1.55; color: var(--ws-ink-2); quotes: '「' '」'; }
 .ws2[data-wl='beta'] .ws2-sources-list { border-left-color: rgba(233, 150, 80, .4); }
@@ -36,3 +37,6 @@
   .ws2 .ws2-sources-list li { animation: none; }
   .ws2 .ws2-sources-key .caret, .ws2 .ws2-sources-list a { transition: none; }
 }
+
+.ws2 .ws2-lookup-miss { margin: 8px 0 2px; padding-left: 8px; border-left: 1px solid var(--ws-line-2); }
+.ws2 .ws2-lookup-miss p { margin: 0; font-size: 11.5px; line-height: 1.55; letter-spacing: .04em; color: var(--ws-ink-3); }

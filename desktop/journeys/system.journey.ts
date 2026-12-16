@@ -72,6 +72,14 @@ test.describe('system pages', () => {
     await page.getByRole('button', { name: '立即备份' }).click();
     await expect(backups).toHaveCount(6);
     await expect(backups.first()).toContainText('手动');
+    await page.getByRole('button', { name: '清掉自动备份' }).click();
+    const slip = page.getByRole('alertdialog', { name: '清掉自动备份？' });
+    await expect(slip).toContainText('手动备份不受影响。');
+    await slip.getByRole('button', { name: '清掉' }).click();
+    await expect(page.getByText('已清掉 4 份自动备份。')).toBeVisible();
+    await expect(backups).toHaveCount(2);
+    for (const row of await backups.all()) await expect(row).toContainText('手动');
+    await expect(page.getByRole('button', { name: '清掉自动备份' })).toBeDisabled();
     const kind = page.getByRole('radiogroup', { name: '导出内容' });
     await kind.getByRole('radio', { name: '记忆' }).check();
     await expect(kind.getByRole('radio', { name: '记忆' })).toBeChecked();
@@ -102,6 +110,34 @@ test.describe('system pages', () => {
     await expect(connected.getByRole('listitem')).toHaveCount(1);
     await expect(connected).toContainText('当前');
     await expect(page.getByRole('region', { name: '添加' }).getByRole('button', { name: /^智谱 GLM/ })).toBeVisible();
-    await expect(page.getByRole('radiogroup', { name: '搜索服务' }).getByRole('radio', { name: 'Tavily' })).toBeChecked();
+    // Search is the pool of services in the order they are tried, none with a key yet; the model's own search is not open.
+    const pool = page.getByRole('list', { name: '搜索服务（按顺序使用）' });
+    await expect(pool.getByRole('listitem')).toHaveCount(4);
+    await expect(pool.getByRole('button', { name: '填写密钥' })).toHaveCount(4);
+    await expect(page.getByRole('button', { name: '免费额度用完后用 DeepSeek 搜索（按次计费）' })).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByRole('button', { name: '免费额度用完后用模型自带搜索（按次计费）' })).toHaveCount(0);
+  });
+  test('an explicit lookup: without a search key the reply says so; with one it footnotes its sources, links only http(s)', async ({ page, app }) => {
+    await app.enter('streaming');
+    await app.send('帮我搜一下今天的新闻');
+    const reply = page.getByRole('article').filter({ hasText: 'KURISU' }).last();
+    await expect(reply.getByRole('note')).toHaveText('这次没能联网：免费的搜索服务用不了。可以在「02 连接 · 联网搜索」里打开 DeepSeek 搜索（按次计费）。');
+
+    await app.openSystemPage(/^连接/);
+    const pool = page.getByRole('list', { name: '搜索服务（按顺序使用）' });
+    await pool.getByRole('listitem').filter({ hasText: 'Exa' }).getByRole('button', { name: '填写密钥' }).click();
+    await page.getByLabel('Exa 密钥').fill('exa-journey-key');
+    await page.getByRole('button', { name: '保存' }).click();
+    await expect(pool.locator('[aria-current="true"]')).toContainText('Exa');
+    await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: /^返回对话/ }).click();
+
+    await app.send('再搜一下今天的新闻');
+    const note = page.getByRole('button', { name: /^查了 2 个来源.*经 Exa/ });
+    await expect(note).toBeVisible();
+    await note.click();
+    const sources = page.getByRole('list', { name: /^查到的来源：/ }).last();
+    await expect(sources.getByRole('link')).toHaveCount(1);
+    await expect(sources.getByRole('link')).toHaveText('示例来源：公开资料一则');
+    await expect(sources.getByText('只给文字的来源')).toBeVisible();
   });
 });

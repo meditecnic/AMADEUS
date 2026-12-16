@@ -1,20 +1,35 @@
 import { mockMemoryForTurn } from './chatMemory';
 import { createAssetPackStore, handleAssetPack, type AssetPackRequestMeta } from './assetPackMock';
-import { handleAttachments, type MockAttachment } from './attachments';
+import {
+  bindMockAttachments,
+  eraseMockAttachments,
+  handleAttachments,
+  type MockAttachment,
+  type StoredMockAttachment,
+} from './attachments';
 import { createDataStore, dataUnavailable, handleData, type Reply } from './data';
 import {
-  capabilityManifest, firstOpen, fixedTime, isOpen, model, promote, searchSettings, voiceInputSettings,
+  capabilityManifest, firstOpen, fixedTime, isOpen, mockLookup, model, promote, searchSettings, withUsage,
   type OpenSearchId, type SearchPoolId,
 } from './fixtures';
 import { createMemoryStore, handleMemory } from './memory';
 import { createProviderStore, handleProviders, modelsFor } from './providers';
 import { scenarios, selectScenario, type Scenario } from './scenarios';
 import { createStage2Store, type Script } from './stage2';
+import { createVoiceInput } from './voice';
 import { draftingGemini, draftingSeed } from './drafting-fixture';
 
 export type Frame = Record<string, unknown>;
 const RECORDED_DELAY_MS = 1500;
-type HistoryMessage = { id?: number; turn_id?: string; role: string; content: string; translation?: string };
+type HistoryMessage = {
+  id?: number;
+  turn_id?: string;
+  role: string;
+  content: string;
+  translation?: string;
+  attachments?: MockAttachment[];
+  sheets?: unknown[];
+};
 type Conversation = {
   id: string; title: string; title_source: string; is_default: boolean; is_pinned: boolean;
   provider_id: string; model_id: string; identity_mode: string; last_active_at: string; created_at: string;
@@ -25,6 +40,7 @@ type MockTurn = {
   worldline: 'steins_gate' | 'beta';
   conversation: Conversation;
   content: string;
+  attachmentIds?: string[];
   queued: boolean;
   generation?: number;
   hidden?: boolean;
@@ -78,7 +94,6 @@ function replayWavFor(durationSec?: number): string {
 }
 
 export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) {
-  const voiceInput = voiceInputSettings();
   const clients = new Map<string, {
     memory: ReturnType<typeof createMemoryStore>;
     conversations: Map<string, Conversation[]>;
@@ -91,10 +106,24 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     sealedConversations: Map<string, 'delete' | 'forget'>;
     erasers: Set<(conversationId: string) => void>;
     replayCache: Map<string, 'original' | 'synthesized'>;
-    attachments: Map<string, MockAttachment[]>;
+    attachments: Map<string, StoredMockAttachment[]>;
     nextMessageId: number;
     stage2: ReturnType<typeof createStage2Store>;
+    voice: ReturnType<typeof createVoiceInput>;
+    optIns: Map<string, boolean>;
   }>();
+  const optInKey = (...parts: string[]) => JSON.stringify(parts);
+  const manifestFor = (current: { search: typeof searchSettings; providers: ReturnType<typeof createProviderStore>; optIns: Map<string, boolean>;
+    voice: ReturnType<typeof createVoiceInput> }, providerId: string, modelId: string) => {
+    const row = current.providers.rows.find((item) => item.id === providerId);
+    const address = String(row?.base_url ?? '');
+    const manifest = capabilityManifest(providerId, modelId, current.search, {
+      compatible: row?.source === 'user_config' || providerId === 'custom' || providerId.startsWith('custom:'),
+      chosen: (capability) => current.optIns.get(optInKey(providerId, address, modelId, capability)) === true,
+    });
+    manifest.capabilities.voice_input = current.voice.capability();
+    return manifest;
+  };
   let counter = 0;
 
   const searchReady = () => {
@@ -124,6 +153,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         attachments: new Map(),
         nextMessageId: 100,
         stage2: createStage2Store(scenarios[name].stage2 ? draftingSeed : {}),
+        voice: createVoiceInput(),
+        optIns: new Map(),
       };
       clients.set(key, current);
     }
@@ -240,12 +271,13 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           search.active_provider = search.provider = firstOpen(order);
         }
         if (active) promote(search, active);
+        if (body.model_native_paid_fallback === true) return fail(501, 'not_open');
         if (typeof body.enabled === 'boolean') search.enabled = body.enabled;
-        for (const toggle of ['keyless_fallback', 'deepseek_search_fallback', 'model_native_paid_fallback'] as const) {
+        for (const toggle of ['keyless_fallback', 'deepseek_search_fallback'] as const) {
           if (typeof body[toggle] === 'boolean') search[toggle].enabled = body[toggle] as boolean;
         }
       }
-      return method === 'GET' || method === 'PATCH' ? ok(structuredClone(search)) : fail(405, 'method_not_allowed');
+      return method === 'GET' || method === 'PATCH' ? ok(withUsage(search)) : fail(405, 'method_not_allowed');
     }
     // Credentials are never retained, echoed, or sent to a real service.
     if (path === '/api/search/credential' && (method === 'PUT' || method === 'DELETE')) {
@@ -261,24 +293,37 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         if (isOpen(provider) && !search.providers[search.active_provider].configured) promote(search, provider);
       }
       search.configured = Object.values(search.providers).some((row) => row.id !== 'gemini_native' && row.configured);
-      return ok({ ...structuredClone(search), provider, configured: search.providers[provider].configured });
+      return ok({ ...withUsage(search), provider, configured: search.providers[provider].configured });
     }
     if (path === '/api/capabilities' && method === 'GET') {
       const providerId = url.searchParams.get('provider_id') ?? '';
       const modelId = url.searchParams.get('model') ?? '';
       if (!providerId || !modelId) return fail(422, 'provider_and_model_required');
-      return ok(capabilityManifest(providerId, modelId, state(name, client).search));
+      return ok(manifestFor(state(name, client), providerId, modelId));
     }
     if (path === '/api/capabilities/opt-in' && method === 'PATCH') {
-      return ok(capabilityManifest(String(body.provider_id ?? ''), String(body.model ?? ''), state(name, client).search));
+      const current = state(name, client);
+      const providerId = String(body.provider_id ?? '');
+      const modelId = String(body.model ?? '');
+      const capability = String(body.capability ?? '');
+      const row = current.providers.rows.find((item) => item.id === providerId && item.enabled !== false);
+      if (!row) return fail(404, 'provider_not_found');
+      const entry = (manifestFor(current, providerId, modelId).capabilities as Record<string, { opt_in: { required: boolean } }>)[capability];
+      if (!entry?.opt_in.required) return fail(409, 'opt_in_not_required');
+      current.optIns.set(optInKey(providerId, String(row.base_url ?? ''), modelId, capability), body.enabled === true);
+      return ok(manifestFor(current, providerId, modelId));
     }
+    const voice = state(name, client).voice;
     if (path === '/api/voice/input') {
-      if (method === 'PATCH' && typeof body.deepseek_asr_fallback === 'boolean') voiceInput.deepseek_asr_fallback.enabled = body.deepseek_asr_fallback;
-      return method === 'GET' || method === 'PATCH' ? ok(structuredClone(voiceInput)) : fail(405, 'method_not_allowed');
+      if (method === 'GET') return ok(voice.read());
+      if (method !== 'PATCH') return fail(405, 'method_not_allowed');
+      const enabled = body.deepseek_asr_fallback;
+      if (enabled === undefined || enabled === null) return ok(voice.read());
+      return typeof enabled === 'boolean' ? ok(voice.setFallback(enabled)) : fail(422, 'invalid_voice_input_settings');
     }
     if (path === '/api/voice/input/model/download' && method === 'POST') {
-      voiceInput.local_model.state = 'downloading';
-      return ok(structuredClone(voiceInput), 202);
+      const started = voice.download();
+      return started.status === 409 ? fail(409, 'voice_model_ready') : ok(started.body, 202);
     }
     if (path === '/api/worldlines/summary') {
       if (method !== 'GET') return fail(405, 'method_not_allowed');
@@ -371,7 +416,14 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       const cutIndex = conversation.messages.findIndex((msg) => msg.id === fromId);
       if (cutIndex < 0 || conversation.messages[cutIndex].role !== 'user') return fail(422, 'invalid_truncate_point');
       const removed = conversation.messages.splice(cutIndex);
-      removed.forEach((msg) => { if (msg.id) clientState.replayCache.delete(`${conversation.id}:${msg.id}`); });
+      const removedIds = new Set<number>();
+      removed.forEach((msg) => {
+        if (msg.id) {
+          clientState.replayCache.delete(`${conversation.id}:${msg.id}`);
+          removedIds.add(msg.id);
+        }
+      });
+      eraseMockAttachments(clientState, conversation.id, removedIds);
       return ok({ messages_deleted: removed.length, summaries_deleted: 0, core_facts_deleted: 0, episodic_deleted: 0 });
     }
     const eraseConversationDiaries = (conversationId: string) => {
@@ -390,6 +442,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     if (match[2] === 'forget' && method === 'POST') {
       const messagesDeleted = conversation.messages.length;
       conversation.messages = [];
+      eraseMockAttachments(clientState, conversation.id);
       if (body.forget_long_term === true) eraseConversationDiaries(conversation.id);
       return ok({ messages_deleted: messagesDeleted, summaries_deleted: 0 });
     }
@@ -402,6 +455,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     }
     if (!match[2] && method === 'DELETE') {
       rows.splice(rows.indexOf(conversation), 1);
+      eraseMockAttachments(clientState, conversation.id);
       eraseConversationDiaries(conversation.id);
       return { status: 204, body: null };
     }
@@ -544,8 +598,17 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       publish(turn);
       const clientState = state(name, client);
       const userId = ++clientState.nextMessageId;
+      const boundAttachments = turn.attachmentIds?.length
+        ? bindMockAttachments(clientState, turn.conversation.id, turn.attachmentIds, userId)
+        : [];
       const assistant: HistoryMessage = { turn_id: turn.id, role: 'assistant', content: '', translation: '' };
-      turn.conversation.messages.push({ id: userId, turn_id: turn.id, role: 'user', content: turn.content });
+      turn.conversation.messages.push({
+        id: userId,
+        turn_id: turn.id,
+        role: 'user',
+        content: turn.content,
+        ...(boundAttachments.length ? { attachments: boundAttachments } : {}),
+      });
       if (!turn.hidden) emit({ type: 'turn.started', ...scope(turn) });
       const running = () => lanes.get(boxOf(turn))?.[0] === turn;
       let elapsed = scenario.slowReplyTrigger && turn.content.includes(scenario.slowReplyTrigger) ? scenario.slowReplyMs ?? 0 : 0;
@@ -554,7 +617,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       const sentences = turn.script?.sentences ?? scenario.dialogue.sentences;
       // What she does before her first line is said with the contract's own status frame (its `tool` is a free
       // string), one act after another, then cleared: a lookup searches, reads and weighs; a sheet is drafted.
-      const acts = turn.script?.acts ?? (turn.script?.searchMs ? [{ tool: 'web_search', ms: turn.script.searchMs }] : []);
+      const lookup = turn.script ? null : mockLookup(turn.content, clientState.search, turn.id);
+      if (lookup?.reason && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking', tool: 'web_search', reason: lookup.reason });
+      const acts = turn.script?.acts ?? (turn.script?.searchMs ? [{ tool: 'web_search', ms: turn.script.searchMs }]
+        : lookup?.sheet ? [{ tool: 'web_search', ms: 400 }] : []);
       acts.forEach((act, i) => {
         const say = () => {
           if (running() && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking', ...(act.tool ? { tool: act.tool } : {}) });
@@ -582,6 +648,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       schedule(elapsed + scenario.dialogue.completionDelayMs, () => {
         if (!running()) return;
         assistant.id = ++clientState.nextMessageId;
+        if (lookup?.sheet) assistant.sheets = [lookup.sheet];
         turn.conversation.messages.push(assistant);
         turn.conversation.last_active_at = new Date().toISOString();
         if (turn.hidden) {
@@ -589,7 +656,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         } else {
           if (memory.referenced) emit({ type: 'memory.referenced', ...scope(turn), items: memory.referenced });
           clientState.replayCache.set(`${turn.conversation.id}:${assistant.id}`, 'original');
-          emit({ type: 'turn.completed', ...scope(turn), segment_count: sentences.length });
+          emit({ type: 'turn.completed', ...scope(turn), segment_count: sentences.length, ...(lookup?.sheet ? { sheets: [lookup.sheet] } : {}) });
         }
         if (turn.script) clientState.stage2.settle(turn.conversation.id, turn.id, true);
         remove(turn);
@@ -872,10 +939,20 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           remove(turn);
           emit({ type: 'turn.cancelled', ...scope(turn), generation, reason: 'withdrawn' });
         }
-      } else if (frame.type === 'chat.send' && ((Array.isArray(frame.attachment_ids) && frame.attachment_ids.length > 0) || frame.voice_preview_id)) {
-        emit({ type: 'error', code: 'send_not_open', recoverable: true, message: '附件和语音确认发送还没开放。' });
-      } else if (frame.type === 'chat.send' && typeof frame.content === 'string' && frame.content.trim()) {
+      } else if (frame.type === 'chat.send' && typeof frame.content === 'string') {
         const trimmed = frame.content.trim();
+        const rawIds = Array.isArray(frame.attachment_ids)
+          ? frame.attachment_ids.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          : [];
+        if (frame.attachment_ids !== undefined && (!Array.isArray(frame.attachment_ids) || rawIds.length !== frame.attachment_ids.length)) {
+          emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '附件无效，请重新添加。' });
+          return;
+        }
+        const attachmentIds = [...new Set(rawIds)];
+        if (!trimmed && !attachmentIds.length) {
+          emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '发送的内容不能为空' });
+          return;
+        }
         const wanted = typeof frame.conversation_id === 'string' ? frame.conversation_id : null;
         const removed = conversationId !== null && !currentRows().some(row => row.id === conversationId);
         if (removed && wanted === conversationId) {
@@ -900,13 +977,32 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         }
         let conversation = currentRows().find(row => row.id === conversationId);
         if (!conversation) {
+          if (attachmentIds.length) {
+            emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '附件无效或未绑定到当前会话。' });
+            return;
+          }
           conversation = makeConversation(identityMode);
           conversation.provider_id = selectedProviderId;
           conversation.model_id = selectedModel;
           currentRows().unshift(conversation);
           conversationId = conversation.id;
         }
-        const turn: MockTurn = { id: `mock-turn-${++counter}`, worldline, conversation, content: trimmed, queued: false };
+        if (attachmentIds.length) {
+          const available = state(name, client).attachments.get(conversation.id) ?? [];
+          const allUnbound = attachmentIds.every((id) => available.some((row) => row.id === id && row.messageId === undefined));
+          if (!allUnbound) {
+            emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '附件无效或已发送。' });
+            return;
+          }
+        }
+        const turn: MockTurn = {
+          id: `mock-turn-${++counter}`,
+          worldline,
+          conversation,
+          content: trimmed,
+          ...(attachmentIds.length ? { attachmentIds } : {}),
+          queued: false,
+        };
         const lane = lanes.get(boxOf(turn)) ?? [];
         lanes.set(boxOf(turn), lane);
         const queued = turn.queued = lane.length > 0;
@@ -929,5 +1025,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     return state(name, client).stage2.handle(url, method, body, Boolean(scenarios[name].stage2));
   }
 
-  return { rest, stage2, connect, dispose() { clients.clear(); } };
+  function listenVoice(url: URL, send: (frame: Frame) => void, close: () => void, client = 'default', cookies = '') {
+    return state(selectScenario(url, cookies), client).voice.listen(url, send, close);
+  }
+
+  return { rest, stage2, connect, listenVoice, dispose() { clients.clear(); } };
 }

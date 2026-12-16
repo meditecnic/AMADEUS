@@ -2,10 +2,12 @@ import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type 
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Tip, useOverlayRoot } from '../Tip';
 import { keepImeEscape } from '../menus';
+import type { CapabilityHint } from '../capabilities';
 import type { ModelAbilities } from '../stage2/types';
+import { isOcrItem } from './attachmentApi';
 import { PASTE_CHIP_CHARS, formatChars, formatSize, type Tray, type TrayItem } from './tray';
 import { useTranscriber } from './voice';
-import { VoiceKey, VoiceStage, useStageGrowth, useVoiceCapture } from './VoiceCapture';
+import { VoiceKey, VoiceSetup, VoiceStage, useStageGrowth, useVoiceCapture, type VoiceScope } from './VoiceCapture';
 import './composer.css';
 
 /*
@@ -23,19 +25,30 @@ import './composer.css';
  * ＋ is not drawn at all, and the bar carries only what works today.
  */
 
+export interface ComposerOcrGate {
+  usable: boolean;
+  via: boolean;
+  reasonText: string;
+  sendsTo: string[];
+  providerName: string;
+  confirmed: boolean;
+  onConfirmChange: (confirmed: boolean) => void;
+}
+
 export interface ComposerPreview {
   tray: Tray;
   abilities: ModelAbilities;
   modelName: string;
   /** The first model on this connection that can see images, for the one-step switch. */
   visionModel: { id: string; name: string } | null;
+  visionHint?: CapabilityHint;
+  ocr?: ComposerOcrGate;
+  onOpenConnections?: () => void;
   onSwitchModel: (modelId: string) => void;
   /** Puts a paste back into the field. */
   onRestorePaste: (text: string) => void;
   /** Ignore drags and drops (a page is open over the conversation). */
   dropOff?: boolean;
-  /** A spoken line, heard to its end (prototype only: voice.ts). */
-  onVoiceText?: (text: string) => void;
 }
 
 /*
@@ -46,13 +59,16 @@ const FOLD_THINKING_PX = 330;
 /** Today's bar (no ＋) holds the model capsule and the voice slot: it folds only when really narrow. */
 const FOLD_THINKING_PLAIN_PX = 300;
 
-export function Composer({ worldline, onSubmit, field, sendKey, model, preview }: {
+export function Composer({ worldline, onSubmit, field, sendKey, model, preview, voiceScope, abilities }: {
   worldline: 'steins_gate' | 'beta';
+  voiceScope?: VoiceScope | null;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   field: ReactNode;
   sendKey: ReactNode;
   model: (compact: boolean) => ReactNode;
   preview: ComposerPreview | null;
+  /** What the model in use can do (CapabilityHints.tsx), just left of the model. */
+  abilities?: ReactNode;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
@@ -60,7 +76,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview }
   const plain = !preview;
   const dropping = useFileDrop(Boolean(preview && !preview.dropOff), preview?.tray.addFiles);
   const transcriber = useTranscriber();
-  const voice = useVoiceCapture(preview ? transcriber : null, worldline, (text) => preview?.onVoiceText?.(text));
+  const voice = useVoiceCapture(transcriber, voiceScope ?? null);
   useStageGrowth(formRef, voice.phase);
 
   useEffect(() => {
@@ -92,6 +108,9 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview }
 
   const tray = preview?.tray;
   const blind = Boolean(preview && !preview.abilities.vision && tray?.items.some((item) => item.kind === 'image'));
+  const hasOcr = Boolean(tray?.items.some((item) => isOcrItem(item)));
+  const ocrBlocked = Boolean(preview?.ocr && !preview.ocr.usable && hasOcr);
+  const ocrCrossVendor = Boolean(preview?.ocr && preview.ocr.usable && preview.ocr.via && hasOcr);
 
   return (
     <form
@@ -102,28 +121,67 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview }
       onPaste={onPaste}
     >
       <span className="ws2-console" aria-hidden="true"><i className="c tl" /><i className="c tr" /><i className="c bl" /><i className="c br" /></span>
-      {tray && tray.items.length > 0 && (
+      {tray && (tray.items.length > 0 || tray.errorNote) && (
         <div className="ws2-tray">
-          <ul className="ws2-tray-list" aria-label="附件">
-            {tray.items.map((item) => (
-              <TrayChip
-                key={item.id}
-                item={item}
-                blind={item.kind === 'image' && !preview!.abilities.vision}
-                again={tray.again === item.id}
-                onRemove={() => tray.remove(item.id)}
-                onRestore={() => preview!.onRestorePaste(tray.unpaste(item.id))}
-              />
-            ))}
-          </ul>
+          {tray.items.length > 0 && (
+            <ul className="ws2-tray-list" aria-label="附件">
+              {tray.items.map((item) => (
+                <TrayChip
+                  key={item.id}
+                  item={item}
+                  blind={
+                    (item.kind === 'image' && !preview!.abilities.vision)
+                    || (Boolean(preview?.ocr && !preview.ocr.usable) && isOcrItem(item))
+                  }
+                  again={tray.again === item.id}
+                  onRemove={() => tray.remove(item.id)}
+                  onRestore={() => preview!.onRestorePaste(tray.unpaste(item.id))}
+                />
+              ))}
+            </ul>
+          )}
           {blind && (
             <p className="ws2-tray-note" role="status">
-              <span>「{preview!.modelName}」看不到图片，这条发不出去。</span>
-              {preview!.visionModel && (
+              <span>
+                {!preview!.visionModel && preview!.visionHint?.text
+                  ? `「${preview!.modelName}」目前不能看图（${preview!.visionHint.text}），这条发不出去。`
+                  : `「${preview!.modelName}」看不到图片，这条发不出去。`}
+              </span>
+              {preview!.visionModel ? (
                 <button type="button" onClick={() => preview!.onSwitchModel(preview!.visionModel!.id)}>
                   换成 {preview!.visionModel.name}
                 </button>
+              ) : preview!.onOpenConnections ? (
+                <button type="button" onClick={preview!.onOpenConnections}>打开连接设置</button>
+              ) : null}
+            </p>
+          )}
+          {ocrBlocked && (
+            <p className="ws2-tray-note" role="status">
+              <span>当前无法读取文档（{preview!.ocr!.reasonText}），这条发不出去。</span>
+              {preview!.onOpenConnections && (
+                <button type="button" onClick={preview!.onOpenConnections}>打开连接设置</button>
               )}
+            </p>
+          )}
+          {ocrCrossVendor && (
+            <p className="ws2-tray-note" role="status">
+              <span>
+                跨服务处理：文档将先发往 {preview!.ocr!.sendsTo.join('、') || 'DeepSeek'} 识字，再将识别文本发往 {preview!.ocr!.providerName} 参与对话。
+              </span>
+              <label className="ws2-tray-confirm">
+                <input
+                  type="checkbox"
+                  checked={preview!.ocr!.confirmed}
+                  onChange={(e) => preview!.ocr!.onConfirmChange(e.currentTarget.checked)}
+                />
+                <span>已知晓并同意发送</span>
+              </label>
+            </p>
+          )}
+          {tray.errorNote && (
+            <p className="ws2-tray-note" role="alert">
+              <span>{tray.errorNote}</span>
             </p>
           )}
         </div>
@@ -131,12 +189,14 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview }
       <div className="ws2-field-box">
         {field}
         <VoiceStage voice={voice} />
+        <VoiceSetup voice={voice} />
         <i className="ws2-ul" aria-hidden="true" />
       </div>
       <div className="ws2-send-box">{sendKey}</div>
       <div ref={barRef} className="ws2-bar" role="toolbar" aria-label="输入工具" aria-orientation="horizontal">
         {preview && <AttachMenu preview={preview} />}
         <span className="ws2-bar-leader" aria-hidden="true" />
+        {abilities}
         <div className="ws2-bar-model">{model(compact)}</div>
         <VoiceKey voice={voice} />
       </div>
@@ -208,7 +268,7 @@ function AttachMenu({ preview }: { preview: ComposerPreview }) {
           <DropdownMenu.Content className="ws2-menu ws2-attach-menu" data-ws2-overlay="" side="top" align="start" sideOffset={8} onEscapeKeyDown={keepImeEscape}>
             <DropdownMenu.Item className="ws2-menu-item" disabled={!abilities.vision} onSelect={() => imageInput.current?.click()}>
               <span className="main">图片…</span>
-              <small>{abilities.vision ? 'PNG · JPG · WebP' : `「${modelName}」不能看图`}</small>
+              <small>{abilities.vision ? 'PNG · JPG · WebP' : (preview.visionHint?.text || `「${modelName}」不能看图`)}</small>
             </DropdownMenu.Item>
             {!abilities.vision && visionModel && (
               <DropdownMenu.Item className="ws2-menu-item is-way" onSelect={() => preview.onSwitchModel(visionModel.id)}>
@@ -218,7 +278,7 @@ function AttachMenu({ preview }: { preview: ComposerPreview }) {
             )}
             <DropdownMenu.Item className="ws2-menu-item" onSelect={() => fileInput.current?.click()}>
               <span className="main">文件…</span>
-              <small>文本 · 表格 · 代码</small>
+              <small>PDF · PPTX · 文本 · 代码</small>
             </DropdownMenu.Item>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>

@@ -361,6 +361,11 @@ function exerciseScenario(
       body: { display_name: 'Mock Moonshot Updated' },
       validateRequest: true,
     });
+    const optedIn = callRest('PATCH', '/api/capabilities/opt-in', '/api/capabilities/opt-in', {
+      body: { provider_id: pid, model: 'kimi-k3.1-pro', capability: 'ocr', enabled: true },
+      validateRequest: true,
+    });
+    expect((optedIn.body as { capabilities: { ocr: { opt_in: unknown } } }).capabilities.ocr.opt_in).toEqual({ required: true, enabled: true });
     callRest('DELETE', '/api/providers/custom-profiles/{provider_id}', `/api/providers/custom-profiles/${pid}`);
   }
   callRest('GET', '/api/search/settings', '/api/search/settings');
@@ -843,6 +848,7 @@ describe('chat.send settlement in dev-mock', () => {
     socket.receive({ type: 'auth', worldline: 'steins_gate' });
     for (const fields of [
       { content: 'first line' }, { content: 'second line' }, { content: '', attachment_ids: ['att-1'] },
+      { content: 'a spoken line, edited', voice_preview_id: 'mock-voice-1' },
       { content: 'elsewhere', conversation_id: 'mock-conv-elsewhere' }, { content: 'fails [MOCK_SEND_FAIL]' },
     ]) {
       frames = [];
@@ -857,6 +863,138 @@ describe('chat.send settlement in dev-mock', () => {
     socket.receive({ type: 'turn.cancel' });
     vi.runAllTimers();
     expect(errors(frames).some(frame => rejections.has(String(frame.code)))).toBe(false);
+    socket.close();
+    mock.dispose();
+  });
+});
+
+describe('dev-mock /ws/voice and /api/voice/input', () => {
+  const VOICE_S2C = Object.keys(CONTRACT.websockets['/ws/voice'].server_to_client);
+
+  it('only transcribes, answers every frame the contract lists, and lets the line be sent with chat.send', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const seen = new Set<string>();
+    let frames: Frame[] = [];
+    let closed = 0;
+    const open = () => mock.listenVoice(new URL('/ws/voice?session_id=voice-contract&worldline=beta', BASE_URL), (raw) => {
+      const frame = validateWsFrameJson(CONTRACT, '/ws/voice', 'server_to_client', JSON.stringify(raw)) as Frame;
+      seen.add(String(frame.type));
+      frames.push(frame);
+    }, () => { closed += 1; });
+    const send = (socket: ReturnType<typeof open>, frame: Frame) => {
+      validateWsFrame(CONTRACT, '/ws/voice', 'client_to_server', frame);
+      socket.receive(frame);
+    };
+    const second = 16000 * 2;
+
+    const early = open();
+    send(early, { type: 'voice.commit' });
+    expect(frames).toEqual([expect.objectContaining({ type: 'voice.error', code: 'unauthorized' })]);
+    expect(closed).toBe(1);
+
+    frames = [];
+    const voice = open();
+    send(voice, { type: 'auth' });
+    send(voice, { type: 'ping' });
+    // A rate the contract does not list is answered with invalid_audio_format.
+    voice.receive({ type: 'voice.start', sample_rate: 11025, channels: 1 });
+    send(voice, { type: 'voice.start', sample_rate: 16000, channels: 1 });
+    voice.audio(second / 10);
+    send(voice, { type: 'voice.commit' });
+    voice.audio(second / 2);
+    send(voice, { type: 'voice.cancel' });
+    voice.audio(second);
+    expect(frames.map((frame) => frame.type)).toEqual([
+      'voice.ready', 'pong', 'voice.error', 'voice.discarded', 'voice.cancelled', 'voice.error',
+    ]);
+    expect(frames[0]).toMatchObject({ worldline: 'beta' });
+    expect(frames.at(-1)).toMatchObject({ code: 'stt_unavailable' });
+
+    frames = [];
+    expect(mock.rest(new URL('/api/voice/input', BASE_URL), 'PATCH', { deepseek_asr_fallback: true }).status).toBe(200);
+    voice.audio(second);
+    send(voice, { type: 'voice.commit' });
+    expect(frames.map((frame) => frame.type)).toEqual(['stt.status', 'stt.final']);
+    const final = frames[1];
+    expect(final.content).toBeTruthy();
+    expect(final.preview_id).toEqual(expect.any(String));
+
+    for (const type of VOICE_S2C) expect(seen, type).toContain(type);
+
+    const chat: Frame[] = [];
+    const socket = mock.connect(new URL('/ws/chat?session_id=voice-contract', BASE_URL), (frame) => chat.push(frame));
+    socket.receive({ type: 'auth', worldline: 'beta' });
+    socket.receive({ type: 'chat.send', content: `${final.content}！`, voice_preview_id: final.preview_id });
+    expect(chat.map((frame) => frame.type)).toContain('turn.accepted');
+    socket.close();
+    mock.dispose();
+    vi.useRealTimers();
+  });
+
+  it('downloads the model with progress, then refuses a second download as the backend does', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const call = (method: string, pathname: string, body: Frame = {}) => {
+      if (method === 'PATCH') validateHttpRequest(CONTRACT, method, pathname, body);
+      const wire = wireSerialize(mock.rest(new URL(pathname, BASE_URL), method, body));
+      validateHttpResponse(CONTRACT, method, pathname, wire.status, wire.body, { contentType: wire.contentType, headers: wire.headers });
+      return wire as { status: number; body: { local_model: { state: string; downloaded_bytes: number; size_bytes: number; manual_path: string | null } } };
+    };
+    expect(call('GET', '/api/voice/input').body.local_model).toMatchObject({ state: 'absent', downloaded_bytes: 0 });
+    expect(call('GET', '/api/voice/input').body.local_model.manual_path).toEqual(expect.any(String));
+    expect(call('POST', '/api/voice/input/model/download').status).toBe(202);
+    vi.advanceTimersByTime(1000);
+    const half = call('GET', '/api/voice/input').body.local_model;
+    expect(half.state).toBe('downloading');
+    expect(half.downloaded_bytes).toBeGreaterThan(0);
+    expect(half.downloaded_bytes).toBeLessThan(half.size_bytes);
+    vi.advanceTimersByTime(1500);
+    expect(call('GET', '/api/voice/input').body.local_model).toMatchObject({ state: 'ready' });
+    expect(call('POST', '/api/voice/input/model/download').status).toBe(409);
+    mock.dispose();
+    vi.useRealTimers();
+  });
+});
+
+describe('an explicit lookup in dev-mock, as the backend answers it', () => {
+  it('without a search key says why under the reply; with one, hands the sources over with the reply and keeps them in history', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const client = 'lookup-client';
+    const rest = (method: string, pathAndQuery: string, body: Frame = {}) => {
+      const [pathOnly] = pathAndQuery.split('?');
+      const wire = wireSerialize(mock.rest(new URL(pathAndQuery, BASE_URL), method, body, client));
+      return { ...wire, pathOnly };
+    };
+    let frames: Frame[] = [];
+    const socket = mock.connect(new URL('/ws/chat?session_id=lookup', BASE_URL), (frame) => {
+      validateWsFrame(CONTRACT, '/ws/chat', 'server_to_client', frame);
+      frames.push(frame);
+    }, client);
+    socket.receive({ type: 'auth', worldline: 'steins_gate' });
+    vi.runAllTimers();
+
+    frames = [];
+    socket.receive({ type: 'chat.send', content: '帮我搜一下今天的新闻' });
+    vi.runAllTimers();
+    expect(frames.filter((frame) => frame.reason)).toEqual([
+      { type: 'status', dsk: 'thinking', state: 'thinking', tool: 'web_search', reason: 'enable_deepseek_search' },
+    ]);
+    expect(frames.find((frame) => frame.type === 'turn.completed')).not.toHaveProperty('sheets');
+
+    expect(rest('PUT', '/api/search/credential', { provider: 'exa', api_key: 'exa-key' }).status).toBe(200);
+    frames = [];
+    socket.receive({ type: 'chat.send', content: '再搜一下今天的新闻' });
+    vi.runAllTimers();
+    expect(frames.some((frame) => frame.reason)).toBe(false);
+    const completed = frames.find((frame) => frame.type === 'turn.completed') as { conversation_id: string; sheets: Array<{ via: string }> };
+    expect(completed.sheets.map((sheet) => sheet.via)).toEqual(['Exa']);
+    const history = rest('GET', `/api/conversations/${completed.conversation_id}/messages?session_id=lookup`);
+    validateHttpResponse(CONTRACT, 'GET', '/api/conversations/{conversation_id}/messages', history.status, history.body, {
+      contentType: history.contentType, headers: history.headers,
+    });
+    expect((history.body as Array<{ role: string; sheets?: unknown }>).filter((row) => row.sheets).map((row) => row.role)).toEqual(['assistant']);
     socket.close();
     mock.dispose();
   });
@@ -955,6 +1093,40 @@ describe('dev-mock 30-scenario contract validation against contracts/protocol.v1
 
     const removed = call('DELETE', '/api/search/credential?provider=firecrawl');
     expect(removed.body).toMatchObject({ configured: false, order: ['firecrawl', 'tavily', 'tinyfish', 'exa', 'gemini_native'] });
+
+    expect(call('PUT', '/api/search/credential', { provider: 'exa', api_key: 'exa-key' }).body)
+      .toMatchObject({ provider: 'exa', configured: true, providers: { exa: { search: { used_local: 0, quota: 1400 } } } });
+    expect(call('PATCH', '/api/search/settings', { deepseek_search_fallback: true }).body)
+      .toMatchObject({ deepseek_search_fallback: { enabled: true } });
+    const closed = call('PATCH', '/api/search/settings', { model_native_paid_fallback: true });
+    expect([closed.status, closed.body]).toEqual([501, { detail: { code: 'not_open' } }]);
+    mock.dispose();
+  });
+
+  it('keeps a compatible endpoint\'s ungated ability off until it is turned on, per address, and refuses a built-in', () => {
+    const mock = createMockRuntime();
+    const call = (method: string, pathAndQuery: string, body: Frame = {}) => {
+      const [pathOnly] = pathAndQuery.split('?');
+      if (Object.keys(body).length) validateHttpRequest(CONTRACT, method, pathOnly, body);
+      const wire = wireSerialize(mock.rest(new URL(pathAndQuery, BASE_URL), method, body));
+      validateHttpResponse(CONTRACT, method, pathOnly, wire.status, wire.body, { contentType: wire.contentType, headers: wire.headers });
+      return wire;
+    };
+    type Ocr = { capabilities: { ocr: { state: string; reason: string | null; opt_in: { required: boolean; enabled: boolean } } } };
+    const pid = (call('POST', '/api/providers/custom-profiles', {
+      display_name: 'Aggregator', base_url: 'https://openrouter.ai/api/v1', default_model: 'qwen/qwen4-max',
+    }).body as { provider_id: string }).provider_id;
+    const ocr = () => (call('GET', `/api/capabilities?provider_id=${encodeURIComponent(pid)}&model=qwen%2Fqwen4-max`).body as Ocr).capabilities.ocr;
+    const turn = (enabled: boolean, providerId = pid) => call('PATCH', '/api/capabilities/opt-in',
+      { provider_id: providerId, model: 'qwen/qwen4-max', capability: 'ocr', enabled });
+
+    expect(ocr()).toMatchObject({ state: 'off', reason: 'opt_in_required', opt_in: { required: true, enabled: false } });
+    expect((turn(true).body as Ocr).capabilities.ocr).toMatchObject({ state: 'via', opt_in: { required: true, enabled: true } });
+    expect(ocr().opt_in.enabled).toBe(true);
+    expect(mock.rest(new URL(`/api/providers/custom-profiles/${pid}`, BASE_URL), 'PATCH', { base_url: 'https://opencode.ai/zen/go/v1' }).status).toBe(200);
+    expect(ocr()).toMatchObject({ state: 'off', opt_in: { required: true, enabled: false } });
+    expect(turn(true, 'deepseek').body).toEqual({ detail: { code: 'opt_in_not_required' } });
+    expect(turn(true, 'custom:missing').status).toBe(404);
     mock.dispose();
   });
 
@@ -1121,6 +1293,7 @@ describe('dev-mock 30-scenario contract validation against contracts/protocol.v1
     const lists = {
       gemini: modelsFor({ id: 'gemini', display_name: 'Gemini', default_model: 'gemini-4-hydrogen', configured: true }),
       moonshot: modelsFor({ id: 'custom:1', display_name: 'Kimi', default_model: '', configured: true, base_url: 'https://api.moonshot.ai/v1' }),
+      kimiCode: modelsFor({ id: 'custom:6', display_name: 'Kimi Code', default_model: '', configured: true, base_url: 'https://api.kimi.com/coding/v1' }),
       dashscope: modelsFor({ id: 'custom:2', display_name: 'Qwen', default_model: '', configured: true, base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' }),
       siliconflow: modelsFor({ id: 'custom:3', display_name: 'SF', default_model: '', configured: true, base_url: 'https://api.siliconflow.cn/v1' }),
       openrouter: modelsFor({ id: 'custom:4', display_name: 'OR', default_model: '', configured: true, base_url: 'https://openrouter.ai/api/v1' }),
@@ -1136,6 +1309,9 @@ describe('dev-mock 30-scenario contract validation against contracts/protocol.v1
     }
     expect(lists.openrouter).toContain('anthropic/claude-sonnet-5.5');
     expect(lists.moonshot).toContain('kimi-k3.1-pro');
+    expect(lists.kimiCode).toContain('k3.1-pro');
+    expect(lists.kimiCode).not.toContain('k3');
+    expect(lists.kimiCode).not.toContain('k3-256k');
     mock.dispose();
   });
 });
@@ -1217,6 +1393,31 @@ describe('real Vite devMockPlugin wire entry contract validation', () => {
       const [serverCloseCode] = await closePromise;
       validateWsCloseCode(CONTRACT, '/ws/chat', serverCloseCode);
       expect(serverCloseCode).toBe(1012);
+
+      // 2b. /ws/voice over the real plugin: binary audio in, one stt.final with a preview id out.
+      const fallbackOn = await rawHttpCall(origin, 'PATCH', '/api/voice/input', {
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deepseek_asr_fallback: true }),
+      });
+      expect(fallbackOn.status).toBe(200);
+      const voiceWs = new WebSocket(`${wsOrigin}/ws/voice?session_id=vite-wire-voice`, ['amadeus.local.v1', `amadeus.token.${MOCK_LOCAL_TOKEN}`]);
+      await once(voiceWs, 'open');
+      const voiceFrames: Frame[] = [];
+      const pong = new Promise<void>((resolve) => {
+        voiceWs.on('message', (raw: Buffer) => {
+          const frame = validateWsFrameJson(CONTRACT, '/ws/voice', 'server_to_client', raw.toString('utf8')) as Frame;
+          voiceFrames.push(frame);
+          if (frame.type === 'pong') resolve();
+        });
+      });
+      voiceWs.send(JSON.stringify({ type: 'auth' }));
+      voiceWs.send(JSON.stringify({ type: 'voice.start', sample_rate: 16000, channels: 1 }));
+      voiceWs.send(Buffer.alloc(16000));
+      voiceWs.send(JSON.stringify({ type: 'voice.commit' }));
+      voiceWs.send(JSON.stringify({ type: 'ping' }));
+      await pong;
+      expect(voiceFrames.map((frame) => frame.type)).toEqual(['voice.ready', 'stt.status', 'stt.final', 'pong']);
+      voiceWs.close();
 
       // 3. Representative real HTTP responses directly from Vite middleware (real status, headers, raw bytes).
       const unauthHttp = await rawHttpCall(origin, 'GET', '/api/providers');

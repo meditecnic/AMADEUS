@@ -75,7 +75,7 @@ _LEGACY_MODELS = {
         (endpoint, model): canonical
         for endpoint in _KIMI_CODE_ENDPOINTS
         for model, canonical in {
-            "kimi-k3": "k3",
+            "kimi-k3": "k3.1-pro",
             "kimi-k3.1": "k3.1-pro",
             "kimi-k3.1-pro": "k3.1-pro",
             "kimi-k3.1-pro-highspeed": "k3.1-pro-highspeed",
@@ -168,8 +168,8 @@ class PublicCatalog:
                 actual.get("compatibility", {}).get("reasoning_field"),
                 actual.get("compatibility", {}).get("max_tokens_field"),
                 _positive_int(reasoning.get("budget", {}).get("min")),
-                "image" in inputs,
-                "pdf" in inputs,
+                any(item == "image" or (isinstance(item, str) and item.startswith("image/")) for item in inputs),
+                any(item in {"pdf", "application/pdf"} for item in inputs),
             )
             yield protocol, actual.get("base_url"), result
 
