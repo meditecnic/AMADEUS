@@ -11,7 +11,10 @@ type Phase = 'idle' | 'listening' | 'settling' | 'dropping';
 export interface VoiceScope {
   sessionId: string;
   worldline: 'steins_gate' | 'beta';
-  onText: (text: string, previewId: string | null) => void;
+  /** The draft a line belongs to; when it changes mid-line, the line is dropped and the mic let go. */
+  draftKey: string;
+  /** A line goes to the draft it was spoken in, which may no longer be the one on screen. */
+  onText: (text: string, previewId: string | null, draftKey: string) => void;
   beforeListen?: () => void;
   capability?: CapabilityHint;
 }
@@ -30,15 +33,34 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
   const heardRef = useRef<string[]>([]);
   const previewRef = useRef<string | null>(null);
   const phaseRef = useRef<Phase>('idle');
-  phaseRef.current = phase;
+  const run = useRef(0);
+  const opening = useRef(false);
+  const spokenIn = useRef<string | null>(null);
   const reduced = useReducedMotion();
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
+  const moveTo = (next: Phase) => { phaseRef.current = next; setPhase(next); };
 
   const release = () => {
     ear.current?.close(); ear.current = null;
   };
-  useEffect(() => () => { hearing.current?.cancel(); release(); field.current?.stop(); }, []);
+  const abandon = () => {
+    run.current += 1;
+    opening.current = false;
+    hearing.current?.cancel(); hearing.current = null;
+    release();
+    field.current?.stop(); field.current = null;
+    heardRef.current = [];
+  };
+  useEffect(() => () => abandon(), []);
+
+  const draftKey = scope?.draftKey ?? null;
+  useEffect(() => {
+    if (!opening.current && phaseRef.current !== 'listening') return;
+    abandon();
+    moveTo('idle');
+    setWords([]);
+  }, [draftKey]);
 
   useEffect(() => {
     if (phase !== 'listening') return undefined;
@@ -75,7 +97,7 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
     hearing.current = null;
     release();
     field.current?.stop(); field.current = null;
-    setPhase('idle');
+    moveTo('idle');
     setWords([]);
     if (code === 'stt_unavailable') void openSetup(message);
     else setNotice(message);
@@ -83,24 +105,34 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
 
   const start = async () => {
     const at = scopeRef.current;
-    if (!transcriber || !at || phaseRef.current !== 'idle') return;
+    if (!transcriber || !at || phaseRef.current !== 'idle' || opening.current) return;
+    opening.current = true;
+    const mine = ++run.current;
+    const stale = () => mine !== run.current;
     setNotice(null);
     const settings = await transcriber.settings();
-    if (settings && !voiceUsable(settings)) { setSetup(settings); return; }
+    if (stale()) return;
+    if (settings && !voiceUsable(settings)) { opening.current = false; setSetup(settings); return; }
     setSetup(null);
-    at.beforeListen?.();
+    scopeRef.current?.beforeListen?.();
     heardRef.current = [];
     setWords([]);
     previewRef.current = null;
-    ear.current = await openEar();
-    setPhase('listening');
-    hearing.current = transcriber.listen({ sessionId: at.sessionId, worldline: at.worldline }, ear.current, {
+    const opened = await openEar();
+    if (stale()) { opened?.close(); return; }
+    opening.current = false;
+    if (!opened) { setNotice('麦克风打不开。看看麦克风接好没有，系统里是否允许 Amadeus 使用它。'); return; }
+    ear.current = opened;
+    spokenIn.current = at.draftKey;
+    moveTo('listening');
+    hearing.current = transcriber.listen({ sessionId: at.sessionId, worldline: at.worldline }, opened, {
       text: (piece) => {
+        if (stale()) return;
         heardRef.current = [...heardRef.current, piece.text];
         setWords(heardRef.current);
         if (piece.previewId) previewRef.current = piece.previewId;
       },
-      error: ({ code, message }) => drop(message, code),
+      error: ({ code, message }) => { if (!stale()) drop(message, code); },
     });
   };
 
@@ -110,7 +142,8 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
     hearing.current = null;
     release();
     if (!keep) heard?.cancel();
-    setPhase(keep ? 'settling' : 'dropping');
+    moveTo(keep ? 'settling' : 'dropping');
+    const mine = run.current;
     const live = field.current;
     const drained = new Promise<void>((done) => {
       if (!live) done();
@@ -121,12 +154,13 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
       ? heard.finish().then(() => null, (failure: { code: string | null; message: string }) => failure)
       : Promise.resolve(null);
     void Promise.all([recognised, drained]).then(([failure]) => {
+      if (mine !== run.current) return;
       field.current = null;
       const text = heardRef.current.reduce(joinSpoken, '');
       heardRef.current = [];
-      setPhase('idle');
+      moveTo('idle');
       setWords([]);
-      if (keep && text) { scopeRef.current?.onText(text, previewRef.current); setHanded(true); }
+      if (keep && text && spokenIn.current) { scopeRef.current?.onText(text, previewRef.current, spokenIn.current); setHanded(true); }
       if (failure?.code === 'stt_unavailable') void openSetup(failure.message);
       else if (failure) setNotice(failure.message);
     });

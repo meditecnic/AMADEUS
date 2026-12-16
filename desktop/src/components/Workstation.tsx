@@ -1911,9 +1911,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const relocatingRef = useRef(relocating);
   relocatingRef.current = relocating;
 
-  const pendingVoicePreviewIdRef = useRef<string | null>(null);
+  const voicePreviewsRef = useRef(new Map<string, string>());
+  const draftScopeKeyRef = useRef(draftScopeKey);
+  draftScopeKeyRef.current = draftScopeKey;
   useEffect(() => {
-    if (!inputText.trim()) pendingVoicePreviewIdRef.current = null;
+    if (!inputText.trim()) voicePreviewsRef.current.delete(draftScopeKeyRef.current);
   }, [inputText]);
 
   const handleSend = async (e: React.FormEvent) => {
@@ -2001,7 +2003,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }
     const canLook = stage2.pool ? true : webSearchConfigured;
     if (stage2.enabled && !(await stage2.compose({ attachments: going, web: canLook && abilities.web !== 'unsupported' }))) return;
-    const voicePreviewId = pendingVoicePreviewIdRef.current;
+    const voicePreviewId = voicePreviewsRef.current.get(draftScopeKey) ?? null;
     const sendOptions = {
       ...(attachmentIds.length ? { attachmentIds, attachments: going } : {}),
       ...(voicePreviewId ? { voicePreviewId } : {}),
@@ -2010,7 +2012,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       ? sendChat(textToSend, undefined, undefined, sendOptions)
       : sendChat(textToSend);
     if (!sent) return;
-    pendingVoicePreviewIdRef.current = null;
+    voicePreviewsRef.current.delete(draftScopeKey);
     if (going.length) {
       sentNowRef.current = { content: textToSend, extras: { attachments: going, web: false, sheets: [] } };
       keepPreviews(tray.release());
@@ -3016,12 +3018,20 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const voiceScope: VoiceScope = {
     sessionId,
     worldline,
-    onText: (text, previewId) => {
+    draftKey: draftScopeKey,
+    onText: (text, previewId, spokenIn) => {
+      if (previewId) voicePreviewsRef.current.set(spokenIn, previewId);
+      if (spokenIn !== draftScopeKey) {
+        draftsByScopeRef.current.set(spokenIn, joinSpoken(draftsByScopeRef.current.get(spokenIn) ?? '', text));
+        return;
+      }
       setInputText((current) => joinSpoken(current, text));
-      if (previewId) pendingVoicePreviewIdRef.current = previewId;
       composerRef.current?.focus({ preventScroll: true });
     },
-    beforeListen: () => { if (stopMode) handleCancelTurn(); },
+    beforeListen: () => {
+      if (stopMode) handleCancelTurn();
+      else if (isPlaying || replayStatus || audioPlayer.hasPendingPlayback()) handleStopVoice();
+    },
     capability: capabilities.hint('voice_input'),
   };
   replyRunningRef.current = replyRunning;

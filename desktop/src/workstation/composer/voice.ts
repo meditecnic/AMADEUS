@@ -196,28 +196,29 @@ export interface Ear {
   close: () => void;
 }
 
-export async function openEar(): Promise<Ear> {
+/** The microphone and its audio graph, or null when it cannot be opened; whatever was opened on the way is let go. */
+export async function openEar(): Promise<Ear | null> {
+  let stream: MediaStream | null = null;
+  let audio: AudioContext | null = null;
   try {
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error('no microphone');
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    if (!navigator.mediaDevices?.getUserMedia) return null;
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const audio = new Ctx();
+    audio = new Ctx();
     const source = audio.createMediaStreamSource(stream);
     const analyser = audio.createAnalyser();
     analyser.fftSize = 512;
     analyser.smoothingTimeConstant = 0.72;
     source.connect(analyser);
-    const tapReady = audio.audioWorklet
-      ? audio.audioWorklet.addModule(tapModule).then(() => true, () => false)
-      : Promise.resolve(false);
-    const canTap = await tapReady;
+    if (!audio.audioWorklet) throw new Error('no audio worklet');
+    await audio.audioWorklet.addModule(tapModule);
+    const [mic, graph] = [stream, audio];
     let stopTap = () => undefined as void;
     return {
       analyser,
       tap(onChunk) {
-        if (!canTap) return () => undefined;
-        const resample = pcmResampler(audio.sampleRate);
-        const node = new AudioWorkletNode(audio, 'pcm-tap', { numberOfInputs: 1, numberOfOutputs: 0 });
+        const resample = pcmResampler(graph.sampleRate);
+        const node = new AudioWorkletNode(graph, 'pcm-tap', { numberOfInputs: 1, numberOfOutputs: 0 });
         node.port.onmessage = (event: MessageEvent<Float32Array>) => onChunk(resample(event.data));
         source.connect(node);
         let tapped = true;
@@ -229,9 +230,11 @@ export async function openEar(): Promise<Ear> {
         };
         return stopTap;
       },
-      close: () => { stopTap(); stream.getTracks().forEach((track) => track.stop()); void audio.close(); },
+      close: () => { stopTap(); mic.getTracks().forEach((track) => track.stop()); void graph.close(); },
     };
   } catch {
-    return { analyser: null, tap: () => () => undefined, close: () => undefined };
+    stream?.getTracks().forEach((track) => track.stop());
+    void audio?.close();
+    return null;
   }
 }
