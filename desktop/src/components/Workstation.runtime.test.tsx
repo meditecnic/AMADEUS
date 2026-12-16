@@ -371,6 +371,68 @@ describe('Workstation provider runtime changes', () => {
     expect(localStorage.getItem('amadeus_pc_provider')).toBe('custom');
   });
 
+  it('migrates a stored retiring Kimi Code draft model to the profile default on startup', async () => {
+    const kimiId = 'custom:00000000-0000-4000-8000-000000000641';
+    localStorage.setItem('amadeus_pc_provider', kimiId);
+    localStorage.setItem('amadeus_pc_model', 'k3');
+    const initialFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/providers') {
+        const rows = await (await initialFetch(input, init)).json();
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            ...rows,
+            {
+              ...rows[0],
+              id: kimiId,
+              display_name: 'Kimi Code',
+              default_model: 'k3.1-pro',
+              source: 'user_config',
+              configured: true,
+              credential_required: false,
+              base_url_configurable: true,
+              base_url: 'https://api.kimi.com/coding/v1',
+              selector_admission: 'admitted',
+              catalog_id: 'kimi-code',
+              default_model_capability: {
+                id: 'k3.1-pro',
+                request_id: 'k3.1-pro',
+                display_name: 'Kimi K3.1 Pro',
+                lifecycle: 'unverified',
+                callable: true,
+                source: 'dynamic',
+                thinking_control: null,
+              },
+              catalog: [
+                {
+                  id: 'k3.1-pro',
+                  request_id: 'k3.1-pro',
+                  display_name: 'Kimi K3.1 Pro',
+                  lifecycle: 'unverified',
+                  callable: true,
+                  source: 'dynamic',
+                  thinking_control: null,
+                },
+              ],
+            },
+          ],
+        } as Response;
+      }
+      return initialFetch(input, init);
+    }));
+
+    render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+
+    await waitFor(() => expect(localStorage.getItem('amadeus_pc_model')).toBe('k3.1-pro'));
+    expect(localStorage.getItem('amadeus_pc_provider')).toBe(kimiId);
+    const calls = wsSpies.useAmadeusWS.mock.calls;
+    const latest = calls[calls.length - 1]?.[0] as { providerId?: string; model?: string };
+    expect(latest.providerId).toBe(kimiId);
+    expect(latest.model).toBe('k3.1-pro');
+  });
+
   const stubTtsHealth = (ttsOk: boolean) => {
     const initialFetch = globalThis.fetch;
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

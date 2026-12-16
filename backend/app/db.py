@@ -11,6 +11,7 @@ import re
 import shutil
 import sqlite3
 import uuid
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
@@ -2270,3 +2271,60 @@ async def restore_provider_configuration(provider_id: str, previous: dict | None
         await db.commit()
     finally:
         await db.close()
+
+
+async def migrate_provider_models(
+    provider_ids: Iterable[str],
+    retiring: Iterable[str],
+    replacement: str,
+) -> None:
+    pids = sorted({pid for pid in provider_ids if pid})
+    old_models = sorted({model for model in retiring if model and model != replacement})
+    if not pids or not old_models:
+        return
+    old_set = frozenset(old_models)
+    db = await get_db("steins_gate", "control")
+    try:
+        for pid in pids:
+            row = await (await db.execute(
+                "SELECT visible_models FROM provider_settings WHERE provider_id=?",
+                (pid,),
+            )).fetchone()
+            if not row:
+                continue
+            try:
+                items = json.loads(row[0])
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(items, list) or not any(item in old_set for item in items):
+                continue
+            updated = list(dict.fromkeys(replacement if item in old_set else item for item in items))
+            await db.execute(
+                "UPDATE provider_settings SET visible_models=? WHERE provider_id=?",
+                (json.dumps(updated), pid),
+            )
+        await db.commit()
+    finally:
+        await db.close()
+
+    pid_placeholders = ",".join("?" for _ in pids)
+    model_placeholders = ",".join("?" for _ in old_models)
+    for worldline in ("steins_gate", "beta"):
+        history_path = Path(_resolve_path(worldline, "history"))
+        if not history_path.exists():
+            continue
+        db = await get_db(worldline, "history")
+        try:
+            has_table = await (await db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversations'"
+            )).fetchone()
+            if not has_table:
+                continue
+            await db.execute(
+                f"UPDATE conversations SET model_id=? "
+                f"WHERE provider_id IN ({pid_placeholders}) AND model_id IN ({model_placeholders})",
+                (replacement, *pids, *old_models),
+            )
+            await db.commit()
+        finally:
+            await db.close()
