@@ -22,6 +22,8 @@ _MODULES = (
     "app.services.turn_pipeline.generation",
     "app.services.turn_pipeline.tts_delivery",
     "app.services.turn_pipeline.processor",
+    "app.services.turn_pipeline.lifecycle",
+    "app.services.turn_pipeline.requests",
     "app.services.turn_pipeline.session_runtime",
 )
 

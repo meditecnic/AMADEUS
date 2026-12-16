@@ -429,10 +429,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     onConversationRuntimeCommitted: conv.updateConversationRuntime,
   });
   const searchSettings = useSearchSettings({ enabled: !locked, onRelocating: flagIfRelocating });
-  const [startupSyncReady, setStartupSyncReady] = useState(false);
-  useEffect(() => {
-    setStartupSyncReady(!locked);
-  }, [locked]);
+  const initialSynced = conv.initialSynced && providerRuntime.initialSynced && searchSettings.initialSynced;
 
   const activeIdentityMode = normalizeIdentityMode(
     activeConversation ? activeConversation.identity_mode : defaultIdentityMode,
@@ -1162,7 +1159,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           ref={composerHandleRef}
           worldline={worldline}
           sessionId={sessionId}
-          capabilitiesEnabled={!locked && startupSyncReady && !providerRuntime.legacyMigrationPending}
+          capabilitiesEnabled={!locked && initialSynced}
           entering={entering}
           reducedMotion={reducedMotion}
           relocating={relocating}

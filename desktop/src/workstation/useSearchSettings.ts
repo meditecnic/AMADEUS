@@ -36,6 +36,7 @@ export interface SearchSettingsController {
   saveKeyFromSettings: (provider: WebSearchProviderId, key: string) => Promise<void>;
   clearCredential: (provider: WebSearchProviderId) => Promise<void>;
   updatePool: (change: SearchPoolChange) => Promise<boolean>;
+  initialSynced: boolean;
 }
 
 const firstProviderInOrder = (order: readonly string[]): WebSearchProviderId =>
@@ -62,6 +63,7 @@ export function useSearchSettings({
   const orderRef = useRef<string[]>([]);
   const [pool, setPool] = useState<SearchPool | null>(null);
   const [usageTick, setUsageTick] = useState(0);
+  const [initialSynced, setInitialSynced] = useState(false);
 
   const applySnapshot = useCallback((settings: WebSearchSettingsSnapshot) => {
     const order = settings.order || [];
@@ -82,7 +84,10 @@ export function useSearchSettings({
   }, []);
 
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled) {
+      setInitialSynced(false);
+      return undefined;
+    }
     let cancelled = false;
     const load = async () => {
       if (!usageTick) setCredentialStatus('checking');
@@ -94,6 +99,8 @@ export function useSearchSettings({
       } catch (error) {
         if (!cancelled) setCredentialStatus('error');
         console.warn('Web Search credential synchronization failed:', error);
+      } finally {
+        if (!cancelled) setInitialSynced(true);
       }
     };
     void load();
@@ -200,6 +207,7 @@ export function useSearchSettings({
     saveKeyFromSettings,
     clearCredential,
     updatePool,
+    initialSynced,
   }), [
     apiKey,
     configured,
@@ -215,5 +223,6 @@ export function useSearchSettings({
     saveKeyFromSettings,
     clearCredential,
     updatePool,
+    initialSynced,
   ]);
 }
