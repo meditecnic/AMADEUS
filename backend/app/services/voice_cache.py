@@ -417,6 +417,18 @@ def _remove_audio_sync(conversation_id: str, message_ids: list[int]) -> int:
     return removed
 
 
+async def confirm_audio_erased(conversation_id: str, message_id: int) -> bool:
+    target = message_cache_dir(conversation_id, message_id)
+
+    def clean():
+        if target.exists() or _linked(target):
+            return False
+        return all(_remove_tree_best_effort(path)
+                   for path in target.parent.glob(f"{_TMP_PREFIX}{message_id}-*"))
+
+    return await asyncio.to_thread(clean)
+
+
 async def remove_conversation_audio(
     conversation_id: str, message_ids: list[int]
 ) -> int:

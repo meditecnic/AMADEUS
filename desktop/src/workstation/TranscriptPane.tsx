@@ -102,6 +102,7 @@ export interface TranscriptPaneProps {
   replayStatus: ReplayStatus | null;
   isPlaying: boolean;
   speakingId: number | null;
+  onRegenerate?: (message: Message) => void;
   onReplay: (message: Message) => void;
   onStopReplay: () => void;
   onStopVoice: () => void;
@@ -111,6 +112,7 @@ export interface TranscriptPaneProps {
   queuedTurns: readonly string[];
   queuedTexts: Readonly<Record<string, string>> | undefined;
   onWithdrawTurn: (taskId: string, text: string | undefined) => void;
+  regenerating?: boolean;
   showRunningNotice: boolean;
   dateLabel: string;
   dayLabel: string;
@@ -158,7 +160,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     replayStatus,
     isPlaying,
     speakingId,
-    onReplay,
+    onRegenerate, onReplay,
     onStopReplay,
     onStopVoice,
     onTruncateRequest,
@@ -167,6 +169,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     queuedTurns,
     queuedTexts,
     onWithdrawTurn,
+    regenerating,
     showRunningNotice,
     dateLabel,
     dayLabel,
@@ -379,6 +382,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
                     canStopVoice={msg.id === lastAssistantId && !showRunningNotice
                       && (isSynthesizing || (isPlaying && replayStatus?.phase !== 'playing'))}
                     onPin={onPinSheet}
+                    onRegenerate={onRegenerate}
                     onReplay={onReplay}
                     onStopReplay={onStopReplay}
                     onStopVoice={onStopVoice}
@@ -401,9 +405,9 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
               />
             );
           })}
-          {showRunningNotice && (
+          {(regenerating || showRunningNotice) && (
             <div className="ws2-replay-bar ws2-turn-notice">
-              <span role="status">她还在回复。</span>
+              <span role="status">{regenerating ? '正在重新生成…' : '她还在回复。'}</span>
             </div>
           )}
         </div>

@@ -56,6 +56,16 @@ class Box(NamedTuple):
     identity_mode: str
 
 
+@dataclass(frozen=True)
+class Replacement:
+    user_id: int
+    reply_id: int
+    content_epoch: int
+    provider_id: str | None
+    model_id: str | None
+    attachments: tuple[str, ...]
+
+
 @dataclass(eq=False)
 class ChatTurn:
     id: str
@@ -86,6 +96,8 @@ class ChatTurn:
     ending: asyncio.Future | None = None
     held_end: dict | None = None
     confirmed_speech_emotion: tuple[str, float] | None = None
+    replacement: Replacement | None = None
+    settling: bool = False
 
     @property
     def box(self) -> Box:
@@ -100,6 +112,8 @@ class ChatTurn:
 
     async def put(self, message: tuple[int, dict]) -> bool:
         _, frame = message
+        if self.replacement and frame["type"].startswith("segment."):
+            return not self.hidden
         terminal = frame["type"] in TERMINAL_TYPES
         if terminal and (self.ended or self.ending is not None or frame["type"] == "turn.cancelled"):
             return False
@@ -137,6 +151,8 @@ class ChatTurn:
         self.outbox.put_nowait((None, frame))
 
     def end(self) -> None:
+        if self.settling:
+            return
         if self.attachment_ids:
             from app.services import attachments
 
@@ -153,6 +169,7 @@ class ChatTurn:
 class ChatTurnQueue:
     def __init__(self, view: ChatSession):
         self.view = view
+        self.channel: tuple[str, asyncio.Queue] | None = None
         self.lanes: dict[Box, list[ChatTurn]] = {}
         self.runners: dict[Box, asyncio.Task] = {}
 
@@ -286,7 +303,6 @@ class ChatTurnQueue:
             outbox.put_nowait((None, rejection))
             return None
         box = Box(worldline, normalize_identity_mode(record["identity_mode"]))
-        lane = self.lanes.setdefault(box, [])
         turn = ChatTurn(
             turn_id,
             owner,
@@ -296,7 +312,7 @@ class ChatTurnQueue:
             content,
             outbox,
             protocol,
-            queued=any(other.task is None or not other.task.done() for other in lane),
+            queued=False,
             revision=max(view.generation, 1),
             reasoning_effort=reasoning_effort,
             attachment_ids=attachment_ids,
@@ -305,10 +321,19 @@ class ChatTurnQueue:
         preview = voice_previews.take(view.session_id, voice_preview_id) if voice_preview_id else None
         if preview is not None and preview.worldline == worldline:
             turn.confirmed_speech_emotion = (preview.emotion, preview.confidence)
-        turn.entry = registry.register(worldline, view.session_id, conversation_id, "chat", owner)
+        return self.register(turn)
+
+    def register(self, turn: ChatTurn) -> ChatTurn:
+        box = turn.box
+        lane = self.lanes.setdefault(box, [])
+        turn.queued = any(other.task is None or not other.task.done() for other in lane)
+        turn.entry = registry.register(turn.worldline, self.view.session_id, turn.conversation_id, "chat", turn.owner)
         turn.entry.on_seal = lambda: self.drop(turn)
         lane.append(turn)
-        self.emit(turn, {"type": "turn.accepted", "task_id": turn.id, "queued": turn.queued})
+        if turn.replacement:
+            turn.reported = True
+        else:
+            self.emit(turn, {"type": "turn.accepted", "task_id": turn.id, "queued": turn.queued})
         if turn.queued:
             self.publish(turn)
         if box not in self.runners:
@@ -394,8 +419,10 @@ class ChatTurnQueue:
         state.conversation_mode = "history"
         state.identity_mode = turn.identity_mode
         state.slot_entry = turn.entry
-        state.provider_id = record.get("provider_id") or state.provider_id
-        state.model = record.get("model_id") or state.model
+        provider_id = turn.replacement.provider_id if turn.replacement else record.get("provider_id")
+        model_id = turn.replacement.model_id if turn.replacement else record.get("model_id")
+        state.provider_id = provider_id or state.provider_id
+        state.model = model_id or state.model
         state.reasoning_effort = turn.reasoning_effort
         state.api_key = credential_store.get(state.provider_id) or ""
         state.system_prompt = render_system_prompt(
@@ -403,6 +430,25 @@ class ChatTurnQueue:
         )
         state.current_epoch = state.revision = turn.revision
         await load_turn_state(state, turn.worldline, turn.conversation_id)
+        if turn.replacement:
+            from app import models
+            from app.services import attachments
+
+            target = turn.replacement
+            if state.content_epoch != target.content_epoch:
+                raise ConversationNotFound(turn.conversation_id)
+            rows = await models.get_messages_after(view.session_id, turn.worldline, turn.conversation_id, 0)
+            if [row["id"] for row in rows[-2:]] != [target.user_id, target.reply_id]:
+                raise ConversationNotFound(turn.conversation_id)
+            if target.attachments:
+                bound = await attachments.raw_for_messages(turn.worldline, turn.conversation_id, [target.user_id])
+                files = bound.get(target.user_id, [])
+                if (tuple(file["id"] for file in files) != target.attachments
+                        or any(not attachments.describe(file)["available"] for file in files)):
+                    raise ValueError("missing attachment")
+            state.history = rows[:-1]
+            state.memory_summary = ""
+            state._sync_emotion_from_history()
         turn.erasure_mark = registry.erasures(turn.worldline, state.session_id, turn.conversation_id)
         return state
 
@@ -421,7 +467,11 @@ class ChatTurnQueue:
         from app.services.turn_pipeline.processor import process_queued_turn
 
         await self.apply_speech(turn)
-        if turn.attachment_ids:
+        if turn.replacement:
+            from app.services.turn_pipeline.processor import processor_loop
+
+            await processor_loop(state, turn.content, turn, epoch, attachment_ids=turn.replacement.attachments)
+        elif turn.attachment_ids:
             await process_queued_turn(state, turn.content, turn, epoch, attachment_ids=turn.attachment_ids)
         else:
             await process_queued_turn(state, turn.content, turn, epoch)
@@ -438,6 +488,7 @@ class ChatTurnQueue:
         current = self.view.current
         in_front = (
             current.owner == turn.owner
+            and (not turn.replacement or current.generation == turn.revision)
             and (current.worldline, current.mode, current.conversation_id)
             == (turn.worldline, "history", turn.conversation_id)
             and not registry.sealed(turn.worldline, self.view.session_id, turn.conversation_id)
@@ -461,6 +512,9 @@ class ChatTurnQueue:
                         continue
                     if turn.task is not None or turn.cancelled or turn.owner != self.owner:
                         self.remove(turn)
+                        continue
+                    if registry.sealed(worldline, view.session_id, turn.conversation_id):
+                        self.drop(turn)
                         continue
                     try:
                         record = await conversation_service.require_owned(
@@ -497,7 +551,7 @@ class ChatTurnQueue:
                         slot = registry.slot(worldline, view.session_id, turn.conversation_id)
                         if not state.erasure_pending:
                             keep_turn_emotion(slot, state)
-                        if not state.erasure_pending and turn.provider is not None:
+                        if not state.erasure_pending and not turn.replacement and turn.provider is not None:
                             await schedule_history_compression(slot, turn.provider, state)
                     except Exception as exc:
                         logger.warning("[Turn] could not schedule compression (%s)", type(exc).__name__)

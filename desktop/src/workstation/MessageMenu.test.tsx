@@ -140,6 +140,14 @@ describe('resolveTruncateTarget & MessageMenu keyboard access', () => {
     });
     expect(resolveTruncateFromHistory([{ id: 10, role: 'user' }], initial)).toBeNull();
   });
+  it('hides regenerate when the final reply follows another assistant', () => {
+    render(<MessageMenu message={SAMPLE[3]} messages={[SAMPLE[1], SAMPLE[3]]} replay={null}
+      onRegenerate={vi.fn()} onCopy={vi.fn()} onTruncateRequest={vi.fn()} />);
+    fireEvent.keyDown(screen.getByTestId('message-menu-trigger-a2'), { key: 'Enter' });
+    expect(screen.getByRole('menuitem', { name: '重播' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '重新生成' })).toBeNull();
+  });
+
   it('opens menu via keyboard on assistant message with required actions', () => {
     render(<div className="ws2"><MessageMenu message={SAMPLE[1]} messages={SAMPLE} replay={null} onReplay={vi.fn()} onCopy={vi.fn()} onTruncateRequest={vi.fn()} /></div>);
     const trigger = screen.getByTestId('message-menu-trigger-a1');
@@ -392,6 +400,52 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     expect(await screen.findByTestId('message-action-toast')).toHaveTextContent('等这轮结束后再重播');
     expect(wsMock.playBase64).toHaveBeenCalledOnce();
     expect(wsMock.stopAll).not.toHaveBeenCalled();
+  });
+
+  function delayHistory(count: number) {
+    const existing = vi.mocked(fetch).getMockImplementation()!;
+    const read = vi.fn(() => Response.json({ detail: { code: 'conversation_erasure_pending' } }, { status: 409 }));
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url).includes('/messages?') && count-- > 0) return read();
+      return existing(url, init);
+    });
+    return read;
+  }
+
+  it('explains pending erasure and retries opening the selected conversation', async () => {
+    delayHistory(1);
+    render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: '测试会话' }));
+    expect(await screen.findByText(/正在更新这段对话/)).toBeInTheDocument();
+    await waitFor(() => expect(wsMock.switchConversation).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.queryByText(/正在更新这段对话/)).toBeNull());
+  });
+
+  it('reconciles refreshed history after pending erasure clears', async () => {
+    await mountSelected();
+    const blocked = delayHistory(2);
+    act(() => wsMock.callbacks.onTurnHistorySaved?.('conv-1', true));
+    await waitFor(() => expect(wsMock.hydrateMessageIds).toHaveBeenCalledWith(expect.any(Array), true));
+    expect(blocked).toHaveBeenCalledTimes(2);
+  });
+
+  it('bounds retries when history stays sealed', async () => {
+    await mountSelected();
+    vi.useFakeTimers();
+    try {
+      const blocked = delayHistory(Infinity);
+      await act(async () => {
+        wsMock.callbacks.onTurnHistorySaved?.('conv-1', true);
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      const attempts = blocked.mock.calls.length;
+      expect(attempts).toBeGreaterThan(1);
+      expect(attempts).toBeLessThan(10);
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+      expect(blocked).toHaveBeenCalledTimes(attempts);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('ignores an older history response after a newer refresh', async () => {

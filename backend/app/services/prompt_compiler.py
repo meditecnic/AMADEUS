@@ -912,6 +912,11 @@ def _extract_persisted_ids(history: Sequence[Any]) -> set[int]:
     return {int(r["id"]) for r in (history or ()) if isinstance(r, dict) and _is_pos_int(r.get("id"))}
 
 
+def _with_replaced_reply(session, ids):
+    target = getattr(getattr(session, "turn", None), "replacement", None)
+    return set(ids) | {target.reply_id} if target else set(ids)
+
+
 async def _select_v11_prompt_diaries(
     *,
     session_id: str,
@@ -1168,7 +1173,7 @@ async def compile_for_session(
         session_id=str(session.session_id),
         worldline=normalize_worldline(session.worldline),
         identity_mode=mode,
-        sent_message_ids=sent_ids,
+        sent_message_ids=_with_replaced_reply(session, sent_ids),
         working_summary=str(getattr(session, "memory_summary", "") or ""),
         now_local=turn_now,
         conversation_id=getattr(session, "conversation_id", None),
@@ -1213,7 +1218,7 @@ async def recompile_session_diaries(session, sent_message_ids: Iterable[int]) ->
         session_id=str(session.session_id),
         worldline=normalize_worldline(session.worldline),
         identity_mode=_session_identity_mode(session),
-        sent_message_ids=set(sent_message_ids),
+        sent_message_ids=_with_replaced_reply(session, sent_message_ids),
         working_summary=prev.inputs.working_summary,
         now_local=getattr(session, "turn_now_local", None),
         conversation_id=getattr(session, "conversation_id", None),

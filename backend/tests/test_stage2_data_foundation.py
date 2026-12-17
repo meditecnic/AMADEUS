@@ -236,6 +236,32 @@ def _versions(root: Path) -> set[str]:
     return versions
 
 
+@pytest.mark.parametrize("kind", ["history", "memory"])
+def test_v18_schema_change_rolls_back_with_version_write(tmp_path, monkeypatch, kind):
+    with _running_app(tmp_path, monkeypatch):
+        pass
+    (tmp_path / f".migration-v{db.SCHEMA_VERSION}.complete").unlink()
+    path = tmp_path / "worldlines" / "sg" / f"{kind}.sqlite3"
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("UPDATE schema_meta SET value='18' WHERE key='schema_version'")
+        if kind == "history":
+            conn.execute("DROP TABLE staged_replies")
+        else:
+            conn.execute("CREATE INDEX upgrade_probe ON conversation_erasure_requests(action)")
+        conn.execute("""CREATE TRIGGER stop_upgrade BEFORE UPDATE ON schema_meta
+                     WHEN NEW.key='schema_version' AND NEW.value='19'
+                     BEGIN SELECT RAISE(ABORT,'version write failed'); END""")
+    with pytest.raises(sqlite3.IntegrityError, match="version write failed"):
+        asyncio.run(db.init_db())
+    with closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone() == ("18",)
+        names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        assert ("upgrade_probe" in names if kind == "memory" else "staged_replies" not in names)
+        conn.execute("DROP TRIGGER stop_upgrade")
+    with _running_app(tmp_path, monkeypatch):
+        assert _versions(tmp_path) == {str(db.SCHEMA_VERSION)}
+
+
 def test_a_v17_install_upgrades_every_store_once_and_keeps_its_data(tmp_path, monkeypatch):
     owner = "upgrade"
     with _running_app(tmp_path, monkeypatch) as client:

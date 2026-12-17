@@ -36,6 +36,7 @@ type Conversation = {
   messages: HistoryMessage[];
 };
 type MockTurn = {
+  replacing?: HistoryMessage;
   id: string;
   worldline: 'steins_gate' | 'beta';
   conversation: Conversation;
@@ -104,6 +105,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     assetPack: ReturnType<typeof createAssetPackStore>;
     busyConversations: Set<string>;
     sealedConversations: Map<string, 'delete' | 'forget'>;
+    regenerate: Map<string, (turn: MockTurn) => boolean>;
     erasers: Set<(conversationId: string) => void>;
     replayCache: Map<string, 'original' | 'synthesized'>;
     attachments: Map<string, StoredMockAttachment[]>;
@@ -148,6 +150,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         data: createDataStore(scenarios[name].data, scenarios[name].login.passcodeSet ? scenarios[name].login.password : null),
         busyConversations: new Set(),
         sealedConversations: new Map(),
+        regenerate: new Map(),
         erasers: new Set(),
         replayCache: new Map(),
         attachments: new Map(),
@@ -385,11 +388,23 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     const regenerate = path.match(/^\/api\/conversations\/([^/]+)\/regenerate$/);
     if (regenerate && method === 'POST') {
       const conversation = rows.find(row => row.id === regenerate[1]);
-      if (!conversation) return fail(404, 'conversation_not_found');
-      if (clientState.busyConversations.has(conversation.id)) return fail(409, 'conversation_busy');
-      const target = conversation.messages.find((msg) => msg.id === Number(body.message_id));
-      if (!target || target.role !== 'assistant') return fail(404, 'message_not_found');
-      return ok({ turn_id: `regen-${conversation.id}-${++counter}` }, 202);
+      if (typeof body.message_id !== 'number' || !Number.isInteger(body.message_id)
+        || body.message_id < 1 || Object.keys(body).length !== 1) return fail(422, 'stale_message');
+      if (!conversation) return fail(404, 'stale_message');
+      if (clientState.busyConversations.has(conversation.id) || clientState.sealedConversations.has(conversation.id)) {
+        return fail(409, 'turn_busy');
+      }
+      const [user, target] = conversation.messages.slice(-2);
+      if (user?.role !== 'user' || target?.role !== 'assistant' || target.id !== body.message_id) {
+        return fail(409, 'stale_message');
+      }
+      const enqueue = clientState.regenerate.get(session);
+      if (!enqueue) return fail(501, 'not_open');
+      const id = `regen-${conversation.id}-${++counter}`;
+      if (!enqueue({ id, worldline, conversation, content: user.content, replacing: target, queued: false, reported: true })) {
+        return fail(409, 'stale_message');
+      }
+      return ok({ turn_id: id }, 202);
     }
     const match = path.match(/^\/api\/conversations\/([^/]+)(?:\/(messages|forget|truncate))?$/);
     const conversation = rows.find(row => row.id === match?.[1]);
@@ -498,6 +513,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       }
       lanes.clear();
       state(name, client).erasers.delete(erase);
+      const channels = state(name, client).regenerate;
+      if (channels.get(session) === regenerate) channels.delete(session);
     };
     const currentRows = () => conversations(name, client, session, worldline);
     const selectionKey = (wl: string) => JSON.stringify([session, wl]);
@@ -592,17 +609,29 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
     }
     state(name, client).erasers.add(erase);
 
+    function regenerate(turn: MockTurn) {
+      if (conversationId !== turn.conversation.id || worldline !== turn.worldline) return false;
+      const lane = lanes.get(boxOf(turn)) ?? [];
+      lanes.set(boxOf(turn), lane);
+      turn.queued = lane.length > 0;
+      lane.push(turn);
+      if (turn.queued) publish(turn);
+      else start(turn);
+      return true;
+    }
+
     function start(turn: MockTurn) {
       turn.generation = generation;
       turn.hidden = worldline !== turn.worldline || conversationId !== turn.conversation.id;
       publish(turn);
       const clientState = state(name, client);
-      const userId = ++clientState.nextMessageId;
+      const original = turn.replacing ? turn.conversation.messages.slice(-2)[0] : undefined;
+      const userId = original?.id ?? ++clientState.nextMessageId;
       const boundAttachments = turn.attachmentIds?.length
         ? bindMockAttachments(clientState, turn.conversation.id, turn.attachmentIds, userId)
         : [];
-      const assistant: HistoryMessage = { turn_id: turn.id, role: 'assistant', content: '', translation: '' };
-      turn.conversation.messages.push({
+      const assistant: HistoryMessage = { turn_id: original ? original.turn_id : turn.id, role: 'assistant', content: '', translation: '' };
+      if (!original) turn.conversation.messages.push({
         id: userId,
         turn_id: turn.id,
         role: 'user',
@@ -639,7 +668,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
           if (!running()) return;
           assistant.content += sentence.ja;
           assistant.translation += sentence.zh;
-          if (!turn.hidden) {
+          if (!turn.hidden && !original) {
             emit({ type: 'segment.ready', ...scope(turn), segment_id: segmentId, ja: sentence.ja, zh: sentence.zh, emotion: sentence.emotion });
           }
         });
@@ -649,9 +678,13 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         if (!running()) return;
         assistant.id = ++clientState.nextMessageId;
         if (lookup?.sheet) assistant.sheets = [lookup.sheet];
+        if (turn.replacing) {
+          clientState.replayCache.delete(`${turn.conversation.id}:${turn.replacing.id}`);
+          turn.conversation.messages.pop();
+        }
         turn.conversation.messages.push(assistant);
         turn.conversation.last_active_at = new Date().toISOString();
-        if (turn.hidden) {
+        if (turn.hidden || original) {
           emit({ type: 'turn.history_saved', ...scope(turn) });
         } else {
           if (memory.referenced) emit({ type: 'memory.referenced', ...scope(turn), items: memory.referenced });
@@ -660,7 +693,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         }
         if (turn.script) clientState.stage2.settle(turn.conversation.id, turn.id, true);
         remove(turn);
-        if (memory.recorded) {
+        if (!original && memory.recorded) {
           schedule(RECORDED_DELAY_MS, () => {
             if (conversationId !== turn.conversation.id || worldline !== turn.worldline) return;
             emit({
@@ -706,6 +739,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         const ready = () => {
           authPending = false;
           authenticated = true;
+          state(name, client).regenerate.set(session, regenerate);
           emit({
             type: 'session.ready', conversation_mode: conversationId ? 'history' : 'draft',
             conversation_id: conversationId, worldline, generation: ++generation,
@@ -923,6 +957,11 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
       } else if (frame.type === 'turn.cancel') {
         const turn = active();
         if (!turn) return;
+        if (turn.replacing) {
+          emit({ type: 'turn.cancelled', ...scope(turn), reason: 'stopped' });
+          remove(turn);
+          return;
+        }
         turn.conversation.messages.push({
           id: ++state(name, client).nextMessageId, turn_id: turn.id, role: 'assistant',
           content: '[EMO:disappointed] この質問は途中で止まった。もう一度送って。',

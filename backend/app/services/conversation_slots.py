@@ -253,10 +253,13 @@ async def refresh_cache(worldline: str, session_id: str, conversation_id: str) -
         session_id, worldline=worldline, conversation_id=conversation_id,
     ) or ""
     if cache is None or cache.content_epoch != epoch:
-        history = await models.get_recent_messages(
-            session_id, limit=config.HISTORY_RAW_KEEP_MESSAGES, worldline=worldline,
-            conversation_id=conversation_id,
-        )
+        if epoch and not summary and await models.has_replaced_reply(session_id, worldline, conversation_id):
+            history = await models.get_messages_after(session_id, worldline, conversation_id, 0)
+        else:
+            history = await models.get_recent_messages(
+                session_id, limit=config.HISTORY_RAW_KEEP_MESSAGES, worldline=worldline,
+                conversation_id=conversation_id,
+            )
         cache = ContentCache(epoch, history, summary)
     else:
         cache.append(await models.get_messages_after(

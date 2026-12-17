@@ -15,25 +15,30 @@ async def store(worldline: str, session_id: str, conversation_id: str, message_i
         return []
     db = await get_db(normalize_worldline(worldline), "history")
     try:
-        row = await (await db.execute(
-            "SELECT COALESCE(MAX(no), 0) FROM message_sheets WHERE conversation_id=?", (conversation_id,),
-        )).fetchone()
-        number = int(row[0])
-        stored = []
-        for sheet in sheets:
-            number += 1
-            item = {"id": uuid.uuid4().hex, "no": number, **sheet}
-            await db.execute(
-                "INSERT INTO message_sheets(id,session_id,conversation_id,message_id,no,kind,payload) "
-                "VALUES(?,?,?,?,?,?,?)",
-                (item["id"], session_id, conversation_id, int(message_id), number, item["kind"],
-                 json.dumps(item, ensure_ascii=False)),
-            )
-            stored.append(item)
+        stored = await insert_sheets(db, session_id, conversation_id, message_id, sheets)
         await db.commit()
         return stored
     finally:
         await db.close()
+
+
+async def insert_sheets(db, session_id, conversation_id, message_id, sheets):
+    row = await (await db.execute(
+        "SELECT COALESCE(MAX(no), 0) FROM message_sheets WHERE conversation_id=?", (conversation_id,),
+    )).fetchone()
+    number = int(row[0])
+    stored = []
+    for sheet in sheets:
+        number += 1
+        item = {"id": uuid.uuid4().hex, "no": number, **sheet}
+        await db.execute(
+            "INSERT INTO message_sheets(id,session_id,conversation_id,message_id,no,kind,payload) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (item["id"], session_id, conversation_id, int(message_id), number, item["kind"],
+             json.dumps(item, ensure_ascii=False)),
+        )
+        stored.append(item)
+    return stored
 
 
 async def for_conversation(worldline: str, conversation_id: str) -> dict[int, list[dict[str, Any]]]:

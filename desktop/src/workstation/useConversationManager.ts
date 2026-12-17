@@ -15,6 +15,23 @@ import { readStoredThinking } from './thinkingStorage';
 
 type Worldline = 'steins_gate' | 'beta';
 
+class HistoryPending extends Error {}
+
+async function readHistory(url: string, isCurrent: () => boolean, onPending?: () => void) {
+  const delays = [150, 300, 600, 1200, 2400, 4800];
+  for (let attempt = 0; isCurrent(); attempt++) {
+    const response = await apiFetch(url);
+    if (response.status !== 409) return response;
+    const body = await response.clone().json().catch(() => null);
+    if (body?.detail?.code !== 'conversation_erasure_pending') return response;
+    if (!isCurrent()) return null;
+    if (attempt === delays.length) throw new HistoryPending();
+    if (attempt === 0) onPending?.();
+    await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+  }
+  return null;
+}
+
 export type ConversationEntry = PendingConversationTarget & {
   conversation: ConversationSummary;
   switchDispatched: boolean;
@@ -392,18 +409,16 @@ export function useConversationManager({
     const readId = ++messageHistoryReadRef.current;
     const entryEpoch = conversationEpochRef.current;
     const wl = latestWorldlineRef.current;
-    const promise = apiFetch(
+    const isCurrent = () => workstationMountedRef.current && readId === messageHistoryReadRef.current
+      && entryEpoch === conversationEpochRef.current && activeConversationIdRef.current === conversationId
+      && latestWorldlineRef.current === wl;
+    const promise = readHistory(
       `/api/conversations/${encodeURIComponent(conversationId)}/messages?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(wl)}`,
+      isCurrent,
     )
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => (res?.ok ? res.json() : null))
       .then((rows) => {
-        if (
-          Array.isArray(rows)
-          && readId === messageHistoryReadRef.current
-          && entryEpoch === conversationEpochRef.current
-          && activeConversationIdRef.current === conversationId
-          && latestWorldlineRef.current === wl
-        ) {
+        if (Array.isArray(rows) && isCurrent()) {
           if (reconcile) bridgeRef.current.hydrateMessageIds?.(rows, true);
           else bridgeRef.current.hydrateMessageIds?.(rows);
           return rows as HistoryMessageRow[];
@@ -417,7 +432,7 @@ export function useConversationManager({
       });
     messageIdRefreshRef.current = { convId: conversationId, epoch: entryEpoch, promise };
     return promise;
-  }, [bridgeRef, latestWorldlineRef, sessionId]);
+  }, [bridgeRef, latestWorldlineRef, sessionId, workstationMountedRef]);
 
   const refreshMessageIds = useCallback((conversationId: string, reconcile = false) => {
     void fetchMessageIds(conversationId, reconcile);
@@ -435,9 +450,15 @@ export function useConversationManager({
     let failedStatus: number | null = null;
     try {
       bridgeRef.current.stopAllPlayback();
-      const response = await apiFetch(
+      const isCurrent = () => workstationMountedRef.current && epoch === conversationEpochRef.current
+        && worldline === latestWorldlineRef.current;
+      const response = await readHistory(
         `/api/conversations/${encodeURIComponent(conversation.id)}/messages?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}`,
+        isCurrent,
+        () => setConversationOpenError('conversation_erasure_pending'),
       );
+      if (!response || !isCurrent()) return false;
+      setConversationOpenError(null);
       if (!response.ok) {
         failedStatus = response.status;
         await flagIfRelocating(response);
@@ -466,7 +487,8 @@ export function useConversationManager({
       console.warn('Conversation switch failed:', error);
       if (epoch === conversationEpochRef.current) {
         if (worldline === latestWorldlineRef.current) {
-          setConversationOpenError(failedStatus === null ? 'network' : `HTTP ${failedStatus}`);
+          setConversationOpenError(error instanceof HistoryPending ? 'history_pending_timeout'
+            : failedStatus === null ? 'network' : `HTTP ${failedStatus}`);
         }
         setConversationBusy(false);
       }

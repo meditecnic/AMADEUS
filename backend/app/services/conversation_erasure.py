@@ -134,6 +134,73 @@ async def request_erasure(*, session_id: str, identity_mode: str, worldline: str
     return {**await _finish_erasure(request, worldline, progress), **counts}
 
 
+async def replace_reply(turn, outbound, progress):
+    session = turn.session
+    target = session.turn.replacement
+    worldline = turn.turn_worldline
+    request = dict(request_id=_ATOMIC_REQUEST_PREFIX + str(uuid.uuid4()), session_id=session.session_id,
+                   identity_mode=turn.turn_identity_mode, conversation_id=turn.conversation_id,
+                   action="regenerate", forget_long_term=0, source_message_ids=json.dumps([target.reply_id]),
+                   state="pending", created_at=datetime.now(timezone.utc).isoformat(), cutoff_message_id=None)
+    db = await get_db(worldline, "history")
+    try:
+        await db.execute("PRAGMA synchronous=FULL")
+        await db.execute("BEGIN IMMEDIATE")
+        rows = await (await db.execute(
+            "SELECT id FROM messages WHERE session_id=? AND conversation_id=? ORDER BY id DESC LIMIT 2",
+            (session.session_id, turn.conversation_id),
+        )).fetchall()
+        if [row[0] for row in rows] != [target.reply_id, target.user_id]:
+            raise TruncateError("stale_message")
+        await db.execute(
+            "INSERT INTO staged_replies(request_id,user_id,reply_id,content,translation,sheets) VALUES(?,?,?,?,?,?)",
+            (request["request_id"], target.user_id, target.reply_id, turn.delivery.history_content,
+             turn.delivery.history_translation or None, json.dumps(outbound.sources() if outbound.lookups else [])),
+        )
+        await db.commit()
+    finally:
+        await db.close()
+
+    progress.attempting(request)
+    try:
+        memory = await get_db(worldline, "memory")
+        try:
+            await memory.execute("PRAGMA synchronous=FULL")
+            await memory.execute("BEGIN IMMEDIATE")
+            await _record_erasure(memory, request)
+            await memory.commit()
+        finally:
+            await memory.close()
+    except Exception:
+        if await _request_recorded(worldline, request["request_id"]) is False:
+            await discard_orphans(worldline, request["request_id"])
+            progress.not_stored()
+        raise
+    progress.recorded(request)
+    return await _finish_erasure(request, worldline, progress)
+
+
+async def discard_orphans(worldline, request_id=None):
+    db = await get_db(worldline, "history")
+    removed = False
+    try:
+        rows = await (await db.execute(
+            "SELECT request_id FROM staged_replies WHERE ? IS NULL OR request_id=?", (request_id, request_id),
+        )).fetchall()
+        for row in rows:
+            recorded = await _request_recorded(worldline, row[0])
+            if recorded is None and request_id is not None:
+                raise RuntimeError("Cannot verify orphan reply")
+            if recorded is False:
+                await db.execute("DELETE FROM staged_replies WHERE request_id=?", (row[0],))
+                removed = True
+        await db.commit()
+    finally:
+        await db.close()
+    if (removed or request_id is not None) and not await checkpoint_erased(worldline, "history"):
+        raise RuntimeError("Orphan reply checkpoint pending")
+
+
 async def _request_recorded(worldline: str, request_id: str) -> bool | None:
     try:
         db = await get_db(worldline, 'memory')
@@ -380,6 +447,13 @@ async def _record_erasure(db, request):
                   :source_message_ids,:state,:created_at,:cutoff_message_id)""", request,
     )
     discarded_diaries = await erase_conversation_diaries(db, request)
+    if request["action"] == "regenerate":
+        await db.execute(
+            """DELETE FROM memory_ingest_jobs WHERE session_id=? AND identity_mode=? AND conversation_id=?
+               AND job_id IN (SELECT value FROM json_each(?))""",
+            (request["session_id"], request["identity_mode"], request["conversation_id"], json.dumps(discarded_diaries)),
+        )
+        return
     await db.execute(
         """UPDATE memory_ingest_jobs SET state='cancelled', retryable=0,
            lease_owner=NULL, lease_expires_at=NULL, next_attempt_at=NULL,
@@ -489,22 +563,37 @@ async def _finish_erasure(request: dict, worldline: str,
                 raise ErasurePending(request) from exc
             logger.warning("[Erasure] history step failed (%s); retrying", type(exc).__name__)
             await asyncio.sleep(delay)
-    if progress is not None:
+    replacing = request["action"] == "regenerate"
+    if progress is not None and not replacing:
         progress.erased(request)
     try:
         await remove_truncated_audio(worldline, request['conversation_id'], json.loads(request['source_message_ids']))
         from app.services.attachments import sweep_pending_deletions
 
-        await sweep_pending_deletions(worldline)
+        if replacing:
+            from app.services.voice_cache import confirm_audio_erased
+
+            old_id = json.loads(request["source_message_ids"])[0]
+            if not await confirm_audio_erased(request["conversation_id"], old_id):
+                raise ErasurePending(request)
+            if not await checkpoint_erased(worldline, "history", "memory"):
+                raise ErasurePending(request)
+        else:
+            await sweep_pending_deletions(worldline)
         db = await get_db(worldline, 'memory')
         try:
             await db.execute("UPDATE conversation_erasure_requests SET state='completed' WHERE request_id=?", (request['request_id'],))
             await db.commit()
         finally:
             await db.close()
-        # Delete, forget and truncate (edit-and-resend, rollback) all end here.
-        await checkpoint_erased(worldline, 'history', 'memory')
+        if replacing:
+            if progress is not None:
+                progress.erased(request)
+        else:
+            await checkpoint_erased(worldline, 'history', 'memory')
     except Exception as exc:
+        if replacing:
+            raise ErasurePending(request) from exc
         logger.warning("[Erasure] cleanup after history failed (%s)", type(exc).__name__)
     return counts
 
@@ -512,6 +601,8 @@ async def _finish_erasure(request: dict, worldline: str,
 async def _erase_history(request: dict, worldline: str) -> dict[str, int]:
     db = await get_db(worldline, 'history')
     try:
+        if request["action"] == "regenerate":
+            await db.execute("PRAGMA synchronous=FULL")
         await db.execute('BEGIN IMMEDIATE')
         completed = await (await db.execute('SELECT 1 FROM conversation_erasure_commits WHERE request_id=?',
                                              (request['request_id'],))).fetchone()
@@ -527,6 +618,27 @@ async def _erase_history(request: dict, worldline: str) -> dict[str, int]:
                AND (?='delete' OR id IN (SELECT value FROM json_each(?)))''',
             (request['session_id'], request['conversation_id'], request['action'], request['source_message_ids']),
         )
+        if request["action"] == "regenerate":
+            from app.services.sheets import insert_sheets
+
+            staged = await (await db.execute(
+                "SELECT * FROM staged_replies WHERE request_id=? AND reply_id=?",
+                (request["request_id"], json.loads(request["source_message_ids"])[0]),
+            )).fetchone()
+            if not staged or messages.rowcount != 1:
+                raise ErasurePending(request)
+            inserted = await db.execute(
+                '''INSERT INTO messages(session_id,conversation_id,role,content,translation,turn_id,revision)
+                   SELECT session_id,conversation_id,'assistant',?,?,turn_id,revision FROM messages
+                   WHERE id=? AND role='user' AND session_id=? AND conversation_id=?''',
+                (staged["content"], staged["translation"], staged["user_id"],
+                 request["session_id"], request["conversation_id"]),
+            )
+            if inserted.rowcount != 1:
+                raise ErasurePending(request)
+            await insert_sheets(db, request["session_id"], request["conversation_id"],
+                                inserted.lastrowid, json.loads(staged["sheets"]))
+            await db.execute("DELETE FROM staged_replies WHERE request_id=?", (request["request_id"],))
         summaries = await db.execute('DELETE FROM memory_summaries WHERE session_id=? AND conversation_id=?',
                                      (request['session_id'], request['conversation_id']))
         if request['action'] == 'delete':
@@ -592,7 +704,7 @@ async def uncommitted_requests(worldline: str, session_id: str | None = None,
         )).fetchall()}
     finally:
         await history.close()
-    return [row for row in rows if row['request_id'] not in committed]
+    return [row for row in rows if row['action'] == 'regenerate' or row['request_id'] not in committed]
 
 
 async def erasure_state(worldline: str, request_id: str) -> Literal['missing', 'uncommitted', 'committed']:
@@ -623,6 +735,7 @@ async def restore_erasure_seals(worldline: str) -> None:
 
 
 async def recover_erasures(worldline: str) -> None:
+    await discard_orphans(worldline)
     await restore_erasure_seals(worldline)
     await resume_erasures(worldline=worldline, isolate=True)
     for session_id, conversation_id in await release_erasure_seals(worldline):
@@ -648,7 +761,10 @@ async def settle_request(worldline: str, session_id: str, conversation_id: str, 
                          on_settled: Callable[[], Awaitable[None]], progress: ErasureProgress) -> None:
     async def settled() -> bool:
         state = await erasure_state(worldline, request_id)
-        if state != 'missing':
+        if state == "missing":
+            await discard_orphans(worldline, request_id)
+            progress.not_stored()
+        else:
             await resume_erasures(worldline=worldline, session_id=session_id, conversation_id=conversation_id,
                                   progress=progress)
             if await uncommitted_requests(worldline, session_id, conversation_id):
@@ -671,13 +787,16 @@ async def settle_conversation(worldline: str, session_id: str, conversation_id: 
 
 async def _settle(worldline: str, session_id: str, conversation_id: str,
                   settled: Callable[[], Awaitable[bool]]) -> None:
+    from app.services.conversation_admission import conversation_admission
+
     for delay in chain(_SETTLE_DELAYS, repeat(_SETTLE_MAX_DELAY)):
         await asyncio.sleep(delay)
         try:
-            if not await settled():
-                continue
-            await release_erasure_seals(worldline, session_id, conversation_id)
-            return
+            async with conversation_admission(worldline, session_id, conversation_id):
+                if not await settled():
+                    continue
+                await release_erasure_seals(worldline, session_id, conversation_id)
+                return
         except Exception as exc:
             logger.warning("[Erasure] background resume failed (%s)", type(exc).__name__)
 

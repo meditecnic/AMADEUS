@@ -40,7 +40,7 @@ EMBEDDING_DIMENSION = 768
 # v11: Memory observation–fact pipeline (additive tables; legacy core_facts retained).
 # v12: jina 768-dimension stable-fact version embeddings. Legacy tables unchanged.
 # v13: content-free model invocation accounting in the control store.
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 
 DEFAULT_IDENTITY_MODE = "okabe"
 IDENTITY_MODES = frozenset({"okabe", "self"})
@@ -224,6 +224,7 @@ CANDIDATE_TABLES: dict[DatabaseKind, dict[str, CandidateRole]] = {
         "memory_summaries": _P,
         "conversation_content_epochs": _P,
         "conversation_erasure_commits": _P,
+        "staged_replies": _P,
         "attachments": _P,
         "pending_file_deletions": _P,
         "message_sheets": _P,
@@ -274,6 +275,17 @@ CANDIDATE_TABLES: dict[DatabaseKind, dict[str, CandidateRole]] = {
 def candidate_tables(kind: DatabaseKind, role: CandidateRole | None = None) -> tuple[str, ...]:
     return tuple(name for name, declared in CANDIDATE_TABLES[kind].items() if role in (None, declared))
 
+
+STAGED_REPLIES_DDL = """
+CREATE TABLE IF NOT EXISTS staged_replies (
+    request_id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    reply_id INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    translation TEXT,
+    sheets TEXT NOT NULL
+);
+"""
 
 HISTORY_SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -326,6 +338,7 @@ CREATE TABLE IF NOT EXISTS conversation_content_epochs (
     epoch INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(session_id, conversation_id)
 );
+""" + STAGED_REPLIES_DDL + """
 CREATE TABLE IF NOT EXISTS conversation_erasure_commits (
     request_id TEXT PRIMARY KEY
 );
@@ -393,6 +406,21 @@ CREATE TABLE IF NOT EXISTS message_sheets (
 );
 CREATE INDEX IF NOT EXISTS idx_message_sheets_message ON message_sheets(message_id);
 CREATE INDEX IF NOT EXISTS idx_message_sheets_conversation ON message_sheets(conversation_id, no);
+"""
+
+ERASURE_REQUEST_DDL = """
+CREATE TABLE IF NOT EXISTS conversation_erasure_requests (
+    request_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    identity_mode TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    action TEXT NOT NULL CHECK(action IN ('forget','delete','regenerate')),
+    forget_long_term INTEGER NOT NULL,
+    source_message_ids TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('pending','completed')),
+    created_at TEXT NOT NULL,
+    cutoff_message_id INTEGER
+);
 """
 
 MEMORY_SCHEMA = """
@@ -495,18 +523,7 @@ CREATE INDEX IF NOT EXISTS idx_memory_ingest_jobs_state
 
 -- Durable, non-content intent across the separate history/memory databases.
 -- Retained source ids also prevent in-flight extraction from reviving erased history.
-CREATE TABLE IF NOT EXISTS conversation_erasure_requests (
-    request_id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL,
-    identity_mode TEXT NOT NULL,
-    conversation_id TEXT NOT NULL,
-    action TEXT NOT NULL CHECK(action IN ('forget','delete')),
-    forget_long_term INTEGER NOT NULL,
-    source_message_ids TEXT NOT NULL,
-    state TEXT NOT NULL CHECK(state IN ('pending','completed')),
-    created_at TEXT NOT NULL,
-    cutoff_message_id INTEGER
-);
+""" + ERASURE_REQUEST_DDL + """
 CREATE INDEX IF NOT EXISTS idx_conversation_erasure_scope
     ON conversation_erasure_requests(session_id, identity_mode, conversation_id);
 
@@ -1896,6 +1913,20 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
         if current == 17:
             _migrate_v17_to_v18(connection, kind)
             current = 18
+        if current == 18:
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                if kind == "history":
+                    connection.execute(STAGED_REPLIES_DDL)
+                elif kind == "memory" and _column_exists(connection, "conversation_erasure_requests", "action"):
+                    connection.execute("ALTER TABLE conversation_erasure_requests RENAME TO old_requests")
+                    connection.execute(ERASURE_REQUEST_DDL)
+                    connection.execute("INSERT INTO conversation_erasure_requests(rowid,request_id,session_id,"
+                                       "identity_mode,conversation_id,action,forget_long_term,source_message_ids,"
+                                       "state,created_at,cutoff_message_id) SELECT rowid,* FROM old_requests")
+                    connection.execute("DROP TABLE old_requests")
+                connection.execute("UPDATE schema_meta SET value='19' WHERE key='schema_version'")
+            current = 19
         if current not in (None, SCHEMA_VERSION):
             raise RuntimeError(f"unsupported {kind} schema version at {path}: {current}")
 

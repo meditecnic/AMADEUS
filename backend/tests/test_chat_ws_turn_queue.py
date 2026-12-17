@@ -56,6 +56,7 @@ class ReplyGate:
     reasoning_effort: str | None = None
     system_prompt: str = ""
     prefix: str = ""
+    reply: str = REPLY
 
 
 class Provider:
@@ -87,7 +88,7 @@ class Provider:
                 gate.cancelled.set()
                 raise
             usage.observe({"usage": {"prompt_tokens": 8, "completion_tokens": 5}})
-            yield {"content": REPLY.removeprefix(gate.prefix), "tool_calls": None}
+            yield {"content": gate.reply.removeprefix(gate.prefix), "tool_calls": None}
 
     async def translate_to_zh(self, text, api_key=None, **kwargs):
         return await self.translator(text, api_key)
@@ -1343,3 +1344,322 @@ def test_failed_enqueue_read_fails_only_that_send(chat, monkeypatch, failure, me
         "やり直す文"
     ]
 
+
+
+def regenerate(client, owner, cid, mid):
+    return client.post(f"/api/conversations/{cid}/regenerate", params=params(owner), json={"message_id": mid})
+
+
+def seed_exchange(client, owner, cid, text, reply, files=()):
+    async def seed():
+        pair = str(uuid4())
+        user = await models.save_message(owner, "user", text, turn_id=pair, conversation_id=cid, attachment_ids=files)
+        assistant = await models.save_message(owner, "assistant", reply, turn_id=pair, conversation_id=cid)
+        return user, assistant
+
+    return client.portal.call(seed)
+
+
+def test_regenerate_stale_busy_cancel_and_background(chat):
+    client, owner, provider, *_ = chat
+    cid, other = conv(client, owner), conv(client, owner)
+    _, stale = seed_exchange(client, owner, cid, "前の話", "前の答え")
+    user, last = seed_exchange(client, owner, cid, "次の話", "元の答え")
+    before = history(client, owner, cid)
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, cid)
+        for invalid in (stale, user):
+            response = regenerate(client, owner, cid, invalid)
+            assert response.status_code == 409 and response.json()["detail"]["code"] == "stale_message"
+        gate = provider.gate("次の話")
+        gate.prefix = "最初の結果よ。"
+        first = regenerate(client, owner, cid, last)
+        assert first.status_code == 202
+        assert gate.started.wait(5)
+        assert regenerate(client, owner, cid, last).json()["detail"]["code"] == "turn_busy"
+        ws.send_json({"type": "turn.cancel"})
+        frames = receive(ws, "turn.cancelled", turn_id=first.json()["turn_id"])
+        assert not any(f["type"] in ("turn.accepted", "segment.ready") for f in frames)
+        assert history(client, owner, cid) == before
+        gate.started.clear()
+        task = regenerate(client, owner, cid, last).json()["turn_id"]
+        assert gate.started.wait(5)
+        select(ws, other)
+        shift(ws, BETA)
+        gate.finish.set()
+        receive(ws, "turn.history_saved", conversation_id=cid, turn_id=task)
+        assert history(client, owner, other) == []
+        after = history(client, owner, cid)
+        assert after[:-1] == before[:-1]
+        assert after[-1]["id"] > last and REPLY in after[-1]["content"]
+        assert after[-1]["turn_id"] == before[-2]["turn_id"] != task
+
+
+def test_regenerate_secure_erasure_preserves_user_voice_and_sources(chat):
+    client, owner, provider, *_ = chat
+    cid = conv(client, owner)
+    text = "原声の文字起こし"
+    uid, old = seed_exchange(client, owner, cid, text, "OLD_REPLY_CANARY")
+    with closing(sqlite3.connect(_db_file(SG, "history"))) as conn, conn:
+        conn.execute("INSERT INTO message_sheets(id,session_id,conversation_id,message_id,no,kind,payload) "
+                     """VALUES('sheet',?,?,?,1,'sources','{"title":"OLD_SHEET","url":"OLD_URL"}')""", (owner, cid, old))
+        conn.execute("INSERT INTO memory_summaries(session_id,conversation_id,summary) VALUES(?,?,'OLD_SUMMARY')",
+                     (owner, cid))
+    with closing(sqlite3.connect(_db_file(SG, "memory"))) as conn, conn:
+        conn.execute("""INSERT INTO memory_diaries(diary_id,session_id,identity_mode,conversation_id,
+                      first_message_id,last_message_id,source_count,source_fingerprint,content_epoch,due_at,state,
+                      body_ja,created_at) VALUES('window',?,'okabe',?,?,?,2,'fp',0,'now','written','OLD_DIARY','now')""",
+                     (owner, cid, uid, old))
+        conn.execute("""INSERT INTO memory_observations(observation_id,session_id,identity_mode,display_text,
+                      evidence_kind,memory_class,status,created_at,updated_at)
+                      VALUES('obs',?,'okabe','USER_MEMORY','direct_user','stable_candidate','attached','now','now')""",
+                     (owner,))
+        conn.execute("""INSERT INTO memory_observation_sources VALUES('obs',?,?,'user','fp','now','present',?)""",
+                     (uid, cid, text))
+        source = conn.execute("SELECT * FROM memory_observation_sources").fetchall()
+    for mid, marker in [(uid, b"USER_VOICE"), (old, b"OLD_VOICE")]:
+        folder = voice_cache.message_cache_dir(cid, mid)
+        folder.mkdir(parents=True)
+        (folder / "000.wav").write_bytes(marker)
+    before = history(client, owner, cid)
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, cid)
+        provider.gate(text).finish.set()
+        task = regenerate(client, owner, cid, old).json()["turn_id"]
+        receive(ws, "turn.history_saved", turn_id=task)
+        after = history(client, owner, cid)
+        assert len(after) == 2 and after[0] == before[0]
+        assert not after[1].get("sheets")
+        assert (voice_cache.message_cache_dir(cid, uid) / "000.wav").read_bytes() == b"USER_VOICE"
+        assert not voice_cache.message_cache_dir(cid, old).exists()
+        with closing(sqlite3.connect(_db_file(SG, "memory"))) as conn:
+            assert conn.execute("SELECT * FROM memory_observation_sources").fetchall() == source
+            assert conn.execute("SELECT display_text FROM memory_observations").fetchone() == ("USER_MEMORY",)
+        from test_secure_erasure import _files_holding
+
+        assert not _files_holding(_db_file(SG, "history").parent, "OLD_")
+        assert not _files_holding(voice_cache.voice_cache_root(), "OLD_VOICE")
+
+
+def test_regenerate_attachment_stays_out_of_next_memory_request(chat, monkeypatch):
+    client, owner, provider, *_ = chat
+    client.portal.call(jobs.stop_background_worker)
+    cid = conv(client, owner, identity_mode="self")
+    marker = "紫色の秘密の観測記録"
+    upload = client.post(f"/api/conversations/{cid}/attachments", params={**params(owner), "name": "note.txt"},
+                         content=marker.encode(), headers={"content-type": "text/plain"})
+    uid, old = seed_exchange(client, owner, cid, "読んで", "古い返事", [upload.json()["id"]])
+    before = history(client, owner, cid)
+    calls = []
+
+    async def answer(active_history, **kwargs):
+        calls.append(active_history)
+        yield {"content": marker + "よ。" if len(calls) == 1 else REPLY, "tool_calls": None}
+
+    monkeypatch.setattr(provider, "get_chat_stream", answer)
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, cid)
+        task = regenerate(client, owner, cid, old).json()["turn_id"]
+        receive(ws, "turn.history_saved", turn_id=task)
+        assert str(calls[0]).count(marker) == 1 and "古い返事" not in str(calls[0])
+        after = history(client, owner, cid)
+        assert after[0] == before[0] and after[0]["id"] == uid
+        assert marker in after[1]["content"]
+        submit(ws, "我喜欢美式咖啡。")
+        receive(ws, "turn.completed")
+        next_id = history(client, owner, cid)[-2]["id"]
+        captured = {}
+
+        async def capture(**kwargs):
+            captured.update(kwargs)
+            return {"observations": [], "operations": []}
+
+        async def extract():
+            job = await enqueue_memory_job(session_id=owner, worldline=SG, conversation_id=cid,
+                                           identity_mode="self", source_message_id=next_id,
+                                           provider_id="deepseek", model_id="deepseek-chat")
+            await jobs.process_memory_job(job_id=job["job_id"], memory_completion=capture)
+
+        client.portal.call(extract)
+        assert "咖啡" in captured["user_text"] and marker not in str(captured)
+
+
+def test_regenerate_long_conversation_keeps_context(chat):
+    client, owner, provider, *_ = chat
+    cid = conv(client, owner)
+    for index in range(21):
+        _, old = seed_exchange(client, owner, cid, f"観測番号{index}", f"観測済み{index}")
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, cid)
+        gate = provider.gate("観測番号20")
+        gate.finish.set()
+        task = regenerate(client, owner, cid, old).json()["turn_id"]
+        receive(ws, "turn.history_saved", turn_id=task)
+        assert "観測済み20" not in str(gate.history)
+        following = provider.gate("続きを教えて")
+        following.finish.set()
+        submit(ws, "続きを教えて")
+        receive(ws, "turn.completed")
+        assert "観測番号0" in str(following.history)
+        assert "観測番号20" in str(following.history) and REPLY in str(following.history)
+        assert "観測済み20" not in str(following.history)
+        assert len(history(client, owner, cid)) == 44
+
+
+@pytest.mark.parametrize("cut", ["staged", "requested", "swapped"])
+def test_regenerate_restart_recovers_one_complete_version(tmp_path, monkeypatch, cut):
+    from test_secure_erasure import _files_holding, _running_app
+
+    owner = f"restart-{uuid4()}"
+    with _running_app(tmp_path, monkeypatch) as client:
+        cid = conv(client, owner)
+        uid, old = seed_exchange(client, owner, cid, "元の入力", "OLD_REPLY_CANARY")
+        with closing(sqlite3.connect(_db_file(SG, "history"))) as conn, conn:
+            conn.execute("INSERT INTO staged_replies VALUES('v17:test',?,?,'NEW_REPLY_CANARY','译文',?)",
+                         (uid, old, '[{"kind":"sources","title":"new sheet"}]'))
+        if cut != "staged":
+            with closing(sqlite3.connect(_db_file(SG, "memory"))) as conn, conn:
+                conn.execute("""INSERT INTO conversation_erasure_requests VALUES(
+                             'v17:test',?,'okabe',?,'regenerate',0,?,'pending','now',NULL)""", (owner, cid, f"[{old}]"))
+        if cut == "swapped":
+            with closing(sqlite3.connect(_db_file(SG, "history"))) as conn, conn:
+                conn.execute("PRAGMA secure_delete=ON")
+                conn.execute("DELETE FROM messages WHERE id=?", (old,))
+                conn.execute("""INSERT INTO messages(session_id,conversation_id,role,content,translation,turn_id)
+                             SELECT session_id,conversation_id,'assistant','NEW_REPLY_CANARY','译文',turn_id
+                             FROM messages WHERE id=?""", (uid,))
+                conn.execute("""INSERT INTO message_sheets(id,session_id,conversation_id,message_id,no,kind,payload)
+                             VALUES('sheet',?,?,last_insert_rowid(),1,'sources','{"title":"new sheet"}')""", (owner, cid))
+                conn.execute("DELETE FROM staged_replies")
+                conn.execute("INSERT INTO conversation_erasure_commits VALUES('v17:test')")
+    for _ in range(2):
+        with _running_app(tmp_path, monkeypatch) as client:
+            rows = history(client, owner, cid)
+            assert len(rows) == 2 and rows[0]["id"] == uid
+            assert rows[0]["turn_id"] == rows[1]["turn_id"]
+            if cut == "staged":
+                assert rows[1]["id"] == old
+                assert not _files_holding(_db_file(SG, "history").parent, "NEW_REPLY_CANARY")
+            else:
+                assert rows[1]["content"] == "NEW_REPLY_CANARY"
+                assert rows[1]["sheets"][0]["title"] == "new sheet"
+                assert not _files_holding(_db_file(SG, "history").parent, "OLD_REPLY_CANARY")
+
+
+@pytest.mark.parametrize("reply", ["[EMO:neutral] （笑）", "[EMO:neutral]", "！！！"])
+def test_regenerate_unpublishable_output_preserves_history(chat, reply):
+    client, owner, provider, *_ = chat
+    cid = conv(client, owner)
+    _, old = seed_exchange(client, owner, cid, "質問です", "以前の回答です")
+    before = history(client, owner, cid)
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, cid)
+        gate = provider.gate("質問です")
+        gate.reply = reply
+        gate.finish.set()
+        task = regenerate(client, owner, cid, old).json()["turn_id"]
+        receive(ws, "turn.started", turn_id=task)
+        frames = receive(ws, "conversation.turn_state", running=False)
+        assert not any(f["type"] in ("turn.history_saved", "turn.completed", "segment.ready") for f in frames)
+        assert any(f["type"] == "turn.cancelled" and f["reason"] == "failed" for f in frames)
+        assert history(client, owner, cid) == before
+
+
+@pytest.mark.parametrize("blocked", ["none", "delete", "checkpoint"])
+def test_regenerate_memory_commit_failure_keeps_old_reply(chat, blocked):
+    client, owner, provider, *_ = chat
+    cid = conv(client, owner)
+    _, old = seed_exchange(client, owner, cid, "質問です", "以前の回答です")
+    before = history(client, owner, cid)
+    with closing(sqlite3.connect(_db_file(SG, "memory"))) as conn, conn:
+        conn.execute("""CREATE TRIGGER stop_replace BEFORE INSERT ON conversation_erasure_requests
+                     BEGIN SELECT RAISE(ABORT,'write failed'); END""")
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket, closing(
+        sqlite3.connect(_db_file(SG, "history"))
+    ) as db:
+        ws = auth(socket, cid)
+        if blocked == "delete":
+            db.execute("""CREATE TRIGGER stop_cleanup BEFORE DELETE ON staged_replies
+                       BEGIN SELECT RAISE(ABORT,'cleanup failed'); END""")
+        elif blocked == "checkpoint":
+            db.execute("BEGIN")
+            db.execute("SELECT * FROM messages").fetchall()
+        provider.gate("質問です").finish.set()
+        task = regenerate(client, owner, cid, old).json()["turn_id"]
+        receive(ws, "turn.started", turn_id=task)
+        if blocked != "none":
+            receive(ws, "conversation.turn_state", running=False)
+            assert regenerate(client, owner, cid, old).json()["detail"]["code"] == "turn_busy"
+            if blocked == "delete":
+                assert db.execute("SELECT 1 FROM staged_replies").fetchone()
+                db.execute("DROP TRIGGER stop_cleanup")
+            else:
+                db.rollback()
+            with closing(sqlite3.connect(_db_file(SG, "memory"))) as memory:
+                memory.execute("DROP TRIGGER stop_replace")
+        while True:
+            frame = ws.receive_json()
+            if frame["type"] == "turn.cancelled":
+                assert frame["turn_id"] == task and frame["reason"] == "failed"
+                break
+            assert frame["type"] not in ("turn.completed", "turn.history_saved")
+        assert history(client, owner, cid) == before
+        assert client.post("/api/data/backups").status_code == 200
+        with closing(sqlite3.connect(_db_file(SG, "history"))) as conn:
+            assert not conn.execute("SELECT 1 FROM staged_replies").fetchall()
+
+
+def test_regenerate_defers_completion_until_pinned_wal_is_clean(chat):
+    from test_secure_erasure import _files_holding
+
+    client, owner, provider, *_ = chat
+    cid = conv(client, owner)
+    for text in ("一つ目", "二つ目"):
+        seed_exchange(client, owner, cid, text, "確認しました")
+    _, old = seed_exchange(client, owner, cid, "次の観測", "WAL_OLD_REPLY")
+    path = _db_file(SG, "history")
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, cid)
+        provider.gate("次の観測").finish.set()
+        with closing(sqlite3.connect(path)) as reader:
+            reader.execute("BEGIN")
+            reader.execute("SELECT * FROM messages").fetchall()
+            task = regenerate(client, owner, cid, old).json()["turn_id"]
+            receive(ws, "turn.started", turn_id=task)
+            frames = receive(ws, "conversation.turn_state", running=False)
+            assert not any(frame["type"] in ("turn.cancelled", "turn.history_saved") for frame in frames)
+            assert regenerate(client, owner, cid, old).json()["detail"]["code"] == "turn_busy"
+            assert client.post("/api/data/backups").status_code == 409
+        receive(ws, "turn.history_saved", turn_id=task)
+        assert not _files_holding(path.parent, "WAL_OLD_REPLY")
+        rows = history(client, owner, cid)
+        assert len(rows) == 6
+        with closing(sqlite3.connect(_db_file(SG, "memory"))) as memory:
+            assert memory.execute(
+                "SELECT last_message_id FROM memory_diaries WHERE conversation_id=?", (cid,),
+            ).fetchall() == [(rows[-1]["id"],)]
+
+
+def test_queued_regenerate_keeps_accepted_model_and_user_pair(chat):
+    client, owner, provider, *_ = chat
+    first = conv(client, owner)
+    cid = conv(client, owner, model_id="deepseek-flash")
+    uid, old = seed_exchange(client, owner, cid, "観測を続けて", "以前の回答")
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, first)
+        running = provider.gate("先行する会話")
+        start(ws, "先行する会話", running)
+        select(ws, cid)
+        task = regenerate(client, owner, cid, old).json()["turn_id"]
+        receive(ws, "conversation.turn_state", conversation_id=cid, queued=[task])
+        assert regenerate(client, owner, cid, old).json()["detail"]["code"] == "turn_busy"
+        changed = client.patch(f"/api/conversations/{cid}", params=params(owner), json={"provider_id": "custom"})
+        assert changed.status_code == 200 and changed.json()["model_id"] == "local-model"
+        select(ws, first)
+        gate = provider.gate("観測を続けて")
+        gate.finish.set()
+        running.finish.set()
+        receive(ws, "turn.history_saved", turn_id=task)
+        assert gate.model == "deepseek-flash"
+        rows = history(client, owner, cid)
+        assert rows[0]["id"] == uid and rows[1]["turn_id"] == rows[0]["turn_id"]

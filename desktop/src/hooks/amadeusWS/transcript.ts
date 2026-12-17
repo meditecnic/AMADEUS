@@ -205,7 +205,7 @@ export function withHistoryIds(
         });
       byId.delete(row.id);
     }
-    next = [...durable, ...next.filter((message) => byId.has(message.dbId))];
+    next = [...durable, ...next.filter((message) => message.dbId === undefined)];
     if (durable.some((message) => message.role === 'assistant') && !next.some((message) => message.streaming)) {
       emotionFrom = durable;
     }
