@@ -450,6 +450,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     activeNotice,
     emotion,
     conversationTurns,
+    regenerate,
+    regenerating,
     withdrawTurn,
     sendChat,
     canSendChat,
@@ -846,7 +848,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const replyRunning = turnActive || isSynthesizing || Boolean(activeConversationTurns?.running);
   const typingBlocked = status !== 'READY' || sessionState === 'rejected' || sessionState === 'unknown'
     || conv.conversationBusy || conv.conversationReconnectEpoch !== null || providerRuntime.providerGone || relocating;
-  const submitBlocked = typingBlocked || replyRunning || queuedTurns.length > 0;
+  const submitBlocked = Boolean(regenerating) || typingBlocked || replyRunning || queuedTurns.length > 0;
   const stopMode = Boolean(turnActive || isSynthesizing || showRunningNotice);
   const desk = useSheetDesk({
     sheets: conversationSheets,
@@ -1098,6 +1100,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
           replayStatus={playback.replayStatus}
           isPlaying={playback.isPlaying}
           speakingId={playback.speakingId}
+          onRegenerate={!submitBlocked && regenerate ? (message) => {
+            if (!message.dbId) return;
+            playback.stopAllPlayback();
+            void regenerate(message.dbId).catch((error) => pushMessageNotice({
+              kind: 'error', text: error.message === 'turn_busy' ? '她正在回复，请稍后再试。' : '未能重新生成，请核对最新消息和附件。',
+            }));
+          } : undefined}
           onReplay={(targetMsg) => { void playback.replayMessage(targetMsg); }}
           onStopReplay={() => playback.stopReplay(true)}
           onStopVoice={handleStopVoice}
@@ -1112,6 +1121,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
               preserveEditDraft(text);
             }
           }}
+          regenerating={regenerating}
           showRunningNotice={Boolean(showRunningNotice)}
           dateLabel={dateLabel}
           dayLabel={dayLabel}

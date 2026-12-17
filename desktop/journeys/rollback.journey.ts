@@ -204,3 +204,16 @@ test.describe('rollback and edit-and-resend', () => {
     await expect(page.getByRole('article').filter({ hasText: 'KURISU' }).last()).toContainText(LAST_REPLY);
   });
 });
+
+test('regenerate retains her last reply until its single replacement is saved', async ({ page, app }) => {
+  await app.enter('rollback');
+  await app.session('回滚旅程主会话').click();
+  const old = '第三轮结果属于待回滚内容。';
+  await expect(app.line(old)).toBeVisible();
+  await messageAction(page, old, '重新生成');
+  await expect(page.getByText('正在重新生成…', { exact: true })).toBeVisible();
+  await expect(app.line(old)).toBeVisible();
+  await expect(app.line(LAST_REPLY)).toBeVisible();
+  await expect(app.line(old)).toHaveCount(0);
+  await expect(app.line('第三轮：这条会被回滚删掉。')).toHaveCount(1);
+});

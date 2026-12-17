@@ -1,4 +1,4 @@
-﻿import { wsUrl, wsProtocols } from '../apiBase';
+﻿import { apiFetch, wsUrl, wsProtocols } from '../apiBase';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import {
   attachRecorded,
@@ -96,6 +96,15 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     conversationId: string; worldline: string; bubbleId: string; queued: boolean; started: boolean;
     content: string; onRejected?: () => void; withdrawn?: true;
   }>());
+  const replacements = useRef(new Map<string, { turnId?: string }>());
+  const [regenerating, setRegenerating] = useState<string[]>([]);
+  const finishReplacement = (cid: string, id?: string) => {
+    const pending = replacements.current.get(cid);
+    if (!pending || (id && pending.turnId && id !== pending.turnId) || (id && tasksRef.current.has(id))) return false;
+    replacements.current.delete(cid);
+    setRegenerating([...replacements.current.keys()]);
+    return true;
+  };
   const watchedTaskRef = useRef('');
   const activeGenerationRef = useRef<number>(-1);
   const activeConversationIdRef = useRef<string | null>(params.conversationId || null);
@@ -104,6 +113,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const dirtyHistoryRef = useRef(new Set<string>());
 
   const clearConversationTurns = () => {
+    replacements.current.clear();
+    setRegenerating([]);
     conversationTurnsRef.current = {};
     setConversationTurns({});
     dirtyHistoryRef.current.clear();
@@ -765,7 +776,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             audioDegradedV2Ref.current = { turnId: msg.turn_id, generation: msg.generation, notified: false };
             setIsThinking(true);
             setIsTurnActive(true);
-            if (!replyShown) {
+            const replacement = replacements.current.get(msg.conversation_id);
+            if (!task && replacement && (!replacement.turnId || replacement.turnId === msg.turn_id)) {
+              replacement.turnId = msg.turn_id;
+            } else if (!replyShown) {
               setMessages((prev) => withReplyStarted(prev, undefined, msg.turn_id, activeAssistantMessageId));
             }
             break;
@@ -896,13 +910,15 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
           case 'turn.history_saved':
             if (typeof msg.turn_id === 'string' && typeof msg.conversation_id === 'string') {
+              const replaced = finishReplacement(msg.conversation_id, msg.turn_id);
               endTask(msg.turn_id);
               if (msg.conversation_id === activeConversationIdRef.current) {
                 setMessages((prev) => prev.map((message) =>
                   message.role === 'assistant' && message.turnId === msg.turn_id && message.streaming
                     ? { ...message, streaming: false } : message
                 ));
-                paramsRef.current.onTurnHistorySaved?.(msg.conversation_id);
+                if (replaced) paramsRef.current.onTurnHistorySaved?.(msg.conversation_id, true);
+                else paramsRef.current.onTurnHistorySaved?.(msg.conversation_id);
               }
               if (msg.turn_id !== activeTurnIdRef.current || msg.conversation_id !== activeConversationIdRef.current
                 || pendingConversationSwitchRef.current) {
@@ -917,6 +933,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             break;
 
           case 'turn.cancelled': {
+            finishReplacement(msg.conversation_id, msg.turn_id);
             const task = endTask(msg.turn_id);
             const failed = task !== undefined && msg.reason === 'failed';
             if (failed && !task.withdrawn) {
@@ -1410,6 +1427,29 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setMessages((prev) => prev.filter((message) => !message.conversationEntryError));
   }, []);
 
+  const regenerate = useCallback(async (messageId: number) => {
+    const cid = activeConversationIdRef.current;
+    if (!cid || replacements.current.has(cid) || pendingSendRef.current) return;
+    const pending: { turnId?: string } = {};
+    replacements.current.set(cid, pending);
+    setRegenerating([...replacements.current.keys()]);
+    const { sessionId, worldline } = paramsRef.current;
+    const query = new URLSearchParams({ session_id: sessionId || getOrCreateAmadeusSessionId(), worldline: worldline || 'steins_gate' });
+    try {
+      const response = await apiFetch(`/api/conversations/${encodeURIComponent(cid)}/regenerate?${query}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message_id: messageId }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.turn_id) throw new Error(result.detail?.code);
+      pending.turnId = result.turn_id;
+    } catch (error) {
+      if (replacements.current.get(cid) !== pending) return;
+      finishReplacement(cid);
+      paramsRef.current.onBackgroundHistorySaved?.(cid);
+      if (cid === activeConversationIdRef.current) throw error;
+    }
+  }, []);
+
   const hydrateMessageIds = useCallback((rows: ReadonlyArray<HistoryMessageRow>, reconcile = false) => {
     setMessages((prev) => {
       const { next, changed, emotionFrom } = withHistoryIds(prev, rows, reconcile);
@@ -1566,6 +1606,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     activeNotice,
     emotion,
     conversationTurns,
+    regenerate,
+    regenerating: regenerating.includes(params.conversationId ?? ''),
     withdrawTurn,
     sendChat,
     stopVoice,

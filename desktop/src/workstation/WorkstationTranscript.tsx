@@ -133,7 +133,7 @@ export function UserLine({
 
 export function KurisuLine({
   message, messages, replay, disabled, worldline, arriving, sentences, speakingId, sheets, pinnedSheetId, canPin,
-  freshSheets, act, activityBusy, voicing, canStopVoice, onPin, onReplay, onStopReplay, onStopVoice, onCopy,
+  freshSheets, act, activityBusy, voicing, canStopVoice, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
   onTruncateRequest, onOpenMemory,
 }: {
   message: Message;
@@ -155,6 +155,7 @@ export function KurisuLine({
   voicing: boolean;
   canStopVoice: boolean;
   onPin: (sheet: Sheet, from: HTMLElement) => void;
+  onRegenerate?: (message: Message) => void;
   onReplay: (message: Message) => void;
   onStopReplay: () => void;
   onStopVoice: () => void;
@@ -175,6 +176,7 @@ export function KurisuLine({
         messages={messages}
         replay={replay}
         disabled={disabled}
+        onRegenerate={onRegenerate}
         onReplay={onReplay}
         onStopReplay={onStopReplay}
         onCopy={onCopy}

@@ -101,9 +101,10 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 export function MessageMenu({
-  message, messages, replay, disabled = false, onReplay, onStopReplay, onCopy, onTruncateRequest,
+  message, messages, replay, disabled = false, onRegenerate, onReplay, onStopReplay, onCopy, onTruncateRequest,
 }: {
   message: Message; messages: readonly Message[]; replay: ReplayStatus | null; disabled?: boolean;
+  onRegenerate?: (message: Message) => void;
   onReplay?: (message: Message) => void; onStopReplay?: () => void;
   onCopy: (text: string, label: string) => void; onTruncateRequest: (target: TruncateTarget) => void;
 }) {
@@ -152,6 +153,10 @@ export function MessageMenu({
                   onSelect={() => { if (isThisReplaying) onStopReplay?.(); else onReplay?.(message); }}>
                   {isThisReplaying ? (replay?.phase === 'loading' ? '取消重播' : '停止重播') : '重播'}
                 </DropdownMenu.Item>
+                {onRegenerate && message.dbId && messages.filter(row => !row.systemError).slice(-1)[0]?.id === message.id && (
+                  <DropdownMenu.Item className="ws2-menu-item" onSelect={() => onRegenerate(message)}
+                    title={BACKUP_RESIDUE_NOTE}>重新生成</DropdownMenu.Item>
+                )}
                 <DropdownMenu.Item className="ws2-menu-item" disabled={!jaText} onSelect={() => onCopy(jaText, '已复制日文')}>复制日文</DropdownMenu.Item>
                 <DropdownMenu.Item className="ws2-menu-item" disabled={!zhText} onSelect={() => onCopy(zhText, '已复制中文')}>复制中文</DropdownMenu.Item>
                 <DropdownMenu.Separator className="ws2-menu-sep" />
