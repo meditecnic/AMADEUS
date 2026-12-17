@@ -388,16 +388,19 @@ async def get_conversation_messages(
         await conversation_service.require_owned(conversation_id, session_id, wl)
     except ConversationNotFound as exc:
         raise _not_found(exc) from exc
-    async with conversation_admission(wl, session_id, conversation_id):
-        slot = registry.get(wl, session_id, conversation_id)
-        if slot and any(reason.startswith("erasure:regenerate:") for reason in slot.seals):
-            raise _conflict("conversation_erasure_pending")
-        rows = await models.get_session_messages(
-            session_id,
-            worldline=wl,
-            conversation_id=conversation_id,
-        )
-        handed_over = await sheets.for_conversation(wl, conversation_id)
+
+    async def read_history():
+        rows = await models.get_session_messages(session_id, worldline=wl, conversation_id=conversation_id)
+        return rows, await sheets.for_conversation(wl, conversation_id)
+
+    slot = registry.slot(wl, session_id, conversation_id)
+    before = slot.erasures
+    rows, handed_over = await read_history()
+    if slot.erasures != before or any(reason.startswith("erasure:regenerate:") for reason in slot.seals):
+        async with conversation_admission(*slot.key):
+            if slot.sealed:
+                raise _conflict("conversation_erasure_pending")
+            rows, handed_over = await read_history()
     for row in rows:
         if row["id"] in handed_over:
             row["sheets"] = handed_over[row["id"]]
