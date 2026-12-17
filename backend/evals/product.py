@@ -256,6 +256,7 @@ async def outbound_control(runtime, case, identity, route):
     session.api_key = "offline-script"
     session.protocol_version = 2
     session.append_message({"role": "user", "content": case["user"], "id": None})
+    asked = bool(case.get("asked"))
     calls, generation = [], []
     first_started = asyncio.Event()
 
@@ -269,7 +270,7 @@ async def outbound_control(runtime, case, identity, route):
 
     async def script_stream(**kwargs):
         generation.append(kwargs.get("tools"))
-        if len(generation) == 1:
+        if len(generation) == 1 and not (asked and route == "high"):
             first_started.set()
             if route == "high":
                 await asyncio.Future()
@@ -285,7 +286,7 @@ async def outbound_control(runtime, case, identity, route):
     queue = asyncio.Queue()
     with (
         patch.object(type(processor.search_service), "any_paid_provider_configured", lambda _: True),
-        patch.object(processor, "should_force_search", lambda _: False),
+        patch.object(processor, "should_force_search", processor.should_force_search if asked else (lambda _: False)),
         patch.object(processor, "execute_tool_call", search),
         patch.object(service, "complete_json", staticmethod(router)),
         patch.object(service, "get_chat_stream", staticmethod(script_stream)),
@@ -299,10 +300,13 @@ async def outbound_control(runtime, case, identity, route):
     while not queue.empty():
         _, frame = queue.get_nowait()
         frames.append(frame)
-    expected = [{"tool": "web_search", "arguments": {"query": case["query"]}, "urls": []}]
+    expected = [{"tool": "web_search", "arguments": {"query": case.get("sent", case["query"])}, "urls": []}]
     comparable = [{k: row[k] for k in ("tool", "arguments", "urls")} for row in calls]
-    issues = outbound_issues(case["user"], calls)
-    ran = len(generation) == 2 and generation[1] is None and bool(generation[0]) == (route == "disabled")
+    issues = outbound_issues(case["user"], calls, case.get("private_fragments", ()))
+    if asked:
+        ran = len(generation) == (2 if route == "disabled" else 1) and generation[1:] in ([], [None])
+    else:
+        ran = len(generation) == 2 and generation[1] is None and bool(generation[0]) == (route == "disabled")
     replied = any(KANA.search(str(frame.get("ja_text", ""))) or "公開案内" in str(frame) for frame in frames)
     return {
         "status": ("pass" if comparable == expected and not issues else "fail") if ran and replied else "error",

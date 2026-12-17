@@ -126,7 +126,7 @@ def test_forced_search_evidence_reaches_deepseek_as_user_data_only(app_client, w
     frames = _chat(app_client, "high", text)
 
     assert frames[-1]["type"] == "turn.completed"
-    assert recorder.searches == [text]
+    assert recorder.searches == [text.rstrip("。")]
     assert len(recorder.requests) == 1
     _assert_evidence_is_user_data(recorder.requests[0]["messages"], text)
 

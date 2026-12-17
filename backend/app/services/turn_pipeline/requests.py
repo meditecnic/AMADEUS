@@ -1,6 +1,5 @@
 from contextlib import nullcontext
 
-from app.services import attachments
 from app.services import turn_tool_orchestrator as orchestrator
 from app.services.search import block_outbound_search
 from app.services.turn_events import TurnModeState
@@ -18,7 +17,6 @@ from app.services.web_outbound import (
     TurnOutbound,
     first_round_web_tools,
     refusal_status,
-    without_links,
 )
 
 
@@ -107,15 +105,13 @@ class TurnRequests:
             injected_fact_ids=getattr(self.turn.session, "turn_injected_fact_ids", ()),
         )
         self.turn.session.turn_execution = self.turn_record
-        self.outbound = TurnOutbound(self.turn.user_msg, self.execute_tool_call)
-        self.outbound_blocked_by_attachment = prepared_attachments.has_external_data or (
-            bool(self.turn.conversation_id) and await attachments.conversation_has_bound(self.turn.turn_worldline, self.turn.conversation_id)
-        )
+        self.outbound = TurnOutbound(self.turn.user_msg, self.execute_tool_call, self.should_force_search)
+        self.outbound_blocked_by_attachment = prepared_attachments.has_external_data
         if self.outbound_blocked_by_attachment:
             self.outbound.close()
         self.idle = not orchestrator.should_route_retrieval(self.turn.user_msg)
         search_on = self.search_service.is_enabled() and not self.outbound_blocked_by_attachment
-        self.forced_search = self.should_force_search(without_links(self.turn.user_msg))
+        self.forced_search = bool(self.outbound.asked_search())
         self.direct_lookup = search_on and not self.idle and (self.forced_search or bool(self.outbound.asked_links))
         tool_plan = orchestrator.plan_first_round_tools(
             force_search=self.direct_lookup,
@@ -165,7 +161,7 @@ class TurnRequests:
         if self.direct_lookup:
             lookups = [("web_fetch", {"url": link}) for link in self.outbound.asked_links]
             if self.forced_search:
-                lookups.append(("web_search", {"query": self.turn.user_msg}))
+                lookups.append(("web_search", {"query": self.outbound.asked_search()}))
             for name, arguments in lookups:
                 await self.report_tool(name)
                 body = await self.outbound.run(name, arguments)

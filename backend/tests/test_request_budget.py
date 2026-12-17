@@ -206,7 +206,7 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
         assert getattr(session.turn_execution, "dropped_history_messages", 0) > 0
         assert "budget=32000" in caplog.text
     if kind in {"forced", "web_second"}:
-        evidence = [(CURRENT, WEB[0][1])] if kind == "forced" else WEB
+        evidence = [(CURRENT.rstrip("。"), WEB[0][1])] if kind == "forced" else WEB
         assert web_evidence_message(evidence) in captures[-1]
     if kind in {"recall", "refresh"}:
         assert {"role": "system", "content": recalled.block + "\n" + MEMORY_SECOND_TURN_NOTE} in captures[1]
