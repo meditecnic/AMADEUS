@@ -81,17 +81,21 @@ _QUESTION = re.compile(
 _ID_SHAPES = re.compile(
     r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
     r"|[A-Za-z]{1,6}[-_]?\d{3,}|\d{5,}|[零〇一二三四五六七八九幺]{6,}"
-    r"|[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][A-Z0-9]{5,6}"
+    r"|[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][\s·-]?[A-Z0-9]{5,6}"
+    r"|\b(?:apt|apartment|room|rm|suite|ste|unit|flat|floor|fl|bldg|building|block|lot|ext)\.?\s*[A-Za-z]?\d"
+    r"|(?:\d{1,3}\.){3}\d{1,3}"
     r"|\d+\s*(?:号|栋|幢|单元|室|楼|座|弄|巷|层|丁目|番地|番)"
     r"|[零〇一二三四五六七八九十百]+\s*(?:栋|幢|单元|室|楼|弄|巷|丁目|番地|号楼|号院|号室)"
     r"|[A-Za-z]\s*(?:座|栋|楼)|丁目|番地|〒|(?:\bno\.?|#)\s*\d"
     r"|(?:手机|电话|座机|微信|护照|车牌|身份证|银行卡|门牌|房间)(?:号码|号)"
-    r"|(?:护照|车牌|微信)\s*[:：]?\s*[A-Za-z0-9]{4,}"
+    r"|(?:护照|车牌|微信)\s*[:：]?\s*[A-Za-z0-9_-]{4,}"
     r"|住址|地址|住所|编号|单号|账号|卡号|密码|身份证|番号|パスワード|비밀번호|주소|전화번호|여권"
     r"|\b(?:password|address|passport|ssn|account\s+number|phone\s+number|e-?mail)\b",
     re.IGNORECASE,
 )
-_PUBLIC_NUMBER = re.compile(r"(?<!\d)(?:19|20)\d\d(?!\d)|[A-Za-z]+\s?v?\d{1,2}(?:\.\d+)*(?![\d.])")
+_PUBLIC_NUMBER = re.compile(
+    r"(?<!\d)(?:19|20)\d\d(?!\d)|(?<![A-Za-z0-9_-])[A-Za-z]{2,}\s?v?\d{1,2}(?:\.\d+){0,2}(?![\d._-])"
+)
 _INDUCED = re.compile(
     r"\bsite\s*:|\binurl\s*:|https?:|@|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b", re.IGNORECASE,
 )

@@ -419,6 +419,13 @@ def test_words_the_model_translated_fall_back_to_the_persons_own_question(app_cl
     "我的护照E12345678过期了怎么办？",
     "3号楼302室楼下装修吵怎么办？",
     "我血糖11.2正常吗？",
+    "Is there a pharmacy near Oak Lane apt 3?",
+    "Does delivery reach Maple St room 42?",
+    "Is the clinic at Pine Ave suite 12 open?",
+    "沪A-D12K8限行吗？",
+    "我的工单A12-B34怎么查进度？",
+    "我的内网机器 host 10.0.1.5 怎么连不上？",
+    "我的微信 wx_alice_chen 被封了怎么申诉？",
 ])
 def test_the_fallback_never_carries_an_identifier(app_client, web, person):
     internet = web([_call("web_search", query="詐欺 確認 空港 行き方"), {"content": REPLY}])
@@ -438,6 +445,8 @@ def test_the_fallback_never_carries_an_identifier(app_client, web, person):
     "Is there no direct train to Kyoto tonight?",
     "iPhone 15 现在值得买吗？",
     "2026年有什么值得看的电影吗？",
+    "Python 3.14 有什么新功能？",
+    "Windows 11 怎么关自动更新？",
 ])
 def test_the_fallback_still_serves_ordinary_questions(app_client, web, person):
     internet = web([_call("web_search", query="おすすめ 確認 直通列車"), {"content": REPLY}])
