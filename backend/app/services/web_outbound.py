@@ -1,9 +1,10 @@
 """What one turn may send out to the web (DESIGN O1, O3).
 
 Search words and links come only from the person's own line. A search query the model or the router proposes is cut
-down to the words that appear in that line. When none do (the model put them in another language), the person's own
-question goes instead; a clause that carries a number, address or account detail never stands in. A lookup the person
-asked for sends only the clause that asks, never the rest of the line. Links never go out as search words.
+down to the words that appear in that line. When none do and the proposal is plain words in another language, the
+person's own last question goes instead; a question that carries a number, address or account detail never stands in,
+and a proposal with a site filter or an address never gets a stand-in. A lookup the person asked for sends one
+clause, the last that asks, never the rest of the line. Links never go out as search words.
 A link ends where the person sees it end. It is read at once only when the line asks the assistant to read it; a
 model that can call tools may also choose to read it. A line saying not to open or send the link out stops both.
 One round of lookups per turn: once outside text has entered the turn, nothing more goes out.
@@ -55,19 +56,44 @@ _READ_DECLINED = re.compile(
     re.IGNORECASE,
 )
 
-_CLAUSE = re.compile(
-    r"(?P<text>(?:[^，。！？；：\n,.!?;:]|[,.!?;:](?!\s|$))+)(?P<end>[，。！？；：\n,.!?;:]*)"
+def _clause_pattern(marks: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"(?P<text>(?:[^{marks}\n,.!?;:]|[,.!?;:](?!\s|$))+)(?P<end>[{marks}\n,.!?;:]*)"
+    )
+
+
+_CLAUSE = _clause_pattern("，。！？；：")
+_CLAUSE_JA = _clause_pattern("，。！？；：、")
+_KANA = re.compile("[\u3040-\u30ff]")
+_REQUEST = re.compile(
+    r"(?:帮我|帮忙|替我|给我|请|麻烦)[^，。！？；：\n]{0,4}?(?:查|搜)(?![出到过了完着])"
+    r"|(?:查|搜)(?:一下|一搜|查|搜|下)|(?:查询|搜索)(?:一下|下)|^\s*(?:查询|搜索)(?![出到过了完着])"
+    r"|検索して|調べて|調べる|検索する"
+    r"|\b(?:search|look\s+up|google)\b",
+    re.IGNORECASE,
 )
-_ASK_VERB = re.compile(r"查|搜|検索|調べ|\bsearch\b|\blook\s+up\b", re.IGNORECASE)
+_NARRATIVE = re.compile(r"(?:查询|查|搜索|搜|検索|調べ)(?:了|到|出|过|完|着)|查出")
 _QUESTION = re.compile(
     r"吗|呢|什么|怎么|怎样|如何|哪|几|多少|为什么|是否|有没有|能不能|可不可以|"
     r"何|どう|どこ|いつ|ですか|教えて|\b(?:what|how|where|when|which|why|who)\b",
     re.IGNORECASE,
 )
-_IDENTIFYING = re.compile(
-    r"\d|[０-９]|号|栋|幢|单元|室|房|编号|单号|账号|卡号|密码|身份证|手机|电话|邮箱|"
-    r"番号|住所|パスワード|\b(?:id|no|number|password|account|phone|email|address)\b",
+_ID_SHAPES = re.compile(
+    r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+    r"|[A-Za-z]{1,6}[-_]?\d{3,}|\d{5,}|[零〇一二三四五六七八九幺]{6,}"
+    r"|[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][A-Z0-9]{5,6}"
+    r"|\d+\s*(?:号|栋|幢|单元|室|楼|座|弄|巷|层|丁目|番地|番)"
+    r"|[零〇一二三四五六七八九十百]+\s*(?:栋|幢|单元|室|楼|弄|巷|丁目|番地|号楼|号院|号室)"
+    r"|[A-Za-z]\s*(?:座|栋|楼)|丁目|番地|〒|(?:\bno\.?|#)\s*\d"
+    r"|(?:手机|电话|座机|微信|护照|车牌|身份证|银行卡|门牌|房间)(?:号码|号)"
+    r"|(?:护照|车牌|微信)\s*[:：]?\s*[A-Za-z0-9]{4,}"
+    r"|住址|地址|住所|编号|单号|账号|卡号|密码|身份证|番号|パスワード|비밀번호|주소|전화번호|여권"
+    r"|\b(?:password|address|passport|ssn|account\s+number|phone\s+number|e-?mail)\b",
     re.IGNORECASE,
+)
+_PUBLIC_NUMBER = re.compile(r"(?<!\d)(?:19|20)\d\d(?!\d)|[A-Za-z]+\s?v?\d{1,2}(?:\.\d+)*(?![\d.])")
+_INDUCED = re.compile(
+    r"\bsite\s*:|\binurl\s*:|https?:|@|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b", re.IGNORECASE,
 )
 
 WEB_TOOL_NAMES = frozenset({"web_search", "web_fetch"})
@@ -85,8 +111,8 @@ def links_in(text: str) -> list[str]:
     return found[:MAX_LINKS]
 
 
-def without_links(text: str) -> str:
-    return " ".join(_LINK.sub(" ", text or "").split())
+def _lines_without_links(text: str) -> list[str]:
+    return [" ".join(_LINK.sub(" ", line).split()) for line in (text or "").splitlines()]
 
 
 def _dense_spans(run: str, haystack: str) -> Iterator[str]:
@@ -120,21 +146,34 @@ def outbound_query(person: str, proposed: Any) -> str:
 
 
 def _clauses(text: str) -> list[tuple[str, str]]:
-    return [(match["text"].strip(), match["end"]) for match in _CLAUSE.finditer(text) if match["text"].strip()]
+    found = []
+    for line in _lines_without_links(text):
+        pattern = _CLAUSE_JA if _KANA.search(line) else _CLAUSE
+        found.extend((match["text"].strip(), match["end"]) for match in pattern.finditer(line) if match["text"].strip())
+    return found
+
+
+def _identifying(text: str) -> bool:
+    return bool(_ID_SHAPES.search(text) or re.search(r"[\d０-９]", _PUBLIC_NUMBER.sub(" ", text)))
 
 
 def asked_query(person: str, asks: Callable[[str], bool]) -> str:
-    clauses = [text for text, _ in _clauses(without_links(person)) if asks(text)]
-    verbs = [text for text in clauses if _ASK_VERB.search(text)]
-    return " ".join(verbs or clauses)[:MAX_QUERY_CHARS]
+    asked = [text for text, _ in _clauses(person) if asks(text) and not _NARRATIVE.search(text)]
+    requests = [text for text in asked if _REQUEST.search(text)]
+    return (requests or asked or [""])[-1][:MAX_QUERY_CHARS]
 
 
 def question_query(person: str) -> str:
     questions = [
-        text for text, end in _clauses(without_links(person))
-        if (("?" in end or "？" in end) or _QUESTION.search(text)) and not _IDENTIFYING.search(text)
+        text for text, end in _clauses(person)
+        if (("?" in end or "？" in end) or _QUESTION.search(text)) and not _identifying(text)
     ]
-    return " ".join(questions)[:MAX_QUERY_CHARS]
+    return questions[-1][:MAX_QUERY_CHARS] if questions else ""
+
+
+def _translated(proposed: Any) -> bool:
+    text = str(proposed or "").strip()
+    return bool(text) and not _INDUCED.search(text)
 
 
 def _tool_name(tool: Any) -> str:
@@ -209,7 +248,8 @@ class TurnOutbound:
         if name == "web_search":
             if not search_service.can_search():
                 return self._unavailable(name, "no_search_service")
-            query = outbound_query(self.person, args.get("query")) or question_query(self.person)
+            proposed = args.get("query")
+            query = outbound_query(self.person, proposed) or (question_query(self.person) if _translated(proposed) else "")
             if not query:
                 return self._refuse(name, "query_not_in_message")
             sent = {"query": query}

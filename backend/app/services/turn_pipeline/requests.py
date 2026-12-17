@@ -17,7 +17,6 @@ from app.services.web_outbound import (
     TurnOutbound,
     first_round_web_tools,
     refusal_status,
-    without_links,
 )
 
 
@@ -112,7 +111,7 @@ class TurnRequests:
             self.outbound.close()
         self.idle = not orchestrator.should_route_retrieval(self.turn.user_msg)
         search_on = self.search_service.is_enabled() and not self.outbound_blocked_by_attachment
-        self.forced_search = self.should_force_search(without_links(self.turn.user_msg))
+        self.forced_search = bool(self.outbound.asked_search())
         self.direct_lookup = search_on and not self.idle and (self.forced_search or bool(self.outbound.asked_links))
         tool_plan = orchestrator.plan_first_round_tools(
             force_search=self.direct_lookup,
@@ -161,8 +160,8 @@ class TurnRequests:
     async def lookup(self):
         if self.direct_lookup:
             lookups = [("web_fetch", {"url": link}) for link in self.outbound.asked_links]
-            if self.forced_search and (asked := self.outbound.asked_search()):
-                lookups.append(("web_search", {"query": asked}))
+            if self.forced_search:
+                lookups.append(("web_search", {"query": self.outbound.asked_search()}))
             for name, arguments in lookups:
                 await self.report_tool(name)
                 body = await self.outbound.run(name, arguments)

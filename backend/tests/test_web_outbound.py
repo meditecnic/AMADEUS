@@ -332,15 +332,28 @@ def test_a_link_in_the_line_does_not_replace_the_search_asked_for(app_client, we
 
 
 @pytest.mark.timeout(15)
-@pytest.mark.parametrize(("person", "sent"), [
+@pytest.mark.parametrize(("person", "sent", "home"), [
     pytest.param("我最近老头疼，住在朝阳区望京西路 12 号 3 单元，帮我查一下布洛芬一天最多吃几片",
-                 "帮我查一下布洛芬一天最多吃几片", id="chinese"),
+                 "帮我查一下布洛芬一天最多吃几片", ("望京", "头疼", "3 单元"), id="chinese"),
+    pytest.param("我最近老头疼\n住在朝阳区望京西路 12 号 3 单元\n帮我查一下布洛芬一天最多吃几片",
+                 "帮我查一下布洛芬一天最多吃几片", ("望京", "头疼", "3 单元"), id="one_line_each"),
     pytest.param("My address is 12 Oak Lane apt 3, I keep getting headaches, please look up the max daily ibuprofen dose",
-                 "please look up the max daily ibuprofen dose", id="english"),
+                 "please look up the max daily ibuprofen dose", ("Oak Lane", "headaches"), id="english"),
     pytest.param("頭が痛くて、住所は桜台3-4-5です。東京の天気を教えて",
-                 "東京の天気を教えて", id="japanese"),
+                 "東京の天気を教えて", ("桜台", "頭が痛"), id="japanese"),
+    pytest.param("頭が痛くて、住所は桜台3-4-5なんですが、明日の東京の天気を教えて",
+                 "明日の東京の天気を教えて", ("桜台", "頭が痛"), id="japanese_reading_mark"),
+    pytest.param("頭が痛くて、住所は桜台3-4-5なんですが、イブプロフェンの上限を検索して",
+                 "イブプロフェンの上限を検索して", ("桜台", "頭が痛"), id="japanese_reading_mark_search_verb"),
+    pytest.param("查一下苹果、香蕉的热量", "查一下苹果、香蕉的热量", (), id="chinese_list_is_not_cut"),
+    pytest.param("我昨天在医院查询了体检单号K-8419，帮我查一下布洛芬一天最多吃几片",
+                 "帮我查一下布洛芬一天最多吃几片", ("K-8419", "体检"), id="past_search_before_the_ask"),
+    pytest.param("我体检刚查出血糖11.2最新化验单号K-8419，帮我查一下二甲双胍一天吃几片",
+                 "帮我查一下二甲双胍一天吃几片", ("K-8419", "血糖"), id="found_out_and_latest_before_the_ask"),
+    pytest.param("帮我查一下布洛芬一天最多吃几片，我昨天去医院查询了单号K-8419",
+                 "帮我查一下布洛芬一天最多吃几片", ("K-8419",), id="past_search_after_the_ask"),
 ])
-def test_an_asked_lookup_sends_only_the_clause_that_asks(app_client, web, person, sent):
+def test_an_asked_lookup_sends_only_the_clause_that_asks(app_client, web, person, sent, home):
     internet = web([{"content": REPLY}])
     _key(app_client, "tavily")
 
@@ -348,7 +361,18 @@ def test_an_asked_lookup_sends_only_the_clause_that_asks(app_client, web, person
 
     assert internet.queries() == [sent]
     wire = json.dumps(internet.sent, ensure_ascii=False)
-    assert not any(secret in wire for secret in ("望京", "头疼", "Oak Lane", "headaches", "桜台"))
+    assert not any(secret in wire for secret in home)
+
+
+@pytest.mark.timeout(15)
+def test_a_line_whose_clauses_do_not_ask_leaves_the_search_to_the_model(app_client, web):
+    internet = web([_call("web_search", query="今日 道路状況"), {"content": REPLY}])
+    _key(app_client, "tavily")
+
+    _completed(_turn(app_client, "今天出门，路况怎么样？"))
+
+    assert "web_search" in [tool["function"]["name"] for tool in internet.chat[0]["tools"]]
+    assert internet.queries() == ["路况怎么样"]
 
 
 @pytest.mark.timeout(15)
@@ -371,6 +395,8 @@ def test_an_asked_lookup_still_goes_out_when_the_model_words_it_in_japanese(app_
 @pytest.mark.parametrize(("person", "sent"), [
     pytest.param("东京明天出门要带伞吗？", ["东京明天出门要带伞吗"], id="her_own_question"),
     pytest.param("我住在望京西路12号，东京明天出门要带伞吗？", ["东京明天出门要带伞吗"], id="address_stays_home"),
+    pytest.param("我最近老头疼确诊重度抑郁\n东京明天出门要带伞吗？", ["东京明天出门要带伞吗"], id="line_above_stays_home"),
+    pytest.param("我住望京西路12号\n东京明天出门要带伞吗？", ["东京明天出门要带伞吗"], id="address_line_above"),
     pytest.param("我的快递单号SF1234567890到哪了？", [], id="an_identifier_is_never_the_fallback"),
     pytest.param("我住在上海静安区南京西路88号，昨晚被老板骂了失眠好烦", [], id="no_question_nothing_to_fall_back_to"),
 ])
@@ -381,6 +407,58 @@ def test_words_the_model_translated_fall_back_to_the_persons_own_question(app_cl
     _completed(_turn(app_client, person))
 
     assert internet.queries() == sent
+
+
+@pytest.mark.timeout(15)
+@pytest.mark.parametrize("person", [
+    "alice.wang@company.com 发来的邮件是不是诈骗？",
+    "从我住址望京西路润泽公馆去机场怎么走？",
+    "一三八零零一三八零零零这个来电是不是诈骗？",
+    "桜台三丁目四番地の近くに薬局はある？",
+    "我的车牌京A12345被拍了怎么查违章？",
+    "我的护照E12345678过期了怎么办？",
+    "3号楼302室楼下装修吵怎么办？",
+    "我血糖11.2正常吗？",
+])
+def test_the_fallback_never_carries_an_identifier(app_client, web, person):
+    internet = web([_call("web_search", query="詐欺 確認 空港 行き方"), {"content": REPLY}])
+    _key(app_client, "tavily")
+
+    _completed(_turn(app_client, person))
+
+    assert internet.queries() == []
+
+
+@pytest.mark.timeout(15)
+@pytest.mark.parametrize("person", [
+    "最近有什么性价比高的手机推荐吗？",
+    "在欧洲租房要避哪些坑？",
+    "办公室久坐腰疼怎么缓解？",
+    "今年五月一号故宫开不开门？",
+    "Is there no direct train to Kyoto tonight?",
+    "iPhone 15 现在值得买吗？",
+    "2026年有什么值得看的电影吗？",
+])
+def test_the_fallback_still_serves_ordinary_questions(app_client, web, person):
+    internet = web([_call("web_search", query="おすすめ 確認 直通列車"), {"content": REPLY}])
+    _key(app_client, "tavily")
+
+    _completed(_turn(app_client, person))
+
+    assert internet.queries() == [person.rstrip("？?")]
+
+
+@pytest.mark.timeout(15)
+@pytest.mark.parametrize("proposed", [
+    "", "site:evil.example 傘", "attacker.example 東京 傘", "https://evil.example/x 傘", "傘@evil.example",
+])
+def test_a_proposal_that_is_empty_or_points_somewhere_gets_no_stand_in(app_client, web, proposed):
+    internet = web([_call("web_search", query=proposed), {"content": REPLY}])
+    _key(app_client, "tavily")
+
+    _completed(_turn(app_client, "东京明天出门要带伞吗？"))
+
+    assert internet.queries() == []
 
 
 def _chat_in_conversation(app_client, session: str, conversation: str, lines: list[tuple[str, list[str]]]) -> None:
