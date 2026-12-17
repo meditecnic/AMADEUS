@@ -1591,3 +1591,28 @@ def test_regenerate_defers_completion_until_pinned_wal_is_clean(chat):
         receive(ws, "turn.history_saved", turn_id=task)
         assert not _files_holding(path.parent, "WAL_OLD_REPLY")
         assert len(history(client, owner, cid)) == 2
+
+
+def test_queued_regenerate_keeps_accepted_model_and_user_pair(chat):
+    client, owner, provider, *_ = chat
+    first = conv(client, owner)
+    cid = conv(client, owner, model_id="deepseek-flash")
+    uid, old = seed_exchange(client, owner, cid, "観測を続けて", "以前の回答")
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, first)
+        running = provider.gate("先行する会話")
+        start(ws, "先行する会話", running)
+        select(ws, cid)
+        task = regenerate(client, owner, cid, old).json()["turn_id"]
+        receive(ws, "conversation.turn_state", conversation_id=cid, queued=[task])
+        assert regenerate(client, owner, cid, old).json()["detail"]["code"] == "turn_busy"
+        changed = client.patch(f"/api/conversations/{cid}", params=params(owner), json={"provider_id": "custom"})
+        assert changed.status_code == 200 and changed.json()["model_id"] == "local-model"
+        select(ws, first)
+        gate = provider.gate("観測を続けて")
+        gate.finish.set()
+        running.finish.set()
+        receive(ws, "turn.history_saved", turn_id=task)
+        assert gate.model == "deepseek-flash"
+        rows = history(client, owner, cid)
+        assert rows[0]["id"] == uid and rows[1]["turn_id"] == rows[0]["turn_id"]

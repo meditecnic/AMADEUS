@@ -61,8 +61,8 @@ class Replacement:
     user_id: int
     reply_id: int
     content_epoch: int
-    provider_id: str
-    model_id: str
+    provider_id: str | None
+    model_id: str | None
     attachments: tuple[str, ...]
 
 
@@ -303,7 +303,6 @@ class ChatTurnQueue:
             outbox.put_nowait((None, rejection))
             return None
         box = Box(worldline, normalize_identity_mode(record["identity_mode"]))
-        lane = self.lanes.setdefault(box, [])
         turn = ChatTurn(
             turn_id,
             owner,
@@ -313,7 +312,7 @@ class ChatTurnQueue:
             content,
             outbox,
             protocol,
-            queued=any(other.task is None or not other.task.done() for other in lane),
+            queued=False,
             revision=max(view.generation, 1),
             reasoning_effort=reasoning_effort,
             attachment_ids=attachment_ids,
@@ -327,6 +326,7 @@ class ChatTurnQueue:
     def register(self, turn: ChatTurn) -> ChatTurn:
         box = turn.box
         lane = self.lanes.setdefault(box, [])
+        turn.queued = any(other.task is None or not other.task.done() for other in lane)
         turn.entry = registry.register(turn.worldline, self.view.session_id, turn.conversation_id, "chat", turn.owner)
         turn.entry.on_seal = lambda: self.drop(turn)
         lane.append(turn)
@@ -419,11 +419,10 @@ class ChatTurnQueue:
         state.conversation_mode = "history"
         state.identity_mode = turn.identity_mode
         state.slot_entry = turn.entry
-        state.provider_id = record.get("provider_id") or state.provider_id
-        state.model = record.get("model_id") or state.model
-        if turn.replacement:
-            state.provider_id = turn.replacement.provider_id
-            state.model = turn.replacement.model_id
+        provider_id = turn.replacement.provider_id if turn.replacement else record.get("provider_id")
+        model_id = turn.replacement.model_id if turn.replacement else record.get("model_id")
+        state.provider_id = provider_id or state.provider_id
+        state.model = model_id or state.model
         state.reasoning_effort = turn.reasoning_effort
         state.api_key = credential_store.get(state.provider_id) or ""
         state.system_prompt = render_system_prompt(
@@ -433,6 +432,7 @@ class ChatTurnQueue:
         await load_turn_state(state, turn.worldline, turn.conversation_id)
         if turn.replacement:
             from app import models
+            from app.services import attachments
 
             target = turn.replacement
             if state.content_epoch != target.content_epoch:
@@ -440,6 +440,12 @@ class ChatTurnQueue:
             rows = await models.get_messages_after(view.session_id, turn.worldline, turn.conversation_id, 0)
             if [row["id"] for row in rows[-2:]] != [target.user_id, target.reply_id]:
                 raise ConversationNotFound(turn.conversation_id)
+            if target.attachments:
+                bound = await attachments.raw_for_messages(turn.worldline, turn.conversation_id, [target.user_id])
+                files = bound.get(target.user_id, [])
+                if (tuple(file["id"] for file in files) != target.attachments
+                        or any(not attachments.describe(file)["available"] for file in files)):
+                    raise ValueError("missing attachment")
             state.history = rows[:-1]
             state.memory_summary = ""
             state._sync_emotion_from_history()
@@ -504,11 +510,11 @@ class ChatTurnQueue:
                 async with lock:
                     if turn not in lane:
                         continue
-                    if registry.sealed(worldline, view.session_id, turn.conversation_id):
-                        self.drop(turn)
-                        continue
                     if turn.task is not None or turn.cancelled or turn.owner != self.owner:
                         self.remove(turn)
+                        continue
+                    if registry.sealed(worldline, view.session_id, turn.conversation_id):
+                        self.drop(turn)
                         continue
                     try:
                         record = await conversation_service.require_owned(

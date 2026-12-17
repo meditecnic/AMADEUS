@@ -466,6 +466,8 @@ class TurnState:
             session.session_id, self.turn_worldline, self.conversation_id,
         )
         if content_epoch != session.content_epoch:
+            if session.turn and session.turn.replacement:
+                return False
             await session.reload_history()
             if self.pending_user is not None:
                 session.append_message(self.pending_user)

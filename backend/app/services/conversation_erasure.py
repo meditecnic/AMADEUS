@@ -760,6 +760,7 @@ async def settle_request(worldline: str, session_id: str, conversation_id: str, 
         state = await erasure_state(worldline, request_id)
         if state == "missing":
             await discard_orphans(worldline, request_id)
+            progress.not_stored()
         else:
             await resume_erasures(worldline=worldline, session_id=session_id, conversation_id=conversation_id,
                                   progress=progress)
@@ -783,13 +784,16 @@ async def settle_conversation(worldline: str, session_id: str, conversation_id: 
 
 async def _settle(worldline: str, session_id: str, conversation_id: str,
                   settled: Callable[[], Awaitable[bool]]) -> None:
+    from app.services.conversation_admission import conversation_admission
+
     for delay in chain(_SETTLE_DELAYS, repeat(_SETTLE_MAX_DELAY)):
         await asyncio.sleep(delay)
         try:
-            if not await settled():
-                continue
-            await release_erasure_seals(worldline, session_id, conversation_id)
-            return
+            async with conversation_admission(worldline, session_id, conversation_id):
+                if not await settled():
+                    continue
+                await release_erasure_seals(worldline, session_id, conversation_id)
+                return
         except Exception as exc:
             logger.warning("[Erasure] background resume failed (%s)", type(exc).__name__)
 

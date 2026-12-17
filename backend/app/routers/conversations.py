@@ -138,7 +138,7 @@ class ErasurePhase:
         return self.request is not None and request["request_id"] == self.request["request_id"]
 
 
-async def _store_and_erase(slot, checking: str, record: dict, work, settled):
+async def _store_and_erase(slot, checking: str, record: dict, work, settled, *, replacement=None):
     worldline, session_id, conversation_id = slot.key
     phase = ErasurePhase()
 
@@ -146,6 +146,10 @@ async def _store_and_erase(slot, checking: str, record: dict, work, settled):
         phase.name, phase.request = "may_be_stored", request
 
     def not_stored() -> None:
+        if replacement and replacement.settling:
+            replacement.settling = False
+            replacement.reason = "failed"
+            replacement.end()
         phase.name, phase.request = "checking", None
 
     def recorded(request: dict) -> None:
@@ -161,6 +165,8 @@ async def _store_and_erase(slot, checking: str, record: dict, work, settled):
         slot.erasures += 1
 
     def finish_later(request: dict) -> None:
+        if replacement:
+            replacement.settling = True
         if phase.name != "stored":
             recorded(request)
         spawn_settle(settle_request(worldline, session_id, conversation_id, request["request_id"], settled, progress))
@@ -583,7 +589,7 @@ async def attachment_thumbnail(
 async def regenerate_reply(conversation_id: str, request: RegenerateRequest, session_id: str, worldline: str = "steins_gate"):
     from app.routers.chat_ws import sessions
     from app.services import attachments
-    from app.services.chat_turn_queue import Box, ChatTurn, Replacement
+    from app.services.chat_turn_queue import ChatTurn, Replacement
 
     wl = normalize_worldline(worldline)
     slot = registry.slot(wl, session_id, conversation_id)
@@ -615,12 +621,12 @@ async def regenerate_reply(conversation_id: str, request: RegenerateRequest, ses
             raise _conflict("stale_message")
         if slot.sealed or slot.busy():
             raise _conflict("turn_busy")
-        box = Box(wl, normalize_identity_mode(record["identity_mode"]))
-        target = Replacement(user["id"], request.message_id, epoch, record.get("provider_id") or session.provider_id,
-                             record.get("model_id") or session.model, tuple(file["id"] for file in files))
+        identity = normalize_identity_mode(record["identity_mode"])
+        target = Replacement(user["id"], request.message_id, epoch, record.get("provider_id"),
+                             record.get("model_id"), tuple(file["id"] for file in files))
         turn = queue.register(ChatTurn(
-            str(uuid4()), owner, wl, box.identity_mode, conversation_id, user["content"], outbox,
-            session.protocol_version, queued=bool(queue.lanes.get(box)), revision=binding.generation,
+            str(uuid4()), owner, wl, identity, conversation_id, user["content"], outbox,
+            session.protocol_version, queued=False, revision=binding.generation,
             reasoning_effort=session.reasoning_effort, replacement=target, queue=queue,
         ))
         return {"turn_id": turn.id}
@@ -630,12 +636,13 @@ async def commit_replacement(turn, outbound, report_saved):
     from app.services.conversation_erasure import history_erasure_cursor, replace_reply
 
     session = turn.session
-    key = (turn.turn_worldline, session.session_id, turn.conversation_id)
+    worldline, session_id, conversation_id = turn.turn_worldline, session.session_id, turn.conversation_id
+    key = (worldline, session_id, conversation_id)
     slot = registry.slot(*key)
     checking = f"checking:{uuid4()}"
     async with conversation_admission(*key):
         if (slot.sealed or session.erasure_pending or await history_erasure_cursor(*key) != turn.expected_erasure
-                or await models.get_conversation_content_epoch(key[1], key[0], key[2]) != session.content_epoch):
+                or await models.get_conversation_content_epoch(session_id, worldline, conversation_id) != session.content_epoch):
             return
         async with commit_lock(session.session_id):
             slot.seals.add(checking)
@@ -644,14 +651,14 @@ async def commit_replacement(turn, outbound, report_saved):
         return await replace_reply(turn, outbound, progress)
 
     async def settled():
-        await _settle_foreground(key[2], key[1], key[0], deleted=None, neighbor=None)
+        await _settle_foreground(conversation_id, session_id, worldline, deleted=None, neighbor=None)
         rows = await models.get_recent_messages(session.session_id, 1, session.worldline, turn.conversation_id)
         turn.assistant_message_id = rows[0]["id"]
         turn.expected_erasure = await history_erasure_cursor(*key)
         session.slot_entry.replied = True
         await report_saved()
 
-    task = asyncio.create_task(_store_and_erase(slot, checking, {}, work, settled))
+    task = asyncio.create_task(_store_and_erase(slot, checking, {}, work, settled, replacement=session.turn))
     _erasures.add(task)
     task.add_done_callback(_erasure_done)
     try:
@@ -661,10 +668,9 @@ async def commit_replacement(turn, outbound, report_saved):
             except asyncio.CancelledError:
                 continue
         task.result()
-    except HTTPException as exc:
-        if exc.detail != {"code": "conversation_erasure_pending"}:
+    except HTTPException:
+        if not session.turn.settling:
             raise
-        session.turn.settling = True
 
 
 @router.post("/{conversation_id}/messages/{message_id}/replay")
