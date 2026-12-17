@@ -436,18 +436,6 @@ async def for_messages(worldline: str, conversation_id: str) -> dict[int, list[d
     return grouped
 
 
-async def conversation_has_bound(worldline: str, conversation_id: str) -> bool:
-    db = await get_db(worldline, "history")
-    try:
-        row = await (await db.execute(
-            "SELECT 1 FROM attachments WHERE conversation_id=? AND message_id IS NOT NULL LIMIT 1",
-            (conversation_id,),
-        )).fetchone()
-        return row is not None
-    finally:
-        await db.close()
-
-
 async def raw_for_messages(worldline: str, conversation_id: str, message_ids: list[int]) -> dict[int, list[dict]]:
     if not message_ids:
         return {}

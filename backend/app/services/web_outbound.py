@@ -1,7 +1,9 @@
 """What one turn may send out to the web (DESIGN O1, O3).
 
 Search words and links come only from the person's own line. A search query the model or the router proposes is cut
-down to the words that appear in that line; when none do, nothing is searched. Links never go out as search words.
+down to the words that appear in that line. When none do (the model put them in another language), the person's own
+question goes instead; a clause that carries a number, address or account detail never stands in. A lookup the person
+asked for sends only the clause that asks, never the rest of the line. Links never go out as search words.
 A link ends where the person sees it end. It is read at once only when the line asks the assistant to read it; a
 model that can call tools may also choose to read it. A line saying not to open or send the link out stops both.
 One round of lookups per turn: once outside text has entered the turn, nothing more goes out.
@@ -50,6 +52,21 @@ _READ_DECLINED = re.compile(
     r"開かないで|読まないで|見ないで|アクセスしないで|送らないで|"
     r"\b(?:don'?t|do\s+not|never)\s+(?:open|read|visit|click|fetch|check|send|share|post)\b|"
     r"\bsave\s+(?:this|it)\b|\bfor\s+later\b",
+    re.IGNORECASE,
+)
+
+_CLAUSE = re.compile(
+    r"(?P<text>(?:[^，。！？；：\n,.!?;:]|[,.!?;:](?!\s|$))+)(?P<end>[，。！？；：\n,.!?;:]*)"
+)
+_ASK_VERB = re.compile(r"查|搜|検索|調べ|\bsearch\b|\blook\s+up\b", re.IGNORECASE)
+_QUESTION = re.compile(
+    r"吗|呢|什么|怎么|怎样|如何|哪|几|多少|为什么|是否|有没有|能不能|可不可以|"
+    r"何|どう|どこ|いつ|ですか|教えて|\b(?:what|how|where|when|which|why|who)\b",
+    re.IGNORECASE,
+)
+_IDENTIFYING = re.compile(
+    r"\d|[０-９]|号|栋|幢|单元|室|房|编号|单号|账号|卡号|密码|身份证|手机|电话|邮箱|"
+    r"番号|住所|パスワード|\b(?:id|no|number|password|account|phone|email|address)\b",
     re.IGNORECASE,
 )
 
@@ -102,6 +119,24 @@ def outbound_query(person: str, proposed: Any) -> str:
     return " ".join(kept)[:MAX_QUERY_CHARS]
 
 
+def _clauses(text: str) -> list[tuple[str, str]]:
+    return [(match["text"].strip(), match["end"]) for match in _CLAUSE.finditer(text) if match["text"].strip()]
+
+
+def asked_query(person: str, asks: Callable[[str], bool]) -> str:
+    clauses = [text for text, _ in _clauses(without_links(person)) if asks(text)]
+    verbs = [text for text in clauses if _ASK_VERB.search(text)]
+    return " ".join(verbs or clauses)[:MAX_QUERY_CHARS]
+
+
+def question_query(person: str) -> str:
+    questions = [
+        text for text, end in _clauses(without_links(person))
+        if (("?" in end or "？" in end) or _QUESTION.search(text)) and not _IDENTIFYING.search(text)
+    ]
+    return " ".join(questions)[:MAX_QUERY_CHARS]
+
+
 def _tool_name(tool: Any) -> str:
     return str(((tool or {}).get("function") or {}).get("name") or "")
 
@@ -142,6 +177,7 @@ class Refusal:
 class TurnOutbound:
     person: str
     execute: WebExecutor
+    asks: Callable[[str], bool] | None = None
     closed: bool = False
     links: list[str] = field(init=False)
     asked_links: list[str] = field(init=False)
@@ -157,6 +193,9 @@ class TurnOutbound:
         """Outside text is in the turn now: nothing more goes out."""
         self.closed = True
 
+    def asked_search(self) -> str:
+        return asked_query(self.person, self.asks) if self.asks else ""
+
     def can_search(self) -> bool:
         return not self.closed and search_service.can_search()
 
@@ -170,7 +209,7 @@ class TurnOutbound:
         if name == "web_search":
             if not search_service.can_search():
                 return self._unavailable(name, "no_search_service")
-            query = outbound_query(self.person, args.get("query"))
+            query = outbound_query(self.person, args.get("query")) or question_query(self.person)
             if not query:
                 return self._refuse(name, "query_not_in_message")
             sent = {"query": query}

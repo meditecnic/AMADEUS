@@ -1,6 +1,5 @@
 from contextlib import nullcontext
 
-from app.services import attachments
 from app.services import turn_tool_orchestrator as orchestrator
 from app.services.search import block_outbound_search
 from app.services.turn_events import TurnModeState
@@ -107,10 +106,8 @@ class TurnRequests:
             injected_fact_ids=getattr(self.turn.session, "turn_injected_fact_ids", ()),
         )
         self.turn.session.turn_execution = self.turn_record
-        self.outbound = TurnOutbound(self.turn.user_msg, self.execute_tool_call)
-        self.outbound_blocked_by_attachment = prepared_attachments.has_external_data or (
-            bool(self.turn.conversation_id) and await attachments.conversation_has_bound(self.turn.turn_worldline, self.turn.conversation_id)
-        )
+        self.outbound = TurnOutbound(self.turn.user_msg, self.execute_tool_call, self.should_force_search)
+        self.outbound_blocked_by_attachment = prepared_attachments.has_external_data
         if self.outbound_blocked_by_attachment:
             self.outbound.close()
         self.idle = not orchestrator.should_route_retrieval(self.turn.user_msg)
@@ -164,8 +161,8 @@ class TurnRequests:
     async def lookup(self):
         if self.direct_lookup:
             lookups = [("web_fetch", {"url": link}) for link in self.outbound.asked_links]
-            if self.forced_search:
-                lookups.append(("web_search", {"query": self.turn.user_msg}))
+            if self.forced_search and (asked := self.outbound.asked_search()):
+                lookups.append(("web_search", {"query": asked}))
             for name, arguments in lookups:
                 await self.report_tool(name)
                 body = await self.outbound.run(name, arguments)
