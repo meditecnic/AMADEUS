@@ -196,6 +196,13 @@ async def delete_diary(*, session_id: str, identity_mode: str, worldline: str, d
 async def erase_conversation_diaries(db, request: dict) -> list[str]:
     """Apply a durable erasure intent in its existing memory write transaction."""
     scope = (request["session_id"], request["identity_mode"], request["conversation_id"])
+    if request["action"] == "regenerate":
+        removed = await (await db.execute(
+            """DELETE FROM memory_diaries WHERE session_id=? AND identity_mode=? AND conversation_id=?
+               AND deleted_at IS NULL AND ? BETWEEN first_message_id AND last_message_id RETURNING diary_id""",
+            (*scope, json.loads(request["source_message_ids"])[0]),
+        )).fetchall()
+        return [row["diary_id"] for row in removed]
     cutoff = request.get("cutoff_message_id")
     if cutoff is not None:
         scope_sql = "session_id=? AND identity_mode=? AND conversation_id=?"

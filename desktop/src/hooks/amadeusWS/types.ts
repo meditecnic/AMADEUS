@@ -71,7 +71,7 @@ export interface UseAmadeusWSParams {
   }) => void;
   onTurnStarted?: (conversationId?: string | null) => void;
   onTurnCompleted?: (reconcileHistory?: boolean) => void;
-  onTurnHistorySaved?: (conversationId: string) => void;
+  onTurnHistorySaved?: (conversationId: string, reconcile?: boolean) => void;
   onBackgroundHistorySaved?: (conversationId: string) => void;
   onUnsent?: (unsent: { worldline: string; conversationId: string; content: string }) => void;
   /** Decorative cue after this client actually writes chat.send, never on history/ACK. */
@@ -192,6 +192,8 @@ export interface UseAmadeusWSReturn {
   activeNotice: string | null;
   emotion: 'neutral' | 'tsundere' | 'embarrassed' | 'intellectual' | 'happy' | 'surprised' | 'annoyed' | 'disappointed' | 'sad';
   conversationTurns: Readonly<Record<string, ConversationTurnState>>;
+  regenerate?: (messageId: number) => Promise<void>;
+  regenerating?: boolean;
   withdrawTurn: (taskId: string) => boolean;
   sendChat: (
     content: string,

@@ -2286,7 +2286,8 @@
             }
           }
         },
-        "error_statuses": [404]
+        "error_statuses": [404, 409],
+        "error_codes": ["conversation_not_found", "conversation_erasure_pending"]
       },
       "POST /api/conversations/{conversation_id}/forget": {
         "method": "POST",
@@ -3583,7 +3584,7 @@
         "method": "POST",
         "path": "/api/conversations/{conversation_id}/regenerate",
         "frontend_used": true,
-        "availability": "planned",
+        "notes": "HTTP accepts regeneration without turn.accepted. The fresh task turn_id scopes turn.started, turn.history_saved (reload the conversation) or turn.cancelled (keep the old reply). The replacement row retains the original user turn_id for memory and attachment provenance.",
         "query": {
           "session_id": { "type": "string", "required": true },
           "worldline": { "$ref": "#/definitions/worldline", "required": false }

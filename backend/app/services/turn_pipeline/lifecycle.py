@@ -253,7 +253,9 @@ class TurnLifecycle:
                 self.stop_deadline()
                 if not turn.interrupted_history_settled and turn.user_row is not None and turn.conversation_id:
                     await self.settle_interrupted_history()
-                if turn_failed and turn.user_message_id is None and session.turn is not None:
+                if turn_failed and session.turn is not None and (
+                    turn.user_message_id is None or session.turn.replacement
+                ):
                     session.turn.reason = "failed"
                 if session.active_segment_pipeline is delivery.segment_pipeline:
                     session.active_segment_pipeline = None

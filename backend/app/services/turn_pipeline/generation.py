@@ -381,6 +381,10 @@ async def get_clean_text_stream(
         if merged_tool_calls:
             return "", "neutral", merged_tool_calls, False
             
+        replacing = session.turn is not None and session.turn.replacement is not None
+        if replacing and not published_parts and is_ignorable_non_speech_segment(text_buffer):
+            return "", "neutral", {}, False
+
         leaked_output = contains_leak(text_buffer) or publication_rejection_reason == "leak"
         # Aggregate buffer may mix JA + neutral data; per-segment publication is
         # authoritative. Only reject when nothing was published and the buffer is
@@ -479,6 +483,8 @@ async def get_clean_text_stream(
             elif not leak_retried and attempt < MAX_ATTEMPTS - 1:
                 leak_retried = True
                 continue
+            if replacing and not published_parts:
+                return "", "neutral", {}, False
             if rejection_reason == "leak":
                 fallback = _LEAK_FALLBACK
                 fallback_emotion = "neutral"

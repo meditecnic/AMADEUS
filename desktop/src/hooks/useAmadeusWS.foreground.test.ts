@@ -80,6 +80,23 @@ describe('send settlement', () => {
     draft.unmount();
   });
 
+  it('reconciles a replaced reply after reconnecting in place without history_saved', () => {
+    const onBackgroundHistorySaved = vi.fn();
+    const h = connected({ onBackgroundHistorySaved });
+    const user = { id: 1, role: 'user', content: '質問' };
+    act(() => h.result.current.hydrateMessageIds([user, { id: 2, role: 'assistant', content: '旧答' }], true));
+    expect(h.result.current.messages.at(-1)?.dbId).toBe(2);
+    onBackgroundHistorySaved.mockImplementation(() => {
+      h.result.current.hydrateMessageIds([user, { id: 3, role: 'assistant', content: '新答' }], true);
+    });
+    act(() => { latest().close(); latest().onclose?.({ code: 1006 }); });
+    act(() => { vi.advanceTimersByTime(1000); });
+    act(() => { latest().open(); latest().emit(ready('A')); });
+    expect(onBackgroundHistorySaved).toHaveBeenCalledWith('A');
+    expect(h.result.current.messages.map(row => row.dbId)).toEqual([1, 3]);
+    h.unmount();
+  });
+
   it('B4/B5: a mismatch reconnects toward the screen target and the next send goes out there', () => {
     const h = connected();
     const first = latest();

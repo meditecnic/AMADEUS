@@ -196,6 +196,26 @@ def _prune(reason: str, protected: set[str]) -> None:
             shutil.rmtree(path)
 
 
+def _check_reply_snapshots(staging: Path) -> None:
+    for directory in (staging / "worldlines").glob("*"):
+        history, memory = directory / "history.sqlite3", directory / "memory.sqlite3"
+        if not history.exists() or not memory.exists():
+            continue
+        with closing(sqlite3.connect(history.as_uri() + "?immutable=1", uri=True)) as conn:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='staged_replies'").fetchone():
+                continue
+            if conn.execute("SELECT 1 FROM staged_replies LIMIT 1").fetchone():
+                raise BackupError("backup_busy", "Reply replacement in progress", 409)
+            conn.execute("ATTACH DATABASE ? AS mem", (memory.as_uri() + "?immutable=1",))
+            if conn.execute(
+                """SELECT 1 FROM mem.conversation_erasure_requests r WHERE action='regenerate'
+                   AND (state='pending' OR NOT EXISTS (
+                       SELECT 1 FROM conversation_erasure_commits c WHERE c.request_id=r.request_id))
+                   LIMIT 1"""
+            ).fetchone():
+                raise BackupError("backup_busy", "Reply replacement in progress", 409)
+
+
 def create_backup(reason: str = "manual", *, salvage: bool = False, stop: threading.Event | None = None) -> dict:
     with _lock:
         _check_stop(stop)
@@ -240,6 +260,8 @@ def create_backup(reason: str = "manual", *, salvage: bool = False, stop: thread
                     shutil.copyfile(source, target)
                 manifest["files"].append({"path": relative, "schema_version": version,
                                           "size": target.stat().st_size, "sha256": _hash(target, stop)})
+            if reason in ("manual", "weekly"):
+                _check_reply_snapshots(staging)
             atomic_json(staging / "manifest.json", manifest)
             _check_stop(stop)
             os.replace(staging, base / backup_id)
