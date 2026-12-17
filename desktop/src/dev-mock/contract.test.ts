@@ -428,13 +428,27 @@ function exerciseScenario(
         `/api/conversations/${sampleConvId}/messages/${assistantMsg.id}/replay?${convQuery}`,
       );
     }
-    if (assistantMsg) {
-      callRest(
-        'POST',
-        '/api/conversations/{conversation_id}/regenerate',
+    if (scenarioName === 'rollback') {
+      const socket = mock.connect(makeUrl('/ws/chat?session_id=contract-session', scenarioName), (frame) => {
+        validateWsFrameJson(CONTRACT, '/ws/chat', 'server_to_client', JSON.stringify(frame));
+      }, client);
+      socket.receive({ type: 'auth', protocol_version: 2, worldline: 'steins_gate',
+        conversation_mode: 'history', conversation_id: sampleConvId });
+      vi.runAllTimers();
+      const regenerate = (id: number) => callRest(
+        'POST', '/api/conversations/{conversation_id}/regenerate',
         `/api/conversations/${sampleConvId}/regenerate?${convQuery}`,
-        { body: { message_id: assistantMsg.id }, validateRequest: true },
+        { body: { message_id: id }, validateRequest: true },
       );
+      const last = msgs[msgs.length - 1].id;
+      expect(regenerate(msgs[1].id).body).toEqual({ detail: { code: 'stale_message' } });
+      expect(regenerate(last).status).toBe(202);
+      expect(regenerate(last).body).toEqual({ detail: { code: 'turn_busy' } });
+      socket.receive({ type: 'turn.cancel' });
+      expect(regenerate(last).status).toBe(202);
+      vi.runAllTimers();
+      expect(regenerate(last).status).toBe(409);
+      socket.close();
     }
     const attachmentsPath = `/api/conversations/${sampleConvId}/attachments`;
     const uploaded = callRest(

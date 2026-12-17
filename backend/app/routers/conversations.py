@@ -382,12 +382,16 @@ async def get_conversation_messages(
         await conversation_service.require_owned(conversation_id, session_id, wl)
     except ConversationNotFound as exc:
         raise _not_found(exc) from exc
-    rows = await models.get_session_messages(
-        session_id,
-        worldline=wl,
-        conversation_id=conversation_id,
-    )
-    handed_over = await sheets.for_conversation(wl, conversation_id)
+    async with conversation_admission(wl, session_id, conversation_id):
+        slot = registry.get(wl, session_id, conversation_id)
+        if slot and any(reason.startswith("erasure:regenerate:") for reason in slot.seals):
+            raise _conflict("conversation_erasure_pending")
+        rows = await models.get_session_messages(
+            session_id,
+            worldline=wl,
+            conversation_id=conversation_id,
+        )
+        handed_over = await sheets.for_conversation(wl, conversation_id)
     for row in rows:
         if row["id"] in handed_over:
             row["sheets"] = handed_over[row["id"]]
@@ -445,7 +449,7 @@ async def truncate_conversation(
 
 class RegenerateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    message_id: int = Field(ge=1)
+    message_id: int = Field(ge=1, strict=True)
 
 
 def _not_open() -> HTTPException:
@@ -577,7 +581,90 @@ async def attachment_thumbnail(
 
 @router.post("/{conversation_id}/regenerate", status_code=status.HTTP_202_ACCEPTED)
 async def regenerate_reply(conversation_id: str, request: RegenerateRequest, session_id: str, worldline: str = "steins_gate"):
-    raise _not_open()
+    from app.routers.chat_ws import sessions
+    from app.services import attachments
+    from app.services.chat_turn_queue import Box, ChatTurn, Replacement
+
+    wl = normalize_worldline(worldline)
+    slot = registry.slot(wl, session_id, conversation_id)
+    if slot.sealed or slot.busy():
+        raise _conflict("turn_busy")
+    async with conversation_admission(*slot.key):
+        try:
+            record = await conversation_service.require_owned(conversation_id, session_id, wl)
+        except ConversationNotFound:
+            raise HTTPException(status_code=404, detail={"code": "stale_message"}) from None
+        rows = await models.get_recent_messages(session_id, 2, wl, conversation_id)
+        if slot.sealed or slot.busy():
+            raise _conflict("turn_busy")
+        if (len(rows) != 2 or rows[0]["role"] != "user" or rows[1]["role"] != "assistant"
+                or rows[1]["id"] != request.message_id):
+            raise _conflict("stale_message")
+        user = rows[0]
+        files = (await attachments.raw_for_messages(wl, conversation_id, [user["id"]])).get(user["id"], [])
+        if any(not attachments.describe(file)["available"] for file in files):
+            raise _conflict("stale_message")
+        epoch = await models.get_conversation_content_epoch(session_id, wl, conversation_id)
+        session = sessions.get(session_id)
+        if not session or session.protocol_version < 2 or not session.turn_queue.channel:
+            raise _not_open()
+        queue = session.turn_queue
+        owner, outbox = queue.channel
+        binding = session.foreground.binding(owner)
+        if not binding or (binding.worldline, binding.conversation_id) != (wl, conversation_id):
+            raise _conflict("stale_message")
+        if slot.sealed or slot.busy():
+            raise _conflict("turn_busy")
+        box = Box(wl, normalize_identity_mode(record["identity_mode"]))
+        target = Replacement(user["id"], request.message_id, epoch, record.get("provider_id") or session.provider_id,
+                             record.get("model_id") or session.model, tuple(file["id"] for file in files))
+        turn = queue.register(ChatTurn(
+            str(uuid4()), owner, wl, box.identity_mode, conversation_id, user["content"], outbox,
+            session.protocol_version, queued=bool(queue.lanes.get(box)), revision=binding.generation,
+            reasoning_effort=session.reasoning_effort, replacement=target, queue=queue,
+        ))
+        return {"turn_id": turn.id}
+
+
+async def commit_replacement(turn, outbound, report_saved):
+    from app.services.conversation_erasure import history_erasure_cursor, replace_reply
+
+    session = turn.session
+    key = (turn.turn_worldline, session.session_id, turn.conversation_id)
+    slot = registry.slot(*key)
+    checking = f"checking:{uuid4()}"
+    async with conversation_admission(*key):
+        if (slot.sealed or session.erasure_pending or await history_erasure_cursor(*key) != turn.expected_erasure
+                or await models.get_conversation_content_epoch(key[1], key[0], key[2]) != session.content_epoch):
+            return
+        async with commit_lock(session.session_id):
+            slot.seals.add(checking)
+
+    async def work(_record, progress):
+        return await replace_reply(turn, outbound, progress)
+
+    async def settled():
+        await _settle_foreground(key[2], key[1], key[0], deleted=None, neighbor=None)
+        rows = await models.get_recent_messages(session.session_id, 1, session.worldline, turn.conversation_id)
+        turn.assistant_message_id = rows[0]["id"]
+        turn.expected_erasure = await history_erasure_cursor(*key)
+        session.slot_entry.replied = True
+        await report_saved()
+
+    task = asyncio.create_task(_store_and_erase(slot, checking, {}, work, settled))
+    _erasures.add(task)
+    task.add_done_callback(_erasure_done)
+    try:
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+        task.result()
+    except HTTPException as exc:
+        if exc.detail != {"code": "conversation_erasure_pending"}:
+            raise
+        session.turn.settling = True
 
 
 @router.post("/{conversation_id}/messages/{message_id}/replay")

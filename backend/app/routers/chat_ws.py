@@ -327,6 +327,7 @@ class ChatConnection:
         if session.generation == new.generation:
             self.subscribe_memory()
         self.authenticated = True
+        session.turn_queue.channel = (self.connection_id, self.send_queue)
         self.reply({
             "type": "session.ready",
             "provider_id": claim.provider_id,
@@ -734,6 +735,8 @@ class ChatConnection:
 
     async def disconnect(self) -> None:
         session = self.session
+        if self.owner:
+            session.turn_queue.channel = None
         tasks = {self.writer_task}
         self.writer_task.cancel()
         try:

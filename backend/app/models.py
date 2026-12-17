@@ -138,6 +138,17 @@ async def get_recent_messages(
         await db.close()
 
 
+async def has_replaced_reply(session_id: str, worldline: str, conversation_id: str) -> bool:
+    db = await get_db(worldline, "memory")
+    try:
+        return await (await db.execute(
+            "SELECT 1 FROM conversation_erasure_requests WHERE session_id=? AND conversation_id=? "
+            "AND action='regenerate' LIMIT 1", (session_id, conversation_id),
+        )).fetchone() is not None
+    finally:
+        await db.close()
+
+
 async def get_messages_after(
     session_id: str,
     worldline: str,

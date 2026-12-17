@@ -1096,6 +1096,19 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     assert r.status_code == 204, r.text
     _assert_http(r, "DELETE", "/api/conversations/{conversation_id}/attachments/{attachment_id}", observed_http)
 
+    with app_client.websocket_connect("/ws/chat?session_id=http-contract") as ws:
+        _ws_send(ws, "/ws/chat", {"type": "auth", "protocol_version": 2, "client": "desktop",
+                                  "conversation_mode": "history", "conversation_id": conv_id,
+                                  "worldline": "steins_gate", "enable_tts": False})
+        _recv_until(ws, "/ws/chat", {"session.ready"})
+        r = app_client.post(f"/api/conversations/{conv_id}/regenerate", params={"session_id": "http-contract"},
+                            json={"message_id": assistant_msg_id})
+        assert r.status_code == 202, r.text
+        _assert_http(r, "POST", "/api/conversations/{conversation_id}/regenerate", observed_http)
+        _recv_until(ws, "/ws/chat", {"turn.history_saved"})
+    assistant_msg_id = app_client.get(f"/api/conversations/{conv_id}/messages",
+                                      params={"session_id": "http-contract"}).json()[-1]["id"]
+
     # Truncate from user message.
     trunc_body = {"from_message_id": user_msg_id, "expected_last_message_id": assistant_msg_id}
     validate_http_request("POST", "/api/conversations/{conversation_id}/truncate", trunc_body)
@@ -1776,7 +1789,6 @@ def test_http_all_frontend_endpoints_conform_to_contract(isolated_provider_crede
 
 
 _PLANNED_SAMPLES: dict[str, dict[str, Any]] = {
-    "POST /api/conversations/{conversation_id}/regenerate": {"params": {"session_id": "s"}, "json": {"message_id": 2}},
 }
 
 

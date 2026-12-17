@@ -74,16 +74,16 @@ _V2_DELIVERY_TYPES = frozenset(
 _V2_TERMINAL_TYPES = frozenset({"turn.completed", "turn.cancelled"})
 
 
-async def _previous_user_interaction(session: SessionState) -> datetime | None:
+async def _previous_user_interaction(session: SessionState, before_id=None) -> datetime | None:
     db = await get_db(session.worldline, "history")
     try:
         cursor = await db.execute(
             """SELECT m.created_at FROM messages AS m
                JOIN conversations AS c ON c.id = m.conversation_id
                WHERE m.session_id = ? AND c.identity_mode = ?
-                     AND m.role = 'user'
+                     AND m.role = 'user' AND (? IS NULL OR m.id < ?)
                ORDER BY m.id DESC LIMIT 1""",
-            (session.session_id, session.identity_mode),
+            (session.session_id, session.identity_mode, before_id, before_id),
         )
         row = await cursor.fetchone()
         if row is None:
@@ -492,10 +492,14 @@ class TurnState:
         session, user_msg = self.session, self.user_msg
         now = datetime.now()
         session.turn_now_local = now.astimezone() if now.tzinfo is None else now
-        session.turn_previous_user_at = await _previous_user_interaction(session)
+        target = session.turn.replacement if session.turn else None
+        session.turn_previous_user_at = await _previous_user_interaction(session, target.user_id if target else None)
         session.turn_compiled_prompt = None
         session.system_prompt = await compile_for_session(session, user_msg, provider=self.turn_provider)
         self.compiled_prompt = session.turn_compiled_prompt
+        if target:
+            self.user_message_id = target.user_id
+            return
         save_kwargs: dict = {
             "worldline": session.worldline,
             "turn_id": self.turn_id,
@@ -524,7 +528,7 @@ class TurnState:
     async def enqueue_memory(self, turn_record):
         session, user_msg = self.session, self.user_msg
         from app.services.memory_v11.jobs import enqueue_memory_job
-        if user_msg.strip():
+        if user_msg.strip() and not (session.turn and session.turn.replacement):
             try:
                 provider_id = (
                     self.turn_provider.provider_id if self.turn_provider is not None else None
@@ -564,6 +568,33 @@ class TurnState:
                 type(exc).__name__,
             )
 
+    async def archive_voice(self):
+        session, delivery = self.session, self.delivery
+        if (delivery.turn_audio is not None and delivery.segment_pipeline is not None
+                and (session.turn is None or not session.turn.hidden)):
+            staged_segments = delivery.turn_audio.complete_segments(
+                voice_stopped=bool(
+                    delivery.segment_pipeline.voice_stopped
+                    or session.voice_stopped_turn_id == self.turn_id
+                ),
+                tts_enabled=bool(session.enable_tts),
+            )
+            if staged_segments:
+                try:
+                    from app.services.voice_cache import archive_audio
+
+                    await archive_audio(
+                        worldline=self.turn_worldline,
+                        session_id=session.session_id,
+                        conversation_id=self.conversation_id,
+                        message_id=int(self.assistant_message_id),
+                        expected_erasure=self.expected_erasure,
+                        segments=staged_segments,
+                        source="original",
+                    )
+                except Exception as exc:
+                    logger.warning("[VoiceCache] archive failed (%s); chat continues", type(exc).__name__)
+
     async def persist(self, final_emotion, outbound, turn_record, turn_deadline, report_history_saved):
         session, user_msg = self.session, self.user_msg
         send_queue, epoch, delivery = self.send_queue, self.epoch, self.delivery
@@ -592,30 +623,7 @@ class TurnState:
                         await delivery.segment_pipeline.cancel(reason="superseded_generation")
                     await send_queue.put((epoch, {"type": "status", "dsk": "idle", "state": "done", "tts": "idle"}))
                     return
-                if (delivery.turn_audio is not None and delivery.segment_pipeline is not None
-                        and (session.turn is None or not session.turn.hidden)):
-                    staged_segments = delivery.turn_audio.complete_segments(
-                        voice_stopped=bool(
-                            delivery.segment_pipeline.voice_stopped
-                            or session.voice_stopped_turn_id == self.turn_id
-                        ),
-                        tts_enabled=bool(session.enable_tts),
-                    )
-                    if staged_segments:
-                        try:
-                            from app.services.voice_cache import archive_audio
-
-                            await archive_audio(
-                                worldline=self.turn_worldline,
-                                session_id=session.session_id,
-                                conversation_id=self.conversation_id,
-                                message_id=int(self.assistant_message_id),
-                                expected_erasure=self.expected_erasure,
-                                segments=staged_segments,
-                                source="original",
-                            )
-                        except Exception as exc:
-                            logger.warning("[VoiceCache] archive failed (%s); chat continues", type(exc).__name__)
+                await self.archive_voice()
                 session.append_message(
                     {
                         "role": "assistant",
@@ -746,12 +754,25 @@ async def processor_loop(
         requests = turn.requests()
         await requests.prepare()
         final_text, final_emotion, emo_tag_found = await requests.generate()
+        if session.turn and session.turn.replacement and not final_text.strip():
+            await turn.delivery.segment_pipeline.cancel(reason=None)
+            session.turn.reason = "failed"
+            return
         _update_emotion(session, final_emotion, emo_tag_found)
         await turn.delivery.finish(
             session, send_queue, epoch, final_text, final_emotion,
             user_msg, turn.turn_provider, turn.turn_identity_mode,
         )
         lifecycle.stop_deadline()
+        if session.turn and session.turn.replacement:
+            from app.routers.conversations import commit_replacement
+
+            if turn.delivery.full_ja_text.strip():
+                await commit_replacement(turn, requests.outbound, lifecycle.report_history_saved)
+                if turn.assistant_message_id:
+                    await turn.archive_voice()
+                    await turn.enqueue_memory(requests.turn_record)
+            return
         await turn.persist(
             final_emotion, requests.outbound, requests.turn_record,
             lifecycle.turn_deadline, lifecycle.report_history_saved,
