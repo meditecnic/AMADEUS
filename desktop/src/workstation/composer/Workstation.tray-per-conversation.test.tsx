@@ -378,7 +378,7 @@ beforeEach(() => {
     if (url.startsWith('/api/voice/input')) {
       return json({
         local_model: {
-          id: 'sensevoice-small-int8', state: 'ready', size_bytes: 1, downloaded_bytes: 1, error: null, manual_path: '',
+          id: 'sensevoice-small-int8', state: 'ready', runtime: 'available', size_bytes: 1, downloaded_bytes: 1, error: null, manual_path: '',
         },
         deepseek_asr_fallback: { enabled: false, visible: true, available: true, sends_to: 'deepseek' },
       });

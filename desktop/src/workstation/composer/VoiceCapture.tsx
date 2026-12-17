@@ -109,31 +109,37 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
     opening.current = true;
     const mine = ++run.current;
     const stale = () => mine !== run.current;
-    setNotice(null);
-    const settings = await transcriber.settings();
-    if (stale()) return;
-    if (settings && !voiceUsable(settings)) { opening.current = false; setSetup(settings); return; }
-    setSetup(null);
-    scopeRef.current?.beforeListen?.();
-    heardRef.current = [];
-    setWords([]);
-    previewRef.current = null;
-    const opened = await openEar();
-    if (stale()) { opened?.close(); return; }
-    opening.current = false;
-    if (!opened) { setNotice('麦克风打不开。看看麦克风接好没有，系统里是否允许 Amadeus 使用它。'); return; }
-    ear.current = opened;
-    spokenIn.current = at.draftKey;
-    moveTo('listening');
-    hearing.current = transcriber.listen({ sessionId: at.sessionId, worldline: at.worldline }, opened, {
-      text: (piece) => {
-        if (stale()) return;
-        heardRef.current = [...heardRef.current, piece.text];
-        setWords(heardRef.current);
-        if (piece.previewId) previewRef.current = piece.previewId;
-      },
-      error: ({ code, message }) => { if (!stale()) drop(message, code); },
-    });
+    try {
+      setNotice(null);
+      const settings = await transcriber.settings();
+      if (stale()) return;
+      if (!settings) { setNotice('语音输入现在连不上本地服务。'); return; }
+      if (!voiceUsable(settings)) { setSetup(settings); return; }
+      setSetup(null);
+      scopeRef.current?.beforeListen?.();
+      heardRef.current = [];
+      setWords([]);
+      previewRef.current = null;
+      const opened = await openEar();
+      if (stale()) { opened?.close(); return; }
+      if (!opened) { setNotice('麦克风打不开。看看麦克风接好没有，系统里是否允许 Amadeus 使用它。'); return; }
+      ear.current = opened;
+      spokenIn.current = at.draftKey;
+      moveTo('listening');
+      hearing.current = transcriber.listen({ sessionId: at.sessionId, worldline: at.worldline }, opened, {
+        text: (piece) => {
+          if (stale()) return;
+          heardRef.current = [...heardRef.current, piece.text];
+          setWords(heardRef.current);
+          if (piece.previewId) previewRef.current = piece.previewId;
+        },
+        error: ({ code, message }) => { if (!stale()) drop(message, code); },
+      });
+    } catch {
+      if (!stale()) drop('语音输入没能打开，再按一下试试。', null);
+    } finally {
+      if (!stale()) opening.current = false;
+    }
   };
 
   const finish = (keep: boolean) => {
@@ -354,7 +360,8 @@ export function VoiceSetup({ voice }: { voice: VoiceCaptureState }) {
   }
   const model = setup.local_model;
   const fallback = setup.deepseek_asr_fallback;
-  const ready = model.state === 'ready' || (fallback.enabled && fallback.available);
+  const ready = voiceUsable(setup);
+  const filesOnly = model.state === 'ready' && model.runtime === 'missing';
   const percent = model.size_bytes ? Math.min(100, Math.round((model.downloaded_bytes / model.size_bytes) * 100)) : 0;
   return (
     <section className="ws2-voice-setup" role="dialog" aria-label="语音识别设置">
@@ -363,7 +370,8 @@ export function VoiceSetup({ voice }: { voice: VoiceCaptureState }) {
       </p>
       <div className="ws2-voice-setup-row">
         <strong>本机识别模型</strong>
-        {model.state === 'ready' && <span>已就绪，录音不出本机。</span>}
+        {model.state === 'ready' && !filesOnly && <span>已就绪，录音不出本机。</span>}
+        {filesOnly && <span>模型文件在，但本机缺语音识别运行库，本机转写用不了。重新安装 Amadeus 能补上。</span>}
         {model.state === 'downloading' && (
           <>
             <span>正在下载 {percent}%</span>

@@ -57,6 +57,7 @@ async def websocket_voice_endpoint(websocket: WebSocket):
     last_speech_at: float | None = None
     authenticated = False
     recognition = asyncio.Lock()
+    cancelled = 0
 
     async def commit(reason: str):
         async with recognition:
@@ -70,6 +71,7 @@ async def websocket_voice_endpoint(websocket: WebSocket):
 
     async def transcribe(reason: str):
         nonlocal last_speech_at
+        line = cancelled
         pcm = bytes(buffer)
         buffer.clear()
         last_speech_at = None
@@ -84,14 +86,14 @@ async def websocket_voice_endpoint(websocket: WebSocket):
         except SpeechUnavailable:
             await websocket.send_json({
                 "type": "voice.error", "code": "stt_unavailable", "stage": "stt",
-                "message": "语音识别还不能用：本地模型没下载，DeepSeek 兜底也没打开。",
+                "message": speech_service.unavailable_message(),
             })
             return
         except Exception as exc:
             print(f"[STT Error] ({type(exc).__name__})")
             await websocket.send_json({"type": "voice.error", "stage": "stt", "message": "Speech recognition failed", "degraded": True})
             return
-        if not session_coordinator.holds_lease(session_id, worldline, websocket, kind="voice"):
+        if line != cancelled or not session_coordinator.holds_lease(session_id, worldline, websocket, kind="voice"):
             return
         final = {"type": "stt.final", "content": text, "emotion": emotion, "confidence": confidence}
         if text:
@@ -152,6 +154,7 @@ async def websocket_voice_endpoint(websocket: WebSocket):
             elif kind == "voice.commit":
                 await commit("manual_commit")
             elif kind == "voice.cancel":
+                cancelled += 1
                 buffer.clear()
                 last_speech_at = None
                 await websocket.send_json({"type": "voice.cancelled"})

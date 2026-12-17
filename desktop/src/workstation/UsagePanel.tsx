@@ -18,6 +18,12 @@ const money = (currency: string, amount: number) => {
   const sign = CURRENCY[currency];
   return sign ? `${sign}${value}` : `${value} ${currency}`;
 };
+const spoken = (seconds: number) => {
+  const tenths = Math.round(seconds * 10) / 10;
+  if (tenths < 60) return `${tenths} 秒`;
+  const whole = Math.round(seconds);
+  return `${Math.floor(whole / 60)} 分 ${whole % 60} 秒`;
+};
 const count = (value: number | null) => value === null ? '—' : value >= 1_000_000 ? `${(value / 1_000_000).toFixed(2)}M` : value >= 10_000 ? `${(value / 1000).toFixed(1)}K` : value.toLocaleString('en-US');
 
 export function UsagePanel({
@@ -128,6 +134,7 @@ export function UsagePanel({
                     {providerName(group.provider_id)}
                     {PURPOSE[group.purpose] ? ` · ${PURPOSE[group.purpose]}` : ''}
                     {group.pages !== null ? ` · ${group.pages} 页` : ''}
+                    {group.duration_seconds !== null ? ` · ${spoken(group.duration_seconds)}` : ''}
                   </small>
                 </th>
                 <td>{group.calls}</td>

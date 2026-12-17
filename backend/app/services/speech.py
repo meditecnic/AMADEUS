@@ -189,6 +189,10 @@ class SpeechService:
     def local_usable(self) -> bool:
         return self.model_ready() and self.runtime_available()
 
+    def unavailable_message(self) -> str:
+        local = '本机缺语音识别运行库' if self.model_ready() else '本地模型没下载'
+        return f'语音识别还不能用：{local}，DeepSeek 兜底也没打开。'
+
     def _load(self):
         if self._model is None:
             import sherpa_onnx
@@ -379,6 +383,7 @@ class SpeechService:
         return {
             'id': MODEL_ID,
             'state': state,
+            'runtime': 'available' if self.runtime_available() else 'missing',
             'size_bytes': size,
             'downloaded_bytes': min(done, size),
             'error': progress['error'] if state == 'failed' else None,
@@ -386,13 +391,11 @@ class SpeechService:
         }
 
     def readiness(self) -> dict[str, object]:
-        try:
-            import sherpa_onnx  # noqa: F401
+        if self.runtime_available():
             return {'ok': True, 'model': self.model_name, 'loaded': self._model is not None,
                     'model_ready': self.model_ready(), 'vad': 'silero'}
-        except (ImportError, OSError):
-            return {'ok': False, 'degraded': True, 'model': self.model_name,
-                    'error': 'sherpa-onnx/SenseVoice is not installed'}
+        return {'ok': False, 'degraded': True, 'model': self.model_name,
+                'error': 'sherpa-onnx/SenseVoice is not installed'}
 
 
 speech_service = SpeechService()

@@ -368,7 +368,7 @@ let voiceInputHandler: (method: string, url: string, body?: Record<string, unkno
 
 const voiceSettings = (model: Record<string, unknown> = {}, fallback: Record<string, unknown> = {}) => ({
   local_model: {
-    id: 'sensevoice-small-int8', state: 'absent', size_bytes: 163_002_883, downloaded_bytes: 0, error: null,
+    id: 'sensevoice-small-int8', state: 'absent', runtime: 'available', size_bytes: 163_002_883, downloaded_bytes: 0, error: null,
     manual_path: 'C:\\Amadeus\\models\\speech\\sherpa-onnx-sense-voice', ...model,
   },
   deepseek_asr_fallback: { enabled: false, visible: true, available: true, sends_to: 'deepseek', ...fallback },
@@ -2326,6 +2326,67 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     expect(mic()).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByRole('dialog', { name: '语音识别设置' })).toHaveTextContent('本地模型没下载');
     expect(screen.getByLabelText('输入消息')).toHaveValue('');
+  });
+
+  it('[661] model files without the speech runtime keep the mic shut and the setup says what is missing', async () => {
+    voiceInputHandler = () => json(voiceSettings({ state: 'ready', runtime: 'missing' }));
+    await mountReady();
+    await openHistory('conv-a');
+    const chat = latest();
+    act(() => {
+      chat.emit({ type: 'turn.started', turn_id: 'turn-1', generation: 1, conversation_id: 'conv-a' });
+      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる', zh: '还在说' });
+    });
+    await flush(20);
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    expect(voiceSockets()).toHaveLength(0);
+    expect(microphone.asked).toBe(0);
+    expect(chat.sent.filter((f) => f.type === 'turn.cancel')).toHaveLength(0);
+    const setup = screen.getByRole('dialog', { name: '语音识别设置' });
+    expect(setup).toHaveTextContent('语音识别还没准备好。');
+    expect(setup).toHaveTextContent('缺语音识别运行库');
+    expect(setup).not.toHaveTextContent('已就绪');
+  });
+
+  it('[661] with the speech runtime missing, a switched-on DeepSeek fallback still listens', async () => {
+    voiceInputHandler = () => json(voiceSettings({ state: 'ready', runtime: 'missing' }, { enabled: true }));
+    await mountReady();
+    await startSpeaking();
+  });
+
+  it('[661] when the voice settings cannot be read, the mic says so and does not stop her reply', async () => {
+    voiceInputHandler = () => json({ detail: { code: 'data_unavailable' } }, 503);
+    await mountReady();
+    await openHistory('conv-a');
+    const chat = latest();
+    act(() => {
+      chat.emit({ type: 'turn.started', turn_id: 'turn-1', generation: 1, conversation_id: 'conv-a' });
+      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる', zh: '还在说' });
+    });
+    await flush(20);
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    expect(voiceSockets()).toHaveLength(0);
+    expect(microphone.asked).toBe(0);
+    expect(chat.sent.filter((f) => f.type === 'turn.cancel')).toHaveLength(0);
+    expect(screen.getByRole('alert')).toHaveTextContent('连不上本地服务');
+  });
+
+  it('[661] a mic press that fails while opening can be pressed again', async () => {
+    let failing = true;
+    setTranscriber({
+      ...socketTranscriber,
+      settings: () => (failing ? Promise.reject(new Error('settings broke')) : socketTranscriber.settings()),
+    });
+    await mountReady();
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    expect(voiceSockets()).toHaveLength(0);
+    expect(screen.getByRole('alert')).toHaveTextContent('语音输入没能打开');
+    failing = false;
+    fireEvent.click(screen.getByRole('button', { name: '知道了' }));
+    await startSpeaking();
   });
 
   it('[639] the mic opens once however often it is pressed while it opens, and is let go when the line is dropped', async () => {
