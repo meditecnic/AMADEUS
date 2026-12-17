@@ -75,6 +75,8 @@ export function sessionErrorText(code: string): { text: string; known: boolean }
 
 /** A history conversation that could not be opened (`HTTP <status>` or `network`). */
 export function openErrorText(code: string): { text: string; known: boolean } {
+  if (code === 'conversation_erasure_pending') return { text: '正在更新这段对话，稍后会自动重试。', known: true };
+  if (code === 'history_pending_timeout') return { text: '这段对话仍在更新，请稍后再打开。', known: true };
   if (code === 'HTTP 404') return { text: '这段对话已经不在了，可能已在别处删除。', known: true };
   if (code === 'network') return { text: '连不上本地服务，没能打开这段对话。连接恢复后再点一次。', known: true };
   return { text: '没能打开这段对话，请稍后重试。', known: false };

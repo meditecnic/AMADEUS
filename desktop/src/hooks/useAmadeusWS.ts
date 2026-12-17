@@ -205,6 +205,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const watchdogTimerRef = useRef<number | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const reconnectCountRef = useRef(0);
+  const hasConnectedRef = useRef(false);
   // True only while mounted and enabled; blocks late work such as credential
   // migration from opening an orphan WebSocket after logout or teardown.
   const canConnectRef = useRef(false);
@@ -487,6 +488,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
                 activeConversationIdRef.current = msg.conversation_id;
               }
               const readyConvId = msg.conversation_mode === 'draft' ? null : (msg.conversation_id || null);
+              if (hasConnectedRef.current && !pending && readyConvId) {
+                paramsRef.current.onBackgroundHistorySaved?.(readyConvId);
+              }
+              hasConnectedRef.current = true;
               for (const { patch, resolve } of queuedRuntimeRequestsRef.current.splice(0)) {
                 if (
                   (patch.worldline !== undefined && msg.worldline !== undefined && patch.worldline !== msg.worldline)

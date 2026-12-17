@@ -173,8 +173,8 @@ async def replace_reply(turn, outbound, progress):
             await memory.close()
     except Exception:
         if await _request_recorded(worldline, request["request_id"]) is False:
-            progress.not_stored()
             await discard_orphans(worldline, request["request_id"])
+            progress.not_stored()
         raise
     progress.recorded(request)
     return await _finish_erasure(request, worldline, progress)
@@ -188,14 +188,17 @@ async def discard_orphans(worldline, request_id=None):
             "SELECT request_id FROM staged_replies WHERE ? IS NULL OR request_id=?", (request_id, request_id),
         )).fetchall()
         for row in rows:
-            if await _request_recorded(worldline, row[0]) is False:
+            recorded = await _request_recorded(worldline, row[0])
+            if recorded is None and request_id is not None:
+                raise RuntimeError("Cannot verify orphan reply")
+            if recorded is False:
                 await db.execute("DELETE FROM staged_replies WHERE request_id=?", (row[0],))
                 removed = True
         await db.commit()
     finally:
         await db.close()
-    if removed:
-        await checkpoint_erased(worldline, "history")
+    if (removed or request_id is not None) and not await checkpoint_erased(worldline, "history"):
+        raise RuntimeError("Orphan reply checkpoint pending")
 
 
 async def _request_recorded(worldline: str, request_id: str) -> bool | None:

@@ -346,6 +346,10 @@ class TurnDelivery:
                 tail = Segment(len(self.streamed_segments), label, final_emotion)
                 self.streamed_segments.append(tail)
                 self.segment_pipeline.submit(tail)
+            if not self.streamed_segments and session.turn and session.turn.replacement:
+                session.turn.reason = "failed"
+                await self.segment_pipeline.cancel(reason=None)
+                return
             if not self.streamed_segments:
                 recovery = "ごめん。応答を正しく生成できなかった。もう一度試して。"
                 recovery_emotion = "disappointed"
@@ -552,14 +556,17 @@ class TurnState:
                     "[MemoryV11] enqueue failed (%s); chat continues",
                     type(exc).__name__,
                 )
+        await self.sync_diary_windows(turn_record.snapshot.identity_mode)
+
+    async def sync_diary_windows(self, identity_mode):
         try:
             from app.services.memory_v11.diary_generation import (
                 sync_conversation_diary_windows,
             )
 
             await sync_conversation_diary_windows(
-                session_id=session.session_id,
-                identity_mode=turn_record.snapshot.identity_mode,
+                session_id=self.session.session_id,
+                identity_mode=identity_mode,
                 worldline=self.turn_worldline,
                 conversation_id=self.conversation_id,
                 through_message_id=self.assistant_message_id,
@@ -773,7 +780,6 @@ async def processor_loop(
                 await commit_replacement(turn, requests.outbound, lifecycle.report_history_saved)
                 if turn.assistant_message_id:
                     await turn.archive_voice()
-                    await turn.enqueue_memory(requests.turn_record)
             return
         await turn.persist(
             final_emotion, requests.outbound, requests.turn_record,

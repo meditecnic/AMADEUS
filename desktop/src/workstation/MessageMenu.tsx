@@ -115,6 +115,8 @@ export function MessageMenu({
   if (message.systemError || message.streaming) return null;
 
   const isAssistant = message.role === 'assistant';
+  const [previous, last] = open ? messages.filter(row => !row.systemError).slice(-2) : [];
+  const canRegenerate = last?.id === message.id && previous?.role === 'user';
   const isThisReplaying = replay?.messageId === message.id;
   const unpersistedTitle = !message.dbId ? '这条消息尚未写入记录，暂不可操作' : undefined;
   const rollbackTarget = resolveTruncateTarget(messages, message.id, 'rollback');
@@ -153,7 +155,7 @@ export function MessageMenu({
                   onSelect={() => { if (isThisReplaying) onStopReplay?.(); else onReplay?.(message); }}>
                   {isThisReplaying ? (replay?.phase === 'loading' ? '取消重播' : '停止重播') : '重播'}
                 </DropdownMenu.Item>
-                {onRegenerate && message.dbId && messages.filter(row => !row.systemError).slice(-1)[0]?.id === message.id && (
+                {onRegenerate && message.dbId && canRegenerate && (
                   <DropdownMenu.Item className="ws2-menu-item" onSelect={() => onRegenerate(message)}
                     title={BACKUP_RESIDUE_NOTE}>重新生成</DropdownMenu.Item>
                 )}

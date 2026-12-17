@@ -659,6 +659,7 @@ async def commit_replacement(turn, outbound, report_saved):
         turn.assistant_message_id = rows[0]["id"]
         turn.expected_erasure = await history_erasure_cursor(*key)
         session.slot_entry.replied = True
+        await turn.sync_diary_windows(turn.turn_identity_mode)
         await report_saved()
 
     task = asyncio.create_task(_store_and_erase(slot, checking, {}, work, settled, replacement=session.turn))

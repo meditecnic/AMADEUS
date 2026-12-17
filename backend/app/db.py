@@ -276,6 +276,17 @@ def candidate_tables(kind: DatabaseKind, role: CandidateRole | None = None) -> t
     return tuple(name for name, declared in CANDIDATE_TABLES[kind].items() if role in (None, declared))
 
 
+STAGED_REPLIES_DDL = """
+CREATE TABLE IF NOT EXISTS staged_replies (
+    request_id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    reply_id INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    translation TEXT,
+    sheets TEXT NOT NULL
+);
+"""
+
 HISTORY_SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
     key TEXT PRIMARY KEY,
@@ -327,14 +338,7 @@ CREATE TABLE IF NOT EXISTS conversation_content_epochs (
     epoch INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(session_id, conversation_id)
 );
-CREATE TABLE IF NOT EXISTS staged_replies (
-    request_id TEXT PRIMARY KEY,
-    user_id INTEGER NOT NULL,
-    reply_id INTEGER NOT NULL,
-    content TEXT NOT NULL,
-    translation TEXT,
-    sheets TEXT NOT NULL
-);
+""" + STAGED_REPLIES_DDL + """
 CREATE TABLE IF NOT EXISTS conversation_erasure_commits (
     request_id TEXT PRIMARY KEY
 );
@@ -1910,15 +1914,18 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
             _migrate_v17_to_v18(connection, kind)
             current = 18
         if current == 18:
-            if kind == "memory" and _column_exists(connection, "conversation_erasure_requests", "action"):
-                with connection:
-                    connection.execute("BEGIN IMMEDIATE")
+            with connection:
+                connection.execute("BEGIN IMMEDIATE")
+                if kind == "history":
+                    connection.execute(STAGED_REPLIES_DDL)
+                elif kind == "memory" and _column_exists(connection, "conversation_erasure_requests", "action"):
                     connection.execute("ALTER TABLE conversation_erasure_requests RENAME TO old_requests")
                     connection.execute(ERASURE_REQUEST_DDL)
                     connection.execute("INSERT INTO conversation_erasure_requests(rowid,request_id,session_id,"
                                        "identity_mode,conversation_id,action,forget_long_term,source_message_ids,"
                                        "state,created_at,cutoff_message_id) SELECT rowid,* FROM old_requests")
                     connection.execute("DROP TABLE old_requests")
+                connection.execute("UPDATE schema_meta SET value='19' WHERE key='schema_version'")
             current = 19
         if current not in (None, SCHEMA_VERSION):
             raise RuntimeError(f"unsupported {kind} schema version at {path}: {current}")
