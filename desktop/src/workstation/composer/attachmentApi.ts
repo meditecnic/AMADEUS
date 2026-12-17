@@ -20,9 +20,15 @@ const IMAGE_EXT_MIME: Record<string, string> = {
   webp: 'image/webp',
 };
 
+export const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
 const DOC_EXT_MIME: Record<string, string> = {
   pdf: 'application/pdf',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+};
+
+const LOCAL_DOC_EXT_MIME: Record<string, string> = {
+  docx: DOCX_MIME,
 };
 
 const OCR_MIMES = new Set(Object.values(DOC_EXT_MIME));
@@ -86,8 +92,22 @@ const TEXT_EXT_MIME: Record<string, string> = {
 const SUPPORTED_MIMES = new Set([
   ...Object.values(IMAGE_EXT_MIME),
   ...Object.values(DOC_EXT_MIME),
+  ...Object.values(LOCAL_DOC_EXT_MIME),
   ...Object.values(TEXT_EXT_MIME),
 ]);
+
+export const SUPPORTED_FILE_ACCEPT = [
+  ...Object.keys(DOC_EXT_MIME).map((ext) => `.${ext}`),
+  ...Object.keys(LOCAL_DOC_EXT_MIME).map((ext) => `.${ext}`),
+  DOCX_MIME,
+  ...Object.keys(TEXT_EXT_MIME).map((ext) => `.${ext}`),
+  ...Object.keys(IMAGE_EXT_MIME).map((ext) => `.${ext}`),
+].join(',');
+
+export function isSupportedUploadMime(mime: string | null | undefined): boolean {
+  if (!mime) return false;
+  return SUPPORTED_MIMES.has(mime.split(';', 1)[0].trim().toLowerCase());
+}
 
 export function resolveUploadMime(file: Pick<File, 'name' | 'type'>): string {
   const rawType = (file.type || '').split(';', 1)[0].trim().toLowerCase();
@@ -96,15 +116,31 @@ export function resolveUploadMime(file: Pick<File, 'name' | 'type'>): string {
   const ext = dot > 0 && dot < file.name.length - 1 ? file.name.slice(dot + 1).toLowerCase() : '';
   if (ext && IMAGE_EXT_MIME[ext]) return IMAGE_EXT_MIME[ext];
   if (ext && DOC_EXT_MIME[ext]) return DOC_EXT_MIME[ext];
+  if (ext && LOCAL_DOC_EXT_MIME[ext]) return LOCAL_DOC_EXT_MIME[ext];
   if (ext && TEXT_EXT_MIME[ext]) return TEXT_EXT_MIME[ext];
   if (rawType.startsWith('text/')) return 'text/plain';
   return rawType || 'application/octet-stream';
 }
 
+const REJECTED_UPLOAD_CODES = new Set([
+  'unsupported_attachment',
+  'invalid_attachment_content',
+  'attachment_empty',
+  'attachment_too_large',
+  'attachment_too_many_pages',
+  'invalid_attachment_name',
+]);
+
+export function isRejectedAttachmentErrorCode(code: string): boolean {
+  return REJECTED_UPLOAD_CODES.has(code);
+}
+
+export const UNSUPPORTED_ATTACHMENT_COPY = '暂不支持这种文件类型。';
+
 const ERROR_COPY: Record<string, string> = {
   attachment_too_large: '文件太大，超过了上传上限。',
   attachment_too_many_pages: '文档页数超过了上限。',
-  unsupported_attachment: '暂不支持这种文件类型。',
+  unsupported_attachment: UNSUPPORTED_ATTACHMENT_COPY,
   attachment_empty: '不能附加空文件。',
   invalid_attachment_content: '文件内容损坏或格式不匹配。',
   invalid_attachment_name: '文件名无效。',

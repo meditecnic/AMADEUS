@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SentAttachment } from '../stage2/types';
-import { resolveUploadMime, type AttachmentRecord } from './attachmentApi';
+import {
+  isSupportedUploadMime,
+  resolveUploadMime,
+  UNSUPPORTED_ATTACHMENT_COPY,
+  type AttachmentRecord,
+} from './attachmentApi';
 
 /** A paste longer than this becomes a chip instead of filling the field. */
 export const PASTE_CHIP_CHARS = 1500;
@@ -68,6 +73,8 @@ export interface ScopedTray extends Tray {
   markMaterializing: (fromScope: string | null, toScope?: string | null) => void;
   commitMaterialize: (fromScope: string, toScope: string) => void;
   markUploaded: (scope: string, itemId: string, record: AttachmentRecord) => boolean;
+  setError: (scope: string, message: string) => void;
+  failItem: (scope: string, itemId: string, message: string) => void;
   releaseScope: (scope: string, itemIds?: ReadonlySet<string>) => Array<{ name: string; size: number; preview: string }>;
   deleteScope: (scope: string) => void;
 }
@@ -243,6 +250,27 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
     return true;
   }, [updateScope]);
 
+  const setError = useCallback((targetScope: string, message: string) => {
+    updateScope(targetScope, (current) => ({
+      ...current,
+      errorNote: message,
+      said: message,
+    }));
+  }, [updateScope]);
+
+  const failItem = useCallback((targetScope: string, itemId: string, message: string) => {
+    const state = traysRef.current.get(targetScope);
+    const target = state?.items.find((row) => row.id === itemId);
+    if (!target) return;
+    if (target.preview) URL.revokeObjectURL(target.preview);
+    updateScope(targetScope, (current) => ({
+      ...current,
+      items: current.items.filter((row) => row.id !== itemId),
+      errorNote: `${target.name}：${message}`,
+      said: `${target.name} 未附上：${message}`,
+    }));
+  }, [updateScope]);
+
   const uploadItems = useCallback((originScope: string, kept: TrayItem[]) => {
     const currentTransport = transportRef.current;
     const canUpload = currentTransport?.canUpload
@@ -262,22 +290,13 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
         }
       }).catch((err: unknown) => {
         if (!mountedRef.current) return;
-        const state = traysRef.current.get(originScope);
-        const target = state?.items.find((row) => row.id === item.id);
-        if (!target) return;
         const message = err instanceof Error && err.message ? err.message : '附件上传失败。';
-        if (target.preview) URL.revokeObjectURL(target.preview);
-        updateScope(originScope, (current) => ({
-          ...current,
-          items: current.items.filter((row) => row.id !== item.id),
-          errorNote: `${item.name}：${message}`,
-          said: `${item.name} 未附上：${message}`,
-        }));
+        failItem(originScope, item.id, message);
       });
     }
-  }, [markUploaded, settleLater, updateScope]);
+  }, [failItem, markUploaded, settleLater]);
 
-  const add = useCallback((offered: TrayItem[]) => {
+  const add = useCallback((offered: TrayItem[], rejectedNote: string | null = null) => {
     const originScope = activeScopeRef.current;
     const currentItems = traysRef.current.get(originScope)?.items ?? EMPTY_ITEMS;
     const seen = new Map(currentItems.filter((item) => item.key).map((item) => [item.key!, item]));
@@ -295,7 +314,7 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
     const already = repeats.length ? `${[...new Set(repeats.map((item) => item.name))].join('、')} 已经附上了。` : '';
     const onTray = repeats.find((item) => currentItems.includes(item));
     if (onTray) {
-      updateScope(originScope, (current) => ({ ...current, errorNote: null, again: onTray.id }));
+      updateScope(originScope, (current) => ({ ...current, errorNote: rejectedNote, again: onTray.id }));
       const timer = window.setTimeout(() => {
         timers.current.delete(timer);
         if (!mountedRef.current) return;
@@ -309,33 +328,48 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
     if (!kept.length) {
       updateScope(originScope, (current) => ({
         ...current,
-        errorNote: null,
-        said: already || `最多附 ${TRAY_LIMIT} 个，没有再加。`,
+        errorNote: rejectedNote,
+        said: rejectedNote || already || `最多附 ${TRAY_LIMIT} 个，没有再加。`,
       }));
       return;
     }
+    const attachedLine = `已附上 ${kept.map((item) => item.name).join('、')}${next.length > kept.length ? `；最多附 ${TRAY_LIMIT} 个` : ''}。${already}`;
     updateScope(originScope, (current) => ({
       ...current,
       items: [...current.items, ...kept],
-      errorNote: null,
-      said: `已附上 ${kept.map((item) => item.name).join('、')}${next.length > kept.length ? `；最多附 ${TRAY_LIMIT} 个` : ''}。${already}`,
+      errorNote: rejectedNote,
+      said: rejectedNote ? `${attachedLine}${rejectedNote}` : attachedLine,
     }));
     uploadItems(originScope, kept);
   }, [updateScope, uploadItems]);
 
   const addFiles = useCallback((files: File[]) => {
-    add(files.map((file) => {
+    const accepted: TrayItem[] = [];
+    const rejectedNames: string[] = [];
+    for (const file of files) {
       const mime = resolveUploadMime(file);
+      if (!isSupportedUploadMime(mime)) {
+        rejectedNames.push(file.name || '未命名文件');
+        continue;
+      }
       const image = mime.startsWith('image/');
       const name = file.name || (image ? '粘贴的图片.png' : '未命名文件');
-      return {
+      accepted.push({
         id: `tray-${++serial}`, kind: image ? 'image' : 'file', name, size: file.size, mime, file, phase: 'reading',
         ...(file.name ? { key: `${file.name}\u0000${file.size}\u0000${file.lastModified}` } : {}),
         ...(image && typeof URL.createObjectURL === 'function' ? { preview: URL.createObjectURL(file) } : {}),
         ...(image ? {} : { ext: extOf(name) }),
-      } satisfies TrayItem;
-    }));
-  }, [add]);
+      });
+    }
+    const rejectedNote = rejectedNames.length
+      ? `${[...new Set(rejectedNames)].join('、')}：${UNSUPPORTED_ATTACHMENT_COPY}`
+      : null;
+    if (!accepted.length) {
+      if (rejectedNote) setError(activeScopeRef.current, rejectedNote);
+      return;
+    }
+    add(accepted, rejectedNote);
+  }, [add, setError]);
 
   const addPaste = useCallback((text: string) => {
     add([{
@@ -454,6 +488,8 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
     markMaterializing,
     commitMaterialize,
     markUploaded,
+    setError,
+    failItem,
     releaseScope,
     deleteScope,
   };

@@ -27,9 +27,11 @@ import type { ConversationCreateResult, ConversationEntryOptions } from '../useC
 import type { ProviderRuntimeController } from '../useProviderRuntime';
 import { hearKeystroke } from '../voiceEnvelope';
 import {
+  AttachmentUploadError,
   deleteAttachment,
   fetchCapabilities,
   isOcrItem,
+  isRejectedAttachmentErrorCode,
   resolveUploadMime,
   uploadAttachment,
 } from './attachmentApi';
@@ -567,9 +569,11 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
         const itemsToSend = attached.map((item) => latestInScope.get(item.id) ?? item);
         const needsUpload = itemsToSend.some((item) => !item.attachmentId);
         if (needsUpload) beginScopeUpload(uploadScope);
+        let failedItem: TrayItem | null = null;
         try {
           const resolved: SentAttachment[] = [];
           for (const item of itemsToSend) {
+            failedItem = item;
             if (item.attachmentId) {
               attachmentIds.push(item.attachmentId);
               resolved.push(toSentAttachment(item));
@@ -592,6 +596,14 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
           going = resolved;
         } catch (err) {
           console.warn('Attachment upload before send failed:', err);
+          if (failedItem && mountedRef.current) {
+            const message = err instanceof Error && err.message ? err.message : '附件上传失败，请重试。';
+            if (err instanceof AttachmentUploadError && isRejectedAttachmentErrorCode(err.code)) {
+              tray.failItem(uploadScope, failedItem.id, message);
+            } else {
+              tray.setError(uploadScope, `${failedItem.name}：${message}`);
+            }
+          }
           if (!stillThere()) giveBack();
           return;
         } finally {

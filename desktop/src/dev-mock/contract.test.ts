@@ -457,6 +457,18 @@ function exerciseScenario(
       `${attachmentsPath}?${convQuery}&name=${encodeURIComponent('截图.png')}`,
       { meta: { contentType: 'image/png', rawBody: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) } },
     );
+    const docxUploaded = callRest(
+      'POST',
+      '/api/conversations/{conversation_id}/attachments',
+      `${attachmentsPath}?${convQuery}&name=${encodeURIComponent('笔记.docx')}`,
+      {
+        meta: {
+          contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          rawBody: ZIP_MAGIC,
+        },
+      },
+    );
+    if (!isCorrupt) expect(docxUploaded.status).toBe(201);
     const unsupported = callRest(
       'POST',
       '/api/conversations/{conversation_id}/attachments',

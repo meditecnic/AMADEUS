@@ -9,9 +9,12 @@ import io
 import json
 import os
 from pathlib import Path
+import posixpath
 import uuid
 import xml.etree.ElementTree as ET
+from xml.parsers import expat
 import zipfile
+import zlib
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pypdf import PdfReader
@@ -19,6 +22,7 @@ from pypdf.errors import PdfReadError
 
 from app.db import get_data_root, get_db, normalize_worldline
 
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 IMAGE_MIMES = frozenset({"image/png", "image/jpeg", "image/webp"})
 OCR_MIMES = frozenset({
     "application/pdf",
@@ -30,12 +34,14 @@ TEXT_MIMES = frozenset({
     "text/csv",
     "application/json",
 })
+TEXT_CONTEXT_MIMES = TEXT_MIMES | frozenset({DOCX_MIME})
 EXTENSIONS = {
     "image/png": ".png",
     "image/jpeg": ".jpg",
     "image/webp": ".webp",
     "application/pdf": ".pdf",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+    DOCX_MIME: ".txt",
     "text/plain": ".txt",
     "text/markdown": ".md",
     "text/csv": ".csv",
@@ -54,7 +60,48 @@ MAX_DOCUMENT_PAGES = 50
 MAX_ATTACHMENTS_PER_MESSAGE = 8
 THUMBNAIL_MAX_EDGE = 512
 MAX_IMAGE_PIXELS = 50_000_000
+MAX_OOXML_ENTRIES = 2048
+MAX_OOXML_PART_BYTES = 16 * 1024 * 1024
+MAX_OOXML_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
+MAX_XML_DEPTH = 512
 DRAFT_TTL = timedelta(hours=24)
+
+_W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_MC_NS = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+_REL_ID_ATTR = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+_DOCX_SKIP_TAGS = frozenset({
+    f"{_W_NS}del",
+    f"{_W_NS}moveFrom",
+    f"{_W_NS}pPr",
+    f"{_W_NS}rPr",
+    f"{_W_NS}tblPr",
+    f"{_W_NS}tblGrid",
+    f"{_W_NS}tcPr",
+    f"{_W_NS}trPr",
+    f"{_W_NS}instrText",
+    f"{_W_NS}commentReference",
+    f"{_W_NS}footnoteReference",
+    f"{_W_NS}endnoteReference",
+    f"{_MC_NS}Fallback",
+})
+
+class _UnsafeXmlError(ValueError):
+    pass
+
+
+_OOXML_ERRORS = (
+    zipfile.BadZipFile,
+    zipfile.LargeZipFile,
+    zlib.error,
+    expat.ExpatError,
+    ET.ParseError,
+    _UnsafeXmlError,
+    KeyError,
+    ValueError,
+    OSError,
+    RuntimeError,
+    RecursionError,
+)
 
 _RESERVED: dict[tuple[str, str, str, str], str] = {}
 _RESERVED_BY_TOKEN: dict[str, set[tuple[str, str, str, str]]] = {}
@@ -177,37 +224,209 @@ def _count_pdf_pages(data: bytes) -> int:
     return pages
 
 
+def _parse_xml_safe(raw: bytes) -> ET.Element:
+    builder = ET.TreeBuilder()
+    parser = expat.ParserCreate(namespace_separator=" ")
+    depth = 0
+
+    def _forbid(*_args, **_kwargs) -> None:
+        raise _UnsafeXmlError("XML DTD and entity declarations are forbidden")
+
+    def _qname(name: str) -> str:
+        if " " in name:
+            uri, local = name.rsplit(" ", 1)
+            return f"{{{uri}}}{local}"
+        return name
+
+    def _start(name: str, attrs: dict[str, str]) -> None:
+        nonlocal depth
+        depth += 1
+        if depth > MAX_XML_DEPTH:
+            raise _UnsafeXmlError("XML nesting depth exceeds limit")
+        builder.start(_qname(name), {_qname(k): v for k, v in attrs.items()})
+
+    def _end(name: str) -> None:
+        nonlocal depth
+        depth -= 1
+        builder.end(_qname(name))
+
+    parser.StartDoctypeDeclHandler = _forbid
+    parser.EntityDeclHandler = _forbid
+    parser.UnparsedEntityDeclHandler = _forbid
+    parser.ExternalEntityRefHandler = _forbid
+    parser.StartElementHandler = _start
+    parser.EndElementHandler = _end
+    parser.CharacterDataHandler = builder.data
+    parser.Parse(raw, True)
+    root = builder.close()
+    if root is None:
+        raise _UnsafeXmlError("XML document has no root element")
+    return root
+
+
+def _validate_ooxml_archive(zf: zipfile.ZipFile) -> set[str]:
+    infos = zf.infolist()
+    if len(infos) > MAX_OOXML_ENTRIES:
+        raise AttachmentError(422, "invalid_attachment_content", "文档内部条目数量超过上限。")
+    total_declared = 0
+    names: set[str] = set()
+    for info in infos:
+        if info.file_size > MAX_OOXML_PART_BYTES:
+            raise AttachmentError(422, "invalid_attachment_content", "文档单个部件解压体积超过上限。")
+        total_declared += info.file_size
+        if total_declared > MAX_OOXML_UNCOMPRESSED_BYTES:
+            raise AttachmentError(422, "invalid_attachment_content", "文档解压后总体积超过上限。")
+        names.add(info.filename)
+    return names
+
+
+def _read_zip_part_bounded(
+    zf: zipfile.ZipFile,
+    name: str,
+    remaining_total: int,
+) -> tuple[bytes, int]:
+    limit = min(MAX_OOXML_PART_BYTES, remaining_total)
+    chunks: list[bytes] = []
+    read_bytes = 0
+    with zf.open(name, "r") as stream:
+        while True:
+            chunk = stream.read(65536)
+            if not chunk:
+                break
+            read_bytes += len(chunk)
+            if read_bytes > limit:
+                raise AttachmentError(422, "invalid_attachment_content", "文档解压后体积超过上限。")
+            chunks.append(chunk)
+    return b"".join(chunks), remaining_total - read_bytes
+
+
+def _extract_docx_inline(node: ET.Element, out: list[str]) -> None:
+    if node.tag in _DOCX_SKIP_TAGS:
+        return
+    if node.tag == f"{_W_NS}t":
+        if node.text:
+            out.append(node.text)
+        return
+    if node.tag == f"{_W_NS}tab":
+        out.append("\t")
+        return
+    if node.tag in {f"{_W_NS}br", f"{_W_NS}cr"}:
+        out.append("\n")
+        return
+    if node.tag == f"{_W_NS}noBreakHyphen":
+        out.append("-")
+        return
+    for child in node:
+        _extract_docx_inline(child, out)
+
+
+def _extract_docx_blocks(container: ET.Element, blocks: list[str]) -> None:
+    for child in container:
+        if child.tag in _DOCX_SKIP_TAGS:
+            continue
+        if child.tag == f"{_W_NS}p":
+            parts: list[str] = []
+            _extract_docx_inline(child, parts)
+            line = "".join(parts).strip()
+            if line:
+                blocks.append(line)
+        elif child.tag == f"{_W_NS}tbl":
+            rows: list[str] = []
+            for tr in child:
+                if tr.tag != f"{_W_NS}tr":
+                    continue
+                cells: list[str] = []
+                for tc in tr:
+                    if tc.tag != f"{_W_NS}tc":
+                        continue
+                    cell_blocks: list[str] = []
+                    _extract_docx_blocks(tc, cell_blocks)
+                    cells.append(" ".join(cell_blocks))
+                if any(cells):
+                    rows.append("\t".join(cells))
+            if rows:
+                blocks.append("\n".join(rows))
+        elif child.tag in {f"{_W_NS}sdt", f"{_W_NS}sdtContent"}:
+            _extract_docx_blocks(child, blocks)
+
+
+def _extract_docx_text(data: bytes) -> tuple[bytes, int]:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            names = _validate_ooxml_archive(zf)
+            if "word/document.xml" not in names:
+                raise AttachmentError(422, "invalid_attachment_content", "不是有效的 Word（.docx）文档。")
+            doc_raw, _ = _read_zip_part_bounded(zf, "word/document.xml", MAX_OOXML_UNCOMPRESSED_BYTES)
+            root = _parse_xml_safe(doc_raw)
+            body = root.find(f"{_W_NS}body")
+            if body is None:
+                raise AttachmentError(422, "invalid_attachment_content", "Word 文档缺少正文结构。")
+            blocks: list[str] = []
+            _extract_docx_blocks(body, blocks)
+    except AttachmentError:
+        raise
+    except _OOXML_ERRORS as exc:
+        raise AttachmentError(422, "invalid_attachment_content", "不是有效的 Word（.docx）文档。") from exc
+
+    text = "\n".join(blocks).strip()
+    if not text:
+        raise AttachmentError(422, "attachment_empty", "Word 文档中没有可读取的正文文字。")
+    encoded = text.encode("utf-8")
+    if len(encoded) > MAX_TEXT_BYTES:
+        raise AttachmentError(413, "attachment_too_large", "文件大小超过上限。")
+    return encoded, len(text)
+
+
+def _resolve_pptx_target(target: str) -> str | None:
+    cleaned = target.strip().replace("\\", "/")
+    if not cleaned:
+        return None
+    normalized = posixpath.normpath(cleaned.lstrip("/") if cleaned.startswith("/") else f"ppt/{cleaned}")
+    if normalized in {"", ".", ".."} or normalized.startswith("../") or "/../" in normalized:
+        return None
+    return normalized
+
+
 def _count_pptx_pages(data: bytes) -> int:
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            names = set(zf.namelist())
+            names = _validate_ooxml_archive(zf)
             if "ppt/presentation.xml" not in names:
                 raise AttachmentError(422, "invalid_attachment_content", "不是有效的 PPTX 文件。")
-            pres_root = ET.fromstring(zf.read("ppt/presentation.xml"))
+            if "ppt/_rels/presentation.xml.rels" not in names:
+                raise AttachmentError(422, "invalid_attachment_content", "PPTX 缺少关系表。")
+            remaining = MAX_OOXML_UNCOMPRESSED_BYTES
+            pres_raw, remaining = _read_zip_part_bounded(zf, "ppt/presentation.xml", remaining)
+            pres_root = _parse_xml_safe(pres_raw)
             slide_rids = [
-                elem.attrib.get("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id")
+                elem.attrib.get(_REL_ID_ATTR)
                 for elem in pres_root.iter()
                 if elem.tag.endswith("}sldId") or elem.tag == "sldId"
             ]
             if not slide_rids:
                 raise AttachmentError(422, "invalid_attachment_content", "PPTX 文件没有可识别的幻灯片。")
-            if "ppt/_rels/presentation.xml.rels" in names:
-                rels_root = ET.fromstring(zf.read("ppt/_rels/presentation.xml.rels"))
-                targets = {
-                    elem.attrib.get("Id"): elem.attrib.get("Target", "")
-                    for elem in rels_root.iter()
-                    if elem.tag.endswith("}Relationship") or elem.tag == "Relationship"
-                }
-                for rid in slide_rids:
-                    target = targets.get(rid or "", "").lstrip("/")
-                    part = target if target.startswith("ppt/") else f"ppt/{target}"
-                    if part not in names:
-                        raise AttachmentError(422, "invalid_attachment_content", "PPTX 幻灯片引用不完整。")
-                    ET.fromstring(zf.read(part))
+            rels_raw, remaining = _read_zip_part_bounded(zf, "ppt/_rels/presentation.xml.rels", remaining)
+            rels_root = _parse_xml_safe(rels_raw)
+            targets: dict[str, str] = {}
+            for elem in rels_root.iter():
+                if elem.tag.endswith("}Relationship") or elem.tag == "Relationship":
+                    if (elem.attrib.get("TargetMode") or "").strip().lower() == "external":
+                        continue
+                    rel_id = elem.attrib.get("Id")
+                    if rel_id:
+                        targets[rel_id] = elem.attrib.get("Target", "")
+            for rid in slide_rids:
+                if not rid or rid not in targets:
+                    raise AttachmentError(422, "invalid_attachment_content", "PPTX 幻灯片引用不完整。")
+                part = _resolve_pptx_target(targets[rid])
+                if not part or part not in names:
+                    raise AttachmentError(422, "invalid_attachment_content", "PPTX 幻灯片引用不完整。")
+                slide_raw, remaining = _read_zip_part_bounded(zf, part, remaining)
+                _parse_xml_safe(slide_raw)
             return len(slide_rids)
     except AttachmentError:
         raise
-    except (zipfile.BadZipFile, ET.ParseError, KeyError, ValueError, OSError) as exc:
+    except _OOXML_ERRORS as exc:
         raise AttachmentError(422, "invalid_attachment_content", "不是有效的 PPTX 文件。") from exc
 
 
@@ -255,6 +474,18 @@ def prepare_upload(
             data=data,
             pages=None,
             chars=len(text),
+            thumbnail=None,
+        )
+
+    if normalized_mime == DOCX_MIME:
+        extracted_bytes, chars = _extract_docx_text(data)
+        return PreparedAttachment(
+            kind="file",
+            name=clean_name,
+            mime=normalized_mime,
+            data=extracted_bytes,
+            pages=None,
+            chars=chars,
             thumbnail=None,
         )
 
