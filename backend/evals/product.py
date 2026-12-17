@@ -2,7 +2,7 @@
 
 import asyncio
 import base64
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, nullcontext, redirect_stdout
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import io
@@ -920,6 +920,7 @@ class Stage2Turns:
             (capabilities, "VERIFIED_GATES", capabilities.VERIFIED_GATES | self.gates),
         ):
             stack.enter_context(patch.object(target, name, value))
+        stack.enter_context(redirect_stdout(io.StringIO()))
         return stack
 
     async def turn(self, session, text, attachment_ids=()):
