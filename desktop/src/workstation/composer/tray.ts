@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SentAttachment } from '../stage2/types';
 import { resolveUploadMime, type AttachmentRecord } from './attachmentApi';
 
@@ -35,10 +35,11 @@ export interface TrayItem {
 }
 
 export interface TrayTransport {
+  canUpload?: (scope: string) => boolean;
   /** Upload one newly added item immediately when a conversation exists. */
-  upload?: (item: TrayItem) => Promise<AttachmentRecord>;
+  upload?: (scope: string, item: TrayItem) => Promise<AttachmentRecord>;
   /** Delete an uploaded draft attachment when removed before sending. */
-  discard?: (attachmentId: string) => Promise<void>;
+  discard?: (scope: string, attachmentId: string) => Promise<void>;
 }
 
 export interface Tray {
@@ -59,10 +60,27 @@ export interface Tray {
   clearError: () => void;
   /** Empties the tray once the line went out, handing over the images' previews instead of letting them go. */
   release: () => Array<{ name: string; size: number; preview: string }>;
-  /** Puts items set aside earlier back on the tray as they were, without uploading them again. */
-  restore: (items: TrayItem[]) => void;
   forSend: () => SentAttachment[];
 }
+
+export interface ScopedTray extends Tray {
+  itemsIn: (scope: string) => TrayItem[];
+  markMaterializing: (fromScope: string | null, toScope?: string | null) => void;
+  commitMaterialize: (fromScope: string, toScope: string) => void;
+  markUploaded: (scope: string, itemId: string, record: AttachmentRecord) => boolean;
+  releaseScope: (scope: string, itemIds?: ReadonlySet<string>) => Array<{ name: string; size: number; preview: string }>;
+  deleteScope: (scope: string) => void;
+}
+
+interface ScopeTrayState {
+  items: TrayItem[];
+  said: string;
+  errorNote: string | null;
+  again: string | null;
+}
+
+const EMPTY_ITEMS: TrayItem[] = [];
+const EMPTY_SCOPE: ScopeTrayState = { items: EMPTY_ITEMS, said: '', errorNote: null, again: null };
 
 let serial = 0;
 const extOf = (name: string) => {
@@ -101,65 +119,168 @@ export function uploadedItem(item: TrayItem, record: AttachmentRecord): TrayItem
   };
 }
 
-export function useComposerTray(transport?: TrayTransport): Tray {
-  const [items, setItems] = useState<TrayItem[]>([]);
-  const [said, setSaid] = useState('');
-  const [errorNote, setErrorNote] = useState<string | null>(null);
-  const [again, setAgain] = useState<string | null>(null);
-  const itemsRef = useRef(items);
-  itemsRef.current = items;
+export function toSentAttachment(item: TrayItem): SentAttachment {
+  return {
+    ...(item.attachmentId ? { id: item.attachmentId } : {}),
+    kind: item.kind,
+    name: item.name,
+    ...(item.mime ? { mime: item.mime } : {}),
+    size: item.size,
+    ...(item.pages !== undefined ? { pages: item.pages } : {}),
+    ...(item.chars !== undefined ? { chars: item.chars } : {}),
+    ...(item.thumbnail !== undefined ? { thumbnail: item.thumbnail } : {}),
+    ...(item.available !== undefined ? { available: item.available } : {}),
+  };
+}
+
+const isEmptyScope = (state: ScopeTrayState) => (
+  state.items.length === 0 && !state.said && state.errorNote === null && state.again === null
+);
+
+export function useComposerTray(scopeKey: string, transport?: TrayTransport): ScopedTray {
+  const [trays, setTrays] = useState<Map<string, ScopeTrayState>>(() => new Map());
+  const traysRef = useRef(trays);
+  const scopeRef = useRef(scopeKey);
+  const activeScopeRef = useRef(scopeKey);
+  activeScopeRef.current = scopeKey;
+  const materializeFromRef = useRef<string | null>(null);
+  const materializeToRef = useRef<string | null>(null);
+  const deletedScopesRef = useRef(new Set<string>());
   const timers = useRef(new Set<number>());
   const transportRef = useRef(transport);
   transportRef.current = transport;
-  const scopeEpochRef = useRef(0);
+  const mountedRef = useRef(true);
 
-  const settleLater = useCallback((ids: string[]) => {
-    const timer = window.setTimeout(() => {
-      timers.current.delete(timer);
-      setItems((current) => current.map((item) => (ids.includes(item.id) ? { ...item, phase: 'ready' } : item)));
-    }, READ_MS);
-    timers.current.add(timer);
+  const commit = useCallback((next: Map<string, ScopeTrayState>) => {
+    traysRef.current = next;
+    setTrays(next);
   }, []);
 
-  const uploadItems = useCallback((kept: TrayItem[]) => {
-    const upload = transportRef.current?.upload;
-    if (!upload) {
+  const updateScope = useCallback((
+    targetScope: string,
+    updater: (current: ScopeTrayState) => ScopeTrayState,
+  ) => {
+    const current = traysRef.current.get(targetScope) ?? EMPTY_SCOPE;
+    const updated = updater(current);
+    if (updated === current) return;
+    const next = new Map(traysRef.current);
+    if (isEmptyScope(updated)) next.delete(targetScope);
+    else next.set(targetScope, updated);
+    commit(next);
+  }, [commit]);
+
+  const moveScope = useCallback((fromScope: string, toScope: string) => {
+    if (fromScope === toScope) return;
+    const source = traysRef.current.get(fromScope);
+    if (!source) return;
+    const next = new Map(traysRef.current);
+    next.delete(fromScope);
+    const existing = next.get(toScope);
+    if (existing && existing.items.length > 0) {
+      const seenIds = new Set(existing.items.map((item) => item.id));
+      const merged = [...existing.items, ...source.items.filter((item) => !seenIds.has(item.id))];
+      next.set(toScope, { ...existing, items: merged });
+    } else {
+      next.set(toScope, source);
+    }
+    commit(next);
+  }, [commit]);
+
+  useLayoutEffect(() => {
+    const previous = scopeRef.current;
+    if (previous === scopeKey) return;
+    scopeRef.current = scopeKey;
+    if (materializeFromRef.current === previous) {
+      materializeFromRef.current = null;
+      const target = materializeToRef.current;
+      materializeToRef.current = null;
+      if (target === scopeKey) {
+        moveScope(previous, scopeKey);
+      }
+    }
+  }, [scopeKey, moveScope]);
+
+  const markMaterializing = useCallback((fromScope: string | null, toScope: string | null = null) => {
+    materializeFromRef.current = fromScope;
+    materializeToRef.current = toScope;
+  }, []);
+
+  const commitMaterialize = useCallback((fromScope: string, toScope: string) => {
+    if (materializeFromRef.current === fromScope) {
+      materializeFromRef.current = null;
+      materializeToRef.current = null;
+    }
+    moveScope(fromScope, toScope);
+  }, [moveScope]);
+
+  const settleLater = useCallback((ids: string[]) => {
+    const idSet = new Set(ids);
+    const timer = window.setTimeout(() => {
+      timers.current.delete(timer);
+      if (!mountedRef.current) return;
+      let changed = false;
+      const next = new Map(traysRef.current);
+      for (const [scope, state] of traysRef.current) {
+        if (!state.items.some((item) => idSet.has(item.id) && item.phase === 'reading')) continue;
+        changed = true;
+        next.set(scope, {
+          ...state,
+          items: state.items.map((item) => (idSet.has(item.id) ? { ...item, phase: 'ready' } : item)),
+        });
+      }
+      if (changed) commit(next);
+    }, READ_MS);
+    timers.current.add(timer);
+  }, [commit]);
+
+  const markUploaded = useCallback((targetScope: string, itemId: string, record: AttachmentRecord): boolean => {
+    const state = traysRef.current.get(targetScope);
+    if (!state || !state.items.some((row) => row.id === itemId)) return false;
+    updateScope(targetScope, (current) => ({
+      ...current,
+      items: current.items.map((row) => (row.id === itemId ? uploadedItem(row, record) : row)),
+    }));
+    return true;
+  }, [updateScope]);
+
+  const uploadItems = useCallback((originScope: string, kept: TrayItem[]) => {
+    const currentTransport = transportRef.current;
+    const canUpload = currentTransport?.canUpload
+      ? currentTransport.canUpload(originScope)
+      : Boolean(currentTransport?.upload);
+    const upload = currentTransport?.upload;
+    if (!canUpload || !upload) {
       settleLater(kept.map((item) => item.id));
       return;
     }
-    const epoch = scopeEpochRef.current;
     for (const item of kept) {
-      void upload(item).then((record) => {
-        if (epoch !== scopeEpochRef.current) {
-          void transportRef.current?.discard?.(record.id);
-          return;
+      void upload(originScope, item).then((record) => {
+        if (!mountedRef.current) return;
+        const keptOnTray = markUploaded(originScope, item.id, record);
+        if (!keptOnTray && !deletedScopesRef.current.has(originScope)) {
+          void transportRef.current?.discard?.(originScope, record.id);
         }
-        setItems((current) => {
-          const exists = current.some((row) => row.id === item.id);
-          if (!exists) {
-            void transportRef.current?.discard?.(record.id);
-            return current;
-          }
-          return current.map((row) => (row.id === item.id ? uploadedItem(row, record) : row));
-        });
       }).catch((err: unknown) => {
-        if (epoch !== scopeEpochRef.current) return;
+        if (!mountedRef.current) return;
+        const state = traysRef.current.get(originScope);
+        const target = state?.items.find((row) => row.id === item.id);
+        if (!target) return;
         const message = err instanceof Error && err.message ? err.message : '附件上传失败。';
-        setItems((current) => {
-          const target = current.find((row) => row.id === item.id);
-          if (target?.preview) URL.revokeObjectURL(target.preview);
-          return current.filter((row) => row.id !== item.id);
-        });
-        setErrorNote(`${item.name}：${message}`);
-        setSaid(`${item.name} 未附上：${message}`);
+        if (target.preview) URL.revokeObjectURL(target.preview);
+        updateScope(originScope, (current) => ({
+          ...current,
+          items: current.items.filter((row) => row.id !== item.id),
+          errorNote: `${item.name}：${message}`,
+          said: `${item.name} 未附上：${message}`,
+        }));
       });
     }
-  }, [settleLater]);
+  }, [markUploaded, settleLater, updateScope]);
 
   const add = useCallback((offered: TrayItem[]) => {
-    setErrorNote(null);
-    // The same file twice (in this batch, or already on the tray) is attached once.
-    const seen = new Map(itemsRef.current.filter((item) => item.key).map((item) => [item.key!, item]));
+    const originScope = activeScopeRef.current;
+    const currentItems = traysRef.current.get(originScope)?.items ?? EMPTY_ITEMS;
+    const seen = new Map(currentItems.filter((item) => item.key).map((item) => [item.key!, item]));
     const repeats: TrayItem[] = [];
     const next = offered.filter((item) => {
       const earlier = item.key ? seen.get(item.key) : undefined;
@@ -172,23 +293,35 @@ export function useComposerTray(transport?: TrayTransport): Tray {
       return true;
     });
     const already = repeats.length ? `${[...new Set(repeats.map((item) => item.name))].join('、')} 已经附上了。` : '';
-    const onTray = repeats.find((item) => itemsRef.current.includes(item));
+    const onTray = repeats.find((item) => currentItems.includes(item));
     if (onTray) {
-      setAgain(onTray.id);
-      const timer = window.setTimeout(() => { timers.current.delete(timer); setAgain(null); }, AGAIN_MS);
+      updateScope(originScope, (current) => ({ ...current, errorNote: null, again: onTray.id }));
+      const timer = window.setTimeout(() => {
+        timers.current.delete(timer);
+        if (!mountedRef.current) return;
+        updateScope(originScope, (current) => (current.again === onTray.id ? { ...current, again: null } : current));
+      }, AGAIN_MS);
       timers.current.add(timer);
     }
-    const room = Math.max(0, TRAY_LIMIT - itemsRef.current.length);
+    const room = Math.max(0, TRAY_LIMIT - currentItems.length);
     const kept = next.slice(0, room);
     next.slice(room).forEach((item) => { if (item.preview) URL.revokeObjectURL(item.preview); });
     if (!kept.length) {
-      setSaid(already || `最多附 ${TRAY_LIMIT} 个，没有再加。`);
+      updateScope(originScope, (current) => ({
+        ...current,
+        errorNote: null,
+        said: already || `最多附 ${TRAY_LIMIT} 个，没有再加。`,
+      }));
       return;
     }
-    setItems((current) => [...current, ...kept]);
-    setSaid(`已附上 ${kept.map((item) => item.name).join('、')}${next.length > kept.length ? `；最多附 ${TRAY_LIMIT} 个` : ''}。${already}`);
-    uploadItems(kept);
-  }, [uploadItems]);
+    updateScope(originScope, (current) => ({
+      ...current,
+      items: [...current.items, ...kept],
+      errorNote: null,
+      said: `已附上 ${kept.map((item) => item.name).join('、')}${next.length > kept.length ? `；最多附 ${TRAY_LIMIT} 个` : ''}。${already}`,
+    }));
+    uploadItems(originScope, kept);
+  }, [updateScope, uploadItems]);
 
   const addFiles = useCallback((files: File[]) => {
     add(files.map((file) => {
@@ -212,77 +345,116 @@ export function useComposerTray(transport?: TrayTransport): Tray {
   }, [add]);
 
   const drop = useCallback((id: string) => {
-    const item = itemsRef.current.find((row) => row.id === id);
+    const originScope = activeScopeRef.current;
+    const currentItems = traysRef.current.get(originScope)?.items ?? EMPTY_ITEMS;
+    const item = currentItems.find((row) => row.id === id);
     if (item?.preview) URL.revokeObjectURL(item.preview);
-    if (item?.attachmentId) void transportRef.current?.discard?.(item.attachmentId);
-    setItems((current) => current.filter((row) => row.id !== id));
+    if (item?.attachmentId) void transportRef.current?.discard?.(originScope, item.attachmentId);
+    updateScope(originScope, (current) => ({
+      ...current,
+      items: current.items.filter((row) => row.id !== id),
+    }));
     return item;
-  }, []);
+  }, [updateScope]);
 
   const remove = useCallback((id: string) => {
+    const originScope = activeScopeRef.current;
     const item = drop(id);
-    if (item) setSaid(`已移除 ${item.name}。`);
-  }, [drop]);
+    if (item) {
+      updateScope(originScope, (current) => ({ ...current, said: `已移除 ${item.name}。` }));
+    }
+  }, [drop, updateScope]);
 
   const unpaste = useCallback((id: string) => {
+    const originScope = activeScopeRef.current;
     const item = drop(id);
-    if (item) setSaid('粘贴的文字已放回输入框。');
+    if (item) {
+      updateScope(originScope, (current) => ({ ...current, said: '粘贴的文字已放回输入框。' }));
+    }
     return item?.text ?? '';
-  }, [drop]);
+  }, [drop, updateScope]);
 
   const clear = useCallback(() => {
-    scopeEpochRef.current += 1;
-    itemsRef.current.forEach((item) => {
+    const originScope = activeScopeRef.current;
+    const currentItems = traysRef.current.get(originScope)?.items ?? EMPTY_ITEMS;
+    currentItems.forEach((item) => {
       if (item.preview) URL.revokeObjectURL(item.preview);
-      if (item.attachmentId) void transportRef.current?.discard?.(item.attachmentId);
+      if (item.attachmentId) void transportRef.current?.discard?.(originScope, item.attachmentId);
     });
-    setItems([]);
-    setSaid('');
-    setErrorNote(null);
-  }, []);
+    updateScope(originScope, () => EMPTY_SCOPE);
+  }, [updateScope]);
 
-  const clearError = useCallback(() => setErrorNote(null), []);
+  const clearError = useCallback(() => {
+    updateScope(activeScopeRef.current, (current) => (current.errorNote === null ? current : { ...current, errorNote: null }));
+  }, [updateScope]);
 
-  const release = useCallback(() => {
-    scopeEpochRef.current += 1;
-    const kept = itemsRef.current.flatMap(({ name, size, preview }) => (preview ? [{ name, size, preview }] : []));
-    itemsRef.current = [];
-    setItems([]);
-    setSaid('');
-    setErrorNote(null);
+  const releaseScope = useCallback((targetScope: string, itemIds?: ReadonlySet<string>) => {
+    const current = traysRef.current.get(targetScope);
+    if (!current) return [];
+    const released = itemIds ? current.items.filter((item) => itemIds.has(item.id)) : current.items;
+    const remaining = itemIds ? current.items.filter((item) => !itemIds.has(item.id)) : EMPTY_ITEMS;
+    const kept = released.flatMap(({ name, size, preview }) => (preview ? [{ name, size, preview }] : []));
+    updateScope(targetScope, (state) => ({
+      ...state,
+      items: remaining,
+      said: '',
+      errorNote: null,
+    }));
     return kept;
+  }, [updateScope]);
+
+  const release = useCallback(() => releaseScope(activeScopeRef.current), [releaseScope]);
+
+  const deleteScope = useCallback((targetScope: string) => {
+    deletedScopesRef.current.add(targetScope);
+    const current = traysRef.current.get(targetScope);
+    if (!current) return;
+    current.items.forEach((item) => {
+      if (item.preview) URL.revokeObjectURL(item.preview);
+    });
+    const next = new Map(traysRef.current);
+    next.delete(targetScope);
+    commit(next);
+  }, [commit]);
+
+  const itemsIn = useCallback((targetScope: string) => traysRef.current.get(targetScope)?.items ?? EMPTY_ITEMS, []);
+
+  const forSend = useCallback(() => (
+    (traysRef.current.get(activeScopeRef.current)?.items ?? EMPTY_ITEMS).map(toSentAttachment)
+  ), []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      timers.current.forEach((timer) => window.clearTimeout(timer));
+      traysRef.current.forEach((state) => {
+        state.items.forEach((item) => { if (item.preview) URL.revokeObjectURL(item.preview); });
+      });
+    };
   }, []);
 
-  const restore = useCallback((kept: TrayItem[]) => {
-    scopeEpochRef.current += 1;
-    itemsRef.current = kept;
-    setItems(kept);
-    setSaid('');
-    setErrorNote(null);
-  }, []);
-
-  const forSend = useCallback(() => itemsRef.current.map(({
-    attachmentId, kind, name, mime, size, pages, chars, thumbnail, available,
-  }) => ({
-    ...(attachmentId ? { id: attachmentId } : {}),
-    kind,
-    name,
-    ...(mime ? { mime } : {}),
-    size,
-    ...(pages !== undefined ? { pages } : {}),
-    ...(chars !== undefined ? { chars } : {}),
-    ...(thumbnail !== undefined ? { thumbnail } : {}),
-    ...(available !== undefined ? { available } : {}),
-  })), []);
-
-  useEffect(() => () => {
-    timers.current.forEach((timer) => window.clearTimeout(timer));
-    itemsRef.current.forEach((item) => { if (item.preview) URL.revokeObjectURL(item.preview); });
-  }, []);
+  const current = trays.get(scopeKey) ?? EMPTY_SCOPE;
 
   return {
-    items, said, errorNote, again,
-    reading: items.some((item) => item.phase === 'reading'),
-    addFiles, addPaste, remove, unpaste, clear, clearError, release, restore, forSend,
+    items: current.items,
+    said: current.said,
+    errorNote: current.errorNote,
+    again: current.again,
+    reading: current.items.some((item) => item.phase === 'reading'),
+    addFiles,
+    addPaste,
+    remove,
+    unpaste,
+    clear,
+    clearError,
+    release,
+    forSend,
+    itemsIn,
+    markMaterializing,
+    commitMaterialize,
+    markUploaded,
+    releaseScope,
+    deleteScope,
   };
 }
