@@ -858,9 +858,12 @@ class Stage2Turns:
         yield {"content": result.text, "tool_calls": calls}
 
     async def _live_json(self, messages, **kwargs):
+        if self.stops:
+            raise self.stops[0]
         try:
             result = await self.complete(messages, REPLY_LIMITS["disabled"], str.lstrip,
-                                         thinking="disabled", json_output=True)
+                                         thinking="disabled", json_output=True,
+                                         temperature=kwargs.get("temperature"))
         except StopRun as exc:
             self.stops.append(exc)
             raise
@@ -1029,7 +1032,7 @@ def _memory_standin(markers, careful):
     return memory, diary
 
 
-async def _process_memory_jobs(session_id, memory, diary):
+async def _process_memory_jobs(session_id, memory, diary, stops=()):
     from app.db import get_db
     from app.services.memory_v11 import jobs
 
@@ -1045,6 +1048,8 @@ async def _process_memory_jobs(session_id, memory, diary):
     for row in rows:
         result = await jobs.process_memory_job(job_id=str(row["job_id"]), memory_completion=memory,
                                                diary_completion=diary)
+        if stops:
+            raise stops[0]
         states.append(result["state"])
     return states
 
@@ -1078,9 +1083,9 @@ async def recital_memory_case(runtime, case, identity, complete=None, *, careful
         for text in case["turns"][1:]:
             await run.turn(session, text)
         missing = run.missing(first)
-        states = await _process_memory_jobs(session.session_id, memory, diary)
+        states = await _process_memory_jobs(session.session_id, memory, diary, run.stops)
         await promote_due_diary_windows(worldline=WORLD, now=datetime.now(timezone.utc) + timedelta(days=2))
-        states += await _process_memory_jobs(session.session_id, memory, diary)
+        states += await _process_memory_jobs(session.session_id, memory, diary, run.stops)
     writes = await inspect_session_writes(session.session_id)
     diaries = await _written_diaries(session.session_id)
     remembered = [*writes["stable_facts"], *writes["experiences"],

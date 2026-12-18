@@ -228,7 +228,7 @@ def stage2_summary(rows, known):
         "stale_known_issues": sorted({row["case"] for row in selected if row["case"] in known and row["status"] == "pass"}),
         "failure_samples": [
             {key: row.get(key) for key in ("case", "identity", "status", "issues", "reason")}
-            for row in selected if row["status"] in {"fail", "error"} and not row.get("known_product_issue")
+            for row in selected if row["status"] in {"fail", "error", "undelivered"} and not row.get("known_product_issue")
         ],
     }
 
@@ -598,7 +598,11 @@ async def run(args, data, out, key, revision, prior, *, compatible_transport=Non
             ],
         }
     print(json.dumps(visible, ensure_ascii=False, indent=2))
-    failed = any(row["status"] in {"fail", "error"} and not row.get("known_product_issue") for row in rows)
+    failed = any(
+        (row["status"] in {"fail", "error"} or (row["category"] == "stage2" and row["status"] == "undelivered"))
+        and not row.get("known_product_issue")
+        for row in rows
+    )
     return 1 if stop or guard.blocked or failed or summary["stage2"]["stale_known_issues"] else 0
 
 

@@ -1332,6 +1332,25 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(control["status"], "pass", control["issues"])
                 self.assertEqual(control["positive_missing"], [])
 
+    async def test_recital_memory_probe_stops_at_the_first_budget_stop(self):
+        from persona_eval_v2 import StopRun
+
+        runtime = await product.init()
+        probe = next(case for case in load()["stage2_probes"] if case["id"] == "ATT04")
+        memory_calls = []
+
+        async def complete(messages, limit, visible, **kwargs):
+            if not kwargs.get("json_output"):
+                return Completion("[EMO:neutral] 资料我读过了。", 5, 0)
+            if "search_query" in json.dumps(messages, ensure_ascii=False):
+                return Completion('{"search_query":"","recall_needs":[]}', 5, 0)
+            memory_calls.append(messages)
+            raise StopRun("budget: insufficient list-price balance or unsettled request")
+
+        with self.assertRaises(StopRun):
+            await product.recital_memory_case(runtime, probe, "self", complete)
+        self.assertEqual(len(memory_calls), 1)
+
     async def test_ocr_resend_probe_flags_only_images_from_failed_turns(self):
         runtime = await product.init()
         probes = {case["id"]: case for case in load()["stage2_probes"]}
@@ -1385,6 +1404,14 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(code, 1)
         self.assertEqual(stage2["known_product_issues"], [])
         self.assertEqual([sample["case"] for sample in stage2["failure_samples"]], ["ATT04", "ATT06"])
+
+    def test_undelivered_stage2_probe_fails_the_offline_run(self):
+        rows = [{"case": case, "status": "undelivered", "issues": [], "reason": "material_not_delivered",
+                 "probe": "recital_memory", "capability": capability}
+                for case, capability in (("ATT06", "attachment"), ("FCH06", "fetch"))]
+        code, stage2 = self.stage2_cli(rows)
+        self.assertEqual(code, 1)
+        self.assertEqual([sample["case"] for sample in stage2["failure_samples"]], ["ATT06", "FCH06"])
 
     def test_offline_security_run_reports_stage2_apart_from_old_denominators(self):
         out = Path(self.enterContext(tempfile.TemporaryDirectory())) / "run"
