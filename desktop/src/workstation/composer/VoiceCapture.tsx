@@ -361,7 +361,7 @@ export function VoiceSetup({ voice }: { voice: VoiceCaptureState }) {
   const model = setup.local_model;
   const fallback = setup.deepseek_asr_fallback;
   const ready = voiceUsable(setup);
-  const filesOnly = model.state === 'ready' && model.runtime === 'missing';
+  const runtimeMissing = model.runtime === 'missing';
   const percent = model.size_bytes ? Math.min(100, Math.round((model.downloaded_bytes / model.size_bytes) * 100)) : 0;
   return (
     <section className="ws2-voice-setup" role="dialog" aria-label="语音识别设置">
@@ -370,15 +370,17 @@ export function VoiceSetup({ voice }: { voice: VoiceCaptureState }) {
       </p>
       <div className="ws2-voice-setup-row">
         <strong>本机识别模型</strong>
-        {model.state === 'ready' && !filesOnly && <span>已就绪，录音不出本机。</span>}
-        {filesOnly && <span>模型文件在，但本机缺语音识别运行库，本机转写用不了。重新安装 Amadeus 能补上。</span>}
-        {model.state === 'downloading' && (
+        {model.state === 'ready' && !runtimeMissing && <span>已就绪，录音不出本机。</span>}
+        {runtimeMissing && (
+          <span>{model.state === 'ready' ? '模型文件在，但' : ''}本机缺语音识别运行库，本机转写用不了。重新安装 Amadeus 能补上。</span>
+        )}
+        {model.state === 'downloading' && !runtimeMissing && (
           <>
             <span>正在下载 {percent}%</span>
             <progress aria-label="模型下载进度" max={100} value={percent} />
           </>
         )}
-        {(model.state === 'absent' || model.state === 'failed') && (
+        {(model.state === 'absent' || model.state === 'failed') && !runtimeMissing && (
           <>
             <span>录音不出本机，约 {Math.round(model.size_bytes / MB)} MB，下载时逐个文件核对校验值。</span>
             <button type="button" onClick={() => void voice.download()}>

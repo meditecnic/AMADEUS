@@ -2389,6 +2389,25 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     await startSpeaking();
   });
 
+  it('[665] voice settings from a backend without the runtime field still open the local mic', async () => {
+    voiceInputHandler = () => json(JSON.parse(JSON.stringify(voiceSettings({ state: 'ready', runtime: undefined }))));
+    await mountReady();
+    await startSpeaking();
+    expect(screen.queryByRole('dialog', { name: '语音识别设置' })).toBeNull();
+  });
+
+  it('[665] with no model and no speech runtime, the setup says the runtime is missing instead of offering the download', async () => {
+    voiceInputHandler = () => json(voiceSettings({ state: 'absent', runtime: 'missing' }));
+    await mountReady();
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    expect(voiceSockets()).toHaveLength(0);
+    const setup = screen.getByRole('dialog', { name: '语音识别设置' });
+    expect(setup).toHaveTextContent('缺语音识别运行库');
+    expect(setup).toHaveTextContent('重新安装 Amadeus 能补上');
+    expect(within(setup).queryByRole('button', { name: '下载模型' })).toBeNull();
+  });
+
   it('[639] the mic opens once however often it is pressed while it opens, and is let go when the line is dropped', async () => {
     await mountReady();
     microphone.held = true;

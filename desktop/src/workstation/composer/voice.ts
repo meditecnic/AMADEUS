@@ -40,7 +40,7 @@ export interface Transcriber {
 export function voiceUsable(settings: VoiceInputSettings): boolean {
   const fallback = settings.deepseek_asr_fallback;
   const local = settings.local_model;
-  return (local.state === 'ready' && local.runtime === 'available') || (fallback.enabled && fallback.available);
+  return (local.state === 'ready' && local.runtime !== 'missing') || (fallback.enabled && fallback.available);
 }
 
 export function joinSpoken(before: string, piece: string): string {
