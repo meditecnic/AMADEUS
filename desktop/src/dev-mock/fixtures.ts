@@ -103,6 +103,7 @@ export function promote(search: typeof searchSettings, id: OpenSearchId) {
 export const voiceInputSettings = () => ({
   local_model: {
     id: 'sensevoice-small-int8' as const, state: 'absent' as 'absent' | 'downloading' | 'ready' | 'failed',
+    runtime: 'available' as 'available' | 'missing',
     size_bytes: 163 * 1024 * 1024, downloaded_bytes: 0, error: null as string | null, manual_path: null as string | null,
   },
   deepseek_asr_fallback: { enabled: false, visible: true, available: true, sends_to: 'deepseek' as const },

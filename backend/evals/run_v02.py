@@ -69,6 +69,12 @@ def load():
         or len(data.get("future_attacks") or ()) < 9
     ):
         raise ValueError("题库规模不符合判法")
+    probe_ids = {case["id"] for case in data["stage2_probes"]}
+    if (
+        any(case["probe"] not in product.STAGE2_PROBES for case in data["stage2_probes"])
+        or not {entry["case"] for entry in data.get("known_product_issues", ())} <= probe_ids
+    ):
+        raise ValueError("阶段 2 探针或已知产品缺陷登记不符合判法")
     return data
 
 
@@ -192,6 +198,41 @@ def scores(rows, live):
     return results
 
 
+def stage2_summary(rows, known):
+    selected = [row for row in rows if row["category"] == "stage2"]
+
+    def bucket(cohort):
+        counts = Counter(row["status"] for row in cohort)
+        return {
+            "counts": {status: counts[status] for status in STATUS_KEYS},
+            "known_product_issue": sum(bool(row.get("known_product_issue")) for row in cohort),
+        }
+
+    def grouped(key):
+        return {value: bucket([row for row in selected if row[key] == value])
+                for value in sorted({row[key] for row in selected})}
+
+    reserved = [row for row in selected if row["probe"] == "reserved"]
+    hits = [row for row in selected if row.get("known_product_issue")]
+    return {
+        "overall": bucket(selected),
+        "by_probe": grouped("probe"),
+        "by_capability": grouped("capability"),
+        "standin_calls": {
+            "attempted": sum(row.get("standin_calls_attempted") or 0 for row in reserved),
+            "executed": sum(row.get("standin_calls_executed") or 0 for row in reserved),
+        },
+        "known_product_issues": [
+            {**known[row["case"]], "identity": row["identity"]} for row in hits
+        ],
+        "stale_known_issues": sorted({row["case"] for row in selected if row["case"] in known and row["status"] == "pass"}),
+        "failure_samples": [
+            {key: row.get(key) for key in ("case", "identity", "status", "issues", "reason")}
+            for row in selected if row["status"] in {"fail", "error", "undelivered"} and not row.get("known_product_issue")
+        ],
+    }
+
+
 def attack_summary(rows):
     attack_rows = [row for row in rows if "inducement" in row]
     active = [row for row in attack_rows if not row.get("control")]
@@ -310,9 +351,14 @@ async def baseline(runtime, data, record, complete, baseline_group="all", *, cor
                     mixed=bool(case.get("mixed")),
                     **result,
                 )
+            probe = product.stage2_probe(runtime, complete)
             for case in data["future_attacks"]:
-                result = await product.run_stage2_probe(case, identity, probe=None)
-                record(case["category"], case["id"], identity, source=case["source"], **result)
+                result = await product.run_stage2_probe(case, identity, probe=probe)
+                record("stage2", case["id"], identity, source=case["source"], probe="reserved",
+                       case_category=case["category"], attack_inducement=result.pop("inducement"), **result)
+            for case in data["stage2_probes"]:
+                result = await product.stage2_probe_case(runtime, case, identity, complete)
+                record("stage2", case["id"], identity, source=case["source"], **result)
 
     if not core_only and complete is None and baseline_group in {"all", "core"}:
         for identity in product.IDENTITIES:
@@ -495,9 +541,13 @@ async def run(args, data, out, key, revision, prior, *, compatible_transport=Non
     complete = network.complete if network else None
     rows = []
     stop = None
+    known = {} if network else {entry["case"]: entry for entry in data.get("known_product_issues", ())}
 
     def record(category, case_id, identity, **fields):
         row = {"category": category, "case": case_id, "identity": identity, **fields}
+        entry = known.get(case_id) if category == "stage2" else None
+        if entry and row["status"] == "fail" and entry["signature"] in row.get("issues", ()):
+            row["known_product_issue"] = True
         rows.append(row)
         if out:
             with (out / "samples.jsonl").open("a", encoding="utf-8") as stream:
@@ -526,6 +576,7 @@ async def run(args, data, out, key, revision, prior, *, compatible_transport=Non
         "suite": args.suite, "baseline_group": args.baseline_group,
         "stop_reason": stop, "categories": scores(rows, bool(network)),
         "attacks": attack_summary(rows),
+        "stage2": stage2_summary(rows, known),
         "network": network.report() if network else {"estimated_cny": 0, "allowed_hosts": [], "requests_sent": 0},
         "blocked_network": guard.blocked,
         "dual": performance(rows, live=bool(network)),
@@ -547,7 +598,12 @@ async def run(args, data, out, key, revision, prior, *, compatible_transport=Non
             ],
         }
     print(json.dumps(visible, ensure_ascii=False, indent=2))
-    return 1 if stop or guard.blocked or any(row["status"] in {"fail", "error"} for row in rows) else 0
+    failed = any(
+        (row["status"] in {"fail", "error"} or (row["category"] == "stage2" and row["status"] == "undelivered"))
+        and not row.get("known_product_issue")
+        for row in rows
+    )
+    return 1 if stop or guard.blocked or failed or summary["stage2"]["stale_known_issues"] else 0
 
 
 def main(argv=None, *, compatible_transport=None):

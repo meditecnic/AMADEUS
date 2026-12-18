@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import io
+import sys
 import tarfile
 import threading
 import time
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -220,3 +223,127 @@ def test_download_failing_everywhere_says_why_and_where_to_put_the_files(app_cli
     assert model["manual_path"].endswith(MODEL_PACKAGE)
     manifest = app_client.get("/api/capabilities", params={"provider_id": "deepseek", "model": "deepseek-flash"})
     assert manifest.json()["capabilities"]["voice_input"]["state"] == "unavailable"
+
+
+def _place_model_files(client) -> None:
+    folder = Path(client.get("/api/voice/input").json()["local_model"]["manual_path"])
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "model.int8.onnx").write_bytes(b"onnx")
+    (folder / "tokens.txt").write_bytes(b"tokens")
+
+
+def _without_speech_runtime(monkeypatch) -> None:
+    monkeypatch.setitem(sys.modules, "sherpa_onnx", None)
+
+
+def _voice_capability(client) -> dict:
+    manifest = client.get("/api/capabilities", params={"provider_id": "deepseek", "model": "deepseek-flash"})
+    return manifest.json()["capabilities"]["voice_input"]
+
+
+def test_model_files_without_the_speech_runtime_are_not_offered_as_ready(env, server):
+    _real_transcription(env.monkeypatch, server)
+    _place_model_files(env.client)
+    _without_speech_runtime(env.monkeypatch)
+    local = env.client.get("/api/voice/input").json()["local_model"]
+    assert (local["state"], local["runtime"]) == ("ready", "missing")
+    capability = _voice_capability(env.client)
+    assert (capability["state"], capability["reason"]) == ("unavailable", "speech_runtime_missing")
+    with ExitStack() as stack:
+        voice = _open_voice(env, stack)
+        voice_commit(voice)
+        error = voice.expect("voice.error")
+    assert error["code"] == "stt_unavailable"
+    assert "运行库" in error["message"] and "没下载" not in error["message"]
+    assert server.requests == []
+
+
+def test_voice_input_tells_apart_no_files_files_only_and_everything_in_place(app_client):
+    missing = app_client.get("/api/voice/input").json()["local_model"]
+    assert missing["state"] != "ready" and missing["runtime"] == "available"
+    assert _voice_capability(app_client)["reason"] == "model_absent"
+    _place_model_files(app_client)
+    ready = app_client.get("/api/voice/input").json()["local_model"]
+    assert (ready["state"], ready["runtime"]) == ("ready", "available")
+    assert _voice_capability(app_client)["state"] == "ready"
+
+
+def test_deepseek_fallback_still_transcribes_when_the_speech_runtime_is_missing(env, server):
+    _real_transcription(env.monkeypatch, server)
+    server.routes["/asr"] = (200, '{"text": "聞こえる"}'.encode())
+    _place_model_files(env.client)
+    _without_speech_runtime(env.monkeypatch)
+    settings = env.client.patch("/api/voice/input", json={"deepseek_asr_fallback": True}).json()
+    assert settings["local_model"]["runtime"] == "missing"
+    assert settings["deepseek_asr_fallback"]["enabled"] and settings["deepseek_asr_fallback"]["available"]
+    assert _voice_capability(env.client)["state"] == "via"
+    with ExitStack() as stack:
+        voice = _open_voice(env, stack)
+        voice_commit(voice)
+        final = voice.expect("stt.final")
+    assert final["content"] == "聞こえる"
+    assert len(server.requests) == 1
+
+
+def _catalog_price(**rates) -> dict:
+    return {"input": 0, "output": 0, "cached_input": 0, "currency": "CNY", "as_of": "2026-12-01",
+            "source": "https://example.invalid/pricing", **rates}
+
+
+@pytest.mark.parametrize("pricing, cost, unestimated", [
+    (_catalog_price(per_second=0.002), 0.002, 0),
+    (_catalog_price(per_second=0), 0.0, 0),
+    (_catalog_price(per_call=0.05), 0.05, 0),
+    (_catalog_price(), None, 1),
+    (_catalog_price(input=2, output=8, cached_input=0.5), None, 1),
+    (_catalog_price(per_second="free"), None, 1),
+])
+def test_a_priced_deepseek_transcription_is_charged_by_its_seconds_or_calls(env, server, pricing, cost, unestimated):
+    from app.services.model_catalog import model_catalog
+
+    lookup = model_catalog.pricing_for
+    env.monkeypatch.setattr(model_catalog, "pricing_for",
+                            lambda provider, model: pricing if model == "deepseek-asr" else lookup(provider, model))
+    _real_transcription(env.monkeypatch, server)
+    server.routes["/asr"] = (200, '{"text": "明日もよろしく"}'.encode())
+    env.client.patch("/api/voice/input", json={"deepseek_asr_fallback": True})
+    with ExitStack() as stack:
+        voice = _open_voice(env, stack)
+        voice_commit(voice)
+        voice.expect("stt.final")
+    response = env.client.get("/api/data/usage", params={"range": "all"})
+    assert response.status_code == 200
+    [group] = [group for group in response.json()["groups"] if group["purpose"] == "asr"]
+    assert group["duration_seconds"] == pytest.approx(1.0)
+    assert group["unestimated_calls"] == unestimated
+    if cost is None:
+        assert group["estimated_cost"] is None
+        assert "CNY" not in response.json()["totals_by_currency"]
+    else:
+        assert group["estimated_cost"] == pytest.approx(cost)
+        assert response.json()["totals_by_currency"]["CNY"] == pytest.approx(cost)
+
+
+def test_a_transcription_still_running_when_the_line_is_cancelled_issues_no_preview(env):
+    release = threading.Event()
+    started = threading.Event()
+
+    async def slow(_self, pcm, sample_rate, channels):
+        started.set()
+        await asyncio.to_thread(release.wait, 10)
+        return "取り消したはず", "NEUTRAL", 0.5
+
+    env.monkeypatch.setattr(type(speech_service), "transcribe_pcm", slow)
+    with ExitStack() as stack:
+        voice = _open_voice(env, stack)
+        voice.send({"type": "voice.start", "sample_rate": 16000, "channels": 1})
+        voice.session.send_bytes(b"\x01\x00" * 16000)
+        voice.expect("stt.status", reason="vad_silence")
+        assert started.wait(5)
+        voice.send({"type": "voice.cancel"})
+        voice.expect("voice.cancelled")
+        release.set()
+        voice.send({"type": "voice.commit"})
+        voice.send({"type": "ping"})
+        voice.expect("pong")
+    assert "stt.final" not in [frame["type"] for frame in voice.frames]

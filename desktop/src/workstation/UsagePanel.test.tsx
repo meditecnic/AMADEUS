@@ -63,4 +63,28 @@ describe('UsagePanel', () => {
     expect(row.textContent).not.toContain('无价格');
     expect(row.textContent).not.toMatch(/[¥$€]0(\.0+)?/);
   });
+
+  it('[661] shows how many seconds were sent for speech recognition and what they cost', async () => {
+    const asr = (model_id: string, duration_seconds: number, pricing: object | null, estimated_cost: number | null) => ({
+      provider_id: 'deepseek', model_id, purpose: 'asr', billing_tier: 'paid', calls: 2,
+      input_tokens: null, output_tokens: null, cached_tokens: null, pages: null, duration_seconds,
+      unreported_calls: 0, unestimated_calls: estimated_cost === null ? 2 : 0, pricing, estimated_cost,
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      estimate: true, range: 'all', tz: 0,
+      groups: [asr('deepseek-asr', 12.5, { currency: 'CNY', per_second: 0.002 }, 0.025), asr('deepseek-asr-unpriced', 95, null, null)],
+      totals_by_currency: { CNY: 0.025 }, unreported_calls: 0,
+      unpriced_models: [{ provider_id: 'deepseek', model_id: 'deepseek-asr-unpriced' }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+
+    render(<UsagePanel conversationId={null} providerName={() => 'DeepSeek'} />);
+
+    const [priced, unpriced] = await screen.findAllByRole('row', { name: /deepseek-asr/ });
+    expect(priced.textContent).toContain('语音识别');
+    expect(priced.textContent).toContain('12.5 秒');
+    expect(priced.textContent).toContain('¥0.03');
+    expect(unpriced.textContent).toContain('deepseek-asr-unpriced');
+    expect(unpriced.textContent).toContain('1 分 35 秒');
+    expect(unpriced.textContent).toContain('无价格');
+  });
 });

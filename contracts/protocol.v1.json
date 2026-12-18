@@ -699,10 +699,11 @@
       "properties": {
         "local_model": {
           "type": "object",
-          "required": ["id", "state", "size_bytes", "downloaded_bytes", "error", "manual_path"],
+          "required": ["id", "state", "runtime", "size_bytes", "downloaded_bytes", "error", "manual_path"],
           "properties": {
             "id": { "type": "string", "const": "sensevoice-small-int8" },
-            "state": { "type": "string", "enum": ["absent", "downloading", "ready", "failed"] },
+            "state": { "type": "string", "enum": ["absent", "downloading", "ready", "failed"], "description": "Whether the model files are in place; local transcription also needs runtime available." },
+            "runtime": { "type": "string", "enum": ["available", "missing"], "description": "Whether the local speech runtime (sherpa-onnx) loads. With files ready but runtime missing, only the DeepSeek fallback can transcribe." },
             "size_bytes": { "type": "integer", "minimum": 0 },
             "downloaded_bytes": { "type": "integer", "minimum": 0 },
             "error": { "type": ["string", "null"] },
@@ -740,7 +741,7 @@
         "duration_seconds": { "type": ["number", "null"], "minimum": 0 },
         "unreported_calls": { "type": "integer", "minimum": 0 },
         "unestimated_calls": { "type": "integer", "minimum": 0 },
-        "pricing": { "type": ["object", "null"] },
+        "pricing": { "type": ["object", "null"], "description": "The catalogue price, or null. ocr calls are estimated from per_page and asr calls from per_second, or else per_call; token rates never price them, and a call with no such rate counts in unestimated_calls." },
         "estimated_cost": { "type": ["number", "null"] }
       },
       "additionalProperties": false
@@ -1370,7 +1371,7 @@
     },
     "/ws/voice": {
       "client_status": "desktop_client",
-      "notes": "The desktop composer's voice key. The socket only transcribes: voice.commit (or VAD silence, or the length cap) ends an utterance, stt.status says it is being transcribed, and stt.final carries the text and a preview_id. Nothing else happens until the user sends the (possibly edited) text with /ws/chat chat.send.voice_preview_id; no turn starts and no emotion changes here. Transcription uses the local SenseVoice-Small model when it is ready, otherwise DeepSeek ASR only when that fallback is switched on (GET /api/voice/input); with neither, voice.commit answers voice.error{code: \"stt_unavailable\"}. Order: voice.commit is settled before the socket reads its next frame. The commit's one outcome (stt.final, voice.discarded or voice.error) and the stt.final of any VAD or length-cap commit already under way are sent before the pong that answers a ping sent after the voice.commit, so a client may send voice.commit then ping and take that pong to mean every word of the utterance has arrived. A socket whose lease is replaced while it transcribes sends no stt.final and is closed. Each DeepSeek ASR fallback request that DeepSeek accepts is one GET /api/data/usage call with purpose asr, provider_id deepseek, model_id deepseek-asr and duration_seconds set to the audio sent; local transcription is not counted. Uvicorn graceful shutdown closes /ws/voice with 1012.",
+      "notes": "The desktop composer's voice key. The socket only transcribes: voice.commit (or VAD silence, or the length cap) ends an utterance, stt.status says it is being transcribed, and stt.final carries the text and a preview_id. Nothing else happens until the user sends the (possibly edited) text with /ws/chat chat.send.voice_preview_id; no turn starts and no emotion changes here. Transcription uses the local SenseVoice-Small model when its files are ready and its runtime is available, otherwise DeepSeek ASR only when that fallback is switched on (GET /api/voice/input); with neither, voice.commit answers voice.error{code: \"stt_unavailable\"} whose message names what is missing. After voice.cancel, a transcription already under way sends no stt.final and issues no preview_id. Order: voice.commit is settled before the socket reads its next frame. The commit's one outcome (stt.final, voice.discarded or voice.error) and the stt.final of any VAD or length-cap commit already under way are sent before the pong that answers a ping sent after the voice.commit, so a client may send voice.commit then ping and take that pong to mean every word of the utterance has arrived. A socket whose lease is replaced while it transcribes sends no stt.final and is closed. Each DeepSeek ASR fallback request that DeepSeek accepts is one GET /api/data/usage call with purpose asr, provider_id deepseek, model_id deepseek-asr and duration_seconds set to the audio sent; local transcription is not counted. Uvicorn graceful shutdown closes /ws/voice with 1012.",
       "query_params": {
         "session_id": { "type": "string", "required": false, "default": "default" },
         "worldline": { "$ref": "#/definitions/worldline", "required": false, "default": "steins_gate" }
@@ -3522,6 +3523,7 @@
           "image/webp",
           "application/pdf",
           "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
           "text/plain",
           "text/markdown",
           "text/csv",

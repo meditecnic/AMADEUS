@@ -4,7 +4,7 @@ import { Tip, useOverlayRoot } from '../Tip';
 import { keepImeEscape } from '../menus';
 import type { CapabilityHint } from '../capabilities';
 import type { ModelAbilities } from '../stage2/types';
-import { isOcrItem } from './attachmentApi';
+import { isOcrItem, SUPPORTED_FILE_ACCEPT } from './attachmentApi';
 import { PASTE_CHIP_CHARS, formatChars, formatSize, type Tray, type TrayItem } from './tray';
 import { useTranscriber } from './voice';
 import { VoiceKey, VoiceSetup, VoiceStage, useStageGrowth, useVoiceCapture, type VoiceScope } from './VoiceCapture';
@@ -255,7 +255,7 @@ function AttachMenu({ preview }: { preview: ComposerPreview }) {
   return (
     <>
       <input ref={imageInput} type="file" accept="image/*" multiple hidden tabIndex={-1} onChange={(e) => take(e.currentTarget)} />
-      <input ref={fileInput} type="file" multiple hidden tabIndex={-1} onChange={(e) => take(e.currentTarget)} />
+      <input ref={fileInput} type="file" accept={SUPPORTED_FILE_ACCEPT} multiple hidden tabIndex={-1} onChange={(e) => take(e.currentTarget)} />
       <DropdownMenu.Root modal={false}>
         <Tip label="添加图片或文件" side="top" align="start">
           <DropdownMenu.Trigger asChild>
@@ -278,7 +278,7 @@ function AttachMenu({ preview }: { preview: ComposerPreview }) {
             )}
             <DropdownMenu.Item className="ws2-menu-item" onSelect={() => fileInput.current?.click()}>
               <span className="main">文件…</span>
-              <small>PDF · PPTX · 文本 · 代码</small>
+              <small>PDF · PPTX · DOCX · 文本 · 代码</small>
             </DropdownMenu.Item>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>

@@ -29,15 +29,17 @@ export function createVoiceInput(now: () => number = Date.now) {
     }
     return structuredClone(settings);
   };
-  const usable = () => read().local_model.state === 'ready' || settings.deepseek_asr_fallback.enabled;
+  const localUsable = () => { const model = read().local_model; return model.state === 'ready' && model.runtime === 'available'; };
+  const usable = () => localUsable() || settings.deepseek_asr_fallback.enabled;
 
   const capability = () => {
     const model = read().local_model;
     const entry = (state: 'ready' | 'via' | 'unavailable', reason: string | null, sendsTo: string[] = []) =>
       ({ state, gate: 'not_applicable' as const, sends_to: sendsTo, reason, opt_in: { required: false, enabled: false } });
-    if (model.state === 'ready') return entry('ready', null);
+    if (localUsable()) return entry('ready', null);
     if (settings.deepseek_asr_fallback.enabled) return entry('via', 'local_model_absent', ['deepseek']);
-    return entry('unavailable', model.state === 'downloading' ? 'model_downloading' : 'model_absent');
+    if (model.state === 'downloading') return entry('unavailable', 'model_downloading');
+    return entry('unavailable', model.state === 'ready' ? 'speech_runtime_missing' : 'model_absent');
   };
 
   return {
@@ -66,7 +68,8 @@ export function createVoiceInput(now: () => number = Date.now) {
 
       const recognise = (reason: string, pieces: string[]) => {
         if (!usable()) {
-          send({ type: 'voice.error', code: 'stt_unavailable', stage: 'stt', message: '语音识别还不能用：本地模型没下载，DeepSeek 兜底也没打开。' });
+          const missing = read().local_model.state === 'ready' ? '本机缺语音识别运行库' : '本地模型没下载';
+          send({ type: 'voice.error', code: 'stt_unavailable', stage: 'stt', message: `语音识别还不能用：${missing}，DeepSeek 兜底也没打开。` });
           return;
         }
         send({ type: 'stt.status', state: 'transcribing', reason });
