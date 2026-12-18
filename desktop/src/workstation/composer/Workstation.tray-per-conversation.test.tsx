@@ -701,6 +701,53 @@ describe('[657] attachment tray belongs to its own conversation', () => {
     }
   });
 
+  it('[674] blank draft spoken line with attachment keeps its voice preview after upload failure and retry', async () => {
+    setTranscriber(socketTranscriber);
+    installMicrophone();
+    try {
+      await mountReady();
+      await speak('空白页语音带附件', 'vp-retry');
+      await attachFile('notes.txt', '实验记录');
+      await pressSend();
+      expect(uploads).toHaveLength(1);
+      expect(uploads[0].conversationId).toBe('created-1');
+
+      await finishUpload(0, json({ detail: 'server error' }, 500));
+      expect(allSends()).toEqual([]);
+
+      fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
+      await flush(50);
+      if (latest().readyState === 0) {
+        await act(async () => { latest().open(); });
+        await flush(50);
+      }
+      fireEvent.change(input(), { target: { value: '空白页手打消息' } });
+      await pressSend();
+      expect(allSends()).toEqual([
+        { type: 'chat.send', content: '空白页手打消息', conversation_id: 'created-2' },
+      ]);
+      expect(allSends()[0]).not.toHaveProperty('voice_preview_id');
+
+      await openHistory('created-1');
+      await pressSend();
+      expect(uploads).toHaveLength(2);
+      await finishUpload(1, json(attachmentRecord('att-retry'), 201));
+      expect(allSends()).toEqual([
+        { type: 'chat.send', content: '空白页手打消息', conversation_id: 'created-2' },
+        {
+          type: 'chat.send',
+          content: '空白页语音带附件',
+          conversation_id: 'created-1',
+          attachment_ids: ['att-retry'],
+          voice_preview_id: 'vp-retry',
+        },
+      ]);
+    } finally {
+      setTranscriber(undefined);
+      Reflect.deleteProperty(navigator, 'mediaDevices');
+    }
+  });
+
   it('7: adding a new file after returning before an old upload finishes does not discard the new file or leave it stuck reading', async () => {
     await mountReady();
     fireEvent.change(input(), { target: { value: '甲：老文件' } });

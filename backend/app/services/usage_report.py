@@ -34,6 +34,11 @@ def _rate(pricing: dict | None, name: str) -> Decimal | None:
     return Decimal(str(value))
 
 
+def _currency(pricing: dict | None) -> str | None:
+    code = pricing.get("currency") if isinstance(pricing, dict) else None
+    return code.strip() if isinstance(code, str) and code.strip() else None
+
+
 def _unit_cost(purpose: str, pricing: dict | None, row) -> Decimal | None:
     if purpose == "ocr":
         rate, quantity = _rate(pricing, "per_page"), row["pages"]
@@ -86,16 +91,17 @@ def usage_report(period: str, conversation_id: str | None, tz: int, *, now=None)
                 continue
             if group["purpose"] in ("ocr", "asr"):
                 amount = _unit_cost(group["purpose"], group["pricing"], row)
-                if amount is None:
+                currency = _currency(group["pricing"])
+                if amount is None or currency is None:
                     group["unestimated_calls"] += 1
                     continue
                 group["estimated_cost"] = (group["estimated_cost"] or Decimal(0)) + amount
-                currency = group["pricing"]["currency"]
                 totals[currency] = totals.get(currency, Decimal(0)) + amount
                 continue
             price = _price_at(group["pricing"], row["time_utc"])
+            currency = _currency(price)
             limit = price.get("max_input_tokens") if price else None
-            if not price or not row["reported"] or (limit is not None and row["input_tokens"] >= limit):
+            if not price or currency is None or not row["reported"] or (limit is not None and row["input_tokens"] >= limit):
                 group["unestimated_calls"] += 1
                 continue
             cached = min(row["cached_tokens"] or 0, row["input_tokens"])
@@ -105,7 +111,6 @@ def usage_report(period: str, conversation_id: str | None, tz: int, *, now=None)
                 Decimal(cached) * Decimal(str(price["cached_input"])),
             )) / Decimal(1_000_000)
             group["estimated_cost"] = (group["estimated_cost"] or Decimal(0)) + amount
-            currency = price["currency"]
             totals[currency] = totals.get(currency, Decimal(0)) + amount
     result = sorted(groups.values(), key=lambda g: (g["provider_id"], g["model_id"], g["purpose"], g["billing_tier"]))
     for group in result:

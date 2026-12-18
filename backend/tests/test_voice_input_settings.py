@@ -347,3 +347,132 @@ def test_a_transcription_still_running_when_the_line_is_cancelled_issues_no_prev
         voice.send({"type": "ping"})
         voice.expect("pong")
     assert "stt.final" not in [frame["type"] for frame in voice.frames]
+
+
+def test_missing_model_and_missing_runtime_reports_runtime_first(env, server):
+    _real_transcription(env.monkeypatch, server)
+    _without_speech_runtime(env.monkeypatch)
+    local = env.client.get("/api/voice/input").json()["local_model"]
+    assert local["state"] != "ready" and local["runtime"] == "missing"
+    capability = _voice_capability(env.client)
+    assert (capability["state"], capability["reason"]) == ("unavailable", "speech_runtime_missing")
+    with ExitStack() as stack:
+        voice = _open_voice(env, stack)
+        voice_commit(voice)
+        error = voice.expect("voice.error")
+    assert error["code"] == "stt_unavailable"
+    assert "运行库" in error["message"] and "没下载" not in error["message"]
+    assert server.requests == []
+
+
+def test_fallback_enabled_without_deepseek_key_names_missing_key(env, server):
+    _real_transcription(env.monkeypatch, server)
+    assert env.client.patch("/api/voice/input", json={"deepseek_asr_fallback": True}).status_code == 200
+    assert env.client.delete("/api/providers/deepseek/credentials").status_code == 200
+    settings = env.client.get("/api/voice/input").json()
+    assert settings["deepseek_asr_fallback"]["enabled"] is True
+    assert settings["deepseek_asr_fallback"]["available"] is False
+    with ExitStack() as stack:
+        voice = _open_voice(env, stack)
+        voice_commit(voice)
+        error = voice.expect("voice.error")
+    assert error["code"] == "stt_unavailable"
+    assert "密钥" in error["message"] and "也没打开" not in error["message"]
+    assert server.requests == []
+
+
+def test_cancel_during_manual_commit_issues_no_preview(env):
+    from app.services.voice_previews import voice_previews
+
+    release = threading.Event()
+    started = threading.Event()
+    issued = 0
+    original_issue = voice_previews.issue
+
+    def counted_issue(*args, **kwargs):
+        nonlocal issued
+        issued += 1
+        return original_issue(*args, **kwargs)
+
+    async def slow(_self, pcm, sample_rate, channels):
+        started.set()
+        await asyncio.to_thread(release.wait, 10)
+        return "手動コミット中に取り消し", "ANGRY", 0.9
+
+    env.monkeypatch.setattr(type(speech_service), "transcribe_pcm", slow)
+    env.monkeypatch.setattr(voice_previews, "issue", counted_issue)
+    with ExitStack() as stack:
+        voice = _open_voice(env, stack)
+        voice_commit(voice)
+        voice.expect("stt.status", reason="manual_commit")
+        assert started.wait(5)
+        voice.send({"type": "voice.cancel"})
+        voice.expect("voice.cancelled")
+        release.set()
+        voice.send({"type": "ping"})
+        voice.expect("pong")
+    assert "stt.final" not in [frame["type"] for frame in voice.frames]
+    assert issued == 0
+
+
+def test_cancel_during_max_duration_commit_issues_no_preview(env):
+    from app import config
+    from app.services.voice_previews import voice_previews
+
+    release = threading.Event()
+    started = threading.Event()
+    issued = 0
+    original_issue = voice_previews.issue
+
+    def counted_issue(*args, **kwargs):
+        nonlocal issued
+        issued += 1
+        return original_issue(*args, **kwargs)
+
+    async def slow(_self, pcm, sample_rate, channels):
+        started.set()
+        await asyncio.to_thread(release.wait, 10)
+        return "上限コミット中に取り消し", "ANGRY", 0.9
+
+    env.monkeypatch.setattr(config, "VAD_MAX_UTTERANCE_S", 1)
+    env.monkeypatch.setattr(type(speech_service), "transcribe_pcm", slow)
+    env.monkeypatch.setattr(voice_previews, "issue", counted_issue)
+    with ExitStack() as stack:
+        voice = _open_voice(env, stack)
+        voice.send({"type": "voice.start", "sample_rate": 16000, "channels": 1})
+        voice.session.send_bytes(b"\x01\x00" * 16000)
+        voice.expect("stt.status", reason="max_duration")
+        assert started.wait(5)
+        voice.send({"type": "voice.cancel"})
+        voice.expect("voice.cancelled")
+        release.set()
+        voice.send({"type": "ping"})
+        voice.expect("pong")
+    assert "stt.final" not in [frame["type"] for frame in voice.frames]
+    assert issued == 0
+
+
+@pytest.mark.parametrize("pricing", [
+    {"per_second": 0.002},
+    {"per_second": 0.002, "currency": ""},
+    {"per_second": 0.002, "currency": None},
+])
+def test_usage_report_tolerates_asr_pricing_without_currency(env, server, pricing):
+    from app.services.model_catalog import model_catalog
+
+    lookup = model_catalog.pricing_for
+    env.monkeypatch.setattr(model_catalog, "pricing_for",
+                            lambda provider, model: pricing if model == "deepseek-asr" else lookup(provider, model))
+    _real_transcription(env.monkeypatch, server)
+    server.routes["/asr"] = (200, '{"text": "通貨なしテスト"}'.encode())
+    env.client.patch("/api/voice/input", json={"deepseek_asr_fallback": True})
+    with ExitStack() as stack:
+        voice = _open_voice(env, stack)
+        voice_commit(voice)
+        voice.expect("stt.final")
+    response = env.client.get("/api/data/usage", params={"range": "all"})
+    assert response.status_code == 200
+    [group] = [group for group in response.json()["groups"] if group["purpose"] == "asr"]
+    assert group["estimated_cost"] is None
+    assert group["unestimated_calls"] == 1
+    assert response.json()["totals_by_currency"] == {}
