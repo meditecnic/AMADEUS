@@ -35,6 +35,30 @@ const PATH = /^\/api\/conversations\/([^/]+)\/attachments(?:\/([^/]+)(\/thumbnai
 
 const fail = (status: number, code: string): Reply => ({ status, body: { detail: { code } } });
 
+function zipEntryNames(bytes: Uint8Array): string[] | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let end = -1;
+  for (let at = bytes.byteLength - 22; at >= Math.max(0, bytes.byteLength - 22 - 0xffff); at -= 1) {
+    if (view.getUint32(at, true) === 0x06054b50) { end = at; break; }
+  }
+  if (end < 0) return null;
+  const count = view.getUint16(end + 10, true);
+  let at = view.getUint32(end + 16, true);
+  const names: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    if (at + 46 > bytes.byteLength || view.getUint32(at, true) !== 0x02014b50) return null;
+    const nameLength = view.getUint16(at + 28, true);
+    const extraLength = view.getUint16(at + 30, true);
+    const commentLength = view.getUint16(at + 32, true);
+    if (at + 46 + nameLength > bytes.byteLength) return null;
+    names.push(new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength)));
+    at += 46 + nameLength + extraLength + commentLength;
+  }
+  return names;
+}
+
+const isWordDocument = (bytes: Uint8Array) => zipEntryNames(bytes)?.includes('word/document.xml') ?? false;
+
 let sequence = 0;
 
 export function toPublicAttachment(row: StoredMockAttachment): MockAttachment {
@@ -101,6 +125,7 @@ export function handleAttachments(
     if (!bytes.byteLength) return fail(422, 'attachment_empty');
     const limit = TEXT_TYPES.has(mime) ? MAX_TEXT_BYTES : MAX_BYTES;
     if (bytes.byteLength > limit) return fail(413, 'attachment_too_large');
+    if (LOCAL_DOC_TYPES.has(mime) && !isWordDocument(bytes)) return fail(422, 'invalid_attachment_content');
     const queryKind = url.searchParams.get('kind');
     const text = TEXT_TYPES.has(mime) ? new TextDecoder().decode(bytes) : null;
     const docxChars = LOCAL_DOC_TYPES.has(mime) ? Math.max(1, bytes.byteLength) : null;

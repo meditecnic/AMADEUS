@@ -230,7 +230,7 @@ export function useProviderRuntime({
       const response = await apiFetch('/api/providers');
       if (!response.ok) throw new Error(`provider query failed: ${response.status}`);
       const rows = await response.json() as ProviderMetadata[];
-      if (providersRequestEpochRef.current !== requestEpoch) return rows;
+      if (providersRequestEpochRef.current !== requestEpoch || !workstationMountedRef.current) return rows;
       adoptShelves(rows);
       setProviders(rows);
       if (refreshCatalog) {
@@ -248,7 +248,7 @@ export function useProviderRuntime({
       if (providersRequestEpochRef.current === requestEpoch) setProviderListFailed(true);
       throw error;
     }
-  }, []);
+  }, [workstationMountedRef]);
 
   const writeAdmission = useCallback(async (
     providerId: string,

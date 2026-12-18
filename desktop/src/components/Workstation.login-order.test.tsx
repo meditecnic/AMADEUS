@@ -662,3 +662,65 @@ describe('[650] post-login request order, legacy key migration, and delete turn.
     },
   );
 });
+
+describe('[673] what one login leaves behind for the next', () => {
+  function stubBackend(options: { providers?: () => Promise<Response>; capabilityRequests?: () => void; ocrReady?: () => boolean } = {}) {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/conversations?')) return json(rows);
+      if (url === '/api/providers') return options.providers ? options.providers() : json(providerList(true));
+      if (url === '/api/search/settings') return json({ provider: 'tavily', configured: false, order: ['tavily'] });
+      if (url.startsWith('/api/capabilities?')) {
+        options.capabilityRequests?.();
+        return json(capabilityManifest(options.ocrReady?.() ?? true));
+      }
+      return json({});
+    }));
+  }
+
+  const abilities = () => screen.getByRole('button', { name: '能力' }).getAttribute('aria-description') ?? '';
+
+  const unlockedWorkstation = () => (
+    <Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} entrance="done" />
+  );
+
+  it('reads the capabilities again when the same page logs in a second time', async () => {
+    let capabilityRequests = 0;
+    let ocrReady = true;
+    stubBackend({ capabilityRequests: () => { capabilityRequests += 1; }, ocrReady: () => ocrReady });
+
+    const first = render(unlockedWorkstation());
+    await flush(50);
+    expect(capabilityRequests).toBe(1);
+    expect(abilities()).toContain('读文件：能用');
+    first.unmount();
+
+    ocrReady = false;
+    render(
+      <Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} entrance="locked" />,
+    );
+    await flush(50);
+    cleanup();
+    render(unlockedWorkstation());
+    await flush(50);
+
+    expect(capabilityRequests).toBe(2);
+    expect(abilities()).not.toContain('读文件：能用');
+  });
+
+  it('does not write the model shelf from a provider list that arrives after the workstation is gone', async () => {
+    const providers = deferred<Response>();
+    stubBackend({ providers: () => providers.promise });
+    const view = render(unlockedWorkstation());
+    await flush(50);
+    view.unmount();
+
+    await act(async () => {
+      providers.resolve(json([{ ...providerList(true)[0], visible_models: ['deepseek-flash'] }]));
+    });
+    await flush(50);
+
+    expect(localStorage.getItem('amadeus_pc_model_shelf')).toBeNull();
+  });
+
+});

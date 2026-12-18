@@ -20,6 +20,7 @@ import { DIVERGENCE, useTunedValue } from '../workstation/Nixie';
 import { WorkstationHeader } from '../workstation/WorkstationHeader';
 import { type MenuSection } from '../workstation/SystemMenu';
 import { SettingsOverlay } from '../workstation/SettingsOverlay';
+import { refreshCapabilities } from '../workstation/capabilities';
 import { WorldlineShift } from '../workstation/WorldlineShift';
 import { scheduleShiftPrewarm } from '../workstation/shiftStage';
 import { rememberWorkstationFonts } from '../workstation/fontWarmup';
@@ -175,7 +176,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const workstationMountedRef = useRef(true);
   useEffect(() => {
     workstationMountedRef.current = true;
-    return () => { workstationMountedRef.current = false; };
+    return () => {
+      workstationMountedRef.current = false;
+      refreshCapabilities();
+    };
   }, []);
   const latestWorldlineRef = useRef(worldline);
   latestWorldlineRef.current = worldline;

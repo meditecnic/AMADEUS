@@ -12,9 +12,9 @@
       "messages": [
         { "turn_id": "drafting-sg-t1", "role": "user", "content": "早。今天先随便聊两句。" },
         { "turn_id": "drafting-sg-t1", "role": "assistant", "content": "おはよう。今日は静かね。", "translation": "早。今天挺安静的。" },
-        { "turn_id": "drafting-sg-t2", "role": "user", "content": "帮我写个脚本，从实验日志里找出读数跳变的时刻。" },
+        { "turn_id": "drafting-sg-t2", "role": "user", "content": "帮我写个脚本，从实验日志里找出读数跳变的时刻。", "attachments": [{ "id": "drafting-att-1", "kind": "image", "name": "log-screenshot.png", "mime": "image/png", "size": 48213, "thumbnail": false, "delivered": false, "available": true }] },
         { "turn_id": "drafting-sg-t2", "role": "assistant", "content": "書いておいたわ。下の図面を見て。閾値は引数で変えられるから、まず 0.000001 で試して。", "translation": "写好了，看下面那张图纸。阈值是参数，先用 0.000001 跑一遍。" },
-        { "turn_id": "drafting-sg-t3", "role": "user", "content": "四台候选显示器，列个表对比一下。" },
+        { "turn_id": "drafting-sg-t3", "role": "user", "content": "四台候选显示器，列个表对比一下。", "attachments": [{ "id": "drafting-att-2", "kind": "image", "name": "monitors.png", "mime": "image/png", "size": 65120, "thumbnail": false, "delivered": null, "available": true }] },
         { "turn_id": "drafting-sg-t3", "role": "assistant", "content": "比較表にまとめたわ。結論だけ言うなら、B で十分。", "translation": "整理成对比表了。只说结论的话，B 就够了。" },
         { "turn_id": "drafting-sg-t4", "role": "user", "content": "好，先这样。" },
         { "turn_id": "drafting-sg-t4", "role": "assistant", "content": "了解。また何かあったら呼んで。", "translation": "明白。有事再叫我。" }

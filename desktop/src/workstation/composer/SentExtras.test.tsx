@@ -34,8 +34,11 @@ describe('what went with your line', () => {
     expect(document.activeElement).toBe(look);
   });
 
-  it('distinguishes a failed image from older history without confirmation', () => {
-    keepPreviews([{ name: 'failed.png', size: 52, preview: 'blob:failed' }]);
+  it('warns about a picture without confirmation, and keeps pre-upgrade ones out of the warning', () => {
+    keepPreviews([
+      { name: 'failed.png', size: 52, preview: 'blob:failed' },
+      { name: 'old.png', size: 65, preview: 'blob:old' },
+    ]);
     render(<Line turn={extras([
       { kind: 'image', name: 'failed.png', size: 52, delivered: false },
       { kind: 'image', name: 'old.png', size: 65, delivered: null },
@@ -43,8 +46,28 @@ describe('what went with your line', () => {
     ])} />);
     const items = within(screen.getByRole('list', { name: '这句的附件' })).getAllByRole('listitem');
     expect(within(items[0]).getByText('图片未确认送达')).toBeTruthy();
-    expect(within(items[1]).getByText('送达状态未知')).toBeTruthy();
+    expect(within(items[1]).queryByText(/送达/)).toBeNull();
+    expect(items[1].textContent).toBe('');
     expect(items[2].textContent).toBe('ok.png');
+  });
+
+  it('says in the open picture that it was sent before the upgrade', () => {
+    keepPreviews([{ name: 'old.png', size: 65, preview: 'blob:old' }]);
+    render(<Line turn={extras([{ kind: 'image', name: 'old.png', size: 65, delivered: null }])} />);
+    expect(screen.getByRole('list', { name: '随这句发出' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '查看 old.png' }));
+    expect(within(screen.getByRole('dialog', { name: 'old.png' })).getByText('升级前发送')).toBeTruthy();
+  });
+
+  it('ties the unconfirmed warning to its picture for assistive tech', () => {
+    keepPreviews([{ name: 'failed.png', size: 52, preview: 'blob:failed' }]);
+    render(<Line turn={extras([{ kind: 'image', name: 'failed.png', size: 52, delivered: false }])} />);
+    expect(screen.getByRole('button', { name: '查看 failed.png' })).toHaveAccessibleDescription('图片未确认送达');
+  });
+
+  it('ties the warning to a picture that has nothing to open as well', () => {
+    render(<Line turn={extras([{ kind: 'image', name: 'elsewhere.png', size: 1200, delivered: false }])} />);
+    expect(screen.getByRole('img', { name: 'elsewhere.png' })).toHaveAccessibleDescription('图片未确认送达');
   });
 
   it('loads a persisted thumbnail from the backend after reopening a conversation', async () => {

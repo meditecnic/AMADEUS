@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { Profiler } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Workstation } from './Workstation';
@@ -1250,6 +1251,25 @@ describe('Workstation UX-PLAYBACK-SEND-01 send while voice plays', () => {
     expect(audioSpies.stopAll).not.toHaveBeenCalled();
     expect(audioService.playSFX).not.toHaveBeenCalled();
     expect(input).toHaveValue(text);
+  });
+
+  it('puts the length warning on screen in the same commit that holds the overlong text', () => {
+    mockReadyChat();
+    const warned: boolean[] = [];
+    render(
+      <Profiler
+        id="workstation"
+        onRender={() => {
+          const field = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="输入消息"]');
+          if (field && [...field.value].length > 8000) warned.push(document.querySelector('[role="alert"]') !== null);
+        }}
+      >
+        <Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />
+      </Profiler>,
+    );
+    fireEvent.change(screen.getByRole('textbox', { name: '输入消息' }), { target: { value: '字'.repeat(8001) } });
+    expect(warned.length).toBeGreaterThan(0);
+    expect(warned).not.toContain(false);
   });
 
   it.each(['字', '🙂'])('removes the length warning and sends 8000 %s code points after trimming', async (character) => {

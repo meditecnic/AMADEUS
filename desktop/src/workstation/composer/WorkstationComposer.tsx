@@ -162,6 +162,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       entering,
       typingBlocked,
       pushMessageNotice,
+      onTooLongChange,
     });
 
     useEffect(() => {

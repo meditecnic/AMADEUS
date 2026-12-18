@@ -96,6 +96,18 @@ test.describe('drafting', () => {
     await expect(page.getByRole('button', { name: '弹出图纸 01' })).toBeFocused();
   });
 
+  test('a history picture the model never confirmed is flagged, and one from before the upgrade stays quiet', async ({ page, app }) => {
+    await app.enter('drafting');
+    await app.session('图纸样张').click();
+    const unconfirmed = page.getByRole('img', { name: 'log-screenshot.png' });
+    await expect(unconfirmed).toBeVisible();
+    await expect(unconfirmed).toHaveAccessibleDescription('图片未确认送达');
+    const legacy = page.getByRole('img', { name: 'monitors.png' });
+    await expect(legacy).toBeVisible();
+    await expect(legacy).not.toHaveAccessibleDescription(/送达/);
+    await expect(page.getByText('送达状态未知')).toHaveCount(0);
+  });
+
   test('Esc puts the sheet back, F6 steps between log, window and composer, and the index jumps to a slip', async ({ page, app }) => {
     await app.enter('drafting');
     await app.session('图纸样张').click();
@@ -211,7 +223,7 @@ test.describe('drafting', () => {
     await expect(page.getByRole('region', { name: /^图纸 01：/ })).toBeVisible();
     await app.composer().fill('看看这块板子');
     await attach(page, /^文件/, { name: 'bench.png', mimeType: 'image/png', buffer: PNG_1PX });
-    const tray = page.getByRole('list', { name: '附件' });
+    const tray = page.getByRole('list', { name: '附件', exact: true });
     await expect(tray.getByRole('button', { name: '移除 bench.png' })).toBeVisible();
     await expect(page.getByText('「Mock Chat」看不到图片，这条发不出去。')).toBeVisible();
     await expect(page.getByRole('button', { name: '发送' })).toBeDisabled();
@@ -243,9 +255,9 @@ test.describe('drafting', () => {
     writeFileSync(csv, 'time,value\n23:30,1.02\n');
     await attach(page, /^文件/, csv);
     await attach(page, /^文件/, csv);
-    await expect(page.getByRole('list', { name: '附件' }).getByRole('listitem')).toHaveCount(1);
+    await expect(page.getByRole('list', { name: '附件', exact: true }).getByRole('listitem')).toHaveCount(1);
     await page.getByRole('button', { name: '移除 readings.csv' }).click();
-    await expect(page.getByRole('list', { name: '附件' })).toHaveCount(0);
+    await expect(page.getByRole('list', { name: '附件', exact: true })).toHaveCount(0);
 
     await attach(page, /^文件/, csv);
     await page.getByRole('button', { name: '发送' }).click();

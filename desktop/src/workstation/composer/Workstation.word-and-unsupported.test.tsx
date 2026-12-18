@@ -375,6 +375,14 @@ describe('[662] unsupported format feedback and .docx upload', () => {
     expect(allSends()).toEqual([]);
   });
 
+  it('keeps source and markup files that the system calls text selectable in the file picker', async () => {
+    await mountReady();
+    const generalPicker = [...document.querySelectorAll<HTMLInputElement>('input[type="file"]')]
+      .find((el) => el.accept !== 'image/*');
+    const accepted = generalPicker!.accept.split(',');
+    expect(accepted).toEqual(expect.arrayContaining(['.vue', '.svelte', '.dart', '.tex', 'text/*']));
+  });
+
   it('accepts .docx in the file picker and sends it without triggering OCR blocking', async () => {
     await mountReady();
     const fileInputs = [...document.querySelectorAll<HTMLInputElement>('input[type="file"]')];
