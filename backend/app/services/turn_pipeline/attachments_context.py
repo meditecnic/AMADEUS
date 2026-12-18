@@ -155,7 +155,7 @@ async def build_attachment_history(
                         })
                 else:
                     data_blocks.append(f"[图片附件（较早轮次，未回传原图）：{name}]")
-            elif mime in attachments.TEXT_MIMES:
+            elif mime in attachments.TEXT_CONTEXT_MIMES:
                 text = await asyncio.to_thread(attachments.read_text, item)
                 if text is None:
                     data_blocks.append(f"[文本附件（原文件已不可用）：{name}]")

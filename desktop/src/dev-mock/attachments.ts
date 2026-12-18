@@ -22,8 +22,11 @@ const OCR_TYPES = new Set([
   'application/pdf',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 ]);
+const LOCAL_DOC_TYPES = new Set([
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+]);
 const TEXT_TYPES = new Set(['text/plain', 'text/markdown', 'text/csv', 'application/json']);
-export const ATTACHMENT_TYPES = new Set([...IMAGE_TYPES, ...TEXT_TYPES, ...OCR_TYPES]);
+export const ATTACHMENT_TYPES = new Set([...IMAGE_TYPES, ...TEXT_TYPES, ...LOCAL_DOC_TYPES, ...OCR_TYPES]);
 
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_TEXT_BYTES = 2 * 1024 * 1024;
@@ -100,6 +103,7 @@ export function handleAttachments(
     if (bytes.byteLength > limit) return fail(413, 'attachment_too_large');
     const queryKind = url.searchParams.get('kind');
     const text = TEXT_TYPES.has(mime) ? new TextDecoder().decode(bytes) : null;
+    const docxChars = LOCAL_DOC_TYPES.has(mime) ? Math.max(1, bytes.byteLength) : null;
     const attachment: StoredMockAttachment = {
       id: `att-${++sequence}`,
       kind: IMAGE_TYPES.has(mime) ? 'image' : (TEXT_TYPES.has(mime) && queryKind === 'paste' ? 'paste' : 'file'),
@@ -107,7 +111,7 @@ export function handleAttachments(
       mime,
       size: bytes.byteLength,
       ...(mime === 'application/pdf' ? { pages: null } : {}),
-      ...(text !== null ? { chars: [...text].length } : {}),
+      ...(text !== null ? { chars: [...text].length } : (docxChars !== null ? { chars: docxChars } : {})),
       thumbnail: IMAGE_TYPES.has(mime),
       available: true,
     };

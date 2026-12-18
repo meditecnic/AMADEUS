@@ -596,16 +596,32 @@ def test_rule4_upload_rejects_corrupt_uncountable_and_unsupported_documents_befo
         assert legacy_ppt.status_code == 415
         assert legacy_ppt.json()["detail"]["code"] == "unsupported_attachment"
 
-        auto_docx_buf = io.BytesIO()
-        with zipfile.ZipFile(auto_docx_buf, "w") as zf:
+        malformed_docx_buf = io.BytesIO()
+        with zipfile.ZipFile(malformed_docx_buf, "w") as zf:
             zf.writestr("word/document.xml", "<w:document><w:body><w:p><w:r><w:t>" + ("文字" * 20000) + "</w:t></w:r></w:p></w:body></w:document>")
-        auto_docx = upload(
+        malformed_docx = upload(
+            "broken.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            malformed_docx_buf.getvalue(),
+        )
+        assert malformed_docx.status_code == 422
+        assert malformed_docx.json()["detail"]["code"] == "invalid_attachment_content"
+
+        valid_docx_buf = io.BytesIO()
+        with zipfile.ZipFile(valid_docx_buf, "w") as zf:
+            zf.writestr(
+                "word/document.xml",
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                "<w:body><w:p><w:r><w:t>" + ("文字" * 100) + "</w:t></w:r></w:p></w:body></w:document>",
+            )
+        valid_docx = upload(
             "flow.docx",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            auto_docx_buf.getvalue(),
+            valid_docx_buf.getvalue(),
         )
-        assert auto_docx.status_code == 415
-        assert auto_docx.json()["detail"]["code"] == "unsupported_attachment"
+        assert valid_docx.status_code == 201
+        assert "pages" not in valid_docx.json()
+        assert valid_docx.json()["chars"] == 200
 
         over_text = upload("huge.txt", "text/plain", b"x" * (2 * 1024 * 1024 + 1))
         assert over_text.status_code == 413
