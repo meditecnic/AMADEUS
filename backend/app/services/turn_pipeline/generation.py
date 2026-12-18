@@ -503,6 +503,7 @@ async def get_clean_text_stream(
         # incremental callback, but still builds the validated parts here so
         # ambiguous Han-only prefixes cannot bypass the gate before TTS/DB.
         text_buffer = "".join(published_parts)
+        logger.debug("Generated reply chars=%d emo_tag_found=%s", len(text_buffer), emo_tag_found)
         return text_buffer, last_emotion, merged_tool_calls, emo_tag_found
 
 
