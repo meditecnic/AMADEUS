@@ -527,6 +527,7 @@ async def upload_attachment(
             name=prepared.name,
             mime=prepared.mime,
             data=prepared.data,
+            original_size=len(raw),
             pages=prepared.pages,
             chars=prepared.chars,
             thumbnail=prepared.thumbnail,

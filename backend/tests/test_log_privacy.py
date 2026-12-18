@@ -42,6 +42,7 @@ def test_server_tracebacks_and_client_urls_do_not_reach_logs(caplog):
 
 
 async def test_rejected_model_response_and_memory_body_are_not_logged(monkeypatch, capsys, caplog):
+    caplog.set_level("DEBUG", logger="app.routers.chat_ws")
     private = "The weather in my private diary is warm today."
     memory = "private-memory-body-216"
     provider = _SequencedStreamProvider([private, "今日は暖かいわね。"])

@@ -481,9 +481,9 @@
         "kind": { "type": "string", "enum": ["image", "file", "paste"] },
         "name": { "type": "string" },
         "mime": { "type": "string", "minLength": 1 },
-        "size": { "type": "integer", "minimum": 0 },
+        "size": { "type": "integer", "minimum": 0, "description": "Original upload size in bytes. Legacy DOCX records may report extracted UTF-8 bytes." },
         "pages": { "type": ["integer", "null"], "minimum": 0 },
-        "chars": { "type": "integer", "minimum": 0 },
+        "chars": { "type": "integer", "minimum": 0, "description": "Character count of decoded or extracted text." },
         "thumbnail": { "type": "boolean" },
         "delivered": { "type": ["boolean", "null"], "description": "Bound images only. True permits history replay after a successful reply. False means unconfirmed, null means legacy history without a receipt. Neither may be replayed." },
         "available": { "type": "boolean" }

@@ -231,6 +231,7 @@ def test_turn_logs_exclude_credentials_and_user_content(
 ):
     from app.security import local_transport
 
+    caplog.set_level("DEBUG", logger="app.routers.chat_ws")
     key = "sk-test-216-private-provider-value"
     token = "216-private-local-token"
     message = "216-private-user-message こんにちは"
@@ -260,6 +261,6 @@ def test_turn_logs_exclude_credentials_and_user_content(
         assert "turn.completed" in events and "segment.ready" in events
     captured = capsys.readouterr()
     logs = captured.out + captured.err + caplog.text
-    assert "[DEBUG]" in logs
+    assert any(record.name == "app.routers.chat_ws" and record.levelname == "DEBUG" for record in caplog.records)
     for private in (key, token, message, "Authorization"):
         assert private not in logs
