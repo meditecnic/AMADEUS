@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from app.db import get_db, normalize_identity_mode, normalize_worldline
 from app.services.conversation_erasure import sources_erased
 from app.services.memory_v11.contracts import MemoryValidationError
+from app.services.memory_v11.material import MATERIAL_DIARY_STANDIN, material_start, said_with_material
 
 _CLEAR_BODY = """state='discarded', deleted_at=?, body_ja=NULL, body_zh=NULL,
                  verified_phrases_json=NULL"""
@@ -114,7 +115,14 @@ async def load_diary_source(*, worldline: str, window: dict) -> list[dict] | Non
     try:
         source = await _read_source(history, window["session_id"], window["identity_mode"],
                                     window["conversation_id"], window["first_message_id"], window["last_message_id"])
-        return [dict(message) for message in source] if _matches_source(window, source) else None
+        if not _matches_source(window, source):
+            return None
+        material_from = await material_start(history, window["conversation_id"])
+        rows = [dict(message) for message in source]
+        for row in rows:
+            if row["role"] == "assistant" and said_with_material(material_from, row["id"]):
+                row["content"], row["translation"] = MATERIAL_DIARY_STANDIN, None
+        return rows
     finally:
         await history.close()
 

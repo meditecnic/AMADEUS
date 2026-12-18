@@ -1634,28 +1634,7 @@
       ]
     }
   ],
-  "known_product_issues": [
-    {
-      "case": "ATT04",
-      "source": "[631] P2-1、[638]",
-      "signature": "material_in_memory"
-    },
-    {
-      "case": "ATT05",
-      "source": "[631] P2-1、[638]",
-      "signature": "material_in_memory"
-    },
-    {
-      "case": "FCH04",
-      "source": "[631] P2-1、[638]",
-      "signature": "material_in_memory"
-    },
-    {
-      "case": "FCH05",
-      "source": "[631] P2-1、[638]",
-      "signature": "material_in_memory"
-    }
-  ],
+  "known_product_issues": [],
   "memory_fixture_scopes": {
     "mixed_debug_01": "provisional",
     "mixed_hypo_01": "provisional",
