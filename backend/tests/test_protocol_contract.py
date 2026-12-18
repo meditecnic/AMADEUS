@@ -25,6 +25,7 @@ import asyncio
 from datetime import datetime, timezone
 import io
 import json
+import sys
 import threading
 import wave
 from pathlib import Path
@@ -1297,6 +1298,17 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     r = app_client.get("/api/voice/input")
     assert r.status_code == 200
     _assert_http(r, "GET", "/api/voice/input", observed_http)
+
+    with monkeypatch.context() as mp:
+        mp.setitem(sys.modules, "sherpa_onnx", None)
+        missing_voice = app_client.get("/api/voice/input")
+        assert missing_voice.status_code == 200
+        assert missing_voice.json()["local_model"]["runtime"] == "missing"
+        _assert_http(missing_voice, "GET", "/api/voice/input")
+        missing_cap = app_client.get("/api/capabilities", params={"provider_id": "deepseek", "model": "deepseek-chat"})
+        assert missing_cap.status_code == 200
+        assert missing_cap.json()["capabilities"]["voice_input"]["reason"] == "speech_runtime_missing"
+        _assert_http(missing_cap, "GET", "/api/capabilities")
 
     validate_http_request("PATCH", "/api/voice/input", {"deepseek_asr_fallback": True})
     r = app_client.patch("/api/voice/input", json={"deepseek_asr_fallback": True})

@@ -101,10 +101,10 @@ async def _voice_input(context: AbilityContext) -> dict[str, Any]:
         return entry("ready", gate="not_applicable")
     if speech_service.fallback_active():
         return entry("via", "local_model_absent", gate="not_applicable", sends_to=["deepseek"])
+    if not speech_service.runtime_available():
+        return entry("unavailable", "speech_runtime_missing", gate="not_applicable")
     if speech_service.downloading():
         return entry("unavailable", "model_downloading", gate="not_applicable")
-    if speech_service.model_ready():
-        return entry("unavailable", "speech_runtime_missing", gate="not_applicable")
     return entry("unavailable", "model_absent", gate="not_applicable")
 
 

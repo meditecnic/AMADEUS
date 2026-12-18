@@ -2406,6 +2406,32 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     expect(setup).toHaveTextContent('缺语音识别运行库');
     expect(setup).toHaveTextContent('重新安装 Amadeus 能补上');
     expect(within(setup).queryByRole('button', { name: '下载模型' })).toBeNull();
+    expect(setup).not.toHaveTextContent('手动放进这个文件夹');
+  });
+
+  it('[674] during data relocation (503 data_relocating), pressing the mic says data is moving without stopping her reply', async () => {
+    voiceInputHandler = () => json({ detail: { code: 'data_relocating' } }, 503);
+    await mountReady();
+    await openHistory('conv-a');
+    const chat = latest();
+    act(() => {
+      chat.emit({ type: 'turn.started', turn_id: 'turn-1', generation: 1, conversation_id: 'conv-a' });
+      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる', zh: '还在说' });
+    });
+    await flush(20);
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    expect(voiceSockets()).toHaveLength(0);
+    expect(microphone.asked).toBe(0);
+    expect(chat.sent.filter((f) => f.type === 'turn.cancel')).toHaveLength(0);
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('搬');
+    expect(alert).toHaveTextContent('稍后再试');
+    expect(alert).not.toHaveTextContent('连不上本地服务');
+
+    voiceInputHandler = () => json(voiceSettings({ state: 'ready', runtime: 'available' }));
+    fireEvent.click(screen.getByRole('button', { name: '知道了' }));
+    await startSpeaking();
   });
 
   it('[639] the mic opens once however often it is pressed while it opens, and is let go when the line is dropped', async () => {

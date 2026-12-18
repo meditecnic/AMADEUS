@@ -72,9 +72,15 @@ export function pcmResampler(fromRate: number) {
 }
 
 const FAILURES: Record<string, string> = {
-  data_relocating: '数据正在搬到新位置，搬完再说。',
+  data_relocating: '数据正在搬到新位置，请稍后再试。',
   data_unavailable: '数据目录现在打不开，语音输入用不了。',
 };
+
+export class VoiceSettingsError extends Error {
+  constructor(readonly code: string, message: string) {
+    super(message);
+  }
+}
 
 function failureOf(frame: { code?: unknown; message?: unknown }): VoiceFailure {
   const code = typeof frame.code === 'string' ? frame.code : null;
@@ -83,10 +89,23 @@ function failureOf(frame: { code?: unknown; message?: unknown }): VoiceFailure {
 }
 
 async function settingsCall(path: string, init?: RequestInit): Promise<VoiceInputSettings | null> {
+  let response: Response;
   try {
-    const response = await apiFetch(path, { cache: 'no-store', ...init });
-    if (!response.ok && response.status !== 409) return null;
-    if (response.status === 409) return settingsCall('/api/voice/input');
+    response = await apiFetch(path, { cache: 'no-store', ...init });
+  } catch {
+    return null;
+  }
+  if (!response.ok && response.status !== 409) {
+    if (response.status === 503) {
+      const body = await response.json().catch(() => null) as { detail?: { code?: unknown } } | null;
+      if (body?.detail?.code === 'data_relocating') {
+        throw new VoiceSettingsError('data_relocating', FAILURES.data_relocating);
+      }
+    }
+    return null;
+  }
+  if (response.status === 409) return settingsCall('/api/voice/input');
+  try {
     return await response.json() as VoiceInputSettings;
   } catch {
     return null;

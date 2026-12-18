@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { Tip } from '../Tip';
 import { refreshCapabilities, type CapabilityHint } from '../capabilities';
 import { useReducedMotion } from '../../design-system/useReducedMotion';
-import { joinSpoken, openEar, voiceUsable, type Ear, type Hearing, type Transcriber, type VoiceInputSettings } from './voice';
+import { joinSpoken, openEar, VoiceSettingsError, voiceUsable, type Ear, type Hearing, type Transcriber, type VoiceInputSettings } from './voice';
 import { createVoiceField, type VoiceField } from './voiceField';
 import './voice.css';
 
@@ -89,8 +89,13 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
   };
 
   const openSetup = async (message: string | null) => {
-    const settings = transcriber ? await transcriber.settings() : null;
-    if (settings) { setSetup(settings); setNotice(message); } else setNotice(message ?? '语音输入现在连不上本地服务。');
+    if (!transcriber) { setNotice(message ?? '语音输入现在连不上本地服务。'); return; }
+    try {
+      const settings = await transcriber.settings();
+      if (settings) { setSetup(settings); setNotice(message); } else setNotice(message ?? '语音输入现在连不上本地服务。');
+    } catch (err) {
+      setNotice(err instanceof VoiceSettingsError ? err.message : (message ?? '语音输入现在连不上本地服务。'));
+    }
   };
 
   const drop = (message: string | null, code: string | null) => {
@@ -135,8 +140,13 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
         },
         error: ({ code, message }) => { if (!stale()) drop(message, code); },
       });
-    } catch {
-      if (!stale()) drop('语音输入没能打开，再按一下试试。', null);
+    } catch (err) {
+      if (!stale()) {
+        drop(
+          err instanceof VoiceSettingsError ? err.message : '语音输入没能打开，再按一下试试。',
+          err instanceof VoiceSettingsError ? err.code : null,
+        );
+      }
     } finally {
       if (!stale()) opening.current = false;
     }
@@ -174,15 +184,23 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
 
   const download = async () => {
     if (!transcriber) return;
-    const next = await transcriber.download();
-    if (next) setSetup(next);
-    refreshCapabilities();
+    try {
+      const next = await transcriber.download();
+      if (next) setSetup(next);
+      refreshCapabilities();
+    } catch (err) {
+      if (err instanceof VoiceSettingsError) { setSetup(null); setNotice(err.message); }
+    }
   };
   const setFallback = async (enabled: boolean) => {
     if (!transcriber) return;
-    const next = await transcriber.setFallback(enabled);
-    if (next) setSetup(next);
-    refreshCapabilities();
+    try {
+      const next = await transcriber.setFallback(enabled);
+      if (next) setSetup(next);
+      refreshCapabilities();
+    } catch (err) {
+      if (err instanceof VoiceSettingsError) { setSetup(null); setNotice(err.message); }
+    }
   };
 
   const downloading = setup?.local_model.state === 'downloading';
@@ -190,7 +208,10 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
     if (!downloading || !transcriber) return undefined;
     let live = true;
     const timer = window.setInterval(() => {
-      void transcriber.settings().then((next) => { if (live && next) setSetup(next); });
+      void transcriber.settings().then(
+        (next) => { if (live && next) setSetup(next); },
+        (err) => { if (live && err instanceof VoiceSettingsError) { setSetup(null); setNotice(err.message); } },
+      );
     }, 700);
     return () => { live = false; window.clearInterval(timer); refreshCapabilities(); };
   }, [downloading, transcriber]);
@@ -388,8 +409,8 @@ export function VoiceSetup({ voice }: { voice: VoiceCaptureState }) {
             </button>
           </>
         )}
-        {model.state === 'failed' && model.error && <span className="ws2-voice-setup-error" role="alert">{model.error}</span>}
-        {model.state !== 'ready' && model.manual_path && (
+        {!runtimeMissing && model.state === 'failed' && model.error && <span className="ws2-voice-setup-error" role="alert">{model.error}</span>}
+        {!runtimeMissing && model.state !== 'ready' && model.manual_path && (
           <span className="ws2-voice-setup-path">也可以手动放进这个文件夹：<code>{model.manual_path}</code></span>
         )}
       </div>

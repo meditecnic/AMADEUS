@@ -56,57 +56,81 @@ async def websocket_voice_endpoint(websocket: WebSocket):
     channels = 1
     last_speech_at: float | None = None
     authenticated = False
-    recognition = asyncio.Lock()
     cancelled = 0
+    send_lock = asyncio.Lock()
+    work_queue: asyncio.Queue[tuple] = asyncio.Queue()
 
-    async def commit(reason: str):
-        async with recognition:
-            try:
-                await transcribe(reason)
-            except Exception as exc:
-                if websocket.application_state == WebSocketState.DISCONNECTED:
-                    raise
-                print(f"[Voice Error] ({type(exc).__name__})")
-                await websocket.send_json({"type": "voice.error", "message": "Voice input failed"})
+    async def send_frame(payload: dict) -> None:
+        async with send_lock:
+            await websocket.send_json(payload)
 
-    async def transcribe(reason: str):
+    def schedule_commit(reason: str) -> None:
         nonlocal last_speech_at
-        line = cancelled
         pcm = bytes(buffer)
         buffer.clear()
         last_speech_at = None
-        minimum_bytes = int(sample_rate * channels * 2 * config.VAD_MIN_SPEECH_MS / 1000)
-        if len(pcm) < minimum_bytes:
-            await websocket.send_json({"type": "voice.discarded", "reason": "too_short"})
+        work_queue.put_nowait(("commit", reason, pcm, sample_rate, channels, cancelled))
+
+    async def transcribe(reason: str, pcm: bytes, rate: int, count: int, line: int) -> None:
+        if line != cancelled:
             return
-        await websocket.send_json({"type": "stt.status", "state": "transcribing", "reason": reason})
+        minimum_bytes = int(rate * count * 2 * config.VAD_MIN_SPEECH_MS / 1000)
+        if len(pcm) < minimum_bytes:
+            await send_frame({"type": "voice.discarded", "reason": "too_short"})
+            return
+        await send_frame({"type": "stt.status", "state": "transcribing", "reason": reason})
         try:
             with usage_scope(source="asr", worldline=worldline):
-                text, emotion, confidence = await speech_service.transcribe_pcm(pcm, sample_rate, channels)
+                text, emotion, confidence = await speech_service.transcribe_pcm(pcm, rate, count)
         except SpeechUnavailable:
-            await websocket.send_json({
+            if line != cancelled:
+                return
+            await send_frame({
                 "type": "voice.error", "code": "stt_unavailable", "stage": "stt",
                 "message": speech_service.unavailable_message(),
             })
             return
         except Exception as exc:
+            if line != cancelled:
+                return
             print(f"[STT Error] ({type(exc).__name__})")
-            await websocket.send_json({"type": "voice.error", "stage": "stt", "message": "Speech recognition failed", "degraded": True})
+            await send_frame({"type": "voice.error", "stage": "stt", "message": "Speech recognition failed", "degraded": True})
             return
         if line != cancelled or not session_coordinator.holds_lease(session_id, worldline, websocket, kind="voice"):
             return
         final = {"type": "stt.final", "content": text, "emotion": emotion, "confidence": confidence}
         if text:
             final["preview_id"] = voice_previews.issue(session_id, worldline, emotion, confidence)
-        await websocket.send_json(final)
+        await send_frame(final)
+
+    async def commit_worker() -> None:
+        while True:
+            item = await work_queue.get()
+            try:
+                if item[0] == "ping":
+                    await send_frame({"type": "pong"})
+                else:
+                    _, reason, pcm, rate, count, line = item
+                    try:
+                        await transcribe(reason, pcm, rate, count, line)
+                    except Exception as exc:
+                        if websocket.application_state == WebSocketState.DISCONNECTED:
+                            return
+                        print(f"[Voice Error] ({type(exc).__name__})")
+                        await send_frame({"type": "voice.error", "message": "Voice input failed"})
+            except (WebSocketDisconnect, RuntimeError):
+                if websocket.application_state == WebSocketState.DISCONNECTED:
+                    return
+                raise
 
     async def vad_monitor():
         while True:
             await asyncio.sleep(0.05)
             if buffer and last_speech_at is not None and (time.monotonic() - last_speech_at) * 1000 >= config.VAD_SILENCE_MS:
-                await commit("vad_silence")
+                schedule_commit("vad_silence")
 
     monitor_task = asyncio.create_task(vad_monitor())
+    worker_task = asyncio.create_task(commit_worker())
     try:
         while True:
             message = await websocket.receive()
@@ -116,14 +140,15 @@ async def websocket_voice_endpoint(websocket: WebSocket):
                 break
             if message.get("bytes") is not None:
                 if not authenticated:
-                    await _reject_voice(websocket, "unauthorized", "Authentication required")
+                    async with send_lock:
+                        await _reject_voice(websocket, "unauthorized", "Authentication required")
                     break
                 chunk = message["bytes"]
                 buffer.extend(chunk)
                 if await speech_service.has_speech(chunk, sample_rate, config.VAD_THRESHOLD):
                     last_speech_at = time.monotonic()
                 if len(buffer) >= sample_rate * channels * 2 * config.VAD_MAX_UTTERANCE_S:
-                    await commit("max_duration")
+                    schedule_commit("max_duration")
                 continue
             data = message.get("text")
             if not data:
@@ -133,33 +158,34 @@ async def websocket_voice_endpoint(websocket: WebSocket):
                 if not isinstance(frame, dict):
                     raise ValueError('frame must be an object')
             except (json.JSONDecodeError, ValueError):
-                await websocket.send_json({'type': 'voice.error', 'code': 'invalid_frame', 'message': 'invalid JSON object'})
+                await send_frame({'type': 'voice.error', 'code': 'invalid_frame', 'message': 'invalid JSON object'})
                 continue
             kind = frame.get("type")
             if not authenticated and kind in ("voice.start", "voice.commit"):
-                await _reject_voice(websocket, "unauthorized", "Authentication required")
+                async with send_lock:
+                    await _reject_voice(websocket, "unauthorized", "Authentication required")
                 break
             if kind == "auth":
                 authenticated = True
-                await websocket.send_json({"type": "voice.ready", "worldline": worldline, "vad_silence_ms": config.VAD_SILENCE_MS})
+                await send_frame({"type": "voice.ready", "worldline": worldline, "vad_silence_ms": config.VAD_SILENCE_MS})
             elif kind == "voice.start":
                 rate = frame.get('sample_rate', 16000)
                 count = frame.get('channels', 1)
                 if type(rate) is not int or rate not in {8000, 16000, 22050, 24000, 44100, 48000} or type(count) is not int or count not in {1, 2}:
-                    await websocket.send_json({'type': 'voice.error', 'code': 'invalid_audio_format', 'message': 'unsupported sample_rate or channels'})
+                    await send_frame({'type': 'voice.error', 'code': 'invalid_audio_format', 'message': 'unsupported sample_rate or channels'})
                     continue
                 sample_rate, channels = rate, count
                 buffer.clear()
                 last_speech_at = None
             elif kind == "voice.commit":
-                await commit("manual_commit")
+                schedule_commit("manual_commit")
             elif kind == "voice.cancel":
                 cancelled += 1
                 buffer.clear()
                 last_speech_at = None
-                await websocket.send_json({"type": "voice.cancelled"})
+                await send_frame({"type": "voice.cancelled"})
             elif kind == "ping":
-                await websocket.send_json({"type": "pong"})
+                work_queue.put_nowait(("ping",))
     except WebSocketDisconnect:
         pass
     except RuntimeError:
@@ -167,6 +193,8 @@ async def websocket_voice_endpoint(websocket: WebSocket):
         if websocket.application_state != WebSocketState.DISCONNECTED:
             raise
     finally:
+        cancelled += 1
         monitor_task.cancel()
-        await asyncio.gather(monitor_task, return_exceptions=True)
+        worker_task.cancel()
+        await asyncio.gather(monitor_task, worker_task, return_exceptions=True)
         session_coordinator.release_lease(session_id, websocket, kind="voice")

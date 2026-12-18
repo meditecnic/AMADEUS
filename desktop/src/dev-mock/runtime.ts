@@ -16,7 +16,7 @@ import { createMemoryStore, handleMemory } from './memory';
 import { createProviderStore, handleProviders, modelsFor } from './providers';
 import { scenarios, selectScenario, type Scenario } from './scenarios';
 import { createStage2Store, type Script } from './stage2';
-import { createVoiceInput } from './voice';
+import { createVoiceInput, type VoiceInputOptions } from './voice';
 import { draftingGemini, draftingSeed } from './drafting-fixture';
 
 export type Frame = Record<string, unknown>;
@@ -94,7 +94,7 @@ function replayWavFor(durationSec?: number): string {
   return cached;
 }
 
-export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) {
+export function createMockRuntime(options: { assetPackMovable?: boolean; voice?: VoiceInputOptions } = {}) {
   const clients = new Map<string, {
     memory: ReturnType<typeof createMemoryStore>;
     conversations: Map<string, Conversation[]>;
@@ -156,7 +156,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean } = {}) 
         attachments: new Map(),
         nextMessageId: 100,
         stage2: createStage2Store(scenarios[name].stage2 ? draftingSeed : {}),
-        voice: createVoiceInput(),
+        voice: createVoiceInput(Date.now, options.voice),
         optIns: new Map(),
       };
       clients.set(key, current);

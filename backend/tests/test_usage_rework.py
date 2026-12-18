@@ -224,3 +224,29 @@ def test_conversation_usage_api_filters_durable_id_and_removes_old_names(app_cli
     params = {param['name']: param for param in schema['parameters']}
     assert 'conversation_id' in params and 'session_id' not in params
     assert params['range']['schema']['enum'] == ['month', 'conversation', 'all']
+
+
+def test_usage_report_tolerates_token_pricing_without_currency(app_client, monkeypatch):
+    from contextlib import closing
+    import sqlite3
+    from app import db
+    from app.services.model_catalog import model_catalog
+
+    with closing(sqlite3.connect(db.get_data_root() / 'control.sqlite3')) as conn:
+        conn.execute(
+            '''INSERT INTO model_usage
+            (time_utc,conversation_id,category,source,provider_id,model_id,input_tokens,output_tokens,cached_tokens,reported)
+            VALUES('2026-11-02T01:00:00+00:00','conv-no-cur','chat','chat','deepseek','deepseek-chat',1000,500,0,1)'''
+        )
+        conn.commit()
+    monkeypatch.setattr(
+        model_catalog,
+        'pricing_for',
+        lambda _provider, _model: {'input': 2, 'output': 8, 'cached_input': 0.5},
+    )
+    response = app_client.get('/api/data/usage?range=all')
+    assert response.status_code == 200
+    group, = response.json()['groups']
+    assert group['estimated_cost'] is None
+    assert group['unestimated_calls'] == 1
+    assert response.json()['totals_by_currency'] == {}
