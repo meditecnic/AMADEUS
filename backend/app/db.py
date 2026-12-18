@@ -380,6 +380,7 @@ CREATE TABLE IF NOT EXISTS attachments (
     chars INTEGER,
     file_path TEXT NOT NULL,
     thumbnail_path TEXT,
+    delivered INTEGER,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_conversation ON attachments(conversation_id, message_id);
@@ -1583,6 +1584,8 @@ def _is_current_schema_ready(
     }
     if not _expected_schema_objects(schema).issubset(existing_objects):
         return False
+    if kind == "history":
+        return _column_exists(connection, "attachments", "delivered")
     if kind == "control":
         return all(
             _column_exists(connection, "model_usage", column) for column in MODEL_USAGE_V18_COLUMNS
@@ -1931,6 +1934,8 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
             raise RuntimeError(f"unsupported {kind} schema version at {path}: {current}")
 
         connection.executescript(schema)
+        if kind == "history" and not _column_exists(connection, "attachments", "delivered"):
+            connection.execute("ALTER TABLE attachments ADD COLUMN delivered INTEGER")
         if kind == "control":
             _ensure_provider_selector_admission(connection)
         if kind == "memory":

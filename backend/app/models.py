@@ -40,6 +40,7 @@ async def save_message(
     conversation_id: str | None = None,
     translation: str | None = None,
     attachment_ids: Sequence[str] = (),
+    delivered_image_ids: Sequence[str] = (),
 ):
     wl = normalize_worldline(worldline)
     cid = await _resolve_conversation_id(session_id, wl, conversation_id)
@@ -57,7 +58,7 @@ async def save_message(
         if attachment_ids:
             unique_ids = list(dict.fromkeys(attachment_ids))
             bound = await db.execute(
-                """UPDATE attachments SET message_id=?
+                """UPDATE attachments SET message_id=?, delivered=0
                    WHERE session_id=? AND conversation_id=? AND message_id IS NULL
                      AND id IN (SELECT value FROM json_each(?))""",
                 (message_id, session_id, cid, json.dumps(unique_ids)),
@@ -65,6 +66,14 @@ async def save_message(
             if bound.rowcount != len(unique_ids):
                 await db.rollback()
                 raise AttachmentBindError("attachment_missing_on_bind")
+        if delivered_image_ids:
+            await db.execute(
+                """UPDATE attachments SET delivered=1
+                   WHERE session_id=? AND conversation_id=? AND kind='image'
+                     AND message_id IN (SELECT id FROM messages WHERE turn_id=? AND role='user')
+                     AND id IN (SELECT value FROM json_each(?))""",
+                (session_id, cid, turn_id, json.dumps(delivered_image_ids)),
+            )
         await db.commit()
         return message_id
     finally:

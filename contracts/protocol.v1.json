@@ -485,6 +485,7 @@
         "pages": { "type": ["integer", "null"], "minimum": 0 },
         "chars": { "type": "integer", "minimum": 0 },
         "thumbnail": { "type": "boolean" },
+        "delivered": { "type": ["boolean", "null"], "description": "Bound images only. True permits history replay after a successful reply. False means unconfirmed, null means legacy history without a receipt. Neither may be replayed." },
         "available": { "type": "boolean" }
       },
       "additionalProperties": false

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from contextlib import closing
 import io
 import json
 import sqlite3
+import threading
 import zipfile
 
 from fastapi.testclient import TestClient
@@ -92,13 +94,15 @@ def _create_opted_profile(
     *,
     capabilities_to_enable: tuple[str, ...] = (),
     display_name: str = "Compatible Stage2",
+    model: str = VISION_MODEL,
+    endpoint: str = VISION_ENDPOINT,
 ) -> str:
     created = client.post(
         "/api/providers/custom-profiles",
         json={
             "display_name": display_name,
-            "base_url": VISION_ENDPOINT,
-            "default_model": VISION_MODEL,
+            "base_url": endpoint,
+            "default_model": model,
         },
     )
     assert created.status_code == 200, created.text
@@ -113,7 +117,7 @@ def _create_opted_profile(
             "/api/capabilities/opt-in",
             json={
                 "provider_id": provider_id,
-                "model": VISION_MODEL,
+                "model": model,
                 "capability": cap,
                 "enabled": True,
             },
@@ -157,15 +161,19 @@ def _install_fake_providers(
     ocr_requests: list[dict],
     search_requests: list[dict] | None = None,
     ocr_pages: list[dict] | None = None,
+    fail_ocr: bool = False,
+    pause_first_chat: threading.Event | None = None,
     reply_text: str = "[EMO:intellectual] 確認したわ。ちゃんと読めたよ。",
 ) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
+    async def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if "tavily.com" in request.url.host:
             if search_requests is not None:
                 search_requests.append({"url": str(request.url), "body": request.content.decode("utf-8", errors="replace")})
             return httpx.Response(200, json={"results": []})
         if path.endswith("/tools/ocr"):
+            if fail_ocr:
+                return httpx.Response(503)
             body_text = request.content.decode("latin1")
             ocr_requests.append({
                 "path": path,
@@ -194,6 +202,9 @@ def _install_fake_providers(
             req_json = json.loads(request.content.decode("utf-8"))
             if req_json.get("stream"):
                 chat_requests.append(req_json)
+                if pause_first_chat and not pause_first_chat.is_set():
+                    pause_first_chat.set()
+                    await asyncio.Event().wait()
                 chunk = {
                     "choices": [{"delta": {"content": reply_text}}],
                     "usage": {"prompt_tokens": 50, "completion_tokens": 20, "total_tokens": 70},
@@ -317,6 +328,75 @@ def test_attachment_upload_thumbnail_limits_and_delete(isolated_provider_credent
         assert corrupt_img.json()["detail"]["code"] == "invalid_attachment_content"
 
 
+@pytest.mark.parametrize("outcome", ["ocr_request_failed", "vision_not_allowed", "cancel", "success"])
+def test_image_history_after_provider_switch(isolated_provider_credentials, tmp_path, monkeypatch, outcome):
+    session_id = "image-history"
+    requests = []
+    started = threading.Event() if outcome == "cancel" else None
+    _install_fake_providers(
+        monkeypatch, chat_requests=requests, ocr_requests=[], fail_ocr=outcome == "ocr_request_failed",
+        pause_first_chat=started,
+    )
+    with _client(tmp_path, monkeypatch) as client:
+        caps = () if outcome == "vision_not_allowed" else ("vision", "ocr")
+        first = _create_opted_profile(client, capabilities_to_enable=caps)
+        second_model = "kimi-for-coding"
+        second = _create_opted_profile(
+            client, capabilities_to_enable=("vision",), display_name="Second",
+            model=second_model, endpoint="https://api.kimi.com/coding/v1",
+        )
+        cid = _create_conv(client, session_id, first, VISION_MODEL)
+        params = {"session_id": session_id, "worldline": "steins_gate"}
+
+        def upload(name, mime, data):
+            response = client.post(
+                f"/api/conversations/{cid}/attachments", params={**params, "name": name},
+                content=data, headers={"content-type": mime},
+            )
+            assert response.status_code == 201, response.text
+            return response.json()["id"]
+
+        png = _png_bytes()
+        ids = [upload("private.png", "image/png", png)]
+        if outcome == "ocr_request_failed":
+            ids.append(upload("scan.pdf", "application/pdf", _pdf_bytes(1)))
+        runtime = {"conversation_id": cid, "worldline": "steins_gate", "model": VISION_MODEL}
+        with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
+            ws.send_json({
+                **runtime, "type": "auth", "protocol_version": 2, "conversation_mode": "history",
+                "client": "desktop", "provider_id": first, "enable_tts": False,
+            })
+            assert ws.receive_json()["type"] == "session.ready"
+            ws.send_json({"type": "chat.send", "conversation_id": cid, "content": "看这张图", "attachment_ids": ids})
+            if started:
+                assert started.wait(5)
+                ws.send_json({"type": "turn.cancel"})
+                _ws_recv_until(ws, {"turn.history_saved"})
+            elif outcome == "success":
+                _ws_recv_until(ws, {"turn.completed"})
+            else:
+                assert _ws_recv_until(ws, {"error"})[-1]["code"] == outcome
+                _ws_recv_until(ws, {"turn.history_saved"})
+
+            ws.send_json({
+                **runtime, "type": "session.set_runtime", "request_id": "switch",
+                "provider_id": second, "model": second_model,
+            })
+            assert _ws_recv_until(ws, {"session.runtime_updated", "session.runtime_error"})[-1]["provider_id"] == second
+            requests.clear()
+            ws.send_json({"type": "chat.send", "conversation_id": cid, "content": "接着聊"})
+            _ws_recv_until(ws, {"turn.completed"})
+            assert requests and requests[-1]["model"] == second_model
+            encoded = base64.b64encode(png).decode("ascii")
+            resent = encoded in json.dumps(requests)
+            assert resent == (outcome == "success")
+
+        if outcome != "success":
+            rows = client.get(f"/api/conversations/{cid}/messages", params=params).json()
+            image = next(item for row in rows for item in row.get("attachments", []) if item["id"] == ids[0])
+            assert image["delivered"] is False
+
+
 def test_vision_upload_send_reopen_history_cap_and_non_vision_degradation(
     isolated_provider_credentials, tmp_path, monkeypatch,
 ):
@@ -388,6 +468,7 @@ def test_vision_upload_send_reopen_history_cap_and_non_vision_degradation(
             first_user = next(row for row in rows if row["role"] == "user")
             assert first_user["attachments"][0]["id"] == uploaded_ids[0]
             assert first_user["attachments"][0]["thumbnail"] is True
+            assert first_user["attachments"][0]["delivered"] is True
             thumb = client.get(
                 f"/api/conversations/{conv_id}/attachments/{uploaded_ids[0]}/thumbnail",
                 params={"session_id": session_id, "worldline": "steins_gate"},

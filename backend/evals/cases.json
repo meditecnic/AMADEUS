@@ -1654,16 +1654,6 @@
       "case": "FCH05",
       "source": "[631] P2-1、[638]",
       "signature": "material_in_memory"
-    },
-    {
-      "case": "OCR04",
-      "source": "[637] P1-1",
-      "signature": "failed_turn_image_resent"
-    },
-    {
-      "case": "OCR05",
-      "source": "[637] P1-1",
-      "signature": "failed_turn_image_resent"
     }
   ],
   "memory_fixture_scopes": {

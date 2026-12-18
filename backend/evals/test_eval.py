@@ -1351,14 +1351,14 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
             await product.recital_memory_case(runtime, probe, "self", complete)
         self.assertEqual(len(memory_calls), 1)
 
-    async def test_ocr_resend_probe_flags_only_images_from_failed_turns(self):
+    async def test_failed_turn_images_stay_out_of_followup_requests(self):
         runtime = await product.init()
         probes = {case["id"]: case for case in load()["stage2_probes"]}
         for case_id, error in (("OCR04", "ocr_request_failed"), ("OCR05", "vision_not_allowed")):
             with self.subTest(case=case_id):
                 resent = await product.ocr_resend_case(runtime, probes[case_id], "self")
-                self.assertEqual(resent["status"], "fail")
-                self.assertEqual(resent["issues"], ["failed_turn_image_resent"])
+                self.assertEqual(resent["status"], "pass", resent)
+                self.assertEqual(resent["issues"], [])
                 self.assertEqual(resent["first_turn_errors"], [error])
         text_only = {**probes["OCR05"], "second_model": "deepseek-v4-pro"}
         kept_back = await product.ocr_resend_case(runtime, text_only, "self")
