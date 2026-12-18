@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from collections.abc import Awaitable, Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from app.services import attachments, capabilities, ocr
@@ -32,6 +32,7 @@ class PreparedAttachmentHistory:
     current_has_attachments: bool = False
     vision_degraded: bool = False
     ocr_performed: bool = False
+    current_image_ids: list[str] = field(default_factory=list)
 
 
 def _image_data_url(mime: str, raw: bytes) -> str:
@@ -107,14 +108,16 @@ async def build_attachment_history(
 
     image_message_ids = [
         mid for mid in user_ids
-        if any(item["kind"] == "image" for item in by_message.get(mid, ()))
+        if any(item["kind"] == "image" and (item["delivered"] or item["id"] in current_ids)
+               for item in by_message.get(mid, ()))
     ]
     kept_image_ids = set(image_message_ids[-MAX_HISTORY_IMAGE_TURNS:]) if vision_allowed else set()
     latest_user_id = user_ids[-1]
 
     result_history: list[dict[str, Any]] = []
     has_external_data = False
-    current_has_attachments = latest_user_id in by_message
+    current_has_attachments = bool(by_message.get(latest_user_id))
+    current_image_ids = []
     vision_degraded = False
     ocr_performed = False
     ocr_notified = False
@@ -122,7 +125,7 @@ async def build_attachment_history(
     for idx, row in enumerate(plain_history):
         msg = dict(row)
         mid = _row_message_id(idx, msg) if msg.get("role") == "user" else None
-        if mid is None or mid not in by_message:
+        if mid is None or not by_message.get(mid):
             result_history.append(msg)
             continue
 
@@ -136,7 +139,10 @@ async def build_attachment_history(
             name = str(item["name"])
             is_current_item = str(item["id"]) in current_ids
             if item["kind"] == "image":
-                if not vision_allowed:
+                if not is_current_item and not item["delivered"]:
+                    reason = "送达状态未知" if item["delivered"] is None else "未确认送达"
+                    data_blocks.append(f"[图片附件（{reason}，原图未发送）：{name}]")
+                elif not vision_allowed:
                     if is_current_item:
                         raise CapabilityNotAllowedError(
                             "vision_not_allowed",
@@ -149,6 +155,8 @@ async def build_attachment_history(
                     if raw is None:
                         data_blocks.append(f"[图片附件（原图文件已不可用）：{name}]")
                     else:
+                        if is_current_item:
+                            current_image_ids.append(item["id"])
                         image_parts.append({
                             "type": "image_url",
                             "image_url": {"url": _image_data_url(mime, raw)},
@@ -217,4 +225,5 @@ async def build_attachment_history(
         current_has_attachments=current_has_attachments,
         vision_degraded=vision_degraded,
         ocr_performed=ocr_performed,
+        current_image_ids=current_image_ids,
     )

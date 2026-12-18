@@ -32,7 +32,7 @@ export function SentExtras({ extras, thumbnailScope }: {
   const shots = extras.attachments.filter((item) => item.kind === 'image');
   const slips = extras.attachments.filter((item) => item.kind !== 'image');
   return (
-    <ul ref={listRef} className={`ws2-sent${shots.length === 1 ? ' is-single' : ''}`} aria-label="随这句发出">
+    <ul ref={listRef} className={`ws2-sent${shots.length === 1 ? ' is-single' : ''}`} aria-label={shots.some((item) => item.delivered === false || item.delivered === null) ? '这句的附件' : '随这句发出'}>
       {shots.map((item, i) => (
         <Shot key={`i-${item.id ?? item.name}-${i}`} item={item} scope={item.thumbnailScope ?? thumbnailScope} onLook={setLooking} />
       ))}
@@ -94,10 +94,12 @@ function Shot({ item, scope, onLook }: {
   }, [canFetchRemote, item.id, scope?.conversationId, scope?.sessionId, scope?.worldline]);
 
   const src = localSrc ?? remoteSrc;
+  const notice = item.delivered === false ? '图片未确认送达' : item.delivered === null ? '送达状态未知' : null;
   if (!src || broken) {
     return (
       <li className="ws2-shot is-blank" title={item.name}>
         <span className="ws2-shot-blank" role="img" aria-label={item.name}><span aria-hidden="true">{item.name}</span></span>
+        {notice && <small>{notice}</small>}
       </li>
     );
   }
@@ -110,6 +112,7 @@ function Shot({ item, scope, onLook }: {
       >
         <img src={src} alt={item.name} draggable={false} onError={() => setBroken(true)} />
       </button>
+      {notice && <small>{notice}</small>}
     </li>
   );
 }

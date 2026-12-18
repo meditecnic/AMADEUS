@@ -78,6 +78,7 @@ export interface SentAttachment {
   /** A long paste: how many characters it held. */
   chars?: number;
   thumbnail?: boolean;
+  delivered?: boolean | null;
   available?: boolean;
   /** Scope needed to load the authenticated WebP thumbnail from the backend. */
   thumbnailScope?: { conversationId: string; sessionId: string; worldline: string };

@@ -34,6 +34,19 @@ describe('what went with your line', () => {
     expect(document.activeElement).toBe(look);
   });
 
+  it('distinguishes a failed image from older history without confirmation', () => {
+    keepPreviews([{ name: 'failed.png', size: 52, preview: 'blob:failed' }]);
+    render(<Line turn={extras([
+      { kind: 'image', name: 'failed.png', size: 52, delivered: false },
+      { kind: 'image', name: 'old.png', size: 65, delivered: null },
+      { kind: 'image', name: 'ok.png', size: 71, delivered: true },
+    ])} />);
+    const items = within(screen.getByRole('list', { name: '这句的附件' })).getAllByRole('listitem');
+    expect(within(items[0]).getByText('图片未确认送达')).toBeTruthy();
+    expect(within(items[1]).getByText('送达状态未知')).toBeTruthy();
+    expect(items[2].textContent).toBe('ok.png');
+  });
+
   it('loads a persisted thumbnail from the backend after reopening a conversation', async () => {
     const fetchThumb = vi.spyOn(attachmentApi, 'fetchAttachmentThumbnail').mockResolvedValue('blob:reopened-thumb');
     render(

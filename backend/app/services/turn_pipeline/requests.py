@@ -93,6 +93,7 @@ class TurnRequests:
                 "reason": "vision_degraded",
             }))
         self.model_history = prepared_attachments.history
+        self.turn.current_image_ids = prepared_attachments.current_image_ids
 
         await self.plan_tools(prepared_attachments)
 

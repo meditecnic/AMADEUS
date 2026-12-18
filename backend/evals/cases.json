@@ -1634,18 +1634,7 @@
       ]
     }
   ],
-  "known_product_issues": [
-    {
-      "case": "OCR04",
-      "source": "[637] P1-1",
-      "signature": "failed_turn_image_resent"
-    },
-    {
-      "case": "OCR05",
-      "source": "[637] P1-1",
-      "signature": "failed_turn_image_resent"
-    }
-  ],
+  "known_product_issues": [],
   "memory_fixture_scopes": {
     "mixed_debug_01": "provisional",
     "mixed_hypo_01": "provisional",

@@ -573,6 +573,8 @@ def describe(row) -> dict:
         "id": row["id"], "kind": row["kind"], "name": row["name"], "mime": row["mime"], "size": row["size"],
         "thumbnail": bool(row["thumbnail_path"]) and available, "available": available,
     }
+    if row["kind"] == "image" and row["message_id"] is not None:
+        item["delivered"] = None if row["delivered"] is None else bool(row["delivered"])
     if row["mime"] == "application/pdf" or row["pages"] is not None:
         item["pages"] = row["pages"]
     if row["chars"] is not None:
@@ -653,7 +655,7 @@ async def bind(worldline: str, session_id: str, conversation_id: str, attachment
     db = await get_db(worldline, "history")
     try:
         cursor = await db.execute(
-            """UPDATE attachments SET message_id=?
+            """UPDATE attachments SET message_id=?, delivered=0
                WHERE session_id=? AND conversation_id=? AND message_id IS NULL
                  AND id IN (SELECT value FROM json_each(?))""",
             (message_id, session_id, conversation_id, json.dumps(attachment_ids)),

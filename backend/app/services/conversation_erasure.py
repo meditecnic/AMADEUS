@@ -153,9 +153,11 @@ async def replace_reply(turn, outbound, progress):
         if [row[0] for row in rows] != [target.reply_id, target.user_id]:
             raise TruncateError("stale_message")
         await db.execute(
-            "INSERT INTO staged_replies(request_id,user_id,reply_id,content,translation,sheets) VALUES(?,?,?,?,?,?)",
+            """INSERT INTO staged_replies(request_id,user_id,reply_id,content,translation,sheets,image_ids)
+               VALUES(?,?,?,?,?,?,?)""",
             (request["request_id"], target.user_id, target.reply_id, turn.delivery.history_content,
-             turn.delivery.history_translation or None, json.dumps(outbound.sources() if outbound.lookups else [])),
+             turn.delivery.history_translation or None, json.dumps(outbound.sources() if outbound.lookups else []),
+             json.dumps(turn.current_image_ids)),
         )
         await db.commit()
     finally:
@@ -636,6 +638,12 @@ async def _erase_history(request: dict, worldline: str) -> dict[str, int]:
             )
             if inserted.rowcount != 1:
                 raise ErasurePending(request)
+            await db.execute(
+                """UPDATE attachments SET delivered=1
+                   WHERE session_id=? AND conversation_id=? AND message_id=? AND kind='image'
+                     AND id IN (SELECT value FROM json_each(?))""",
+                (request["session_id"], request["conversation_id"], staged["user_id"], staged["image_ids"]),
+            )
             await insert_sheets(db, request["session_id"], request["conversation_id"],
                                 inserted.lastrowid, json.loads(staged["sheets"]))
             await db.execute("DELETE FROM staged_replies WHERE request_id=?", (request["request_id"],))

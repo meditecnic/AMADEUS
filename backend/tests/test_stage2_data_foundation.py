@@ -30,6 +30,7 @@ def _attach(owner: str, conversation: str, text: str, message: int | None) -> di
     ))
     if message is not None:
         assert asyncio.run(attachments.bind("steins_gate", owner, conversation, [stored["id"]], message)) == 1
+        stored["delivered"] = False
     return stored
 
 
@@ -178,6 +179,21 @@ def test_a_withdrawn_chip_takes_its_file_and_a_sent_one_stays(tmp_path, monkeypa
         assert asyncio.run(attachments.discard("steins_gate", owner, conversation, draft["id"])) is True
         assert _files_holding(tmp_path, marker) == []
         assert asyncio.run(attachments.discard("steins_gate", owner, conversation, sent["id"])) is False
+
+
+def test_pre_delivery_history_has_no_assumed_image_receipt(tmp_path, monkeypatch):
+    owner = "legacy-attachment"
+    with _running_app(tmp_path, monkeypatch) as client:
+        conversation = _create_conversation(client, owner, "title")
+        message = _save(owner, conversation, "picture")
+        sent = _attach(owner, conversation, _marker(), message)
+
+    with closing(sqlite3.connect(tmp_path / "worldlines/sg/history.sqlite3")) as conn:
+        conn.execute("ALTER TABLE attachments DROP COLUMN delivered")
+
+    with _running_app(tmp_path, monkeypatch):
+        shown, = asyncio.run(attachments.for_messages("steins_gate", conversation))[message]
+        assert shown == {**sent, "delivered": None}
 
 
 def test_a_file_missing_after_a_restore_reads_as_unavailable(tmp_path, monkeypatch):

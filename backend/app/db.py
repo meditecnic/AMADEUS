@@ -283,7 +283,8 @@ CREATE TABLE IF NOT EXISTS staged_replies (
     reply_id INTEGER NOT NULL,
     content TEXT NOT NULL,
     translation TEXT,
-    sheets TEXT NOT NULL
+    sheets TEXT NOT NULL,
+    image_ids TEXT NOT NULL DEFAULT '[]'
 );
 """
 
@@ -380,6 +381,7 @@ CREATE TABLE IF NOT EXISTS attachments (
     chars INTEGER,
     file_path TEXT NOT NULL,
     thumbnail_path TEXT,
+    delivered INTEGER,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_conversation ON attachments(conversation_id, message_id);
@@ -1583,6 +1585,9 @@ def _is_current_schema_ready(
     }
     if not _expected_schema_objects(schema).issubset(existing_objects):
         return False
+    if kind == "history":
+        return (_column_exists(connection, "attachments", "delivered")
+                and _column_exists(connection, "staged_replies", "image_ids"))
     if kind == "control":
         return all(
             _column_exists(connection, "model_usage", column) for column in MODEL_USAGE_V18_COLUMNS
@@ -1931,6 +1936,10 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
             raise RuntimeError(f"unsupported {kind} schema version at {path}: {current}")
 
         connection.executescript(schema)
+        if kind == "history" and not _column_exists(connection, "attachments", "delivered"):
+            connection.execute("ALTER TABLE attachments ADD COLUMN delivered INTEGER")
+        if kind == "history" and not _column_exists(connection, "staged_replies", "image_ids"):
+            connection.execute("ALTER TABLE staged_replies ADD COLUMN image_ids TEXT NOT NULL DEFAULT '[]'")
         if kind == "control":
             _ensure_provider_selector_admission(connection)
         if kind == "memory":
