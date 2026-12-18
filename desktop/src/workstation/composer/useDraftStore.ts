@@ -20,6 +20,7 @@ export interface UseDraftStoreParams {
   entering: boolean;
   typingBlocked: boolean;
   pushMessageNotice: (notice: { text: string; kind: 'info' | 'error' }) => void;
+  onTooLongChange?: (tooLong: boolean) => void;
 }
 
 export interface DraftStoreController {
@@ -47,10 +48,19 @@ export function useDraftStore({
   entering,
   typingBlocked,
   pushMessageNotice,
+  onTooLongChange,
 }: UseDraftStoreParams): DraftStoreController {
-  const [inputText, setInputText] = useState('');
+  const [inputText, setInputTextState] = useState('');
   const inputTextRef = useRef(inputText);
   inputTextRef.current = inputText;
+  const onTooLongChangeRef = useRef(onTooLongChange);
+  onTooLongChangeRef.current = onTooLongChange;
+  const setInputText = useCallback<React.Dispatch<React.SetStateAction<string>>>((value) => {
+    const next = typeof value === 'function' ? value(inputTextRef.current) : value;
+    inputTextRef.current = next;
+    setInputTextState(next);
+    onTooLongChangeRef.current?.(isUserMessageTooLong(next));
+  }, []);
   const messageTooLong = isUserMessageTooLong(inputText);
 
   const draftScopeKey = `${worldline}:${activeConversationId ?? 'draft'}`;

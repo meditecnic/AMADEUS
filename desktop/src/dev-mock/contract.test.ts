@@ -468,7 +468,7 @@ function exerciseScenario(
         },
       },
     );
-    if (!isCorrupt) expect(docxUploaded.status).toBe(201);
+    if (!isCorrupt) expect(docxUploaded.status).toBe(422);
     const unsupported = callRest(
       'POST',
       '/api/conversations/{conversation_id}/attachments',

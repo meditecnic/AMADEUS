@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { SentAttachment, TurnExtras } from '../stage2/types';
 import { fetchAttachmentThumbnail } from './attachmentApi';
@@ -12,7 +12,7 @@ export function onlyAttachments(content: string, extras: TurnExtras | undefined)
   return content.trim() === '' || content === attachmentsLine(extras.attachments);
 }
 
-interface Looking { src: string; name: string; size: number; from: HTMLElement | null }
+interface Looking { src: string; name: string; size: number; note: string | null; from: HTMLElement | null }
 
 export interface ThumbnailScope {
   conversationId: string;
@@ -32,7 +32,7 @@ export function SentExtras({ extras, thumbnailScope }: {
   const shots = extras.attachments.filter((item) => item.kind === 'image');
   const slips = extras.attachments.filter((item) => item.kind !== 'image');
   return (
-    <ul ref={listRef} className={`ws2-sent${shots.length === 1 ? ' is-single' : ''}`} aria-label={shots.some((item) => item.delivered === false || item.delivered === null) ? '这句的附件' : '随这句发出'}>
+    <ul ref={listRef} className={`ws2-sent${shots.length === 1 ? ' is-single' : ''}`} aria-label={shots.some((item) => item.delivered === false) ? '这句的附件' : '随这句发出'}>
       {shots.map((item, i) => (
         <Shot key={`i-${item.id ?? item.name}-${i}`} item={item} scope={item.thumbnailScope ?? thumbnailScope} onLook={setLooking} />
       ))}
@@ -94,12 +94,14 @@ function Shot({ item, scope, onLook }: {
   }, [canFetchRemote, item.id, scope?.conversationId, scope?.sessionId, scope?.worldline]);
 
   const src = localSrc ?? remoteSrc;
-  const notice = item.delivered === false ? '图片未确认送达' : item.delivered === null ? '送达状态未知' : null;
+  const noticeId = useId();
+  const notice = item.delivered === false ? '图片未确认送达' : null;
+  const describedBy = notice ? noticeId : undefined;
   if (!src || broken) {
     return (
       <li className="ws2-shot is-blank" title={item.name}>
-        <span className="ws2-shot-blank" role="img" aria-label={item.name}><span aria-hidden="true">{item.name}</span></span>
-        {notice && <small>{notice}</small>}
+        <span className="ws2-shot-blank" role="img" aria-label={item.name} aria-describedby={describedBy}><span aria-hidden="true">{item.name}</span></span>
+        {notice && <small id={noticeId}>{notice}</small>}
       </li>
     );
   }
@@ -108,11 +110,18 @@ function Shot({ item, scope, onLook }: {
       <button
         type="button"
         aria-label={`查看 ${item.name}`}
-        onClick={(event) => onLook({ src, name: item.name, size: item.size, from: event.currentTarget })}
+        aria-describedby={describedBy}
+        onClick={(event) => onLook({
+          src,
+          name: item.name,
+          size: item.size,
+          note: item.delivered === null ? '升级前发送' : null,
+          from: event.currentTarget,
+        })}
       >
         <img src={src} alt={item.name} draggable={false} onError={() => setBroken(true)} />
       </button>
-      {notice && <small>{notice}</small>}
+      {notice && <small id={noticeId}>{notice}</small>}
     </li>
   );
 }
@@ -139,7 +148,11 @@ function LightTable({ looking, anchor, onClose }: { looking: Looking; anchor: Re
     <div className="ws2-lighttable" role="dialog" aria-modal="true" aria-label={looking.name} onClick={onClose}>
       <figure onClick={(event) => event.stopPropagation()}>
         <img src={looking.src} alt={looking.name} />
-        <figcaption><span>{looking.name}</span><span className="sz">{formatSize(looking.size)}</span></figcaption>
+        <figcaption>
+          <span>{looking.name}</span>
+          <span className="sz">{formatSize(looking.size)}</span>
+          {looking.note && <span className="sz">{looking.note}</span>}
+        </figcaption>
       </figure>
       <button ref={closeRef} type="button" className="ws2-lighttable-close" aria-label="关闭" onClick={onClose}>
         <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12" /></svg>
