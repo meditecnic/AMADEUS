@@ -14,7 +14,7 @@ import pytest
 from test_memory_v11_api import _create_conversation
 from test_secure_erasure import _erase, _files_holding, _marker, _running_app, _save
 
-from app import db
+from app import db, models
 from tests.contract_validator import validate_http_response
 from app.services import attachments, backups
 from app.services.search import SEARCH_POOL_INFO, SearchService, search_service
@@ -23,15 +23,19 @@ STORES = ("control.sqlite3", "worldlines/sg/history.sqlite3", "worldlines/sg/mem
           "worldlines/beta/history.sqlite3", "worldlines/beta/memory.sqlite3")
 
 
-def _attach(owner: str, conversation: str, text: str, message: int | None) -> dict:
-    stored = asyncio.run(attachments.store(
+def _draft(owner: str, conversation: str, text: str) -> dict:
+    return asyncio.run(attachments.store(
         "steins_gate", owner, conversation, kind="image", name="../../截图 私密.png", mime="image/png",
         data=text.encode(), thumbnail=f"thumb {text}".encode(),
     ))
-    if message is not None:
-        assert asyncio.run(attachments.bind("steins_gate", owner, conversation, [stored["id"]], message)) == 1
-        stored["delivered"] = False
-    return stored
+
+
+def _send_picture(owner: str, conversation: str, text: str, content: str) -> tuple[int, dict]:
+    stored = _draft(owner, conversation, text)
+    message = asyncio.run(models.save_message(
+        owner, "user", content, conversation_id=conversation, attachment_ids=[stored["id"]],
+    ))
+    return message, {**stored, "delivered": False}
 
 
 def _tombstones(root: Path) -> list[str]:
@@ -45,8 +49,7 @@ def test_erasing_a_message_removes_its_attachment_files(tmp_path, monkeypatch, a
     with _running_app(tmp_path, monkeypatch) as client:
         conversation = _create_conversation(client, owner, "title")
         _save(owner, conversation, "kept opener")
-        message = _save(owner, conversation, "see the picture")
-        stored = _attach(owner, conversation, marker, message)
+        message, stored = _send_picture(owner, conversation, marker, "see the picture")
         assert stored["available"] and stored["thumbnail"]
         held = _files_holding(tmp_path, marker)
         assert len(held) == 2 and all(path.startswith("attachments/sg/") for path in held)
@@ -62,8 +65,7 @@ def test_a_file_that_could_not_go_is_removed_at_the_next_start(tmp_path, monkeyp
     owner, marker = "attach-crash", _marker()
     with _running_app(tmp_path, monkeypatch) as client:
         conversation = _create_conversation(client, owner, "title")
-        message = _save(owner, conversation, "see the picture")
-        _attach(owner, conversation, marker, message)
+        message, _ = _send_picture(owner, conversation, marker, "see the picture")
         with monkeypatch.context() as held:
             held.setattr(attachments, "_unlink", lambda relative: False)
             response = _erase(client, "delete", owner, conversation, message)
@@ -80,9 +82,8 @@ def test_unsent_drafts_and_cut_short_writes_go_after_a_day_and_named_files_stay(
     owner = "attach-drafts"
     with _running_app(tmp_path, monkeypatch) as client:
         conversation = _create_conversation(client, owner, "title")
-        message = _save(owner, conversation, "sent with a picture")
-        sent = _attach(owner, conversation, _marker(), message)
-        draft = _attach(owner, conversation, _marker(), None)
+        message, sent = _send_picture(owner, conversation, _marker(), "sent with a picture")
+        draft = _draft(owner, conversation, _marker())
         cut_short = tmp_path / "attachments/sg/left-by-a-crash.png.part"
         cut_short.write_bytes(b"half written")
         unknown = tmp_path / "attachments/sg/named-by-a-later-store.png"
@@ -107,10 +108,9 @@ def test_a_rename_cut_short_after_the_row_was_saved_is_finished_at_the_next_star
     owner = "attach-rename"
     with _running_app(tmp_path, monkeypatch) as client:
         conversation = _create_conversation(client, owner, "title")
-        message = _save(owner, conversation, "sent")
         with monkeypatch.context() as crash:
             crash.setattr(attachments.os, "replace", lambda *_: None)
-            sent = _attach(owner, conversation, _marker(), message)
+            message, sent = _send_picture(owner, conversation, _marker(), "sent")
         assert not asyncio.run(attachments.for_messages("steins_gate", conversation))[message][0]["available"]
 
     with _running_app(tmp_path, monkeypatch):
@@ -123,10 +123,9 @@ def test_erasing_a_message_whose_rename_was_cut_short_removes_the_unrenamed_file
     owner, marker = "attach-erase-part", _marker()
     with _running_app(tmp_path, monkeypatch) as client:
         conversation = _create_conversation(client, owner, "title")
-        message = _save(owner, conversation, "sent")
         with monkeypatch.context() as crash:
             crash.setattr(attachments.os, "replace", lambda *_: None)
-            _attach(owner, conversation, marker, message)
+            message, _ = _send_picture(owner, conversation, marker, "sent")
         assert len(_files_holding(tmp_path, marker)) == 2
 
         unlink = Path.unlink
@@ -153,8 +152,7 @@ def test_rolling_a_restore_back_finds_the_attachments_sent_after_that_backup(tmp
         conversation = _create_conversation(client, owner, "title")
         _save(owner, conversation, "said before the weekly backup")
         weekly = backups.create_backup("weekly")["id"]
-        message = _save(owner, conversation, "sent the next day")
-        sent = _attach(owner, conversation, marker, message)
+        message, sent = _send_picture(owner, conversation, marker, "sent the next day")
         old = time.time() - 3 * 86400
         for path in (tmp_path / "attachments/sg").iterdir():
             os.utime(path, (old, old))
@@ -173,9 +171,8 @@ def test_a_withdrawn_chip_takes_its_file_and_a_sent_one_stays(tmp_path, monkeypa
     owner, marker = "attach-withdraw", _marker()
     with _running_app(tmp_path, monkeypatch) as client:
         conversation = _create_conversation(client, owner, "title")
-        message = _save(owner, conversation, "sent")
-        sent = _attach(owner, conversation, "kept", message)
-        draft = _attach(owner, conversation, marker, None)
+        message, sent = _send_picture(owner, conversation, "kept", "sent")
+        draft = _draft(owner, conversation, marker)
         assert asyncio.run(attachments.discard("steins_gate", owner, conversation, draft["id"])) is True
         assert _files_holding(tmp_path, marker) == []
         assert asyncio.run(attachments.discard("steins_gate", owner, conversation, sent["id"])) is False
@@ -185,8 +182,7 @@ def test_pre_delivery_history_has_no_assumed_image_receipt(tmp_path, monkeypatch
     owner = "legacy-attachment"
     with _running_app(tmp_path, monkeypatch) as client:
         conversation = _create_conversation(client, owner, "title")
-        message = _save(owner, conversation, "picture")
-        sent = _attach(owner, conversation, _marker(), message)
+        message, sent = _send_picture(owner, conversation, _marker(), "picture")
 
     with closing(sqlite3.connect(tmp_path / "worldlines/sg/history.sqlite3")) as conn:
         conn.execute("ALTER TABLE attachments DROP COLUMN delivered")
@@ -200,8 +196,7 @@ def test_a_file_missing_after_a_restore_reads_as_unavailable(tmp_path, monkeypat
     owner = "attach-restore"
     with _running_app(tmp_path, monkeypatch) as client:
         conversation = _create_conversation(client, owner, "title")
-        message = _save(owner, conversation, "sent")
-        sent = _attach(owner, conversation, _marker(), message)
+        message, sent = _send_picture(owner, conversation, _marker(), "sent")
         for path in (tmp_path / "attachments/sg").iterdir():
             path.unlink()
         shown, = asyncio.run(attachments.for_messages("steins_gate", conversation))[message]

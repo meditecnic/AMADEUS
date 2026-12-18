@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 import io
 import json
 import lzma
@@ -65,11 +67,17 @@ MAX_OOXML_ENTRIES = 2048
 MAX_OOXML_PART_BYTES = 16 * 1024 * 1024
 MAX_OOXML_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
 MAX_XML_DEPTH = 512
+MAX_XML_ELEMENTS = 100_000
 DRAFT_TTL = timedelta(hours=24)
 
 _W_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _MC_NS = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 _REL_ID_ATTR = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+_STRICT_NAMESPACES = {
+    "http://purl.oclc.org/ooxml/wordprocessingml/main": _W_NS,
+    "http://purl.oclc.org/ooxml/officeDocument/relationships": "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}",
+}
+_DOCX_WRAPPERS = {f"{_W_NS}sdt", f"{_W_NS}sdtContent", f"{_W_NS}customXml"}
 _DOCX_SKIP_TAGS = frozenset({
     f"{_W_NS}del",
     f"{_W_NS}moveFrom",
@@ -227,22 +235,29 @@ def _count_pdf_pages(data: bytes) -> int:
     return pages
 
 
-def _parse_xml_safe(raw: bytes) -> ET.Element:
+def _parse_xml_part(
+    zf: zipfile.ZipFile, part: str, remaining: int,
+) -> tuple[ET.Element, int]:
     builder = ET.TreeBuilder()
     parser = expat.ParserCreate(namespace_separator=" ")
     depth = 0
+    elements = 0
 
     def _forbid(*_args, **_kwargs) -> None:
         raise _UnsafeXmlError("XML DTD and entity declarations are forbidden")
 
+    @lru_cache(maxsize=256)
     def _qname(name: str) -> str:
         if " " in name:
             uri, local = name.rsplit(" ", 1)
-            return f"{{{uri}}}{local}"
+            return _STRICT_NAMESPACES.get(uri, f"{{{uri}}}") + local
         return name
 
     def _start(name: str, attrs: dict[str, str]) -> None:
-        nonlocal depth
+        nonlocal depth, elements
+        elements += 1
+        if elements > MAX_XML_ELEMENTS:
+            raise _UnsafeXmlError("XML element count exceeds limit")
         depth += 1
         if depth > MAX_XML_DEPTH:
             raise _UnsafeXmlError("XML nesting depth exceeds limit")
@@ -260,11 +275,19 @@ def _parse_xml_safe(raw: bytes) -> ET.Element:
     parser.StartElementHandler = _start
     parser.EndElementHandler = _end
     parser.CharacterDataHandler = builder.data
-    parser.Parse(raw, True)
+    limit = min(MAX_OOXML_PART_BYTES, remaining)
+    with zf.open(part) as stream:
+        while chunk := stream.read(65536):
+            limit -= len(chunk)
+            remaining -= len(chunk)
+            if limit < 0:
+                raise AttachmentError(422, "invalid_attachment_content", "文档解压后体积超过上限。")
+            parser.Parse(chunk, False)
+    parser.Parse(b"", True)
     root = builder.close()
     if root is None:
         raise _UnsafeXmlError("XML document has no root element")
-    return root
+    return root, remaining
 
 
 def _validate_ooxml_archive(zf: zipfile.ZipFile) -> set[str]:
@@ -281,26 +304,6 @@ def _validate_ooxml_archive(zf: zipfile.ZipFile) -> set[str]:
             raise AttachmentError(422, "invalid_attachment_content", "文档解压后总体积超过上限。")
         names.add(info.filename)
     return names
-
-
-def _read_zip_part_bounded(
-    zf: zipfile.ZipFile,
-    name: str,
-    remaining_total: int,
-) -> tuple[bytes, int]:
-    limit = min(MAX_OOXML_PART_BYTES, remaining_total)
-    chunks: list[bytes] = []
-    read_bytes = 0
-    with zf.open(name, "r") as stream:
-        while True:
-            chunk = stream.read(65536)
-            if not chunk:
-                break
-            read_bytes += len(chunk)
-            if read_bytes > limit:
-                raise AttachmentError(422, "invalid_attachment_content", "文档解压后体积超过上限。")
-            chunks.append(chunk)
-    return b"".join(chunks), remaining_total - read_bytes
 
 
 def _docx_run_hidden(run: ET.Element) -> bool:
@@ -332,10 +335,16 @@ def _extract_docx_inline(node: ET.Element, out: list[str]) -> None:
         _extract_docx_inline(child, out)
 
 
-def _extract_docx_blocks(container: ET.Element, blocks: list[str]) -> None:
+def _docx_children(container: ET.Element) -> Iterator[ET.Element]:
     for child in container:
-        if child.tag in _DOCX_SKIP_TAGS:
-            continue
+        if child.tag in _DOCX_WRAPPERS:
+            yield from _docx_children(child)
+        else:
+            yield child
+
+
+def _extract_docx_blocks(container: ET.Element, blocks: list[str]) -> None:
+    for child in _docx_children(container):
         if child.tag == f"{_W_NS}p":
             parts: list[str] = []
             _extract_docx_inline(child, parts)
@@ -344,11 +353,11 @@ def _extract_docx_blocks(container: ET.Element, blocks: list[str]) -> None:
                 blocks.append(line)
         elif child.tag == f"{_W_NS}tbl":
             rows: list[str] = []
-            for tr in child:
+            for tr in _docx_children(child):
                 if tr.tag != f"{_W_NS}tr":
                     continue
                 cells: list[str] = []
-                for tc in tr:
+                for tc in _docx_children(tr):
                     if tc.tag != f"{_W_NS}tc":
                         continue
                     cell_blocks: list[str] = []
@@ -358,8 +367,6 @@ def _extract_docx_blocks(container: ET.Element, blocks: list[str]) -> None:
                     rows.append("\t".join(cells))
             if rows:
                 blocks.append("\n".join(rows))
-        elif child.tag in {f"{_W_NS}sdt", f"{_W_NS}sdtContent"}:
-            _extract_docx_blocks(child, blocks)
 
 
 def _extract_docx_text(data: bytes) -> tuple[bytes, int]:
@@ -368,8 +375,7 @@ def _extract_docx_text(data: bytes) -> tuple[bytes, int]:
             names = _validate_ooxml_archive(zf)
             if "word/document.xml" not in names:
                 raise AttachmentError(422, "invalid_attachment_content", "不是有效的 Word（.docx）文档。")
-            doc_raw, _ = _read_zip_part_bounded(zf, "word/document.xml", MAX_OOXML_UNCOMPRESSED_BYTES)
-            root = _parse_xml_safe(doc_raw)
+            root, _ = _parse_xml_part(zf, "word/document.xml", MAX_OOXML_UNCOMPRESSED_BYTES)
             body = root.find(f"{_W_NS}body")
             if body is None:
                 raise AttachmentError(422, "invalid_attachment_content", "Word 文档缺少正文结构。")
@@ -408,8 +414,7 @@ def _count_pptx_pages(data: bytes) -> int:
             if "ppt/_rels/presentation.xml.rels" not in names:
                 raise AttachmentError(422, "invalid_attachment_content", "PPTX 缺少关系表。")
             remaining = MAX_OOXML_UNCOMPRESSED_BYTES
-            pres_raw, remaining = _read_zip_part_bounded(zf, "ppt/presentation.xml", remaining)
-            pres_root = _parse_xml_safe(pres_raw)
+            pres_root, remaining = _parse_xml_part(zf, "ppt/presentation.xml", remaining)
             slide_rids = [
                 elem.attrib.get(_REL_ID_ATTR)
                 for elem in pres_root.iter()
@@ -417,8 +422,7 @@ def _count_pptx_pages(data: bytes) -> int:
             ]
             if not slide_rids:
                 raise AttachmentError(422, "invalid_attachment_content", "PPTX 文件没有可识别的幻灯片。")
-            rels_raw, remaining = _read_zip_part_bounded(zf, "ppt/_rels/presentation.xml.rels", remaining)
-            rels_root = _parse_xml_safe(rels_raw)
+            rels_root, remaining = _parse_xml_part(zf, "ppt/_rels/presentation.xml.rels", remaining)
             targets: dict[str, str] = {}
             for elem in rels_root.iter():
                 if elem.tag.endswith("}Relationship") or elem.tag == "Relationship":
@@ -433,8 +437,7 @@ def _count_pptx_pages(data: bytes) -> int:
                 part = _resolve_pptx_target(targets[rid])
                 if not part or part not in names:
                     raise AttachmentError(422, "invalid_attachment_content", "PPTX 幻灯片引用不完整。")
-                slide_raw, remaining = _read_zip_part_bounded(zf, part, remaining)
-                _parse_xml_safe(slide_raw)
+                remaining = _parse_xml_part(zf, part, remaining)[1]
             return len(slide_rids)
     except AttachmentError:
         raise
@@ -584,7 +587,7 @@ def describe(row) -> dict:
 
 async def store(worldline: str, session_id: str, conversation_id: str, *, kind: str, name: str, mime: str,
                 data: bytes, pages: int | None = None, chars: int | None = None,
-                thumbnail: bytes | None = None) -> dict:
+                thumbnail: bytes | None = None, original_size: int | None = None) -> dict:
     """Write `.part` files, commit the row, then rename: a file with a real name always has a row behind it."""
     if mime not in EXTENSIONS:
         raise ValueError("unsupported attachment type")
@@ -601,7 +604,8 @@ async def store(worldline: str, session_id: str, conversation_id: str, *, kind: 
         await db.execute(
             """INSERT INTO attachments(id,session_id,conversation_id,kind,name,mime,size,pages,chars,
                                        file_path,thumbnail_path) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-            (attachment_id, session_id, conversation_id, kind, name, mime, len(data), pages, chars,
+            (attachment_id, session_id, conversation_id, kind, name, mime,
+             original_size if original_size is not None else len(data), pages, chars,
              file_path, thumbnail_path),
         )
         await db.commit()
@@ -648,22 +652,6 @@ async def list_by_ids(
         await db.close()
     by_id = {str(row["id"]): dict(row) for row in rows}
     return [by_id[aid] for aid in attachment_ids if aid in by_id]
-
-
-async def bind(worldline: str, session_id: str, conversation_id: str, attachment_ids: list[str],
-               message_id: int) -> int:
-    db = await get_db(worldline, "history")
-    try:
-        cursor = await db.execute(
-            """UPDATE attachments SET message_id=?, delivered=0
-               WHERE session_id=? AND conversation_id=? AND message_id IS NULL
-                 AND id IN (SELECT value FROM json_each(?))""",
-            (message_id, session_id, conversation_id, json.dumps(attachment_ids)),
-        )
-        await db.commit()
-        return max(0, cursor.rowcount)
-    finally:
-        await db.close()
 
 
 async def for_messages(worldline: str, conversation_id: str) -> dict[int, list[dict]]:

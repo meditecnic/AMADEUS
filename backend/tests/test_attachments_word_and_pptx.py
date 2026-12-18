@@ -5,10 +5,12 @@ from __future__ import annotations
 import io
 import json
 import struct
+import sys
 import zipfile
 
 from fastapi.testclient import TestClient
 import httpx
+import pytest
 
 from app.main import app
 from app.services.provider_runtime import deepseek_service
@@ -23,6 +25,7 @@ W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 def _docx_bytes(
     body_xml: str,
     *,
+    namespace: str = W_NS,
     extra_parts: dict[str, bytes | str] | None = None,
     include_document: bool = True,
     compression: int = zipfile.ZIP_DEFLATED,
@@ -33,7 +36,7 @@ def _docx_bytes(
             zf.writestr(
                 "word/document.xml",
                 '<?xml version="1.0" encoding="UTF-8"?>'
-                f'<w:document xmlns:w="{W_NS}"><w:body>{body_xml}</w:body></w:document>',
+                f'<w:document xmlns:w="{namespace}"><w:body>{body_xml}</w:body></w:document>',
             )
         for name, content in (extra_parts or {}).items():
             zf.writestr(name, content)
@@ -199,8 +202,44 @@ def test_corrupt_pptx_missing_rels_or_slide_reference_returns_422(
         assert external_ref.json()["detail"]["code"] == "invalid_attachment_content"
 
 
+@pytest.mark.parametrize("strict", [False, True])
+def test_pptx_slide_relationship_and_element_limit(isolated_provider_credentials, tmp_path, monkeypatch, strict):
+    p = "http://purl.oclc.org/ooxml/presentationml/main" if strict else "http://schemas.openxmlformats.org/presentationml/2006/main"
+    r = "http://purl.oclc.org/ooxml/officeDocument/relationships" if strict else "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    session = "slides-672"
+    with _client(tmp_path, monkeypatch) as client:
+        conv = _create_conv(client, session, "deepseek", "deepseek-v4-pro")
+        for count, status in [(1, 201), (250_000, 422)]:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("ppt/presentation.xml", (
+                    f'<p:presentation xmlns:p="{p}" xmlns:r="{r}">'
+                    '<p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>'
+                ))
+                zf.writestr("ppt/_rels/presentation.xml.rels", (
+                    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                    f'<Relationship Id="rId1" Type="{r}/slide" Target="slides/slide1.xml"/></Relationships>'
+                ))
+                zf.writestr("ppt/slides/slide1.xml", f'<p:sld xmlns:p="{p}">' + "<p:sp/>" * count + "</p:sld>")
+            response = client.post(
+                f"/api/conversations/{conv}/attachments",
+                params={"session_id": session, "worldline": "steins_gate", "name": "slides.pptx"},
+                content=buf.getvalue(), headers={"content-type": PPTX_MIME},
+            )
+            assert response.status_code == status, response.text
+            if status == 201:
+                assert response.json()["pages"] == 1
+            else:
+                assert response.json()["detail"]["code"] == "invalid_attachment_content"
+
+
+@pytest.mark.parametrize("namespace,stdout_ascii", [
+    (W_NS, False),
+    ("http://purl.oclc.org/ooxml/wordprocessingml/main", False),
+    (W_NS, True),
+])
 def test_docx_upload_and_chat_turn_sends_body_and_table_text_without_ocr(
-    isolated_provider_credentials, tmp_path, monkeypatch,
+    isolated_provider_credentials, tmp_path, monkeypatch, namespace, stdout_ascii,
 ):
     monkeypatch.setattr(deepseek_service, "api_key", "sk-deepseek-test")
     ocr_requests: list[str] = []
@@ -237,10 +276,14 @@ def test_docx_upload_and_chat_turn_sends_body_and_table_text_without_ocr(
         "<w:tc><w:p><w:r><w:t>读数</w:t></w:r></w:p></w:tc></w:tr>"
         "<w:tr><w:tc><w:p><w:r><w:t>LAB-04</w:t></w:r></w:p></w:tc>"
         "<w:tc><w:p><w:r><w:t>1.048596</w:t></w:r></w:p></w:tc></w:tr>"
+        "<w:sdt><w:sdtContent><w:tr><w:tc><w:p><w:r><w:t>ROW_IN_REPEATING_SECTION</w:t></w:r></w:p></w:tc>"
+        "<w:sdt><w:sdtContent><w:tc><w:p><w:r><w:t>CELL_IN_SDT</w:t></w:r></w:p></w:tc>"
+        "</w:sdtContent></w:sdt></w:tr></w:sdtContent></w:sdt>"
         "</w:tbl>"
+        "<w:customXml><w:p><w:r><w:t>BLOCK_CUSTOMXML</w:t></w:r></w:p></w:customXml>"
     )
     docx_payload = _docx_bytes(
-        body_xml,
+        body_xml, namespace=namespace,
         extra_parts={
             "word/header1.xml": f'<w:hdr xmlns:w="{W_NS}"><w:p><w:r><w:t>秘密页眉文字</w:t></w:r></w:p></w:hdr>',
             "word/comments.xml": f'<w:comments xmlns:w="{W_NS}"><w:comment><w:p><w:r><w:t>批注里的文字</w:t></w:r></w:p></w:comment></w:comments>',
@@ -287,6 +330,8 @@ def test_docx_upload_and_chat_turn_sends_body_and_table_text_without_ocr(
             ready = ws.receive_json()
             assert ready["type"] == "session.ready"
 
+            if stdout_ascii:
+                monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="ascii"))
             frames = _run_turn(ws, {
                 "type": "chat.send",
                 "content": "看看这份文档。",
@@ -308,6 +353,8 @@ def test_docx_upload_and_chat_turn_sends_body_and_table_text_without_ocr(
         assert "第一段：电话微波炉参数记录。" in user_blob
         assert "补充说明：请查一下最新论文。" in user_blob
         assert "样本号" in user_blob and "LAB-04" in user_blob and "1.048596" in user_blob
+        assert "ROW_IN_REPEATING_SECTION\tCELL_IN_SDT\nBLOCK_CUSTOMXML" in user_blob
+        assert att["size"] == len(docx_payload)
         assert "已删除的旧参数" not in user_blob
         assert "秘密页眉文字" not in user_blob
         assert "批注里的文字" not in user_blob
@@ -320,6 +367,7 @@ def test_docx_upload_and_chat_turn_sends_body_and_table_text_without_ocr(
         user_rows = [row for row in history.json() if row["role"] == "user"]
         assert len(user_rows) == 1
         assert user_rows[0]["content"] == "看看这份文档。"
+        assert user_rows[0]["attachments"][0]["size"] == len(docx_payload)
         assert user_rows[0]["attachments"][0]["name"] == "实验记录.docx"
 
 
@@ -389,6 +437,10 @@ def test_docx_rejects_corrupt_xxe_zip_bomb_and_text_limit(
         total_bomb = upload("total-bomb.docx", total_bomb_buf.getvalue())
         assert total_bomb.status_code == 422
         assert total_bomb.json()["detail"]["code"] == "invalid_attachment_content"
+
+        dense = upload("dense.docx", _docx_bytes("<w:p/>" * 250_000 + "<w:p><w:r><w:t>end</w:t></w:r></w:p>"))
+        assert dense.status_code == 422, dense.text
+        assert dense.json()["detail"]["code"] == "invalid_attachment_content"
 
         over_text = upload("huge-text.docx", _docx_bytes("<w:p><w:r><w:t>" + ("a" * (2 * 1024 * 1024 + 100)) + "</w:t></w:r></w:p>"))
         assert over_text.status_code == 413

@@ -101,10 +101,9 @@ async def get_clean_text_stream(
     prompt_history = _language_safe_prompt_history(active_history)
     filtered_history_count = len(active_history or []) - len(prompt_history)
     if filtered_history_count:
-        print(
+        logger.debug(
             f"[Guard] prompt history excluded invalid assistant messages "
             f"count={filtered_history_count}",
-            flush=True,
         )
     # Buffer UI publication when search/tool evidence is present so a Chinese/English
     # body after a short Japanese opener can still retry without a locked prefix.
@@ -163,19 +162,17 @@ async def get_clean_text_stream(
                 publication_rejection_reason = "language"
                 rejected_language_parts.append(segment_text)
                 tag = "finish " if finish else ""
-                print(
-                    f"[Guard] high-confidence foreign {tag}prose → renderer "
+                logger.debug(
+                    f"[Guard] high-confidence foreign {tag}prose to renderer "
                     f"len={len(segment_text)}",
-                    flush=True,
                 )
                 return
             # Collapse / residual garbage: never feed the isolated Renderer.
             publication_rejection_reason = "collapse"
-            print(
+            logger.debug(
                 f"[Guard] hard-reject collapse segment "
                 f"{'finish ' if finish else ''}"
                 f"len={len(segment_text)}",
-                flush=True,
             )
 
         async def _check_publication_segment(segment: Segment, *, finish: bool = False) -> None:
@@ -345,9 +342,7 @@ async def get_clean_text_stream(
                                     match = EMO_TAG_PATTERN.match(emo_buffer)
                                     if match:
                                         emotion = match.group(1).lower()
-                                        allowed_emotions_for_log = allowed
                                         last_emotion = emotion if emotion in allowed else "neutral"
-                                        print(f"[DEBUG] EMO tag found: '{emotion}' → last_emotion='{last_emotion}' (allowed: {len(allowed_emotions_for_log)} emotions)", flush=True)
                                         emo_tag_found = True
                                     else:
                                         delta_text += emo_buffer
@@ -409,7 +404,7 @@ async def get_clean_text_stream(
                 rejection_reason = "collapse"
             else:
                 rejection_reason = "language"
-            print(
+            logger.debug(
                 f"[Guard] attempt {attempt + 1}/{MAX_ATTEMPTS} "
                 f"rejected {rejection_reason} output ({len(text_buffer)} chars) "
                 f"buffered={buffer_ui_until_attempt_ok} published={len(published_parts)}"
@@ -418,9 +413,8 @@ async def get_clean_text_stream(
             # that was already published and truncate only that unsafe tail.
             if on_text_delta is not None and published_parts and not buffer_ui_until_attempt_ok:
                 if rejection_reason == "leak":
-                    print(
+                    logger.debug(
                         "[Guard] leak after published prefix; truncating unsafe tail",
-                        flush=True,
                     )
                     safe_text = "".join(published_parts)
                     prefix_emotion = (
@@ -429,9 +423,8 @@ async def get_clean_text_stream(
                     return safe_text, prefix_emotion, {}, emo_tag_found
                 if rejection_reason == "collapse":
                     # Keep safe prefix; never send collapse soup to the Renderer.
-                    print(
+                    logger.debug(
                         "[Guard] collapse after published prefix; dropping unsafe tail",
-                        flush=True,
                     )
                     safe_text = "".join(published_parts)
                     prefix_emotion = (
@@ -474,10 +467,9 @@ async def get_clean_text_stream(
                     safe_text = "".join(published_parts) + rendered + "".join(
                         segment.text for segment in suffix
                     )
-                    print(
+                    logger.debug(
                         f"[LanguageRenderer] published source_len={len(foreign_tail)} "
                         f"rendered_len={len(rendered)} prefix={len(published_parts)}",
-                        flush=True,
                     )
                     return safe_text, last_emotion, {}, emo_tag_found
             elif not leak_retried and attempt < MAX_ATTEMPTS - 1:
@@ -511,7 +503,6 @@ async def get_clean_text_stream(
         # incremental callback, but still builds the validated parts here so
         # ambiguous Han-only prefixes cannot bypass the gate before TTS/DB.
         text_buffer = "".join(published_parts)
-        print(f"[DEBUG] get_clean_text_stream returning: emotion='{last_emotion}' emo_tag_found={emo_tag_found} text_len={len(text_buffer)}", flush=True)
         return text_buffer, last_emotion, merged_tool_calls, emo_tag_found
 
 
