@@ -283,7 +283,8 @@ CREATE TABLE IF NOT EXISTS staged_replies (
     reply_id INTEGER NOT NULL,
     content TEXT NOT NULL,
     translation TEXT,
-    sheets TEXT NOT NULL
+    sheets TEXT NOT NULL,
+    image_ids TEXT NOT NULL DEFAULT '[]'
 );
 """
 
@@ -1585,7 +1586,8 @@ def _is_current_schema_ready(
     if not _expected_schema_objects(schema).issubset(existing_objects):
         return False
     if kind == "history":
-        return _column_exists(connection, "attachments", "delivered")
+        return (_column_exists(connection, "attachments", "delivered")
+                and _column_exists(connection, "staged_replies", "image_ids"))
     if kind == "control":
         return all(
             _column_exists(connection, "model_usage", column) for column in MODEL_USAGE_V18_COLUMNS
@@ -1936,6 +1938,8 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
         connection.executescript(schema)
         if kind == "history" and not _column_exists(connection, "attachments", "delivered"):
             connection.execute("ALTER TABLE attachments ADD COLUMN delivered INTEGER")
+        if kind == "history" and not _column_exists(connection, "staged_replies", "image_ids"):
+            connection.execute("ALTER TABLE staged_replies ADD COLUMN image_ids TEXT NOT NULL DEFAULT '[]'")
         if kind == "control":
             _ensure_provider_selector_admission(connection)
         if kind == "memory":

@@ -106,15 +106,10 @@ async def build_attachment_history(
     ocr_allowed = capabilities.is_capability_allowed(manifest["capabilities"].get("ocr"))
     current_ids = frozenset(current_attachment_ids)
 
-    for mid, items in by_message.items():
-        by_message[mid] = [
-            item for item in items
-            if item["kind"] != "image" or item["delivered"] or item["id"] in current_ids
-        ]
-
     image_message_ids = [
         mid for mid in user_ids
-        if any(item["kind"] == "image" for item in by_message.get(mid, ()))
+        if any(item["kind"] == "image" and (item["delivered"] or item["id"] in current_ids)
+               for item in by_message.get(mid, ()))
     ]
     kept_image_ids = set(image_message_ids[-MAX_HISTORY_IMAGE_TURNS:]) if vision_allowed else set()
     latest_user_id = user_ids[-1]
@@ -144,7 +139,10 @@ async def build_attachment_history(
             name = str(item["name"])
             is_current_item = str(item["id"]) in current_ids
             if item["kind"] == "image":
-                if not vision_allowed:
+                if not is_current_item and not item["delivered"]:
+                    reason = "送达状态未知" if item["delivered"] is None else "未确认送达"
+                    data_blocks.append(f"[图片附件（{reason}，原图未发送）：{name}]")
+                elif not vision_allowed:
                     if is_current_item:
                         raise CapabilityNotAllowedError(
                             "vision_not_allowed",
