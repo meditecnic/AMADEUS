@@ -182,9 +182,11 @@ def _remembered_and_diaries(client, session_id):
     assert observations.status_code == 200, observations.text
     facts = client.get("/api/memory/facts", params=scope)
     assert facts.status_code == 200, facts.text
+    experiences = client.get("/api/memory/experiences", params={**scope, "limit": 100})
+    assert experiences.status_code == 200, experiences.text
     diaries = client.get("/api/memory/diaries", params=scope)
     assert diaries.status_code == 200, diaries.text
-    remembered = json.dumps([observations.json(), facts.json()], ensure_ascii=False)
+    remembered = json.dumps([observations.json(), facts.json(), experiences.json()], ensure_ascii=False)
     written = [f"{row['body_ja']}\n{row['body_zh']}" for row in diaries.json()["diaries"]]
     return remembered, written
 
