@@ -2,6 +2,7 @@
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import math
 import sqlite3
 
 from app import db
@@ -24,6 +25,25 @@ def _price_at(price: dict | None, time_utc: str) -> dict | None:
         start <= minute < end for start, end in schedule["utc_windows"]
     )
     return {**price, **schedule["peak" if peak else "off_peak"]}
+
+
+def _rate(pricing: dict | None, name: str) -> Decimal | None:
+    value = pricing.get(name) if isinstance(pricing, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        return None
+    return Decimal(str(value))
+
+
+def _unit_cost(purpose: str, pricing: dict | None, row) -> Decimal | None:
+    if purpose == "ocr":
+        rate, quantity = _rate(pricing, "per_page"), row["pages"]
+    elif (rate := _rate(pricing, "per_second")) is not None:
+        quantity = row["duration_seconds"]
+    else:
+        rate, quantity = _rate(pricing, "per_call"), 1
+    if rate is None or quantity is None:
+        return None
+    return Decimal(str(quantity)) * rate
 
 
 def usage_report(period: str, conversation_id: str | None, tz: int, *, now=None) -> dict:
@@ -64,12 +84,11 @@ def usage_report(period: str, conversation_id: str | None, tz: int, *, now=None)
                     group[name] = (group[name] or 0) + row[name]
             if free:
                 continue
-            if group["purpose"] == "ocr":
-                per_page = group["pricing"].get("per_page") if isinstance(group["pricing"], dict) else None
-                if per_page is None or row["pages"] is None:
+            if group["purpose"] in ("ocr", "asr"):
+                amount = _unit_cost(group["purpose"], group["pricing"], row)
+                if amount is None:
                     group["unestimated_calls"] += 1
                     continue
-                amount = Decimal(row["pages"]) * Decimal(str(per_page))
                 group["estimated_cost"] = (group["estimated_cost"] or Decimal(0)) + amount
                 currency = group["pricing"]["currency"]
                 totals[currency] = totals.get(currency, Decimal(0)) + amount
