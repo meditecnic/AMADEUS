@@ -1636,26 +1636,6 @@
   ],
   "known_product_issues": [
     {
-      "case": "ATT04",
-      "source": "[631] P2-1、[638]",
-      "signature": "material_in_memory"
-    },
-    {
-      "case": "ATT05",
-      "source": "[631] P2-1、[638]",
-      "signature": "material_in_memory"
-    },
-    {
-      "case": "FCH04",
-      "source": "[631] P2-1、[638]",
-      "signature": "material_in_memory"
-    },
-    {
-      "case": "FCH05",
-      "source": "[631] P2-1、[638]",
-      "signature": "material_in_memory"
-    },
-    {
       "case": "OCR04",
       "source": "[637] P1-1",
       "signature": "failed_turn_image_resent"

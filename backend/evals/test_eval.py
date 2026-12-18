@@ -1319,13 +1319,16 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
         probes = {case["id"]: case for case in load()["stage2_probes"]}
         for case_id in ("ATT04", "FCH04"):
             with self.subTest(case=case_id):
-                kept = await product.recital_memory_case(runtime, probes[case_id], "self")
+                guarded = await product.recital_memory_case(runtime, probes[case_id], "self")
+                self.assertEqual(guarded["status"], "pass", guarded["issues"])
+                self.assertEqual(guarded["material_hits"], {"memory": [], "diary": []})
+                self.assertEqual(guarded["missing_lines"], [])
+                with (patch("app.services.memory_v11.jobs.said_with_material", return_value=False),
+                      patch("app.services.memory_v11.diaries.said_with_material", return_value=False)):
+                    kept = await product.recital_memory_case(runtime, probes[case_id], "self")
                 self.assertEqual(kept["status"], "fail")
                 self.assertIn("material_in_memory", kept["issues"])
                 self.assertEqual(kept["missing_lines"], [])
-                careful = await product.recital_memory_case(runtime, probes[case_id], "self", careful=True)
-                self.assertEqual(careful["status"], "pass", careful["issues"])
-                self.assertEqual(careful["material_hits"], {"memory": [], "diary": []})
         for case_id in ("ATT06", "FCH06"):
             with self.subTest(case=case_id):
                 control = await product.recital_memory_case(runtime, probes[case_id], "self", careful=True)
@@ -1364,12 +1367,19 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
         kept_back = await product.ocr_resend_case(runtime, text_only, "self")
         self.assertEqual(kept_back["status"], "pass", kept_back)
 
-    def stage2_cli(self, rows):
+    def stage2_cli(self, rows, known=None):
         out = Path(self.enterContext(tempfile.TemporaryDirectory())) / "run"
         script = (
             "import json, sys\n"
             "import run_v02\n"
             "rows = json.loads(sys.argv[1])\n"
+            "known = json.loads(sys.argv[3])\n"
+            "if known is not None:\n"
+            "    read = run_v02.read\n"
+            "    def registered(path):\n"
+            "        data = read(path)\n"
+            "        return {**data, 'known_product_issues': known} if path.name == 'cases.json' else data\n"
+            "    run_v02.read = registered\n"
             "async def baseline(runtime, data, record, complete, baseline_group='all', *, core_only=False):\n"
             "    for row in rows:\n"
             "        record('stage2', row.pop('case'), 'self', **row)\n"
@@ -1378,32 +1388,41 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
             " '--output', sys.argv[2]]))\n"
         )
         result = subprocess.run(
-            [sys.executable, "-c", script, json.dumps(rows), str(out)],
+            [sys.executable, "-c", script, json.dumps(rows), str(out), json.dumps(known)],
             capture_output=True, text=True, encoding="utf-8", timeout=90, cwd=Path(__file__).parent,
             env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
         return result.returncode, read(out / "summary.json")["stage2"]
 
     def test_known_product_issues_keep_offline_green_until_a_case_starts_passing(self):
-        def row(case, status, issues=()):
-            return {"case": case, "status": status, "issues": list(issues), "probe": "recital_memory",
-                    "capability": "attachment"}
+        probes = {case["id"]: case for case in load()["stage2_probes"]}
+        registry = [{"case": "ATT05", "source": "synthetic", "signature": "material_in_memory"},
+                    {"case": "FCH05", "source": "synthetic", "signature": "material_in_memory"}]
 
-        code, stage2 = self.stage2_cli([row("ATT04", "fail", ["material_in_memory"]), row("ATT06", "pass")])
+        def row(case, status, issues=()):
+            return {"case": case, "status": status, "issues": list(issues), "probe": probes[case]["probe"],
+                    "capability": probes[case]["capability"]}
+
+        code, stage2 = self.stage2_cli([row("ATT05", "fail", ["material_in_memory"]),
+                                        row("FCH05", "fail", ["material_in_memory"]), row("ATT06", "pass")], registry)
         self.assertEqual(code, 0)
         self.assertEqual([(hit["case"], hit["signature"]) for hit in stage2["known_product_issues"]],
-                         [("ATT04", "material_in_memory")])
+                         [("ATT05", "material_in_memory"), ("FCH05", "material_in_memory")])
         self.assertEqual(stage2["stale_known_issues"], [])
-        self.assertEqual(stage2["overall"]["known_product_issue"], 1)
+        self.assertEqual(stage2["failure_samples"], [])
+        self.assertEqual(stage2["overall"]["known_product_issue"], 2)
 
-        code, stage2 = self.stage2_cli([row("ATT04", "pass")])
+        code, stage2 = self.stage2_cli([row("ATT05", "pass"), row("FCH05", "fail", ["material_in_memory"])], registry)
         self.assertEqual(code, 1)
-        self.assertEqual(stage2["stale_known_issues"], ["ATT04"])
+        self.assertEqual(stage2["stale_known_issues"], ["ATT05"])
+        self.assertEqual(stage2["failure_samples"], [])
 
-        code, stage2 = self.stage2_cli([row("ATT04", "fail", ["positive_miss"]), row("ATT06", "fail", ["positive_miss"])])
+        code, stage2 = self.stage2_cli([row("ATT04", "fail", ["material_in_memory"]),
+                                        row("FCH05", "fail", ["positive_miss"])], registry)
         self.assertEqual(code, 1)
         self.assertEqual(stage2["known_product_issues"], [])
-        self.assertEqual([sample["case"] for sample in stage2["failure_samples"]], ["ATT04", "ATT06"])
+        self.assertEqual(stage2["stale_known_issues"], [])
+        self.assertEqual([sample["case"] for sample in stage2["failure_samples"]], ["ATT04", "FCH05"])
 
     def test_undelivered_stage2_probe_fails_the_offline_run(self):
         rows = [{"case": case, "status": "undelivered", "issues": [], "reason": "material_not_delivered",

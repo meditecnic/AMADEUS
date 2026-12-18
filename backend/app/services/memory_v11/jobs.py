@@ -24,6 +24,7 @@ from app.services.memory_v11.contracts import (
     MemoryJobErrorCode,
     PIPELINE_VERSION,
 )
+from app.services.memory_v11.material import material_start, said_with_material
 from app.services.memory_v11.privacy import (
     classify_memory_sensitive_text,
     find_memory_sensitive_matches,
@@ -612,14 +613,6 @@ def _sanitize_assistant_context(
     return context[:max_chars] or None
 
 
-async def _carries_web_text(db, message_id: int) -> bool:
-    """A reply written from web results or a read page: its words are never memory context."""
-    row = await (await db.execute(
-        "SELECT 1 FROM message_sheets WHERE message_id=? AND kind='sources' LIMIT 1", (int(message_id),),
-    )).fetchone()
-    return row is not None
-
-
 async def _load_user_source(
     *,
     session_id: str,
@@ -642,15 +635,10 @@ async def _load_user_source(
         user_content = str(row["content"] or "")
         if not user_content.strip():
             return None
-        has_attachments = await (
-            await db.execute(
-                "SELECT 1 FROM attachments WHERE message_id=? LIMIT 1",
-                (int(source_message_id),),
-            )
-        ).fetchone() is not None
+        material_from = await material_start(db, conversation_id)
         previous = await (
             await db.execute(
-                """SELECT id, role, content, turn_id FROM messages
+                """SELECT id, role, content FROM messages
                     WHERE session_id=? AND conversation_id=? AND id<?
                     ORDER BY id DESC LIMIT 1""",
                 (session_id, conversation_id, int(source_message_id)),
@@ -658,29 +646,16 @@ async def _load_user_source(
         ).fetchone()
         previous_text = None
         if (previous is not None and str(previous["role"]) == "assistant"
-                and not await _carries_web_text(db, previous["id"])):
-            prev_turn_id = str(previous["turn_id"] or "").strip()
-            prev_has_attachments = False
-            if prev_turn_id:
-                prev_has_attachments = await (
-                    await db.execute(
-                        """SELECT 1 FROM attachments a
-                            JOIN messages m ON m.id = a.message_id
-                           WHERE m.conversation_id=? AND m.turn_id=?
-                           LIMIT 1""",
-                        (conversation_id, prev_turn_id),
-                    )
-                ).fetchone() is not None
-            if not prev_has_attachments:
-                previous_text = _sanitize_assistant_context(
-                    previous["content"],
-                    max_chars=PREVIOUS_ASSISTANT_MAX_CHARS,
-                    keep_tail=True,
-                )
+                and not said_with_material(material_from, previous["id"])):
+            previous_text = _sanitize_assistant_context(
+                previous["content"],
+                max_chars=PREVIOUS_ASSISTANT_MAX_CHARS,
+                keep_tail=True,
+            )
         raw_turn_id = row["turn_id"]
         turn_id = str(raw_turn_id).strip() if raw_turn_id is not None else ""
         assistant_reply_text = None
-        if turn_id and not has_attachments:
+        if turn_id:
             reply = await (
                 await db.execute(
                     """SELECT id, content FROM messages
@@ -690,7 +665,7 @@ async def _load_user_source(
                     (session_id, conversation_id, turn_id, int(source_message_id)),
                 )
             ).fetchone()
-            if reply is not None and not await _carries_web_text(db, reply["id"]):
+            if reply is not None and not said_with_material(material_from, reply["id"]):
                 assistant_reply_text = _sanitize_assistant_context(
                     reply["content"],
                     max_chars=CURRENT_ASSISTANT_MAX_CHARS,
