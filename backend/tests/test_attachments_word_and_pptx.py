@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import struct
 import zipfile
 
 from fastapi.testclient import TestClient
@@ -396,3 +397,105 @@ def test_docx_rejects_corrupt_xxe_zip_bomb_and_text_limit(
         empty_doc = upload("empty.docx", _docx_bytes("<w:p><w:r><w:t>   </w:t></w:r></w:p>"))
         assert empty_doc.status_code == 422
         assert empty_doc.json()["detail"]["code"] == "attachment_empty"
+
+
+def _corrupt_lzma_docx() -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_LZMA) as zf:
+        zf.writestr(
+            "word/document.xml",
+            f'<w:document xmlns:w="{W_NS}"><w:body>'
+            + "<w:p><w:r><w:t>LZMA 压缩的正文。</w:t></w:r></w:p>" * 50
+            + "</w:body></w:document>",
+        )
+    data = bytearray(buf.getvalue())
+    info = zipfile.ZipFile(io.BytesIO(bytes(data))).getinfo("word/document.xml")
+    name_len, extra_len = struct.unpack("<HH", data[info.header_offset + 26:info.header_offset + 30])
+    start = info.header_offset + 30 + name_len + extra_len
+    for idx in range(start + 9, start + 31):
+        data[idx] ^= 0xFF
+    return bytes(data)
+
+
+def test_corrupt_lzma_docx_returns_422(isolated_provider_credentials, tmp_path, monkeypatch):
+    session_id = "docx-lzma-666"
+    with _client(tmp_path, monkeypatch) as client:
+        conv_id = _create_conv(client, session_id, "deepseek", "deepseek-v4-pro")
+        upload = client.post(
+            f"/api/conversations/{conv_id}/attachments",
+            params={"session_id": session_id, "worldline": "steins_gate", "name": "lzma.docx"},
+            content=_corrupt_lzma_docx(),
+            headers={"content-type": DOCX_MIME},
+        )
+        assert upload.status_code == 422, upload.text
+        assert upload.json()["detail"]["code"] == "invalid_attachment_content"
+
+
+def test_docx_hidden_runs_stay_out_of_model_request(
+    isolated_provider_credentials, tmp_path, monkeypatch,
+):
+    monkeypatch.setattr(deepseek_service, "api_key", "sk-deepseek-test")
+    chat_requests: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/chat/completions"):
+            req_json = json.loads(request.content.decode("utf-8"))
+            if req_json.get("stream"):
+                chat_requests.append(req_json)
+                chunk = {
+                    "choices": [{"delta": {"content": "[EMO:neutral] 読んだわ。"}}],
+                    "usage": {"prompt_tokens": 30, "completion_tokens": 8, "total_tokens": 38},
+                }
+                sse = f"data: {json.dumps(chunk, ensure_ascii=False)}\n\ndata: [DONE]\n\n"
+                return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
+            return httpx.Response(200, json={"choices": [{"message": {"content": "好的。"}}]})
+        return httpx.Response(404, json={"error": "unexpected"})
+
+    _patch_httpx(monkeypatch, handler)
+    body_xml = (
+        "<w:p><w:r><w:t>看得见的正文。</w:t></w:r>"
+        "<w:r><w:rPr><w:vanish/></w:rPr><w:t>HIDDEN_VANISH_TEXT</w:t></w:r>"
+        '<w:r><w:rPr><w:vanish w:val="true"/></w:rPr><w:t>HIDDEN_VAL_TRUE</w:t></w:r>'
+        '<w:r><w:rPr><w:vanish w:val="0"/></w:rPr><w:t>SHOWN_VAL_ZERO</w:t></w:r>'
+        '<w:r><w:rPr><w:vanish w:val="false"/></w:rPr><w:t>SHOWN_VAL_FALSE</w:t></w:r></w:p>'
+    )
+
+    session_id = "docx-vanish-666"
+    with _client(tmp_path, monkeypatch) as client:
+        client.post("/api/providers/deepseek/credentials", json={"api_key": "sk-deepseek-test"})
+        conv_id = _create_conv(client, session_id, "deepseek", "deepseek-v4-pro")
+        upload = client.post(
+            f"/api/conversations/{conv_id}/attachments",
+            params={"session_id": session_id, "worldline": "steins_gate", "name": "隐藏文字.docx"},
+            content=_docx_bytes(body_xml),
+            headers={"content-type": DOCX_MIME},
+        )
+        assert upload.status_code == 201, upload.text
+
+        with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
+            ws.send_json({
+                "type": "auth",
+                "protocol_version": 2,
+                "worldline": "steins_gate",
+                "conversation_mode": "history",
+                "conversation_id": conv_id,
+                "provider_id": "deepseek",
+                "model": "deepseek-v4-pro",
+                "enable_tts": False,
+            })
+            assert ws.receive_json()["type"] == "session.ready"
+            frames = _run_turn(ws, {
+                "type": "chat.send",
+                "content": "看看这份文档。",
+                "conversation_id": conv_id,
+                "attachment_ids": [upload.json()["id"]],
+            })
+            assert any(f.get("type") == "turn.completed" for f in frames), frames
+
+    assert len(chat_requests) == 1
+    request_blob = json.dumps(chat_requests[0]["messages"], ensure_ascii=False)
+    assert "看得见的正文。" in request_blob
+    assert "SHOWN_VAL_ZERO" in request_blob
+    assert "SHOWN_VAL_FALSE" in request_blob
+    assert "HIDDEN_VANISH_TEXT" not in request_blob
+    assert "HIDDEN_VAL_TRUE" not in request_blob

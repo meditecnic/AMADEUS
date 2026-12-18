@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import io
 import json
+import lzma
 import os
 from pathlib import Path
 import posixpath
@@ -93,6 +94,8 @@ _OOXML_ERRORS = (
     zipfile.BadZipFile,
     zipfile.LargeZipFile,
     zlib.error,
+    lzma.LZMAError,
+    EOFError,
     expat.ExpatError,
     ET.ParseError,
     _UnsafeXmlError,
@@ -300,8 +303,17 @@ def _read_zip_part_bounded(
     return b"".join(chunks), remaining_total - read_bytes
 
 
+def _docx_run_hidden(run: ET.Element) -> bool:
+    vanish = run.find(f"{_W_NS}rPr/{_W_NS}vanish")
+    if vanish is None:
+        return False
+    return vanish.get(f"{_W_NS}val", "true").strip().lower() not in {"0", "false", "off"}
+
+
 def _extract_docx_inline(node: ET.Element, out: list[str]) -> None:
     if node.tag in _DOCX_SKIP_TAGS:
+        return
+    if node.tag == f"{_W_NS}r" and _docx_run_hidden(node):
         return
     if node.tag == f"{_W_NS}t":
         if node.text:
