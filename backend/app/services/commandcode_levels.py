@@ -34,25 +34,25 @@ _BY_LEVELS: dict[tuple[str, ...], tuple[str, ...]] = {
         "zai-org/GLM-5.1",
         "zai-org/GLM-5.2-Fast",
     ),
-    ('off', 'high'): (
+    ("off", "high"): (
         "stealth/crux-alpha:free",
         "tencent/hy4-flash",
         "xiaomi/mimo-v2.6-flash",
         "xiaomi/mimo-v2.6-pro",
         "xiaomi/mimo-v2.6-pro-ultraspeed",
     ),
-    ('high', 'xhigh'): (
+    ("high", "xhigh"): (
         "sakana/fugu-ultra",
     ),
-    ('high', 'max'): (
+    ("high", "max"): (
         "zai-org/GLM-5.2",
     ),
-    ('off', 'high', 'max'): (
+    ("off", "high", "max"): (
         "deepseek/deepseek-v4-flash",
         "deepseek/deepseek-v4-flash-vision-exp",
         "deepseek/deepseek-v4-pro",
     ),
-    ('low', 'medium', 'high'): (
+    ("low", "medium", "high"): (
         "google/gemini-3.1-flash-lite",
         "google/gemini-3.5-flash",
         "google/gemini-3.5-flash-lite",
@@ -72,7 +72,7 @@ _BY_LEVELS: dict[tuple[str, ...], tuple[str, ...]] = {
         "tencent/hy4-preview",
         "xai/grok-4.5",
     ),
-    ('low', 'medium', 'xhigh'): (
+    ("low", "medium", "xhigh"): (
         "Qwen/Qwen3.8-27B",
         "Qwen/Qwen3.8-Flash",
         "Qwen/Qwen3.8-Max",
@@ -80,7 +80,7 @@ _BY_LEVELS: dict[tuple[str, ...], tuple[str, ...]] = {
         "Qwen/Qwen3.8-Max-Prime",
         "Qwen/Qwen3.8-Omni-Flash",
     ),
-    ('low', 'high', 'max'): (
+    ("low", "high", "max"): (
         "deepseek/deepseek-v4-flash-fast",
         "mistral/mistral-5-flash",
         "mistral/mistral-5-nano",
@@ -92,15 +92,15 @@ _BY_LEVELS: dict[tuple[str, ...], tuple[str, ...]] = {
         "zai-org/GLM-5.3",
         "zai-org/GLM-5.4",
     ),
-    ('off', 'low', 'high', 'xhigh'): (
+    ("off", "low", "high", "xhigh"): (
         "Qwen/Qwen4-Max",
     ),
-    ('off', 'low', 'high', 'max'): (
+    ("off", "low", "high", "max"): (
         "deepseek/deepseek-v4.1-flash",
         "deepseek/deepseek-v4.1-flash-fast",
         "deepseek/deepseek-v4.1-flash-ultrafast",
     ),
-    ('low', 'medium', 'high', 'xhigh'): (
+    ("low", "medium", "high", "xhigh"): (
         "google/gemini-4-neon",
         "google/gemini-helium",
         "gpt-5.3-codex",
@@ -113,13 +113,13 @@ _BY_LEVELS: dict[tuple[str, ...], tuple[str, ...]] = {
         "xai/grok-4.6",
         "xai/grok-4.7",
     ),
-    ('low', 'medium', 'high', 'max'): (
+    ("low", "medium", "high", "max"): (
         "thinkingmachines/inkling-2-small",
     ),
-    ('off', 'low', 'medium', 'high', 'max'): (
+    ("off", "low", "medium", "high", "max"): (
         "thinkingmachines/inkling-2-mini",
     ),
-    ('low', 'medium', 'high', 'xhigh', 'max'): (
+    ("low", "medium", "high", "xhigh", "max"): (
         "amazon/ergo-1.0",
         "gpt-5.6-luna",
         "gpt-5.6-sol",
