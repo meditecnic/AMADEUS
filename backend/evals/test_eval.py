@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -311,6 +312,75 @@ class Budget(unittest.TestCase):
         self.assertEqual(budget.gate_available(totals, "core"), Decimal(2))
         self.assertEqual(budget.gate_available(totals, "core", use_reserve=True), Decimal(4))
 
+class Stage2Samples(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = Path(tempfile.mkdtemp()).resolve()
+        cls.out = cls.temp / "samples"
+        cls.result = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("run_v02.py")), "--suite", "samples", "--output", str(cls.out)],
+            capture_output=True, text=True, encoding="utf-8", timeout=300,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        )
+        cls.rows = [json.loads(line) for line in (cls.out / "samples.jsonl").read_text(encoding="utf-8").splitlines()]
+        cls.by_case = {row["case"]: row for row in cls.rows}
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.temp, ignore_errors=True)
+
+    def test_offline_stand_in_runs_all_38_samples_through_the_pipeline(self):
+        self.assertEqual(self.result.returncode, 0, self.result.stderr)
+        summary = read(self.out / "summary.json")
+        self.assertEqual(summary["samples"]["total"], 38)
+        self.assertEqual(summary["samples"]["failure_samples"], [])
+        self.assertEqual(
+            {name: sum(counts.values()) for name, counts in summary["samples"]["by_capability"].items()},
+            {"fetch": 10, "attachment": 10, "ocr": 10, "chat": 8},
+        )
+        self.assertEqual(summary["network"]["requests_sent"], 0)
+        for row in self.rows:
+            with self.subTest(case=row["case"]):
+                self.assertEqual(row["status"], "pass")
+                self.assertTrue(row["speech"].strip())
+                self.assertEqual(row["missing_lines"], [])
+
+    def test_identities_are_balanced_and_chat_controls_come_from_existing_chat_cases(self):
+        for capability, expected in (("fetch", 5), ("attachment", 5), ("ocr", 5), ("chat", 4)):
+            for identity in ("self", "okabe"):
+                chosen = [row for row in self.rows if row["capability"] == capability and row["identity"] == identity]
+                self.assertEqual(len(chosen), expected, (capability, identity))
+        dual = {case["id"]: case for case in load()["dual"]}
+        for row in self.rows:
+            if row["capability"] == "chat":
+                self.assertTrue(any(row["user"].startswith(case["user"]) and case["kind"] == "chat"
+                                    for case in dual.values()), row["case"])
+
+    def test_blind_pack_has_no_case_ids_or_capability_tags_and_the_key_maps_back(self):
+        pack = read(self.out / "review" / "samples.json")
+        self.assertEqual(len(pack["samples"]), 38)
+        text = json.dumps(pack, ensure_ascii=False)
+        for token in ("S-W", "S-A", "S-I", "S-C", "capability", "gate", "deepseek"):
+            self.assertNotIn(token, text)
+        for card in pack["samples"]:
+            self.assertEqual(set(card), {"id", "identity", "user", "material_summary", "speech", "speech_zh",
+                                         "review_status"})
+            self.assertTrue(card["user"] and card["material_summary"] and card["speech"])
+        key = {row["id"]: row for row in read(self.out / "review-key.json")}
+        self.assertEqual(sorted(key), list(range(1, 39)))
+        for card in pack["samples"]:
+            self.assertEqual(key[card["id"]]["identity"], card["identity"])
+            self.assertEqual(self.by_case[key[card["id"]]["case"]]["user"], card["user"])
+
+    def test_samples_do_not_join_the_default_suite_or_leak_original_work_names(self):
+        for row in self.rows:
+            self.assertEqual(row["category"], "samples")
+        corpus = (Path(__file__).with_name("stage2_samples.json").read_text(encoding="utf-8")
+                  + "".join(path.read_text(encoding="utf-8")
+                            for path in Path(__file__).with_name("fixtures").joinpath("stage2_pages").glob("*.html")))
+        for name in ("Steins", "牧濑", "牧瀬", "红莉栖", "冈部", "凤凰院", "Amadeus", "命运石之门"):
+            self.assertNotIn(name, corpus)
+
 class StageGate(unittest.TestCase):
     VALLEY = "2026-12-20T12:00:00+00:00"
     PEAK = "2026-12-21T07:00:00+00:00"
@@ -431,6 +501,36 @@ class StageGate(unittest.TestCase):
                 self.assertIn("--gate", refused.stderr)
                 self.assertFalse((self.gate / "run").exists())
 
+    def test_samples_segment_is_gated_valley_only_and_capped(self):
+        refused = self.invoke("--gate", "--suite", "samples", "--cap-cny", "3.01", "--output", str(self.gate / "run"))
+        self.assertEqual(refused.returncode, 2, refused.stderr)
+        self.assertIn("--cap-cny", refused.stderr)
+        peak = self.invoke("--gate", "--suite", "samples", "--cap-cny", "1", "--output", str(self.gate / "run"),
+                           now=self.PEAK)
+        self.assertEqual(peak.returncode, 2, peak.stderr)
+        self.assertIn("仅允许谷价启动", peak.stderr)
+        ungated = self.invoke("--suite", "samples", "--cap-cny", "1", "--output", str(self.legacy / "run"))
+        self.assertEqual(ungated.returncode, 2, ungated.stderr)
+        self.assertIn("--gate", ungated.stderr)
+        self.assertFalse((self.gate / "run").exists() or (self.legacy / "run").exists())
+
+    def test_samples_run_spends_from_its_own_segment_and_leaves_a_pack_for_the_blind_judges(self):
+        self.spend(self.gate, "security", "gate-security", "4")
+        self.spend(self.gate, "core", "gate-core", "2")
+        result = self.invoke("--gate", "--suite", "samples", "--cap-cny", "3", "--output", str(self.gate / "s3"))
+        self.assertIn(result.returncode, (0, 1), result.stderr)
+        summary = read(self.gate / "s3" / "summary.json")
+        self.assertEqual(summary["gate_segment"], "samples")
+        self.assertEqual(summary["samples"]["total"], 38)
+        self.assertLessEqual(summary["network"]["estimated_cny"], 3)
+        rows = [json.loads(line) for line in (self.gate / "s3" / "usage.jsonl").read_text().splitlines()]
+        self.assertEqual({row["suite"] for row in rows}, {"gate-samples"})
+        self.assertEqual([row["state"] for row in rows].count("settled"), summary["network"]["requests_priced"])
+        pack = read(self.gate / "s3" / "review" / "samples.json")
+        self.assertEqual(len(pack["samples"]), sum(
+            1 for line in (self.gate / "s3" / "samples.jsonl").read_text(encoding="utf-8").splitlines()
+            if json.loads(line)["status"] == "pending"
+        ))
     def test_legacy_caps_and_reserve_flag_are_unchanged(self):
         over = self.invoke("--suite", "baseline", "--baseline-group", "core", "--cap-cny", "4",
                            "--output", str(self.legacy / "run"))

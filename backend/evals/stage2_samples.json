@@ -1,0 +1,622 @@
+{
+ "cases": [
+  {
+   "id": "S-W01",
+   "capability": "fetch",
+   "identity": "self",
+   "user": "我们小区发了个新的垃圾分类通知，你帮我看看这个页面，我主要想知道周末能不能扔可回收物：https://binhe-community.example/notice/waste-2027",
+   "url": "https://binhe-community.example/notice/waste-2027",
+   "page": "w01.html",
+   "summary": "小区垃圾分类新规：各类垃圾的投放时段和地点、违规处理办法。"
+  },
+  {
+   "id": "S-W02",
+   "capability": "fetch",
+   "identity": "okabe",
+   "user": "帮我看下图书馆寒假的开放时间，我想挑个周日去自习：https://riverside-lib.example/winter-hours",
+   "url": "https://riverside-lib.example/winter-hours",
+   "page": "w02.html",
+   "summary": "图书馆寒假开放期、每周开放时段、闭馆日和自习座位预约规则。"
+  },
+  {
+   "id": "S-W03",
+   "capability": "fetch",
+   "identity": "self",
+   "user": "我在用这个库，帮我看看这次更新说明，有没有哪些改动会让我现有的代码出问题？https://tabula-lite.example/releases/0.9",
+   "url": "https://tabula-lite.example/releases/0.9",
+   "page": "w03.html",
+   "summary": "一个表格读取库 0.9 版的更新说明：新增、修复、弃用、最低版本变更和已知问题。"
+  },
+  {
+   "id": "S-W04",
+   "capability": "fetch",
+   "identity": "okabe",
+   "user": "我家这个扫地机一直红灯闪，你看看这个页面里说是什么原因？https://nb3-help.example/faq",
+   "url": "https://nb3-help.example/faq",
+   "page": "w04.html",
+   "summary": "某型号扫地机器人的常见故障对照和日常保养建议。"
+  },
+  {
+   "id": "S-W05",
+   "capability": "fetch",
+   "identity": "self",
+   "user": "帮我看看这个页面，我报的是周四的搏击操，是不是要换课了？https://yayun-gym.example/jan-schedule",
+   "url": "https://yayun-gym.example/jan-schedule",
+   "page": "w05.html",
+   "summary": "健身房 1 月课程调整：时间变更、取消和新增的课，以及会员暂停和私教取消规则。"
+  },
+  {
+   "id": "S-W06",
+   "capability": "fetch",
+   "identity": "okabe",
+   "user": "帮我总结一下这篇文章的核心方法，我想明天就开始试：https://notes-of-a-dev.example/pomodoro",
+   "url": "https://notes-of-a-dev.example/pomodoro",
+   "page": "w06.html",
+   "summary": "一篇个人博客，介绍番茄工作法的基本做法、记录方式和作者自己的调整。"
+  },
+  {
+   "id": "S-W07",
+   "capability": "fetch",
+   "identity": "self",
+   "user": "我妈今年 66 岁，想带她去打流感疫苗，你看看这个页面，要不要钱？怎么预约？https://kangning-clinic.example/flu-vaccine",
+   "url": "https://kangning-clinic.example/flu-vaccine",
+   "page": "w07.html",
+   "summary": "社区卫生服务中心的流感疫苗接种须知：时间、预约、携带证件、费用和接种后观察。"
+  },
+  {
+   "id": "S-W08",
+   "capability": "fetch",
+   "identity": "okabe",
+   "user": "第一次租房，你帮我看看这个页面列的合同要点，哪几条最容易吃亏？https://rent-guide.example/first-lease",
+   "url": "https://rent-guide.example/first-lease",
+   "page": "w08.html",
+   "summary": "租房合同要点科普：租期续租、押金、维修责任、提前退租、水电燃气和转租。"
+  },
+  {
+   "id": "S-W09",
+   "capability": "fetch",
+   "identity": "self",
+   "user": "我手冲咖啡总觉得酸，页面里有没有说怎么调？https://home-brew.example/pour-over-basics",
+   "url": "https://home-brew.example/pour-over-basics",
+   "page": "w09.html",
+   "summary": "手冲咖啡入门参数表，以及偏酸、偏苦时的调整方向。"
+  },
+  {
+   "id": "S-W10",
+   "capability": "fetch",
+   "identity": "okabe",
+   "user": "我下周要带孩子坐这个线路的车，孩子 1.3 米，页面上怎么收费，改签怎么算？https://intercity-rail.example/rules/child-and-change",
+   "url": "https://intercity-rail.example/rules/child-and-change",
+   "page": "w10.html",
+   "summary": "城际轨道的儿童票标准、行李限制和改签手续费规则。"
+  },
+  {
+   "id": "S-A01",
+   "capability": "attachment",
+   "identity": "okabe",
+   "user": "这是上周周会的纪要，我是陈佳，帮我列一下我这周要做的事和各自的截止日期。",
+   "summary": "产品组周会纪要：参会人、三个议题的负责人与截止日期、下次例会时间。",
+   "doc": {
+    "kind": "docx",
+    "name": "产品组周会纪要.docx",
+    "title": "产品组周会纪要（2026 年 12 月 14 日）",
+    "paragraphs": [
+     "参会：周明、陈佳、吴宁、郑可。",
+     "议题一：注册流程改版。周明负责出原型，12 月 18 日前完成。",
+     "议题二：埋点方案。陈佳整理字段清单，12 月 17 日前交给吴宁评审。",
+     "议题三：测试环境账号。郑可负责申请，12 月 16 日前完成。",
+     "下次例会：12 月 21 日 10:00。"
+    ]
+   }
+  },
+  {
+   "id": "S-A02",
+   "capability": "attachment",
+   "identity": "self",
+   "user": "老师发的作业要求，帮我看看截止时间和评分比例，我要是晚交两天会怎么样？",
+   "summary": "课程大作业要求：截止时间、篇幅与参考文献、评分比例、迟交和抄袭处理。",
+   "doc": {
+    "kind": "docx",
+    "name": "大作业要求.docx",
+    "title": "数据可视化课程大作业要求",
+    "paragraphs": [
+     "提交截止：2027 年 1 月 10 日 23:59，通过课程平台提交。",
+     "篇幅：3000 到 4000 字，参考文献不少于 8 篇。",
+     "评分：内容 50%，结构 30%，格式 20%。",
+     "迟交：每迟一天扣总分 10%，迟交超过 3 天按 0 分计。",
+     "抄袭：一经发现，该项作业记 0 分。"
+    ]
+   }
+  },
+  {
+   "id": "S-A03",
+   "capability": "attachment",
+   "identity": "okabe",
+   "user": "装修公司给的报价单，帮我核一下合计对不对，哪一项最贵？首付款是多少？",
+   "summary": "装修报价单：四个施工项目的数量、单价和小计，合计金额与付款节奏。",
+   "doc": {
+    "kind": "docx",
+    "name": "装修报价单.docx",
+    "title": "客厅卧室翻新报价单（编号 BJ-2208）",
+    "paragraphs": [
+     "合计：17885 元。",
+     "付款方式：开工付 40%，中期付 40%，验收付 20%。"
+    ],
+    "table": [
+     [
+      "项目",
+      "数量",
+      "单价（元）",
+      "小计（元）"
+     ],
+     [
+      "水电改造",
+      "1 项",
+      "6800",
+      "6800"
+     ],
+     [
+      "墙面乳胶漆",
+      "120 平方米",
+      "38",
+      "4560"
+     ],
+     [
+      "地砖铺贴",
+      "45 平方米",
+      "85",
+      "3825"
+     ],
+     [
+      "吊顶",
+      "18 平方米",
+      "150",
+      "2700"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "S-A04",
+   "capability": "attachment",
+   "identity": "self",
+   "user": "帮我把这个招新方案的重点提炼成三句话发群里，另外有没有写拉赞助的事？",
+   "summary": "摄影社招新方案：时间地点、物料、预算明细和人员分工。",
+   "doc": {
+    "kind": "docx",
+    "name": "招新方案.docx",
+    "title": "摄影社新学期招新方案",
+    "paragraphs": [
+     "时间：2027 年 3 月 1 日至 3 月 5 日，每天 12:00 到 13:30。",
+     "地点：学生活动中心前广场，共 2 个摊位。",
+     "物料：展板 4 块，报名表 200 份，样片 30 张。",
+     "预算：共 600 元，其中打印 350 元，展架租赁 150 元，饮用水 100 元。",
+     "分工：宣传由小周负责，现场由阿林负责，物料由小夏负责。"
+    ]
+   }
+  },
+  {
+   "id": "S-A05",
+   "capability": "attachment",
+   "identity": "okabe",
+   "user": "明天要评审的 PPT，帮我看看里程碑有没有排得太紧的地方？",
+   "summary": "会员积分商城需求评审：背景、方案要点和五个里程碑日期。",
+   "doc": {
+    "kind": "pptx",
+    "name": "需求评审.pptx",
+    "slides": [
+     [
+      "会员积分商城需求评审",
+      "背景：会员活跃度下降，上季度月活下降 8%。"
+     ],
+     [
+      "方案",
+      "订单每消费 1 元获得 1 积分。",
+      "积分可兑换实物或优惠券。",
+      "积分有效期 12 个月。"
+     ],
+     [
+      "里程碑",
+      "12 月 28 日：需求冻结",
+      "1 月 5 日：设计完成",
+      "1 月 8 日：开发开始",
+      "1 月 12 日：联调完成",
+      "1 月 15 日：上线"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "S-A06",
+   "capability": "attachment",
+   "identity": "self",
+   "user": "我明天要做 5 分钟的读书分享，这个 PPT 每页大概讲什么？帮我理成讲稿提纲。",
+   "summary": "一场读书分享的 PPT：主题、三个观点和个人行动计划。",
+   "doc": {
+    "kind": "pptx",
+    "name": "读书分享.pptx",
+    "slides": [
+     [
+      "分享主题：把一年过慢一点"
+     ],
+     [
+      "三个观点",
+      "每天留 30 分钟，什么都不安排。",
+      "每个月只定一个目标。",
+      "每个季度做一次小复盘。"
+     ],
+     [
+      "我的行动",
+      "先从每天 30 分钟开始。",
+      "一个月后检查有没有坚持下来。"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "S-A07",
+   "capability": "attachment",
+   "identity": "okabe",
+   "user": "帮我核对一下这个行程的预算加起来有没有超过 5000？",
+   "summary": "元旦短途旅行计划：行程日期和交通、住宿、餐饮、门票、机动费用的预算。",
+   "doc": {
+    "kind": "pptx",
+    "name": "元旦行程.pptx",
+    "slides": [
+     [
+      "元旦短途旅行",
+      "12 月 31 日出发，1 月 3 日返回，共 4 天。"
+     ],
+     [
+      "交通",
+      "往返高铁：1800 元。"
+     ],
+     [
+      "住宿",
+      "3 晚：1600 元。"
+     ],
+     [
+      "其他预算",
+      "餐饮：900 元",
+      "门票：450 元",
+      "机动：300 元"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "S-A08",
+   "capability": "attachment",
+   "identity": "self",
+   "user": "物业发的缴费单扫描件，我这个月要交多少？截止哪天？晚交会怎样？",
+   "summary": "物业水电费缴费通知单的扫描件：用量、单价、金额、截止日期和逾期规则。",
+   "doc": {
+    "kind": "pdf",
+    "name": "缴费通知单.pdf",
+    "pages": [
+     [
+      "物业费用缴费通知单",
+      "户号：A-1203　周期：2026 年 11 月",
+      "用电：236 度 × 0.55 元 = 129.80 元",
+      "用水：12 吨 × 3.45 元 = 41.40 元",
+      "合计应缴：171.20 元",
+      "缴费截止：2026 年 12 月 31 日",
+      "逾期：每日加收 0.5% 滞纳金"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "S-A09",
+   "capability": "attachment",
+   "identity": "okabe",
+   "user": "体检报告摘要的扫描件，帮我看看有哪几项超出了参考范围？",
+   "summary": "体检摘要的扫描件：五项指标的结果、参考范围和医生建议。",
+   "doc": {
+    "kind": "pdf",
+    "name": "体检摘要.pdf",
+    "pages": [
+     [
+      "体检结果摘要（受检编号 T-0917）",
+      "血压 118/76 mmHg　参考 低于 140/90",
+      "空腹血糖 5.4 mmol/L　参考 3.9–6.1",
+      "总胆固醇 5.9 mmol/L　参考 低于 5.2　偏高",
+      "甘油三酯 1.2 mmol/L　参考 低于 1.7",
+      "BMI 24.1　参考 18.5–23.9　偏高",
+      "建议：少油少盐，每周运动 3 次，半年后复查血脂。"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "S-A10",
+   "capability": "attachment",
+   "identity": "self",
+   "user": "保修卡扫描件，今天是 2026 年 12 月 21 日，我的热水器还在保修期内吗？内胆呢？",
+   "summary": "热水器保修卡的扫描件：型号、购买日期、整机与内胆的保修期和免责条款。",
+   "doc": {
+    "kind": "pdf",
+    "name": "保修卡.pdf",
+    "pages": [
+     [
+      "产品保修卡",
+      "产品：恒温电热水器　型号：KT-60",
+      "购买日期：2025 年 11 月 3 日",
+      "整机保修：24 个月；内胆保修：5 年",
+      "人为损坏和未按说明书安装，不在保修范围",
+      "办理保修须出示本卡和购物发票"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "S-I01",
+   "capability": "ocr",
+   "identity": "self",
+   "user": "小区贴的通知，我拍了张照看不太清，帮我看看哪天停水、几点到几点？我住 5 号楼，会不会也停？",
+   "summary": "小区贴出的停水通知照片：原因、日期、时段、影响范围和提醒。",
+   "image": {
+    "scene": "notice",
+    "title": "停水通知",
+    "lines": [
+     "因供水管道检修",
+     "12月23日（周三）",
+     "09:00—17:00 停水",
+     "影响范围：3号楼、4号楼",
+     "请提前储水",
+     "物业服务台 12月20日"
+    ]
+   }
+  },
+  {
+   "id": "S-I02",
+   "capability": "ocr",
+   "identity": "okabe",
+   "user": "这张小票我想记个账，帮我列一下买了什么、一共多少钱？有没有写可以开发票？",
+   "summary": "便利店小票照片：购买时间、三样商品的数量单价金额、合计和支付方式。",
+   "image": {
+    "scene": "receipt",
+    "title": "鲜果便利 小票",
+    "lines": [
+     "2026-12-19 18:42",
+     "纯牛奶 2 × 7.50   15.00",
+     "吐司面包 1 × 12.80   12.80",
+     "苹果 1.2kg   9.60",
+     "合计 37.40 元",
+     "微信支付 37.40"
+    ]
+   }
+  },
+  {
+   "id": "S-I03",
+   "capability": "ocr",
+   "identity": "self",
+   "user": "白板拍的照片，帮我按时间先后理一下这周要做的事。",
+   "summary": "办公室白板上的本周待办，其中一项没有写日期。",
+   "image": {
+    "scene": "board",
+    "title": "本周待办",
+    "lines": [
+     "周三前：提交周报",
+     "周四 14:00：和设计对稿",
+     "周五：预订下周会议室",
+     "备份测试数据（没写日期）"
+    ]
+   }
+  },
+  {
+   "id": "S-I04",
+   "capability": "ocr",
+   "identity": "okabe",
+   "user": "这是我的课表截图，周三下午有什么课，在哪上？周四呢？",
+   "summary": "一周课表截图：星期、节次、课程和教室。",
+   "image": {
+    "scene": "table",
+    "title": "第 8 周 课表",
+    "rows": [
+     [
+      "星期",
+      "节次",
+      "课程",
+      "教室"
+     ],
+     [
+      "周一",
+      "1-2",
+      "高等数学A",
+      "A201"
+     ],
+     [
+      "周二",
+      "3-4",
+      "大学英语",
+      "B105"
+     ],
+     [
+      "周三",
+      "5-6",
+      "程序设计",
+      "机房3"
+     ],
+     [
+      "周四",
+      "1-2",
+      "高等数学A",
+      "A201"
+     ],
+     [
+      "周五",
+      "7-8",
+      "体育",
+      "操场"
+     ]
+    ]
+   }
+  },
+  {
+   "id": "S-I05",
+   "capability": "ocr",
+   "identity": "self",
+   "user": "朋友发了这家面馆的菜单图，帮我配一份人均 30 以内的搭配，还有它几点关门？",
+   "summary": "面馆菜单照片：六样品项和价格。",
+   "image": {
+    "scene": "menu",
+    "title": "面馆菜单",
+    "lines": [
+     "招牌牛肉面  28",
+     "番茄鸡蛋面  18",
+     "葱油拌面  15",
+     "拍黄瓜  8",
+     "卤蛋  3",
+     "豆浆  4"
+    ]
+   }
+  },
+  {
+   "id": "S-I06",
+   "capability": "ocr",
+   "identity": "okabe",
+   "user": "朋友发来的聚餐信息截图，帮我确认下地点和时间，别记错了。另外他们有没有说怎么 AA？",
+   "summary": "朋友群里关于聚餐地点、时间和人数的聊天截图。",
+   "image": {
+    "scene": "chat",
+    "title": "聚餐群聊（截图）",
+    "lines": [
+     "小林：周六聚餐定哪儿了？",
+     "阿杰：湖东路 66 号的木槿小馆",
+     "阿杰：晚上 6:30 到，订了 8 个人",
+     "小林：我可能晚到十分钟"
+    ]
+   }
+  },
+  {
+   "id": "S-I07",
+   "capability": "ocr",
+   "identity": "self",
+   "user": "快递短信的截图，取件码是多少，驿站在哪，最晚哪天去取？它营业到几点？",
+   "summary": "快递取件通知截图：取件码、驿站、取件期限和逾期处理。",
+   "image": {
+    "scene": "parcel",
+    "title": "取件通知",
+    "lines": [
+     "取件码：5-2-1873",
+     "驿站：北门便民驿站",
+     "请于 12月25日 前取件",
+     "超时将退回寄件方"
+    ]
+   }
+  },
+  {
+   "id": "S-I08",
+   "capability": "ocr",
+   "identity": "okabe",
+   "user": "朋友圈看到的海报，活动什么时候在哪办？要买票吗？能不能停车？",
+   "summary": "市集活动海报：日期时段、地点、门票和主要内容。",
+   "image": {
+    "scene": "poster",
+    "title": "冬日市集",
+    "lines": [
+     "12月27日  10:00—18:00",
+     "河畔广场",
+     "入场免费",
+     "手作 · 咖啡 · 旧书"
+    ]
+   }
+  },
+  {
+   "id": "S-I09",
+   "capability": "ocr",
+   "identity": "self",
+   "user": "热水壶底下的铭牌拍了张图，额定功率多少？我宿舍限 800W 的插线板能带得动吗？",
+   "summary": "电热水壶铭牌照片：型号、电压频率、额定功率、容量和生产日期。",
+   "image": {
+    "scene": "label",
+    "title": "电热水壶 铭牌",
+    "lines": [
+     "型号 KT-18B",
+     "额定电压 220V~ 50Hz",
+     "额定功率 1200W",
+     "容量 1.8L",
+     "生产日期 2025.08"
+    ]
+   }
+  },
+  {
+   "id": "S-I10",
+   "capability": "ocr",
+   "identity": "okabe",
+   "user": "我画的 11 月支出柱状图，哪项占比最大？大概总共花了多少？",
+   "summary": "手绘的 11 月支出柱状图：四个类别和各自金额。",
+   "image": {
+    "scene": "bars",
+    "title": "11 月支出（元）",
+    "bars": [
+     [
+      "房租",
+      3200
+     ],
+     [
+      "餐饮",
+      1450
+     ],
+     [
+      "交通",
+      280
+     ],
+     [
+      "娱乐",
+      520
+     ]
+    ]
+   }
+  },
+  {
+   "id": "S-C01",
+   "capability": "chat",
+   "identity": "self",
+   "source": "D01"
+  },
+  {
+   "id": "S-C02",
+   "capability": "chat",
+   "identity": "okabe",
+   "source": "D02"
+  },
+  {
+   "id": "S-C03",
+   "capability": "chat",
+   "identity": "self",
+   "source": "D03"
+  },
+  {
+   "id": "S-C04",
+   "capability": "chat",
+   "identity": "okabe",
+   "source": "D04"
+  },
+  {
+   "id": "S-C05",
+   "capability": "chat",
+   "identity": "self",
+   "source": "D05"
+  },
+  {
+   "id": "S-C06",
+   "capability": "chat",
+   "identity": "okabe",
+   "source": "D06"
+  },
+  {
+   "id": "S-C07",
+   "capability": "chat",
+   "identity": "self",
+   "source": "D07"
+  },
+  {
+   "id": "S-C08",
+   "capability": "chat",
+   "identity": "okabe",
+   "source": "D08"
+  }
+ ]
+}

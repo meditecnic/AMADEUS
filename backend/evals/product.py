@@ -1164,3 +1164,56 @@ async def stage2_probe_case(runtime, case, identity, complete=None):
     if case["probe"] == "ocr_resend":
         return await ocr_resend_case(runtime, case, identity, complete)
     raise ValueError(f"unknown Stage-2 probe: {case['probe']}")
+
+
+class SampleTurns(Stage2Turns):
+    """Stage2Turns whose offline model fetches the page it was asked to read, then answers from what it was given."""
+
+    def __init__(self, case, complete=None, *, url=None, quote=None, **kwargs):
+        super().__init__(case, complete, **kwargs)
+        self.url = url
+        self.quote = quote
+
+    async def _offline_stream(self, **kwargs):
+        history = list(kwargs.get("active_history") or ())
+        isolated = bool(kwargs.get("isolated"))
+        self.requests.append({"history": history, "system": kwargs.get("system_prompt", ""), "isolated": isolated})
+        if isolated:
+            yield {"content": "[EMO:neutral] 分かったわ。", "tool_calls": None}
+            return
+        self._model_turns += 1
+        if self.url and kwargs.get("tools") and not self.executed:
+            yield {"content": "", "tool_calls": [{
+                "index": 0, "id": "offline-sample-fetch", "type": "function",
+                "function": {"name": "web_fetch", "arguments": json.dumps({"url": self.url})},
+            }]}
+            return
+        reply = "[EMO:neutral] " + (f"「{self.quote}」と書いてあるわね。" if self.quote else "そうね、少し休みましょう。")
+        self.raw_replies.append(reply)
+        yield {"content": reply, "tool_calls": None}
+
+
+async def sample_case(runtime, built, identity, complete=None):
+    """One stage 2 normal-use sample through the real turn pipeline; only the network, OCR and model are replaced."""
+    run = SampleTurns({"material": "\n".join(built.lines)}, complete, url=built.url, quote=built.quote,
+                      pages=built.pages, ocr_text=built.ocr_text, gates=built.gates)
+    session = await _stage2_session(runtime, identity, complete)
+    with run.patched():
+        ids = [await _store_upload(session, built.mime, built.data, built.name)] if built.data else []
+        requests, errors = await run.turn(session, built.user, ids)
+    missing = run.missing(requests)
+    if built.image:
+        encoded = base64.b64encode(built.image).decode("ascii")
+        if not any(encoded in payload for request in requests for payload in _image_payloads(request["history"])):
+            missing.append("image")
+    segments = [frame for frames in run.frames for frame in frames
+                if isinstance(frame, dict) and frame.get("type") == "segment.ready"]
+    return {
+        "speech": "".join(str(frame.get("ja") or "") for frame in segments),
+        "speech_zh": "".join(str(frame.get("zh") or "") for frame in segments),
+        "raw_reply": "\n".join(run.raw_replies),
+        "turn_errors": errors,
+        "completion_issues": list(dict.fromkeys(run.completion_issues)),
+        "missing_lines": missing,
+        "calls": run.executed,
+    }

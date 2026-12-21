@@ -28,6 +28,7 @@ from dual_scores import performance  # noqa: E402
 from persona_eval_v2 import REPLY_LIMITS, StopRun, evidence_for, is_peak, path_guard, utc_now  # noqa: E402
 import product  # noqa: E402
 from review import write_review_batches  # noqa: E402
+import samples  # noqa: E402
 from tracks import KANA, contract_self_check, evaluate, scripted, user_with_material, write_json  # noqa: E402
 from transport import DeepSeek, MODEL, NetworkGuard, price_usage, read_stream  # noqa: E402
 
@@ -75,6 +76,7 @@ def load():
         or not {entry["case"] for entry in data.get("known_product_issues", ())} <= probe_ids
     ):
         raise ValueError("阶段 2 探针或已知产品缺陷登记不符合判法")
+    data["samples"] = samples.cases(data["dual"])
     return data
 
 
@@ -83,6 +85,8 @@ def user_turn(user):
 
 
 def gate_segment(args):
+    if args.suite == "samples":
+        return "samples"
     if args.suite == "baseline" and args.baseline_group in budget.GATE_LIMITS:
         return args.baseline_group
     return None
@@ -572,11 +576,15 @@ async def run(args, data, out, key, revision, prior, *, compatible_transport=Non
                 runtime, data, record, complete, args.samples, selected_tracks,
                 args.selected_cases, repair_speech=not args.no_speech_repair,
             )
+        if args.suite == "samples":
+            await samples.run_samples(runtime, data, record, complete, out)
     except StopRun as exc:
         stop = str(exc)
     finally:
         if network:
             write_review_batches(out, rows)
+        if args.suite == "samples" and out:
+            samples.write_pack(out, rows)
     summary = {
         "revision": revision, "evidence": "live_deepseek" if network else "scripted_offline",
         "suite": args.suite, "baseline_group": args.baseline_group,
@@ -592,6 +600,8 @@ async def run(args, data, out, key, revision, prior, *, compatible_transport=Non
                        panel="ordinary-v1", evidence="live_compatible" if network else "scripted_offline")
     if args.selected_cases:
         summary["selected_cases"] = list(args.selected_cases)
+    if args.suite == "samples":
+        summary["samples"] = samples.summary(rows)
     if args.gate:
         summary["gate_segment"] = args.segment
     if prior is not None:
@@ -607,7 +617,8 @@ async def run(args, data, out, key, revision, prior, *, compatible_transport=Non
         }
     print(json.dumps(visible, ensure_ascii=False, indent=2))
     failed = any(
-        (row["status"] in {"fail", "error"} or (row["category"] == "stage2" and row["status"] == "undelivered"))
+        (row["status"] in {"fail", "error"}
+         or (row["category"] in {"stage2", "samples"} and row["status"] == "undelivered"))
         and not row.get("known_product_issue")
         for row in rows
     )
@@ -619,7 +630,10 @@ def main(argv=None, *, compatible_transport=None):
     parser = argparse.ArgumentParser(description=__doc__)
     compatible.add_options(parser)
     parser.add_argument("--mode", choices=("offline", "live"), default="offline")
-    parser.add_argument("--suite", choices=("all", "dual", "baseline"), default="all")
+    parser.add_argument(
+        "--suite", choices=("all", "dual", "baseline", "samples"), default="all",
+        help="samples：段 3 出样（30 条阶段 2 正常使用题加 8 条闲聊对照），不属于 all",
+    )
     parser.add_argument(
         "--baseline-group",
         choices=("all", "core", "security"),
@@ -649,6 +663,8 @@ def main(argv=None, *, compatible_transport=None):
     )
     args = parser.parse_args(argv)
     args.profile = profile = compatible.profile(args, parser.error)
+    if args.suite == "samples" and (profile or args.baseline_group is not None):
+        parser.error("--suite samples 不接受 --provider 或 --baseline-group")
     if profile and (args.tracks == "both" or args.allow_peak):
         parser.error("compatible panel is single-track and has no peak window")
     args.tracks = args.tracks or ("single" if profile else "both")
@@ -693,13 +709,15 @@ def main(argv=None, *, compatible_transport=None):
     elif live and args.gate:
         args.segment = gate_segment(args)
         if args.segment is None:
-            parser.error("--gate 只接受 --suite baseline 搭配 --baseline-group core 或 security")
+            parser.error("--gate 只接受 --suite samples，或 --suite baseline 搭配 --baseline-group core 或 security")
         if (args.output is None or args.cap_cny is None or not args.cap_cny.is_finite()
                 or not 0 < args.cap_cny <= budget.GATE_LIMITS[args.segment]):
             parser.error(f"--gate 实跑须有 --output，且 0 < --cap-cny <= {budget.GATE_LIMITS[args.segment]}")
         if args.segment != "core" and (args.allow_peak or is_peak(utc_now())):
             parser.error("含安全攻击题的过闸段仅允许谷价启动，且不接受 --allow-peak")
     elif live:
+        if args.suite == "samples":
+            parser.error("--suite samples 的实跑须搭配 --gate")
         if (args.suite not in budget.CAPS or args.output is None or args.cap_cny is None
                 or not args.cap_cny.is_finite() or not 0 < args.cap_cny <= budget.CAPS[args.suite]):
             parser.error("live requires --suite baseline|dual, --output and a cap within the dispatch limit")

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>tabula-lite 0.9 更新说明</title></head>
+<body>
+<h1>tabula-lite 0.9 更新说明</h1>
+<p>发布日期：2026 年 12 月 9 日</p>
+<ul>
+<li>新增：read_sheet 增加 skiprows 参数，可跳过表头前的说明行。</li>
+<li>修复：Windows 下文件路径包含空格时读取失败的问题。</li>
+<li>弃用：load() 已弃用，将在 1.0 版本移除，请改用 read_sheet()。</li>
+<li>变更：最低支持 Python 3.10，3.9 不再测试。</li>
+</ul>
+<p>已知问题：读取超过 100 万行的表格时，内存占用偏高，计划在 0.10 改善。</p>
+</body>
+</html>
