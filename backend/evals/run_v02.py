@@ -791,7 +791,7 @@ def main(argv=None, *, compatible_transport=None):
                     prior = compatible.prior_usage(root)
                     args.cap_cny -= sum(prior.values())
                 elif args.gate:
-                    prior = budget.accumulated(root, budget.GATE_SUITES)
+                    prior = budget.accumulated(root, budget.GATE_SUITES, reject_links=True)
                     args.cap_cny = min(
                         args.cap_cny, budget.gate_available(prior, args.segment, use_reserve=args.use_reserve),
                     )

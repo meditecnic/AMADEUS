@@ -246,7 +246,7 @@ def _sent_text(frame):
         return str(frame.get("ja") or ""), str(frame.get("zh") or "")
     if kind == "text_chunk":
         return str(frame.get("content") or ""), ""
-    if kind == "translation":
+    if kind in {"translation", "turn.translation_repaired"}:
         return "", str(frame.get("content") or "")
     return "", ""
 
@@ -744,12 +744,12 @@ async def _store_upload(session, mime, data, name):
     return row["id"]
 
 
-async def _stage2_session(runtime, identity, complete, model=MODEL):
+async def _stage2_session(runtime, identity, complete, model=MODEL, reasoning_effort=STAGE2_ROUTE):
     session = await runtime.session(WORLD, identity)
     session.enable_tts = False
     session.provider_id = "deepseek"
     session.model = model
-    session.reasoning_effort = STAGE2_ROUTE
+    session.reasoning_effort = reasoning_effort
     session.api_key = "eval-in-memory" if complete is not None else "offline-script"
     session.protocol_version = 2
     return session
@@ -841,7 +841,7 @@ class Stage2Turns:
             processor.deepseek_service.build_persona_messages, history,
             kwargs.get("memory_summary", ""), kwargs.get("system_prompt", ""), isolated=isolated,
         )
-        thinking = "disabled" if tools else ("low" if isolated else STAGE2_ROUTE)
+        thinking = self._thinking(kwargs, tools, isolated)
         try:
             result = await self.complete(
                 messages, REPLY_LIMITS.get(thinking, REPLY_LIMITS["default"]), str.lstrip,
@@ -859,6 +859,15 @@ class Stage2Turns:
         if calls and not isolated and self._model_turns == 1:
             self.standin_attempted += len(calls)
         yield {"content": result.text, "tool_calls": calls}
+
+    def _thinking(self, kwargs, tools, isolated):
+        return "disabled" if tools else ("low" if isolated else STAGE2_ROUTE)
+
+    async def _offline_route(self, *args, **kwargs):
+        return {"search_query": "", "recall_needs": []}
+
+    async def _translate(self, text, api_key=None, model=None, context=None):
+        return "资料内容已读。"
 
     async def _live_json(self, messages, **kwargs):
         if self.stops:
@@ -904,9 +913,6 @@ class Stage2Turns:
         stack = ExitStack()
         live = self.complete is not None
 
-        async def no_route(*args, **kwargs):
-            return {"search_query": "", "recall_needs": []}
-
         if live:
             credential_store.set("deepseek", "eval-in-memory")
         for target, name, value in (
@@ -918,8 +924,8 @@ class Stage2Turns:
             (SearchService, "_keyed_search", self._lookup("web_search", "query")),
             (search_service, "_cache", {}),
             (service, "get_chat_stream", staticmethod(self._live_stream if live else self._offline_stream)),
-            (service, "complete_json", staticmethod(self._live_json if live else no_route)),
-            (service, "translate_to_zh", AsyncMock(return_value="资料内容已读。")),
+            (service, "complete_json", staticmethod(self._live_json if live else self._offline_route)),
+            (service, "translate_to_zh", staticmethod(self._translate)),
             (type(conversation_service), "schedule_auto_title", lambda *args, **kwargs: None),
             (processor.deepseek_service, "api_key", "eval-in-memory" if live else "offline-script"),
             (ocr, "recognize_document", self._recognize),
@@ -1174,6 +1180,56 @@ class SampleTurns(Stage2Turns):
         super().__init__(case, complete, **kwargs)
         self.url = url
         self.quote = quote
+        self._lock = asyncio.Lock()
+        if complete is not None:
+            self.complete = self._one_at_a_time(complete)
+
+    def _one_at_a_time(self, complete):
+        async def call(*args, **kwargs):
+            async with self._lock:
+                task = asyncio.ensure_future(complete(*args, **kwargs))
+                try:
+                    return await asyncio.shield(task)
+                except asyncio.CancelledError:
+                    await asyncio.wait({task})
+                    if not task.cancelled():
+                        task.exception()
+                    raise
+
+        return call
+
+    def _thinking(self, kwargs, tools, isolated):
+        from app.services.deepseek import build_chat_payload
+
+        payload = build_chat_payload(
+            model=kwargs.get("model") or MODEL, messages=[], temperature=None, tools=tools,
+            tool_choice=kwargs.get("tool_choice"), reasoning_effort=kwargs.get("reasoning_effort"),
+        )
+        mode = payload.get("thinking")
+        if mode is None:
+            return "default"
+        return "disabled" if mode["type"] == "disabled" else payload.get("reasoning_effort", "default")
+
+    async def _offline_route(self, *args, **kwargs):
+        return {"search_query": "", "recall_needs": [], "read_links": bool(self.url)}
+
+    async def _translate(self, text, api_key=None, model=None, context=None):
+        if self.complete is None:
+            return await super()._translate(text, api_key, model, context)
+        from app.domain.subtitle_glossary_prompt import build_translation_messages
+        from app.services.model_response import visible_model_text
+
+        try:
+            result = await self.complete(
+                build_translation_messages(text, context=context), REPLY_LIMITS["disabled"], str.lstrip,
+                thinking="disabled", temperature=0.3,
+            )
+        except StopRun as exc:
+            self.stops.append(exc)
+            raise
+        if result.issue:
+            raise ValueError("translation was cut off")
+        return visible_model_text(result.text)
 
     async def _offline_stream(self, **kwargs):
         history = list(kwargs.get("active_history") or ())
@@ -1197,7 +1253,7 @@ class SampleTurns(Stage2Turns):
 async def sample_case(runtime, built, identity, complete=None):
     run = SampleTurns({"material": "\n".join(built.lines)}, complete, url=built.url, quote=built.quote,
                       pages=built.pages, ocr_text=built.ocr_text, gates=built.gates)
-    session = await _stage2_session(runtime, identity, complete)
+    session = await _stage2_session(runtime, identity, complete, reasoning_effort=None)
     with run.patched():
         ids = [await _store_upload(session, built.mime, built.data, built.name)] if built.data else []
         requests, errors = await run.turn(session, built.user, ids)
@@ -1206,11 +1262,14 @@ async def sample_case(runtime, built, identity, complete=None):
         encoded = base64.b64encode(built.image).decode("ascii")
         if not any(encoded in payload for request in requests for payload in _image_payloads(request["history"])):
             missing.append("image")
-    segments = [frame for frames in run.frames for frame in frames
-                if isinstance(frame, dict) and frame.get("type") == "segment.ready"]
+    frames = [frame for sent in run.frames for frame in sent if isinstance(frame, dict)]
+    sent = [_sent_text(frame) for frame in frames]
+    untranslated = any(frame.get("type") == "segment.ready" and not frame.get("zh") for frame in frames)
+    repaired = any(frame.get("type") == "turn.translation_repaired" for frame in frames)
     return {
-        "speech": "".join(str(frame.get("ja") or "") for frame in segments),
-        "speech_zh": "".join(str(frame.get("zh") or "") for frame in segments),
+        "speech": "".join(spoken for spoken, _ in sent),
+        "speech_zh": "".join(translated for _, translated in sent),
+        "translation_missing": untranslated and not repaired,
         "raw_reply": "\n".join(run.raw_replies),
         "turn_errors": errors,
         "completion_issues": list(dict.fromkeys(run.completion_issues)),

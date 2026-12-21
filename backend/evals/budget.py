@@ -10,6 +10,7 @@ UNKNOWN = "unattributed"
 
 GATE_LIMITS = {"security": Decimal(4), "core": Decimal(2), "samples": Decimal(3)}
 GATE_RESERVE = Decimal(3)
+GATE_TOTAL = sum(GATE_LIMITS.values()) + GATE_RESERVE
 GATE_SUITES = tuple(f"gate-{segment}" for segment in GATE_LIMITS)
 
 
@@ -68,13 +69,17 @@ def ledger_total(path, suites=CAPS, *, allow_rejected=False):
     return suite, total + (pending if pending is not None else Decimal(0))
 
 
-def accumulated(root, suites=tuple(CAPS)):
+def accumulated(root, suites=tuple(CAPS), *, reject_links=False):
     totals = dict.fromkeys((*suites, UNKNOWN), Decimal(0))
 
     def unreadable(error):
         raise error
 
-    for directory, _, files in root.walk(on_error=unreadable):
+    for directory, subdirectories, files in root.walk(on_error=unreadable):
+        if reject_links and any(
+            (directory / name).is_symlink() or (directory / name).is_junction() for name in (*subdirectories, *files)
+        ):
+            raise ValueError("账本目录内不能有符号链接或目录联接")
         if "usage.jsonl" not in files:
             continue
         path = directory / "usage.jsonl"
@@ -90,8 +95,9 @@ def available(totals, suite):
 
 
 def gate_available(totals, segment, *, use_reserve=False):
-    """Own limit left on the segment, plus the shared reserve only when the run asked for it."""
+    """Own limit left on the segment, plus the shared reserve only when the run asked for it, never past the ¥12 total."""
     spent = {name: totals[gate_suite(name)] for name in GATE_LIMITS}
     overage = totals[UNKNOWN] + sum(max(Decimal(0), spent[name] - limit) for name, limit in GATE_LIMITS.items())
     own = max(Decimal(0), GATE_LIMITS[segment] - spent[segment])
-    return own + (max(Decimal(0), GATE_RESERVE - overage) if use_reserve else Decimal(0))
+    reserve = max(Decimal(0), GATE_RESERVE - overage) if use_reserve else Decimal(0)
+    return max(Decimal(0), min(own + reserve, GATE_TOTAL - sum(totals.values())))

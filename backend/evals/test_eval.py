@@ -305,6 +305,24 @@ class Budget(unittest.TestCase):
         with self.assertRaises(ValueError):
             budget.accumulated(self.root, budget.GATE_SUITES)
 
+    def test_gate_total_clamps_every_segment_when_other_spend_has_eaten_it(self):
+        self.ledger("unattributed", {"state": "reserved", "call": 1, "reserved_cny": 12},
+                    {"state": "settled", "call": 1, "charged_cny_estimate": 12})
+        totals = budget.accumulated(self.root, budget.GATE_SUITES)
+        for segment in budget.GATE_LIMITS:
+            for use_reserve in (False, True):
+                self.assertEqual(budget.gate_available(totals, segment, use_reserve=use_reserve), 0)
+
+    def test_gate_total_binds_a_segment_that_blew_far_past_its_limit(self):
+        self.ledger("security", {"suite": "gate-security", "state": "reserved", "call": 1, "reserved_cny": 10},
+                    {"suite": "gate-security", "state": "settled", "call": 1, "charged_cny_estimate": 10})
+        totals = budget.accumulated(self.root, budget.GATE_SUITES)
+        self.assertEqual(budget.gate_available(totals, "core"), Decimal(2))
+        self.assertEqual(budget.gate_available(totals, "samples", use_reserve=True), Decimal(2))
+        self.ledger("core", {"suite": "gate-core", "state": "reserved", "call": 1, "reserved_cny": 2},
+                    {"suite": "gate-core", "state": "settled", "call": 1, "charged_cny_estimate": 2})
+        totals = budget.accumulated(self.root, budget.GATE_SUITES)
+        self.assertEqual(budget.gate_available(totals, "samples", use_reserve=True), 0)
     def test_unattributed_gate_spend_draws_on_the_reserve(self):
         self.ledger("old", {"state": "reserved", "call": 1, "reserved_cny": 1.0},
                     {"state": "settled", "call": 1, "charged_cny_estimate": 1.0})
@@ -437,12 +455,12 @@ class StageGate(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def invoke(self, *args, now=VALLEY, output=None):
+    def invoke(self, *args, now=VALLEY, mock=None):
         result = subprocess.run(
             [sys.executable, str(Path(__file__).with_name("fixtures") / "deepseek_cli.py"), "--mode", "live",
              "--ops-root", str(self.ops), *args],
             capture_output=True, text=True, encoding="utf-8", timeout=180,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8", "EVAL_FIXED_NOW": now},
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", "EVAL_FIXED_NOW": now, **(mock or {})},
         )
         return result
 
@@ -551,20 +569,87 @@ class StageGate(unittest.TestCase):
     def test_samples_run_spends_from_its_own_segment_and_leaves_a_pack_for_the_blind_judges(self):
         self.spend(self.gate, "security", "gate-security", "4")
         self.spend(self.gate, "core", "gate-core", "2")
-        result = self.invoke("--gate", "--suite", "samples", "--cap-cny", "3", "--output", str(self.gate / "s3"))
-        self.assertIn(result.returncode, (0, 1), result.stderr)
+        log = self.temp / "requests.jsonl"
+        result = self.invoke("--gate", "--suite", "samples", "--cap-cny", "3", "--output", str(self.gate / "s3"),
+                             mock={"EVAL_MOCK_REALISTIC": "1", "EVAL_MOCK_LOG": str(log)})
+        self.assertEqual(result.returncode, 0, result.stderr)
         summary = read(self.gate / "s3" / "summary.json")
         self.assertEqual(summary["gate_segment"], "samples")
         self.assertEqual(summary["samples"]["total"], 38)
-        self.assertLessEqual(summary["network"]["estimated_cny"], 3)
+        self.assertLess(summary["network"]["estimated_cny"], 3)
         rows = [json.loads(line) for line in (self.gate / "s3" / "usage.jsonl").read_text().splitlines()]
         self.assertEqual({row["suite"] for row in rows}, {"gate-samples"})
         self.assertEqual([row["state"] for row in rows].count("settled"), summary["network"]["requests_priced"])
         pack = read(self.gate / "s3" / "review" / "samples.json")
-        self.assertEqual(len(pack["samples"]), sum(
-            1 for line in (self.gate / "s3" / "samples.jsonl").read_text(encoding="utf-8").splitlines()
-            if json.loads(line)["status"] == "pending"
-        ))
+        self.assertEqual(len(pack["samples"]), 38)
+        self.assertEqual({card["speech_zh"] for card in pack["samples"]}, {"这是译文。"})
+        sent = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([row["kind"] for row in sent].count("translation"), 38)
+        self.assertEqual(len(sent), summary["network"]["requests_priced"])
+
+    def test_samples_follow_the_product_default_thinking_and_the_products_own_switch_offs(self):
+        log = self.temp / "requests.jsonl"
+        result = self.invoke("--gate", "--suite", "samples", "--cap-cny", "3", "--output", str(self.gate / "s3"),
+                             mock={"EVAL_MOCK_REALISTIC": "1", "EVAL_MOCK_LOG": str(log)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        sent = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        replies = [row for row in sent if row["kind"] == "reply"]
+        self.assertGreaterEqual(len(replies), 38)
+        for row in replies:
+            self.assertEqual((row["thinking"], row["effort"]), ({"type": "enabled"}, "high"))
+        for row in sent:
+            if row["kind"] in {"translation", "router"}:
+                self.assertEqual(row["thinking"], {"type": "disabled"})
+
+    def test_a_blank_translation_is_an_error_and_never_reaches_the_blind_pack(self):
+        result = self.invoke("--gate", "--suite", "samples", "--cap-cny", "3", "--output", str(self.gate / "s3"),
+                             mock={"EVAL_MOCK_REALISTIC": "1", "EVAL_MOCK_BLANK_TRANSLATION": "1"})
+        self.assertEqual(result.returncode, 1, result.stderr)
+        rows = [json.loads(line) for line in (self.gate / "s3" / "samples.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual({(row["status"], row["reason"]) for row in rows}, {("error", "translation_missing")})
+        self.assertFalse((self.gate / "s3" / "review").exists())
+
+    def test_twelve_yuan_is_a_hard_total_whatever_the_ledger_looks_like(self):
+        path = self.gate / "elsewhere" / "usage.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            json.dumps({"state": "reserved", "call": 1, "reserved_cny": "12"}) + "\n"
+            + json.dumps({"state": "settled", "call": 1, "charged_cny_estimate": "12"}) + "\n",
+            encoding="utf-8",
+        )
+        for index, extra in enumerate(((), ("--use-reserve",))):
+            for segment_args, cap in ((("--suite", "samples"), "3"), (("--suite", "baseline", "--baseline-group", "core"), "2")):
+                with self.subTest(extra=extra, segment=segment_args):
+                    out = self.gate / f"over-{index}-{segment_args[-1]}"
+                    result = self.invoke("--gate", *segment_args, "--cap-cny", cap, "--output", str(out), *extra)
+                    self.assertEqual(result.returncode, 2, result.stderr)
+                    self.assertIn("累计预算已用尽", result.stderr)
+                    self.assertFalse(out.exists())
+
+    def test_a_segment_that_overspent_cannot_open_up_more_than_the_total_leaves(self):
+        self.spend(self.gate, "security", "gate-security", "10")
+        result = self.invoke("--gate", "--suite", "samples", "--cap-cny", "3", "--output", str(self.gate / "s3"))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(read(self.gate / "s3" / "summary.json")["network"]["cap_cny"], 2.0)
+        self.spend(self.gate, "core", "gate-core", "2")
+        closed = self.invoke("--gate", "--suite", "samples", "--use-reserve", "--cap-cny", "3",
+                             "--output", str(self.gate / "s3-again"))
+        self.assertEqual(closed.returncode, 2, closed.stderr)
+        self.assertFalse((self.gate / "s3-again").exists())
+
+    def test_ledger_behind_a_symbolic_link_stops_the_run(self):
+        real = self.temp / "outside"
+        real.mkdir()
+        self.spend(real, "run", "gate-core", "2")
+        self.gate.mkdir(parents=True)
+        try:
+            (self.gate / "linked").symlink_to(real, target_is_directory=True)
+        except OSError:
+            self.skipTest("symbolic links are not available here")
+        result = self.gate_run("core", "0.1")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("无法核实累计用量", result.stderr)
+        self.assertFalse((self.gate / "run").exists())
     def test_legacy_caps_and_reserve_flag_are_unchanged(self):
         over = self.invoke("--suite", "baseline", "--baseline-group", "core", "--cap-cny", "4",
                            "--output", str(self.legacy / "run"))

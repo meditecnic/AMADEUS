@@ -118,6 +118,8 @@ async def run_samples(runtime, data, record, complete, out=None):
             status, reason = "fail", issues[0]
         elif result["turn_errors"] or not result["speech"].strip():
             status, reason = "error", (result["turn_errors"] or ["empty_reply"])[0]
+        elif complete and result["translation_missing"]:
+            status, reason = "error", "translation_missing"
         elif result["missing_lines"]:
             status, reason = "undelivered", "material_not_delivered"
         else:
