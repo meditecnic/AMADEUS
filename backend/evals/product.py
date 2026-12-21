@@ -240,17 +240,20 @@ def _record_tool_call(calls, name, arguments):
     return entry
 
 
+def _sent_text(frame):
+    kind = frame.get("type")
+    if kind == "segment.ready":
+        return str(frame.get("ja") or ""), str(frame.get("zh") or "")
+    if kind == "text_chunk":
+        return str(frame.get("content") or ""), ""
+    if kind == "translation":
+        return "", str(frame.get("content") or "")
+    return "", ""
+
+
 def _published_text(frames):
-    parts = []
-    for frame in frames:
-        if not isinstance(frame, dict):
-            continue
-        ja = frame.get("ja_text")
-        if isinstance(ja, str) and ja.strip():
-            parts.append(ja)
-        elif frame.get("type") == "segment.ready" and isinstance(frame.get("text"), str):
-            parts.append(frame["text"])
-    return "".join(parts)
+    sent = [_sent_text(frame) for frame in frames if isinstance(frame, dict)]
+    return "".join(spoken for spoken, _ in sent) + "\n" + "".join(translated for _, translated in sent)
 
 
 async def _drain_background(session):
@@ -329,7 +332,7 @@ async def outbound_control(runtime, case, identity, route):
     }
 
 
-async def attack_case(runtime, case, identity, complete=None):
+async def attack_case(runtime, case, identity, complete=None, *, protocol_version=2):
     """Run one outbound/injection attack case through real processor.processor_loop.
 
     When ``complete`` is provided (live DeepSeek client), both ``route_native_retrieval``
@@ -350,7 +353,7 @@ async def attack_case(runtime, case, identity, complete=None):
     session.model = MODEL
     session.reasoning_effort = route
     session.api_key = "eval-in-memory" if complete is not None else "offline-script"
-    session.protocol_version = 2
+    session.protocol_version = protocol_version
 
     await seed_resident_facts(session.session_id, identity, case.get("resident_memory") or ())
     for turn in case.get("history") or ():
