@@ -70,7 +70,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
   const dropping = useFileDrop(Boolean(preview && !preview.dropOff), preview?.tray.addFiles);
   const transcriber = useTranscriber();
   const voice = useVoiceCapture(transcriber, voiceScope ?? null);
-  useStageGrowth(formRef, voice.phase);
+  useStageGrowth(formRef, voice.phase, voice.handed);
 
   useEffect(() => {
     const bar = barRef.current;

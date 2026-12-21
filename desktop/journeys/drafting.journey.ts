@@ -340,4 +340,32 @@ test.describe('drafting', () => {
     await expect(app.line('帮我查一下最近关于时间晶体的报导')).toBeVisible();
     await expect(field).toHaveValue('');
   });
+
+  test('voice: a line spoken after a long draft stays inside the composer, its newest words in view (U 12-21)', async ({ page, app }) => {
+    await app.enter('drafting');
+    await app.session('图纸样张').click();
+    const field = app.composer();
+    const draft = Array.from({ length: 12 }, (_, i) => `第${i + 1}段草稿，写得长一点，好让输入框先长到它最高的样子。`).join('\n');
+    await field.fill(draft);
+    const mic = page.getByRole('button', { name: '语音输入' });
+    await mic.click();
+    const setup = page.getByRole('dialog', { name: '语音识别设置' });
+    await setup.getByRole('button', { name: '下载模型' }).click();
+    await expect(setup.getByText('语音识别可以用了，再按一下麦克风就能说。')).toBeVisible();
+    await setup.getByRole('button', { name: '关闭' }).click();
+
+    const send = page.getByRole('button', { name: '发送' });
+    const before = await send.boundingBox();
+    await mic.click();
+    const heard = page.getByText('帮我查一下', { exact: true });
+    await expect(heard).toBeVisible();
+    await expect(heard).toBeInViewport();
+    const word = (await heard.boundingBox())!;
+    expect(word.y + word.height).toBeLessThanOrEqual(before!.y);
+    expect((await send.boundingBox())!.y).toBeCloseTo(before!.y, 0);
+
+    await mic.click();
+    await expect(field).toHaveValue(`${draft}帮我查一下最近关于时间晶体的报道`);
+    expect(await field.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(1);
+  });
 });
