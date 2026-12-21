@@ -106,8 +106,7 @@ describe('useAmadeusWS v2', () => {
     const messages = h.result.current.messages;
     const user = (content: string) => messages.find((m) => m.role === 'user' && m.content === content)!;
     expect(rejectedAccepted).not.toHaveBeenCalled();
-    expect(user('rejected question').dbId).toBeUndefined();
-    expect(resolveTruncateTarget(messages, user('rejected question').id, 'rollback')).toBeNull();
+    expect(messages.find((m) => m.role === 'user' && m.content === 'rejected question')).toBeUndefined();
     expect(resolveTruncateTarget(messages, user('stopped question').id, 'edit')).toMatchObject({
       fromMessageId: 2, expectedLastMessageId: 5, deletedTurns: 2,
     });
@@ -156,6 +155,7 @@ describe('useAmadeusWS v2', () => {
     act(() => socket.emit({ type: 'error', code: 'send_conversation_busy', recoverable: true, message: 'busy' }));
     expect(onRejectedErr).toHaveBeenCalledOnce();
     expect(onAcceptedErr).not.toHaveBeenCalled();
+    expect(result.current.messages.find((m) => m.role === 'user' && m.content === 'rejected-by-server')).toBeUndefined();
 
     const onAcceptedOk = vi.fn();
     const onRejectedOk = vi.fn();
@@ -165,11 +165,13 @@ describe('useAmadeusWS v2', () => {
     act(() => socket.emit({ type: 'error', code: 'turn_failed', recoverable: true, message: 'boom' }));
     expect(onAcceptedOk).toHaveBeenCalledOnce();
     expect(onRejectedOk).not.toHaveBeenCalled();
+    expect(result.current.messages.find((m) => m.role === 'user' && m.content === 'accepted-turn')).toBeDefined();
 
     const onRejectedClose = vi.fn();
     act(() => result.current.sendChat('dropped-before-start', undefined, onRejectedClose));
     act(() => socket.onclose?.({ code: 1006 }));
     expect(onRejectedClose).toHaveBeenCalledOnce();
+    expect(result.current.messages.find((m) => m.role === 'user' && m.content === 'dropped-before-start')).toBeUndefined();
     unmount();
   });
 

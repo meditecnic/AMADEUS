@@ -1110,13 +1110,19 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               setIsThinking(false);
               rejectedSend?.onRejected?.();
               if (msg.code === 'send_conversation_mismatch') {
+                if (rejectedSend) {
+                  setMessages((prev) => prev.filter((message) => message.id !== rejectedSend.id));
+                }
                 realignAfterThisFrame();
                 break;
               }
               setStatus('READY');
-              setMessages((prev) => [...prev, {
-                id: `err_${Date.now()}`, role: 'assistant', content: `SYSTEM ERROR: ${msg.message}`, systemError: true,
-              }]);
+              setMessages((prev) => [
+                ...(rejectedSend ? prev.filter((message) => message.id !== rejectedSend.id) : prev),
+                {
+                  id: `err_${Date.now()}`, role: 'assistant', content: `SYSTEM ERROR: ${msg.message}`, systemError: true,
+                },
+              ]);
               break;
             }
             if (msg.code === 'turn_scope_mismatch') {
@@ -1215,9 +1221,16 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           code: 'connection_closed',
         });
       } else if (turnWasActive) {
-        surfaceAbortedTurn();
+        setIsThinking(false);
+        setIsTurnActive(false);
+        setIsSynthesizing(false);
+        setMessages((prev) => withAbortNotice(
+          droppedSend ? prev.filter((message) => message.id !== droppedSend.id) : prev,
+        ));
       } else {
-        setMessages(settleStreaming);
+        setMessages((prev) => settleStreaming(
+          droppedSend ? prev.filter((message) => message.id !== droppedSend.id) : prev,
+        ));
       }
       setActiveTool(null);
       setActiveNotice(null);
