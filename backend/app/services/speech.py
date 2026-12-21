@@ -190,8 +190,13 @@ class SpeechService:
         return self.model_ready() and self.runtime_available()
 
     def unavailable_message(self) -> str:
-        local = '本机缺语音识别运行库' if self.model_ready() else '本地模型没下载'
-        return f'语音识别还不能用：{local}，DeepSeek 兜底也没打开。'
+        local = '本机缺语音识别运行库' if not self.runtime_available() else '本地模型没下载'
+        fallback = (
+            'DeepSeek 兜底已打开但还没填 DeepSeek 密钥'
+            if self.fallback_enabled() and not self.deepseek_key_configured()
+            else 'DeepSeek 兜底也没打开'
+        )
+        return f'语音识别还不能用：{local}，{fallback}。'
 
     def _load(self):
         if self._model is None:

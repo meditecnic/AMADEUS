@@ -981,6 +981,60 @@ describe('dev-mock /ws/voice and /api/voice/input', () => {
     mock.dispose();
     vi.useRealTimers();
   });
+
+  it('[674] validates runtime: missing and unavailable fallback branches across voice settings, capabilities, and /ws/voice', () => {
+    const mock = createMockRuntime({ voice: { runtime: 'missing', fallbackAvailable: false } });
+    const call = (method: string, pathAndQuery: string, body: Frame = {}) => {
+      const [pathOnly] = pathAndQuery.split('?');
+      if (method === 'PATCH') validateHttpRequest(CONTRACT, method, pathOnly, body);
+      const wire = wireSerialize(mock.rest(new URL(pathAndQuery, BASE_URL), method, body));
+      validateHttpResponse(CONTRACT, method, pathOnly, wire.status, wire.body, {
+        contentType: wire.contentType,
+        headers: wire.headers,
+      });
+      return wire;
+    };
+
+    const initial = call('GET', '/api/voice/input');
+    expect(initial.body).toMatchObject({
+      local_model: { state: 'absent', runtime: 'missing' },
+      deepseek_asr_fallback: { enabled: false, available: false },
+    });
+    const capBefore = call('GET', '/api/capabilities?provider_id=deepseek&model=deepseek-chat');
+    expect((capBefore.body as { capabilities: { voice_input: unknown } }).capabilities.voice_input).toMatchObject({
+      state: 'unavailable',
+      reason: 'speech_runtime_missing',
+    });
+
+    const frames: Frame[] = [];
+    const voice = mock.listenVoice(new URL('/ws/voice?session_id=voice-missing-rt', BASE_URL), (raw) => {
+      frames.push(validateWsFrameJson(CONTRACT, '/ws/voice', 'server_to_client', JSON.stringify(raw)) as Frame);
+    }, () => undefined);
+    voice.receive({ type: 'auth' });
+    voice.receive({ type: 'voice.start', sample_rate: 16000, channels: 1 });
+    voice.audio(16000 * 2);
+    expect(frames.at(-1)).toMatchObject({ type: 'voice.error', code: 'stt_unavailable' });
+    expect(String(frames.at(-1)?.message)).toContain('运行库');
+    expect(String(frames.at(-1)?.message)).not.toContain('没下载');
+
+    const patched = call('PATCH', '/api/voice/input', { deepseek_asr_fallback: true });
+    expect(patched.body).toMatchObject({
+      local_model: { runtime: 'missing' },
+      deepseek_asr_fallback: { enabled: true, available: false },
+    });
+    const capAfter = call('GET', '/api/capabilities?provider_id=deepseek&model=deepseek-chat');
+    expect((capAfter.body as { capabilities: { voice_input: unknown } }).capabilities.voice_input).toMatchObject({
+      state: 'unavailable',
+      reason: 'speech_runtime_missing',
+    });
+
+    voice.audio(16000 * 2);
+    voice.receive({ type: 'voice.commit' });
+    expect(frames.at(-1)).toMatchObject({ type: 'voice.error', code: 'stt_unavailable' });
+    expect(String(frames.at(-1)?.message)).toContain('密钥');
+    expect(String(frames.at(-1)?.message)).not.toContain('也没打开');
+    mock.dispose();
+  });
 });
 
 describe('an explicit lookup in dev-mock, as the backend answers it', () => {

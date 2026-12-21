@@ -13,9 +13,19 @@ const DOWNLOAD_MS = 2000;
 const RATES = new Set([8000, 16000, 22050, 24000, 44100, 48000]);
 const MODEL_PATH = '%APPDATA%\\Amadeus\\models\\speech\\sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17';
 
-export function createVoiceInput(now: () => number = Date.now) {
+export interface VoiceInputOptions {
+  runtime?: 'available' | 'missing';
+  fallbackAvailable?: boolean;
+}
+
+export function createVoiceInput(now: () => number = Date.now, options: VoiceInputOptions = {}) {
   const settings = voiceInputSettings();
   settings.local_model.manual_path = MODEL_PATH;
+  if (options.runtime) settings.local_model.runtime = options.runtime;
+  if (options.fallbackAvailable !== undefined) {
+    settings.deepseek_asr_fallback.available = options.fallbackAvailable;
+    settings.deepseek_asr_fallback.visible = options.fallbackAvailable;
+  }
   let downloadFrom: number | null = null;
   const heardLines = new Map<string, number>();
   let nextPreview = 0;
@@ -30,16 +40,18 @@ export function createVoiceInput(now: () => number = Date.now) {
     return structuredClone(settings);
   };
   const localUsable = () => { const model = read().local_model; return model.state === 'ready' && model.runtime === 'available'; };
-  const usable = () => localUsable() || settings.deepseek_asr_fallback.enabled;
+  const fallbackActive = () => settings.deepseek_asr_fallback.enabled && settings.deepseek_asr_fallback.available;
+  const usable = () => localUsable() || fallbackActive();
 
   const capability = () => {
     const model = read().local_model;
     const entry = (state: 'ready' | 'via' | 'unavailable', reason: string | null, sendsTo: string[] = []) =>
       ({ state, gate: 'not_applicable' as const, sends_to: sendsTo, reason, opt_in: { required: false, enabled: false } });
     if (localUsable()) return entry('ready', null);
-    if (settings.deepseek_asr_fallback.enabled) return entry('via', 'local_model_absent', ['deepseek']);
+    if (fallbackActive()) return entry('via', 'local_model_absent', ['deepseek']);
+    if (model.runtime === 'missing') return entry('unavailable', 'speech_runtime_missing');
     if (model.state === 'downloading') return entry('unavailable', 'model_downloading');
-    return entry('unavailable', model.state === 'ready' ? 'speech_runtime_missing' : 'model_absent');
+    return entry('unavailable', 'model_absent');
   };
 
   return {
@@ -68,8 +80,12 @@ export function createVoiceInput(now: () => number = Date.now) {
 
       const recognise = (reason: string, pieces: string[]) => {
         if (!usable()) {
-          const missing = read().local_model.state === 'ready' ? '本机缺语音识别运行库' : '本地模型没下载';
-          send({ type: 'voice.error', code: 'stt_unavailable', stage: 'stt', message: `语音识别还不能用：${missing}，DeepSeek 兜底也没打开。` });
+          const current = read();
+          const missing = current.local_model.runtime === 'missing' ? '本机缺语音识别运行库' : '本地模型没下载';
+          const fallback = current.deepseek_asr_fallback.enabled && !current.deepseek_asr_fallback.available
+            ? 'DeepSeek 兜底已打开但还没填 DeepSeek 密钥'
+            : 'DeepSeek 兜底也没打开';
+          send({ type: 'voice.error', code: 'stt_unavailable', stage: 'stt', message: `语音识别还不能用：${missing}，${fallback}。` });
           return;
         }
         send({ type: 'stt.status', state: 'transcribing', reason });

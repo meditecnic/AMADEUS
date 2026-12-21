@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Choice } from './Choice';
 import { errorText } from './DataPanel';
-import { usageReport, type UsagePurpose, type UsageReport } from './dataApi';
+import { usageReport, type Pricing, type UsagePurpose, type UsageReport } from './dataApi';
 import { useSystemMenuRefreshKey } from './SystemMenu';
 
 /*
@@ -25,6 +25,8 @@ const spoken = (seconds: number) => {
   return `${Math.floor(whole / 60)} 分 ${whole % 60} 秒`;
 };
 const count = (value: number | null) => value === null ? '—' : value >= 1_000_000 ? `${(value / 1_000_000).toFixed(2)}M` : value >= 10_000 ? `${(value / 1000).toFixed(1)}K` : value.toLocaleString('en-US');
+const validRate = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+const hasAsrRate = (pricing: Pricing | null) => Boolean(pricing && (validRate(pricing.per_second) || validRate(pricing.per_call)));
 
 export function UsagePanel({
   conversationId,
@@ -143,7 +145,9 @@ export function UsagePanel({
                 <td>{count(group.cached_tokens)}</td>
                 <td className={group.estimated_cost === null ? 'na' : undefined}>
                   {group.estimated_cost === null || !group.pricing
-                    ? (group.pricing || group.purpose === 'ocr' ? '未估算' : '无价格')
+                    ? (group.purpose === 'asr'
+                      ? (hasAsrRate(group.pricing) ? '未估算' : '无价格')
+                      : (group.pricing || group.purpose === 'ocr' ? '未估算' : '无价格'))
                     : money(group.pricing.currency, group.estimated_cost)}
                   {group.estimated_cost !== null && group.unestimated_calls > 0 ? <small>另 {group.unestimated_calls} 次未估算</small> : null}
                 </td>

@@ -77,7 +77,9 @@ export function useDraftStore({
     draftScopeRef.current = draftScopeKey;
     if (materializeDraftFromRef.current === previous) {
       materializeDraftFromRef.current = null;
-      if (materializeDraftToRef.current === draftScopeKey) {
+      const target = materializeDraftToRef.current;
+      materializeDraftToRef.current = null;
+      if (target === draftScopeKey) {
         draftsByScopeRef.current.delete(previous);
         const currentText = inputTextRef.current;
         if (currentText) draftsByScopeRef.current.set(draftScopeKey, currentText);

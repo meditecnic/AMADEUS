@@ -87,4 +87,28 @@ describe('UsagePanel', () => {
     expect(unpriced.textContent).toContain('1 分 35 秒');
     expect(unpriced.textContent).toContain('无价格');
   });
+
+  it('[674] marks ASR rows with token-only or non-numeric pricing as 无价格 instead of 未估算', async () => {
+    const asr = (model_id: string, pricing: object) => ({
+      provider_id: 'deepseek', model_id, purpose: 'asr', billing_tier: 'paid', calls: 1,
+      input_tokens: null, output_tokens: null, cached_tokens: null, pages: null, duration_seconds: 8.5,
+      unreported_calls: 0, unestimated_calls: 1, pricing, estimated_cost: null,
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      estimate: true, range: 'all', tz: 0,
+      groups: [
+        asr('deepseek-asr-token-only', { currency: 'CNY', input: 2, output: 8, cached_input: 0.5 }),
+        asr('deepseek-asr-bad-rate', { currency: 'CNY', per_second: 'free' }),
+      ],
+      totals_by_currency: {}, unreported_calls: 0, unpriced_models: [],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+
+    render(<UsagePanel conversationId={null} providerName={() => 'DeepSeek'} />);
+
+    const [badRate, tokenOnly] = await screen.findAllByRole('row', { name: /deepseek-asr-/ });
+    for (const row of [badRate, tokenOnly]) {
+      expect(row.textContent).toContain('无价格');
+      expect(row.textContent).not.toContain('未估算');
+    }
+  });
 });
