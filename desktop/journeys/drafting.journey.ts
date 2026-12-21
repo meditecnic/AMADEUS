@@ -343,7 +343,9 @@ test.describe('drafting', () => {
   test('voice: a line spoken after a long draft stays inside the composer, its newest words in view (U 12-21)', async ({ page, app }) => {
     await app.enter('drafting');
     await app.session('图纸样张').click();
+    await expect(app.line('整理成对比表了。只说结论的话，B 就够了。')).toBeVisible();
     const field = app.composer();
+    await expect(field).toBeEnabled();
     const draft = Array.from({ length: 12 }, (_, i) => `第${i + 1}段草稿，写得长一点，好让输入框先长到它最高的样子。`).join('\n');
     await field.fill(draft);
     const mic = page.getByRole('button', { name: '语音输入' });
