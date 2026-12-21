@@ -7,16 +7,15 @@ import type { ModelAbilities } from '../stage2/types';
 import { isOcrItem, SUPPORTED_FILE_ACCEPT } from './attachmentApi';
 import { PASTE_CHIP_CHARS, formatChars, formatSize, type Tray, type TrayItem } from './tray';
 import { useTranscriber } from './voice';
-import { VoiceKey, VoiceSetup, VoiceStage, useStageGrowth, useVoiceCapture, type VoiceScope } from './VoiceCapture';
+import { VoiceKey, VoiceSetup, VoiceStage, useHandedLineInView, useStageGrowth, useVoiceCapture, type VoiceScope } from './VoiceCapture';
 import './composer.css';
 
 /*
- * The composer as one instrument (v0.2 direction C2, amadeus-ops design/v02-drafting-sheet-composer-directions.md;
- * reworked in the design sessions of 12-09 and 12-21): a low console under the log, its text in the middle, a tray over
- * it for what goes with the line, and one bar along its foot: ＋ at the left; at the right the model's name with its
- * thinking level beside it (ModelPicker.tsx, ThinkingSlider.tsx), the voice key, and the send key, which stays the
- * sheet's own. What a model can do is not on the bar (U 12-21); it is marked on the model's row in the deck and laid
- * out in「02 连接」. There is no web switch (U 12-09): with a search service set up she decides for herself.
+ * The composer as one instrument (v0.2 direction C2, amadeus-ops design/v02-drafting-sheet-composer-directions.md): a
+ * low console under the log, its text in the middle, a tray over it for what goes with the line, and one bar along its
+ * foot: ＋ at the left; at the right the model's name and its thinking level (ModelPicker.tsx, ThinkingSlider.tsx), the
+ * voice key, and the send key, which stays the sheet's own. There is no web switch (U 12-09): with a search service set
+ * up she decides for herself.
  *
  * DOM order is field → send key → bar, so Tab goes from writing to sending in one step; the bar is a single tab stop
  * and its controls are walked with ← →. SG draws it as a cut-corner drafting frame on the slate; β as an amber
@@ -52,8 +51,7 @@ export interface ComposerPreview {
   dropOff?: boolean;
 }
 
-/** The bar is measured on itself: when narrow, the provider's mark steps aside and the model's name keeps the room. */
-const COMPACT_PX = 300;
+const HIDE_PROVIDER_MARK_BELOW_PX = 300;
 
 export function Composer({ worldline, onSubmit, field, sendKey, model, preview, voiceScope }: {
   worldline: 'steins_gate' | 'beta';
@@ -70,12 +68,13 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
   const dropping = useFileDrop(Boolean(preview && !preview.dropOff), preview?.tray.addFiles);
   const transcriber = useTranscriber();
   const voice = useVoiceCapture(transcriber, voiceScope ?? null);
-  useStageGrowth(formRef, voice.phase, voice.handed);
+  useStageGrowth(formRef, voice.phase);
+  useHandedLineInView(formRef, voice.handed);
 
   useEffect(() => {
     const bar = barRef.current;
     if (!bar || typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width < COMPACT_PX));
+    const observer = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width < HIDE_PROVIDER_MARK_BELOW_PX));
     observer.observe(bar);
     return () => observer.disconnect();
   }, []);

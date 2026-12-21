@@ -73,9 +73,7 @@ afterEach(() => {
 
 const rows = () => within(screen.getByRole('list', { name: '能力' })).getAllByRole('listitem');
 
-/** Another reader of the same capabilities beside the settings (the composer's attach menu and voice key read them so):
- *  it reads every ability out, and asks for the settings when pressed. */
-function CapabilityMarks({ capabilities, onOpen }: { capabilities: Capabilities; onOpen: () => void }) {
+function SecondReader({ capabilities, onOpen }: { capabilities: Capabilities; onOpen: () => void }) {
   if (!capabilities.manifest) return null;
   const said = CAPABILITY_NAMES.map(capabilities.hint).map((hint) => `${hint.label}：${hint.text}`).join('；');
   return <button type="button" aria-label="能力" aria-description={said} onClick={onOpen} />;
@@ -92,7 +90,6 @@ describe('CapabilityGroup', () => {
     expect(row('联网搜索')).toHaveTextContent('联网搜索能用 · 发往 Tavily、Firecrawl');
     expect(row('读网页')).toHaveTextContent('读网页还没开放');
     expect(screen.queryByRole('button', { name: /^自行打开/ })).toBeNull();
-    // Under each name only where the content goes; with nothing to switch on, no note under the row.
     expect(within(row('联网搜索')).getByText('Tavily +1')).toBeVisible();
     expect(within(row('读文件')).getByText('DeepSeek')).toBeVisible();
     expect(screen.queryByText(/灰着的能力还没验证过/)).toBeNull();
@@ -229,7 +226,7 @@ describe('P1-2 / P1-3 / P2-2 regressions', () => {
       return (
         <div className="ws2">
           <div data-testid="composer-usable">{String(capabilities.usable('vision'))}</div>
-          <CapabilityMarks capabilities={capabilities} onOpen={vi.fn()} />
+          <SecondReader capabilities={capabilities} onOpen={vi.fn()} />
           <ConnectionsPanel {...panelProps} />
         </div>
       );
@@ -340,7 +337,7 @@ describe('P1-2 / P1-3 / P2-2 regressions', () => {
         <>
           <div data-testid="usable">{String(capabilities.usable('vision'))}</div>
           <button type="button" onClick={() => { void capabilities.setOptIn('vision', false); }}>关掉看图</button>
-          <CapabilityMarks capabilities={capabilities} onOpen={vi.fn()} />
+          <SecondReader capabilities={capabilities} onOpen={vi.fn()} />
         </>
       );
     }
@@ -391,7 +388,7 @@ describe('P1-2 / P1-3 / P2-2 regressions', () => {
       return (
         <>
           <div data-testid="ocr-usable">{String(capabilities.usable('ocr'))}</div>
-          <CapabilityMarks capabilities={capabilities} onOpen={vi.fn()} />
+          <SecondReader capabilities={capabilities} onOpen={vi.fn()} />
         </>
       );
     }
@@ -497,7 +494,7 @@ describe('[634] opt-in PATCH racing with refresh', () => {
       return (
         <div className="ws2">
           <div data-testid="composer-usable">{String(capabilities.usable('vision'))}</div>
-          <CapabilityMarks capabilities={capabilities} onOpen={() => setMenuOpen(true)} />
+          <SecondReader capabilities={capabilities} onOpen={() => setMenuOpen(true)} />
           <SystemMenu open={menuOpen} section="connections" onSection={vi.fn()} onClose={() => setMenuOpen(false)}>
             <SystemMenu.Pane section="connections">
               <ConnectionsPanel {...panelProps} />

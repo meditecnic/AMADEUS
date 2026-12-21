@@ -6,8 +6,7 @@
 .ws2 .ws2-voice-stage { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .ws2 .ws2-voice-field { position: absolute; inset: 0; width: 100%; height: 100%; }
 
-/* The words keep inside the field: past its seven lines the newest stays in view and the oldest fade out at the top.
- * Under the clock in the corner they thin out rather than run through it. */
+/* --corner thins the words under the clock; .is-over fades the oldest once they scroll. */
 .ws2 .ws2-voice-words {
   --corner: linear-gradient(to left, transparent 44px, #000 64px), linear-gradient(to bottom, transparent 22px, #000 34px);
   position: absolute; inset: 0; margin: 0; box-sizing: border-box; overflow: hidden; color: var(--ws-ink);

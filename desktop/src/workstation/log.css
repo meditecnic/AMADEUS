@@ -178,9 +178,6 @@
   .ws2-msg-menu, .ws2 .ws2-msg-more { transition: none; }
 }
 
-/* Back to the latest entry (U 12-21: no words): a lozenge cut from the log's own entry mark (the ◆ by each of her
- * lines) with a pencil arrow through it, centred on the band the log fades into over the composer, where the eye
- * already goes. New lines below while it shows fill the lozenge in pencil, once, with a small knock. */
 .ws2 .ws2-to-latest {
   position: absolute; left: 50%; bottom: 8px; z-index: 2; translate: -50% 0;
   display: grid; place-items: center; width: 32px; height: 32px; margin: 0; padding: 0;

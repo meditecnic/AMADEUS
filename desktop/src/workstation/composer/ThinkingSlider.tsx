@@ -169,11 +169,7 @@ export function ThinkingSlider({ stops, value, onChange, disabled = false, autoF
   );
 }
 
-/**
- * The thinking key on the bar, right of the model's name: the level's word alone, read out as「思考：high」(the RC
- * checklist and every test read it that way). It opens a slip above it holding only the slider. A second click, Esc,
- * a click outside, Enter on the slider or focus moving elsewhere close it; closing by key gives the key its focus back.
- */
+/** Reads out as「思考：<level>」; packaging/windows/rc_checklist.py and the tests match that text. */
 export function ThinkingKey({ stops, value, onChange, disabled = false, title }: {
   stops: ThinkingStop[];
   value: string;
@@ -216,6 +212,7 @@ export function ThinkingKey({ stops, value, onChange, disabled = false, title }:
           className="reasoning-compact-trigger ws2-think-key"
           data-level={current?.value}
           data-top={top ? '' : undefined}
+          style={{ '--widest': Math.max(...stops.map((stop) => stop.label.length)) } as CSSProperties}
           aria-label="思考"
           aria-haspopup="listbox"
           aria-expanded={open}

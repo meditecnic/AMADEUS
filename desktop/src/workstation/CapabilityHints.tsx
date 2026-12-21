@@ -13,8 +13,7 @@ const GLYPH: Record<CapabilityName, AbilityGlyphKind> = {
   vision: 'vision', ocr: 'file', web_search: 'web', web_fetch: 'link', voice_input: 'mic', sheets: 'sheet',
 };
 
-/** The one word a cell keeps under its name: where the content goes, when it leaves the model's own vendor. */
-function route(hint: CapabilityHint): string {
+function destinationLabel(hint: CapabilityHint): string {
   if (!hint.sendsTo.length || hint.tone === 'off') return '';
   const [first, ...rest] = hint.sendsTo;
   return rest.length ? `${first} +${rest.length}` : first;
@@ -84,7 +83,7 @@ export function CapabilityGroup({ providerId, modelId, providerName, modelName, 
                 <AbilityGlyph kind={GLYPH[hint.name]} on={hint.usable} className={`is-${hint.tone}`} />
                 <b>{hint.label}</b>
                 <span className="ws2-vh">{hint.text}</span>
-                <small aria-hidden="true">{route(hint)}</small>
+                <small aria-hidden="true">{destinationLabel(hint)}</small>
                 {hint.optIn.required ? (
                   <button
                     type="button"

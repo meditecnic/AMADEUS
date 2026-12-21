@@ -1,6 +1,4 @@
-/** Capability marks, drawn as the sheet draws: an eye for images, a meridian globe for look-ups, three rising notches
- *  for thinking levels (the slider's own notches). Engraved when the model has it, a ghost of the outline when it does not. Decorative: the controls they sit
- *  beside say the same in words. */
+/** Capability marks, drawn as the sheet draws: engraved when the model has it, a ghost of the outline when it does not. */
 export type AbilityGlyphKind = 'vision' | 'web' | 'thinking' | 'file' | 'link' | 'mic' | 'sheet';
 
 export function AbilityGlyph({ kind, on, className }: { kind: AbilityGlyphKind; on: boolean; className?: string }) {

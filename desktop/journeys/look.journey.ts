@@ -35,6 +35,8 @@ async function recordMotion(page: Page) {
 }
 
 const box = async (locator: Locator) => (await locator.boundingBox())!;
+/** Tip.tsx opens after 560 ms; a pointer still resting on a key is given longer than that. */
+const PAST_TIP_OPEN_DELAY_MS = 900;
 
 /** How many pixels differ visibly between two screenshots of the page (decoded and compared in the page itself). */
 const changedPixels = (page: Page, a: Buffer, b: Buffer) => page.evaluate(async ([x, y]) => {
@@ -340,7 +342,6 @@ test.describe('look and motion in the real browser', () => {
     const thinking = page.getByRole('button', { name: '思考', exact: true });
     await expect(thinking).toContainText('思考：medium');
     expect(await fixed()).toEqual(before);
-    // The name, then its level, then the voice key: one phrase, a few pixels apart.
     const [name, level] = [await box(picker), await box(thinking)];
     expect(level.x - (name.x + name.width)).toBeGreaterThanOrEqual(0);
     expect(level.x - (name.x + name.width)).toBeLessThanOrEqual(6);
@@ -404,8 +405,7 @@ test.describe('look and motion in the real browser', () => {
     await picker.click();
     await expect(deck).toHaveCount(0);
     await expect(picker).toHaveAttribute('aria-expanded', 'false');
-    // Still under the pointer after closing it, the key does not throw its tip up at once.
-    await page.waitForTimeout(900);
+    await page.waitForTimeout(PAST_TIP_OPEN_DELAY_MS);
     await expect(page.getByRole('tooltip')).toHaveCount(0);
 
     await picker.click();

@@ -167,8 +167,7 @@ function load(providerId: string, model: string) {
   );
 }
 
-/** Read manifests again (globally, or for one provider whose address, key, or profile changed). Until they come back
- *  nobody reads one, so nothing is used on the strength of what the old address or key allowed. */
+/** Drops manifests (all, or one provider's) and reads them again, so nothing is used on what an old address or key allowed. */
 export function refreshCapabilities(providerId?: string) {
   revCounter += 1;
   if (providerId) providerRev.set(providerId, revCounter);
@@ -180,8 +179,8 @@ export function refreshCapabilities(providerId?: string) {
   notify();
 }
 
-/** Read every manifest again after a change that leaves each model's own address and key alone (the search services,
- *  the settings page opened again): the last answer stays in view until the new one comes, so nothing blinks. */
+/** Reads every manifest again, keeping the last one in view meanwhile. Only for changes that leave each model's address
+ *  and key alone. */
 export function revalidateCapabilities() {
   revCounter += 1;
   globalRev = revCounter;

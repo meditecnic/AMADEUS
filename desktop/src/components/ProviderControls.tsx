@@ -120,7 +120,6 @@ interface ProviderControlsProps {
   onConfigureCredential: (providerId: string) => void;
   /** v0.2 Stage 2 preview: what each model can do, marked in the menu. Absent, the menu lists names only. */
   abilitiesOf?: (modelId: string) => ModelAbilities;
-  /** The composer is narrow: the provider's mark steps aside so the name keeps its room. */
   compact?: boolean;
 }
 
@@ -139,8 +138,6 @@ export function resolveThinkingValue(
   return control.default;
 }
 
-/** Levels are said as their request values in lower case (U 12-21: low, medium, high, not 低 / 中 / 高); the
- *  switched-off level reads "off" whatever the vendor calls it. */
 const THINKING_WORDS: Record<string, string> = { disabled: 'off', none: 'off', enabled: 'on' };
 
 export function thinkingOptionLabel(option: ModelThinkingOption): string {
@@ -217,13 +214,6 @@ function mergeModels(
   return Array.from(byId.values());
 }
 
-/**
- * The composer's model head, right-anchored after the dotted leader (v0.2 direction A, U 12-21): the provider's mark
- * and the model's name, then the thinking level's word right of it, the way "GPT-6.3 Astra High" reads. Name and
- * level are two keys, each in one place only: the name opens the model deck, the word opens the level's slider. A
- * model without a native level shows no word at all. The only exception the row speaks (「填写密钥」/「连接异常」)
- * stands left of the mark.
- */
 export const ProviderControls: React.FC<ProviderControlsProps> = ({
   providers,
   activeProviderId,

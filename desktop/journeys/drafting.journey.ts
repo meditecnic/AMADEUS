@@ -207,7 +207,6 @@ test.describe('drafting', () => {
     await expect(region).toHaveAccessibleName(/Mock Chat/);
     await expect(ability('看图')).toContainText('这个模型只读文字');
     await expect(ability('联网搜索')).toContainText('能用 · 发往 Tavily');
-    // Six cells side by side, all on one line.
     const tops = await region.getByRole('listitem').evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().top)));
     expect(tops).toHaveLength(6);
     expect(new Set(tops).size).toBe(1);

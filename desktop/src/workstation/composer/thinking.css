@@ -1,5 +1,5 @@
 /*
- * The thinking level (ThinkingSlider.tsx): the word on the bar, right of the model's name, and the slider in its slip.
+ * The thinking level key and its slip (ThinkingSlider.tsx).
  * SG shades in chalk on the slate (cyan at the high end, divergence pink at the top); β burns an amber matrix that
  * runs white-hot at the top. The texture itself is painted by thinkingFill.ts; this sheet holds the frame.
  */
@@ -50,9 +50,7 @@
 .ws2 .ws2-think.is-disabled .ws2-think-track { cursor: default; opacity: .5; }
 .ws2 .ws2-think-fill { position: absolute; inset: 3px; width: calc(100% - 6px); height: calc(100% - 6px); pointer-events: none; }
 
-/* The stops: listbox options laid along the track. Every level keeps a notch, so the ones behind the knob stay findable
- * (U 12-21): ahead of it a chalk tick on the empty track, behind it an ink cut through the fill. At the top level the fill
- * runs clean to the end and the notches go. */
+/* Every stop keeps a notch, behind the knob too, so each level stays findable; none at the top level. */
 .ws2 .ws2-think-stops { position: absolute; inset: 0; margin: 0; padding: 0; list-style: none; outline: none; }
 .ws2 .ws2-think-stops li {
   position: absolute; top: 0; bottom: 0; width: 18px; margin-left: -9px; cursor: pointer;
@@ -92,16 +90,14 @@
 
 /* ---------- the key on the bar ---------- */
 
-/* The level's word, right of the model's name: lower-case mono, as quiet as the name's second half. It warms with the
- * level (SG: chalk → lab cyan → divergence pink at the top; β: amber → white-hot) and keeps room for "medium", so
- * moving between levels never shifts the name beside it. */
 .ws2 .ws2-think-slot { position: relative; flex: none; display: flex; align-items: center; }
 .ws2 .ws2-think-key {
   display: inline-flex; align-items: center; height: 24px; padding: 0 6px 0 4px; border: 0; border-radius: 0; background: none; cursor: pointer;
   font-family: var(--ws-mono); font-size: 11.5px; letter-spacing: 0; color: var(--ws-ink-2); white-space: nowrap;
   transition: color var(--dur-quick) var(--ease-press), background-color var(--dur-quick) var(--ease-press);
 }
-.ws2 .ws2-think-key .word { display: inline-block; min-width: 6.2ch; text-align: left; }
+/* As wide as the model's longest level, so changing level never shifts the name beside it. */
+.ws2 .ws2-think-key .word { display: inline-block; min-width: calc(var(--widest, 6) * 1ch + .2ch); text-align: left; }
 .ws2 .ws2-model .ws2-think-key:is([data-level='high'], [data-level='xhigh']) { color: var(--think-hi); }
 .ws2 .ws2-model .ws2-think-key[data-top] { color: var(--think-top); }
 .ws2 .ws2-model .ws2-think-key:is([data-level='disabled'], [data-level='none']) { color: var(--ws-ink-3); }
@@ -110,7 +106,7 @@
 .ws2 .ws2-think-key:disabled { opacity: .5; cursor: default; }
 .ws2[data-wl='beta'] .ws2-think-key[data-top] { text-shadow: 0 0 6px rgba(255, 186, 112, .6); }
 
-/* Its slip: the slider alone, laid above the word and held to its right edge so it never leaves the console. */
+/* Anchored right so the slip never leaves the console. */
 .ws2 .ws2-think-pop {
   position: absolute; right: -6px; bottom: calc(100% + 12px); z-index: 30; width: 232px; padding: 10px 12px 12px; outline: none;
   border: 1px solid var(--slip-edge); background: var(--slip-bg); backdrop-filter: blur(8px); box-shadow: var(--slip-shadow);

@@ -4,9 +4,7 @@
  * The console starts on the log's ledger rule (--log-names), so the double rule her lines hang from runs on into its
  * left edge; its text still starts where her text does. SG: a hairline drafting frame on the slate, one corner cut,
  * registration ticks at the others; focus sweeps a cold white line under the text. β: an amber double-ruled box on dark
- * metal with four short circuit feet; focus warms it. One 32px bar along the foot: ＋ at the left; the model's name,
- * its thinking level and the voice key at the right; the send / stop key closes it, inside the box. Spacing runs on
- * a 4px step: keys of one group sit 2px apart and read as a phrase, groups are parted by 8px.
+ * metal with four short circuit feet; focus warms it.
  */
 
 .ws2 .ws2-composer.ws2-c2 {
@@ -116,8 +114,7 @@
 .ws2 .ws2-ability.is-on { stroke: var(--ws-ink-2); opacity: 1; }
 .ws2[data-wl='beta'] .ws2-ability.is-on { stroke: var(--ws-accent); }
 
-/* The model's name and its level, right-anchored, read as one phrase ("Mock Chat high"): the name takes the room it
- * needs and gives it up only when the bar is full, the leader taking the slack first. */
+/* + the bar's 2px gap parts groups by 8px. */
 .ws2 .ws2-c2 .ws2-bar-model { flex: 0 1 auto; min-width: 0; display: flex; margin-right: 6px; }
 .ws2 .ws2-c2 .ws2-bar-model > .ws2-model { min-width: 0; }
 .ws2 .ws2-c2 .ws2-model .provider-controls { display: flex; align-items: center; gap: 2px; min-width: 0; }

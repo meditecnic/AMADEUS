@@ -28,9 +28,7 @@
     rgb(0 0 0 / .051) calc(100% - var(--ws-fade-bottom) * .15), transparent 100%);
   transition: --ws-fade-top var(--dur-base) var(--ease-sg), --ws-fade-bottom var(--dur-base) var(--ease-sg);
 }
-/* Lines dissolve under the header once there is history above. Over the composer the fade deepens with what is left
- * below (U 12-21): a hair when the last line is just out of view, up to about four lines when the reader is far up,
- * so the edge itself says how much is still to come. */
+/* Lines dissolve under the header once there is history above; the bottom fade grows with --ws-below (useScrollPinning.ts). */
 .ws2-transcript[data-scroll-overflow='true']:not([data-scroll-start='true']) { --ws-fade-top: 34px; }
 .ws2-transcript[data-scroll-overflow='true']:not([data-scroll-end='true']) { --ws-fade-bottom: clamp(16px, calc(var(--ws-below, 0px) * .5), 104px); }
 
@@ -79,7 +77,6 @@
 
 
 .ws2 .ws2-model { min-width: 0; margin: 0; padding: 0; border: 0; background: none; }
-/* The model head, right-anchored after the leader: the model, then its thinking level (only when it has one). */
 .ws2 .ws2-model .provider-controls { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; flex-wrap: nowrap; background: none; border: 0; padding: 0; }
 .ws2 .ws2-model .salieri-select-trigger {
   height: 28px; width: auto; max-width: none; padding: 0 8px; border-radius: 0; border: 0 !important; background: none !important; box-shadow: none !important;
@@ -88,10 +85,6 @@
 .ws2 .ws2-model .salieri-select-trigger:hover:not(:disabled) { color: var(--ws-ink); background: rgba(255, 255, 255, .05) !important; }
 .ws2 .ws2-model .salieri-select-value { white-space: nowrap; }
 .ws2 .ws2-model .salieri-select-caret { flex: none; }
-/* The model slot holds one width for the column whatever the model, the connection or the exception in it, so
- * nothing else on the row moves when one of them changes ([418]: no gap opens between the name and ▾, no hole is
- * kept for a thinking level the model does not have). Its content hugs its right end; the sheet's dotted leader
- * runs on up to the mark, so a short name leaves no gap either. */
 .ws2 .ws2-model-slot {
   --model-slot: clamp(156px, 36cqi, 224px);
   flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 4px; width: var(--model-slot); min-width: 0;

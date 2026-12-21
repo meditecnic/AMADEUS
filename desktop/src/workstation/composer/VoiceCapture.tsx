@@ -228,9 +228,8 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
 
 export type VoiceCaptureState = ReturnType<typeof useVoiceCapture>;
 
-/** The field opens to make room for the mound and closes back round the line, instead of jumping; a line handed over
- *  is in view at the field's end, where typing it would have left it. */
-export function useStageGrowth(form: RefObject<HTMLElement | null>, phase: Phase, handed: boolean) {
+/** The field opens to make room for the mound and closes back round the line, instead of jumping. */
+export function useStageGrowth(form: RefObject<HTMLElement | null>, phase: Phase) {
   const reduced = useReducedMotion();
   const was = useRef(phase);
   useLayoutEffect(() => {
@@ -248,6 +247,9 @@ export function useStageGrowth(form: RefObject<HTMLElement | null>, phase: Phase
       { duration: opening ? 260 : 340, easing: 'cubic-bezier(.2, .7, .2, 1)' },
     );
   }, [phase, reduced, form]);
+}
+
+export function useHandedLineInView(form: RefObject<HTMLElement | null>, handed: boolean) {
   useLayoutEffect(() => {
     const field = handed ? form.current?.querySelector('textarea') : null;
     if (field) field.scrollTop = field.scrollHeight;
@@ -348,8 +350,7 @@ function StageBody({ voice }: { voice: VoiceCaptureState }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /** The field grows with the words as far as it would grow with typing, then keeps the newest line in view. */
-  const fit = () => {
+  const growUpToFieldMaxAndShowNewest = () => {
     const box = stage.current?.parentElement;
     const words = line.current;
     const field = box?.querySelector('textarea');
@@ -361,8 +362,8 @@ function StageBody({ voice }: { voice: VoiceCaptureState }) {
     words.scrollTop = words.scrollHeight - words.clientHeight;
     words.classList.toggle('is-over', words.scrollTop > 0);
   };
-  useLayoutEffect(fit, [before]);
-  const place = (el: HTMLElement) => { fit(); voice.land(el); };
+  useLayoutEffect(growUpToFieldMaxAndShowNewest, [before]);
+  const place = (el: HTMLElement) => { growUpToFieldMaxAndShowNewest(); voice.land(el); };
 
   const listening = voice.phase === 'listening';
   const clock = `${Math.floor(voice.seconds / 60)}:${String(voice.seconds % 60).padStart(2, '0')}`;

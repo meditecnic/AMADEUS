@@ -265,19 +265,18 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     scrollToLatest({ smooth: true });
   }, [scrollToLatest]);
 
-  // Something new below while the reader is up in the history: the way down lights until they are back at the end.
   const tailMessage = visibleMessages[visibleMessages.length - 1];
-  const tail = tailMessage ? `${visibleMessages.length}:${tailMessage.id}:${tailMessage.content.length}` : '';
+  const tailSignature = tailMessage ? `${visibleMessages.length}:${tailMessage.id}:${tailMessage.content.length}` : '';
   const [freshBelow, setFreshBelow] = useState(false);
-  const seenTail = useRef({ scope: presentationScope, tail });
+  const seenTail = useRef({ scope: presentationScope, tail: tailSignature });
   useEffect(() => {
     if (!showJumpToLatest || seenTail.current.scope !== presentationScope) {
-      seenTail.current = { scope: presentationScope, tail };
+      seenTail.current = { scope: presentationScope, tail: tailSignature };
       setFreshBelow(false);
-    } else if (tail !== seenTail.current.tail) {
+    } else if (tailSignature !== seenTail.current.tail) {
       setFreshBelow(true);
     }
-  }, [showJumpToLatest, presentationScope, tail]);
+  }, [showJumpToLatest, presentationScope, tailSignature]);
 
   const handleCopyMessage = useCallback((text: string, label: string) => {
     void copyText(text).then((ok) => {

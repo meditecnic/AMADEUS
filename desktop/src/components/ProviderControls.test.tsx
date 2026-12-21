@@ -126,7 +126,6 @@ describe('ProviderControls', () => {
     expect(screen.queryByRole('option', { name: 'off' })).toBeNull();
 
     fireEvent.keyDown(screen.getByRole('listbox', { name: '思考' }), { key: 'Escape' });
-    // Switched off, the slip holds the slider alone: no 「恢复上次档位」 (U 12-21), the levels are right there.
     rerender(<ProviderControls {...props} models={[flashModel]} activeModelId={flashModel.id} thinkingValue="disabled" />);
     expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：off');
     fireEvent.click(screen.getByRole('button', { name: '思考' }));
@@ -329,7 +328,6 @@ describe('ProviderControls', () => {
       />
     );
 
-    // The levels are said in words: 思考：medium, not 推理强度 · MEDIUM.
     expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：medium');
     fireEvent.click(screen.getByRole('button', { name: '思考' }));
     expect(screen.getByRole('listbox', { name: '思考' })).toBeInTheDocument();
@@ -640,7 +638,6 @@ describe('ProviderControls', () => {
     // A healthy refresh says nothing.
     expect(screen.queryByText('已刷新')).toBeNull();
     const trigger = screen.getByRole('button', { name: '模型' });
-    // The provider's mark and the name, and nothing else.
     expect(trigger.querySelector('.ws2-pmark')).toHaveAttribute('aria-hidden', 'true');
     expect(trigger.querySelector('.name')).toHaveTextContent(/^DeepSeek-V4\.1-Flash$/);
     expect(trigger.querySelector('.name')?.nextElementSibling).toBeNull();

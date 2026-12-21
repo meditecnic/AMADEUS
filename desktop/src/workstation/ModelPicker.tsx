@@ -49,13 +49,10 @@ const TILE = 44;
  * - the search and one-line rows on the right, for the browsed connection, or for every connection while you type —
  *   a model of another connection is chosen in one step (connection and model together).
  *
- * The thinking level is not here (U 12-21): it has its own key beside the model's name on the bar.
- *
  * It says as little as it can (U 12-09: "ui要做到不言自明，小字有些太多了"): no key legend, no spec line; the request
  * ID and what a model can do are read out with its row and drawn as marks. Keys: type to search; ↑ ↓ move; ↵ choose;
- * ← → change the browsed connection while the search is empty; hold Ctrl to see 1–9 and press one. A second click on
- * the name, Esc, a click outside or focus leaving the deck close it. The accessible contract of the old select stays:
- * button「模型」→ listbox「模型」→ options named by label.
+ * ← → change the browsed connection while the search is empty; hold Ctrl to see 1–9 and press one. The accessible
+ * contract stays: button「模型」→ listbox「模型」→ options named by label.
  */
 export function ModelPicker({
   value, options, onChange, disabled = false, sourceId, sourceName, sourceMark, otherSources = [], onSource, onNeedsKey,
