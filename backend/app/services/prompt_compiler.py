@@ -9,6 +9,8 @@ import logging
 import math
 import re
 import unicodedata
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -1196,6 +1198,25 @@ async def _self_familiarity(
     return "familiar" if (db_users + unsaved + extra) >= 6 else "initial"
 
 
+_turn_prep_dbs: ContextVar[tuple[str, Any | None, Any | None] | None] = ContextVar(
+    "_turn_prep_dbs", default=None
+)
+
+
+@contextmanager
+def bind_turn_prep_dbs(
+    worldline: str,
+    *,
+    memory_db: Any | None = None,
+    history_db: Any | None = None,
+):
+    token = _turn_prep_dbs.set((normalize_worldline(worldline), memory_db, history_db))
+    try:
+        yield
+    finally:
+        _turn_prep_dbs.reset(token)
+
+
 async def compile_for_session(
     session,
     user_message: str,
@@ -1212,6 +1233,8 @@ async def compile_for_session(
     table as plan_first_round_tools). The fact_ids injected into the final
     prompt are stored on the session for this turn's recall exclusion.
     """
+    import app.db as app_db
+    import app.services.memory_v11.recall as recall_module
     from app.db import get_db, normalize_worldline
     from app.security.prompt import resolve_system_prompt_base
     from app.services.memory_v11.diaries import list_diaries
@@ -1225,6 +1248,12 @@ async def compile_for_session(
     session.turn_compiled_prompt = None
     mode = _session_identity_mode(session)
     wl = normalize_worldline(session.worldline)
+    bound_dbs = _turn_prep_dbs.get()
+    if bound_dbs is not None and bound_dbs[0] == wl:
+        if memory_db is None:
+            memory_db = bound_dbs[1]
+        if history_db is None:
+            history_db = bound_dbs[2]
     # Re-resolve product default base by mode so auth-frozen okabe base cannot
     # stick on a self conversation (custom client bases stay untouched).
     raw_base = getattr(session, "base_system_prompt", None)
@@ -1243,6 +1272,7 @@ async def compile_for_session(
     effective_sent_ids = _with_replaced_reply(session, sent_ids)
     clean_sent_ids = sorted({int(mid) for mid in effective_sent_ids if _is_pos_int(mid)})
     needs_history = bool(clean_sent_ids) or mode == "self"
+    use_shared_recall_db = recall_module.get_db is app_db.get_db
 
     owns_memory = memory_db is None
     owns_history = history_db is None and needs_history
@@ -1290,9 +1320,10 @@ async def compile_for_session(
                 user_message=user_message,
                 db=mdb,
             )
+            recall_db = mdb if use_shared_recall_db else None
             fact_snapshot: list[dict[str, Any]] | None = None
             try:
-                fact_snapshot = await load_resident_fact_candidates(scope, db=mdb)
+                fact_snapshot = await load_resident_fact_candidates(scope, db=recall_db)
             except Exception as exc:
                 logger.warning(
                     "v11 prompt: resident profile load failed (%s); omitting CORE FACTS",
@@ -1301,7 +1332,7 @@ async def compile_for_session(
             res_profile = await _select_v11_resident_profile(
                 scope=scope,
                 tool_capable=tool_capable,
-                db=mdb,
+                db=recall_db,
                 candidates=fact_snapshot if fact_snapshot is not None else [],
             )
             supp: MemorySupplement | None = None
@@ -1310,8 +1341,8 @@ async def compile_for_session(
                     scope=scope,
                     user_message=user_message,
                     exclude_fact_ids=[str(row["fact_id"]) for row in res_profile.facts],
-                    db=mdb,
-                    preloaded_facts=fact_snapshot,
+                    db=recall_db,
+                    preloaded_facts=fact_snapshot if use_shared_recall_db else None,
                 )
             d_rows: list[dict[str, Any]] | None = None
             try:
@@ -1397,10 +1428,12 @@ async def compile_for_session(
             else "initial"
         )
     finally:
-        if owns_memory and mdb is not None:
-            await mdb.close()
-        if owns_history and hdb is not None:
-            await hdb.close()
+        try:
+            if owns_memory and mdb is not None:
+                await mdb.close()
+        finally:
+            if owns_history and hdb is not None:
+                await hdb.close()
 
     compiled = prompt_compiler.compile_with_report(PromptInputs(
         worldline=session.worldline,

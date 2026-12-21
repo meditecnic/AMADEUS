@@ -23,7 +23,7 @@ from app.services.conversation_admission import conversation_admission
 from app.services.conversation_erasure import history_erasure_cursor
 from app.services.diagnostics import diagnostic_runtime
 from app.services.model_catalog import ModelUnavailableError, model_catalog
-from app.services.prompt_compiler import compile_for_session
+from app.services.prompt_compiler import bind_turn_prep_dbs, compile_for_session
 from app.services.provider_registry import ProviderSnapshot, ProviderTask
 from app.services.provider_runtime import deepseek_service, provider_registry
 from app.services.search import search_service
@@ -449,10 +449,12 @@ class TurnState:
         hdb, mdb = self._prep_history_db, self._prep_memory_db
         self._prep_history_db = None
         self._prep_memory_db = None
-        if hdb is not None:
-            await hdb.close()
-        if mdb is not None:
-            await mdb.close()
+        try:
+            if hdb is not None:
+                await hdb.close()
+        finally:
+            if mdb is not None:
+                await mdb.close()
 
     async def receive(self, start_turn_deadline) -> bool:
         session, send_queue, epoch = self.session, self.send_queue, self.epoch
@@ -563,13 +565,16 @@ class TurnState:
                 db=history_db,
             )
             session.turn_compiled_prompt = None
-            session.system_prompt = await compile_for_session(
-                session,
-                user_msg,
-                provider=self.turn_provider,
+            with bind_turn_prep_dbs(
+                self.turn_worldline,
                 memory_db=memory_db,
                 history_db=history_db,
-            )
+            ):
+                session.system_prompt = await compile_for_session(
+                    session,
+                    user_msg,
+                    provider=self.turn_provider,
+                )
             self.compiled_prompt = session.turn_compiled_prompt
         finally:
             await self.close_prep_dbs()
