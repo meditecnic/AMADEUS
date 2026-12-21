@@ -648,28 +648,46 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
         giveBack();
         return;
       }
+      const sendScope = targetScope();
+      const sentIds = new Set(attached.map((item) => item.id));
+      const itemsToRestore = tray.itemsIn(sendScope).filter((item) => sentIds.has(item.id));
+      let restored = false;
+      const restoreRejectedSend = () => {
+        if (restored || !mountedRef.current || deletedScopesRef.current.has(sendScope)) return;
+        restored = true;
+        onSentNow(null);
+        if (voicePreviewId && !draft.voicePreviewsRef.current.has(sendScope)) {
+          draft.voicePreviewsRef.current.set(sendScope, voicePreviewId);
+        }
+        if (typed.trim()) {
+          draft.stashUnsent(sendScope, typed);
+        }
+        if (itemsToRestore.length) {
+          tray.restoreScope(sendScope, itemsToRestore);
+        }
+      };
       const sendOptions = {
         ...(attachmentIds.length ? { attachmentIds, attachments: going } : {}),
         ...(voicePreviewId ? { voicePreviewId } : {}),
       };
       const sent = Object.keys(sendOptions).length
-        ? sendChat(textToSend, undefined, undefined, sendOptions)
-        : sendChat(textToSend);
+        ? sendChat(textToSend, undefined, restoreRejectedSend, sendOptions)
+        : sendChat(textToSend, undefined, restoreRejectedSend);
       if (!sent) {
         giveBack(conversationBusyRef.current ? 'scope' : undefined);
         return;
       }
+      if (restored) return;
       deleteMatchingPreview(pressedScope);
-      deleteMatchingPreview(targetScope());
-      const sentIds = new Set(attached.map((item) => item.id));
+      deleteMatchingPreview(sendScope);
       if (going.length) {
         onSentNow({ content: textToSend, extras: { attachments: going, web: false, sheets: [] } });
-        keepPreviews(tray.releaseScope(targetScope(), sentIds));
+        keepPreviews(tray.releaseScope(sendScope, sentIds));
       } else if (stage2.enabled) {
         onSentNow(null);
-        keepPreviews(tray.releaseScope(targetScope(), sentIds));
+        keepPreviews(tray.releaseScope(sendScope, sentIds));
       }
-      draft.clearScope(targetScope());
+      draft.clearScope(sendScope);
       onScrollToLatest();
       draft.setInputText((current) => {
         if (current === typed) return '';

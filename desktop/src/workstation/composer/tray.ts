@@ -76,6 +76,7 @@ export interface ScopedTray extends Tray {
   setError: (scope: string, message: string) => void;
   failItem: (scope: string, itemId: string, message: string) => void;
   releaseScope: (scope: string, itemIds?: ReadonlySet<string>) => Array<{ name: string; size: number; preview: string }>;
+  restoreScope: (scope: string, items: readonly TrayItem[]) => void;
   deleteScope: (scope: string) => void;
 }
 
@@ -439,6 +440,20 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
 
   const release = useCallback(() => releaseScope(activeScopeRef.current), [releaseScope]);
 
+  const restoreScope = useCallback((targetScope: string, items: readonly TrayItem[]) => {
+    if (!items.length || deletedScopesRef.current.has(targetScope)) return;
+    updateScope(targetScope, (current) => {
+      const seenIds = new Set(current.items.map((item) => item.id));
+      const seenKeys = new Set(current.items.filter((item) => item.key).map((item) => item.key!));
+      const restored = items.filter((item) => !seenIds.has(item.id) && (!item.key || !seenKeys.has(item.key)));
+      if (!restored.length) return current;
+      return {
+        ...current,
+        items: [...restored, ...current.items],
+      };
+    });
+  }, [updateScope]);
+
   const deleteScope = useCallback((targetScope: string) => {
     deletedScopesRef.current.add(targetScope);
     const current = traysRef.current.get(targetScope);
@@ -491,6 +506,7 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
     setError,
     failItem,
     releaseScope,
+    restoreScope,
     deleteScope,
   };
 }

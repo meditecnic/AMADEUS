@@ -695,7 +695,7 @@ describe('Workstation provider runtime changes', () => {
       expect(input).toHaveValue('中文草稿');
     }
     fireEvent.keyDown(input, { key: 'Enter' });
-    expect(sendChat).toHaveBeenCalledExactlyOnceWith('中文草稿');
+    expect(sendChat).toHaveBeenCalledExactlyOnceWith('中文草稿', undefined, expect.any(Function));
     expect(input).toHaveValue('');
   });
 
@@ -1003,7 +1003,7 @@ describe('Workstation provider runtime changes', () => {
     expect(form).not.toBeNull();
     fireEvent.submit(form as HTMLFormElement);
 
-    expect(sendChat).toHaveBeenCalledWith('新消息');
+    expect(sendChat).toHaveBeenCalledWith('新消息', undefined, expect.any(Function));
     expect(viewport.scrollTop).toBe(900);
   });
 });
@@ -1284,7 +1284,7 @@ describe('Workstation UX-PLAYBACK-SEND-01 send while voice plays', () => {
     // The warning leaves the slot at once for assistive tech; its short fade may still be on screen.
     expect(screen.queryByRole('alert')).toBeNull();
     fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
-    expect(sendChat).toHaveBeenCalledExactlyOnceWith(text);
+    expect(sendChat).toHaveBeenCalledExactlyOnceWith(text, undefined, expect.any(Function));
     expect(input).toHaveValue('');
   });
 
@@ -1326,7 +1326,7 @@ describe('Workstation UX-PLAYBACK-SEND-01 send while voice plays', () => {
     fireEvent.submit(input.closest('form') as HTMLFormElement);
 
     expect(order).toEqual(['stopAll', 'stopVoice', 'sendChat']);
-    expect(sendChat).toHaveBeenCalledWith('新回合');
+    expect(sendChat).toHaveBeenCalledWith('新回合', undefined, expect.any(Function));
   });
 
   it('does not stop voice or send on blank submit while playing', async () => {
@@ -1400,7 +1400,7 @@ describe('Workstation UX-PLAYBACK-SEND-01 send while voice plays', () => {
 
     expect(audioSpies.stopAll).not.toHaveBeenCalled();
     expect(stopVoice).not.toHaveBeenCalled();
-    expect(sendChat).toHaveBeenCalledWith('普通发送');
+    expect(sendChat).toHaveBeenCalledWith('普通发送', undefined, expect.any(Function));
   });
 });
 
@@ -2115,7 +2115,7 @@ describe('Workstation UX-TRANSCRIPT-FOLLOW-01 conditional stick + jump', () => {
     fireEvent.change(input as HTMLInputElement, { target: { value: '新消息' } });
     fireEvent.submit((input as HTMLInputElement).closest('form') as HTMLFormElement);
 
-    expect(sendChat).toHaveBeenCalledWith('新消息');
+    expect(sendChat).toHaveBeenCalledWith('新消息', undefined, expect.any(Function));
     expect(metrics.scrollTop).toBe(900);
   });
 });
