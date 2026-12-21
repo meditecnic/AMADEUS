@@ -47,17 +47,19 @@ const TILE = 44;
  * - a rail down the left with every connection: the one in use is dotted, a browsed one is marked by a sliding tab,
  *   one without its key keeps a quiet key on its tile and says so only when you look at it;
  * - the search and one-line rows on the right, for the browsed connection, or for every connection while you type —
- *   a model of another connection is chosen in one step (connection and model together);
- * - along the foot, the thinking slider for the model in use, shown only while that connection is the one looked at.
+ *   a model of another connection is chosen in one step (connection and model together).
+ *
+ * The thinking level is not here (U 12-21): it has its own key beside the model's name on the bar.
  *
  * It says as little as it can (U 12-09: "ui要做到不言自明，小字有些太多了"): no key legend, no spec line; the request
  * ID and what a model can do are read out with its row and drawn as marks. Keys: type to search; ↑ ↓ move; ↵ choose;
- * ← → change the browsed connection while the search is empty; hold Ctrl to see 1–9 and press one; Esc closes. The accessible contract of the old select stays: button
- * 「模型」→ listbox「模型」→ options named by label.
+ * ← → change the browsed connection while the search is empty; hold Ctrl to see 1–9 and press one. A second click on
+ * the name, Esc, a click outside or focus leaving the deck close it. The accessible contract of the old select stays:
+ * button「模型」→ listbox「模型」→ options named by label.
  */
 export function ModelPicker({
   value, options, onChange, disabled = false, sourceId, sourceName, sourceMark, otherSources = [], onSource, onNeedsKey,
-  onManage, title, refresh, head, foot,
+  onManage, title, refresh, head,
 }: {
   value: string;
   options: PickerOption[];
@@ -75,10 +77,9 @@ export function ModelPicker({
   refresh?: PickerRefresh;
   /** Laid into the panel's top. */
   head?: ReactNode;
-  /** Laid along the panel's foot, above the keys (the thinking slider). */
-  foot?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const [hushed, setHushed] = useState(false);
   const [query, setQuery] = useState('');
   // Typing filters in place; only the opening plays the cascade.
   const [typed, setTyped] = useState(false);
@@ -219,8 +220,12 @@ export function ModelPicker({
   let lastConn: string | null = null;
 
   return (
-    <div className={`ws2-picker${open ? ' open' : ''}`} ref={rootRef}>
-      <Tip label={open ? undefined : title} side="top" align="end">
+    <div
+      className={`ws2-picker${open ? ' open' : ''}`}
+      ref={rootRef}
+      onBlur={(event) => { if (open && !rootRef.current?.contains(event.relatedTarget as Node | null)) close(false); }}
+    >
+      <Tip label={open || hushed ? undefined : title} side="top" align="end">
       <button
         type="button"
         ref={triggerRef}
@@ -231,15 +236,16 @@ export function ModelPicker({
         aria-controls={open ? listId : undefined}
         aria-description={title}
         disabled={disabled}
-        onClick={() => (open ? close() : openPicker())}
+        onPointerLeave={() => setHushed(false)}
+        onClick={() => { setHushed(true); if (open) close(); else openPicker(); }}
       >
         {sourceMark}
         <span className="name">{current?.triggerLabel ?? current?.label ?? (value || '选择模型')}</span>
-        <span className="caret" aria-hidden="true">▾</span>
       </button>
       </Tip>
       {presence.shown && (
         <div
+          tabIndex={-1}
           className={`ws2-picker-pop ws2-deck${presence.leaving ? ' leaving' : ''}${typed ? '' : ' cascade'}${held ? ' is-held' : ''}${conns.length > 1 ? ' has-rail' : ''}`}
           onKeyDown={onKeyDown}
           onKeyUp={(event) => { if (event.key === 'Control' || event.key === 'Meta') setHeld(false); }}
@@ -373,8 +379,6 @@ export function ModelPicker({
               )}
             </div>
           </div>
-          {/* The slider is the model in use's: only under the connection in use, not while looking at another one. */}
-          {browsed.current && foot}
         </div>
       )}
     </div>

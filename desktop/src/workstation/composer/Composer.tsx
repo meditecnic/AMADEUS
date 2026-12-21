@@ -12,10 +12,11 @@ import './composer.css';
 
 /*
  * The composer as one instrument (v0.2 direction C2, amadeus-ops design/v02-drafting-sheet-composer-directions.md;
- * reworked in the design session of 12-09): a low console under the log, its text in the middle, a tray over it for
- * what goes with the line, and one bar along its foot: ＋ at the left; at the right the capsule of thinking level and
- * model (ThinkingSlider.tsx, ModelPicker.tsx), the voice slot, and the send key, which stays the sheet's own. There is
- * no web switch (U 12-09): with a search service set up she decides for herself, and her reply footnotes what she read.
+ * reworked in the design sessions of 12-09 and 12-21): a low console under the log, its text in the middle, a tray over
+ * it for what goes with the line, and one bar along its foot: ＋ at the left; at the right the model's name with its
+ * thinking level beside it (ModelPicker.tsx, ThinkingSlider.tsx), the voice key, and the send key, which stays the
+ * sheet's own. What a model can do is not on the bar (U 12-21); it is marked on the model's row in the deck and laid
+ * out in「02 连接」. There is no web switch (U 12-09): with a search service set up she decides for herself.
  *
  * DOM order is field → send key → bar, so Tab goes from writing to sending in one step; the bar is a single tab stop
  * and its controls are walked with ← →. SG draws it as a cut-corner drafting frame on the slate; β as an amber
@@ -51,15 +52,10 @@ export interface ComposerPreview {
   dropOff?: boolean;
 }
 
-/*
- * The bar folds once as it narrows, measured on the bar itself: the thinking key moves into the model's panel, whose
- * foot carries the same slider.
- */
-const FOLD_THINKING_PX = 330;
-/** Today's bar (no ＋) holds the model capsule and the voice slot: it folds only when really narrow. */
-const FOLD_THINKING_PLAIN_PX = 300;
+/** The bar is measured on itself: when narrow, the provider's mark steps aside and the model's name keeps the room. */
+const COMPACT_PX = 300;
 
-export function Composer({ worldline, onSubmit, field, sendKey, model, preview, voiceScope, abilities }: {
+export function Composer({ worldline, onSubmit, field, sendKey, model, preview, voiceScope }: {
   worldline: 'steins_gate' | 'beta';
   voiceScope?: VoiceScope | null;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
@@ -67,13 +63,10 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
   sendKey: ReactNode;
   model: (compact: boolean) => ReactNode;
   preview: ComposerPreview | null;
-  /** What the model in use can do (CapabilityHints.tsx), just left of the model. */
-  abilities?: ReactNode;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false);
-  const plain = !preview;
   const dropping = useFileDrop(Boolean(preview && !preview.dropOff), preview?.tray.addFiles);
   const transcriber = useTranscriber();
   const voice = useVoiceCapture(transcriber, voiceScope ?? null);
@@ -82,12 +75,10 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
   useEffect(() => {
     const bar = barRef.current;
     if (!bar || typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(([entry]) => {
-      setCompact(entry.contentRect.width < (plain ? FOLD_THINKING_PLAIN_PX : FOLD_THINKING_PX));
-    });
+    const observer = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width < COMPACT_PX));
     observer.observe(bar);
     return () => observer.disconnect();
-  }, [plain]);
+  }, []);
 
   useRovingBar(barRef);
 
@@ -196,7 +187,6 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
       <div ref={barRef} className="ws2-bar" role="toolbar" aria-label="输入工具" aria-orientation="horizontal">
         {preview && <AttachMenu preview={preview} />}
         <span className="ws2-bar-leader" aria-hidden="true" />
-        {abilities}
         <div className="ws2-bar-model">{model(compact)}</div>
         <VoiceKey voice={voice} />
       </div>

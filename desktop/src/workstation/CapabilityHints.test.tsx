@@ -2,10 +2,10 @@ import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderMetadata } from '../components/ProviderControls';
-import { CapabilityGroup, CapabilityMarks } from './CapabilityHints';
+import { CapabilityGroup } from './CapabilityHints';
 import { ConnectionsPanel, type ConnectionsPanelProps } from './ConnectionsPanel';
 import { SystemMenu } from './SystemMenu';
-import { refreshCapabilities, resetCapabilities, useCapabilities, type CapabilityEntry, type CapabilityName } from './capabilities';
+import { CAPABILITY_NAMES, refreshCapabilities, resetCapabilities, useCapabilities, type Capabilities, type CapabilityEntry, type CapabilityName } from './capabilities';
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const entry = (state: CapabilityEntry['state'], reason: string | null = null, gate: CapabilityEntry['gate'] = 'not_applicable',
@@ -72,6 +72,14 @@ afterEach(() => {
 });
 
 const rows = () => within(screen.getByRole('list', { name: '能力' })).getAllByRole('listitem');
+
+/** Another reader of the same capabilities beside the settings (the composer's attach menu and voice key read them so):
+ *  it reads every ability out, and asks for the settings when pressed. */
+function CapabilityMarks({ capabilities, onOpen }: { capabilities: Capabilities; onOpen: () => void }) {
+  if (!capabilities.manifest) return null;
+  const said = CAPABILITY_NAMES.map(capabilities.hint).map((hint) => `${hint.label}：${hint.text}`).join('；');
+  return <button type="button" aria-label="能力" aria-description={said} onClick={onOpen} />;
+}
 const row = (label: string) => rows().find((item) => item.textContent?.startsWith(label))!;
 
 describe('CapabilityGroup', () => {
@@ -84,7 +92,10 @@ describe('CapabilityGroup', () => {
     expect(row('联网搜索')).toHaveTextContent('联网搜索能用 · 发往 Tavily、Firecrawl');
     expect(row('读网页')).toHaveTextContent('读网页还没开放');
     expect(screen.queryByRole('button', { name: /^自行打开/ })).toBeNull();
-    expect(screen.getByText('灰着的能力还没验证过，验证通过后才会点亮。')).toBeInTheDocument();
+    // Under each name only where the content goes; with nothing to switch on, no note under the row.
+    expect(within(row('联网搜索')).getByText('Tavily +1')).toBeVisible();
+    expect(within(row('读文件')).getByText('DeepSeek')).toBeVisible();
+    expect(screen.queryByText(/灰着的能力还没验证过/)).toBeNull();
   });
 
   it('on a compatible endpoint offers to turn an unverified ability on, says the risk first, and keeps the choice', async () => {
@@ -133,21 +144,6 @@ describe('useCapabilities', () => {
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '仍然打开' }));
     await waitFor(() => expect(screen.getByTestId('probe')).toHaveTextContent('true 未验证 · 已自行打开'));
     expect(calls.filter((call) => call.method === 'GET')).toHaveLength(1);
-  });
-});
-
-describe('CapabilityMarks', () => {
-  it('reads every ability out on the composer bar and opens the settings', async () => {
-    const onOpen = vi.fn();
-    function Bar() {
-      return <CapabilityMarks capabilities={useCapabilities('deepseek', 'deepseek-chat')} onOpen={onOpen} />;
-    }
-    render(<Bar />);
-    const marks = await screen.findByRole('button', { name: '能力' });
-    expect(marks).toHaveAttribute('aria-description', expect.stringContaining('看图：未验证'));
-    expect(marks.getAttribute('aria-description')).toContain('联网搜索：能用 · 发往 Tavily、Firecrawl');
-    await act(async () => { fireEvent.click(marks); });
-    expect(onOpen).toHaveBeenCalledTimes(1);
   });
 });
 

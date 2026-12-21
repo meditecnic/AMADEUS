@@ -1256,7 +1256,7 @@ it('dispatch337 rework 1: sends saved Flash low tier on auth even when model man
   await act(async () => { releaseProviders(); });
   await flush();
 
-  expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
+  expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：low');
   const effortFrames = FakeWebSocket.instances
     .flatMap(socket => socket.sent)
     .filter(frame => frame.type === 'auth' || (frame.type === 'config_update' && 'reasoning_effort' in frame));
@@ -1280,7 +1280,7 @@ it('dispatch337 rework 1: leaves unsaved Flash auth tier null so backend uses hi
   await act(async () => { releaseProviders(); });
   await flush();
 
-  expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：高');
+  expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：high');
   const effortFrames = FakeWebSocket.instances
     .flatMap(socket => socket.sent)
     .filter(frame => frame.type === 'auth' || (frame.type === 'config_update' && 'reasoning_effort' in frame));

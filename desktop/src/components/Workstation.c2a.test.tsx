@@ -618,7 +618,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     // No duplicate provider select at 1920px wide screen.
     expect(screen.queryByRole('button', { name: '模型供应商' })).toBeNull();
     expect(view.container.querySelector('.provider-select-root')).toBeNull();
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：高');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：high');
 
     const socketBefore = latest();
     const socketCountBefore = FakeWebSocket.instances.length;
@@ -665,7 +665,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     expect(fetchLog.filter((f) => f.url === '/api/providers')).toHaveLength(0);
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('Local Default');
     // Thinking control appears synchronously for Local Default.
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：中');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：medium');
   });
 
   it('the last thinking level picked wins: 中 → 高 → 中 before the server answers ends on 中 (Sol on #178)', async () => {
@@ -674,7 +674,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     chooseConnection(/Local/, 'Local Default');
     await flush(50);
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：中');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：medium');
 
     // The server answers only when told to.
     const pending: Array<{ ws: FakeWebSocket; frame: Frame }> = [];
@@ -691,13 +691,13 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     const before = efforts().length;
 
     fireEvent.click(screen.getByRole('button', { name: '思考' }));
-    fireEvent.click(screen.getByRole('option', { name: '高' }));
+    fireEvent.click(screen.getByRole('option', { name: 'high' }));
     await flush(10);
     // The pick shows at once, while the server has yet to answer; then back to 中 before it does.
-    expect(screen.getByRole('option', { name: '高' })).toHaveAttribute('aria-selected', 'true');
-    fireEvent.click(screen.getByRole('option', { name: '中' }));
+    expect(screen.getByRole('option', { name: 'high' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('option', { name: 'medium' }));
     await flush(10);
-    expect(screen.getByRole('option', { name: '中' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('option', { name: 'medium' })).toHaveAttribute('aria-selected', 'true');
     expect(efforts().slice(before)).toEqual(['high']);
 
     // 高 is answered: 中, picked since, goes out next.
@@ -708,8 +708,8 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     await flush(20);
     expect(efforts().slice(before)).toEqual(['high', 'medium']);
     expect(socket.reasoningEffort).toBe('medium');
-    expect(screen.getByRole('option', { name: '中' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：中');
+    expect(screen.getByRole('option', { name: 'medium' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：medium');
   });
 
   it('picking a level and then another before the server answers sends only what is still wanted', async () => {
@@ -725,10 +725,10 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
 
     // 中 → 高 → 中 → 高 while 高 is out: nothing more needs sending once it is answered.
     fireEvent.click(screen.getByRole('button', { name: '思考' }));
-    fireEvent.click(screen.getByRole('option', { name: '高' }));
+    fireEvent.click(screen.getByRole('option', { name: 'high' }));
     await flush(10);
-    fireEvent.click(screen.getByRole('option', { name: '中' }));
-    fireEvent.click(screen.getByRole('option', { name: '高' }));
+    fireEvent.click(screen.getByRole('option', { name: 'medium' }));
+    fireEvent.click(screen.getByRole('option', { name: 'high' }));
     await flush(10);
     act(() => {
       const { ws, frame } = pending[0];
@@ -737,7 +737,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     });
     await flush(20);
     expect(efforts().slice(before)).toEqual(['high']);
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：高');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：high');
   });
 
   it('a thinking level still waiting to go out never takes the conversation back from a model chosen since (Sol on #178)', async () => {
@@ -745,7 +745,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     await openHistory('conv-a');
     const socket = latest();
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('DeepSeek Flash');
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：高');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：high');
 
     // The server answers only when told to, in the order it was asked.
     const pending: Array<{ ws: FakeWebSocket; frame: Frame }> = [];
@@ -767,9 +767,9 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
 
     // 高 → 低, then back to 高 before 低 is answered: 高 waits its turn.
     fireEvent.click(screen.getByRole('button', { name: '思考' }));
-    fireEvent.click(screen.getByRole('option', { name: '低' }));
+    fireEvent.click(screen.getByRole('option', { name: 'low' }));
     await flush(10);
-    fireEvent.click(screen.getByRole('option', { name: '高' }));
+    fireEvent.click(screen.getByRole('option', { name: 'high' }));
     await flush(10);
     expect(asked().slice(before)).toEqual(['deepseek-flash/low']);
 
@@ -836,7 +836,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     chooseConnection(/DeepSeek/, 'DeepSeek Pro');
     await flush(10);
-    pickThinking('低');
+    pickThinking('low');
     await flush(10);
     expect(asked().slice(before)).toHaveLength(1);
 
@@ -846,13 +846,13 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     expect(asked().slice(before).slice(1)).toEqual(['deepseek-flash/low']);
     confirm(1);
     await flush(20);
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：low');
 
     // Pro again; this time the switch lands, and 高, picked for Flash while it was out, is dropped.
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     chooseConnection(/DeepSeek/, 'DeepSeek Pro');
     await flush(10);
-    pickThinking('高');
+    pickThinking('high');
     await flush(10);
     confirm(2);
     await flush(20);
@@ -867,7 +867,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     chooseConnection(/Local/, 'Local Default');
     await flush(50);
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：中');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：medium');
 
     const pending: Array<{ ws: FakeWebSocket; frame: Frame }> = [];
     FakeWebSocket.runtimeHandler = (ws, frame) => { pending.push({ ws, frame }); };
@@ -890,44 +890,44 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
     let before = efforts().length;
 
     // 中 → 高, then 低 before 高 is answered. 高 fails on its own: 低 goes out next, and only its answer is told.
-    pickThinking('高');
+    pickThinking('high');
     await flush(10);
-    pickThinking('低');
+    pickThinking('low');
     await flush(10);
     expect(efforts().slice(before)).toEqual(['high']);
     refuse(0, 'runtime_update_failed');
     await flush(20);
     expect(efforts().slice(before)).toEqual(['high', 'low']);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.getByRole('option', { name: '低' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('option', { name: 'low' })).toHaveAttribute('aria-selected', 'true');
     confirm(1);
     await flush(20);
     expect(socket.reasoningEffort).toBe('low');
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：low');
 
     // 低 → 高 → 低 with 高 failing: 低 is already in effect, so nothing more is sent and nothing is wrong.
     before = efforts().length;
-    pickThinking('高');
+    pickThinking('high');
     await flush(10);
-    pickThinking('低');
+    pickThinking('low');
     await flush(10);
     refuse(2, 'invalid_request');
     await flush(20);
     expect(efforts().slice(before)).toEqual(['high']);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：low');
 
     // A failure about the model itself stops there: the newer pick is not sent, and the failure is said.
     before = efforts().length;
-    pickThinking('高');
+    pickThinking('high');
     await flush(10);
-    pickThinking('中');
+    pickThinking('medium');
     await flush(10);
     refuse(3, 'model_unavailable');
     await flush(20);
     expect(efforts().slice(before)).toEqual(['high']);
     expect(screen.getByRole('alert')).toHaveTextContent('没能切换思考档');
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：low');
   });
 
   it('another connection\'s non-default model goes out as that pair, and the next line is sent on it (Sol on #178)', async () => {
@@ -991,10 +991,10 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
 
     // Mid-reply thinking switch -> next_turn notice.
     fireEvent.click(screen.getByRole('button', { name: '思考' }));
-    fireEvent.click(screen.getByRole('option', { name: '低' }));
+    fireEvent.click(screen.getByRole('option', { name: 'low' }));
     await flush(50);
-    expect(screen.getByText(/下一轮生效：思考 低/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
+    expect(screen.getByText(/下一轮生效：思考 low/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：low');
 
     // Mid-reply double model switch Flash -> Pro -> Flash: notice never falsely claims "本轮仍用 DeepSeek Pro".
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
@@ -1100,7 +1100,7 @@ describe('[400] v0.1.1 C2a: zero-twitch runtime switch and C1 protocol', () => {
       reasoning_effort: 'low',
     });
     // UI aligns with ACK's normalized value ('max') immediately.
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：最高');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：max');
   });
 });
 
@@ -1485,7 +1485,7 @@ describe('[411] rework 1: runtime/connection alignment, worldline effort, pin se
     ]);
     expect(socket.reasoningEffort).toBe('low');
     expectModel('Local Default');
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：low');
     expect(fetchLog.filter(frame => frame.method === 'PATCH')).toHaveLength(0);
   });
 
@@ -1500,7 +1500,7 @@ describe('[411] rework 1: runtime/connection alignment, worldline effort, pin se
 
     const { view } = await mountReady('steins_gate');
     await openHistory('conv-a');
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：low');
     const socket = latest();
 
     // Trigger worldline switch to beta via prop change (or shift).
@@ -1523,7 +1523,7 @@ describe('[411] rework 1: runtime/connection alignment, worldline effort, pin se
     expect(socket.model).toBe('local-default');
     expect(socket.reasoningEffort).toBe('high');
     expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent('Local Default');
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：高');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：high');
   });
 
   it('C: outdated successful session.set_runtime in draft still updates UI when a subsequent switch fails', async () => {
@@ -1992,13 +1992,13 @@ describe('[420] rework 2: stop-key never submits draft; reconnect & offline PATC
     fireEvent.click(screen.getByRole('button', { name: '刷新模型列表' }));
     fireEvent.keyDown(screen.getByRole('listbox', { name: '模型' }), { key: 'Escape' });
     fireEvent.click(screen.getByRole('button', { name: '思考' }));
-    fireEvent.click(screen.getByRole('option', { name: '低' }));
+    fireEvent.click(screen.getByRole('option', { name: 'low' }));
     await flush(20);
     await act(async () => releaseModels(json({ catalog: [{
       ...FLASH_MODEL, thinking_control: { ...DEEPSEEK_THINKING, options: [{ value: 'high', label: 'HIGH' }] },
     }, PRO_MODEL] })));
     expect(socket.reasoningEffort).toBe('low');
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：低');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：low');
     expect(socket.sent.filter(frame => frame.type === 'session.set_runtime' && !frame.read_only)).toHaveLength(1);
   });
 
@@ -2017,7 +2017,7 @@ describe('[420] rework 2: stop-key never submits draft; reconnect & offline PATC
     expect(document.querySelector('[data-conversation-id="materialized"] .conversation-title')).toHaveTextContent('首轮');
     expect(socket.model).toBe('local-default');
     expectModel('Local Default');
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：中');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：medium');
   });
 
 });

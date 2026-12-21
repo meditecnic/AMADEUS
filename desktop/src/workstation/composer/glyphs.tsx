@@ -1,5 +1,5 @@
-/** Capability marks, drawn as the sheet draws: an eye for images, a meridian globe for look-ups, two meshed teeth for
- *  thinking. Engraved when the model has it, a ghost of the outline when it does not. Decorative: the controls they sit
+/** Capability marks, drawn as the sheet draws: an eye for images, a meridian globe for look-ups, three rising notches
+ *  for thinking levels (the slider's own notches). Engraved when the model has it, a ghost of the outline when it does not. Decorative: the controls they sit
  *  beside say the same in words. */
 export type AbilityGlyphKind = 'vision' | 'web' | 'thinking' | 'file' | 'link' | 'mic' | 'sheet';
 
@@ -23,13 +23,7 @@ export function AbilityGlyph({ kind, on, className }: { kind: AbilityGlyphKind; 
           <path d="M1.8 5.2h10.4M1.8 8.8h10.4" />
         </>
       )}
-      {kind === 'thinking' && (
-        <>
-          <circle cx="5" cy="7" r="3" />
-          <circle cx="10.2" cy="7" r="2" />
-          <path d="M5 4V3M5 11v-1M2 7H1M10.2 5V4.2M10.2 9.8V9" />
-        </>
-      )}
+      {kind === 'thinking' && <path d="M1.5 11.5h11M3.5 11.5v-2.5M7 11.5V6.5M10.5 11.5V3.5" />}
     </svg>
   );
 }

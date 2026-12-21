@@ -198,21 +198,26 @@ test.describe('drafting', () => {
     await expect(firecrawl).toHaveAttribute('aria-valuenow', String(left - 1));
   });
 
-  test('the composer says what the model in use can do, and the hints follow a model switch', async ({ page, app }) => {
+  test('02 连接 lays out what the model in use can do in one row, and follows a model switch; the composer carries no marks', async ({ page, app }) => {
     await app.enter('drafting');
-    const abilities = page.getByRole('region', { name: /^当前模型能做什么/ }).getByRole('list', { name: '能力' });
-    const ability = (name: string) => abilities.getByRole('listitem').filter({ hasText: new RegExp(`^${name}`) });
-    await page.getByRole('button', { name: '能力', exact: true }).click();
-    await expect(page.getByRole('region', { name: /^当前模型能做什么/ })).toContainText('Mock Chat');
+    await expect(page.getByRole('toolbar', { name: '输入工具' }).getByRole('button', { name: '能力' })).toHaveCount(0);
+    const region = page.getByRole('region', { name: /^当前模型能做什么/ });
+    const ability = (name: string) => region.getByRole('list', { name: '能力' }).getByRole('listitem').filter({ hasText: new RegExp(`^${name}`) });
+    await app.openSystemPage(/^连接/);
+    await expect(region).toHaveAccessibleName(/Mock Chat/);
     await expect(ability('看图')).toContainText('这个模型只读文字');
     await expect(ability('联网搜索')).toContainText('能用 · 发往 Tavily');
+    // Six cells side by side, all on one line.
+    const tops = await region.getByRole('listitem').evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().top)));
+    expect(tops).toHaveLength(6);
+    expect(new Set(tops).size).toBe(1);
     await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: /^返回对话/ }).click();
 
     await page.getByRole('button', { name: '模型', exact: true }).click();
     await page.getByRole('listbox', { name: '模型' }).getByRole('option', { name: 'Mock Vision' }).click();
     await expect(page.getByRole('button', { name: '模型', exact: true })).toContainText('Mock Vision');
-    await page.getByRole('button', { name: '能力', exact: true }).click();
-    await expect(page.getByRole('region', { name: /^当前模型能做什么/ })).toContainText('Mock Vision');
+    await app.openSystemPage(/^连接/);
+    await expect(region).toHaveAccessibleName(/Mock Vision/);
     await expect(ability('看图')).toContainText('未验证');
   });
 

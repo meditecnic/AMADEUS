@@ -2029,6 +2029,16 @@ describe('Workstation UX-TRANSCRIPT-FOLLOW-01 conditional stick + jump', () => {
     expect(short.queryByTestId('jump-to-latest')).toBeNull();
   });
 
+  it('lays the composer bar out as one phrase: the model, its level beside it, then the voice key; no ability marks', async () => {
+    const { getByRole, queryByRole } = mountFollowHarness([]);
+    const bar = await waitFor(() => getByRole('toolbar', { name: '输入工具' }));
+    await waitFor(() => expect(within(bar).getByRole('button', { name: '模型' })).toBeInTheDocument());
+    const names = within(bar).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
+    const model = names.indexOf('模型');
+    expect(names.slice(model)).toEqual(names.includes('思考') ? ['模型', '思考', '语音输入'] : ['模型', '语音输入']);
+    expect(queryByRole('button', { name: '能力' })).toBeNull();
+  });
+
   it('activates jump-to-latest with Enter and Space', async () => {
     const { getByTestId } = mountFollowHarness([
       { id: 'm1', role: 'assistant', content: '一段。', streaming: false, segments: [] },
