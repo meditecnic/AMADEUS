@@ -360,6 +360,26 @@ test.describe('look and motion in the real browser', () => {
     expect(await fixed()).toEqual(before);
   });
 
+  test('a search switch on 连接 saves without the abilities above it blanking or the page jumping (U 12-21)', async ({ page, app }) => {
+    await app.enter('workstation-long');
+    await app.openSystemPage(/^连接/);
+    const abilities = page.getByRole('list', { name: '能力' }).getByRole('listitem');
+    await expect(abilities).toHaveCount(6);
+    const keyless = page.getByRole('button', { name: '没有密钥时用 Tavily 免密钥搜索' });
+    await keyless.scrollIntoViewIfNeeded();
+    const was = await keyless.getAttribute('aria-pressed');
+    const at = await box(keyless);
+    let release = () => {};
+    const held = new Promise<void>((done) => { release = done; });
+    await page.route((url) => url.pathname === '/api/capabilities', async (route) => { await held; await route.fallback(); });
+
+    await keyless.click();
+    await expect(keyless).toHaveAttribute('aria-pressed', was === 'true' ? 'false' : 'true');
+    await expect(abilities).toHaveCount(6);
+    expect(await box(keyless)).toEqual(at);
+    release();
+  });
+
   test('in a narrow window a long model name is cut short before the voice and send keys', async ({ page, app }) => {
     await page.setViewportSize({ width: 860, height: 640 });
     await app.enter('workstation-long');

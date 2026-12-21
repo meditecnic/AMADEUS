@@ -6,7 +6,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { ApiError } from './dataApi';
 import { useSystemMenuRefreshKey } from './SystemMenu';
 import { Tip } from './Tip';
-import { CAPABILITY_NAMES, refreshCapabilities, useCapabilities, type CapabilityHint, type CapabilityName } from './capabilities';
+import { CAPABILITY_NAMES, revalidateCapabilities, useCapabilities, type CapabilityHint, type CapabilityName } from './capabilities';
 import './capabilities.css';
 
 const GLYPH: Record<CapabilityName, AbilityGlyphKind> = {
@@ -49,7 +49,7 @@ export function CapabilityGroup({ providerId, modelId, providerName, modelName, 
   const [error, setError] = useState<string | null>(null);
   const riskId = useId();
 
-  useEffect(() => { if (refreshKey) refreshCapabilities(); }, [refreshKey]);
+  useEffect(() => { if (refreshKey) revalidateCapabilities(); }, [refreshKey]);
   useEffect(() => { setAsking(null); setError(null); }, [providerId, modelId, baseUrl]);
   useEffect(() => { if (!capabilities.manifest) setAsking(null); }, [capabilities.manifest]);
 
