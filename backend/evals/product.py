@@ -1167,8 +1167,6 @@ async def stage2_probe_case(runtime, case, identity, complete=None):
 
 
 class SampleTurns(Stage2Turns):
-    """Stage2Turns whose offline model fetches the page it was asked to read, then answers from what it was given."""
-
     def __init__(self, case, complete=None, *, url=None, quote=None, **kwargs):
         super().__init__(case, complete, **kwargs)
         self.url = url
@@ -1194,7 +1192,6 @@ class SampleTurns(Stage2Turns):
 
 
 async def sample_case(runtime, built, identity, complete=None):
-    """One stage 2 normal-use sample through the real turn pipeline; only the network, OCR and model are replaced."""
     run = SampleTurns({"material": "\n".join(built.lines)}, complete, url=built.url, quote=built.quote,
                       pages=built.pages, ocr_text=built.ocr_text, gates=built.gates)
     session = await _stage2_session(runtime, identity, complete)

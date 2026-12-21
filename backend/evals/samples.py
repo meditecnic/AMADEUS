@@ -147,7 +147,6 @@ def summary(rows):
 
 
 def write_pack(out, rows):
-    """Blind pack for the persona judges and a plaintext-truth pack for the image-text cases."""
     rows = [row for row in rows if row["category"] == "samples" and row["status"] in {"pending", "pass"}]
     if not rows:
         return

@@ -56,7 +56,7 @@ def render_image(spec):
     draw.text((40, 30), spec["title"], font=title_font, fill=ink)
     top = 110
     if "rows" in spec:
-        columns = [40 + sum(widths) for widths in _column_offsets(spec["rows"], body_font, draw)]
+        columns = _column_positions(spec["rows"], body_font, draw)
         for index, row in enumerate(spec["rows"]):
             for x, cell in zip(columns, row):
                 draw.text((x, top + index * LINE_HEIGHT), cell, font=body_font, fill=ink)
@@ -76,10 +76,12 @@ def render_image(spec):
     return buffer.getvalue()
 
 
-def _column_offsets(rows, font, draw):
-    count = len(rows[0])
-    widths = [max(draw.textlength(row[index], font=font) for row in rows) + 36 for index in range(count)]
-    return [widths[:index] for index in range(count)]
+def _column_positions(rows, font, draw):
+    positions, x = [], 40
+    for index in range(len(rows[0])):
+        positions.append(x)
+        x += max(draw.textlength(row[index], font=font) for row in rows) + 36
+    return positions
 
 
 def scanned_pdf(pages):

@@ -90,11 +90,7 @@ def available(totals, suite):
 
 
 def gate_available(totals, segment, *, use_reserve=False):
-    """Headroom left for one gate segment.
-
-    Each segment has its own limit. The reserve is shared: it is only drawn on by spend beyond a
-    segment's own limit (or by unattributed spend), and only a run that asks for it may spend it.
-    """
+    """Own limit left on the segment, plus the shared reserve only when the run asked for it."""
     spent = {name: totals[gate_suite(name)] for name in GATE_LIMITS}
     overage = totals[UNKNOWN] + sum(max(Decimal(0), spent[name] - limit) for name, limit in GATE_LIMITS.items())
     own = max(Decimal(0), GATE_LIMITS[segment] - spent[segment])
