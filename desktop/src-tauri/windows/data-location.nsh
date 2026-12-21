@@ -1290,7 +1290,14 @@ Var AmadeusDataPageHintLabel
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  !insertmacro AMADEUS_RUN_POSTINSTALL_MODEL_UNPACK
   Call AmadeusApplyDataLocation
+  Call AmadeusFinishUnpackProgress
+  !insertmacro AMADEUS_RESERVE_UNPACK_PROGRESS
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  !insertmacro AMADEUS_CLEANUP_UNPACKED_MODEL_UNINSTALL
 !macroend
 
 !endif ; AMADEUS_NSIS_DATA_LOCATION_INCLUDED
