@@ -301,19 +301,25 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
         requestEpoch: pendingConversationSwitchRef.current.requestEpoch,
       });
     }
-    if (pendingWorldlineSwitchRef.current) {
+    pendingConversationSwitchRef.current = null;
+    const pendingWorldline = pendingWorldlineSwitchRef.current;
+    pendingWorldlineSwitchRef.current = null;
+    if (pendingWorldline) {
+      const restored = settleStreaming(pendingWorldline.transcriptSnapshot);
+      messagesRef.current = restored;
+      setMessages(restored);
+      setEmotion(pendingWorldline.emotionSnapshot);
       paramsRef.current.onWorldlineSwitchError?.({
-        worldline: pendingWorldlineSwitchRef.current.worldline,
+        worldline: pendingWorldline.worldline,
+        requestId: pendingWorldline.requestId,
         code: 'connection_closed',
       });
     }
-    pendingConversationSwitchRef.current = null;
-    pendingWorldlineSwitchRef.current = null;
     rejectPendingRuntimeRequests('connection_closed');
     if (!preserveUnsentRuntime) rejectQueuedRuntimeRequests('socket_not_ready');
     setActiveTool(null);
     setActiveNotice(null);
-    setMessages(settleStreaming);
+    if (!pendingWorldline) setMessages(settleStreaming);
   }, [rejectPendingRuntimeRequests, rejectQueuedRuntimeRequests]);
 
   const connect = useCallback(() => {
@@ -1208,10 +1214,14 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       if (pendingWorldlineSwitchRef.current) {
         const pending = pendingWorldlineSwitchRef.current;
         pendingWorldlineSwitchRef.current = null;
-        setMessages(settleStreaming(pending.transcriptSnapshot));
+        const restored = settleStreaming(pending.transcriptSnapshot);
+        messagesRef.current = restored;
+        setMessages(restored);
         setEmotion(pending.emotionSnapshot);
+        activeConversationIdRef.current = pending.conversationSnapshot;
         paramsRef.current.onWorldlineSwitchError?.({
           worldline: pending.worldline,
+          requestId: pending.requestId,
           code: 'connection_closed',
         });
       } else if (turnWasActive) {

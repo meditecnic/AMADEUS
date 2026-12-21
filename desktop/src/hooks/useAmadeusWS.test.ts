@@ -682,6 +682,89 @@ describe('useAmadeusWS v2', () => {
     unmount();
   });
 
+  it('correlates worldline switch error with requestId and restores snapshot on ws.onclose', () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const onWorldlineSwitchError = vi.fn();
+    const { result, unmount } = renderHook(() => useAmadeusWS({
+      ...params,
+      onWorldlineSwitchError,
+    }));
+    const socket = FakeWebSocket.instances[0];
+
+    act(() => {
+      socket.onopen?.();
+      socket.emit({ type: 'session.ready', worldline: 'steins_gate', conversation_mode: 'history', conversation_id: 'c1', emotion: 'happy' });
+      result.current.sendChat('断线前的话');
+      socket.emit({ type: 'turn.started', conversation_id: 'c1', turn_id: 't1', generation: 2 });
+      socket.emit({
+        type: 'segment.ready', conversation_id: 'c1', turn_id: 't1', generation: 2,
+        segment_id: 0, ja: '元の世界線。', zh: '原来的世界线。', emotion: 'happy',
+      });
+    });
+    const beforeSwitch = result.current.messages.map((m) => ({ id: m.id, role: m.role, content: m.content }));
+    expect(result.current.emotion).toBe('happy');
+
+    act(() => {
+      result.current.switchWorldline('beta', 'shift-close-1');
+    });
+    expect(result.current.messages).toEqual([]);
+    expect(result.current.emotion).toBe('neutral');
+
+    act(() => {
+      socket.onclose?.({ code: 1012 });
+    });
+
+    expect(onWorldlineSwitchError).toHaveBeenCalledExactlyOnceWith({
+      worldline: 'beta',
+      requestId: 'shift-close-1',
+      code: 'connection_closed',
+    });
+    expect(result.current.messages.map((m) => ({ id: m.id, role: m.role, content: m.content }))).toEqual(beforeSwitch);
+    expect(result.current.emotion).toBe('happy');
+    unmount();
+  });
+
+  it('correlates worldline switch error with requestId and restores snapshot on manual disconnect', () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const onWorldlineSwitchError = vi.fn();
+    const { result, unmount } = renderHook(() => useAmadeusWS({
+      ...params,
+      onWorldlineSwitchError,
+    }));
+    const socket = FakeWebSocket.instances[0];
+
+    act(() => {
+      socket.onopen?.();
+      socket.emit({ type: 'session.ready', worldline: 'steins_gate', conversation_mode: 'history', conversation_id: 'c1', emotion: 'tsundere' });
+      result.current.sendChat('重连前的话');
+      socket.emit({ type: 'turn.started', conversation_id: 'c1', turn_id: 't1', generation: 2 });
+      socket.emit({
+        type: 'segment.ready', conversation_id: 'c1', turn_id: 't1', generation: 2,
+        segment_id: 0, ja: '元の会話。', zh: '原来的对话。', emotion: 'tsundere',
+      });
+    });
+    const beforeSwitch = result.current.messages.map((m) => ({ id: m.id, role: m.role, content: m.content }));
+    expect(result.current.emotion).toBe('tsundere');
+
+    act(() => {
+      result.current.switchWorldline('beta', 'shift-disconnect-1');
+    });
+    expect(result.current.messages).toEqual([]);
+
+    act(() => {
+      result.current.reconnect();
+    });
+
+    expect(onWorldlineSwitchError).toHaveBeenCalledExactlyOnceWith({
+      worldline: 'beta',
+      requestId: 'shift-disconnect-1',
+      code: 'connection_closed',
+    });
+    expect(result.current.messages.map((m) => ({ id: m.id, role: m.role, content: m.content }))).toEqual(beforeSwitch);
+    expect(result.current.emotion).toBe('tsundere');
+    unmount();
+  });
+
   it('ignores a late worldline switch_error from an older request id', () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     const onWorldlineSwitchError = vi.fn();
