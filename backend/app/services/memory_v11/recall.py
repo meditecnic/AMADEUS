@@ -262,10 +262,12 @@ def structured_score(*, need: str, display: str, semantic_json: Any, topic_id: A
     return score
 
 
-async def _load_scoped_facts(scope: MemoryScope) -> list[dict[str, Any]]:
+async def _load_scoped_facts(scope: MemoryScope, *, db: Any | None = None) -> list[dict[str, Any]]:
     wl = normalize_worldline(scope.worldline)
     mode = normalize_identity_mode(scope.identity_mode)
-    db = await get_db(wl, "memory")
+    owns_connection = db is None
+    if db is None:
+        db = await get_db(wl, "memory")
     try:
         cur = await db.execute(
             """SELECT f.fact_id, f.session_id, f.identity_mode, f.state,
@@ -283,7 +285,8 @@ async def _load_scoped_facts(scope: MemoryScope) -> list[dict[str, Any]]:
         )
         rows = await cur.fetchall()
     finally:
-        await db.close()
+        if owns_connection:
+            await db.close()
     facts = []
     for row in rows:
         display = str(row["display_text"] or "").strip()
@@ -325,16 +328,22 @@ async def load_resident_fact_candidates(
         db = await get_db(wl, "memory")
     try:
         cur = await db.execute(
-            """SELECT f.fact_id, f.is_pinned, f.created_at, f.updated_at,
+            """SELECT f.fact_id, f.session_id, f.identity_mode, f.topic_id,
+                      f.is_pinned, f.created_at, f.updated_at,
                       v.display_text, v.version_no, v.confidence,
-                      v.semantic_fingerprint, v.change_kind,
+                      v.semantic_fingerprint, v.semantic_json, v.change_kind,
                       (SELECT COUNT(DISTINCT e.observation_id)
                          FROM stable_fact_evidence e
                         WHERE e.fact_id = f.fact_id) AS observation_count,
                       EXISTS(SELECT 1
                                FROM stable_fact_versions lv
                               WHERE lv.fact_id = f.fact_id
-                                AND lv.change_kind = 'legacy_import') AS has_legacy_import
+                                AND lv.change_kind = 'legacy_import') AS has_legacy_import,
+                      EXISTS(SELECT 1
+                               FROM memory_tombstones t
+                              WHERE t.fact_id = f.fact_id
+                                AND t.session_id = f.session_id
+                                AND t.identity_mode = f.identity_mode) AS is_tombstoned
                  FROM stable_facts f
                  JOIN stable_fact_versions v
                    ON v.fact_id = f.fact_id
@@ -365,9 +374,14 @@ async def load_resident_fact_candidates(
                 "is_pinned": bool(row["is_pinned"]),
                 "confidence": float(row["confidence"] or 0.0),
                 "semantic_fingerprint": str(row["semantic_fingerprint"] or ""),
+                "semantic_json": row["semantic_json"],
+                "topic_id": row["topic_id"],
+                "session_id": str(row["session_id"]),
+                "identity_mode": str(row["identity_mode"]),
                 "change_kind": str(row["change_kind"] or ""),
                 "observation_count": observations,
                 "has_legacy_import": legacy_import,
+                "is_tombstoned": bool(row["is_tombstoned"]),
                 "created_at": str(row["created_at"] or ""),
                 "updated_at": str(row["updated_at"] or ""),
             }
@@ -451,6 +465,8 @@ async def _revalidate(
     items: list[dict[str, Any]],
     snapshot: TurnScopeSnapshot | None,
     live_snapshot: TurnScopeSnapshot | None,
+    *,
+    db: Any | None = None,
 ) -> list[dict[str, Any]]:
     if snapshot is not None and live_snapshot is not None:
         if (
@@ -465,7 +481,7 @@ async def _revalidate(
             return []
     if not items:
         return items
-    current = { (row["fact_id"], row["version_no"]): row for row in await _load_scoped_facts(scope) }
+    current = { (row["fact_id"], row["version_no"]): row for row in await _load_scoped_facts(scope, db=db) }
     kept = []
     for item in items:
         live = current.get((item["fact_id"], item["version_no"]))
@@ -489,16 +505,21 @@ async def _recall_body(
     exclude_fact_ids: frozenset[str] = frozenset(),
     lexical_only: bool = False,
     min_shared_bigrams: int = 0,
+    db: Any | None = None,
+    preloaded_facts: Sequence[dict[str, Any]] | None = None,
 ) -> RecallResult:
     started = time.perf_counter()
     if cancelled:
         return RecallResult(status="unavailable", diagnostics={"reason": "cancelled"})
-    try:
-        facts = await _load_scoped_facts(scope)
-    except Exception as exc:
-        # Type name only: exception text/traceback may carry fact content.
-        logger.warning("recall: scoped fact load failed (%s)", type(exc).__name__)
-        return RecallResult(status="unavailable", diagnostics={"reason": "db"})
+    if preloaded_facts is not None:
+        facts = list(preloaded_facts)
+    else:
+        try:
+            facts = await _load_scoped_facts(scope, db=db)
+        except Exception as exc:
+            # Type name only: exception text/traceback may carry fact content.
+            logger.warning("recall: scoped fact load failed (%s)", type(exc).__name__)
+            return RecallResult(status="unavailable", diagnostics={"reason": "db"})
 
     excluded_count = 0
     if exclude_fact_ids:
@@ -638,7 +659,8 @@ async def _recall_body(
     packed_before_lifecycle = [list(refs) for refs in packed_refs]
     ranked_source = dict(unique)
     sent_items = list(unique.values())
-    sent_items = await _revalidate(scope, sent_items, snapshot, live_snapshot)
+    if not (preloaded_facts is not None and lexical_only and snapshot is None and live_snapshot is None):
+        sent_items = await _revalidate(scope, sent_items, snapshot, live_snapshot, db=db)
     valid_ids = {_identity_key(item) for item in sent_items}
     unique = {
         ref: item for ref, item in unique.items() if _identity_key(item) in valid_ids
@@ -806,6 +828,8 @@ async def recall_stable_facts(
     exclude_fact_ids: Iterable[str] = (),
     lexical_only: bool = False,
     min_shared_bigrams: int = 0,
+    db: Any | None = None,
+    preloaded_facts: Sequence[dict[str, Any]] | None = None,
 ) -> RecallResult:
     """Recall same-scope stable facts for labeled needs.
 
@@ -830,6 +854,8 @@ async def recall_stable_facts(
                 exclude_fact_ids=frozenset(str(item) for item in exclude_fact_ids or ()),
                 lexical_only=bool(lexical_only),
                 min_shared_bigrams=max(0, int(min_shared_bigrams or 0)),
+                db=db,
+                preloaded_facts=preloaded_facts,
             ),
             timeout=timeout_seconds,
         )

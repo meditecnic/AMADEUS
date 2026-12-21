@@ -74,8 +74,10 @@ _V2_DELIVERY_TYPES = frozenset(
 _V2_TERMINAL_TYPES = frozenset({"turn.completed", "turn.cancelled"})
 
 
-async def _previous_user_interaction(session: SessionState, before_id=None) -> datetime | None:
-    db = await get_db(session.worldline, "history")
+async def _previous_user_interaction(session: SessionState, before_id=None, *, db=None) -> datetime | None:
+    owns_connection = db is None
+    if db is None:
+        db = await get_db(session.worldline, "history")
     try:
         cursor = await db.execute(
             """SELECT m.created_at FROM messages AS m
@@ -94,10 +96,11 @@ async def _previous_user_interaction(session: SessionState, before_id=None) -> d
             return None
         return created_at.replace(tzinfo=timezone.utc) if created_at.tzinfo is None else created_at
     finally:
-        await db.close()
+        if owns_connection:
+            await db.close()
 
 
-async def _bind_turn_conversation(session: SessionState) -> None:
+async def _bind_turn_conversation(session: SessionState, *, history_db=None) -> None:
     from app.db import normalize_identity_mode
     from app.services.conversations import ConversationNotFound, conversation_service
 
@@ -128,6 +131,7 @@ async def _bind_turn_conversation(session: SessionState) -> None:
                 str(session.conversation_id),
                 session.session_id,
                 session.worldline,
+                db=history_db,
             )
             session.identity_mode = normalize_identity_mode(owned.get("identity_mode"))
         except ConversationNotFound:
@@ -416,6 +420,39 @@ class TurnState:
         self.active_history = []
         self.compiled_prompt = None
         self.pending_user = None
+        self._prep_history_db = None
+        self._prep_memory_db = None
+
+    async def _ensure_prep_dbs(self) -> tuple:
+        if self._prep_history_db is None and self._prep_memory_db is None:
+            results = await asyncio.gather(
+                get_db(self.turn_worldline, "history"),
+                get_db(self.turn_worldline, "memory"),
+                return_exceptions=True,
+            )
+            if not isinstance(results[0], BaseException):
+                self._prep_history_db = results[0]
+            if not isinstance(results[1], BaseException):
+                self._prep_memory_db = results[1]
+            for res in results:
+                if isinstance(res, BaseException):
+                    await self.close_prep_dbs()
+                    raise res
+        else:
+            if self._prep_history_db is None:
+                self._prep_history_db = await get_db(self.turn_worldline, "history")
+            if self._prep_memory_db is None:
+                self._prep_memory_db = await get_db(self.turn_worldline, "memory")
+        return self._prep_history_db, self._prep_memory_db
+
+    async def close_prep_dbs(self) -> None:
+        hdb, mdb = self._prep_history_db, self._prep_memory_db
+        self._prep_history_db = None
+        self._prep_memory_db = None
+        if hdb is not None:
+            await hdb.close()
+        if mdb is not None:
+            await mdb.close()
 
     async def receive(self, start_turn_deadline) -> bool:
         session, send_queue, epoch = self.session, self.send_queue, self.epoch
@@ -424,86 +461,118 @@ class TurnState:
             return False
         self.turn_id = session.active_turn_id or str(uuid4())
         session.active_turn_id = self.turn_id
-        if session.turn is None:
-            await _bind_turn_conversation(session)
-        self.conversation_id = session.conversation_id
-        from app.services.model_usage import set_chat_context
-
-        set_chat_context(self.turn_worldline, self.conversation_id)
-        self.turn_api_key = session.api_key
-        self.turn_identity_mode = session.identity_mode
+        history_db, memory_db = await self._ensure_prep_dbs()
         try:
-            registered_provider = provider_registry.snapshot(
-                session.provider_id,
-                session.model,
-            )
-        except (KeyError, ModelUnavailableError):
-            await send_queue.put((epoch, {
-                "type": "error",
-                "code": "model_unavailable",
-                "recoverable": True,
-                "message": "所选模型当前不可用，请刷新模型列表或选择其他模型。",
-            }))
-            return False
-        self.turn_provider = ProviderSnapshot(
-            provider_id=registered_provider.provider_id,
-            model_id=registered_provider.model_id,
-            capabilities=registered_provider.capabilities,
-            adapter=(
-                deepseek_service
-                if registered_provider.provider_id == "deepseek"
-                else registered_provider.adapter
-            ),
-            credential_required=registered_provider.credential_required,
-            base_url_configurable=registered_provider.base_url_configurable,
-            context_window=registered_provider.context_window,
-            max_output_tokens=registered_provider.max_output_tokens,
-            temperature=session.temperature,
-            reasoning_effort=model_catalog.normalize_control(
-                registered_provider.provider_id,
-                registered_provider.model_id,
-                session.reasoning_effort,
-                getattr(registered_provider.adapter, "base_url", None),
-            ),
-        )
-        self.turn_provider.require(ProviderTask.CHAT)
-        content_epoch = await models.get_conversation_content_epoch(
-            session.session_id, self.turn_worldline, self.conversation_id,
-        )
-        if content_epoch != session.content_epoch:
-            if session.turn and session.turn.replacement:
+            if session.turn is None:
+                await _bind_turn_conversation(session, history_db=history_db)
+            self.conversation_id = session.conversation_id
+            from app.services.model_usage import set_chat_context
+
+            set_chat_context(self.turn_worldline, self.conversation_id)
+            self.turn_api_key = session.api_key
+            self.turn_identity_mode = session.identity_mode
+            try:
+                registered_provider = provider_registry.snapshot(
+                    session.provider_id,
+                    session.model,
+                )
+            except (KeyError, ModelUnavailableError):
+                await self.close_prep_dbs()
+                await send_queue.put((epoch, {
+                    "type": "error",
+                    "code": "model_unavailable",
+                    "recoverable": True,
+                    "message": "所选模型当前不可用，请刷新模型列表或选择其他模型。",
+                }))
                 return False
-            await session.reload_history()
-            if self.pending_user is not None:
-                session.append_message(self.pending_user)
-                self.pending_user = session._history[-1]
-            session.content_epoch = content_epoch
-        self.expected_erasure = await history_erasure_cursor(self.turn_worldline, session.session_id, self.conversation_id)
-        self.active_history = session.history
-        if session.protocol_version >= 2:
-            await self.delivery.start(
-                session, send_queue, epoch, self.turn_id, self.conversation_id,
-                self.user_msg, self.turn_provider, self.turn_identity_mode, start_turn_deadline,
+            self.turn_provider = ProviderSnapshot(
+                provider_id=registered_provider.provider_id,
+                model_id=registered_provider.model_id,
+                capabilities=registered_provider.capabilities,
+                adapter=(
+                    deepseek_service
+                    if registered_provider.provider_id == "deepseek"
+                    else registered_provider.adapter
+                ),
+                credential_required=registered_provider.credential_required,
+                base_url_configurable=registered_provider.base_url_configurable,
+                context_window=registered_provider.context_window,
+                max_output_tokens=registered_provider.max_output_tokens,
+                temperature=session.temperature,
+                reasoning_effort=model_catalog.normalize_control(
+                    registered_provider.provider_id,
+                    registered_provider.model_id,
+                    session.reasoning_effort,
+                    getattr(registered_provider.adapter, "base_url", None),
+                ),
             )
-        if session.protocol_version < 2:
-            start_turn_deadline()
-        await send_queue.put((epoch, {
-            "type": "status",
-            "dsk": "thinking",
-            "state": "thinking",
-            "tts": "idle"
-        }))
-        return True
+            self.turn_provider.require(ProviderTask.CHAT)
+            content_epoch, erasure_cursor = await asyncio.gather(
+                models.get_conversation_content_epoch(
+                    session.session_id,
+                    self.turn_worldline,
+                    self.conversation_id,
+                    db=history_db,
+                ),
+                history_erasure_cursor(
+                    self.turn_worldline,
+                    session.session_id,
+                    self.conversation_id,
+                    db=memory_db,
+                ),
+            )
+            if content_epoch != session.content_epoch:
+                if session.turn and session.turn.replacement:
+                    await self.close_prep_dbs()
+                    return False
+                await session.reload_history()
+                if self.pending_user is not None:
+                    session.append_message(self.pending_user)
+                    self.pending_user = session._history[-1]
+                session.content_epoch = content_epoch
+            self.expected_erasure = erasure_cursor
+            self.active_history = session.history
+            if session.protocol_version >= 2:
+                await self.delivery.start(
+                    session, send_queue, epoch, self.turn_id, self.conversation_id,
+                    self.user_msg, self.turn_provider, self.turn_identity_mode, start_turn_deadline,
+                )
+            if session.protocol_version < 2:
+                start_turn_deadline()
+            await send_queue.put((epoch, {
+                "type": "status",
+                "dsk": "thinking",
+                "state": "thinking",
+                "tts": "idle"
+            }))
+            return True
+        except BaseException:
+            await self.close_prep_dbs()
+            raise
 
     async def prepare_context(self):
         session, user_msg = self.session, self.user_msg
         now = datetime.now()
         session.turn_now_local = now.astimezone() if now.tzinfo is None else now
         target = session.turn.replacement if session.turn else None
-        session.turn_previous_user_at = await _previous_user_interaction(session, target.user_id if target else None)
-        session.turn_compiled_prompt = None
-        session.system_prompt = await compile_for_session(session, user_msg, provider=self.turn_provider)
-        self.compiled_prompt = session.turn_compiled_prompt
+        history_db, memory_db = await self._ensure_prep_dbs()
+        try:
+            session.turn_previous_user_at = await _previous_user_interaction(
+                session,
+                target.user_id if target else None,
+                db=history_db,
+            )
+            session.turn_compiled_prompt = None
+            session.system_prompt = await compile_for_session(
+                session,
+                user_msg,
+                provider=self.turn_provider,
+                memory_db=memory_db,
+                history_db=history_db,
+            )
+            self.compiled_prompt = session.turn_compiled_prompt
+        finally:
+            await self.close_prep_dbs()
         if target:
             self.user_message_id = target.user_id
             return
@@ -759,9 +828,12 @@ async def processor_loop(
     turn = TurnState(session, user_msg, send_queue, epoch, attachment_ids)
     lifecycle = TurnLifecycle(turn, TURN_TIMEOUT_SECONDS, tts_manager)
     async with lifecycle.run():
-        if not await turn.receive(lifecycle.start_turn_deadline):
-            return
-        await turn.prepare_context()
+        try:
+            if not await turn.receive(lifecycle.start_turn_deadline):
+                return
+            await turn.prepare_context()
+        finally:
+            await turn.close_prep_dbs()
         requests = turn.requests()
         await requests.prepare()
         final_text, final_emotion, emo_tag_found = await requests.generate()

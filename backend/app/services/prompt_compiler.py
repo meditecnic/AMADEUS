@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -725,6 +726,7 @@ async def _select_v11_prompt_memories(
     identity_mode: str,
     user_message: str,
     limit: int = 24,
+    db: Any | None = None,
 ) -> list[RetrievedMemory]:
     """v11 prompt experiences.
 
@@ -742,6 +744,7 @@ async def _select_v11_prompt_memories(
             worldline=worldline,
             identity_mode=identity_mode,
             query=user_message,
+            db=db,
         )
         episodes = [
             _PromptExperience(
@@ -771,19 +774,22 @@ async def _select_v11_resident_profile(
     *,
     scope: Any,
     tool_capable: bool,
+    db: Any | None = None,
+    candidates: Sequence[dict[str, Any]] | None = None,
 ) -> ResidentProfile:
     """Load resident candidates and select the CORE FACTS profile (fail-soft)."""
     from app.services.memory_v11.recall import load_resident_fact_candidates
 
-    try:
-        candidates = await load_resident_fact_candidates(scope)
-    except Exception as exc:
-        # Fail-soft: no CORE FACTS this turn; never fall back to legacy.
-        logger.warning(
-            "v11 prompt: resident profile load failed (%s); omitting CORE FACTS",
-            type(exc).__name__,
-        )
-        candidates = []
+    if candidates is None:
+        try:
+            candidates = await load_resident_fact_candidates(scope, db=db)
+        except Exception as exc:
+            # Fail-soft: no CORE FACTS this turn; never fall back to legacy.
+            logger.warning(
+                "v11 prompt: resident profile load failed (%s); omitting CORE FACTS",
+                type(exc).__name__,
+            )
+            candidates = []
     return prompt_compiler.select_resident_profile(candidates, tool_capable=tool_capable)
 
 
@@ -799,6 +805,8 @@ async def _select_v11_memory_supplement(
     scope: Any,
     user_message: str,
     exclude_fact_ids: Sequence[str],
+    db: Any | None = None,
+    preloaded_facts: Sequence[dict[str, Any]] | None = None,
 ) -> MemorySupplement | None:
     """Per-turn MEMORY CANDIDATES for facts the resident profile left out.
 
@@ -835,6 +843,8 @@ async def _select_v11_memory_supplement(
             exclude_fact_ids=exclude_fact_ids,
             lexical_only=True,
             min_shared_bigrams=SUPPLEMENT_MIN_SHARED_BIGRAMS,
+            db=db,
+            preloaded_facts=preloaded_facts,
         )
     except Exception as exc:
         logger.warning(
@@ -917,6 +927,43 @@ def _with_replaced_reply(session, ids):
     return set(ids) | {target.reply_id} if target else set(ids)
 
 
+_PROMPT_DIARY_FETCH_LIMIT = DIARY_MAX_ITEMS * 4
+
+
+async def _load_sent_message_conversations(
+    *,
+    session_id: str,
+    worldline: str,
+    clean_ids: Sequence[int],
+    conversation_id: str | None = None,
+    history_db: Any | None = None,
+) -> dict[int, str | None]:
+    if not clean_ids:
+        return {}
+    from app.db import get_db
+
+    placeholders = ",".join("?" * len(clean_ids))
+    owns_history = history_db is None
+    hdb = history_db if history_db is not None else await get_db(worldline, "history")
+    try:
+        cur = await hdb.execute(
+            f"""SELECT id, conversation_id
+                  FROM messages
+                 WHERE session_id = ?
+                   AND id IN ({placeholders})""",
+            (session_id, *clean_ids),
+        )
+        id_to_conv: dict[int, str | None] = {
+            int(r["id"]): str(r["conversation_id"]) for r in await cur.fetchall()
+        }
+    finally:
+        if owns_history:
+            await hdb.close()
+    for mid in clean_ids:
+        id_to_conv.setdefault(mid, conversation_id)
+    return id_to_conv
+
+
 async def _select_v11_prompt_diaries(
     *,
     session_id: str,
@@ -926,39 +973,40 @@ async def _select_v11_prompt_diaries(
     working_summary: str = "",
     now_local: datetime | None = None,
     conversation_id: str | None = None,
+    memory_db: Any | None = None,
+    history_db: Any | None = None,
+    diary_rows: Sequence[dict[str, Any]] | None = None,
+    id_to_conv: dict[int, str | None] | None = None,
 ) -> list[PromptDiary]:
-    from app.db import get_db
     from app.services.memory_v11.diaries import list_diaries
 
     try:
-        payload = await list_diaries(
-            session_id=session_id,
-            identity_mode=identity_mode,
-            worldline=worldline,
-        )
-        rows = list(payload.get("diaries") or [])
+        if diary_rows is None:
+            payload = await list_diaries(
+                session_id=session_id,
+                identity_mode=identity_mode,
+                worldline=worldline,
+                limit=_PROMPT_DIARY_FETCH_LIMIT,
+                db=memory_db,
+            )
+            rows = list(payload.get("diaries") or [])
+        else:
+            rows = list(diary_rows)
         clean_ids = (
             sorted({int(mid) for mid in sent_message_ids if _is_pos_int(mid)}) if rows else []
         )
-        id_to_conv: dict[int, str | None] = {}
-        if clean_ids:
-            placeholders = ",".join("?" * len(clean_ids))
-            hdb = await get_db(worldline, "history")
-            try:
-                cur = await hdb.execute(
-                    f"""SELECT id, conversation_id
-                          FROM messages
-                         WHERE session_id = ?
-                           AND id IN ({placeholders})""",
-                    (session_id, *clean_ids),
-                )
-                id_to_conv = {
-                    int(r["id"]): str(r["conversation_id"]) for r in await cur.fetchall()
-                }
-            finally:
-                await hdb.close()
+        if id_to_conv is None:
+            resolved_conv = await _load_sent_message_conversations(
+                session_id=session_id,
+                worldline=worldline,
+                clean_ids=clean_ids,
+                conversation_id=conversation_id,
+                history_db=history_db,
+            )
+        else:
+            resolved_conv = dict(id_to_conv)
             for mid in clean_ids:
-                id_to_conv.setdefault(mid, conversation_id)
+                resolved_conv.setdefault(mid, conversation_id)
         selected: list[PromptDiary] = []
         for r in rows:
             body_ja = str(r.get("body_ja") or "").strip()
@@ -969,7 +1017,7 @@ async def _select_v11_prompt_diaries(
             l_id = int(r["last_message_id"])
             overlaps_sent = any(
                 (cid is None or cid == d_conv) and f_id <= mid <= l_id
-                for mid, cid in id_to_conv.items()
+                for mid, cid in resolved_conv.items()
             )
             if not overlaps_sent:
                 rel_time = format_diary_relative_time(r.get("written_at"), now_local)
@@ -1032,10 +1080,48 @@ def _has_relaxed_speech_preference(text: Any) -> bool:
     )
 
 
+async def _count_self_user_messages(
+    session_id: str,
+    worldline: str,
+    *,
+    history_db: Any | None = None,
+) -> int:
+    from app.db import get_db
+
+    owns_history = history_db is None
+    db = history_db if history_db is not None else await get_db(worldline, "history")
+    try:
+        ucur = await db.execute(
+            """SELECT COUNT(*) AS n
+                 FROM (
+                     SELECT 1
+                       FROM messages m
+                       JOIN conversations c
+                         ON c.id = m.conversation_id
+                        AND c.session_id = m.session_id
+                      WHERE m.session_id = ?
+                        AND c.identity_mode = 'self'
+                        AND m.role = 'user'
+                      LIMIT 6
+                 )""",
+            (session_id,),
+        )
+        row = await ucur.fetchone()
+        return int(row["n"] or 0) if row is not None else 0
+    finally:
+        if owns_history:
+            await db.close()
+
+
 async def _self_familiarity(
     session,
     facts: Sequence[dict[str, Any]],
     user_message: str = "",
+    *,
+    memory_db: Any | None = None,
+    history_db: Any | None = None,
+    all_facts: Sequence[dict[str, Any]] | None = None,
+    db_user_count: int | None = None,
 ) -> str:
     if any(
         _has_relaxed_speech_preference(r.get("display_text"))
@@ -1043,37 +1129,47 @@ async def _self_familiarity(
         for r in facts
     ):
         return "familiar"
-    from app.db import get_db
+    if all_facts is not None:
+        if any(
+            not r.get("is_tombstoned")
+            and _has_relaxed_speech_preference(r.get("display_text"))
+            for r in all_facts
+        ):
+            return "familiar"
+    else:
+        from app.db import get_db
 
-    try:
-        mdb = await get_db(session.worldline, "memory")
         try:
-            fcur = await mdb.execute(
-                """SELECT v.display_text
-                     FROM stable_facts f
-                     JOIN stable_fact_versions v
-                       ON v.fact_id = f.fact_id
-                      AND v.version_no = f.active_version
-                      AND v.invalid_at IS NULL
-                    WHERE f.session_id = ?
-                      AND f.identity_mode = 'self'
-                      AND f.state = 'active'
-                      AND NOT EXISTS (
-                          SELECT 1
-                            FROM memory_tombstones t
-                           WHERE t.fact_id = f.fact_id
-                             AND t.session_id = f.session_id
-                             AND t.identity_mode = f.identity_mode
-                      )""",
-                (session.session_id,),
-            )
-            rows = await fcur.fetchall()
-            if any(_has_relaxed_speech_preference(r["display_text"]) for r in rows):
-                return "familiar"
-        finally:
-            await mdb.close()
-    except Exception as exc:
-        logger.warning("v11 prompt: familiarity fact check failed (%s)", type(exc).__name__)
+            owns_memory = memory_db is None
+            mdb = memory_db if memory_db is not None else await get_db(session.worldline, "memory")
+            try:
+                fcur = await mdb.execute(
+                    """SELECT v.display_text
+                         FROM stable_facts f
+                         JOIN stable_fact_versions v
+                           ON v.fact_id = f.fact_id
+                          AND v.version_no = f.active_version
+                          AND v.invalid_at IS NULL
+                        WHERE f.session_id = ?
+                          AND f.identity_mode = 'self'
+                          AND f.state = 'active'
+                          AND NOT EXISTS (
+                              SELECT 1
+                                FROM memory_tombstones t
+                               WHERE t.fact_id = f.fact_id
+                                 AND t.session_id = f.session_id
+                                 AND t.identity_mode = f.identity_mode
+                          )""",
+                    (session.session_id,),
+                )
+                rows = await fcur.fetchall()
+                if any(_has_relaxed_speech_preference(r["display_text"]) for r in rows):
+                    return "familiar"
+            finally:
+                if owns_memory:
+                    await mdb.close()
+        except Exception as exc:
+            logger.warning("v11 prompt: familiarity fact check failed (%s)", type(exc).__name__)
 
     h_rows = list(getattr(session, "history", None) or [])
     unsaved = sum(
@@ -1085,32 +1181,29 @@ async def _self_familiarity(
         bool(h_rows) and isinstance(h_rows[-1], dict) and h_rows[-1].get("role") == "user"
     )
     extra = int(bool(str(user_message or "").strip()) and not has_trailing_user)
-    db_users = 0
-    try:
-        db = await get_db(session.worldline, "history")
+    if db_user_count is not None:
+        db_users = db_user_count
+    else:
+        db_users = 0
         try:
-            ucur = await db.execute(
-                """SELECT COUNT(*) AS n
-                     FROM messages m
-                     JOIN conversations c
-                       ON c.id = m.conversation_id
-                      AND c.session_id = m.session_id
-                    WHERE m.session_id = ?
-                      AND c.identity_mode = 'self'
-                      AND m.role = 'user'""",
-                (session.session_id,),
+            db_users = await _count_self_user_messages(
+                session.session_id,
+                session.worldline,
+                history_db=history_db,
             )
-            row = await ucur.fetchone()
-            db_users = int(row["n"] or 0) if row is not None else 0
-        finally:
-            await db.close()
-    except Exception as exc:
-        logger.warning("v11 prompt: familiarity history count failed (%s)", type(exc).__name__)
+        except Exception as exc:
+            logger.warning("v11 prompt: familiarity history count failed (%s)", type(exc).__name__)
     return "familiar" if (db_users + unsaved + extra) >= 6 else "initial"
 
 
 async def compile_for_session(
-    session, user_message: str, provider: Any = None, *, sent_message_ids: Iterable[int] | None = None,
+    session,
+    user_message: str,
+    provider: Any = None,
+    *,
+    sent_message_ids: Iterable[int] | None = None,
+    memory_db: Any | None = None,
+    history_db: Any | None = None,
 ) -> str:
     """Build a turn prompt without loading the heavyweight embedding model.
 
@@ -1119,9 +1212,10 @@ async def compile_for_session(
     table as plan_first_round_tools). The fact_ids injected into the final
     prompt are stored on the session for this turn's recall exclusion.
     """
-    from app.db import normalize_worldline
+    from app.db import get_db, normalize_worldline
     from app.security.prompt import resolve_system_prompt_base
-    from app.services.memory_v11.recall import MemoryScope
+    from app.services.memory_v11.diaries import list_diaries
+    from app.services.memory_v11.recall import MemoryScope, load_resident_fact_candidates
     from app.services.session_manager import set_turn_injected_fact_ids
     from app.services.soul_engine import soul_engine
     from app.services.turn_tool_orchestrator import provider_tool_capable
@@ -1130,59 +1224,184 @@ async def compile_for_session(
     set_turn_injected_fact_ids(session, ())
     session.turn_compiled_prompt = None
     mode = _session_identity_mode(session)
+    wl = normalize_worldline(session.worldline)
     # Re-resolve product default base by mode so auth-frozen okabe base cannot
     # stick on a self conversation (custom client bases stay untouched).
     raw_base = getattr(session, "base_system_prompt", None)
     base_identity = resolve_system_prompt_base(raw_base, mode)
-    if getattr(session, "client_type", None) == "voice":
-        emotion = await soul_engine.restore_emotion(
-            session.session_id,
-            session.worldline,
-            identity_mode=mode,
-        )
-    else:
-        emotion = soul_engine.profile(session.worldline).baselines.model_copy(deep=True)
-    supplement: MemorySupplement | None = None
-    episodes = await _select_v11_prompt_memories(
-        session_id=session.session_id,
-        worldline=session.worldline,
-        identity_mode=mode,
-        user_message=user_message,
-    )
     scope = MemoryScope(
         session_id=str(session.session_id),
-        worldline=normalize_worldline(session.worldline),
+        worldline=wl,
         identity_mode=mode,  # type: ignore[arg-type]
     )
-    resident = await _select_v11_resident_profile(
-        scope=scope,
-        tool_capable=provider_tool_capable(provider),
-    )
-    if not resident.complete:
-        supplement = await _select_v11_memory_supplement(
-            scope=scope,
-            user_message=user_message,
-            exclude_fact_ids=[str(row["fact_id"]) for row in resident.facts],
-        )
+    tool_capable = provider_tool_capable(provider)
     turn_now = getattr(session, "turn_now_local", None)
     if sent_message_ids is not None:
         sent_ids = set(sent_message_ids)
     else:
         sent_ids = _extract_persisted_ids(getattr(session, "history", None) or ())
-    diaries = await _select_v11_prompt_diaries(
-        session_id=str(session.session_id),
-        worldline=normalize_worldline(session.worldline),
-        identity_mode=mode,
-        sent_message_ids=_with_replaced_reply(session, sent_ids),
-        working_summary=str(getattr(session, "memory_summary", "") or ""),
-        now_local=turn_now,
-        conversation_id=getattr(session, "conversation_id", None),
-    )
-    familiarity = (
-        await _self_familiarity(session, resident.facts, user_message=user_message)
-        if mode == "self"
-        else "initial"
-    )
+    effective_sent_ids = _with_replaced_reply(session, sent_ids)
+    clean_sent_ids = sorted({int(mid) for mid in effective_sent_ids if _is_pos_int(mid)})
+    needs_history = bool(clean_sent_ids) or mode == "self"
+
+    owns_memory = memory_db is None
+    owns_history = history_db is None and needs_history
+    mdb = memory_db
+    hdb = history_db
+    try:
+        if owns_memory and owns_history:
+            results = await asyncio.gather(
+                get_db(wl, "memory"),
+                get_db(wl, "history"),
+                return_exceptions=True,
+            )
+            if not isinstance(results[0], BaseException):
+                mdb = results[0]
+            if not isinstance(results[1], BaseException):
+                hdb = results[1]
+            for res in results:
+                if isinstance(res, asyncio.CancelledError):
+                    raise res
+        elif owns_memory:
+            try:
+                mdb = await get_db(wl, "memory")
+            except Exception as exc:
+                logger.warning("v11 prompt: memory db open failed (%s)", type(exc).__name__)
+        elif owns_history:
+            try:
+                hdb = await get_db(wl, "history")
+            except Exception as exc:
+                logger.warning("v11 prompt: history db open failed (%s)", type(exc).__name__)
+
+        async def _load_memory_side():
+            if getattr(session, "client_type", None) == "voice":
+                emo = await soul_engine.restore_emotion(
+                    session.session_id,
+                    session.worldline,
+                    identity_mode=mode,
+                    db=mdb,
+                )
+            else:
+                emo = soul_engine.profile(session.worldline).baselines.model_copy(deep=True)
+            eps = await _select_v11_prompt_memories(
+                session_id=session.session_id,
+                worldline=session.worldline,
+                identity_mode=mode,
+                user_message=user_message,
+                db=mdb,
+            )
+            fact_snapshot: list[dict[str, Any]] | None = None
+            try:
+                fact_snapshot = await load_resident_fact_candidates(scope, db=mdb)
+            except Exception as exc:
+                logger.warning(
+                    "v11 prompt: resident profile load failed (%s); omitting CORE FACTS",
+                    type(exc).__name__,
+                )
+            res_profile = await _select_v11_resident_profile(
+                scope=scope,
+                tool_capable=tool_capable,
+                db=mdb,
+                candidates=fact_snapshot if fact_snapshot is not None else [],
+            )
+            supp: MemorySupplement | None = None
+            if not res_profile.complete:
+                supp = await _select_v11_memory_supplement(
+                    scope=scope,
+                    user_message=user_message,
+                    exclude_fact_ids=[str(row["fact_id"]) for row in res_profile.facts],
+                    db=mdb,
+                    preloaded_facts=fact_snapshot,
+                )
+            d_rows: list[dict[str, Any]] | None = None
+            try:
+                d_payload = await list_diaries(
+                    session_id=str(session.session_id),
+                    identity_mode=mode,
+                    worldline=wl,
+                    limit=_PROMPT_DIARY_FETCH_LIMIT,
+                    db=mdb,
+                )
+                d_rows = list(d_payload.get("diaries") or [])
+            except Exception as exc:
+                logger.warning(
+                    "v11 prompt: diary selection failed (%s); omitting diaries",
+                    type(exc).__name__,
+                )
+            return emo, eps, fact_snapshot, res_profile, supp, d_rows
+
+        async def _load_history_side():
+            conv_map: dict[int, str | None] | None = None
+            conv_failed = False
+            if clean_sent_ids:
+                try:
+                    conv_map = await _load_sent_message_conversations(
+                        session_id=str(session.session_id),
+                        worldline=wl,
+                        clean_ids=clean_sent_ids,
+                        conversation_id=getattr(session, "conversation_id", None),
+                        history_db=hdb,
+                    )
+                except Exception as exc:
+                    conv_failed = True
+                    logger.warning(
+                        "v11 prompt: diary selection failed (%s); omitting diaries",
+                        type(exc).__name__,
+                    )
+            user_count: int | None = None
+            if mode == "self":
+                try:
+                    user_count = await _count_self_user_messages(
+                        session.session_id,
+                        wl,
+                        history_db=hdb,
+                    )
+                except Exception as exc:
+                    user_count = 0
+                    logger.warning(
+                        "v11 prompt: familiarity history count failed (%s)",
+                        type(exc).__name__,
+                    )
+            return conv_map, conv_failed, user_count
+
+        (
+            (emotion, episodes, active_facts, resident, supplement, diary_rows),
+            (id_to_conv, conv_failed, db_user_count),
+        ) = await asyncio.gather(_load_memory_side(), _load_history_side())
+
+        if diary_rows is None or conv_failed:
+            diaries: list[PromptDiary] = []
+        else:
+            diaries = await _select_v11_prompt_diaries(
+                session_id=str(session.session_id),
+                worldline=wl,
+                identity_mode=mode,
+                sent_message_ids=effective_sent_ids,
+                working_summary=str(getattr(session, "memory_summary", "") or ""),
+                now_local=turn_now,
+                conversation_id=getattr(session, "conversation_id", None),
+                diary_rows=diary_rows,
+                id_to_conv=id_to_conv or {},
+            )
+        familiarity = (
+            await _self_familiarity(
+                session,
+                resident.facts,
+                user_message=user_message,
+                memory_db=mdb,
+                history_db=hdb,
+                all_facts=active_facts,
+                db_user_count=db_user_count,
+            )
+            if mode == "self"
+            else "initial"
+        )
+    finally:
+        if owns_memory and mdb is not None:
+            await mdb.close()
+        if owns_history and hdb is not None:
+            await hdb.close()
+
     compiled = prompt_compiler.compile_with_report(PromptInputs(
         worldline=session.worldline,
         base_identity=base_identity or "You are Amadeus Kurisu.",

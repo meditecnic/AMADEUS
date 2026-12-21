@@ -136,12 +136,12 @@ async def get_db(
         raise
     try:
         db.row_factory = aiosqlite.Row
+        await db.execute(f"PRAGMA busy_timeout={left_ms()}")
         # Overwrite freed cells and pages with zeros so deleted or cleared text
         # does not linger in the main file, its WAL, or later backup snapshots.
         for setting in ("journal_mode=WAL", "foreign_keys=ON", "secure_delete=ON"):
-            await db.execute(f"PRAGMA busy_timeout={left_ms()}")
             await db.execute(f"PRAGMA {setting}")
-        await db.execute(f"PRAGMA busy_timeout={left_ms()}")
+        left_ms()
         return db
     except BaseException:
         # A caller can be cancelled while the connection is still being
@@ -762,6 +762,9 @@ MEMORY_DIARY_DDL = (
     )""",
     """CREATE INDEX IF NOT EXISTS idx_memory_diaries_due
        ON memory_diaries(state, due_at, diary_id)""",
+    """CREATE INDEX IF NOT EXISTS idx_memory_diaries_written
+       ON memory_diaries(session_id, identity_mode, written_at DESC, diary_id)
+       WHERE state = 'written' AND deleted_at IS NULL""",
 )
 
 MEMORY_SCHEMA = MEMORY_SCHEMA + MEMORY_V11_DDL + ";\n".join(MEMORY_DIARY_DDL) + ";\n"

@@ -110,6 +110,8 @@ class SoulEngine:
         worldline: str,
         now: datetime | None = None,
         identity_mode: str = DEFAULT_IDENTITY_MODE,
+        *,
+        db=None,
     ) -> EmotionVector:
         """Load/decay emotion for (session, worldline, identity_mode).
 
@@ -120,7 +122,9 @@ class SoulEngine:
         mode = normalize_identity_mode(identity_mode)
         profile = self.profile(wl)
         now = now or datetime.now(timezone.utc)
-        db = await get_db(wl, "memory")
+        owns_connection = db is None
+        if db is None:
+            db = await get_db(wl, "memory")
         try:
             cur = await db.execute(
                 "SELECT * FROM emotion_states WHERE session_id=? AND identity_mode=?",
@@ -141,7 +145,8 @@ class SoulEngine:
             await db.commit()
             return state
         finally:
-            await db.close()
+            if owns_connection:
+                await db.close()
 
     async def apply_deltas(
         self,

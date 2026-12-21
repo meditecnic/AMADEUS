@@ -164,20 +164,33 @@ async def commit_diary(
     return True
 
 
-async def list_diaries(*, session_id: str, identity_mode: str, worldline: str) -> dict:
+async def list_diaries(
+    *,
+    session_id: str,
+    identity_mode: str,
+    worldline: str,
+    limit: int | None = None,
+    db=None,
+) -> dict:
     wl, mode = normalize_worldline(worldline), normalize_identity_mode(identity_mode)
-    db = await get_db(wl, "memory")
+    owns_connection = db is None
+    if db is None:
+        db = await get_db(wl, "memory")
     try:
-        rows = await (await db.execute(
-            """SELECT diary_id,conversation_id,first_message_id,last_message_id,source_count,content_epoch,
-                      body_ja,body_zh,verified_phrases_json,written_at
-               FROM memory_diaries WHERE session_id=? AND identity_mode=? AND state='written' AND deleted_at IS NULL
-               ORDER BY written_at DESC,diary_id""", (session_id, mode),
-        )).fetchall()
+        sql = """SELECT diary_id,conversation_id,first_message_id,last_message_id,source_count,content_epoch,
+                        body_ja,body_zh,verified_phrases_json,written_at
+                 FROM memory_diaries WHERE session_id=? AND identity_mode=? AND state='written' AND deleted_at IS NULL
+                 ORDER BY written_at DESC,diary_id"""
+        params: tuple = (session_id, mode)
+        if limit is not None:
+            sql += " LIMIT ?"
+            params = (session_id, mode, max(0, int(limit)))
+        rows = await (await db.execute(sql, params)).fetchall()
         return {"scope": {"session_id": session_id, "identity_mode": mode, "worldline": wl},
                 "diaries": [dict(row) for row in rows]}
     finally:
-        await db.close()
+        if owns_connection:
+            await db.close()
 
 
 async def delete_diary(*, session_id: str, identity_mode: str, worldline: str, diary_id: str) -> None:

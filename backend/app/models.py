@@ -18,13 +18,15 @@ async def _resolve_conversation_id(
     session_id: str,
     worldline: str,
     conversation_id: str | None,
+    *,
+    db=None,
 ) -> str:
     from app.services.conversations import conversation_service
 
     if session_id is None:
         raise sqlite3.IntegrityError("NOT NULL constraint failed: messages.session_id")
     if conversation_id:
-        await conversation_service.require_owned(conversation_id, session_id, worldline)
+        await conversation_service.require_owned(conversation_id, session_id, worldline, db=db)
         return conversation_id
     default = await conversation_service.get_or_create_default(session_id, worldline)
     return str(default["id"])
@@ -211,11 +213,15 @@ async def get_conversation_content_epoch(
     session_id: str,
     worldline: str = "steins_gate",
     conversation_id: str | None = None,
+    *,
+    db=None,
 ) -> int:
     """Freeze the history generation before starting asynchronous summarization."""
     wl = normalize_worldline(worldline)
-    cid = await _resolve_conversation_id(session_id, wl, conversation_id)
-    db = await get_db(wl, "history")
+    cid = await _resolve_conversation_id(session_id, wl, conversation_id, db=db)
+    owns_connection = db is None
+    if db is None:
+        db = await get_db(wl, "history")
     try:
         row = await (await db.execute(
             "SELECT epoch FROM conversation_content_epochs WHERE session_id=? AND conversation_id=?",
@@ -223,7 +229,8 @@ async def get_conversation_content_epoch(
         )).fetchone()
         return int(row["epoch"]) if row else 0
     finally:
-        await db.close()
+        if owns_connection:
+            await db.close()
 
 
 async def save_memory_summary(

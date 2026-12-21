@@ -218,8 +218,10 @@ async def _request_recorded(worldline: str, request_id: str) -> bool | None:
     return row is not None
 
 
-async def history_erasure_cursor(worldline: str, session_id: str, conversation_id: str) -> int:
-    db = await get_db(worldline, "memory")
+async def history_erasure_cursor(worldline: str, session_id: str, conversation_id: str, *, db=None) -> int:
+    owns_connection = db is None
+    if db is None:
+        db = await get_db(worldline, "memory")
     try:
         row = await (await db.execute(
             """SELECT COALESCE(MAX(rowid),0) FROM conversation_erasure_requests
@@ -228,7 +230,8 @@ async def history_erasure_cursor(worldline: str, session_id: str, conversation_i
         )).fetchone()
         return int(row[0])
     finally:
-        await db.close()
+        if owns_connection:
+            await db.close()
 
 
 async def truncate_cursor(db, *, session_id, identity_mode, conversation_id) -> int:

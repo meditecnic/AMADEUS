@@ -482,6 +482,7 @@ async def select_experience_candidates(
     limit: int = EXPERIENCE_CANDIDATE_LIMIT,
     token_budget: int = EXPERIENCE_TOKEN_BUDGET,
     now: str | None = None,
+    db: Any | None = None,
 ) -> list[dict[str, Any]]:
     """Read-only same-scope experience selection for prompt injection.
 
@@ -497,7 +498,9 @@ async def select_experience_candidates(
     mode = normalize_identity_mode(identity_mode)
     now_iso = now or _utc_now_iso()
 
-    db = await get_db(wl, "memory")
+    owns_connection = db is None
+    if db is None:
+        db = await get_db(wl, "memory")
     try:
         cur = await db.execute(
             """SELECT experience_id, conversation_id, display_text, semantic_json,
@@ -508,7 +511,8 @@ async def select_experience_candidates(
         )
         rows = await cur.fetchall()
     finally:
-        await db.close()
+        if owns_connection:
+            await db.close()
 
     try:
         now_dt = datetime.fromisoformat(now_iso)

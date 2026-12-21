@@ -150,9 +150,12 @@ class ConversationService:
         worldline: str,
         *,
         budget: float = DEFAULT_DB_BUDGET_SECONDS,
+        db=None,
     ) -> dict[str, object]:
         wl = normalize_worldline(worldline)
-        db = await get_db(wl, "history", budget=budget)
+        owns_connection = db is None
+        if db is None:
+            db = await get_db(wl, "history", budget=budget)
         try:
             row = await (
                 await db.execute(
@@ -166,7 +169,8 @@ class ConversationService:
                 )
             return _record(row, wl)
         finally:
-            await db.close()
+            if owns_connection:
+                await db.close()
 
     async def mark_identity_acknowledged(
         self,
