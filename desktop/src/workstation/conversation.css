@@ -28,11 +28,11 @@
     rgb(0 0 0 / .051) calc(100% - var(--ws-fade-bottom) * .15), transparent 100%);
   transition: --ws-fade-top var(--dur-base) var(--ease-sg), --ws-fade-bottom var(--dur-base) var(--ease-sg);
 }
-/* Lines dissolve under the header once there is history above. */
+/* Lines dissolve under the header once there is history above. Over the composer the fade deepens with what is left
+ * below (U 12-21): a hair when the last line is just out of view, up to about four lines when the reader is far up,
+ * so the edge itself says how much is still to come. */
 .ws2-transcript[data-scroll-overflow='true']:not([data-scroll-start='true']) { --ws-fade-top: 34px; }
-.ws2-transcript[data-scroll-overflow='true']:not([data-scroll-end='true']) { --ws-fade-bottom: 28px; }
-/* While the jump pill shows, the bottom band fades further so the pill never reads as a word inside a line. */
-.ws2-transcript-wrap:has(> .ws2-to-latest) > .ws2-transcript { --ws-fade-bottom: 64px; }
+.ws2-transcript[data-scroll-overflow='true']:not([data-scroll-end='true']) { --ws-fade-bottom: clamp(16px, calc(var(--ws-below, 0px) * .5), 104px); }
 
 .ws2 .bilingual-message { background: none; border: 0; padding: 0; }
 .ws2 .bilingual-message .chinese-main { margin: 0; font-family: var(--ws-read); font-synthesis: none; font-size: 17px; line-height: 1.85; color: var(--ws-ink); letter-spacing: .01em; font-weight: 400; text-shadow: none; overflow-wrap: anywhere; }

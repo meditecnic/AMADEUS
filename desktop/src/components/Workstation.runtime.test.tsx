@@ -2039,6 +2039,35 @@ describe('Workstation UX-TRANSCRIPT-FOLLOW-01 conditional stick + jump', () => {
     expect(queryByRole('button', { name: '能力' })).toBeNull();
   });
 
+  it('says nothing in words on the way down, and lights it when something new arrives below (U 12-21)', async () => {
+    const { getByTestId, state, rerender } = mountFollowHarness([
+      { id: 'm1', role: 'assistant', content: '一段。', streaming: false, segments: [] },
+    ]);
+    const viewport = await waitFor(() => getByTestId('transcript-viewport'));
+    const metrics: ScrollMetrics = { scrollHeight: 900, clientHeight: 300, scrollTop: 20 };
+    attachScrollMetrics(viewport, metrics);
+    fireEvent.scroll(viewport);
+    const jump = await waitFor(() => getByTestId('jump-to-latest'));
+    expect(jump).toHaveAccessibleName('跳到最新');
+    expect(jump).toHaveTextContent(/^$/);
+    expect(jump).not.toHaveAttribute('aria-description');
+
+    state.messages = [
+      ...state.messages,
+      { id: 'm2', role: 'assistant', content: '二段。', streaming: true, segments: [] },
+    ];
+    metrics.scrollHeight = 1300;
+    rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    await waitFor(() => expect(getByTestId('jump-to-latest')).toHaveAttribute('aria-description', '下面有新消息'));
+    expect(metrics.scrollTop).toBe(20);
+
+    fireEvent.click(getByTestId('jump-to-latest'));
+    await waitFor(() => expect(metrics.scrollTop).toBe(1300));
+    metrics.scrollTop = 40;
+    fireEvent.scroll(viewport);
+    await waitFor(() => expect(getByTestId('jump-to-latest')).not.toHaveAttribute('aria-description'));
+  });
+
   it('activates jump-to-latest with Enter and Space', async () => {
     const { getByTestId } = mountFollowHarness([
       { id: 'm1', role: 'assistant', content: '一段。', streaming: false, segments: [] },

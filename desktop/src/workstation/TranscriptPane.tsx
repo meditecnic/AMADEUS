@@ -265,6 +265,20 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     scrollToLatest({ smooth: true });
   }, [scrollToLatest]);
 
+  // Something new below while the reader is up in the history: the way down lights until they are back at the end.
+  const tailMessage = visibleMessages[visibleMessages.length - 1];
+  const tail = tailMessage ? `${visibleMessages.length}:${tailMessage.id}:${tailMessage.content.length}` : '';
+  const [freshBelow, setFreshBelow] = useState(false);
+  const seenTail = useRef({ scope: presentationScope, tail });
+  useEffect(() => {
+    if (!showJumpToLatest || seenTail.current.scope !== presentationScope) {
+      seenTail.current = { scope: presentationScope, tail };
+      setFreshBelow(false);
+    } else if (tail !== seenTail.current.tail) {
+      setFreshBelow(true);
+    }
+  }, [showJumpToLatest, presentationScope, tail]);
+
   const handleCopyMessage = useCallback((text: string, label: string) => {
     void copyText(text).then((ok) => {
       pushMessageNotice(ok ? { text: label, kind: 'info' } : { text: '复制失败，请手动选中复制。', kind: 'error' });
@@ -415,9 +429,10 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
       {showJumpToLatest && (
         <button
           type="button"
-          className="ws2-to-latest"
+          className={`ws2-to-latest${freshBelow ? ' is-fresh' : ''}`}
           data-testid="jump-to-latest"
           aria-label="跳到最新"
+          aria-description={freshBelow ? '下面有新消息' : undefined}
           onClick={handleJumpToLatest}
           onKeyDown={(event) => {
             if (event.key === 'Enter' || event.key === ' ') {
@@ -426,7 +441,10 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
             }
           }}
         >
-          回到最新
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <path className="lozenge" d="M12 1.5 22.5 12 12 22.5 1.5 12Z" />
+            <path className="arrow" d="M12 7.2v8.6M8.6 12.6 12 16l3.4-3.4" />
+          </svg>
         </button>
       )}
     </div>
