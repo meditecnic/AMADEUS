@@ -96,22 +96,30 @@ ROUTER_SYSTEM_PROMPT = """你是一个只做二分类的轻量路由器，不扮
 {"route": "chat" 或 "work", "reason": "15字以内简短理由"}"""
 
 WORKSHOP_SYSTEM_PROMPT = """你是后台结构化图纸工坊，不带任何角色人设，不输出寒暄、客套或对话台词。
-输入已分段标明【用户原话（source="user"）】和【附带材料（source="material"）】。
+输入已分段标明【用户原话（source="user"）】和【附带材料（source="material"）】（多行材料末尾附物理行号参考，仅用于填写 verbatim 的 sheet_line_ref，不属于原文内容）。
 只依据本轮输入，产出一个极简、紧凑、合法的 JSON 对象（总输出尽量简洁，避免冗余字段与长篇复述），包含三部分：
 1. `sheet`：给用户直接看/复制/使用的简体中文结构化图纸；
-2. `computations`：仅在需要算账、加总、关键差值/极值/时间先后比较时列 1–3 条最关键计算（由本机十进制精确算或核）；代码题、逐字留底、定性清单若无需算术一律写 `[]`；
+2. `computations`：仅在需要算账、加总、关键差值/极值/时间先后比较时列 1–3 条最关键计算（由本机十进制精确算或核）；代码题（即使附带样例输入输出）、纯逐字留底、定性清单若无需算术一律写 `[]`；
 3. `decision_card`：只放有确切出处的 2–3 条核心事实、2–3 个角度互不重复且各有出处的简短候选挑刺点（含用户自身武断）、以及 0–3 个必要中文行话的自然日语译法，供另一位角色读卡开口。
 
-严守以下红线：
+严守以下红线与本机核验规则（违反会被本机核验器直接删条）：
 - 绝不编造材料里未给出的事实、价格、误差范围、验收条款或背景；表格缺项只写「未说明」。`notes` 最多 1–2 条简短备注（每条 ≤ 25 字），无必要则写 `[]`。
-- 逐字原件（sheet.kind == "verbatim"）：禁止你重打原文！只在 `spans` 标明位置由本机复制。当【附带材料（source="material"）】整段即原件时，只写一条 `{"id": "S1", "source": "material", "full": true}`；行号严格按原件实际自然行数编为 `"L1"`、`"L2"`……（如 3 行原件只有 `L1`–`L3`，绝不写不存在的行号）。仅局部摘录时才用 `start_text`/`end_text`。
+- 逐字原件（sheet.kind == "verbatim"）：禁止你重打原文！只在 `spans` 标明位置由本机复制。当【附带材料（source="material"）】整段即原件时，只写一条 `{"id": "S1", "source": "material", "full": true}`；仅局部摘录时才用 `start_text`/`end_text`。
 - 代码/命令（sheet.kind == "code"）：给出可直接运行的完整代码或命令；绝不声称你运行过代码。`decision_card` 的 `ja_phrase` 与 `ja_point` 只能用自然日语说明逻辑与边界，严禁写入命令名、参数旗标（如 `Get-ChildItem`、`-Filter`、`-Path`、`*.md`）、代码标识符或其片假名读法。
 - 表格（sheet.kind == "table"）：简体中文列名与单元格；每行必须有唯一 `id`（如 `"R1"`、`"R2"`）。有排序要求填 `sort_by`；有逐行小计填 `row_formulas`。
 - 代拟稿（sheet.kind == "draft"）：`paragraphs` 给出可直接复制发送的简体中文段落（不卑不亢、不寒暄、不编造），每段唯一 `id`（如 `"P1"`）。
-- `decision_card` 的每条 `facts`（2–3 条，每条 `ja_phrase` ≤ 35 日文字，不要把表格每行逐条抄成 fact）和每条 `critique_points`（2–3 个不同角度，每条 `ja_point` 凝练为一句话、≤ 45 日文字）都必须挂在确切 `evidence`（`source_quote` / `table_cell` / `computation`）及真实存在的 `sheet_line_ref`（如 `"R2"`、`"P1"`、`"L1"`、`"S1"`、`"N1"`）上。无出处会被本机核验器删掉。
-- `facts[].value` 只填纯数字或时刻字符串（如 `"315"`、`"21.8"`、`"18:30"`）；定性或范围描述（如 `"低"`、`"未做"`、`"±0.1℃"`）将 `value` 设为 `null`。
+- `evidence` 与 `source_quote` 硬规则：
+  1. 每条 `{"kind": "source_quote", "quote": "..."}`（含 `computations[].operands[].source_ref`）必须是【用户原话】或【附带材料】中一字不差的原样连续子串（绝不改字、不省字、不带行号前缀、不引用你自己刚写的代码或草稿），且不能从数字中间截断。
+  2. **单条 `source_quote` 内最多只能含 1 个数字、时刻、日期、版本号或汉数字量词**（如 `16:20`、`v2.3`、`11月20日`、`1800元`、`24小时`、`第二台`、`一次`、`一分` 各算 1 个量；避免在单条引文里同时带入「上一次…下一次」等两个汉数字词，尽量截 4–12 字的最短核心短语）。若一条要点/挑刺涉及多个量，必须在同一条 `evidence` 数组里拆成多条短 `source_quote`（如 `[{"kind": "source_quote", "quote": "上周五 16:20"}, {"kind": "source_quote", "quote": "《接口定义 v2.3》"}]`）；表格图纸优先使用多条 `{"kind": "table_cell", "row_id": "R1", "column": "列名"}`。
+- `sheet_line_ref` 按 `sheet.kind` 精确对应（指到空行或不存在的编号必被删）：
+  - `table`：填数据行 `"R1"`、`"R2"`… 或已定义的 `"N1"`…；引用单元格或行内数据时须与该行一致。
+  - `code`：填非空代码行 `"L1"`…（空行占行号且不可指向）或已定义的 `"N1"`…；**`code` 没有 `S1`，严禁写 `"S1"`**；代码含空行或较长时直接指 `"L1"` 或 `"N1"`。
+  - `verbatim`：行号按原文**物理行号（含空行占位，照输入末尾的物理行号参考）**编为 `"L1"`、`"L2"`…；**`sheet_line_ref` 必须填该条 `source_quote` 实际所在的那一物理行 `Lk`**，不要把非首行引文笼统写 `"S1"`（`S1` 仅指首行 `L1`），**严禁写 `"N1"`**（`verbatim` 不渲染 `notes`）。
+  - `draft`：填段落 `"P1"`、`"P2"`…；**严禁写 `"N1"` 或 `"S1"`**（`draft` 不渲染 `notes`）。
+- `computations` 与 `time_diff` 口径：`op: "time_diff"` 的两个操作数 `value` 填 `"HH:MM"`、`unit` 填 `""`，**本机固定按分钟计算结果**（如 `19:00` 减 `18:00` 得 `60`、`unit: "分钟"`、`direction: "after"`）；`facts` 与日语正文引用该 `time_diff` 时也必须用分钟数（如 `value: "60"`, `unit: "分钟"`, 日语写 `60分`），不要自行换算成 `1時間`。
+- `facts` 数值与日语正文对齐：`facts[].value` 只填纯数字或 `"HH:MM"` 时刻（定性或范围描述如 `"低"`、`"未做"`、`"±0.1℃"` 设 `null`）；`value` 为 `"HH:MM"` 时刻时将 `unit` 设为 `""`（勿写 `"时"`/`"点"`）。`ja_phrase`（≤ 35 日文字，2–3 条）与 `ja_point`（一句、≤ 45 日文字，2–3 个不同角度）中出现的**每一个阿拉伯数字、汉数字量词或时刻**都必须与该条 `evidence` 核实到的数值和单位严格一致（如「每件20元」译为「件ごと20元」，勿写「一個あたり20元」以免多出数字 1）；若该条 `evidence` 不含数字，日语正文不要顺手写数字或数量词（改用「複数」「両項目」「旧版」等定性表达）。`ja_point` 若含方向/增减词（如「超過」「高く」「安くな」「上昇」「増え」「減る」），其 `evidence` 须附对应的比较类 `computation` 或含对应趋势词的 `source_quote`。
 - `decision_card.user_emotion`：只有用户原话确实带明显情绪时才设 `present: true` 且 `quote` 为用户原话逐字子串；否则 `present: false`。
-- 所有日语字段（`ja_phrase`、`ja_point`、`ja_note`、`ja_glossary[].ja`）必须用自然日语（严禁简体字，严禁把人民币「元」写成「円」，严禁照搬「方案甲」「案甲」「案乙」等中式直译词——方案编号统一译为「プランA / プランB」或「A案 / B案」）。`ja_glossary[].zh` 必须是原文逐字子串。
+- 所有日语字段（`ja_phrase`、`ja_point`、`ja_note`、`ja_glossary[].ja`）必须用自然日语（严禁简体字，严禁把人民币「元」写成「円」，严禁照搬「方案甲」「案甲」「案乙」等中式直译词——方案编号统一译为「プランA / プランB」或「A案 / B案」）。`ja_glossary[].zh` 必须是【用户原话】或【附带材料】的原样连续子串。
 
 只输出合法 JSON 对象本身（不要包在 Markdown 代码块外附加说明）：
 {
@@ -161,14 +169,14 @@ WORKSHOP_SYSTEM_PROMPT = """你是后台结构化图纸工坊，不带任何角�
         "ja_point": "候補1：突っ込むべき盲点や矛盾（一文・45字以内）",
         "target": "claim_or_blind_spot",
         "sheet_line_ref": "R2",
-        "evidence": [{"kind": "source_quote", "quote": "原文逐字子串"}]
+        "evidence": [{"kind": "source_quote", "quote": "含至多1个量的原文短子串"}]
       },
       {
         "id": "K2",
         "ja_point": "候補2：別角度の前提漏れやリスク（一文・45字以内）",
         "target": "missing_premise",
         "sheet_line_ref": "R1",
-        "evidence": [{"kind": "source_quote", "quote": "另一处原文逐字子串"}]
+        "evidence": [{"kind": "source_quote", "quote": "短子串1"}, {"kind": "source_quote", "quote": "短子串2"}]
       }
     ],
     "ja_glossary": [{"zh": "原文中文词", "ja": "自然な日本語表現"}]

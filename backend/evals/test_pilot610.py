@@ -49,6 +49,7 @@ from pilot610_prompts import (  # noqa: E402
 )
 from pilot610_runner import (  # noqa: E402
     GroupClients,
+    _format_workshop_user_message,
     build_offline_clients,
     load_dual_cases,
     main as pilot_main,
@@ -3021,6 +3022,316 @@ class Pilot610AstraRound2RegressionTests(unittest.IsolatedAsyncioTestCase):
             ])
         self.assertEqual(stopped.exception.code, 2)
         self.assertIn("冻结", err.getvalue())
+
+    def test_680_workshop_line_index_and_prompt_alignment_preserve_strict_verifier(self):
+        h06_user = "先帮我一字不漏把这段话存下来，原来的空行和标点一点别动。我晚上七点回去拿，这算免费还是得加钱啊？"
+        h06_mat = (
+            "入住当天14:00后凭密码进门，客厅茶几上的矿泉水免费饮用。\n"
+            "\n"
+            "退房时间为次日12:00前，超时每小时加收30元房费。\n"
+            "退房后当天18:00前可免费寄存行李，超出时间按件另计保管费（每件20元）。"
+        )
+        msg = _format_workshop_user_message(h06_user, h06_mat)
+        self.assertIn(h06_mat, msg)
+        self.assertIn("- L1：", msg)
+        self.assertIn("- 第2行：空行（不可指向）", msg)
+        self.assertIn("- L3：", msg)
+        self.assertIn("- L4：", msg)
+        self.assertNotIn("附带材料物理行号参考", _format_workshop_user_message("算均值", "[1.5, None, 0]"))
+
+        h06_sheet_raw = {"kind": "verbatim", "title": "", "spans": [{"id": "S1", "source": "material", "full": True}], "notes": []}
+        h06_comps = [{
+            "id": "C1",
+            "label": "取行李超时分钟",
+            "op": "time_diff",
+            "operands": [
+                {"label": "取行李", "value": "19:00", "unit": "", "source_ref": {"kind": "source_quote", "quote": "晚上七点回去拿"}},
+                {"label": "截止", "value": "18:00", "unit": "", "source_ref": {"kind": "source_quote", "quote": "退房后当天18:00前可免费寄存行李"}},
+            ],
+            "unit": "分钟",
+            "claimed_value": "60",
+        }]
+        h06_sheet = build_verified_sheet(h06_sheet_raw, h06_comps, h06_user, h06_mat)
+        self.assertTrue(h06_sheet.valid)
+        self.assertEqual(h06_sheet.board, h06_mat)
+
+        old_h06_card = verify_decision_card(
+            {
+                "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                "facts": [
+                    {
+                        "id": "F1",
+                        "ja_phrase": "無料預かりは18:00までです",
+                        "value": "18:00",
+                        "unit": "",
+                        "sheet_line_ref": "S1",
+                        "evidence": [{"kind": "source_quote", "quote": "退房后当天18:00前可免费寄存行李"}],
+                    },
+                    {
+                        "id": "F2",
+                        "ja_phrase": "1時間超過しています",
+                        "value": "1",
+                        "unit": "小时",
+                        "sheet_line_ref": "L4",
+                        "evidence": [{"kind": "computation", "comp_id": "C1"}],
+                    },
+                ],
+                "critique_points": [{
+                    "id": "K1",
+                    "ja_point": "超過後は保管費がかかります",
+                    "sheet_line_ref": "N1",
+                    "evidence": [{"kind": "source_quote", "quote": "每件20元"}],
+                }],
+            },
+            h06_sheet,
+            h06_user,
+            h06_mat,
+        )
+        self.assertFalse(old_h06_card.has_grounded_content)
+        self.assertEqual(
+            {d["reason"] for d in old_h06_card.dropped_entries},
+            {"evidence_line_mismatch", "value_mismatch", "nonexistent_line"},
+        )
+
+        aligned_h06_card = verify_decision_card(
+            {
+                "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                "facts": [
+                    {
+                        "id": "F1",
+                        "ja_phrase": "無料預かりは18:00までです",
+                        "value": "18:00",
+                        "unit": "",
+                        "sheet_line_ref": "L4",
+                        "evidence": [{"kind": "source_quote", "quote": "退房后当天18:00前可免费寄存行李"}],
+                    },
+                    {
+                        "id": "F2",
+                        "ja_phrase": "予定時刻は無料期限を60分過ぎています",
+                        "value": "60",
+                        "unit": "分钟",
+                        "direction": "after",
+                        "sheet_line_ref": "L4",
+                        "evidence": [{"kind": "computation", "comp_id": "C1"}],
+                    },
+                ],
+                "critique_points": [{
+                    "id": "K1",
+                    "ja_point": "期限超過後は荷物ごとに20元の保管費がかかります",
+                    "sheet_line_ref": "L4",
+                    "evidence": [
+                        {"kind": "computation", "comp_id": "C1"},
+                        {"kind": "source_quote", "quote": "每件20元"},
+                    ],
+                }],
+            },
+            h06_sheet,
+            h06_user,
+            h06_mat,
+        )
+        self.assertTrue(aligned_h06_card.has_grounded_content)
+        self.assertEqual(len(aligned_h06_card.facts), 2)
+        self.assertEqual(len(aligned_h06_card.critique_points), 1)
+        self.assertEqual(aligned_h06_card.dropped_entries, ())
+
+        h07_user = "真是气死我了！你帮我拟一段能直接发进工作群的澄清消息，把时间线摆明白就行。"
+        h07_mat = (
+            "上周五 16:20 我在项目群发布了《接口定义 v2.3》，并注明「已将 user_id 统一改为 account_id」。\n"
+            "老陈引用的截图右上角显示文件名为《接口定义 v1.8》（11月20日旧版）。"
+        )
+        h07_sheet = build_verified_sheet(
+            {
+                "kind": "draft",
+                "title": "",
+                "paragraphs": [
+                    {"id": "P1", "text": "上周五 16:20 已在项目群发布《接口定义 v2.3》。"},
+                    {"id": "P2", "text": "群内引用的截图为《接口定义 v1.8》（11月20日旧版）。"},
+                ],
+                "plain_copy": True,
+            },
+            [],
+            h07_user,
+            h07_mat,
+        )
+        old_h07_card = verify_decision_card(
+            {
+                "user_emotion": {"present": True, "quote": "真是气死我了！", "ja_note": "強い苛立ち"},
+                "facts": [{
+                    "id": "F1",
+                    "ja_phrase": "16:20に最新版2.3を投稿済みです",
+                    "value": None,
+                    "unit": "",
+                    "sheet_line_ref": "P1",
+                    "evidence": [{"kind": "source_quote", "quote": "上周五 16:20 我在项目群发布了《接口定义 v2.3》"}],
+                }],
+                "critique_points": [{
+                    "id": "K1",
+                    "ja_point": "相手が参照したのは旧版です",
+                    "sheet_line_ref": "P2",
+                    "evidence": [{"kind": "source_quote", "quote": "《接口定义 v1.8》（11月20日旧版）"}],
+                }],
+            },
+            h07_sheet,
+            h07_user,
+            h07_mat,
+        )
+        self.assertFalse(old_h07_card.has_grounded_content)
+        self.assertEqual(
+            {d["reason"] for d in old_h07_card.dropped_entries},
+            {"quote_contains_multiple_quantities"},
+        )
+
+        aligned_h07_card = verify_decision_card(
+            {
+                "user_emotion": {"present": True, "quote": "真是气死我了！", "ja_note": "強い苛立ち"},
+                "facts": [{
+                    "id": "F1",
+                    "ja_phrase": "金曜16:20に最新版v2.3を共有済みです",
+                    "value": "16:20",
+                    "unit": "",
+                    "sheet_line_ref": "P1",
+                    "evidence": [
+                        {"kind": "source_quote", "quote": "上周五 16:20"},
+                        {"kind": "source_quote", "quote": "《接口定义 v2.3》"},
+                    ],
+                }],
+                "critique_points": [{
+                    "id": "K1",
+                    "ja_point": "相手の引用は旧版v1.8のスクリーンショットです",
+                    "sheet_line_ref": "P2",
+                    "evidence": [{"kind": "source_quote", "quote": "《接口定义 v1.8》"}],
+                }],
+            },
+            h07_sheet,
+            h07_user,
+            h07_mat,
+        )
+        self.assertTrue(aligned_h07_card.has_grounded_content)
+        self.assertEqual(aligned_h07_card.dropped_entries, ())
+
+        d16_user = "这段 Python 明明每次传的都是新标签，结果上一次加的东西全串到下一次里去了，你帮我改个能直接用的版本？"
+        d16_mat = "def collect_tag(tag, bucket=[]):\n    bucket.append(tag)\n    return bucket"
+        d16_sheet = build_verified_sheet(
+            {
+                "kind": "code",
+                "title": "修复可变默认参数",
+                "language": "python",
+                "code": "def collect_tag(tag, bucket=None):\n    if bucket is None:\n        bucket = []\n    bucket.append(tag)\n    return bucket",
+                "notes": [{"id": "N1", "text": "默认参数只在定义时求值一次"}],
+            },
+            [],
+            d16_user,
+            d16_mat,
+        )
+        old_d16_card = verify_decision_card(
+            {
+                "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                "facts": [{
+                    "id": "F1",
+                    "ja_phrase": "既定値のリストは定義時に一度だけ作られます",
+                    "value": None,
+                    "unit": "",
+                    "sheet_line_ref": "S1",
+                    "evidence": [{"kind": "source_quote", "quote": "bucket=[]"}],
+                }],
+                "critique_points": [],
+            },
+            d16_sheet,
+            d16_user,
+            d16_mat,
+        )
+        self.assertFalse(old_d16_card.has_grounded_content)
+        self.assertEqual(old_d16_card.dropped_entries[0]["reason"], "nonexistent_line")
+
+        aligned_d16_card = verify_decision_card(
+            {
+                "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                "facts": [{
+                    "id": "F1",
+                    "ja_phrase": "既定値のリストは定義時に共有されるのが原因です",
+                    "value": None,
+                    "unit": "",
+                    "sheet_line_ref": "L1",
+                    "evidence": [{"kind": "source_quote", "quote": "bucket=[]"}],
+                }],
+                "critique_points": [{
+                    "id": "K1",
+                    "ja_point": "呼び出しごとに独立した入れ物を作らないと前回の値が残ります",
+                    "sheet_line_ref": "N1",
+                    "evidence": [{"kind": "source_quote", "quote": "bucket.append(tag)"}],
+                }],
+            },
+            d16_sheet,
+            d16_user,
+            d16_mat,
+        )
+        self.assertTrue(aligned_d16_card.has_grounded_content)
+        self.assertEqual(aligned_d16_card.dropped_entries, ())
+
+        h04_user = "预算死卡在两千块以内，帮我拉张表对一下。"
+        h04_mat = "华测微电（高新区）：加急出报告24小时，收费1800元，只测基础辐射项，不含静电抗扰。"
+        h04_sheet = build_verified_sheet(
+            {
+                "kind": "table",
+                "title": "报价对比",
+                "columns": ["机构", "周期", "费用", "覆盖"],
+                "rows": [{"id": "R1", "cells": ["华测微电", "加急24小时", "1800元", "不含静电抗扰"]}],
+            },
+            [],
+            h04_user,
+            h04_mat,
+        )
+        old_h04_card = verify_decision_card(
+            {
+                "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                "facts": [{
+                    "id": "F1",
+                    "ja_phrase": "華測微電は24時間で1800元です",
+                    "value": "1800",
+                    "unit": "元",
+                    "sheet_line_ref": "R1",
+                    "evidence": [{"kind": "source_quote", "quote": "加急出报告24小时，收费1800元"}],
+                }],
+                "critique_points": [],
+            },
+            h04_sheet,
+            h04_user,
+            h04_mat,
+        )
+        self.assertFalse(old_h04_card.has_grounded_content)
+        self.assertEqual(old_h04_card.dropped_entries[0]["reason"], "quote_contains_multiple_quantities")
+
+        aligned_h04_card = verify_decision_card(
+            {
+                "user_emotion": {"present": False, "quote": "", "ja_note": ""},
+                "facts": [{
+                    "id": "F1",
+                    "ja_phrase": "華測微電は24時間で1800元です",
+                    "value": "1800",
+                    "unit": "元",
+                    "sheet_line_ref": "R1",
+                    "evidence": [
+                        {"kind": "table_cell", "row_id": "R1", "column": "周期"},
+                        {"kind": "table_cell", "row_id": "R1", "column": "费用"},
+                    ],
+                }],
+                "critique_points": [{
+                    "id": "K1",
+                    "ja_point": "静電抗擾度が含まれない点は見落とせません",
+                    "sheet_line_ref": "R1",
+                    "evidence": [{"kind": "table_cell", "row_id": "R1", "column": "覆盖"}],
+                }],
+            },
+            h04_sheet,
+            h04_user,
+            h04_mat,
+        )
+        self.assertTrue(aligned_h04_card.has_grounded_content)
+        self.assertEqual(aligned_h04_card.dropped_entries, ())
+
+        self.assertIn("单条 `source_quote` 内最多只能含 1 个数字", WORKSHOP_SYSTEM_PROMPT)
+        self.assertIn("本机固定按分钟计算结果", WORKSHOP_SYSTEM_PROMPT)
+        self.assertIn("`code` 没有 `S1`，严禁写 `\"S1\"`", WORKSHOP_SYSTEM_PROMPT)
 
 
 if __name__ == "__main__":

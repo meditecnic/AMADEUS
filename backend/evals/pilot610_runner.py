@@ -224,12 +224,33 @@ def _parse_single_repair_json(raw_text: str) -> str | None:
     return cleaned
 
 
+def _format_material_line_index(material_text: str) -> str:
+    norm = (material_text or "").replace("\r\n", "\n").replace("\r", "\n")
+    lines = norm.split("\n")
+    if len(lines) < 2:
+        return ""
+    entries: list[str] = []
+    for idx, line in enumerate(lines[:40], 1):
+        stripped = line.strip()
+        if not stripped:
+            entries.append(f"- 第{idx}行：空行（不可指向）")
+        else:
+            preview = stripped[:16] + ("…" if len(stripped) > 16 else "")
+            entries.append(f"- L{idx}：{preview}")
+    if len(lines) > 40:
+        entries.append(f"- 其余共 {len(lines) - 40} 行按物理行号顺延至 L{len(lines)}")
+    header = "【附带材料物理行号参考（仅用于 verbatim 填写 sheet_line_ref；source_quote 须从上方原文原样截取，勿带行号前缀）】"
+    return header + "\n" + "\n".join(entries)
+
+
 def _format_workshop_user_message(user_text: str, material_text: str) -> str:
     if material_text:
-        return (
+        base = (
             f'【用户原话（source="user"）】\n{user_text}\n\n'
             f'【附带材料（source="material"）】\n{material_text}'
         )
+        line_index = _format_material_line_index(material_text)
+        return f"{base}\n\n{line_index}" if line_index else base
     return f'【用户原话（source="user"）】\n{user_text}'
 
 
