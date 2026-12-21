@@ -164,7 +164,11 @@ export function useMessageTruncate({
         closeAndReloadStale();
         return;
       }
-      if (verified.deletedTurns !== currentTarget.deletedTurns || verified.fromMessageId !== currentTarget.fromMessageId) {
+      if (
+        verified.deletedTurns !== currentTarget.deletedTurns
+        || verified.fromMessageId !== currentTarget.fromMessageId
+        || (verified.deletedAttachments ?? 0) !== (currentTarget.deletedAttachments ?? 0)
+      ) {
         if (hasInflightRefresh) hydrateMessageIds?.(rows, true);
         if (currentTarget.mode === 'edit' && editedText) failedEditDraftRef.current = editedText;
         setTarget(verified);

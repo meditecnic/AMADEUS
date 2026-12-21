@@ -181,6 +181,35 @@ describe('resolveTruncateTarget & MessageMenu keyboard access', () => {
     fireEvent.keyDown(lastTrigger, { key: 'Enter' });
     expect(screen.getByRole('menuitem', { name: '回到这里…' })).not.toHaveAttribute('title');
   });
+
+  it('disables edit-and-resend with an explicit title on attachment-only user messages while keeping rollback available', () => {
+    const attachmentOnly: Message = {
+      id: 'u-att-only',
+      dbId: 20,
+      role: 'user',
+      content: '',
+      attachments: [{ id: 'att-1', kind: 'image', name: 'chart.png', mime: 'image/png', size: 2048 }],
+    };
+    const messages: Message[] = [
+      attachmentOnly,
+      { id: 'a-att-1', dbId: 21, role: 'assistant', content: '見たわ。', translation: '看过了。' },
+      { id: 'u-next', dbId: 22, role: 'user', content: '下一轮' },
+      { id: 'a-next', dbId: 23, role: 'assistant', content: '次よ。', translation: '下一句。' },
+    ];
+    render(
+      <div className="ws2">
+        <MessageMenu message={attachmentOnly} messages={messages} replay={null} onCopy={vi.fn()} onTruncateRequest={vi.fn()} />
+      </div>,
+    );
+    const trigger = screen.getByTestId('message-menu-trigger-u-att-only');
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'Enter' });
+
+    const editItem = screen.getByRole('menuitem', { name: '改这句重发…' });
+    expect(editItem).toHaveAttribute('aria-disabled', 'true');
+    expect(editItem).toHaveAttribute('title', expect.stringContaining('仅含附件'));
+    expect(screen.getByRole('menuitem', { name: '回到这里…' })).not.toHaveAttribute('aria-disabled', 'true');
+  });
 });
 
 describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
@@ -244,6 +273,7 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     expect(screen.getByText(/她会忘掉只在这 1 轮里说过的事/)).toBeInTheDocument();
     expect(screen.getByText(/你置顶、手动确认或手动修改过的记忆会保留/)).toBeInTheDocument();
     expect(screen.getByText(/此操作无法撤销/)).toBeInTheDocument();
+    expect(screen.queryByText(/附件文件会被永久删除/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '确认回到这里' }));
     await waitFor(() => expect(wsMock.applyTruncate).toHaveBeenCalledWith(12));
     expect(callOrder[0]).toBe('stopAll');
@@ -1024,5 +1054,108 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     }, []);
     expect(model.revisionSummary).toBe('2 个版本 · 已在回退对话后恢复到早期说法');
     expect(model.historyVersions[1].changeKindHuman).toBe('回退对话后恢复（沿用第 1 版）');
+  });
+
+  it('warns about permanent attachment deletion and text-only resend when editing a message with attachments', async () => {
+    const withAttachment: Message[] = [
+      ...SAMPLE.slice(0, 2).map((m) => ({ ...m })),
+      {
+        id: 'u2',
+        dbId: 12,
+        role: 'user',
+        content: '帮我看下这张实验图',
+        attachments: [{ id: 'att-1', kind: 'image', name: 'exp.png', mime: 'image/png', size: 4096 }],
+      },
+      { ...SAMPLE[3] },
+    ];
+    wsMock.messages = withAttachment;
+    const existing = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((url, init) => {
+      if (String(url).includes('/api/conversations/conv-1/messages?')) {
+        return Promise.resolve(Response.json(withAttachment.map((m) => ({
+          id: m.dbId,
+          role: m.role,
+          content: m.content,
+          translation: m.translation,
+          attachments: m.attachments,
+        }))));
+      }
+      return existing(url, init);
+    });
+    await mountSelected();
+
+    openAction('u2', '改这句重发…');
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByText(/1 个附件文件会被永久删除/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/备份不含附件文件，无法从备份恢复/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/重发时只会发送改写后的文字，不会携带原附件/)).toBeInTheDocument();
+    expect(within(dialog).getByText(BACKUP_RESIDUE_NOTE)).toBeInTheDocument();
+  });
+
+  it('warns about permanent attachment deletion without resend wording when rolling back over an attachment-only message', async () => {
+    const withAttachmentOnly: Message[] = [
+      ...SAMPLE.slice(0, 2).map((m) => ({ ...m })),
+      {
+        id: 'u2',
+        dbId: 12,
+        role: 'user',
+        content: '',
+        attachments: [{ id: 'att-2', kind: 'file', name: 'notes.pdf', mime: 'application/pdf', size: 8192 }],
+      },
+      { ...SAMPLE[3] },
+    ];
+    wsMock.messages = withAttachmentOnly;
+    await mountSelected();
+
+    openAction('a1', '回到这里…');
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).getByText(/1 个附件文件会被永久删除/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/备份不含附件文件，无法从备份恢复/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/重发时只会发送改写后的文字/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText(BACKUP_RESIDUE_NOTE)).toBeInTheDocument();
+  });
+
+  it('omits attachment deletion warning on edit-and-resend when no truncated turn has attachments', async () => {
+    await mountSelected();
+
+    openAction('u2', '改这句重发…');
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).queryByText(/附件文件会被永久删除/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/不会携带原附件/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText(BACKUP_RESIDUE_NOTE)).toBeInTheDocument();
+  });
+
+  it('re-prompts with updated attachment warning when history verification discovers an attachment in truncated turns', async () => {
+    await mountSelected();
+    const existing = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation((url, init) => {
+      if (String(url).includes('/api/conversations/conv-1/messages?')) {
+        return Promise.resolve(Response.json([
+          { id: 10, role: 'user', content: '第一轮问题' },
+          { id: 11, role: 'assistant', content: '最初の答えよ。', translation: '第一个回答。' },
+          {
+            id: 12,
+            role: 'user',
+            content: '第二轮问题',
+            attachments: [{ id: 'att-late', kind: 'image', name: 'late.png', mime: 'image/png', size: 1024 }],
+          },
+          { id: 13, role: 'assistant', content: '二つ目の答えよ。', translation: '第二个回答。' },
+        ]));
+      }
+      return existing(url, init);
+    });
+    callOrder = [];
+
+    openAction('a1', '回到这里…');
+    const dialog = screen.getByRole('alertdialog');
+    expect(within(dialog).queryByText(/附件文件会被永久删除/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '确认回到这里' }));
+    expect(await within(dialog).findByText('对话内容刚刚有更新，请刷新画面确认后再试。')).toBeInTheDocument();
+    expect(within(dialog).getByText(/1 个附件文件会被永久删除/)).toBeInTheDocument();
+    expect(callOrder.filter((call) => call.startsWith('truncate:'))).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: '确认回到这里' }));
+    await waitFor(() => expect(wsMock.applyTruncate).toHaveBeenCalledWith(12));
   });
 });
