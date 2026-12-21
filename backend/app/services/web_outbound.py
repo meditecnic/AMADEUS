@@ -71,7 +71,7 @@ _NO_WEB = re.compile(
     r"(?:search|look(?:ing)?\s+up|browse|browsing|go online|internet|web\b|googl)", re.I,
 )
 _ID_SHAPES = re.compile(
-    r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+    r"@"
     r"|[A-Za-z]{1,6}[-_]?\d{3,}|\d{5,}|[零〇一二三四五六七八九幺]{6,}"
     r"|[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼][A-Z][\s·-]?[A-Z0-9]{5,6}"
     r"|\b(?:apt|apartment|room|rm|suite|ste|unit|flat|floor|fl|bldg|building|block|lot|ext)\.?\s*[A-Za-z]?\d"

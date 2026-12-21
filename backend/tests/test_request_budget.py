@@ -128,7 +128,7 @@ def tokens(messages):
     return request_envelope_tokens(messages, "", "", lambda rows, *_: rows)
 
 
-@pytest.mark.parametrize("kind", ["first", "short", "forced", "web_second", "recall", "refresh"])
+@pytest.mark.parametrize("kind", ["first", "short", "routed", "web_second", "recall", "refresh"])
 async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kind):
     import app.services.turn_tool_orchestrator as orchestrator
 
@@ -139,8 +139,10 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
     sent_envelopes = []
     suppress_auto_title(monkeypatch)
     patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value=SYSTEM))
-    patch_pipeline(monkeypatch, "should_force_search", lambda text: kind == "forced")
-    monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: kind == "forced")
+    if kind == "routed":
+        router = AsyncMock(return_value={"search_query": CURRENT.rstrip("。")})
+        monkeypatch.setattr(type(deepseek_service), "complete_json", staticmethod(router))
+    monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: kind == "routed")
     if kind in {"web_second", "recall", "refresh"}:
         monkeypatch.setattr(type(chat_ws.model_catalog), "uses_native_reasoning", staticmethod(lambda *_args: False))
     patch_pipeline(monkeypatch, "execute_tool_call", AsyncMock(return_value=WEB[0][1]))
@@ -155,9 +157,10 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
         empty_memory = {"role": "system", "content": memory(0).block + "\n" + MEMORY_SECOND_TURN_NOTE}
         base = tokens(envelope([original[-1], empty_memory, tail], effective))
         recalled = memory((BUDGET - base) // 2)
-    monkeypatch.setattr(orchestrator, "apply_v11_tool_batch", AsyncMock(return_value=ToolBatchOutcome(
-        status="ok", recall_result=recalled if kind in {"recall", "refresh"} else None,
-    )))
+    if kind != "routed":
+        monkeypatch.setattr(orchestrator, "apply_v11_tool_batch", AsyncMock(return_value=ToolBatchOutcome(
+            status="ok", recall_result=recalled if kind in {"recall", "refresh"} else None,
+        )))
     monkeypatch.setattr(orchestrator, "refresh_candidates_for_send", AsyncMock(return_value=recalled))
 
     async def capture(self, **kwargs):
@@ -205,8 +208,8 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
     else:
         assert getattr(session.turn_execution, "dropped_history_messages", 0) > 0
         assert "budget=32000" in caplog.text
-    if kind in {"forced", "web_second"}:
-        evidence = [(CURRENT.rstrip("。"), WEB[0][1])] if kind == "forced" else WEB
+    if kind in {"routed", "web_second"}:
+        evidence = [(CURRENT.rstrip("。"), WEB[0][1])] if kind == "routed" else WEB
         assert web_evidence_message(evidence) in captures[-1]
     if kind in {"recall", "refresh"}:
         assert {"role": "system", "content": recalled.block + "\n" + MEMORY_SECOND_TURN_NOTE} in captures[1]
