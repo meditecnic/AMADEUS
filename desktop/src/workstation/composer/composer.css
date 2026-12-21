@@ -123,7 +123,7 @@
 .ws2 .ws2-c2 .ws2-model .provider-controls { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .ws2 .ws2-c2 .ws2-model-slot { flex: 0 1 auto; width: auto; max-width: none; }
 .ws2 .ws2-c2 .ws2-model-slot::before { display: none; }
-.ws2 .ws2-c2 .ws2-model :is(.ws2-picker-trigger, .salieri-select-trigger) { height: 24px; max-width: none; padding: 0 4px 0 5px; }
+.ws2 .ws2-c2 .ws2-model :is(.ws2-picker-trigger, .salieri-select-trigger) { height: 24px; max-width: 100%; padding: 0 4px 0 5px; }
 .ws2 .ws2-c2 .ws2-model .provider-controls.is-compact .ws2-picker-trigger .ws2-pmark { display: none; }
 .ws2 .ws2-c2 .ws2-model .ws2-picker-pop { bottom: calc(100% + 12px); right: -4px; }
 

@@ -360,6 +360,10 @@ export function ModelPicker({
                         aria-description={[option.hint, marksDescription(option.marks), conn.locked && '回复中暂不可切换'].filter(Boolean).join(' · ') || undefined}
                         className={`${i === Math.min(active, rows.length - 1) ? 'active' : ''}${off ? ' disabled' : ''}`}
                         onMouseMove={() => { if (active !== i) setActive(i); }}
+                        onPointerEnter={(event) => {
+                          const label = event.currentTarget.querySelector<HTMLElement>('.label');
+                          if (label) label.title = label.scrollWidth > label.clientWidth ? option.label : '';
+                        }}
                         onClick={() => choose(row)}
                       >
                         <span className="label">{option.label}</span>

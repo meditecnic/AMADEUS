@@ -360,6 +360,21 @@ test.describe('look and motion in the real browser', () => {
     expect(await fixed()).toEqual(before);
   });
 
+  test('in a narrow window a long model name is cut short before the voice and send keys', async ({ page, app }) => {
+    await page.setViewportSize({ width: 860, height: 640 });
+    await app.enter('workstation-long');
+    const picker = page.getByRole('button', { name: '模型', exact: true });
+    await picker.click();
+    await page.getByRole('listbox', { name: '模型' }).getByRole('option', { name: '本地观测模型 1 · 双语推理与长上下文预览', exact: true }).click();
+    await expect(picker).toContainText('本地观测模型 1');
+    const [name, voice, send, field] = [
+      await box(picker), await box(page.getByRole('button', { name: '语音输入' })), await box(page.getByRole('button', { name: '发送' })), await box(app.composer()),
+    ];
+    expect(name.x).toBeGreaterThanOrEqual(field.x);
+    expect(name.x + name.width).toBeLessThanOrEqual(voice.x);
+    expect(voice.x + voice.width).toBeLessThanOrEqual(send.x);
+  });
+
   test('the model deck and the level slip close from their own key, Esc, or a click outside, with no tip flashing up', async ({ page, app }) => {
     await app.enter('workstation-long');
     const picker = page.getByRole('button', { name: '模型', exact: true });
