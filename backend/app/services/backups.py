@@ -279,6 +279,44 @@ def create_backup(reason: str = "manual", *, salvage: bool = False, stop: thread
         return manifest
 
 
+def _read_restore_request(request_path: Path) -> dict:
+    try:
+        request = json.loads(request_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise BackupError("invalid_restore_request", f"Restore journal is unreadable or corrupt: {exc}", 409) from exc
+    if not isinstance(request, dict):
+        raise BackupError("invalid_restore_request", "Restore journal is malformed", 409)
+    return request
+
+
+def _rollback_originals(request: dict) -> None:
+    rollback_id = request.get("rollback_id")
+    originals = request.get("originals")
+    if not isinstance(rollback_id, str) or not isinstance(originals, list) or not all(
+        isinstance(item, str) for item in originals
+    ):
+        raise BackupError("invalid_restore_request", "Restore rollback metadata is invalid", 409)
+    rollback_dir = _directory(rollback_id) / "originals"
+    candidates = [
+        candidate
+        for relative in sorted(database_files() | CONFIG_FILES)
+        for candidate in (relative, relative + "-wal", relative + "-shm")
+    ]
+    original_set = set(originals)
+    if not original_set.issubset(candidates):
+        raise BackupError("invalid_restore_request", "Restore rollback lists unexpected files", 409)
+    for candidate in candidates:
+        saved = _local(rollback_dir, candidate)
+        target = _local(_root(), candidate)
+        if saved.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(saved, target)
+        elif candidate not in original_set:
+            target.unlink(missing_ok=True)
+    if rollback_dir.exists():
+        shutil.rmtree(rollback_dir)
+
+
 def _recover_interrupted_request(request: dict) -> bool:
     from app.services import data_startup
 
@@ -286,18 +324,10 @@ def _recover_interrupted_request(request: dict) -> bool:
     if data_startup.available():
         return False
     try:
-        rollback_dir = _directory(request.get("rollback_id") or "") / "originals"
+        _rollback_originals(request)
     except (BackupError, OSError, TypeError):
-        return True
-    for relative in request.get("originals") or ():
-        try:
-            target = _local(_root(), relative)
-            saved = _local(rollback_dir, relative)
-            if not target.exists() and saved.exists():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(saved, target)
-        except (BackupError, OSError, TypeError):
-            logging.getLogger(__name__).warning("Could not finish moving a restore original")
+        logging.getLogger(__name__).warning("Could not finish rolling back interrupted restore")
+        return False
     return True
 
 
@@ -305,8 +335,9 @@ def schedule_restore(backup_id: str) -> dict:
     with _lock:
         request_path = _root() / "restore-request.json"
         if request_path.exists():
-            request = json.loads(request_path.read_text(encoding="utf-8"))
-            if request.get("phase") == "applying" and not _recover_interrupted_request(request):
+            request = _read_restore_request(request_path)
+            phase = request.get("phase")
+            if phase != "pending" and not (phase == "applying" and _recover_interrupted_request(request)):
                 raise BackupError("restore_pending", "An interrupted rollback must finish first", 409)
         load_manifest(backup_id)
         atomic_json(request_path, {"id": backup_id, "phase": "pending"})
@@ -331,7 +362,7 @@ def cancel_restore() -> dict:
         request_path = _root() / "restore-request.json"
         if not request_path.exists():
             raise BackupError("restore_not_pending", "No pending restore", 409)
-        request = json.loads(request_path.read_text(encoding="utf-8"))
+        request = _read_restore_request(request_path)
         phase = request.get("phase")
         if phase != "pending" and not (phase == "applying" and _recover_interrupted_request(request)):
             raise BackupError("restore_in_progress", "Restore or rollback already started", 409)
@@ -441,18 +472,8 @@ def apply_pending_restore() -> str | None:
         except Exception as exc:
             detail = str(exc)
             try:
-                if 'request' in locals() and request.get("phase") == "applying":
-                    rollback_dir = _directory(request["rollback_id"]) / "originals"
-                    for relative in database_files() | CONFIG_FILES:
-                        for candidate in (relative, relative + "-wal", relative + "-shm"):
-                            saved = _local(rollback_dir, candidate)
-                            target = _local(_root(), candidate)
-                            if saved.exists():
-                                target.parent.mkdir(parents=True, exist_ok=True)
-                                os.replace(saved, target)
-                            elif candidate not in request["originals"]:
-                                target.unlink(missing_ok=True)
-                    shutil.rmtree(rollback_dir, ignore_errors=True)
+                if 'request' in locals() and isinstance(request, dict) and request.get("phase") == "applying":
+                    _rollback_originals(request)
                 request_path.unlink(missing_ok=True)
             except Exception as rollback_error:
                 detail += f"; rollback incomplete: {rollback_error}; retry on next startup"

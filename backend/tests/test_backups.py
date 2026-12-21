@@ -344,3 +344,124 @@ def test_data_status_reports_the_pending_restore_over_http(app_client):
     backups.atomic_json(path, {"id": "chosen-backup", "phase": "pending"})
     assert app_client.delete("/api/data/restore").json() == {"cancelled": True}
     assert pending() is None
+
+
+def _setup_interrupted_split_brain_restore(data_root):
+    control = make_database(data_root, "control.sqlite3", value="backup_A")
+    extra = make_database(data_root, "worldlines/beta/memory.sqlite3", value="extra_A")
+    selected = backups.create_backup()
+    backup_control_bytes = control.read_bytes()
+    extra_bytes = extra.read_bytes()
+    extra.unlink()
+
+    with closing(sqlite3.connect(control)) as connection:
+        connection.execute("UPDATE sample SET value='live_B'")
+        connection.commit()
+    history = make_database(data_root, "worldlines/sg/history.sqlite3", value="live_B")
+    rollback = backups.create_backup("pre-restore")
+
+    originals_dir = data_root / "backups" / rollback["id"] / "originals"
+    saved_control = originals_dir / "control.sqlite3"
+    saved_history = originals_dir / "worldlines/sg/history.sqlite3"
+    saved_control.parent.mkdir(parents=True, exist_ok=True)
+    saved_history.parent.mkdir(parents=True, exist_ok=True)
+    control.replace(saved_control)
+    history.replace(saved_history)
+
+    control.write_bytes(backup_control_bytes)
+    extra.parent.mkdir(parents=True, exist_ok=True)
+    extra.write_bytes(extra_bytes)
+
+    journal = data_root / "restore-request.json"
+    backups.atomic_json(journal, {
+        "id": selected["id"],
+        "phase": "applying",
+        "rollback_id": rollback["id"],
+        "originals": ["control.sqlite3", "worldlines/sg/history.sqlite3"],
+    })
+    return selected, rollback, originals_dir, journal, control, history, extra
+
+
+def _enter_recovery_client():
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    return TestClient(
+        app,
+        base_url="http://localhost",
+        headers={"host": "localhost", "origin": "http://localhost:1420"},
+        raise_server_exceptions=False,
+    )
+
+
+def test_recovery_cancel_overwrites_split_brain_targets_and_removes_extras(data_root, monkeypatch):
+    _, _, originals_dir, journal, control, history, extra = _setup_interrupted_split_brain_restore(data_root)
+    real_replace = backups.os.replace
+
+    def block_startup_rollback(source, target):
+        if "originals" in Path(source).parts:
+            raise PermissionError("injected startup lock")
+        return real_replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backups.os, "replace", block_startup_rollback)
+        with _enter_recovery_client() as client:
+            patch.undo()
+            assert client.get("/api/data/status").json()["available"] is False
+            response = client.delete("/api/data/restore")
+
+    assert response.status_code == 200
+    assert response.json() == {"cancelled": True}
+    assert value_at(control) == "live_B"
+    assert value_at(history) == "live_B"
+    assert not extra.exists()
+    assert not originals_dir.exists()
+    assert not journal.exists()
+
+
+@pytest.mark.parametrize("action", ["cancel", "schedule"])
+def test_recovery_restore_endpoints_fail_closed_on_locked_file(data_root, monkeypatch, action):
+    selected, _, originals_dir, journal, _, _, _ = _setup_interrupted_split_brain_restore(data_root)
+    journal_before = journal.read_text(encoding="utf-8")
+    real_replace = backups.os.replace
+
+    def block_rollback(source, target):
+        if "originals" in Path(source).parts:
+            raise PermissionError("injected file lock")
+        return real_replace(source, target)
+
+    monkeypatch.setattr(backups.os, "replace", block_rollback)
+    with _enter_recovery_client() as client:
+        assert client.get("/api/data/status").json()["available"] is False
+        if action == "cancel":
+            response = client.delete("/api/data/restore")
+        else:
+            response = client.post(f"/api/data/backups/{selected['id']}/restore")
+
+    assert response.status_code == 409
+    assert response.json()["detail"]["code"] in {"restore_in_progress", "restore_pending"}
+    assert journal.exists()
+    assert journal.read_text(encoding="utf-8") == journal_before
+    assert (originals_dir / "control.sqlite3").exists()
+    assert (originals_dir / "worldlines/sg/history.sqlite3").exists()
+
+
+@pytest.mark.parametrize("action", ["cancel", "schedule"])
+@pytest.mark.parametrize("corrupt_body", ["{corrupt", "[]"])
+def test_corrupt_restore_journal_returns_structured_backup_error(data_root, action, corrupt_body):
+    make_database(data_root)
+    selected = backups.create_backup()
+    journal = data_root / "restore-request.json"
+
+    with _enter_recovery_client() as client:
+        journal.write_text(corrupt_body, encoding="utf-8")
+        if action == "cancel":
+            response = client.delete("/api/data/restore")
+        else:
+            response = client.post(f"/api/data/backups/{selected['id']}/restore")
+
+    assert response.status_code == 409
+    payload = response.json()
+    assert isinstance(payload.get("detail"), dict)
+    assert isinstance(payload["detail"].get("code"), str) and payload["detail"]["code"]
+    assert journal.read_text(encoding="utf-8") == corrupt_body
