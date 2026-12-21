@@ -1267,7 +1267,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       const isTerminalClose = event?.code === 4401 || event?.code === 4403 || event?.code === 4409;
       const refundedBudget = rejectedAt !== null && Date.now() - rejectedAt >= REJECTED_SESSION_STABLE_MS;
       const willExhaustRetries = !isTerminalClose && !refundedBudget && reconnectCountRef.current >= RECONNECT_ATTEMPTS;
-      const closeErrorCode = event?.code === 4401 ? 'unauthenticated' : 'connection_closed';
+      const closeErrorCode = event?.code === 4401
+        ? 'unauthenticated'
+        : (isTerminalClose || willExhaustRetries) ? 'conversation_switch_disconnected' : 'connection_closed';
       if (pendingConversationSwitchRef.current) {
         const pending = pendingConversationSwitchRef.current;
         pendingConversationSwitchRef.current = null;

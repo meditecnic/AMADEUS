@@ -1430,6 +1430,42 @@ it('recovers from terminal WebSocket disconnect (4401) during conversation switc
   await verifyActionableAfterSwitchFailure(onWorldlineChange);
 });
 
+it.each([4403, 4409] as const)('recovers from terminal WebSocket disconnect (%i) during conversation switch with abandoned-switch wording', async (closeCode) => {
+  const targetRow = { ...newRow, provider_id: 'local', model_id: 'local-model' };
+  const otherRow = { ...oldRow, id: 'other', title: '另一段对话', is_selected: false };
+  rows = [targetRow, otherRow, oldRow];
+  const { onWorldlineChange } = await startOld(false);
+
+  FakeWebSocket.autoSwitch = false;
+  FakeWebSocket.autoReady = false;
+  const firstSocket = latest();
+  await clickHistory('new');
+  expect(firstSocket.sent.some(f => f.type === 'conversation.switch' && f.conversation_id === 'new')).toBe(true);
+
+  const countBeforeClose = FakeWebSocket.instances.length;
+  act(() => {
+    firstSocket.readyState = 3;
+    firstSocket.onclose?.({ code: closeCode });
+  });
+  await flush(100);
+
+  expect(FakeWebSocket.instances).toHaveLength(countBeforeClose);
+  const toast = screen.getByTestId('session-error-toast');
+  expect(toast).toHaveTextContent('和本地服务的连接断开了，这次切换没有完成，请重新选择。');
+  expect(toast).not.toHaveTextContent('连上后会自动回到这段对话');
+  expect(active()).toBe('old');
+  expect(newButton()).toBeEnabled();
+
+  fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
+  await act(async () => {
+    latest().open();
+    latest().ready({ provider_id: 'deepseek', model, reasoning_effort: null });
+  });
+  expect(latest().sent.find(f => f.type === 'auth')).toMatchObject({ conversation_id: 'old' });
+
+  await verifyActionableAfterSwitchFailure(onWorldlineChange);
+});
+
 it('recovers from exhausted WebSocket reconnects during conversation switch without busy deadlock', async () => {
   const targetRow = { ...newRow, provider_id: 'local', model_id: 'local-model' };
   const otherRow = { ...oldRow, id: 'other', title: '另一段对话', is_selected: false };
@@ -1449,7 +1485,9 @@ it('recovers from exhausted WebSocket reconnects during conversation switch with
   act(() => latest().drop());
   await flush(10);
 
-  expect(screen.getByTestId('session-error-toast')).toBeInTheDocument();
+  const toast = screen.getByTestId('session-error-toast');
+  expect(toast).toHaveTextContent('和本地服务的连接断开了，这次切换没有完成，请重新选择。');
+  expect(toast).not.toHaveTextContent('连上后会自动回到这段对话');
   expect(active()).toBe('old');
   expect(newButton()).toBeEnabled();
 
@@ -1461,6 +1499,35 @@ it('recovers from exhausted WebSocket reconnects during conversation switch with
   expect(latest().sent.find(f => f.type === 'auth')).toMatchObject({ conversation_id: 'old' });
 
   await verifyActionableAfterSwitchFailure(onWorldlineChange);
+});
+
+it('keeps auto-reconnect wording on transient disconnect during conversation switch while retry budget remains', async () => {
+  const targetRow = { ...newRow, provider_id: 'local', model_id: 'local-model' };
+  rows = [targetRow, oldRow];
+  await startOld(false);
+
+  FakeWebSocket.autoSwitch = false;
+  FakeWebSocket.autoReady = false;
+  const firstSocket = latest();
+  await clickHistory('new');
+  expect(firstSocket.sent.some(f => f.type === 'conversation.switch' && f.conversation_id === 'new')).toBe(true);
+
+  act(() => firstSocket.drop());
+  await flush(10);
+
+  const toast = screen.getByTestId('session-error-toast');
+  expect(toast).toHaveTextContent('和本地服务的连接断开了，连上后会自动回到这段对话。');
+
+  await flush(1000);
+  const reconnectedSocket = latest();
+  expect(reconnectedSocket).not.toBe(firstSocket);
+  await act(async () => {
+    reconnectedSocket.open();
+    reconnectedSocket.ready({ provider_id: 'local', model: 'local-model', reasoning_effort: null });
+  });
+  expect(reconnectedSocket.sent.find(f => f.type === 'auth')).toMatchObject({ conversation_id: 'new' });
+  expect(active()).toBe('new');
+  expect(screen.getByText('历史 new')).toBeInTheDocument();
 });
 
 it('recovers from unauthenticated error frame during live conversation switch without busy deadlock', async () => {

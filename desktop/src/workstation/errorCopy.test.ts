@@ -33,8 +33,9 @@ describe('errorCopy (B05: codes said in words)', () => {
   });
 
   it('says conversation errors in words and keeps the code only when it has no sentence', () => {
-    for (const code of ['conversation_not_found', 'conversation_switch_failed', 'switch_failed', 'socket_not_ready',
-      'connection_closed', 'unauthenticated', 'invalid_worldline', 'model_unavailable', 'missing_credential']) {
+    for (const code of ['conversation_not_found', 'conversation_switch_failed', 'conversation_switch_timeout',
+      'conversation_switch_disconnected', 'switch_failed', 'socket_not_ready', 'connection_closed',
+      'unauthenticated', 'invalid_worldline', 'model_unavailable', 'missing_credential']) {
       const { text, known } = sessionErrorText(code);
       expect(known, code).toBe(true);
       expect(text).not.toContain(code);
@@ -48,6 +49,9 @@ describe('errorCopy (B05: codes said in words)', () => {
   it('says only what is true after a conversation could not be opened ([427] rework)', () => {
     // The list is reread in the background and that can fail too: the sentence does not promise it.
     expect(sessionErrorText('conversation_not_found').text).not.toMatch(/列表|重新读取|刷新/);
+    expect(sessionErrorText('conversation_switch_disconnected').text).toContain('这次切换没有完成');
+    expect(sessionErrorText('conversation_switch_disconnected').text).not.toContain('连上后会自动回到这段对话');
+    expect(sessionErrorText('connection_closed').text).toContain('连上后会自动回到这段对话');
     // A rejected target leaves you in the conversation you came from: the composer below belongs to that one, so the
     // sentence says where you are and points elsewhere, never at the model below.
     for (const code of ['model_unavailable', 'missing_credential']) {
