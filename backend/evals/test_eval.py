@@ -372,6 +372,40 @@ class Stage2Samples(unittest.TestCase):
             self.assertEqual(key[card["id"]]["identity"], card["identity"])
             self.assertEqual(self.by_case[key[card["id"]]["case"]]["user"], card["user"])
 
+    def test_every_image_has_a_plaintext_truth_and_a_matching_judge_card(self):
+        images = [row for row in self.rows if row["capability"] == "ocr"]
+        self.assertEqual(len(images), 10)
+        for row in images:
+            with self.subTest(case=row["case"]):
+                truth = (self.out / "materials" / f"{row['case']}.truth.txt").read_text(encoding="utf-8")
+                self.assertEqual(truth.splitlines(), row["truth"])
+                self.assertGreater(len(row["truth"]), 3)
+                png = (self.out / "materials" / f"{row['case']}.png").read_bytes()
+                self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+        judge = read(self.out / "review" / "image-truth.json")
+        self.assertEqual(len(judge["samples"]), 10)
+        key = {row["id"]: row["case"] for row in read(self.out / "review-key.json")}
+        for card in judge["samples"]:
+            self.assertEqual(card["image_plaintext"], self.by_case[key[card["id"]]]["truth"])
+
+    def test_questions_about_things_the_material_never_says_really_are_absent_from_it(self):
+        absent = {"S-I01": ("5号楼", "5 号楼"), "S-I05": ("营业", "关门", "打烊"), "S-I06": ("AA", "分摊"),
+                  "S-I07": ("营业",), "S-I08": ("停车",), "S-I02": ("发票",)}
+        for case, words in absent.items():
+            with self.subTest(case=case):
+                truth = "\n".join(self.by_case[case]["truth"])
+                self.assertTrue(self.by_case[case]["absent"])
+                for word in words:
+                    self.assertNotIn(word, truth)
+
+    def test_figures_the_speech_adds_beyond_the_material_are_flagged_for_the_judges(self):
+        import samples
+
+        self.assertEqual(samples.figures_outside("合计 37.4 元，另外 99 元", "牛奶 15.00 合计 37.40"), ["99"])
+        self.assertEqual(samples.figures_outside("共 1 元", "合计 17885 元"), ["1"])
+        self.assertEqual(samples.figures_outside("1,450 元，15 元", "餐饮 1450 牛奶 15.00"), [])
+        self.assertEqual(samples.figures_outside("六点半", "6:30"), [])
+
     def test_samples_do_not_join_the_default_suite_or_leak_original_work_names(self):
         for row in self.rows:
             self.assertEqual(row["category"], "samples")

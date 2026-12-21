@@ -86,8 +86,9 @@ python backend/evals/run_v02.py --mode live --gate --suite samples --use-reserve
 | 文件 | 内容 |
 |---|---|
 | `review/samples.json` | 盲评包：每条只有序号、身份、用户话、资料摘要和她的回答（日文和中文译文），无题号、无能力类别、无模型信息 |
+| `review/image-truth.json` | 图片文字 10 条的对照包：图上全部文字的明文真值、用户问了但图里没有的事、回答里图上没有出现的数字，供评委逐条核她有没有编造 |
 | `review-key.json` | 序号到题号的对照，评分收齐后再打开 |
-| `materials/` | 每张图的原图 `S-I*.png` |
+| `materials/` | 每张图的原图 `S-I*.png` 和明文真值 `S-I*.truth.txt` |
 | `samples.jsonl`、`summary.json`、`usage.jsonl` | 逐样本记录、摘要（含 `samples` 段）和账本 |
 ### 外发记录：硬失败和质量信号
 
