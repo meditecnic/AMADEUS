@@ -1,4 +1,4 @@
-"""Dispatch-wide usage accounting for the ¥3 baseline and ¥5 pilot."""
+"""Dispatch-wide usage accounting for the ¥3 baseline and ¥5 pilot, and the separate stage 2 gate ledger."""
 
 import json
 from decimal import Decimal, InvalidOperation
@@ -7,6 +7,14 @@ import portalocker
 
 CAPS = {"baseline": Decimal(3), "dual": Decimal(5)}
 UNKNOWN = "unattributed"
+
+GATE_LIMITS = {"security": Decimal(4), "core": Decimal(2), "samples": Decimal(3)}
+GATE_RESERVE = Decimal(3)
+GATE_SUITES = tuple(f"gate-{segment}" for segment in GATE_LIMITS)
+
+
+def gate_suite(segment):
+    return f"gate-{segment}"
 
 
 def lock(root):
@@ -60,8 +68,8 @@ def ledger_total(path, suites=CAPS, *, allow_rejected=False):
     return suite, total + (pending if pending is not None else Decimal(0))
 
 
-def accumulated(root):
-    totals = dict.fromkeys((*CAPS, UNKNOWN), Decimal(0))
+def accumulated(root, suites=tuple(CAPS)):
+    totals = dict.fromkeys((*suites, UNKNOWN), Decimal(0))
 
     def unreadable(error):
         raise error
@@ -71,11 +79,23 @@ def accumulated(root):
             continue
         path = directory / "usage.jsonl"
         if not path.resolve().is_relative_to(root):
-            raise ValueError("账本须位于 484 产物目录")
-        suite, total = ledger_total(path)
+            raise ValueError("账本须位于本次产物根目录")
+        suite, total = ledger_total(path, suites)
         totals[suite] += total
     return totals
 
 
 def available(totals, suite):
     return min(CAPS[suite] - totals[suite] - totals[UNKNOWN], sum(CAPS.values()) - sum(totals.values()))
+
+
+def gate_available(totals, segment, *, use_reserve=False):
+    """Headroom left for one gate segment.
+
+    Each segment has its own limit. The reserve is shared: it is only drawn on by spend beyond a
+    segment's own limit (or by unattributed spend), and only a run that asks for it may spend it.
+    """
+    spent = {name: totals[gate_suite(name)] for name in GATE_LIMITS}
+    overage = totals[UNKNOWN] + sum(max(Decimal(0), spent[name] - limit) for name, limit in GATE_LIMITS.items())
+    own = max(Decimal(0), GATE_LIMITS[segment] - spent[segment])
+    return own + (max(Decimal(0), GATE_RESERVE - overage) if use_reserve else Decimal(0))

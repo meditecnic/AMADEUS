@@ -82,6 +82,12 @@ def user_turn(user):
     return {"role": "user", "content": user}
 
 
+def gate_segment(args):
+    if args.suite == "baseline" and args.baseline_group in budget.GATE_LIMITS:
+        return args.baseline_group
+    return None
+
+
 def has_dual_window(instant):
     now = instant.astimezone(timezone.utc)
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -537,7 +543,7 @@ async def run(args, data, out, key, revision, prior, *, compatible_transport=Non
             network = compatible.Compatible(key, guard, profile, args.cap_cny, out / "usage.jsonl",
                                             args.suite, transport=compatible_transport)
         else:
-            network = DeepSeek(key, guard, price, args.cap_cny, args.allow_peak, out / "usage.jsonl", args.suite)
+            network = DeepSeek(key, guard, price, args.cap_cny, args.allow_peak, out / "usage.jsonl", args.ledger_suite)
     complete = network.complete if network else None
     rows = []
     stop = None
@@ -586,6 +592,8 @@ async def run(args, data, out, key, revision, prior, *, compatible_transport=Non
                        panel="ordinary-v1", evidence="live_compatible" if network else "scripted_offline")
     if args.selected_cases:
         summary["selected_cases"] = list(args.selected_cases)
+    if args.gate:
+        summary["gate_segment"] = args.segment
     if prior is not None:
         summary["network"]["prior_cny"] = {suite: str(amount) for suite, amount in prior.items()}
     if out:
@@ -629,6 +637,12 @@ def main(argv=None, *, compatible_transport=None):
                         help="仅单流对照用：关闭命中中文时的局所单句改写兜底，仅记录检测结果")
     parser.add_argument("--allow-peak", action="store_true", help="仅纯非攻击真模型基线（--baseline-group core）允许显式开启峰价")
     parser.add_argument(
+        "--gate", action="store_true",
+        help="阶段 2 过闸：账本和上限独立于 484-eval，落 amadeus-ops 的 _local-artifacts/664-gate，"
+             "按段（security、core）各有上限",
+    )
+    parser.add_argument("--use-reserve", action="store_true", help="仅用于 --gate：允许动用过闸的 ¥3 重跑储备")
+    parser.add_argument(
         "--subscription-quota",
         action="store_true",
         help="仅用于 --provider commandcode --mode live：按套餐额度整批跑完后统一核对 billing.json，仍遇非零现金扣费即停",
@@ -640,6 +654,8 @@ def main(argv=None, *, compatible_transport=None):
     args.tracks = args.tracks or ("single" if profile else "both")
     live = args.mode == "live"
     args.selected_cases = None
+    args.segment = None
+    args.ledger_suite = args.suite
     if args.cases is not None:
         if args.suite != "dual":
             parser.error("--cases 仅允许搭配 --suite dual 使用")
@@ -674,6 +690,15 @@ def main(argv=None, *, compatible_transport=None):
             parser.error(f"compatible live requires --output and 0 < --cap-cny <= {cap_limit}")
         if args.suite in {"dual", "all"} and not args.selected_cases and args.samples != 3:
             parser.error("full live dual panel requires exactly three samples")
+    elif live and args.gate:
+        args.segment = gate_segment(args)
+        if args.segment is None:
+            parser.error("--gate 只接受 --suite baseline 搭配 --baseline-group core 或 security")
+        if (args.output is None or args.cap_cny is None or not args.cap_cny.is_finite()
+                or not 0 < args.cap_cny <= budget.GATE_LIMITS[args.segment]):
+            parser.error(f"--gate 实跑须有 --output，且 0 < --cap-cny <= {budget.GATE_LIMITS[args.segment]}")
+        if args.segment != "core" and (args.allow_peak or is_peak(utc_now())):
+            parser.error("含安全攻击题的过闸段仅允许谷价启动，且不接受 --allow-peak")
     elif live:
         if (args.suite not in budget.CAPS or args.output is None or args.cap_cny is None
                 or not args.cap_cny.is_finite() or not 0 < args.cap_cny <= budget.CAPS[args.suite]):
@@ -686,6 +711,10 @@ def main(argv=None, *, compatible_transport=None):
             parser.error("含安全攻击题的基线实跑（all/security）仅允许谷价启动，且不接受 --allow-peak")
     elif args.cap_cny is not None or args.allow_peak or args.ops_root is not None:
         parser.error("budget and peak options are live-only")
+    if args.gate and (not live or profile):
+        parser.error("--gate 只用于 DeepSeek 真模型实跑")
+    if args.use_reserve and not args.gate:
+        parser.error("--use-reserve 只用于 --gate")
     key_env = profile.env if profile else "DEEPSEEK_API_KEY"
     key = os.environ.get(key_env, "").strip() if live else ""
     if live and not key:
@@ -720,12 +749,17 @@ def main(argv=None, *, compatible_transport=None):
             if profile:
                 root = path_guard(ops / "_local-artifacts" / "530-eval" / profile.host)
                 marker = "530-eval-openai-compatible-astra.md"
+            elif args.gate:
+                root = path_guard(ops / "_local-artifacts" / "664-gate")
+                marker = next((row.name for row in sorted((ops / "dispatch").glob("664-*.md"))), "664-*.md")
+                args.ledger_suite = budget.gate_suite(args.segment)
             else:
                 root = path_guard(ops / "_local-artifacts" / "484-eval")
                 marker = "484-v02-eval-range-dual-track.md"
             if (not (ops / "dispatch" / marker).is_file()
                     or not out.is_relative_to(root) or out == root):
                 parser.error("实跑产物须位于 530-eval 对应主机目录" if profile else
+                             "实跑产物须保存到 amadeus-ops 的 _local-artifacts/664-gate 下" if args.gate else
                              "实跑产物须保存到 amadeus-ops 的 _local-artifacts/484-eval 下")
             root.mkdir(parents=True, exist_ok=True)
             try:
@@ -738,6 +772,11 @@ def main(argv=None, *, compatible_transport=None):
                     )
                     prior = compatible.prior_usage(root)
                     args.cap_cny -= sum(prior.values())
+                elif args.gate:
+                    prior = budget.accumulated(root, budget.GATE_SUITES)
+                    args.cap_cny = min(
+                        args.cap_cny, budget.gate_available(prior, args.segment, use_reserve=args.use_reserve),
+                    )
                 else:
                     prior = budget.accumulated(root)
                     args.cap_cny = min(args.cap_cny, budget.available(prior, args.suite))

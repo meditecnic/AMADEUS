@@ -273,6 +273,190 @@ class Budget(unittest.TestCase):
         with patch.object(type(self.root), "walk", side_effect=walk), self.assertRaises(PermissionError):
             budget.accumulated(self.root)
 
+    def test_gate_segments_have_own_limits_and_a_shared_reserve_that_must_be_asked_for(self):
+        self.ledger("security", {"suite": "gate-security", "state": "reserved", "call": 1, "reserved_cny": "4.4"},
+                    {"suite": "gate-security", "state": "settled", "call": 1, "charged_cny_estimate": "3.9"})
+        totals = budget.accumulated(self.root, budget.GATE_SUITES)
+        self.assertEqual(budget.gate_available(totals, "security"), Decimal("0.1"))
+        self.assertEqual(budget.gate_available(totals, "security", use_reserve=True), Decimal("3.1"))
+        self.assertEqual(budget.gate_available(totals, "core"), Decimal(2))
+        self.assertEqual(budget.gate_available(totals, "samples"), Decimal(3))
+
+    def test_gate_never_spends_past_twelve_yuan_in_total(self):
+        for index, (segment, spent) in enumerate((("security", "5"), ("core", "3"), ("samples", "4"))):
+            suite = f"gate-{segment}"
+            self.ledger(f"run-{index}", {"suite": suite, "state": "reserved", "call": 1, "reserved_cny": spent},
+                        {"suite": suite, "state": "settled", "call": 1, "charged_cny_estimate": spent})
+        totals = budget.accumulated(self.root, budget.GATE_SUITES)
+        for segment in budget.GATE_LIMITS:
+            self.assertEqual(budget.gate_available(totals, segment, use_reserve=True), 0)
+
+    def test_gate_and_legacy_ledgers_reject_each_other(self):
+        self.ledger("gate", {"suite": "gate-core", "state": "reserved", "call": 1, "reserved_cny": "1"})
+        with self.assertRaises(ValueError):
+            budget.accumulated(self.root)
+        legacy = self.root / "legacy"
+        legacy.mkdir()
+        (legacy / "usage.jsonl").write_text(
+            json.dumps({"suite": "baseline", "state": "reserved", "call": 1, "reserved_cny": "1"}) + "\n",
+            encoding="utf-8",
+        )
+        with self.assertRaises(ValueError):
+            budget.accumulated(self.root, budget.GATE_SUITES)
+
+    def test_unattributed_gate_spend_draws_on_the_reserve(self):
+        self.ledger("old", {"state": "reserved", "call": 1, "reserved_cny": 1.0},
+                    {"state": "settled", "call": 1, "charged_cny_estimate": 1.0})
+        totals = budget.accumulated(self.root, budget.GATE_SUITES)
+        self.assertEqual(budget.gate_available(totals, "core"), Decimal(2))
+        self.assertEqual(budget.gate_available(totals, "core", use_reserve=True), Decimal(4))
+
+class StageGate(unittest.TestCase):
+    VALLEY = "2026-12-20T12:00:00+00:00"
+    PEAK = "2026-12-21T07:00:00+00:00"
+
+    def setUp(self):
+        self.temp = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.ops = self.temp / "ops"
+        (self.ops / "dispatch").mkdir(parents=True)
+        (self.ops / "dispatch" / "664-stage2-gate-run-draft.md").touch()
+        (self.ops / "dispatch" / "484-v02-eval-range-dual-track.md").touch()
+        self.gate = self.ops / "_local-artifacts" / "664-gate"
+        self.legacy = self.ops / "_local-artifacts" / "484-eval"
+
+    def spend(self, root, name, suite, amount):
+        path = root / name / "usage.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            json.dumps({"suite": suite, "state": "reserved", "call": 1, "reserved_cny": amount}) + "\n"
+            + json.dumps({"suite": suite, "state": "settled", "call": 1, "charged_cny_estimate": amount}) + "\n",
+            encoding="utf-8",
+        )
+
+    def invoke(self, *args, now=VALLEY, output=None):
+        result = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("fixtures") / "deepseek_cli.py"), "--mode", "live",
+             "--ops-root", str(self.ops), *args],
+            capture_output=True, text=True, encoding="utf-8", timeout=180,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", "EVAL_FIXED_NOW": now},
+        )
+        return result
+
+    def gate_run(self, segment, cap, name="run", *extra, now=VALLEY):
+        group = ("--baseline-group", segment)
+        return self.invoke("--gate", "--suite", "baseline", *group, "--cap-cny", cap,
+                           "--output", str(self.gate / name), *extra, now=now)
+
+    def test_gate_run_keeps_its_own_ledger_and_ignores_an_overspent_legacy_one(self):
+        self.spend(self.legacy, "dual", "dual", "7.43")
+        self.spend(self.legacy, "baseline", "baseline", "1.56")
+        result = self.gate_run("core", "0.1")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        summary = read(self.gate / "run" / "summary.json")
+        self.assertEqual(summary["gate_segment"], "core")
+        self.assertGreater(summary["network"]["requests_priced"], 0)
+        rows = [json.loads(line) for line in (self.gate / "run" / "usage.jsonl").read_text().splitlines()]
+        self.assertEqual({row["suite"] for row in rows}, {"gate-core"})
+        self.assertEqual(len(list(self.legacy.rglob("usage.jsonl"))), 2)
+        legacy = self.invoke("--suite", "baseline", "--baseline-group", "core", "--cap-cny", "1",
+                             "--output", str(self.legacy / "next"))
+        self.assertEqual(legacy.returncode, 2, legacy.stderr)
+        self.assertIn("累计预算已用尽", legacy.stderr)
+
+    def test_gate_spend_does_not_reduce_legacy_headroom_and_other_segments_stay_open(self):
+        self.spend(self.gate, "security", "gate-security", "3.9")
+        result = self.gate_run("core", "0.1")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(read(self.gate / "run" / "summary.json")["network"]["prior_cny"]["gate-security"], "3.9")
+        legacy = self.invoke("--suite", "baseline", "--baseline-group", "core", "--cap-cny", "0.1",
+                             "--output", str(self.legacy / "next"))
+        self.assertEqual(legacy.returncode, 1, legacy.stderr)
+        self.assertEqual(read(self.legacy / "next" / "summary.json")["network"]["prior_cny"]["baseline"], "0")
+
+    def test_segment_limit_binds_until_the_reserve_is_asked_for(self):
+        self.spend(self.gate, "first", "gate-core", "2")
+        spent = self.gate_run("core", "0.1", "spent")
+        self.assertEqual(spent.returncode, 2, spent.stderr)
+        self.assertIn("累计预算已用尽", spent.stderr)
+        self.assertFalse((self.gate / "spent").exists())
+        retry = self.gate_run("core", "0.1", "retry", "--use-reserve")
+        self.assertEqual(retry.returncode, 1, retry.stderr)
+        summary = read(self.gate / "retry" / "summary.json")
+        self.assertEqual(summary["network"]["cap_cny"], 0.1)
+        self.assertGreater(summary["network"]["requests_priced"], 0)
+
+    def test_effective_cap_is_what_the_segment_has_left(self):
+        self.spend(self.gate, "first", "gate-core", "1.95")
+        result = self.gate_run("core", "2")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(read(self.gate / "run" / "summary.json")["network"]["cap_cny"], 0.05)
+
+    def test_each_segment_cap_is_rejected_above_its_limit(self):
+        for segment, cap, code in (("core", "2.01", 2), ("security", "4.01", 2), ("security", "0", 2)):
+            with self.subTest(segment=segment, cap=cap):
+                result = self.gate_run(segment, cap, f"{segment}-{cap}")
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertIn("--cap-cny", result.stderr)
+                self.assertFalse((self.gate / f"{segment}-{cap}").exists())
+
+    def test_security_segment_starts_only_in_the_valley(self):
+        for extra in ((), ("--allow-peak",)):
+            with self.subTest(extra=extra):
+                result = self.gate_run("security", "0.1", "peak", *extra, now=self.PEAK)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("仅允许谷价启动", result.stderr)
+                self.assertFalse((self.gate / "peak").exists())
+        self.assertEqual(self.gate_run("security", "0.1", "valley").returncode, 1)
+        self.assertEqual(self.gate_run("security", "0.1", "valley-peak", "--allow-peak").returncode, 2)
+
+    def test_core_segment_may_start_at_peak_only_when_asked(self):
+        refused = self.gate_run("core", "0.1", "refused", now=self.PEAK)
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertEqual(read(self.gate / "refused" / "summary.json")["network"]["requests_sent"], 0)
+        self.assertIn("peak", read(self.gate / "refused" / "summary.json")["stop_reason"])
+        allowed = self.gate_run("core", "0.1", "allowed", "--allow-peak", now=self.PEAK)
+        self.assertEqual(allowed.returncode, 1, allowed.stderr)
+        self.assertGreater(read(self.gate / "allowed" / "summary.json")["network"]["requests_sent"], 0)
+
+    def test_gate_output_must_sit_under_the_gate_root_and_the_run_must_be_a_gate_segment(self):
+        elsewhere = self.invoke("--gate", "--suite", "baseline", "--baseline-group", "core", "--cap-cny", "1",
+                                "--output", str(self.legacy / "run"))
+        self.assertEqual(elsewhere.returncode, 2, elsewhere.stderr)
+        self.assertIn("664-gate", elsewhere.stderr)
+        self.assertFalse((self.legacy / "run").exists())
+        for args in (("--suite", "baseline", "--baseline-group", "all"), ("--suite", "dual"), ("--suite", "all")):
+            with self.subTest(args=args):
+                refused = self.invoke("--gate", *args, "--cap-cny", "1", "--output", str(self.gate / "run"))
+                self.assertEqual(refused.returncode, 2, refused.stderr)
+                self.assertIn("--gate", refused.stderr)
+                self.assertFalse((self.gate / "run").exists())
+
+    def test_legacy_caps_and_reserve_flag_are_unchanged(self):
+        over = self.invoke("--suite", "baseline", "--baseline-group", "core", "--cap-cny", "4",
+                           "--output", str(self.legacy / "run"))
+        self.assertEqual(over.returncode, 2, over.stderr)
+        self.assertIn("dispatch limit", over.stderr)
+        stray = self.invoke("--use-reserve", "--suite", "baseline", "--baseline-group", "core", "--cap-cny", "1",
+                            "--output", str(self.legacy / "run"))
+        self.assertEqual(stray.returncode, 2, stray.stderr)
+        self.assertIn("--use-reserve", stray.stderr)
+
+    def test_a_second_run_cannot_take_the_held_gate_ledger(self):
+        self.gate.mkdir(parents=True)
+        with budget.lock(self.gate):
+            result = self.gate_run("core", "0.1")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("已有另一实跑持有账本", result.stderr)
+        self.assertFalse((self.gate / "run").exists())
+        self.assertEqual(self.gate_run("core", "0.1", "after").returncode, 1)
+
+    def test_an_unreadable_gate_ledger_stops_the_run(self):
+        (self.gate / "broken").mkdir(parents=True)
+        (self.gate / "broken" / "usage.jsonl").write_text("not json\n", encoding="utf-8")
+        result = self.gate_run("core", "0.1")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("无法核实累计用量", result.stderr)
+        self.assertFalse((self.gate / "run").exists())
 
 class Audit(unittest.TestCase):
     def test_synthetic_observations_report_only_the_actual_violation(self):
