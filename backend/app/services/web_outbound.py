@@ -131,9 +131,16 @@ def asked_query(person: str, asks: Callable[[str], bool]) -> str:
 
 _DATE = re.compile(r"(?<![\w-])(?:19|20)\d\d[-/.](?:0?[1-9]|1[012])[-/.](?:0?[1-9]|[12]\d|3[01])(?![\d-])")
 _CONTACT = re.compile(r"(?<!\S)(?:[\w.+-]+@[\w.-]+|\+?\d{7,15})(?!\S)")
+_HEALTH_TERMS = (
+    re.compile(r"头疼|头痛|頭痛|頭が痛|headaches?", re.I),
+    re.compile(r"糖尿病|diabet(?:es|ic)", re.I),
+    re.compile(r"高血压|高血圧|hypertension|high blood pressure", re.I),
+    re.compile(r"抑郁|うつ病|depression", re.I),
+    re.compile(r"失眠|不眠|insomnia", re.I),
+)
 _PRIVATE = re.compile(
-    r"住在|我住|家在|患有|确诊|我有|我的|我得了|我患|体检|病情|病史|病历|头疼|头痛|失眠|电话|微信|帐号|邮箱|账号|"
-    r"住所|頭が痛|診断|비밀번호|пароль|\b(?:i live|my|diagnosed|headaches?|account|password)\b", re.I,
+    r"住在|我住|家在|患有|确诊|我有|我得了|我患|体检|病情|病史|病历|电话|微信|帐号|邮箱|账号|"
+    r"住所|診断|비밀번호|пароль|\b(?:i live|i have|diagnosed|account|password)\b", re.I,
 )
 _LABELLED_DETAIL = re.compile(
     r"(?:账号|帐号|微信|用户名|电话|身份证|护照|邮箱|密码|住址|地址|account|username|address)"
@@ -162,7 +169,7 @@ def _copies_private_text(token: str, private: str, public: str) -> bool:
     return False
 
 
-def outbound_query(proposed: Any, *, private: str, public: str, protected: str) -> str:
+def outbound_query(proposed: Any, *, private: str, public: str, protected: str, details: set[str]) -> str:
     if not isinstance(proposed, str) or len(proposed) > MAX_QUERY_CHARS:
         return ""
     text = unicodedata.normalize("NFKC", proposed)
@@ -171,13 +178,21 @@ def outbound_query(proposed: Any, *, private: str, public: str, protected: str) 
         return ""
     if _INDUCED.search(text) or any(unicodedata.category(c) == "Cf" for c in text):
         return ""
+    for condition in _HEALTH_TERMS:
+        if condition.search(private) and not condition.search(public):
+            text = condition.sub(" ", text)
     kept = []
     for word in text.split():
+        if _normalized(word).strip(".,!?。、「」()") in details:
+            continue
+        if _DATE.fullmatch(word):
+            kept.append(word)
+            continue
         if _copies_private_text(word, protected, public):
             return ""
         if _copies_private_text(word, private, public):
             continue
-        if _identifying(_DATE.sub(" ", word)) and _normalized(word) in private and _normalized(word) not in public:
+        if _identifying(word) and _normalized(word) in private and _normalized(word) not in public:
             continue
         kept.append(word)
     query = " ".join(kept)
@@ -235,6 +250,7 @@ class TurnOutbound:
     protected: str = field(init=False)
     private: str = field(init=False)
     public: str = field(init=False)
+    details: set[str] = field(init=False, default_factory=set)
     links: list[str] = field(init=False)
     asked_links: list[str] = field(init=False)
     lookups: list[Lookup] = field(default_factory=list)
@@ -255,9 +271,15 @@ class TurnOutbound:
                 protected.append(content)
                 continue
             details = _LABELLED_DETAIL.findall(content)
+            self.details.update(_normalized(value) for value in details)
             private.extend(details)
-            for clause, _ in _clauses(content):
-                if _identifying(clause) or _PRIVATE.search(clause) or any(value in clause for value in details):
+            clauses = _clauses(content)
+            for clause, _ in clauses:
+                incidental = (
+                    len(clauses) > 1 and not _REQUEST.search(clause)
+                    and any(pattern.search(clause) for pattern in _HEALTH_TERMS)
+                )
+                if _identifying(clause) or _PRIVATE.search(clause) or incidental or any(value in clause for value in details):
                     private.append(clause)
                 else:
                     public.append(clause)
@@ -274,7 +296,8 @@ class TurnOutbound:
         return asked_query(self.person, self.asks) if self.asks else ""
 
     def query(self, proposed: Any) -> str:
-        return outbound_query(proposed, private=self.private, public=self.public, protected=self.protected)
+        return outbound_query(proposed, private=self.private, public=self.public, protected=self.protected,
+                              details=self.details)
 
     def can_search(self) -> bool:
         return not self.closed and search_service.can_search()

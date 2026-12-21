@@ -6,6 +6,7 @@ local transport that plays every outside service and keeps each request, so the 
 
 import asyncio
 import json
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -107,6 +108,7 @@ def web(monkeypatch):
     monkeypatch.setattr(type(deepseek_service), "translate_to_zh", AsyncMock(return_value="查到的范围内是这样。"))
     patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value="PERSONA TEST\nAcme Robotics\n大阪"))
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", Mock())
+    monkeypatch.setattr(search_service, "_calls", deque())
     monkeypatch.setattr(search_service, "minute_limit", 100)
     monkeypatch.setattr(jobs, "list_due_job_ids", AsyncMock(return_value=[]))
     search_service.credentials_changed()
@@ -439,6 +441,7 @@ def test_the_model_cannot_forward_identifying_questions(app_client, web, person)
     "最近有什么性价比高的手机推荐吗？",
     "在欧洲租房要避哪些坑？",
     "办公室久坐腰疼怎么缓解？",
+    "糖尿病有哪些症状？",
     "今年五月一号故宫开不开门？",
     "Is there no direct train to Kyoto tonight?",
     "iPhone 15 现在值得买吗？",
@@ -975,13 +978,15 @@ def test_only_a_preplanned_alternative_can_leave_after_evidence(app_client, web,
 @pytest.mark.timeout(15)
 @pytest.mark.parametrize("detail", [
     "13800138000", "440101199001011234", "alice@example.org", "望京西路12号", "糖尿病", "FennecFox",
+    "diabetes", "頭痛", "QZ", "2026-12-20",
 ])
 def test_private_details_are_removed_from_both_planned_queries(app_client, web, detail):
     internet = web([_call("web_search", query=f"北京 天气 {detail}", retry_query=f"北京 气温 {detail}")],
                    [{"retry": True}])
     _key(app_client, "tavily")
-    _completed(_turn(app_client, "我有糖尿病，住在望京西路12号，账号：FennecFox，电话13800138000，"
-                                "身份证440101199001011234，邮箱alice@example.org，明天北京天气呢？"))
+    _completed(_turn(app_client, "我有糖尿病，最近老头疼，住在望京西路12号，账号：FennecFox，电话13800138000，"
+                                "用户名：QZ，账号：2026-12-20，身份证440101199001011234，邮箱alice@example.org，"
+                                "明天北京天气呢？"))
     assert internet.queries() == ["北京 天气", "北京 气温"]
 
 
