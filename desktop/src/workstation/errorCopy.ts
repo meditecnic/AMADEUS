@@ -56,6 +56,8 @@ export function runtimeErrorText(code: string, ctx: RuntimeErrorContext, message
 const SESSION_ERRORS: Record<string, string> = {
   conversation_not_found: '这段对话已经不在了，可能已在别处删除。',
   conversation_switch_failed: '没能切换到这段对话，请稍后再试。',
+  conversation_switch_timeout: '切换对话超时，已留在原来的对话，请稍后再试。',
+  conversation_switch_disconnected: '和本地服务的连接断开了，这次切换没有完成，请重新选择。',
   switch_failed: '没能切换到这段对话，请稍后再试。',
   socket_not_ready: '和本地服务的连接断开了，连上后会自动回到这段对话。',
   connection_closed: '和本地服务的连接断开了，连上后会自动回到这段对话。',

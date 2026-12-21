@@ -59,6 +59,7 @@ class FakeWebSocket {
   static instances: FakeWebSocket[] = [];
   static autoReady = true;
   static autoSwitch = true;
+  static autoRuntime = true;
   readyState = 0;
   sent: Frame[] = [];
   chats: { content: string; conversationId: string | null }[] = [];
@@ -95,6 +96,7 @@ class FakeWebSocket {
       type: 'worldline.switched', request_id: frame.request_id, worldline: frame.target_worldline, generation: 3,
     }));
     if (frame.type === 'session.set_runtime') {
+      if (!FakeWebSocket.autoRuntime) return;
       const nextProvider = frame.provider_id ?? (this.conversationId ? rows.find(r => r.id === this.conversationId)?.provider_id : null) ?? 'deepseek';
       const nextModel = frame.model ?? (nextProvider === 'local' ? 'local-model' : model);
       if (this.conversationId) {
@@ -150,7 +152,7 @@ beforeEach(() => {
   localStorage.setItem('amadeus_pc_history_collapsed', 'false');
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
   FakeWebSocket.instances = []; rows = [oldRow]; httpDown = false; postCount = 0; historyCount = 0; patchCount = 0; deleteCount = 0;
-  FakeWebSocket.autoReady = true; FakeWebSocket.autoSwitch = true; afterPost = null; missingHistory.clear();
+  FakeWebSocket.autoReady = true; FakeWebSocket.autoSwitch = true; FakeWebSocket.autoRuntime = true; afterPost = null; missingHistory.clear();
   failedHistory.clear(); heldHistory.clear(); statusHistory.clear(); playback.playing = false;
   heldProviders = null; flashThinkingControl = null;
   listQueryCount = 0; assistantHistory = null; historyByConversation.clear(); wireHistory.clear();
@@ -1319,4 +1321,270 @@ it('599 item 11: DELETE answered 409 conversation_busy keeps the conversation an
   fireEvent.click(screen.getByRole('button', { name: '取消' }));
   expect(active()).toBe('old');
   expect(screen.getByText('旧对话内容')).toBeInTheDocument();
+});
+
+async function verifyActionableAfterSwitchFailure(onWorldlineChange: ReturnType<typeof vi.fn>) {
+  expect(active()).toBe('old');
+  expect(screen.getByText('旧对话内容')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent(model);
+  expect(screen.getByLabelText('输入消息')).toBeEnabled();
+  expect(newButton()).toBeEnabled();
+
+  sendLine('失败恢复后继续发送');
+  expect(latest().chats).toContainEqual({ content: '失败恢复后继续发送', conversationId: 'old' });
+
+  FakeWebSocket.autoReady = true;
+  FakeWebSocket.autoSwitch = true;
+  FakeWebSocket.autoRuntime = true;
+  await clickHistory('other');
+  expect(active()).toBe('other');
+  expect(screen.getByText('历史 other')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: '系统设置' }));
+  fireEvent.click(screen.getByRole('button', { name: '跃迁至 β' }));
+  await flush(600);
+  expect(onWorldlineChange).toHaveBeenCalledWith('beta');
+}
+
+it('recovers from read-only runtime failure after conversation.switched without busy deadlock', async () => {
+  const targetRow = { ...newRow, provider_id: 'local', model_id: 'local-model' };
+  const otherRow = { ...oldRow, id: 'other', title: '另一段对话', is_selected: false };
+  rows = [targetRow, otherRow, oldRow];
+
+  const onWorldlineChange = vi.fn();
+  render(<Workstation worldline="steins_gate" onWorldlineChange={onWorldlineChange} onLogout={vi.fn()} />);
+  FakeWebSocket.autoReady = false;
+  await act(async () => { FakeWebSocket.instances[0].open(); });
+  await act(async () => {
+    FakeWebSocket.instances[0].ready({ provider_id: 'deepseek', model, reasoning_effort: null });
+  });
+  await flush();
+
+  FakeWebSocket.autoReady = true;
+  await clickHistory('old');
+  expect(active()).toBe('old');
+
+  FakeWebSocket.autoRuntime = false;
+  FakeWebSocket.autoReady = false;
+  const firstSocket = latest();
+  await clickHistory('new');
+  const runtimeRead = firstSocket.sent.filter(f => f.type === 'session.set_runtime').at(-1)!;
+  expect(runtimeRead).toMatchObject({ type: 'session.set_runtime', conversation_id: 'new', read_only: true });
+
+  act(() => {
+    firstSocket.emit({
+      type: 'session.runtime_error',
+      request_id: runtimeRead.request_id,
+      code: 'runtime_update_failed',
+      message: 'runtime snapshot unavailable',
+    });
+  });
+  await flush(10);
+
+  expect(screen.getByTestId('session-error-toast')).toBeInTheDocument();
+  expect(active()).toBe('old');
+  expect(screen.getByRole('button', { name: '模型' })).toHaveTextContent(model);
+
+  const realignedSocket = latest();
+  expect(realignedSocket).not.toBe(firstSocket);
+  await act(async () => {
+    realignedSocket.open();
+    realignedSocket.ready({ provider_id: 'deepseek', model, reasoning_effort: null });
+  });
+  expect(realignedSocket.sent.find(f => f.type === 'auth')).toMatchObject({ conversation_id: 'old' });
+
+  await verifyActionableAfterSwitchFailure(onWorldlineChange);
+});
+
+it('recovers from terminal WebSocket disconnect (4401) during conversation switch without busy deadlock', async () => {
+  const targetRow = { ...newRow, provider_id: 'local', model_id: 'local-model' };
+  const otherRow = { ...oldRow, id: 'other', title: '另一段对话', is_selected: false };
+  rows = [targetRow, otherRow, oldRow];
+  const { onWorldlineChange } = await startOld(false);
+
+  FakeWebSocket.autoSwitch = false;
+  FakeWebSocket.autoReady = false;
+  const firstSocket = latest();
+  await clickHistory('new');
+  expect(firstSocket.sent.some(f => f.type === 'conversation.switch' && f.conversation_id === 'new')).toBe(true);
+
+  const countBeforeClose = FakeWebSocket.instances.length;
+  act(() => {
+    firstSocket.readyState = 3;
+    firstSocket.onclose?.({ code: 4401 });
+  });
+  await flush(100);
+
+  expect(FakeWebSocket.instances).toHaveLength(countBeforeClose);
+  expect(screen.getByTestId('session-error-toast')).toHaveTextContent('本地服务还没认出这个窗口，请重新连接后再试。');
+  expect(active()).toBe('old');
+  expect(newButton()).toBeEnabled();
+
+  fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
+  await act(async () => {
+    latest().open();
+    latest().ready({ provider_id: 'deepseek', model, reasoning_effort: null });
+  });
+  expect(latest().sent.find(f => f.type === 'auth')).toMatchObject({ conversation_id: 'old' });
+
+  await verifyActionableAfterSwitchFailure(onWorldlineChange);
+});
+
+it.each([4403, 4409] as const)('recovers from terminal WebSocket disconnect (%i) during conversation switch with abandoned-switch wording', async (closeCode) => {
+  const targetRow = { ...newRow, provider_id: 'local', model_id: 'local-model' };
+  const otherRow = { ...oldRow, id: 'other', title: '另一段对话', is_selected: false };
+  rows = [targetRow, otherRow, oldRow];
+  const { onWorldlineChange } = await startOld(false);
+
+  FakeWebSocket.autoSwitch = false;
+  FakeWebSocket.autoReady = false;
+  const firstSocket = latest();
+  await clickHistory('new');
+  expect(firstSocket.sent.some(f => f.type === 'conversation.switch' && f.conversation_id === 'new')).toBe(true);
+
+  const countBeforeClose = FakeWebSocket.instances.length;
+  act(() => {
+    firstSocket.readyState = 3;
+    firstSocket.onclose?.({ code: closeCode });
+  });
+  await flush(100);
+
+  expect(FakeWebSocket.instances).toHaveLength(countBeforeClose);
+  const toast = screen.getByTestId('session-error-toast');
+  expect(toast).toHaveTextContent('和本地服务的连接断开了，这次切换没有完成，请重新选择。');
+  expect(toast).not.toHaveTextContent('连上后会自动回到这段对话');
+  expect(active()).toBe('old');
+  expect(newButton()).toBeEnabled();
+
+  fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
+  await act(async () => {
+    latest().open();
+    latest().ready({ provider_id: 'deepseek', model, reasoning_effort: null });
+  });
+  expect(latest().sent.find(f => f.type === 'auth')).toMatchObject({ conversation_id: 'old' });
+
+  await verifyActionableAfterSwitchFailure(onWorldlineChange);
+});
+
+it('recovers from exhausted WebSocket reconnects during conversation switch without busy deadlock', async () => {
+  const targetRow = { ...newRow, provider_id: 'local', model_id: 'local-model' };
+  const otherRow = { ...oldRow, id: 'other', title: '另一段对话', is_selected: false };
+  rows = [targetRow, otherRow, oldRow];
+  const { onWorldlineChange } = await startOld(false);
+
+  FakeWebSocket.autoSwitch = false;
+  FakeWebSocket.autoReady = false;
+  await clickHistory('new');
+
+  act(() => latest().drop());
+  await flush(10);
+  for (const delay of [1000, 2000, 4000, 8000, 16000]) {
+    act(() => latest().drop());
+    await flush(delay);
+  }
+  act(() => latest().drop());
+  await flush(10);
+
+  const toast = screen.getByTestId('session-error-toast');
+  expect(toast).toHaveTextContent('和本地服务的连接断开了，这次切换没有完成，请重新选择。');
+  expect(toast).not.toHaveTextContent('连上后会自动回到这段对话');
+  expect(active()).toBe('old');
+  expect(newButton()).toBeEnabled();
+
+  fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
+  await act(async () => {
+    latest().open();
+    latest().ready({ provider_id: 'deepseek', model, reasoning_effort: null });
+  });
+  expect(latest().sent.find(f => f.type === 'auth')).toMatchObject({ conversation_id: 'old' });
+
+  await verifyActionableAfterSwitchFailure(onWorldlineChange);
+});
+
+it('keeps auto-reconnect wording on transient disconnect during conversation switch while retry budget remains', async () => {
+  const targetRow = { ...newRow, provider_id: 'local', model_id: 'local-model' };
+  rows = [targetRow, oldRow];
+  await startOld(false);
+
+  FakeWebSocket.autoSwitch = false;
+  FakeWebSocket.autoReady = false;
+  const firstSocket = latest();
+  await clickHistory('new');
+  expect(firstSocket.sent.some(f => f.type === 'conversation.switch' && f.conversation_id === 'new')).toBe(true);
+
+  act(() => firstSocket.drop());
+  await flush(10);
+
+  const toast = screen.getByTestId('session-error-toast');
+  expect(toast).toHaveTextContent('和本地服务的连接断开了，连上后会自动回到这段对话。');
+
+  await flush(1000);
+  const reconnectedSocket = latest();
+  expect(reconnectedSocket).not.toBe(firstSocket);
+  await act(async () => {
+    reconnectedSocket.open();
+    reconnectedSocket.ready({ provider_id: 'local', model: 'local-model', reasoning_effort: null });
+  });
+  expect(reconnectedSocket.sent.find(f => f.type === 'auth')).toMatchObject({ conversation_id: 'new' });
+  expect(active()).toBe('new');
+  expect(screen.getByText('历史 new')).toBeInTheDocument();
+});
+
+it('recovers from unauthenticated error frame during live conversation switch without busy deadlock', async () => {
+  const targetRow = { ...newRow, provider_id: 'local', model_id: 'local-model' };
+  const otherRow = { ...oldRow, id: 'other', title: '另一段对话', is_selected: false };
+  rows = [targetRow, otherRow, oldRow];
+  const { onWorldlineChange } = await startOld(false);
+
+  FakeWebSocket.autoSwitch = false;
+  FakeWebSocket.autoReady = false;
+  const firstSocket = latest();
+  await clickHistory('new');
+
+  act(() => {
+    firstSocket.emit({ type: 'error', message: '请先完成连接认证。' });
+  });
+  await flush(10);
+
+  expect(screen.getByTestId('session-error-toast')).toBeInTheDocument();
+  expect(active()).toBe('old');
+
+  const realignedSocket = latest();
+  expect(realignedSocket).not.toBe(firstSocket);
+  await act(async () => {
+    realignedSocket.open();
+    realignedSocket.ready({ provider_id: 'deepseek', model, reasoning_effort: null });
+  });
+  expect(realignedSocket.sent.find(f => f.type === 'auth')).toMatchObject({ conversation_id: 'old' });
+
+  await verifyActionableAfterSwitchFailure(onWorldlineChange);
+});
+
+it('recovers from conversation switch timeout without busy deadlock', async () => {
+  const targetRow = { ...newRow, provider_id: 'local', model_id: 'local-model' };
+  const otherRow = { ...oldRow, id: 'other', title: '另一段对话', is_selected: false };
+  rows = [targetRow, otherRow, oldRow];
+  const { onWorldlineChange } = await startOld(false);
+
+  FakeWebSocket.autoSwitch = false;
+  FakeWebSocket.autoReady = false;
+  const firstSocket = latest();
+  await clickHistory('new');
+  expect(screen.getByLabelText('输入消息')).toBeDisabled();
+
+  await flush(15_000);
+  await flush(10);
+
+  expect(screen.getByTestId('session-error-toast')).toHaveTextContent('切换对话超时，已留在原来的对话，请稍后再试。');
+  expect(active()).toBe('old');
+
+  const realignedSocket = latest();
+  expect(realignedSocket).not.toBe(firstSocket);
+  await act(async () => {
+    realignedSocket.open();
+    realignedSocket.ready({ provider_id: 'deepseek', model, reasoning_effort: null });
+  });
+  expect(realignedSocket.sent.find(f => f.type === 'auth')).toMatchObject({ conversation_id: 'old' });
+
+  await verifyActionableAfterSwitchFailure(onWorldlineChange);
 });

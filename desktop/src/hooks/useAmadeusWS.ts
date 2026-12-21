@@ -1,4 +1,4 @@
-﻿import { apiFetch, wsUrl, wsProtocols } from '../apiBase';
+import { apiFetch, wsUrl, wsProtocols } from '../apiBase';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import {
   attachRecorded,
@@ -58,6 +58,7 @@ export type {
 } from './amadeusWS/types';
 
 export const RECONNECT_ATTEMPTS = 5;
+export const CONVERSATION_SWITCH_TIMEOUT_MS = 15_000;
 // A rejected auth can leave a healthy transport open; short-lived sockets must still consume retries.
 const REJECTED_SESSION_STABLE_MS = 30_000;
 
@@ -203,6 +204,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
   const heartbeatTimerRef = useRef<number | null>(null);
   const watchdogTimerRef = useRef<number | null>(null);
+  const conversationSwitchTimerRef = useRef<number | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
   const reconnectCountRef = useRef(0);
   const hasConnectedRef = useRef(false);
@@ -243,6 +245,21 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     }
   };
 
+  const clearConversationSwitchTimeout = () => {
+    if (conversationSwitchTimerRef.current) {
+      window.clearTimeout(conversationSwitchTimerRef.current);
+      conversationSwitchTimerRef.current = null;
+    }
+  };
+
+  const startConversationSwitchTimeout = (onTimeout: () => void) => {
+    clearConversationSwitchTimeout();
+    conversationSwitchTimerRef.current = window.setTimeout(() => {
+      conversationSwitchTimerRef.current = null;
+      onTimeout();
+    }, CONVERSATION_SWITCH_TIMEOUT_MS);
+  };
+
   const surfaceAbortedTurn = () => {
     setIsThinking(false);
     setIsTurnActive(false);
@@ -267,6 +284,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     recoverRuntimeRef.current = null;
     stopHeartbeat();
     clearWatchdog();
+    clearConversationSwitchTimeout();
     if (reconnectTimerRef.current) {
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
@@ -379,6 +397,21 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           protocol_version: 2,
         };
         ws.send(JSON.stringify(authFrame));
+        if (authTarget) {
+          const target = authTarget;
+          startConversationSwitchTimeout(() => {
+            if (wsRef.current !== ws || authTarget !== target || sessionStateRef.current === 'ready') return;
+            const accepted = paramsRef.current.onConversationSwitchError?.({
+              conversationId: target.conversationId,
+              code: 'conversation_switch_timeout',
+              requestEpoch: target.requestEpoch,
+              phase: 'switch',
+            });
+            if (accepted === false) return;
+            authTarget = null;
+            realignAfterThisFrame();
+          });
+        }
         recoverRuntimeRef.current = (patch, resolve) => {
           const requestId = createRequestId('runtime');
           recoveryRequestId = requestId;
@@ -460,6 +493,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               if (accepted === false) break;
               hasRuntimeSnapshots = Boolean(runtime);
               if (pending) {
+                clearConversationSwitchTimeout();
                 confirmedConversationEpochRef.current = pending.requestEpoch;
                 pendingConversationSwitchRef.current = null;
                 messagesRef.current = pending.history;
@@ -541,6 +575,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
                   : {}),
               });
               if (accepted === false) return;
+              clearConversationSwitchTimeout();
               pendingConversationSwitchRef.current = null;
               pendingSendRef.current = null;
               if (pending.requestEpoch !== undefined) confirmedConversationEpochRef.current = pending.requestEpoch;
@@ -568,6 +603,15 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
                 if (result.ok) {
                   confirm(result);
                 } else if (wsRef.current === ws && pendingConversationSwitchRef.current === pending) {
+                  const accepted = paramsRef.current.onConversationSwitchError?.({
+                    conversationId: pending.conversationId,
+                    code: result.code || 'runtime_update_failed',
+                    message: result.message,
+                    requestEpoch: pending.requestEpoch,
+                    ...(pending.requestEpoch === undefined ? {} : { phase: 'switch' as const }),
+                  });
+                  if (accepted === false) return;
+                  clearConversationSwitchTimeout();
                   pendingConversationSwitchRef.current = null;
                   realignAfterThisFrame();
                 }
@@ -589,6 +633,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               ...(pending.requestEpoch === undefined ? {} : { phase: 'switch' as const }),
             });
             if (accepted === false) break;
+            clearConversationSwitchTimeout();
             pendingConversationSwitchRef.current = null;
             if (activeConversationIdRef.current) {
               setSessionReady(true);
@@ -1132,6 +1177,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
                 code, message: msg.message, phase: 'auth',
               });
               if (accepted === false) break;
+              clearConversationSwitchTimeout();
               rejectedAt = Date.now();
               sessionStateRef.current = 'rejected';
               setSessionState('rejected');
@@ -1142,6 +1188,27 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
                 id: `err_${Date.now()}`, role: 'assistant',
                 content: `SYSTEM ERROR: ${msg.message}`, systemError: true, conversationEntryError: true,
               }]);
+              break;
+            }
+            if (pendingConversationSwitchRef.current && (
+              msg.code === 'unauthenticated'
+              || msg.message === '请先完成连接认证。'
+              || sessionStateRef.current !== 'ready'
+            )) {
+              const pending = pendingConversationSwitchRef.current;
+              const code = msg.code || 'unauthenticated';
+              const accepted = paramsRef.current.onConversationSwitchError?.({
+                conversationId: pending.conversationId,
+                code,
+                message: msg.message,
+                requestEpoch: pending.requestEpoch,
+                ...(pending.requestEpoch === undefined ? {} : { phase: 'switch' as const }),
+              });
+              if (accepted !== false) {
+                clearConversationSwitchTimeout();
+                pendingConversationSwitchRef.current = null;
+                realignAfterThisFrame();
+              }
               break;
             }
             if (sessionStateRef.current === 'unknown') {
@@ -1192,17 +1259,42 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       const turnWasActive = Boolean(activeTurnIdRef.current);
       stopHeartbeat();
       clearWatchdog();
+      clearConversationSwitchTimeout();
       wsRef.current = null;
       recoverRuntimeRef.current = null;
       activeTurnIdRef.current = '';
       activeGenerationRef.current = -1;
+      const isTerminalClose = event?.code === 4401 || event?.code === 4403 || event?.code === 4409;
+      const refundedBudget = rejectedAt !== null && Date.now() - rejectedAt >= REJECTED_SESSION_STABLE_MS;
+      const willExhaustRetries = !isTerminalClose && !refundedBudget && reconnectCountRef.current >= RECONNECT_ATTEMPTS;
+      const closeErrorCode = event?.code === 4401
+        ? 'unauthenticated'
+        : (isTerminalClose || willExhaustRetries) ? 'conversation_switch_disconnected' : 'connection_closed';
       if (pendingConversationSwitchRef.current) {
-        paramsRef.current.onConversationSwitchError?.({
-          conversationId: pendingConversationSwitchRef.current.conversationId,
-          code: 'connection_closed',
-          requestEpoch: pendingConversationSwitchRef.current.requestEpoch,
-        });
+        const pending = pendingConversationSwitchRef.current;
         pendingConversationSwitchRef.current = null;
+        paramsRef.current.onConversationSwitchError?.({
+          conversationId: pending.conversationId,
+          code: closeErrorCode,
+          requestEpoch: pending.requestEpoch,
+          ...((isTerminalClose || willExhaustRetries) && pending.requestEpoch !== undefined
+            ? { phase: 'switch' as const }
+            : {}),
+        });
+      } else if (isTerminalClose || willExhaustRetries) {
+        const pendingEntry = authTarget ?? (
+          paramsRef.current.pendingConversation?.worldline === paramsRef.current.worldline
+            ? paramsRef.current.pendingConversation
+            : null
+        );
+        if (pendingEntry) {
+          paramsRef.current.onConversationSwitchError?.({
+            conversationId: pendingEntry.conversationId,
+            code: closeErrorCode,
+            requestEpoch: pendingEntry.requestEpoch,
+            phase: 'switch',
+          });
+        }
       }
       rejectPendingRuntimeRequests('connection_closed');
       if (pendingWorldlineSwitchRef.current) {
@@ -1480,7 +1572,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     requestEpoch?: number,
     reasoningEffort?: string | null,
   ) => {
-    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN || sessionStateRef.current === 'rejected') {
       paramsRef.current.onConversationSwitchError?.({
         conversationId,
         code: 'socket_not_ready',
@@ -1490,27 +1583,58 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     }
     const requestId = createRequestId('conversation-switch');
     clearWatchdog();
+    clearConversationSwitchTimeout();
     activeTurnIdRef.current = '';
     activeGenerationRef.current = -1;
     voiceStoppedRef.current = false;
     pendingWorldlineSwitchRef.current = null;
-    pendingConversationSwitchRef.current = {
+    const pending = {
       requestId,
       conversationId,
       history,
       requestEpoch,
     };
+    pendingConversationSwitchRef.current = pending;
     setIsThinking(false);
     setIsTurnActive(false);
     setIsSynthesizing(false);
-    wsRef.current.send(JSON.stringify({
-      type: 'conversation.switch',
-      request_id: requestId,
-      conversation_id: conversationId,
-      ...(reasoningEffort !== undefined ? { reasoning_effort: reasoningEffort } : {}),
-    }));
+    try {
+      ws.send(JSON.stringify({
+        type: 'conversation.switch',
+        request_id: requestId,
+        conversation_id: conversationId,
+        ...(reasoningEffort !== undefined ? { reasoning_effort: reasoningEffort } : {}),
+      }));
+    } catch {
+      if (pendingConversationSwitchRef.current === pending) {
+        pendingConversationSwitchRef.current = null;
+      }
+      paramsRef.current.onConversationSwitchError?.({
+        conversationId,
+        code: 'connection_closed',
+        requestEpoch,
+      });
+      return false;
+    }
+    startConversationSwitchTimeout(() => {
+      if (wsRef.current !== ws || pendingConversationSwitchRef.current !== pending) return;
+      const accepted = paramsRef.current.onConversationSwitchError?.({
+        conversationId: pending.conversationId,
+        code: 'conversation_switch_timeout',
+        requestEpoch: pending.requestEpoch,
+        ...(pending.requestEpoch === undefined ? {} : { phase: 'switch' as const }),
+      });
+      if (accepted === false) return;
+      pendingConversationSwitchRef.current = null;
+      setSessionReady(false);
+      window.setTimeout(() => {
+        if (wsRef.current !== ws || !canConnectRef.current) return;
+        reconnectCountRef.current = 0;
+        connect();
+      }, 0);
+    });
     return true;
-  }, []);
+  }, [connect]);
 
   const switchWorldline = useCallback((
     worldline: 'steins_gate' | 'beta',
@@ -1550,6 +1674,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     activeGenerationRef.current = -1;
     activeConversationIdRef.current = null;
     voiceStoppedRef.current = true;
+    clearConversationSwitchTimeout();
     pendingConversationSwitchRef.current = null;
     setIsThinking(false);
     setIsTurnActive(false);
