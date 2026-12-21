@@ -27,6 +27,13 @@ _EXTERNAL_DATA_MARKERS = (
 )
 
 
+class _UnsetType:
+    pass
+
+
+_MATERIAL_UNSET = _UnsetType()
+
+
 async def _conversation_material_start(worldline: str, conversation_id: str) -> int | None:
     db = await get_db(worldline, "history")
     try:
@@ -155,6 +162,7 @@ async def compress_and_update_history(
     *,
     api_key: str | None,
     identity_mode: str,
+    material_from: int | None | _UnsetType = _MATERIAL_UNSET,
 ) -> None:
     worldline, session_id, conversation_id = slot.key
     request_epoch = cache.content_epoch
@@ -174,9 +182,13 @@ async def compress_and_update_history(
     try:
         if not to_compress or not current():
             return
-        material_from = await _conversation_material_start(worldline, conversation_id)
+        resolved_material_from: int | None = (
+            await _conversation_material_start(worldline, conversation_id)
+            if isinstance(material_from, _UnsetType)
+            else material_from
+        )
         prompt_history = _language_safe_prompt_history(
-            _external_material_safe_history(to_compress, material_from)
+            _external_material_safe_history(to_compress, resolved_material_from)
         )
         if not prompt_history:
             trim()
@@ -267,11 +279,27 @@ async def schedule_history_compression(
         cache.compression_skip_turns -= 1
         _cap_history_during_compression_backoff(cache, slot.key[1])
         return
+    worldline, session_id, conversation_id = slot.key
+    try:
+        material_from = await _conversation_material_start(worldline, conversation_id)
+    except Exception as exc:
+        logger.warning(
+            "[History Compression] Session %s: compression failed (%s)",
+            session_id,
+            type(exc).__name__,
+        )
+        if slot.cache is cache and not slot.sealed:
+            _record_compression_outcome(cache, False, session_id)
+        return
+    if slot.sealed or slot.cache is not cache or cache.compressing:
+        return
     cache.compressing = True
     _schedule_background_task(
         turn_state,
         compress_and_update_history(
             slot, cache, provider,
-            api_key=turn_state.api_key, identity_mode=turn_state.identity_mode,
+            api_key=turn_state.api_key,
+            identity_mode=turn_state.identity_mode,
+            material_from=material_from,
         ),
     )
