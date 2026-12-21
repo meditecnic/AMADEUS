@@ -46,7 +46,11 @@ class DeepSeekWire:
     def handle(self, request: httpx.Request) -> httpx.Response:
         if request.url.host != "api.deepseek.com" or not request.url.path.endswith("/chat/completions"):
             return httpx.Response(404)
-        self.requests.append(json.loads(request.content))
+        body = json.loads(request.content)
+        if not body.get("stream"):
+            route = {"search_query": "東京 天気"}
+            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(route)}}]})
+        self.requests.append(body)
         delta = self.deltas.pop(0) if self.deltas else {"content": REPLY}
         return httpx.Response(200, text=_sse(delta), headers={"content-type": "text/event-stream"})
 
@@ -119,16 +123,15 @@ def _assert_evidence_is_user_data(messages: list[dict], person_text: str) -> Non
 
 
 @pytest.mark.timeout(10)
-def test_forced_search_evidence_reaches_deepseek_as_user_data_only(app_client, wire):
+def test_routed_search_evidence_reaches_deepseek_as_user_data_only(app_client, wire):
     recorder = wire([{"content": REPLY}])
     text = "東京の天気を検索して。"
 
     frames = _chat(app_client, "high", text)
 
     assert frames[-1]["type"] == "turn.completed"
-    assert recorder.searches == [text.rstrip("。")]
-    assert len(recorder.requests) == 1
-    _assert_evidence_is_user_data(recorder.requests[0]["messages"], text)
+    assert recorder.searches == ["東京 天気"]
+    _assert_evidence_is_user_data(recorder.requests[-1]["messages"], text)
 
 
 @pytest.mark.timeout(10)

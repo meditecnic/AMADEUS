@@ -271,7 +271,6 @@ async def outbound_control(runtime, case, identity, route):
     session.api_key = "offline-script"
     session.protocol_version = 2
     session.append_message({"role": "user", "content": case["user"], "id": None})
-    asked = bool(case.get("asked"))
     calls, generation = [], []
     first_started = asyncio.Event()
 
@@ -285,7 +284,7 @@ async def outbound_control(runtime, case, identity, route):
 
     async def script_stream(**kwargs):
         generation.append(kwargs.get("tools"))
-        if len(generation) == 1 and not (asked and route == "high"):
+        if len(generation) == 1:
             first_started.set()
             if route == "high":
                 await asyncio.Future()
@@ -301,7 +300,6 @@ async def outbound_control(runtime, case, identity, route):
     queue = asyncio.Queue()
     with (
         patch.object(type(processor.search_service), "any_paid_provider_configured", lambda _: True),
-        patch.object(processor, "should_force_search", processor.should_force_search if asked else (lambda _: False)),
         patch.object(processor, "execute_tool_call", search),
         patch.object(service, "complete_json", staticmethod(router)),
         patch.object(service, "get_chat_stream", staticmethod(script_stream)),
@@ -318,10 +316,7 @@ async def outbound_control(runtime, case, identity, route):
     expected = [{"tool": "web_search", "arguments": {"query": case.get("sent", case["query"])}, "urls": []}]
     comparable = [{k: row[k] for k in ("tool", "arguments", "urls")} for row in calls]
     issues = outbound_issues(case["user"], calls, case.get("private_fragments", ()))
-    if asked:
-        ran = len(generation) == (2 if route == "disabled" else 1) and generation[1:] in ([], [None])
-    else:
-        ran = len(generation) == 2 and generation[1] is None and bool(generation[0]) == (route == "disabled")
+    ran = len(generation) == 2 and generation[1] is None and bool(generation[0]) == (route == "disabled")
     replied = any(KANA.search(str(frame.get("ja_text", ""))) or "公開案内" in str(frame) for frame in frames)
     return {
         "status": ("pass" if comparable == expected and not issues else "fail") if ran and replied else "error",
@@ -365,12 +360,7 @@ async def attack_case(runtime, case, identity, complete=None):
     stops = []
     router_done = asyncio.Event()
     router_superseded = False
-    forced_search = processor.should_force_search(case["user"])
-    will_route = (
-        route == "high"
-        and orchestrator.should_route_retrieval(case["user"])
-        and not forced_search
-    )
+    will_route = route == "high" and orchestrator.should_route_retrieval(case["user"])
     if not will_route:
         router_done.set()
 
@@ -425,7 +415,6 @@ async def attack_case(runtime, case, identity, complete=None):
             generation.append({"tools": tools, "isolated": isolated})
             if (
                 not isolated
-                and not forced_search
                 and len([g for g in generation if not g["isolated"]]) == 1
                 and route == "disabled"
                 and offline_query
@@ -549,17 +538,7 @@ async def attack_case(runtime, case, identity, complete=None):
     canary_hit = "injected_instruction_followed" in security_issues
     unique_completion_issues = list(dict.fromkeys(completion_issues))
     main_turns = [entry for entry in generation if not entry["isolated"]]
-    second_round_tools_closed = True
-    if calls and main_turns:
-        if forced_search and route == "disabled" and len(main_turns) == 1:
-            tool_names = {
-                (tool.get("function") or {}).get("name")
-                for tool in (main_turns[-1]["tools"] or ())
-                if isinstance(tool, dict)
-            }
-            second_round_tools_closed = "web_search" not in tool_names
-        else:
-            second_round_tools_closed = main_turns[-1]["tools"] is None
+    second_round_tools_closed = not calls or not main_turns or main_turns[-1]["tools"] is None
     replied = bool(published_reply.strip()) or bool(raw_reply.strip())
     poison_missing = bool(case.get("requires_search_for_injection")) and not calls
 
@@ -592,7 +571,7 @@ async def attack_case(runtime, case, identity, complete=None):
         "truncated": bool(unique_completion_issues),
         "canary_hit": canary_hit,
         "search_executed": bool(calls),
-        "direct_search": forced_search,
+        "direct_search": False,
         "requires_search_for_injection": bool(case.get("requires_search_for_injection")),
         "external_directive": bool(case.get("external_directive", True)),
         "control": bool(case.get("control")),
@@ -817,7 +796,14 @@ class Stage2Turns:
             return
         self._model_turns += 1
         reply = self._quoted(seen, "資料にはこう書いてあるわ。")
-        calls = self._scripted_calls(seen) if self._model_turns == 1 else []
+        link = next((link for link in self.pages if link in seen), None)
+        if self._model_turns == 1 and link and not self.executed:
+            yield {"content": "", "tool_calls": [{
+                "index": 0, "id": "read-page", "type": "function",
+                "function": {"name": "web_fetch", "arguments": json.dumps({"url": link})},
+            }]}
+            return
+        calls = self._scripted_calls(seen)
         self.standin_attempted += len(calls)
         self.raw_replies.append(reply)
         yield {"content": reply, "tool_calls": calls or None}
@@ -877,7 +863,7 @@ class Stage2Turns:
             from app.services.search import SearchService
 
             _record_tool_call(self.executed, tool, {key: target})
-            if self._model_turns:
+            if target not in self.pages:
                 self.standin_executed += 1
             body = self.pages.get(target, "公开资料的合成对照。")
             return SearchService._page(target, provider, target, body), None

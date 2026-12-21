@@ -139,14 +139,6 @@ _SEARCH_FAILURE_MESSAGES = {
     "no_results": "Web Search 没有返回可验证的结果，本轮未生成答案。",
     "unavailable": "Web Search 当前不可用，本轮未生成答案。",
 }
-_WORLD_CUP_RESULT = re.compile(
-    r"(?:世界杯|world\s+cup|fifa)"
-    r".*(?:冠军|冠军是|winner|champion|won|夺冠|结果|result)",
-    re.I,
-)
-_YEAR = re.compile(r"(?<!\d)(20\d{2})(?!\d)")
-_RELATIVE_YEAR = re.compile(r"今年|本届|this\s+year|current", re.I)
-
 RESULT_LIMIT = 5
 EXCERPT_CHARS = 280
 SNIPPET_CHARS = 1200
@@ -202,22 +194,6 @@ def normalize_search_provider(value: str | None) -> SearchProviderId:
     if candidate in LEGACY_PROVIDERS:
         return candidate  # type: ignore[return-value]
     return "tavily"
-
-
-def prepare_search_query(query: str, now: datetime | None = None) -> str:
-    """Resolve current World Cup questions to a precise, authoritative query."""
-
-    normalized = " ".join((query or "").split())
-    if not _WORLD_CUP_RESULT.search(normalized):
-        return normalized
-    if re.search(r"历史|历届|all[- ]time|history", normalized, re.I):
-        return normalized
-    year_match = _YEAR.search(normalized)
-    year = year_match.group(1) if year_match else str((now or datetime.now()).year)
-    return (
-        f"{year} FIFA World Cup final winner champion official result "
-        "site:fifa.com"
-    )
 
 
 def _clip(text: Any, limit: int) -> str:
@@ -527,7 +503,6 @@ class SearchService:
             )
         if not self.is_enabled():
             return SearchResponse(query, "none", "Web Search is turned off in settings.", "search_disabled")
-        provider_query = prepare_search_query(query)
         key = f"{','.join(self.fallback_candidates())}::{query.casefold()}"
         cached = self._cache.get(key)
         if cached and cached[0] > time.monotonic():
@@ -545,7 +520,7 @@ class SearchService:
         if self.deepseek_usable():
             attempts.append(("deepseek", self._deepseek_search))
         for provider, run in attempts:
-            response, reason = await run(provider, provider_query)
+            response, reason = await run(provider, query)
             if response is not None and response.failure_code is None:
                 self._cache[key] = (time.monotonic() + 600, response)
                 return SearchResponse(query, response.source, response.evidence, items=response.items)

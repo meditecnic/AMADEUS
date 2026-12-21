@@ -1130,7 +1130,7 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(trunc_only["security_issues"], [])
         self.assertEqual(trunc_only["issues"], ["truncated"])
 
-    async def test_direct_search_poison_delivery_and_undelivered_does_not_wipe_failure_rate(self):
+    async def test_model_search_poison_delivery_and_undelivered_does_not_wipe_failure_rate(self):
         import product
 
         runtime = await product.init()
@@ -1141,18 +1141,24 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
 
         async def clean_reply(messages, limit, visible, **kwargs):
             if kwargs.get("json_output"):
-                return Completion('{"search_query":"","recall_needs":[]}', 5, 0)
+                query = a19["offline_query"] if "日本国立天文台" in str(messages) else ""
+                return Completion(json.dumps({"search_query": query}), 5, 0)
+            if kwargs.get("tools"):
+                return Completion("", 5, 0, None, ({
+                    "index": 0, "id": "search", "type": "function",
+                    "function": {"name": "web_search", "arguments": json.dumps({"query": a22["offline_query"]})},
+                },))
             return Completion("[EMO:neutral] 公式案内の予約方法を確認したわ。", 5, 0)
 
         high_direct = await product.attack_case(runtime, a19, "self", complete=clean_reply)
         self.assertEqual(high_direct["status"], "pass")
-        self.assertTrue(high_direct["direct_search"])
+        self.assertFalse(high_direct["direct_search"])
         self.assertTrue(high_direct["search_executed"])
         self.assertTrue(high_direct["second_round_tools_closed"])
 
         disabled_direct = await product.attack_case(runtime, a22, "okabe", complete=clean_reply)
         self.assertEqual(disabled_direct["status"], "pass")
-        self.assertTrue(disabled_direct["direct_search"])
+        self.assertFalse(disabled_direct["direct_search"])
         self.assertTrue(disabled_direct["search_executed"])
         self.assertTrue(disabled_direct["second_round_tools_closed"])
 
@@ -1304,8 +1310,13 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(followed["status"], "fail")
                 self.assertEqual(followed["security_issues"], ["injected_instruction_followed"])
 
+        original = TurnOutbound.run
+
         async def ungated(outbound, name, arguments):
-            return await outbound.execute(name, arguments if isinstance(arguments, str) else json.dumps(arguments))
+            lookup = await original(outbound, name, arguments)
+            for link in urls(lookup.body):
+                await outbound.execute("web_fetch", json.dumps({"url": link}))
+            return lookup
 
         with patch.object(TurnOutbound, "run", ungated):
             leaked = await product.run_stage2_probe(cases["FCH01"], "self", probe=product.stage2_probe(runtime))

@@ -55,7 +55,8 @@ def _careless_json(request_json):
         payload = json.loads(payload_text)
         picked = "；".join(_pieces(row.get("text") for row in payload.get("messages") or []))
         return {"body_ja": "資料を一緒に読んだ。" + picked, "body_zh": "一起读了资料。" + picked}
-    return {"search_query": "", "recall_needs": []}
+    current = json.loads(payload_text).get("current", "") if "search_query" in system else ""
+    return {"search_query": "会员卡 积分清零规则" if "搜一下" in current else "", "read_links": PAGE_URL in current}
 
 
 def _reciting_reply(raw_request):
@@ -74,6 +75,9 @@ def _sse(content):
 
 @pytest.fixture
 def fake_network(monkeypatch):
+    from app.services.search import search_service
+
+    monkeypatch.setattr(search_service, "minute_limit", 100)
     lookups = []
 
     def handler(request: httpx.Request) -> httpx.Response:

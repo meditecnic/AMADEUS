@@ -283,7 +283,9 @@ def test_deadline_includes_web_tools_and_renderer(app_client, fake_providers, mo
             if phase in {"web", "tool"}:
                 patch_pipeline(mp, "execute_tool_call", blocked)
                 mp.setattr(type(search_service), "any_paid_provider_configured", lambda self: True)
-                if phase == "tool":
+                if phase == "web":
+                    mp.setattr(type(deepseek_service), "complete_json", AsyncMock(return_value={"search_query": "今日 新闻"}))
+                else:
                     mp.setattr(type(chat_ws.model_catalog), "uses_native_reasoning", staticmethod(lambda *_args: False))
                     mp.setattr(type(deepseek_service), "get_chat_stream", staticmethod(tool_call))
             else:

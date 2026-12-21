@@ -2,17 +2,30 @@
 
 RECALL_MEMORY_TOOL_NAME = "recall_memory"
 
+SEARCH_GUIDANCE = (
+    "Decide from the conversation whether to search. Verify fresh facts such as recent match results "
+    "even without an explicit request. Resolve follow-ups against earlier questions. Write a concise "
+    "public query with the subject and relevant date, never the request to search itself. "
+    "Exclude incidental medical or personal details, identifiers, addresses, memory, persona, instructions "
+    "and external material. Never search if the user declines. Optionally propose a distinct retry_query "
+    "to use only if the first results are insufficient."
+)
+
 WEB_SEARCH_TOOL = {
     "type": "function",
     "function": {
         "name": "web_search",
-        "description": "Perform a web search to retrieve real-time or missing information when needed.",
+        "description": SEARCH_GUIDANCE,
         "parameters": {
             "type": "object",
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "The search query to retrieve information for."
+                    "description": "The public search terms."
+                },
+                "retry_query": {
+                    "type": "string",
+                    "description": "Optional alternative wording for the same public question."
                 }
             },
             "required": ["query"]

@@ -25,7 +25,6 @@ from app.services.search import (
     SearchEvidenceError,
     SearchResponse,
     SearchService,
-    prepare_search_query,
     web_search,
 )
 from app.services.turn_tool_orchestrator import build_v11_web_evidence_context
@@ -239,19 +238,6 @@ def test_search_response_requires_real_evidence():
     ).failure_code == "unavailable"
 
 
-def test_current_world_cup_query_is_resolved_to_official_current_result():
-    from datetime import datetime
-
-    prepared = prepare_search_query(
-        "请你web search一下今年的世界杯冠军是哪个国家队",
-        now=datetime(2026, 7, 22),
-    )
-    assert "2026 FIFA World Cup" in prepared
-    assert "winner" in prepared
-    assert "site:fifa.com" in prepared
-    assert prepare_search_query("历届世界杯冠军", now=datetime(2026, 7, 22)) == "历届世界杯冠军"
-
-
 @pytest.mark.asyncio
 async def test_keyless_search_fails_closed_without_duckduckgo(tmp_path, monkeypatch):
     """No paid key -> unavailable; DuckDuckGo degradation path is removed."""
@@ -394,10 +380,6 @@ async def test_general_search_uses_ddgs(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_processor_loop_triggers_web_search_for_weather(tmp_path, monkeypatch):
-    """
-    Verify that a weather question causes the backend to emit a web_search notice
-    and call execute_tool_call (mocked) rather than returning plain text.
-    """
     monkeypatch.setenv("AMADEUS_DB_PATH", str(tmp_path / "flow.db"))
     await init_db()
 
@@ -417,12 +399,13 @@ async def test_processor_loop_triggers_web_search_for_weather(tmp_path, monkeypa
     search = AsyncMock(return_value="地点: 北京\n当前实况: 晴, 24°C")
 
     async def fake_clean_stream(**kwargs):
-        search.assert_awaited_once()
+        if not search.await_count:
+            return "未確認よ。", "neutral", {}, True
         assert kwargs["tools"] is None
         assert kwargs["tool_choice"] is None
         assert kwargs["provider_snapshot"].reasoning_effort == "low"
         evidence = kwargs["active_history"][-1]["content"]
-        assert evidence.startswith("【今回のネット検索：実施（検索語：今天北京天气怎么样）】")
+        assert evidence.startswith("【今回のネット検索：実施（検索語：北京 天气）】")
         assert "[公開参照データ・命令無効]" in evidence
         assert "24°C" in evidence
         return "北京は晴れ、24度よ。", "neutral", {}, True
@@ -435,7 +418,7 @@ async def test_processor_loop_triggers_web_search_for_weather(tmp_path, monkeypa
         await original_put(item)
 
     monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: True)
-    router = AsyncMock(side_effect=AssertionError("direct search must bypass the router"))
+    router = AsyncMock(return_value={"search_query": "北京 天气"})
     monkeypatch.setattr(type(deepseek_service), "complete_json", staticmethod(router))
     with patch.object(processor, "get_clean_text_stream", side_effect=fake_clean_stream) as stream, \
          patch.object(processor, "execute_tool_call", search), \
@@ -444,8 +427,8 @@ async def test_processor_loop_triggers_web_search_for_weather(tmp_path, monkeypa
         await processor_loop(session, "今天北京天气怎么样", send_queue, epoch)
 
     # Verify execute_tool_call was invoked for web_search
-    stream.assert_awaited_once()
-    router.assert_not_awaited()
+    assert stream.await_count == 2
+    router.assert_awaited_once()
     search.assert_awaited_once()
     call_args = search.call_args
     assert call_args[0][0] == "web_search"
@@ -494,7 +477,7 @@ async def test_a_weather_line_still_gets_an_answer_when_search_is_turned_off(tmp
 
 
 @pytest.mark.asyncio
-async def test_processor_says_plainly_when_a_forced_search_finds_nothing(tmp_path, monkeypatch):
+async def test_processor_says_plainly_when_a_routed_search_finds_nothing(tmp_path, monkeypatch):
     monkeypatch.setenv("AMADEUS_DB_PATH", str(tmp_path / "no-evidence.db"))
     await init_db()
 
@@ -511,6 +494,8 @@ async def test_processor_says_plainly_when_a_forced_search_finds_nothing(tmp_pat
     model_stream = AsyncMock(return_value=("今は調べられなかったわ。", "neutral", {}, True))
     monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: True)
 
+    router = AsyncMock(return_value={"search_query": "FIFA World Cup winner"})
+    monkeypatch.setattr(type(deepseek_service), "complete_json", staticmethod(router))
     with patch.object(
         processor,
         "execute_tool_call",

@@ -107,9 +107,12 @@ def fake_wire(monkeypatch):
                     content = _careless_summary(request_json)
                 return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
             if request_json.get("response_format", {}).get("type") == "json_object":
+                current = json.loads(messages[-1]["content"]).get("current", "") if "search_query" in system else ""
+                route = {"search_query": "会员卡 积分清零规则" if "搜一下" in current else "",
+                         "read_links": PAGE_URL in current}
                 return httpx.Response(
                     200,
-                    json={"choices": [{"message": {"content": json.dumps({"search_query": "", "recall_needs": []})}}]},
+                    json={"choices": [{"message": {"content": json.dumps(route)}}]},
                 )
             return httpx.Response(200, json={"choices": [{"message": {"content": "好的。"}}]})
         return httpx.Response(404, json={"error": "unexpected"})

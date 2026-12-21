@@ -14,9 +14,11 @@ from app.services.turn_pipeline.generation import (
 from app.services.turn_pipeline.language_gate import build_tool_result_context
 from app.services.web_outbound import (
     REPORTED_ONLY_WHEN_ASKED,
+    Lookup,
     TurnOutbound,
     first_round_web_tools,
     refusal_status,
+    web_arguments,
 )
 
 
@@ -39,14 +41,13 @@ class TurnRequests:
         self.outbound = None
         self.outbound_blocked_by_attachment = False
         self.idle = False
-        self.forced_search = False
-        self.direct_lookup = False
+        self.fallback_lookups = []
+        self.search_planned = False
         self.native = False
         self.tools_to_use = None
         self.tool_choice_to_use = None
         self.can_search = False
         self.can_recall = False
-        self.direct_results = 0
         self.publish = None
 
     async def report_tool(self, name: str) -> None:
@@ -64,10 +65,30 @@ class TurnRequests:
                 await self.turn.send_queue.put((self.turn.epoch, refusal_status(refusal)))
         self.reported = len(self.outbound.refusals)
 
-    async def web_call(self, name: str, arguments) -> str | None:
-        body = await self.outbound.run(name, arguments)
+    async def web_call(self, name: str, arguments) -> list[tuple[str, str]]:
+        args = web_arguments(arguments)
+        retry = ""
+        if name == "web_search":
+            if self.search_planned:
+                return []
+            self.search_planned = True
+            retry = self.outbound.query(args.get("retry_query"))
+        first = await self.outbound.run(name, args)
+        rows = [(first.query, first.body)] if first else []
+        if retry and await self.should_retry(first, retry):
+            await self.report_tool("web_search")
+            second = await self.outbound.run("web_search", {"query": retry})
+            if second:
+                rows.append((second.query, second.body))
         await self.report_refusals(asked=False)
-        return body
+        return rows
+
+    async def should_retry(self, first: Lookup | None, retry: str) -> bool:
+        if first is None:
+            return bool(self.outbound.empty_queries and retry.casefold() != self.outbound.empty_queries[-1].casefold())
+        if retry.casefold() == first.query.casefold():
+            return False
+        return await orchestrator.needs_search_retry(self.provider, self.turn.turn_api_key, first.query, first.body)
 
     async def prepare(self):
         message_id = self.turn.user_message_id
@@ -106,19 +127,11 @@ class TurnRequests:
             injected_fact_ids=getattr(self.turn.session, "turn_injected_fact_ids", ()),
         )
         self.turn.session.turn_execution = self.turn_record
-        self.outbound = TurnOutbound(self.turn.user_msg, self.execute_tool_call, self.should_force_search)
-        self.outbound_blocked_by_attachment = prepared_attachments.has_external_data
-        if self.outbound_blocked_by_attachment:
-            self.outbound.close()
-        self.idle = not orchestrator.should_route_retrieval(self.turn.user_msg)
-        search_on = self.search_service.is_enabled() and not self.outbound_blocked_by_attachment
-        self.forced_search = bool(self.outbound.asked_search())
-        self.direct_lookup = search_on and not self.idle and (self.forced_search or bool(self.outbound.asked_links))
         tool_plan = orchestrator.plan_first_round_tools(
-            force_search=self.direct_lookup,
+            force_search=False,
             provider_id=self.provider.provider_id,
             adapter_kind=type(self.provider.adapter).__name__,
-            web=search_on,
+            web=self.search_service.is_enabled(),
         )
         self.turn_record.tool_plan_status = tool_plan.status
         self.turn_record.tool_plan_reason = tool_plan.reason
@@ -130,6 +143,26 @@ class TurnRequests:
                 getattr(self.provider.adapter, "base_url", None),
             )
         )
+        protected = ""
+        if not self.native:
+            supplement = getattr(self.turn.compiled_prompt, "supplement_text", "")
+            protected = f"{self.turn.session.system_prompt or ''}\n{supplement}"
+        self.outbound = TurnOutbound(
+            self.turn.user_msg, self.execute_tool_call, self.should_force_search,
+            history=self.turn.active_history, system=protected,
+        )
+        self.outbound_blocked_by_attachment = prepared_attachments.has_external_data
+        if self.outbound_blocked_by_attachment:
+            self.outbound.close()
+        self.idle = not orchestrator.should_route_retrieval(self.turn.user_msg)
+        if self.search_service.is_enabled() and not self.outbound.closed and not self.idle:
+            unsupported = tool_plan.status == "unsupported"
+            if unsupported or not self.outbound.can_read_links():
+                self.fallback_lookups.extend(("web_fetch", {"url": link}) for link in self.outbound.asked_links)
+            if unsupported or not self.outbound.can_search():
+                query = self.outbound.asked_search()
+                if query:
+                    self.fallback_lookups.append(("web_search", {"query": query}))
         self.tools_to_use = self.tool_choice_to_use = None
         self.can_search = self.can_recall = False
         if self.native:
@@ -158,21 +191,23 @@ class TurnRequests:
     def second_round_builder(self, history, summary, system):
         return self.request_builder([*history, turn_tail_message(self.turn.session, history)], summary, system)
 
+    def close_web(self):
+        self.outbound.close()
+        if self.outbound.empty_queries:
+            self.model_history = [*self.model_history, orchestrator.empty_search_message(self.outbound.empty_queries)]
+
     async def lookup(self):
-        if self.direct_lookup:
-            lookups = [("web_fetch", {"url": link}) for link in self.outbound.asked_links]
-            if self.forced_search:
-                lookups.append(("web_search", {"query": self.outbound.asked_search()}))
-            for name, arguments in lookups:
-                await self.report_tool(name)
-                body = await self.outbound.run(name, arguments)
-                if body is not None:
-                    self.turn_record.web_results.append((arguments.get("query") or arguments["url"], body))
-            await self.report_refusals(asked=True)
-            self.outbound.close()
-            if self.turn_record.web_results:
-                self.model_history = orchestrator.build_v11_web_evidence_context(self.model_history, list(self.turn_record.web_results))
-        self.direct_results = len(self.turn_record.web_results)
+        for name, arguments in self.fallback_lookups:
+            await self.report_tool(name)
+            lookup = await self.outbound.run(name, arguments)
+            if lookup:
+                self.turn_record.web_results.append((lookup.query, lookup.body))
+        await self.report_refusals(asked=True)
+        if self.turn_record.tool_plan_status == "unsupported":
+            self.close_web()
+            self.model_history = orchestrator.build_v11_web_evidence_context(
+                self.model_history, self.turn_record.web_results,
+            )
 
     async def generate(self):
         search_guard = (
@@ -201,12 +236,11 @@ class TurnRequests:
             return text, emotion, calls if self.tools_to_use is not None else {}, found
 
         self.publish = self.turn.delivery.submit_text_delta if self.turn.session.protocol_version >= 2 else None
-        route_search = self.can_search and not self.direct_lookup
-        route_links = tuple(self.outbound.links) if self.native and not self.direct_lookup and self.outbound.can_read_links() else ()
-        if self.native and (route_search or self.can_recall or route_links) and not self.idle:
+        route_links = tuple(self.outbound.links) if self.native and self.outbound.can_read_links() else ()
+        if self.native and (self.can_search or self.can_recall or route_links) and not self.idle:
             route = orchestrator.route_native_retrieval(
                 self.provider, self.turn.turn_api_key, self.turn.user_msg, self.turn.active_history,
-                can_search=route_search, can_recall=self.can_recall, links=route_links,
+                can_search=self.can_search, can_recall=self.can_recall, links=route_links,
             )
             generation = await orchestrator.generate_with_retrieval_router(route, generate, self.publish)
         else:
@@ -220,7 +254,7 @@ class TurnRequests:
         calls = [
             tc for tc in merged_tool_calls.values()
             if not (
-                self.outbound_blocked_by_attachment
+                self.outbound.closed
                 and str((tc.get("function") or {}).get("name") or "") in {"web_search", "web_fetch"}
             )
         ]
@@ -250,9 +284,9 @@ class TurnRequests:
             web_executor=self.web_call,
             cancelled=bool(self.turn.session.erasure_pending),
         )
-        self.outbound.close()
+        self.close_web()
         recall_result = outcome.recall_result
-        extra_web = self.turn_record.web_results[self.direct_results:]
+        extra_web = self.turn_record.web_results
         if recall_result is not None:
             payload = orchestrator.prepare_second_round_payload(
                 self.model_history,

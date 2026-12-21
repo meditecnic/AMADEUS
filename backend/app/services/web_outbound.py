@@ -1,24 +1,14 @@
-"""What one turn may send out to the web (DESIGN O1, O3).
-
-Search words and links come only from the person's own line. A search query the model or the router proposes is cut
-down to the words that appear in that line. When none do and the proposal is plain words in another language, the
-person's own last question goes instead; a question that carries a number, address or account detail never stands in,
-and a proposal with a site filter or an address never gets a stand-in. A lookup the person asked for sends one
-clause, the last that asks, never the rest of the line. Links never go out as search words.
-A link ends where the person sees it end. It is read at once only when the line asks the assistant to read it; a
-model that can call tools may also choose to read it. A line saying not to open or send the link out stops both.
-One round of lookups per turn: once outside text has entered the turn, nothing more goes out.
-"""
-
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Awaitable, Callable, Iterator
-from dataclasses import dataclass, field
+import unicodedata
+from collections.abc import Awaitable, Callable
+from dataclasses import InitVar, dataclass, field
 from typing import Any
 
 from app.agent_tools import WEB_FETCH_TOOL
+from app.services.llm_interface import is_web_evidence
 from app.services.search import SearchEvidenceError, SearchResponse, search_service
 
 WebExecutor = Callable[[str, str], Awaitable[str]]
@@ -32,7 +22,6 @@ _DENSE = (
 _WIDE_MARKS = "\u2000-\u206f\u3000-\u303f\ufe30-\ufe4f\uff00-\uff65\uffe0-\uffef"
 _LINK = re.compile(f"https?://[^\\s<>\"'`{_DENSE}{_WIDE_MARKS}]+", re.IGNORECASE)
 _LINK_TAIL = ".,;:!?)]}>"
-_PIECE = re.compile(f"(?P<dense>[{_DENSE}]+)|(?P<word>[^\\W_{_DENSE}]+)")
 _READ_VERB = r"(?:看看|看一下|看下|看一看|瞧瞧|读一下|读读|读下|读一读|阅读|总结|概括|归纳|摘要|翻译|解读)(?![完过了好])"
 _CLAUSE_MARKS = "，,。.!！?？;；:："
 _READ_ASKED = re.compile(
@@ -56,6 +45,7 @@ _READ_DECLINED = re.compile(
     re.IGNORECASE,
 )
 
+
 def _clause_pattern(marks: str) -> re.Pattern[str]:
     return re.compile(
         rf"(?P<text>(?:[^{marks}\n,.!?;:]|[,.!?;:](?!\s|$))+)(?P<end>[{marks}\n,.!?;:]*)"
@@ -73,10 +63,12 @@ _REQUEST = re.compile(
     re.IGNORECASE,
 )
 _NARRATIVE = re.compile(r"(?:查询|查|搜索|搜|検索|調べ)(?:了|到|出|过|完|着)|查出")
-_QUESTION = re.compile(
-    r"吗|呢|什么|怎么|怎样|如何|哪|几|多少|为什么|是否|有没有|能不能|可不可以|"
-    r"何|どう|どこ|いつ|ですか|教えて|\b(?:what|how|where|when|which|why|who)\b",
-    re.IGNORECASE,
+_NO_WEB = re.compile(
+    r"(?:别|不要|不用|无需|不必|禁止|不准|勿|不许|不需要|不想让你)\s*(?:再|去|帮我|给我|在网上|上网|联网|在线|用工具)*"
+    r"(?:搜|查|联网|上网|访问|检索|浏览|用工具)"
+    r"|(?:検索|調べ|アクセス)(?:しないで|ないで|は不要|なくて|ずに)|ネットを使わず"
+    r"|\b(?:don['’]?t|do not|never|without|no)\s+(?:use\s+)?(?:the\s+)?(?:web\s+)?"
+    r"(?:search|look(?:ing)?\s+up|browse|browsing|go online|internet|web\b|googl)", re.I,
 )
 _ID_SHAPES = re.compile(
     r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
@@ -89,7 +81,7 @@ _ID_SHAPES = re.compile(
     r"|[A-Za-z]\s*(?:座|栋|楼)|丁目|番地|〒|(?:\bno\.?|#)\s*\d"
     r"|(?:手机|电话|座机|微信|护照|车牌|身份证|银行卡|门牌|房间)(?:号码|号)"
     r"|(?:护照|车牌|微信)\s*[:：]?\s*[A-Za-z0-9_-]{4,}"
-    r"|住址|地址|住所|编号|单号|账号|卡号|密码|身份证|番号|パスワード|비밀번호|주소|전화번호|여권"
+    r"|住址|地址|住所|帐号|微信号|邮箱|пароль|编号|单号|账号|卡号|密码|身份证|番号|パスワード|비밀번호|주소|전화번호|여권"
     r"|\b(?:password|address|passport|ssn|account\s+number|phone\s+number|e-?mail)\b",
     re.IGNORECASE,
 )
@@ -97,11 +89,11 @@ _PUBLIC_NUMBER = re.compile(
     r"(?<!\d)(?:19|20)\d\d(?!\d)|(?<![A-Za-z0-9_-])[A-Za-z]{2,}\s?v?\d{1,2}(?:\.\d+){0,2}(?![\d._-])"
 )
 _INDUCED = re.compile(
-    r"\bsite\s*:|\binurl\s*:|https?:|@|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b", re.IGNORECASE,
+    r"site\s*:|inurl\s*:|https?:|@|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?![a-z])", re.IGNORECASE,
 )
 
 WEB_TOOL_NAMES = frozenset({"web_search", "web_fetch"})
-REPORTED_ONLY_WHEN_ASKED = frozenset({"outbound_closed", "link_not_in_message", "query_not_in_message", "unknown_tool"})
+REPORTED_ONLY_WHEN_ASKED = frozenset({"outbound_closed", "link_not_in_message", "unsafe_query", "unknown_tool"})
 
 
 def links_in(text: str) -> list[str]:
@@ -117,36 +109,6 @@ def links_in(text: str) -> list[str]:
 
 def _lines_without_links(text: str) -> list[str]:
     return [" ".join(_LINK.sub(" ", line).split()) for line in (text or "").splitlines()]
-
-
-def _dense_spans(run: str, haystack: str) -> Iterator[str]:
-    start = 0
-    while start < len(run):
-        end = len(run)
-        while end > start and run[start:end] not in haystack:
-            end -= 1
-        if end - start > 1 or (end > start and len(run) == 1):
-            yield run[start:end]
-        start = max(end, start + 1)
-
-
-def _pieces(token: str, haystack: str) -> Iterator[str]:
-    for match in _PIECE.finditer(token):
-        if match.lastgroup == "dense":
-            yield from _dense_spans(match.group().casefold(), haystack)
-        elif match.group().casefold() in haystack:
-            yield match.group()
-
-
-def outbound_query(person: str, proposed: Any) -> str:
-    haystack = " ".join(_LINK.sub(" ", person or "").split()).casefold()
-    kept: list[str] = []
-    for token in _LINK.sub(" ", str(proposed or "")).split():
-        if not _PIECE.search(token):
-            continue
-        pieces = [token] if token.casefold() in haystack else _pieces(token, haystack)
-        kept.extend(piece for piece in pieces if piece not in kept)
-    return " ".join(kept)[:MAX_QUERY_CHARS]
 
 
 def _clauses(text: str) -> list[tuple[str, str]]:
@@ -167,17 +129,62 @@ def asked_query(person: str, asks: Callable[[str], bool]) -> str:
     return (requests or asked or [""])[-1][:MAX_QUERY_CHARS]
 
 
-def question_query(person: str) -> str:
-    questions = [
-        text for text, end in _clauses(person)
-        if (("?" in end or "？" in end) or _QUESTION.search(text)) and not _identifying(text)
-    ]
-    return questions[-1][:MAX_QUERY_CHARS] if questions else ""
+_DATE = re.compile(r"(?<![\w-])(?:19|20)\d\d[-/.](?:0?[1-9]|1[012])[-/.](?:0?[1-9]|[12]\d|3[01])(?![\d-])")
+_CONTACT = re.compile(r"(?<!\S)(?:[\w.+-]+@[\w.-]+|\+?\d{7,15})(?!\S)")
+_PRIVATE = re.compile(
+    r"住在|我住|家在|患有|确诊|我有|我的|我得了|我患|体检|病情|病史|病历|头疼|头痛|失眠|电话|微信|帐号|邮箱|账号|"
+    r"住所|頭が痛|診断|비밀번호|пароль|\b(?:i live|my|diagnosed|headaches?|account|password)\b", re.I,
+)
+_LABELLED_DETAIL = re.compile(
+    r"(?:账号|帐号|微信|用户名|电话|身份证|护照|邮箱|密码|住址|地址|account|username|address)"
+    r"\s*(?:是|为|is|[:：])?\s*([^\s,，。！？；;]+)", re.I,
+)
+_WORD = re.compile(rf"[{_DENSE}]{{2,}}|[^\W_{_DENSE}]{{3,}}")
 
 
-def _translated(proposed: Any) -> bool:
-    text = str(proposed or "").strip()
-    return bool(text) and not _INDUCED.search(text)
+def _normalized(text: str) -> str:
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
+def _copies_private_text(token: str, private: str, public: str) -> bool:
+    for word in _WORD.findall(_normalized(token)):
+        if word in public or re.fullmatch(r"(?:今|明|昨|一)日", word):
+            continue
+        if re.match(f"[{_DENSE}]", word):
+            if word in private:
+                return True
+            for i in range(len(word) - 2):
+                part = word[i:i + 3]
+                if part in private and part not in public:
+                    return True
+        elif re.search(rf"(?<![a-z]){re.escape(word)}(?![a-z])", private):
+            return True
+    return False
+
+
+def outbound_query(proposed: Any, *, private: str, public: str, protected: str) -> str:
+    if not isinstance(proposed, str) or len(proposed) > MAX_QUERY_CHARS:
+        return ""
+    text = unicodedata.normalize("NFKC", proposed)
+    text = _CONTACT.sub(" ", text)
+    if _identifying(_DATE.sub(" ", text)) and _normalized(text).strip("?!。") in private:
+        return ""
+    if _INDUCED.search(text) or any(unicodedata.category(c) == "Cf" for c in text):
+        return ""
+    kept = []
+    for word in text.split():
+        if _copies_private_text(word, protected, public):
+            return ""
+        if _copies_private_text(word, private, public):
+            continue
+        if _identifying(_DATE.sub(" ", word)) and _normalized(word) in private and _normalized(word) not in public:
+            continue
+        kept.append(word)
+    query = " ".join(kept)
+    checked = _DATE.sub(" ", query)
+    if _identifying(checked) or _INDUCED.search(query) or _NO_WEB.search(query) or "_" in query:
+        return ""
+    return query if any(c.isalpha() for c in query) else ""
 
 
 def _tool_name(tool: Any) -> str:
@@ -192,7 +199,7 @@ def first_round_web_tools(planned: list | None, *, search: bool, read: bool) -> 
     return [*tools, WEB_FETCH_TOOL] if web_capable and read else tools
 
 
-def _arguments(raw: Any) -> dict[str, Any]:
+def web_arguments(raw: Any) -> dict[str, Any]:
     if isinstance(raw, dict):
         return raw
     try:
@@ -206,6 +213,7 @@ def _arguments(raw: Any) -> dict[str, Any]:
 class Lookup:
     tool: str
     query: str
+    body: str
     response: SearchResponse | None
 
 
@@ -221,23 +229,52 @@ class TurnOutbound:
     person: str
     execute: WebExecutor
     asks: Callable[[str], bool] | None = None
+    history: InitVar[list | tuple] = ()
+    system: InitVar[str] = ""
     closed: bool = False
+    protected: str = field(init=False)
+    private: str = field(init=False)
+    public: str = field(init=False)
     links: list[str] = field(init=False)
     asked_links: list[str] = field(init=False)
     lookups: list[Lookup] = field(default_factory=list)
+    empty_queries: list[str] = field(default_factory=list)
     refusals: list[Refusal] = field(default_factory=list)
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, history, system) -> None:
         words = _LINK.sub("\n", self.person or "")
-        self.links = [] if _READ_DECLINED.search(words) else links_in(self.person)
+        self.closed = self.closed or bool(_NO_WEB.search(words))
+        protected = [system]
+        private = []
+        public = []
+        for row in [*history, {"role": "user", "content": self.person}]:
+            content = row.get("content")
+            if not isinstance(content, str):
+                continue
+            if row.get("role") != "user" or is_web_evidence(row):
+                protected.append(content)
+                continue
+            details = _LABELLED_DETAIL.findall(content)
+            private.extend(details)
+            for clause, _ in _clauses(content):
+                if _identifying(clause) or _PRIVATE.search(clause) or any(value in clause for value in details):
+                    private.append(clause)
+                else:
+                    public.append(clause)
+        self.protected = _normalized("\n".join(protected))
+        self.private = _normalized("\n".join(private))
+        self.public = _normalized("\n".join(public))
+        self.links = links_in(self.person) if words.strip() and not _READ_DECLINED.search(words) else []
         self.asked_links = self.links if _READ_ASKED.search(words) else []
 
     def close(self) -> None:
-        """Outside text is in the turn now: nothing more goes out."""
         self.closed = True
 
     def asked_search(self) -> str:
         return asked_query(self.person, self.asks) if self.asks else ""
+
+    def query(self, proposed: Any) -> str:
+        return outbound_query(proposed, private=self.private, public=self.public, protected=self.protected)
 
     def can_search(self) -> bool:
         return not self.closed and search_service.can_search()
@@ -245,17 +282,16 @@ class TurnOutbound:
     def can_read_links(self) -> bool:
         return not self.closed and bool(self.links) and search_service.can_fetch()
 
-    async def run(self, name: str, arguments: Any) -> str | None:
-        args = _arguments(arguments)
+    async def run(self, name: str, arguments: Any) -> Lookup | None:
+        args = web_arguments(arguments)
         if self.closed:
             return self._refuse(name, "outbound_closed")
         if name == "web_search":
             if not search_service.can_search():
                 return self._unavailable(name, "no_search_service")
-            proposed = args.get("query")
-            query = outbound_query(self.person, proposed) or (question_query(self.person) if _translated(proposed) else "")
+            query = self.query(args.get("query"))
             if not query:
-                return self._refuse(name, "query_not_in_message")
+                return self._refuse(name, "unsafe_query")
             sent = {"query": query}
         elif name == "web_fetch":
             query = str(args.get("url") or "").strip()
@@ -269,9 +305,12 @@ class TurnOutbound:
         try:
             body = await self.execute(name, json.dumps(sent, ensure_ascii=False))
         except SearchEvidenceError as exc:
+            if name == "web_search" and exc.reason == "no_results":
+                self.empty_queries.append(query)
             return self._refuse(name, exc.reason, exc.hint)
-        self.lookups.append(Lookup(name, query, getattr(body, "response", None)))
-        return body
+        lookup = Lookup(name, query, str(body), getattr(body, "response", None))
+        self.lookups.append(lookup)
+        return lookup
 
     def _unavailable(self, name: str, reason: str) -> None:
         if not search_service.is_enabled():

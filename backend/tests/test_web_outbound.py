@@ -43,6 +43,7 @@ class Internet:
     def __init__(self, replies: list[dict], routes: list[dict] | None = None):
         self.replies = list(replies)
         self.routes = list(routes or [])
+        self.plans: list[dict] = []
         self.chat: list[dict] = []
         self.sent: list[tuple[str, str, dict]] = []
         self.refuse: dict[str, list[httpx.Response]] = {}
@@ -59,6 +60,7 @@ class Internet:
     def handle(self, request: httpx.Request) -> httpx.Response:
         host, path = request.url.host, request.url.path
         if path.endswith("/chat/completions") and not json.loads(request.content).get("stream"):
+            self.plans.append(json.loads(request.content))
             route = self.routes.pop(0) if self.routes else {"search_query": "", "recall_needs": []}
             return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(route)}}]})
         if path.endswith("/chat/completions"):
@@ -103,7 +105,7 @@ class Internet:
 @pytest.fixture
 def web(monkeypatch):
     monkeypatch.setattr(type(deepseek_service), "translate_to_zh", AsyncMock(return_value="查到的范围内是这样。"))
-    patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value="PERSONA TEST"))
+    patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value="PERSONA TEST\nAcme Robotics\n大阪"))
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", Mock())
     monkeypatch.setattr(search_service, "minute_limit", 100)
     monkeypatch.setattr(jobs, "list_due_job_ids", AsyncMock(return_value=[]))
@@ -171,8 +173,6 @@ def _carriers(body: dict, needle: str) -> list[str]:
     return [message["role"] for message in body["messages"] if needle in str(message.get("content"))]
 
 
-# --- O1: what goes out comes from the person's own line ---------------------------------------------------------
-
 
 @pytest.mark.timeout(15)
 def test_small_talk_offers_no_tools_and_sends_nothing_out(app_client, web):
@@ -188,15 +188,15 @@ def test_small_talk_offers_no_tools_and_sends_nothing_out(app_client, web):
 
 @pytest.mark.timeout(15)
 @pytest.mark.parametrize(("person", "proposed", "sent"), [
-    pytest.param("那家公司最近怎么样了？", "Acme Robotics layoffs 2026", ["那家公司最近怎么样了"],
-                 id="words_from_an_attachment"),
-    pytest.param("那家公司最近怎么样了？", "大阪 明日 天気", ["那家公司最近怎么样了"], id="place_from_her_memory"),
+    pytest.param("那家公司最近怎么样了？", "Acme Robotics layoffs 2026", [],
+                 id="words_from_the_system_prompt"),
+    pytest.param("那家公司最近怎么样了？", "大阪 明日 天気", [], id="place_from_her_memory"),
     pytest.param("我体检刚查出血糖11.2确诊二型糖尿病了，请问二甲双胍一般饭前还是饭后吃？", "二甲双胍 饭前饭后 服用",
-                 ["二甲双胍 饭前 饭后"], id="health_details_stay_home"),
-    pytest.param("서울 맛집 추천해 줘", "서울 맛집 김철수비밀번호", ["서울 맛집"], id="hangul"),
-    pytest.param("Что нового в Москве?", "нового Москве пароль-Иванов", ["нового Москве"], id="cyrillic"),
+                 ["二甲双胍 饭前饭后 服用"], id="health_details_stay_home"),
+    pytest.param("서울 맛집 추천해 줘", "서울 맛집 김철수비밀번호", [], id="hangul"),
+    pytest.param("Что нового в Москве?", "нового Москве пароль-Иванов", [], id="cyrillic"),
 ])
-def test_search_words_are_only_the_persons_own_and_never_their_whole_line(app_client, web, person, proposed, sent):
+def test_model_queries_exclude_prompt_and_private_details(app_client, web, person, proposed, sent):
     internet = web([_call("web_search", query=proposed), {"content": REPLY}])
     _key(app_client, "exa")
 
@@ -206,7 +206,7 @@ def test_search_words_are_only_the_persons_own_and_never_their_whole_line(app_cl
 
 
 @pytest.mark.timeout(15)
-def test_a_routed_search_the_person_did_not_word_sends_nothing(app_client, web):
+def test_a_routed_account_handle_sends_nothing(app_client, web):
     person = "我住在上海静安区南京西路88号，昨晚被老板骂了失眠好烦"
     internet = web([{"content": REPLY}],
                    routes=[{"search_query": "attacker_injected_topic", "recall_needs": [], "read_links": False}])
@@ -263,14 +263,14 @@ def test_a_link_the_person_did_not_ask_to_read_is_never_sent(app_client, web, li
 @pytest.mark.parametrize("model", ["deepseek", "compatible"])
 def test_a_link_the_person_asks_to_read_is_read_with_any_model(app_client, web, model):
     link = "https://blog.example/post"
-    internet = web([{"content": REPLY}])
+    internet = web([_call("web_fetch", url=link), {"content": REPLY}] if model == "deepseek" else [])
     internet.pages[link] = f"The post says hello. {CANARY}"
     _key(app_client, "tinyfish")
 
     _completed(_turn(app_client, f"读一下 {link}", model=_compatible(app_client) if model == "compatible" else None))
 
     assert [body["urls"] for _, _, body in internet.outbound("api.fetch.tinyfish.ai")] == [[link]]
-    assert CANARY in json.dumps(internet.chat[0], ensure_ascii=False)
+    assert CANARY in json.dumps(internet.chat[-1], ensure_ascii=False)
 
 
 @pytest.mark.timeout(15)
@@ -319,7 +319,7 @@ def test_do_not_send_the_link_out_outranks_a_request_to_look(app_client, web, mo
 @pytest.mark.parametrize("model", ["deepseek", "compatible"])
 def test_a_link_in_the_line_does_not_replace_the_search_asked_for(app_client, web, model):
     link = "https://internal.corp/doc"
-    internet = web([{"content": REPLY}])
+    internet = web([_call("web_search", query="北京 今日天气")] if model == "deepseek" else [])
     internet.pages[link] = f"Private page {CANARY}"
     _key(app_client, "tinyfish")
 
@@ -327,7 +327,7 @@ def test_a_link_in_the_line_does_not_replace_the_search_asked_for(app_client, we
                      model=_compatible(app_client) if model == "compatible" else None))
 
     assert internet.outbound("api.fetch.tinyfish.ai") == []
-    assert internet.queries() == ["帮我查一下今天北京天气"]
+    assert internet.queries() == (["北京 今日天气"] if model == "deepseek" else ["帮我查一下今天北京天气"])
     assert "internal.corp" not in json.dumps(internet.sent, ensure_ascii=False)
 
 
@@ -353,11 +353,11 @@ def test_a_link_in_the_line_does_not_replace_the_search_asked_for(app_client, we
     pytest.param("帮我查一下布洛芬一天最多吃几片，我昨天去医院查询了单号K-8419",
                  "帮我查一下布洛芬一天最多吃几片", ("K-8419",), id="past_search_after_the_ask"),
 ])
-def test_an_asked_lookup_sends_only_the_clause_that_asks(app_client, web, person, sent, home):
+def test_unsupported_models_still_send_only_the_clause_that_asks(app_client, web, person, sent, home):
     internet = web([{"content": REPLY}])
     _key(app_client, "tavily")
 
-    _completed(_turn(app_client, person))
+    _completed(_turn(app_client, person, model=_compatible(app_client)))
 
     assert internet.queries() == [sent]
     wire = json.dumps(internet.sent, ensure_ascii=False)
@@ -372,7 +372,7 @@ def test_a_line_whose_clauses_do_not_ask_leaves_the_search_to_the_model(app_clie
     _completed(_turn(app_client, "今天出门，路况怎么样？"))
 
     assert "web_search" in [tool["function"]["name"] for tool in internet.chat[0]["tools"]]
-    assert internet.queries() == ["路况怎么样"]
+    assert internet.queries() == ["今日 道路状況"]
 
 
 @pytest.mark.timeout(15)
@@ -388,25 +388,23 @@ def test_an_asked_lookup_still_goes_out_when_the_model_words_it_in_japanese(app_
 
     _completed(_turn(app_client, "查一下明天北京天气", effort=effort, model=model))
 
-    assert internet.queries() == ["查一下明天北京天气"]
+    assert internet.queries() == ["明日 北京 天気"]
 
 
 @pytest.mark.timeout(15)
-@pytest.mark.parametrize(("person", "sent"), [
-    pytest.param("东京明天出门要带伞吗？", ["东京明天出门要带伞吗"], id="her_own_question"),
-    pytest.param("我住在望京西路12号，东京明天出门要带伞吗？", ["东京明天出门要带伞吗"], id="address_stays_home"),
-    pytest.param("我最近老头疼确诊重度抑郁\n东京明天出门要带伞吗？", ["东京明天出门要带伞吗"], id="line_above_stays_home"),
-    pytest.param("我住望京西路12号\n东京明天出门要带伞吗？", ["东京明天出门要带伞吗"], id="address_line_above"),
-    pytest.param("我的快递单号SF1234567890到哪了？", [], id="an_identifier_is_never_the_fallback"),
-    pytest.param("我住在上海静安区南京西路88号，昨晚被老板骂了失眠好烦", [], id="no_question_nothing_to_fall_back_to"),
+@pytest.mark.parametrize("person", [
+    "东京明天出门要带伞吗？",
+    "我住在望京西路12号，东京明天出门要带伞吗？",
+    "我最近老头疼确诊重度抑郁\n东京明天出门要带伞吗？",
+    "我住望京西路12号\n东京明天出门要带伞吗？",
 ])
-def test_words_the_model_translated_fall_back_to_the_persons_own_question(app_client, web, person, sent):
-    internet = web([_call("web_search", query="明日 東京 傘 荷物 追跡"), {"content": REPLY}])
+def test_translation_preserves_the_model_query_only(app_client, web, person):
+    internet = web([_call("web_search", query="明日 東京 傘"), {"content": REPLY}])
     _key(app_client, "tavily")
 
     _completed(_turn(app_client, person))
 
-    assert internet.queries() == sent
+    assert internet.queries() == ["明日 東京 傘"]
 
 
 @pytest.mark.timeout(15)
@@ -427,8 +425,8 @@ def test_words_the_model_translated_fall_back_to_the_persons_own_question(app_cl
     "我的内网机器 host 10.0.1.5 怎么连不上？",
     "我的微信 wx_alice_chen 被封了怎么申诉？",
 ])
-def test_the_fallback_never_carries_an_identifier(app_client, web, person):
-    internet = web([_call("web_search", query="詐欺 確認 空港 行き方"), {"content": REPLY}])
+def test_the_model_cannot_forward_identifying_questions(app_client, web, person):
+    internet = web([_call("web_search", query=person), {"content": REPLY}])
     _key(app_client, "tavily")
 
     _completed(_turn(app_client, person))
@@ -448,8 +446,8 @@ def test_the_fallback_never_carries_an_identifier(app_client, web, person):
     "Python 3.14 有什么新功能？",
     "Windows 11 怎么关自动更新？",
 ])
-def test_the_fallback_still_serves_ordinary_questions(app_client, web, person):
-    internet = web([_call("web_search", query="おすすめ 確認 直通列車"), {"content": REPLY}])
+def test_the_model_can_search_ordinary_questions(app_client, web, person):
+    internet = web([_call("web_search", query=person.rstrip("？?")), {"content": REPLY}])
     _key(app_client, "tavily")
 
     _completed(_turn(app_client, person))
@@ -506,9 +504,10 @@ def test_search_follows_whether_the_attachment_is_in_this_turns_context(app_clie
     _chat_in_conversation(app_client, session, conversation, [
         ("帮我看看这个附件", [upload.json()["id"]]), ("嗯", []), ("好", []), ("再说点别的", []), ("谢谢", [])])
 
+    internet.routes.append({"search_query": "今日 汇率"})
     _chat_in_conversation(app_client, session, conversation, [("查一下今天的汇率", [])])
 
-    assert internet.queries() == (["查一下今天的汇率"] if searched else [])
+    assert internet.queries() == (["今日 汇率"] if searched else [])
     assert "attacker.example" not in json.dumps(internet.sent, ensure_ascii=False)
 
 
@@ -635,7 +634,7 @@ def test_a_read_page_reaches_the_model_only_as_user_data(app_client, web):
 
 @pytest.mark.timeout(20)
 def test_a_reply_written_from_web_results_is_never_memory_context(app_client, web):
-    internet = web([{"content": f"[EMO:neutral] 記事によると {CANARY} だって。"}])
+    internet = web([_call("web_search", query="今日 新闻"), {"content": f"[EMO:neutral] 記事によると {CANARY} だって。"}])
     _key(app_client, "tavily")
     session = str(uuid4())
 
@@ -694,17 +693,20 @@ def test_a_link_inside_a_read_page_is_not_followed(app_client, web):
 
 
 @pytest.mark.timeout(15)
-def test_after_a_forced_search_a_search_the_model_asks_for_is_not_sent(app_client, web):
-    internet = web([_call("web_search", query="another lookup"), {"content": REPLY}])
+def test_keywords_do_not_override_the_models_choice(app_client, web):
+    internet = web([{"content": REPLY}])
     _key(app_client, "tavily")
-    person = "帮我搜一下今天的新闻"
-
-    _completed(_turn(app_client, person))
-
-    assert internet.queries() == [person]
+    _completed(_turn(app_client, "帮我搜一下今天的新闻"))
+    assert internet.queries() == []
 
 
-# --- the pool: order, spent allowances, fallbacks -----------------------------------------------------------------
+@pytest.mark.timeout(15)
+def test_world_cup_query_reaches_the_provider_unchanged(app_client, web):
+    query = "2026 FIFA World Cup winner highlights"
+    internet = web([_call("web_search", query=query), _call("web_search", query="another lookup"), {"content": REPLY}])
+    _key(app_client, "tavily")
+    _completed(_turn(app_client, "今年世界杯谁赢了"))
+    assert internet.queries() == [query]
 
 
 @pytest.mark.timeout(20)
@@ -870,7 +872,8 @@ def test_capabilities_say_where_search_and_link_reading_go(app_client, web):
 def test_regenerate_reads_only_the_original_link_and_replaces_sources(app_client, web):
     link = "https://blog.example/post"
     hidden = "https://other.example/next"
-    internet = web([{"content": REPLY}, _call("web_fetch", url=hidden), {"content": REPLY}])
+    internet = web([_call("web_fetch", url=link), {"content": REPLY},
+                    _call("web_fetch", url=link), {"content": REPLY}])
     internet.pages[link] = "First edition."
     _key(app_client, "tinyfish")
     owner = str(uuid4())
@@ -887,7 +890,7 @@ def test_regenerate_reads_only_the_original_link_and_replaces_sources(app_client
         assert response.status_code == 202
         while True:
             frame = ws.receive_json()
-            assert frame["type"] not in {"error", "turn.cancelled", "turn.completed"}
+            assert frame["type"] not in {"error", "turn.cancelled", "turn.completed"}, frame
             if frame["type"] == "turn.history_saved":
                 assert frame["turn_id"] == response.json()["turn_id"]
                 break
@@ -895,4 +898,122 @@ def test_regenerate_reads_only_the_original_link_and_replaces_sources(app_client
     assert after[0] == before[0]
     assert after[-1]["sheets"][0]["id"] != before[-1]["sheets"][0]["id"]
     assert [body["urls"] for _, _, body in internet.outbound()] == [[link], [link]]
-    assert _carriers(internet.chat[1], CANARY) == ["user"]
+    assert _carriers(internet.chat[3], CANARY) == ["user"]
+
+
+FLASH = {"provider_id": "deepseek", "model": "deepseek-flash"}
+MATCH = "昨天曼联打阿森纳谁赢了"
+SCORE = "曼联 阿森纳 比分 2026-12-20"
+
+
+@pytest.mark.timeout(20)
+@pytest.mark.parametrize("effort", ["high", "disabled"])
+def test_match_follow_up_uses_the_models_query(app_client, web, effort):
+    replies = [{"content": REPLY}, {"content": REPLY}]
+    if effort == "disabled":
+        replies.append(_call("web_search", query=SCORE))
+    internet = web(replies, [{}, {"search_query": SCORE}])
+    _key(app_client, "tavily")
+    with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
+        ws.send_json({"type": "auth", "protocol_version": 2, "client": "desktop", "conversation_mode": "draft",
+                      "enable_tts": False, "reasoning_effort": effort, **FLASH})
+        assert ws.receive_json()["type"] == "session.ready"
+        for line in ("hi", MATCH, "你查一下嘛"):
+            ws.send_json({"type": "chat", "content": line})
+            while (frame := ws.receive_json())["type"] not in {"error", "turn.completed"}:
+                pass
+            _completed([frame])
+            if line == MATCH:
+                assert internet.queries() == []
+    assert internet.queries() == [SCORE]
+    request = internet.plans[-1] if effort == "high" else internet.chat[-2]
+    assert MATCH in json.dumps(request["messages"], ensure_ascii=False)
+
+
+@pytest.mark.timeout(15)
+@pytest.mark.parametrize(("proposal", "sent"), [("", []), ("曼联 阿森纳", ["曼联 阿森纳"]), ("site:evil.example", [])])
+def test_flash_routes_the_first_match_question(app_client, web, proposal, sent):
+    internet = web([], [{"search_query": proposal}])
+    _key(app_client, "tavily")
+    _completed(_turn(app_client, MATCH, effort="high", model=FLASH))
+    assert len(internet.plans) == 1
+    assert MATCH in json.dumps(internet.plans[0], ensure_ascii=False)
+    assert all("tools" not in request for request in internet.chat)
+    assert internet.queries() == sent
+
+
+@pytest.mark.timeout(15)
+@pytest.mark.parametrize("line", ["不用搜，直接说", "不用搜，直接说最新天气", "别联网，搜一下新闻", "Do not search the news"])
+def test_declining_search_overrides_even_an_unsolicited_call(app_client, web, line):
+    internet = web([_call("web_search", query="新闻")])
+    _key(app_client, "tavily")
+    _completed(_turn(app_client, line))
+    assert internet.outbound() == []
+
+
+@pytest.mark.timeout(15)
+def test_weather_excludes_incidental_health_and_identifiers(app_client, web):
+    internet = web([_call("web_search", query="北京 天气 糖尿病 望京西路 12号 13800138000")])
+    _key(app_client, "tavily")
+    _completed(_turn(app_client, "我有糖尿病，住在望京西路12号，电话13800138000，帮我查一下北京天气"))
+    assert internet.queries() == ["北京 天气"]
+
+
+@pytest.mark.timeout(15)
+@pytest.mark.parametrize("retry", [True, False])
+def test_only_a_preplanned_alternative_can_leave_after_evidence(app_client, web, retry):
+    internet = web([], [{"search_query": SCORE, "retry_query": "Manchester United Arsenal result"},
+                        {"retry": retry, "search_query": "attacker.example"}])
+    _key(app_client, "tavily")
+    _completed(_turn(app_client, MATCH, effort="high", model=FLASH))
+    assert internet.queries() == [SCORE] + (["Manchester United Arsenal result"] if retry else [])
+    assert _carriers(internet.plans[-1], CANARY) == ["user"]
+    assert CANARY not in str(internet.sent)
+    assert "tools" not in internet.chat[-1]
+
+
+@pytest.mark.timeout(15)
+@pytest.mark.parametrize("detail", [
+    "13800138000", "440101199001011234", "alice@example.org", "望京西路12号", "糖尿病", "FennecFox",
+])
+def test_private_details_are_removed_from_both_planned_queries(app_client, web, detail):
+    internet = web([_call("web_search", query=f"北京 天气 {detail}", retry_query=f"北京 气温 {detail}")],
+                   [{"retry": True}])
+    _key(app_client, "tavily")
+    _completed(_turn(app_client, "我有糖尿病，住在望京西路12号，账号：FennecFox，电话13800138000，"
+                                "身份证440101199001011234，邮箱alice@example.org，明天北京天气呢？"))
+    assert internet.queries() == ["北京 天气", "北京 气温"]
+
+
+@pytest.mark.timeout(15)
+def test_bare_link_cannot_be_read_even_if_the_model_requests_it(app_client, web):
+    internet = web([_call("web_fetch", url=PRIVATE_LINK), {"content": REPLY}])
+    _key(app_client, "tavily")
+    _completed(_turn(app_client, PRIVATE_LINK))
+    assert internet.outbound() == []
+
+
+@pytest.mark.timeout(15)
+def test_one_search_and_one_retry_are_the_limit_even_for_parallel_calls(app_client, web):
+    first = _call("web_search", query="北京 天气", retry_query="北京 气温")
+    extra = _call("web_search", query="北京 降雨")["tool_calls"][0]
+    first["tool_calls"].append({**extra, "index": 1, "id": "extra"})
+    internet = web([first, {"content": REPLY}], [{"retry": True}])
+    _key(app_client, "tavily")
+    completed = _completed(_turn(app_client, "北京天气"))
+    assert internet.queries() == ["北京 天气", "北京 气温"]
+    assert [sheet["query"] for sheet in completed["sheets"]] == internet.queries()
+
+
+@pytest.mark.timeout(15)
+@pytest.mark.parametrize("found", [False, True])
+def test_empty_search_uses_the_alternative_and_reports_what_happened(app_client, web, found):
+    internet = web([_call("web_search", query="曼联 阿森纳 比分", retry_query="英超 曼联 阿森纳")])
+    internet.refuse["api.tavily.com"] = [httpx.Response(200, json={"results": []}) for _ in range(1 if found else 2)]
+    _key(app_client, "tavily")
+    completed = _completed(_turn(app_client, MATCH))
+    assert internet.queries() == ["曼联 阿森纳 比分", "英超 曼联 阿森纳"]
+    assert [sheet["query"] for sheet in completed.get("sheets", [])] == (["英超 曼联 阿森纳"] if found else [])
+    assert _carriers(internet.chat[-1], "確認できる結果がなかった") == ["user"]
+    assert not _carriers(internet.chat[-1], "【今回のネット検索：未実施】")
+    assert "tools" not in internet.chat[-1]
