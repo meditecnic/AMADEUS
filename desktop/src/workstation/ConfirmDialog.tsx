@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { focusableTarget } from './focusHandoff';
+import { useFocusTrap } from './useFocusTrap';
 
 export function ConfirmDialog({
   title, children, confirmLabel, busy = false, error, danger = false, focusCancel = true, leaving = false, onExited, returnFocus,
@@ -82,6 +83,7 @@ export function ConfirmDialog({
 
   // The outcome is committed when the exit starts, so focus moves on now rather than after the animation.
   useLayoutEffect(() => { if (leaving) handBack(); });
+  useFocusTrap(dialogRef, !leaving);
 
   return (
     <div

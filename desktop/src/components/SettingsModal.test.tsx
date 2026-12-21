@@ -1071,3 +1071,75 @@ describe('Memory Ledger tab (Gate 7A) retired by G60', () => {
     }
   });
 });
+
+describe('SettingsModal modal keyboard accessibility and embedded isolation', () => {
+  it('exposes dialog semantics, moves focus in, traps Tab/Shift+Tab, handles Escape, and restores focus on close', () => {
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <div>
+        <button type="button">打开设置</button>
+        <SettingsModal {...baseProps} isOpen={false} onClose={onClose} onSaveSettings={vi.fn()} />
+      </div>,
+    );
+    const opener = screen.getByRole('button', { name: '打开设置' });
+    opener.focus();
+
+    rerender(
+      <div>
+        <button type="button">打开设置</button>
+        <SettingsModal {...baseProps} isOpen={true} onClose={onClose} onSaveSettings={vi.fn()} />
+      </div>,
+    );
+
+    const dialog = screen.getByRole('dialog', { name: 'SYSTEM CONFIG' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    const closeBtn = within(dialog).getByRole('button', { name: '×' });
+    const saveBtn = within(dialog).getByRole('button', { name: '保存基本设置' });
+
+    closeBtn.focus();
+    const shiftTab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+    closeBtn.dispatchEvent(shiftTab);
+    expect(shiftTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(saveBtn);
+
+    const forwardTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    saveBtn.dispatchEvent(forwardTab);
+    expect(forwardTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(closeBtn);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '当前世界线' }));
+    expect(screen.getByRole('listbox', { name: '当前世界线' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('listbox', { name: '当前世界线' })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <div>
+        <button type="button">打开设置</button>
+        <SettingsModal {...baseProps} isOpen={false} onClose={onClose} onSaveSettings={vi.fn()} />
+      </div>,
+    );
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('keeps embedded variant free of dialog semantics, Escape close, and focus stealing', () => {
+    const onClose = vi.fn();
+    render(
+      <div>
+        <button type="button">外部焦点</button>
+        <SettingsModal {...baseProps} variant="embedded" tab="basic" isOpen={true} onClose={onClose} onSaveSettings={vi.fn()} />
+      </div>,
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const outside = screen.getByRole('button', { name: '外部焦点' });
+    outside.focus();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(outside);
+  });
+});

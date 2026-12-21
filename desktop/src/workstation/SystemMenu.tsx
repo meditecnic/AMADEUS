@@ -1,5 +1,6 @@
-import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { DraftWord } from './DraftWord';
+import { focusableTarget } from './focusHandoff';
 import { PencilRing } from './TitleStrip';
 import { VolumeNumber } from './VolumeNumber';
 
@@ -77,7 +78,11 @@ function SystemMenuBase({
   children: ReactNode;
 }) {
   const cur = Math.max(0, MENU_SECTIONS.findIndex((s) => s.key === section));
+  const menuRef = useRef<HTMLDivElement>(null);
+  const navRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLElement>(null);
+  const prevOpenRef = useRef(false);
+  const openerRef = useRef<HTMLElement | null>(null);
 
   const [navState, setNavState] = useState(() => ({
     wasOpen: open,
@@ -110,6 +115,28 @@ function SystemMenuBase({
     });
   }
 
+  useLayoutEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+    const menu = menuRef.current;
+    if (open && !wasOpen) {
+      const active = document.activeElement;
+      openerRef.current = active instanceof HTMLElement && active !== document.body && !menu?.contains(active)
+        ? active
+        : null;
+      if (menu && !menu.contains(active)) {
+        const activeItem = navRef.current?.querySelector<HTMLButtonElement>('.ws2-sys-item[aria-current="page"]');
+        const firstItem = navRef.current?.querySelector<HTMLButtonElement>('.ws2-sys-item');
+        focusableTarget([activeItem, firstItem])?.focus({ preventScroll: true });
+      }
+    } else if (!open && wasOpen) {
+      const active = document.activeElement;
+      if (!active || active === document.body || Boolean(menu?.contains(active))) {
+        focusableTarget([returnFocusRef?.current, openerRef.current])?.focus({ preventScroll: true });
+      }
+    }
+  }, [open, returnFocusRef]);
+
   useEffect(() => {
     if (open && bodyRef.current) bodyRef.current.scrollTop = 0;
   }, [open, section]);
@@ -117,11 +144,11 @@ function SystemMenuBase({
   useEffect(() => {
     if (!open) return;
     const k = (e: KeyboardEvent) => {
-      if (e.isComposing || e.defaultPrevented) return;
+      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
-        returnFocusRef?.current?.focus();
+        focusableTarget([returnFocusRef?.current, openerRef.current])?.focus({ preventScroll: true });
       }
     };
     window.addEventListener('keydown', k);
@@ -133,13 +160,14 @@ function SystemMenuBase({
       value={{ open, section, openSeq: navState.openSeq, visited: navState.visited }}
     >
       <div
+        ref={menuRef}
         className={`ws2-sysmenu${open ? ' open' : ''}`}
         data-reduced-fade="transition"
         aria-hidden={!open}
         inert={!open}
         style={{ '--cur': cur } as CSSProperties}
       >
-        <nav className="ws2-sys-index" aria-label="系统菜单">
+        <nav ref={navRef} className="ws2-sys-index" aria-label="系统菜单">
           {MENU_SECTIONS.map((s, i) => (
             <button
               key={s.key}
@@ -154,7 +182,7 @@ function SystemMenuBase({
                 e.preventDefault();
                 const next = MENU_SECTIONS[(i + (e.key === 'ArrowDown' ? 1 : -1) + MENU_SECTIONS.length) % MENU_SECTIONS.length];
                 onSection(next.key);
-                (e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('.ws2-sys-item')[MENU_SECTIONS.indexOf(next)])?.focus();
+                (e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('.ws2-sys-item')[MENU_SECTIONS.indexOf(next)])?.focus({ preventScroll: true });
               }}
             >
               <span className="no" aria-hidden="true">
@@ -170,7 +198,10 @@ function SystemMenuBase({
             className="ws2-sys-item back"
             data-reduced-fade="transition"
             style={{ '--i': MENU_SECTIONS.length } as CSSProperties}
-            onClick={() => { onClose(); returnFocusRef?.current?.focus(); }}
+            onClick={() => {
+              onClose();
+              focusableTarget([returnFocusRef?.current, openerRef.current])?.focus({ preventScroll: true });
+            }}
           >
             <span className="no" aria-hidden="true" />
             <span className="lbl"><span className="zh">返回对话</span><span className="en">ESC</span></span>

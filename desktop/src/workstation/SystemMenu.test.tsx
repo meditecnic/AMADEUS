@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AssetPackGroup } from './AssetPackGroup';
@@ -425,6 +425,55 @@ describe('SystemMenu closed-state inert boundary and data-page fold toggles', ()
     expect(menuEl).toHaveAttribute('aria-hidden', 'true');
     expect(menuEl).toHaveAttribute('inert');
     expect(screen.queryByRole('navigation', { name: '系统菜单' })).toBeNull();
+  });
+
+  it('moves focus into the active menu item on open and returns focus to returnFocusRef on Escape, back button, or controlled close', () => {
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      const [section, setSection] = useState<MenuSection>('connections');
+      const triggerRef = useRef<HTMLButtonElement>(null);
+      return (
+        <div className="ws2">
+          <button ref={triggerRef} type="button" onClick={() => setOpen(true)}>系统设置</button>
+          <button type="button" onClick={() => setOpen(false)}>外部关闭</button>
+          <SystemMenu
+            open={open}
+            section={section}
+            onSection={setSection}
+            onClose={() => setOpen(false)}
+            returnFocusRef={triggerRef}
+          >
+            <SystemMenu.Pane section="connections">
+              <button type="button">内容按钮</button>
+            </SystemMenu.Pane>
+          </SystemMenu>
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    const trigger = screen.getByRole('button', { name: '系统设置' });
+    trigger.focus();
+
+    fireEvent.click(trigger);
+    const nav = screen.getByRole('navigation', { name: '系统菜单' });
+    const connectionsBtn = within(nav).getByRole('button', { name: /连接/ });
+    expect(document.activeElement).toBe(connectionsBtn);
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    expect(document.activeElement).toBe(within(screen.getByRole('navigation', { name: '系统菜单' })).getByRole('button', { name: /连接/ }));
+
+    fireEvent.click(within(screen.getByRole('navigation', { name: '系统菜单' })).getByRole('button', { name: /返回对话/ }));
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    const innerBtn = screen.getByRole('button', { name: '内容按钮' });
+    innerBtn.focus();
+    fireEvent.click(screen.getByRole('button', { name: '外部关闭' }));
+    expect(document.activeElement).toBe(trigger);
   });
 });
 

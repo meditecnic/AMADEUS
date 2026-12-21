@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { ProviderMetadata } from '../../components/ProviderControls';
 import type { ChatCheckState } from '../ConnectionCheck';
 import { focusableTarget } from '../focusHandoff';
+import { useFocusTrap } from '../useFocusTrap';
 
 export interface ConnectionConfirmRequest {
   kind: 'remove' | 'clear';
@@ -127,6 +128,7 @@ export function ConnectionSheet({
   }, [opener]);
 
   useLayoutEffect(() => { if (leaving) handBack(); });
+  useFocusTrap(ref, !leaving);
 
   return (
     <OnSheet anchor={anchor}>

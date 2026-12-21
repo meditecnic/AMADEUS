@@ -95,6 +95,67 @@ describe('VAL-WS-017 busy delete dialog keeps a valid focus', () => {
     const fresh = screen.getByRole('button', { name: '新建会话' });
     expect(focusableTarget([null, detached, inert, document.body, fresh])).toBe(fresh);
   });
+
+  it('traps Tab and Shift+Tab inside the dialog across buttons, body inputs, and busy state', () => {
+    const { rerender } = render(
+      <Shell
+        dialog={(
+          <ConfirmDialog
+            title="改一下再发"
+            confirmLabel="重新发送"
+            focusCancel={false}
+            onConfirm={() => {}}
+            onCancel={() => {}}
+          >
+            <textarea aria-label="编辑消息" defaultValue="hello" />
+          </ConfirmDialog>
+        )}
+      />,
+    );
+
+    const field = screen.getByRole('textbox', { name: '编辑消息' });
+    const confirm = screen.getByRole('button', { name: '重新发送' });
+    expect(document.activeElement).toBe(field);
+
+    const shiftTab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+    field.dispatchEvent(shiftTab);
+    expect(shiftTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(confirm);
+
+    const forwardTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    confirm.dispatchEvent(forwardTab);
+    expect(forwardTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(field);
+
+    rerender(
+      <Shell
+        dialog={(
+          <ConfirmDialog
+            title="改一下再发"
+            confirmLabel="重新发送"
+            busy
+            focusCancel={false}
+            onConfirm={() => {}}
+            onCancel={() => {}}
+          >
+            <textarea aria-label="编辑消息" defaultValue="hello" disabled />
+          </ConfirmDialog>
+        )}
+      />,
+    );
+
+    const alertDialog = screen.getByRole('alertdialog');
+    expect(document.activeElement).toBe(alertDialog);
+    const busyTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    alertDialog.dispatchEvent(busyTab);
+    expect(busyTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(alertDialog);
+
+    const busyShiftTab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+    alertDialog.dispatchEvent(busyShiftTab);
+    expect(busyShiftTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(alertDialog);
+  });
 });
 
 describe('exit presence', () => {

@@ -34,6 +34,30 @@ describe('what went with your line', () => {
     expect(document.activeElement).toBe(look);
   });
 
+  it('traps Tab and Shift+Tab on the LightTable close button', () => {
+    keepPreviews([{ name: 'bench.png', size: 68, preview: 'blob:bench' }]);
+    render(
+      <div className="ws2">
+        <button type="button">后台按钮</button>
+        <article><SentExtras extras={extras([{ kind: 'image', name: 'bench.png', size: 68 }])} /></article>
+      </div>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '查看 bench.png' }));
+    const table = screen.getByRole('dialog', { name: 'bench.png' });
+    const closeBtn = within(table).getByRole('button', { name: '关闭' });
+    expect(document.activeElement).toBe(closeBtn);
+
+    const forwardTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    closeBtn.dispatchEvent(forwardTab);
+    expect(forwardTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(closeBtn);
+
+    const backwardTab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+    closeBtn.dispatchEvent(backwardTab);
+    expect(backwardTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(closeBtn);
+  });
+
   it('warns about a picture without confirmation, and keeps pre-upgrade ones out of the warning', () => {
     keepPreviews([
       { name: 'failed.png', size: 52, preview: 'blob:failed' },
