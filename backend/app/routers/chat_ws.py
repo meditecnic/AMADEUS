@@ -29,6 +29,8 @@ from app.services.session_manager import cancel_inflight, session_coordinator
 from app.services.chat_turn_queue import SEND_FAILED, SEND_NOT_FOUND
 from app.services.turn_pipeline.session_state import (
     ChatSession,
+    _V2_DELIVERY_TYPES,
+    _V2_TERMINAL_TYPES,
     get_session_allowed_emotions,
     turn_state,
 )
@@ -39,10 +41,6 @@ from app.services.turn_pipeline.session_runtime import (
     normalize_effort,
     queued_effort,
     set_runtime,
-)
-from app.services.turn_pipeline.processor import (
-    _V2_DELIVERY_TYPES,
-    _V2_TERMINAL_TYPES,
 )
 from app.services.turn_pipeline.tts_delivery import (
     run_tts_pipeline,

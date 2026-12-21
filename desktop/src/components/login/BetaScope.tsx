@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { forwardRef, memo, useEffect, useImperativeHandle, useRef } from 'react';
 import type { BlueprintHandle } from './Blueprint';
 import { createFlow, type Flow } from './betaFlow';
 import { BetaDiagram } from './BetaDiagram';
@@ -17,7 +17,7 @@ import './BetaScope.css';
  * the butterflies keep to their own slow scans (U 12-08). Checking speeds the rain up, a refused password stalls it
  * red and throws the butterflies out of register for a moment, and once accepted they brighten. Everything here is drawn by this code or is the repository's own texture.
  */
-export const BetaScope = forwardRef<BlueprintHandle, {
+export const BetaScope = memo(forwardRef<BlueprintHandle, {
   reduced: boolean;
   busy: boolean;
   /** The password was accepted. */
@@ -43,6 +43,7 @@ export const BetaScope = forwardRef<BlueprintHandle, {
     engine.current = fl;
     if (!fl) return undefined;
     let raf = 0, gone = false;
+    let lastSig = '';
     const lay = () => {
       raf = 0;
       if (gone) return;
@@ -53,6 +54,9 @@ export const BetaScope = forwardRef<BlueprintHandle, {
         const b = el.getBoundingClientRect();
         return { x: b.left - r.left, y: b.top - r.top, w: b.width, h: b.height };
       });
+      const sig = `${Math.round(r.width)}x${Math.round(r.height)}:` + quiet.map((q) => `${Math.round(q.x / 2)},${Math.round(q.y / 2)},${Math.round(q.w / 2)},${Math.round(q.h / 2)}`).join('|');
+      if (sig === lastSig) return;
+      lastSig = sig;
       fl.layout(r.width, r.height, quiet);
     };
     lay();
@@ -80,4 +84,4 @@ export const BetaScope = forwardRef<BlueprintHandle, {
       <BetaFormulas />
     </div>
   );
-});
+}));

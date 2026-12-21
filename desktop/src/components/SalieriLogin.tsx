@@ -31,6 +31,8 @@ interface SalieriLoginProps {
   stageReady?: boolean;
   /** The workstation was drawn ahead under the terminal while the password was typed: there is nothing to wait for. */
   stagePrepared?: boolean;
+  /** The host already verified the local backend responded (e.g. dataStatus succeeded), skipping an extra /health poll. */
+  backendVerified?: boolean;
 }
 
 /** Longest the pen waits for the workstation behind the terminal to be drawn before sweeping anyway. */
@@ -74,7 +76,14 @@ function Peek({ open }: { open: boolean }) {
   );
 }
 
-export const SalieriLogin: React.FC<SalieriLoginProps> = ({ onLoginSuccess, onEntranceCue, worldline = 'steins_gate', stageReady = false, stagePrepared = false }) => {
+export const SalieriLogin: React.FC<SalieriLoginProps> = ({
+  onLoginSuccess,
+  onEntranceCue,
+  worldline = 'steins_gate',
+  stageReady = false,
+  stagePrepared = false,
+  backendVerified = false,
+}) => {
   const [userId, setUserId] = useState('');
   const [password, setPassword] = useState('');
   // [210] optional startup passcode. Until the server says otherwise a passcode is assumed, as before.
@@ -88,7 +97,9 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({ onLoginSuccess, onEn
   const [errorField, setErrorField] = useState<'user' | 'password' | null>(null);
   const [errorSeq, setErrorSeq] = useState(0);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
-  const [backendStatus, setBackendStatus] = useState<'starting' | 'ready' | 'timeout'>(isPackagedTauri ? 'starting' : 'ready');
+  const [backendStatus, setBackendStatus] = useState<'starting' | 'ready' | 'timeout'>(
+    !isPackagedTauri || backendVerified ? 'ready' : 'starting',
+  );
   const [focusField, setFocusField] = useState<'user' | 'password' | null>(null);
   const [capsLock, setCapsLock] = useState(false);
   const [exiting, setExiting] = useState(false);
@@ -146,7 +157,7 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({ onLoginSuccess, onEn
   }, [intro]);
 
   useEffect(() => {
-    if (!isPackagedTauri) return;
+    if (!isPackagedTauri || backendVerified) return;
     let stopped = false;
     let retryTimer: number | undefined;
     const controller = new AbortController();
@@ -243,8 +254,8 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({ onLoginSuccess, onEn
   }, [glitch]);
 
   // While the terminal waits, the workstation's fonts and pictures load and decode, so the entrance does not have to.
-  useEffect(() => warmWorkstationFonts(), []);
-  useEffect(() => prewarmWorkstation(worldline), [worldline]);
+  useEffect(() => warmWorkstationFonts(4200), []);
+  useEffect(() => prewarmWorkstation(worldline, 4600), [worldline]);
 
   // Once the password is accepted the form folds into the key (handover). Usually the workstation was drawn ahead
   // under the terminal while the password was typed (App, `stagePrepared`): unlocking it and letting the key go are

@@ -1,6 +1,7 @@
 import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject,
 } from 'react';
+import './MemorySpace.css';
 
 import { PresencePopover } from '../design-system/PresencePopover';
 import { useExitPresence } from '../design-system/useExitPresence';

@@ -175,7 +175,10 @@ function ClockParts({ still, layer }: { still: boolean; layer: 'train' | 'hands'
   return <Parts parts={layer === 'train' ? TRAIN : HANDS} at={run ? epoch : now} run={run} />;
 }
 
-const LORENZ = lorenzPath();
+let lorenzCache: string | null = null;
+function getLorenzPath(): string {
+  return (lorenzCache ??= lorenzPath());
+}
 const L = { x: 1500, y: 620 };
 const EQ = { x: 1160, y: 156 };
 /* the left fixed point, −√(β(ρ−1)), in plate units */
@@ -186,7 +189,7 @@ const Butterfly = memo(function Butterfly() {
     <g className="ds-fig ds-lorenz">
       <g transform={`translate(${L.x} ${L.y})`}>
         <path className="cl" d="M-330 0H330M0 -360V360" />
-        <path className="orbit" pathLength={1} d={LORENZ} />
+        <path className="orbit" pathLength={1} d={getLorenzPath()} />
         {/* the two fixed points the orbit circles, ±√(β(ρ−1)) */}
         {[-1, 1].map((sg) => (
           <g key={sg} transform={`translate(${f1(sg * Math.sqrt((8 / 3) * 27) * 13)} ${f1(-(27 - 25) * 13)})`}>
@@ -318,7 +321,7 @@ const Trace = memo(function Trace({ of }: { of: 'lorenz' | 'clock' }) {
         {of === 'lorenz' ? (
           <g transform="translate(1470 600) rotate(-7)">
             <path className="cl" d="M-330 0H330M0 -360V360" />
-            <path className="orbit" d={LORENZ} />
+            <path className="orbit" d={getLorenzPath()} />
           </g>
         ) : (
           <g transform={`translate(${C.x + 30} ${C.y - 24})`}>

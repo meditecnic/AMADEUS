@@ -3,11 +3,16 @@ import path from 'node:path';
 import type { Plugin } from 'vite';
 
 const FONTSOURCE_CSS_RE = /[\\/]@fontsource[\\/].*\.css(?:\?.*)?$/i;
-// Matches a legacy `.woff` fallback listed after a `format('woff2')` entry inside a CSS `src:` declaration.
-const WOFF_FALLBACK_RE = /(format\(\s*['"]?woff2['"]?\s*\))\s*,\s*url\(\s*['"]?[^)'"]+\.woff(?:\?[^)'"]*)?['"]?\s*\)\s*format\(\s*['"]?woff['"]?\s*\)/gi;
+const KATEX_CSS_RE = /[\\/]katex[\\/].*\.css(?:\?.*)?$/i;
+// Matches legacy `.woff` / `.ttf` fallbacks listed after a `format('woff2')` entry inside a CSS `src:` declaration.
+const WOFF_FALLBACK_RE = /(format\(\s*['"]?woff2['"]?\s*\))(?:\s*,\s*url\(\s*['"]?[^)'"]+\.(?:woff|ttf)(?:\?[^)'"]*)?['"]?\s*\)\s*format\(\s*['"]?(?:woff|truetype)['"]?\s*\))+/gi;
 
 export function isFontsourceCss(id: string): boolean {
   return FONTSOURCE_CSS_RE.test(id);
+}
+
+export function isWoff2OnlyFontCss(id: string): boolean {
+  return FONTSOURCE_CSS_RE.test(id) || KATEX_CSS_RE.test(id);
 }
 
 export function stripWoffFontFallbacks(css: string): string {
@@ -63,7 +68,7 @@ export function fontsourceWoff2OnlyPlugin(): Plugin {
     name: 'amadeus-fontsource-woff2-only',
     enforce: 'pre',
     transform(code, id) {
-      if (!isFontsourceCss(id)) return null;
+      if (!isWoff2OnlyFontCss(id)) return null;
       const next = stripWoffFontFallbacks(code);
       return next === code ? null : { code: next, map: null };
     },
