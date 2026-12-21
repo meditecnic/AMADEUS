@@ -1,8 +1,10 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useId, useLayoutEffect, useRef } from 'react';
 
 import { type ModelCatalogEntry } from './ProviderControls';
 import { SalieriSelect } from './SalieriSelect';
+import { focusableTarget, tabbableElements } from '../workstation/focusHandoff';
 import { openExternal, VOICE_GUIDE_URL } from '../workstation/shell';
+import { useFocusTrap } from '../workstation/useFocusTrap';
 
 export type CredentialStatus = 'checking' | 'configured' | 'not_configured' | 'saving' | 'error';
 
@@ -419,6 +421,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     return () => { if (live) flushRef.current(); };
   }, [embedded, activeTab, active, isOpen]);
 
+  const titleId = useId();
+  const modalRef = useRef<HTMLDivElement>(null);
+  const latestOnCloseRef = useRef(onClose);
+  latestOnCloseRef.current = onClose;
+
+  useFocusTrap(modalRef, !embedded && isOpen);
+
+  useLayoutEffect(() => {
+    if (embedded || !isOpen) return;
+    const modal = modalRef.current;
+    if (!modal) return;
+    const activeEl = document.activeElement;
+    const opener = activeEl instanceof HTMLElement && activeEl !== document.body && !modal.contains(activeEl)
+      ? activeEl
+      : null;
+    if (!modal.contains(activeEl)) {
+      const first = tabbableElements(modal)[0];
+      (first ?? modal).focus({ preventScroll: true });
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+      if (document.querySelector('[data-salieri-portal="true"][data-presence="open"], .salieri-select-root[data-open="true"]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      latestOnCloseRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      const current = document.activeElement;
+      if (!current || current === document.body || modal.contains(current)) {
+        focusableTarget([opener])?.focus({ preventScroll: true });
+      }
+    };
+  }, [embedded, isOpen]);
+
   if (!isOpen) return null;
 
   const handleSave = async () => {
@@ -499,14 +537,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     <div className="settings-embedded" data-testid="settings-embedded">{content}</div>
   ) : (
     <div className="salieri-modal-overlay">
-      <div className="salieri-settings-modal" data-testid="settings-modal-shell">
+      <div
+        ref={modalRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="salieri-settings-modal"
+        data-testid="settings-modal-shell"
+      >
         {/* Rotating ring is clipped to modal bounds so it cannot expand a scrollport. */}
         <div className="config-ring-clip" aria-hidden="true">
           <div className="config-ring-bg" />
         </div>
         <div className="modal-inner-content" data-testid="settings-modal-inner">
           <div className="modal-header">
-            <h2>SYSTEM CONFIG</h2>
+            <h2 id={titleId}>SYSTEM CONFIG</h2>
             <button className="close-btn" onClick={onClose}>×</button>
           </div>
           <nav className="tab-pills-row">

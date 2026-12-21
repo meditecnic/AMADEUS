@@ -9,6 +9,41 @@ export function focusableTarget(candidates: ReadonlyArray<HTMLElement | null | u
   return null;
 }
 
+const TABBABLE_SELECTOR = [
+  'a[href]',
+  'area[href]',
+  'button',
+  'input:not([type="hidden"])',
+  'select',
+  'textarea',
+  'iframe',
+  'audio[controls]',
+  'video[controls]',
+  '[contenteditable]:not([contenteditable="false"])',
+  '[tabindex]',
+].join(', ');
+
+export function tabbableElements(container: HTMLElement): HTMLElement[] {
+  const candidates = Array.from(container.querySelectorAll<HTMLElement>(TABBABLE_SELECTOR));
+  const result: HTMLElement[] = [];
+  for (const el of candidates) {
+    if (!el.isConnected || el.tabIndex < 0) continue;
+    if (el.matches(':disabled') || el.closest('[inert], [hidden]')) continue;
+    if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) continue;
+    if (
+      el instanceof HTMLInputElement
+      && el.type === 'radio'
+      && !el.checked
+      && el.name
+      && container.querySelector(`input[type="radio"][name="${CSS.escape(el.name)}"]:checked`)
+    ) {
+      continue;
+    }
+    result.push(el);
+  }
+  return result;
+}
+
 /** Where focus goes after a session dialog closes: that row's menu button while the row survives (cancel,
  *  failure, rename), otherwise the place the user lands — the composer of a blank draft, or the current
  *  session in the list — then the list's other surviving controls. */

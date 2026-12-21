@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useFocusTrap } from '../useFocusTrap';
 import type { SentAttachment, TurnExtras } from '../stage2/types';
 import { fetchAttachmentThumbnail } from './attachmentApi';
 import { previewOf } from './sentPreviews';
@@ -128,7 +129,9 @@ function Shot({ item, scope, onLook }: {
 
 /** The picture at full size over the workstation; Esc, a click anywhere, or 关闭 puts it back. */
 function LightTable({ looking, anchor, onClose }: { looking: Looking; anchor: React.RefObject<HTMLElement | null>; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  useFocusTrap(dialogRef, true);
   useEffect(() => {
     const from = looking.from;
     closeRef.current?.focus({ preventScroll: true });
@@ -145,7 +148,7 @@ function LightTable({ looking, anchor, onClose }: { looking: Looking; anchor: Re
     };
   }, [looking, onClose]);
   const sheet = (
-    <div className="ws2-lighttable" role="dialog" aria-modal="true" aria-label={looking.name} onClick={onClose}>
+    <div ref={dialogRef} tabIndex={-1} className="ws2-lighttable" role="dialog" aria-modal="true" aria-label={looking.name} onClick={onClose}>
       <figure onClick={(event) => event.stopPropagation()}>
         <img src={looking.src} alt={looking.name} />
         <figcaption>

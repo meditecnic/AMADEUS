@@ -140,4 +140,46 @@ test.describe('system pages', () => {
     await expect(sources.getByRole('link')).toHaveText('示例来源：公开资料一则');
     await expect(sources.getByText('只给文字的来源')).toBeVisible();
   });
+
+  test('keyboard focus: SystemMenu moves and restores focus, and modal dialogs trap Tab and Shift+Tab', async ({ page, app }) => {
+    await app.enter('streaming');
+
+    const systemButton = page.getByRole('button', { name: /^系统设置/ });
+    await systemButton.click();
+    const menuNav = page.getByRole('navigation', { name: '系统菜单' });
+    await expect(menuNav).toBeVisible();
+    await expect(menuNav.locator('[aria-current="page"]')).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(menuNav).toHaveCount(0);
+    await expect(systemButton).toBeFocused();
+
+    await app.openSystemPage(/^数据/);
+    await page.getByRole('button', { name: '清掉自动备份' }).click();
+    const alertDialog = page.getByRole('alertdialog', { name: '清掉自动备份？' });
+    await expect(alertDialog).toBeVisible();
+    const cancelBtn = alertDialog.getByRole('button', { name: '取消' });
+    const confirmBtn = alertDialog.getByRole('button', { name: '清掉' });
+    await expect(cancelBtn).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(confirmBtn).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(cancelBtn).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(alertDialog).toHaveCount(0);
+
+    await menuNav.getByRole('button', { name: /^连接/ }).click();
+    await page.getByRole('region', { name: '添加' }).getByRole('button', { name: /^智谱 GLM/ }).click();
+    const sheet = page.getByRole('dialog', { name: /接入 智谱 GLM/ });
+    await expect(sheet).toBeVisible();
+    const sheetClose = sheet.getByRole('button', { name: '关闭' });
+    const sheetCancel = sheet.getByRole('button', { name: '取消' });
+    await sheetClose.focus();
+    await page.keyboard.press('Shift+Tab');
+    await expect(sheetCancel).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(sheetClose).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+  });
 });

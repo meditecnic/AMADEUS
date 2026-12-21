@@ -640,3 +640,47 @@ describe('ConnectionsPanel search service', () => {
     expect(within(screen.getByRole('region', { name: '联网搜索' })).getByText(/迁移预留/)).toBeInTheDocument();
   });
 });
+
+describe('ConnectionSheet keyboard focus containment', () => {
+  it('traps Tab and Shift+Tab inside ConnectWizardSheet without breaking SalieriSelect Escape layering', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json(200, {
+      provider_id: 'deepseek',
+      models: ['deepseek-chat', 'deepseek-reasoner'],
+      models_listed: true,
+      model_id: 'deepseek-chat',
+      check: { ok: false, code: 'model_selection_required' },
+    })));
+    render(
+      <div className="ws2">
+        <button type="button">后台按钮</button>
+        <ConnectionsPanel {...makePanelProps()} />
+      </div>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /深度求索/ }));
+    const dialog = screen.getByRole('dialog', { name: '接入 DeepSeek' });
+    const closeBtn = within(dialog).getByRole('button', { name: '关闭' });
+    const cancelBtn = within(dialog).getByRole('button', { name: '取消' });
+
+    closeBtn.focus();
+    const shiftTab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+    closeBtn.dispatchEvent(shiftTab);
+    expect(shiftTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(cancelBtn);
+
+    const forwardTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    cancelBtn.dispatchEvent(forwardTab);
+    expect(forwardTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(closeBtn);
+
+    fireEvent.change(within(dialog).getByLabelText(/^API 密钥/), { target: { value: 'sk-test-key' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '下一步' }));
+    const modelTrigger = await within(dialog).findByRole('button', { name: '模型' });
+    fireEvent.click(modelTrigger);
+    expect(screen.getByRole('listbox', { name: '模型' })).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('listbox', { name: '模型' })).toBeNull();
+    expect(screen.getByRole('dialog', { name: '接入 DeepSeek' })).toBeInTheDocument();
+  });
+});
