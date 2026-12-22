@@ -1119,8 +1119,6 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
         current = _read_schema_version(connection)
         if current is not None and current > SCHEMA_VERSION:
             raise RuntimeError(f"unsupported {kind} schema version at {path}: {current}")
-        if current is not None and current < FIRST_RELEASED_SCHEMA:
-            raise RuntimeError(f"{kind} database at {path} predates v0.1.0 (schema {current}) and cannot be upgraded")
         if current == SCHEMA_VERSION:
             if kind == "memory":
                 model, dimension = _embedding_metadata(connection)

@@ -39,14 +39,20 @@ async def test_upgrade_snapshot_precedes_every_schema_write(data_root):
 
 
 async def test_database_older_than_the_first_release_is_refused_and_left_as_it_was(data_root):
+    from app.services import data_startup
+
     path = make_database(data_root)
     with closing(sqlite3.connect(path)) as connection:
         connection.execute("UPDATE schema_meta SET value='16'")
         connection.commit()
     before = path.read_bytes()
-    with pytest.raises(RuntimeError, match='predates v0.1.0'):
-        await db.init_db()
+    old = backups.create_backup()
+
+    assert await data_startup.initialize() == (False, True)
+
+    assert 'predates v0.1.0' in data_startup.current_status()['detail']
     assert path.read_bytes() == before
+    assert [(item['id'], item['can_restore']) for item in backups.list_backups()] == [(old['id'], False)]
 
 
 async def test_failed_upgrade_backup_prevents_migration(data_root, monkeypatch):
