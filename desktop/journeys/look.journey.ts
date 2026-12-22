@@ -35,6 +35,8 @@ async function recordMotion(page: Page) {
 }
 
 const box = async (locator: Locator) => (await locator.boundingBox())!;
+/** Tip.tsx opens after 560 ms; a pointer still resting on a key is given longer than that. */
+const PAST_TIP_OPEN_DELAY_MS = 900;
 
 /** How many pixels differ visibly between two screenshots of the page (decoded and compared in the page itself). */
 const changedPixels = (page: Page, a: Buffer, b: Buffer) => page.evaluate(async ([x, y]) => {
@@ -323,14 +325,13 @@ test.describe('look and motion in the real browser', () => {
     });
   });
 
-  test('the composer row holds still: switching models or thinking levels moves nothing else', async ({ page, app }) => {
+  test('the composer row holds still: the level sits right of the name, and moving between levels moves nothing', async ({ page, app }) => {
     await app.enter('workstation-long');
     const picker = page.getByRole('button', { name: '模型', exact: true });
-    // The model key hugs its name but stays anchored at the row's right end.
-    const fixed = async () => {
-      const key = await box(picker);
-      return { input: await box(app.composer()), send: await box(page.getByRole('button', { name: '发送' })), keyEnd: Math.round(key.x + key.width), keyY: key.y };
-    };
+    const voice = page.getByRole('button', { name: '语音输入' });
+    const fixed = async () => ({
+      input: await box(app.composer()), send: await box(page.getByRole('button', { name: '发送' })), voice: await box(voice),
+    });
     const choose = async (name: string) => {
       await picker.click();
       await page.getByRole('listbox', { name: '模型' }).getByRole('option', { name, exact: true }).click();
@@ -339,23 +340,94 @@ test.describe('look and motion in the real browser', () => {
     const before = await fixed();
     await choose('观测模型 5');
     const thinking = page.getByRole('button', { name: '思考', exact: true });
-    await expect(thinking).toContainText('思考：中');
+    await expect(thinking).toContainText('思考：medium');
     expect(await fixed()).toEqual(before);
-    // The model's name and its ▾ sit together, a few pixels apart.
-    const [name, caret] = [await box(picker.getByText('观测模型 5')), await box(picker.getByText('▾'))];
-    expect(caret.x - (name.x + name.width)).toBeGreaterThanOrEqual(0);
-    expect(caret.x - (name.x + name.width)).toBeLessThanOrEqual(8);
+    const [name, level] = [await box(picker), await box(thinking)];
+    expect(level.x - (name.x + name.width)).toBeGreaterThanOrEqual(0);
+    expect(level.x - (name.x + name.width)).toBeLessThanOrEqual(6);
+    expect(Math.abs(level.y + level.height / 2 - (name.y + name.height / 2))).toBeLessThanOrEqual(1);
 
+    const pickerAt = await box(picker);
     const thinkingAt = await box(thinking);
     await thinking.click();
-    await page.getByRole('option', { name: /高|HIGH/ }).click();
-    await expect(thinking).toContainText('思考：高');
+    await page.getByRole('option', { name: 'high' }).click();
+    await expect(thinking).toContainText('思考：high');
     expect(await box(thinking)).toEqual(thinkingAt);
+    expect(await box(picker)).toEqual(pickerAt);
     expect(await fixed()).toEqual(before);
 
     await choose('本地观测模型 1 · 双语推理与长上下文预览');
     await expect(thinking).toHaveCount(0);
     expect(await fixed()).toEqual(before);
+  });
+
+  test('a search switch on 连接 saves without the abilities above it blanking or the page jumping (U 12-21)', async ({ page, app }) => {
+    await app.enter('workstation-long');
+    await app.openSystemPage(/^连接/);
+    const abilities = page.getByRole('list', { name: '能力' }).getByRole('listitem');
+    await expect(abilities).toHaveCount(6);
+    const keyless = page.getByRole('button', { name: '没有密钥时用 Tavily 免密钥搜索' });
+    await keyless.scrollIntoViewIfNeeded();
+    const was = await keyless.getAttribute('aria-pressed');
+    const at = await box(keyless);
+    let release = () => {};
+    const held = new Promise<void>((done) => { release = done; });
+    await page.route((url) => url.pathname === '/api/capabilities', async (route) => { await held; await route.fallback(); });
+
+    await keyless.click();
+    await expect(keyless).toHaveAttribute('aria-pressed', was === 'true' ? 'false' : 'true');
+    await expect(abilities).toHaveCount(6);
+    expect(await box(keyless)).toEqual(at);
+    release();
+  });
+
+  test('in a narrow window a long model name is cut short before the voice and send keys', async ({ page, app }) => {
+    await page.setViewportSize({ width: 860, height: 640 });
+    await app.enter('workstation-long');
+    const picker = page.getByRole('button', { name: '模型', exact: true });
+    await picker.click();
+    await page.getByRole('listbox', { name: '模型' }).getByRole('option', { name: '本地观测模型 1 · 双语推理与长上下文预览', exact: true }).click();
+    await expect(picker).toContainText('本地观测模型 1');
+    const [name, voice, send, field] = [
+      await box(picker), await box(page.getByRole('button', { name: '语音输入' })), await box(page.getByRole('button', { name: '发送' })), await box(app.composer()),
+    ];
+    expect(name.x).toBeGreaterThanOrEqual(field.x);
+    expect(name.x + name.width).toBeLessThanOrEqual(voice.x);
+    expect(voice.x + voice.width).toBeLessThanOrEqual(send.x);
+  });
+
+  test('the model deck and the level slip close from their own key, Esc, or a click outside, with no tip flashing up', async ({ page, app }) => {
+    await app.enter('workstation-long');
+    const picker = page.getByRole('button', { name: '模型', exact: true });
+    const deck = page.getByRole('listbox', { name: '模型' });
+    await picker.click();
+    await expect(deck).toBeVisible();
+    await picker.click();
+    await expect(deck).toHaveCount(0);
+    await expect(picker).toHaveAttribute('aria-expanded', 'false');
+    await page.waitForTimeout(PAST_TIP_OPEN_DELAY_MS);
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+
+    await picker.click();
+    await page.keyboard.press('Escape');
+    await expect(deck).toHaveCount(0);
+    await expect(picker).toBeFocused();
+    await picker.click();
+    await page.mouse.click(10, 300);
+    await expect(deck).toHaveCount(0);
+
+    await picker.click();
+    await page.getByRole('listbox', { name: '模型' }).getByRole('option', { name: '观测模型 5', exact: true }).click();
+    const thinking = page.getByRole('button', { name: '思考', exact: true });
+    const slider = page.getByRole('listbox', { name: '思考' });
+    await thinking.click();
+    await expect(slider).toBeVisible();
+    await thinking.click();
+    await expect(slider).toHaveCount(0);
+    await thinking.click();
+    await page.keyboard.press('Escape');
+    await expect(slider).toHaveCount(0);
+    await expect(thinking).toBeFocused();
   });
 
   test('the session list opens at 256 px, follows a drag, is remembered, and leaves the header where it is', async ({ page, app }) => {

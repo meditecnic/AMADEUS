@@ -54,12 +54,6 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
   return (
     <div className="ws2-cx" ref={anchor}>
       <ConnectedSection rows={rows} actions={props} onRequestConfirm={setConfirmTarget} />
-      <AddProviderSection
-        addable={addable}
-        relocating={props.relocating}
-        onConnect={setConnecting}
-        onOpenCatalog={setCatalogOpen}
-      />
       {activeRow && props.activeModelId ? (
         <CapabilityGroup
           providerId={activeRow.id}
@@ -70,6 +64,12 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
           locked={props.relocating}
         />
       ) : null}
+      <AddProviderSection
+        addable={addable}
+        relocating={props.relocating}
+        onConnect={setConnecting}
+        onOpenCatalog={setCatalogOpen}
+      />
       {effectivePool ? (
         <SearchPoolGroup {...effectivePool} relocating={props.relocating} />
       ) : effectiveSearch ? (

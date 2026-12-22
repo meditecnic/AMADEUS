@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from app import config
+from app.services import commandcode_levels
 from app.services.public_model_catalog import EFFORTS, PublicModel, catalog_endpoint, current_catalog
 
 
@@ -53,6 +54,10 @@ class ModelUnavailableError(ValueError):
 def is_user_custom_provider(provider_id: str) -> bool:
     """Legacy `custom` plus multi-profile ids `custom:<uuid>`."""
     return provider_id == "custom" or provider_id.startswith("custom:")
+
+
+def is_commandcode(base_url: str | None) -> bool:
+    return bool(base_url) and catalog_endpoint(base_url.rstrip("/")) == commandcode_levels.ENDPOINT
 
 
 def supports_custom_reasoning(base_url: str) -> bool:
@@ -690,31 +695,42 @@ class ModelCatalog:
         known = self._models.get((provider_id, request_id))
         fallback = known.thinking_control if known else None
         meta = self.metadata_for(provider_id, model_id, base_url)
-        if meta is None or not meta.text_chat:
+        listed = commandcode_levels.LEVELS.get(request_id) if is_commandcode(base_url) else None
+        if listed == ():
+            return None
+        if listed is None and (meta is None or not meta.text_chat):
             return fallback
-        if fallback is None and meta.provider == "deepseek":
-            local = self._models.get(("deepseek", request_id))
-            fallback = local.thinking_control if local else None
-        mode = self._request_mode(provider_id, meta)
-        if mode is None:
-            return fallback
-        levels = list(meta.levels)
-        if meta.provider == "xai" and model_id == "grok-4.5":
-            levels = [level for level in levels if level != "xhigh"]
-        commandcode = meta.provider == "commandcode"
-        if commandcode:
-            levels = [level for level in levels if level in _COMMANDCODE_EFFORTS]
-        live = self._live_metadata(provider_id, request_id)
-        default = meta.default
-        if meta.provider == "deepseek" and isinstance(live.get("effort"), dict):
-            supported = live["effort"].get("supported_levels")
-            if isinstance(supported, list) and supported and all(x in EFFORTS and x != "none" for x in supported):
-                levels = list(dict.fromkeys(supported))
-                default = live["effort"].get("default", default)
-        toggle = meta.toggle and (
-            commandcode or mode == "thinking_and_effort"
-            or (mode == "gemini_thinking_level" and meta.budget is not None)
-        )
+        if listed is not None:
+            mode = "openai_reasoning_effort"
+            commandcode = True
+            levels = [level for level in listed if level != "off"]
+            toggle = "off" in listed
+            default = meta.default if meta else None
+        else:
+            if fallback is None and meta.provider == "deepseek":
+                local = self._models.get(("deepseek", request_id))
+                fallback = local.thinking_control if local else None
+            mode = self._request_mode(provider_id, meta)
+            if mode is None:
+                return fallback
+            levels = list(meta.levels)
+            if meta.provider == "xai" and model_id == "grok-4.5":
+                levels = [level for level in levels if level != "xhigh"]
+            commandcode = meta.provider == "commandcode"
+            if commandcode:
+                levels = [level for level in levels if level in _COMMANDCODE_EFFORTS]
+            live = self._live_metadata(provider_id, request_id)
+            default = meta.default
+            if meta.provider == "deepseek" and isinstance(live.get("effort"), dict):
+                supported = live["effort"].get("supported_levels")
+                if isinstance(supported, list) and supported and all(x in EFFORTS and x != "none" for x in supported):
+                    levels = list(dict.fromkeys(supported))
+                    default = live["effort"].get("default", default)
+            toggle = meta.toggle and (
+                commandcode or mode == "thinking_and_effort"
+                or (mode == "gemini_thinking_level" and meta.budget is not None)
+            )
+        vendor = "commandcode" if commandcode else meta.provider
         aliases = dict(fallback.aliases) if fallback else {}
         if toggle:
             aliases.setdefault("none", "disabled")
@@ -725,7 +741,7 @@ class ModelCatalog:
             default = "disabled"
         if default is True:
             default = "enabled"
-        if (meta.provider.startswith("minimax") and toggle) or (commandcode and levels == ["disabled", "enabled"]):
+        if (vendor.startswith("minimax") and toggle) or (commandcode and levels == ["disabled", "enabled"]):
             default = "enabled"
         if fallback and fallback.default in levels:
             default = fallback.default
@@ -738,16 +754,16 @@ class ModelCatalog:
             if "none" not in levels and not toggle:
                 aliases.setdefault("none", "low")
                 aliases.setdefault("disabled", "low")
-        if meta.provider.startswith(("moonshotai", "kimi-code-plan", "zai", "zhipuai")):
+        if vendor.startswith(("moonshotai", "kimi-code-plan", "zai", "zhipuai")):
             aliases.update(medium="high", xhigh="max")
-        if meta.provider == "xai":
+        if vendor == "xai":
             aliases["max"] = "xhigh" if "xhigh" in levels else "high"
         if commandcode:
             aliases.setdefault("xhigh", levels[-1])
             aliases.setdefault("max", levels[-1])
-        if meta.provider == "deepseek":
+        if vendor == "deepseek":
             aliases.update(minimal="low", medium="high", xhigh="high", ultra="max")
-        if meta.provider.startswith(("zai", "zhipuai")) and "disabled" in levels and "high" in levels:
+        if vendor.startswith(("zai", "zhipuai")) and "disabled" in levels and "high" in levels:
             aliases.update(minimal="disabled", low="high", medium="high", xhigh="max")
         return ModelControl(
             kind="level" if provider_id == "gemini" else "effort",
@@ -755,8 +771,8 @@ class ModelCatalog:
             native=True, default=default, request_mode=mode,
             options=tuple((level, _OFF_LABELS.get(level, level.upper())) for level in levels),
             aliases=tuple((alias, value) for alias, value in aliases.items() if value in levels and alias not in levels),
-            disable_with_tools=meta.provider == "deepseek" or (
-                meta.provider == "openai" and is_user_custom_provider(provider_id)
+            disable_with_tools=vendor == "deepseek" or (
+                vendor == "openai" and is_user_custom_provider(provider_id)
                 and request_id in _CHAT_TOOLS_WITHOUT_REASONING and "none" in levels
             ),
             supports_chat_completions_tools=self.supports_tools(provider_id, model_id, base_url),

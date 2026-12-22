@@ -198,21 +198,25 @@ test.describe('drafting', () => {
     await expect(firecrawl).toHaveAttribute('aria-valuenow', String(left - 1));
   });
 
-  test('the composer says what the model in use can do, and the hints follow a model switch', async ({ page, app }) => {
+  test('02 连接 lays out what the model in use can do in one row, and follows a model switch; the composer carries no marks', async ({ page, app }) => {
     await app.enter('drafting');
-    const abilities = page.getByRole('region', { name: /^当前模型能做什么/ }).getByRole('list', { name: '能力' });
-    const ability = (name: string) => abilities.getByRole('listitem').filter({ hasText: new RegExp(`^${name}`) });
-    await page.getByRole('button', { name: '能力', exact: true }).click();
-    await expect(page.getByRole('region', { name: /^当前模型能做什么/ })).toContainText('Mock Chat');
+    await expect(page.getByRole('toolbar', { name: '输入工具' }).getByRole('button', { name: '能力' })).toHaveCount(0);
+    const region = page.getByRole('region', { name: /^当前模型能做什么/ });
+    const ability = (name: string) => region.getByRole('list', { name: '能力' }).getByRole('listitem').filter({ hasText: new RegExp(`^${name}`) });
+    await app.openSystemPage(/^连接/);
+    await expect(region).toHaveAccessibleName(/Mock Chat/);
     await expect(ability('看图')).toContainText('这个模型只读文字');
     await expect(ability('联网搜索')).toContainText('能用 · 发往 Tavily');
+    const tops = await region.getByRole('listitem').evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().top)));
+    expect(tops).toHaveLength(6);
+    expect(new Set(tops).size).toBe(1);
     await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: /^返回对话/ }).click();
 
     await page.getByRole('button', { name: '模型', exact: true }).click();
     await page.getByRole('listbox', { name: '模型' }).getByRole('option', { name: 'Mock Vision' }).click();
     await expect(page.getByRole('button', { name: '模型', exact: true })).toContainText('Mock Vision');
-    await page.getByRole('button', { name: '能力', exact: true }).click();
-    await expect(page.getByRole('region', { name: /^当前模型能做什么/ })).toContainText('Mock Vision');
+    await app.openSystemPage(/^连接/);
+    await expect(region).toHaveAccessibleName(/Mock Vision/);
     await expect(ability('看图')).toContainText('未验证');
   });
 
@@ -334,5 +338,35 @@ test.describe('drafting', () => {
     await field.press('Enter');
     await expect(app.line('帮我查一下最近关于时间晶体的报导')).toBeVisible();
     await expect(field).toHaveValue('');
+  });
+
+  test('voice: a line spoken after a long draft stays inside the composer, its newest words in view (U 12-21)', async ({ page, app }) => {
+    await app.enter('drafting');
+    await app.session('图纸样张').click();
+    await expect(app.line('整理成对比表了。只说结论的话，B 就够了。')).toBeVisible();
+    const field = app.composer();
+    await expect(field).toBeEnabled();
+    const draft = Array.from({ length: 12 }, (_, i) => `第${i + 1}段草稿，写得长一点，好让输入框先长到它最高的样子。`).join('\n');
+    await field.fill(draft);
+    const mic = page.getByRole('button', { name: '语音输入' });
+    await mic.click();
+    const setup = page.getByRole('dialog', { name: '语音识别设置' });
+    await setup.getByRole('button', { name: '下载模型' }).click();
+    await expect(setup.getByText('语音识别可以用了，再按一下麦克风就能说。')).toBeVisible();
+    await setup.getByRole('button', { name: '关闭' }).click();
+
+    const send = page.getByRole('button', { name: '发送' });
+    const before = await send.boundingBox();
+    await mic.click();
+    const heard = page.getByText('帮我查一下', { exact: true });
+    await expect(heard).toBeVisible();
+    await expect(heard).toBeInViewport();
+    const word = (await heard.boundingBox())!;
+    expect(word.y + word.height).toBeLessThanOrEqual(before!.y);
+    expect((await send.boundingBox())!.y).toBeCloseTo(before!.y, 0);
+
+    await mic.click();
+    await expect(field).toHaveValue(`${draft}帮我查一下最近关于时间晶体的报道`);
+    expect(await field.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(1);
   });
 });
