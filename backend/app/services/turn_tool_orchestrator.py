@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app import config
-from app.agent_tools import RECALL_MEMORY_TOOL, WEB_FETCH_TOOL, WEB_SEARCH_TOOL
+from app.agent_tools import DRAW_SHEET_TOOL, RECALL_MEMORY_TOOL, WEB_FETCH_TOOL, WEB_SEARCH_TOOL
 from app.db import normalize_identity_mode, normalize_worldline
 from app.services.llm_interface import REPLAY_FIELDS, SEARCH_EXECUTED_HEADER
 from app.services.memory_v11.recall import (
@@ -59,6 +59,8 @@ _LOOKUP_FAILED = {
 }
 _LOOKUP_FAILED_SERVICE = "検索サービスから結果を得られなかった。調べたふりをせず、確認できなかったことは正直に伝える。"
 _RESULT_CUT = "…（長いため以下略）"
+
+MAX_SHEET_BYTES = 32_768
 
 # Models that turned a request down because it offered tools; asked again without them, they answered.
 _WITHOUT_TOOLS: set[tuple[str, str, str]] = set()
@@ -122,8 +124,8 @@ def remember_without_tools(provider: Any) -> None:
 def turn_tools(provider: Any, *, web: bool, recall: bool) -> list | None:
     if not provider_tool_capable(provider):
         return None
-    tools = [*([RECALL_MEMORY_TOOL] if recall else []), *([WEB_SEARCH_TOOL, WEB_FETCH_TOOL] if web else [])]
-    return tools or None
+    return [*([RECALL_MEMORY_TOOL] if recall else []), *([WEB_SEARCH_TOOL, WEB_FETCH_TOOL] if web else []),
+            DRAW_SHEET_TOOL]
 
 
 def tool_status_payload(name: str) -> dict[str, str]:
@@ -134,11 +136,11 @@ def tool_status_payload(name: str) -> dict[str, str]:
     }
 
 
-def call_arguments(call: dict[str, Any]) -> dict[str, Any] | None:
+def call_arguments(call: dict[str, Any], limit: int = MAX_CALL_ARGUMENT_BYTES) -> dict[str, Any] | None:
     raw = (call.get("function") or {}).get("arguments") or "{}"
     if isinstance(raw, dict):
         return raw
-    if len(str(raw).encode("utf-8")) > MAX_CALL_ARGUMENT_BYTES:
+    if len(str(raw).encode("utf-8")) > limit:
         return None
     try:
         parsed = json.loads(raw)

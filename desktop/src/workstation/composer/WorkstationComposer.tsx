@@ -680,7 +680,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       deleteMatchingPreview(pressedScope);
       deleteMatchingPreview(sendScope);
       if (going.length) {
-        onSentNow({ content: textToSend, extras: { attachments: going, web: false, sheets: [] } });
+        onSentNow({ content: textToSend, extras: { attachments: going, web: false } });
         keepPreviews(tray.releaseScope(sendScope, sentIds));
       } else if (stage2.enabled) {
         onSentNow(null);

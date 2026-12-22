@@ -32,8 +32,6 @@ export interface Stage2 {
   abilitiesOf: (modelId: string) => ModelAbilities;
   /** What each turn of the open conversation carried, by turn_id. */
   turns: Record<string, TurnExtras>;
-  /** The conversation `turns` was last read for (null before the first answer). */
-  loadedFor: string | null;
   compose: (request: ComposeRequest) => Promise<boolean>;
   /** Ask again for the open conversation's turns (a turn started or finished). */
   refresh: () => void;
@@ -106,7 +104,7 @@ export function useStage2(conversationId: string | null, revision: string): Stag
   const shown = turns.of === conversationId ? turns.rows : EMPTY;
   const enabled = Boolean(source && state.enabled);
   return {
-    enabled, abilitiesOf, turns: shown, loadedFor: turns.of, compose, refresh,
+    enabled, abilitiesOf, turns: shown, compose, refresh,
     pool: enabled ? pool : null, updatePool, refreshPool,
   };
 }

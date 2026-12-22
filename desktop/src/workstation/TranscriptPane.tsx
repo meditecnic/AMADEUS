@@ -16,8 +16,7 @@ import { sentenceArrivals, useArrivalMemory } from './arrivalMemory';
 import { SelectionCopyMenu } from './menus';
 import { copyText, type ReplayStatus, type TruncateTarget } from './MessageMenu';
 import { wsTransition } from './motionTokens';
-import { useFreshSheets } from './sheets/useFreshSheets';
-import type { Sheet, TurnExtras } from './stage2/types';
+import type { TextSheet, TurnExtras } from './stage2/types';
 import { EmptyNote, ErrorLine, KurisuLine, QueuedTurnNotice, UserLine } from './WorkstationTranscript';
 
 /** Q14: map known tool ids to Title Case labels; never render raw unknown tool names. */
@@ -53,15 +52,6 @@ export function filterVisibleMessages(
     });
 }
 
-export function sheetsOfMessage(
-  msg: Message,
-  stage2Turns: Readonly<Record<string, TurnExtras>>,
-): Sheet[] {
-  return msg.role !== 'assistant' || msg.streaming
-    ? []
-    : msg.sheets ?? (msg.turnId ? stage2Turns[msg.turnId]?.sheets ?? [] : []);
-}
-
 export interface TranscriptPaneHandle {
   viewportElement: () => HTMLDivElement | null;
   scrollToLatest: (options?: { smooth?: boolean }) => void;
@@ -83,11 +73,9 @@ export interface TranscriptPaneProps {
   visibleMessages: readonly Message[];
   messages: readonly Message[];
   stage2Turns: Readonly<Record<string, TurnExtras>>;
-  stage2LoadedFor: string | null;
-  conversationSheetIds: string[];
   pinnedSheetId: string | undefined;
   canPinSheet: boolean;
-  onPinSheet: (sheet: Sheet, from: HTMLElement) => void;
+  onPinSheet: (sheet: TextSheet, from: HTMLElement) => void;
   status: WSStatus;
   sessionState: 'unknown' | 'ready' | 'rejected' | undefined;
   isThinking: boolean;
@@ -142,8 +130,6 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     visibleMessages,
     messages,
     stage2Turns,
-    stage2LoadedFor,
-    conversationSheetIds,
     pinnedSheetId,
     canPinSheet,
     onPinSheet,
@@ -211,7 +197,6 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
   const { showJumpToLatest, scrollToLatest, cancelPending } = transcriptScroll;
 
   const arrival = useArrivalMemory(presentationScope);
-  const freshSheets = useFreshSheets(activeConversationId, conversationSheetIds, stage2LoadedFor === activeConversationId);
 
   const localSendId = localSend?.id;
   useLayoutEffect(() => {
@@ -296,7 +281,6 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
       return {
         attachments: msg.attachments,
         web: recorded?.web ?? false,
-        sheets: recorded?.sheets ?? [],
       };
     }
     if (recorded) return recorded;
@@ -387,10 +371,9 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
                     arriving={arrival.arriving(`m:${msg.id}`, Boolean(msg.streaming))}
                     sentences={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
                     speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === lastAssistantId ? speakingId : null}
-                    sheets={sheetsOfMessage(msg, stage2Turns)}
+                    sheets={msg.sheets ?? []}
                     pinnedSheetId={pinnedSheetId}
                     canPin={canPinSheet}
-                    freshSheets={freshSheets}
                     act={msg.streaming && isThinking && operationLabel ? actOf(activeTool, isThinking) ?? 'thinking' : null}
                     actDetail={activeQuery}
                     activityBusy={activityBusy}

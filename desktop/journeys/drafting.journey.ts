@@ -4,8 +4,8 @@ import { expect, test } from './support/fixtures';
 
 /*
  * [511] The v0.2 prototype in the `drafting` scenario: the composer's console (C2) and the drafting sheets (S3).
- * Casual lines leave the log bare; code, a table or sources come back as a folded sheet under her line, which pops
- * out into a window of its own and goes back again. Sheets, attachments and look-ups travel on the dev-mock's side channel.
+ * Casual lines leave the log bare; code or a table grows on a sheet under her line as she writes it, which pops out into
+ * a window of its own and goes back again. Attachments and look-ups travel on the dev-mock's side channel.
  */
 
 const PNG_1PX = Buffer.from(
@@ -56,7 +56,11 @@ test.describe('drafting', () => {
 
     await app.send('帮我写个脚本，找出读数跳变的时刻。');
     const slip = page.getByRole('region', { name: /^图纸 03：/ });
-    await expect(slip).toBeVisible();
+    // It is there while she is still writing it, and cannot be copied half done.
+    await expect(slip).toHaveAttribute('aria-busy', 'true');
+    await expect(slip.getByRole('button', { name: '复制图纸 03' })).toBeDisabled();
+    await expect(slip.getByRole('button', { name: '复制图纸 03' })).toBeEnabled();
+    await expect(slip.getByRole('button', { name: '收起图纸 03' })).toBeVisible();
     await expect(page.getByRole('button', { name: '图纸 3 张' })).toBeVisible();
 
     const pop = slip.getByRole('button', { name: '弹出图纸 03' });
@@ -277,11 +281,8 @@ test.describe('drafting', () => {
     await app.session('图纸样张').click();
     await expect(page.getByRole('region', { name: /^图纸 01：/ })).toBeVisible();
     await app.send('把跳变的判据写成公式。');
-    // Folded, the slip shows the first two of three formulas; opened, all of them.
     const formulas = page.getByRole('region', { name: /^图纸 03：/ });
-    await expect(formulas.getByRole('group', { name: '公式：读数跳变的判据' }).getByRole('math')).toHaveCount(2);
-    await formulas.getByRole('button', { name: '展开图纸 03' }).click();
-    await expect(formulas.getByRole('math')).toHaveCount(3);
+    await expect(formulas.getByRole('group', { name: '图纸内容：读数跳变的判据' }).getByRole('math')).toHaveCount(3);
 
     await app.send('再画个流程图。');
     await page.getByRole('region', { name: /^图纸 04：/ }).getByRole('button', { name: '弹出图纸 04' }).click();

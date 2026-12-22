@@ -7,12 +7,13 @@ from app.domain.segments import (
     Segment,
     is_ignorable_non_speech_segment,
 )
-from app.agent_tools import tools_offer
+from app.agent_tools import DRAW_SHEET_TOOL_NAME, is_broken_call, tools_offer
 from app.security.guard import contains_leak
 from app.services.llm_interface import REPLAY_FIELDS, is_web_evidence
 from app.services.prompt_compiler import render_tail_reminder
 from app.services.provider_registry import ProviderSnapshot
 from app.services.provider_runtime import deepseek_service
+from app.services.sheets import DRAWN_HEADER
 from app.services.turn_events import ToolCallAssembler
 from app.services.turn_pipeline.language_gate import (
     _LANGUAGE_FALLBACK,
@@ -73,6 +74,7 @@ def turn_tail_message(session, history: list, tools: list | None = None) -> dict
     searched = any(is_web_evidence(row) for row in history)
     failed = any(row.get("role") == "tool" and str(row.get("content")).startswith(LOOKUP_FAILED_HEADER)
                  for row in history)
+    drawn = any(row.get("role") == "tool" and str(row.get("content")).startswith(DRAWN_HEADER) for row in history)
     return {
         "role": "system",
         "content": render_tail_reminder(
@@ -81,6 +83,7 @@ def turn_tail_message(session, history: list, tools: list | None = None) -> dict
             previous_user_at=getattr(session, "turn_previous_user_at", None),
             searched=searched,
             can_look_up=tools_offer(tools, *WEB_TOOL_NAMES) and not failed,
+            can_draw=tools_offer(tools, DRAW_SHEET_TOOL_NAME) and not drawn,
             supplement=compiled.supplement_text if compiled is not None else "",
             familiarity=familiarity,
         ),
@@ -104,6 +107,7 @@ async def get_clean_text_stream(
     provider_snapshot: ProviderSnapshot | None = None,
     before_send=None,
     reply_message: dict | None = None,
+    on_tool_calls=None,
 ):
     """
     Get one reply with leak retries, publishing its text as it comes.
@@ -204,6 +208,10 @@ async def get_clean_text_stream(
             if is_ignorable_non_speech_segment(segment.text):
                 if language_tail_parts and not language_span_closed:
                     rejected_language_parts.append(segment.text)
+                return
+            if tools and is_broken_call(segment.text):
+                publication_rejected = True
+                publication_rejection_reason = "collapse"
                 return
             if contains_leak(segment.text):
                 publication_rejected = True
@@ -334,6 +342,8 @@ async def get_clean_text_stream(
                     _add_replay(replay, chunk.get("replay"))
                     if tool_calls and tools is not None:
                         merged_tool_calls = assembler.ingest(list(tool_calls), seq=event_seq)
+                        if on_tool_calls is not None:
+                            await on_tool_calls(merged_tool_calls)
 
                     if content:
                         raw_parts.append(content)

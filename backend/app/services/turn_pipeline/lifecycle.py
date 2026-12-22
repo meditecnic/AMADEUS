@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 
 from app import models
+from app.services import sheets
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_erasure import history_erasure_cursor
 from app.services.ocr import OcrError
@@ -38,6 +39,7 @@ async def _persist_aborted_turn(
     turn_id: str,
     revision: int,
     expected_erasure: int,
+    drawn: list[dict],
 ) -> bool:
     if session.erasure_pending:
         return True
@@ -57,6 +59,8 @@ async def _persist_aborted_turn(
                 turn_id=turn_id, revision=revision, conversation_id=conversation_id,
                 translation=_ABORTED_TURN_ZH,
             )
+            if message_id is not None:
+                await sheets.store(worldline, session.session_id, conversation_id, int(message_id), drawn)
     except Exception as exc:
         print(
             f"[Turn] aborted-turn notice failed ({type(exc).__name__})",
@@ -138,6 +142,7 @@ class TurnLifecycle:
                     turn_id=turn.turn_id,
                     revision=epoch,
                     expected_erasure=turn.expected_erasure,
+                    drawn=[] if session.turn and session.turn.replacement else turn.drawn,
                 ):
                     break
             else:
