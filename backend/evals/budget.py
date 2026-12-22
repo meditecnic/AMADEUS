@@ -1,4 +1,4 @@
-"""Dispatch-wide usage accounting for the ¥3 baseline and ¥5 pilot."""
+"""Usage accounting: the ¥3 baseline and ¥5 pilot share one ledger, the release gate has its own."""
 
 import json
 from decimal import Decimal, InvalidOperation
@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 import portalocker
 
 CAPS = {"baseline": Decimal(3), "dual": Decimal(5)}
+GATE_CAPS = {"gate-security": Decimal(4), "gate-core": Decimal(2)}
 UNKNOWN = "unattributed"
 
 
@@ -60,8 +61,8 @@ def ledger_total(path, suites=CAPS, *, allow_rejected=False):
     return suite, total + (pending if pending is not None else Decimal(0))
 
 
-def accumulated(root):
-    totals = dict.fromkeys((*CAPS, UNKNOWN), Decimal(0))
+def accumulated(root, caps=CAPS):
+    totals = dict.fromkeys((*caps, UNKNOWN), Decimal(0))
 
     def unreadable(error):
         raise error
@@ -71,11 +72,11 @@ def accumulated(root):
             continue
         path = directory / "usage.jsonl"
         if not path.resolve().is_relative_to(root):
-            raise ValueError("账本须位于 484 产物目录")
-        suite, total = ledger_total(path)
+            raise ValueError("账本须位于本次产物根目录")
+        suite, total = ledger_total(path, caps)
         totals[suite] += total
     return totals
 
 
-def available(totals, suite):
-    return min(CAPS[suite] - totals[suite] - totals[UNKNOWN], sum(CAPS.values()) - sum(totals.values()))
+def available(totals, suite, caps=CAPS):
+    return min(caps[suite] - totals[suite] - totals[UNKNOWN], sum(caps.values()) - sum(totals.values()))

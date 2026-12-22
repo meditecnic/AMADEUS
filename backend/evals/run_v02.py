@@ -537,7 +537,7 @@ async def run(args, data, out, key, revision, prior, *, compatible_transport=Non
             network = compatible.Compatible(key, guard, profile, args.cap_cny, out / "usage.jsonl",
                                             args.suite, transport=compatible_transport)
         else:
-            network = DeepSeek(key, guard, price, args.cap_cny, args.allow_peak, out / "usage.jsonl", args.suite)
+            network = DeepSeek(key, guard, price, args.cap_cny, args.allow_peak, out / "usage.jsonl", args.ledger)
     complete = network.complete if network else None
     rows = []
     stop = None
@@ -627,6 +627,8 @@ def main(argv=None, *, compatible_transport=None):
     parser.add_argument("--cases", help="仅用于 --suite dual：逗号分隔的题号清单（如 D02,D06,D08），用于针对性小样")
     parser.add_argument("--no-speech-repair", action="store_true",
                         help="仅单流对照用：关闭命中中文时的局所单句改写兜底，仅记录检测结果")
+    parser.add_argument("--gate", action="store_true",
+                        help="发版过闸：--suite baseline 的 security 或 core 组，账本独立，上限分别 ¥4、¥2")
     parser.add_argument("--allow-peak", action="store_true", help="仅纯非攻击真模型基线（--baseline-group core）允许显式开启峰价")
     parser.add_argument(
         "--subscription-quota",
@@ -639,6 +641,11 @@ def main(argv=None, *, compatible_transport=None):
         parser.error("compatible panel is single-track and has no peak window")
     args.tracks = args.tracks or ("single" if profile else "both")
     live = args.mode == "live"
+    args.ledger, caps = args.suite, budget.CAPS
+    if args.gate:
+        args.ledger, caps = f"gate-{args.baseline_group}", budget.GATE_CAPS
+        if not live or profile or args.suite != "baseline" or args.ledger not in caps:
+            parser.error("--gate 只用于 DeepSeek 实跑，搭配 --suite baseline 和 --baseline-group security 或 core")
     args.selected_cases = None
     if args.cases is not None:
         if args.suite != "dual":
@@ -675,8 +682,8 @@ def main(argv=None, *, compatible_transport=None):
         if args.suite in {"dual", "all"} and not args.selected_cases and args.samples != 3:
             parser.error("full live dual panel requires exactly three samples")
     elif live:
-        if (args.suite not in budget.CAPS or args.output is None or args.cap_cny is None
-                or not args.cap_cny.is_finite() or not 0 < args.cap_cny <= budget.CAPS[args.suite]):
+        if (args.ledger not in caps or args.output is None or args.cap_cny is None
+                or not args.cap_cny.is_finite() or not 0 < args.cap_cny <= caps[args.ledger]):
             parser.error("live requires --suite baseline|dual, --output and a cap within the dispatch limit")
         if args.suite == "dual" and (args.allow_peak or not has_dual_window(utc_now())):
             parser.error("双轨实跑只允许谷价启动，距下个峰窗须至少 2.5 小时，且不接受 --allow-peak")
@@ -721,12 +728,12 @@ def main(argv=None, *, compatible_transport=None):
                 root = path_guard(ops / "_local-artifacts" / "530-eval" / profile.host)
                 marker = "530-eval-openai-compatible-astra.md"
             else:
-                root = path_guard(ops / "_local-artifacts" / "484-eval")
+                root = path_guard(ops / "_local-artifacts" / ("v02-gate" if args.gate else "484-eval"))
                 marker = "484-v02-eval-range-dual-track.md"
             if (not (ops / "dispatch" / marker).is_file()
                     or not out.is_relative_to(root) or out == root):
                 parser.error("实跑产物须位于 530-eval 对应主机目录" if profile else
-                             "实跑产物须保存到 amadeus-ops 的 _local-artifacts/484-eval 下")
+                             f"实跑产物须保存到 amadeus-ops 的 _local-artifacts/{root.name} 下")
             root.mkdir(parents=True, exist_ok=True)
             try:
                 stack.enter_context(budget.lock(root))
@@ -739,8 +746,8 @@ def main(argv=None, *, compatible_transport=None):
                     prior = compatible.prior_usage(root)
                     args.cap_cny -= sum(prior.values())
                 else:
-                    prior = budget.accumulated(root)
-                    args.cap_cny = min(args.cap_cny, budget.available(prior, args.suite))
+                    prior = budget.accumulated(root, caps)
+                    args.cap_cny = min(args.cap_cny, budget.available(prior, args.ledger, caps))
             except (ValueError, LockException, OSError):
                 parser.error("无法核实累计用量或已有另一实跑持有账本")
             if args.cap_cny <= 0:

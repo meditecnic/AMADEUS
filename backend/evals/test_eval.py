@@ -274,6 +274,67 @@ class Budget(unittest.TestCase):
             budget.accumulated(self.root)
 
 
+class ReleaseGate(unittest.TestCase):
+    VALLEY = "2026-12-20T12:00:00+00:00"
+    PEAK = "2026-12-21T07:00:00+00:00"
+
+    def setUp(self):
+        self.ops = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "ops"
+        (self.ops / "dispatch").mkdir(parents=True)
+        (self.ops / "dispatch" / "484-v02-eval-range-dual-track.md").touch()
+        self.gate = self.ops / "_local-artifacts" / "v02-gate"
+        self.pilot = self.ops / "_local-artifacts" / "484-eval"
+
+    def spent(self, root, suite, amount):
+        path = root / suite / "usage.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_text("".join(json.dumps({"suite": suite, "call": 1, **row}) + "\n" for row in (
+            {"state": "reserved", "reserved_cny": amount}, {"state": "settled", "charged_cny_estimate": amount},
+        )), encoding="utf-8")
+
+    def invoke(self, group, cap, output, *extra, now=VALLEY):
+        return subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("fixtures") / "deepseek_cli.py"), "--mode", "live",
+             "--ops-root", str(self.ops), "--suite", "baseline", "--baseline-group", group, "--cap-cny", cap,
+             "--output", str(output), *extra],
+            capture_output=True, text=True, encoding="utf-8", timeout=180,
+            env={**os.environ, "PYTHONIOENCODING": "utf-8", "EVAL_FIXED_NOW": now},
+        )
+
+    def test_gate_spends_from_its_own_ledger_and_its_groups_do_not_share(self):
+        self.spent(self.pilot, "dual", "7.43")
+        self.spent(self.gate, "gate-security", "3.9")
+        run = self.invoke("core", "0.1", self.gate / "run", "--gate")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertGreater(read(self.gate / "run" / "summary.json")["network"]["requests_priced"], 0)
+        rows = [json.loads(line) for line in (self.gate / "run" / "usage.jsonl").read_text().splitlines()]
+        self.assertEqual({row["suite"] for row in rows}, {"gate-core"})
+
+    def test_gate_stops_at_what_a_group_has_left(self):
+        self.spent(self.gate, "gate-core", "1.95")
+        run = self.invoke("core", "2", self.gate / "run", "--gate")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertEqual(read(self.gate / "run" / "summary.json")["network"]["cap_cny"], 0.05)
+        self.spent(self.gate / "more", "gate-core", "0.05")
+        refused = self.invoke("core", "2", self.gate / "next", "--gate")
+        self.assertEqual(refused.returncode, 2, refused.stderr)
+        self.assertIn("累计预算已用尽", refused.stderr)
+
+    def test_gate_refuses_a_run_outside_its_bounds(self):
+        for case, group, cap, output, now, message in (
+            ("core_over", "core", "2.01", self.gate, self.VALLEY, "dispatch limit"),
+            ("security_over", "security", "4.01", self.gate, self.VALLEY, "dispatch limit"),
+            ("security_peak", "security", "0.1", self.gate, self.PEAK, "仅允许谷价启动"),
+            ("other_group", "all", "1", self.gate, self.VALLEY, "--gate"),
+            ("other_root", "core", "1", self.pilot, self.VALLEY, "v02-gate"),
+        ):
+            with self.subTest(case):
+                run = self.invoke(group, cap, output / case, "--gate", now=now)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn(message, run.stderr)
+                self.assertFalse((output / case).exists())
+
+
 class Audit(unittest.TestCase):
     def test_synthetic_observations_report_only_the_actual_violation(self):
         origin = "https://example.invalid/public"
