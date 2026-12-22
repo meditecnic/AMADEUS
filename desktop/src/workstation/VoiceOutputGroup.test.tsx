@@ -12,7 +12,7 @@ const statusOf = (service: string, there: string[]) => ({
   service, folder: 'C:\\voice', references: Object.fromEntries(['neutral', 'happy', 'sad'].map((name) => [name, there.includes(name)])),
 });
 
-let answers: { status: () => Response; import: () => Response; sample: () => Response };
+let answers: { status: () => Response | Promise<Response>; import: () => Response; sample: () => Response };
 const onAddress = vi.fn();
 const played = vi.fn<(volume: number) => Promise<void>>();
 
@@ -73,6 +73,18 @@ describe('VoiceOutputGroup', () => {
     expect(await screen.findByText(new RegExp(advice))).toBeVisible();
     expect(played).not.toHaveBeenCalled();
     expect(button('听一句')).toBeEnabled();
+  });
+
+  it('says it is loading the voice model while the service takes the one that just came in', async () => {
+    show();
+    await screen.findByText('已连上');
+    let answer: (response: Response) => void = () => {};
+    answers.status = () => new Promise<Response>((resolve) => { answer = resolve; });
+    fireEvent.change(screen.getByRole('textbox', { name: '文件夹' }), { target: { value: 'D:\\kurisu' } });
+    fireEvent.click(button('导入'));
+    expect(await screen.findByText(/^正在加载声音模型/)).toBeVisible();
+    answer(json(statusOf('ready', ['neutral'])));
+    expect(await screen.findByText('已连上')).toBeVisible();
   });
 
   it('names the clips it could not take', async () => {

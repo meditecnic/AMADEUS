@@ -553,8 +553,7 @@ def test_pr107_quoted_chinese_tts_segmentation_and_japanese_counterexamples():
         quoted_source="今天想在职场摸鱼",
     )
     assert mixed_lang == "auto"
-    assert "‖职场摸鱼‖" in mixed_text
-    assert "してる" in mixed_text and "‖してる‖" not in mixed_text
+    assert mixed_text == "职场摸鱼‖してるなんて言わないで。"
 
     # 2. Pure simplified Chinese inside quotes with Japanese outer frame -> auto + zero-width boundaries.
     quoted_text, quoted_lang = tts_speech_surface(
@@ -562,7 +561,7 @@ def test_pr107_quoted_chinese_tts_segmentation_and_japanese_counterexamples():
         quoted_source="今天好想摆烂",
     )
     assert quoted_lang == "auto"
-    assert "‖摆烂‖" in quoted_text
+    assert quoted_text.startswith("摆烂‖")
 
     # 3. Mixed JP+CN compound inside quotes narrows strictly to the Chinese span ("摸鱼"), keeping "職場" Japanese.
     narrow_text, narrow_lang = tts_speech_surface(
