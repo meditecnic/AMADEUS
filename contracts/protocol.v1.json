@@ -476,7 +476,7 @@
         "mime": { "type": "string", "minLength": 1 },
         "size": { "type": "integer", "minimum": 0, "description": "Original upload size in bytes. Legacy DOCX records may report extracted UTF-8 bytes." },
         "pages": { "type": ["integer", "null"], "minimum": 0 },
-        "chars": { "type": "integer", "minimum": 0, "description": "Character count of decoded or extracted text." },
+        "chars": { "type": "integer", "minimum": 0, "description": "Character count of decoded or extracted text. 0 for a scanned document, which only a model that takes images can read." },
         "thumbnail": { "type": "boolean" },
         "delivered": { "type": ["boolean", "null"], "description": "Bound images only. True permits history replay after a successful reply. False means unconfirmed, null means legacy history without a receipt. Neither may be replayed." },
         "available": { "type": "boolean" }
@@ -555,20 +555,18 @@
         "model": { "type": "string", "minLength": 1 },
         "model_supports": {
           "type": "object",
-          "required": ["image_input", "pdf_input", "source"],
+          "required": ["image_input", "source"],
           "properties": {
             "image_input": { "type": ["boolean", "null"] },
-            "pdf_input": { "type": ["boolean", "null"] },
             "source": { "type": "string", "enum": ["models_dev", "unknown"] }
           },
           "additionalProperties": false
         },
         "capabilities": {
           "type": "object",
-          "required": ["vision", "ocr", "web_search", "web_fetch", "voice_input", "sheets"],
+          "required": ["vision", "web_search", "web_fetch", "voice_input", "sheets"],
           "properties": {
             "vision": { "$ref": "#/definitions/capability_entry" },
-            "ocr": { "$ref": "#/definitions/capability_entry" },
             "web_search": { "$ref": "#/definitions/capability_entry" },
             "web_fetch": { "$ref": "#/definitions/capability_entry" },
             "voice_input": { "$ref": "#/definitions/capability_entry" },
@@ -3403,6 +3401,8 @@
           "unsupported_attachment",
           "invalid_attachment_name",
           "attachment_empty",
+          "attachment_encrypted",
+          "attachment_no_text",
           "invalid_attachment_content",
           "attachment_too_many_pages"
         ]

@@ -246,10 +246,9 @@ beforeEach(() => {
       return json({
         provider_id: 'deepseek',
         model: 'deepseek-vision',
-        model_supports: { image_input: true, pdf_input: false, source: 'models_dev' },
+        model_supports: { image_input: true, source: 'models_dev' },
         capabilities: {
           vision: readyEntry,
-          ocr: readyEntry,
           web_search: { state: 'off', sends_to: [], reason: null },
           web_fetch: { state: 'off', sends_to: [], reason: null },
           voice_input: { state: 'off', sends_to: [], reason: null },

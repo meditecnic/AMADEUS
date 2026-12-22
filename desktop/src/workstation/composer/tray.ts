@@ -96,6 +96,11 @@ const extOf = (name: string) => {
   return dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).slice(0, 4).toUpperCase() : 'FILE';
 };
 
+/** Only a model that sees images can read it: a picture, or a scanned document, which has pages but no text. */
+export const needsEyes = (item: Pick<TrayItem, 'kind' | 'pages' | 'chars'>) => (
+  item.kind === 'image' || (item.kind === 'file' && Boolean(item.pages) && item.chars === 0)
+);
+
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;

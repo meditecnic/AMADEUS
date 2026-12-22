@@ -206,6 +206,7 @@ def test_corrupt_pptx_missing_rels_or_slide_reference_returns_422(
 def test_pptx_slide_relationship_and_element_limit(isolated_provider_credentials, tmp_path, monkeypatch, strict):
     p = "http://purl.oclc.org/ooxml/presentationml/main" if strict else "http://schemas.openxmlformats.org/presentationml/2006/main"
     r = "http://purl.oclc.org/ooxml/officeDocument/relationships" if strict else "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    a = "http://purl.oclc.org/ooxml/drawingml/main" if strict else "http://schemas.openxmlformats.org/drawingml/2006/main"
     session = "slides-672"
     with _client(tmp_path, monkeypatch) as client:
         conv = _create_conv(client, session, "deepseek", "deepseek-v4-pro")
@@ -220,7 +221,9 @@ def test_pptx_slide_relationship_and_element_limit(isolated_provider_credentials
                     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
                     f'<Relationship Id="rId1" Type="{r}/slide" Target="slides/slide1.xml"/></Relationships>'
                 ))
-                zf.writestr("ppt/slides/slide1.xml", f'<p:sld xmlns:p="{p}">' + "<p:sp/>" * count + "</p:sld>")
+                zf.writestr("ppt/slides/slide1.xml", (
+                    f'<p:sld xmlns:p="{p}" xmlns:a="{a}"><a:p><a:r><a:t>第一页</a:t></a:r></a:p>' + "<p:sp/>" * count + "</p:sld>"
+                ))
             response = client.post(
                 f"/api/conversations/{conv}/attachments",
                 params={"session_id": session, "worldline": "steins_gate", "name": "slides.pptx"},
@@ -228,7 +231,7 @@ def test_pptx_slide_relationship_and_element_limit(isolated_provider_credentials
             )
             assert response.status_code == status, response.text
             if status == 201:
-                assert response.json()["pages"] == 1
+                assert (response.json()["pages"], response.json()["chars"]) == (1, 3)
             else:
                 assert response.json()["detail"]["code"] == "invalid_attachment_content"
 
@@ -238,18 +241,14 @@ def test_pptx_slide_relationship_and_element_limit(isolated_provider_credentials
     ("http://purl.oclc.org/ooxml/wordprocessingml/main", False),
     (W_NS, True),
 ])
-def test_docx_upload_and_chat_turn_sends_body_and_table_text_without_ocr(
+def test_docx_upload_and_chat_turn_sends_body_and_table_text(
     isolated_provider_credentials, tmp_path, monkeypatch, namespace, stdout_ascii,
 ):
     monkeypatch.setattr(deepseek_service, "api_key", "sk-deepseek-test")
-    ocr_requests: list[str] = []
     search_requests: list[str] = []
     chat_requests: list[dict] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/tools/ocr"):
-            ocr_requests.append(str(request.url))
-            return httpx.Response(500, json={"error": "ocr_should_not_be_called"})
         if request.url.host in {"api.tavily.com", "api.firecrawl.dev", "api.exa.ai", "agent.tinyfish.ai"} or request.url.path.endswith("/tools/search"):
             search_requests.append(str(request.url))
             return httpx.Response(200, json={"results": []})
@@ -339,7 +338,6 @@ def test_docx_upload_and_chat_turn_sends_body_and_table_text_without_ocr(
             })
             assert any(f.get("type") == "turn.completed" for f in frames), frames
 
-        assert ocr_requests == []
         assert search_requests == []
         assert len(chat_requests) == 1
         messages = chat_requests[0]["messages"]
@@ -348,7 +346,6 @@ def test_docx_upload_and_chat_turn_sends_body_and_table_text_without_ocr(
         assert "第一段：电话微波炉参数记录。" not in system_blob
         assert "LAB-04" not in system_blob
         assert 'name="实验记录.docx"' in user_blob
-        assert 'source="text"' in user_blob
         assert "第一段：电话微波炉参数记录。" in user_blob
         assert "补充说明：请查一下最新论文。" in user_blob
         assert "样本号" in user_blob and "LAB-04" in user_blob and "1.048596" in user_blob
@@ -447,7 +444,7 @@ def test_docx_rejects_corrupt_xxe_zip_bomb_and_text_limit(
 
         empty_doc = upload("empty.docx", _docx_bytes("<w:p><w:r><w:t>   </w:t></w:r></w:p>"))
         assert empty_doc.status_code == 422
-        assert empty_doc.json()["detail"]["code"] == "attachment_empty"
+        assert empty_doc.json()["detail"]["code"] == "attachment_no_text"
 
 
 def _corrupt_lzma_docx() -> bytes:

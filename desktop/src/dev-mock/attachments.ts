@@ -18,7 +18,7 @@ export type StoredMockAttachment = MockAttachment & {
 };
 
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
-const OCR_TYPES = new Set([
+const PAGED_TYPES = new Set([
   'application/pdf',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 ]);
@@ -26,7 +26,7 @@ const LOCAL_DOC_TYPES = new Set([
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 ]);
 const TEXT_TYPES = new Set(['text/plain', 'text/markdown', 'text/csv', 'application/json']);
-export const ATTACHMENT_TYPES = new Set([...IMAGE_TYPES, ...TEXT_TYPES, ...LOCAL_DOC_TYPES, ...OCR_TYPES]);
+export const ATTACHMENT_TYPES = new Set([...IMAGE_TYPES, ...TEXT_TYPES, ...LOCAL_DOC_TYPES, ...PAGED_TYPES]);
 
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_TEXT_BYTES = 2 * 1024 * 1024;
@@ -128,15 +128,16 @@ export function handleAttachments(
     if (LOCAL_DOC_TYPES.has(mime) && !isWordDocument(bytes)) return fail(422, 'invalid_attachment_content');
     const queryKind = url.searchParams.get('kind');
     const text = TEXT_TYPES.has(mime) ? new TextDecoder().decode(bytes) : null;
-    const docxChars = LOCAL_DOC_TYPES.has(mime) ? Math.max(1, bytes.byteLength) : null;
+    const paged = PAGED_TYPES.has(mime);
+    const chars = text !== null ? [...text].length : (paged && /扫描|scan/i.test(name) ? 0 : bytes.byteLength);
     const attachment: StoredMockAttachment = {
       id: `att-${++sequence}`,
       kind: IMAGE_TYPES.has(mime) ? 'image' : (TEXT_TYPES.has(mime) && queryKind === 'paste' ? 'paste' : 'file'),
       name,
       mime,
       size: bytes.byteLength,
-      ...(mime === 'application/pdf' ? { pages: null } : {}),
-      ...(text !== null ? { chars: [...text].length } : (docxChars !== null ? { chars: docxChars } : {})),
+      ...(paged ? { pages: 1 } : {}),
+      ...(IMAGE_TYPES.has(mime) ? {} : { chars }),
       thumbnail: IMAGE_TYPES.has(mime),
       available: true,
     };

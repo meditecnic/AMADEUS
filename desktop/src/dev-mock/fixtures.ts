@@ -130,10 +130,9 @@ export function capabilityManifest(providerId: string, modelId: string, search: 
   return {
     provider_id: providerId,
     model: modelId,
-    model_supports: { image_input: vision, pdf_input: vision, source: 'models_dev' as const },
+    model_supports: { image_input: vision, source: 'models_dev' as const },
     capabilities: {
       vision: vision ? entry('ready', null) : entry('off', 'model_text_only'),
-      ocr: vision ? entry('off', 'model_reads_images') : entry('via', null, ['deepseek']),
       web_search: lookup(searchVia),
       web_fetch: lookup(fetchVia),
       voice_input: entry('off', 'model_absent'),

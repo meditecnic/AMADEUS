@@ -343,10 +343,9 @@ describe('Workstation worldline shift WebSocket disconnect recovery', () => {
         return json({
           provider_id: 'deepseek',
           model: 'deepseek-flash',
-          model_supports: { image_input: false, pdf_input: false, source: 'unknown' },
+          model_supports: { image_input: false, source: 'unknown' },
           capabilities: {
             vision: { state: 'unavailable', sends_to: [], reason: null },
-            ocr: { state: 'unavailable', sends_to: [], reason: null },
             web_search: { state: 'off', sends_to: [], reason: null },
             web_fetch: { state: 'off', sends_to: [], reason: null },
             voice_input: { state: 'off', sends_to: [], reason: null },

@@ -23,14 +23,13 @@ import { hearKeystroke } from '../voiceEnvelope';
 import {
   AttachmentUploadError,
   deleteAttachment,
-  isOcrItem,
   isRejectedAttachmentErrorCode,
   resolveUploadMime,
   uploadAttachment,
 } from './attachmentApi';
 import { Composer, type ComposerPreview } from './Composer';
 import { keepPreviews } from './sentPreviews';
-import { toSentAttachment, useComposerTray, type TrayItem } from './tray';
+import { needsEyes, toSentAttachment, useComposerTray, type TrayItem } from './tray';
 import { useDraftStore } from './useDraftStore';
 import { joinSpoken } from './voice';
 import type { VoiceScope } from './VoiceCapture';
@@ -220,7 +219,6 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
         return { ...current, [scope]: count };
       });
     }, []);
-    const [ocrCrossVendorConfirmed, setOcrCrossVendorConfirmed] = useState(false);
 
     const capabilities = useCapabilities(
       capabilitiesEnabled ? providerRuntime.activeProviderId : null,
@@ -229,23 +227,11 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     const seesImages = capabilities.usable('vision');
 
     const trayItems = tray.items;
-    const trayBlind = !seesImages && trayItems.some((item) => item.kind === 'image');
+    const trayBlind = !seesImages && trayItems.some(needsEyes);
     const visionHint = capabilities.hint('vision');
-    const ocrEntry = capabilities.manifest?.capabilities.ocr;
-    const ocrHint = capabilities.hint('ocr');
-    const trayOcrIds = trayItems.filter((item) => isOcrItem(item)).map((item) => item.id).join(',');
-    const trayHasOcr = trayOcrIds.length > 0;
-    const ocrUsable = capabilities.usable('ocr');
-    const ocrVia = ocrEntry?.state === 'via';
-    const trayOcrBlocked = trayHasOcr && !ocrUsable;
-    const trayOcrUnconfirmed = trayHasOcr && ocrUsable && ocrVia && !ocrCrossVendorConfirmed;
-
-    useEffect(() => {
-      setOcrCrossVendorConfirmed(false);
-    }, [providerRuntime.activeProviderId, providerRuntime.activeModelId, activeConversationId, worldline, trayOcrIds]);
 
     const uploadingCurrentScope = (uploadingByScope[draft.draftScopeKey] ?? 0) > 0;
-    const trayHeld = trayBlind || trayOcrBlocked || trayOcrUnconfirmed || tray.reading || uploadingCurrentScope;
+    const trayHeld = trayBlind || tray.reading || uploadingCurrentScope;
     const deletedScopesRef = useRef(new Set<string>());
 
     const replyRunningRef = useRef(replyRunning);
@@ -557,6 +543,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
           giveBack();
           return;
         }
+        if (!seesImages && going.some(needsEyes)) return;
       }
 
       const textToSend = typed.trim();
@@ -642,15 +629,6 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       modelName: providerRuntime.availableModels.find((row) => row.id === providerRuntime.activeModelId)?.display_name ?? providerRuntime.activeModelId,
       visionModel: visionModel ? { id: visionModel.id, name: visionModel.display_name } : null,
       visionHint,
-      ocr: {
-        usable: ocrUsable,
-        via: ocrVia,
-        reasonText: ocrHint.text,
-        sendsTo: ocrHint.sendsTo,
-        providerName: providerRuntime.activeProvider?.display_name || providerRuntime.activeProviderId,
-        confirmed: ocrCrossVendorConfirmed,
-        onConfirmChange: setOcrCrossVendorConfirmed,
-      },
       onOpenConnections,
       onSwitchModel: handleModelChange,
       onRestorePaste: (text) => {

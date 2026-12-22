@@ -306,8 +306,9 @@ describe('Workstation provider runtime changes', () => {
       expect(trigger).not.toBeDisabled();
       return trigger;
     });
-    // Wait for initial empty-storage default-model sync (if any), then verify switching does not reconnect.
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    // Taking the provider's default model at startup reconnects on the next tick; switching after that must not.
+    await waitFor(() => expect(localStorage.getItem('amadeus_pc_model')).not.toBeNull());
+    await new Promise((resolve) => setTimeout(resolve, 0));
     wsSpies.reconnect.mockClear();
     fireEvent.click(modelTrigger);
     chooseConnection(/OpenAI-compatible/, 'local-model');
