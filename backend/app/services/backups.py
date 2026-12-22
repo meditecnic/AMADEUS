@@ -286,6 +286,8 @@ def _read_restore_request(request_path: Path) -> dict:
         raise BackupError("invalid_restore_request", f"Restore journal is unreadable or corrupt: {exc}", 409) from exc
     if not isinstance(request, dict):
         raise BackupError("invalid_restore_request", "Restore journal is malformed", 409)
+    if request.get("phase") not in ("pending", "applying"):
+        raise BackupError("restore_in_progress", "Restore journal is in an unknown phase", 409)
     return request
 
 
@@ -296,25 +298,82 @@ def _rollback_originals(request: dict) -> None:
         isinstance(item, str) for item in originals
     ):
         raise BackupError("invalid_restore_request", "Restore rollback metadata is invalid", 409)
-    rollback_dir = _directory(rollback_id) / "originals"
-    candidates = [
-        candidate
-        for relative in sorted(database_files() | CONFIG_FILES)
-        for candidate in (relative, relative + "-wal", relative + "-shm")
-    ]
-    original_set = set(originals)
-    if not original_set.issubset(candidates):
+    snapshot = _directory(rollback_id)
+    rollback_dir = snapshot / "originals"
+    names = sorted(database_files() | CONFIG_FILES)
+    if not set(originals).issubset(name + suffix for name in names for suffix in ("", "-wal", "-shm")):
         raise BackupError("invalid_restore_request", "Restore rollback lists unexpected files", 409)
-    for candidate in candidates:
-        saved = _local(rollback_dir, candidate)
-        target = _local(_root(), candidate)
-        if saved.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(saved, target)
-        elif candidate not in original_set:
-            target.unlink(missing_ok=True)
+    stamps = request.get("stamps")
+    stamps = stamps if isinstance(stamps, dict) else {}
+
+    def in_place(item: str) -> bool:
+        """The original itself, not yet moved or already returned: moving keeps size and time, copying does not."""
+        target = _local(_root(), item)
+        return item in stamps and target.exists() and _stamp(target) == stamps[item]
+
+    for name in names:
+        items = (name, name + "-wal", name + "-shm")
+        # SQLite rebuilds -shm; without its -wal the main file alone would drop the latest writes.
+        if any(item in originals and not _local(rollback_dir, item).exists() and not in_place(item)
+               for item in items[:2]):
+            _return_from_snapshot(snapshot, name)
+            continue
+        for item in items:
+            saved, target = _local(rollback_dir, item), _local(_root(), item)
+            if saved.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(saved, target)
+            elif not in_place(item):
+                target.unlink(missing_ok=True)
     if rollback_dir.exists():
         shutil.rmtree(rollback_dir)
+
+
+def _stamp(path: Path) -> list[int]:
+    info = path.stat()
+    return [info.st_size, info.st_mtime_ns]
+
+
+def _return_from_snapshot(snapshot: Path, name: str) -> None:
+    """Put back a file whose set-aside original is gone from the copy taken just before the restore."""
+    manifest = load_manifest(snapshot.name, verify=False)
+    kept = next((item for item in manifest["files"] if item["path"] == name), None)
+    source, target = _local(snapshot, name), _local(_root(), name)
+    if kept is None or not source.exists() or _hash(source) != kept["sha256"]:
+        raise BackupError("original_lost", f"The original of {name} is gone and has no copy", 409)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staged = target.with_name(target.name + ".returning")
+    shutil.copyfile(source, staged)
+    for suffix in ("-wal", "-shm"):
+        _local(_root(), name + suffix).unlink(missing_ok=True)
+    os.replace(staged, target)
+
+
+def _left_half_swapped(request_path: Path) -> bool:
+    """Whether the data stays a mix of two points in time, which only a whole restore can then replace.
+
+    Raises while waiting or another try could still put the user's own files back.
+    """
+    from app.services import data_startup
+
+    recovering = not data_startup.available()
+    try:
+        request = _read_restore_request(request_path)
+    except BackupError as exc:
+        if not recovering or isinstance(exc.__cause__, OSError):
+            raise
+        return True
+    if request["phase"] == "pending":
+        return bool(request.get("mixed"))
+    if recovering:
+        try:
+            _rollback_originals(request)
+            return False
+        except BackupError:
+            return True
+        except OSError:
+            logging.getLogger(__name__).warning("Could not finish rolling back interrupted restore")
+    raise BackupError("restore_pending", "An interrupted rollback must finish first", 409)
 
 
 def _recover_interrupted_request(request: dict) -> bool:
@@ -334,13 +393,11 @@ def _recover_interrupted_request(request: dict) -> bool:
 def schedule_restore(backup_id: str) -> dict:
     with _lock:
         request_path = _root() / "restore-request.json"
-        if request_path.exists():
-            request = _read_restore_request(request_path)
-            phase = request.get("phase")
-            if phase != "pending" and not (phase == "applying" and _recover_interrupted_request(request)):
-                raise BackupError("restore_pending", "An interrupted rollback must finish first", 409)
         load_manifest(backup_id)
-        atomic_json(request_path, {"id": backup_id, "phase": "pending"})
+        request = {"id": backup_id, "phase": "pending"}
+        if request_path.exists() and _left_half_swapped(request_path):
+            request["mixed"] = True
+        atomic_json(request_path, request)
         return {"restart_required": True}
 
 
@@ -363,8 +420,7 @@ def cancel_restore() -> dict:
         if not request_path.exists():
             raise BackupError("restore_not_pending", "No pending restore", 409)
         request = _read_restore_request(request_path)
-        phase = request.get("phase")
-        if phase != "pending" and not (phase == "applying" and _recover_interrupted_request(request)):
+        if request.get("mixed") or request["phase"] != "pending" and not _recover_interrupted_request(request):
             raise BackupError("restore_in_progress", "Restore or rollback already started", 409)
         request_path.unlink()
         return {"cancelled": True}
@@ -428,8 +484,14 @@ def apply_pending_restore() -> str | None:
         if not request_path.exists():
             return None
         try:
-            request = json.loads(request_path.read_text(encoding="utf-8"))
-            interrupted = request.get("phase") == "applying"
+            request = _read_restore_request(request_path)
+        except BackupError as exc:
+            # With originals set aside, files may be half swapped: the journal stays, so no database opens over them.
+            if not isinstance(exc.__cause__, OSError) and not any(_local(_root(), "backups").glob("*/originals")):
+                request_path.unlink(missing_ok=True)
+            return _record_failed_restore(str(exc))
+        try:
+            interrupted = request["phase"] == "applying"
             control = Path(db._resolve_path("steins_gate", "control"))
             if not interrupted:
                 manifest = load_manifest(request["id"])
@@ -439,7 +501,8 @@ def apply_pending_restore() -> str | None:
                 originals = sorted(database_files() | CONFIG_FILES)
                 paths = [p for name in originals for p in (name, name + "-wal", name + "-shm")
                          if _local(_root(), p).exists()]
-                request.update(phase="applying", rollback_id=rollback["id"], originals=paths)
+                request.update(phase="applying", rollback_id=rollback["id"], originals=paths,
+                               stamps={p: _stamp(_local(_root(), p)) for p in paths})
                 atomic_json(request_path, request)
             rollback_dir = _directory(request["rollback_id"]) / "originals"
             if interrupted:
@@ -472,13 +535,23 @@ def apply_pending_restore() -> str | None:
         except Exception as exc:
             detail = str(exc)
             try:
-                if 'request' in locals() and isinstance(request, dict) and request.get("phase") == "applying":
+                if request["phase"] == "applying":
                     _rollback_originals(request)
-                request_path.unlink(missing_ok=True)
+                if request.get("mixed"):
+                    atomic_json(request_path, {"id": request["id"], "phase": "pending", "mixed": True})
+                else:
+                    request_path.unlink(missing_ok=True)
             except Exception as rollback_error:
                 detail += f"; rollback incomplete: {rollback_error}; retry on next startup"
-            atomic_json(_root() / "restore-result.json", {"status": "restore_failed", "detail": detail})
-            return detail
+            return _record_failed_restore(detail)
+
+
+def _record_failed_restore(detail: str) -> str:
+    try:
+        atomic_json(_root() / "restore-result.json", {"status": "restore_failed", "detail": detail})
+    except OSError:
+        logging.getLogger(__name__).warning("The failed restore could not be written down")
+    return detail
 
 
 def _search_ledger(control: Path) -> list[tuple]:

@@ -465,3 +465,152 @@ def test_corrupt_restore_journal_returns_structured_backup_error(data_root, acti
     assert isinstance(payload.get("detail"), dict)
     assert isinstance(payload["detail"].get("code"), str) and payload["detail"]["code"]
     assert journal.read_text(encoding="utf-8") == corrupt_body
+
+
+def _has_sample(path):
+    with closing(sqlite3.connect(path)) as connection:
+        return bool(connection.execute("SELECT 1 FROM sqlite_master WHERE name='sample'").fetchone())
+
+
+def _status_after_start():
+    with _enter_recovery_client() as client:
+        return client.get("/api/data/status").json()
+
+
+@pytest.mark.parametrize("damage", ["malformed", "unknown_phase", "locked"])
+def test_unreadable_restore_journal_keeps_half_swapped_data_closed(data_root, monkeypatch, damage):
+    _, _, originals_dir, journal, control, history, _ = _setup_interrupted_split_brain_restore(data_root)
+    written = journal.read_text(encoding="utf-8")
+    if damage == "malformed":
+        journal.write_text("[]", encoding="utf-8")
+    elif damage == "unknown_phase":
+        journal.write_text(written.replace("applying", "later"), encoding="utf-8")
+    real_read = Path.read_text
+
+    def locked_read(self, *args, **kwargs):
+        if damage == "locked" and self == journal:
+            raise PermissionError("injected file lock")
+        return real_read(self, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_text", locked_read)
+        status = _status_after_start()
+
+    assert status["available"] is False
+    assert status["status"] == "restore_failed"
+    assert journal.exists()
+    assert (originals_dir / "control.sqlite3").exists()
+
+    journal.write_text(written, encoding="utf-8")
+    assert _status_after_start()["available"] is True
+    assert value_at(control) == "live_B"
+    assert value_at(history) == "live_B"
+
+
+def test_corrupt_journal_after_half_swap_can_only_be_left_by_a_whole_restore(data_root, monkeypatch):
+    _, rollback, originals_dir, journal, control, history, extra = _setup_interrupted_split_brain_restore(data_root)
+    journal.write_text("{corrupt", encoding="utf-8")
+
+    with _enter_recovery_client() as client:
+        assert client.delete("/api/data/restore").status_code == 409
+        assert client.post(f"/api/data/backups/{rollback['id']}/restore").status_code == 200
+        assert client.delete("/api/data/restore").status_code == 409
+
+    real_copy = backups.shutil.copyfile
+
+    def full_disk(source, target, *args, **kwargs):
+        if Path(target) == control:
+            raise OSError("injected full disk")
+        return real_copy(source, target, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backups.shutil, "copyfile", full_disk)
+        assert _status_after_start()["available"] is False
+
+    assert _status_after_start()["available"] is True
+    assert value_at(control) == "live_B"
+    assert value_at(history) == "live_B"
+    assert not _has_sample(extra)
+    assert (originals_dir / "control.sqlite3").exists()
+    assert not journal.exists()
+
+
+def test_corrupt_journal_before_any_swap_does_not_lock_the_user_out(data_root):
+    control = make_database(data_root, "control.sqlite3", value="live")
+    (data_root / "restore-request.json").write_text("{corrupt", encoding="utf-8")
+
+    status = _status_after_start()
+
+    assert status["available"] is True
+    assert status["status"] == "restore_failed"
+    assert value_at(control) == "live"
+
+
+def test_missing_original_comes_back_from_the_copy_taken_before_the_restore(data_root):
+    _, _, originals_dir, journal, control, history, extra = _setup_interrupted_split_brain_restore(data_root)
+    (originals_dir / "control.sqlite3").unlink()
+
+    assert _status_after_start()["available"] is True
+    assert value_at(control) == "live_B"
+    assert value_at(history) == "live_B"
+    assert not _has_sample(extra)
+    assert not journal.exists()
+
+
+def test_missing_original_without_a_copy_keeps_the_data_closed(data_root):
+    _, rollback, originals_dir, journal, _, _, _ = _setup_interrupted_split_brain_restore(data_root)
+    (originals_dir / "control.sqlite3").unlink()
+    (data_root / "backups" / rollback["id"] / "control.sqlite3").unlink()
+
+    assert _status_after_start()["available"] is False
+    assert journal.exists()
+    assert (originals_dir / "worldlines/sg/history.sqlite3").exists()
+
+
+def _crash_restore(data_root, monkeypatch, *, at):
+    """Kill a real restore right before it copies the file `at`."""
+    selected = backups.create_backup()
+    for path in (data_root / "control.sqlite3", data_root / "worldlines/sg/history.sqlite3"):
+        with closing(sqlite3.connect(path)) as connection:
+            connection.execute("UPDATE sample SET value='live_B'")
+            connection.commit()
+    backups.schedule_restore(selected["id"])
+    real_copy = backups.shutil.copyfile
+
+    class Killed(BaseException):
+        pass
+
+    def die(source, target, *args, **kwargs):
+        if Path(target) == data_root / at:
+            raise Killed
+        return real_copy(source, target, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backups.shutil, "copyfile", die)
+        with pytest.raises(Killed):
+            backups.apply_pending_restore()
+
+
+def test_second_try_after_a_partial_rollback_recognises_files_already_returned(data_root, monkeypatch):
+    control = make_database(data_root, "control.sqlite3", value="backup_A")
+    history = make_database(data_root, "worldlines/sg/history.sqlite3", value="backup_A")
+    _crash_restore(data_root, monkeypatch, at="worldlines/sg/history.sqlite3")
+    snapshots = [path for path in (data_root / "backups").glob("*-pre-restore/*.sqlite3")]
+    assert snapshots
+    real_replace = backups.os.replace
+
+    def lock_history(source, target):
+        if Path(target) == history:
+            raise PermissionError("injected file lock")
+        return real_replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backups.os, "replace", lock_history)
+        assert _status_after_start()["available"] is False
+    assert value_at(control) == "live_B"
+    for path in snapshots:
+        path.unlink()
+
+    assert _status_after_start()["available"] is True
+    assert value_at(control) == "live_B"
+    assert value_at(history) == "live_B"
