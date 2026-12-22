@@ -41,7 +41,10 @@ class TurnRequests:
         self.next_look = 0.0
         self.first_number: int | None = None
         self.tools = None
-        self.turn_record = None
+        self.turn_record: orchestrator.TurnExecutionRecord = orchestrator.TurnExecutionRecord(
+            snapshot=orchestrator.snapshot_from_session(turn.session, self.provider),
+            injected_fact_ids=turn.session.turn_injected_fact_ids,
+        )
         self.outbound = TurnOutbound(execute_tool_call, person=[
             str(row.get("content") or "") for row in turn.active_history if row.get("role") == "user"
         ])

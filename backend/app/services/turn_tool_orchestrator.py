@@ -283,7 +283,9 @@ def effective_request_budget(
     provider_snapshot: ProviderSnapshot | None = None,
     request_max_output_tokens: int | None = None,
 ) -> tuple[int, str]:
-    window = provider_snapshot.context_window if provider_snapshot is not None else None
+    if provider_snapshot is None:
+        return config.REQUEST_INPUT_BUDGET, "config"
+    window = provider_snapshot.context_window
     if type(window) is not int or window <= 0:
         return config.REQUEST_INPUT_BUDGET, "config"
     reserve = request_max_output_tokens

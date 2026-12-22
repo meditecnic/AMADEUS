@@ -16,8 +16,9 @@ from app.services.soul_engine import soul_engine
 from app.services.voice_previews import voice_previews
 
 if TYPE_CHECKING:
+    from app.services.conversations import ConversationRecord
+    from app.services.provider_registry import ProviderSnapshot
     from app.services.turn_pipeline.session_state import ChatSession, SessionState
-    from app.services.provider_runtime import ProviderSnapshot
 
 logger = logging.getLogger(__name__)
 SERVER_ERROR = {"type": "error", "message": "Server error", "recoverable": True}
@@ -403,7 +404,7 @@ class ChatTurnQueue:
                 if turn.state is not None:
                     await turn.state.stop_voice()
 
-    async def snapshot(self, turn: ChatTurn, record: dict) -> SessionState:
+    async def snapshot(self, turn: ChatTurn, record: ConversationRecord) -> SessionState:
         from app.services.turn_pipeline.session_state import render_system_prompt, turn_state
 
         view = self.view
@@ -472,13 +473,16 @@ class ChatTurnQueue:
         else:
             await process_queued_turn(state, turn.content, turn, epoch)
 
-    def start(self, turn: ChatTurn, state: SessionState) -> None:
+    def start(self, turn: ChatTurn, state: SessionState) -> asyncio.Task[None]:
         self.decide_visibility(turn, state)
         turn.state = state
         state.voice_stopped_turn_id = turn.id if turn.voice_stopped else None
-        turn.task = state.active_task = asyncio.create_task(self.process(turn, state, state.current_epoch))
-        turn.entry.attach(turn.task)
+        task = asyncio.create_task(self.process(turn, state, state.current_epoch))
+        turn.task = state.active_task = task
+        if turn.entry is not None:
+            turn.entry.attach(task)
         self.publish(turn)
+        return task
 
     def decide_visibility(self, turn: ChatTurn, state: SessionState) -> None:
         current = self.view.current
@@ -539,8 +543,8 @@ class ChatTurnQueue:
                     if turn.cancelled or turn.owner != self.owner or turn not in lane:
                         self.remove(turn)
                         continue
-                    self.start(turn, state)
-                await asyncio.gather(turn.task, return_exceptions=True)
+                    task = self.start(turn, state)
+                await asyncio.gather(task, return_exceptions=True)
                 turn.end()
                 async with lock:
                     try:

@@ -15,8 +15,8 @@ from app import db
 
 _T = TypeVar("_T")
 
-_root = None
-_event = None
+_root: str | None = None
+_event: asyncio.Event | None = None
 _tasks = {}
 _sockets = {}
 _thread_work = set()
@@ -24,11 +24,17 @@ pause_background: Callable[[], Awaitable[None]] | None = None
 resume_background: Callable[[], Awaitable[None]] | None = None
 
 
-def reset():
+def _reset_event() -> asyncio.Event:
     global _root, _event
-    _root, _event = str(db.get_data_root()), asyncio.Event()
+    event = asyncio.Event()
+    _root, _event = str(db.get_data_root()), event
     _tasks.clear()
     _sockets.clear()
+    return event
+
+
+def reset():
+    _reset_event()
 
 
 def relocating():
@@ -36,20 +42,25 @@ def relocating():
 
 
 def begin():
-    if _root != str(db.get_data_root()) or _event is None:
-        reset()
-    _event.set()
+    event = _event
+    if _root != str(db.get_data_root()) or event is None:
+        event = _reset_event()
+    event.set()
 
 
 def abort():
-    _event.clear()
+    if _event is not None:
+        _event.clear()
 
 
 def submit_thread_work(
     function: Callable[..., _T], *args: object
 ) -> asyncio.Future[_T]:
     """Register a filesystem job so relocation can drain its executor future."""
-    work = asyncio.get_running_loop().run_in_executor(None, contextvars.copy_context().run, function, *args)
+    ctx = contextvars.copy_context()
+    work: asyncio.Future[_T] = asyncio.get_running_loop().run_in_executor(
+        None, lambda: ctx.run(function, *args)
+    )
     _thread_work.add(work)
 
     def finished(done):
@@ -128,19 +139,25 @@ class RelocationMiddleware:
         connection = (_WebSocketConnection(send, 'error' if scope['path'] == '/ws/chat' else 'voice.error')
                       if scope['type'] == 'websocket' else None)
 
-        async def ws_send(message):
-            if not connection.closed:
-                if message['type'] == 'websocket.close':
-                    connection.closed = True
-                await send(message)
-                if message['type'] == 'websocket.accept':
-                    _sockets[task] = connection
-
         task = asyncio.current_task()
         finished = asyncio.get_running_loop().create_future()
         _tasks[task] = finished
+        if connection is not None:
+            ws_connection = connection
+
+            async def ws_send(message):
+                if not ws_connection.closed:
+                    if message['type'] == 'websocket.close':
+                        ws_connection.closed = True
+                    await send(message)
+                    if message['type'] == 'websocket.accept':
+                        _sockets[task] = ws_connection
+
+            outbound = ws_send
+        else:
+            outbound = send
         try:
-            await self.app(scope, receive, ws_send if connection is not None else send)
+            await self.app(scope, receive, outbound)
         finally:
             _tasks.pop(task, None)
             _sockets.pop(task, None)

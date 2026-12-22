@@ -5,7 +5,6 @@ import sqlite3
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from app import config, models
@@ -42,6 +41,11 @@ async def runtime_locked(session: ChatSession):
         session.runtime_lock.release()
 
 
+@dataclass(slots=True)
+class _ClientView:
+    client_type: str
+
+
 async def conversation_emotion(session: ChatSession, worldline: str, conversation_id: str | None,
                                client_type: str | None = None) -> str:
     if not conversation_id:
@@ -54,7 +58,7 @@ async def conversation_emotion(session: ChatSession, worldline: str, conversatio
         session.session_id, limit=config.HISTORY_RAW_KEEP_MESSAGES, worldline=worldline,
         conversation_id=conversation_id,
     )
-    allowed = get_session_allowed_emotions(SimpleNamespace(client_type=client_type or session.client_type))
+    allowed = get_session_allowed_emotions(_ClientView(client_type=client_type or session.client_type))
     return _extract_last_assistant_emotion(rows, allowed)
 
 
@@ -254,7 +258,7 @@ class Claim:
 
 
 def _auth_error(message: str, code: str | None = None) -> dict:
-    frame = {"type": "error", "message": message}
+    frame: dict[str, object] = {"type": "error", "message": message}
     if code is not None:
         frame.update({"code": code, "recoverable": True})
     return frame
@@ -362,9 +366,10 @@ async def prepare_claim(session: ChatSession, data: dict, scope: RuntimeScope) -
         )
         if error is not None:
             raise ClaimRefused(_auth_error(error["message"], error["code"]))
-        if mode == "history" and ("provider_id" in runtime_update or "model" in runtime_update):
-            row_update = {"provider_id": provider.provider_id, "model_id": provider.model_id}
-        provider_id, model = provider.provider_id, provider.model_id
+        if provider is not None:
+            if mode == "history" and ("provider_id" in runtime_update or "model" in runtime_update):
+                row_update = {"provider_id": provider.provider_id, "model_id": provider.model_id}
+            provider_id, model = provider.provider_id, provider.model_id
 
     try:
         snapshot = await snapshot_with_model_discovery(provider_id, model)

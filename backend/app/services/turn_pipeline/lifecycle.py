@@ -105,7 +105,8 @@ class TurnLifecycle:
 
     def expire_turn(self):
         self.deadline_expired = True
-        self.processor_task.cancel()
+        if self.processor_task is not None:
+            self.processor_task.cancel()
 
     def start_turn_deadline(self):
         self.turn_deadline = self.turn_loop.time() + self.timeout
@@ -184,7 +185,7 @@ class TurnLifecycle:
         except (asyncio.CancelledError, ProviderStallError) as exc:
             upstream_timeout = self.deadline_expired or isinstance(exc, ProviderStallError)
             self.stop_deadline()
-            if self.deadline_expired:
+            if self.deadline_expired and self.processor_task is not None:
                 self.processor_task.uncancel()
             if not turn.interrupted_history_settled and turn.user_row is not None and turn.conversation_id:
                 turn.interrupted_history_settled = True

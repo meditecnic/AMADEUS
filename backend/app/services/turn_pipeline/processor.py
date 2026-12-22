@@ -42,6 +42,7 @@ from app.services.turn_pipeline.requests import TurnRequests
 from app.services.turn_pipeline.routing import execute_tool_call
 from app.services.turn_pipeline.session_state import (
     SessionState,
+    TurnSendQueue,
     _TERMINAL_TYPES,
     get_session_allowed_emotions,
 )
@@ -118,7 +119,7 @@ async def _bind_turn_conversation(session: SessionState) -> None:
 async def process_queued_turn(
     session: SessionState,
     user_msg: str,
-    send_queue: asyncio.Queue,
+    send_queue: TurnSendQueue,
     epoch: int,
     *,
     attachment_ids: tuple[str, ...] = (),
@@ -153,7 +154,8 @@ class TurnDelivery:
                     user_msg, turn_provider, turn_identity_mode, start_turn_deadline):
         from app.services.voice_cache import TurnAudioRecorder
 
-        self.turn_audio = TurnAudioRecorder(foreground=session.turn is None or not session.turn.hidden)
+        turn_audio = TurnAudioRecorder(foreground=session.turn is None or not session.turn.hidden)
+        self.turn_audio = turn_audio
 
         async def emit_segment_event(event: dict):
             payload = dict(event)
@@ -170,7 +172,7 @@ class TurnDelivery:
             if payload["type"] == "turn.completed":
                 self.completion_delivered = delivered is not False
             if delivered is not False:
-                self.turn_audio.on_event(event)
+                turn_audio.on_event(event)
             elif payload["type"] in _TERMINAL_TYPES:
                 diagnostic_runtime.release_turn_observer(turn_id, session.revision)
             if payload["type"] == "turn.started":
@@ -264,11 +266,15 @@ class TurnDelivery:
         return prefix + speech_text
 
     async def submit_text_delta(self, delta: str, emotion: str):
-        self._submit(self.streaming_splitter.feed(delta, emotion=emotion), emotion)
+        if self.streaming_splitter is not None:
+            self._submit(self.streaming_splitter.feed(delta, emotion=emotion), emotion)
 
     def _submit(self, segments, emotion):
         from app.domain.language_publication import is_neutral_data_fragment
 
+        pipeline = self.segment_pipeline
+        if pipeline is None:
+            return
         for segment in segments:
             delivered = segment
             if is_ignorable_non_speech_segment(segment.text):
@@ -286,7 +292,7 @@ class TurnDelivery:
                         len(self.streamed_segments), self.pending_neutral_tts.pop(0), emotion
                     )
                     self.streamed_segments.append(label)
-                    self.segment_pipeline.submit(label)
+                    pipeline.submit(label)
             else:
                 prepared = prepare_tts_text(segment.text)
                 if prepared.error is not None:
@@ -317,7 +323,7 @@ class TurnDelivery:
                 delivered.emotion,
             )
             self.streamed_segments.append(delivered)
-            self.segment_pipeline.submit(delivered)
+            pipeline.submit(delivered)
 
     async def finish(self, session, final_emotion):
         assert self.segment_pipeline is not None and self.streaming_splitter is not None
@@ -366,17 +372,17 @@ class TurnState:
         self.attachment_ids = attachment_ids
         self.current_image_ids = []
         self.delivery = TurnDelivery()
-        self.conversation_id = None
+        self.conversation_id: str | None = None
         self.expected_erasure = 0
         self.turn_worldline = session.worldline
-        self.user_message_id = None
+        self.user_message_id: int | None = None
         self.user_row = None
-        self.assistant_message_id = None
+        self.assistant_message_id: int | None = None
         self.interrupted_history_settled = False
-        self.turn_provider = None
-        self.turn_id = None
-        self.turn_api_key = None
-        self.turn_identity_mode = None
+        self.turn_provider: ProviderSnapshot | None = None
+        self.turn_id: str | None = None
+        self.turn_api_key: str | None = None
+        self.turn_identity_mode: str | None = None
         self.active_history = []
         self.drawn: list[dict] = []
         self.compiled_prompt = None
@@ -391,10 +397,13 @@ class TurnState:
         session.active_turn_id = self.turn_id
         if session.turn is None:
             await _bind_turn_conversation(session)
-        self.conversation_id = session.conversation_id
+        conversation_id = session.conversation_id
+        if conversation_id is None:
+            return False
+        self.conversation_id = conversation_id
         from app.services.model_usage import set_chat_context
 
-        set_chat_context(self.turn_worldline, self.conversation_id)
+        set_chat_context(self.turn_worldline, conversation_id)
         self.turn_api_key = session.api_key
         self.turn_identity_mode = session.identity_mode
         try:
@@ -433,7 +442,7 @@ class TurnState:
         )
         self.turn_provider.require(ProviderTask.CHAT)
         content_epoch = await models.get_conversation_content_epoch(
-            session.session_id, self.turn_worldline, self.conversation_id,
+            session.session_id, self.turn_worldline, conversation_id,
         )
         if content_epoch != session.content_epoch:
             if session.turn and session.turn.replacement:
@@ -443,10 +452,10 @@ class TurnState:
                 session.append_message(self.pending_user)
                 self.pending_user = session._history[-1]
             session.content_epoch = content_epoch
-        self.expected_erasure = await history_erasure_cursor(self.turn_worldline, session.session_id, self.conversation_id)
+        self.expected_erasure = await history_erasure_cursor(self.turn_worldline, session.session_id, conversation_id)
         self.active_history = session.history
         await self.delivery.start(
-            session, send_queue, epoch, self.turn_id, self.conversation_id,
+            session, send_queue, epoch, self.turn_id, conversation_id,
             self.user_msg, self.turn_provider, self.turn_identity_mode, start_turn_deadline,
         )
         await send_queue.put((epoch, {
@@ -484,7 +493,7 @@ class TurnState:
             **save_kwargs,
         ))
         self.user_message_id = await asyncio.shield(self.user_row)
-        if self.pending_user is not None:
+        if self.pending_user is not None and self.user_message_id is not None:
             self.pending_user["id"] = int(self.user_message_id)
 
     def requests(self) -> TurnRequests:
@@ -496,7 +505,12 @@ class TurnState:
     async def enqueue_memory(self, turn_record):
         session, user_msg = self.session, self.user_msg
         from app.services.memory_v11.jobs import enqueue_memory_job
-        if user_msg.strip() and not (session.turn and session.turn.replacement):
+        if (
+            user_msg.strip()
+            and not (session.turn and session.turn.replacement)
+            and self.conversation_id is not None
+            and self.user_message_id is not None
+        ):
             try:
                 provider_id = (
                     self.turn_provider.provider_id if self.turn_provider is not None else None
@@ -521,6 +535,8 @@ class TurnState:
         await self.sync_diary_windows(turn_record.snapshot.identity_mode)
 
     async def sync_diary_windows(self, identity_mode):
+        if self.conversation_id is None:
+            return
         try:
             from app.services.memory_v11.diary_generation import (
                 sync_conversation_diary_windows,
@@ -542,6 +558,7 @@ class TurnState:
     async def archive_voice(self):
         session, delivery = self.session, self.delivery
         if (delivery.turn_audio is not None and delivery.segment_pipeline is not None
+                and self.conversation_id is not None and self.assistant_message_id is not None
                 and (session.turn is None or not session.turn.hidden)):
             staged_segments = delivery.turn_audio.complete_segments(
                 voice_stopped=bool(
@@ -569,7 +586,7 @@ class TurnState:
     async def persist(self, final_emotion, handed_over, turn_record, turn_deadline, report_history_saved):
         session, user_msg = self.session, self.user_msg
         send_queue, epoch, delivery = self.send_queue, self.epoch, self.delivery
-        if session.conversation_id == self.conversation_id:
+        if self.conversation_id is not None and session.conversation_id == self.conversation_id:
             if delivery.full_ja_text.strip():
                 async with conversation_admission(self.turn_worldline, session.session_id, self.conversation_id):
                     if (
@@ -654,11 +671,16 @@ class TurnState:
         if (
             delivery.needs_translation_repair
             and self.assistant_message_id is not None
+            and self.conversation_id is not None
+            and self.turn_id is not None
+            and self.turn_provider is not None
             and delivery.full_ja_text.strip()
         ):
+            turn_provider = self.turn_provider
+
             async def translate_whole_turn(text: str) -> str:
                 return await translate_with_provider(
-                    self.turn_provider,
+                    turn_provider,
                     text,
                     self.turn_api_key,
                     context=_build_translation_context(
@@ -706,7 +728,7 @@ def _update_emotion(session, final_emotion, emo_tag_found):
 async def processor_loop(
     session: SessionState,
     user_msg: str,
-    send_queue: asyncio.Queue,
+    send_queue: TurnSendQueue,
     epoch: int,
     *,
     attachment_ids: tuple[str, ...] = (),
@@ -721,7 +743,8 @@ async def processor_loop(
         await requests.prepare()
         final_text, final_emotion, emo_tag_found = await requests.generate()
         if session.turn and session.turn.replacement and not final_text.strip():
-            await turn.delivery.segment_pipeline.cancel(reason=None)
+            if turn.delivery.segment_pipeline is not None:
+                await turn.delivery.segment_pipeline.cancel(reason=None)
             session.turn.reason = "failed"
             return
         _update_emotion(session, final_emotion, emo_tag_found)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from itertools import chain, repeat
 from typing import NotRequired, TypedDict
@@ -258,7 +259,7 @@ class ConversationService:
         conversation_id: str,
         session_id: str,
         worldline: str,
-        changes: dict[str, object],
+        changes: Mapping[str, object],
     ) -> ConversationRecord:
         wl = normalize_worldline(worldline)
         await self.require_owned(conversation_id, session_id, wl)
