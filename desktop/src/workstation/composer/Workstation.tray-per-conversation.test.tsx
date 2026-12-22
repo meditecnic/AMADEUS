@@ -638,7 +638,7 @@ describe('[657] attachment tray belongs to its own conversation', () => {
     expect(uploads).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: '思考' }));
-    fireEvent.click(screen.getByRole('option', { name: '高' }));
+    fireEvent.click(screen.getByRole('option', { name: 'high' }));
     await flush(50);
 
     await finishUpload(0, json(attachmentRecord('att-1'), 201));

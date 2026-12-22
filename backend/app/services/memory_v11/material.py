@@ -6,7 +6,9 @@ MATERIAL_DIARY_STANDIN = "（相手が渡した資料や読んだページにつ
 async def material_start(history_db, conversation_id: str) -> int | None:
     row = await (await history_db.execute(
         """SELECT MIN(message_id) AS first_id FROM (
-               SELECT message_id FROM attachments WHERE conversation_id=? AND message_id IS NOT NULL
+               SELECT message_id FROM attachments
+                WHERE conversation_id=? AND message_id IS NOT NULL
+                  AND (kind != 'image' OR delivered IS NULL OR delivered != 0)
                UNION ALL
                SELECT message_id FROM message_sheets WHERE conversation_id=? AND kind='sources'
            )""",

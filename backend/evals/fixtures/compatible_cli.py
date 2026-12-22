@@ -37,6 +37,7 @@ def replay(scenario, argv):
         assert request.headers["Authorization"] == "Bearer " + expected_token
         if commandcode:
             assert request.headers.get("x-cmd-zdr") == "1"
+            assert request.headers.get("CommandCode-Session-Id")
         else:
             assert "x-cmd-zdr" not in request.headers
         assert request.method == "POST"

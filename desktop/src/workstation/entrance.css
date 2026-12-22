@@ -66,7 +66,6 @@
 .ws2-picker-trigger:hover:not(:disabled), .ws2-picker.open .ws2-picker-trigger { background: rgba(255, 255, 255, .06); }
 .ws2-picker-trigger:disabled { opacity: .5; }
 .ws2-picker-trigger .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws2-picker-trigger .caret { font-size: 9px; color: var(--ws-ink-3); }
 /* Two stages in one timeline: rise to a small peak, then settle on --ease-main (SG lands clean, β's curve
  * leaves its restrained end overshoot). Exit is shorter and inert; the choice has already been applied. */
 @keyframes ws2-pick-in {

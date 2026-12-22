@@ -1,0 +1,145 @@
+"""Command Code's reasoning levels for the models its Provider API serves on Chat Completions.
+
+From the Efforts column of Command Code's model reference (https://commandcode.ai/docs/reference/cli/models), as
+shipped in the command-code CLI 1.100.1 (dist/bundled/command-code-knowledge/reference/models.md), read 2026-12-21.
+"off" is Command Code's word for no reasoning. A model listed without levels sets its own depth and gets no control.
+Claude models answer on /v1/messages only and are left out.
+"""
+
+ENDPOINT = "https://api.commandcode.ai/provider/v1"
+
+_BY_LEVELS: dict[tuple[str, ...], tuple[str, ...]] = {
+    (): (
+        "meituan/LongCat-2.0",
+        "MiniMaxAI/MiniMax-M2.5",
+        "MiniMaxAI/MiniMax-M2.7",
+        "moonshotai/Kimi-K2.5",
+        "moonshotai/Kimi-K2.6",
+        "moonshotai/Kimi-K2.7-Code",
+        "moonshotai/Kimi-K2.7-Code-Highspeed",
+        "nvidia/nemotron-3-ultra-550b-a55b",
+        "ornith/ornith-1.5-122b",
+        "Qwen/Qwen3.6-Max-Preview",
+        "Qwen/Qwen3.6-Plus",
+        "Qwen/Qwen3.7-Flash",
+        "Qwen/Qwen3.7-Max",
+        "Qwen/Qwen3.7-Plus",
+        "recursive/flint-v1.1:free",
+        "stepfun/Step-3.5-Flash",
+        "stepfun/Step-3.7-Flash",
+        "tencent/hy3-paid",
+        "thinkingmachines/inkling",
+        "thinkingmachines/inkling-small",
+        "zai-org/GLM-5",
+        "zai-org/GLM-5.1",
+        "zai-org/GLM-5.2-Fast",
+    ),
+    ("off", "high"): (
+        "stealth/crux-alpha:free",
+        "tencent/hy4-flash",
+        "xiaomi/mimo-v2.6-flash",
+        "xiaomi/mimo-v2.6-pro",
+        "xiaomi/mimo-v2.6-pro-ultraspeed",
+    ),
+    ("high", "xhigh"): (
+        "sakana/fugu-ultra",
+    ),
+    ("high", "max"): (
+        "zai-org/GLM-5.2",
+    ),
+    ("off", "high", "max"): (
+        "deepseek/deepseek-v4-flash",
+        "deepseek/deepseek-v4-flash-vision-exp",
+        "deepseek/deepseek-v4-pro",
+    ),
+    ("low", "medium", "high"): (
+        "google/gemini-3.1-flash-lite",
+        "google/gemini-3.5-flash",
+        "google/gemini-3.5-flash-lite",
+        "google/gemini-3.6-flash",
+        "google/gemini-3.7-flash",
+        "google/gemini-3.8-flash",
+        "google/gemini-4-argon",
+        "google/gemini-4-carbon",
+        "gpt-5.4-mini",
+        "inclusionai/ling-3.1-flash",
+        "inclusionai/ling-3.1-flash-1019",
+        "meta/muse-spark-open",
+        "MiniMaxAI/MiniMax-M3",
+        "mistral/mistral-large-4",
+        "nvidia/nemotron-3.5-super-vl",
+        "tencent/hy4",
+        "tencent/hy4-preview",
+        "xai/grok-4.5",
+    ),
+    ("low", "medium", "xhigh"): (
+        "Qwen/Qwen3.8-27B",
+        "Qwen/Qwen3.8-Flash",
+        "Qwen/Qwen3.8-Max",
+        "Qwen/Qwen3.8-Max-0902",
+        "Qwen/Qwen3.8-Max-Prime",
+        "Qwen/Qwen3.8-Omni-Flash",
+    ),
+    ("low", "high", "max"): (
+        "deepseek/deepseek-v4-flash-fast",
+        "mistral/mistral-5-flash",
+        "mistral/mistral-5-nano",
+        "moonshotai/Kimi-K3",
+        "moonshotai/Kimi-K3.1-Pro",
+        "subquadratic/subq-savant-1.4",
+        "z-ai/glm-5.3-flash",
+        "z-ai/glm-5.3-flashx",
+        "zai-org/GLM-5.3",
+        "zai-org/GLM-5.4",
+    ),
+    ("off", "low", "high", "xhigh"): (
+        "Qwen/Qwen4-Max",
+    ),
+    ("off", "low", "high", "max"): (
+        "deepseek/deepseek-v4.1-flash",
+        "deepseek/deepseek-v4.1-flash-fast",
+        "deepseek/deepseek-v4.1-flash-ultrafast",
+    ),
+    ("low", "medium", "high", "xhigh"): (
+        "google/gemini-4-neon",
+        "google/gemini-helium",
+        "gpt-5.3-codex",
+        "gpt-5.4",
+        "gpt-5.5",
+        "meta/muse-spark-1.1",
+        "meta/muse-spark-1.2",
+        "meta/muse-wonder-1.0",
+        "stealth/glyph-cluster:free",
+        "xai/grok-4.6",
+        "xai/grok-4.7",
+    ),
+    ("low", "medium", "high", "max"): (
+        "thinkingmachines/inkling-2-small",
+    ),
+    ("off", "low", "medium", "high", "max"): (
+        "thinkingmachines/inkling-2-mini",
+    ),
+    ("low", "medium", "high", "xhigh", "max"): (
+        "amazon/ergo-1.0",
+        "gpt-5.6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-6-astra",
+        "gpt-6-luna",
+        "gpt-6-sol",
+        "gpt-6.1-sol",
+        "gpt-6.1-terra",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
+        "gpt-6.3-astra",
+        "meta/muse-ember",
+        "meta/muse-ember-1.1",
+        "meta/muse-spark-1.3",
+        "minimax/minimax-m3.1-flash",
+        "minimax/minimax-m4",
+        "reflection/beam-contributor:free",
+        "stepfun/Step-5",
+    ),
+}
+
+LEVELS: dict[str, tuple[str, ...]] = {model: levels for levels, models in _BY_LEVELS.items() for model in models}

@@ -31,7 +31,9 @@ from app.services.tts_queue import TTSServiceError, tts_manager, tts_speech_surf
 from app.services.turn_pipeline.background_tasks import _schedule_background_task
 from app.services.turn_pipeline.generation import get_clean_text_stream
 from app.services.turn_pipeline.language_gate import (
+    _EMPTY_TURN_FALLBACK,
     _LEAK_FALLBACK,
+    _RECOVERY_FALLBACKS,
     _is_publishable_japanese,
 )
 from app.services.turn_pipeline.lifecycle import TurnLifecycle
@@ -151,6 +153,7 @@ class TurnDelivery:
         self.pending_neutral_tts: list[str] = []
         self.full_ja_text = ""
         self.history_content = ""
+        self.used_recovery_fallback = False
 
     async def start(self, session, send_queue, epoch, turn_id, conversation_id,
                     user_msg, turn_provider, turn_identity_mode, start_turn_deadline):
@@ -336,11 +339,12 @@ class TurnDelivery:
                 await self.segment_pipeline.cancel(reason=None)
                 return
             if not self.streamed_segments:
-                recovery = "ごめん。応答を正しく生成できなかった。もう一度試して。"
+                recovery = _EMPTY_TURN_FALLBACK
                 recovery_emotion = "disappointed"
                 recovery_segment = Segment(0, recovery, recovery_emotion)
                 self.streamed_segments.append(recovery_segment)
                 self.segment_pipeline.submit(recovery_segment)
+                self.used_recovery_fallback = True
                 print(
                     f"[Recovery] empty v2 turn forced recovery segment "
                     f"(len={len(recovery)})",
@@ -349,12 +353,17 @@ class TurnDelivery:
             self.segment_count = len(self.streamed_segments)
             await self.segment_pipeline.finish(segment_count=self.segment_count, emit_completed=False)
             self.full_ja_text = "".join(segment.text for segment in self.streamed_segments)
+            if all(segment.text in _RECOVERY_FALLBACKS for segment in self.streamed_segments):
+                self.used_recovery_fallback = True
             self.history_translation = self.segment_pipeline.translation_text
             self.needs_translation_repair = self.segment_pipeline.has_translation_errors
         elif session.client_type == "voice" and (session.turn is None or not session.turn.hidden):
             self.full_ja_text = await _dispatch_streaming_voice_tts(session, final_text, final_emotion, send_queue, epoch)
         else:
             self.full_ja_text = await _dispatch_tts_sentences(session, final_text, final_emotion, send_queue, epoch)
+
+        if self.full_ja_text.strip() in _RECOVERY_FALLBACKS:
+            self.used_recovery_fallback = True
 
         self.history_content = f"[EMO:{final_emotion}] {self.full_ja_text}" if self.full_ja_text.strip() else self.full_ja_text
 
@@ -606,7 +615,7 @@ class TurnState:
                             session.session_id, "assistant", delivery.history_content, worldline=self.turn_worldline,
                             turn_id=self.turn_id, revision=session.revision, conversation_id=self.conversation_id,
                             translation=delivery.history_translation or None,
-                            delivered_image_ids=self.current_image_ids,
+                            delivered_image_ids=() if delivery.used_recovery_fallback else self.current_image_ids,
                         )
                         if self.assistant_message_id is not None and outbound.lookups:
                             delivery.turn_sheets = await sheets.store(
