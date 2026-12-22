@@ -140,7 +140,7 @@ export function WorldlineShift({ transaction, onDone, onCovered }: {
         if (keep) s.release(); else s.discard();
       }
     };
-    const useCSS = (reason: string) => {
+    const drawWithCss = (reason: string) => {
       if (!active || css) return;
       css = true;
       el.dataset.renderer = 'css';
@@ -156,7 +156,7 @@ export function WorldlineShift({ transaction, onDone, onCovered }: {
         if (!active) return;
         if (gpu) {
           try { gpu.render(frame); }
-          catch { useCSS('render-error'); return; }
+          catch { drawWithCss('render-error'); return; }
         }
         const locked = frame.readout.locked.every(Boolean);
         reading.textContent = frame.readout.shown;
@@ -169,7 +169,7 @@ export function WorldlineShift({ transaction, onDone, onCovered }: {
         }
         transaction.observe(lease, frame);
         if (!css && monitor.sample(performance.now(), document.visibilityState !== 'hidden')) {
-          useCSS('low-fps');
+          drawWithCss('low-fps');
         }
       },
       finish() {},
@@ -219,7 +219,7 @@ export function WorldlineShift({ transaction, onDone, onCovered }: {
         scrubStageCanvas(s.canvas);
         el.dataset.renderer = 'webgl2';
         delete el.dataset.fallback;
-        gpu.onLost = () => useCSS('context-lost');
+        gpu.onLost = () => drawWithCss('context-lost');
         const size = () => {
           const w = s.canvas.clientWidth || el.clientWidth;
           const width = Math.min(1600, Math.round(w * Math.min(window.devicePixelRatio || 1, 1.5)));
@@ -231,7 +231,7 @@ export function WorldlineShift({ transaction, onDone, onCovered }: {
           observer = new ResizeObserver(() => {
             if (!gpu || !active) return;
             try { size(); controller.draw(); }
-            catch { useCSS('resize-error'); }
+            catch { drawWithCss('resize-error'); }
           });
           observer.observe(s.canvas);
         }
@@ -243,7 +243,7 @@ export function WorldlineShift({ transaction, onDone, onCovered }: {
       controller.start({ origin, target, scenario: 'success', reduced: css, outcome: transaction.outcome });
       el.dataset.started = '';
       // Static lock after the real outcome. The same controller draws its final frame.
-      transaction.outcome.then(() => { if (active && css) controller.skip(); });
+      void transaction.outcome.then(() => { if (active && css) controller.skip(); });
     };
 
     /** Runs before the overlay's first paint: a warm stage starts on this very frame. */
@@ -291,7 +291,7 @@ export function WorldlineShift({ transaction, onDone, onCovered }: {
         later(() => { if (el.dataset.dip === 'out') delete el.dataset.dip; }, SHIFT_TIMING.dipOut);
       }, SHIFT_TIMING.dipIn);
     };
-    fallback.current = () => useCSS('reduced-motion');
+    fallback.current = () => drawWithCss('reduced-motion');
     const key = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) {
         hint(SHIFT_TIMING.hintIdle);

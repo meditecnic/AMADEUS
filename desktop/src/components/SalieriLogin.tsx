@@ -345,7 +345,6 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
     };
     window.addEventListener('keydown', skip, true);
     return () => window.removeEventListener('keydown', skip, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exiting, reduced]);
 
   // Reduced motion: a short opacity fade only, with a fallback in case transitionend never arrives.
@@ -353,7 +352,6 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
     if (!exiting || !reduced) return;
     const id = window.setTimeout(() => cue('gone'), 400);
     return () => window.clearTimeout(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [exiting, reduced]);
 
   /**
