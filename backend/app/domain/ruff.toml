@@ -1,0 +1,7 @@
+extend = "../../ruff.toml"
+
+[lint.flake8-tidy-imports.banned-api]
+"app.db".msg = "app/domain holds pure rules: no storage."
+"app.main".msg = "app/domain holds pure rules."
+"app.routers".msg = "app/domain holds pure rules: no transport."
+"app.services".msg = "app/domain holds pure rules; services call it, not the other way round."

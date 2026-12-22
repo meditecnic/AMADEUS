@@ -3,4 +3,23 @@ target-version = "py314"
 [lint]
 preview = true
 explicit-preview-rules = true
-select = ["E9", "F63", "F7", "F82", "PLW1514"]
+select = ["E9", "F", "B", "PLE", "PLW1514", "RUF006", "TID251"]
+# B008 is how FastAPI declares parameters.
+ignore = ["B008", "B905"]
+
+[lint.flake8-tidy-imports.banned-api]
+"app.routers".msg = "Routers call services, never the other way round."
+"app.main".msg = "Only the entry point and tests load app.main."
+
+[lint.per-file-ignores]
+"tests/**" = ["B", "F401", "F541", "F811", "F841", "RUF006", "TID251"]
+"evals/**" = ["B", "F401", "TID251"]
+"scripts/**" = ["B", "TID251"]
+"app/main.py" = ["TID251"]
+"app/routers/**" = ["TID251"]
+# These reach back into the chat router; the turn engine rewrite removes them.
+"app/services/data_relocation.py" = ["TID251"]
+"app/services/foreground_flows.py" = ["TID251"]
+"app/services/turn_pipeline/processor.py" = ["TID251"]
+# Its helpers are defined and used within one attempt of the retry loop.
+"app/services/turn_pipeline/generation.py" = ["B023"]

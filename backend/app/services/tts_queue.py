@@ -1,5 +1,4 @@
-﻿import os
-import io
+﻿import io
 import wave
 import struct
 import re

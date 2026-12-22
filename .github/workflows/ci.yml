@@ -58,7 +58,7 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
         with:
@@ -66,8 +66,14 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.14.11'
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.lock
       - run: python -m pip install ruff==0.17.2
-      - run: ruff check --config backend/ruff.toml backend .github/scripts packaging/windows
+      - run: ruff check backend
+      - run: ruff check --config backend/ruff.toml --extend-ignore B,TID251 .github/scripts packaging/windows
+      - run: python -m pip install --require-hashes -r backend/requirements-dev.lock
+      - name: No new type errors
+        run: python .github/scripts/type_ratchet.py
 
   backend-lock:
     runs-on: ubuntu-latest

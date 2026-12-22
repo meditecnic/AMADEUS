@@ -423,7 +423,7 @@ def _parse_pagination_param(
     try:
         value = int(str(raw))
     except (TypeError, ValueError):
-        raise _body_error(f"invalid_{name}", f"{name} must be an integer")
+        raise _body_error(f"invalid_{name}", f"{name} must be an integer") from None
     if value < minimum:
         raise _body_error(f"invalid_{name}", f"{name} must be >= {minimum}")
     if maximum is not None and value > maximum:

@@ -1128,7 +1128,6 @@ async def compile_for_session(
     from app.security.prompt import resolve_system_prompt_base
     from app.services.memory_v11.recall import MemoryScope
     from app.services.session_manager import set_turn_injected_fact_ids
-    from app.services.soul_engine import soul_engine
     from app.services.turn_tool_orchestrator import provider_tool_capable
 
     # Reset first: a failed/cancelled compile never leaves a previous turn's ids.

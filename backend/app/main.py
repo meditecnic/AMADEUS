@@ -3,7 +3,6 @@ import asyncio
 import logging
 import os
 import threading
-import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
