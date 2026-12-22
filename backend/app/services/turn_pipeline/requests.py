@@ -73,7 +73,7 @@ class TurnRequests:
         self.turn.current_image_ids = prepared_attachments.current_image_ids
         self.turn_record = orchestrator.TurnExecutionRecord(
             snapshot=orchestrator.snapshot_from_session(self.turn.session, self.provider),
-            injected_fact_ids=getattr(self.turn.session, "turn_injected_fact_ids", ()),
+            injected_fact_ids=self.turn.session.turn_injected_fact_ids,
         )
         self.turn.session.turn_execution = self.turn_record
         compiled = self.turn.compiled_prompt

@@ -454,12 +454,12 @@ class Product:
 
         session.append_message({"role": "user", "content": user})
         context = session.eval_context
-        session.turn_previous_user_at = session.turn_now_local if hasattr(session, "turn_now_local") else (
+        session.turn_previous_user_at = session.turn_now_local if session.turn_now_local else (
             datetime.fromisoformat(session.last_interaction_at) if session.last_interaction_at else None
         )
         now = datetime.now()
         if "now" in context:
-            now = (session.turn_now_local + timedelta(minutes=1) if hasattr(session, "turn_now_local")
+            now = (session.turn_now_local + timedelta(minutes=1) if session.turn_now_local
                    else datetime.fromisoformat(context["now"]))
         session.turn_now_local = now.astimezone() if now.tzinfo is None else now
         familiarity = nullcontext()
