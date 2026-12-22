@@ -467,6 +467,24 @@ test.describe('look and motion in the real browser', () => {
     });
   });
 
+  test.describe('at 1080×1040', () => {
+    test.use({ viewport: { width: 1080, height: 1040 } });
+    for (const worldline of ['steins_gate', 'beta'] as const) {
+      test(`${worldline}: top-right controls stay inside the viewport with no horizontal overflow and the conversation column keeps its 440 px minimum`, async ({ page, app }) => {
+        await app.enter('streaming', { worldline });
+        const sys = await box(page.getByRole('button', { name: /^系统设置/ }));
+        const disc = await box(page.getByRole('button', { name: '断开连接' }));
+        const talk = await box(page.locator('.ws2-talk'));
+        expect(sys.x).toBeGreaterThanOrEqual(0);
+        expect(sys.x + sys.width).toBeLessThanOrEqual(1080);
+        expect(disc.x).toBeGreaterThanOrEqual(0);
+        expect(disc.x + disc.width).toBeLessThanOrEqual(1080);
+        expect(talk.width).toBeGreaterThanOrEqual(440);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      });
+    }
+  });
+
   for (const [width, height, shown] of [[1440, 900, true], [1366, 768, true], [1039, 700, false], [1200, 619, false]] as const) {
     test(`login at ${width}×${height}: the verse lines are ${shown ? 'shown' : 'hidden'}`, async ({ page, app }) => {
       await page.setViewportSize({ width, height });

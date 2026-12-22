@@ -82,7 +82,10 @@
 .ws2-side-grip:focus-visible::after, .ws2[data-resizing] .ws2-side-grip::after { opacity: .7; transition-delay: 0s; }
 /* Narrow windows keep the reading column: the expanded session list floats over it instead of taking grid width. */
 @media (max-width: 1239px) {
-  .ws2 { --ws-side: 60px; }
+  .ws2 {
+    --ws-side: 60px;
+    --ws-stage: min(calc(min(100vh - var(--ws-head), 930px) * .5605 + 120px), calc(100vw - var(--ws-side) - 440px));
+  }
   .ws2-side-grip { display: none; }
   .ws2-top-right { gap: 12px; }
   /* The drawer stays up while it folds, rolling back into the rail it covers. It unrolls only when opened: a list open

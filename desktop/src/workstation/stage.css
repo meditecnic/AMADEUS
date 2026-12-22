@@ -46,6 +46,11 @@
   transform-origin: 50% 100%;
 }
 .ws2 .avatar-stage .avatar-sprite-layer { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; object-fit: contain; object-position: bottom; transition: none; filter: none; }
+@media (max-width: 1239px) {
+  .ws2 .avatar-stage .avatar-sprite-wrapper {
+    height: min(calc(100% - var(--ws-head)), 930px, calc((var(--ws-stage) - 16px) / .5605));
+  }
+}
 .ws2 .avatar-stage .breath-animation { animation: ws2-breathe 5.5s ease-in-out infinite; }
 .ws2 .avatar-absent { display: grid; place-items: center; }
 @keyframes ws2-breathe { 50% { transform: translateY(-2px) scaleY(1.004); } }
