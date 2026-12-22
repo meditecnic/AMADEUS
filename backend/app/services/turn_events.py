@@ -1,26 +1,10 @@
-"""Normalize provider stream chunks into turn events and lock answer/tool mode."""
+"""Put a streamed reply's tool calls back together."""
 
 from __future__ import annotations
 
-import re
+import json
 from dataclasses import dataclass, field
-from typing import Any, Literal
-
-EMO_COMPLETE = re.compile(r"^\[EMO:[^\]]+\]")
-EMO_PREFIX = re.compile(r"^\[(?:E(?:M(?:O(?::[^\]]{0,24})?)?)?)?$")
-MAX_NEUTRAL_PREFIX = 64
-
-TurnMode = Literal["tool_mode", "answer_mode"]
-
-
-@dataclass(slots=True)
-class ProviderTurnEvent:
-    seq: int
-    content: str
-    tool_calls: list[dict[str, Any]]
-    reasoning: str = ""
-    metadata: bool = False
-    raw_boundary: str = ""
+from typing import Any
 
 
 @dataclass(slots=True)
@@ -46,6 +30,7 @@ class ToolCallAssembler:
                         "name": function.get("name") or "",
                         "arguments": function.get("arguments") or "",
                     },
+                    **({"extra_content": call["extra_content"]} if call.get("extra_content") else {}),
                 }
                 continue
             if function.get("name"):
@@ -86,73 +71,6 @@ class ToolCallAssembler:
         return stable
 
 
-@dataclass(slots=True)
-class TurnModeState:
-    mode: TurnMode | None = None
-    late_tool_calls: list[dict[str, Any]] = field(default_factory=list)
-    prefix_buffer: str = ""
-    events: list[ProviderTurnEvent] = field(default_factory=list)
-    executed: bool = False
-    cancelled: bool = False
-    assembler: ToolCallAssembler = field(default_factory=ToolCallAssembler)
-
-
-def _is_whitespace(text: str) -> bool:
-    return not str(text or "").strip()
-
-
-def _neutral_prefix(text: str) -> bool:
-    raw = str(text or "")
-    stripped = raw.lstrip()
-    if not stripped:
-        return True
-    if len(stripped) > MAX_NEUTRAL_PREFIX:
-        return False
-    if EMO_COMPLETE.match(stripped):
-        remainder = EMO_COMPLETE.sub("", stripped, count=1)
-        return _is_whitespace(remainder)
-    if EMO_PREFIX.match(stripped):
-        return True
-    return False
-
-
-def observe_chunk(state: TurnModeState, chunk: dict[str, Any], seq: int) -> ProviderTurnEvent:
-    content = chunk.get("content") or ""
-    if content is None:
-        content = ""
-    content = str(content)
-    reasoning = str(chunk.get("reasoning") or "")
-    metadata = bool(chunk.get("metadata"))
-    tool_calls = list(chunk.get("tool_calls") or [])
-    event = ProviderTurnEvent(
-        seq=seq,
-        content=content,
-        tool_calls=tool_calls,
-        reasoning=reasoning,
-        metadata=metadata,
-        raw_boundary=str(chunk.get("raw_boundary") or seq),
-    )
-    state.events.append(event)
-
-    has_tools = bool(tool_calls)
-    semantic_text = content
-    if state.mode is None:
-        if has_tools:
-            state.mode = "tool_mode"
-            return event
-        if (metadata or reasoning) and _is_whitespace(content):
-            return event
-        combined = state.prefix_buffer + content
-        if _neutral_prefix(combined):
-            state.prefix_buffer = combined
-            return event
-        state.mode = "answer_mode"
-        return event
-    if state.mode == "answer_mode" and has_tools:
-        state.late_tool_calls.extend(tool_calls)
-    return event
-
-
 def coalesce_gemini_parts(parts: list[dict[str, Any]], *, stream_seq: int) -> dict[str, Any]:
     """One upstream Gemini event becomes one downstream chunk."""
     texts: list[str] = []
@@ -164,12 +82,11 @@ def coalesce_gemini_parts(parts: list[dict[str, Any]], *, stream_seq: int) -> di
             texts.append(str(part["text"]))
         call = part.get("functionCall")
         if isinstance(call, dict):
-            import json
-
             calls.append(
                 {
-                    "index": offset,
-                    "id": f"gemini-{stream_seq}-{offset}-{call.get('name') or 'fn'}",
+                    # Every event starts its parts at 0 again.
+                    "index": stream_seq * 1000 + offset,
+                    "id": call.get("id") or f"gemini-{stream_seq}-{offset}-{call.get('name') or 'fn'}",
                     "type": "function",
                     "function": {
                         "name": call.get("name"),
@@ -180,5 +97,4 @@ def coalesce_gemini_parts(parts: list[dict[str, Any]], *, stream_seq: int) -> di
     return {
         "content": "".join(texts) if texts else None,
         "tool_calls": calls or None,
-        "raw_boundary": f"gemini-event-{stream_seq}",
     }

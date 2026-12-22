@@ -16,7 +16,6 @@ from app.domain.japanese_response_renderer import normalize_rendered_japanese
 from app.routers import chat_ws
 from app.services.conversations import conversation_service
 from app.services.memory_v11 import jobs
-from app.services.turn_events import TurnModeState
 from foreground_gates import create_selected
 from app.services.turn_pipeline.session_state import SessionState
 
@@ -174,7 +173,7 @@ async def test_emo_prefix_variants_and_first_tag_precedence(monkeypatch, convers
         assert {e["emotion"] for e in segments} == {"happy"}
 
 
-async def test_emo_prefix_before_tool_call_is_not_published(monkeypatch):
+async def test_a_tag_before_a_tool_call_is_not_published(monkeypatch):
     call = {
         "id": "emo-prefix-tool", "type": "function",
         "function": {"name": "recall_memory", "arguments": "{}"},
@@ -182,19 +181,17 @@ async def test_emo_prefix_before_tool_call_is_not_published(monkeypatch):
 
     async def stream(*args, **kwargs):
         yield {"content": "[EMO:happy]"}
-        yield {"content": BODY, "tool_calls": [call]}
+        yield {"content": None, "tool_calls": [call]}
 
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", stream)
     publish = AsyncMock()
-    mode = TurnModeState()
-    text, _, calls, found = await get_clean_text_stream(
-        [], "", SessionState("emo-prefix-tool"),
-        on_text_delta=publish, mode_state=mode,
+    message = {}
+    text, _, calls, _ = await get_clean_text_stream(
+        [], "", SessionState("emo-prefix-tool"), tools=[{}], on_text_delta=publish, reply_message=message,
     )
-    assert mode.mode == "tool_mode"
     assert calls == {call["id"]: call}
     assert text == ""
-    assert not found
+    assert message == {"role": "assistant", "content": "[EMO:happy]", "tool_calls": [call]}
     publish.assert_not_awaited()
 
 

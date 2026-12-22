@@ -31,6 +31,7 @@ class AbilityContext:
     model: str
     model_supports: dict[str, Any]
     compatible: bool
+    takes_tools: bool
 
     def gate(self, ability: str) -> str:
         return "verified" if (self.provider_id, self.model, ability) in VERIFIED_GATES else "unverified"
@@ -79,6 +80,8 @@ async def _ocr(context: AbilityContext) -> dict[str, Any]:
 
 
 async def _web_search(context: AbilityContext) -> dict[str, Any]:
+    if not context.takes_tools:
+        return entry("off", "model_no_tools", gate="not_applicable")
     if not search_service.is_enabled():
         return entry("off", "search_disabled", gate="not_applicable")
     candidates = search_service.fallback_candidates()
@@ -88,6 +91,8 @@ async def _web_search(context: AbilityContext) -> dict[str, Any]:
 
 
 async def _web_fetch(context: AbilityContext) -> dict[str, Any]:
+    if not context.takes_tools:
+        return entry("off", "model_no_tools", gate="not_applicable")
     if not search_service.is_enabled():
         return entry("off", "search_disabled", gate="not_applicable")
     candidates = search_service.fetch_candidates()
@@ -164,7 +169,8 @@ async def capability_manifest(provider_id: str, model: str) -> dict[str, Any]:
         "pdf_input": found.pdf_input if found else None,
         "source": "models_dev" if found else "unknown",
     }
-    context = AbilityContext(provider_id, model, supports, is_user_custom_provider(provider_id))
+    context = AbilityContext(provider_id, model, supports, is_user_custom_provider(provider_id),
+                             takes_tools=model_catalog.supports_tools(provider_id, model, endpoint or None))
     chosen = await capability_opt_ins(provider_id, endpoint, model) if context.compatible else {}
     capabilities = {}
     for name in ABILITIES:

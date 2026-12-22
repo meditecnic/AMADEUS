@@ -91,6 +91,20 @@ def shape_chat_tools(tools: list, family: str) -> list:
     return shaped
 
 
+def chat_replay(delta: dict) -> dict:
+    """The reasoning a chat endpoint wants back on the assistant message that called tools."""
+    return {name: delta[name] for name in ("reasoning_content", "reasoning", "reasoning_details") if delta.get(name)}
+
+
+def with_reasoning_content(messages: list[dict]) -> list[dict]:
+    """DeepSeek answers 400 to a thinking request with tools when an assistant message lacks the field."""
+    return [
+        {**message, "reasoning_content": ""}
+        if message.get("role") == "assistant" and "reasoning_content" not in message else message
+        for message in messages
+    ]
+
+
 def chat_text(content) -> str:
     """Decode text parts and leave reasoning parts on the provider side.
 

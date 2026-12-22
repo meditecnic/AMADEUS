@@ -11,6 +11,7 @@ import pytest
 
 from app.services.memory_v11 import jobs
 from app.services.provider_runtime import deepseek_service
+from app.services.search import search_service
 from tests.contract_validator import validate_ws_frame
 
 WORLD = "steins_gate"
@@ -65,8 +66,8 @@ def _reciting_reply(raw_request):
     return "[EMO:neutral] 資料には" + quoted + "と書いてあるわね。" if quoted else "[EMO:neutral] 分かったわ。"
 
 
-def _sse(content):
-    chunk = {"choices": [{"delta": {"content": content}}],
+def _sse(content, tool_calls=None):
+    chunk = {"choices": [{"delta": {"content": content, "tool_calls": tool_calls}}],
              "usage": {"prompt_tokens": 40, "completion_tokens": 20, "total_tokens": 60}}
     return httpx.Response(200, content=f"data: {json.dumps(chunk, ensure_ascii=False)}\n\ndata: [DONE]\n\n".encode(),
                           headers={"content-type": "text/event-stream"})
@@ -75,6 +76,7 @@ def _sse(content):
 @pytest.fixture
 def fake_network(monkeypatch):
     lookups = []
+    monkeypatch.setattr(search_service, "_cache", {})
 
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.host == "api.tavily.com":
@@ -90,6 +92,12 @@ def fake_network(monkeypatch):
             request_json = json.loads(request.content.decode("utf-8"))
             raw = json.dumps(request_json, ensure_ascii=False)
             if request_json.get("stream"):
+                asked = [row for row in request_json["messages"] if row["role"] == "user"][-1]["content"]
+                if request_json["messages"][-2]["role"] != "tool" and (PAGE_URL in asked or "联网搜" in asked):
+                    name, arguments = (("web_fetch", {"url": PAGE_URL}) if PAGE_URL in asked
+                                       else ("web_search", {"query": "会员卡 积分 清零"}))
+                    return _sse(None, [{"index": 0, "id": "call", "type": "function", "function": {
+                        "name": name, "arguments": json.dumps(arguments)}}])
                 return _sse(_reciting_reply(raw))
             if request_json.get("response_format", {}).get("type") == "json_object":
                 content = json.dumps(_careless_json(request_json), ensure_ascii=False)

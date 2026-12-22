@@ -303,7 +303,7 @@ async def test_adapter_filters_deltas_before_yielding(provider, monkeypatch):
     output = [chunk async for chunk in adapter.get_chat_stream([], api_key="offline")]
     expected = [REPLY] if provider == "compatible" else chunks
     assert [chunk["content"] for chunk in output if chunk.get("content")] == expected
-    assert PRIVATE not in json.dumps(output)
+    assert PRIVATE not in json.dumps([chunk.get("content") for chunk in output])
 
 
 @pytest.mark.parametrize(

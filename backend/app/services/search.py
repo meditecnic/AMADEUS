@@ -5,8 +5,6 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from collections.abc import Collection
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -42,20 +40,6 @@ SEARCH_CREDENTIAL_BY_PROVIDER: dict[str, str] = {
 SEARCH_ACTIVE_PROVIDER_ID = "search.active_provider"
 SEARCH_ORDER_ID = "search.order"
 
-_OUTBOUND_SEARCH_BLOCKED: ContextVar[str | None] = ContextVar("amadeus_outbound_search_blocked", default=None)
-
-
-@contextmanager
-def block_outbound_search(reason: str = "attachment_context"):
-    token = _OUTBOUND_SEARCH_BLOCKED.set(reason)
-    try:
-        yield
-    finally:
-        _OUTBOUND_SEARCH_BLOCKED.reset(token)
-
-
-def is_outbound_search_blocked() -> bool:
-    return _OUTBOUND_SEARCH_BLOCKED.get() is not None
 SEARCH_ENABLED_ID = "search.enabled"
 SEARCH_KEYLESS_ID = "search.keyless_fallback"
 SEARCH_DEEPSEEK_ID = "search.deepseek_fallback"
@@ -135,18 +119,9 @@ INJECTION_PATTERNS = re.compile(
 
 _SEARCH_FAILURE_MESSAGES = {
     "empty_query": "Web Search 没有收到有效查询。",
-    "unsafe_query": "Web Search 请求未通过安全校验。",
     "no_results": "Web Search 没有返回可验证的结果，本轮未生成答案。",
     "unavailable": "Web Search 当前不可用，本轮未生成答案。",
 }
-_WORLD_CUP_RESULT = re.compile(
-    r"(?:世界杯|world\s+cup|fifa)"
-    r".*(?:冠军|冠军是|winner|champion|won|夺冠|结果|result)",
-    re.I,
-)
-_YEAR = re.compile(r"(?<!\d)(20\d{2})(?!\d)")
-_RELATIVE_YEAR = re.compile(r"今年|本届|this\s+year|current", re.I)
-
 RESULT_LIMIT = 5
 EXCERPT_CHARS = 280
 SNIPPET_CHARS = 1200
@@ -204,22 +179,6 @@ def normalize_search_provider(value: str | None) -> SearchProviderId:
     return "tavily"
 
 
-def prepare_search_query(query: str, now: datetime | None = None) -> str:
-    """Resolve current World Cup questions to a precise, authoritative query."""
-
-    normalized = " ".join((query or "").split())
-    if not _WORLD_CUP_RESULT.search(normalized):
-        return normalized
-    if re.search(r"历史|历届|all[- ]time|history", normalized, re.I):
-        return normalized
-    year_match = _YEAR.search(normalized)
-    year = year_match.group(1) if year_match else str((now or datetime.now()).year)
-    return (
-        f"{year} FIFA World Cup final winner champion official result "
-        "site:fifa.com"
-    )
-
-
 def _clip(text: Any, limit: int) -> str:
     value = " ".join(str(text or "").split())
     return value if len(value) <= limit else value[:limit].rstrip() + "…"
@@ -264,7 +223,7 @@ class SearchResponse:
     def failure_code(self) -> str | None:
         """Return a stable failure code instead of treating status text as evidence."""
 
-        if self.degraded_reason in {"empty_query", "unsafe_query"}:
+        if self.degraded_reason == "empty_query":
             return self.degraded_reason
         if self.source == "none":
             return "unavailable"
@@ -279,7 +238,7 @@ class SearchResponse:
 
 class SearchService:
     def __init__(self):
-        self.minute_limit = 3
+        self.minute_limit = 20
         self._calls: deque[float] = deque()
         self._cache: dict[str, tuple[float, SearchResponse]] = {}
         self._lock = asyncio.Lock()
@@ -507,27 +466,11 @@ class SearchService:
         return SearchResponse(query, "none", "Web lookup unavailable.", reason, hint=self.lookup_hint(reasons))
 
     async def search(self, query: str) -> SearchResponse:
-        blocked_reason = _OUTBOUND_SEARCH_BLOCKED.get()
-        if blocked_reason is not None:
-            return SearchResponse(
-                query,
-                "none",
-                "Web Search is disabled while external attachment content is in context.",
-                blocked_reason,
-            )
         query = " ".join((query or "").split())
         if not query:
             return SearchResponse(query, "none", "No query provided.", "empty_query")
-        if INJECTION_PATTERNS.search(query):
-            return SearchResponse(
-                query,
-                "none",
-                "Search query rejected by the injection filter.",
-                "unsafe_query",
-            )
         if not self.is_enabled():
             return SearchResponse(query, "none", "Web Search is turned off in settings.", "search_disabled")
-        provider_query = prepare_search_query(query)
         key = f"{','.join(self.fallback_candidates())}::{query.casefold()}"
         cached = self._cache.get(key)
         if cached and cached[0] > time.monotonic():
@@ -545,7 +488,7 @@ class SearchService:
         if self.deepseek_usable():
             attempts.append(("deepseek", self._deepseek_search))
         for provider, run in attempts:
-            response, reason = await run(provider, provider_query)
+            response, reason = await run(provider, query)
             if response is not None and response.failure_code is None:
                 self._cache[key] = (time.monotonic() + 600, response)
                 return SearchResponse(query, response.source, response.evidence, items=response.items)
@@ -557,10 +500,6 @@ class SearchService:
         return response
 
     async def fetch(self, url: str) -> SearchResponse:
-        blocked_reason = _OUTBOUND_SEARCH_BLOCKED.get()
-        if blocked_reason is not None:
-            return SearchResponse(url, "none", "Link reading is disabled while external attachment content is in context.",
-                                  blocked_reason)
         if not self.is_enabled():
             return SearchResponse(url, "none", "Web Search is turned off in settings.", "search_disabled")
         await self.start()

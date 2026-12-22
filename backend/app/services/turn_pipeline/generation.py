@@ -8,10 +8,11 @@ from app.domain.segments import (
     is_ignorable_non_speech_segment,
 )
 from app.security.guard import contains_leak
-from app.services.llm_interface import is_web_evidence
+from app.services.llm_interface import REPLAY_FIELDS, is_web_evidence
 from app.services.prompt_compiler import render_tail_reminder
 from app.services.provider_registry import ProviderSnapshot
 from app.services.provider_runtime import deepseek_service
+from app.services.turn_events import ToolCallAssembler
 from app.services.turn_pipeline.language_gate import (
     _LEAK_FALLBACK,
     _history_has_external_evidence,
@@ -31,6 +32,7 @@ from app.services.turn_tool_orchestrator import (
     effective_request_budget,
     provider_message_builder,
     request_envelope_tokens,
+    shorten_tool_results,
     split_current_turn,
     trim_request_history,
 )
@@ -78,6 +80,12 @@ def turn_tail_message(session, history: list) -> dict[str, str]:
     }
 
 
+def _add_replay(kept: dict, replay: dict | None) -> None:
+    for name, value in (replay or {}).items():
+        if name in REPLAY_FIELDS:
+            kept[name] = kept[name] + value if name in kept else value
+
+
 async def get_clean_text_stream(
     active_history: list,
     memory_summary: str,
@@ -87,12 +95,15 @@ async def get_clean_text_stream(
     default_emotion: str = "neutral",
     on_text_delta=None,
     provider_snapshot: ProviderSnapshot | None = None,
-    mode_state=None,
     before_send=None,
+    reply_message: dict | None = None,
 ):
     """
-    Get text or tool calls stream with leak retries.
+    Get one reply with leak retries, publishing its text as it comes.
     Returns: (final_text, final_emotion, merged_tool_calls, emo_tag_found)
+
+    When the model calls tools, `reply_message` becomes the assistant message
+    to send back in front of their results.
     """
     MAX_ATTEMPTS = 3
     leak_retried = False
@@ -135,12 +146,10 @@ async def get_clean_text_stream(
         publication_rejected = False
         publication_rejection_reason: str | None = None
         merged_tool_calls = {}
+        raw_parts: list[str] = []
+        replay: dict = {}
         event_seq = 0
-        from app.services.turn_events import ToolCallAssembler
-
         assembler = ToolCallAssembler()
-        if mode_state is not None:
-            mode_state.assembler = assembler
 
         async def _accept_publishable_segment(text: str, emotion: str) -> None:
             """Record a validated segment; flush to UI unless buffering this attempt."""
@@ -277,6 +286,7 @@ async def get_clean_text_stream(
         if total > budget:
             logger.warning("[RequestBudget] session=%s tokens=%d budget=%d source=%s current content exceeds budget",
                            session.session_id, total, budget, budget_source)
+            bounded = shorten_tool_results(bounded, total - budget)
 
         import inspect
         base_temperature = (
@@ -314,26 +324,12 @@ async def get_clean_text_stream(
                     content = chunk.get("content")
                     tool_calls = chunk.get("tool_calls")
                     event_seq += 1
-                    suppress_text = False
-                    if mode_state is not None:
-                        from app.services.turn_events import observe_chunk
+                    _add_replay(replay, chunk.get("replay"))
+                    if tool_calls and tools is not None:
+                        merged_tool_calls = assembler.ingest(list(tool_calls), seq=event_seq)
 
-                        observe_chunk(mode_state, chunk, event_seq)
-                        if mode_state.mode == "answer_mode" and mode_state.prefix_buffer:
-                            content = mode_state.prefix_buffer + (content or "")
-                            mode_state.prefix_buffer = ""
-                        if mode_state.mode == "answer_mode" and tool_calls:
-                            tool_calls = None
-                        elif tool_calls:
-                            assembler.ingest(list(tool_calls), seq=event_seq)
-                            merged_tool_calls = assembler.calls
-                        if mode_state.mode != "answer_mode":
-                            suppress_text = True
-                    elif tool_calls:
-                        assembler.ingest(list(tool_calls), seq=event_seq)
-                        merged_tool_calls = assembler.calls
-
-                    if content and not suppress_text:
+                    if content:
+                        raw_parts.append(content)
                         delta_text = ""
                         for char in content:
                             if in_emo_tag:
@@ -367,15 +363,21 @@ async def get_clean_text_stream(
         finally:
             session.active_streams.discard(stream_gen)
 
-        if before_send is not None and record is not None and record.sent_recall_result is not None:
-            sent = record.sent_recall_result
-            record.sent_recall_fact_ids = tuple(dict.fromkeys(record.sent_recall_fact_ids + tuple(
-                str(item["fact_id"]) for item in sent.ranked_items
-                if item.get("fact_id") and item.get("ref") in sent.records
-            )))
         if merged_tool_calls:
-            return "", "neutral", merged_tool_calls, False
-            
+            # Words before a call are part of the reply; whatever failed the gate (often a remark
+            # in another language about looking something up) is dropped, not translated or retried.
+            if buffer_ui_until_attempt_ok and on_text_delta is not None:
+                for text, emotion in zip(published_parts, published_emotions):
+                    callback_result = on_text_delta(text, emotion)
+                    if asyncio.iscoroutine(callback_result):
+                        await callback_result
+            if reply_message is not None:
+                reply_message.update(
+                    replay, role="assistant", content="".join(raw_parts) or None,
+                    tool_calls=list(merged_tool_calls.values()),
+                )
+            return "".join(published_parts), last_emotion, merged_tool_calls, emo_tag_found
+
         replacing = session.turn is not None and session.turn.replacement is not None
         if replacing and not published_parts and is_ignorable_non_speech_segment(text_buffer):
             return "", "neutral", {}, False

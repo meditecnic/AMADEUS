@@ -16,6 +16,7 @@ from uuid import uuid4
 import pytest
 
 from app.db import get_db, init_db, reset_initialization_cache
+from app.services.model_catalog import model_catalog
 from app.services.memory_v11.recall import (
     INJECTED_FACTS_LOOKUP_UNAVAILABLE_NOTICE,
     NO_USABLE_FACTS_NOTICE,
@@ -824,6 +825,7 @@ async def test_forty_facts_profile_and_supplement(isolated_store, monkeypatch):
     assert len(session.turn_injected_fact_ids) == 34
 
     # Non-tool provider: same profile, non-tool partial wording.
+    monkeypatch.setattr(type(model_catalog), "supports_tools", lambda _self, provider_id, *_args: provider_id != "glm")
     glm_prompt = await compile_for_session(session, SUPPLEMENT_QUERY, provider=_glm_provider())
     assert _core_section(glm_prompt).splitlines()[1:3] == PARTIAL_NO_TOOL_RULE.splitlines()
     assert _fact_lines(glm_prompt) == lines

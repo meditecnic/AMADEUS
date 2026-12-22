@@ -14,8 +14,8 @@ import './actGlyph.css';
  *   makes the matrix finer.
  *
  * Every act stands for something she is really doing (U 12-09: no state without a signal behind it). Tool names from
- * the backend are free strings (contract: ws_status_frame.tool); today it sends web_search and recall_memory, and Stage
- * 2 adds web_fetch and draft_sheet. Only the known ones are mapped; an unknown tool reads as thinking, and a raw tool
+ * the backend are free strings (contract: ws_status_frame.tool); today it sends web_search, web_fetch and
+ * recall_memory; draft_sheet comes later. Only the known ones are mapped; an unknown tool reads as thinking, and a raw tool
  * name is never shown (Q14).
  */
 
@@ -283,8 +283,10 @@ export function ActGlyph({ act, worldline, since }: { act: Act; worldline: 'stei
   return <canvas ref={ref} key={act} className="ws2-act-glyph" width={SIZE} height={SIZE} aria-hidden="true" />;
 }
 
-/** The act under way: the globe and its word in English, read out in Chinese. */
-export function ActStatus({ act, worldline, testId }: { act: Act; worldline: 'steins_gate' | 'beta'; testId?: string }) {
+/** The act under way: the globe and its word in English, read out in Chinese, and what a lookup sends out. */
+export function ActStatus({ act, detail, worldline, testId }: {
+  act: Act; detail?: string | null; worldline: 'steins_gate' | 'beta'; testId?: string;
+}) {
   const words = ACT_WORDS[act];
   // From the moment she set to work on this reply: what the thinking deepens with, across her other acts.
   const [since] = useState(() => performance.now());
@@ -295,6 +297,7 @@ export function ActStatus({ act, worldline, testId }: { act: Act; worldline: 'st
         <span className="en" key={act} aria-hidden="true">{words.en}</span>
         <span className="ws2-vh">{words.zh}</span>
       </span>
+      {detail && <span className="ws2-act-detail" title={detail}>{detail}</span>}
     </>
   );
 }

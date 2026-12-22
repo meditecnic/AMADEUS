@@ -755,7 +755,7 @@ class ModelCatalog:
             native=True, default=default, request_mode=mode,
             options=tuple((level, _OFF_LABELS.get(level, level.upper())) for level in levels),
             aliases=tuple((alias, value) for alias, value in aliases.items() if value in levels and alias not in levels),
-            disable_with_tools=meta.provider == "deepseek" or (
+            disable_with_tools=(
                 meta.provider == "openai" and is_user_custom_provider(provider_id)
                 and request_id in _CHAT_TOOLS_WITHOUT_REASONING and "none" in levels
             ),

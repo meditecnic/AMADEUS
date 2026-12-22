@@ -26,13 +26,10 @@ from app.services.memory_v11.recall import (
 )
 from app.services.turn_tool_orchestrator import (
     TurnExecutionRecord,
-    apply_unsupported_combo,
-    apply_v11_tool_batch,
+    call_arguments,
     execute_recall,
-    prepare_second_round_payload,
-    refresh_candidates_for_send,
+    recheck_recall,
     snapshot_from_session,
-    unsupported_failsoft_history,
 )
 from tests.test_memory_recall_b5a import _StubEmbedder
 from tests.test_memory_v11_resident_profile import (
@@ -76,11 +73,8 @@ def _record(session, injected: bool) -> TurnExecutionRecord:
     return TurnExecutionRecord(snapshot=snapshot_from_session(session, PROVIDER), injected_fact_ids=ids)
 
 
-def _recall_call(needs) -> dict:
-    return {
-        "id": f"c-{uuid4().hex[:8]}",
-        "function": {"name": "recall_memory", "arguments": json.dumps({"needs": needs}, ensure_ascii=False)},
-    }
+def _needs(*needs) -> dict:
+    return {"needs": list(needs)}
 
 
 def _assert_notice(text: str, injected: bool) -> None:
@@ -103,45 +97,24 @@ def _stub_embedder_not_loaded():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("injected", [True, False])
-def test_unsupported_combo_notice_follows_injected_ids(injected):
-    """[A8] chat_ws ~1804 path: apply_unsupported_combo + fail-soft history."""
-    record = _record(_session(), injected)
-    assert record.facts_injected is injected
-    notice = apply_unsupported_combo(record, reason="undeclared_combo")
-    assert notice.status == "unsupported"
-    assert notice.facts_injected is injected
-    assert record.recall_result is notice
-    _assert_notice(notice.block, injected)
-    history = unsupported_failsoft_history([{"role": "user", "content": "x"}], notice)
-    _assert_notice(json.dumps(history, ensure_ascii=False), injected)
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("injected", [True, False])
-@pytest.mark.parametrize("case", ["cancelled", "erasure", "snapshot_changed", "invalid_json", "too_many", "no_needs"])
+@pytest.mark.parametrize("case", ["erasure", "snapshot_changed", "invalid_json", "too_many", "too_large", "no_needs"])
 async def test_execute_recall_notices_follow_injected_ids(injected, case):
     """[A8] unavailable / invalid notices from execute_recall."""
     session = _session()
     record = _record(session, injected)
-    calls = [_recall_call(["pet"])]
-    cancelled = False
-    if case == "cancelled":
-        cancelled = True
-    elif case == "erasure":
-        session.erasure_pending = True
-    elif case == "snapshot_changed":
+    raw = {
+        "invalid_json": "{", "too_many": json.dumps(_needs(*"abcd")), "no_needs": "{}",
+        "too_large": json.dumps(_needs("x" * 5000)),
+    }.get(case, json.dumps(_needs("pet")))
+    session.erasure_pending = case == "erasure"
+    if case == "snapshot_changed":
         session.revision = 2
-    elif case == "invalid_json":
-        calls = [{"id": "bad", "function": {"name": "recall_memory", "arguments": "{"}}]
-    elif case == "too_many":
-        calls = [_recall_call([f"n{i}"]) for i in range(20)]
-    elif case == "no_needs":
-        calls = [{"id": "w", "function": {"name": "web_search", "arguments": "{}"}}]
-    result = await execute_recall(record=record, session=session, provider=PROVIDER, calls=calls, cancelled=cancelled)
-    assert result.status in {"unavailable", "invalid"}
+    arguments = call_arguments({"function": {"name": "recall_memory", "arguments": raw}})
+    result = await execute_recall(record, session, PROVIDER, arguments)
+    assert result.status == ("unavailable" if case in {"erasure", "snapshot_changed"} else "invalid")
     assert result.facts_injected is injected
-    assert record.recall_result is result
     _assert_notice(result.block, injected)
 
 
@@ -160,56 +133,12 @@ async def test_recall_failure_result_is_rebound_to_injected_notice(injected, mon
     monkeypatch.setattr("app.services.turn_tool_orchestrator.recall_stable_facts", timing_out)
     session = _session()
     record = _record(session, injected)
-    result = await execute_recall(record=record, session=session, provider=PROVIDER, calls=[_recall_call(["pet"])])
+    result = await execute_recall(record, session, PROVIDER, _needs("pet"))
     assert result.status == "unavailable"
     _assert_notice(result.block, injected)
-    # The retry refresh path keeps the same wording.
+    # Checking it again before it is sent keeps the same wording.
     session.erasure_pending = True
-    refreshed = await refresh_candidates_for_send(record, session, PROVIDER)
-    _assert_notice(refreshed.block, injected)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("injected", [True, False])
-async def test_apply_v11_tool_batch_invalid_notice(injected):
-    """[A8] over-limit tool batch -> invalid notice, no web/db side effects."""
-    session = _session()
-    record = _record(session, injected)
-    web_hits = {"n": 0}
-
-    async def web(_name, _args):
-        web_hits["n"] += 1
-        return "web"
-
-    outcome = await apply_v11_tool_batch(
-        record=record,
-        session=session,
-        provider=PROVIDER,
-        calls=[_recall_call([f"n{i}"]) for i in range(20)],
-        web_executor=web,
-    )
-    assert outcome.status == "invalid"
-    assert web_hits["n"] == 0
-    _assert_notice(outcome.recall_result.block, injected)
-
-
-@pytest.mark.parametrize("injected", [True, False])
-def test_second_round_unsupported_and_input_budget_notices(injected):
-    """[A8] prepare_second_round_payload: compatible=False and input_budget."""
-    ok = RecallResult(
-        status="ok",
-        records={"m1": "猫を飼っている"},
-        block='MEMORY CANDIDATES\nMEMORY_CANDIDATE_DATA\n{"records":{"m1":"猫を飼っている"}}',
-        facts_injected=injected,
-    )
-    history = [{"role": "user", "content": "ペットは？"}]
-    unsupported = prepare_second_round_payload(history, ok, compatible=False)
-    assert unsupported.status == "unsupported"
-    _assert_notice(json.dumps(unsupported.history, ensure_ascii=False), injected)
-    over = prepare_second_round_payload(history, ok, input_budget=1, system_prompt="PERSONA")
-    assert over.status == "unavailable" and over.reason == "input_budget"
-    _assert_notice(json.dumps(over.history, ensure_ascii=False), injected)
-    assert over.result.facts_injected is injected
+    _assert_notice((await recheck_recall(record, session, PROVIDER, result)).block, injected)
 
 
 def test_ok_results_never_carry_a_notice():
@@ -250,13 +179,13 @@ async def test_execute_recall_excludes_injected_fact_ids(isolated_store, monkeyp
     monkeypatch.setattr(orchestrator, "recall_stable_facts", spying)
 
     plain = TurnExecutionRecord(snapshot=snapshot_from_session(session, PROVIDER))
-    base = await execute_recall(record=plain, session=session, provider=PROVIDER, calls=[_recall_call(["紅茶"])])
+    base = await execute_recall(plain, session, PROVIDER, _needs("紅茶"))
     assert {item["fact_id"] for item in base.ranked_items} == {injected, other}
 
     record = TurnExecutionRecord(
         snapshot=snapshot_from_session(session, PROVIDER), injected_fact_ids=(injected,)
     )
-    result = await execute_recall(record=record, session=session, provider=PROVIDER, calls=[_recall_call(["紅茶"])])
+    result = await execute_recall(record, session, PROVIDER, _needs("紅茶"))
     assert seen == [(), (injected,)]
     assert {item["fact_id"] for item in result.ranked_items} == {other}
     assert list(result.records.values()) == ["紅茶よりコーヒー"]
@@ -329,14 +258,8 @@ def _candidate_records(text: str) -> list[str]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("forced", "search_configured"), [(False, False), (True, False), (True, True)])
-async def test_processor_deepseek_first_round_profile_and_recall_exclusion(
-    isolated_store, monkeypatch, forced, search_configured,
-):  # noqa: F811
+async def test_processor_deepseek_first_round_profile_and_recall_exclusion(isolated_store, monkeypatch):  # noqa: F811
     """[A1][A6] DeepSeek: CORE FACTS + supplement in round 1; recall excludes them."""
-    from unittest.mock import AsyncMock
-
-    from app.routers import chat_ws
     from app.services.memory import memory_service
     from app.services.provider_runtime import deepseek_service
 
@@ -344,39 +267,16 @@ async def test_processor_deepseek_first_round_profile_and_recall_exclusion(
     owner = f"turn-ds-{uuid4()}"
     ids = await seed_forty(owner)
     calls: list[dict] = []
-    speculative_started = asyncio.Event()
-    speculative_closed = asyncio.Event()
 
-    async def fake_stream(active_history=None, memory_summary=None, api_key=None, system_prompt=None,
-                          temperature=0.7, tools=None, tool_choice=None, model=None,
-                          reasoning_effort=None, isolated=False):
-        calls.append({
-            "tools": tools, "system_prompt": system_prompt, "history": active_history,
-            "reasoning_effort": reasoning_effort,
-        })
+    async def fake_stream(**kwargs):
+        calls.append(kwargs)
         if len(calls) == 1:
-            try:
-                if tools is None:
-                    yield {"content": "[EMO:neutral] これは公開しない返事よ。次の文よ。"}
-                    speculative_started.set()
-                    await asyncio.Future()
-            finally:
-                speculative_closed.set()
+            yield {"content": None, "tool_calls": [{"index": 0, "id": "recall", "type": "function", "function": {
+                "name": "recall_memory", "arguments": json.dumps(_needs("紅茶"))}}]}
             return
-        assert speculative_closed.is_set()
         yield {"content": "[EMO:neutral] ミルクは入れないのよ。", "tool_calls": None}
 
-    async def route(*args, reasoning_effort, **kwargs):
-        assert reasoning_effort is None
-        await speculative_started.wait()
-        return {"recall_needs": ["紅茶"], "search_query": "unused"}
-
-    web = AsyncMock(return_value="Public evidence")
-    patch_pipeline(monkeypatch, "execute_tool_call", web)
-    patch_pipeline(monkeypatch, "should_force_search", lambda _: forced)
-    monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: search_configured)
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", staticmethod(fake_stream))
-    monkeypatch.setattr(type(deepseek_service), "complete_json", staticmethod(route))
     _patch_turn_side_effects(monkeypatch, [deepseek_service])
     session = await _processor_session(owner, provider_id="deepseek", model="deepseek-v4-flash")
     session.protocol_version = 2
@@ -384,34 +284,30 @@ async def test_processor_deepseek_first_round_profile_and_recall_exclusion(
     queue: asyncio.Queue = asyncio.Queue()
     await processor_loop(session, SUPPLEMENT_QUERY, queue, session.current_epoch)
 
-    assert len(calls) == 2 and all(call["tools"] is None for call in calls)
-    assert web.await_count == int(forced and search_configured)
-    assert all(call["reasoning_effort"] in {"low", "high", "max"} for call in calls)
+    assert len(calls) == 2
+    for call in calls:
+        assert "recall_memory" in [tool["function"]["name"] for tool in call["tools"]]
+        assert call["reasoning_effort"] in {"low", "high", "max"}
     events = []
     while not queue.empty():
         events.append(queue.get_nowait()[1])
-    rendered = json.dumps(events, ensure_ascii=False)
-    assert "ミルクは入れないのよ" in rendered
-    assert "これは公開しない返事よ" not in rendered
+    assert "ミルクは入れないのよ" in json.dumps(events, ensure_ascii=False)
     first = calls[0]["system_prompt"] or ""
     lines = _fact_lines(first)
     assert len(lines) == 32 and lines[:2] == list(PINNED_TEXTS) and RESIDENT_TEA_TEXT in lines
     assert _core_section(first).splitlines()[1:3] == PARTIAL_TOOL_RULE.splitlines()
-    assert sorted(_supplement_records(calls[0]["history"][-1]["content"])) == sorted(LOW_TEXTS[:2])
+    assert sorted(_supplement_records(calls[0]["active_history"][-1]["content"])) == sorted(LOW_TEXTS[:2])
     assert "(none)" not in first
     record = session.turn_execution
     injected_texts = set(lines) | set(LOW_TEXTS[:2])
     assert set(record.injected_fact_ids) == {ids[text] for text in injected_texts}
     assert len(record.injected_fact_ids) == 34
-    second_blob = "\n".join(str(row.get("content") or "") for row in calls[1]["history"])
-    assert second_blob.count("WEB_EVIDENCE_DATA") == int(forced and search_configured)
-    second_records = _candidate_records("\n".join(
-        row["content"] for row in calls[1]["history"] if row["content"].startswith("MEMORY CANDIDATES")
-    ))
-    assert second_records, second_blob[-800:]
+    [recalled] = [row["content"] for row in calls[1]["active_history"] if row["role"] == "tool"]
+    second_records = _candidate_records(recalled)
+    assert second_records, recalled
     assert not (set(second_records) & injected_texts)
     assert LOW_TEXTS[2] in second_records  # the one non-injected tea fact
-    assert "No usable stable facts" not in second_blob
+    assert "No usable stable facts" not in recalled
 
 
 class _CaptureTransport:
@@ -433,11 +329,12 @@ class _CaptureTransport:
 @pytest.mark.parametrize(("model", "with_facts"), [
     ("glm-probe", True), ("glm-probe", False), ("glm-5.2", True),
 ])
-async def test_processor_glm_non_tool_profile_and_notice(isolated_store, monkeypatch, model, with_facts):  # noqa: F811
-    """[A1][A2][A8] GLM (no tools): CORE FACTS in round 1; injected notice only with facts."""
+async def test_processor_profile_for_a_model_without_tools(isolated_store, monkeypatch, model, with_facts):  # noqa: F811
+    """[A1][A2] A model without tools: CORE FACTS in round 1 and the wording for one that cannot look further."""
     from app.services.turn_pipeline.processor import processor_loop
-    from app.services.search import search_service
     from app.services.memory import memory_service
+    from app.services.model_catalog import model_catalog
+    from app.services.search import search_service
     from app.services.provider_adapters import OpenAICompatibleAdapter
     from app.services.provider_registry import ProviderCapabilities, ProviderSnapshot, ProviderTask
     from app.services.provider_runtime import deepseek_service
@@ -463,6 +360,7 @@ async def test_processor_glm_non_tool_profile_and_notice(isolated_store, monkeyp
         credential_required=False,
     )
     monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: True)
+    monkeypatch.setattr(type(model_catalog), "supports_tools", lambda *_args: False)
     monkeypatch.setattr('app.services.provider_registry.ProviderRegistry.snapshot', staticmethod(lambda *_a, **_k: snapshot))
     _patch_turn_side_effects(monkeypatch, [adapter, deepseek_service])
     session = await _processor_session(owner, provider_id="glm", model=model)
@@ -471,25 +369,17 @@ async def test_processor_glm_non_tool_profile_and_notice(isolated_store, monkeyp
     await processor_loop(session, SUPPLEMENT_QUERY, queue, session.current_epoch)
 
     record = session.turn_execution
-    assert record.tool_plan_status == "unsupported"
     assert len(capture.requests) == 1
     payloads = [queue.get_nowait()[1] for _ in range(queue.qsize())]
-    assert any(payload.get("reason") == "undeclared_combo" for payload in payloads)
     assert not any(payload.get("tool") for payload in payloads)
     request = capture.requests[0]
     assert not request.get("tools")
     system = request["messages"][0]["content"]
-    blob = json.dumps(request, ensure_ascii=False)
     if with_facts:
         assert len(_fact_lines(system)) == 32
         assert _core_section(system).splitlines()[1:3] == PARTIAL_NO_TOOL_RULE.splitlines()
         assert sorted(_candidate_records("\n".join(message["content"] for message in request["messages"]))) == sorted(LOW_TEXTS[:2])
         assert len(record.injected_fact_ids) == 34
-        assert record.recall_result.facts_injected is True
-        assert INJECTED_FACTS_LOOKUP_UNAVAILABLE_NOTICE in blob
-        assert "No usable stable facts" not in blob
     else:
         assert "について覚えていること】" not in system and "(none)" not in system
         assert record.injected_fact_ids == ()
-        assert NO_USABLE_FACTS_NOTICE in blob
-        assert INJECTED_FACTS_LOOKUP_UNAVAILABLE_NOTICE not in blob

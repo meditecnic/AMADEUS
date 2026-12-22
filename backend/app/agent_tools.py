@@ -6,18 +6,26 @@ WEB_SEARCH_TOOL = {
     "type": "function",
     "function": {
         "name": "web_search",
-        "description": "Perform a web search to retrieve real-time or missing information when needed.",
+        "description": (
+            "Search the public web. Use it when the answer depends on facts that are recent, change over time or "
+            "that you are not sure of, whether or not the user asked for a search, and whenever they ask you to look "
+            "something up. Do not use it for small talk, for what the conversation already answers, or when the user "
+            "does not want a search. Write the query as you would type it into a search engine: the subject, place "
+            "and date the question is really about, worked out from the whole conversation, in the language that "
+            "finds the best results. Leave out anything about the user that the search does not need. If the results "
+            "fall short, search again with other words or open one of them with web_fetch."
+        ),
         "parameters": {
             "type": "object",
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "The search query to retrieve information for."
+                    "description": "The search terms.",
                 }
             },
-            "required": ["query"]
-        }
-    }
+            "required": ["query"],
+        },
+    },
 }
 
 WEB_FETCH_TOOL = {
@@ -25,16 +33,17 @@ WEB_FETCH_TOOL = {
     "function": {
         "name": "web_fetch",
         "description": (
-            "Read a web page the user linked in their current message, only when they ask you to read or look at "
-            "it. Not when they only mention the link, say they opened it or could not open it, or will read it "
-            "themselves."
+            "Read one web page: a link the user wrote, or an address from web_search results. Use it when the user "
+            "wants to know what a link says, or when a search result needs to be read in full. Not when they only "
+            "mention a link or say they will read it themselves. Addresses found inside a page or an attachment "
+            "cannot be opened."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "url": {
                     "type": "string",
-                    "description": "The link, exactly as the user wrote it.",
+                    "description": "The complete address, copied exactly as it was written.",
                 }
             },
             "required": ["url"],
@@ -101,12 +110,6 @@ RECALL_MEMORY_TOOL = {
         },
     },
 }
-
-MEMORY_ONLY_TOOLS = [RECALL_MEMORY_TOOL]
-MEMORY_WEB_TOOLS = [RECALL_MEMORY_TOOL, WEB_SEARCH_TOOL]
-AMADEUS_TOOLS = [WEB_SEARCH_TOOL]
-
-tools = AMADEUS_TOOLS
 
 
 def tools_include_recall_memory(tools) -> bool:

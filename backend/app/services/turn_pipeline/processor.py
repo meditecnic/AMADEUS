@@ -37,7 +37,7 @@ from app.services.turn_pipeline.language_gate import (
 from app.services.turn_pipeline.lifecycle import TurnLifecycle
 from app.services.turn_pipeline.log import logger
 from app.services.turn_pipeline.requests import TurnRequests
-from app.services.turn_pipeline.routing import execute_tool_call, should_force_search
+from app.services.turn_pipeline.routing import execute_tool_call
 from app.services.turn_pipeline.session_state import (
     SessionState,
     get_session_allowed_emotions,
@@ -51,7 +51,6 @@ from app.services.turn_pipeline.tts_delivery import (
     _dispatch_streaming_voice_tts,
     _dispatch_tts_sentences,
 )
-from app.services.turn_tool_orchestrator import effective_request_budget
 
 # Normal turns finish far sooner; one provider read already allows 120 seconds.
 TURN_TIMEOUT_SECONDS = 300.0
@@ -527,9 +526,8 @@ class TurnState:
 
     def requests(self) -> TurnRequests:
         return TurnRequests(
-            self, execute_tool_call=execute_tool_call, should_force_search=should_force_search,
-            get_clean_text_stream=get_clean_text_stream, effective_request_budget=effective_request_budget,
-            search_service=search_service, model_catalog=model_catalog,
+            self, execute_tool_call=execute_tool_call, get_clean_text_stream=get_clean_text_stream,
+            search_service=search_service,
         )
 
     async def enqueue_memory(self, turn_record):

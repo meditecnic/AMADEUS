@@ -57,6 +57,7 @@ const OFF_REASON: Record<string, string> = {
   no_search_key: '还没填搜索服务的密钥',
   no_deepseek_key: '还没填 DeepSeek 的密钥',
   model_text_only: '这个模型只读文字',
+  model_no_tools: '这个模型不会用工具，没法自己去查',
   model_capability_unknown: '目录里没有这个模型的看图信息',
   model_reads_images: '模型自己能看图，不用另外识别',
   model_absent: '本机语音模型还没下载',
