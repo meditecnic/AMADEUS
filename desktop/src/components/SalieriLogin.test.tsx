@@ -5,7 +5,8 @@ vi.mock('../services/AudioService', () => ({
   audioService: { playBGM: vi.fn(), stopBGM: vi.fn(), playSFX: vi.fn() },
 }));
 vi.mock('../hooks/useAudioPlayer', () => ({ audioPlayer: { init: vi.fn() } }));
-vi.mock('../assetPack', () => ({ packAsset: () => '' }));
+const pack = vi.hoisted(() => ({ files: [] as string[] }));
+vi.mock('../assetPack', () => ({ packAsset: () => '', packLists: (path: string) => pack.files.includes(path) }));
 
 afterEach(() => {
   cleanup();
@@ -53,6 +54,26 @@ async function renderLogin(props: Record<string, unknown> = {}) {
   await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
   return { ...view, onLoginSuccess, onEntranceCue };
 }
+
+it('plays each worldline its own login track, and the shared one where the pack has no other', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) }));
+  const heard = async (worldline: string, files: string[]) => {
+    pack.files = files;
+    const { audioService } = await import('../services/AudioService');
+    vi.mocked(audioService.playBGM).mockClear();
+    const { unmount } = await renderLogin({ worldline });
+    const tracks = vi.mocked(audioService.playBGM).mock.calls.map(([path]) => path);
+    unmount();
+    return tracks;
+  };
+  const own = '/audio/bgm/GATE OF PHENOGRAM.ogg';
+  const shared = '/audio/bgm/Messenger main theme.ogg';
+  expect(await heard('steins_gate', [own])).toEqual([own]);
+  expect(await heard('beta', [own])).toEqual([shared]);
+  expect(await heard('steins_gate', [])).toEqual([shared]);
+  pack.files = [];
+});
 
 it('sends a Unicode password unchanged and hands over to the entrance on success', async () => {
   vi.useFakeTimers();
