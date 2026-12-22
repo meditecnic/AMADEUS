@@ -53,6 +53,9 @@ export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' 
    * stays on screen long enough to read it and stop it. */
   pauseAfterFirstTrigger?: string;
   pauseAfterFirstMs?: number;
+  /** A line containing this delays `turn.started` by `startDelayMs` so pre-start `turn.cancel` can be exercised. */
+  startDelayTrigger?: string;
+  startDelayMs?: number;
   replayDurationSec?: number;
   authError: string | null;
   /** The data routes' state: backups, a corrupt store, a failed restore. */
