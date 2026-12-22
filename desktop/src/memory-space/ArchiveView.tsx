@@ -307,6 +307,11 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                 placeholder="搜索记忆内容"
                 aria-label="搜索档案"
                 onChange={(event) => module.dispatch({ type: 'set-query', query: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                    if (event.key === 'Enter' || event.key === 'Escape') event.stopPropagation();
+                  }
+                }}
               />
             </label>
             <div className="archive-topic-filter" data-testid="archive-topic-select">
@@ -334,11 +339,16 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                     module.dispatch({ type: 'create-topic-input', text: event.target.value })
                   }
                   onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                      if (event.key === 'Enter' || event.key === 'Escape') event.stopPropagation();
+                      return;
+                    }
                     if (event.key === 'Enter') {
                       event.preventDefault();
                       module.dispatch({ type: 'create-topic-save' });
                     } else if (event.key === 'Escape') {
                       event.preventDefault();
+                      event.stopPropagation();
                       module.dispatch({ type: 'create-topic-cancel' });
                     }
                   }}
@@ -368,6 +378,20 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                   onChange={(event) =>
                     module.dispatch({ type: 'rename-topic-input', text: event.target.value })
                   }
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                      if (event.key === 'Enter' || event.key === 'Escape') event.stopPropagation();
+                      return;
+                    }
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      module.dispatch({ type: 'rename-topic-save' });
+                    } else if (event.key === 'Escape') {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      module.dispatch({ type: 'rename-topic-cancel' });
+                    }
+                  }}
                 />
                 <button
                   type="button"
@@ -866,6 +890,11 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                   onChange={(event) =>
                     module.dispatch({ type: 'edit-input', text: event.target.value })
                   }
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                      if (event.key === 'Enter' || event.key === 'Escape') event.stopPropagation();
+                    }
+                  }}
                 />
                 {editor.shown.status === 'conflict' && editor.shown.conflict ? (
                   <div className="archive-conflict" role="alert" data-testid="archive-conflict">
