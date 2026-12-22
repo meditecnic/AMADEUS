@@ -310,6 +310,8 @@ test.describe('drafting', () => {
   test('voice: the mic sets recognition up once, then a spoken line lands in the field, is changed by one character and sent', async ({ page, app }) => {
     await app.enter('drafting');
     await app.session('图纸样张').click();
+    // Changing conversation lets the mic go, so speak only once this one is open.
+    await expect(app.line('整理成对比表了。只说结论的话，B 就够了。')).toBeVisible();
     const mic = page.getByRole('button', { name: '语音输入' });
 
     await mic.click();
@@ -336,7 +338,8 @@ test.describe('drafting', () => {
     await field.pressSequentially('导');
     await expect(field).toHaveValue('帮我查一下最近关于时间晶体的报导');
     await field.press('Enter');
-    await expect(app.line('帮我查一下最近关于时间晶体的报导')).toBeVisible();
+    // Her reply shows the same words as the search she is running, so look for the line that was sent.
+    await expect(app.line(/^OKABE帮我查一下最近关于时间晶体的报导/)).toBeVisible();
     await expect(field).toHaveValue('');
   });
 
