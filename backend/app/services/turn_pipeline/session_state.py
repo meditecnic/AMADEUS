@@ -2,12 +2,17 @@ import asyncio
 import copy
 import re
 from collections.abc import Mapping, Sequence
-from typing import Any
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
 
 from app import config
 from app import models
 from app.domain.segments import SegmentPipeline
 from app.services.chat_turn_queue import ChatTurn, ChatTurnQueue
+
+if TYPE_CHECKING:
+    from app.services.prompt_compiler import CompiledPrompt
+    from app.services.turn_tool_orchestrator import TurnExecutionRecord
 
 
 _DELIVERY_TYPES = frozenset(
@@ -28,14 +33,14 @@ _TERMINAL_TYPES = frozenset({"turn.completed", "turn.cancelled"})
 
 
 class SessionState:
+    """What one turn works with; the queue makes a new one for every turn."""
+
     def __init__(self, session_id: str):
         self.session_id = session_id
         self.conversation_id = None
         self._history = []
         self.memory_summary = ""
-        self.lock = asyncio.Lock()
-        self.runtime_lock = asyncio.Lock()
-        
+
         self.temperature = 0.75
         self.provider_id = "deepseek"
         self.model = config.DEEPSEEK_MODEL
@@ -66,16 +71,18 @@ class SessionState:
         self.active_streams = set()
         self.active_segment_pipeline: SegmentPipeline | None = None
         self.background_tasks = set()
-        self.turn_queue = ChatTurnQueue(self)
         self.turn: ChatTurn | None = None
         self.slot_entry = None
         self.turn_provider = None
+        self.turn_now_local: datetime | None = None
+        self.turn_previous_user_at: datetime | None = None
+        self.turn_compiled_prompt: CompiledPrompt | None = None
+        self.turn_execution: TurnExecutionRecord | None = None
+        self.turn_injected_fact_ids: tuple[str, ...] = ()
         self.content_epoch = 0
         self.erasure_pending = False
         self.last_assistant_emotion = "neutral"
         self.consecutive_no_emo_tags = 0
-        # M2: core extraction rhythm counter
-        self.turns_since_last_core = 0
 
     def _sync_emotion_from_history(self) -> None:
         self.last_assistant_emotion = _extract_last_assistant_emotion(
