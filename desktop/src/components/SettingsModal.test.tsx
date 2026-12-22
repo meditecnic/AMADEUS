@@ -1071,7 +1071,7 @@ describe('SettingsModal modal keyboard accessibility and embedded isolation', ()
     expect(dialog).toHaveAttribute('aria-modal', 'true');
     expect(dialog.contains(document.activeElement)).toBe(true);
 
-    const closeBtn = within(dialog).getByRole('button', { name: '×' });
+    const closeBtn = within(dialog).getByRole('button', { name: '关闭' });
     const saveBtn = within(dialog).getByRole('button', { name: '保存基本设置' });
 
     closeBtn.focus();
@@ -1117,5 +1117,42 @@ describe('SettingsModal modal keyboard accessibility and embedded isolation', ()
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(outside);
+  });
+
+  it('exposes accessible names for the close button and all connection form inputs', () => {
+    render(
+      <SettingsModal
+        {...baseProps}
+        isOpen={true}
+        onClose={vi.fn()}
+        onSaveSettings={vi.fn()}
+        onCreateCustomProfile={vi.fn()}
+        baseUrlConfigurable={true}
+        webSearchConfigured={false}
+      />,
+    );
+
+    const dialog = screen.getByRole('dialog', { name: 'SYSTEM CONFIG' });
+    expect(within(dialog).getByRole('button', { name: '关闭' })).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'CONNECTIONS' }));
+
+    const providerCard = screen.getByTestId('connections-provider-credentials');
+    expect(within(providerCard).getByLabelText('DEEPSEEK API 密钥')).toBe(
+      screen.getByTestId('credential-input'),
+    );
+    expect(within(providerCard).getByLabelText('Base URL')).toHaveAttribute('type', 'url');
+    expect(within(providerCard).getByLabelText('默认模型')).toHaveAttribute('type', 'text');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '新建连接' }));
+    const createWrap = dialog.querySelector<HTMLElement>('.custom-profile-create')!;
+    expect(within(createWrap).getByLabelText('显示名称')).toHaveAttribute('type', 'text');
+    expect(within(createWrap).getByLabelText('Base URL')).toHaveAttribute('type', 'url');
+    expect(within(createWrap).getByLabelText('默认模型')).toHaveAttribute('type', 'text');
+
+    const webSearch = screen.getByTestId('connections-web-search');
+    expect(within(webSearch).getByLabelText(/API 密钥/)).toBe(
+      screen.getByTestId('web-search-credential-input'),
+    );
   });
 });

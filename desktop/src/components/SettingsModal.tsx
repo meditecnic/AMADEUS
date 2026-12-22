@@ -409,6 +409,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [embedded, activeTab, active, isOpen]);
 
   const titleId = useId();
+  const fieldId = useId();
   const modalRef = useRef<HTMLDivElement>(null);
   const latestOnCloseRef = useRef(onClose);
   latestOnCloseRef.current = onClose;
@@ -538,7 +539,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="modal-inner-content" data-testid="settings-modal-inner">
           <div className="modal-header">
             <h2 id={titleId}>SYSTEM CONFIG</h2>
-            <button className="close-btn" onClick={onClose}>×</button>
+            <button type="button" className="close-btn" aria-label="关闭" onClick={onClose}>×</button>
           </div>
           <nav className="tab-pills-row">
             <button aria-label="BASIC" className={`tab-pill ${activeTab === 'basic' ? 'active' : ''}`} onClick={() => setActiveTab('basic')}>
@@ -660,7 +661,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="connections-section credential-card" data-testid="connections-provider-credentials">
                 <div className="connections-section-title">模型供应商凭据</div>
                 <div className="credential-card-header">
-                  <label>{providerDisplayName.toUpperCase()} API 密钥</label>
+                  <label htmlFor={`${fieldId}-api-key`}>{providerDisplayName.toUpperCase()} API 密钥</label>
                   <span
                     className={`credential-badge ${credentialRequired ? displayCredentialStatus.replace('_', '-') : 'not-required'}`}
                     data-testid="credential-badge"
@@ -682,6 +683,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   密钥只写不读：空表示不改动；粘贴新密钥后点「保存连接设置」。
                 </p>
                 <input
+                  id={`${fieldId}-api-key`}
                   type="password"
                   value={localApiKey}
                   onChange={(e) => setLocalApiKey(e.target.value)}
@@ -706,12 +708,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {baseUrlConfigurable && (
                   <div className="connections-base-url-fields">
                     <div className="setting-field">
-                      <label>Base URL</label>
-                      <input type="url" value={localBaseUrl} onChange={(e) => setLocalBaseUrl(e.target.value)} className="salieri-input connections-wide-input" placeholder="http://127.0.0.1:1234/v1" />
+                      <label htmlFor={`${fieldId}-base-url`}>Base URL</label>
+                      <input id={`${fieldId}-base-url`} type="url" value={localBaseUrl} onChange={(e) => setLocalBaseUrl(e.target.value)} className="salieri-input connections-wide-input" placeholder="http://127.0.0.1:1234/v1" />
                     </div>
                     <div className="setting-field">
-                      <label>默认模型</label>
-                      <input type="text" value={localModel} onChange={(e) => setLocalModel(e.target.value)} className="salieri-input connections-wide-input" placeholder="local-model" />
+                      <label htmlFor={`${fieldId}-model`}>默认模型</label>
+                      <input id={`${fieldId}-model`} type="text" value={localModel} onChange={(e) => setLocalModel(e.target.value)} className="salieri-input connections-wide-input" placeholder="local-model" />
                     </div>
                   </div>
                 )}
@@ -870,8 +872,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         ) : (
                           <div className="custom-profile-create">
                             <div className="setting-field">
-                              <label>显示名称</label>
+                              <label htmlFor={`${fieldId}-new-name`}>显示名称</label>
                               <input
+                                id={`${fieldId}-new-name`}
                                 type="text"
                                 className="salieri-input connections-wide-input"
                                 placeholder="显示名称"
@@ -880,8 +883,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               />
                             </div>
                             <div className="setting-field">
-                              <label>Base URL</label>
+                              <label htmlFor={`${fieldId}-new-base-url`}>Base URL</label>
                               <input
+                                id={`${fieldId}-new-base-url`}
                                 type="url"
                                 className="salieri-input connections-wide-input"
                                 placeholder="http://127.0.0.1:1234/v1"
@@ -890,8 +894,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               />
                             </div>
                             <div className="setting-field">
-                              <label>默认模型</label>
+                              <label htmlFor={`${fieldId}-new-model`}>默认模型</label>
                               <input
+                                id={`${fieldId}-new-model`}
                                 type="text"
                                 className="salieri-input connections-wide-input"
                                 placeholder="local-model"
@@ -1041,6 +1046,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onChange={(e) => setLocalWebSearchApiKey(e.target.value)}
                       className="salieri-input connections-secret-input"
                       data-testid="web-search-credential-input"
+                      aria-label={`${activeSearchLabel} API 密钥`}
                       placeholder={`粘贴 ${activeSearchLabel} API 密钥`}
                       autoComplete="new-password"
                       spellCheck={false}
