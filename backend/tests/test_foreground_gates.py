@@ -15,6 +15,7 @@ import pytest
 
 from app import db, models
 from app.services import conversation_erasure, foreground
+from app.services.chat_turn_queue import ChatTurnQueue
 from app.services.conversations import ConversationNotFound, conversation_service
 from foreground_gates import (  # noqa: F401  (env is a fixture)
     BETA,
@@ -1650,7 +1651,7 @@ def test_a3_reply_released_around_the_switch_finalize_is_not_delivered(env, rele
         accepted = send(chat, "B の質問")
         chat.expect("turn.started", turn_id=accepted["task_id"])
         assert held.started.wait(WAIT)
-        gate = env.gate(chat_ws, "settle_change")
+        gate = env.gate(ChatTurnQueue, "hide_lost")
         switch(chat, c)
         chat.expect("conversation.switched", conversation_id=c)
         gate.wait()
@@ -1739,7 +1740,7 @@ def test_b1_auth_and_an_old_switch_are_serialized(env, order, explicit_first):
         held = c if order == "auth_first" else b
         gate = env.gate(models, "get_recent_messages", _history_read(held))
         if order == "auth_first":
-            new.send({"type": "auth", "protocol_version": 2, "client": "desktop", "conversation_id": c,
+            new.send({"type": "auth", "client": "desktop", "conversation_id": c,
                       "conversation_mode": "history", "worldline": SG})
             gate.wait()
             switch(old, b)
@@ -1750,7 +1751,7 @@ def test_b1_auth_and_an_old_switch_are_serialized(env, order, explicit_first):
         else:
             switch(old, b)
             gate.wait()
-            new.send({"type": "auth", "protocol_version": 2, "client": "desktop", "conversation_id": c,
+            new.send({"type": "auth", "client": "desktop", "conversation_id": c,
                       "conversation_mode": "history", "worldline": SG})
             assert not [f for f in new.drain(0.3) if f["type"] == "session.ready"]
             gate.open()
@@ -1782,7 +1783,7 @@ def test_b2_auth_waits_for_a_held_switch_then_its_first_turn_runs_in_front(env, 
         gate.wait()
         new = env.chat(stack)
         target = b if same_target else a
-        new.send({"type": "auth", "protocol_version": 2, "client": "desktop", "conversation_id": target,
+        new.send({"type": "auth", "client": "desktop", "conversation_id": target,
                   "conversation_mode": "history", "worldline": SG, "enable_tts": True})
         assert not [f for f in new.drain(0.3) if f["type"] == "session.ready"]
         gate.open()
@@ -1805,7 +1806,7 @@ def test_b3_an_old_switch_finishing_after_a_new_auth_touches_nothing_of_the_new_
     with ExitStack() as stack:
         old = env.chat(stack)
         auth(old, a)
-        gate = env.gate(chat_ws, "settle_change")
+        gate = env.gate(ChatTurnQueue, "hide_lost")
         switch_line(old, BETA, "history")
         gate.wait()
         new = env.chat(stack)
@@ -1907,7 +1908,7 @@ def test_b6_failed_catalog_probe_at_auth_changes_nothing(env):
     env.fault(providers, "snapshot_with_model_discovery", ModelUnavailableError("model_unavailable"))
     with ExitStack() as stack:
         chat = env.chat(stack)
-        chat.send({"type": "auth", "protocol_version": 2, "client": "desktop", "conversation_id": a,
+        chat.send({"type": "auth", "client": "desktop", "conversation_id": a,
                    "conversation_mode": "history", "worldline": SG})
         assert chat.expect("error").get("code") == "model_unavailable"
     assert stored(env) == before
@@ -1948,7 +1949,7 @@ def test_b8_runtime_update_at_auth_is_written_after_the_claim_and_retried(env):
 
     a = env.conv()
     original = {row["id"]: row for row in env.listing()}[a]["model_id"]
-    frame = {"type": "auth", "protocol_version": 2, "client": "desktop", "conversation_id": a,
+    frame = {"type": "auth", "client": "desktop", "conversation_id": a,
              "conversation_mode": "history", "worldline": SG}
     update = {"request_id": "u1", "model": "deepseek-v4-pro", "worldline": SG, "conversation_id": a}
     with ExitStack() as stack:
@@ -1978,7 +1979,7 @@ def test_b8_a_held_runtime_update_cannot_change_the_next_owners_first_turn(env):
     from app.services.model_catalog import ModelUnavailableError
 
     a, b = env.conv(), env.conv()
-    frame = {"type": "auth", "protocol_version": 2, "client": "desktop", "conversation_id": b,
+    frame = {"type": "auth", "client": "desktop", "conversation_id": b,
              "conversation_mode": "history", "worldline": SG, "enable_tts": False}
     update = {"request_id": "u1", "model": "deepseek-v4-pro", "worldline": SG, "conversation_id": b}
     with ExitStack() as stack:
@@ -2043,7 +2044,7 @@ def test_b2_an_auth_whose_read_fails_is_answered_and_can_be_retried(env, mode):
         env.fault(conversation_service, "get_selected", RuntimeError("read failed"))
     with ExitStack() as stack:
         chat = env.chat(stack)
-        chat.send({"type": "auth", "protocol_version": 2, "client": "desktop", "conversation_id": target,
+        chat.send({"type": "auth", "client": "desktop", "conversation_id": target,
                    "conversation_mode": mode, "worldline": SG})
         refused = chat.expect("error")
         assert refused["recoverable"] is True and not str(refused.get("code", "")).startswith("send_")
@@ -2414,7 +2415,7 @@ def test_e1_switch_behind_a_held_runtime_lock_fails_within_its_wait(env):
         gate.wait()
         other = env.chat(stack)
         started = time.monotonic()
-        other.send({"type": "auth", "protocol_version": 2, "client": "desktop", "conversation_id": b,
+        other.send({"type": "auth", "client": "desktop", "conversation_id": b,
                     "conversation_mode": "history", "worldline": SG})
         other.expect("error", timeout=7)
         assert time.monotonic() - started < 6.0
@@ -2566,7 +2567,7 @@ def _consistent(env, expected_cid: str) -> None:
     current = stored(env)
     with ExitStack() as stack:
         chat = env.chat(stack)
-        chat.send({"type": "auth", "protocol_version": 2, "client": "desktop", "conversation_mode": "history",
+        chat.send({"type": "auth", "client": "desktop", "conversation_mode": "history",
                    "worldline": current["worldline"], "enable_tts": True})
         ready = chat.expect("session.ready")
         assert (ready["worldline"], ready["conversation_id"]) == (current["worldline"], expected_cid)

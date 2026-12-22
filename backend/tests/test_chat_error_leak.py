@@ -17,6 +17,7 @@ from app.services.turn_pipeline.processor import process_queued_turn
 from app import models
 from app.db import init_db
 from app.routers import chat_ws
+from app.services import tts_queue
 from app.services.conversations import conversation_service
 from app.services.provider_adapters import ProviderRequestError
 from app.services.search import SearchEvidenceError
@@ -141,18 +142,6 @@ async def test_search_error_keeps_fixed_domain_message(monkeypatch):
     }]
 
 
-async def test_debug_tts_hides_exception(monkeypatch, capsys):
-    session = SessionState("debug-error")
-    monkeypatch.setattr(
-        type(chat_ws.tts_manager), "reset_sequence", Mock(side_effect=RuntimeError(SECRET)),
-    )
-    queue = asyncio.Queue()
-    await chat_ws.run_tts_pipeline(session, "こんにちは。", "neutral", queue, 0)
-    assert _frames(queue)[-1] == {"type": "error", "message": "TTS debug error"}
-    assert session.is_busy is False
-    _assert_logged(capsys, "[TTS Debug Error]")
-
-
 async def test_malformed_frame_hides_exception_and_reader_survives(monkeypatch, capsys):
     queued = []
     queue_type = asyncio.Queue
@@ -243,13 +232,13 @@ def test_turn_logs_exclude_credentials_and_user_content(
 
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", scripted_reply)
     monkeypatch.setattr(type(deepseek_service), "translate_to_zh", AsyncMock(return_value="才没求你呢。"))
-    monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_async", AsyncMock(return_value=b"mock-audio"))
+    monkeypatch.setattr(type(tts_queue.tts_manager), "synthesize_async", AsyncMock(return_value=b"mock-audio"))
 
     with app_client.websocket_connect(
         f"/ws/chat?session_id=log-privacy-{uuid4()}",
         subprotocols=[local_transport.LOCAL_WS_PROTOCOL, f"amadeus.token.{token}"],
     ) as ws:
-        ws.send_json({"type": "auth", "protocol_version": 2, "client": "desktop", "enable_tts": False})
+        ws.send_json({"type": "auth", "client": "desktop", "enable_tts": False})
         assert ws.receive_json()["type"] == "session.ready"
         ws.send_json({"type": "chat.send", "content": message})
         events = []

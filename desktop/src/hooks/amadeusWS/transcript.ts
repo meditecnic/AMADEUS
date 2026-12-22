@@ -139,18 +139,6 @@ export function withTurnTranslation(messages: Message[], replyId: string, transl
   });
 }
 
-/** Legacy translation frame: it belongs to the last line when that line is hers. */
-export function withLastTranslation(messages: Message[], translation: string): Message[] {
-  const lastMsg = messages[messages.length - 1];
-  if (lastMsg && lastMsg.role === 'assistant') {
-    return [
-      ...messages.slice(0, -1),
-      { ...lastMsg, translation },
-    ];
-  }
-  return messages;
-}
-
 /**
  * Gives saved history ids to the lines that match by turn and role. With reconcile, the saved rows become the
  * transcript and only unsaved lines stay after them; emotionFrom is then the saved lines her portrait follows.

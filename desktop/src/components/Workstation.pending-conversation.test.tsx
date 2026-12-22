@@ -24,7 +24,6 @@ vi.mock('./SettingsModal', () => ({
   loadStoredIdentityMode: () => localStorage.getItem('amadeus_pc_identity_mode') || 'okabe', persistIdentityMode: () => {},
   loadStoredSelfName: () => '', persistSelfName: () => {},
 }));
-vi.mock('./TtsDebugPanel', () => ({ TtsDebugPanel: () => null }));
 vi.mock('./AvatarViewer', () => ({ default: ({ emotion }: { emotion?: string }) => <div data-testid="avatar-stage" data-emotion={emotion} /> }));
 vi.mock('./SpriteAnimator', () => ({ default: () => null }));
 vi.mock('./BilingualMessage', () => ({ BilingualMessage: ({ fallbackJa }: { fallbackJa: string }) => <span>{fallbackJa}</span> }));

@@ -37,7 +37,6 @@ vi.mock('./SettingsModal', () => ({
   loadStoredSelfName: () => '',
   persistSelfName: () => {},
 }));
-vi.mock('./TtsDebugPanel', () => ({ TtsDebugPanel: () => null }));
 vi.mock('./AvatarViewer', () => ({
   default: ({ emotion }: { emotion?: string }) => <div data-testid="avatar-stage" data-emotion={emotion} />,
 }));

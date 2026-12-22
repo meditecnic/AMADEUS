@@ -24,9 +24,6 @@ class _SilentTTS:
     async def synthesize_async(self, text: str, emotion_tag: str, sovits_url=None, **kwargs) -> bytes:
         return b"mock_audio"
 
-    def cancel_pending(self, key: str) -> None:
-        return None
-
 
 def _send_turn(ws, content: str) -> list[dict]:
     ws.send_json({"type": "chat.send", "content": content})
@@ -68,7 +65,7 @@ def test_switch_reconnect_and_draft_restore_conversation_emotion(app_client, iso
 
     with app_client.websocket_connect(f"/ws/chat?session_id={sid}") as ws:
         ws.send_json({
-            "type": "auth", "client": "desktop", "protocol_version": 2,
+            "type": "auth", "client": "desktop", 
             "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": conv_a,
         })
         ready = ws.receive_json()
@@ -99,7 +96,7 @@ def test_switch_reconnect_and_draft_restore_conversation_emotion(app_client, iso
     sessions.pop(sid, None)
     with app_client.websocket_connect(f"/ws/chat?session_id={sid}") as ws:
         ws.send_json({
-            "type": "auth", "client": "desktop", "protocol_version": 2,
+            "type": "auth", "client": "desktop", 
             "worldline": "steins_gate", "conversation_mode": "draft",
         })
         assert ws.receive_json()["emotion"] == "neutral"
@@ -107,7 +104,7 @@ def test_switch_reconnect_and_draft_restore_conversation_emotion(app_client, iso
     sessions.pop(sid, None)
     with app_client.websocket_connect(f"/ws/chat?session_id={sid}") as ws:
         ws.send_json({
-            "type": "auth", "client": "desktop", "protocol_version": 2,
+            "type": "auth", "client": "desktop", 
             "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": conv_b,
         })
         assert ws.receive_json()["emotion"] == "happy"
@@ -142,7 +139,7 @@ def test_missing_emo_tag_never_leaks_across_conversations_and_resets_counter(
          patch.object(jobs, "enqueue_memory_job", AsyncMock()):
         with app_client.websocket_connect(f"/ws/chat?session_id={sid}") as ws:
             ws.send_json({
-                "type": "auth", "client": "desktop", "protocol_version": 2,
+                "type": "auth", "client": "desktop", 
                 "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": conv_a,
             })
             assert ws.receive_json()["emotion"] == "sad"

@@ -11,7 +11,7 @@ vi.mock('../hooks/useAmadeusWS', () => ({
   getOrCreateAmadeusSessionId: () => `session-${wsState.session}`,
   useAmadeusWS: () => ({
     status: 'READY', sessionState: 'ready', messages: wsState.messages, isThinking: false, isSynthesizing: false, emotion: 'neutral',
-    sendChat: vi.fn(), stopVoice: vi.fn(), cancelTurn: vi.fn(), sendDebugTts: vi.fn(), updateConfig: vi.fn(), reconnect: vi.fn(),
+    sendChat: vi.fn(), stopVoice: vi.fn(), cancelTurn: vi.fn(), updateConfig: vi.fn(), reconnect: vi.fn(),
     switchConversation: vi.fn(() => true), switchWorldline: vi.fn(() => true), wsRef: { current: null },
   }),
 }));
@@ -26,7 +26,6 @@ vi.mock('../services/AudioService', () => ({
   },
 }));
 vi.mock('../design-system/useReducedMotion', () => ({ useReducedMotion: () => true }));
-vi.mock('./TtsDebugPanel', () => ({ TtsDebugPanel: () => null }));
 vi.mock('./AvatarViewer', () => ({ default: () => null }));
 vi.mock('./SpriteAnimator', () => ({ default: () => null }));
 vi.mock('./BilingualMessage', () => ({ BilingualMessage: ({ fallbackJa }: { fallbackJa: string }) => <span>{fallbackJa}</span> }));

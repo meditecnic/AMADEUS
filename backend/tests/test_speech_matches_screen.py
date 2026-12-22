@@ -11,6 +11,7 @@ from pipeline_patch import patch_pipeline, pipeline_patch
 from app.domain.language_publication import is_ui_publishable_segment
 from app.domain.segments import AudioErrorCode, prepare_tts_text
 from app.routers import chat_ws
+from app.services import tts_queue
 from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.generation import get_clean_text_stream
 
@@ -199,10 +200,10 @@ def _ws_turn(app_client, monkeypatch, outputs: list[str]):
         spoken.append(text)
         return b"RIFF....WAVE"
 
-    monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_async", fake_synthesize)
+    monkeypatch.setattr(type(tts_queue.tts_manager), "synthesize_async", fake_synthesize)
     session_id = f"speech-screen-{uuid4()}"
     with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
-        ws.send_json({"type": "auth", "client": "desktop", "protocol_version": 2, "enable_tts": True})
+        ws.send_json({"type": "auth", "client": "desktop", "enable_tts": True})
         while (frame := ws.receive_json())["type"] != "session.ready":
             assert frame["type"] != "error", frame
         ws.send_json({"type": "chat.send", "content": "教えて。"})

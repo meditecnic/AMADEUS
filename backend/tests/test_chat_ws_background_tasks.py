@@ -342,13 +342,13 @@ async def test_follow_up_tasks_outlive_a_real_disconnect(isolated_store, monkeyp
         session = sessions[session_id]
 
         # Turn 1 completes and leaves memory enqueue + compression running.
-        await ws.incoming.put({"type": "chat", "content": "一問目"})
-        await ws.wait_for_frame(lambda f: f.get("type") == "status" and f.get("state") == "done")
+        await ws.incoming.put({"type": "chat.send", "content": "一問目"})
+        await ws.wait_for_frame(lambda f: f.get("type") == "turn.completed")
         await _until(lambda: {"enqueue", "compress"} <= running.keys())
 
         # Turn 2 saves its user row, then the client disconnects mid-stream.
         block_stream["on"] = True
-        await ws.incoming.put({"type": "chat", "content": "二問目"})
+        await ws.incoming.put({"type": "chat.send", "content": "二問目"})
         await asyncio.wait_for(blocked_stream_started.wait(), 5)
         await ws.incoming.put(None)  # WebSocketDisconnect -> reader exits
 

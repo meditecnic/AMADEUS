@@ -244,7 +244,7 @@ def test_subtitle_benchmark_emotions_valid_and_zero_prompt_leakage():
         assert by_id[sid]["context"]["emotion_tag"] == "embarrassed"
 
 
-def test_chat_ws_v2_and_v1_forward_context_and_support_legacy_two_arg_adapter(app_client):
+def test_chat_ws_forwards_context_and_supports_two_arg_adapter(app_client):
     recorded: list[tuple[str, dict | None]] = []
     seg1_seen = asyncio.Event()
 
@@ -267,21 +267,12 @@ def test_chat_ws_v2_and_v1_forward_context_and_support_legacy_two_arg_adapter(ap
         async def synthesize_async(self, text, emotion_tag, sovits_url=None):
             return b""
 
-        def reset_sequence(self, session_id, send_callback):
-            return None
-
-        def cancel_pending(self, session_id):
-            return None
-
-        async def gather_pending(self, session_id):
-            return None
-
-    # 1. v2 streaming forwards context without blocking segment 2 on segment 1's ZH.
+    # 1. Streaming forwards context without blocking segment 2 on segment 1's ZH.
     with pipeline_patch("deepseek_service", _ContextProvider()), pipeline_patch("tts_manager", _SilentTTS()):
         with app_client.websocket_connect(f"/ws/chat?session_id=sub249-ctx-{uuid.uuid4().hex[:8]}") as ws:
             ws.send_json({
                 "type": "auth", "api_key": "test-key", "client": "desktop",
-                "protocol_version": 2, "enable_tts": False,
+                "enable_tts": False,
             })
             ws.send_json({"type": "chat.send", "content": "テスト送信"})
             frames = []
@@ -318,7 +309,7 @@ def test_chat_ws_v2_and_v1_forward_context_and_support_legacy_two_arg_adapter(ap
         with app_client.websocket_connect(f"/ws/chat?session_id=sub249-legacy-{uuid.uuid4().hex[:8]}") as ws:
             ws.send_json({
                 "type": "auth", "api_key": "test-key", "client": "desktop",
-                "protocol_version": 2, "enable_tts": False,
+                "enable_tts": False,
             })
             ws.send_json({"type": "chat.send", "content": "互換テスト"})
             legacy_frames = []
@@ -329,35 +320,3 @@ def test_chat_ws_v2_and_v1_forward_context_and_support_legacy_two_arg_adapter(ap
                     break
     assert legacy_frames[-1]["type"] == "turn.completed"
     assert [f["zh"] for f in legacy_frames if f.get("type") == "segment.ready"] == ["旧兼容。"]
-
-    # 3. v1 whole-turn passes context as well.
-    v1_recorded: list[tuple[str, dict | None]] = []
-
-    class _V1Provider:
-        async def get_chat_stream(self, **kwargs):
-            yield {"content": "[EMO:intellectual] ふむん、なるほどね。", "tool_calls": None}
-
-        async def translate_to_zh(self, text, api_key=None, model=None, context=None):
-            v1_recorded.append((text, context))
-            return "唔嗯，原来如此。"
-
-        async def compress_history(self, history, api_key=None, old_summary=""):
-            return old_summary
-
-    with pipeline_patch("deepseek_service", _V1Provider()):
-        with app_client.websocket_connect(f"/ws/chat?session_id=sub249-v1-{uuid.uuid4().hex[:8]}") as ws:
-            ws.send_json({
-                "type": "auth", "api_key": "test-key", "client": "desktop",
-                "protocol_version": 1, "enable_tts": False,
-            })
-            ws.send_json({"type": "chat", "content": "解释一下"})
-            while True:
-                frame = ws.receive_json()
-                if frame.get("type") == "status" and frame.get("state") == "done":
-                    break
-
-    assert len(v1_recorded) == 1
-    ja, ctx = v1_recorded[0]
-    assert ja == "ふむん、なるほどね。"
-    assert ctx is not None and ctx["emotion_tag"] == "intellectual" and ctx["user_turn"] == "解释一下"
-    assert "identity_mode" in ctx

@@ -11,6 +11,7 @@ import pytest
 from pipeline_patch import patch_pipeline
 from app.domain.japanese_response_renderer import JAPANESE_RENDERER_SYSTEM_PROMPT
 from app.routers import chat_ws
+from app.services import tts_queue
 from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.generation import get_clean_text_stream
 from app.services.prompt_compiler import CompiledPrompt, PromptInputs
@@ -42,7 +43,6 @@ def _auth(ws, *, enable_tts: bool = True):
     ws.send_json({
         "type": "auth",
         "client": "desktop",
-        "protocol_version": 2,
         "enable_tts": enable_tts,
     })
     while True:
@@ -79,7 +79,7 @@ def _run_ws_turn(app_client, monkeypatch, *, user_msg: str, draft: str, rendered
         tts_calls.append((text, emotion_tag, kwargs))
         return b"RIFF....WAVE"
 
-    monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_async", fake_synthesize)
+    monkeypatch.setattr(type(tts_queue.tts_manager), "synthesize_async", fake_synthesize)
     session_id = f"test-320-{uuid4()}"
     with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
         _auth(ws, enable_tts=True)
@@ -285,8 +285,8 @@ async def test_320_quoted_chinese_tts_boundary_handles_stage2_cases_and_keeps_ui
     # while GPT-SoVITS HTTP boundary gets ‖ + text_lang="auto".
     provider = _FakeProvider(f"[EMO:tsundere] {h12_spoken}", "")
     patch_pipeline(monkeypatch, "deepseek_service", provider)
-    monkeypatch.setitem(chat_ws.tts_manager.emotion_ref_map, "tsundere", ref)
-    monkeypatch.setattr(chat_ws.tts_manager, "client", client)
+    monkeypatch.setitem(tts_queue.tts_manager.emotion_ref_map, "tsundere", ref)
+    monkeypatch.setattr(tts_queue.tts_manager, "client", client)
     client.post.reset_mock()
 
     session_id = f"tts-quote-{uuid4()}"

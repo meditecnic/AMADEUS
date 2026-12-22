@@ -30,7 +30,7 @@ def test_clean_text_for_tts():
     assert clean_text_for_tts("*smile*") == ""
 
 @pytest.mark.asyncio
-async def test_action_only_tts_degradation():
+async def test_a_bare_stage_direction_is_neither_shown_nor_spoken():
     from app.services.turn_pipeline.session_state import SessionState
     from app.services.turn_pipeline.processor import processor_loop
     import asyncio
@@ -50,25 +50,8 @@ async def test_action_only_tts_degradation():
             
     mock_ds = MockDeepSeek()
     
-    # Model the current ordered TTS contract and ensure action-only text never
-    # enters synthesis.
     mock_tts = MagicMock()
-    callback_holder = {}
-
-    def reset_sequence(session_id, callback):
-        callback_holder[session_id] = callback
-
-    async def queue_silent(session_id, text, emotion, reason):
-        await callback_holder[session_id](
-            0,
-            {"audio": None, "error": reason, "text": text, "emotion": emotion},
-        )
-        return 0
-
-    mock_tts.reset_sequence.side_effect = reset_sequence
-    mock_tts.queue_silent = AsyncMock(side_effect=queue_silent)
-    mock_tts.synthesize_and_queue = AsyncMock()
-    mock_tts.gather_pending = AsyncMock()
+    mock_tts.synthesize_async = AsyncMock(return_value=b"audio")
     
     send_queue = asyncio.Queue()
     
@@ -83,11 +66,6 @@ async def test_action_only_tts_degradation():
             epoch, payload = await send_queue.get()
             responses.append(payload)
             
-        text_chunks = [r for r in responses if r.get("type") == "text_chunk"]
-        assert len(text_chunks) == 1
-        assert text_chunks[0]["content"] == "（ため息をつく）"
-        assert text_chunks[0]["audio_degraded"] is True
-        assert text_chunks[0]["degraded_reason"] == "action_only"
-        
-        # Verify ordered synthesis was never entered because it's action_only.
-        mock_tts.synthesize_and_queue.assert_not_awaited()
+        segments = [r["ja"] for r in responses if r.get("type") == "segment.ready"]
+        assert segments and "ため息" not in "".join(segments)
+        assert [call.args[0] for call in mock_tts.synthesize_async.await_args_list] == segments

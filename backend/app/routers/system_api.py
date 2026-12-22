@@ -128,7 +128,7 @@ async def _credential_result(provider: str) -> dict:
 @router.post("/api/worldline/switch")
 async def switch_worldline(request: SwitchRequest):
     from app.routers.chat_ws import chat_session
-    from app.services.foreground_flows import runtime_locked, settle_change
+    from app.services.foreground_flows import runtime_locked
     from app.services.foreground_flows import switch_worldline as switch
 
     try:
@@ -143,7 +143,7 @@ async def switch_worldline(request: SwitchRequest):
             )
     except Exception as exc:
         raise HTTPException(status_code=409, detail={"code": "worldline_switch_failed"}) from exc
-    await settle_change(session, old.generation, new.generation)
+    await session.turn_queue.hide_lost(old.generation)
     return {"session_id": request.session_id, "worldline": new.worldline, "revision": new.generation,
             "cancelled_tasks": 0, "available": True}
 

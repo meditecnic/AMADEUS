@@ -6,10 +6,11 @@ from typing import Any
 
 from app import config
 from app import models
+from app.domain.segments import SegmentPipeline
 from app.services.chat_turn_queue import ChatTurn, ChatTurnQueue
 
 
-_V2_DELIVERY_TYPES = frozenset(
+_DELIVERY_TYPES = frozenset(
     {
         "turn.started",
         "segment.ready",
@@ -23,7 +24,7 @@ _V2_DELIVERY_TYPES = frozenset(
 )
 
 
-_V2_TERMINAL_TYPES = frozenset({"turn.completed", "turn.cancelled"})
+_TERMINAL_TYPES = frozenset({"turn.completed", "turn.cancelled"})
 
 
 class SessionState:
@@ -53,11 +54,9 @@ class SessionState:
         # re-sent on every auth). Sanitized fail-closed at ingestion.
         self.self_name = ""
         self.client_type = "mobile"
-        self.protocol_version = 1
         self.conversation_mode = "history"
         
         self.active_task = None
-        self.active_task_connection_id: str | None = None
         self.is_busy = False
         
         self.current_epoch = 0
@@ -65,7 +64,7 @@ class SessionState:
         self.active_turn_id = None
         self.voice_stopped_turn_id = None
         self.active_streams = set()
-        self.active_segment_pipeline = None
+        self.active_segment_pipeline: SegmentPipeline | None = None
         self.background_tasks = set()
         self.turn_queue = ChatTurnQueue(self)
         self.turn: ChatTurn | None = None
@@ -123,9 +122,10 @@ class SessionState:
                 msg["id"] = int(message_id)
                 return
 
-    @property
-    def tts_key(self) -> str:
-        return f"{self.session_id}:{self.worldline}:{self.conversation_id or 'default'}:{self.revision}"
+    async def stop_voice(self) -> None:
+        self.voice_stopped_turn_id = self.active_turn_id
+        if self.active_segment_pipeline is not None:
+            await self.active_segment_pipeline.stop_voice()
 
 
 FOREGROUND_FIELDS = (
@@ -134,7 +134,7 @@ FOREGROUND_FIELDS = (
 )
 CONNECTION_SETTINGS = (
     "temperature", "base_system_prompt", "sovits_url", "enable_tts", "default_identity_mode",
-    "self_name", "client_type", "protocol_version",
+    "self_name", "client_type",
 )
 
 
@@ -153,11 +153,6 @@ class ChatSession:
         self.default_identity_mode = "okabe"
         self.self_name = ""
         self.client_type = "mobile"
-        self.protocol_version = 1
-        self.active_task = None
-        self.active_task_connection_id: str | None = None
-        self.active_task_generation: int | None = None
-        self.active_task_state = None
         self.background_tasks = set()
         self.turn_queue = ChatTurnQueue(self)
 
@@ -196,10 +191,6 @@ class ChatSession:
     @property
     def revision(self) -> int:
         return self.current.generation
-
-    @property
-    def is_busy(self) -> bool:
-        return self.active_task is not None and not self.active_task.done()
 
     @property
     def system_prompt(self) -> str:

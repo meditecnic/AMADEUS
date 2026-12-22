@@ -83,7 +83,7 @@ class Talk:
 
     def say(self, *lines: str, stop_when=None) -> list[dict]:
         with self.client.websocket_connect(f"/ws/chat?session_id={self.session}") as ws:
-            ws.send_json({"type": "auth", "protocol_version": 2, "client": "desktop", "conversation_mode": "history",
+            ws.send_json({"type": "auth", "client": "desktop", "conversation_mode": "history",
                           "conversation_id": self.id, "enable_tts": False})
             assert ws.receive_json()["type"] == "session.ready"
             frames = []
@@ -209,7 +209,7 @@ def test_a_regenerated_reply_brings_its_own_sheet_in_place_of_the_old_one(app_cl
     reply = app_client.get(f"/api/conversations/{talk.id}/messages", params=scope).json()[-1]
 
     with app_client.websocket_connect(f"/ws/chat?session_id={talk.session}") as ws:
-        ws.send_json({"type": "auth", "protocol_version": 2, "client": "desktop", "conversation_mode": "history",
+        ws.send_json({"type": "auth", "client": "desktop", "conversation_mode": "history",
                       "conversation_id": talk.id, "enable_tts": False})
         assert ws.receive_json()["type"] == "session.ready"
         assert app_client.post(f"/api/conversations/{talk.id}/regenerate", params=scope,

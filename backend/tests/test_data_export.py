@@ -161,17 +161,17 @@ def test_zip_stream_has_bounded_chunks_for_large_history(export_store):
 
 
 def test_export_and_usage_api_auth_validation_no_network_and_active_turn(app_client, monkeypatch):
-    from app.routers import chat_ws
     from app.security import local_transport
+    from app.services.conversation_slots import registry
     import httpx
     def network_forbidden(*args, **kwargs):
         raise AssertionError('export must be offline')
     monkeypatch.setattr(httpx.AsyncClient, 'send', network_forbidden)
     cid = '../../unsafe name'
     seed_conversation('sg', cid)
-    with monkeypatch.context() as active:
-        active.setattr(chat_ws, 'sessions', {'active': SimpleNamespace(active_task=SimpleNamespace(done=lambda: False))})
-        response = app_client.get('/api/data/export', params=dict(kind='conversations', worldline='sg', conversation_id=cid))
+    running = registry.register('steins_gate', 'active', 'open-conversation', 'turn', None)
+    response = app_client.get('/api/data/export', params=dict(kind='conversations', worldline='sg', conversation_id=cid))
+    running.release()
     assert response.status_code == 200 and response.headers['content-type'] == 'application/zip'
     filename = response.headers['content-disposition']
     assert datetime.now().strftime('%Y%m%d') in filename and 'sg' in filename and 'unsafe' not in filename

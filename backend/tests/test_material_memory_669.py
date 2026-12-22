@@ -152,7 +152,7 @@ def _regenerate_last(client, session_id, conv_id, ws):
 def _talk(client, session_id, conv_id, turns):
     with client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
         ws.send_json({
-            "type": "auth", "protocol_version": 2, "conversation_mode": "history",
+            "type": "auth", "conversation_mode": "history",
             "conversation_id": conv_id, "worldline": WORLD, "client": "desktop",
             "provider_id": "deepseek", "model": "deepseek-v4-pro", "reasoning_effort": "high",
             "enable_tts": False,
@@ -313,7 +313,7 @@ def test_undelivered_image_does_not_poison_diary_or_memory_context(
 
     with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
         ws.send_json({
-            "type": "auth", "protocol_version": 2, "conversation_mode": "history",
+            "type": "auth", "conversation_mode": "history",
             "conversation_id": conv_id, "worldline": WORLD, "client": "desktop",
             "provider_id": "deepseek", "model": "deepseek-v4-pro", "reasoning_effort": "high",
             "enable_tts": False,
@@ -435,4 +435,3 @@ def test_material_start_preserves_delivered_legacy_and_non_image_attachments(
 
     msg_id, start = app_client.portal.call(_check)
     assert start == msg_id
-

@@ -185,7 +185,6 @@ def _talk(client, session_id: str, conv_id: str, turns: list[tuple[str, list[str
         ws.send_json(
             {
                 "type": "auth",
-                "protocol_version": 2,
                 "conversation_mode": "history",
                 "conversation_id": conv_id,
                 "worldline": WORLD,

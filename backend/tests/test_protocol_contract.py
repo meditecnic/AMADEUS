@@ -189,56 +189,15 @@ class _StubDeepSeek:
 class _StubTTSManager:
     """Deterministic external TTS sidecar stub (transport boundary only)."""
 
-    def __init__(self, *, fail_code: AudioErrorCode | None = None, fail_voice_stream: bool = False):
+    def __init__(self, *, fail_code: AudioErrorCode | None = None):
         self.fail_code = fail_code
-        self.fail_voice_stream = fail_voice_stream
         self.wav_bytes = _make_minimal_wav()
         self.sovits_url = "http://127.0.0.1:9880"
-        self.callbacks: dict[str, Any] = {}
-        self.sequences: dict[str, int] = {}
 
     async def synthesize_async(self, text: str, emotion_tag: str, sovits_url: str | None = None, **kwargs) -> bytes:
         if self.fail_code is not None:
             raise TTSServiceError(self.fail_code)
         return self.wav_bytes
-
-    async def stream_pcm(self, text: str, emotion_tag: str, sovits_url: str | None = None):
-        if self.fail_voice_stream:
-            raise RuntimeError("stubbed voice tts stream failure")
-
-        class _Fmt:
-            channels = 1
-            sample_rate = 16000
-            sample_width = 2
-
-        yield _Fmt(), b"\x00\x00" * 320
-
-    def reset_sequence(self, session_key: str, callback):
-        self.callbacks[session_key] = callback
-        self.sequences[session_key] = 0
-
-    def cancel_pending(self, session_key: str):
-        self.callbacks.pop(session_key, None)
-        self.sequences.pop(session_key, None)
-
-    async def gather_pending(self, session_key: str):
-        return None
-
-    async def synthesize_and_queue(self, session_key: str, text: str, emotion_tag: str, sovits_url: str | None = None):
-        seq = self.sequences.get(session_key, 0)
-        self.sequences[session_key] = seq + 1
-        cb = self.callbacks.get(session_key)
-        if cb is not None:
-            await cb(seq, {"audio": self.wav_bytes, "error": None, "text": text, "emotion": emotion_tag})
-        return seq
-
-    async def queue_silent(self, session_key: str, text: str, emotion_tag: str, reason: str):
-        seq = self.sequences.get(session_key, 0)
-        self.sequences[session_key] = seq + 1
-        cb = self.callbacks.get(session_key)
-        if cb is not None:
-            await cb(seq, {"audio": None, "error": reason, "text": text, "emotion": emotion_tag})
-        return seq
 
 
 def _ws_send(ws, endpoint: str, frame: dict[str, Any]) -> None:
@@ -491,9 +450,9 @@ def test_asgi_boundary_catches_illegal_frame_emitted_after_terminal_frame(
             headers={"host": "localhost", "origin": "http://localhost:1420"},
         ) as client:
             with client.websocket_connect("/ws/chat?session_id=trailing-extra", headers=ORIGIN) as ws:
-                _ws_send(ws, "/ws/chat", {"type": "auth", "protocol_version": 1, "client": "desktop", "enable_tts": True})
+                _ws_send(ws, "/ws/chat", {"type": "auth", "client": "desktop", "enable_tts": True})
                 assert _ws_recv(ws, "/ws/chat")["type"] == "session.ready"
-                _ws_send(ws, "/ws/chat", {"type": "tts_debug", "emotion": "neutral", "content": "テストです。"})
+                _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "テストです。"})
                 # Stop reading right at status(done) — never call receive_json() for review.extra.
                 for _ in range(20):
                     frame = _ws_recv(ws, "/ws/chat")
@@ -576,7 +535,6 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
             "/ws/chat",
             {
                 "type": "auth",
-                "protocol_version": 2,
                 "conversation_mode": "draft",
                 "worldline": "steins_gate",
                 "client": "desktop",
@@ -679,7 +637,7 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
 
     try:
         with client.websocket_connect("/ws/chat?session_id=contract-queue-repair", headers=ORIGIN) as ws:
-            _ws_send(ws, "/ws/chat", {"type": "auth", "protocol_version": 2, "conversation_mode": "draft", "client": "desktop"})
+            _ws_send(ws, "/ws/chat", {"type": "auth", "conversation_mode": "draft", "client": "desktop"})
             assert _ws_recv(ws, "/ws/chat")["type"] == "session.ready"
 
             _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "第一句"})
@@ -721,7 +679,7 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
 
     try:
         with client.websocket_connect("/ws/chat?session_id=contract-hb-cancel", headers=ORIGIN) as ws:
-            _ws_send(ws, "/ws/chat", {"type": "auth", "protocol_version": 2, "conversation_mode": "draft", "client": "desktop", "enable_tts": False})
+            _ws_send(ws, "/ws/chat", {"type": "auth", "conversation_mode": "draft", "client": "desktop", "enable_tts": False})
             assert _ws_recv(ws, "/ws/chat")["type"] == "session.ready"
 
             _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "等待心跳并取消"})
@@ -792,7 +750,6 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
             "/ws/chat",
             {
                 "type": "auth",
-                "protocol_version": 2,
                 "conversation_mode": "draft",
                 "worldline": "steins_gate",
                 "default_identity_mode": "self",
@@ -815,34 +772,6 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
         assert any(f["type"] == "memory.referenced" and len(f["items"]) >= 1 for f in t2_frames), (
             f"Expected memory.referenced before turn.completed; got {[f['type'] for f in t2_frames]}"
         )
-
-    # --- 3E. Legacy v1 frames (text_chunk, audio_chunk, translation) + interrupt-signal + tts_debug ---
-    patch_pipeline(monkeypatch, "deepseek_service", _StubDeepSeek())
-    patch_pipeline(monkeypatch, "tts_manager", _StubTTSManager())
-
-    with client.websocket_connect("/ws/chat?session_id=contract-v1", headers=ORIGIN) as ws:
-        _ws_send(ws, "/ws/chat", {"type": "auth", "protocol_version": 1, "client": "desktop", "enable_tts": True})
-        assert _ws_recv(ws, "/ws/chat")["type"] == "session.ready"
-
-        _ws_send(ws, "/ws/chat", {"type": "chat", "content": "测试旧协议"})
-        frames = _recv_until(ws, "/ws/chat", {"status"}, limit=30)
-        while not (frames[-1]["type"] == "status" and frames[-1]["state"] == "done"):
-            frames.append(_ws_recv(ws, "/ws/chat"))
-        types = {f["type"] for f in frames}
-        assert {"status", "text_chunk", "audio_chunk", "translation"}.issubset(types)
-
-        _ws_send(ws, "/ws/chat", {"type": "interrupt-signal"})
-        int_frames = _recv_until(ws, "/ws/chat", {"status"})
-        assert any(f["type"] == "text_chunk" and f.get("degraded_reason") == "interrupted" for f in int_frames)
-
-        _ws_send(ws, "/ws/chat", {"type": "tts_debug", "emotion": "neutral", "content": "テストです。"})
-        dbg_frames = []
-        for _ in range(20):
-            frame = _ws_recv(ws, "/ws/chat")
-            dbg_frames.append(frame)
-            if frame["type"] == "status" and frame["state"] == "done":
-                break
-        assert any(f["type"] == "audio_chunk" for f in dbg_frames)
 
     # Exact coverage gate measured at the ASGI outbound boundary.
     assert not validator.violations
@@ -881,10 +810,10 @@ def test_ws_close_codes_conform_to_contract(contract_client, monkeypatch):
 
     # Second connection on same session replaces first -> 4409.
     with client.websocket_connect("/ws/chat?session_id=close-replace", headers=ORIGIN) as ws1:
-        _ws_send(ws1, "/ws/chat", {"type": "auth", "protocol_version": 2, "conversation_mode": "draft"})
+        _ws_send(ws1, "/ws/chat", {"type": "auth", "conversation_mode": "draft"})
         assert _ws_recv(ws1, "/ws/chat")["type"] == "session.ready"
         with client.websocket_connect("/ws/chat?session_id=close-replace", headers=ORIGIN) as ws2:
-            _ws_send(ws2, "/ws/chat", {"type": "auth", "protocol_version": 2, "conversation_mode": "draft"})
+            _ws_send(ws2, "/ws/chat", {"type": "auth", "conversation_mode": "draft"})
             assert _ws_recv(ws2, "/ws/chat")["type"] == "session.ready"
             with pytest.raises(WebSocketDisconnect) as exc_info:
                 ws1.receive_text()
@@ -959,7 +888,7 @@ def test_ws_voice_all_contract_server_frames_emitted_and_validated(contract_clie
 
     # The preview is confirmed through /ws/chat chat.send.voice_preview_id.
     with client.websocket_connect("/ws/chat?session_id=contract-voice", headers=ORIGIN) as chat:
-        _ws_send(chat, "/ws/chat", {"type": "auth", "protocol_version": 2, "conversation_mode": "draft",
+        _ws_send(chat, "/ws/chat", {"type": "auth", "conversation_mode": "draft",
                                     "worldline": "steins_gate", "client": "desktop", "enable_tts": False})
         assert _ws_recv(chat, "/ws/chat")["type"] == "session.ready"
         _ws_send(chat, "/ws/chat", {"type": "chat.send", "content": "红莉栖，你好",
@@ -1053,7 +982,6 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
             "/ws/chat",
             {
                 "type": "auth",
-                "protocol_version": 2,
                 "conversation_mode": "history",
                 "conversation_id": conv_id,
                 "worldline": "steins_gate",
@@ -1113,7 +1041,7 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     _assert_http(r, "DELETE", "/api/conversations/{conversation_id}/attachments/{attachment_id}", observed_http)
 
     with app_client.websocket_connect("/ws/chat?session_id=http-contract") as ws:
-        _ws_send(ws, "/ws/chat", {"type": "auth", "protocol_version": 2, "client": "desktop",
+        _ws_send(ws, "/ws/chat", {"type": "auth", "client": "desktop",
                                   "conversation_mode": "history", "conversation_id": conv_id,
                                   "worldline": "steins_gate", "enable_tts": False})
         _recv_until(ws, "/ws/chat", {"session.ready"})

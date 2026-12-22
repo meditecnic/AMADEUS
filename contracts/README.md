@@ -6,9 +6,9 @@
 
 ## What it covers
 
-1. **`/ws/chat`**: all client→server and server→client frames (both v2 mainline frames and still-supported legacy v1 frames), `status` enums (`dsk`, `state`, `tts`), subprotocol auth, and WebSocket close codes (`1000`, `1012`, `4401`, `4403`, `4409`).
+1. **`/ws/chat`**: all client→server and server→client frames, `status` enums (`dsk`, `state`, `tts`), subprotocol auth, and WebSocket close codes (`1000`, `1012`, `4401`, `4403`, `4409`).
 2. **`/ws/voice`**: the composer's voice key (`desktop/src/workstation/composer/voice.ts`). It only transcribes: standalone voice frames (`tier="voice"`), binary PCM from the client, and close codes (`1000`, `1012`, `4401`, `4403`, `4409`). It never starts a turn, so no chat frames reach it.
-3. **HTTP API**: all 81 frontend-called HTTP endpoints (5 of them `planned`, see below) (method, path template, query parameters & mode constraints, request body schemas, media types, range/header contracts, and JSON response schemas) plus an inventory of the 8 legacy backend-only endpoints so route completeness stays enforced.
+3. **HTTP API**: all 84 frontend-called HTTP endpoints (5 of them `planned`, see below) (method, path template, query parameters & mode constraints, request body schemas, media types, range/header contracts, and JSON response schemas) plus an inventory of the 8 legacy backend-only endpoints so route completeness stays enforced.
 
 ## v0.2 stage 2 additions
 

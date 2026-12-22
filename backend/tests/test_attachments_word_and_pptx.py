@@ -319,7 +319,6 @@ def test_docx_upload_and_chat_turn_sends_body_and_table_text_without_ocr(
         with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
             ws.send_json({
                 "type": "auth",
-                "protocol_version": 2,
                 "worldline": "steins_gate",
                 "conversation_mode": "history",
                 "conversation_id": conv_id,
@@ -527,7 +526,6 @@ def test_docx_hidden_runs_stay_out_of_model_request(
         with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
             ws.send_json({
                 "type": "auth",
-                "protocol_version": 2,
                 "worldline": "steins_gate",
                 "conversation_mode": "history",
                 "conversation_id": conv_id,

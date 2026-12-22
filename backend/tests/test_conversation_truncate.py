@@ -557,7 +557,7 @@ def test_streaming_reply_across_memory_or_history_erasure(
     monkeypatch.setattr(jobs, "process_due_jobs_once", AsyncMock())
     try:
         with client.websocket_connect(f"/ws/chat?session_id={owner}") as ws:
-            ws.send_json({"type": "auth", "protocol_version": 2, "client": "desktop",
+            ws.send_json({"type": "auth", "client": "desktop",
                           "conversation_mode": "history", "conversation_id": cid})
             assert ws.receive_json()["type"] == "session.ready"
             ws.send_json({"type": "chat.send", "content": "next user message"})
@@ -672,7 +672,7 @@ def test_websocket_send_waits_for_truncate_and_uses_the_reloaded_prompt(
     monkeypatch.setattr(conversations, "request_erasure", pause)
 
     def auth(socket, conversation):
-        socket.send_json({"type": "auth", "protocol_version": 2, "client": "desktop",
+        socket.send_json({"type": "auth", "client": "desktop",
                           "conversation_mode": "history", "conversation_id": conversation})
         ready = socket.receive_json()
         assert ready["type"] == "session.ready"

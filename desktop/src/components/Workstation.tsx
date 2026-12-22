@@ -68,7 +68,6 @@ import type { MemoryLink, MemorySpaceControl } from '../memory-space/MemorySpace
 import { type MemoryOpenRequest } from '../memory-space/ChatMarks';
 
 const LazyMemorySpace = lazy(() => import('../memory-space/MemorySpace').then((m) => ({ default: m.MemorySpace })));
-const LazyTtsDebugPanel = lazy(() => import('./TtsDebugPanel').then((m) => ({ default: m.TtsDebugPanel })));
 
 /**
  * Post-login entrance, driven by the login terminal's timeline:
@@ -397,10 +396,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     try { localStorage.setItem(SIDE_WIDTH_KEY, String(width)); } catch {}
   }, []);
 
-  const TTS_DEBUG_ENABLED = (() => {
-    try { return localStorage.getItem('amadeus_pc_debug_tts') === 'true'; } catch { return false; }
-  })();
-
   useEffect(() => {
     if (!assetPackInfo) return;
     const timer = window.setTimeout(() => setAssetPackInfo(null), 4000);
@@ -462,7 +457,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     canSendChat,
     stopVoice,
     cancelTurn,
-    sendDebugTts,
     updateConfig,
     setRuntime,
     reconnect,
@@ -1414,15 +1408,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
         )}
       </PresenceModal>
 
-      {TTS_DEBUG_ENABLED && (
-        <Suspense fallback={null}>
-          <LazyTtsDebugPanel
-            sendDebugTts={sendDebugTts}
-            isSynthesizing={isSynthesizing}
-            isPlaying={playback.isPlaying}
-          />
-        </Suspense>
-      )}
     </div>
     </TipProvider>
     </OverlayRootContext.Provider>

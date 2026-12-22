@@ -326,28 +326,3 @@ async def test_rejected_segment_does_not_block_later_valid_segment():
         e.get("reason") == AudioErrorCode.INVALID_LANGUAGE.value
         for e in audio_errors
     )
-
-
-@pytest.mark.asyncio
-async def test_worker_queue_rejects_garbage_without_http():
-    tts = TTSQueueManager()
-    tts.emotion_ref_map = {
-        "neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "prompt"},
-    }
-    mock_client = MagicMock()
-    mock_client.is_closed = False
-    mock_client.post = AsyncMock()
-    tts.client = mock_client
-    delivered: list[dict] = []
-
-    async def cb(seq: int, payload: dict) -> None:
-        delivered.append(payload)
-
-    tts.reset_sequence("session-a", cb)
-    await tts.synthesize_and_queue("session-a", INCIDENT_RANDOM_3, "neutral")
-    await tts.gather_pending("session-a")
-
-    assert delivered
-    assert delivered[0]["error"] == AudioErrorCode.INVALID_LANGUAGE.value
-    assert delivered[0]["audio"] is None
-    mock_client.post.assert_not_awaited()

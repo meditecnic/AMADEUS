@@ -46,7 +46,7 @@ def fake_providers(monkeypatch):
 
 def authenticate(ws):
     ws.send_json({
-        "type": "auth", "protocol_version": 2, "client": "desktop",
+        "type": "auth", "client": "desktop",
         "conversation_mode": "draft", "enable_tts": False,
     })
     assert ws.receive_json()["type"] == "session.ready"
@@ -80,7 +80,7 @@ def _turn_clock(monkeypatch):
 def test_normal_turn_frames_match_main(app_client, fake_providers):
     with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
         authenticate(ws)
-        ws.send_json({"type": "chat", "content": "おはよう"})
+        ws.send_json({"type": "chat.send", "content": "おはよう"})
         frames = receive_turn(ws)
         identity = {key: frames[1][key] for key in ("conversation_id", "turn_id", "generation")}
         assert frames == [
@@ -114,7 +114,7 @@ def test_tools_are_offered_whatever_the_thinking_level(app_client, fake_provider
                 authenticate(ws)
                 ws.send_json({"type": "config_update", "reasoning_effort": effort})
                 assert ws.receive_json() == {"type": "config_applied", "reasoning_effort": effort}
-                ws.send_json({"type": "chat", "content": "この実験の考え方を説明して。"})
+                ws.send_json({"type": "chat.send", "content": "この実験の考え方を説明して。"})
                 assert receive_turn(ws)[-1]["type"] == "turn.completed"
 
         assert calls[0]["reasoning_effort"] == effort
@@ -148,7 +148,7 @@ def test_deadline_cancels_stream_preserves_text_and_allows_next_chat(
             session_id = str(uuid4())
             with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
                 authenticate(ws)
-                ws.send_json({"type": "chat", "content": "おはよう"})
+                ws.send_json({"type": "chat.send", "content": "おはよう"})
                 frames = receive_turn(ws)
                 assert frames[-1] == TIMEOUT_ERROR
                 assert frames[-2]["type"] == "turn.history_saved"
@@ -159,9 +159,8 @@ def test_deadline_cancels_stream_preserves_text_and_allows_next_chat(
                     assert ready[0]["ja"] == REPLY
                 session = chat_ws.sessions[session_id]
                 assert closed == [True]
-                assert not session.is_busy
                 # A new turn on the same socket also flushes any late frames from the old one.
-                ws.send_json({"type": "chat", "content": "もう一度"})
+                ws.send_json({"type": "chat.send", "content": "もう一度"})
                 following = receive_turn(ws)
                 assert [frame["type"] for frame in following[:2]] == ["turn.accepted", "turn.started"]
                 assert following[1]["turn_id"] != frames[1]["turn_id"]
@@ -196,7 +195,7 @@ def test_provider_stall_is_not_retried_by_guard_or_renderer(
             mp.setattr(type(deepseek_service), "get_chat_stream", staticmethod(stalled))
             with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
                 authenticate(ws)
-                ws.send_json({"type": "chat", "content": "おはよう"})
+                ws.send_json({"type": "chat.send", "content": "おはよう"})
                 assert receive_turn(ws)[-1] == TIMEOUT_ERROR
         assert len(calls) == (2 if renderer else 1)
         if renderer:
@@ -246,7 +245,7 @@ def test_deadline_cancels_unpublished_pipeline_work(app_client, fake_providers, 
     monkeypatch.setattr(type(deepseek_service), "translate_to_zh", staticmethod(translate))
     with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
         authenticate(ws)
-        ws.send_json({"type": "chat", "content": "おはよう"})
+        ws.send_json({"type": "chat.send", "content": "おはよう"})
         frames = receive_turn(ws)
         assert frames[-1] == TIMEOUT_ERROR
         assert [f["ja"] for f in frames if f["type"] == "segment.ready"] == [REPLY]
@@ -288,7 +287,7 @@ def test_deadline_includes_web_tools_and_renderer(app_client, fake_providers, mo
                 mp.setattr(type(deepseek_service), "get_chat_stream", staticmethod(foreign_draft))
             with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
                 authenticate(ws)
-                ws.send_json({"type": "chat", "content": "この実験の考え方を説明して。"})
+                ws.send_json({"type": "chat.send", "content": "この実験の考え方を説明して。"})
                 assert receive_turn(ws)[-1] == TIMEOUT_ERROR
         assert cancelled == [phase]
 
@@ -308,7 +307,7 @@ def test_guard_retries_share_one_deadline(app_client, fake_providers, monkeypatc
     with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws, monkeypatch.context() as clock:
         authenticate(ws)
         advance = app_client.portal.call(_turn_clock, clock)
-        ws.send_json({"type": "chat", "content": "おはよう"})
+        ws.send_json({"type": "chat.send", "content": "おはよう"})
         assert receive_turn(ws)[-1] == TIMEOUT_ERROR
     assert len(calls) == 2
 
@@ -349,7 +348,7 @@ def test_disconnect_during_slow_pipeline_cancel_persists_abort(
     # Starlette may propagate its cancelled WebSocket scope on context exit.
     with suppress(FutureCancelledError), app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
         authenticate(ws)
-        ws.send_json({"type": "chat", "content": "おはよう"})
+        ws.send_json({"type": "chat.send", "content": "おはよう"})
         try:
             assert translation_started.wait(2)
             session = chat_ws.sessions[session_id]
@@ -364,7 +363,7 @@ def test_disconnect_during_slow_pipeline_cancel_persists_abort(
     )
     assert history.status_code == 200
     assert ABORTED_TURN_NOTICE in str(history.json())
-    assert session.is_busy is False
+    assert session.turn_queue.active() is None
 
 
 @pytest.mark.timeout(5)
@@ -385,7 +384,7 @@ def test_deadline_stops_before_saving_completed_reply(app_client, fake_providers
     with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws, monkeypatch.context() as clock:
         authenticate(ws)
         advance = app_client.portal.call(_turn_clock, clock)
-        ws.send_json({"type": "chat", "content": "おはよう"})
+        ws.send_json({"type": "chat.send", "content": "おはよう"})
         frames = receive_turn(ws)
         assert [f["ja"] for f in frames if f["type"] == "segment.ready"] == [REPLY]
         assert frames[-1]["type"] == "turn.completed"

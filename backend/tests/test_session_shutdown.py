@@ -6,6 +6,8 @@ import pytest
 
 from app import main, models
 from app.routers import chat_ws
+from app.services.chat_turn_queue import Box, ChatTurn
+from app.services.conversation_slots import registry
 from app.services.conversations import conversation_service
 from app.services.memory import memory_service
 import app.services.memory_v11.jobs as jobs
@@ -19,6 +21,16 @@ def _attach_background_task(session: ChatSession, coro) -> asyncio.Task:
     session.background_tasks.add(task)
     task.add_done_callback(session.background_tasks.discard)
     return task
+
+
+def _attach_turn(session: ChatSession, coro, conversation_id: str) -> ChatTurn:
+    turn = ChatTurn(str(uuid4()), "owner", session.worldline, "okabe", conversation_id, "", asyncio.Queue(), queued=False)
+    turn.state = SessionState(session.session_id)
+    turn.entry = registry.register(turn.worldline, session.session_id, conversation_id, "turn", turn.owner)
+    turn.task = asyncio.create_task(coro)
+    turn.entry.attach(turn.task)
+    session.turn_queue.lanes[Box(turn.worldline, turn.identity_mode)] = [turn]
+    return turn
 
 
 def _install_fast_shutdown_clock(monkeypatch):
@@ -94,8 +106,7 @@ async def test_lifespan_drains_all_sessions_before_closing_services(monkeypatch)
 
                         tasks.append(_attach_background_task(current, persist()))
 
-                session.active_task = asyncio.create_task(save_after_cancel())
-                tasks.append(session.active_task)
+                tasks.append(_attach_turn(session, save_after_cancel(), selected["id"]).task)
                 await asyncio.sleep(0)
         assert all(task.done() for task in tasks)
         for session, conversation_id in sessions:
@@ -128,15 +139,6 @@ async def test_shutdown_has_one_global_grace_and_cancels_timed_out_tasks(
         finally:
             cancelled.append(index)
 
-    for index in range(3):
-        session = ChatSession(str(uuid4()))
-        chat_ws.sessions[session.session_id] = session
-        tasks.append(_attach_background_task(session, blocked(index)))
-        stream = AsyncMock()
-        session.active_task_state = SessionState(session.session_id)
-        session.active_task_state.active_streams.add(stream)
-        streams.append(stream)
-
     async def active_turn():
         try:
             await asyncio.Event().wait()
@@ -144,8 +146,20 @@ async def test_shutdown_has_one_global_grace_and_cancels_timed_out_tasks(
             clock["offset"] += active_cleanup_delay
             await asyncio.sleep(0)
 
-    session.active_task = asyncio.create_task(active_turn())
-    tasks.append(session.active_task)
+    async def finished_turn():
+        return None
+
+    turns = []
+    for index in range(3):
+        session = ChatSession(str(uuid4()))
+        chat_ws.sessions[session.session_id] = session
+        tasks.append(_attach_background_task(session, blocked(index)))
+        stream = AsyncMock()
+        turns.append(_attach_turn(session, active_turn() if index == 2 else finished_turn(), str(uuid4())))
+        turns[-1].state.active_streams.add(stream)
+        streams.append(stream)
+
+    tasks.append(turns[-1].task)
     await asyncio.sleep(0)
     try:
         await asyncio.wait_for(chat_ws.close_chat_sessions(), 5.0)
@@ -156,7 +170,7 @@ async def test_shutdown_has_one_global_grace_and_cancels_timed_out_tasks(
         assert all(task.cancelled() for task in tasks)
         for stream in streams:
             stream.aclose.assert_awaited_once()
-        assert all(not session.active_task_state.active_streams for session in chat_ws.sessions.values())
+        assert all(not turn.state.active_streams for turn in turns)
     finally:
         for task in tasks:
             task.cancel()

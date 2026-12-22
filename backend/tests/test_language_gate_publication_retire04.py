@@ -534,15 +534,6 @@ def test_p1_v2_ws_neutral_label_no_invalid_language_audio_error(app_client):
             self.texts.append(text)
             return b"audio"
 
-        def reset_sequence(self, *a, **k):
-            return None
-
-        def cancel_pending(self, *a, **k):
-            return None
-
-        async def gather_pending(self, *a, **k):
-            return None
-
     class _LabelThenJa:
         def __init__(self):
             self.call_count = 0
@@ -575,7 +566,6 @@ def test_p1_v2_ws_neutral_label_no_invalid_language_audio_error(app_client):
                     "type": "auth",
                     "api_key": "test-key",
                     "client": "desktop",
-                    "protocol_version": 2,
                     "enable_tts": True,
                 }
             )
@@ -647,15 +637,6 @@ def test_p1_v2_ws_trailing_label_only_display_without_audio_error(app_client):
             self.texts.append(text)
             return b"audio"
 
-        def reset_sequence(self, *a, **k):
-            return None
-
-        def cancel_pending(self, *a, **k):
-            return None
-
-        async def gather_pending(self, *a, **k):
-            return None
-
     provider = _LabelOnly()
     tts = _RecordingTTS()
     session_id = f"retire04-v2-label-only-{uuid.uuid4().hex[:8]}"
@@ -667,7 +648,6 @@ def test_p1_v2_ws_trailing_label_only_display_without_audio_error(app_client):
                     "type": "auth",
                     "api_key": "test-key",
                     "client": "desktop",
-                    "protocol_version": 2,
                     "enable_tts": True,
                 }
             )

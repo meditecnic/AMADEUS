@@ -30,7 +30,7 @@ async def test_same_worldline_replaces_connection_without_closing_itself(kind):
 def test_voice_connect_does_not_kick_chat(app_client):
     session_id = f"lease-kinds-{uuid4()}"
     with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as chat:
-        chat.send_json({"type": "auth", "protocol_version": 2, "enable_tts": False})
+        chat.send_json({"type": "auth", "enable_tts": False})
         assert chat.receive_json()["type"] == "session.ready"
         with app_client.websocket_connect(
             f"/ws/voice?session_id={session_id}&worldline=steins_gate"
@@ -88,7 +88,6 @@ def test_worldline_switch_runtime_failure_is_correlated_and_keeps_old_lease(
         websocket.send_json({
             "type": "auth",
             "client": "desktop",
-            "protocol_version": 2,
             "worldline": "steins_gate",
             "enable_tts": False,
         })
@@ -119,7 +118,6 @@ def test_worldline_switch_runtime_failure_is_correlated_and_keeps_old_lease(
             replacement.send_json({
                 "type": "auth",
                 "client": "desktop",
-                "protocol_version": 2,
                 "worldline": "steins_gate",
                 "enable_tts": False,
             })
@@ -141,7 +139,6 @@ def test_unauthenticated_worldline_switch_is_correlated_without_switching(
                     isolated_provider_credentials.delete("deepseek")
                     websocket.send_json({
                         "type": "auth",
-                        "protocol_version": 2,
                         "worldline": "steins_gate",
                         "conversation_mode": "draft",
                     })

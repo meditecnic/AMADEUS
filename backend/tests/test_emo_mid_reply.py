@@ -14,6 +14,7 @@ from app.db import init_db
 from app.domain.emotion_tags import EmotionTagFilter, strip_emotion_tags
 from app.domain.japanese_response_renderer import normalize_rendered_japanese
 from app.routers import chat_ws
+from app.services import tts_queue
 from app.services.conversations import conversation_service
 from app.services.memory_v11 import jobs
 from foreground_gates import create_selected
@@ -35,7 +36,7 @@ async def conversation():
     return str(row["id"])
 
 
-async def run_turn(monkeypatch, conversation, chunks, *, protocol=2, client="desktop"):
+async def run_turn(monkeypatch, conversation, chunks):
     async def stream(*args, **kwargs):
         for chunk in chunks:
             yield {"content": chunk}
@@ -43,24 +44,13 @@ async def run_turn(monkeypatch, conversation, chunks, *, protocol=2, client="des
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", stream)
     patch_pipeline(monkeypatch, "translate_with_provider", AsyncMock(return_value="中文。"))
     speech = AsyncMock(return_value=b"offline-audio")
-    monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_async", staticmethod(speech))
+    monkeypatch.setattr(type(tts_queue.tts_manager), "synthesize_async", staticmethod(speech))
 
-    async def queue_speech(session_id, text, emotion, **kwargs):
-        await speech(text, emotion)
-        return await chat_ws.tts_manager.queue_silent(session_id, text, emotion, "offline-test")
-
-    async def stream_speech(text, emotion, **kwargs):
-        await speech(text, emotion)
-        yield None, b"offline-pcm"
-
-    monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_and_queue", staticmethod(queue_speech))
-    monkeypatch.setattr(type(chat_ws.tts_manager), "stream_pcm", staticmethod(stream_speech))
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", staticmethod(lambda *a, **k: None))
     patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value="TEST"))
     monkeypatch.setattr("app.services.memory_v11.jobs.enqueue_memory_job", AsyncMock())
     session = SessionState("emo-test")
-    session.client_type = client
-    session.protocol_version = protocol
+    session.client_type = "desktop"
     session.enable_tts = True
     session.conversation_id = conversation
     session.api_key = "test-key"
@@ -195,16 +185,15 @@ async def test_a_tag_before_a_tool_call_is_not_published(monkeypatch):
     publish.assert_not_awaited()
 
 
-async def assert_tagged_turn_matches_plain(monkeypatch, conversation, *, protocol=2, client="desktop"):
+async def assert_tagged_turn_matches_plain(monkeypatch, conversation):
     tagged = f"[EMO:happy] {FIRST}  [EMO:sad]  {BODY[len(FIRST):]}"
     plain = f"[EMO:happy] {FIRST} {BODY[len(FIRST):]}"
     snapshots = []
     for raw in (tagged, plain):
         events, speech, rows, _ = await run_turn(
-            monkeypatch, conversation, [raw], protocol=protocol, client=client,
+            monkeypatch, conversation, [raw],
         )
-        ui = ([e["ja"] for e in events if e.get("type") == "segment.ready"]
-              if protocol >= 2 else [e["content"] for e in events if e.get("type") == "text_chunk"])
+        ui = [e["ja"] for e in events if e.get("type") == "segment.ready"]
         tts = [call.args[0] for call in speech.call_args_list]
         assert ui and tts and rows[-1]["role"] == "assistant"
         snapshots.append((ui, tts, rows[-1]["content"]))
@@ -213,8 +202,3 @@ async def assert_tagged_turn_matches_plain(monkeypatch, conversation, *, protoco
 
 async def test_sentence_gap_survives_publication_and_history(monkeypatch, conversation):
     await assert_tagged_turn_matches_plain(monkeypatch, conversation)
-
-
-async def test_v1_sentence_gap(monkeypatch, conversation):
-    for client in ("desktop", "voice"):
-        await assert_tagged_turn_matches_plain(monkeypatch, conversation, protocol=1, client=client)

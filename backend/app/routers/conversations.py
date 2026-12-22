@@ -55,7 +55,6 @@ async def _settle_foreground(conversation_id: str, session_id: str, worldline: s
         registry.set_content_epoch(worldline, session_id, conversation_id, epoch)
         return
     from app.routers.chat_ws import sessions
-    from app.services.foreground_flows import settle_change
 
     registry.slot(worldline, session_id, conversation_id).cache = None
     session = sessions.get(session_id)
@@ -66,7 +65,7 @@ async def _settle_foreground(conversation_id: str, session_id: str, worldline: s
             provider_id=str(deleted.get("provider_id") or "deepseek"), model=deleted.get("model_id"),
             identity_mode=normalize_identity_mode(session.default_identity_mode),
         ):
-            await settle_change(session, before, session.generation)
+            await session.turn_queue.hide_lost(before)
     conversation_service.repair_selection(session_id, worldline, conversation_id, neighbor or "")
 
 
@@ -618,7 +617,7 @@ async def regenerate_reply(conversation_id: str, request: RegenerateRequest, ses
             raise _conflict("stale_message")
         epoch = await models.get_conversation_content_epoch(session_id, wl, conversation_id)
         session = sessions.get(session_id)
-        if not session or session.protocol_version < 2:
+        if not session:
             raise _not_open()
         queue = session.turn_queue
         channel = queue.channel
@@ -635,7 +634,7 @@ async def regenerate_reply(conversation_id: str, request: RegenerateRequest, ses
                              record.get("model_id"), tuple(file["id"] for file in files))
         turn = queue.register(ChatTurn(
             str(uuid4()), owner, wl, identity, conversation_id, user["content"], outbox,
-            session.protocol_version, queued=False, revision=binding.generation,
+            queued=False, revision=binding.generation,
             reasoning_effort=session.reasoning_effort, replacement=target, queue=queue,
         ))
         return {"turn_id": turn.id}

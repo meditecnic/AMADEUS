@@ -9,6 +9,7 @@ import pytest
 from pipeline_patch import patch_pipeline
 from app.security.guard import contains_leak
 from app.routers import chat_ws
+from app.services import tts_queue
 from app.routers.chat_ws import sessions
 from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.generation import get_clean_text_stream
@@ -135,7 +136,7 @@ async def test_renderer_failure_discards_cached_suffix_with_same_call_budget(mon
 
 
 def _auth(ws, *, enable_tts=False):
-    ws.send_json({"type": "auth", "client": "desktop", "protocol_version": 2, "enable_tts": enable_tts})
+    ws.send_json({"type": "auth", "client": "desktop", "enable_tts": enable_tts})
     while True:
         frame = ws.receive_json()
         assert frame["type"] != "error", frame
@@ -197,7 +198,7 @@ def test_tts_rejection_is_visible_silent_and_does_not_block_next_segment(app_cli
     patch_pipeline(monkeypatch, "deepseek_service", provider)
     patch_pipeline(monkeypatch, "should_hard_reject_tts_source", lambda text: text == rejected)
     synthesize = AsyncMock(return_value=b"fake-audio")
-    monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_async", synthesize)
+    monkeypatch.setattr(type(tts_queue.tts_manager), "synthesize_async", synthesize)
     session_id = f"tts-local-{uuid4()}"
     with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
         _auth(ws, enable_tts=True)

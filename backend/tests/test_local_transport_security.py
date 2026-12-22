@@ -75,20 +75,14 @@ REF = {'ref_audio_path': 'synthetic.wav', 'prompt_text': 'こんにちは'}
 
 
 @pytest.mark.parametrize('url', ['http://evil.example:9880', 'http://127.1:9880', 'http://2130706433:9880', 'file:///tmp/tts', 'http://user@localhost:9880', 'http://localhost:99999', 'http://localhost:9880?next=evil', 'http://localhost:9880#fragment'])
-@pytest.mark.parametrize('streaming', [False, True])
-async def test_tts_rejects_unsafe_urls_before_request(url, streaming, monkeypatch):
+async def test_tts_rejects_unsafe_urls_before_request(url, monkeypatch):
     monkeypatch.delenv('AMADEUS_ALLOW_REMOTE_SOVITS', raising=False)
     manager = TTSQueueManager()
     manager.emotion_ref_map = {'neutral': REF}
-    manager.client = SimpleNamespace(is_closed=False, post=AsyncMock(return_value=SimpleNamespace(status_code=200, content=b'audio')), stream=MagicMock(side_effect=AssertionError('unexpected request')))
+    manager.client = SimpleNamespace(is_closed=False, post=AsyncMock(return_value=SimpleNamespace(status_code=200, content=b'audio')))
     with pytest.raises(TTSServiceError):
-        if streaming:
-            async for _ in manager.stream_pcm('こんにちは。', 'neutral', sovits_url=url):
-                pass
-        else:
-            await manager.synthesize_async('こんにちは。', 'neutral', sovits_url=url)
+        await manager.synthesize_async('こんにちは。', 'neutral', sovits_url=url)
     manager.client.post.assert_not_awaited()
-    manager.client.stream.assert_not_called()
 
 
 @pytest.mark.parametrize('url,remote', [('http://localhost:9880', False), ('http://127.0.0.1:9881', False), ('http://[::1]:9880', False), ('https://tts.example:9880', True)])

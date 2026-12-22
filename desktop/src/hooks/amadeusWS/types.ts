@@ -207,7 +207,6 @@ export interface UseAmadeusWSReturn {
   canSendChat?: (content: string, attachmentIds?: readonly string[]) => boolean;
   stopVoice: () => void;
   cancelTurn: () => void;
-  sendDebugTts: (emotion: string, text: string) => void;
   updateConfig: (patch: Partial<Omit<UseAmadeusWSParams, 'onAudioChunk'>>) => void;
   /** C1 in-place runtime switch (provider/model/reasoning_effort) without socket reconnect. */
   setRuntime?: (patch: SetRuntimeRequest) => Promise<SetRuntimeResult>;

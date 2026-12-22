@@ -250,7 +250,7 @@ async def test_abnormal_disconnect_cleanup(setup_test_db):
             ready = await asyncio.wait_for(ws.send_queue.get(), timeout=5)
             assert ready["type"] == "session.ready"
 
-            await ws.recv_queue.put({"type": "chat", "content": "Hello"})
+            await ws.recv_queue.put({"type": "chat.send", "content": "Hello"})
             await asyncio.wait_for(stream_started.wait(), timeout=5)
 
             session_state = sessions.get(session_id)

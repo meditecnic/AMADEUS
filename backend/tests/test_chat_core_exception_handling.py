@@ -74,7 +74,6 @@ def test_conversation_switch_failure_is_logged_and_reader_survives(
         websocket.send_json({
             "type": "auth",
             "client": "desktop",
-            "protocol_version": 2,
             "worldline": "steins_gate",
             "conversation_mode": "draft",
         })

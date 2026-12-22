@@ -13,7 +13,7 @@ import pytest
 from pipeline_patch import patch_pipeline
 from app import db, models
 from app.routers import chat_ws
-from app.services import voice_cache
+from app.services import tts_queue, voice_cache
 from app.services.chat_turn_queue import ChatTurnQueue
 from app.services.conversations import ConversationNotFound, conversation_service
 from app.services.memory_v11 import jobs
@@ -102,7 +102,7 @@ def chat(app_client, monkeypatch):
     extraction = AsyncMock()
     patch_pipeline(monkeypatch, "deepseek_service", provider)
     patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value=""))
-    monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_async", voice)
+    monkeypatch.setattr(type(tts_queue.tts_manager), "synthesize_async", voice)
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", title)
     monkeypatch.setattr(jobs, "enqueue_memory_job", extraction)
     owner = f"queue-{uuid4()}"
@@ -147,7 +147,6 @@ def auth(ws, cid, *, tts=False, worldline=SG, reasoning_effort=None):
     ws.send_json(
         {
             "type": "auth",
-            "protocol_version": 2,
             "client": "desktop",
             "conversation_id": cid,
             "conversation_mode": "history",
@@ -300,7 +299,7 @@ def test_replacement_auth_keeps_its_runtime_during_old_socket_write(chat, monkey
         })
         assert write_started.wait(7)
         new.send_json({
-            "type": "auth", "protocol_version": 2, "client": "desktop",
+            "type": "auth", "client": "desktop",
             "conversation_id": replacement, "reasoning_effort": "low", "enable_tts": False,
         })
         # The replacement either waits on the lock or already applied its runtime at lease acquisition.
@@ -470,7 +469,7 @@ def test_reconnect_ready_and_next_turn_follow_persisted_runtime_after_lost_ack(c
     url = f"/ws/chat?session_id={owner}"
     address = f"/api/conversations/{cid}"
     old_auth = {
-        "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": SG,
+        "type": "auth", "client": "desktop", "worldline": SG,
         "conversation_mode": "history", "conversation_id": cid, "enable_tts": False,
         "provider_id": "deepseek", "model": "deepseek-flash", "reasoning_effort": "max",
     }
@@ -515,7 +514,7 @@ def test_rejected_runtime_recovery_persists_on_auth_and_cannot_replay_after_new_
     url = f"/ws/chat?session_id={owner}"
     address = f"/api/conversations/{cid}"
     initial = {
-        "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": SG,
+        "type": "auth", "client": "desktop", "worldline": SG,
         "conversation_mode": "history", "conversation_id": cid,
     }
     request = {
@@ -1227,30 +1226,6 @@ def test_deleting_one_box_conversation_leaves_the_other_box_running(chat):
         assert database.execute(
             "SELECT COUNT(*) FROM messages WHERE conversation_id = ?", (a,)
         ).fetchone() == (0,)
-
-
-def test_v1_stays_busy_while_any_box_has_work(chat):
-    client, owner, provider, *_ = chat
-    a = conv(client, owner, identity_mode="self")
-    b = conv(client, owner, identity_mode="okabe")
-    held, refused = provider.gate("旧版の文"), provider.gate("旧版の二通目")
-    with client.websocket_connect(f"/ws/chat?session_id={owner}") as ws:
-        ws.send_json({"type": "auth", "client": "desktop", "conversation_id": a})
-        receive(ws, "session.ready", conversation_id=a)
-        ws.send_json({"type": "chat", "content": "旧版の文"})
-        assert held.started.wait(5)
-        select(ws, b)
-        ws.send_json({"type": "chat", "content": "旧版の二通目"})
-        for _ in range(200):
-            frame = ws.receive_json()
-            if frame["type"] == "error":
-                assert frame["message"] == "系统正在处理中，请稍后再试"
-                break
-        else:
-            raise AssertionError("v1 send during another box's turn was not refused")
-        held.finish.set()
-    assert not refused.started.is_set()
-    assert history(client, owner, b) == []
 
 
 def test_four_boxes_generate_at_once_and_keep_memory_apart(chat, monkeypatch):

@@ -48,7 +48,7 @@ class GatedProvider:
 
 
 def auth(ws, **overrides):
-    frame = {"type": "auth", "client": "desktop", "protocol_version": 2, "enable_tts": False}
+    frame = {"type": "auth", "client": "desktop", "enable_tts": False}
     frame.update(overrides)
     ws.send_json(frame)
     return receive_until(ws, "session.ready")[-1]
@@ -129,7 +129,7 @@ def test_failed_auth_and_disconnect_do_not_cancel_another_connections_turn(
         assert provider.started[0].wait(3)
         isolated_provider_credentials.delete("deepseek")
         with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as b:
-            b.send_json({"type": "auth", "protocol_version": 2})
+            b.send_json({"type": "auth"})
             error = b.receive_json()
             assert error["type"] == "error"
             assert "API Key" in error["message"]
@@ -142,36 +142,12 @@ def test_failed_auth_and_disconnect_do_not_cancel_another_connections_turn(
         assert not any(ABORTED_TURN_NOTICE in row["content"] for row in history)
 
 
-@pytest.mark.timeout(15)
-def test_tts_debug_records_owner_and_disconnect_cancels_own_task(app_client, monkeypatch):
-    started = threading.Event()
-    cancelled = threading.Event()
-
-    async def blocked_tts(*args):
-        started.set()
-        try:
-            await asyncio.Event().wait()
-        except asyncio.CancelledError:
-            cancelled.set()
-            raise
-
-    monkeypatch.setattr(chat_ws, "run_tts_pipeline", blocked_tts)
-    session_id = f"debug-owner-{uuid4()}"
-    with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
-        auth(ws)
-        ws.send_json({"type": "tts_debug", "content": "日本語の試験よ。", "emotion": "neutral"})
-        assert started.wait(3)
-    assert cancelled.wait(3)
-
-
-async def test_cancel_inflight_clears_task_and_connection_owner():
+async def test_cancel_inflight_clears_the_task():
     session = SessionState("clear-owner")
     session.active_task = asyncio.create_task(asyncio.Event().wait())
-    session.active_task_connection_id = "connection-id"
     session.is_busy = True
     assert await cancel_inflight(session) == 1
     assert session.active_task is None
-    assert session.active_task_connection_id is None
     assert session.is_busy is False
 
 
@@ -185,7 +161,6 @@ async def test_cancel_preserves_replacement_turn_and_its_streams():
         nonlocal replacement
         replacement = asyncio.create_task(asyncio.Event().wait())
         session.active_task = replacement
-        session.active_task_connection_id = "new-owner"
         session.is_busy = True
         session.active_streams = {stream}
 
@@ -198,7 +173,6 @@ async def test_cancel_preserves_replacement_turn_and_its_streams():
 
     old = asyncio.create_task(original())
     session.active_task = old
-    session.active_task_connection_id = "old-owner"
     session.is_busy = True
     await started.wait()
     try:
@@ -206,7 +180,6 @@ async def test_cancel_preserves_replacement_turn_and_its_streams():
         assert old.cancelled()
         assert replacement is not None and not replacement.done()
         assert session.active_task is replacement
-        assert session.active_task_connection_id == "new-owner"
         assert session.is_busy
         assert session.active_streams == {stream}
         stream.aclose.assert_not_awaited()

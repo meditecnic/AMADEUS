@@ -45,7 +45,6 @@ vi.mock('../hooks/useAmadeusWS', () => ({
         sendChat: wsSpies.sendChat,
         stopVoice: vi.fn(),
         cancelTurn: vi.fn(),
-        sendDebugTts: vi.fn(),
         updateConfig: vi.fn(),
         reconnect: wsSpies.reconnect,
         switchConversation: wsSpies.switchConversation,
@@ -103,7 +102,6 @@ vi.mock('./SettingsModal', () => ({
 vi.mock('./HistorySidebar', () => ({
   HistorySidebar: () => <div data-testid="history-sidebar" />,
 }));
-vi.mock('./TtsDebugPanel', () => ({ TtsDebugPanel: () => null }));
 vi.mock('./AvatarViewer', () => ({ default: () => null }));
 vi.mock('./SpriteAnimator', () => ({ default: () => null }));
 vi.mock('./BilingualMessage', () => ({
@@ -273,7 +271,6 @@ describe('Workstation S4-DS dark-only chrome', () => {
       sendChat: wsSpies.sendChat,
       stopVoice: vi.fn(),
       cancelTurn: vi.fn(),
-      sendDebugTts: vi.fn(),
       updateConfig: vi.fn(),
       reconnect: wsSpies.reconnect,
       switchConversation: wsSpies.switchConversation,
@@ -305,7 +302,6 @@ describe('Workstation S4-DS dark-only chrome', () => {
         sendChat: wsSpies.sendChat,
         stopVoice: vi.fn(),
         cancelTurn: vi.fn(),
-        sendDebugTts: vi.fn(),
         updateConfig: vi.fn(),
         reconnect: wsSpies.reconnect,
         switchConversation: wsSpies.switchConversation,
@@ -502,7 +498,7 @@ describe('Workstation S4-DS dark-only chrome', () => {
     const socket = (status: string, retry: unknown, messages: unknown[]) => ({
       status, retry, messages,
       isThinking: false, isSynthesizing: false, emotion: 'neutral',
-      sendChat: wsSpies.sendChat, stopVoice: vi.fn(), cancelTurn: vi.fn(), sendDebugTts: vi.fn(), updateConfig: vi.fn(),
+      sendChat: wsSpies.sendChat, stopVoice: vi.fn(), cancelTurn: vi.fn(), updateConfig: vi.fn(),
       reconnect: wsSpies.reconnect, switchConversation: wsSpies.switchConversation, switchWorldline: wsSpies.switchWorldline,
       wsRef: { current: null },
     });

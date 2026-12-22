@@ -370,7 +370,7 @@ def test_image_history_after_provider_switch(isolated_provider_credentials, tmp_
         runtime = {"conversation_id": cid, "worldline": "steins_gate", "model": VISION_MODEL}
         with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
             ws.send_json({
-                **runtime, "type": "auth", "protocol_version": 2, "conversation_mode": "history",
+                **runtime, "type": "auth", "conversation_mode": "history",
                 "client": "desktop", "provider_id": first, "enable_tts": False,
             })
             assert ws.receive_json()["type"] == "session.ready"
@@ -434,7 +434,7 @@ def test_unconfirmed_image_keeps_search_blocked(isolated_provider_credentials, t
         provider = _create_opted_profile(client, capabilities_to_enable=("vision",) if legacy else ())
         cid = _create_conv(client, session_id, provider, VISION_MODEL)
         auth = {
-            "type": "auth", "protocol_version": 2, "conversation_mode": "history", "conversation_id": cid,
+            "type": "auth", "conversation_mode": "history", "conversation_id": cid,
             "worldline": "steins_gate", "client": "desktop", "provider_id": provider,
             "model": VISION_MODEL, "enable_tts": False,
         }
@@ -500,7 +500,6 @@ def test_vision_upload_send_reopen_history_cap_and_non_vision_degradation(
         with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
             ws.send_json({
                 "type": "auth",
-                "protocol_version": 2,
                 "conversation_mode": "history",
                 "conversation_id": conv_id,
                 "worldline": "steins_gate",
@@ -637,7 +636,6 @@ def test_ocr_text_is_user_data_counted_once_and_searches_nothing_by_itself(
         with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
             ws.send_json({
                 "type": "auth",
-                "protocol_version": 2,
                 "conversation_mode": "history",
                 "conversation_id": conv_id,
                 "worldline": "steins_gate",
@@ -735,7 +733,6 @@ def test_erasure_removes_attachments_thumbnails_and_ocr_plaintext_and_backups_sk
         with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
             ws.send_json({
                 "type": "auth",
-                "protocol_version": 2,
                 "conversation_mode": "history",
                 "conversation_id": conv_id,
                 "worldline": "steins_gate",
@@ -933,7 +930,6 @@ def test_v2_vision_recovery_fallback_keeps_image_undelivered(
         with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
             ws.send_json({
                 "type": "auth",
-                "protocol_version": 2,
                 "conversation_mode": "history",
                 "conversation_id": conv_id,
                 "worldline": "steins_gate",
@@ -973,4 +969,3 @@ def test_v2_vision_recovery_fallback_keeps_image_undelivered(
         followup_payload = json.dumps(chat_requests[-1]["messages"], ensure_ascii=False)
         assert base64.b64encode(png).decode("ascii") not in followup_payload
         assert "[图片附件（未确认送达，原图未发送）：photo.png]" in followup_payload
-

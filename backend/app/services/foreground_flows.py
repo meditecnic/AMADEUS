@@ -42,16 +42,6 @@ async def runtime_locked(session: ChatSession):
         session.runtime_lock.release()
 
 
-async def settle_change(session: ChatSession, old_generation: int, new_generation: int) -> None:
-    await session.turn_queue.hide_lost(old_generation)
-    if (session.active_task is not None and not session.active_task.done()
-            and session.active_task_generation != new_generation):
-        state = session.active_task_state
-        if state is not None and state.active_segment_pipeline is not None:
-            await state.active_segment_pipeline.cancel(reason="superseded_generation")
-        session.active_task.cancel()
-
-
 async def conversation_emotion(session: ChatSession, worldline: str, conversation_id: str | None,
                                client_type: str | None = None) -> str:
     if not conversation_id:
@@ -274,8 +264,7 @@ def claim_settings(session: ChatSession, data: dict) -> dict[str, Any]:
     from app.security.prompt import SYSTEM_PROMPT_BASE
     from app.services.prompt_compiler import sanitize_self_name
 
-    requested_protocol = data.get("protocol_version", data.get("protocol", 1))
-    settings: dict[str, Any] = {"protocol_version": 2 if requested_protocol in (2, "2", "v2") else 1}
+    settings: dict[str, Any] = {}
     raw_default_mode = data.get("default_identity_mode", data.get("identity_mode"))
     if raw_default_mode is not None:
         try:
@@ -314,7 +303,7 @@ async def prepare_claim(session: ChatSession, data: dict, scope: RuntimeScope) -
     worldline = requested_worldline if requested_worldline in ("steins_gate", "beta") else session.worldline
     settings = claim_settings(session, data)
     mode = str(data.get("conversation_mode") or "history").strip()
-    if settings["protocol_version"] < 2 or mode not in {"draft", "history"}:
+    if mode not in {"draft", "history"}:
         mode = "history"
     requested_id = str(data.get("conversation_id") or "").strip() or None
     current = session.current
@@ -406,7 +395,6 @@ async def prepare_claim(session: ChatSession, data: dict, scope: RuntimeScope) -
 class Takeover:
     sockets: list = field(default_factory=list)
     owners: set[str] = field(default_factory=set)
-    inflight: Any = None
 
 
 async def commit_claim(session: ChatSession, connection_id: str, websocket, claim: Claim):
@@ -426,9 +414,6 @@ async def commit_claim(session: ChatSession, connection_id: str, websocket, clai
             setattr(session, name, value)
         replaced.sockets.extend(session_coordinator.claim(session.session_id, new.worldline, websocket))
         replaced.owners.update(turn.owner for turn in session.turn_queue.turns() if turn.owner != connection_id)
-        if (session.active_task is not None and not session.active_task.done()
-                and session.active_task_connection_id != connection_id):
-            replaced.inflight = session.active_task_state
 
     check = exists(session, claim.worldline, claim.conversation_id) if claim.conversation_id else None
     new = await session.foreground.commit(change, check=check, persist=True, bind=connection_id, applied=applied)

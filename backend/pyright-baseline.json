@@ -1,7 +1,7 @@
 {
   "app/models.py": 3,
   "app/routers/asset_pack.py": 1,
-  "app/routers/chat_ws.py": 19,
+  "app/routers/chat_ws.py": 13,
   "app/security/log_privacy.py": 1,
   "app/security/passcode.py": 1,
   "app/services/attachments.py": 2,
@@ -15,7 +15,7 @@
   "app/services/data_relocation.py": 6,
   "app/services/deepseek.py": 2,
   "app/services/foreground.py": 2,
-  "app/services/foreground_flows.py": 8,
+  "app/services/foreground_flows.py": 7,
   "app/services/memory.py": 3,
   "app/services/memory_v11/chart.py": 1,
   "app/services/memory_v11/diary_generation.py": 2,
@@ -35,12 +35,11 @@
   "app/services/turn_pipeline/generation.py": 7,
   "app/services/turn_pipeline/history_compression.py": 1,
   "app/services/turn_pipeline/lifecycle.py": 2,
-  "app/services/turn_pipeline/processor.py": 21,
+  "app/services/turn_pipeline/processor.py": 20,
   "app/services/turn_pipeline/requests.py": 10,
   "app/services/turn_pipeline/routing.py": 1,
   "app/services/turn_pipeline/session_runtime.py": 7,
   "app/services/turn_pipeline/session_state.py": 1,
   "app/services/turn_pipeline/translation.py": 1,
-  "app/services/turn_pipeline/tts_delivery.py": 1,
   "app/services/turn_tool_orchestrator.py": 1
 }

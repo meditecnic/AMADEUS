@@ -470,7 +470,6 @@ async def test_sse_tool_call_fragments_merge_across_openai_and_responses_adapter
             api_key="offline",
             reasoning_effort=None,
             active_streams=set(),
-            protocol_version=1,
             last_assistant_emotion="neutral",
         )
         _text, _emo, merged, _found = await get_clean_text_stream(
@@ -765,7 +764,6 @@ async def test_second_round_retry_drops_deleted_and_revised_candidates_and_keeps
             {
                 "type": "auth",
                 "client": "desktop",
-                "protocol_version": 2,
                 "worldline": "steins_gate",
                 "conversation_mode": "history",
                 "conversation_id": str(conv["id"]),

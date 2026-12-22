@@ -245,8 +245,8 @@ async def test_component_pipeline_and_repair_path_normalize_subtitles(isolated_s
     assert event[1]["content"] == expected
 
 
-def test_ws_v2_and_v1_normalize_subtitles_including_r07(app_client):
-    """True v2 and v1 WS paths normalize subtitles and pass JA source for R07."""
+def test_ws_normalizes_subtitles_including_r07(app_client):
+    """The WS path normalizes subtitles and passes JA source for R07."""
 
     class _MockProvider:
         async def get_chat_stream(self, **_kwargs):
@@ -262,24 +262,14 @@ def test_ws_v2_and_v1_normalize_subtitles_including_r07(app_client):
         async def synthesize_async(self, text, emotion_tag, sovits_url=None):
             return b""
 
-        def reset_sequence(self, session_id, send_callback):
-            return None
-
-        def cancel_pending(self, session_id):
-            return None
-
-        async def gather_pending(self, session_id):
-            return None
-
     expected_zh = "克里斯蒂娜调查了这个世界线收束范围，Labmem用IBN 5100发D-Mail。"
     with pipeline_patch("deepseek_service", _MockProvider()):
-        # 1. Protocol v2 WS
         with pipeline_patch("tts_manager", _SilentTTS()):
             v2_session_id = f"q87-ws-v2-{uuid.uuid4().hex[:10]}"
             with app_client.websocket_connect(f"/ws/chat?session_id={v2_session_id}") as ws:
                 ws.send_json({
                     "type": "auth", "api_key": "test-key", "client": "desktop",
-                    "protocol_version": 2, "enable_tts": False,
+                    "enable_tts": False,
                 })
                 ws.send_json({"type": "chat.send", "content": "研究所はどう？"})
                 responses = []
@@ -300,21 +290,3 @@ def test_ws_v2_and_v1_normalize_subtitles_including_r07(app_client):
             assert msgs.status_code == 200
             assistant_rows = [m for m in msgs.json() if m.get("role") == "assistant"]
             assert assistant_rows and assistant_rows[-1]["translation"] == expected_zh
-
-        # 2. Protocol v1 WS whole-turn translation (uses real tts_manager.queue_silent when enable_tts=False)
-        v1_session_id = f"q87-ws-v1-{uuid.uuid4().hex[:10]}"
-        with app_client.websocket_connect(f"/ws/chat?session_id={v1_session_id}") as ws:
-            ws.send_json({
-                "type": "auth", "api_key": "test-key", "client": "desktop",
-                "protocol_version": 1, "enable_tts": False,
-            })
-            ws.send_json({"type": "chat", "content": "研究所はどう？"})
-            v1_frames = []
-            while True:
-                frame = ws.receive_json()
-                v1_frames.append(frame)
-                assert frame.get("type") != "error", frame
-                if frame.get("type") == "status" and frame.get("state") == "done":
-                    break
-        translations = [f["content"] for f in v1_frames if f.get("type") == "translation"]
-        assert translations == [expected_zh]

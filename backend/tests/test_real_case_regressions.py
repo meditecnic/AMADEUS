@@ -81,9 +81,6 @@ class _SilentTTSStub:
     async def synthesize_async(self, text: str, emotion_tag: str, sovits_url: str | None = None, **kwargs) -> bytes:
         raise TTSServiceError(AudioErrorCode.USER_DISABLED)
 
-    def cancel_pending(self, session_key: str) -> None:
-        return None
-
 
 # ---------------------------------------------------------------------------
 # Case 1: PR #101 — Mid-stream memory delete must not swallow reply or leak heartbeat
@@ -184,7 +181,6 @@ def test_pr101_memory_delete_mid_stream_preserves_reply_and_stops_heartbeat(monk
                 await send_frame(
                     {
                         "type": "auth",
-                        "protocol_version": 2,
                         "conversation_mode": "history",
                         "conversation_id": conv_id,
                         "worldline": "steins_gate",
@@ -360,7 +356,6 @@ def test_pr106_scope_cancellation_during_disconnect_releases_lease(monkeypatch):
                 "text": json.dumps(
                     {
                         "type": "auth",
-                        "protocol_version": 2,
                         "conversation_mode": "draft",
                         "worldline": "steins_gate",
                         "client": "desktop",
@@ -434,7 +429,6 @@ def test_pr106_scope_cancellation_during_disconnect_releases_lease(monkeypatch):
                 "text": json.dumps(
                     {
                         "type": "auth",
-                        "protocol_version": 2,
                         "conversation_mode": "draft",
                         "worldline": "steins_gate",
                         "client": "desktop",
@@ -522,7 +516,6 @@ def test_pr107_rewriter_never_receives_original_user_request(app_client, monkeyp
         ws.send_json(
             {
                 "type": "auth",
-                "protocol_version": 2,
                 "conversation_mode": "draft",
                 "worldline": "steins_gate",
                 "client": "desktop",

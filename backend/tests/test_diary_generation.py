@@ -1006,7 +1006,6 @@ async def test_7_injection_dedupes_by_sent_message_ids_and_summary_and_drops_del
         "UPDATE messages SET content = ? WHERE id = ?",
         ("昔の長文" + "あ" * 1800, early_ids[-1]),
     )
-    session.protocol_version = 2
     session.provider_id = "custom"
     session.model = "tight-window"
     session.enable_tts = False

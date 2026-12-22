@@ -40,7 +40,6 @@ vi.mock('./SettingsModal', async (importOriginal) => ({
 vi.mock('./HistorySidebar', () => ({
   HistorySidebar: (props: Record<string, unknown>) => { hoisted.sidebarProps.current = props; return null; },
 }));
-vi.mock('./TtsDebugPanel', () => ({ TtsDebugPanel: () => null }));
 vi.mock('./AvatarViewer', () => ({ default: () => null }));
 vi.mock('./SpriteAnimator', () => ({ default: () => null }));
 vi.mock('./BilingualMessage', () => ({ BilingualMessage: () => null }));
@@ -89,7 +88,7 @@ const json = (status: number, body: unknown) => ({ ok: status < 400, status, jso
 function wsState(overrides: Record<string, unknown> = {}) {
   return {
     status: 'READY', messages: [], isThinking: false, isSynthesizing: false, emotion: 'neutral',
-    sendChat: vi.fn(), stopVoice: vi.fn(), cancelTurn: vi.fn(), sendDebugTts: vi.fn(), updateConfig: vi.fn(),
+    sendChat: vi.fn(), stopVoice: vi.fn(), cancelTurn: vi.fn(), updateConfig: vi.fn(),
     setRuntime: vi.fn(async () => runtimeResponse()),
     reconnect: hoisted.reconnect, switchConversation: vi.fn(() => true), switchWorldline: vi.fn(() => true),
     wsRef: { current: null }, ...overrides,

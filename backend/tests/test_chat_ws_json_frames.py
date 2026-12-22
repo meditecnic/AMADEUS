@@ -43,57 +43,9 @@ class _GatedDeepSeek:
 class _ScriptedTTS:
     def __init__(self, *, fail_tts: bool = False):
         self.fail_tts = fail_tts
-        self._callbacks: dict[str, object] = {}
-        self._next_seq: dict[str, int] = {}
 
     async def synthesize_async(self, text: str, emotion_tag: str, sovits_url=None, **kwargs):
         return None if self.fail_tts else b"mocked_audio"
-
-    def reset_sequence(self, session_id: str, send_callback):
-        self._callbacks[session_id] = send_callback
-        self._next_seq[session_id] = 0
-
-    def cancel_pending(self, session_id: str):
-        self._callbacks.pop(session_id, None)
-        self._next_seq.pop(session_id, None)
-
-    async def gather_pending(self, session_id: str):
-        return None
-
-    async def _dispatch(self, session_id: str, payload: dict) -> int:
-        seq = self._next_seq.get(session_id, 0)
-        self._next_seq[session_id] = seq + 1
-        cb = self._callbacks.get(session_id)
-        if cb is not None:
-            await cb(seq, payload)
-        return seq
-
-    async def queue_silent(self, session_id: str, text: str, emotion: str, reason: str) -> int:
-        return await self._dispatch(
-            session_id, {"audio": None, "error": reason, "text": text, "emotion": emotion},
-        )
-
-    async def synthesize_and_queue(self, session_id: str, text: str, emotion_tag: str, sovits_url=None) -> int:
-        audio = await self.synthesize_async(text, emotion_tag, sovits_url=sovits_url)
-        return await self._dispatch(
-            session_id,
-            {
-                "audio": audio,
-                "error": None if audio is not None else "service_error",
-                "text": text,
-                "emotion": emotion_tag,
-            },
-        )
-
-
-def _drain_v1(ws) -> list[dict]:
-    frames = []
-    for _ in range(100):
-        frame = ws.receive_json()
-        frames.append(frame)
-        if frame.get("type") == "status" and frame.get("dsk") == "idle":
-            return frames
-    raise AssertionError(f"v1 turn did not reach idle; got {[f.get('type') for f in frames]}")
 
 
 def _drain_v2(ws) -> list[dict]:
@@ -128,12 +80,12 @@ def test_frame_validation_draft_provider_and_config_guards(
     with app_client.websocket_connect(f"/ws/chat?session_id=deprecated-msg-{uuid4()}") as ws:
         ws.send_json({"type": "auth", "enable_tts": False})
         assert ws.receive_json()["type"] == "session.ready"
-        ws.send_json({"type": "chat", "message": "hello"})
+        ws.send_json({"type": "chat.send", "message": "hello"})
         err = ws.receive_json()
         assert err["type"] == "error"
         assert "废弃" in err["message"] or "禁止" in err["message"]
-        ws.send_json({"type": "chat", "content": "hello again"})
-        frames = _drain_v1(ws)
+        ws.send_json({"type": "chat.send", "content": "hello again"})
+        frames = _drain_v2(ws)
         assert any(f.get("type") == "status" and f.get("dsk") == "thinking" for f in frames)
 
     # 3. Draft auth explicitly selects registered provider + model (does not inherit default).
@@ -142,7 +94,6 @@ def test_frame_validation_draft_provider_and_config_guards(
         ws.send_json({
             "type": "auth",
             "client": "desktop",
-            "protocol_version": 2,
             "worldline": "steins_gate",
             "conversation_mode": "draft",
             "provider_id": "glm",
@@ -162,7 +113,6 @@ def test_frame_validation_draft_provider_and_config_guards(
         ws.send_json({
             "type": "auth",
             "client": "desktop",
-            "protocol_version": 2,
             "worldline": "steins_gate",
             "conversation_id": current["id"],
             "enable_tts": False,
@@ -183,14 +133,14 @@ def test_frame_validation_draft_provider_and_config_guards(
         ws.send_json({"type": "auth", "enable_tts": False})
         assert ws.receive_json()["type"] == "session.ready"
         ws.send_json({"type": "config_update", "temperature": 2.5, "api_key": "injected-ws-key"})
-        ws.send_json({"type": "chat", "content": "ping"})
-        _drain_v1(ws)
+        ws.send_json({"type": "chat.send", "content": "ping"})
+        _drain_v2(ws)
         assert provider.calls[0]["temperature"] == 1.2
         assert provider.calls[0]["api_key"] == "test-provider-credential"
 
         ws.send_json({"type": "config_update", "api_key": ""})
-        ws.send_json({"type": "chat", "content": "ping_again"})
-        _drain_v1(ws)
+        ws.send_json({"type": "chat.send", "content": "ping_again"})
+        _drain_v2(ws)
         assert provider.calls[1]["api_key"] == "test-provider-credential"
 
 
@@ -215,7 +165,7 @@ def test_system_prompt_update_clears_history_and_drops_inflight_reply(app_client
         with app_client.websocket_connect(f"/ws/chat?session_id={sid}") as ws:
             ws.send_json({"type": "auth", "enable_tts": False})
             assert ws.receive_json()["type"] == "session.ready"
-            ws.send_json({"type": "chat", "content": "Q1"})
+            ws.send_json({"type": "chat.send", "content": "Q1"})
             assert provider.started.wait(5)
             ws.send_json({"type": "config_update", "system_prompt": "You are Kurisu, but formal."})
             # Barrier: duplicate auth runs sequentially after config_update in the reader loop.
@@ -226,8 +176,8 @@ def test_system_prompt_update_clears_history_and_drops_inflight_reply(app_client
                     break
             provider.release.set()
             # Next turn must not receive Q1 in its history.
-            ws.send_json({"type": "chat", "content": "Q2"})
-            _drain_v1(ws)
+            ws.send_json({"type": "chat.send", "content": "Q2"})
+            _drain_v2(ws)
             assert not any(m["content"] == "Q1" for m in provider.calls[-1]["active_history"])
     finally:
         provider.release.set()
@@ -242,7 +192,7 @@ def test_blank_system_prompt_does_not_drop_inflight_reply(app_client, monkeypatc
     try:
         with app_client.websocket_connect(f"/ws/chat?session_id={sid}") as ws:
             ws.send_json({
-                "type": "auth", "client": "desktop", "protocol_version": 2,
+                "type": "auth", "client": "desktop", 
                 "conversation_mode": "draft", "enable_tts": False,
             })
             assert ws.receive_json()["type"] == "session.ready"
@@ -272,61 +222,22 @@ def test_blank_system_prompt_does_not_drop_inflight_reply(app_client, monkeypatc
 
 
 @pytest.mark.timeout(10)
-def test_v1_concurrent_chat_rejected_without_disrupting_active_turn(app_client, monkeypatch):
-    provider = _GatedDeepSeek(gate=True)
+def test_retired_frames_are_refused_and_start_nothing(app_client, monkeypatch):
+    provider = _GatedDeepSeek()
     patch_pipeline(monkeypatch, "deepseek_service", provider)
-    patch_pipeline(monkeypatch, "tts_manager", _ScriptedTTS())
-    try:
-        with app_client.websocket_connect(f"/ws/chat?session_id=v1-busy-{uuid4()}") as ws:
-            ws.send_json({"type": "auth", "enable_tts": False})
-            assert ws.receive_json()["type"] == "session.ready"
-            ws.send_json({"type": "chat", "content": "First message"})
-            assert provider.started.wait(5)
-            ws.send_json({"type": "chat", "content": "Second message"})
-            responses = []
-            while True:
-                frame = ws.receive_json()
-                responses.append(frame)
-                if frame.get("type") == "error" and "系统正在处理" in frame.get("message", ""):
-                    break
-            provider.release.set()
-            responses.extend(_drain_v1(ws))
-            busy_errors = [
-                r for r in responses if r.get("type") == "error" and "系统正在处理" in r.get("message", "")
-            ]
-            assert len(busy_errors) == 1
-            assert any(r.get("type") == "text_chunk" for r in responses)
-    finally:
-        provider.release.set()
-
-
-@pytest.mark.timeout(15)
-def test_v1_tts_degradation_preserves_text_and_translation(app_client, monkeypatch):
-    for mode in ("service_error", "user_disabled"):
-        provider = _GatedDeepSeek()
-        tts = _ScriptedTTS(fail_tts=(mode == "service_error"))
-        with monkeypatch.context() as mp:
-            patch_pipeline(mp, "deepseek_service", provider)
-            patch_pipeline(mp, "tts_manager", tts)
-            with app_client.websocket_connect(f"/ws/chat?session_id=v1-tts-{mode}-{uuid4()}") as ws:
-                ws.send_json({"type": "auth", "enable_tts": True})
-                assert ws.receive_json()["type"] == "session.ready"
-                if mode == "user_disabled":
-                    ws.send_json({"type": "config_update", "enable_tts": False})
-                    ws.send_json({"type": "auth"})
-                    while True:
-                        frame = ws.receive_json()
-                        if frame.get("type") == "error" and "认证" in frame.get("message", ""):
-                            break
-                ws.send_json({"type": "chat", "content": "こんにちは"})
-                responses = _drain_v1(ws)
-                text_chunks = [r for r in responses if r.get("type") == "text_chunk"]
-                assert text_chunks
-                for chunk in text_chunks:
-                    assert chunk.get("audio_degraded") is True
-                    assert chunk.get("degraded_reason") == mode
-                assert not any(r.get("type") == "audio_chunk" for r in responses)
-                assert any(r.get("type") == "translation" for r in responses)
+    with app_client.websocket_connect(f"/ws/chat?session_id=retired-{uuid4()}") as ws:
+        ws.send_json({"type": "auth", "enable_tts": False})
+        assert ws.receive_json()["type"] == "session.ready"
+        for frame in (
+            {"type": "chat", "content": "旧版の文"},
+            {"type": "interrupt-signal"},
+            {"type": "tts_debug", "content": "日本語の試験よ。", "emotion": "neutral"},
+        ):
+            ws.send_json(frame)
+            assert ws.receive_json() == {"type": "error", "message": f"Unknown frame type: {frame['type']}"}
+        assert not provider.calls
+        ws.send_json({"type": "chat.send", "content": "hello"})
+        assert _drain_v2(ws)[-1]["type"] == "turn.completed"
 
 
 @pytest.mark.timeout(10)
@@ -336,7 +247,7 @@ def test_v2_voice_stop_mid_turn_keeps_segment_text_and_suppresses_audio(app_clie
     patch_pipeline(monkeypatch, "tts_manager", _ScriptedTTS())
     try:
         with app_client.websocket_connect(f"/ws/chat?session_id=v2-vstop-{uuid4()}") as ws:
-            ws.send_json({"type": "auth", "client": "desktop", "protocol_version": 2, "enable_tts": True})
+            ws.send_json({"type": "auth", "client": "desktop", "enable_tts": True})
             assert ws.receive_json()["type"] == "session.ready"
             ws.send_json({"type": "chat.send", "content": "Stop voice"})
             assert provider.started.wait(5)
@@ -431,7 +342,7 @@ def test_v2_emits_first_segment_before_model_stream_finishes(
         await inbound.put({"type": "websocket.connect"})
         ws_task = asyncio.create_task(app(ws_scope, receive, send))
         try:
-            await send_frame({"type": "auth", "client": "desktop", "protocol_version": 2, "enable_tts": False})
+            await send_frame({"type": "auth", "client": "desktop", "enable_tts": False})
             ready = await recv_until_deadline(asyncio.get_running_loop().time() + 3.0)
             assert ready["type"] == "session.ready"
 

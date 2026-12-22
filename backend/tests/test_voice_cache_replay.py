@@ -435,7 +435,6 @@ def test_chat_ws_archives_only_fully_sent_audio(app_client, isolated_provider_cr
                     ws.send_json(
                         {
                             "type": "auth",
-                            "protocol_version": 2,
                             "client": "desktop",
                             "enable_tts": mode != "tts_disabled",
                             "conversation_mode": "history",
@@ -653,7 +652,6 @@ def test_ws_history_saved_follows_interruption_notice_persistence(
                         ws.send_json(
                             {
                                 "type": "auth",
-                                "protocol_version": 2,
                                 "client": "desktop",
                                 "enable_tts": termination == "cancel",
                                 "conversation_mode": "history",
