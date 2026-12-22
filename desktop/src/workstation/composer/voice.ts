@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiFetch, wsProtocols, wsUrl } from '../../apiBase';
+import type { VoiceClientMessage, Worldline } from '../../protocol.generated';
 // A file of its own: the app's CSP lets scripts, worklets included, come only from the app itself.
 import tapModule from './pcm-tap.worklet.js?url&no-inline';
 
@@ -31,7 +32,7 @@ export interface Transcriber {
   download(): Promise<VoiceInputSettings | null>;
   setFallback(enabled: boolean): Promise<VoiceInputSettings | null>;
   listen(
-    scope: { sessionId: string; worldline: 'steins_gate' | 'beta' },
+    scope: { sessionId: string; worldline: Worldline },
     ear: Ear,
     on: { text: (piece: HeardPiece) => void; error: (failure: VoiceFailure) => void },
   ): Hearing;
@@ -129,7 +130,8 @@ export const socketTranscriber: Transcriber = {
     let wantsEnd = false;
 
     const send = (data: string | ArrayBuffer) => { if (socket.readyState === WebSocket.OPEN) socket.send(data); };
-    const commit = () => { send(JSON.stringify({ type: 'voice.commit' })); send(JSON.stringify({ type: 'ping' })); };
+    const sendFrame = (frame: VoiceClientMessage) => send(JSON.stringify(frame));
+    const commit = () => { sendFrame({ type: 'voice.commit' }); sendFrame({ type: 'ping' }); };
     const close = () => {
       over = true;
       untap();
@@ -147,14 +149,14 @@ export const socketTranscriber: Transcriber = {
       else held.push(chunk);
     });
 
-    socket.onopen = () => send(JSON.stringify({ type: 'auth' }));
+    socket.onopen = () => sendFrame({ type: 'auth' });
     socket.onmessage = (event) => {
       if (typeof event.data !== 'string') return;
       let frame: Record<string, unknown>;
       try { frame = JSON.parse(event.data); } catch { return; }
       if (frame.type === 'voice.ready') {
         ready = true;
-        send(JSON.stringify({ type: 'voice.start', sample_rate: SAMPLE_RATE, channels: 1 }));
+        sendFrame({ type: 'voice.start', sample_rate: SAMPLE_RATE, channels: 1 });
         held.splice(0).forEach(send);
         if (wantsEnd) commit();
       } else if (frame.type === 'stt.final' && typeof frame.content === 'string' && frame.content.trim()) {
@@ -186,7 +188,7 @@ export const socketTranscriber: Transcriber = {
       },
       cancel() {
         if (over) return;
-        send(JSON.stringify({ type: 'voice.cancel' }));
+        sendFrame({ type: 'voice.cancel' });
         close();
       },
     };

@@ -1,3 +1,4 @@
+import type { ChatSessionSetRuntime, RuntimeUpdatePayload } from '../../protocol.generated';
 import type { SetRuntimeRequest } from './types';
 
 /** Codes of the one error that settles a pending chat.send instead of turn.accepted. */
@@ -13,7 +14,12 @@ export const SEND_REJECTION_CODES: ReadonlySet<string> = new Set([
   'send_failed',
 ]);
 
-export function runtimeFields(patch: SetRuntimeRequest) {
+type RuntimeKey = 'worldline' | 'conversation_id' | 'provider_id' | 'model' | 'reasoning_effort' | 'read_only';
+// Picked from both messages that carry them: a spread is not checked for unknown names, so a rename in either
+// contract entry has to fail here.
+type RuntimeFields = Pick<ChatSessionSetRuntime, RuntimeKey> & Pick<RuntimeUpdatePayload, RuntimeKey>;
+
+export function runtimeFields(patch: SetRuntimeRequest): RuntimeFields {
   return {
     worldline: patch.worldline,
     conversation_id: patch.conversationId,
