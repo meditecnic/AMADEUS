@@ -338,7 +338,7 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     const trigger = screen.getByTestId('message-menu-trigger-a1');
     trigger.focus(); fireEvent.keyDown(trigger, { key: 'Enter' });
     fireEvent.click(screen.getByRole('menuitem', { name: '重播' }));
-    await waitFor(() => expect(screen.getByTestId('message-action-toast')).toHaveTextContent('语音服务未启动或不可用，暂时无法重播。'));
+    await waitFor(() => expect(screen.getByTestId('message-action-toast')).toHaveTextContent('语音服务没连上，暂时无法重播。到「声音」里看看缺什么。'));
     expect(screen.getByLabelText('输入消息')).not.toBeDisabled();
   });
 
@@ -351,20 +351,20 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     replayStatus = 503; replayBody = { detail: { code: 'tts_unavailable', reason: 'service_unavailable' } };
     await mountSelected();
     openAction('a1', '重播');
-    await waitFor(() => expect(screen.getByTestId('message-action-toast')).toHaveTextContent('语音服务未启动或不可用，暂时无法重播。'));
+    await waitFor(() => expect(screen.getByTestId('message-action-toast')).toHaveTextContent('语音服务没连上，暂时无法重播。到「声音」里看看缺什么。'));
 
     // Trigger an ephemeral info notice (copy) while the error toast is still open.
     vi.useFakeTimers();
     try {
       openAction('u2', '复制');
       await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-      expect(screen.getByTestId('message-action-toast')).toHaveTextContent('语音服务未启动或不可用，暂时无法重播。');
+      expect(screen.getByTestId('message-action-toast')).toHaveTextContent('语音服务没连上，暂时无法重播。到「声音」里看看缺什么。');
       expect(screen.getByTestId('message-action-info-toast')).toHaveTextContent('已复制');
 
       // Advance past 4s: info auto-dismisses while persistent error remains untouched.
       act(() => { vi.advanceTimersByTime(10_000); });
       expect(screen.queryByTestId('message-action-info-toast')).toBeNull();
-      expect(screen.getByTestId('message-action-toast')).toHaveTextContent('语音服务未启动或不可用，暂时无法重播。');
+      expect(screen.getByTestId('message-action-toast')).toHaveTextContent('语音服务没连上，暂时无法重播。到「声音」里看看缺什么。');
     } finally {
       vi.useRealTimers();
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: originalClipboard });

@@ -205,7 +205,7 @@ class SidecarSupervisor:
     async def check(self, url: str | None) -> str | None:
         """Why the voice service at `url` cannot be used, or None when it can."""
         await self.health()
-        if url in {None, self.state.url}:
+        if url is None or url == self.state.url:
             if self.state.status == "ready":
                 return None
             return "model_not_loaded" if self.state.url else "service_off"

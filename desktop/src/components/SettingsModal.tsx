@@ -3,7 +3,6 @@ import React, { useState, useEffect, useId, useLayoutEffect, useRef } from 'reac
 import { type ModelCatalogEntry } from './ProviderControls';
 import { SalieriSelect } from './SalieriSelect';
 import { focusableTarget, tabbableElements } from '../workstation/focusHandoff';
-import { openExternal, VOICE_GUIDE_URL } from '../workstation/shell';
 import { useFocusTrap } from '../workstation/useFocusTrap';
 
 export type CredentialStatus = 'checking' | 'configured' | 'not_configured' | 'saving' | 'error';
@@ -147,7 +146,7 @@ export function identityModeNewConversationConfirm(mode: IdentityMode): string {
   );
 }
 
-export type SettingsTab = 'basic' | 'connections' | 'voice';
+export type SettingsTab = 'basic' | 'connections';
 
 export interface SettingsSavePayload {
   worldline: 'steins_gate' | 'beta';
@@ -155,8 +154,6 @@ export interface SettingsSavePayload {
   webSearchApiKey: string;
   webSearchProvider: WebSearchProviderId;
   systemPrompt: string;
-  enableTts: boolean;
-  sovitsUrl: string;
   enableBgm: boolean;
   bgmVolume: number;
   enableSfx: boolean;
@@ -171,7 +168,7 @@ export interface SettingsSavePayload {
 /** The embedded variant saves only the fields it shows. Connection, search and reasoning values
  *  live elsewhere and change while it stays mounted, so a copy taken here would overwrite them. */
 export type EmbeddedSettingsPatch = Partial<Pick<SettingsSavePayload,
-  'systemPrompt' | 'enableTts' | 'sovitsUrl' | 'identityMode' | 'selfName'>>;
+  'systemPrompt' | 'identityMode' | 'selfName'>>;
 
 export interface SettingsModalProps {
   isOpen: boolean;
@@ -195,8 +192,6 @@ export interface SettingsModalProps {
   webSearchProviders?: Partial<Record<WebSearchProviderId, WebSearchProviderInfo>>;
   webSearchFallbackNote?: string;
   systemPrompt: string;
-  enableTts: boolean;
-  sovitsUrl: string;
   enableBgm: boolean;
   bgmVolume: number;
   enableSfx: boolean;
@@ -252,8 +247,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   webSearchProviders,
   webSearchFallbackNote: _webSearchFallbackNote = '请至少配置一个搜索提供商并设为当前使用。',
   systemPrompt,
-  enableTts,
-  sovitsUrl,
   enableBgm,
   bgmVolume,
   enableSfx,
@@ -284,8 +277,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [localWebSearchProvider, setLocalWebSearchProvider] = useState<WebSearchProviderId>(webSearchActiveProvider);
   const [replacingWebSearchKey, setReplacingWebSearchKey] = useState(false);
   const [localSystemPrompt, setLocalSystemPrompt] = useState(systemPrompt);
-  const [localEnableTts, setLocalEnableTts] = useState(enableTts);
-  const [localSovitsUrl, setLocalSovitsUrl] = useState(sovitsUrl);
   const [localIdentityMode, setLocalIdentityMode] = useState<IdentityMode>(() =>
     normalizeIdentityMode(identityMode),
   );
@@ -367,8 +358,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setReplacingWebSearchKey(false);
     setSaveError(null);
     setLocalSystemPrompt(systemPrompt);
-    setLocalEnableTts(enableTts);
-    setLocalSovitsUrl(sovitsUrl);
     setLocalIdentityMode(normalizeIdentityMode(identityMode));
     setLocalSelfName(selfName);
     setSelfNameError(null);
@@ -383,10 +372,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setNewProfileName('');
     setNewProfileBaseUrl('http://127.0.0.1:1234/v1');
     setNewProfileModel('local-model');
-  }, [isOpen, worldline, apiKey, webSearchApiKey, webSearchActiveProvider, systemPrompt, enableTts, sovitsUrl, identityMode, selfName, providerBaseUrl, providerDefaultModel, reasoningEffort]);
+  }, [isOpen, worldline, apiKey, webSearchApiKey, webSearchActiveProvider, systemPrompt, identityMode, selfName, providerBaseUrl, providerDefaultModel, reasoningEffort]);
 
   // Embedded fields have no draft of their own: a value changed elsewhere (TTS turned off for a missing service) shows here.
-  useEffect(() => { if (embedded) setLocalEnableTts(enableTts); }, [embedded, enableTts]);
   useEffect(() => { if (embedded) setLocalIdentityMode(normalizeIdentityMode(identityMode)); }, [embedded, identityMode]);
 
   const applyPatch = async (patch: EmbeddedSettingsPatch) => {
@@ -402,7 +390,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   /** Saves edited text fields; an invalid call name keeps its hint and leaves the saved one alone. */
   const commitText = () => {
     const patch: EmbeddedSettingsPatch = {};
-    if (localSovitsUrl !== sovitsUrl) patch.sovitsUrl = localSovitsUrl;
     if (localSelfName !== selfName) {
       const checked = validateSelfName(localSelfName);
       if (!checked.ok) setSelfNameError(checked.error);
@@ -477,8 +464,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         webSearchApiKey: localWebSearchApiKey,
         webSearchProvider: localWebSearchProvider,
         systemPrompt: localSystemPrompt,
-        enableTts: localEnableTts,
-        sovitsUrl: localSovitsUrl,
         enableBgm: enableBgm,
         bgmVolume: bgmVolume,
         enableSfx: enableSfx,
@@ -561,9 +546,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
             <button aria-label="CONNECTIONS" className={`tab-pill ${activeTab === 'connections' ? 'active' : ''}`} onClick={() => setActiveTab('connections')}>
               CONNECTIONS
-            </button>
-            <button aria-label="VOICE" className={`tab-pill ${activeTab === 'voice' ? 'active' : ''}`} onClick={() => setActiveTab('voice')}>
-              VOICE
             </button>
           </nav>
           {content}
@@ -1089,50 +1071,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </section>
             )}
-
-            {/* VOICE tab */}
-            {activeTab === 'voice' && (
-            <section className="tab-panel active">
-              <div className="setting-field">
-                <label className="checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={localEnableTts}
-                    onChange={(e) => {
-                      setLocalEnableTts(e.target.checked);
-                      if (embedded) void applyPatch({ enableTts: e.target.checked });
-                    }}
-                    className="salieri-checkbox"
-                  />
-                  启用语音合成 (TTS)
-                </label>
-              </div>
-              <div className="setting-field field-full">
-                <label>GPT-SoVITS 服务端点</label>
-                <input
-                  type="text"
-                  value={localSovitsUrl}
-                  onChange={(e) => setLocalSovitsUrl(e.target.value)}
-                  onBlur={embedded ? commitText : undefined}
-                  onKeyDown={embedded ? commitOnEnter : undefined}
-                  className="salieri-input"
-                  placeholder="http://127.0.0.1:9880"
-                />
-                <p className="setting-field-hint" data-testid="tts-setup-hint">
-                  语音合成需另行准备本机 GPT-SoVITS 服务、模型权重与参考录音。
-                  <br />
-                  未配置时照常显示文字与字幕；准备步骤见{' '}
-                  <button
-                    type="button"
-                    className="ws2-m-link"
-                    onClick={() => { void openExternal(VOICE_GUIDE_URL).catch(() => undefined); }}
-                  >
-                    README 语音（可选）说明 ↗
-                  </button>
-                </p>
-              </div>
-            </section>
-            )}
           </main>
           {saveError && (
             <p className="settings-save-error" role="alert">
@@ -1157,9 +1095,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 ? '保存中…'
                 : activeTab === 'basic'
                   ? '保存基本设置'
-                  : activeTab === 'connections'
-                    ? '保存连接设置'
-                    : '保存语音设置'}
+                  : '保存连接设置'}
             </button>
           </div>
           )}

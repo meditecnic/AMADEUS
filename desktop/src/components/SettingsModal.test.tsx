@@ -28,8 +28,6 @@ const baseProps = {
   credentialConfigured: true,
   webSearchConfigured: true,
   systemPrompt: '',
-  enableTts: true,
-  sovitsUrl: 'http://127.0.0.1:9880',
   enableBgm: true,
   bgmVolume: 0.15,
   enableSfx: true,
@@ -88,7 +86,7 @@ describe('embedded settings save as they change', () => {
     webSearchActiveProvider: 'tavily' as const,
     selfName: 'Alice',
   };
-  const ownedKeys = ['systemPrompt', 'enableTts', 'sovitsUrl', 'identityMode', 'selfName'];
+  const ownedKeys = ['systemPrompt', 'identityMode', 'selfName'];
   const expectOwnedOnly = (save: ReturnType<typeof vi.fn>) => {
     for (const [payload] of save.mock.calls) {
       for (const key of Object.keys(payload)) expect(ownedKeys).toContain(key);
@@ -97,21 +95,16 @@ describe('embedded settings save as they change', () => {
 
   it('has no manual save button and saves a discrete change at once, without connection or search fields', async () => {
     const save = vi.fn().mockResolvedValue(undefined);
-    const { rerender } = render(<SettingsModal {...embeddedProps} tab="voice" onSaveSettings={save} />);
+    const { rerender } = render(<SettingsModal {...embeddedProps} tab="basic" onSaveSettings={save} />);
     expect(screen.queryByRole('button', { name: /^保存/ })).toBeNull();
     // The connection is switched elsewhere while the panel stays mounted.
-    rerender(<SettingsModal {...embeddedProps} tab="voice" providerBaseUrl="http://127.0.0.1:2222/v1" providerDefaultModel="new-model" onSaveSettings={save} />);
-    fireEvent.click(screen.getByRole('checkbox', { name: /启用语音合成/ }));
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-    expect(save).toHaveBeenLastCalledWith({ enableTts: false });
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已保存'));
-
-    rerender(<SettingsModal {...embeddedProps} tab="basic" providerBaseUrl="http://127.0.0.1:2222/v1" onSaveSettings={save} />);
+    rerender(<SettingsModal {...embeddedProps} tab="basic" providerBaseUrl="http://127.0.0.1:2222/v1" providerDefaultModel="new-model" onSaveSettings={save} />);
     expect(screen.queryByRole('slider', { name: '回复随机性' })).toBeNull();
     expect(screen.queryByTestId('temperature-hint')).toBeNull();
     fireEvent.click(screen.getByTestId('identity-mode-self'));
     expect(save).toHaveBeenLastCalledWith({ identityMode: 'self' });
-    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已保存'));
     expectOwnedOnly(save);
   });
 
@@ -127,31 +120,30 @@ describe('embedded settings save as they change', () => {
 
     rerender(<SettingsModal {...embeddedProps} selfName="Bob" tab="basic" onSaveSettings={save} />);
     fireEvent.change(screen.getByTestId('self-name-input'), { target: { value: 'Carol' } });
-    rerender(<SettingsModal {...embeddedProps} selfName="Bob" tab="voice" onSaveSettings={save} />);
+    rerender(<SettingsModal {...embeddedProps} selfName="Bob" tab="connections" onSaveSettings={save} />);
     expect(save).toHaveBeenLastCalledWith({ selfName: 'Carol' });
 
-    rerender(<SettingsModal {...embeddedProps} selfName="Carol" tab="voice" onSaveSettings={save} />);
-    const url = screen.getByPlaceholderText('http://127.0.0.1:9880');
-    fireEvent.change(url, { target: { value: 'http://127.0.0.1:9881' } });
-    fireEvent.keyDown(url, { key: 'Enter' });
-    expect(save).toHaveBeenLastCalledWith({ sovitsUrl: 'http://127.0.0.1:9881' });
+    rerender(<SettingsModal {...embeddedProps} selfName="Carol" tab="basic" onSaveSettings={save} />);
+    fireEvent.change(screen.getByTestId('self-name-input'), { target: { value: 'Dana' } });
+    fireEvent.keyDown(screen.getByTestId('self-name-input'), { key: 'Enter' });
+    expect(save).toHaveBeenLastCalledWith({ selfName: 'Dana' });
 
-    rerender(<SettingsModal {...embeddedProps} selfName="Carol" sovitsUrl="http://127.0.0.1:9881" tab="voice" onSaveSettings={save} />);
-    fireEvent.change(screen.getByPlaceholderText('http://127.0.0.1:9880'), { target: { value: 'http://127.0.0.1:9882' } });
-    rerender(<SettingsModal {...embeddedProps} selfName="Carol" sovitsUrl="http://127.0.0.1:9881" tab="voice" active={false} onSaveSettings={save} />);
-    expect(save).toHaveBeenLastCalledWith({ sovitsUrl: 'http://127.0.0.1:9882' });
+    rerender(<SettingsModal {...embeddedProps} selfName="Dana" tab="basic" onSaveSettings={save} />);
+    fireEvent.change(screen.getByTestId('self-name-input'), { target: { value: 'Erin' } });
+    rerender(<SettingsModal {...embeddedProps} selfName="Dana" tab="basic" active={false} onSaveSettings={save} />);
+    expect(save).toHaveBeenLastCalledWith({ selfName: 'Erin' });
     const calls = save.mock.calls.length;
-    rerender(<SettingsModal {...embeddedProps} selfName="Carol" sovitsUrl="http://127.0.0.1:9882" tab="voice" active={false} isOpen={false} onSaveSettings={save} />);
+    rerender(<SettingsModal {...embeddedProps} selfName="Erin" tab="basic" active={false} isOpen={false} onSaveSettings={save} />);
     expect(save).toHaveBeenCalledTimes(calls);
     expectOwnedOnly(save);
   });
 
   it('saves pending text when the panel unmounts', () => {
     const save = vi.fn().mockResolvedValue(undefined);
-    const { unmount } = render(<SettingsModal {...embeddedProps} tab="voice" onSaveSettings={save} />);
-    fireEvent.change(screen.getByPlaceholderText('http://127.0.0.1:9880'), { target: { value: 'http://10.0.0.2:9880' } });
+    const { unmount } = render(<SettingsModal {...embeddedProps} tab="basic" onSaveSettings={save} />);
+    fireEvent.change(screen.getByTestId('self-name-input'), { target: { value: 'Bob' } });
     unmount();
-    expect(save).toHaveBeenCalledExactlyOnceWith({ sovitsUrl: 'http://10.0.0.2:9880' });
+    expect(save).toHaveBeenCalledExactlyOnceWith({ selfName: 'Bob' });
   });
 
   it.each(['', '   '])('lets a self-mode name be cleared back to unset (%j)', (value) => {
@@ -243,15 +235,14 @@ describe('SYSTEM CONFIG information architecture', () => {
     expect(screen.getByRole('button', { name: '保存连接设置' })).toBeInTheDocument();
   });
 
-  it('exposes three tabs and no Settings Memory Ledger path', () => {
+  it('exposes two tabs and no Settings Memory Ledger path', () => {
     render(<SettingsModal {...baseProps} sessionId="s1" onSaveSettings={vi.fn()} />);
     expect(screen.getByRole('button', { name: 'BASIC' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'CONNECTIONS' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'VOICE' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'MEMORY' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'VOICE' }));
-    expect(screen.getByRole('button', { name: '保存语音设置' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'CONNECTIONS' }));
+    expect(screen.getByRole('button', { name: '保存连接设置' })).toBeInTheDocument();
   });
 
   it('keeps create form collapsed until expanded, and cancel does not create', async () => {
@@ -734,28 +725,13 @@ describe('self name helpers (Slice B)', () => {
     expect(RESERVED_OKABE_NAME_HINT).toBe('如需使用冈部身份，请切换到「冈部」模式。');
   });
 
-  it('uses cleaned Chinese copy for C26, C27 and shows TTS setup guidance with README link (368-01)', () => {
-    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+  it('uses cleaned Chinese copy for C26 and C27', () => {
     render(<SettingsModal {...baseProps} variant="embedded" tab="basic" onSaveSettings={vi.fn()} />);
     expect(screen.getByLabelText('「自己」模式下的称呼')).toBeInTheDocument();
     expect(screen.queryByText('self 模式称呼')).toBeNull();
     expect(screen.getByTestId('identity-memory-scope-hint')).toHaveTextContent(
       '两种身份的记忆相互独立，更改仅对新建会话生效。',
     );
-
-    cleanup();
-    render(<SettingsModal {...baseProps} variant="embedded" tab="voice" onSaveSettings={vi.fn()} />);
-    const ttsHint = screen.getByTestId('tts-setup-hint');
-    expect(ttsHint).toHaveTextContent('GPT-SoVITS');
-    expect(ttsHint).toHaveTextContent('模型权重');
-    expect(ttsHint).toHaveTextContent('参考录音');
-    fireEvent.click(within(ttsHint).getByRole('button', { name: /README 语音（可选）说明/ }));
-    expect(openSpy).toHaveBeenCalledWith(
-      'https://github.com/meditecnic/AMADEUS#%E8%AF%AD%E9%9F%B3%E5%8F%AF%E9%80%89',
-      '_blank',
-      'noopener,noreferrer',
-    );
-    openSpy.mockRestore();
   });
 
   it('does not flag normal names as reserved', () => {

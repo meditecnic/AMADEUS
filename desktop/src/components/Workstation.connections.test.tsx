@@ -1313,17 +1313,33 @@ describe('Workstation embedded settings', () => {
     const fetchMock = vi.mocked(fetch);
     const before = fetchMock.mock.calls.length;
     const save = hoisted.settingsProps.current!.onSaveSettings as (patch: unknown) => Promise<void>;
-    await act(async () => { await save({ identityMode: 'self', enableTts: false }); });
+    await act(async () => { await save({ identityMode: 'self' }); });
     const writes = fetchMock.mock.calls.slice(before)
       .filter(([, init]) => init?.method && init.method !== 'GET')
       .map(([url, init]) => `${init!.method} ${String(url)}`);
     expect(writes).toEqual([]);
     expect(updateConfig).toHaveBeenLastCalledWith(expect.objectContaining({
-      identityMode: 'self', enableTts: false,
+      identityMode: 'self',
     }));
     expect(updateConfig.mock.lastCall?.[0]).not.toHaveProperty('systemPrompt');
     expect(updateConfig.mock.lastCall?.[0]).not.toHaveProperty('temperature');
     expect(updateConfig.mock.lastCall?.[0]).not.toHaveProperty('reasoningEffort');
+  });
+
+  it('turns her voice on with one switch, which also lifts the mute and is remembered', async () => {
+    localStorage.setItem('amadeus_pc_voice_muted', 'true');
+    const updateConfig = vi.fn();
+    hoisted.useAmadeusWS.mockImplementation(() => wsState({ updateConfig }));
+    render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: '系统设置' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^声音/ }));
+    const voice = await screen.findByRole('button', { name: '启用角色语音' });
+    expect(voice).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(voice);
+    expect(voice).toHaveAttribute('aria-pressed', 'true');
+    expect(updateConfig).toHaveBeenLastCalledWith({ enableTts: true });
+    expect(localStorage.getItem('amadeus_pc_enable_tts')).toBe('true');
+    expect(localStorage.getItem('amadeus_pc_voice_muted')).toBe('false');
   });
 });
 

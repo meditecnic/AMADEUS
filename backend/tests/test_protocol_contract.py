@@ -30,6 +30,7 @@ import threading
 import wave
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
 import pytest
@@ -1336,6 +1337,33 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     assert r.status_code == 409
     assert r.json()["detail"]["code"] == "voice_model_ready"
     _assert_http(r, "POST", "/api/voice/input/model/download")
+
+    from app.services.tts_queue import tts_manager
+
+    monkeypatch.setattr(tts_manager, "emotion_ref_map", {})
+    monkeypatch.setattr(tts_manager, "synthesize_async", AsyncMock(return_value=b"RIFF....WAVE"))
+    monkeypatch.setattr("app.services.voice_output.sidecar_supervisor.check", AsyncMock(return_value=None))
+    r = app_client.get("/api/voice/output")
+    assert r.status_code == 200
+    _assert_http(r, "GET", "/api/voice/output", observed_http)
+    r = app_client.post("/api/voice/output/sample", json={})
+    assert r.status_code == 409
+    _assert_http(r, "POST", "/api/voice/output/sample")
+    r = app_client.post("/api/voice/output/import", json={"source_path": "relative"})
+    assert r.status_code == 422
+    _assert_http(r, "POST", "/api/voice/output/import")
+    pack = tmp_path / "voice"
+    pack.mkdir()
+    with wave.open(str(pack / "neutral.wav"), "wb") as clip:
+        clip.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+        clip.writeframes(bytes(2 * 8000 * 4))
+    validate_http_request("POST", "/api/voice/output/import", {"source_path": str(pack)})
+    r = app_client.post("/api/voice/output/import", json={"source_path": str(pack)})
+    assert r.status_code == 200
+    _assert_http(r, "POST", "/api/voice/output/import", observed_http)
+    r = app_client.post("/api/voice/output/sample", json={})
+    assert r.status_code == 200
+    _assert_http(r, "POST", "/api/voice/output/sample", observed_http)
 
     # 5.7 Data, backups, usage, export, diagnostics, asset-pack lifecycle + Range + error branches (18)
     for path in (

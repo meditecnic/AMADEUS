@@ -18,6 +18,24 @@ export interface VoiceInputOptions {
   fallbackAvailable?: boolean;
 }
 
+const EMOTIONS = ['neutral', 'tsundere', 'embarrassed', 'intellectual', 'happy', 'surprised', 'annoyed', 'disappointed', 'sad'];
+
+/** Her voice is silence here, and has no clips until a folder is imported. A path with `missing` in it does not exist. */
+function createVoiceOutput() {
+  let imported = false;
+  return {
+    read: () => ({
+      service: 'ready', folder: '%APPDATA%\\Amadeus\\voice-pack\\ref',
+      references: Object.fromEntries(EMOTIONS.map((emotion) => [emotion, imported])),
+    }),
+    importFolder(path: string) {
+      if (path.includes('missing')) return { status: 422 as const, code: 'folder_not_found' };
+      imported = true;
+      return { status: 200 as const, body: { imported: EMOTIONS, rejected: [], model: 'found' } };
+    },
+  };
+}
+
 export function createVoiceInput(now: () => number = Date.now, options: VoiceInputOptions = {}) {
   const settings = voiceInputSettings();
   settings.local_model.manual_path = MODEL_PATH;
@@ -55,6 +73,7 @@ export function createVoiceInput(now: () => number = Date.now, options: VoiceInp
   };
 
   return {
+    output: createVoiceOutput(),
     read,
     capability,
     setFallback(enabled: boolean) {

@@ -430,7 +430,7 @@ class TTSQueueManager:
         )
 
     async def synthesize_async(
-        self, text: str, emotion_tag: str, sovits_url: str = None,
+        self, text: str, emotion_tag: str, sovits_url: str | None = None,
         quoted_source: str | None = None,
     ) -> bytes:
         """

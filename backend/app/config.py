@@ -50,5 +50,8 @@ VAD_THRESHOLD = float(os.getenv("AMADEUS_VAD_THRESHOLD", "0.5"))
 if not 300 <= VAD_SILENCE_MS <= 2000:
     raise ValueError("AMADEUS_VAD_SILENCE_MS must be between 300 and 2000")
 
+# A source run that names no data directory stops here, before it can reach the user's own.
+get_data_root()
+
 # TTS timeout (seconds)
 TTS_TIMEOUT = float(os.getenv("AMADEUS_TTS_TIMEOUT", "60.0"))

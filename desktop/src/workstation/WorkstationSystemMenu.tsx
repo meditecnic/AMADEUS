@@ -5,6 +5,7 @@ import { ConnectionsPanel } from './ConnectionsPanel';
 import { DataPanel, RelocationRestartBanner, type DataRelocationState } from './DataPanel';
 import { SoundChannel, SystemMenu, type MenuSection } from './SystemMenu';
 import { UsagePanel } from './UsagePanel';
+import { VoiceOutputGroup } from './VoiceOutputGroup';
 import { WorldlinePanel } from './WorldlinePanel';
 
 export interface SoundSettings {
@@ -35,6 +36,7 @@ export function WorkstationSystemMenu({
   worldline,
   connections,
   sound,
+  voiceOutput,
   usage,
   about,
   settings,
@@ -52,6 +54,7 @@ export function WorkstationSystemMenu({
   worldline: ComponentProps<typeof WorldlinePanel>;
   connections: ComponentProps<typeof ConnectionsPanel>;
   sound: SoundSettings;
+  voiceOutput: ComponentProps<typeof VoiceOutputGroup>;
   usage: ComponentProps<typeof UsagePanel>;
   about: ComponentProps<typeof AboutPanel>;
   settings: ReactNode;
@@ -93,7 +96,7 @@ export function WorkstationSystemMenu({
           />
           <SoundChannel name="背景音乐" hint="BGM" volume={sound.bgmVolume} onVolume={sound.onBgmVolume} enabled={sound.bgmOn} onEnabled={sound.onBgmOn} />
           <SoundChannel name="界面音效" hint="送信 · 菜单 · 提示" volume={sound.sfxVolume} onVolume={sound.onSfxVolume} enabled={sound.sfxOn} onEnabled={sound.onSfxOn} />
-          <div className="ws2-m-group">语音合成</div>
+          <VoiceOutputGroup {...voiceOutput} />
         </div>
       </SystemMenu.Pane>
       <SystemMenu.Pane section="data">
@@ -105,7 +108,7 @@ export function WorkstationSystemMenu({
       <SystemMenu.Pane section="about">
         <AboutPanel {...about} />
       </SystemMenu.Pane>
-      <div className="ws2-settings-host" hidden={section !== 'sound' && section !== 'character'}>
+      <div className="ws2-settings-host" hidden={section !== 'character'}>
         {settings}
       </div>
       <SystemMenu.Pane section="character">

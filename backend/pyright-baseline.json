@@ -41,7 +41,7 @@
   "app/services/provider_runtime.py": 8,
   "app/services/search.py": 10,
   "app/services/speech.py": 1,
-  "app/services/tts_queue.py": 14,
+  "app/services/tts_queue.py": 12,
   "app/services/turn_pipeline/generation.py": 9,
   "app/services/turn_pipeline/history_compression.py": 1,
   "app/services/turn_pipeline/lifecycle.py": 2,
