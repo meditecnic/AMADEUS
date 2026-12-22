@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from pipeline_patch import pipeline_patch
@@ -325,6 +326,43 @@ async def test_http_payload_text_uses_pronunciation_surface_direct_call():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "user", "heard"),
+    [
+        ("クリス・マキセよ。覚えておきなさい。", None, "クリス·マキセよ。覚えておきなさい。"),
+        ("そうね〜、悪くないわ。", None, "そうね～、悪くないわ。"),
+        ("ふふ、上出来じゃない♪", None, "ふふ、上出来じゃない"),
+        ("べ、別に嬉しくなんかないわよ♡", None, "べ、別に嬉しくなんかないわよ"),
+        ("えっと・・・それは違うと思う。", None, "えっと…それは違うと思う。"),
+        ("その「摆烂」って言い方、好きじゃないわ。", "今天好想摆烂", "その「‖摆烂‖」って言い方、好きじゃないわ。"),
+    ],
+)
+async def test_a_line_is_spoken_when_the_voice_service_prints_to_a_gbk_console(line, user, heard):
+    """GPT-SoVITS prints the text before it speaks; on a GBK console one ♪, 〜 or ・ used to cost the whole line."""
+    printed = []
+
+    def sidecar(request):
+        text = json.loads(request.content)["text"]
+        try:
+            text.encode("gbk")
+        except UnicodeEncodeError as exc:
+            return httpx.Response(400, json={"message": "tts failed", "Exception": str(exc)})
+        printed.append(text)
+        return httpx.Response(200, content=b"RIFF....WAVE")
+
+    tts = TTSQueueManager()
+    tts.emotion_ref_map = {"neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "参照プロンプト"}}
+    tts.client = httpx.AsyncClient(transport=httpx.MockTransport(sidecar))
+    try:
+        audio = await tts.synthesize_async(line, "neutral", sovits_url="http://127.0.0.1:9880", quoted_source=user)
+    finally:
+        await tts.close_client()
+
+    assert audio == b"RIFF....WAVE"
+    assert printed == [heard]
+
+
+@pytest.mark.asyncio
 async def test_quoted_chinese_from_user_uses_one_mixed_language_request():
     tts = TTSQueueManager()
     tts.emotion_ref_map = {
@@ -341,12 +379,12 @@ async def test_quoted_chinese_from_user_uses_one_mixed_language_request():
         await tts.synthesize_async(spoken, "neutral", quoted_source=user)
         payload = client.post.await_args.kwargs["json"]
         assert payload["text_lang"] == "auto"
-        assert f"「\u200b{quoted}\u200b」" in payload["text"]
+        assert f"「‖{quoted}‖」" in payload["text"]
 
     await tts.synthesize_async("その「了解」は余計よ。", "neutral", quoted_source="今日は了解した")
     payload = client.post.await_args.kwargs["json"]
     assert payload["text_lang"] == "ja"
-    assert "\u200b" not in payload["text"]
+    assert "‖" not in payload["text"]
 
 
 @pytest.mark.asyncio
