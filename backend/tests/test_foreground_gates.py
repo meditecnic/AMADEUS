@@ -257,6 +257,7 @@ def test_c10_a_move_refuses_while_an_erasure_can_still_write(env, order, outlive
     """[613] P1-1: A's erasure outlives its DELETE and is let through between the two SG snapshots of a move."""
     from uuid import uuid4
 
+    from app.routers import chat_ws
     from app.services import backups, data_location, data_relocation
 
     a = env.conv()
@@ -269,6 +270,11 @@ def test_c10_a_move_refuses_while_an_erasure_can_still_write(env, order, outlive
         auth(chat, a, tts=False)
         send(chat, "消すべき原文")
         chat.expect("turn.completed", conversation_id=a)
+    # A move is refused while a finished turn is still tidying up; only the erasure may refuse it here.
+    deadline = time.monotonic() + WAIT
+    while chat_ws.has_chat_work():
+        assert time.monotonic() < deadline, "the chat never settled"
+        time.sleep(0.01)
     failing = len(conversation_erasure._HISTORY_RETRY_DELAYS) + 1
     if outlives == "requester_left":
         held = env.gate(conversation_erasure, "_erase_history")
