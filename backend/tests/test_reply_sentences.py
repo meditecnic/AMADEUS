@@ -245,9 +245,17 @@ async def test_the_rewrite_request_carries_only_the_foreign_part(monkeypatch):
     assert model.chats[0]["system_prompt"] not in str(request)
 
 
-async def test_what_she_said_in_another_language_stays_in_the_conversation(monkeypatch):
+@pytest.mark.parametrize(("said", "read_back"), [
+    (f"[EMO:neutral] {CHINESE}", "……"),
+    (f"[EMO:neutral] そうね。{CHINESE}でも大丈夫よ。", "そうね。でも大丈夫よ。"),
+    ("[EMO:neutral] そうね。大丈夫よ。", "[EMO:neutral] そうね。大丈夫よ。"),
+])
+async def test_the_model_does_not_read_back_what_it_said_in_another_language(monkeypatch, said, read_back):
     model = Model("うん、覚えてる。")
     patch_pipeline(monkeypatch, "deepseek_service", model)
-    said = {"role": "assistant", "content": f"[EMO:neutral] {CHINESE}"}
-    await _stream(model, [{"role": "user", "content": "前"}, said, {"role": "user", "content": "続き"}], lambda text: None)
-    assert CHINESE in str(model.chats[0]["active_history"])
+    await _stream(model, [
+        {"role": "user", "content": CHINESE}, {"role": "assistant", "content": said}, {"role": "user", "content": "続き"},
+    ], lambda text: None)
+    sent = model.chats[0]["active_history"]
+    assert [row["content"] for row in sent if row["role"] == "assistant"] == [read_back]
+    assert sent[0]["content"] == CHINESE

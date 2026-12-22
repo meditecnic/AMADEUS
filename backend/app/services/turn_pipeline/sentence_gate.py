@@ -9,7 +9,7 @@ import asyncio
 from dataclasses import dataclass
 
 from app.agent_tools import is_broken_call
-from app.domain.emotion_tags import EmotionTagFilter
+from app.domain.emotion_tags import EmotionTagFilter, strip_emotion_tags
 from app.domain.language_publication import has_foreign_wording, has_kana
 from app.domain.segments import IncrementalJapaneseSegmenter, is_ignorable_non_speech_segment
 from app.security.guard import exposes_prompt, speaks_as_assistant
@@ -17,6 +17,20 @@ from app.services.turn_pipeline.session_state import EMO_TAG_PATTERN
 
 # An opening bracket that has not closed by then is not an emotion tag.
 _TAG_LIMIT = 30
+
+
+def japanese_only(history: list[dict]) -> list[dict]:
+    """What the model reads back of itself. A line it said in Chinese would have it go on in Chinese."""
+    rows = []
+    for row in history:
+        if row.get("role") == "assistant" and not row.get("tool_calls") and (text := str(row.get("content") or "")):
+            segmenter = IncrementalJapaneseSegmenter()
+            parts = [part.text for part in [*segmenter.feed(strip_emotion_tags(text)), *segmenter.finish()]]
+            kept = [part for part in parts if is_ignorable_non_speech_segment(part) or not has_foreign_wording(part)]
+            if len(kept) < len(parts):
+                row = {**row, "content": "".join(kept).strip() or "……"}
+        rows.append(row)
+    return rows
 
 
 @dataclass(slots=True)

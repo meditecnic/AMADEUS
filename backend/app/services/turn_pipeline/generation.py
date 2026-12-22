@@ -10,7 +10,7 @@ from app.services.turn_events import ToolCallAssembler
 from app.services.turn_pipeline.japanese_rewrite import rewrite_in_japanese
 from app.services.turn_pipeline.log import logger
 from app.services.turn_pipeline.model_request import fit_request, open_stream
-from app.services.turn_pipeline.sentence_gate import SentenceGate
+from app.services.turn_pipeline.sentence_gate import SentenceGate, japanese_only
 from app.services.turn_pipeline.session_state import SessionState, get_session_allowed_emotions
 
 ATTEMPTS = 2
@@ -93,7 +93,7 @@ async def get_clean_text_stream(
         if before_send is not None and (replacement := await _call(before_send, attempt)) is not None:
             source_history = replacement
         system_prompt, messages = await fit_request(
-            session, source_history, memory_summary, tools, attempt,
+            session, japanese_only(source_history), memory_summary, tools, attempt,
             provider=provider, snapshot=provider_snapshot,
         )
         gate = SentenceGate(
