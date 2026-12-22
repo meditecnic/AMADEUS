@@ -11,6 +11,5 @@
   "app/services/turn_pipeline/processor.py": 19,
   "app/services/turn_pipeline/routing.py": 1,
   "app/services/turn_pipeline/session_runtime.py": 7,
-  "app/services/turn_pipeline/translation.py": 1,
-  "app/services/turn_tool_orchestrator.py": 1
+  "app/services/turn_pipeline/translation.py": 1
 }

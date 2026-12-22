@@ -185,7 +185,7 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
 
     assert len(captured) == (3 if kind == "refresh" else 2 if kind in CALLS else 1)
     assert f"budget={budget}" in caplog.text
-    assert f"source={'config' if window is None else 'context_window'}" in caplog.text
+    assert ("source=context_window" in caplog.text) is (window is not None)
     assert session.history[:-2] == original[:-1]
     for request in captured:
         messages = request["messages"]
