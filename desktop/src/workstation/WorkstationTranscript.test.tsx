@@ -18,8 +18,7 @@ const reply: Message = {
 
 function kurisu(overrides: Partial<ComponentProps<typeof KurisuLine>> = {}): ComponentProps<typeof KurisuLine> {
   return {
-    message: reply,
-    messages: [reply],
+    message: reply,
     replay: null,
     disabled: false,
     worldline: 'steins_gate',
@@ -69,7 +68,6 @@ describe('WorkstationTranscript', () => {
     const line = (content: string) => (
       <UserLine
         message={{ id: content, role: 'user', content }}
-        messages={[]}
         replay={null}
         disabled={false}
         speaker="冈部"

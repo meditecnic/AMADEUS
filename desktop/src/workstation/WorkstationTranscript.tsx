@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { BilingualMessage } from '../components/BilingualMessage';
 import type { Message } from '../hooks/useAmadeusWS';
 import { RecordedMarks, ReferencedMarks, type MemoryOpenRequest } from '../memory-space/ChatMarks';
@@ -92,11 +93,10 @@ export function ErrorLine({ message }: { message: Message }) {
   );
 }
 
-export function UserLine({
-  message, messages, replay, disabled, speaker, extras, thumbnailScope, onCopy, onTruncateRequest, onOpenMemory,
+export const UserLine = memo(function UserLine({
+  message, replay, disabled, speaker, extras, thumbnailScope, onCopy, onTruncateRequest, onOpenMemory,
 }: {
   message: Message;
-  messages: readonly Message[];
   replay: ReplayStatus | null;
   disabled: boolean;
   speaker: string;
@@ -111,7 +111,6 @@ export function UserLine({
       <header><span className="ws2-who" data-testid="speaker-user" data-blank={speaker === '——' ? '' : undefined}>{speaker}</span></header>
       <MessageMenu
         message={message}
-        messages={messages}
         replay={replay}
         disabled={disabled}
         onCopy={onCopy}
@@ -129,15 +128,14 @@ export function UserLine({
       <RecordedMarks messageId={message.id} changes={message.memoryRecorded} onOpen={onOpenMemory} />
     </article>
   );
-}
+});
 
-export function KurisuLine({
-  message, messages, replay, disabled, worldline, arriving, sentences, speakingId, sheets, pinnedSheetId, canPin,
+export const KurisuLine = memo(function KurisuLine({
+  message, replay, disabled, worldline, arriving, sentences, speakingId, sheets, pinnedSheetId, canPin,
   act, actDetail, activityBusy, voicing, canStopVoice, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
   onTruncateRequest, onOpenMemory,
 }: {
   message: Message;
-  messages: readonly Message[];
   replay: ReplayStatus | null;
   disabled: boolean;
   worldline: Worldline;
@@ -173,7 +171,6 @@ export function KurisuLine({
       </header>
       <MessageMenu
         message={message}
-        messages={messages}
         replay={replay}
         disabled={disabled}
         onRegenerate={onRegenerate}
@@ -234,7 +231,7 @@ export function KurisuLine({
       )}
     </article>
   );
-}
+});
 
 export function QueuedTurnNotice({ taskId, text, onWithdraw }: { taskId: string; text: string | undefined; onWithdraw: () => void }) {
   const previewId = text ? `queued-${taskId}` : undefined;

@@ -4,6 +4,7 @@ import {
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -14,10 +15,19 @@ import type { MemoryOpenRequest } from '../memory-space/ChatMarks';
 import { ACT_WORDS, actOf, knownAct } from './ActGlyph';
 import { sentenceArrivals, useArrivalMemory } from './arrivalMemory';
 import { SelectionCopyMenu } from './menus';
-import { copyText, type ReplayStatus, type TruncateTarget } from './MessageMenu';
+import { TranscriptMessages, copyText, type ReplayStatus, type TruncateTarget } from './MessageMenu';
 import { wsTransition } from './motionTokens';
-import type { TextSheet, TurnExtras } from './stage2/types';
+import type { Sheet, TextSheet, TurnExtras } from './stage2/types';
 import { EmptyNote, ErrorLine, KurisuLine, QueuedTurnNotice, UserLine } from './WorkstationTranscript';
+
+const NO_SHEETS: Sheet[] = [];
+
+/** The same function for as long as the pane lives, always doing what the latest one does: lines take it without being drawn again. */
+function useSteady<Args extends unknown[]>(action: (...args: Args) => void): (...args: Args) => void {
+  const latest = useRef(action);
+  useLayoutEffect(() => { latest.current = action; });
+  return useCallback((...args: Args) => latest.current(...args), []);
+}
 
 /** Q14: map known tool ids to Title Case labels; never render raw unknown tool names. */
 function activityOperationLabel(activeTool: string | null | undefined): string | null {
@@ -271,6 +281,21 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     });
   }, [pushMessageNotice]);
 
+  const steady = {
+    regenerate: useSteady((message: Message) => onRegenerate?.(message)),
+    replay: useSteady(onReplay),
+    stopReplay: useSteady(onStopReplay),
+    stopVoice: useSteady(onStopVoice),
+    truncate: useSteady(onTruncateRequest),
+    openMemory: useSteady(onOpenMemory),
+    pin: useSteady(onPinSheet),
+  };
+  const copyLine = useSteady(handleCopyMessage);
+  const thumbnailScope = useMemo(
+    () => (activeConversationId ? { conversationId: activeConversationId, sessionId, worldline } : undefined),
+    [activeConversationId, sessionId, worldline],
+  );
+
   const lastUserLineId = visibleMessages.reduce<string | null>(
     (found, msg) => (msg.role === 'user' && !msg.systemError ? msg.id : found),
     null,
@@ -342,56 +367,56 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
               onReconnect={onReconnect}
             />
           ) : (
-            <div className="ws2-lines">
-              {visibleMessages.map((msg) => (
-                msg.systemError ? (
-                  <ErrorLine key={msg.id} message={msg} />
-                ) : msg.role === 'user' ? (
-                  <UserLine
-                    key={msg.id}
-                    message={msg}
-                    messages={visibleMessages}
-                    replay={replayStatus}
-                    disabled={relocating}
-                    speaker={userHudLabel}
-                    extras={extrasOf(msg)}
-                    thumbnailScope={activeConversationId ? { conversationId: activeConversationId, sessionId, worldline } : undefined}
-                    onCopy={handleCopyMessage}
-                    onTruncateRequest={onTruncateRequest}
-                    onOpenMemory={onOpenMemory}
-                  />
-                ) : (
-                  <KurisuLine
-                    key={msg.id}
-                    message={msg}
-                    messages={visibleMessages}
-                    replay={replayStatus}
-                    disabled={relocating}
-                    worldline={worldline}
-                    arriving={arrival.arriving(`m:${msg.id}`, Boolean(msg.streaming))}
-                    sentences={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
-                    speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === lastAssistantId ? speakingId : null}
-                    sheets={msg.sheets ?? []}
-                    pinnedSheetId={pinnedSheetId}
-                    canPin={canPinSheet}
-                    act={msg.streaming && isThinking && operationLabel ? actOf(activeTool, isThinking) ?? 'thinking' : null}
-                    actDetail={activeQuery}
-                    activityBusy={activityBusy}
-                    voicing={Boolean(msg.streaming && isSynthesizing && !isThinking)}
-                    canStopVoice={msg.id === lastAssistantId && !showRunningNotice
-                      && (isSynthesizing || (isPlaying && replayStatus?.phase !== 'playing'))}
-                    onPin={onPinSheet}
-                    onRegenerate={onRegenerate}
-                    onReplay={onReplay}
-                    onStopReplay={onStopReplay}
-                    onStopVoice={onStopVoice}
-                    onCopy={handleCopyMessage}
-                    onTruncateRequest={onTruncateRequest}
-                    onOpenMemory={onOpenMemory}
-                  />
-                )
-              ))}
-            </div>
+            <TranscriptMessages.Provider value={visibleMessages}>
+              <div className="ws2-lines">
+                {visibleMessages.map((msg) => (
+                  msg.systemError ? (
+                    <ErrorLine key={msg.id} message={msg} />
+                  ) : msg.role === 'user' ? (
+                    <UserLine
+                      key={msg.id}
+                      message={msg}
+                      replay={replayStatus}
+                      disabled={relocating}
+                      speaker={userHudLabel}
+                      extras={extrasOf(msg)}
+                      thumbnailScope={thumbnailScope}
+                      onCopy={copyLine}
+                      onTruncateRequest={steady.truncate}
+                      onOpenMemory={steady.openMemory}
+                    />
+                  ) : (
+                    <KurisuLine
+                      key={msg.id}
+                      message={msg}
+                      replay={replayStatus}
+                      disabled={relocating}
+                      worldline={worldline}
+                      arriving={arrival.arriving(`m:${msg.id}`, Boolean(msg.streaming))}
+                      sentences={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
+                      speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === lastAssistantId ? speakingId : null}
+                      sheets={msg.sheets ?? NO_SHEETS}
+                      pinnedSheetId={pinnedSheetId}
+                      canPin={canPinSheet}
+                      act={msg.streaming && isThinking && operationLabel ? actOf(activeTool, isThinking) ?? 'thinking' : null}
+                      actDetail={msg.streaming ? activeQuery : null}
+                      activityBusy={Boolean(msg.streaming && activityBusy)}
+                      voicing={Boolean(msg.streaming && isSynthesizing && !isThinking)}
+                      canStopVoice={msg.id === lastAssistantId && !showRunningNotice
+                        && (isSynthesizing || (isPlaying && replayStatus?.phase !== 'playing'))}
+                      onPin={steady.pin}
+                      onRegenerate={onRegenerate ? steady.regenerate : undefined}
+                      onReplay={steady.replay}
+                      onStopReplay={steady.stopReplay}
+                      onStopVoice={steady.stopVoice}
+                      onCopy={copyLine}
+                      onTruncateRequest={steady.truncate}
+                      onOpenMemory={steady.openMemory}
+                    />
+                  )
+                ))}
+              </div>
+            </TranscriptMessages.Provider>
           )}
           {queuedTurns.map((taskId) => {
             const text = queuedTexts?.[taskId];

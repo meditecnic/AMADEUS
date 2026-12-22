@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Ellipsis } from 'lucide-react';
 import type { Message } from '../hooks/useAmadeusWS';
@@ -117,22 +117,63 @@ export async function copyText(text: string): Promise<boolean> {
   try { return document.execCommand('copy'); } catch { return false; } finally { document.body.removeChild(area); }
 }
 
-export function MessageMenu({
-  message, messages, replay, disabled = false, onRegenerate, onReplay, onStopReplay, onCopy, onTruncateRequest,
-}: {
-  message: Message; messages: readonly Message[]; replay: ReplayStatus | null; disabled?: boolean;
+/** The conversation on screen. Only an open menu reads it, so a line that has settled is not drawn again for every word she adds. */
+export const TranscriptMessages = createContext<readonly Message[]>([]);
+
+interface MessageMenuProps {
+  message: Message; replay: ReplayStatus | null; disabled?: boolean;
   onRegenerate?: (message: Message) => void;
   onReplay?: (message: Message) => void; onStopReplay?: () => void;
   onCopy: (text: string, label: string) => void; onTruncateRequest: (target: TruncateTarget) => void;
-}) {
+}
+
+export function MessageMenu({ message, disabled = false, onTruncateRequest, ...actions }: MessageMenuProps) {
   const container = useOverlayRoot();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const openingDialogRef = useRef(false);
   const [open, setOpen] = useState(false);
   if (message.systemError || message.streaming) return null;
 
+  return (
+    <div className={`ws2-msg-menu${open ? ' is-open' : ''}`}>
+      <DropdownMenu.Root open={open} onOpenChange={setOpen}>
+        <DropdownMenu.Trigger asChild>
+          <button ref={triggerRef} type="button" className="ws2-msg-more" aria-label="消息操作"
+            data-testid={`message-menu-trigger-${message.id}`} disabled={disabled}>
+            <Ellipsis size={14} strokeWidth={1.9} aria-hidden="true" />
+          </button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal container={container}>
+          <DropdownMenu.Content
+            className="ws2-menu ws2-msg-menu-pop" data-ws2-overlay="" side="bottom"
+            align={message.role === 'assistant' ? 'end' : 'start'} sideOffset={4} onEscapeKeyDown={keepImeEscape}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              if (openingDialogRef.current) { openingDialogRef.current = false; return; }
+              triggerRef.current?.focus({ preventScroll: true });
+            }}
+          >
+            <MessageMenuItems
+              message={message}
+              {...actions}
+              onTruncateRequest={(target) => {
+                openingDialogRef.current = true;
+                onTruncateRequest(target);
+              }}
+            />
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
+    </div>
+  );
+}
+
+function MessageMenuItems({
+  message, replay, onRegenerate, onReplay, onStopReplay, onCopy, onTruncateRequest,
+}: MessageMenuProps) {
+  const messages = useContext(TranscriptMessages);
   const isAssistant = message.role === 'assistant';
-  const [previous, last] = open ? messages.filter(row => !row.systemError).slice(-2) : [];
+  const [previous, last] = messages.filter(row => !row.systemError).slice(-2);
   const canRegenerate = last?.id === message.id && previous?.role === 'user';
   const isThisReplaying = replay?.messageId === message.id;
   const unpersistedTitle = !message.dbId ? '这条消息尚未写入记录，暂不可操作' : undefined;
@@ -147,64 +188,40 @@ export function MessageMenu({
   const jaText = (message.segments?.length ? message.segments.map((s) => s.ja).join('') : message.content).trim();
   const zhText = (message.segments?.length ? message.segments.map((s) => s.zh).join('') : message.translation || '').trim();
   const openTruncate = (target: TruncateTarget | null) => {
-    if (!target) return;
-    openingDialogRef.current = true;
-    onTruncateRequest(target);
+    if (target) onTruncateRequest(target);
   };
 
   return (
-    <div className={`ws2-msg-menu${open ? ' is-open' : ''}`}>
-      <DropdownMenu.Root open={open} onOpenChange={setOpen}>
-        <DropdownMenu.Trigger asChild>
-          <button ref={triggerRef} type="button" className="ws2-msg-more" aria-label="消息操作"
-            data-testid={`message-menu-trigger-${message.id}`} disabled={disabled}>
-            <Ellipsis size={14} strokeWidth={1.9} aria-hidden="true" />
-          </button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Portal container={container}>
-          <DropdownMenu.Content
-            className="ws2-menu ws2-msg-menu-pop" data-ws2-overlay="" side="bottom"
-            align={isAssistant ? 'end' : 'start'} sideOffset={4} onEscapeKeyDown={keepImeEscape}
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              if (openingDialogRef.current) { openingDialogRef.current = false; return; }
-              triggerRef.current?.focus({ preventScroll: true });
-            }}
-          >
-            {isAssistant ? (
-              <>
-                <DropdownMenu.Item className="ws2-menu-item" disabled={!message.dbId && !isThisReplaying}
-                  title={!message.dbId && !isThisReplaying ? unpersistedTitle : undefined}
-                  onSelect={() => { if (isThisReplaying) onStopReplay?.(); else onReplay?.(message); }}>
-                  {isThisReplaying ? (replay?.phase === 'loading' ? '取消重播' : '停止重播') : '重播'}
-                </DropdownMenu.Item>
-                {onRegenerate && message.dbId && canRegenerate && (
-                  <DropdownMenu.Item className="ws2-menu-item" onSelect={() => onRegenerate(message)}
-                    title={BACKUP_RESIDUE_NOTE}>重新生成</DropdownMenu.Item>
-                )}
-                <DropdownMenu.Item className="ws2-menu-item" disabled={!jaText} onSelect={() => onCopy(jaText, '已复制日文')}>复制日文</DropdownMenu.Item>
-                <DropdownMenu.Item className="ws2-menu-item" disabled={!zhText} onSelect={() => onCopy(zhText, '已复制中文')}>复制中文</DropdownMenu.Item>
-                <DropdownMenu.Separator className="ws2-menu-sep" />
-                <DropdownMenu.Item className="ws2-menu-item danger" disabled={!rollbackTarget}
-                  title={!rollbackTarget ? unpersistedTitle : undefined}
-                  onSelect={() => openTruncate(rollbackTarget)}>回到这里…</DropdownMenu.Item>
-              </>
-            ) : (
-              <>
-                <DropdownMenu.Item className="ws2-menu-item" disabled={!message.content.trim()} onSelect={() => onCopy(message.content, '已复制')}>复制</DropdownMenu.Item>
-                <DropdownMenu.Separator className="ws2-menu-sep" />
-                <DropdownMenu.Item className="ws2-menu-item danger" disabled={!editTarget || isAttachmentOnly}
-                  title={editDisabledTitle}
-                  onSelect={() => openTruncate(editTarget)}>改这句重发…</DropdownMenu.Item>
-                <DropdownMenu.Item className="ws2-menu-item danger" disabled={!rollbackTarget}
-                  title={!rollbackTarget ? unpersistedTitle : undefined}
-                  onSelect={() => openTruncate(rollbackTarget)}>回到这里…</DropdownMenu.Item>
-              </>
-            )}
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>
-    </div>
+    isAssistant ? (
+      <>
+        <DropdownMenu.Item className="ws2-menu-item" disabled={!message.dbId && !isThisReplaying}
+          title={!message.dbId && !isThisReplaying ? unpersistedTitle : undefined}
+          onSelect={() => { if (isThisReplaying) onStopReplay?.(); else onReplay?.(message); }}>
+          {isThisReplaying ? (replay?.phase === 'loading' ? '取消重播' : '停止重播') : '重播'}
+        </DropdownMenu.Item>
+        {onRegenerate && message.dbId && canRegenerate && (
+          <DropdownMenu.Item className="ws2-menu-item" onSelect={() => onRegenerate(message)}
+            title={BACKUP_RESIDUE_NOTE}>重新生成</DropdownMenu.Item>
+        )}
+        <DropdownMenu.Item className="ws2-menu-item" disabled={!jaText} onSelect={() => onCopy(jaText, '已复制日文')}>复制日文</DropdownMenu.Item>
+        <DropdownMenu.Item className="ws2-menu-item" disabled={!zhText} onSelect={() => onCopy(zhText, '已复制中文')}>复制中文</DropdownMenu.Item>
+        <DropdownMenu.Separator className="ws2-menu-sep" />
+        <DropdownMenu.Item className="ws2-menu-item danger" disabled={!rollbackTarget}
+          title={!rollbackTarget ? unpersistedTitle : undefined}
+          onSelect={() => openTruncate(rollbackTarget)}>回到这里…</DropdownMenu.Item>
+      </>
+    ) : (
+      <>
+        <DropdownMenu.Item className="ws2-menu-item" disabled={!message.content.trim()} onSelect={() => onCopy(message.content, '已复制')}>复制</DropdownMenu.Item>
+        <DropdownMenu.Separator className="ws2-menu-sep" />
+        <DropdownMenu.Item className="ws2-menu-item danger" disabled={!editTarget || isAttachmentOnly}
+          title={editDisabledTitle}
+          onSelect={() => openTruncate(editTarget)}>改这句重发…</DropdownMenu.Item>
+        <DropdownMenu.Item className="ws2-menu-item danger" disabled={!rollbackTarget}
+          title={!rollbackTarget ? unpersistedTitle : undefined}
+          onSelect={() => openTruncate(rollbackTarget)}>回到这里…</DropdownMenu.Item>
+      </>
+    )
   );
 }
 

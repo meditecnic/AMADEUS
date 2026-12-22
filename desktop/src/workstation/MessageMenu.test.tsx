@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationTurnState, Message, UseAmadeusWSParams } from '../hooks/useAmadeusWS';
 import { Workstation } from '../components/Workstation';
 import { DataPanel } from './DataPanel';
-import { MessageMenu, resolveTruncateFromHistory, resolveTruncateTarget } from './MessageMenu';
+import { MessageMenu, TranscriptMessages, resolveTruncateFromHistory, resolveTruncateTarget } from './MessageMenu';
 import { BACKUP_RESIDUE_NOTE } from './erasureCopy';
 import { deriveFactReadingArchive } from '../memory-space/readingDetails';
 
@@ -140,15 +140,15 @@ describe('resolveTruncateTarget & MessageMenu keyboard access', () => {
     expect(resolveTruncateFromHistory([{ id: 10, role: 'user' }], initial)).toBeNull();
   });
   it('hides regenerate when the final reply follows another assistant', () => {
-    render(<MessageMenu message={SAMPLE[3]} messages={[SAMPLE[1], SAMPLE[3]]} replay={null}
-      onRegenerate={vi.fn()} onCopy={vi.fn()} onTruncateRequest={vi.fn()} />);
+    render(<TranscriptMessages.Provider value={[SAMPLE[1], SAMPLE[3]]}><MessageMenu message={SAMPLE[3]} replay={null}
+      onRegenerate={vi.fn()} onCopy={vi.fn()} onTruncateRequest={vi.fn()} /></TranscriptMessages.Provider>);
     fireEvent.keyDown(screen.getByTestId('message-menu-trigger-a2'), { key: 'Enter' });
     expect(screen.getByRole('menuitem', { name: '重播' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: '重新生成' })).toBeNull();
   });
 
   it('opens menu via keyboard on assistant message with required actions', () => {
-    render(<div className="ws2"><MessageMenu message={SAMPLE[1]} messages={SAMPLE} replay={null} onReplay={vi.fn()} onCopy={vi.fn()} onTruncateRequest={vi.fn()} /></div>);
+    render(<div className="ws2"><TranscriptMessages.Provider value={SAMPLE}><MessageMenu message={SAMPLE[1]} replay={null} onReplay={vi.fn()} onCopy={vi.fn()} onTruncateRequest={vi.fn()} /></TranscriptMessages.Provider></div>);
     const trigger = screen.getByTestId('message-menu-trigger-a1');
     trigger.focus();
     fireEvent.keyDown(trigger, { key: 'Enter' });
@@ -160,7 +160,7 @@ describe('resolveTruncateTarget & MessageMenu keyboard access', () => {
     const unpersisted: Message = { id: 'u-pending', role: 'user', content: '未落库' };
     const first = render(
       <div className="ws2">
-        <MessageMenu message={unpersisted} messages={[...SAMPLE, unpersisted]} replay={null} onCopy={vi.fn()} onTruncateRequest={vi.fn()} />
+        <TranscriptMessages.Provider value={[...SAMPLE, unpersisted]}><MessageMenu message={unpersisted} replay={null} onCopy={vi.fn()} onTruncateRequest={vi.fn()} /></TranscriptMessages.Provider>
       </div>,
     );
     const trigger = screen.getByTestId('message-menu-trigger-u-pending');
@@ -172,7 +172,7 @@ describe('resolveTruncateTarget & MessageMenu keyboard access', () => {
 
     render(
       <div className="ws2">
-        <MessageMenu message={SAMPLE[3]} messages={SAMPLE} replay={null} onReplay={vi.fn()} onCopy={vi.fn()} onTruncateRequest={vi.fn()} />
+        <TranscriptMessages.Provider value={SAMPLE}><MessageMenu message={SAMPLE[3]} replay={null} onReplay={vi.fn()} onCopy={vi.fn()} onTruncateRequest={vi.fn()} /></TranscriptMessages.Provider>
       </div>,
     );
     const lastTrigger = screen.getByTestId('message-menu-trigger-a2');
@@ -197,7 +197,7 @@ describe('resolveTruncateTarget & MessageMenu keyboard access', () => {
     ];
     render(
       <div className="ws2">
-        <MessageMenu message={attachmentOnly} messages={messages} replay={null} onCopy={vi.fn()} onTruncateRequest={vi.fn()} />
+        <TranscriptMessages.Provider value={messages}><MessageMenu message={attachmentOnly} replay={null} onCopy={vi.fn()} onTruncateRequest={vi.fn()} /></TranscriptMessages.Provider>
       </div>,
     );
     const trigger = screen.getByTestId('message-menu-trigger-u-att-only');
