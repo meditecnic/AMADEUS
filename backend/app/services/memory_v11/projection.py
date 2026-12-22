@@ -700,7 +700,7 @@ async def project_overview(criteria: dict[str, Any]) -> dict[str, Any]:
             )
 
     edges: list[dict[str, Any]] = []
-    for tid, topic in shown_topics.items():
+    for topic in shown_topics.values():
         edges.append(
             {
                 "kind": "hub_to_anchor",

@@ -21,8 +21,14 @@ Backend (from `backend/`):
 python -m pip install --require-hashes -r requirements-dev.lock
 python -m pip install ruff==0.17.2
 python -m pytest -q -rfEsx
-ruff check --config ruff.toml . ../.github/scripts ../packaging/windows
+ruff check .
+ruff check --config ruff.toml --extend-ignore B,TID251 ../.github/scripts ../packaging/windows
+python ../.github/scripts/type_ratchet.py
 ```
+
+`ruff` also keeps the import direction: services never import routers, and
+`app/domain` imports neither. `type_ratchet.py` (needs Node.js) fails on a new
+type error, and on a lower count until you run it with `--update`.
 
 Frontend (from `desktop/`):
 

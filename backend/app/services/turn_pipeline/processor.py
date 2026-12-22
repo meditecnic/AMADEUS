@@ -42,7 +42,6 @@ from app.services.turn_pipeline.requests import TurnRequests
 from app.services.turn_pipeline.routing import execute_tool_call
 from app.services.turn_pipeline.session_state import (
     SessionState,
-    _V2_DELIVERY_TYPES,
     _V2_TERMINAL_TYPES,
     get_session_allowed_emotions,
 )
