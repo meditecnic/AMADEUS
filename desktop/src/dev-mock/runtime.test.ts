@@ -835,4 +835,38 @@ describe('599 send settlement and task endings in the mock', () => {
     expect(endings(queued.task_id)).toEqual(['turn.cancelled']);
     socket.close();
   });
+
+  it('emits turn.cancelled (reason: stopped) + status and persists no history on pre-start turn.cancel', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const frames: Record<string, unknown>[] = [];
+    const socket = mock.connect(url('/ws/chat?session_id=test-session&scenario=streaming'), (frame) => frames.push(frame as Record<string, unknown>));
+    socket.receive({ type: 'auth', worldline: 'steins_gate', conversation_mode: 'draft' });
+    socket.receive({ type: 'chat.send', content: 'cancel before start [MOCK_PRE_START]' });
+    expect(frames.map((frame) => frame.type)).toEqual(['session.ready', 'turn.accepted']);
+    const accepted = frames[1] as { task_id: string; conversation_id: string; queued: boolean };
+    expect(accepted.queued).toBe(false);
+
+    socket.receive({ type: 'turn.cancel' });
+    expect(frames.slice(2)).toEqual([
+      {
+        type: 'turn.cancelled',
+        conversation_id: accepted.conversation_id,
+        turn_id: accepted.task_id,
+        generation: 1,
+        reason: 'stopped',
+      },
+      {
+        type: 'status',
+        dsk: 'idle',
+        state: 'cancelled',
+        tts: 'idle',
+      },
+    ]);
+    vi.runAllTimers();
+    expect(frames).toHaveLength(4);
+    const history = mock.rest(url(`/api/conversations/${accepted.conversation_id}/messages${scope}`), 'GET').body as unknown[];
+    expect(history).toEqual([]);
+    socket.close();
+  });
 });

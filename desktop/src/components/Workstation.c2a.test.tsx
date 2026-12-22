@@ -1298,6 +1298,54 @@ describe('[400] v0.1.1 C2a: per-conversation drafts (B04) and pin rollback (B06)
     expect(socket.sent.findLast((f) => f.type === 'chat.send')).toMatchObject({ content: 'B の原文', conversation_id: 'conv-b' });
   });
 
+  it('restores sent message into empty composer without error banner or phantom bubbles on pre-start Stop', async () => {
+    await mountReady();
+    const socket = latest();
+    const input = () => screen.getByLabelText('输入消息') as HTMLTextAreaElement;
+    await openHistory('conv-b');
+    fireEvent.change(input(), { target: { value: '开始前停止的消息' } });
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    await flush(20);
+    expect(input().value).toBe('');
+    act(() => {
+      socket.emit({ type: 'turn.accepted', task_id: 'pre-stop-1', queued: false, conversation_id: 'conv-b', worldline: 'steins_gate' });
+    });
+    await flush(20);
+    fireEvent.click(screen.getByRole('button', { name: '停止回复（Esc）' }));
+    act(() => {
+      socket.emit({ type: 'turn.cancelled', turn_id: 'pre-stop-1', conversation_id: 'conv-b', generation: 2, reason: 'stopped' });
+      socket.emit({ type: 'status', dsk: 'idle', state: 'cancelled', tts: 'idle' });
+    });
+    await flush(20);
+    expect(screen.queryByText(/这条消息没有发出/)).toBeNull();
+    expect(screen.getAllByText('开始前停止的消息')).toEqual([input()]);
+    expect(input().value).toBe('开始前停止的消息');
+  });
+
+  it('preserves newly typed composer text on pre-start Stop without overwriting it', async () => {
+    await mountReady();
+    const socket = latest();
+    const input = () => screen.getByLabelText('输入消息') as HTMLTextAreaElement;
+    await openHistory('conv-b');
+    fireEvent.change(input(), { target: { value: '原来的消息' } });
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    await flush(20);
+    act(() => {
+      socket.emit({ type: 'turn.accepted', task_id: 'pre-stop-2', queued: false, conversation_id: 'conv-b', worldline: 'steins_gate' });
+    });
+    await flush(20);
+    fireEvent.change(input(), { target: { value: '刚输入的新草稿' } });
+    fireEvent.click(screen.getByRole('button', { name: '停止回复（Esc）' }));
+    act(() => {
+      socket.emit({ type: 'turn.cancelled', turn_id: 'pre-stop-2', conversation_id: 'conv-b', generation: 2, reason: 'stopped' });
+      socket.emit({ type: 'status', dsk: 'idle', state: 'cancelled', tts: 'idle' });
+    });
+    await flush(20);
+    expect(screen.queryByText(/这条消息没有发出/)).toBeNull();
+    expect(screen.getAllByText(/原来的消息/)).toEqual([input()]);
+    expect(input().value).toContain('刚输入的新草稿');
+  });
+
   it('item 5 (B04): moves in-progress draft text cleanly when blank draft materializes via okabe onTurnStarted', async () => {
     await mountReady();
     const socket = latest();

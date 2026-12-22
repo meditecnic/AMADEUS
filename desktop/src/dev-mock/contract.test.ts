@@ -44,10 +44,9 @@ const ZIP_MAGIC = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]);
 const UNIMPLEMENTED_IN_DEV_MOCK = new Set(['PATCH /api/providers/custom/configuration']);
 
 /**
- * All 18 server_to_client frame types on /ws/chat that dev-mock emits (excluding audio/TTS
- * streaming frames, heartbeat, translation repair, and status, which the
- * silent mock intentionally never emits). The one exception to `status` is the drafting
- * scenario's web look-up, which this sweep never switches on; stage2.test.ts validates it.
+ * All 19 server_to_client frame types on /ws/chat that dev-mock emits (excluding audio/TTS
+ * streaming frames, heartbeat, and translation repair, which the silent mock intentionally
+ * never emits).
  */
 const EXPECTED_DEV_MOCK_WS_S2C = new Set([
   'session.ready',
@@ -64,6 +63,7 @@ const EXPECTED_DEV_MOCK_WS_S2C = new Set([
   'turn.completed',
   'turn.cancelled',
   'turn.history_saved',
+  'status',
   'memory.referenced',
   'memory.recorded',
   'config_applied',
@@ -714,6 +714,10 @@ function exerciseScenario(
     wsSend(socket, { type: 'turn.cancel' });
 
     if (scenarioCfg.transport.closeAfterReadyMs === null) {
+      if (scenarioCfg.startDelayTrigger && !scenarioCfg.chatError) {
+        wsSend(socket, { type: 'chat.send', content: `pre-start cancel ${scenarioCfg.startDelayTrigger}` });
+        wsSend(socket, { type: 'turn.cancel' });
+      }
       // Complete a memory-triggering turn to validate segment.ready, memory.referenced, turn.completed, memory.recorded
       wsSend(socket, { type: 'chat.send', content: '记住这件事，其实我改喝拿铁了' });
       vi.runAllTimers();

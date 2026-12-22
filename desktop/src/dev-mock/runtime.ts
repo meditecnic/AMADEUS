@@ -46,6 +46,7 @@ type MockTurn = {
   attachmentIds?: string[];
   queued: boolean;
   generation?: number;
+  cancelled?: boolean;
   hidden?: boolean;
   reported?: boolean;
   /** drafting: her reply, picked when the line arrived (dev-mock/stage2.ts). */
@@ -581,6 +582,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     const active = () => [...lanes.values()].flat().find(
       turn => turn.worldline === worldline && turn.generation !== undefined && turn.conversation.id === conversationId,
     );
+    const pendingStart = () => [...lanes.values()].map(lane => lane[0]).find(
+      turn => turn && turn.worldline === worldline && turn.generation === undefined && !turn.cancelled && turn.conversation.id === conversationId,
+    );
     const hide = () => {
       const turn = active();
       if (turn && !turn.hidden) {
@@ -983,7 +987,15 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         });
       } else if (frame.type === 'turn.cancel') {
         const turn = active();
-        if (!turn) return;
+        if (!turn) {
+          const pending = pendingStart();
+          if (!pending) return;
+          pending.cancelled = true;
+          emit({ type: 'turn.cancelled', conversation_id: pending.conversation.id, turn_id: pending.id, generation, reason: 'stopped' });
+          emit({ type: 'status', dsk: 'idle', state: 'cancelled', tts: 'idle' });
+          remove(pending);
+          return;
+        }
         if (turn.replacing) {
           emit({ type: 'turn.cancelled', ...scope(turn), reason: 'stopped' });
           remove(turn);
@@ -1076,8 +1088,18 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         if (scenario.stage2) turn.script = state(name, client).stage2.begin(conversation.id, turn.id, turn.content);
         lane.push(turn);
         emit({ type: 'turn.accepted', task_id: turn.id, conversation_id: conversation.id, worldline, queued });
-        if (queued) publish(turn);
-        else start(turn);
+        if (queued) {
+          publish(turn);
+        } else if (scenario.startDelayTrigger && turn.content.includes(scenario.startDelayTrigger) && (scenario.startDelayMs ?? 0) > 0) {
+          state(name, client).busyConversations.add(conversation.id);
+          schedule(scenario.startDelayMs!, () => {
+            if (!turn.cancelled && lanes.get(boxOf(turn))?.[0] === turn && turn.generation === undefined) {
+              start(turn);
+            }
+          });
+        } else {
+          start(turn);
+        }
       } else if (frame.type === 'chat.send') {
         emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '发送的内容不能为空' });
       }

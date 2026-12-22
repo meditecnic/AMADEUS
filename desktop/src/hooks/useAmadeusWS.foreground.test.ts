@@ -428,3 +428,84 @@ describe('switches', () => {
     h.unmount();
   });
 });
+
+describe('pre-start turn cancel', () => {
+  it('restores draft without error banner or phantom bubbles on pre-accept cancel', () => {
+    const onUnsent = vi.fn();
+    const onRejected = vi.fn();
+    const h = connected({ onUnsent });
+    const socket = latest();
+    act(() => { h.result.current.sendChat('送信直後に止める', undefined, onRejected); });
+    act(() => { h.result.current.cancelTurn(); });
+    act(() => socket.emit(accepted('t-pre', 'A')));
+    act(() => socket.emit({ ...ending('turn.cancelled', 't-pre', 'A'), reason: 'stopped' }));
+    act(() => socket.emit({ type: 'status', dsk: 'idle', state: 'cancelled', tts: 'idle' }));
+    expect(onRejected).toHaveBeenCalledOnce();
+    expect(onUnsent).not.toHaveBeenCalled();
+    expect(h.result.current.messages).toEqual([]);
+    expect(h.result.current.isThinking).toBe(false);
+    expect(h.result.current.isTurnActive).toBe(false);
+    expect(h.result.current.canSendChat('次')).toBe(true);
+    expectNoWatchdog(h, socket);
+    h.unmount();
+  });
+
+  it('restores draft without error banner or phantom bubbles on post-accept pre-start cancel', () => {
+    const onUnsent = vi.fn();
+    const onRejected = vi.fn();
+    const h = connected({ onUnsent });
+    const socket = latest();
+    act(() => { h.result.current.sendChat('受付後に止める', undefined, onRejected); });
+    act(() => socket.emit(accepted('t-mid', 'A')));
+    act(() => { h.result.current.cancelTurn(); });
+    act(() => socket.emit({ ...ending('turn.cancelled', 't-mid', 'A'), reason: 'stopped' }));
+    act(() => socket.emit({ type: 'status', dsk: 'idle', state: 'cancelled', tts: 'idle' }));
+    expect(onRejected).toHaveBeenCalledOnce();
+    expect(onUnsent).not.toHaveBeenCalled();
+    expect(h.result.current.messages).toEqual([]);
+    expect(h.result.current.isThinking).toBe(false);
+    expect(h.result.current.isTurnActive).toBe(false);
+    expect(h.result.current.canSendChat('次')).toBe(true);
+    expectNoWatchdog(h, socket);
+    h.unmount();
+  });
+
+  it('falls back to onUnsent on pre-start cancel when sendChat has no onRejected callback', () => {
+    const onUnsent = vi.fn();
+    const h = connected({ onUnsent });
+    const socket = latest();
+    act(() => { h.result.current.sendChat('onUnsent で戻す'); });
+    act(() => socket.emit(accepted('t-unsent', 'A')));
+    act(() => { h.result.current.cancelTurn(); });
+    act(() => socket.emit({ ...ending('turn.cancelled', 't-unsent', 'A'), reason: 'stopped' }));
+    expect(onUnsent).toHaveBeenCalledExactlyOnceWith({ worldline: SG, conversationId: 'A', content: 'onUnsent で戻す' });
+    expect(h.result.current.messages).toEqual([]);
+    h.unmount();
+  });
+
+  it('keeps spoken partial content and does not restore draft on post-start cancel', () => {
+    const onUnsent = vi.fn();
+    const onRejected = vi.fn();
+    const onTurnHistorySaved = vi.fn();
+    const h = connected({ onUnsent, onTurnHistorySaved });
+    const socket = latest();
+    act(() => { h.result.current.sendChat('話し始めてから止める', undefined, onRejected); });
+    act(() => socket.emit(accepted('t-post', 'A')));
+    act(() => socket.emit(started('t-post', 'A')));
+    act(() => socket.emit({
+      type: 'segment.ready', conversation_id: 'A', turn_id: 't-post', generation: 1,
+      segment_id: 0, ja: '途中まで話した。', zh: '说到一半。', emotion: 'neutral',
+    }));
+    act(() => { h.result.current.cancelTurn(); });
+    act(() => socket.emit(ending('turn.history_saved', 't-post', 'A')));
+    expect(onRejected).not.toHaveBeenCalled();
+    expect(onUnsent).not.toHaveBeenCalled();
+    expect(onTurnHistorySaved).toHaveBeenCalledWith('A');
+    expect(h.result.current.messages.map((m) => ({ role: m.role, content: m.content, streaming: m.streaming }))).toEqual([
+      { role: 'user', content: '話し始めてから止める', streaming: undefined },
+      { role: 'assistant', content: '途中まで話した。', streaming: false },
+    ]);
+    h.unmount();
+  });
+});
+

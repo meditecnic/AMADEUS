@@ -110,7 +110,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const activeTurnIdRef = useRef<string>('');
   const tasksRef = useRef(new Map<string, {
     conversationId: string; worldline: string; bubbleId: string; queued: boolean; started: boolean;
-    content: string; onRejected?: () => void; withdrawn?: true;
+    content: string; onRejected?: () => void; withdrawn?: true; locallyCancelled?: true; restored?: true;
   }>());
   const replacements = useRef(new Map<string, { turnId?: string }>());
   const [regenerating, setRegenerating] = useState<string[]>([]);
@@ -457,6 +457,16 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           connect();
         }, 0);
       };
+      const restoreUnsentTask = (task: {
+        worldline: string; conversationId: string; content: string; onRejected?: () => void; restored?: true;
+      }) => {
+        if (task.restored) return;
+        task.restored = true;
+        if (task.onRejected) task.onRejected();
+        else paramsRef.current.onUnsent?.({
+          worldline: task.worldline, conversationId: task.conversationId, content: task.content,
+        });
+      };
       const endTask = (turnId: string) => {
         const task = tasksRef.current.get(turnId);
         tasksRef.current.delete(turnId);
@@ -747,6 +757,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             tasksRef.current.set(msg.task_id, {
               conversationId: msg.conversation_id, worldline: msg.worldline, bubbleId: pending.id, queued, started: false,
               content: pending.content, onRejected: pending.onRejected,
+              ...(pending.cancelled ? { locallyCancelled: true as const } : {}),
             });
             clearWatchdog();
             const draftFirstSend = !activeConversationIdRef.current && !pendingConversationSwitchRef.current
@@ -775,7 +786,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             }
             if (pending.cancelled) {
               setIsThinking(false);
-              pending.onRejected?.();
+              const task = tasksRef.current.get(msg.task_id);
+              if (task) restoreUnsentTask(task);
+              setMessages((prev) => prev.filter((message) => message.id !== pending.id && message.id !== `assist_${msg.task_id}`));
               break;
             }
             activeTurnIdRef.current = msg.task_id;
@@ -1008,11 +1021,24 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             if (msg.conversation_id !== null) finishReplacement(msg.conversation_id, msg.turn_id);
             const task = endTask(msg.turn_id);
             const failed = task !== undefined && msg.reason === 'failed';
-            if (failed && !task.withdrawn) {
-              if (task.onRejected) task.onRejected();
-              else paramsRef.current.onUnsent?.({
-                worldline: task.worldline, conversationId: task.conversationId, content: task.content,
-              });
+            const locallyStopped = task !== undefined && task.locallyCancelled === true && !task.started && msg.reason === 'stopped';
+            if ((failed && !task.withdrawn) || locallyStopped) {
+              restoreUnsentTask(task);
+            }
+            if (locallyStopped) {
+              clearWatchdog();
+              if (task.conversationId === activeConversationIdRef.current
+                && !pendingConversationSwitchRef.current && !pendingWorldlineSwitchRef.current) {
+                setIsThinking(false);
+                setIsTurnActive(false);
+                setIsSynthesizing(false);
+                setActiveTool(null);
+                setActiveNotice(null);
+                setMessages((prev) => prev.filter((message) =>
+                  message.id !== task.bubbleId && message.id !== `assist_${msg.turn_id}`
+                ));
+              }
+              break;
             }
             if (msg.turn_id === activeTurnIdRef.current) {
               clearWatchdog();
@@ -1397,6 +1423,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     // ACK can no longer match (and therefore clear) it afterwards.
     clearWatchdog();
     const cancelledTurnId = activeTurnIdRef.current;
+    if (cancelledTurnId) {
+      const task = tasksRef.current.get(cancelledTurnId);
+      if (task) task.locallyCancelled = true;
+    }
     activeTurnIdRef.current = '';
     activeGenerationRef.current = -1;
     setIsThinking(false);
