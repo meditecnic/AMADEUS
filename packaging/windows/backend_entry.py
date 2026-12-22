@@ -188,38 +188,10 @@ async def serve(shutdown: threading.Event, port: int) -> int:
             await watcher
 
 
-def unpack_bundled_model(
-    onnx_dir: Path | None,
-    progress_hwnd: int,
-    status_hwnd: int,
-    progress_start: int,
-    progress_end: int,
-) -> int:
-    from model_bundle import find_packed_onnx_dir, unpack_model_dir
-
-    target_dir = onnx_dir
-    if target_dir is None:
-        if not getattr(sys, "frozen", False):
-            raise RuntimeError("--onnx-dir is required outside the frozen executable")
-        target_dir = find_packed_onnx_dir(Path(sys._MEIPASS) / "hf_cache")
-        if target_dir is None:
-            raise FileNotFoundError("No packed embedding model found in bundled hf_cache")
-    result = unpack_model_dir(
-        target_dir,
-        progress_hwnd=progress_hwnd,
-        status_hwnd=status_hwnd,
-        progress_start=progress_start,
-        progress_end=progress_end,
-    )
-    lifecycle_log("MODEL_UNPACK_OK " + json.dumps(result, ensure_ascii=False))
-    return 0
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-check", action="store_true")
     parser.add_argument("--unpack-model", action="store_true")
-    parser.add_argument("--onnx-dir", type=Path, default=None)
     parser.add_argument("--progress-hwnd", type=int, default=0)
     parser.add_argument("--status-hwnd", type=int, default=0)
     parser.add_argument("--progress-start", type=int, default=0)
@@ -227,13 +199,17 @@ def main() -> int:
     args = parser.parse_args()
     if args.unpack_model:
         try:
-            return unpack_bundled_model(
-                args.onnx_dir,
-                args.progress_hwnd,
-                args.status_hwnd,
-                args.progress_start,
-                args.progress_end,
+            from model_bundle import unpack_bundled_model
+
+            result = unpack_bundled_model(
+                Path(sys.executable).parent,
+                progress_hwnd=args.progress_hwnd,
+                status_hwnd=args.status_hwnd,
+                progress_start=args.progress_start,
+                progress_end=args.progress_end,
             )
+            lifecycle_log("MODEL_UNPACK_OK " + json.dumps(result, ensure_ascii=False))
+            return 0
         except Exception as error:
             lifecycle_log(f"MODEL_UNPACK_FAILED {type(error).__name__}: {error}", file=sys.stderr)
             return 1

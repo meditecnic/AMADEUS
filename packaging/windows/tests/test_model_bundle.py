@@ -4,20 +4,21 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "packaging/windows"))
 import model_bundle  # noqa: E402
+from backend_stub import write_backend_stub  # noqa: E402
 
 
 def _find_makensis() -> Path | None:
-    import shutil
-
     found = shutil.which("makensis")
     if found:
         return Path(found)
@@ -109,23 +110,84 @@ class ModelBundleTests(unittest.TestCase):
             self.assertFalse((staged_onnx / "model.onnx_data").exists())
             self.assertTrue((staged_onnx / "model.amz.00").is_file())
             self.assertEqual((staged_onnx / "model.onnx").read_bytes(), b"onnx-graph")
-            self.assertEqual(model_bundle.find_packed_onnx_dir(staged / "_internal/hf_cache"), staged_onnx)
+            model_bundle.unpack_bundled_model(staged)
+            self.assertEqual((staged_onnx / "model.onnx_data").read_bytes(), model_bytes)
+
+    def _staged(self, root: Path, revision: str, model: bytes) -> tuple[Path, Path]:
+        backend = root / f"built-{revision}"
+        onnx = Path("_internal/hf_cache/models--test/snapshots", revision, "onnx")
+        (backend / onnx).mkdir(parents=True)
+        (backend / onnx / "model.onnx_data").write_bytes(model)
+        staged = root / f"staged-{revision}"
+        model_bundle.stage_nsis_backend(backend, staged, chunk_size=4096, max_part_bytes=8192, level=1)
+        return staged, staged / onnx
+
+    def test_upgrade_unpacks_the_shipped_snapshot_not_one_left_by_an_older_version(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            installed, old = self._staged(root, "aaa", os.urandom(20_000))
+            wanted = os.urandom(20_000)
+            shipped, _ = self._staged(root, "bbb", wanted)
+            shutil.copytree(shipped, installed, dirs_exist_ok=True)
+
+            model_bundle.unpack_bundled_model(installed)
+
+            new = old.parents[1] / "bbb/onnx"
+            self.assertEqual((new / "model.onnx_data").read_bytes(), wanted)
+            self.assertFalse((old / "model.onnx_data").exists())
+
+    def test_incomplete_or_foreign_package_is_refused_and_keeps_the_old_model(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            foreign, foreign_onnx = self._staged(root, "other", os.urandom(20_000))
+            for case, error in (("first_part", FileNotFoundError), ("receipt", FileNotFoundError), ("foreign", ValueError)):
+                with self.subTest(case):
+                    installed, onnx = self._staged(root, case, os.urandom(20_000))
+                    (onnx / "model.onnx_data").write_bytes(b"old model")
+                    if case == "first_part":
+                        (onnx / "model.amz.00").unlink()
+                    elif case == "receipt":
+                        (installed / "model-pack.json").unlink()
+                    else:
+                        for part in foreign_onnx.glob("model.amz.*"):
+                            shutil.copyfile(part, onnx / part.name)
+                    with self.assertRaises(error):
+                        model_bundle.unpack_bundled_model(installed)
+                    self.assertEqual((onnx / "model.onnx_data").read_bytes(), b"old model")
+
+    def test_part_held_open_by_a_scanner_does_not_fail_a_model_already_in_place(self):
+        with tempfile.TemporaryDirectory() as temp:
+            model = os.urandom(20_000)
+            installed, onnx = self._staged(Path(temp), "rev", model)
+            held = onnx / "model.amz.01"
+            self.assertTrue(held.is_file())
+            real_unlink = Path.unlink
+
+            def unlink(path, *args, **kwargs):
+                if path == held:
+                    raise PermissionError(32, "in use")
+                return real_unlink(path, *args, **kwargs)
+
+            with mock.patch.object(Path, "unlink", unlink), mock.patch.object(model_bundle.time, "sleep"):
+                result = model_bundle.unpack_bundled_model(installed)
+
+            self.assertEqual((onnx / "model.onnx_data").read_bytes(), model)
+            self.assertEqual(result["parts_left"], ["model.amz.01"])
+            self.assertEqual([part.name for part in onnx.glob("model.amz.*")], ["model.amz.01"])
 
 
 @unittest.skipUnless(os.name == "nt" and _find_makensis() is not None, "Requires Windows and makensis.exe")
-class NsisModelCleanupHookTests(unittest.TestCase):
-    def test_compiled_nsis_postuninstall_cleans_unpacked_model_and_empty_dirs(self):
+class NsisModelHookTests(unittest.TestCase):
+    def _compile(self, work: Path) -> tuple[Path, Path]:
         makensis = _find_makensis()
         assert makensis is not None
         hooks_path = REPO / "desktop/src-tauri/windows/hooks.nsh"
-        with tempfile.TemporaryDirectory() as temp:
-            work = Path(temp)
-            identity_root = (work / "localappdata/com.amadeus.nsis.test").resolve()
-            install_dir = (work / "inst").resolve()
-            out_exe = work / "cleanup-harness.exe"
-            nsi = work / "cleanup.nsi"
-            nsi.write_text(
-                f"""Unicode true
+        identity_root = (work / "localappdata/com.amadeus.nsis.test").resolve()
+        install_dir = (work / "inst").resolve()
+        out_exe = work / "harness.exe"
+        nsi = work / "harness.nsi"
+        nsi.write_text(
+            f"""Unicode true
 !if "none" == "none"
   SetCompress off
 !endif
@@ -158,18 +220,36 @@ Section Install
   SetOutPath $INSTDIR
   WriteUninstaller "$INSTDIR\\uninstall.exe"
   !insertmacro NSIS_HOOK_POSTINSTALL
+  WriteINIStr "$INSTDIR\\finished.ini" "install" "done" "1"
 SectionEnd
 
 Section Uninstall
+  Delete "$INSTDIR\\finished.ini"
+  Delete "$INSTDIR\\backend\\amadeus-backend.exe"
   Delete "$INSTDIR\\uninstall.exe"
   !insertmacro NSIS_HOOK_POSTUNINSTALL
 SectionEnd
 """,
-                encoding="utf-8",
-            )
-            proc = subprocess.run([str(makensis), str(nsi)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
-            self.assertEqual(proc.returncode, 0, f"makensis failed:\n{proc.stdout}\n{proc.stderr}")
+            encoding="utf-8",
+        )
+        proc = subprocess.run([str(makensis), str(nsi)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        self.assertEqual(proc.returncode, 0, f"makensis failed:\n{proc.stdout}\n{proc.stderr}")
+        return out_exe, install_dir
 
+    def test_install_without_a_working_backend_stops_before_it_reports_success(self):
+        for case in ("missing", "unpack_failed", "working"):
+            with self.subTest(case), tempfile.TemporaryDirectory() as temp:
+                out_exe, install_dir = self._compile(Path(temp))
+                if case != "missing":
+                    write_backend_stub(_find_makensis(), install_dir, exit_code=int(case == "unpack_failed"))
+                result = subprocess.run([str(out_exe), "/S"], timeout=30)
+                self.assertEqual(result.returncode == 0, case == "working")
+                self.assertEqual((install_dir / "finished.ini").exists(), case == "working")
+
+    def test_compiled_nsis_postuninstall_cleans_unpacked_model_and_empty_dirs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out_exe, install_dir = self._compile(Path(temp))
+            write_backend_stub(_find_makensis(), install_dir)
             subprocess.run([str(out_exe), "/S"], check=True, timeout=30)
             onnx_dir = install_dir / r"backend\_internal\hf_cache\models--jinaai--test\snapshots\rev1\onnx"
             onnx_dir.mkdir(parents=True)

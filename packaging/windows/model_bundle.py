@@ -5,10 +5,12 @@ from compression import zstd
 import ctypes
 from ctypes import wintypes
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
 import struct
+import time
 
 MAGIC = b"AMZFP32\x00"
 FORMAT_VERSION = 1
@@ -19,6 +21,9 @@ CHUNK_STRUCT = struct.Struct("<II")
 MODEL_FILENAME = "model.onnx_data"
 PART_PREFIX = "model.amz."
 TMP_SUFFIX = ".amadeus-tmp"
+PACK_RECEIPT = "model-pack.json"
+PART_REMOVAL_ATTEMPTS = 5
+PART_REMOVAL_WAIT = 0.5
 DEFAULT_CHUNK_BYTES = 8 * 1024 * 1024
 DEFAULT_MAX_PART_BYTES = 20 * 1024 * 1024
 DEFAULT_ZSTD_LEVEL = 6
@@ -228,16 +233,12 @@ def pack_model_file(
     }
 
 
-def find_packed_onnx_dir(hf_cache_root: Path) -> Path | None:
-    """Locate the directory containing model.amz.00 inside a bundled hf_cache root."""
-    if not hf_cache_root.is_dir():
-        return None
-    matches = sorted(hf_cache_root.rglob(f"{PART_PREFIX}00"))
-    if not matches:
-        return None
-    if len(matches) > 1:
-        raise RuntimeError(f"Expected one packed model archive, found {len(matches)}")
-    return matches[0].parent
+def unpack_bundled_model(backend: Path, **progress: int) -> dict:
+    """Unpack the one model this installer shipped, whatever other snapshots an earlier version left behind."""
+    receipt = json.loads((backend / PACK_RECEIPT).read_text(encoding="utf-8"))
+    return unpack_model_dir(
+        backend.joinpath(receipt["model_relative_path"]).parent, expected_sha256=receipt["sha256"], **progress,
+    )
 
 
 def unpack_model_dir(
@@ -247,7 +248,7 @@ def unpack_model_dir(
     status_hwnd: int = 0,
     progress_start: int = 0,
     progress_end: int = 30000,
-    keep_parts: bool = False,
+    expected_sha256: str | None = None,
 ) -> dict:
     """Stream-unpack model.amz.* into model.onnx_data with SHA-256 verification and atomic replace."""
     first_part = _part_path(onnx_dir, 0)
@@ -265,6 +266,8 @@ def unpack_model_dir(
         raise ValueError(f"Unsupported packed model header: magic={magic!r}, version={version}")
     if part_count < 1 or chunk_size <= 0:
         raise ValueError(f"Invalid packed model metadata: parts={part_count}, chunk_size={chunk_size}")
+    if expected_sha256 not in (None, expected_sha.hex()):
+        raise ValueError(f"Packed model belongs to another build: {expected_sha.hex()} != {expected_sha256}")
 
     parts: list[Path] = []
     actual_total = 0
@@ -328,16 +331,32 @@ def unpack_model_dir(
     finally:
         reader.close()
 
-    if not keep_parts:
-        for part in parts:
-            part.unlink(missing_ok=True)
+    left = _remove_parts(parts)
 
     return {
         "target": str(target),
         "raw_bytes": written,
         "sha256": expected_sha.hex(),
-        "parts_removed": 0 if keep_parts else len(parts),
+        "parts_removed": len(parts) - len(left),
+        "parts_left": left,
     }
+
+
+def _remove_parts(parts: list[Path]) -> list[str]:
+    """The model is already in place, so a part a virus scanner still holds only costs disk space until uninstall."""
+    for attempt in range(PART_REMOVAL_ATTEMPTS):
+        if attempt:
+            time.sleep(PART_REMOVAL_WAIT)
+        left = []
+        for part in parts:
+            try:
+                part.unlink(missing_ok=True)
+            except OSError:
+                left.append(part)
+        parts = left
+        if not parts:
+            break
+    return [part.name for part in parts]
 
 
 def _link_or_copy(source: Path, target: Path) -> None:
@@ -385,4 +404,6 @@ def stage_nsis_backend(
 
     if packed_info is None:
         raise RuntimeError(f"Failed to pack {model_rel}")
-    return {"model_relative_path": model_rel.as_posix(), **packed_info}
+    receipt = {"model_relative_path": model_rel.as_posix(), **packed_info}
+    (destination / PACK_RECEIPT).write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    return receipt
