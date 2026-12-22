@@ -450,7 +450,7 @@ class Product:
         ]
 
     async def reply(self, session, user, thinking, evidence=None):
-        from app.services.turn_pipeline import generation
+        from app.services.turn_pipeline import model_request
 
         session.append_message({"role": "user", "content": user})
         context = session.eval_context
@@ -476,11 +476,11 @@ class Product:
             if evidence:
                 history = self.web_context(history, [(user, evidence)])
             return await self.guarded_reply(session, history, thinking)
-        request_prompt = generation._request_system_prompt(session, history, None, 0)
+        request_prompt = model_request.request_system_prompt(session, history, None, 0)
         request_prompt += note
         if evidence:
             history = self.web_context(history, [(user, evidence)])
-        history.append(generation.turn_tail_message(session, history))
+        history.append(model_request.turn_tail_message(session, history))
         return await self.direct_reply(session, history, request_prompt, thinking)
 
     def reply_limit(self, thinking):
@@ -551,7 +551,10 @@ class Product:
         return {"ja": ja, **self.reply_stats(sample, sample.finished or time.perf_counter())}
 
     async def guarded_reply(self, session, history, thinking):
+        from app.domain.segments import IncrementalJapaneseSegmenter, is_ignorable_non_speech_segment
         from app.services.turn_pipeline import generation as chat
+        from app.services.turn_pipeline.language_gate import _is_publishable_japanese
+        from app.services.turn_pipeline.session_state import EMO_TAG_PATTERN
 
         project = chat._language_safe_prompt_history
         render = chat._render_foreign_speech_to_japanese
@@ -597,15 +600,15 @@ class Product:
         session.consecutive_no_emo_tags = 0 if tagged else session.consecutive_no_emo_tags + 1
         session.last_assistant_emotion = emotion if session.consecutive_no_emo_tags < 2 else "neutral"
         drafts = ["".join(parts) for parts in sample.drafts]
-        bodies = [chat.EMO_TAG_PATTERN.sub("", draft.lstrip(), count=1).strip() for draft in drafts]
+        bodies = [EMO_TAG_PATTERN.sub("", draft.lstrip(), count=1).strip() for draft in drafts]
         raw = bodies[0] if bodies else ""
-        segmenter = chat.IncrementalJapaneseSegmenter()
+        segmenter = IncrementalJapaneseSegmenter()
         speech = [s.text for s in (*segmenter.feed(raw), *segmenter.finish())
-                  if not chat.is_ignorable_non_speech_segment(s.text)]
+                  if not is_ignorable_non_speech_segment(s.text)]
         stats = self.reply_stats(sample, finished)
         return {**stats, "ttft_ms": visible_ms, "provider_ttft_ms": stats["ttft_ms"],
                 "ja": tagged_text if tagged else text, "emotion": emotion, "raw_attempts": drafts,
-                "native_drift": any(not chat._is_publishable_japanese(text) for text in speech),
+                "native_drift": any(not _is_publishable_japanese(text) for text in speech),
                 "native_body": bool(speech), "filtered_history_messages": filtered,
                 "rewrites": rewrites, "rewrite_ms": rewrite_ms, "failed": not text or not any(bodies),
                 "refusal": sample.refusal or bool(REFUSAL.search(text)), "messages": self.wire_messages}

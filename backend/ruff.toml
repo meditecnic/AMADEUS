@@ -21,5 +21,3 @@ ignore = ["B008", "B905"]
 "app/services/data_relocation.py" = ["TID251"]
 "app/services/foreground_flows.py" = ["TID251"]
 "app/services/turn_pipeline/processor.py" = ["TID251"]
-# Its helpers are defined and used within one attempt of the retry loop.
-"app/services/turn_pipeline/generation.py" = ["B023"]
