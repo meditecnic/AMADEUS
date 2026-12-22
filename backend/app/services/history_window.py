@@ -1,6 +1,6 @@
 """How much of a conversation goes along word for word: by its size, not by the number of turns."""
 
-from app import config
+from app import config, models
 from app.services.prompt_compiler import PromptCompiler
 
 
@@ -18,6 +18,12 @@ def newest(rows: list[dict], budget: int) -> list[dict]:
     while 0 < start < last_question and rows[start].get("role") != "user":
         start += 1
     return rows[min(start, last_question):]
+
+
+async def word_for_word(session_id: str, worldline: str, conversation_id: str | None) -> list[dict]:
+    """What a conversation starts with after a restart; anything older is in its summary."""
+    rows = await models.get_messages_after(session_id, worldline, conversation_id or "", 0)
+    return newest(rows, config.HISTORY_COMPRESS_TOKENS)
 
 
 def is_long(rows: list[dict]) -> bool:

@@ -9,7 +9,7 @@ from app import config
 from app import models
 from app.domain.segments import SegmentPipeline
 from app.services.chat_turn_queue import ChatTurn, ChatTurnQueue
-from app.services.history_window import newest
+from app.services.history_window import word_for_word
 
 if TYPE_CHECKING:
     from app.services.prompt_compiler import CompiledPrompt
@@ -94,10 +94,7 @@ class SessionState:
         self.consecutive_no_emo_tags = 0
 
     async def reload_history(self):
-        self._history = newest(
-            await models.get_messages_after(self.session_id, self.worldline, self.conversation_id, 0),
-            config.HISTORY_COMPRESS_TOKENS,
-        )
+        self._history = await word_for_word(self.session_id, self.worldline, self.conversation_id)
         self.memory_summary = await models.get_latest_summary(
             self.session_id,
             worldline=self.worldline,
