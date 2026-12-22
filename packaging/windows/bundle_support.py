@@ -103,9 +103,7 @@ def collect_inputs(config: dict) -> tuple[list, list, list, list]:
         "jax", "flax", "librosa", "numba", "llvmlite", "numpy.tests",
         "pythonwin", "win32ui", "win32uiole",
         # Legacy/unused search & scraping dependencies never invoked by packaged chat.
-        "ddgs", "duckduckgo_search", "primp", "lxml", "fake_useragent",
         "bs4", "soupsieve", "tavily", "tiktoken", "regex",
-        "brotli", "_brotli", "h2", "hpack", "hyperframe",
         # Frozen mode resolves bundled hf_cache directly without huggingface_hub/requests.
         "huggingface_hub", "hf_xet", "fsspec", "filelock",
         "requests", "urllib3", "charset_normalizer", "yaml", "tqdm",

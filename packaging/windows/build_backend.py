@@ -23,8 +23,6 @@ TEST_ONLY = {"pytest", "pytest-asyncio", "pytest-timeout", "ruff", "iniconfig", 
 # self-contained trees; none are required by any remaining runtime distribution).
 FROZEN_UNUSED = {
     "beautifulsoup4", "soupsieve",
-    "ddgs", "primp", "lxml", "fake-useragent",
-    "brotli", "h2", "hpack", "hyperframe",
     "tavily-python", "tiktoken", "regex",
 }
 EMBEDDING_CACHE_MODEL = "models--jinaai--jina-embeddings-v5-text-nano-retrieval"
