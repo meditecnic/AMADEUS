@@ -147,7 +147,6 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
         </span>
       </div>
 
-      {noSource ? <p className="ws2-m-note" id={noSourceId}>现在没有能用的搜索服务，她查不了东西。填一个密钥，或者打开下面的一项。</p> : null}
       <ol className="ws2-sp-list" aria-label="搜索服务（按顺序使用）">
         {order.map((id, index) => {
           const service = pool.services[id];
@@ -258,6 +257,7 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
         <div className={`ws2-sp-link is-end${route.kind === 'none' ? ' is-next' : ''}`} aria-current={route.kind === 'none' ? 'true' : undefined}>
           <i className="node" aria-hidden="true" />
           <b>不联网</b>
+          {noSource ? <p className="ws2-sp-why" id={noSourceId}>现在没有能用的搜索服务。填一个密钥，或打开上面的一项。</p> : null}
         </div>
       </div>
 
