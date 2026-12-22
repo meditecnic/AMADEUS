@@ -287,6 +287,9 @@ async def test_a_line_is_spoken_when_the_voice_service_prints_to_a_gbk_console(l
         ("総額は1,200,000円、室温は25 ℃よ。", "総額は1200000円、室温は25度よ。"),
         ("選択肢は1,2,3の三つ。バージョンは2.0.1よ。", "選択肢は1,2,3の三つ。バージョンは2点0点1よ。"),
         ("CERN の LHC なら、説明がつくわ。", "セルン の エルエイチシー なら、説明がつくわ。"),
+        ("私はAIよ。DNA と GPU の話ね。", "私はエーアイよ。ディーエヌエー と ジーピーユー の話ね。"),
+        ("NASAのPDFは、LAN経由で読めるわ。", "ナサのピーディーエフは、ラン経由で読めるわ。"),
+        ("OpenAI API も Python も使うし、答えは NO よ。", "OpenAI API も Python も使うし、答えは NO よ。"),
     ],
 )
 async def test_numbers_units_and_abbreviations_reach_the_voice_as_words(line, heard):

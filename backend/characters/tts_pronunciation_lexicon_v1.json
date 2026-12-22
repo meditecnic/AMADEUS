@@ -147,10 +147,40 @@
       "evidence": "欧州原子核研究機構の日本語での通称"
     },
     {
-      "surface": "LHC",
-      "spoken": "エルエイチシー",
+      "surface": "NASA",
+      "spoken": "ナサ",
+      "kind": "organization",
+      "evidence": "アメリカ航空宇宙局。単語として読む略称"
+    },
+    {
+      "surface": "JAXA",
+      "spoken": "ジャクサ",
+      "kind": "organization",
+      "evidence": "宇宙航空研究開発機構。単語として読む略称"
+    },
+    {
+      "surface": "LAN",
+      "spoken": "ラン",
       "kind": "system",
-      "evidence": "大型ハドロン衝突型加速器の略称（アルファベット読み）"
+      "evidence": "単語として読む略称"
+    },
+    {
+      "surface": "RAM",
+      "spoken": "ラム",
+      "kind": "system",
+      "evidence": "単語として読む略称"
+    },
+    {
+      "surface": "ROM",
+      "spoken": "ロム",
+      "kind": "system",
+      "evidence": "単語として読む略称"
+    },
+    {
+      "surface": "SIM",
+      "spoken": "シム",
+      "kind": "system",
+      "evidence": "単語として読む略称"
     },
     {
       "surface": "@ちゃんねる",

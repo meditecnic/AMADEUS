@@ -642,6 +642,22 @@ def _speak_numbers(text: str) -> str:
     return text
 
 
+# The English voice slurs AI and DNA; Japanese says such names letter by letter. Capitals beside another Latin word are
+# left to the English voice. Abbreviations said as a word (NASA) are in the lexicon.
+_LETTER_READINGS = dict(zip(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "エー ビー シー ディー イー エフ ジー エイチ アイ ジェー ケー エル エム エヌ オー ピー キュー アール エス ティー "
+    "ユー ブイ ダブリュー エックス ワイ ゼット".split(),
+))
+_ABBREVIATION_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?<![A-Za-z][ \-])(?!(?:YES|NO|GO|STOP)\b)[A-Z]{2,4}(?![A-Za-z])(?![ \-][A-Za-z])", re.ASCII
+)
+
+
+def _spell_abbreviations(text: str) -> str:
+    return _ABBREVIATION_RE.sub(lambda match: "".join(_LETTER_READINGS[letter] for letter in match[0]), text)
+
+
 def render_tts_pronunciation_surface(text: str) -> str:
     """Return the sidecar-bound spoken surface for canonical Japanese text.
 
@@ -657,7 +673,7 @@ def render_tts_pronunciation_surface(text: str) -> str:
         token = match.group(0)
         return spoken_by_key.get(token) or spoken_by_key.get(token.casefold(), token)
 
-    return _speak_numbers(pattern.sub(_replace, text))
+    return _speak_numbers(_spell_abbreviations(pattern.sub(_replace, text)))
 
 
 @dataclass(frozen=True, slots=True)
