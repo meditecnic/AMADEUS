@@ -350,7 +350,8 @@
   opacity: 0; pointer-events: none; transition: opacity .2s ease, color .16s ease;
 }
 .sl-peek.is-shown { opacity: 1; pointer-events: auto; }
-.sl-peek:hover, .sl-peek.is-open { color: var(--ink); }
+.sl-peek:hover, .sl-peek:focus-visible, .sl-peek.is-open { color: var(--ink); }
+.sl-peek:focus-visible { outline: 1px dashed var(--ink); outline-offset: -4px; }
 .sl-peek:disabled { cursor: default; }
 .sl-peek::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 1px; background: var(--line-2); }
 .sl-peek-eye { width: clamp(28px, 1.7vw, 33px); height: auto; aspect-ratio: 26 / 18; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.05; stroke-linecap: round; }
@@ -629,7 +630,8 @@
 /* The peek: the eye in the word's light; opened, its iris is a reticle, as on the drawing behind. */
 .wl-beta .sl-peek { color: rgba(240, 198, 152, .6); }
 .wl-beta .sl-peek::before { background: rgba(233, 150, 80, .2); }
-.wl-beta .sl-peek:hover, .wl-beta .sl-peek.is-open { color: #ffe4c0; }
+.wl-beta .sl-peek:hover, .wl-beta .sl-peek:focus-visible, .wl-beta .sl-peek.is-open { color: #ffe4c0; }
+.wl-beta .sl-peek:focus-visible { outline-color: #ffe4c0; }
 .wl-beta .sl-peek-eye { filter: drop-shadow(.8px -.4px 0 rgba(255, 104, 36, .55)) drop-shadow(-.8px .4px 0 rgba(64, 214, 206, .45)); }
 .wl-beta .sl-peek-eye .ret { display: inline; stroke-width: .8; transform-origin: 13px 9px; transform: scale(.3) rotate(-60deg); opacity: 0; transition: transform .26s cubic-bezier(.5, 0, .3, 1), opacity .14s ease; }
 .wl-beta .sl-peek.is-open .sl-peek-eye .ret { transform: none; opacity: 1; transition-delay: .1s; }
