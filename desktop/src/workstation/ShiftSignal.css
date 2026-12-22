@@ -8,25 +8,25 @@
    and only what shows is filtered. */
 .sig-split[data-part='left'] { right: 76%; mask-image: linear-gradient(90deg, #000, rgba(0, 0, 0, .6) 50%, transparent); }
 .sig-split[data-part='right'] { left: 85%; mask-image: linear-gradient(270deg, #000, rgba(0, 0, 0, .8) 60%, transparent); }
-.sig-slip { left: 0; right: 0; }
-.shift-signal > .sig-arc { width: 4px; overflow: visible; }
-.sig-arc path { fill: none; stroke: currentColor; stroke-width: 1px; vector-effect: non-scaling-stroke; }
-.shift-signal [data-ink='cool'] { color: #7fd4f0; }
-.shift-signal [data-ink='warm'] { color: #f08a4b; }
-.shift-signal [data-ink='pale'] { color: #e6e2d8; }
-.shift-signal [data-ink='deep'] { color: #6d74c9; }
-.shift-signal[data-line='beta'] [data-ink='deep'] { color: #a8842f; }
-.sig-block { background: currentColor; }
-/* SG: a mark is there, then half there, then gone. */
-.shift-signal > :is(.sig-block, .sig-arc) { animation-name: sig-step; animation-timing-function: steps(1, end); }
-/* β: it sinks away. */
-.shift-signal[data-signal='settle'][data-line='beta'] > :is(.sig-block, .sig-arc) { animation-name: sig-sink; animation-timing-function: cubic-bezier(.35, 0, .6, 1); }
+/* A tear comes out of the page and goes back into it. */
+.shift-signal[data-signal='settle'] > .sig-tear { mask-image: linear-gradient(90deg, transparent, #000 14%, #000 82%, transparent); }
+/* SG: a block that will not decode drops out in two steps. */
+.shift-signal > .sig-macro { --a: .62; animation-name: sig-lit, sig-drop; animation-timing-function: steps(1, end); }
+/* β: it sinks. */
+.shift-signal[data-signal='settle'][data-line='beta'] > .sig-macro { animation-name: sig-lit, sig-sink; animation-timing-function: steps(1, end), ease-in-out; }
+.shift-signal [data-hue='cyan'] { color: #1fe0ff; }
+.shift-signal [data-hue='orange'] { color: #ff7a2b; }
+.shift-signal > .sig-hair { width: 4px; overflow: visible; transform-origin: top; animation-name: sig-waver, sig-draw-back; animation-timing-function: steps(1, end), cubic-bezier(.6, 0, .3, 1); }
+.sig-hair path { fill: none; stroke: currentColor; stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.sig-hair .glow { stroke-width: 5px; opacity: .18; }
 @keyframes sig-hold { from, to { opacity: 1; } }
-@keyframes sig-step {
-  0% { opacity: var(--a); }
-  46% { opacity: calc(var(--a) * .45); }
-  54% { opacity: var(--a); }
-  72%, 100% { opacity: calc(var(--a) * .4); }
+@keyframes sig-lit { from, to { opacity: var(--a); } }
+@keyframes sig-drop { 0% { opacity: calc(var(--a) * .55); } 50%, 100% { opacity: calc(var(--a) * .25); } }
+@keyframes sig-sink { from { opacity: var(--a); } to { opacity: 0; } }
+@keyframes sig-waver {
+  0%, 100% { opacity: var(--a); }
+  58% { opacity: calc(var(--a) * .45); }
+  66% { opacity: var(--a); }
 }
-@keyframes sig-sink { 0%, 30% { opacity: var(--a); } 100% { opacity: 0; } }
+@keyframes sig-draw-back { from { opacity: var(--a); transform: none; } to { opacity: 0; transform: scaleY(0); } }
 @media (prefers-reduced-motion: reduce) { .shift-signal { display: none; } }

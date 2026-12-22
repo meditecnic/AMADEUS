@@ -4,7 +4,8 @@ import { Controller, parseReading, successEndFrame, type FrameState, type Render
 import { DIVERGENCE, WORLDLINE_NAME } from './Nixie';
 import { bandFrames } from './shiftBands';
 import { ShiftOverlay } from './ShiftOverlay';
-import { ShiftSignal, SIGNAL_MS } from './ShiftSignal';
+import { SIGNAL_MS } from './shiftFaults';
+import { ShiftSignal } from './ShiftSignal';
 import { ShiftTransaction } from './shiftTransaction';
 import { ShiftPerformance } from './shiftPerformance';
 import { acquireShiftStage, prewarmShiftStage, scrubStageCanvas, shiftStageAvailable, type ShiftStageLease } from './shiftStage';
@@ -20,7 +21,7 @@ export const SHIFT_TIMING = {
   dipIn: 140,
   dipOut: 260,
   /** Success: the workstation comes up straight out of the show's white. */
-  exit: 360,
+  exit: 560,
   /** CSS presentation: time for the tubes to tune before the workstation comes back. */
   cssHold: 1250,
   /** Failure: the readable source frame, then the dissolve. */
@@ -206,7 +207,7 @@ export function WorldlineShift({ transaction, onDone, onCovered, onLanding }: {
       const finish = (hold: number, duration: number, landed = false) => later(() => {
         el.dataset.exit = '';
         // Landing, the light goes quickly at first and leaves a tail; a failure eases back.
-        if (duration > 0) fade(el, duration, landed ? 'cubic-bezier(.2, .55, .35, 1)' : 'cubic-bezier(.45, 0, .4, 1)');
+        if (duration > 0) fade(el, duration, landed ? 'cubic-bezier(.22, .5, .3, 1)' : 'cubic-bezier(.45, 0, .4, 1)');
         if (landed) landing.current?.();
         later(() => done.current(), duration);
       }, hold);

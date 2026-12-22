@@ -58,7 +58,8 @@ import {
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
 import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import '../workstation/sheets/sheets.css';
-import { ShiftSignal, SIGNAL_MS } from '../workstation/ShiftSignal';
+import { SIGNAL_MS } from '../workstation/shiftFaults';
+import { ShiftSignal } from '../workstation/ShiftSignal';
 import { WorldlineShift } from '../workstation/WorldlineShift';
 import { scheduleShiftPrewarm } from '../workstation/shiftStage';
 import { wsTransition } from '../workstation/motionTokens';
