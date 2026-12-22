@@ -258,7 +258,7 @@ async def test_automatic_backups_skip_voice_cache_in_content_and_space_check(dat
     database = make_database(data_root, "worldlines/sg/history.sqlite3")
     if reason == "pre-upgrade":
         with closing(sqlite3.connect(database)) as connection:
-            connection.execute("UPDATE schema_meta SET value='11' WHERE key='schema_version'")
+            connection.execute("UPDATE schema_meta SET value='17' WHERE key='schema_version'")
             connection.commit()
     cache = data_root / "voice_cache" / "conversation" / "1" / "000.wav"
     cache.parent.mkdir(parents=True)

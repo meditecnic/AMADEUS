@@ -116,6 +116,8 @@ def load_manifest(backup_id: str, *, verify: bool = True) -> dict:
             path = _local(directory, relative)
             if relative in database_files() and (item["schema_version"] or 0) > db.SCHEMA_VERSION:
                 raise ValueError("backup uses a newer database schema")
+            if path.name != "diagnostics.sqlite3" and (item["schema_version"] or db.SCHEMA_VERSION) < db.FIRST_RELEASED_SCHEMA:
+                raise ValueError("backup predates v0.1.0")
             if verify and (path.stat().st_size != item["size"] or _hash(path) != item["sha256"]):
                 raise ValueError(f"checksum mismatch: {relative}")
         if verify and manifest.get("unreadable"):
@@ -612,6 +614,8 @@ def backup_before_upgrade() -> None:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as connection:
             version = _schema(connection)
         target = DIAGNOSTIC_STORAGE_VERSION if path.name == "diagnostics.sqlite3" else db.SCHEMA_VERSION
+        if target == db.SCHEMA_VERSION and version is not None and version < db.FIRST_RELEASED_SCHEMA:
+            raise RuntimeError(f"{path.name} predates v0.1.0 (schema {version}) and cannot be upgraded")
         if version is None or version < target:
             needs_upgrade = True
     if needs_upgrade:

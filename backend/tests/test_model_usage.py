@@ -189,29 +189,6 @@ async def test_request_cancellation_is_unreported_and_contexts_are_isolated(usag
     assert len(rows(usage_store)) == 3
 
 
-@pytest.mark.asyncio
-async def test_v12_upgrade_is_backed_up_before_usage_ddl(usage_store):
-    from app.services import backups
-    with closing(sqlite3.connect(usage_store)) as conn:
-        conn.execute('DROP TABLE model_usage')
-        conn.execute("UPDATE schema_meta SET value='12' WHERE key='schema_version'")
-        conn.commit()
-    db.reset_initialization_cache()
-    await db.init_db()
-    manifest, = backups.list_backups()
-    assert manifest['reason'] == 'pre-upgrade'
-    backup = usage_store.parent/'backups'/manifest['id']/'control.sqlite3'
-    with closing(sqlite3.connect(backup)) as conn:
-        assert conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0] == '12'
-        assert not conn.execute("SELECT name FROM sqlite_master WHERE name='model_usage'").fetchone()
-    with closing(sqlite3.connect(usage_store)) as conn:
-        assert conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0] == str(db.SCHEMA_VERSION)
-        assert conn.execute('SELECT COUNT(*) FROM model_usage').fetchone()[0] == 0
-    db.reset_initialization_cache()
-    await db.init_db()
-    assert len(backups.list_backups()) == 1
-
-
 def test_usage_currency_nulls_conversation_and_local_month(usage_store, monkeypatch):
     from datetime import datetime, timezone
     from app.services import usage_report as report

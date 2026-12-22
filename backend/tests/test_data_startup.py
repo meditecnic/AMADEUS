@@ -130,7 +130,7 @@ def _schema_version(path):
 async def test_migration_failure_rolls_back_and_stays_in_recovery(data_root, monkeypatch):
     path = make_database(data_root)
     with closing(sqlite3.connect(path)) as connection:
-        connection.execute("UPDATE schema_meta SET value='11'")
+        connection.execute("UPDATE schema_meta SET value='17'")
         connection.commit()
     real_init_db = db.init_db
 
@@ -142,7 +142,7 @@ async def test_migration_failure_rolls_back_and_stays_in_recovery(data_root, mon
     assert await data_startup.initialize() == (False, True)
     assert data_startup.current_status()['status'] == 'corrupt'
     assert 'restored pre-upgrade backup' in data_startup.current_status()['detail']
-    assert _schema_version(path) == 11
+    assert _schema_version(path) == 17
     assert value_at(path) == 'before'
 
 
@@ -252,7 +252,7 @@ def test_shutdown_stops_sqlite_backup_and_removes_staging(data_root, monkeypatch
 def test_upgrade_backup_failure_has_nonzero_process_exit(data_root):
     path = make_database(data_root)
     with closing(sqlite3.connect(path)) as connection:
-        connection.execute("UPDATE schema_meta SET value='11'")
+        connection.execute("UPDATE schema_meta SET value='17'")
         connection.commit()
     script = '''
 import asyncio
@@ -267,7 +267,7 @@ asyncio.run(data_startup.initialize())
     result = subprocess.run([sys.executable, '-c', script], env=env, capture_output=True, text=True, encoding='utf-8')
     assert result.returncode != 0
     assert 'No space for pre-upgrade backup' in result.stderr
-    assert _schema_version(path) == 11
+    assert _schema_version(path) == 17
 
 
 @pytest.mark.parametrize("status", ["ok", "restore_failed"])
