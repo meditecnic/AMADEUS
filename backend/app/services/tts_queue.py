@@ -96,6 +96,9 @@ V2PRO_GENERATION_PARAMS = {
     "text_split_method": "cut5",
     "batch_size": 1,
 }
+# With the calm neutral clip, short lines such as 「ええ。」 came out garbled or trailing at 0.6. Heard side by side, 0.3 is
+# steadier and no flatter. The other moods have not been compared.
+NEUTRAL_TEMPERATURE = 0.3
 
 _QUOTED_SPAN_RE = re.compile(
     r'「[^「」\r\n]{1,32}」|『[^『』\r\n]{1,32}』|“[^“”\r\n]{1,32}”|"[^"\r\n]{1,32}"'
@@ -365,6 +368,8 @@ class TTSQueueManager:
             "media_type": "wav",
             **V2PRO_GENERATION_PARAMS,
         }
+        if ref_config is self.emotion_ref_map.get("neutral"):
+            payload["temperature"] = NEUTRAL_TEMPERATURE
 
         base_url = sovits_url or self.sovits_url or "http://localhost:9880"
         url = self._tts_url(base_url)
