@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
@@ -96,7 +97,7 @@ def owned_by(connection_id: str | None, inner=None):
     return check
 
 
-def record_runtime(record: dict) -> tuple[str, str]:
+def record_runtime(record: Mapping[str, object]) -> tuple[str, str]:
     return str(record.get("provider_id") or "deepseek"), str(record.get("model_id") or config.DEEPSEEK_MODEL)
 
 

@@ -10,10 +10,10 @@ import os
 import re
 import sqlite3
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NotRequired, TypedDict
 
 import aiosqlite
 
@@ -23,8 +23,22 @@ except ImportError:  # surfaced as a readiness/startup error, never silently ign
     portalocker = None
 
 Worldline = Literal["steins_gate", "beta"]
+IdentityMode = Literal["okabe", "self"]
 DatabaseKind = Literal["history", "memory", "control"]
 SelectorAdmission = Literal["pending", "admitted", "manual"]
+
+
+class ProviderConfiguration(TypedDict):
+    provider_id: str
+    base_url: str
+    default_model: str
+    display_name: str | None
+    catalog_id: NotRequired[str | None]
+    enabled: bool
+    selector_admission: SelectorAdmission
+    created_at_utc: str
+    updated_at_utc: str
+    configuration_version: str
 
 EMBEDDING_MODEL = "jinaai/jina-embeddings-v5-text-nano-retrieval"
 EMBEDDING_DIMENSION = 768
@@ -41,7 +55,7 @@ EMBEDDING_DIMENSION = 768
 SCHEMA_VERSION = 19
 FIRST_RELEASED_SCHEMA = 17  # v0.1.0
 
-DEFAULT_IDENTITY_MODE = "okabe"
+DEFAULT_IDENTITY_MODE: IdentityMode = "okabe"
 IDENTITY_MODES = frozenset({"okabe", "self"})
 
 _initialized_paths: set[str] = set()
@@ -57,14 +71,16 @@ def normalize_worldline(value: str | None) -> Worldline:
         raise ValueError(f"unsupported worldline: {value!r}") from exc
 
 
-def normalize_identity_mode(value: str | None) -> str:
+def normalize_identity_mode(value: str | None) -> IdentityMode:
     """Return okabe|self; None/empty → product default okabe (Q20-A)."""
     if value is None or str(value).strip() == "":
         return DEFAULT_IDENTITY_MODE
     cleaned = str(value).strip().lower()
-    if cleaned not in IDENTITY_MODES:
-        raise ValueError(f"unsupported identity_mode: {value!r}")
-    return cleaned
+    if cleaned == "okabe":
+        return "okabe"
+    if cleaned == "self":
+        return "self"
+    raise ValueError(f"unsupported identity_mode: {value!r}")
 
 
 def get_data_root() -> Path:
@@ -1260,14 +1276,23 @@ async def init_db() -> None:
             raise
 
 
-def _provider_configuration_row(row) -> dict[str, object]:
+def _provider_configuration_row(row) -> ProviderConfiguration:
     payload = dict(row)
-    payload["enabled"] = bool(int(payload.get("enabled") or 0))
-    payload["configuration_version"] = payload["updated_at_utc"]
-    return payload
+    return {
+        "provider_id": str(payload["provider_id"]),
+        "base_url": str(payload["base_url"]),
+        "default_model": str(payload["default_model"]),
+        "display_name": payload.get("display_name"),
+        "catalog_id": payload.get("catalog_id"),
+        "enabled": bool(int(payload.get("enabled") or 0)),
+        "selector_admission": payload["selector_admission"],
+        "created_at_utc": str(payload["created_at_utc"]),
+        "updated_at_utc": str(payload["updated_at_utc"]),
+        "configuration_version": str(payload["updated_at_utc"]),
+    }
 
 
-async def get_provider_configuration(provider_id: str) -> dict[str, object] | None:
+async def get_provider_configuration(provider_id: str) -> ProviderConfiguration | None:
     db = await get_db("steins_gate", "control")
     try:
         cur = await db.execute(
@@ -1287,7 +1312,7 @@ async def list_provider_configurations(
     *,
     enabled_only: bool = False,
     include_disabled: bool = True,
-) -> list[dict[str, object]]:
+) -> list[ProviderConfiguration]:
     db = await get_db("steins_gate", "control")
     try:
         if enabled_only:
@@ -1340,7 +1365,7 @@ async def save_provider_configuration(
     enabled: bool = True,
     initial_admission: SelectorAdmission = "admitted",
     catalog_id: str | None = None,
-) -> dict[str, object]:
+) -> ProviderConfiguration:
     """Persist a profile row. Success is declared after COMMIT using known values.
 
     A post-commit re-read must never be required to decide whether the write
@@ -1413,7 +1438,7 @@ async def soft_disable_provider_configuration(
     base_url: str | None = None,
     default_model: str | None = None,
     display_name: str | None = None,
-) -> dict[str, object]:
+) -> ProviderConfiguration:
     """Persist enabled=0. Creates a disabled stub row when the profile had no DB row yet.
 
     Return value is built from pre-commit known fields after a successful COMMIT.
@@ -1470,7 +1495,7 @@ async def soft_disable_provider_configuration(
 
 async def update_provider_selector_admission(
     provider_id: str, admission: SelectorAdmission, expected_configuration_version: str,
-) -> dict[str, object] | None:
+) -> ProviderConfiguration | None:
     """仅在配置版本仍匹配且接入未停用时保存准入值。"""
     db = await get_db("steins_gate", "control")
     try:
@@ -1625,7 +1650,9 @@ async def save_capability_opt_in(provider_id: str, base_url: str, model: str, ca
         await db.close()
 
 
-async def restore_provider_configuration(provider_id: str, previous: dict | None) -> None:
+async def restore_provider_configuration(
+    provider_id: str, previous: Mapping[str, object] | None
+) -> None:
     """Compensate connect with the exact pre-call durable row (including version)."""
     db = await get_db("steins_gate", "control")
     try:

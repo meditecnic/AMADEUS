@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Awaitable, Callable, Protocol
@@ -19,7 +20,28 @@ class ProviderTask(StrEnum):
 
 
 class ProviderAdapter(Protocol):
-    async def complete_json(self, **kwargs: Any) -> dict[str, Any]: ...
+    base_url: str
+
+    async def complete_json(
+        self,
+        messages: list[dict],
+        api_key: str | None = None,
+        model: str | None = None,
+        temperature: float = 0.1,
+        *,
+        reasoning_effort: str | None = None,
+    ) -> dict[str, Any]: ...
+
+    def get_chat_stream(
+        self,
+        *,
+        active_history: list,
+        api_key: str | None = None,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
+        isolated: bool = False,
+        max_output_tokens: int | None = None,
+    ) -> AsyncGenerator[dict, None]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,6 +252,12 @@ class ProviderRegistry:
 
     def unregister(self, provider_id: str) -> None:
         self._entries.pop(provider_id, None)
+
+    def entry(self, provider_id: str) -> tuple[ProviderDefinition, ProviderAdapter]:
+        try:
+            return self._entries[provider_id]
+        except KeyError as exc:
+            raise KeyError(f"unknown provider: {provider_id}") from exc
 
     def snapshot(
         self,
