@@ -5,7 +5,8 @@ import logging
 class ServerErrorCategory(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         if record.exc_info or "\n" in record.getMessage():
-            category = record.exc_info[0].__name__ if record.exc_info else "startup"
+            exc_type = record.exc_info[0] if record.exc_info else None
+            category = exc_type.__name__ if exc_type is not None else "startup"
             record.msg, record.args = "Backend server error (%s)", (category,)
             record.exc_info = record.exc_text = None
         return True

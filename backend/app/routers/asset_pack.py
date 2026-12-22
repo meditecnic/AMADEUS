@@ -4,7 +4,7 @@ import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from app.db import get_data_root
 
@@ -19,7 +19,7 @@ MEDIA_TYPES = {
 
 
 @router.get("/{path:path}")
-def get_asset_pack_file(path: str) -> FileResponse:
+def get_asset_pack_file(path: str) -> Response:
     relative = PurePosixPath(path.replace("\\", "/"))
     if relative.is_absolute() or PureWindowsPath(path).drive or ".." in relative.parts:
         raise HTTPException(status_code=404, detail="asset not found")

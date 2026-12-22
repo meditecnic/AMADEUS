@@ -7,7 +7,7 @@ from pathlib import Path
 
 import aiosqlite
 
-from app.db import _resolve_path
+from app.db import DatabaseKind, _resolve_path
 from app.services.memory_v11.contracts import MemoryValidationError
 from app.services.memory_v11.projection import (
     _is_expired,
@@ -27,7 +27,7 @@ class ChartError(MemoryValidationError):
 
 
 @asynccontextmanager
-async def _read_snapshot(worldline: str, kind: str):
+async def _read_snapshot(worldline: str, kind: DatabaseKind):
     uri = Path(_resolve_path(worldline, kind)).resolve().as_uri() + "?mode=ro"
     db = await aiosqlite.connect(uri, uri=True, timeout=30.0)
     try:

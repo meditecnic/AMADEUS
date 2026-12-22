@@ -11,7 +11,9 @@ import sqlite3
 from app import db
 
 logger = logging.getLogger(__name__)
-_context = ContextVar("model_usage_context", default=(None, None, "background", "unspecified"))
+_context: ContextVar[tuple[db.Worldline | None, str | None, str, str]] = ContextVar(
+    "model_usage_context", default=(None, None, "background", "unspecified"),
+)
 
 
 def current_conversation_id() -> str | None:
@@ -25,7 +27,7 @@ def set_chat_context(worldline: str, conversation_id: str | None) -> None:
 
 
 @contextmanager
-def usage_scope(*, source: str, worldline=None, conversation_id=None):
+def usage_scope(*, source: str, worldline: str | None = None, conversation_id: str | None = None):
     previous = _context.get()
     token = _context.set((
         db.normalize_worldline(worldline) if worldline else previous[0],

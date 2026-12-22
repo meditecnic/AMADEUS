@@ -11,7 +11,7 @@ import hashlib
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any, Awaitable, Callable, Mapping, Sequence
 
 from app.db import get_db, normalize_identity_mode, normalize_worldline
 from app.domain.emotion_tags import strip_emotion_tags
@@ -845,7 +845,7 @@ Rules:
 """
 
 
-def _candidate_payload_for_completion(rows: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
+def _candidate_payload_for_completion(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Minimal fields for Memory LLM + frozen allowlist (no internal noise)."""
     out: list[dict[str, Any]] = []
     for index, row in enumerate(rows, 1):

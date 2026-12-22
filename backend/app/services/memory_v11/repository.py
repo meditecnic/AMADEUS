@@ -422,7 +422,9 @@ async def list_active_stable_facts_page(
                  WHERE {where}""",
             params,
         )
-        total = int((await cur.fetchone())["n"])
+        total_row = await cur.fetchone()
+        assert total_row is not None
+        total = int(total_row["n"])
         cur = await db.execute(
             f"""SELECT f.fact_id, f.active_version, f.is_pinned, f.topic_id,
                       f.created_at, f.updated_at,

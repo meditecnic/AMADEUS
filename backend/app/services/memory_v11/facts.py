@@ -555,6 +555,7 @@ async def update_fact_presentation(
                     (session, mode),
                 )
             ).fetchone()
+            assert count_row is not None
             if int(count_row["n"]) >= MAX_PINNED_FACTS_PER_SCOPE:
                 raise MemoryValidationError(
                     "pin_limit_reached",

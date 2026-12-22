@@ -194,6 +194,7 @@ async def list_experiences(
                 params,
             )
         ).fetchone()
+        assert total_row is not None
         total = int(total_row["n"])
         experiences = [
             {
@@ -395,6 +396,7 @@ async def delete_experience(
                 (observation_id,),
             )
         ).fetchone()
+        assert guard is not None
         if int(guard["n"]) > 0:
             raise MemoryValidationError(
                 "experience_observation_conflict",

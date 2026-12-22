@@ -123,11 +123,12 @@ class EmbeddingAdapter:
         import numpy as np
 
         session = self._load()
+        assert self._tokenizer is not None
         # Match embedding_bench.py (c82d0ea): prefix first, no whitespace
         # stripping, tokenize once and slice to the same 512-token limit.
         ids = self._tokenizer.encode(text).ids[:512]
         input_ids = np.array([ids], dtype=np.int64)
-        inputs = {"input_ids": input_ids, "attention_mask": np.ones_like(input_ids)}
+        inputs: dict[str, np.ndarray] = {"input_ids": input_ids, "attention_mask": np.ones_like(input_ids)}
         for item in session.get_inputs():
             if item.name == "position_ids":
                 inputs[item.name] = np.arange(len(ids), dtype=np.int64)[None, :]
@@ -135,7 +136,9 @@ class EmbeddingAdapter:
                 inputs[item.name] = np.zeros_like(input_ids)
             elif item.name.startswith("past_key_values."):
                 inputs[item.name] = np.zeros((1, item.shape[1], 0, item.shape[3]), dtype=np.float32)
-        pooled = session.run(["sentence_embedding"], inputs)[0][0].astype(np.float32)
+        output = session.run(["sentence_embedding"], inputs)[0]
+        assert isinstance(output, np.ndarray)
+        pooled = output[0].astype(np.float32)
         vector = (pooled / np.linalg.norm(pooled)).tolist()
         if len(vector) != self.dimensions:
             raise RuntimeError(f"embedding dimension mismatch: expected {self.dimensions}, got {len(vector)}")

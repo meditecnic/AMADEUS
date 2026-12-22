@@ -37,6 +37,9 @@ class _ZipSink:
     def flush(self):
         pass
 
+    def close(self) -> None:
+        pass
+
     def drain(self):
         chunks, self.chunks = self.chunks, []
         return chunks

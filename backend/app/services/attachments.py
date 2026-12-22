@@ -13,6 +13,7 @@ import lzma
 import os
 from pathlib import Path
 import posixpath
+from typing import NoReturn
 import uuid
 import xml.etree.ElementTree as ET
 from xml.parsers import expat
@@ -244,7 +245,7 @@ def _parse_xml_part(
     depth = 0
     elements = 0
 
-    def _forbid(*_args, **_kwargs) -> None:
+    def _forbid(*_args, **_kwargs) -> NoReturn:
         raise _UnsafeXmlError("XML DTD and entity declarations are forbidden")
 
     @lru_cache(maxsize=256)
@@ -594,9 +595,10 @@ async def store(worldline: str, session_id: str, conversation_id: str, *, kind: 
         raise ValueError("unsupported attachment type")
     attachment_id = uuid.uuid4().hex
     file_path = f"{_folder(worldline)}/{attachment_id}{EXTENSIONS[mime]}"
-    thumbnail_path = f"{_folder(worldline)}/{attachment_id}.thumb.webp" if thumbnail is not None else None
+    thumbnail_path: str | None = None
     written = [(_absolute(file_path), data)]
-    if thumbnail_path:
+    if thumbnail is not None:
+        thumbnail_path = f"{_folder(worldline)}/{attachment_id}.thumb.webp"
         written.append((_absolute(thumbnail_path), thumbnail))
     for path, content in written:
         await asyncio.to_thread(_write_part, path, content)

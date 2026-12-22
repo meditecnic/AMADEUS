@@ -344,7 +344,9 @@ class SpeechService:
                     member = package.getmember(f'{MODEL_PACKAGE}/{name}')
                     if not member.isfile():
                         raise _SourceFailed('压缩包内容不对')
-                    with package.extractfile(member) as source, (directory / name).open('wb') as output:
+                    extracted = package.extractfile(member)
+                    assert extracted is not None
+                    with extracted as source, (directory / name).open('wb') as output:
                         shutil.copyfileobj(source, output)
         except (KeyError, tarfile.TarError):
             raise _SourceFailed('压缩包内容不对') from None

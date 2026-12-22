@@ -1,4 +1,4 @@
-﻿from collections.abc import Mapping
+from collections.abc import Mapping
 import json
 import httpx
 from typing import Any, Optional
@@ -77,7 +77,7 @@ class DeepSeekService(LLMInterface):
 
     def get_anchored_system_prompt(
         self,
-        base_prompt: str = None,
+        base_prompt: Optional[str] = None,
         identity_mode: str = "okabe",
     ) -> str:
         prompt = base_prompt if base_prompt is not None else self._system_prompt

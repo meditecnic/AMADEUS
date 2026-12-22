@@ -137,7 +137,7 @@ async def get_recent_messages(
                WHERE session_id=? AND conversation_id=? ORDER BY id DESC LIMIT ?""",
             (session_id, cid, limit),
         )
-        rows = await cur.fetchall()
+        rows = list(await cur.fetchall())
         # Include message id for Memory Ingest v2 provenance windows.
         return [
             {"id": int(row["id"]), "role": row["role"], "content": row["content"]}
@@ -314,6 +314,7 @@ async def invalidate_memory_summaries(
                 'SELECT epoch FROM conversation_content_epochs WHERE session_id=? AND conversation_id=?',
                 (session_id, cid),
             )).fetchone()
+            assert epoch is not None
             epochs[cid] = int(epoch['epoch'])
         await db.commit()
     except BaseException:
