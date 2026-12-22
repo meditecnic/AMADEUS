@@ -272,12 +272,12 @@ def test_manifest_cannot_write_arbitrary_files(data_root):
         backups.schedule_restore(manifest['id'])
 
 
-def test_backup_api_and_active_turn(app_client, monkeypatch):
-    from app.routers import chat_ws
+def test_backup_api_and_active_turn(app_client):
+    from app.services.conversation_slots import registry
 
-    monkeypatch.setattr(chat_ws, 'sessions', {'test': SimpleNamespace(active_task=SimpleNamespace(done=lambda: False))})
+    running = registry.register('steins_gate', 'test', 'open-conversation', 'turn', None)
     assert app_client.post('/api/data/backups').status_code == 409
-    monkeypatch.setattr(chat_ws, 'sessions', {})
+    running.release()
     response = app_client.post('/api/data/backups')
     assert response.status_code == 200
     manifest = response.json()
