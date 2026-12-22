@@ -13,6 +13,7 @@ from app.services.prompt_compiler import render_tail_reminder
 from app.services.provider_registry import ProviderSnapshot
 from app.services.provider_runtime import deepseek_service
 from app.services.turn_pipeline.language_gate import (
+    _LANGUAGE_FALLBACK,
     _LEAK_FALLBACK,
     _history_has_external_evidence,
     _is_publishable_japanese,
@@ -482,7 +483,7 @@ async def get_clean_text_stream(
                 fallback_emotion = "neutral"
             else:
                 # language (renderer failed) or collapse (retries exhausted)
-                fallback = "ごめん。日本語の応答を正しく生成できなかった。もう一度試して。"
+                fallback = _LANGUAGE_FALLBACK
                 fallback_emotion = "disappointed"
             if on_text_delta is not None:
                 callback_result = on_text_delta(fallback, fallback_emotion)
