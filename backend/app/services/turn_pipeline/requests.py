@@ -1,6 +1,7 @@
 import asyncio
 
-from app.agent_tools import RECALL_MEMORY_TOOL_NAME
+from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
+from app.services import sheets
 from app.services import turn_tool_orchestrator as orchestrator
 from app.services.provider_adapters import ProviderRequestError
 from app.services.turn_pipeline.attachments_context import (
@@ -25,6 +26,7 @@ class TurnRequests:
         self.search_service = search_service
         self.model_history = []
         self.called = []
+        self.drawn = []
         self.tools = None
         self.turn_record = None
         self.outbound = TurnOutbound(execute_tool_call, person=[
@@ -130,6 +132,8 @@ class TurnRequests:
             )
             self.turn_record.recalls.append(result)
             return {"content": result.block, "recall": len(self.turn_record.recalls) - 1}
+        if name == DRAW_SHEET_TOOL_NAME:
+            return {"content": self.draw(call)}
         if name not in WEB_TOOL_NAMES:
             return {"content": f"Error: Tool {name} not found."}
         try:
@@ -142,6 +146,15 @@ class TurnRequests:
             if exc.service:
                 await self.send_status(tool=name, reason=exc.hint or "lookup_failed")
             return {"content": orchestrator.lookup_failed_text(exc.code)}
+
+    def draw(self, call) -> str:
+        said = [str(row.get("content") or "") for row in self.model_history if row.get("role") == "user"]
+        try:
+            sheet = sheets.draw(orchestrator.call_arguments(call, orchestrator.MAX_SHEET_BYTES), said)
+        except sheets.SheetRefused as exc:
+            return sheets.not_drawn_text(str(exc))
+        self.drawn.append(sheet)
+        return sheets.drawn_text(sheet)
 
     async def recheck_recalls(self, _attempt: int):
         """Send only memories that are still there; the reply credits the ones it was sent."""

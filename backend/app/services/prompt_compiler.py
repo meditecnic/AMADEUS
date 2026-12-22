@@ -126,6 +126,11 @@ SEARCH_OPEN = (
     "【今回のネット検索：まだ】この返答ではツールでネットを調べられる。調べてと頼まれた時、URLの中身を聞かれた時、"
     "今の情報が要る時は、「調べられない」と断らず、返事を書く前にツールを呼ぶ。雑談では呼ばない。"
 )
+SHEET_OPEN = (
+    "【図面：まだ】比較や一覧や計算の整理、手順や順番の整理、コードやコマンド、人に送る文面、原文の控えを頼まれた時は、"
+    "口で並べず、返事を一文字も書く前に draw_sheet を呼んで机に出す。図面の題と中身は、相手が書いている言語で書く"
+    "（相手が中国語なら簡体字中国語）。雑談、気持ち、意見だけの話では呼ばない。"
+)
 SELF_INITIAL_REGISTER_REMINDER = (
     "【口調維持】相手から口調を崩すよう頼まれた場合を除き、"
     "まだ打ち解ける前の現実の利用者に対して、"
@@ -214,6 +219,7 @@ def render_tail_reminder(
     previous_user_at: datetime | None = None,
     searched: bool = False,
     can_look_up: bool = False,
+    can_draw: bool = False,
     supplement: str = "",
     familiarity: str | None = None,
 ) -> str:
@@ -241,7 +247,8 @@ def render_tail_reminder(
         else ""
     )
     return "\n".join(part for part in (
-        clock, "" if searched else SEARCH_OPEN if can_look_up else SEARCH_NOT_RUN, supplement, register, REPLY_FORMAT,
+        clock, "" if searched else SEARCH_OPEN if can_look_up else SEARCH_NOT_RUN,
+        SHEET_OPEN if can_draw else "", supplement, register, REPLY_FORMAT,
     ) if part)
 
 
