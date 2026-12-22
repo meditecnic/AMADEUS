@@ -835,7 +835,7 @@
 .ws2-cx-row.is-open .chev { transform: rotate(-135deg) translate(-2px, -2px); }
 .ws2-cx-tag { flex: none; min-width: 40px; text-align: center; font-size: 11px; letter-spacing: .14em; color: var(--ws-accent); }
 .ws2-cx-use { flex: none; min-width: 40px; }
-/* The one in use is marked in the page's margin, clear of its mark (U 11-10: a bar on the row's own edge sat against
+/* The one in use is marked in the page's margin, clear of its mark (a bar on the row's own edge sat against
    the icon); every row keeps its icon in the same column. */
 .ws2 .ws2-cx-row.is-active .main::before { content: ''; position: absolute; left: -14px; top: 14px; bottom: 14px; width: 2px; background: var(--ws-accent); }
 .ws2-cx-lamp { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 11px; letter-spacing: .08em; color: var(--ws-ink-3); }

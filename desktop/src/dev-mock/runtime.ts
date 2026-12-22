@@ -48,7 +48,7 @@ type MockTurn = {
   generation?: number;
   hidden?: boolean;
   reported?: boolean;
-  /** [511] drafting: her reply, picked when the line arrived (dev-mock/stage2.ts). */
+  /** drafting: her reply, picked when the line arrived (dev-mock/stage2.ts). */
   script?: Script;
   /** When the sheets of the script are all drawn. */
   drawn?: boolean;
@@ -151,7 +151,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         search: scenarios[name].stage2 ? searchReady() : structuredClone(searchSettings),
         providers: createProviderStore(scenarios[name].stage2 ? { gemini: draftingGemini } : undefined),
         assetPack: createAssetPackStore(options.assetPackMovable ?? true),
-        // [210] the passcode lives with the client, so setting one on the system page holds at the next login
+        // The passcode lives with the client, so setting one on the system page holds at the next login
         data: createDataStore(scenarios[name].data, scenarios[name].login.passcodeSet ? scenarios[name].login.password : null),
         busyConversations: new Set(),
         sealedConversations: new Map(),
@@ -228,7 +228,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     const scriptedError = scenario.errors.find(error => error.method === method && path.startsWith(error.pathPrefix));
     if (scriptedError) return ok(scriptedError.body, scriptedError.status);
 
-    // [210] [211] [212] [216] data, passcode, usage, export, location, diagnostics; a corrupt store closes the rest.
+    // Data, passcode, usage, export, location, diagnostics; a corrupt store closes the rest.
     const clientState = state(name, client);
     const data = clientState.data;
     const unavail = dataUnavailable(data, path);
@@ -242,7 +242,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     }
     const handled = handleAssetPack(url, method, body, clientState.assetPack, meta) ?? handleData(url, method, body, data);
     if (handled) return handled;
-    // [210] passcode login. No passcode by default; `login.passcodeSet` makes the scenario's password the passcode.
+    // Passcode login. No passcode by default; `login.passcodeSet` makes the scenario's password the passcode.
     if (path === '/api/auth/login' && method === 'POST') {
       const value = typeof body.passcode === 'string' ? body.passcode : null;
       const egg = value !== null && value.normalize('NFKD').replace(/\p{M}/gu, '').trim().toLowerCase().replace(/\s+/g, ' ') === 'gott wurfelt nicht';
@@ -747,7 +747,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           || (typeof frame.provider_id === 'string' && frame.provider_id.trim() ? frame.provider_id.trim() : 'deepseek');
         selectedModel = existingConv?.model_id
           || (typeof frame.model === 'string' && frame.model.trim() ? frame.model.trim() : model.id);
-        // [511] The drafting scenario's mock connection only knows its own three models: a placeholder the page
+        // The drafting scenario's mock connection only knows its own three models: a placeholder the page
         // starts with (a real DeepSeek knows it) would leave the composer without the model's thinking steps.
         if (scenario.stage2 && selectedProviderId === 'deepseek' && scenario.models
           && !scenario.models.some((row) => row.id === selectedModel)) selectedModel = model.id;
@@ -1086,7 +1086,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     return { receive, close };
   }
 
-  /** [511] The prototype's side channel (dev-mock/stage2.ts): never /api, never a contract frame. */
+  /** The prototype's side channel (dev-mock/stage2.ts): never /api, never a contract frame. */
   function stage2(url: URL, method: string, body: unknown, client = 'default', cookies = ''): Reply {
     const name = selectScenario(url, cookies);
     return state(name, client).stage2.handle(url, method, body, Boolean(scenarios[name].stage2));

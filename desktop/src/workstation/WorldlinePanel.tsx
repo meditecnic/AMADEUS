@@ -5,7 +5,7 @@ import { Stamp } from './Stamp';
 import { shortDate, type Ledger, type Worldline } from './worldlineLedger';
 
 /*
- * 01 the worldline. U 11-09 turned down a plotted chart (草率) and, before it, neon curves (太塑料). Here each line is a
+ * 01 the worldline. Avoids a plotted chart (草率) and neon curves (太塑料). Here each line is a
  * card cut from its own sheet, so the page shows the two places rather than a graph of them:
  *  - STEINS;GATE: slate, its clock movement at the local time, taped to the sheet.
  *  - β: dark metal in an amber double rule, the Lorenz attractor and a pinned moth.

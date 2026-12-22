@@ -14,7 +14,7 @@
   box-sizing: content-box;
 }
 
-/* Every box that scrolls on the sheet has the same scrollbar (U 11-10: the service catalog still had the browser's own,
+/* Every box that scrolls on the sheet has the same scrollbar (the service catalog still had the browser's own,
    and the standard thin one still carries Windows' arrow buttons): a pencil line on no track, without buttons. The
    standard properties stay unset here, since Chromium ignores these once they are set. A part of the sheet tints the
    line with --ws-scroll-thumb. */

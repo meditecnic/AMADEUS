@@ -106,7 +106,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   easterEgg = false,
 }) => {
   const reducedMotion = useReducedMotion();
-  // Locked: drawn ahead under the login terminal (U 11-10: the first entrance still stalled while its pictures, layers
+  // Locked: drawn ahead under the login terminal (the first entrance still stalled while its pictures, layers
   // and the GPU's shaders were made after the password was accepted). Until it is unlocked it reads nothing, opens
   // no connection, plays nothing and takes no focus; every effect below that does is held back by `locked`.
   const locked = entrance === 'locked';
@@ -659,7 +659,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     credentialConfigured: providerRuntime.credentialConfigured,
     sessionState,
   });
-  // [511] v0.2 Stage 2 preview (workstation/stage2): the lookup pool stays on the dev-mock side channel;
+  // v0.2 Stage 2 preview (workstation/stage2): the lookup pool stays on the dev-mock side channel;
   // sheets, attachments and vision capabilities run on the live backend API in all builds.
   const stage2 = useStage2(
     activeConversationId,
@@ -979,7 +979,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         </>
       )}
 
-      {/* The header follows the page under it (U 11-09): on the conversation it carries the session list's toggle and
+      {/* The header follows the page under it: on the conversation it carries the session list's toggle and
           the session's title; on the system page, a way back and where you are; the memory page has the whole sheet. */}
       <WorkstationHeader
         worldline={worldline}
@@ -1222,7 +1222,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         onStopLine={handleStopVoice}
       />
 
-      {/* [511] A sheet out in its own window (U 12-09: non-modal, floating over the conversation; the stage stays clear). */}
+      {/* A sheet out in its own window (non-modal, floating over the conversation; the stage stays clear). */}
       {desk.sheet && !isSettingsOpen && !isMemoryOpen && (
         <SheetDesk
           sheet={desk.sheet}

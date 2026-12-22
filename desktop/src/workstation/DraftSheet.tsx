@@ -60,7 +60,7 @@ function useSecond(still: boolean) {
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /*
- * The clock's moving parts sweep (U 11-09: it ticked once a second and read as stutter). Each part is a small drawing
+ * The clock's moving parts sweep (it ticked once a second and read as stutter). Each part is a small drawing
  * of its own, turned by a CSS animation on its own layer, so the compositor moves it continuously and the page does no
  * work for it: the hands at the local time, the escape wheel once a minute, the going train slower, the anchor rocking
  * once a second. The phase is set from the clock when the sweep starts (and again whenever the window comes back into

@@ -2,7 +2,7 @@
  * The data over the β sheet (BetaScope.tsx): columns of ones and zeros down the whole of it, as on a terminal reading
  * a memory out. Every column is a fixed line of cells; what moves is light. Drops of it run down each column, hot at
  * the head and cooling behind, and the bits they pass flip as they go, so the glyphs themselves stay sharp while the
- * data flows. The rain covers the sheet edge to edge in sparse columns (U 12-08: the sheet was too crowded), much
+ * data flows. The rain covers the sheet edge to edge in sparse columns (the sheet was too crowded), much
  * thinner over the word and the form in the middle; the far columns are smaller, dimmer and slower than the near
  * ones.
  *

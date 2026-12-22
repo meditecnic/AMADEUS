@@ -1,5 +1,5 @@
 /**
- * [511] Images you sent, as this window saw them. The side channel carries a name and a size, never the bytes, so a
+ * Images you sent, as this window saw them. The side channel carries a name and a size, never the bytes, so a
  * thumbnail lives only here; a conversation opened again later shows a blank print with the name instead.
  */
 const LIMIT = 48;

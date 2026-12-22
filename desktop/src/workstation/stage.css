@@ -50,7 +50,7 @@
 .ws2 .avatar-absent { display: grid; place-items: center; }
 @keyframes ws2-breathe { 50% { transform: translateY(-2px) scaleY(1.004); } }
 .ws2 .avatar-stage::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 22%; background: linear-gradient(0deg, var(--ws-bg) 8%, rgba(0, 0, 0, 0)); pointer-events: none; }
-/* Her name card, lower right (U 11-09: the boxed title block welded to the frame corner read 生硬). Now a caption
+/* Her name card, lower right (the boxed title block welded to the frame corner read 生硬). Now a caption
  * standing off the frame: her name large in Mincho with "Amadeus" after it, a hairline that fades in from the left,
  * and one line under it with how she is and her voice. No box; a soft shade behind keeps it legible on her portrait.
  * The scope keeps its own controls (VoiceScope.tsx). */

@@ -6,7 +6,7 @@ import { PROBE_AT, PROBE_FIXED, PROBE_SPIN, PROBE_YAW0, probeFrame } from './pro
  * is the satellite, large on the right and running off the sheet; on the left a drive train of three meshing gears and
  * a protractor with a working compass arm, joined by a construction line. Drawn here, not traced from anything.
  * The gears are the terminal's escapement: they tick while idle, ratchet one tooth per keystroke, spin while the
- * password is checked and jam when it is refused. The drawing carries no captions (U 12-08): the figures speak for
+ * password is checked and jam when it is refused. The drawing carries no captions: the figures speak for
  * themselves; nothing is written on the sheet.
  */
 export interface BlueprintHandle {

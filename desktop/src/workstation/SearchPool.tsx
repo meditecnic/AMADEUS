@@ -6,7 +6,7 @@ import type { SearchPool, SearchPoolChange, SearchService, SearchServiceId } fro
 import './searchPool.css';
 
 /*
- * 02 连接 · 联网搜索, as the Stage 2 prototype ([511], U 12-09): the services she looks things up with, in the order
+ * 02 连接 · 联网搜索, as the Stage 2 prototype: the services she looks things up with, in the order
  * she tries them. Read top to bottom it is the whole route of a lookup — each service while its free allowance lasts,
  * then the model's own search if you let it charge, then none — and the row that will take the next lookup is marked
  * as the connection in use is above it. Drag a row by its grip (or arrow keys on the grip) to change the order. A build
@@ -217,7 +217,7 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
       </ol>
 
       <div className="ws2-sp-chain">
-        {/* U 12-09: off until you turn it on, and it says beside the switch where the search words go. */}
+        {/* Off until you turn it on, and it says beside the switch where the search words go. */}
         <div className={`ws2-sp-link is-keyless${pool.enabled && keyless ? ' is-next' : ''}${pool.keyless_fallback ? '' : ' is-skipped'}`}
           aria-current={pool.enabled && keyless ? 'true' : undefined}>
           <i className="node" aria-hidden="true" />

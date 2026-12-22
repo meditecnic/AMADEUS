@@ -1,5 +1,5 @@
 // Picking in the cone. With 2000 records the pointer must not be tested against every star on every move
-// ([187]: the slowest hover frame was 34-38 ms for exactly that): only what is drawn as a star can be hit,
+// (the slowest hover frame was 34-38 ms for exactly that): only what is drawn as a star can be hit,
 // plus one screen-space segment per ribbon cell (about 500 of them).
 import type { ChartModel } from '../chartCoordinates';
 import { bandSpan } from '../ribbonGeometry';

@@ -1,7 +1,7 @@
 import { packAsset } from '../assetPack';
 
 /*
- * The first entrance after the app starts used to stutter (U 11-09): the workstation's pictures were fetched and
+ * The first entrance after the app starts used to stutter: the workstation's pictures were fetched and
  * decoded for the first time on the very frames the pen was sweeping. While the login waits for the password, in idle
  * time, the pictures the workstation opens on are fetched and decoded instead, and held here so the decoded copies are
  * still there when the sheet is drawn. Nothing is read from the user's data: the sheet's textures and her portrait

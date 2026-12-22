@@ -5,7 +5,7 @@ import { memo, type CSSProperties } from 'react';
  * line, as if drafted on the wall long before the prints were pinned over it. An astrolabe rose under the large print
  * at the top left, a double-rimmed dial, a ruled ring with small circles riding it under the print on the right, a
  * target, a protractor at the foot, and small reticles, all joined rim to rim by straight construction lines into one
- * closed circuit round the sheet (U 12-08), a lit node only at the centres (U 12-08: no more). A few of the rings
+ * closed circuit round the sheet, a lit node only at the centres (no more). A few of the rings
  * turn, very slowly. Drawn here, not traced from any picture; 1920 × 1080 user space, cut to the window the way the Steins;Gate
  * plate is.
  */

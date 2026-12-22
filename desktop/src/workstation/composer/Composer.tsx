@@ -14,7 +14,7 @@ import './composer.css';
  * The composer as one instrument: a
  * low console under the log, its text in the middle, a tray over it for what goes with the line, and one bar along its
  * foot: ＋ at the left; at the right the model's name and its thinking level (ModelPicker.tsx, ThinkingSlider.tsx), the
- * voice key, and the send key, which stays the sheet's own. There is no web switch (U 12-09): with a search service set
+ * voice key, and the send key, which stays the sheet's own. There is no web switch: with a search service set
  * up she decides for herself.
  *
  * DOM order is field → send key → bar, so Tab goes from writing to sending in one step; the bar is a single tab stop

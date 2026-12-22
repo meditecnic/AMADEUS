@@ -8,7 +8,7 @@ import { SheetBody, hasCode, pad2, sheetMeta, sheetText } from './SheetBody';
 import { useSheetWindow } from './useSheetWindow';
 
 /*
- * A sheet taken out of the log into a window of its own (U 12-09: a non-modal floating window, so her figure on the
+ * A sheet taken out of the log into a window of its own (a non-modal floating window, so her figure on the
  * stage is never covered): it floats over the conversation, which you can keep reading and writing in. Drag it by its
  * head (it snaps to the columns and is held back at the stage's edge), resize it from its corner, 放大 lays it over
  * the two left columns. It comes out of its slip and goes back into it; Esc or ✕ puts it away and returns you to the

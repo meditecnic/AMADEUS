@@ -156,7 +156,7 @@ export function devMockPlugin(): Plugin {
           }));
           return;
         }
-        // [511] The v0.2 prototype's side channel (dev-mock/stage2.ts): sheets, attachments and the web switch have no
+        // The v0.2 prototype's side channel (dev-mock/stage2.ts): sheets, attachments and the web switch have no
         // protocol yet, so they never ride on /api or /ws/chat. Same-origin JSON only; `vite` serves it, a build never does.
         if (url.pathname.startsWith('/__mock/stage2/')) {
           const cookies = request.headers.cookie || '';

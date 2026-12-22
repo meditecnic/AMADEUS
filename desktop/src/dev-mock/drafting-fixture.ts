@@ -2,7 +2,7 @@ import { model } from './fixtures';
 import type { ModelAbilities, Sheet, SourcesSheet, TextSheet, TurnExtras } from '../workstation/stage2/types';
 
 /*
- * The `drafting` scenario ([511]): the v0.2 composer and drafting sheets to touch in the dev-mock. Three models on the
+ * The `drafting` scenario: the v0.2 composer and drafting sheets to touch in the dev-mock. Three models on the
  * one mock connection, so every state of the composer's capability switches can be reached without a key: Mock Chat
  * (text, looks things up itself), Mock Vision (sees images; its lookups run through DeepSeek) and Mock Reasoner
  * (text only, no lookup). All three think, as the models people actually pick do: Mock Chat has DeepSeek's four steps

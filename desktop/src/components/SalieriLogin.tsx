@@ -19,10 +19,10 @@ import { KeyGlyph, Plate, PressFilter, Ruler } from './drafting/parts';
 export type EntranceCue = 'draft' | 'docked' | 'gone' | 'skip';
 
 interface SalieriLoginProps {
-  /** easterEgg: the original's line was typed at the door ([210] says so only for a login it accepted). */
+  /** easterEgg: the original's line was typed at the door (reported only for an accepted login). */
   onLoginSuccess: (result?: { easterEgg: boolean }) => void;
   /**
-   * The worldline the terminal opens on, and so its sheet ([480] direction B): Steins;Gate is an open engineering
+   * The worldline the terminal opens on, and so its sheet: Steins;Gate is an open engineering
    * drawing, the form at its centre; β is a sheet open to the window's edges on a slate wall, the form at its centre
    * and bits raining over it.
    */
@@ -90,7 +90,7 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
 }) => {
   const [userId, setUserId] = useState('');
   const [password, setPassword] = useState('');
-  // [210] optional startup passcode. Until the server says otherwise a passcode is assumed, as before.
+  // Optional startup passcode. Until the server says otherwise a passcode is assumed, as before.
   const [passcodeSet, setPasscodeSet] = useState(true);
   // The passcode record exists but cannot be read: the backend treats it as unset, and says why.
   const [passcodeUnreadable, setPasscodeUnreadable] = useState(false);
@@ -196,7 +196,7 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
     };
   }, []);
 
-  // Whether a startup passcode is set ([210]). Without one the field is left empty and Enter opens the terminal.
+  // Whether a startup passcode is set. Without one the field is left empty and Enter opens the terminal.
   useEffect(() => {
     if (backendStatus !== 'ready') return;
     let cancelled = false;
@@ -263,8 +263,8 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
 
   // Once the password is accepted the form folds into the key (handover). Usually the workstation was drawn ahead
   // under the terminal while the password was typed (App, `stagePrepared`): unlocking it and letting the key go are
-  // then one beat (U 11-10). Otherwise it mounts now, and the key's dial turns, a motion only the compositor runs,
-  // until its first frames are drawn (U 11-09: the first entrance after the app starts stuttered; U 11-10: a still
+  // then one beat. Otherwise it mounts now, and the key's dial turns, a motion only the compositor runs,
+  // until its first frames are drawn (the first entrance after the app starts stuttered, and a still
   // wait after the tick felt stuck). Then the key goes and the pen sweeps. STAGE_WAIT caps the wait.
   useEffect(() => {
     if (!admitted || reduced) return undefined;

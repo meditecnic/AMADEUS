@@ -4,12 +4,12 @@ import { forwardRef, memo, useImperativeHandle, useRef, type CSSProperties } fro
  * Specimens about the β sheet, as holograms: the butterflies the β workstation pins about its own sheet
  * (/assets/sheet/specimen-N.webp, generated amber prints, assets/PROVENANCE.md), projected here in the light the
  * wordmark is made of: warm, split orange and teal at the edges, run through with a raster, the wall showing through
- * (U 12-08: the title's holographic feel, carried to the rest). Three of them, butterflies only, one large; the two
+ * (the title's holographic feel, carried to the rest). Three of them, butterflies only, one large; the two
  * near ones lie over instruments of the drawing behind them (BetaDiagram).
  *
  * Each print is a mask over its own light. As the sheet comes up they are projected in one by one, top to bottom
  * behind a scan line, left to right as the pen crosses the word; afterwards a scan runs down one of them now and then,
- * as a projector refreshes, and that is all they do while the user types (U 12-08). A refused password throws them all
+ * as a projector refreshes, and that is all they do while the user types. A refused password throws them all
  * out of register for a moment, red, and once the password is accepted they brighten. Reduced motion: still.
  */
 
