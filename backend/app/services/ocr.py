@@ -90,7 +90,8 @@ async def recognize_document(
         text = str(item.get("text") or "").strip()
         if text:
             sections.append(text)
-    usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+    raw_usage = payload.get("usage")
+    usage = raw_usage if isinstance(raw_usage, dict) else {}
     return OcrResult(
         text="\n\n".join(sections),
         page_count=page_count,

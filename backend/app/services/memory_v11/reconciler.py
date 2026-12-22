@@ -929,7 +929,7 @@ async def apply_validated_memory_operations(
 
     all_source_ids: set[int] = set(source_by_id.keys())
 
-    expected_by_op: dict[int, int] = {}
+    expected_by_op: dict[int, int | None] = {}
     failures: dict[int, Exception] = {}
     results: list[str] = ["operation_failed"] * len(operations or [])
     for index, op in enumerate(operations or []):

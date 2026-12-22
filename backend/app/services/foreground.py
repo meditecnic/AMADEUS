@@ -134,7 +134,15 @@ class ForegroundManager:
         if not task.cancelled():
             task.exception()
 
-    async def _commit(self, change, check, persist, bind, applied, budget) -> Foreground:
+    async def _commit(
+        self,
+        change: Change,
+        check: Check | None,
+        persist: bool,
+        bind: str | None,
+        applied: Callable[[Foreground, Foreground], None] | None,
+        budget: float | None,
+    ) -> Foreground:
         loop = asyncio.get_running_loop()
         deadline = None if budget is None else loop.time() + budget
         lock = commit_lock(self.session_id)
@@ -149,9 +157,11 @@ class ForegroundManager:
             if persist and not self.aligned:
                 raise CommitFailed("the foreground is being realigned")
             if persist and not self.seeded:
+                assert deadline is not None
                 await self._seed(deadline)
             old = self.current
             if check is not None:
+                assert deadline is not None
                 await check(old, deadline)
             if self.current is not old:
                 raise CommitFailed("the foreground changed during the check")
@@ -159,6 +169,7 @@ class ForegroundManager:
             if new is old:
                 return old
             if persist:
+                assert deadline is not None
                 await self._persist(old, new, deadline)
             self.current = new
             if bind is not None:

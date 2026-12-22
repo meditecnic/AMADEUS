@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import logging
 import re
-from typing import Any
+from typing import Any, TypedDict
 import unicodedata
 import uuid
 
@@ -939,7 +939,12 @@ async def process_diary_job(
     session_id = str(job["session_id"])
     conv_id = str(job["conversation_id"])
     mode = normalize_identity_mode(str(job["identity_mode"]))
-    scope_kw = {"session_id": session_id, "identity_mode": mode, "conversation_id": conv_id}
+    class _DiaryScope(TypedDict):
+        session_id: str
+        identity_mode: str
+        conversation_id: str
+
+    scope_kw: _DiaryScope = {"session_id": session_id, "identity_mode": mode, "conversation_id": conv_id}
 
     async def finish(state: str, error_code: str | None = None) -> dict[str, Any]:
         return await _transition_owned(

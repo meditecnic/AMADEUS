@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import stat
 import threading
+from typing import Literal
 
 from app import db
 from app.services.backups import BackupError
@@ -72,13 +73,25 @@ def walk_files(root: Path, *, reject_links: bool = False):
                     yield path.relative_to(root), info.st_size
 
 
+UsageCategory = Literal[
+    "conversations_memory", "attachments", "voice_models", "voice_cache", "speech_models",
+    "embedding_models", "asset_pack", "pi_components", "logs", "backups", "other",
+]
+
+
 def disk_usage() -> dict:
-    categories = dict.fromkeys(("conversations_memory", "attachments", "voice_models", "voice_cache", "speech_models",
-                               "embedding_models", "asset_pack", "pi_components", "logs", "backups", "other"), 0)
-    prefixes = {"voice-pack": "voice_models", "voice_cache": "voice_cache", "asset-pack": "asset_pack",
-                "pi-agent": "pi_components", "logs": "logs", "backups": "backups", "attachments": "attachments"}
+    category_keys: tuple[UsageCategory, ...] = (
+        "conversations_memory", "attachments", "voice_models", "voice_cache", "speech_models",
+        "embedding_models", "asset_pack", "pi_components", "logs", "backups", "other",
+    )
+    categories: dict[UsageCategory, int] = dict.fromkeys(category_keys, 0)
+    prefixes: dict[str, UsageCategory] = {
+        "voice-pack": "voice_models", "voice_cache": "voice_cache", "asset-pack": "asset_pack",
+        "pi-agent": "pi_components", "logs": "logs", "backups": "backups", "attachments": "attachments",
+    }
     for relative, size in walk_files(db.get_data_root()):
         parts = relative.parts
+        category: UsageCategory
         if relative.name.endswith((".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".db", ".db-wal", ".db-shm")) and parts[0] != "backups":
             category = "conversations_memory"
         elif parts[:2] == ("models", "speech"):

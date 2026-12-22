@@ -199,6 +199,7 @@ async def create_topic(*, session_id: str, worldline: str, identity_mode: str, d
             (_utc_now(), topic_id, session_id, mode),
         )).fetchone()
         await db.commit()
+        assert row is not None
         return {**dict(row), "user_retained": True}
     finally:
         await db.close()

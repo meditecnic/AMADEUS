@@ -80,6 +80,7 @@ async def list_observations(
                 (session, mode),
             )
         ).fetchone()
+        assert total_row is not None
         total = int(total_row["n"])
         observations = [
             {
@@ -187,6 +188,7 @@ async def ignore_observation(
                 (oid,),
             )
         ).fetchone()
+        assert evidence is not None and experiences is not None
         if int(evidence["n"]) > 0 or int(experiences["n"]) > 0:
             raise MemoryValidationError(
                 "observation_state_conflict",

@@ -55,9 +55,9 @@ def read_passcode() -> tuple[dict | None, str | None]:
         return None, f"passcode file unreadable ({type(exc).__name__})"
 
 
-def state() -> dict:
+def state() -> dict[str, bool | str]:
     record, error = read_passcode()
-    result = {"passcode_set": record is not None}
+    result: dict[str, bool | str] = {"passcode_set": record is not None}
     if error:
         result["passcode_error"] = error
     return result

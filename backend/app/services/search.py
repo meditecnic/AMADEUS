@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from functools import partial
 import hashlib
 import os
 import time
@@ -44,6 +45,7 @@ DEEPSEEK_CREDENTIAL_ID = "deepseek"
 SearchPoolId = Literal["tinyfish", "exa", "tavily", "firecrawl", "gemini_native"]
 SEARCH_POOL: tuple[SearchPoolId, ...] = ("tinyfish", "exa", "tavily", "firecrawl", "gemini_native")
 SEARCH_KEYED: tuple[SearchPoolId, ...] = ("tinyfish", "exa", "tavily", "firecrawl")
+_POOL_BY_ID: dict[str, SearchPoolId] = {item: item for item in SEARCH_POOL}
 
 
 def _allowance(unit: str, period: str, quota: int | None, cost: int = 1) -> dict[str, Any]:
@@ -143,7 +145,7 @@ def _period(period: str, moment: datetime) -> tuple[str, str]:
     return start.strftime("%Y-%m"), following.isoformat()
 
 
-def _bucket(provider: str, capability: str) -> str:
+def _bucket(provider: SearchPoolId, capability: str) -> str:
     """The ledger row an allowance is counted in: one row for both uses where the service shares them."""
     return "shared" if SEARCH_POOL_INFO[provider]["shared_allowance"] else capability
 
@@ -262,7 +264,7 @@ class SearchService:
 
     def get_order(self) -> list[SearchPoolId]:
         stored = self._stored(SEARCH_ORDER_ID)
-        order = [item for item in (stored or "").split(",") if item in SEARCH_POOL]
+        order: list[SearchPoolId] = [_POOL_BY_ID[item] for item in (stored or "").split(",") if item in _POOL_BY_ID]
         if not order:
             legacy = normalize_search_provider(self._stored(SEARCH_ACTIVE_PROVIDER_ID))
             order = [item for item in SEARCH_POOL if item != legacy]
@@ -270,7 +272,7 @@ class SearchService:
         return list(dict.fromkeys(order + [item for item in SEARCH_POOL if item not in order]))
 
     @staticmethod
-    def set_order(order: list[str]) -> None:
+    def set_order(order: Sequence[str]) -> None:
         if sorted(order) != sorted(SEARCH_POOL):
             raise ValueError("order must list every search service once")
         credential_store.set(SEARCH_ORDER_ID, ",".join(order))
@@ -309,7 +311,7 @@ class SearchService:
         """Try `provider` before the other legacy service, leaving the rest of the order where it was."""
         order = self.get_order()
         slots = [index for index, item in enumerate(order) if item in LEGACY_PROVIDERS]
-        ranked = [provider, *(order[index] for index in slots if order[index] != provider)]
+        ranked: list[SearchPoolId] = [provider, *(order[index] for index in slots if order[index] != provider)]
         for index, item in zip(slots, ranked):
             order[index] = item
         self.set_order(order)
@@ -419,7 +421,7 @@ class SearchService:
             await db.close()
         return snapshot
 
-    async def _ledger(self, db, provider: str, capability: str, period_key: str,
+    async def _ledger(self, db, provider: SearchPoolId, capability: str, period_key: str,
                       moment: datetime, api_key: str) -> tuple[int, str | None]:
         """Units used this period, and until when the service refuses `api_key`."""
         row = await (await db.execute(
@@ -472,17 +474,19 @@ class SearchService:
         await self.start()
 
         reasons: list[str] = []
-        attempts = [(provider, self._keyed_search) for provider in self.keyed_order()]
+        attempts: list[Callable[[], Awaitable[tuple[SearchResponse | None, str | None]]]] = [
+            partial(self._keyed_search, provider, query) for provider in self.keyed_order()
+        ]
         if self.keyless_usable():
-            attempts.append(("tavily_keyless", self._keyless_search))
+            attempts.append(partial(self._keyless_search, "tavily_keyless", query))
         if self.deepseek_usable():
-            attempts.append(("deepseek", self._deepseek_search))
-        for provider, run in attempts:
-            response, reason = await run(provider, query)
+            attempts.append(partial(self._deepseek_search, "deepseek", query))
+        for run in attempts:
+            response, reason = await run()
             if response is not None and response.failure_code is None:
                 self._cache[key] = (time.monotonic() + 600, response)
                 return SearchResponse(query, response.source, response.evidence, items=response.items)
-            reasons.append(reason or (response.failure_code if response else "unavailable"))
+            reasons.append(reason or (response.failure_code if response is not None and response.failure_code is not None else "unavailable"))
 
         # No DuckDuckGo (or other free HTML) degradation path — fail closed.
         response = self._failed(query, reasons, "no_search_service")
@@ -494,25 +498,27 @@ class SearchService:
             return SearchResponse(url, "none", "Web Search is turned off in settings.", "search_disabled")
         await self.start()
         reasons: list[str] = []
-        attempts = [(provider, self._keyed_fetch) for provider in self.keyed_order() if provider in FETCH_PROVIDERS]
+        attempts: list[Callable[[], Awaitable[tuple[SearchResponse | None, str | None]]]] = [
+            partial(self._keyed_fetch, provider, url) for provider in self.keyed_order() if provider in FETCH_PROVIDERS
+        ]
         if self.keyless_usable():
-            attempts.append(("tavily_keyless", self._keyless_fetch))
+            attempts.append(partial(self._keyless_fetch, "tavily_keyless", url))
         if self.deepseek_usable():
-            attempts.append(("deepseek", self._deepseek_fetch))
-        for provider, run in attempts:
-            response, reason = await run(provider, url)
+            attempts.append(partial(self._deepseek_fetch, "deepseek", url))
+        for run in attempts:
+            response, reason = await run()
             if response is not None and response.failure_code is None:
                 return response
             reasons.append(reason or "no_results")
         return self._failed(url, reasons, "no_fetch_service")
 
-    async def _keyed_search(self, provider: str, query: str) -> tuple[SearchResponse | None, str | None]:
+    async def _keyed_search(self, provider: SearchPoolId, query: str) -> tuple[SearchResponse | None, str | None]:
         return await self._keyed(provider, "search", query, self._SEARCHERS[provider])
 
-    async def _keyed_fetch(self, provider: str, url: str) -> tuple[SearchResponse | None, str | None]:
+    async def _keyed_fetch(self, provider: SearchPoolId, url: str) -> tuple[SearchResponse | None, str | None]:
         return await self._keyed(provider, "fetch", url, self._FETCHERS[provider])
 
-    async def _keyed(self, provider: str, capability: str, target: str, send) -> tuple[SearchResponse | None, str | None]:
+    async def _keyed(self, provider: SearchPoolId, capability: str, target: str, send) -> tuple[SearchResponse | None, str | None]:
         api_key = self.configured_key(provider)
         sent_at = datetime.now(timezone.utc)
         allowed, reason = await self._consume_search_credit(provider, capability, moment=sent_at, api_key=api_key)
@@ -567,7 +573,7 @@ class SearchService:
         self._calls.append(now)
         return True
 
-    async def _consume_search_credit(self, provider: str, capability: str = "search",
+    async def _consume_search_credit(self, provider: SearchPoolId, capability: str = "search",
                                      moment: datetime | None = None,
                                      api_key: str | None = None) -> tuple[bool, str | None]:
         """Local rate limit, then the service's own free allowance for this period, counted per service."""
@@ -601,7 +607,7 @@ class SearchService:
             self._calls.append(now)
             return True, None
 
-    async def _refund(self, provider: str, sent_at: datetime, capability: str = "search") -> None:
+    async def _refund(self, provider: SearchPoolId, sent_at: datetime, capability: str = "search") -> None:
         """A request the service did not answer gives its units back: only answered requests are counted."""
         allowance = SEARCH_POOL_INFO[provider][capability]
         period_key, _ = _period(allowance["period"], sent_at)
@@ -616,7 +622,7 @@ class SearchService:
         finally:
             await db.close()
 
-    async def _mark_exhausted(self, provider: str, api_key: str, sent_at: datetime, capability: str = "search") -> None:
+    async def _mark_exhausted(self, provider: SearchPoolId, api_key: str, sent_at: datetime, capability: str = "search") -> None:
         """The service refused the key that sent a request: pass that key over for the rest of the request's period."""
         allowance = SEARCH_POOL_INFO[provider][capability]
         period_key, resets_at = _period(allowance["period"], sent_at)

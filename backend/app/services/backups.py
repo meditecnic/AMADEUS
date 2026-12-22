@@ -396,7 +396,7 @@ def schedule_restore(backup_id: str) -> dict:
     with _lock:
         request_path = _root() / "restore-request.json"
         load_manifest(backup_id)
-        request = {"id": backup_id, "phase": "pending"}
+        request: dict[str, str | bool] = {"id": backup_id, "phase": "pending"}
         if request_path.exists() and _left_half_swapped(request_path):
             request["mixed"] = True
         atomic_json(request_path, request)

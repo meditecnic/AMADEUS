@@ -397,11 +397,11 @@ class ConversationService:
         scope = (session_id, cid)
         db = await get_db(worldline, "history")
         try:
-            rows = await (await db.execute(
+            rows = list(await (await db.execute(
                 """SELECT role,content FROM messages WHERE session_id=? AND conversation_id=?
                    AND id >= (SELECT MAX(id) FROM messages WHERE session_id=? AND conversation_id=? AND role='user')
                    ORDER BY id""", (*scope, *scope),
-            )).fetchall()
+            )).fetchall())
         finally:
             await db.close()
         if not rows:

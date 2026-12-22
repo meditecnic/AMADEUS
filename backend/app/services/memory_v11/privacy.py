@@ -384,6 +384,7 @@ def _credential_matches(text: str, category: str | None = None) -> list[tuple[in
             # Known bare key shapes can be followed by punctuation inside the
             # same credential value. Keep that suffix inside the masked span.
             tail = re.match(r"\S*", text[match.end():])
+            assert tail is not None
             end = match.end() + tail.end()
             shortened = _credential_value_end(
                 text, match.start(), end, lambda v: _concrete_value_ok(v, min_len=8),
