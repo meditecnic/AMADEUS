@@ -12,7 +12,7 @@ import pytest
 from pipeline_patch import patch_pipeline
 from app.services.turn_pipeline.generation import get_clean_text_stream
 from app.routers import chat_ws, providers
-from app.services import deepseek
+from app.services import commandcode_levels, deepseek
 from app.services.model_catalog import ModelCatalog, model_catalog
 from app.services.provider_adapters import GeminiAdapter, OpenAICompatibleAdapter, OpenAIResponsesAdapter
 from app.services.provider_registry import ProviderCapabilities, ProviderSnapshot, ProviderTask
@@ -568,6 +568,7 @@ async def test_old_discovery_cannot_refill_cache_after_url_change(monkeypatch, c
 
 
 COMMANDCODE_URL = "https://api.commandcode.ai/provider/v1"
+COMMANDCODE_LEVELS = commandcode_levels.LEVELS
 COMMANDCODE_EFFORTS = {"off", "low", "medium", "high", "xhigh", "max"}
 EFFORTS_REQUESTED = ("none", "disabled", "minimal", "low", "medium", "high", "xhigh", "max", "enabled", "ultra")
 COMMANDCODE_CASES = [
@@ -575,7 +576,10 @@ COMMANDCODE_CASES = [
     ("deepseek/deepseek-v4.1-flash", ("disabled", "low", "high", "max"), "high", "off"),
     ("moonshotai/Kimi-K3.1-Pro", ("low", "high", "max"), "high", "low"),
     ("xai/grok-4.7", ("low", "medium", "high", "xhigh"), "medium", "low"),
-    ("MiniMaxAI/MiniMax-M3", ("disabled", "enabled"), "enabled", "off"),
+    ("MiniMaxAI/MiniMax-M3", ("low", "medium", "high"), "medium", "low"),
+    ("deepseek/deepseek-v4-pro", ("disabled", "high", "max"), "high", "off"),
+    ("xiaomi/mimo-v2.6-pro", ("disabled", "high"), "high", "off"),
+    ("stepfun/Step-5", ("low", "medium", "high", "xhigh", "max"), "medium", "low"),
 ]
 
 
@@ -619,17 +623,26 @@ async def test_commandcode_never_sends_an_effort_its_gateway_rejects(outbound):
         if endpoint == COMMANDCODE_URL and row.text_chat
     }
     assert len(rows) > 50
-    for model, row in rows.items():
+    for model in {*rows, *COMMANDCODE_LEVELS}:
         adapter = build(CUSTOM_ID, COMMANDCODE_URL, model)
         for requested in (*EFFORTS_REQUESTED, None):
             await stream(adapter, model, requested)
         await adapter.complete_json(MESSAGES, api_key="test-key", model=model)
         sent = {sent_effort(payload) for _, payload in captured} - {None}
-        allowed = COMMANDCODE_EFFORTS if row.toggle else COMMANDCODE_EFFORTS - {"off"}
-        assert sent <= allowed, (model, sent)
-        if row.levels or row.toggle:
-            assert sent, model
+        if model in COMMANDCODE_LEVELS:
+            assert sent == set(COMMANDCODE_LEVELS[model]), (model, sent)
+        else:
+            row = rows[model]
+            allowed = COMMANDCODE_EFFORTS if row.toggle else COMMANDCODE_EFFORTS - {"off"}
+            assert sent <= allowed, (model, sent)
+            if row.levels or row.toggle:
+                assert sent, model
         captured.clear()
+
+
+@pytest.mark.parametrize("model", ["thinkingmachines/inkling", "stepfun/Step-3.7-Flash", "zai-org/GLM-5.2-Fast", "moonshotai/Kimi-K2.6"])
+def test_commandcode_model_without_published_levels_has_no_thinking_control(model):
+    assert model_catalog.public_model(CUSTOM_ID, model, base_url=COMMANDCODE_URL)["thinking_control"] is None
 
 
 @pytest.mark.asyncio

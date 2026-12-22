@@ -6,7 +6,7 @@ import type {
   WebSearchProviderInfo,
   WebSearchSettingsSnapshot,
 } from '../components/SettingsModal';
-import { refreshCapabilities } from './capabilities';
+import { revalidateCapabilities } from './capabilities';
 import type { SearchPoolPreview } from './SearchPool';
 import { poolFromSettings, settingsRequest } from './searchSettings';
 import type { SearchPool, SearchPoolChange } from './stage2/types';
@@ -115,7 +115,7 @@ export function useSearchSettings({
       return false;
     }
     applySnapshot(await response.json() as WebSearchSettingsSnapshot);
-    refreshCapabilities();
+    revalidateCapabilities();
     return true;
   }, [applySnapshot, onRelocating]);
 
@@ -131,7 +131,7 @@ export function useSearchSettings({
       throw new Error('web_search_provider_switch_failed');
     }
     applySnapshot(await response.json() as WebSearchSettingsSnapshot);
-    refreshCapabilities();
+    revalidateCapabilities();
   }, [applySnapshot]);
 
   const saveKey = useCallback(async (provider: WebSearchProviderId, key: string) => {
@@ -142,7 +142,7 @@ export function useSearchSettings({
     });
     if (!response.ok) throw new Error('web_search_credential_save_failed');
     applySnapshot(await response.json() as WebSearchSettingsSnapshot);
-    refreshCapabilities();
+    revalidateCapabilities();
   }, [applySnapshot]);
 
   const saveKeyFromSettings = useCallback(async (provider: WebSearchProviderId, key: string) => {
@@ -157,7 +157,7 @@ export function useSearchSettings({
       throw new Error('web_search_credential_save_failed');
     }
     applySnapshot(await response.json() as WebSearchSettingsSnapshot);
-    refreshCapabilities();
+    revalidateCapabilities();
     setActiveProvider(provider);
   }, [applySnapshot, onRelocating]);
 
@@ -172,7 +172,7 @@ export function useSearchSettings({
     }
     setApiKey('');
     applySnapshot(await response.json() as WebSearchSettingsSnapshot);
-    refreshCapabilities();
+    revalidateCapabilities();
   }, [applySnapshot]);
 
   const bumpUsage = useCallback(() => setUsageTick((value) => value + 1), []);

@@ -1,15 +1,19 @@
 /* Speaking a line (VoiceCapture.tsx, voiceField.ts): the field gives way to the mound of sound, a clock, and the words
  * as they land. */
 
-.ws2 .ws2-c2.is-listening .ws2-field-box { min-height: 140px; }
+.ws2 .ws2-c2.is-listening .ws2-field-box { min-height: max(140px, var(--voice-h, 0px)); }
 .ws2 .ws2-c2.is-listening .ws2-field-box textarea.chat-input-field { opacity: 0; }
 .ws2 .ws2-voice-stage { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .ws2 .ws2-voice-field { position: absolute; inset: 0; width: 100%; height: 100%; }
 
+/* --corner thins the words under the clock; .is-over fades the oldest once they scroll. */
 .ws2 .ws2-voice-words {
-  position: absolute; inset: 0 0 auto 0; margin: 0; box-sizing: border-box; color: var(--ws-ink);
+  --corner: linear-gradient(to left, transparent 44px, #000 64px), linear-gradient(to bottom, transparent 22px, #000 34px);
+  position: absolute; inset: 0; margin: 0; box-sizing: border-box; overflow: hidden; color: var(--ws-ink);
   white-space: pre-wrap; overflow-wrap: anywhere;
+  mask-image: var(--corner); mask-composite: add;
 }
+.ws2 .ws2-voice-words.is-over { mask-image: linear-gradient(to bottom, transparent .5lh, #000 2.5lh), var(--corner); mask-composite: intersect, add, add; }
 .ws2 .ws2-voice-words .was { color: var(--ws-ink); }
 .ws2 .ws2-voice-words .w {
   display: inline-block; opacity: 0; filter: blur(8px);

@@ -37,6 +37,8 @@ export function useScrollPinning({
     const el = viewportRef.current;
     const overflow = Boolean(el && el.scrollHeight > el.clientHeight + 1);
     const distance = el ? Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop) : 0;
+    // Feeds --ws-below to the bottom fade in conversation.css; set on the element, not state, so scrolling never re-renders.
+    el?.style.setProperty('--ws-below', `${Math.round(Math.min(distance, 400))}px`);
     const nearBottom = distance <= BOTTOM_TOLERANCE;
     const next = {
       overflow,

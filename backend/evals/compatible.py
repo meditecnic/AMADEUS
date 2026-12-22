@@ -15,6 +15,7 @@ import stat
 import re
 import time
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import httpx
 
@@ -258,6 +259,7 @@ class Compatible(DeepSeek):
                            "input_usd_per_million": str(p.input_rate), "output_usd_per_million": str(p.output_rate),
                            "usd_cny": str(USD_CNY)})
         self.record_call("reserved")
+        session_id = str(uuid4())
         for attempt in range(MAX_RETRIES + 1):
             started = time.perf_counter()
             retry_wait = None
@@ -266,6 +268,7 @@ class Compatible(DeepSeek):
                 headers = {"Authorization": "Bearer " + self._key}
                 if p.provider == "commandcode":
                     headers["x-cmd-zdr"] = "1"
+                    headers["CommandCode-Session-Id"] = session_id
                 with httpx.Client(transport=self.transport, trust_env=False, follow_redirects=False, timeout=90) as client:
                     with client.stream("POST", p.endpoint, json=payload, headers=headers) as response:
                         if response.status_code == 422:

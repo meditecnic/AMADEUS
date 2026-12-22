@@ -269,3 +269,162 @@ def test_user_fact_said_while_material_is_present_is_still_remembered(
 
     assert "我下周搬去大阪" in remembered
     assert any(USER_FACT in body for body in diaries), diaries
+
+
+def _png_bytes() -> bytes:
+    import io
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (40, 120, 200)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _upload_image(client, session_id, conv_id, name="blocked.png"):
+    response = client.post(
+        f"/api/conversations/{conv_id}/attachments",
+        params={"session_id": session_id, "worldline": WORLD, "name": name},
+        content=_png_bytes(),
+        headers={"content-type": "image/png"},
+    )
+    assert response.status_code in (200, 201), response.text
+    return response.json()["id"]
+
+
+@pytest.mark.timeout(60)
+def test_undelivered_image_does_not_poison_diary_or_memory_context(
+    app_client, isolated_provider_credentials, fake_network,
+):
+    from app.db import get_db
+    from app.services.memory_v11 import diaries as memory_diaries
+    from app.services.memory_v11.material import MATERIAL_DIARY_STANDIN, material_start
+
+    session_id = "material-669-undelivered-image"
+    conv_id = _start(app_client, isolated_provider_credentials, session_id)
+    image_id = _upload_image(app_client, session_id, conv_id)
+
+    with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
+        ws.send_json({
+            "type": "auth", "protocol_version": 2, "conversation_mode": "history",
+            "conversation_id": conv_id, "worldline": WORLD, "client": "desktop",
+            "provider_id": "deepseek", "model": "deepseek-v4-pro", "reasoning_effort": "high",
+            "enable_tts": False,
+        })
+        assert ws.receive_json()["type"] == "session.ready"
+        ws.send_json({
+            "type": "chat.send", "conversation_id": conv_id,
+            "content": "看看这张图", "attachment_ids": [image_id],
+        })
+        saw_error = False
+        for _ in range(200):
+            event = ws.receive_json()
+            validate_ws_frame("/ws/chat", "server_to_client", event)
+            if event.get("type") == "error":
+                assert event["code"] == "vision_not_allowed"
+                saw_error = True
+            if event.get("type") == "turn.history_saved" and saw_error:
+                break
+        assert saw_error
+
+    _talk(app_client, session_id, conv_id, [
+        ("对了，我下周搬去大阪。", None),
+        ("今天天气不错。", None),
+    ])
+
+    messages = app_client.get(
+        f"/api/conversations/{conv_id}/messages",
+        params={"session_id": session_id, "worldline": WORLD},
+    ).json()
+    last_user = [row for row in messages if row["role"] == "user"][-1]
+
+    async def _inspect():
+        history = await get_db(WORLD, "history")
+        try:
+            start = await material_start(history, conv_id)
+        finally:
+            await history.close()
+        mem = await get_db(WORLD, "memory")
+        try:
+            row = await (await mem.execute(
+                "SELECT * FROM memory_diaries WHERE conversation_id=? ORDER BY created_at DESC LIMIT 1",
+                (conv_id,),
+            )).fetchone()
+            if row is None:
+                diary_id = await memory_diaries.register_diary_window(
+                    session_id=session_id,
+                    identity_mode=MODE,
+                    worldline=WORLD,
+                    conversation_id=conv_id,
+                    first_message_id=messages[0]["id"],
+                    last_message_id=messages[-1]["id"],
+                    due_at=datetime.now(timezone.utc),
+                )
+                assert diary_id is not None
+                row = await (await mem.execute(
+                    "SELECT * FROM memory_diaries WHERE diary_id=?", (diary_id,),
+                )).fetchone()
+            window = dict(row)
+        finally:
+            await mem.close()
+        diary_rows = await memory_diaries.load_diary_source(worldline=WORLD, window=window)
+        user_source = await jobs._load_user_source(
+            session_id=session_id,
+            worldline=WORLD,
+            conversation_id=conv_id,
+            source_message_id=last_user["id"],
+        )
+        return start, diary_rows, user_source
+
+    start, diary_rows, user_source = app_client.portal.call(_inspect)
+    assert start is None
+    assert diary_rows is not None
+    assistant_contents = [row["content"] for row in diary_rows if row["role"] == "assistant"]
+    assert assistant_contents
+    assert not any(content == MATERIAL_DIARY_STANDIN for content in assistant_contents)
+    assert any("大阪" in content for content in assistant_contents)
+    assert user_source is not None
+    assert user_source["previous_assistant_text"] is not None
+    assert user_source["assistant_reply_text"] is not None
+
+
+@pytest.mark.parametrize("case", ["delivered_image", "legacy_null_image", "text_attachment"])
+def test_material_start_preserves_delivered_legacy_and_non_image_attachments(
+    app_client, isolated_provider_credentials, case,
+):
+    from app import models
+    from app.db import get_db
+    from app.services.memory_v11.material import material_start
+
+    session_id = f"material-669-preserve-{case}"
+    conv_id = _start(app_client, isolated_provider_credentials, session_id)
+    att_id = (
+        _upload(app_client, session_id, conv_id)
+        if case == "text_attachment"
+        else _upload_image(app_client, session_id, conv_id, name=f"{case}.png")
+    )
+
+    async def _check():
+        msg_id = await models.save_message(
+            session_id,
+            "user",
+            "看附件",
+            worldline=WORLD,
+            turn_id=f"turn-{case}",
+            conversation_id=conv_id,
+            attachment_ids=[att_id],
+        )
+        history = await get_db(WORLD, "history")
+        try:
+            if case == "delivered_image":
+                await history.execute("UPDATE attachments SET delivered=1 WHERE id=?", (att_id,))
+                await history.commit()
+            elif case == "legacy_null_image":
+                await history.execute("UPDATE attachments SET delivered=NULL WHERE id=?", (att_id,))
+                await history.commit()
+            return msg_id, await material_start(history, conv_id)
+        finally:
+            await history.close()
+
+    msg_id, start = app_client.portal.call(_check)
+    assert start == msg_id
+

@@ -38,6 +38,9 @@ def _is_publishable_japanese(text: str) -> bool:
 
 
 _LEAK_FALLBACK = "……今のはなし。もう一度言ってちょうだい。"
+_LANGUAGE_FALLBACK = "ごめん。日本語の応答を正しく生成できなかった。もう一度試して。"
+_EMPTY_TURN_FALLBACK = "ごめん。応答を正しく生成できなかった。もう一度試して。"
+_RECOVERY_FALLBACKS = frozenset({_LEAK_FALLBACK, _LANGUAGE_FALLBACK, _EMPTY_TURN_FALLBACK})
 
 
 def _assistant_history_is_publishable(content: str) -> bool:

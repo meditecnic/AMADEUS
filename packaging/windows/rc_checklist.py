@@ -559,12 +559,12 @@ class Journey:
         self.wait("document.querySelector('.ws2-online')?.textContent.trim() === 'ONLINE'", "Workstation went offline", 35)
         self.check_default_model()
         self.snap("01-default")
-        return f"Missing-key CTA, fake key saved, loopback connection check passed; default {MODEL_LABEL} and 思考：高."
+        return f"Missing-key CTA, fake key saved, loopback connection check passed; default {MODEL_LABEL} and 思考：high."
 
     def check_default_model(self):
         self.wait(f"document.querySelector('[aria-label=模型]')?.textContent.includes('{MODEL_LABEL}') && "
-                  "document.querySelector('button[aria-label=思考]')?.textContent.includes('思考：高')",
-                  "Expected the default model name and 思考：高")
+                  "document.querySelector('button[aria-label=思考]')?.textContent.includes('思考：high')",
+                  "Expected the default model name and 思考：high")
 
     def recover_chat_setup(self):
         # The exact onboarding result is already recorded. Finish the model selection

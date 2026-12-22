@@ -4,8 +4,7 @@
  * The console starts on the log's ledger rule (--log-names), so the double rule her lines hang from runs on into its
  * left edge; its text still starts where her text does. SG: a hairline drafting frame on the slate, one corner cut,
  * registration ticks at the others; focus sweeps a cold white line under the text. β: an amber double-ruled box on dark
- * metal with four short circuit feet; focus warms it. One 32px bar along the foot carries every capability, and the
- * send / stop key closes it at the right, inside the box.
+ * metal with four short circuit feet; focus warms it.
  */
 
 .ws2 .ws2-composer.ws2-c2 {
@@ -115,14 +114,14 @@
 .ws2 .ws2-ability.is-on { stroke: var(--ws-ink-2); opacity: 1; }
 .ws2[data-wl='beta'] .ws2-ability.is-on { stroke: var(--ws-accent); }
 
-/* the thinking level and the model, right-anchored; the model slot is narrower here than on the old head */
-.ws2 .ws2-c2 .ws2-bar-model { flex: 0 1 auto; min-width: 0; display: flex; }
+/* + the bar's 2px gap parts groups by 8px. */
+.ws2 .ws2-c2 .ws2-bar-model { flex: 0 1 auto; min-width: 0; display: flex; margin-right: 6px; }
 .ws2 .ws2-c2 .ws2-bar-model > .ws2-model { min-width: 0; }
-/* In the capsule the model hugs its name: the bar's own leader takes the slack, so a model without thinking leaves no
- * empty, dotted room inside the frame (U 12-09). */
-.ws2 .ws2-c2 .ws2-model-slot { width: auto; max-width: clamp(128px, 30cqi, 220px); }
+.ws2 .ws2-c2 .ws2-model .provider-controls { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.ws2 .ws2-c2 .ws2-model-slot { flex: 0 1 auto; width: auto; max-width: none; }
 .ws2 .ws2-c2 .ws2-model-slot::before { display: none; }
-.ws2 .ws2-c2 .ws2-model :is(.ws2-picker-trigger, .salieri-select-trigger) { height: 24px; }
+.ws2 .ws2-c2 .ws2-model :is(.ws2-picker-trigger, .salieri-select-trigger) { height: 24px; max-width: 100%; padding: 0 4px 0 5px; }
+.ws2 .ws2-c2 .ws2-model .provider-controls.is-compact .ws2-picker-trigger .ws2-pmark { display: none; }
 .ws2 .ws2-c2 .ws2-model .ws2-picker-pop { bottom: calc(100% + 12px); right: -4px; }
 
 /* ---------- the tray ---------- */
@@ -204,10 +203,6 @@
 .ws2 .ws2-attach-menu .ws2-menu-item.is-way .main::after { content: ' ↗'; color: var(--log-pencil); }
 .ws2 .ws2-attach-menu .ws2-menu-item[data-state='checked'] .main::before { content: '● '; color: var(--ws-accent); font-size: 9px; vertical-align: 2px; }
 
-/* ---------- narrow ---------- */
-
-.ws2 .ws2-c2.is-compact .ws2-abilities { display: none; }
-
 /* the same file offered again: its chip nods once in pencil instead of a copy joining the tray */
 .ws2 .ws2-c2 .ws2-chip.is-again { animation: ws2-chip-again 600ms var(--ease-move); outline: 1px solid var(--log-pencil); outline-offset: 2px; }
 @keyframes ws2-chip-again { 0%, 100% { transform: none; } 25% { transform: translateX(-3px); } 60% { transform: translateX(2px); } }
@@ -225,4 +220,4 @@
 /* ---------- the model's panel: what each model can do ---------- */
 
 .ws2 .ws2-picker-list li:has(> .marks) { padding-right: 78px; }
-.ws2 .ws2-picker-list li > .marks { position: absolute; top: 10px; right: 30px; display: inline-flex; gap: 3px; }
+.ws2 .ws2-picker-list li > .marks { position: absolute; top: 10px; right: 30px; display: inline-flex; gap: 4px; }

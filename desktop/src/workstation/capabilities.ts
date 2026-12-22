@@ -145,7 +145,7 @@ function load(providerId: string, model: string) {
   const seq = ++seqCounter;
   put(key, {
     providerId,
-    manifest: null,
+    manifest: was?.manifest ?? null,
     failed: false,
     loading: true,
     asked: target,
@@ -167,7 +167,7 @@ function load(providerId: string, model: string) {
   );
 }
 
-/** Read manifests again (globally, or for one provider whose address, key, or profile changed). */
+/** Drops manifests (all, or one provider's) and reads them again, so nothing is used on what an old address or key allowed. */
 export function refreshCapabilities(providerId?: string) {
   revCounter += 1;
   if (providerId) providerRev.set(providerId, revCounter);
@@ -176,6 +176,15 @@ export function refreshCapabilities(providerId?: string) {
     if (providerId && slot.providerId !== providerId) continue;
     slots.set(key, { ...slot, manifest: null, failed: false, loading: false, seq: ++seqCounter });
   }
+  notify();
+}
+
+/** Reads every manifest again, keeping the last one in view meanwhile. Only for changes that leave each model's address
+ *  and key alone. */
+export function revalidateCapabilities() {
+  revCounter += 1;
+  globalRev = revCounter;
+  for (const [key, slot] of slots) slots.set(key, { ...slot, loading: false, seq: ++seqCounter });
   notify();
 }
 
@@ -238,7 +247,7 @@ export function useCapabilities(providerId: string | null | undefined, model: st
   useEffect(() => {
     if (providerId && model && stale) load(providerId, model);
   }, [providerId, model, stale, target]);
-  const manifest = !stale && !slot.failed && slot.manifest
+  const manifest = !slot.failed && slot.manifest
     && slot.manifest.provider_id === providerId && slot.manifest.model === model
     ? slot.manifest
     : null;

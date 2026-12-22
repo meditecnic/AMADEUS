@@ -52,4 +52,43 @@ describe('ModelPicker', () => {
     expect(listbox).toBeTruthy();
     expect(screen.getByRole('option', { name: 'local-model' })).toBeTruthy();
   });
+
+  it('closes from its own key, Esc, a click outside or focus moving on, and every way it opened (U 12-21)', () => {
+    render(
+      <div>
+        <ModelPicker value="a" options={[{ value: 'a', label: 'Model A' }, { value: 'b', label: 'Model B' }]} sourceName="DeepSeek" onChange={vi.fn()} />
+        <button type="button">elsewhere</button>
+      </div>,
+    );
+    const trigger = screen.getByRole('button', { name: '模型' });
+    const open = () => {
+      fireEvent.click(trigger);
+      expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    };
+
+    open();
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+    open();
+    fireEvent.keyDown(screen.getByRole('textbox', { name: '搜索模型' }), { key: 'Escape' });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).toHaveFocus();
+
+    open();
+    fireEvent.mouseDown(document.body);
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+    open();
+    const elsewhere = screen.getByRole('button', { name: 'elsewhere' });
+    fireEvent.blur(screen.getByRole('textbox', { name: '搜索模型' }), { relatedTarget: elsewhere });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('carries no thinking level of its own: the deck lists models and nothing else', () => {
+    render(<ModelPicker value="a" options={[{ value: 'a', label: 'Model A' }]} sourceName="DeepSeek" onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    expect(screen.getByRole('listbox', { name: '模型' })).toBeInTheDocument();
+    expect(screen.queryByRole('listbox', { name: '思考' })).toBeNull();
+  });
 });

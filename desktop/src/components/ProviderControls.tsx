@@ -3,7 +3,7 @@ import { ModelPicker } from '../workstation/ModelPicker';
 import { ProviderMark } from '../workstation/ProviderMark';
 import { Tip } from '../workstation/Tip';
 import type { ModelAbilities } from '../workstation/stage2/types';
-import { ThinkingKey, ThinkingSlider } from '../workstation/composer/ThinkingSlider';
+import { ThinkingKey } from '../workstation/composer/ThinkingSlider';
 import { shelved, useModelShelf } from '../workstation/modelShelf';
 
 export type ModelLifecycle =
@@ -110,7 +110,6 @@ interface ProviderControlsProps {
   discoveryStatus?: ModelDiscoveryStatus;
   thinkingValue: string | null;
   thinkingConfirmed?: boolean;
-  lastEnabledThinking?: string | null;
   alert?: ModelAlert | null;
   /** A connection was chosen, with the model picked from it (absent: its default). */
   onProviderChange: (providerId: string, modelId?: string) => void;
@@ -121,7 +120,6 @@ interface ProviderControlsProps {
   onConfigureCredential: (providerId: string) => void;
   /** v0.2 Stage 2 preview: what each model can do, marked in the menu. Absent, the menu lists names only. */
   abilitiesOf?: (modelId: string) => ModelAbilities;
-  /** The composer is narrow: the thinking level folds into the model's panel. */
   compact?: boolean;
 }
 
@@ -140,13 +138,10 @@ export function resolveThinkingValue(
   return control.default;
 }
 
-/** The catalog names thinking levels by their request values (LOW / HIGH ...); the composer says them in words. */
-const THINKING_WORDS: Record<string, string> = {
-  disabled: '关', none: '关', off: '关', enabled: '开', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '很高', max: '最高',
-};
+const THINKING_WORDS: Record<string, string> = { disabled: 'off', none: 'off', enabled: 'on' };
 
 export function thinkingOptionLabel(option: ModelThinkingOption): string {
-  return THINKING_WORDS[option.value] ?? option.label;
+  return THINKING_WORDS[option.value] ?? option.value.toLowerCase();
 }
 
 function fallbackModel(modelId: string): ModelCatalogEntry {
@@ -219,13 +214,6 @@ function mergeModels(
   return Array.from(byId.values());
 }
 
-/**
- * The composer's model head, right-anchored after the dotted leader: the thinking level (when the model has one),
- * then a fixed slot holding the provider's mark, the model's name and ▾ hugging each other at its right end. The
- * slot never changes width, so changing the model, the connection or the thinking level moves nothing else on the
- * row; a short name leaves the leader running up to it, and no model leaves a reserved gap. The only exception the
- * row speaks (「填写密钥」/「连接异常」) also stands inside the slot, left of the mark.
- */
 export const ProviderControls: React.FC<ProviderControlsProps> = ({
   providers,
   activeProviderId,
@@ -241,7 +229,6 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
   discoveryStatus,
   thinkingValue,
   thinkingConfirmed,
-  lastEnabledThinking,
   alert,
   onProviderChange,
   onModelChange,
@@ -259,22 +246,19 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
     // The menu lists what can be called now; the model in use stays listed whatever its state.
     .filter((model) => model.callable || model.id === activeModelId);
   const activeModel = modelOptions.find((row) => row.id === activeModelId);
-  const thinkingControl = activeModel?.thinking_base_url
-    && activeModel.thinking_base_url !== activeProvider?.base_url
+  const thinkingControl = (activeModel?.thinking_base_url && activeModel.thinking_base_url !== activeProvider?.base_url)
+    || !activeModel?.thinking_control?.native
     ? null
-    : activeModel?.thinking_control ?? null;
+    : activeModel.thinking_control;
   const selectedThinking = thinkingConfirmed
     ? thinkingValue : resolveThinkingValue(thinkingControl, thinkingValue, thinkingValue);
   const thinkingOptions = (thinkingControl?.options ?? []).map((option) => ({ value: option.value, label: thinkingOptionLabel(option) }));
   const visibleThinkingOptions = thinkingConfirmed && selectedThinking
     && !thinkingOptions.some(option => option.value === selectedThinking)
-    ? [...thinkingOptions, { value: selectedThinking, label: THINKING_WORDS[selectedThinking] ?? selectedThinking }]
+    ? [...thinkingOptions, { value: selectedThinking, label: thinkingOptionLabel({ value: selectedThinking, label: selectedThinking }) }]
     : thinkingOptions;
   const toggleOnly = thinkingOptions.length === 2 && thinkingOptions[0].value === 'disabled'
     && thinkingOptions[1].value === 'enabled';
-  const canRestore = (selectedThinking === 'none' || selectedThinking === 'disabled')
-    && lastEnabledThinking && thinkingOptions.some(option => option.value === lastEnabledThinking);
-  const restoreLast = canRestore ? () => onThinkingChange(lastEnabledThinking!) : undefined;
   const activeSourceLabel = activeProvider?.display_name || activeProviderId;
   const activeSourceName = activeProvider?.enabled === false
     ? `${activeSourceLabel}（已停用/不可用）`
@@ -283,22 +267,8 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
   const triggerTitle = activeModel ? [activeModel.display_name, activeHint].filter(Boolean).join('\n') : undefined;
 
   const thinkingDisabled = disabled || !activeModel?.callable || !thinkingOptions.length;
-  const thinkingTitle = thinkingControl?.native
-    ? '回答前想多久：档位越高越仔细，也越慢。'
-    : '回答前想多久。这个模型没有原生档位，用提示词引导，效果因模型而异。';
+  const thinkingTitle = '回答前想多久：档位越高越仔细，也越慢。';
   const thinking = Boolean(selectedThinking && thinkingControl && visibleThinkingOptions.length > 1);
-  // The model's panel carries the slider at its foot (and is the only place for it when the bar is narrow).
-  const panelThinking = thinking ? (
-    <div className="ws2-picker-think">
-      <ThinkingSlider
-        stops={visibleThinkingOptions}
-        value={selectedThinking!}
-        disabled={thinkingDisabled}
-        onChange={(next) => { if (next !== selectedThinking) onThinkingChange(next); }}
-        onRestore={restoreLast}
-      />
-    </div>
-  ) : null;
   const marksOf = (model: ModelCatalogEntry) => {
     if (!abilitiesOf) return undefined;
     const can = abilitiesOf(model.id);
@@ -322,23 +292,7 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
   };
 
   return (
-    <div className="provider-controls" aria-label="对话模型配置">
-      {!compact && toggleOnly ? (
-        <button type="button" role="switch" aria-label="思考" aria-checked={selectedThinking === 'enabled'}
-          className="reasoning-compact reasoning-compact-trigger" disabled={disabled || !activeModel?.callable}
-          onClick={() => onThinkingChange(selectedThinking === 'enabled' ? 'disabled' : 'enabled')}>
-          思考：{selectedThinking === 'enabled' ? '开' : '关'}
-        </button>
-      ) : !compact && thinking ? (
-        <ThinkingKey
-          stops={visibleThinkingOptions}
-          value={selectedThinking!}
-          disabled={thinkingDisabled}
-          title={thinkingTitle}
-          onChange={(next) => { if (next !== selectedThinking) onThinkingChange(next); }}
-          onRestore={restoreLast}
-        />
-      ) : null}
+    <div className={`provider-controls${compact ? ' is-compact' : ''}`} aria-label="对话模型配置">
       <div className="ws2-model-slot">
         {providersFailed && (
           <Tip label={providersLoaded ? '连接列表刷新失败，点一下重试' : '连接列表加载失败，点一下重试'} side="top">
@@ -370,7 +324,6 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
           <div className="ws2-picker">
             <button type="button" className="ws2-picker-trigger" aria-label="模型" aria-description="连接列表加载失败" disabled>
               <span className="name">模型列表未加载</span>
-              <span className="caret" aria-hidden="true">▾</span>
             </button>
           </div>
         ) : (
@@ -379,7 +332,6 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
             disabled={disabled || modelOptions.length === 0}
             options={modelOptions.map(optionOf)}
             sourceId={activeProviderId}
-            foot={panelThinking}
             title={triggerTitle}
             onChange={onModelChange}
             sourceName={activeSourceName}
@@ -412,6 +364,27 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
           />
         )}
       </div>
+      {toggleOnly ? (
+        <Tip label={thinkingTitle} side="top" align="end">
+          <button type="button" role="switch" aria-label="思考" aria-checked={selectedThinking === 'enabled'}
+            aria-description={thinkingTitle}
+            className="reasoning-compact-trigger ws2-think-key"
+            data-level={selectedThinking ?? undefined}
+            disabled={disabled || !activeModel?.callable}
+            onClick={() => onThinkingChange(selectedThinking === 'enabled' ? 'disabled' : 'enabled')}>
+            <span className="ws2-vh">思考：</span>
+            <span className="word">{selectedThinking === 'enabled' ? 'on' : 'off'}</span>
+          </button>
+        </Tip>
+      ) : thinking ? (
+        <ThinkingKey
+          stops={visibleThinkingOptions}
+          value={selectedThinking!}
+          disabled={thinkingDisabled}
+          title={thinkingTitle}
+          onChange={(next) => { if (next !== selectedThinking) onThinkingChange(next); }}
+        />
+      ) : null}
     </div>
   );
 };

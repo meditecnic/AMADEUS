@@ -249,6 +249,13 @@ export function useStageGrowth(form: RefObject<HTMLElement | null>, phase: Phase
   }, [phase, reduced, form]);
 }
 
+export function useHandedLineInView(form: RefObject<HTMLElement | null>, handed: boolean) {
+  useLayoutEffect(() => {
+    const field = handed ? form.current?.querySelector('textarea') : null;
+    if (field) field.scrollTop = field.scrollHeight;
+  }, [handed, form]);
+}
+
 /** The mic key: inert without a transcriber; a stop square while it hears; three dots while the line settles. */
 export function VoiceKey({ voice }: { voice: VoiceCaptureState }) {
   if (!voice.available) {
@@ -327,19 +334,36 @@ function StageBody({ voice }: { voice: VoiceCaptureState }) {
 
   useLayoutEffect(() => {
     // The words take the field's own type and margins, so the line does not move when the field takes it back.
-    const field = stage.current?.parentElement?.querySelector('textarea');
+    const box = stage.current?.parentElement;
+    const field = box?.querySelector('textarea');
     if (field && line.current) {
       const cs = getComputedStyle(field);
       const to = line.current.style;
-      to.paddingTop = cs.paddingTop; to.paddingLeft = cs.paddingLeft; to.paddingRight = cs.paddingRight;
+      to.paddingTop = cs.paddingTop; to.paddingBottom = cs.paddingBottom; to.paddingLeft = cs.paddingLeft; to.paddingRight = cs.paddingRight;
       to.fontFamily = cs.fontFamily; to.fontSize = cs.fontSize; to.fontWeight = cs.fontWeight;
       to.lineHeight = cs.lineHeight; to.letterSpacing = cs.letterSpacing;
       setBefore(field.value.replace(/\s+$/, ''));
     }
     attach(canvas.current);
+    return () => { box?.style.removeProperty('--voice-h'); };
     // Attached once for the life of the stage; the hook lets go of it when the line ends.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const growUpToFieldMaxAndShowNewest = () => {
+    const box = stage.current?.parentElement;
+    const words = line.current;
+    const field = box?.querySelector('textarea');
+    if (!box || !words || !field) return;
+    if (words.scrollHeight > words.clientHeight) {
+      const most = parseFloat(getComputedStyle(field).maxHeight) || words.clientHeight;
+      box.style.setProperty('--voice-h', `${Math.min(words.scrollHeight, most)}px`);
+    }
+    words.scrollTop = words.scrollHeight - words.clientHeight;
+    words.classList.toggle('is-over', words.scrollTop > 0);
+  };
+  useLayoutEffect(growUpToFieldMaxAndShowNewest, [before]);
+  const place = (el: HTMLElement) => { growUpToFieldMaxAndShowNewest(); voice.land(el); };
 
   const listening = voice.phase === 'listening';
   const clock = `${Math.floor(voice.seconds / 60)}:${String(voice.seconds % 60).padStart(2, '0')}`;
@@ -348,7 +372,7 @@ function StageBody({ voice }: { voice: VoiceCaptureState }) {
       <canvas ref={canvas} className="ws2-voice-field" />
       <p ref={line} className="ws2-voice-words">
         {before && <span className="was">{before}</span>}
-        {voice.words.map((word, i) => <Heard key={`${i}-${word}`} word={word} land={voice.land} />)}
+        {voice.words.map((word, i) => <Heard key={`${i}-${word}`} word={word} land={place} />)}
         {listening && !voice.words.length && !before && <span className="ws2-voice-hint">正在听…</span>}
       </p>
       <span className="ws2-voice-clock"><i />{clock}</span>

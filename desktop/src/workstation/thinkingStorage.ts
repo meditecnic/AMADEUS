@@ -2,11 +2,10 @@ import type { ModelCatalogEntry, ProviderMetadata } from '../components/Provider
 
 export const THINKING_RETRY_CODES = new Set(['runtime_update_failed', 'invalid_request']);
 
-export function readStoredThinking(providerId: string, modelId: string, lastEnabled = false): string | null {
+export function readStoredThinking(providerId: string, modelId: string): string | null {
   if (!providerId || !modelId) return null;
   try {
-    const key = `amadeus_pc_reasoning_effort_${providerId}_${modelId}`;
-    return localStorage.getItem(lastEnabled ? `${key}_last_enabled` : key);
+    return localStorage.getItem(`amadeus_pc_reasoning_effort_${providerId}_${modelId}`);
   } catch {
     return null;
   }
@@ -18,11 +17,7 @@ export function writeStoredThinking(providerId: string, modelId: string, value: 
     const key = `amadeus_pc_reasoning_effort_${providerId}_${modelId}`;
     if (value) {
       localStorage.setItem('amadeus_pc_reasoning_effort', value);
-      const lastEnabled = value === 'disabled' || value === 'none' ? localStorage.getItem(key) : value;
       localStorage.setItem(key, value);
-      if (lastEnabled && lastEnabled !== 'disabled' && lastEnabled !== 'none') {
-        localStorage.setItem(`${key}_last_enabled`, lastEnabled);
-      }
     } else {
       localStorage.removeItem('amadeus_pc_reasoning_effort');
       localStorage.removeItem(key);

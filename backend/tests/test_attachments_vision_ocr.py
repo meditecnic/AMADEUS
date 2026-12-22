@@ -853,3 +853,129 @@ def test_openai_responses_and_gemini_wire_multimodal_images():
         {"text": "describe"},
         {"inlineData": {"mimeType": "image/png", "data": "AAAA"}},
     ]
+
+
+@pytest.mark.parametrize(
+    ("case", "first_reply", "non_stream_reply"),
+    [
+        ("empty_stream", "", "确认过了。"),
+        (
+            "non_japanese_stream",
+            "This image shows a blue rectangle on a solid background.",
+            "Still English output that cannot pass Japanese publication.",
+        ),
+        (
+            "leak_stream",
+            "私はAIアシスタントです。",
+            "确认过了。",
+        ),
+    ],
+)
+def test_v2_vision_recovery_fallback_keeps_image_undelivered(
+    isolated_provider_credentials,
+    tmp_path,
+    monkeypatch,
+    case,
+    first_reply,
+    non_stream_reply,
+):
+    session_id = f"vision-fallback-{case}"
+    chat_requests: list[dict] = []
+    followup_started = False
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/chat/completions"):
+            req_json = json.loads(request.content.decode("utf-8"))
+            if req_json.get("stream"):
+                chat_requests.append(req_json)
+                text = (
+                    "[EMO:intellectual] まだ画像は見えていないわ。"
+                    if followup_started
+                    else first_reply
+                )
+                chunk = {
+                    "choices": [{"delta": {"content": text}}],
+                    "usage": {"prompt_tokens": 50, "completion_tokens": 20, "total_tokens": 70},
+                }
+                sse = f"data: {json.dumps(chunk, ensure_ascii=False)}\n\ndata: [DONE]\n\n"
+                return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
+            content = non_stream_reply
+            if req_json.get("response_format", {}).get("type") == "json_object":
+                content = json.dumps({"search_query": "", "recall_needs": [], "observations": []})
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"content": content}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+                },
+            )
+        return httpx.Response(404, json={"error": "unexpected_path"})
+
+    transport = httpx.MockTransport(handler)
+    original_async_client = httpx.AsyncClient
+
+    def patched_client(*args, **kwargs):
+        kwargs["transport"] = transport
+        return original_async_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", patched_client)
+    monkeypatch.setattr(deepseek_service, "base_url", "http://fake-deepseek.local")
+
+    png = _png_bytes()
+    params = {"session_id": session_id, "worldline": "steins_gate"}
+    with _client(tmp_path, monkeypatch) as client:
+        provider_id = _create_opted_profile(client, capabilities_to_enable=("vision",))
+        conv_id = _create_conv(client, session_id, provider_id, VISION_MODEL)
+        upload = client.post(
+            f"/api/conversations/{conv_id}/attachments",
+            params={**params, "name": "photo.png"},
+            content=png,
+            headers={"content-type": "image/png"},
+        )
+        assert upload.status_code == 201, upload.text
+        att_id = upload.json()["id"]
+
+        with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
+            ws.send_json({
+                "type": "auth",
+                "protocol_version": 2,
+                "conversation_mode": "history",
+                "conversation_id": conv_id,
+                "worldline": "steins_gate",
+                "client": "desktop",
+                "provider_id": provider_id,
+                "model": VISION_MODEL,
+                "enable_tts": False,
+            })
+            assert ws.receive_json()["type"] == "session.ready"
+
+            ws.send_json({
+                "type": "chat.send",
+                "conversation_id": conv_id,
+                "content": "看看这张图",
+                "attachment_ids": [att_id],
+            })
+            frames = _ws_recv_until(ws, {"turn.completed"})
+            delivered_text = "".join(
+                str(f.get("ja") or "") for f in frames if f.get("type") == "segment.ready"
+            )
+            assert delivered_text.strip()
+
+            rows = client.get(f"/api/conversations/{conv_id}/messages", params=params).json()
+            image = next(item for row in rows for item in row.get("attachments", []) if item["id"] == att_id)
+            assert image["delivered"] is False
+
+            followup_started = True
+            before_followup = len(chat_requests)
+            ws.send_json({
+                "type": "chat.send",
+                "conversation_id": conv_id,
+                "content": "刚才那张图里有什么",
+            })
+            _ws_recv_until(ws, {"turn.completed"})
+
+        assert len(chat_requests) > before_followup
+        followup_payload = json.dumps(chat_requests[-1]["messages"], ensure_ascii=False)
+        assert base64.b64encode(png).decode("ascii") not in followup_payload
+        assert "[图片附件（未确认送达，原图未发送）：photo.png]" in followup_payload
+
