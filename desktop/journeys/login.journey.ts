@@ -150,3 +150,25 @@ test.describe('login', () => {
     await expect(page.getByRole('list', { name: '备份' })).toBeVisible();
   });
 });
+
+// These two sheets open before the workstation has ever loaded, so they cannot borrow styles from it.
+async function standsInTheMiddle(page: Page, button: Locator) {
+  await expect(button).toBeInViewport({ ratio: 1 });
+  const box = await button.boundingBox();
+  expect(box!.x, 'without its styles the sheet falls into the corner, under the backdrop').toBeGreaterThan(page.viewportSize()!.width / 4);
+}
+
+test('data that failed its check opens on a readable recovery sheet', async ({ app, page, console }) => {
+  console.allow(/status of 503/);
+  await app.open('data-corrupt');
+  await expect(page.getByText('数据异常')).toBeInViewport();
+  await standsInTheMiddle(page, page.getByRole('button', { name: '生成反馈包' }));
+});
+
+test('a local service that cannot be reached opens on a readable fault sheet', async ({ app, page, console }) => {
+  console.allow(/status of 500/);
+  await page.route('**/__amadeus/bootstrap*', (route) => route.fulfill({ status: 500 }));
+  await app.open('login-success');
+  await expect(page.getByText('无法连接本地服务').first()).toBeInViewport();
+  await standsInTheMiddle(page, page.getByRole('button', { name: '重试' }));
+});

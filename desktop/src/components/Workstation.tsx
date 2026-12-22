@@ -1,17 +1,4 @@
 import React, { lazy, Suspense, useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore } from 'react';
-import '@fontsource/noto-serif-sc/400.css';
-import '../workstation/topbar.css';
-import '../workstation/glyphs.css';
-import '../workstation/sessions.css';
-import '../workstation/entrance.css';
-import '../workstation/conversation.css';
-import '../workstation/stage.css';
-import '../workstation/notices.css';
-import '../workstation/sheet.css';
-import '../workstation/log.css';
-import '../workstation/slips.css';
-import '../workstation/system.css';
-import '../workstation/AssetPackGroup.css';
 import { useExitPresence } from '../design-system/useExitPresence';
 import { useReducedMotion } from '../design-system/useReducedMotion';
 import {
