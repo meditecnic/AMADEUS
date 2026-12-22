@@ -1,22 +1,25 @@
 /* ---------- conversation ---------- */
 
 .ws2-talk { --ws-talk-pad: clamp(20px, 2.6vw, 40px); grid-column: 2; grid-row: 2; position: relative; z-index: 2; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 0 var(--ws-talk-pad) 20px; container-type: inline-size; }
-.ws2-talk > * { width: 100%; max-width: 720px; }
+.ws2-talk > * { width: var(--ws-column, 100%); max-width: 720px; }
 /* While the list folds or opens the reading column moves as one block at the narrower of its two widths (the one beside
  * the open list), so the conversation re-wraps once, not on every frame: on opening as the move starts, on folding
  * as it ends. A drag resizes it live, as before. */
 @media (min-width: 1240px) {
-  .ws2:has(> .ws2-side:is([data-side-motion='open'], [data-side-motion='fold'])):not([data-resizing]) .ws2-talk > * {
-    width: min(720px, max(440px, 100vw - var(--ws-side-open) - var(--ws-stage)) - 2 * var(--ws-talk-pad));
+  .ws2:has(> .ws2-side:is([data-side-motion='open'], [data-side-motion='fold'])):not([data-resizing]) .ws2-talk {
+    --ws-column: min(720px, max(440px, 100vw - var(--ws-side-open) - var(--ws-stage)) - 2 * var(--ws-talk-pad));
   }
 }
-.ws2-transcript-wrap { position: relative; flex: 1; min-height: 0; }
+/* The scroller is as wide as the whole space beside her stage, so the wheel works on the empty margins too; its padding keeps the lines on the reading column. */
+.ws2-talk > .ws2-transcript-wrap { position: relative; flex: 1; min-height: 0; width: auto; max-width: none; align-self: stretch; margin-inline: calc(-1 * var(--ws-talk-pad)); }
 /* Edge fades are an alpha mask over the real theme surface, never a painted band. Each edge feathers only
  * while content actually continues past it (seven-stop non-linear ramp), and settles to zero at the ends. */
 @property --ws-fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @property --ws-fade-bottom { syntax: '<length>'; inherits: false; initial-value: 0px; }
 .ws2-transcript {
-  box-sizing: border-box; height: 100%; overflow-y: auto; overflow-x: hidden; padding: 18px 12px 20px 0; background: none;
+  box-sizing: border-box; height: 100%; overflow-y: auto; overflow-x: hidden; background: none;
+  --ws-margin: calc((100% - var(--ws-column, min(720px, 100% - 2 * var(--ws-talk-pad)))) / 2);
+  padding: 18px calc(var(--ws-margin) + 12px) 20px var(--ws-margin);
   --ws-fade-top: 0px; --ws-fade-bottom: 0px;
   mask-image: linear-gradient(180deg,
     transparent 0, rgb(0 0 0 / .051) calc(var(--ws-fade-top) * .15), rgb(0 0 0 / .149) calc(var(--ws-fade-top) * .3),

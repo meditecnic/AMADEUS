@@ -83,6 +83,27 @@ test.describe('chat', () => {
     await expect(app.composer()).toBeEnabled();
   });
 
+  test('workstation-long: the wheel scrolls the conversation from the empty space on either side of it', async ({ page, app }) => {
+    await page.setViewportSize({ width: 1720, height: 460 });
+    await app.enter('workstation-long');
+    await app.session('steins_gate · 长标题观测档案：多次实验条件、双语记录与下一轮模型核对').click();
+    await expect(app.line('记录 1：请核对这一次的观测与实验条件。')).toBeAttached();
+    const last = page.getByRole('article').last();
+    await expect(last).toBeInViewport();
+    const column = (await app.composer().boundingBox())!;
+    const sidebar = (await page.getByRole('navigation', { name: '会话' }).boundingBox())!;
+    const left = (sidebar.x + sidebar.width + column.x) / 2;
+    // Between the reading column and her stage.
+    const right = column.x + column.width + 40;
+    for (const x of [left, right]) {
+      await page.mouse.move(x, 180);
+      await page.mouse.wheel(0, -3000);
+      await expect(last).not.toBeInViewport();
+      await page.mouse.wheel(0, 6000);
+      await expect(last).toBeInViewport();
+    }
+  });
+
   test('transport-close: a dropped connection says it is reconnecting and comes back', async ({ page, app }) => {
     await app.enter('transport-close');
     await expect(page.getByText(/连接中断，正在自动重连（1\/5）/)).toBeVisible();
