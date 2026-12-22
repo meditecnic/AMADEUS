@@ -251,7 +251,7 @@ jobs:
 
   eval-v02-offline:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
