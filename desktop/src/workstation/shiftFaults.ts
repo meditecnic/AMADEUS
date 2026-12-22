@@ -19,7 +19,7 @@ type Piece = Span & Place & ({ kind: 'tear'; shift: number; apart: number } | { 
 type Strike = Span & { x: number; top: number; len: number; hue: 'cyan' | 'orange'; shape: number };
 /** A stretch of the picture, header and all, `shift` px out with its channels `apart` px. x/w/top/h in %. */
 type Slip = Span & { x: number; w: number; top: number; h: number; shift: number; apart: number };
-export type Faults = { slips: Slip[]; pieces: Piece[]; strikes: Strike[] };
+type Faults = { slips: Slip[]; pieces: Piece[]; strikes: Strike[] };
 
 /** Side of a lost block's squares, px. */
 export const CELL = 12;

@@ -68,7 +68,7 @@ test.describe('worldline shift', () => {
     await expect(page.getByRole('button', { name: /^世界线 β/ })).toBeVisible();
     await expect(page.getByRole('status', { name: '世界线跃迁：β' })).toHaveCount(0);
     // As long as the landing would play with motion on.
-    await page.waitForTimeout(900);
+    await page.waitForTimeout(1700);
     expect(await page.evaluate(() => [...(window as unknown as { __moved: Set<string> }).__moved])).toEqual([]);
   });
 
