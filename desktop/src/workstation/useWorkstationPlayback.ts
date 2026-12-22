@@ -4,13 +4,12 @@ import type { Message } from '../hooks/useAmadeusWS';
 import { audioPlayer, useAudioPlayer } from '../hooks/useAudioPlayer';
 import { audioService } from '../services/AudioService';
 import { formatReplayError, type ReplayStatus } from './MessageMenu';
+import { DEFAULT_VOICE_SERVICE } from './VoiceOutputGroup';
 import type { SoundSettings } from './WorkstationSystemMenu';
 
 const AUDIO_INFO_REASONS = new Set(['action_only', 'tts_absent']);
 
 export interface PlaybackSettingsPatch {
-  enableTts: boolean;
-  sovitsUrl: string;
   enableBgm: boolean;
   bgmVolume: number;
   enableSfx: boolean;
@@ -32,7 +31,7 @@ export interface WorkstationPlaybackController {
   audioError: string | null;
   setAudioError: (error: string | null) => void;
   audioInfo: { code: string } | null;
-  soundPanelProps: SoundSettings;
+  soundPanelProps: Omit<SoundSettings, 'voiceOn' | 'onVoiceOn'>;
   setVoiceVolume: (value: number) => void;
   toggleVoiceMute: () => void;
   initAudio: () => void;
@@ -46,6 +45,7 @@ export interface WorkstationPlaybackController {
   hasActiveOrPendingPlayback: () => boolean;
   replayMessage: (message: Message) => Promise<void>;
   applySettingsAudio: (patch: PlaybackSettingsPatch) => void;
+  setVoice: (patch: { enableTts?: boolean; sovitsUrl?: string }) => void;
 }
 
 export function useWorkstationPlayback({
@@ -69,12 +69,12 @@ export function useWorkstationPlayback({
   flagIfRelocating: (response: Response) => Promise<void>;
   pushMessageNotice: (notice: { text: string; kind: 'info' | 'error' }) => void;
 }): WorkstationPlaybackController {
-  const storedTtsChoice = useRef<string | null>(null);
   const [enableTts, setEnableTts] = useState(() => {
-    try { storedTtsChoice.current = localStorage.getItem('amadeus_pc_enable_tts'); } catch {}
-    return storedTtsChoice.current === 'true';
+    try { return localStorage.getItem('amadeus_pc_enable_tts') === 'true'; } catch { return false; }
   });
-  const [sovitsUrl, setSovitsUrl] = useState('http://127.0.0.1:9880');
+  const [sovitsUrl, setSovitsUrl] = useState(() => {
+    try { return localStorage.getItem('amadeus_pc_sovits_url') || DEFAULT_VOICE_SERVICE; } catch { return DEFAULT_VOICE_SERVICE; }
+  });
 
   const [enableBgm, setEnableBgm] = useState(() => {
     try { return localStorage.getItem('amadeus_pc_enable_bgm') !== 'false'; } catch { return true; }
@@ -244,9 +244,9 @@ export function useWorkstationPlayback({
       if (replayRunIdRef.current !== runId) return;
       if (!response.ok) {
         await flagIfRelocating(response);
-        const code = (await response.json().catch(() => null))?.detail?.code as string | undefined;
+        const detail = (await response.json().catch(() => null))?.detail as { code?: string; reason?: string } | undefined;
         setReplayStatus(null);
-        pushMessageNotice(formatReplayError(code));
+        pushMessageNotice(formatReplayError(detail?.reason === 'no_reference' ? 'no_reference' : detail?.code));
         return;
       }
       const data = await response.json() as { source?: 'original' | 'synthesized'; segments?: string[] };
@@ -284,12 +284,6 @@ export function useWorkstationPlayback({
   }, [activeConversationIdRef, flagIfRelocating, isPlaying, pushMessageNotice, relocating, sessionId, stopReplay, turnBusyRef, worldline]);
 
   const applySettingsAudio = useCallback((patch: PlaybackSettingsPatch) => {
-    if (patch.enableTts !== enableTts) {
-      storedTtsChoice.current = String(patch.enableTts);
-      try { localStorage.setItem('amadeus_pc_enable_tts', String(patch.enableTts)); } catch {}
-    }
-    setEnableTts(patch.enableTts);
-    setSovitsUrl(patch.sovitsUrl);
     setEnableBgm(patch.enableBgm);
     setBgmVolume(patch.bgmVolume);
     setEnableSfx(patch.enableSfx);
@@ -302,13 +296,24 @@ export function useWorkstationPlayback({
     } catch (e) {
       console.warn('LocalStorage save failed:', e);
     }
-  }, [enableTts]);
+  }, []);
 
-  const soundPanelProps = useMemo<SoundSettings>(() => ({
+  // Turning her voice on also lifts the stage's mute: one switch, one meaning.
+  const setVoice = useCallback(({ enableTts: on, sovitsUrl: address }: { enableTts?: boolean; sovitsUrl?: string }) => {
+    if (on !== undefined) {
+      setEnableTts(on);
+      if (on) setVoiceMuted(false);
+      try { localStorage.setItem('amadeus_pc_enable_tts', String(on)); } catch {}
+    }
+    if (address !== undefined) {
+      setSovitsUrl(address);
+      try { localStorage.setItem('amadeus_pc_sovits_url', address); } catch {}
+    }
+  }, []);
+
+  const soundPanelProps = useMemo<Omit<SoundSettings, 'voiceOn' | 'onVoiceOn'>>(() => ({
     voiceVolume,
     onVoiceVolume: setVoiceVolume,
-    voiceOn: !voiceMuted,
-    onVoiceOn: (on) => setVoiceMuted(!on),
     bgmVolume,
     onBgmVolume: setBgmVolume,
     bgmOn: enableBgm,
@@ -317,7 +322,7 @@ export function useWorkstationPlayback({
     onSfxVolume: setSfxVolume,
     sfxOn: enableSfx,
     onSfxOn: setEnableSfx,
-  }), [voiceVolume, setVoiceVolume, voiceMuted, bgmVolume, enableBgm, sfxVolume, enableSfx]);
+  }), [voiceVolume, setVoiceVolume, bgmVolume, enableBgm, sfxVolume, enableSfx]);
 
   return {
     enableTts,
@@ -348,5 +353,6 @@ export function useWorkstationPlayback({
     hasActiveOrPendingPlayback,
     replayMessage,
     applySettingsAudio,
+    setVoice,
   };
 }

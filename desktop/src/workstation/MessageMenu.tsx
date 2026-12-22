@@ -95,7 +95,8 @@ export function formatTruncateError(code: string | null | undefined, hasQueuedTu
 }
 
 export function formatReplayError(code: string | null | undefined): { text: string; kind: 'info' | 'error' } {
-  if (code === 'tts_unavailable') return { text: '语音服务未启动或不可用，暂时无法重播。', kind: 'error' };
+  if (code === 'no_reference') return { text: '还没有参考录音，读不出声。到「声音」里导入。', kind: 'error' };
+  if (code === 'tts_unavailable') return { text: '语音服务没连上，暂时无法重播。到「声音」里看看缺什么。', kind: 'error' };
   if (code === 'replay_unplayable') return { text: '这条回复没有可朗读的语音内容。', kind: 'info' };
   if (code === 'message_erased' || code === 'message_not_found') return { text: '这条消息已被删除，无法重播。', kind: 'error' };
   return { text: '重播没有成功，请稍后再试。', kind: 'error' };

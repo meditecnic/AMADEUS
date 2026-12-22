@@ -988,3 +988,13 @@
   .ws2-cx-row .detail { animation: none; }
   .ws2-cx-row .chev { transition: none; }
 }
+
+/* 语音合成: three rows whose text explains itself, so it takes the room and the key keeps to the right */
+.ws2-voice-out .ws2-m-row { padding: 12px 0; }
+.ws2-voice-out .ws2-m-label { flex: 1; min-width: 0; }
+.ws2-voice-out .ws2-m-label small { line-height: 1.65; text-wrap: pretty; }
+.ws2-voice-out .ws2-m-btn { white-space: nowrap; }
+.ws2-voice-out .ws2-m-note .ws2-m-link { height: auto; margin-left: .5em; padding: 0; font-size: inherit; }
+.ws2-voice-out-field { display: flex; align-items: center; gap: 12px; max-width: 420px; font-size: 11.5px; color: var(--ws-ink-3); }
+.ws2-voice-out-field > span { flex: none; }
+.ws2 .ws2-voice-out-field .ws2-pack-input { height: 28px; }

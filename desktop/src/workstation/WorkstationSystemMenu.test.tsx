@@ -53,6 +53,7 @@ function props(overrides: Partial<ComponentProps<typeof WorkstationSystemMenu>> 
       sfxOn: true,
       onSfxOn: vi.fn(),
     },
+    voiceOutput: { address: 'http://127.0.0.1:9880', onAddress: vi.fn(), volume: 1, voiceOn: true, relocating: true },
     usage: { conversationId: null, providerName: (id) => id },
     about: {},
     settings: <p>embedded settings</p>,
@@ -62,7 +63,7 @@ function props(overrides: Partial<ComponentProps<typeof WorkstationSystemMenu>> 
 }
 
 describe('WorkstationSystemMenu', () => {
-  it('shows the three sound channels with the embedded settings under 声音', () => {
+  it('shows the three sound channels and the voice setup under 声音', () => {
     const sound = props().sound;
     render(<WorkstationSystemMenu {...props({ sound })} />);
     expect(screen.getByRole('button', { name: '启用角色语音' })).toHaveAttribute('aria-pressed', 'true');
@@ -71,10 +72,10 @@ describe('WorkstationSystemMenu', () => {
     expect(sound.onVoiceOn).toHaveBeenCalledWith(false);
     fireEvent.click(screen.getByRole('button', { name: '启用背景音乐' }));
     expect(sound.onBgmOn).toHaveBeenCalledWith(true);
-    expect(screen.getByText('embedded settings')).toBeVisible();
+    expect(screen.getByRole('region', { name: '语音合成' })).toBeVisible();
   });
 
-  it('keeps the embedded settings mounted but hidden outside 声音 and 角色', () => {
+  it('keeps the embedded settings mounted but hidden outside 角色', () => {
     const { rerender } = render(<WorkstationSystemMenu {...props()} />);
     rerender(<WorkstationSystemMenu {...props({ section: 'usage' })} />);
     expect(screen.getByText('embedded settings')).not.toBeVisible();

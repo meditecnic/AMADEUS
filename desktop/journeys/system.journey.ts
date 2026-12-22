@@ -91,6 +91,25 @@ test.describe('system pages', () => {
     await expect(page.getByRole('navigation', { name: '系统菜单' })).toHaveCount(0);
   });
 
+  test('03 sound: a voice folder is imported and a line is played, and each miss says what to do next', async ({ page, app, console }) => {
+    console.allow(/status of 409/, /status of 422/);
+    await app.enter('streaming');
+    await app.openSystemPage(/^声音/);
+    const voice = page.getByRole('region', { name: '语音合成' });
+    await expect(voice).toContainText('还没有');
+    await voice.getByRole('button', { name: '听一句' }).click();
+    await expect(voice).toContainText('还没有参考录音，先导入文件夹。');
+    await voice.getByRole('textbox', { name: '文件夹' }).fill('D:\\missing');
+    await voice.getByRole('button', { name: '导入' }).click();
+    await expect(voice).toContainText('找不到这个文件夹。');
+    await voice.getByRole('textbox', { name: '文件夹' }).fill('D:\\kurisu-voice');
+    await voice.getByRole('button', { name: '导入' }).click();
+    await expect(voice).toContainText('导入了 9 段录音。记下了声音模型。');
+    await expect(voice).toContainText('9 / 9 种语气');
+    await voice.getByRole('button', { name: '听一句' }).click();
+    await expect(voice).toContainText('打开上面的「角色语音」');
+  });
+
   test('model settings: the composer\'s model picker switches the model, and Connections lists the providers', async ({ page, app }) => {
     await app.enter('streaming');
     const picker = page.getByRole('button', { name: '模型', exact: true });

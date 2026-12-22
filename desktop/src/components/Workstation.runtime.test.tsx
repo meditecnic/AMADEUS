@@ -470,7 +470,7 @@ describe('Workstation provider runtime changes', () => {
 
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
 
-    expect(await screen.findByTestId('audio-error-toast')).toHaveTextContent('语音服务暂时不可用');
+    expect(await screen.findByTestId('audio-error-toast')).toHaveTextContent('语音服务没连上');
     expect(latestEnableTts()).toBe(true);
     expect(localStorage.getItem('amadeus_pc_enable_tts')).toBe('true');
   });
@@ -1539,7 +1539,7 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
     });
 
     await waitFor(() => {
-      expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务暂时不可用');
+      expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务没连上');
     });
     expect(queryByTestId('session-error-toast')).toBeNull();
   });
@@ -1566,7 +1566,7 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
       expect(getByTestId('session-error-toast')).toHaveTextContent('这段对话已经不在了');
     });
     // Real TTS error remains; switch error did not replace it.
-    expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务暂时不可用');
+    expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务没连上');
     expect(queryByTestId('session-error-toast')).not.toBeNull();
   });
 
@@ -1738,7 +1738,7 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
       act(() => {
         getParams().onAudioDegraded?.('service_error');
       });
-      expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务暂时不可用');
+      expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务没连上');
       expect(getByTestId('audio-error-toast')).not.toHaveTextContent('TTS');
 
       act(() => {
@@ -1752,7 +1752,7 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
       act(() => { vi.advanceTimersByTime(10_000); });
       expect(queryByTestId('audio-info-toast')).toBeNull();
       expect(queryByTestId('asset-pack-info-toast')).toBeNull();
-      expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务暂时不可用');
+      expect(getByTestId('audio-error-toast')).toHaveTextContent('语音服务没连上');
       expect(getByTestId('audio-error-toast')).not.toHaveTextContent('TTS');
       expect(getByTestId('asset-pack-toast').textContent).toBe(assetErrorText);
 

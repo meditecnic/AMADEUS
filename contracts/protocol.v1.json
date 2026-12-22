@@ -73,6 +73,7 @@
         "rate_limited",
         "service_unavailable",
         "synthesis_failed",
+        "no_reference",
         "transient_error",
         "service_error"
       ]
@@ -3704,6 +3705,92 @@
         },
         "error_statuses": [409],
         "error_codes": ["voice_model_ready"]
+      },
+      "GET /api/voice/output": {
+        "method": "GET",
+        "path": "/api/voice/output",
+        "frontend_used": true,
+        "query_parameters": {
+          "sovits_url": { "type": "string" }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["service", "references", "folder"],
+              "properties": {
+                "service": { "type": "string", "enum": ["ready", "service_off", "model_not_loaded"] },
+                "references": { "type": "object", "additionalProperties": { "type": "boolean" } },
+                "folder": { "type": "string" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [422],
+        "error_codes": ["address_rejected"]
+      },
+      "POST /api/voice/output/import": {
+        "method": "POST",
+        "path": "/api/voice/output/import",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "required": ["source_path"],
+          "properties": {
+            "source_path": { "type": "string", "minLength": 1, "maxLength": 4096 }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["imported", "rejected", "model"],
+              "properties": {
+                "imported": { "type": "array", "items": { "type": "string" } },
+                "rejected": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["file", "reason"],
+                    "properties": {
+                      "file": { "type": "string" },
+                      "reason": { "type": "string", "enum": ["length", "unreadable"] }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "model": { "type": "string", "enum": ["found", "none", "unclear"] }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [409, 422, 500],
+        "error_codes": ["data_unavailable", "folder_not_found", "too_many_files", "nothing_to_import", "neutral_missing", "import_failed"]
+      },
+      "POST /api/voice/output/sample": {
+        "method": "POST",
+        "path": "/api/voice/output/sample",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "required": [],
+          "properties": {
+            "sovits_url": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "audio/wav"
+          }
+        },
+        "error_statuses": [409, 422, 503],
+        "error_codes": ["no_reference", "address_rejected", "service_off", "model_not_loaded", "timeout", "synthesis_failed"]
       }
     },
     "legacy_backend_endpoints": [
