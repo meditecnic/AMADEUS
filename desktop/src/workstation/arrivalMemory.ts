@@ -68,6 +68,8 @@ export function useArrivalMemory(scope: string, clock?: Clock) {
 
 export interface SentenceArrivals { ja: ReadonlySet<number>; zh: ReadonlySet<number> }
 
+const NONE: SentenceArrivals = { ja: new Set(), zh: new Set() };
+
 /** Japanese and Chinese are remembered separately so a late subtitle never replays its resolved original. */
 export function sentenceArrivals(
   memory: ArrivalMemory,
@@ -81,5 +83,5 @@ export function sentenceArrivals(
     if (segment.ja && memory.arriving(`j:${messageId}:${segment.id}`, live)) ja.add(segment.id);
     if (segment.zh && memory.arriving(`z:${messageId}:${segment.id}`, live)) zh.add(segment.id);
   }
-  return { ja, zh };
+  return ja.size || zh.size ? { ja, zh } : NONE;
 }
