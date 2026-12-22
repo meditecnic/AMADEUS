@@ -5,19 +5,15 @@
 > Scope: `desktop/src/memory-space/`: the chart (light cone and its plate),
 > Archive, reading surfaces, and their SG / β states.
 
-This file is the short production summary of the Memory direction. **Details are
-owned by `amadeus-ops/handoff/memory-space-step1-20261102/DIRECTION.md`** (round
-two, sections 13–21, override round one where they conflict) and its locked copy
-table `COPY-TABLE.md`. When this file and DIRECTION disagree, DIRECTION wins and
-this file is the one to fix.
+This file is the short production summary of the Memory direction, and the
+place to change it.
 
 ## 0. Authority and reading order
 
 1. Product semantics, scope, privacy and Archive governance stay owned by the
    frozen Memory contracts and backend schemas. Nothing here renames an API.
-2. `docs/adr/0008-soul-is-identity-formation.md` owns the identity model: record
-   taxonomy and SOUL identity formation are orthogonal.
-3. `DIRECTION.md` (above) owns layout, encoding, states, motion and copy.
+2. Record taxonomy and SOUL identity formation are orthogonal.
+3. This file owns layout, encoding, states and motion.
 4. `docs/amadeus-ui-design-system.md` owns Workstation chrome, global tokens,
    fonts and focus language.
 5. This file owns the Memory-specific summary and the acceptance gates.
@@ -45,7 +41,7 @@ The chart has two renderings of **one** coordinate system:
 | Rendering | Role |
 |---|---|
 | Light cone (WebGL 3D, `three`) | Main line. Plate on top is today; memories hang below at their dates |
-| Plate (SVG/DOM) | The cone seen from straight above, and the fallback when 3D cannot run (DIRECTION §16) |
+| Plate (SVG/DOM) | The cone seen from straight above, and the fallback when 3D cannot run |
 
 Switching between them interpolates the same points; selection, focused topic and
 the reading surface do not move. The plate is not a lesser view: it carries every
@@ -66,7 +62,7 @@ meaning except look-back (回看), which only the cone has.
   sheet (≤150ms). No iris mask over the header.
 - `/` jumps to the Archive search.
 - States: loading, empty (no memory), new user (a few facts, each labelled, no
-  invented topics), unavailable, error, truncated. Copy is in COPY-TABLE.
+  invented topics), unavailable, error, truncated.
 
 ## 3. Vocabulary
 
@@ -114,7 +110,7 @@ Geometry, layout and copy are identical across worldlines; only materials change
 | Motion | 120 / 200 / 320ms, `cubic-bezier(.2,0,0,1)` | 156 / 260 / 416ms, `cubic-bezier(.5,0,.15,1.12)` |
 
 No orange on the SG sheet (the header nixie readout is existing Workstation chrome).
-SG has no glow. Light-cone line work, hidden lines and β glow follow DIRECTION §15.6.
+SG has no glow.
 
 Fonts: only shipped self-hosted families (`--font-ui`, `--font-brand`,
 `--font-mono`, `--font-ja`). No CDN fonts.
@@ -125,12 +121,12 @@ One DOM panel on the right (about 372px), beside the plate, never over it. For a
 record: number · kind · topic · zone; your words and date first (corrected facts
 show the words that caused the revision); 你还提过 N 次 folded; 她记成; a readings
 table; 在档案中打开 ↗. No edit or delete on the chart. Topic, month and SOUL have
-their own readings (DIRECTION §2 Q2). Switching content reuses the container.
+their own readings. Switching content reuses the container.
 
 ## 7. Archive
 
 Archive is the index of the plate, not a dashboard. It currently keeps its
-list/detail layout inside the sheet frame; the redesign (DIRECTION Q3) is a separate
+list/detail layout inside the sheet frame; the redesign is a separate
 task. Until then:
 
 - Rows use dividers and space, not cards; raw ids and ISO timestamps stay folded.
@@ -143,10 +139,10 @@ task. Until then:
 - No permanent blinking, particles, breathing or pulses. SOUL does not spin.
 - Plate entrance: paper first (≤200ms), the pen draws month rings outward
   (≤900ms), stars appear in the order written, then new stars one by one.
-- Light-cone entrance, camera, inertia, idle turn and look-back: DIRECTION §15.4–15.7.
+- Light-cone entrance, camera, inertia, idle turn and look-back live in the light-cone code (`cone/`).
 - Reduced motion: the plate appears directly (≤120ms opacity); no drawing, no
   camera moves; new marks are static. Reduced motion also selects the plate by
-  default (DIRECTION §16.1).
+  default.
 
 ## 9. Interaction
 

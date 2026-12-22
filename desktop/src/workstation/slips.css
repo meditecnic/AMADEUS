@@ -1,5 +1,5 @@
 /*
- * Overlays as slips laid on the sheet (amadeus-ops design/20261108-ui-inventory.md §2.8): the menus, the model
+ * Overlays as slips laid on the sheet: the menus, the model
  * picker, the shared select and the confirm dialogs. Each is ruled like the stage's title block: a dark ground, 1px
  * rules, a margin cell down the left; no glow and no accent bar. What you point at is marked the way the log marks a
  * sentence, in pencil: an arrow in the margin. An act that cannot be undone is stamped (Stamp.tsx). After log.css.

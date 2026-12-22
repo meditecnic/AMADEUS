@@ -1,5 +1,5 @@
 /*
- * Large windows (amadeus-ops design/20261108-ui-inventory.md §1, §4.6): every size on the sheet is a fixed pixel, so at
+ * Large windows: every size on the sheet is a fixed pixel, so at
  * 1920 the reading column was a strip with the middle empty. Instead of a second set of sizes, the installed app zooms
  * its webview as a browser does (layout, viewport units, measuring and the 3D view all agree), keeping the layout
  * near 1440 × 860 CSS pixels: 1920 × 1080 shows at 125 %, 2560 × 1440 at 165 %. Never below 100 %, never above 200 %,

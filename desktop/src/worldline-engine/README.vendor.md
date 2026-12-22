@@ -2,8 +2,7 @@
 
 Source: [meditecnic/worldline-transition](https://github.com/meditecnic/worldline-transition),
 MIT, copyright (c) 2026 meditecnic. The original MIT text is retained in
-`LICENSE`. Imported on 2026-10-19 from the clean local checkout
-`D:/Amadeus/_local-artifacts/worldline-video-20261004/src/`, commit
+`LICENSE`. Imported on 2026-10-19 from commit
 `5d490a2a3448346f6a29ae1d2d87f872148725ec`.
 
 This is the published descendant of the R6-E frozen prototype (freeze

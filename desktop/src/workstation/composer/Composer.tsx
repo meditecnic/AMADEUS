@@ -11,7 +11,7 @@ import { VoiceKey, VoiceSetup, VoiceStage, useHandedLineInView, useStageGrowth, 
 import './composer.css';
 
 /*
- * The composer as one instrument (v0.2 direction C2, amadeus-ops design/v02-drafting-sheet-composer-directions.md): a
+ * The composer as one instrument: a
  * low console under the log, its text in the middle, a tray over it for what goes with the line, and one bar along its
  * foot: ＋ at the left; at the right the model's name and its thinking level (ModelPicker.tsx, ThinkingSlider.tsx), the
  * voice key, and the send key, which stays the sheet's own. There is no web switch (U 12-09): with a search service set

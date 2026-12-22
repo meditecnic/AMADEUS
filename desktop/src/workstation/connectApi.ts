@@ -3,8 +3,8 @@ import { ApiError } from './dataApi';
 
 /*
  * Connecting a model service in plain steps: keep the key, read the model list, say one sentence with the chosen
- * model. POST /api/providers/connect does the first two in one call and leaves nothing half-made when a step fails
- * (amadeus-ops report 220); the sentence goes through the page's own check so its result shows on the row. Every
+ * model. POST /api/providers/connect does the first two in one call and leaves nothing half-made when a step fails;
+ * the sentence goes through the page's own check so its result shows on the row. Every
  * failure comes back as a code with words a first-time user can act on (what went wrong, what to try).
  */
 
