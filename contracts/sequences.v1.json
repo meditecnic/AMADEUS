@@ -6,7 +6,7 @@
       "name": "a send without conversation_id after a failed switch is refused until it names the conversation",
       "conversations": { "A": {} },
       "steps": [
-        { "send": { "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
+        { "send": { "type": "auth", "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
         { "expect": { "type": "session.ready", "conversation_id": "$A" } },
         { "send": { "type": "conversation.switch", "request_id": "s1", "conversation_id": "missing-conversation" } },
         { "expect": { "type": "conversation.switch_error", "request_id": "s1", "code": "conversation_not_found" } },
@@ -20,7 +20,7 @@
       "name": "a send longer than 8000 characters is refused",
       "conversations": { "A": {} },
       "steps": [
-        { "send": { "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
+        { "send": { "type": "auth", "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
         { "expect": { "type": "session.ready", "conversation_id": "$A" } },
         { "send": { "type": "chat.send", "conversation_id": "$A" }, "content_length": 8001 },
         { "expect": { "type": "error", "code": "send_too_long" } },
@@ -32,7 +32,7 @@
       "name": "tasks wait only behind tasks of the same worldline and identity",
       "conversations": { "A": { "identity_mode": "okabe" }, "B": { "identity_mode": "self" }, "C": { "identity_mode": "okabe" } },
       "steps": [
-        { "send": { "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
+        { "send": { "type": "auth", "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
         { "expect": { "type": "session.ready", "conversation_id": "$A" } },
         { "send": { "type": "chat.send", "content": "A で続く", "conversation_id": "$A" }, "hold": true },
         { "expect": { "type": "turn.accepted", "conversation_id": "$A", "queued": false } },
@@ -51,7 +51,7 @@
       "name": "truncating a conversation with a running task is refused as busy",
       "conversations": { "A": {} },
       "steps": [
-        { "send": { "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
+        { "send": { "type": "auth", "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
         { "expect": { "type": "session.ready", "conversation_id": "$A" } },
         { "send": { "type": "chat.send", "content": "A で続く", "conversation_id": "$A" }, "hold": true },
         { "expect": { "type": "turn.started", "conversation_id": "$A" } },
@@ -62,7 +62,7 @@
       "name": "deleting a conversation ends its waiting task as erased",
       "conversations": { "A": {}, "C": {} },
       "steps": [
-        { "send": { "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
+        { "send": { "type": "auth", "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
         { "expect": { "type": "session.ready", "conversation_id": "$A" } },
         { "send": { "type": "chat.send", "content": "A で続く", "conversation_id": "$A" }, "hold": true },
         { "expect": { "type": "turn.started", "conversation_id": "$A" } },
@@ -78,7 +78,7 @@
       "name": "deleting the open conversation ends its waiting task unstarted and refuses later sends to it",
       "conversations": { "A": {} },
       "steps": [
-        { "send": { "type": "auth", "protocol_version": 2, "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
+        { "send": { "type": "auth", "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
         { "expect": { "type": "session.ready", "conversation_id": "$A" } },
         { "send": { "type": "chat.send", "content": "A で続く", "conversation_id": "$A" }, "hold": true },
         { "expect": { "type": "turn.started", "conversation_id": "$A" } },

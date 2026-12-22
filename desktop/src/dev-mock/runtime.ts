@@ -1081,7 +1081,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       } else if (frame.type === 'chat.send') {
         emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '发送的内容不能为空' });
       }
-      // voice.stop / tts_debug intentionally emit no audio in this silent mock.
+      // voice.stop intentionally emits no audio in this silent mock.
     }
     return { receive, close };
   }

@@ -315,7 +315,7 @@ async def chat(port: int, events_path: Path, token: str) -> list[dict]:
             if connection.subprotocol != "amadeus.local.v1":
                 raise AssertionError("missing local API subprotocol")
             await connection.send(json.dumps({
-                "type": "auth", "protocol_version": 2, "client": "desktop",
+                "type": "auth", "client": "desktop",
                 "conversation_mode": "draft", "provider_id": "custom", "model": "frozen-smoke",
                 "enable_tts": False, "worldline": "steins_gate", "temperature": 0.0,
             }))

@@ -13,7 +13,7 @@ const wsMock = vi.hoisted(() => ({
   callbacks: {} as Pick<UseAmadeusWSParams, 'onTurnStarted' | 'onTurnCompleted' | 'onTurnHistorySaved' | 'onAudioChunk'>,
   sendChat: vi.fn<(content: string, onAccepted?: () => void, onRejected?: () => void) => boolean>(() => true),
   canSendChat: vi.fn<(content: string) => boolean>(() => true),
-  stopVoice: vi.fn(), cancelTurn: vi.fn(), sendDebugTts: vi.fn(), updateConfig: vi.fn(),
+  stopVoice: vi.fn(), cancelTurn: vi.fn(), updateConfig: vi.fn(),
   reconnect: vi.fn(), applyTruncate: vi.fn(), hydrateMessageIds: vi.fn(),
   switchConversation: vi.fn(() => true), switchWorldline: vi.fn(() => true),
   stopAll: vi.fn(),
@@ -34,7 +34,7 @@ vi.mock('../hooks/useAmadeusWS', () => ({
       isSynthesizing: wsMock.isSynthesizing, activeTool: null, activeNotice: null, emotion: 'neutral',
       conversationTurns: wsMock.conversationTurns,
       sendChat: wsMock.sendChat, canSendChat: wsMock.canSendChat, stopVoice: wsMock.stopVoice, cancelTurn: wsMock.cancelTurn,
-      sendDebugTts: wsMock.sendDebugTts, updateConfig: wsMock.updateConfig, reconnect: wsMock.reconnect,
+      updateConfig: wsMock.updateConfig, reconnect: wsMock.reconnect,
       applyTruncate: wsMock.applyTruncate, hydrateMessageIds: wsMock.hydrateMessageIds,
       switchConversation: wsMock.switchConversation, switchWorldline: wsMock.switchWorldline, wsRef: wsMock.wsRef,
     };
@@ -51,7 +51,6 @@ vi.mock('../services/AudioService', () => ({
   audioService: { setEnableBGM: vi.fn(), setBGMVolume: vi.fn(), setEnableSFX: vi.fn(), setSFXVolume: vi.fn(), playBGMForWorldline: vi.fn(), stopBGM: vi.fn(), playSFX: vi.fn() },
 }));
 vi.mock('../design-system/useReducedMotion', () => ({ useReducedMotion: () => true }));
-vi.mock('../components/TtsDebugPanel', () => ({ TtsDebugPanel: () => null }));
 vi.mock('../components/AvatarViewer', () => ({ default: () => null }));
 vi.mock('../components/SpriteAnimator', () => ({ default: () => null }));
 vi.mock('../components/BilingualMessage', () => ({

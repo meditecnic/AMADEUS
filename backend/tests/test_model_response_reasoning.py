@@ -12,6 +12,7 @@ import pytest
 
 from pipeline_patch import patch_pipeline
 from app.routers import chat_ws
+from app.services import tts_queue
 from app.services.deepseek import DeepSeekService
 from app.services.provider_adapters import GeminiAdapter, OpenAICompatibleAdapter, OpenAIResponsesAdapter
 
@@ -115,10 +116,10 @@ def _whole_turn(app_client, monkeypatch, chunks, *, model=None, subtitle=TRANSLA
     provider = _compatible(handler)
     patch_pipeline(monkeypatch, "deepseek_service", _AsModel(provider, model) if model else provider)
     synthesize = AsyncMock(return_value=b"fake-offline-audio")
-    monkeypatch.setattr(chat_ws.tts_manager, "synthesize_async", synthesize)
+    monkeypatch.setattr(tts_queue.tts_manager, "synthesize_async", synthesize)
     session_id = f"think-{uuid4()}"
     with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
-        ws.send_json({"type": "auth", "protocol_version": 2, "client": "desktop", "enable_tts": True})
+        ws.send_json({"type": "auth", "client": "desktop", "enable_tts": True})
         assert ws.receive_json()["type"] == "session.ready"
         ws.send_json({"type": "chat.send", "content": "こんにちは"})
         frames = list(_turn_frames(ws, "turn.completed"))
@@ -249,9 +250,9 @@ def test_plain_chat_first_sentence_arrives_before_the_rest(app_client, monkeypat
 
     patch_pipeline(monkeypatch, "deepseek_service", _adapter(provider, handler, monkeypatch))
     synthesize = AsyncMock(return_value=b"fake-offline-audio")
-    monkeypatch.setattr(chat_ws.tts_manager, "synthesize_async", synthesize)
+    monkeypatch.setattr(tts_queue.tts_manager, "synthesize_async", synthesize)
     with app_client.websocket_connect(f"/ws/chat?session_id=think-{uuid4()}") as ws:
-        ws.send_json({"type": "auth", "protocol_version": 2, "client": "desktop", "enable_tts": True})
+        ws.send_json({"type": "auth", "client": "desktop", "enable_tts": True})
         assert ws.receive_json()["type"] == "session.ready"
         ws.send_json({"type": "chat.send", "content": "こんにちは"})
         try:

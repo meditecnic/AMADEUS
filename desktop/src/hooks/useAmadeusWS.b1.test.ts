@@ -237,27 +237,6 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
     unmount();
   });
 
-  it('keeps per-send degradation behavior for legacy v1 text_chunk', () => {
-    const onAudioDegraded = vi.fn();
-    const { result, unmount } = renderHook(() => useAmadeusWS({ ...params, onAudioDegraded }));
-    const socket = FakeWebSocket.instances[0];
-
-    act(() => socket.onopen?.());
-    act(() => socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'c', worldline: 'steins_gate' }));
-    act(() => result.current.sendChat('a'));
-    act(() => {
-      socket.emit({ type: 'text_chunk', content: 'あ', emotion: 'neutral', audio_degraded: true, degraded_reason: 'service_error' });
-    });
-    expect(onAudioDegraded).toHaveBeenCalledTimes(1);
-
-    act(() => result.current.sendChat('b'));
-    act(() => {
-      socket.emit({ type: 'text_chunk', content: 'い', emotion: 'neutral', audio_degraded: true, degraded_reason: 'timeout' });
-    });
-    expect(onAudioDegraded).toHaveBeenCalledTimes(2);
-    unmount();
-  });
-
   it('drops late heartbeat/ready/audio after cancelTurn', () => {
     const onAudioChunk = vi.fn();
     const { result, unmount } = renderHook(() =>

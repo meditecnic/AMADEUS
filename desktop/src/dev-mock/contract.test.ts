@@ -45,8 +45,8 @@ const UNIMPLEMENTED_IN_DEV_MOCK = new Set(['PATCH /api/providers/custom/configur
 
 /**
  * All 18 server_to_client frame types on /ws/chat that dev-mock emits (excluding audio/TTS
- * streaming frames, heartbeat, translation repair, status, and legacy v1 frames that the
- * silent v2 mock intentionally never emits). The one exception to `status` is the drafting
+ * streaming frames, heartbeat, translation repair, and status, which the
+ * silent mock intentionally never emits). The one exception to `status` is the drafting
  * scenario's web look-up, which this sweep never switches on; stage2.test.ts validates it.
  */
 const EXPECTED_DEV_MOCK_WS_S2C = new Set([
@@ -438,7 +438,7 @@ function exerciseScenario(
       const socket = mock.connect(makeUrl('/ws/chat?session_id=contract-session', scenarioName), (frame) => {
         validateWsFrameJson(CONTRACT, '/ws/chat', 'server_to_client', JSON.stringify(frame));
       }, client);
-      socket.receive({ type: 'auth', protocol_version: 2, worldline: 'steins_gate',
+      socket.receive({ type: 'auth', worldline: 'steins_gate',
         conversation_mode: 'history', conversation_id: sampleConvId });
       vi.runAllTimers();
       const regenerate = (id: number) => callRest(

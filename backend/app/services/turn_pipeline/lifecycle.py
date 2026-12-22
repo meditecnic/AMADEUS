@@ -94,10 +94,9 @@ async def _await_despite_cancels(task: asyncio.Task) -> None:
 
 
 class TurnLifecycle:
-    def __init__(self, turn, timeout, tts_manager):
+    def __init__(self, turn, timeout):
         self.turn = turn
         self.timeout = timeout
-        self.tts_manager = tts_manager
         self.turn_loop = asyncio.get_running_loop()
         self.processor_task = asyncio.current_task()
         self.deadline_handle = None
@@ -192,7 +191,6 @@ class TurnLifecycle:
                 await _await_despite_cancels(_schedule_background_task(session, self.settle_interrupted_history()))
             if delivery.segment_pipeline is not None:
                 await delivery.segment_pipeline.cancel(reason=None)
-            self.tts_manager.cancel_pending(session.tts_key)
             if not upstream_timeout:
                 raise
             await send_queue.put((epoch, {

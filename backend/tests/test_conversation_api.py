@@ -227,7 +227,7 @@ def test_deleting_last_default_conversation_stays_empty_after_reconnect(app_clie
     ).json() == []
 
     with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as socket:
-        auth = {"type": "auth", "protocol_version": 2, "worldline": "steins_gate"}
+        auth = {"type": "auth", "worldline": "steins_gate"}
         socket.send_json(auth)
         socket.send_json(auth)
         assert socket.receive_json()["type"] == "session.ready"

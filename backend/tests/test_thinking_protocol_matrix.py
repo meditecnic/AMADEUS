@@ -518,7 +518,7 @@ def test_custom_profile_uses_same_endpoint_for_listing_and_websocket(app_client,
     session_id = str(uuid4())
     with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
         ws.send_json({
-            "type": "auth", "client": "desktop", "protocol_version": 2,
+            "type": "auth", "client": "desktop", 
             "conversation_mode": "draft", "provider_id": provider_id, "model": model,
             "reasoning_effort": "none",
         })
@@ -678,7 +678,7 @@ def test_commandcode_profile_accepts_thinking_tiers_over_websocket(app_client, m
     session_id = str(uuid4())
     with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
         ws.send_json({
-            "type": "auth", "client": "desktop", "protocol_version": 2,
+            "type": "auth", "client": "desktop", 
             "conversation_mode": "draft", "provider_id": custom_profile, "model": model,
             "reasoning_effort": "none",
         })

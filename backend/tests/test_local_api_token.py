@@ -226,7 +226,7 @@ def test_ws_echoes_public_protocol_and_exchanges_messages(token_client, local_to
             'amadeus.local.v1', f'amadeus.token.{local_token}',
         ]) as ws:
             assert ws.accepted_subprotocol == 'amadeus.local.v1'
-            ws.send_json({'type': 'auth', 'protocol_version': 2, 'conversation_mode': 'draft',
+            ws.send_json({'type': 'auth', 'conversation_mode': 'draft',
                           'model': 'deepseek-v4-flash', 'enable_tts': False})
             assert ws.receive_json()['type'] == ('session.ready' if endpoint == 'chat' else 'voice.ready')
             ws.send_json({'type': 'voice.stop' if endpoint == 'chat' else 'ping'})
@@ -270,7 +270,7 @@ def test_unconfigured_preserves_http_and_ws(app_client, monkeypatch):
     for protocols in ([], ['amadeus.local.v1', 'amadeus.token.ignored']):
         with app_client.websocket_connect('/ws/chat?session_id=' + uuid4().hex, subprotocols=protocols) as ws:
             assert ws.accepted_subprotocol == ('amadeus.local.v1' if protocols else None)
-            ws.send_json({'type': 'auth', 'protocol_version': 2, 'conversation_mode': 'draft',
+            ws.send_json({'type': 'auth', 'conversation_mode': 'draft',
                           'model': 'deepseek-v4-flash', 'enable_tts': False})
             assert ws.receive_json()['type'] == 'session.ready'
 

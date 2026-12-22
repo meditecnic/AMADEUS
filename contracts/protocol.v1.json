@@ -188,15 +188,6 @@
       },
       "additionalProperties": false
     },
-    "ws_translation_frame": {
-      "type": "object",
-      "required": ["type", "content"],
-      "properties": {
-        "type": { "type": "string", "const": "translation" },
-        "content": { "type": "string" }
-      },
-      "additionalProperties": false
-    },
     "conversation_record": {
       "type": "object",
       "required": [
@@ -739,7 +730,6 @@
           "properties": {
             "type": { "type": "string", "const": "auth" },
             "worldline": { "$ref": "#/definitions/worldline" },
-            "protocol_version": { "type": ["integer", "string"], "enum": [1, 2, "1", "2", "v2"] },
             "protocol": { "type": ["integer", "string"], "enum": [1, 2, "1", "2", "v2"] },
             "conversation_mode": { "$ref": "#/definitions/conversation_mode" },
             "conversation_id": { "type": ["string", "null"] },
@@ -790,16 +780,6 @@
               "items": { "type": "string", "minLength": 1 }
             },
             "voice_preview_id": { "type": "string", "minLength": 1 }
-          },
-          "additionalProperties": false
-        },
-        "chat": {
-          "tier": "legacy_v1",
-          "type": "object",
-          "required": ["type", "content"],
-          "properties": {
-            "type": { "type": "string", "const": "chat" },
-            "content": { "type": "string", "minLength": 1 }
           },
           "additionalProperties": false
         },
@@ -889,26 +869,6 @@
             "enable_tts": { "type": "boolean" },
             "model": { "type": "string" },
             "reasoning_effort": { "type": ["string", "null"] }
-          },
-          "additionalProperties": false
-        },
-        "interrupt-signal": {
-          "tier": "legacy_v1",
-          "type": "object",
-          "required": ["type"],
-          "properties": {
-            "type": { "type": "string", "const": "interrupt-signal" }
-          },
-          "additionalProperties": false
-        },
-        "tts_debug": {
-          "tier": "shared",
-          "type": "object",
-          "required": ["type", "content", "emotion"],
-          "properties": {
-            "type": { "type": "string", "const": "tts_debug" },
-            "content": { "type": "string", "minLength": 1 },
-            "emotion": { "$ref": "#/definitions/emotion" }
           },
           "additionalProperties": false
         }
@@ -1300,35 +1260,6 @@
         "error": {
           "tier": "shared",
           "$ref": "#/definitions/ws_error_frame"
-        },
-        "text_chunk": {
-          "tier": "legacy_v1",
-          "type": "object",
-          "required": ["type", "content", "emotion"],
-          "properties": {
-            "type": { "type": "string", "const": "text_chunk" },
-            "sentence_id": { "type": "integer", "minimum": 0 },
-            "content": { "type": "string" },
-            "emotion": { "$ref": "#/definitions/emotion" },
-            "audio_degraded": { "type": "boolean" },
-            "degraded_reason": { "type": "string" }
-          },
-          "additionalProperties": false
-        },
-        "audio_chunk": {
-          "tier": "legacy_v1",
-          "type": "object",
-          "required": ["type", "sentence_id", "data"],
-          "properties": {
-            "type": { "type": "string", "const": "audio_chunk" },
-            "sentence_id": { "type": "integer", "minimum": 0 },
-            "data": { "type": "string", "minLength": 1 }
-          },
-          "additionalProperties": false
-        },
-        "translation": {
-          "tier": "legacy_v1",
-          "$ref": "#/definitions/ws_translation_frame"
         }
       }
     },

@@ -35,7 +35,6 @@ vi.mock('./SettingsModal', () => ({
   firstWebSearchProvider: () => 'tavily',
 }));
 vi.mock('../design-system/useReducedMotion', () => ({ useReducedMotion: () => true }));
-vi.mock('./TtsDebugPanel', () => ({ TtsDebugPanel: () => null }));
 vi.mock('./AvatarViewer', () => ({ default: () => null }));
 vi.mock('./SpriteAnimator', () => ({ default: () => null }));
 vi.mock('./BilingualMessage', () => ({

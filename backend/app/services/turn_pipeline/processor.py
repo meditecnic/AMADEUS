@@ -42,17 +42,13 @@ from app.services.turn_pipeline.requests import TurnRequests
 from app.services.turn_pipeline.routing import execute_tool_call
 from app.services.turn_pipeline.session_state import (
     SessionState,
-    _V2_TERMINAL_TYPES,
+    _TERMINAL_TYPES,
     get_session_allowed_emotions,
 )
 from app.services.turn_pipeline.translation import (
     _build_translation_context,
     repair_turn_translation,
     translate_with_provider,
-)
-from app.services.turn_pipeline.tts_delivery import (
-    _dispatch_streaming_voice_tts,
-    _dispatch_tts_sentences,
 )
 
 # Normal turns finish far sooner; one provider read already allows 120 seconds.
@@ -175,7 +171,7 @@ class TurnDelivery:
                 self.completion_delivered = delivered is not False
             if delivered is not False:
                 self.turn_audio.on_event(event)
-            elif payload["type"] in _V2_TERMINAL_TYPES:
+            elif payload["type"] in _TERMINAL_TYPES:
                 diagnostic_runtime.release_turn_observer(turn_id, session.revision)
             if payload["type"] == "turn.started":
                 start_turn_deadline()
@@ -323,66 +319,42 @@ class TurnDelivery:
             self.streamed_segments.append(delivered)
             self.segment_pipeline.submit(delivered)
 
-    async def finish(self, session, send_queue, epoch, final_text, final_emotion,
-                     user_msg, turn_provider, turn_identity_mode):
-        if session.protocol_version >= 2 and self.segment_pipeline is not None:
-            self._submit(self.streaming_splitter.finish(), final_emotion)
-            while self.pending_neutral_tts:
-                label = self.pending_neutral_tts.pop(0)
-                tail = Segment(len(self.streamed_segments), label, final_emotion)
-                self.streamed_segments.append(tail)
-                self.segment_pipeline.submit(tail)
-            if not self.streamed_segments and session.turn and session.turn.replacement:
-                session.turn.reason = "failed"
-                await self.segment_pipeline.cancel(reason=None)
-                return
-            if not self.streamed_segments:
-                recovery = _EMPTY_TURN_FALLBACK
-                recovery_emotion = "disappointed"
-                recovery_segment = Segment(0, recovery, recovery_emotion)
-                self.streamed_segments.append(recovery_segment)
-                self.segment_pipeline.submit(recovery_segment)
-                self.used_recovery_fallback = True
-                print(
-                    f"[Recovery] empty v2 turn forced recovery segment "
-                    f"(len={len(recovery)})",
-                    flush=True,
-                )
-            self.segment_count = len(self.streamed_segments)
-            await self.segment_pipeline.finish(segment_count=self.segment_count, emit_completed=False)
-            self.full_ja_text = "".join(segment.text for segment in self.streamed_segments)
-            if all(segment.text in _RECOVERY_FALLBACKS for segment in self.streamed_segments):
-                self.used_recovery_fallback = True
-            self.history_translation = self.segment_pipeline.translation_text
-            self.needs_translation_repair = self.segment_pipeline.has_translation_errors
-        elif session.client_type == "voice" and (session.turn is None or not session.turn.hidden):
-            self.full_ja_text = await _dispatch_streaming_voice_tts(session, final_text, final_emotion, send_queue, epoch)
-        else:
-            self.full_ja_text = await _dispatch_tts_sentences(session, final_text, final_emotion, send_queue, epoch)
+    async def finish(self, session, final_emotion):
+        assert self.segment_pipeline is not None and self.streaming_splitter is not None
+        self._submit(self.streaming_splitter.finish(), final_emotion)
+        while self.pending_neutral_tts:
+            label = self.pending_neutral_tts.pop(0)
+            tail = Segment(len(self.streamed_segments), label, final_emotion)
+            self.streamed_segments.append(tail)
+            self.segment_pipeline.submit(tail)
+        if not self.streamed_segments and session.turn and session.turn.replacement:
+            session.turn.reason = "failed"
+            await self.segment_pipeline.cancel(reason=None)
+            return
+        if not self.streamed_segments:
+            recovery = _EMPTY_TURN_FALLBACK
+            recovery_emotion = "disappointed"
+            recovery_segment = Segment(0, recovery, recovery_emotion)
+            self.streamed_segments.append(recovery_segment)
+            self.segment_pipeline.submit(recovery_segment)
+            self.used_recovery_fallback = True
+            print(
+                f"[Recovery] empty turn forced recovery segment "
+                f"(len={len(recovery)})",
+                flush=True,
+            )
+        self.segment_count = len(self.streamed_segments)
+        await self.segment_pipeline.finish(segment_count=self.segment_count, emit_completed=False)
+        self.full_ja_text = "".join(segment.text for segment in self.streamed_segments)
+        if all(segment.text in _RECOVERY_FALLBACKS for segment in self.streamed_segments):
+            self.used_recovery_fallback = True
+        self.history_translation = self.segment_pipeline.translation_text
+        self.needs_translation_repair = self.segment_pipeline.has_translation_errors
 
         if self.full_ja_text.strip() in _RECOVERY_FALLBACKS:
             self.used_recovery_fallback = True
 
         self.history_content = f"[EMO:{final_emotion}] {self.full_ja_text}" if self.full_ja_text.strip() else self.full_ja_text
-
-        if self.full_ja_text.strip() and session.protocol_version < 2:
-            try:
-                self.history_translation = await translate_with_provider(
-                    turn_provider,
-                    self.full_ja_text,
-                    session.api_key,
-                    context=_build_translation_context(
-                        emotion_tag=final_emotion,
-                        identity_mode=turn_identity_mode,
-                        user_turn=user_msg,
-                    ) or None,
-                )
-            except Exception as exc:
-                print(
-                    f"[Translation] unavailable; chat continues ({type(exc).__name__})",
-                    flush=True,
-                )
-                self.history_translation = ""
 
 
 class TurnState:
@@ -473,13 +445,10 @@ class TurnState:
             session.content_epoch = content_epoch
         self.expected_erasure = await history_erasure_cursor(self.turn_worldline, session.session_id, self.conversation_id)
         self.active_history = session.history
-        if session.protocol_version >= 2:
-            await self.delivery.start(
-                session, send_queue, epoch, self.turn_id, self.conversation_id,
-                self.user_msg, self.turn_provider, self.turn_identity_mode, start_turn_deadline,
-            )
-        if session.protocol_version < 2:
-            start_turn_deadline()
+        await self.delivery.start(
+            session, send_queue, epoch, self.turn_id, self.conversation_id,
+            self.user_msg, self.turn_provider, self.turn_identity_mode, start_turn_deadline,
+        )
         await send_queue.put((epoch, {
             "type": "status",
             "dsk": "thinking",
@@ -657,12 +626,6 @@ class TurnState:
     async def complete(self, final_emotion, turn_record, turn_deadline, report_history_saved):
         session, user_msg = self.session, self.user_msg
         send_queue, epoch, delivery = self.send_queue, self.epoch, self.delivery
-        if delivery.history_translation and session.protocol_version < 2:
-            await send_queue.put((epoch, {
-                "type": "translation",
-                "content": delivery.history_translation
-            }))
-
         slot_entry = session.slot_entry
         if slot_entry is not None and self.assistant_message_id is not None:
             slot_entry.replied = True
@@ -749,7 +712,7 @@ async def processor_loop(
     attachment_ids: tuple[str, ...] = (),
 ):
     turn = TurnState(session, user_msg, send_queue, epoch, attachment_ids)
-    lifecycle = TurnLifecycle(turn, TURN_TIMEOUT_SECONDS, tts_manager)
+    lifecycle = TurnLifecycle(turn, TURN_TIMEOUT_SECONDS)
     async with lifecycle.run():
         if not await turn.receive(lifecycle.start_turn_deadline):
             return
@@ -762,10 +725,7 @@ async def processor_loop(
             session.turn.reason = "failed"
             return
         _update_emotion(session, final_emotion, emo_tag_found)
-        await turn.delivery.finish(
-            session, send_queue, epoch, final_text, final_emotion,
-            user_msg, turn.turn_provider, turn.turn_identity_mode,
-        )
+        await turn.delivery.finish(session, final_emotion)
         lifecycle.stop_deadline()
         if session.turn and session.turn.replacement:
             from app.routers.conversations import commit_replacement

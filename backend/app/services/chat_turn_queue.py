@@ -75,7 +75,6 @@ class ChatTurn:
     conversation_id: str
     content: str
     outbox: asyncio.Queue
-    protocol: int
     queued: bool
     revision: int = 0
     reasoning_effort: str | None = None
@@ -139,7 +138,7 @@ class ChatTurn:
             self.notify(frame)
 
     def notify(self, frame: dict) -> None:
-        if self.queue is None or self.owner != self.queue.owner or self.protocol < 2:
+        if self.queue is None or self.owner != self.queue.owner:
             return
         if frame["type"] in TERMINAL_TYPES:
             if self.ended:
@@ -222,7 +221,7 @@ class ChatTurnQueue:
         return any(turn.task is None or not turn.task.done() for turn in self.turns())
 
     def emit(self, turn: ChatTurn, frame: dict) -> None:
-        if turn.owner == self.owner and turn.protocol >= 2:
+        if turn.owner == self.owner:
             turn.outbox.put_nowait(
                 (
                     None,
@@ -267,15 +266,14 @@ class ChatTurnQueue:
         attachment_ids: tuple[str, ...] = (),
     ) -> ChatTurn | None:
         view = self.view
-        protocol = view.protocol_version
         try:
             record = await conversation_service.require_owned(conversation_id, view.session_id, worldline)
         except ConversationNotFound:
-            outbox.put_nowait((None, SEND_NOT_FOUND if protocol >= 2 else CONVERSATION_NOT_FOUND))
+            outbox.put_nowait((None, SEND_NOT_FOUND))
             return None
         except Exception as exc:
             logger.warning("[Turn] could not enqueue turn (%s)", type(exc).__name__)
-            outbox.put_nowait((None, SEND_FAILED if protocol >= 2 else SERVER_ERROR))
+            outbox.put_nowait((None, SEND_FAILED))
             return None
         rejection = still_valid() if still_valid is not None else None
         if rejection is None and registry.sealed(worldline, view.session_id, conversation_id):
@@ -311,7 +309,6 @@ class ChatTurnQueue:
             conversation_id,
             content,
             outbox,
-            protocol,
             queued=False,
             revision=max(view.generation, 1),
             reasoning_effort=reasoning_effort,
@@ -398,14 +395,13 @@ class ChatTurnQueue:
         return True
 
     async def hide_lost(self, generation: int) -> None:
-        from app.services.turn_pipeline.tts_delivery import stop_turn_voice
 
         for turn in self.turns():
             if (turn.visible_generation == generation and turn.hidden and turn.task is not None
                     and not turn.ended):
                 self.publish(turn)
                 if turn.state is not None:
-                    await stop_turn_voice(turn.state)
+                    await turn.state.stop_voice()
 
     async def snapshot(self, turn: ChatTurn, record: dict) -> SessionState:
         from app.services.turn_pipeline.session_state import render_system_prompt, turn_state
@@ -531,7 +527,7 @@ class ChatTurnQueue:
                                 "[Turn] could not prepare queued turn (%s)", type(exc).__name__
                             )
                         current = view.current
-                        if turn.owner == current.owner and turn.protocol >= 2 and (
+                        if turn.owner == current.owner and (
                             current.worldline, current.conversation_id
                         ) == (worldline, turn.conversation_id):
                             failure = TURN_NOT_FOUND if isinstance(exc, ConversationNotFound) else TURN_FAILED

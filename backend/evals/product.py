@@ -462,7 +462,6 @@ async def _turn_session(runtime, identity, complete, *, model=MODEL, route=STAGE
     session.model = model
     session.reasoning_effort = route
     session.api_key = "eval-in-memory" if complete is not None else "offline-script"
-    session.protocol_version = 2
     return session
 
 

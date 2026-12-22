@@ -123,7 +123,7 @@ class TurnRequests:
             tools=self.tools,
             tool_choice="none" if closing and self.tools else None,
             default_emotion=emotion,
-            on_text_delta=self.turn.delivery.submit_text_delta if self.turn.session.protocol_version >= 2 else None,
+            on_text_delta=self.turn.delivery.submit_text_delta,
             provider_snapshot=self.provider,
             before_send=self.recheck_recalls if self.turn_record.recalls else None,
             reply_message=message,

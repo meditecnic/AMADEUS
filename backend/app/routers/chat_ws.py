@@ -19,20 +19,16 @@ from app.services.foreground_flows import (
     prepare_claim,
     reset_generation,
     runtime_locked,
-    settle_change,
     switch_conversation,
     switch_worldline,
     update_runtime,
 )
-from app.services.tts_queue import tts_manager
-from app.services.session_manager import cancel_inflight, session_coordinator
+from app.services.session_manager import session_coordinator
 from app.services.chat_turn_queue import SEND_FAILED, SEND_NOT_FOUND
 from app.services.turn_pipeline.session_state import (
     ChatSession,
-    _V2_DELIVERY_TYPES,
-    _V2_TERMINAL_TYPES,
-    get_session_allowed_emotions,
-    turn_state,
+    _DELIVERY_TYPES,
+    _TERMINAL_TYPES,
 )
 from app.services.turn_pipeline.session_runtime import (
     _runtime_error,
@@ -41,10 +37,6 @@ from app.services.turn_pipeline.session_runtime import (
     normalize_effort,
     queued_effort,
     set_runtime,
-)
-from app.services.turn_pipeline.tts_delivery import (
-    run_tts_pipeline,
-    stop_turn_voice,
 )
 from app.services.turn_pipeline.background_tasks import (
     _log_background_task_failure,
@@ -60,13 +52,11 @@ MAX_USER_MESSAGE_LENGTH = 8000
 
 def _send_error(code: str, message: str) -> dict:
     return {"type": "error", "code": code, "recoverable": True, "message": message}
-
-
 SEND_MISMATCH = _send_error("send_conversation_mismatch", "这条消息属于另一个会话，没有发出。")
 SEND_NOT_READY = _send_error("send_not_ready", "连接还没准备好，请稍后再发。")
 SEND_TOO_LONG = _send_error("send_too_long", "消息太长了，请分几次发（上限 8000 字）。")
 SEND_INVALID_ATTACHMENTS = _send_error("send_invalid", "附件无效或已发送，请重新添加后再试。")
-SEND_PROCESSING = _send_error("send_conversation_busy", "系统正在处理中，请稍后再试")
+
 SEND_OBSOLETE_FIELD = _send_error("send_invalid", "禁止使用已废弃的 'message' 字段")
 SEND_MISSING_CONTENT = _send_error("send_invalid", "聊天消息中缺失 'content' 字段")
 SEND_EMPTY = _send_error("send_invalid", "发送的内容不能为空")
@@ -80,13 +70,6 @@ def chat_session(session_id: str) -> ChatSession:
     if session is None:
         session = sessions[session_id] = ChatSession(session_id)
     return session
-
-
-def _turn_states(session: ChatSession):
-    states = [turn.state for turn in session.turn_queue.turns() if turn.state is not None]
-    if session.active_task_state is not None:
-        states.append(session.active_task_state)
-    return states
 
 
 async def close_chat_sessions() -> None:
@@ -123,10 +106,12 @@ async def close_chat_sessions() -> None:
 
     closing = set()
     for session in current_sessions:
-        for state in _turn_states(session):
-            for stream in state.active_streams:
+        for turn in session.turn_queue.turns():
+            if turn.state is None:
+                continue
+            for stream in turn.state.active_streams:
                 closing.add(asyncio.create_task(close_stream(stream)))
-            state.active_streams.clear()
+            turn.state.active_streams.clear()
     waiting = pending | closing
     if waiting:
         done, remaining = await asyncio.wait(
@@ -143,14 +128,11 @@ async def close_chat_sessions() -> None:
 
 
 def active_chat_tasks() -> list[asyncio.Task]:
-    tasks = [session.active_task for session in sessions.values()
-             if session.active_task is not None and not session.active_task.done()]
-    tasks.extend(registry.active_tasks())
-    return tasks
+    return registry.active_tasks()
 
 
 def has_chat_work() -> bool:
-    return bool(active_chat_tasks()) or registry.has_work()
+    return registry.has_work()
 
 
 def _current_content(turn) -> bool:
@@ -186,8 +168,7 @@ async def writer_loop(send_queue: asyncio.Queue, session: ChatSession, websocket
                 turn is None or not turn.hidden
             )
             if (isinstance(payload, dict) and payload.get("type") == "memory.recorded"
-                    and (session.protocol_version < 2
-                         or payload.get("conversation_id") != session.conversation_id)):
+                    and payload.get("conversation_id") != session.conversation_id):
                 send_queue.task_done()
                 continue
             if eligible:
@@ -196,7 +177,7 @@ async def writer_loop(send_queue: asyncio.Queue, session: ChatSession, websocket
                 turn_id = payload.get("turn_id") if isinstance(payload, dict) else None
                 generation = payload.get("generation") if isinstance(payload, dict) else None
                 if (
-                    payload_type in _V2_DELIVERY_TYPES
+                    payload_type in _DELIVERY_TYPES
                     and isinstance(turn_id, str)
                     and isinstance(generation, int)
                 ):
@@ -212,7 +193,7 @@ async def writer_loop(send_queue: asyncio.Queue, session: ChatSession, websocket
                     eligible = False
                     if observer is not None:
                         observer.delivery(payload, "failed", "websocket_disconnected")
-                    if payload_type in _V2_TERMINAL_TYPES and turn_id is not None:
+                    if payload_type in _TERMINAL_TYPES and turn_id is not None:
                         diagnostic_runtime.release_turn_observer(turn_id, generation)
                     raise
                 except Exception:
@@ -221,13 +202,13 @@ async def writer_loop(send_queue: asyncio.Queue, session: ChatSession, websocket
                     # diagnostics, then re-raise it unchanged.
                     if observer is not None:
                         observer.delivery(payload, "failed", "transport_failed")
-                    if payload_type in _V2_TERMINAL_TYPES and turn_id is not None:
+                    if payload_type in _TERMINAL_TYPES and turn_id is not None:
                         diagnostic_runtime.release_turn_observer(turn_id, generation)
                     raise
                 else:
                     if observer is not None:
                         observer.delivery(payload, "succeeded")
-                    if payload_type in _V2_TERMINAL_TYPES and turn_id is not None:
+                    if payload_type in _TERMINAL_TYPES and turn_id is not None:
                         diagnostic_runtime.release_turn_observer(turn_id, generation)
                 finally:
                     if delivered is not None and not delivered.done():
@@ -272,17 +253,16 @@ class ChatConnection:
         if self.memory_unsubscribe is not None:
             self.memory_unsubscribe()
             self.memory_unsubscribe = None
-        if session.protocol_version >= 2:
-            from app.services.memory_v11.events import subscribe
-            scope = (session.session_id, session.worldline)
+        from app.services.memory_v11.events import subscribe
+        scope = (session.session_id, session.worldline)
 
-            def receive(payload):
-                if (not self.writer_task.done() and self.owner
-                        and scope == (session.session_id, session.worldline)
-                        and payload["conversation_id"] == session.conversation_id):
-                    self.send_queue.put_nowait((session.generation, payload))
+        def receive(payload):
+            if (not self.writer_task.done() and self.owner
+                    and scope == (session.session_id, session.worldline)
+                    and payload["conversation_id"] == session.conversation_id):
+                self.send_queue.put_nowait((session.generation, payload))
 
-            self.memory_unsubscribe = subscribe((*scope, lambda: session.identity_mode), receive)
+        self.memory_unsubscribe = subscribe((*scope, lambda: session.identity_mode), receive)
 
     async def authenticate(self, data: dict) -> None:
         session = self.session
@@ -313,8 +293,6 @@ class ChatConnection:
         await session_coordinator.close_replaced(session.session_id, replaced.sockets)
         if replaced.owners:
             await asyncio.gather(*(session.turn_queue.disconnect(owner) for owner in replaced.owners))
-        if replaced.inflight is not None:
-            await cancel_inflight(replaced.inflight)
         if session.current.owner != self.connection_id:
             return
         if row_failed:
@@ -375,7 +353,7 @@ class ChatConnection:
             "emotion": emotion,
             "reasoning_effort": new.reasoning_effort,
         })
-        await settle_change(session, old.generation, new.generation)
+        await session.turn_queue.hide_lost(old.generation)
         if session.generation == new.generation:
             self.subscribe_memory()
 
@@ -420,7 +398,7 @@ class ChatConnection:
             "model": model,
             "reasoning_effort": new.reasoning_effort,
         })
-        await settle_change(session, old.generation, new.generation)
+        await session.turn_queue.hide_lost(old.generation)
         if session.generation == new.generation:
             self.subscribe_memory()
 
@@ -434,9 +412,7 @@ class ChatConnection:
         if active is not None:
             await turn_queue.cancel(active)
         if result is not None:
-            await settle_change(session, result[0].generation, result[1].generation)
-        if session.active_task is not None and session.active_task_connection_id == self.connection_id:
-            await cancel_inflight(session.active_task_state)
+            await session.turn_queue.hide_lost(result[0].generation)
         for frame in frames:
             self.reply(frame)
         return result is not None
@@ -475,7 +451,7 @@ class ChatConnection:
                 self.switch_failed({"type": "error", "recoverable": True,
                                     "message": "世界线切换失败，当前世界线已保留。"})
             else:
-                await settle_change(session, old.generation, new.generation)
+                await session.turn_queue.hide_lost(old.generation)
                 if session.generation == new.generation:
                     self.subscribe_memory()
                 needs_reset = False
@@ -539,50 +515,6 @@ class ChatConnection:
             logger.warning("[Runtime] could not update the model of session %s (%s)",
                            session.session_id, type(exc).__name__)
 
-    async def interrupt(self) -> None:
-        session = self.session
-        state = session.active_task_state
-        await self.reset([])
-        if state is not None:
-            tts_manager.cancel_pending(state.tts_key)
-        self.reply({
-            "type": "text_chunk",
-            "content": "[Interrupted by user]",
-            "emotion": "neutral",
-            "audio_degraded": True,
-            "degraded_reason": "interrupted",
-        })
-        self.reply({"type": "status", "dsk": "idle", "state": "done", "tts": "idle"})
-
-    def tts_debug(self, data: dict) -> None:
-        session = self.session
-        if "content" not in data or "emotion" not in data:
-            self.reply({"type": "error", "message": "tts_debug 需要 content 和 emotion 字段"})
-            return
-        emotion = data.get("emotion", "neutral")
-        content = data.get("content", "").strip()
-        if not content:
-            return
-        if emotion not in get_session_allowed_emotions(session):
-            self.reply({"type": "error", "message": f"未知情绪: {emotion}"})
-            return
-        if session.is_busy or session.turn_queue.active() is not None:
-            self.reply({"type": "error", "message": "系统正在处理中，请稍后再试"})
-            return
-        current = session.current
-        state = turn_state(session, session.session_id)
-        state.worldline = current.worldline
-        state.conversation_id = current.conversation_id
-        state.conversation_mode = current.mode
-        state.identity_mode = current.identity_mode
-        state.current_epoch = state.revision = current.generation
-        session.active_task_state = state
-        session.active_task_generation = current.generation
-        session.active_task_connection_id = self.connection_id
-        session.active_task = state.active_task = asyncio.create_task(
-            run_tts_pipeline(state, content, emotion, self.send_queue, current.generation)
-        )
-
     def stale_target(self) -> bool:
         """A control command without a task ID acts only on this connection's confirmed target."""
         if self.manager.binding(self.connection_id) is not None:
@@ -600,17 +532,15 @@ class ChatConnection:
         if pending is not None:
             pending.voice_stopped = True
         elif active is not None:
-            await stop_turn_voice(active.state)
-        elif session.active_task_state is not None:
-            await stop_turn_voice(session.active_task_state)
+            await active.state.stop_voice()
         self.reply({
             "type": "status",
-            "dsk": "thinking" if active is not None or pending is not None or session.is_busy else "idle",
+            "dsk": "thinking" if active is not None or pending is not None else "idle",
             "state": "voice_stopped",
             "tts": "idle",
         })
 
-    async def chat_send(self, frame_type: str, data: dict) -> None:
+    async def chat_send(self, data: dict) -> None:
         session = self.session
         if "message" in data:
             self.reply(SEND_OBSOLETE_FIELD)
@@ -619,30 +549,26 @@ class ChatConnection:
             self.reply(SEND_MISSING_CONTENT)
             return
         content = data.get("content", "").strip()
-        if not content and not (frame_type == "chat.send" and data.get("attachment_ids")):
+        if not content and not data.get("attachment_ids"):
             self.reply(SEND_EMPTY)
             return
         if len(content) > MAX_USER_MESSAGE_LENGTH:
             self.reply(SEND_TOO_LONG)
             return
-        preview_id = data.get("voice_preview_id") if frame_type == "chat.send" else None
+        preview_id = data.get("voice_preview_id")
         raw_attachments = data.get("attachment_ids")
         attachment_ids: tuple[str, ...] = ()
         if raw_attachments is not None:
             from app.services.attachments import MAX_ATTACHMENTS_PER_MESSAGE
 
             if (
-                frame_type != "chat.send"
-                or not isinstance(raw_attachments, list)
+                not isinstance(raw_attachments, list)
                 or len(raw_attachments) > MAX_ATTACHMENTS_PER_MESSAGE
                 or any(not isinstance(item, str) or not item.strip() for item in raw_attachments)
             ):
                 self.reply(SEND_INVALID_ATTACHMENTS)
                 return
             attachment_ids = tuple(dict.fromkeys(item.strip() for item in raw_attachments))
-        if session.is_busy or (session.protocol_version < 2 and session.turn_queue.has_work()):
-            self.reply(SEND_PROCESSING)
-            return
         manager = self.manager
         binding = manager.binding(self.connection_id)
         wanted = data.get("conversation_id")
@@ -743,10 +669,6 @@ class ChatConnection:
             await self.manager.release(self.connection_id)
             await session.turn_queue.disconnect(self.connection_id)
         finally:
-            if session.active_task and session.active_task_connection_id == self.connection_id:
-                if not session.active_task.done():
-                    session.active_task.cancel()
-                tasks.add(session.active_task)
             try:
                 await asyncio.wait(tasks)
             finally:
@@ -801,7 +723,7 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                 if frame_type == "session.set_runtime":
                     conn.reply(_runtime_error(data, "unauthenticated", "请先完成连接认证。"))
                     continue
-                if frame_type in ("chat", "chat.send"):
+                if frame_type == "chat.send":
                     conn.reply(SEND_NOT_READY)
                     continue
                 if frame_type != "auth":
@@ -821,7 +743,7 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                 continue
             
             if not conn.owner:
-                if frame_type in ("chat", "chat.send"):
+                if frame_type == "chat.send":
                     conn.reply(SEND_NOT_READY)
                     continue
                 break
@@ -853,18 +775,12 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                     continue
                 active = turn_queue.active()
                 pending = turn_queue.cancel_pending_start() if active is None else None
-                state = active.state if active is not None else session.active_task_state
-                pipeline = state.active_segment_pipeline if state is not None else None
-                if pipeline is not None:
-                    await pipeline.cancel(reason="user_turn_cancel")
+                if active is not None and active.state.active_segment_pipeline is not None:
+                    await active.state.active_segment_pipeline.cancel(reason="user_turn_cancel")
                 if pending is not None:
                     pending.end()
                 if active is not None:
                     await turn_queue.cancel(active)
-                elif state is not None and session.active_task_connection_id == conn.connection_id:
-                    await cancel_inflight(state)
-                if state is not None:
-                    tts_manager.cancel_pending(state.tts_key)
                 conn.reply({"type": "status", "dsk": "idle", "state": "cancelled", "tts": "idle"})
                 continue
 
@@ -884,16 +800,8 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                 await conn.config_update(data)
                 continue
                 
-            elif frame_type == "interrupt-signal":
-                await conn.interrupt()
-                continue
-
-            elif frame_type == "tts_debug":
-                conn.tts_debug(data)
-                continue
-
-            elif frame_type in ("chat", "chat.send"):
-                await conn.chat_send(frame_type, data)
+            elif frame_type == "chat.send":
+                await conn.chat_send(data)
                 
             else:
                 conn.reply({"type": "error", "message": f"Unknown frame type: {frame_type}"})

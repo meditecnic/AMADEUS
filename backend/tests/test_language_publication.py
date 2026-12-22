@@ -70,59 +70,14 @@ class _SilentTTSManager:
     async def synthesize_async(self, *a, **k):
         return b""
 
-    def reset_sequence(self, *a, **k):
-        return None
-
-    def cancel_pending(self, *a, **k):
-        return None
-
-    async def gather_pending(self, *a, **k):
-        return None
-
 
 class _RecordingTTSManager:
     def __init__(self):
-        self._callbacks = {}
-        self._next_sequence = {}
         self.texts: list[str] = []
-
-    def reset_sequence(self, session_id, send_callback):
-        self._callbacks[session_id] = send_callback
-        self._next_sequence[session_id] = 0
-
-    def cancel_pending(self, session_id):
-        self._callbacks.pop(session_id, None)
-        self._next_sequence.pop(session_id, None)
-
-    async def gather_pending(self, _session_id):
-        return None
 
     async def synthesize_async(self, text, emotion_tag, sovits_url=None):
         self.texts.append(text)
         return b"mocked_audio_bytes"
-
-    async def synthesize_and_queue(self, session_id, text, emotion_tag, sovits_url=None):
-        self.texts.append(text)
-        sequence = self._next_sequence.get(session_id, 0)
-        self._next_sequence[session_id] = sequence + 1
-        callback = self._callbacks.get(session_id)
-        if callback is not None:
-            await callback(
-                sequence,
-                {"audio": b"mocked_audio_bytes", "error": None, "text": text, "emotion": emotion_tag},
-            )
-        return sequence
-
-    async def queue_silent(self, session_id, text, emotion, reason):
-        sequence = self._next_sequence.get(session_id, 0)
-        self._next_sequence[session_id] = sequence + 1
-        callback = self._callbacks.get(session_id)
-        if callback is not None:
-            await callback(
-                sequence,
-                {"audio": None, "error": reason, "text": text, "emotion": emotion},
-            )
-        return sequence
 
 
 INCIDENT_GARBAGE_TAIL = (
@@ -634,7 +589,6 @@ def _run_v2_turn(app_client, session_id: str, user_text: str, *, enable_tts: boo
             "type": "auth",
             "api_key": "test-key",
             "client": "desktop",
-            "protocol_version": 2,
             "enable_tts": enable_tts,
         })
         ws.send_json({"type": "chat.send", "content": user_text})
@@ -757,32 +711,29 @@ def test_v2_ws_publication_recovery_code_switch_renderer_and_collapse(app_client
         assert corrupt not in persisted6
 
 
-def test_v1_ws_han_only_chinese_never_enters_chunks_history_or_tts(app_client):
-    """Legacy protocol must not bypass the shared per-segment language gate."""
+def test_han_only_chinese_never_enters_segments_history_or_tts(app_client):
     provider = _SequencedStreamProvider([
         "[EMO:neutral] 今天心情很好。そうね。",
         "[EMO:neutral] 今日は気分がいいわ。",
     ])
     tts = _RecordingTTSManager()
-    session_id = f"v1-han-only-{uuid.uuid4().hex[:8]}"
+    session_id = f"han-only-{uuid.uuid4().hex[:8]}"
 
     with pipeline_patch("deepseek_service", provider), pipeline_patch("tts_manager", tts), patch.object(processor, "execute_tool_call", new=AsyncMock()) as search:
         with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
             ws.send_json({"type": "auth", "api_key": "test-key"})
-            ws.send_json({"type": "chat", "content": "心情如何？"})
+            ws.send_json({"type": "chat.send", "content": "心情如何？"})
             responses = []
             while True:
                 frame = ws.receive_json()
                 responses.append(frame)
-                if frame.get("type") == "error" or (
-                    frame.get("type") == "status" and frame.get("dsk") == "idle"
-                ):
+                if frame.get("type") in {"error", "turn.completed"}:
                     break
 
     assert not any(frame.get("type") == "error" for frame in responses)
     search.assert_not_awaited()
     assert provider.call_count == 2
-    visible = "".join(f.get("content", "") for f in responses if f.get("type") == "text_chunk")
+    visible = "".join(f.get("ja", "") for f in responses if f.get("type") == "segment.ready")
     assert "今天心情很好" not in visible and "今日は気分がいいわ" in visible
     assert tts.texts and all("今天心情很好" not in t for t in tts.texts)
     assistant_content = _last_persisted_assistant(app_client, session_id)

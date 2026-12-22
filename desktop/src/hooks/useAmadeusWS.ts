@@ -21,7 +21,6 @@ import {
   withAbortNotice,
   withDrawnSheets,
   withHistoryIds,
-  withLastTranslation,
   withReplyStarted,
   withSegment,
   withTurnTranslation,
@@ -91,7 +90,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
 
-  const lastSentenceIdRef = useRef<number>(-1);
   const pendingSendRef = useRef<{
     id: string;
     content: string;
@@ -221,9 +219,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const [retry, setRetry] = useState<ReconnectState | null>(null);
   const [reconnectStopReason, setReconnectStopReason] = useState<ReconnectStopReason | null>(null);
   const voiceStoppedRef = useRef(false);
-  /** Legacy v1 per-send degradation flag (text_chunk has no turn identity). */
-  const audioDegradedNotifiedRef = useRef(false);
-  /** B1 v2: dedup bound to the server-accepted {turn_id, generation}, never to sendChat. */
+  /** Dedup bound to the server-accepted {turn_id, generation}, never to sendChat. */
   const audioDegradedV2Ref = useRef<{ turnId: string; generation: number; notified: boolean } | null>(null);
 
   // Stop heartbeat
@@ -310,7 +306,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setIsTurnActive(false);
     setIsSynthesizing(false);
     voiceStoppedRef.current = false;
-    audioDegradedNotifiedRef.current = false;
     audioDegradedV2Ref.current = null;
     pendingSendRef.current = null;
     tasksRef.current.clear();
@@ -407,7 +402,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           default_identity_mode: paramsRef.current.identityMode || 'okabe',
           self_name: paramsRef.current.selfName ?? '',
           client: 'desktop',
-          protocol_version: 2,
         };
         ws.send(JSON.stringify(authFrame));
         if (authTarget) {
@@ -779,9 +773,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             activeTurnNeedsHistory = false;
             activeAssistantMessageId = `assist_${msg.task_id}`;
             lookupMisses = [];
-            lastSentenceIdRef.current = -1;
             voiceStoppedRef.current = false;
-            audioDegradedNotifiedRef.current = false;
             watchedTaskRef.current = msg.task_id;
             startWatchdog();
             setIsThinking(true);
@@ -832,10 +824,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             activeGenerationRef.current = msg.generation;
             activeAssistantMessageId = `assist_${msg.turn_id}`;
             lookupMisses = [];
-            lastSentenceIdRef.current = -1;
             voiceStoppedRef.current = false;
-            audioDegradedNotifiedRef.current = false;
-            // Authoritative new round: bind v2 dedup identity to the accepted turn.
+            // Authoritative new round: bind the dedup identity to the accepted turn.
             audioDegradedV2Ref.current = { turnId: msg.turn_id, generation: msg.generation, notified: false };
             setIsThinking(true);
             setIsTurnActive(true);
@@ -1096,71 +1086,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             } else if (msg.tts === 'idle') {
               setIsSynthesizing(false);
             }
-            break;
-
-          case 'text_chunk':
-            pendingSendRef.current?.onAccepted?.();
-            pendingSendRef.current = null;
-            startWatchdog();
-            setIsThinking(false);
-            setActiveTool(null);
-            setActiveNotice(null);
-            if (
-              msg.emotion &&
-              ALLOWED_EMOTIONS.has(msg.emotion) &&
-              typeof msg.sentence_id === 'number' &&
-              msg.sentence_id !== lastSentenceIdRef.current
-            ) {
-              lastSentenceIdRef.current = msg.sentence_id;
-              setEmotion(msg.emotion as UseAmadeusWSReturn['emotion']);
-            }
-            if (msg.audio_degraded && paramsRef.current.onAudioDegraded) {
-              if (!audioDegradedNotifiedRef.current) {
-                audioDegradedNotifiedRef.current = true;
-                paramsRef.current.onAudioDegraded(msg.degraded_reason || 'unknown');
-              }
-            }
-            setMessages((prev) => {
-              const lastMsg = prev[prev.length - 1];
-              if (lastMsg && lastMsg.role === 'assistant' && lastMsg.id === activeAssistantMessageId) {
-                const updatedContent = lastMsg.content.includes(msg.content)
-                  ? lastMsg.content
-                  : lastMsg.content + msg.content;
-                const updatedEmotion = msg.emotion && ALLOWED_EMOTIONS.has(msg.emotion)
-                  ? (msg.emotion as Message['emotion'])
-                  : lastMsg.emotion;
-                return [
-                  ...prev.slice(0, -1),
-                  { ...lastMsg, content: updatedContent, emotion: updatedEmotion }
-                ];
-              } else {
-                activeAssistantMessageId = `assist_${Date.now()}`;
-                const initialEmotion = msg.emotion && ALLOWED_EMOTIONS.has(msg.emotion)
-                  ? (msg.emotion as Message['emotion'])
-                  : 'neutral';
-                return [
-                  ...prev,
-                  { id: activeAssistantMessageId, role: 'assistant', content: msg.content, emotion: initialEmotion }
-                ];
-              }
-            });
-            break;
-
-          case 'audio_chunk':
-            if (paramsRef.current.onAudioChunk && msg.data) {
-              paramsRef.current.onAudioChunk(msg.sentence_id, msg.data);
-            }
-            break;
-
-          case 'translation':
-            // Translation arrives at the end of the streaming lifecycle, clear watchdog
-            clearWatchdog();
-            setIsThinking(false);
-            setIsTurnActive(false);
-            setIsSynthesizing(false);
-            setActiveTool(null);
-            setActiveNotice(null);
-            setMessages((prev) => withLastTranslation(prev, msg.content));
             break;
 
           case 'error': {
@@ -1446,7 +1371,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     ]);
     setIsThinking(true);
     startWatchdog();
-    audioDegradedNotifiedRef.current = false;
     paramsRef.current.onLocalSend?.(id);
     return true;
   }, [canSendChat]);
@@ -1530,11 +1454,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       }
     });
   }, [sendRuntimeFrame]);
-
-  const sendDebugTts = useCallback((emotion: string, text: string) => {
-    if (!text.trim() || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-    wsRef.current.send(JSON.stringify({ type: 'tts_debug', emotion, content: text.trim() }));
-  }, []);
 
   const withdrawTurn = useCallback((taskId: string) => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return false;
@@ -1783,7 +1702,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     sendChat,
     stopVoice,
     cancelTurn,
-    sendDebugTts,
     updateConfig,
     setRuntime,
     reconnect,

@@ -127,14 +127,14 @@ def test_websocket_auth_reads_store_ignores_key_frame_and_allows_local_custom(
         return used_keys[-1]
 
     with app_client.websocket_connect("/ws/chat?session_id=credential-auth") as websocket:
-        websocket.send_json({"type": "auth", "protocol_version": 2, "enable_tts": False})
+        websocket.send_json({"type": "auth", "enable_tts": False})
         websocket.send_json({"type": "auth"})
         assert websocket.receive_json()["type"] == "session.ready"
         assert websocket.receive_json()["type"] == "error"
         assert turn_key(websocket) == "stored-provider-secret"
 
     with app_client.websocket_connect("/ws/chat?session_id=credential-frame-is-ignored") as websocket:
-        websocket.send_json({"type": "auth", "protocol_version": 2, "enable_tts": False,
+        websocket.send_json({"type": "auth", "enable_tts": False,
                              "api_key": "untrusted-frame-secret"})
         websocket.send_json({"type": "auth"})
         assert websocket.receive_json()["type"] == "session.ready"
@@ -158,7 +158,6 @@ def test_websocket_auth_reads_store_ignores_key_frame_and_allows_local_custom(
         websocket.send_json({
             "type": "auth",
             "conversation_id": conversation_id,
-            "protocol_version": 2,
         })
         websocket.send_json({"type": "auth"})
         assert websocket.receive_json()["type"] == "session.ready"

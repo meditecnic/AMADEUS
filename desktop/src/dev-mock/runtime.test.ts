@@ -137,7 +137,7 @@ describe('dev mock REST contracts', () => {
   });
 });
 
-describe('dev mock protocol v2', () => {
+describe('dev mock protocol', () => {
   it('keeps a conversation whose erasure never finished sealed, like the backend', () => {
     vi.useFakeTimers();
     const mock = createMockRuntime();

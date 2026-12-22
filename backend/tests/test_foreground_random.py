@@ -237,7 +237,7 @@ class Run:
             chat = self.connect_chat(slot)
         worldline, cid = self.pick_conversation()
         mode = self.rng.choice(("draft", "history", "history"))
-        frame = {"type": "auth", "protocol_version": 2, "client": "desktop", "enable_tts": True,
+        frame = {"type": "auth", "client": "desktop", "enable_tts": True,
                  "worldline": worldline, "conversation_mode": mode}
         if mode == "history" and self.rng.random() < 0.7:
             frame["conversation_id"] = cid
@@ -385,7 +385,7 @@ def test_f1_random_interleaving_keeps_the_invariants(env, seed):
         for worldline, count in ((SG, 3), (BETA, 2)):
             run.conversations[worldline] = [env.conv(worldline) for _ in range(count)]
         first = run.connect_chat(0)
-        first.peer.send({"type": "auth", "protocol_version": 2, "client": "desktop", "enable_tts": True,
+        first.peer.send({"type": "auth", "client": "desktop", "enable_tts": True,
                          "worldline": SG, "conversation_mode": "history",
                          "conversation_id": run.conversations[SG][0]})
         for step in range(STEPS):
@@ -562,7 +562,7 @@ def check_idle(run: Run, env) -> None:
     current = env.client.get("/api/worldline/current", params={"session_id": env.owner}).json()
     with ExitStack() as stack:
         chat = env.chat(stack)
-        chat.send({"type": "auth", "protocol_version": 2, "client": "desktop", "enable_tts": True,
+        chat.send({"type": "auth", "client": "desktop", "enable_tts": True,
                    "worldline": current["worldline"], "conversation_mode": "history"})
         ready = chat.expect("session.ready")
         selected = [row["id"] for row in env.listing(current["worldline"]) if row["is_selected"]]
@@ -583,4 +583,3 @@ def check_idle(run: Run, env) -> None:
     for cid in run.deleted:
         for worldline in (SG, BETA):
             assert cid not in [row["id"] for row in env.listing(worldline)]
-

@@ -185,7 +185,6 @@ def test_rule2_capability_gate_blocks_unverified_ocr_and_unopted_compatible_hist
         with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
             ws.send_json({
                 "type": "auth",
-                "protocol_version": 2,
                 "conversation_mode": "history",
                 "conversation_id": conv_builtin,
                 "worldline": "steins_gate",
@@ -239,7 +238,6 @@ def test_rule2_capability_gate_blocks_unverified_ocr_and_unopted_compatible_hist
         with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
             ws.send_json({
                 "type": "auth",
-                "protocol_version": 2,
                 "conversation_mode": "history",
                 "conversation_id": conv_img,
                 "worldline": "steins_gate",
@@ -337,7 +335,6 @@ def test_rule3_ocr_called_at_most_once_never_retried_on_followup_and_overpage_st
         with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
             ws.send_json({
                 "type": "auth",
-                "protocol_version": 2,
                 "conversation_mode": "history",
                 "conversation_id": conv_id,
                 "worldline": "steins_gate",
@@ -385,7 +382,6 @@ def test_rule3_ocr_called_at_most_once_never_retried_on_followup_and_overpage_st
         with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
             ws.send_json({
                 "type": "auth",
-                "protocol_version": 2,
                 "conversation_mode": "history",
                 "conversation_id": conv_nokey,
                 "worldline": "steins_gate",
@@ -553,7 +549,6 @@ def test_rule5_queued_attachment_cannot_be_deleted_and_never_drops_silently(
         with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
             ws.send_json({
                 "type": "auth",
-                "protocol_version": 2,
                 "conversation_mode": "history",
                 "conversation_id": conv_id,
                 "worldline": "steins_gate",

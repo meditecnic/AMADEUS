@@ -372,7 +372,6 @@ def test_websocket_auth_accepts_catalog_value_and_drops_unknown_control(
             {
                 "type": "auth",
                 "client": "desktop",
-                "protocol_version": 2,
                 "conversation_mode": "draft",
                 "provider_id": "openai",
                 "model": "gpt-5.6-luna",
@@ -389,7 +388,6 @@ def test_websocket_auth_accepts_catalog_value_and_drops_unknown_control(
             {
                 "type": "auth",
                 "client": "desktop",
-                "protocol_version": 2,
                 "conversation_mode": "draft",
                 "provider_id": "custom",
                 "model": "local-model",
@@ -417,7 +415,6 @@ def test_config_update_echoes_normalized_reasoning_effort(app_client, monkeypatc
             {
                 "type": "auth",
                 "client": "desktop",
-                "protocol_version": 2,
                 "conversation_mode": "draft",
                 "provider_id": "deepseek",
                 "model": "deepseek-v4-flash",
@@ -456,7 +453,6 @@ def test_config_update_accepts_catalog_model_and_rejects_unknown(
             {
                 "type": "auth",
                 "client": "desktop",
-                "protocol_version": 2,
                 "conversation_mode": "draft",
                 "provider_id": "deepseek",
                 "model": "deepseek-v4-flash",
@@ -503,7 +499,6 @@ def test_websocket_blocks_model_that_disappeared_before_any_provider_call(
                 {
                     "type": "auth",
                     "client": "desktop",
-                    "protocol_version": 2,
                     "conversation_mode": "draft",
                     "provider_id": "deepseek",
                     "model": "deepseek-v4-flash",
@@ -525,7 +520,7 @@ def test_websocket_blocks_model_that_disappeared_before_any_provider_call(
             assert frame["type"] == "error"
             assert frame["code"] == "model_unavailable"
             assert frame["recoverable"] is True
-            assert chat_ws.sessions[session_id].is_busy is False
+            assert chat_ws.sessions[session_id].turn_queue.active() is None
     finally:
         model_catalog.clear_discovery("deepseek")
 
@@ -550,7 +545,6 @@ def test_websocket_flash_defaults_to_high_without_overwriting_saved_low(
         auth_frame = {
             "type": "auth",
             "client": "desktop",
-            "protocol_version": 2,
             "conversation_mode": "draft",
             "provider_id": "deepseek",
             "model": model_id,

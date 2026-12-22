@@ -265,7 +265,6 @@ def test_leak_after_prefix_v2_ws_events_and_persistence_stay_clean(app_client):
                 "type": "auth",
                 "worldline": "steins_gate",
                 "client": "desktop",
-                "protocol_version": 2,
                 "conversation_mode": "draft",
             })
             ws.send_json({"type": "chat.send", "content": "你是谁？"})
@@ -310,50 +309,8 @@ def test_leak_after_prefix_v2_ws_events_and_persistence_stay_clean(app_client):
 
 
 class MockTTSManager:
-    def __init__(self):
-        self._callbacks = {}
-        self._next_sequence = {}
-
     async def synthesize_async(self, text: str, emotion_tag: str, sovits_url: str = None) -> bytes:
         return b"mocked_audio_bytes"
-
-    def reset_sequence(self, session_id: str, send_callback):
-        self._callbacks[session_id] = send_callback
-        self._next_sequence[session_id] = 0
-
-    def cancel_pending(self, session_id: str):
-        self._callbacks.pop(session_id, None)
-        self._next_sequence.pop(session_id, None)
-
-    async def gather_pending(self, session_id: str):
-        return None
-
-    async def _dispatch(self, session_id: str, payload: dict) -> int:
-        sequence = self._next_sequence.get(session_id, 0)
-        self._next_sequence[session_id] = sequence + 1
-        callback = self._callbacks.get(session_id)
-        if callback is not None:
-            await callback(sequence, payload)
-        return sequence
-
-    async def queue_silent(self, session_id: str, text: str, emotion: str, reason: str) -> int:
-        return await self._dispatch(
-            session_id,
-            {"audio": None, "error": reason, "text": text, "emotion": emotion},
-        )
-
-    async def synthesize_and_queue(
-        self,
-        session_id: str,
-        text: str,
-        emotion_tag: str,
-        sovits_url: str = None,
-    ) -> int:
-        audio = await self.synthesize_async(text, emotion_tag, sovits_url=sovits_url)
-        return await self._dispatch(
-            session_id,
-            {"audio": audio, "error": None, "text": text, "emotion": emotion_tag},
-        )
 
 
 def test_ws_leak_interception_retries_then_clean(app_client):
@@ -367,22 +324,22 @@ def test_ws_leak_interception_retries_then_clean(app_client):
 
         with app_client.websocket_connect("/ws/chat?session_id=test_leak_retry") as websocket:
             websocket.send_json({"type": "auth", "api_key": "test_key"})
-            websocket.send_json({"type": "chat", "content": "Who are you?"})
+            websocket.send_json({"type": "chat.send", "content": "Who are you?"})
 
             responses = []
             while True:
                 r = websocket.receive_json()
                 responses.append(r)
-                if r.get("type") == "status" and r.get("dsk") == "idle":
+                if r.get("type") in {"turn.completed", "error"}:
                     break
 
-            text_chunks = [r for r in responses if r.get("type") == "text_chunk"]
+            segments = [r for r in responses if r.get("type") == "segment.ready"]
 
             # 1. 重试必须发生：get_chat_stream 被调用 ≥2 次
             assert mock_ds.call_count >= 2, f"应触发重试，实际调用 {mock_ds.call_count} 次"
 
             # 2. 下发的所有文本都不得含 leak（guard 已在入队前拦截）
-            joined = "".join(c["content"] for c in text_chunks)
+            joined = "".join(c["ja"] for c in segments)
             assert not contains_leak(joined), f"仍下发了露馅文本: {joined}"
 
             # 3. 下发的是干净的红莉栖式反驳，而非 leak 原文
@@ -406,17 +363,17 @@ def test_ws_leak_fallback_when_retries_exhausted(app_client):
 
         with app_client.websocket_connect("/ws/chat?session_id=test_leak_exhaust") as websocket:
             websocket.send_json({"type": "auth", "api_key": "test_key"})
-            websocket.send_json({"type": "chat", "content": "你是AI吗"})
+            websocket.send_json({"type": "chat.send", "content": "你是AI吗"})
 
             responses = []
             while True:
                 r = websocket.receive_json()
                 responses.append(r)
-                if r.get("type") == "status" and r.get("dsk") == "idle":
+                if r.get("type") in {"turn.completed", "error"}:
                     break
 
-            text_chunks = [r for r in responses if r.get("type") == "text_chunk"]
-            joined = "".join(c["content"] for c in text_chunks)
+            segments = [r for r in responses if r.get("type") == "segment.ready"]
+            joined = "".join(c["ja"] for c in segments)
             assert not contains_leak(joined), f"兜底仍下发露馅: {joined}"
             assert mock_ds.call_count == 2
             assert "……今のはなし。もう一度言ってちょうだい。" in joined

@@ -31,7 +31,6 @@ def _auth_frame(**overrides):
     frame = {
         "type": "auth",
         "client": "desktop",
-        "protocol_version": 2,
         "worldline": "steins_gate",
         "conversation_mode": "draft",
         "default_identity_mode": "self",

@@ -96,8 +96,7 @@ async def _create_completion(**_kwargs) -> dict:
     }
 
 
-@pytest.mark.parametrize("protocol", [1, 2])
-def test_ws_memory_recorded_delivered_to_v2_only_and_scoped_to_active_conversation(app_client, monkeypatch, protocol):
+def test_ws_memory_recorded_is_scoped_to_the_active_conversation(app_client, monkeypatch):
     monkeypatch.setattr(memory_service, "embedder", _OfflineEmbedder())
     session_id = f"events-ws-{uuid4().hex[:8]}"
     conv = app_client.post(
@@ -124,27 +123,23 @@ def test_ws_memory_recorded_delivered_to_v2_only_and_scoped_to_active_conversati
         await asyncio.sleep(0.05)
 
     with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
-        ws.send_json({"type": "auth", "protocol_version": protocol, "conversation_id": conv["id"]})
+        ws.send_json({"type": "auth", "conversation_id": conv["id"]})
         assert ws.receive_json()["type"] == "session.ready"
 
-        # Job in another conversation/identity must NOT leak to active v2 socket.
+        # Job in another conversation/identity must NOT leak to the active socket.
         app_client.portal.call(run_job_for, other["id"], "okabe")
-        # Job in active conversation delivers memory.recorded to protocol v2 only.
+        # Job in active conversation delivers memory.recorded.
         app_client.portal.call(run_job_for, conv["id"], "self")
         ws.send_json({"type": "unknown-probe"})
         first = ws.receive_json()
-        if protocol == 2:
-            assert first["type"] == "memory.recorded", first
-            assert first["conversation_id"] == conv["id"]
-            assert ws.receive_json()["type"] == "error"
-        else:
-            assert first["type"] == "error"
+        assert first["type"] == "memory.recorded", first
+        assert first["conversation_id"] == conv["id"]
+        assert ws.receive_json()["type"] == "error"
 
 
 @pytest.mark.asyncio
 async def test_writer_rechecks_current_conversation():
     session = SessionState("writer192")
-    session.protocol_version = 2
     session.conversation_id = "now"
     queue: asyncio.Queue = asyncio.Queue()
     queue.put_nowait((session.current_epoch, {"type": "memory.recorded", "conversation_id": "old"}))

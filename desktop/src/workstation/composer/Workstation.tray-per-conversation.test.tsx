@@ -41,7 +41,6 @@ vi.mock('../../components/SettingsModal', () => ({
   persistSelfName: () => {},
   firstWebSearchProvider: () => 'tavily',
 }));
-vi.mock('../../components/TtsDebugPanel', () => ({ TtsDebugPanel: () => null }));
 vi.mock('../../components/AvatarViewer', () => ({ default: () => <div data-testid="avatar-stage" /> }));
 vi.mock('../../components/SpriteAnimator', () => ({ default: () => null }));
 vi.mock('../../components/BilingualMessage', () => ({

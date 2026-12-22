@@ -32,7 +32,6 @@ const providerRuntimeSocket = {
   sendChat: vi.fn(),
   stopVoice: vi.fn(),
   cancelTurn: vi.fn(),
-  sendDebugTts: vi.fn(),
   updateConfig: vi.fn(),
   reconnect: wsSpies.reconnect,
   switchConversation: wsSpies.switchConversation,
@@ -105,7 +104,6 @@ vi.mock('./HistorySidebar', async (importOriginal) => {
       ),
   };
 });
-vi.mock('./TtsDebugPanel', () => ({ TtsDebugPanel: () => null }));
 vi.mock('./AvatarViewer', () => ({ default: () => null }));
 vi.mock('./SpriteAnimator', () => ({ default: () => null }));
 vi.mock('./BilingualMessage', () => ({ BilingualMessage: () => null }));
@@ -977,7 +975,6 @@ describe('Workstation provider runtime changes', () => {
         sendChat,
         stopVoice: vi.fn(),
         cancelTurn: vi.fn(),
-        sendDebugTts: vi.fn(),
         updateConfig: vi.fn(),
         reconnect: wsSpies.reconnect,
         switchConversation: wsSpies.switchConversation,
@@ -1046,7 +1043,6 @@ function mockStreamingAssistant(overrides: {
     sendChat: vi.fn(),
     stopVoice: vi.fn(),
     cancelTurn,
-    sendDebugTts: vi.fn(),
     updateConfig: vi.fn(),
     reconnect: wsSpies.reconnect,
     switchConversation: wsSpies.switchConversation,
@@ -1185,7 +1181,6 @@ function mockReadyChat(overrides: {
     sendChat,
     stopVoice,
     cancelTurn: vi.fn(),
-    sendDebugTts: vi.fn(),
     updateConfig: vi.fn(),
     reconnect: wsSpies.reconnect,
     switchConversation: wsSpies.switchConversation,
@@ -1461,7 +1456,6 @@ describe('Workstation UX-ERROR-SURFACE-01 switch vs TTS errors', () => {
         sendChat: vi.fn(),
         stopVoice: vi.fn(),
         cancelTurn: vi.fn(),
-        sendDebugTts: vi.fn(),
         updateConfig: vi.fn(),
         reconnect: wsSpies.reconnect,
         switchConversation: wsSpies.switchConversation,
@@ -1879,7 +1873,6 @@ describe('Workstation UX-TRANSCRIPT-FOLLOW-01 conditional stick + jump', () => {
       sendChat: vi.fn(),
       stopVoice: vi.fn(),
       cancelTurn: vi.fn(),
-      sendDebugTts: vi.fn(),
       updateConfig: vi.fn(),
       reconnect: wsSpies.reconnect,
       switchConversation: wsSpies.switchConversation,
@@ -2135,7 +2128,6 @@ describe('Workstation UX-TRANSCRIPT-FOLLOW-01 conditional stick + jump', () => {
       sendChat,
       stopVoice: vi.fn(),
       cancelTurn: vi.fn(),
-      sendDebugTts: vi.fn(),
       updateConfig: vi.fn(),
       reconnect: wsSpies.reconnect,
       switchConversation: wsSpies.switchConversation,
@@ -2241,7 +2233,6 @@ describe('Workstation identity HUD label (backlog issue-2)', () => {
         sendChat: vi.fn(),
         stopVoice: vi.fn(),
         cancelTurn: vi.fn(),
-        sendDebugTts: vi.fn(),
         updateConfig: vi.fn(),
         reconnect: wsSpies.reconnect,
         switchConversation: wsSpies.switchConversation,

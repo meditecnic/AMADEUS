@@ -1,7 +1,4 @@
-import io
 import os
-import wave
-import struct
 import re
 import unicodedata
 import httpx
@@ -15,7 +12,6 @@ from app.domain.segments import (
     render_tts_pronunciation_surface,
 )
 from pathlib import Path
-from typing import Dict, List, Optional, Callable
 
 class TTSServiceError(Exception):
     """Sanitized synthesis failure with a stable client-facing code."""
@@ -264,47 +260,6 @@ def tts_speech_surface(text: str, quoted_source: str | None = None) -> tuple[str
     return console_safe("".join(parts)), "auto"
 
 
-def _peak_limit_wav(audio_bytes: bytes, threshold: int = 32000, target_peak: int = 30000) -> bytes:
-    """对 16-bit PCM WAV 做下行 peak-limit：仅当 peak > threshold 时衰减到 target_peak，不放大。"""
-    try:
-        with wave.open(io.BytesIO(audio_bytes), 'rb') as wf:
-            nch = wf.getnchannels()
-            sw = wf.getsampwidth()
-            fr = wf.getframerate()
-            n = wf.getnframes()
-            raw = wf.readframes(n)
-        if sw != 2:
-            return audio_bytes
-        samples = struct.unpack('<' + 'h' * n, raw)
-        peak = 0
-        for s in samples:
-            a = s if s >= 0 else -s
-            if a > peak:
-                peak = a
-        if peak <= threshold:
-            return audio_bytes
-        scale = target_peak / peak
-        out = []
-        for s in samples:
-            v = int(round(s * scale))
-            if v > 32767:
-                v = 32767
-            elif v < -32768:
-                v = -32768
-            out.append(v)
-        new_raw = struct.pack('<' + 'h' * n, *out)
-        buf = io.BytesIO()
-        with wave.open(buf, 'wb') as wf:
-            wf.setnchannels(nch)
-            wf.setsampwidth(sw)
-            wf.setframerate(fr)
-            wf.writeframes(new_raw)
-        return buf.getvalue()
-    except Exception as e:
-        print(f"[TTS peak-limit] skipped: {type(e).__name__}", flush=True)
-        return audio_bytes
-
-
 class TTSQueueManager:
     def __init__(self):
         self.sovits_url = config.SOVITS_URL
@@ -318,13 +273,6 @@ class TTSQueueManager:
         self.is_online = True                  # Kept for backward compatibility
 
         self.emotion_ref_map = EMOTION_REF_MAP
-
-        # OLV 风格序号缓冲：并行合成、有序投递、失败静默兜底（按 session 隔离）
-        self._payload_queue: Dict[str, dict] = {}
-        self._pending_tasks: Dict[str, List[asyncio.Task]] = {}
-        self._send_callback: Dict[str, Optional[Callable]] = {}
-        self._next_send_seq: Dict[str, int] = {}
-        self._sequence_counter: Dict[str, int] = {}
 
     def reference_for(self, emotion: str) -> dict[str, str] | None:
         """The emotion's own clip, or the neutral one: a missing clip should cost the mood, not the line."""
@@ -536,42 +484,6 @@ class TTSQueueManager:
                 diagnostic="unexpected_manager_error",
             ) from exc
 
-    async def stream_pcm(
-        self, text: str, emotion_tag: str, sovits_url: str | None = None,
-        quoted_source: str | None = None,
-    ):
-        """Yield (audio_format, pcm_chunk) from GPT-SoVITS streaming_mode=2."""
-        from app.services.audio_stream import WavStreamDemuxer
-        prepared = prepare_tts_text(text)
-        if prepared.error is not None:
-            raise TTSServiceError(prepared.error)
-
-        ref_config = self.reference_for(emotion_tag)
-        if ref_config is None:
-            raise TTSServiceError(AudioErrorCode.NO_REFERENCE)
-        client = await self.init_client()
-        sovits_url = await self._ensure_sidecar_url(sovits_url)
-        speech_text, text_lang = tts_speech_surface(prepared.text, quoted_source)
-        payload = {
-            # Same sidecar-only pronunciation surface as _async_tts_call.
-            "text": speech_text,
-            "text_lang": text_lang,
-            "ref_audio_path": ref_config["ref_audio_path"],
-            "prompt_text": ref_config["prompt_text"],
-            "prompt_lang": "ja",
-            "media_type": "wav",
-            "streaming_mode": 2,
-            **V2PRO_GENERATION_PARAMS,
-        }
-        demuxer = WavStreamDemuxer()
-        url = self._tts_url(sovits_url or self.sovits_url or "http://127.0.0.1:9880")
-        async with self.semaphore:
-            async with client.stream("POST", url, json=payload, timeout=self.timeout) as response:
-                response.raise_for_status()
-                async for chunk in response.aiter_bytes():
-                    for pcm in demuxer.feed(chunk):
-                        yield demuxer.format, pcm
-
     @staticmethod
     def _tts_url(value: str) -> str:
         try:
@@ -581,111 +493,6 @@ class TTSQueueManager:
                 AudioErrorCode.SERVICE_UNAVAILABLE,
                 diagnostic='sidecar_address_rejected',
             ) from exc
-
-    # ------------------------------------------------------------------
-    # OLV 风格序号缓冲队列：并行合成、有序投递、失败静默兜底
-    # ------------------------------------------------------------------
-    def reset_sequence(self, session_id: str, send_callback):
-        """每轮对话开始时调用，重置序号并注入发送回调。传入 None 可清空缓冲。"""
-        self._sequence_counter[session_id] = 0
-        self._next_send_seq[session_id] = 0
-        self._payload_queue[session_id] = {}
-        self._send_callback[session_id] = send_callback
-
-    def cancel_pending(self, session_id: str):
-        """取消所有在途合成任务（用于中断）。"""
-        tasks = self._pending_tasks.pop(session_id, [])
-        for t in tasks:
-            if not t.done():
-                t.cancel()
-        self._payload_queue.pop(session_id, None)
-        self._next_send_seq.pop(session_id, None)
-        self._sequence_counter.pop(session_id, None)
-        self._send_callback.pop(session_id, None)
-
-    async def gather_pending(self, session_id: str):
-        """等待指定 session 的所有在途合成任务完成。"""
-        tasks = self._pending_tasks.get(session_id, [])
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-
-    def _next_seq(self, session_id: str) -> int:
-        seq = self._sequence_counter.get(session_id, 0)
-        self._sequence_counter[session_id] = seq + 1
-        return seq
-
-    async def queue_silent(self, session_id: str, text: str, emotion: str, reason: str) -> int:
-        """提交一个静默占位（action_only / user_disabled），通过同一有序缓冲投递，保证顺序。"""
-        seq = self._next_seq(session_id)
-        await self._ordered_dispatch(session_id, seq, {"audio": None, "error": reason, "text": text, "emotion": emotion})
-        return seq
-
-    async def _ordered_dispatch(self, session_id: str, seq: int, payload):
-        """将完成的结果放入缓冲，按序号顺序通过 callback 发送。"""
-        if session_id not in self._payload_queue:
-            self._payload_queue[session_id] = {}
-        self._payload_queue[session_id][seq] = payload
-        cb = self._send_callback.get(session_id)
-        while self._next_send_seq.get(session_id, 0) in self._payload_queue.get(session_id, {}):
-            item = self._payload_queue[session_id].pop(self._next_send_seq[session_id])
-            if cb is not None:
-                try:
-                    await cb(self._next_send_seq[session_id], item)
-                except Exception as e:
-                    print(f"[TTS Dispatch] callback error seq={self._next_send_seq[session_id]}: {type(e).__name__}", flush=True)
-            self._next_send_seq[session_id] = self._next_send_seq.get(session_id, 0) + 1
-
-    async def synthesize_and_queue(self, session_id: str, text: str, emotion_tag: str, sovits_url: str | None = None) -> int:
-        """提交合成任务，立即返回序号。完成后自动有序投递。失败时投递 silent payload。"""
-        seq = self._next_seq(session_id)
-        task = asyncio.create_task(self._synthesize_worker(session_id, seq, text, emotion_tag, sovits_url))
-        self._pending_tasks.setdefault(session_id, []).append(task)
-        task.add_done_callback(lambda t: self._pending_tasks.get(session_id, []).remove(t) if t in self._pending_tasks.get(session_id, []) else None)
-        return seq
-
-    async def _synthesize_worker(self, session_id: str, seq: int, text: str, emotion_tag: str, sovits_url: str | None = None):
-        prepared = prepare_tts_text(text)
-        if prepared.error is not None:
-            await self._ordered_dispatch(session_id, seq, {
-                "audio": None,
-                "error": prepared.error.value,
-                "text": text,
-                "emotion": emotion_tag,
-            })
-            return
-        ref_config = self.reference_for(emotion_tag)
-        if ref_config is None:
-            await self._ordered_dispatch(session_id, seq, {"audio": None, "error": f"no_ref:{emotion_tag}", "text": text, "emotion": emotion_tag})
-            return
-        await self.init_client()
-        sovits_url = await self._ensure_sidecar_url(sovits_url)
-        try:
-            async with self.semaphore:
-                audio_bytes = await asyncio.wait_for(
-                    self._async_tts_call(prepared.text, ref_config, sovits_url=sovits_url),
-                    timeout=self.timeout
-                )
-            audio_bytes = _peak_limit_wav(audio_bytes)
-            await self._ordered_dispatch(session_id, seq, {"audio": audio_bytes, "error": None, "text": text, "emotion": emotion_tag})
-        except asyncio.CancelledError:
-            await self._ordered_dispatch(session_id, seq, {"audio": None, "error": "cancelled", "text": text, "emotion": emotion_tag})
-            raise
-        except TTSServiceError as exc:
-            print(f"[TTS Error] seq={seq} failed: {exc.code.value}", flush=True)
-            await self._ordered_dispatch(session_id, seq, {
-                "audio": None,
-                "error": exc.code.value,
-                "text": text,
-                "emotion": emotion_tag,
-            })
-        except Exception as exc:
-            print(f"[TTS Error] seq={seq} failed: {type(exc).__name__}", flush=True)
-            await self._ordered_dispatch(session_id, seq, {
-                "audio": None,
-                "error": AudioErrorCode.SYNTHESIS_FAILED.value,
-                "text": text,
-                "emotion": emotion_tag,
-            })
 
 # Singleton manager
 tts_manager = TTSQueueManager()

@@ -20,7 +20,6 @@ _MODULES = (
     "app.services.turn_pipeline.background_tasks",
     "app.services.turn_pipeline.history_compression",
     "app.services.turn_pipeline.generation",
-    "app.services.turn_pipeline.tts_delivery",
     "app.services.turn_pipeline.processor",
     "app.services.turn_pipeline.lifecycle",
     "app.services.turn_pipeline.requests",

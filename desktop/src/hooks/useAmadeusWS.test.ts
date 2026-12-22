@@ -38,7 +38,7 @@ const params: UseAmadeusWSParams = {
 };
 
 
-describe('useAmadeusWS v2', () => {
+describe('useAmadeusWS', () => {
   it('emits one local-send cue only for an actual outgoing chat frame', () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     const onLocalSend = vi.fn();
@@ -185,7 +185,6 @@ describe('useAmadeusWS v2', () => {
     const auth = JSON.parse(socket.sent[0]);
     expect(auth).toMatchObject({
       type: 'auth',
-      protocol_version: 2,
       conversation_mode: 'draft',
       provider_id: 'deepseek',
       model: 'deepseek-v4-flash',
@@ -860,7 +859,7 @@ describe('useAmadeusWS v2', () => {
     unmount();
   });
 
-  it('negotiates v2, sends chat.send, and ignores late generations', () => {
+  it('authenticates, sends chat.send, and ignores late generations', () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     const { result, unmount } = renderHook(() => useAmadeusWS(params));
     const socket = FakeWebSocket.instances[0];
@@ -869,7 +868,6 @@ describe('useAmadeusWS v2', () => {
     const auth = JSON.parse(socket.sent[0]);
     expect(auth).toMatchObject({
       type: 'auth',
-      protocol_version: 2,
       conversation_id: 'conversation-one',
     });
     expect(auth).not.toHaveProperty('api_key');

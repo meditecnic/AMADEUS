@@ -279,7 +279,6 @@ async def test_processor_deepseek_first_round_profile_and_recall_exclusion(isola
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", staticmethod(fake_stream))
     _patch_turn_side_effects(monkeypatch, [deepseek_service])
     session = await _processor_session(owner, provider_id="deepseek", model="deepseek-v4-flash")
-    session.protocol_version = 2
     session.append_message({"role": "user", "content": SUPPLEMENT_QUERY, "id": None})
     queue: asyncio.Queue = asyncio.Queue()
     await processor_loop(session, SUPPLEMENT_QUERY, queue, session.current_epoch)

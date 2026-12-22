@@ -288,7 +288,7 @@ class Env:
 
 def auth(peer: Peer, cid: str | None = None, *, worldline: str = SG, tts: bool = True) -> dict:
     peer.send({
-        "type": "auth", "protocol_version": 2, "client": "desktop",
+        "type": "auth", "client": "desktop",
         "conversation_id": cid, "conversation_mode": "history" if cid else "draft",
         "enable_tts": tts, "worldline": worldline,
     })
@@ -325,6 +325,7 @@ def turn_frames(frames: list[dict], turn_id: str) -> list[str]:
 @pytest.fixture
 def env(app_client, monkeypatch):
     from app.routers import chat_ws, voice_ws
+    from app.services import tts_queue
     from app.services.conversations import conversation_service
     from app.services.memory_v11 import jobs
 
@@ -332,7 +333,7 @@ def env(app_client, monkeypatch):
     tts = AsyncMock(return_value=wav())
     patch_pipeline(monkeypatch, "deepseek_service", provider)
     patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value=""))
-    monkeypatch.setattr(type(chat_ws.tts_manager), "synthesize_async", tts)
+    monkeypatch.setattr(type(tts_queue.tts_manager), "synthesize_async", tts)
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", lambda *_a, **_k: None)
     monkeypatch.setattr(jobs, "enqueue_memory_job", AsyncMock())
     transcript = {"text": "音声の質問"}
@@ -386,4 +387,3 @@ async def load_selected(state, worldline: str = SG) -> None:
     state.conversation_mode = "history"
     state.identity_mode = normalize_identity_mode(selected.get("identity_mode"))
     await load_turn_state(state, worldline, state.conversation_id)
-

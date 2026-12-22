@@ -80,10 +80,10 @@ async def test_lifespan_shutdown_cancels_open_chat_and_slow_turn(monkeypatch, fa
             connection = asyncio.create_task(data_relocation.RelocationMiddleware(handler)(
                 scope, incoming.get, outgoing.put))
             assert (await asyncio.wait_for(outgoing.get(), 2))['type'] == 'websocket.accept'
-            await send_frame({'type': 'auth', 'protocol_version': 2, 'client': 'desktop',
+            await send_frame({'type': 'auth', 'client': 'desktop',
                               'conversation_mode': 'draft', 'enable_tts': False})
             assert (await frame())['type'] == 'session.ready'
-            await send_frame({'type': 'chat', 'content': 'hello'})
+            await send_frame({'type': 'chat.send', 'content': 'hello'})
             await asyncio.wait_for(slow_started.wait(), 2)
             session = chat_ws.sessions[session_id]
             turn = session.turn_queue.active()

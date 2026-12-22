@@ -238,9 +238,8 @@ def test_checksum_and_position_write_failures_roll_back(data_root, managed, tmp_
 
 
 def test_move_api_warnings_busy_and_failure_reopens_gate(data_root, managed, tmp_path_factory, monkeypatch, relocation_state):
-    from app.routers import chat_ws
     from app.services import backups
-    from types import SimpleNamespace
+    from app.services.conversation_slots import registry
     from unittest.mock import AsyncMock
     import asyncio
 
@@ -249,10 +248,10 @@ def test_move_api_warnings_busy_and_failure_reopens_gate(data_root, managed, tmp
     with TestClient(app, base_url='http://localhost') as client:
         response = client.post('/api/data/location/move', json={'path': str(target)})
         assert response.status_code == 409 and response.json()['detail']['code'] == 'warnings_not_acknowledged'
-        monkeypatch.setattr(chat_ws, 'sessions', {'test': SimpleNamespace(active_task=SimpleNamespace(done=lambda: False))})
+        running = registry.register('steins_gate', 'test', 'open-conversation', 'turn', None)
         response = client.post('/api/data/location/move', json={'path': str(target), 'acknowledge_warnings': True})
         assert response.json()['detail']['code'] == 'conversation_active'
-        monkeypatch.setattr(chat_ws, 'sessions', {})
+        running.release()
         (data_root / 'restore-request.json').write_text('{}', encoding='utf-8')
         response = client.post('/api/data/location/move', json={'path': str(target), 'acknowledge_warnings': True})
         assert response.json()['detail']['code'] == 'restore_pending'

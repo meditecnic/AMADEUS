@@ -33,7 +33,6 @@ vi.mock('./SettingsModal', () => ({
   loadStoredSelfName: () => '',
   persistSelfName: () => {},
 }));
-vi.mock('./TtsDebugPanel', () => ({ TtsDebugPanel: () => null }));
 vi.mock('./AvatarViewer', () => ({ default: () => <div data-testid="avatar-stage" /> }));
 vi.mock('./SpriteAnimator', () => ({ default: () => null }));
 vi.mock('./BilingualMessage', () => ({
