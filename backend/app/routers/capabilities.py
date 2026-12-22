@@ -1,26 +1,12 @@
 from __future__ import annotations
 
-from typing import Literal
-
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.services.capabilities import OptInRefused, capability_manifest, set_opt_in
+from app.services.capabilities import capability_manifest
 from app.services.speech import speech_service
 
 router = APIRouter()
-
-
-def _not_open() -> HTTPException:
-    return HTTPException(status_code=501, detail={"code": "not_open"})
-
-
-class OptInUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    provider_id: str = Field(min_length=1)
-    model: str = Field(min_length=1)
-    capability: Literal["vision", "ocr", "web_search", "web_fetch"]
-    enabled: bool
 
 
 class VoiceInputUpdate(BaseModel):
@@ -31,14 +17,6 @@ class VoiceInputUpdate(BaseModel):
 @router.get("/api/capabilities")
 async def get_capabilities(provider_id: str = Query(..., min_length=1), model: str = Query(..., min_length=1)):
     return await capability_manifest(provider_id, model)
-
-
-@router.patch("/api/capabilities/opt-in")
-async def patch_capability_opt_in(update: OptInUpdate):
-    try:
-        return await set_opt_in(update.provider_id, update.model, update.capability, update.enabled)
-    except OptInRefused as refused:
-        raise HTTPException(status_code=refused.status, detail={"code": refused.code}) from None
 
 
 def _voice_input() -> dict:

@@ -817,15 +817,6 @@ CREATE TABLE IF NOT EXISTS provider_settings (
     provider_id TEXT PRIMARY KEY,
     visible_models TEXT NOT NULL DEFAULT '[]'
 );
-CREATE TABLE IF NOT EXISTS capability_opt_ins (
-    provider_id TEXT NOT NULL,
-    base_url TEXT NOT NULL,
-    model TEXT NOT NULL,
-    capability TEXT NOT NULL CHECK(capability IN ('vision','ocr','web_search','web_fetch')),
-    enabled INTEGER NOT NULL CHECK(enabled IN (0,1)),
-    updated_at_utc TEXT NOT NULL,
-    PRIMARY KEY(provider_id, base_url, model, capability)
-);
 """
 
 
@@ -1619,33 +1610,6 @@ async def provider_visible_models(provider_id: str, models: list[str] | None = N
             "SELECT visible_models FROM provider_settings WHERE provider_id=?", (provider_id,),
         )).fetchone()
         return json.loads(row[0]) if row else []
-    finally:
-        await db.close()
-
-
-async def capability_opt_ins(provider_id: str, base_url: str, model: str) -> dict[str, bool]:
-    db = await get_db("steins_gate", "control")
-    try:
-        cur = await db.execute(
-            "SELECT capability, enabled FROM capability_opt_ins WHERE provider_id=? AND base_url=? AND model=?",
-            (provider_id, base_url, model),
-        )
-        return {str(row[0]): bool(row[1]) for row in await cur.fetchall()}
-    finally:
-        await db.close()
-
-
-async def save_capability_opt_in(provider_id: str, base_url: str, model: str, capability: str, enabled: bool) -> None:
-    db = await get_db("steins_gate", "control")
-    try:
-        await db.execute(
-            """INSERT INTO capability_opt_ins(provider_id,base_url,model,capability,enabled,updated_at_utc)
-               VALUES(?,?,?,?,?,?)
-               ON CONFLICT(provider_id,base_url,model,capability)
-               DO UPDATE SET enabled=excluded.enabled, updated_at_utc=excluded.updated_at_utc""",
-            (provider_id, base_url, model, capability, int(enabled), datetime.now(timezone.utc).isoformat()),
-        )
-        await db.commit()
     finally:
         await db.close()
 

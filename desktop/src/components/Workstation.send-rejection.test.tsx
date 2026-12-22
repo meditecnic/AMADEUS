@@ -244,7 +244,7 @@ beforeEach(() => {
     }
     if (url.startsWith('/api/providers/deepseek/models')) return json({ catalog: [VISION_MODEL], discovery_status: 'live' });
     if (url.startsWith('/api/capabilities?')) {
-      const readyEntry = { state: 'ready', gate: 'verified', sends_to: ['deepseek'], reason: null, opt_in: { required: false, enabled: false } };
+      const readyEntry = { state: 'ready', sends_to: ['deepseek'], reason: null };
       return json({
         provider_id: 'deepseek',
         model: 'deepseek-vision',
@@ -252,9 +252,9 @@ beforeEach(() => {
         capabilities: {
           vision: readyEntry,
           ocr: readyEntry,
-          web_search: { state: 'off', gate: 'not_applicable', sends_to: [], reason: null, opt_in: { required: false, enabled: false } },
-          web_fetch: { state: 'off', gate: 'not_applicable', sends_to: [], reason: null, opt_in: { required: false, enabled: false } },
-          voice_input: { state: 'off', gate: 'not_applicable', sends_to: [], reason: null, opt_in: { required: false, enabled: false } },
+          web_search: { state: 'off', sends_to: [], reason: null },
+          web_fetch: { state: 'off', sends_to: [], reason: null },
+          voice_input: { state: 'off', sends_to: [], reason: null },
           sheets: readyEntry,
         },
       });

@@ -89,10 +89,9 @@ def _client(tmp_path, monkeypatch) -> TestClient:
     return TestClient(app, base_url="http://localhost", headers=ORIGIN)
 
 
-def _create_opted_profile(
+def _create_profile(
     client: TestClient,
     *,
-    capabilities_to_enable: tuple[str, ...] = (),
     display_name: str = "Compatible Stage2",
     model: str = VISION_MODEL,
     endpoint: str = VISION_ENDPOINT,
@@ -112,17 +111,6 @@ def _create_opted_profile(
         json={"api_key": "sk-custom-stage2"},
     )
     assert cred.status_code == 200, cred.text
-    for cap in capabilities_to_enable:
-        opt = client.patch(
-            "/api/capabilities/opt-in",
-            json={
-                "provider_id": provider_id,
-                "model": model,
-                "capability": cap,
-                "enabled": True,
-            },
-        )
-        assert opt.status_code == 200, opt.text
     return provider_id
 
 
@@ -345,14 +333,16 @@ def test_image_history_after_provider_switch(isolated_provider_credentials, tmp_
         pause_first_chat=started, fail_first_chat="turn_failed" in (outcome, regenerate),
     )
     with _client(tmp_path, monkeypatch) as client:
-        caps = () if outcome == "vision_not_allowed" else ("vision", "ocr")
-        first = _create_opted_profile(client, capabilities_to_enable=caps)
+        if outcome == "vision_not_allowed":
+            first, first_model = "deepseek", "deepseek-v4-pro"
+        else:
+            first, first_model = _create_profile(client), VISION_MODEL
         second_model = "kimi-for-coding"
-        second = _create_opted_profile(
-            client, capabilities_to_enable=("vision",), display_name="Second",
+        second = _create_profile(
+            client, display_name="Second",
             model=second_model, endpoint="https://api.kimi.com/coding/v1",
         )
-        cid = _create_conv(client, session_id, first, VISION_MODEL)
+        cid = _create_conv(client, session_id, first, first_model)
         params = {"session_id": session_id, "worldline": "steins_gate"}
 
         def upload(name, mime, data):
@@ -367,7 +357,7 @@ def test_image_history_after_provider_switch(isolated_provider_credentials, tmp_
         ids = [upload("private.png", "image/png", png)]
         if outcome == "ocr_request_failed":
             ids.append(upload("scan.pdf", "application/pdf", _pdf_bytes(1)))
-        runtime = {"conversation_id": cid, "worldline": "steins_gate", "model": VISION_MODEL}
+        runtime = {"conversation_id": cid, "worldline": "steins_gate", "model": first_model}
         with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
             ws.send_json({
                 **runtime, "type": "auth", "conversation_mode": "history",
@@ -431,12 +421,12 @@ def test_unconfirmed_image_keeps_search_blocked(isolated_provider_credentials, t
     socket = f"/ws/chat?session_id={session_id}"
     png = _png_bytes()
     with _client(tmp_path, monkeypatch) as client:
-        provider = _create_opted_profile(client, capabilities_to_enable=("vision",) if legacy else ())
-        cid = _create_conv(client, session_id, provider, VISION_MODEL)
+        provider, model = (_create_profile(client), VISION_MODEL) if legacy else ("deepseek", "deepseek-v4-pro")
+        cid = _create_conv(client, session_id, provider, model)
         auth = {
             "type": "auth", "conversation_mode": "history", "conversation_id": cid,
             "worldline": "steins_gate", "client": "desktop", "provider_id": provider,
-            "model": VISION_MODEL, "enable_tts": False,
+            "model": model, "enable_tts": False,
         }
         upload = client.post(
             f"/api/conversations/{cid}/attachments", params={**params, "name": "note.png"},
@@ -483,7 +473,7 @@ def test_vision_upload_send_reopen_history_cap_and_non_vision_degradation(
     _install_fake_providers(monkeypatch, chat_requests=chat_requests, ocr_requests=ocr_requests)
 
     with _client(tmp_path, monkeypatch) as client:
-        provider_id = _create_opted_profile(client, capabilities_to_enable=("vision",))
+        provider_id = _create_profile(client)
         conv_id = _create_conv(client, session_id, provider_id, VISION_MODEL)
 
         uploaded_ids: list[str] = []
@@ -612,7 +602,7 @@ def test_ocr_text_is_user_data_counted_once_and_searches_nothing_by_itself(
             "/api/search/credential",
             json={"provider": "tavily", "api_key": "tvly-test-key"},
         ).status_code == 200
-        provider_id = _create_opted_profile(client, capabilities_to_enable=("ocr",))
+        provider_id = _create_profile(client)
         conv_id = _create_conv(client, session_id, provider_id, VISION_MODEL)
 
         pdf_res = client.post(
@@ -715,7 +705,7 @@ def test_erasure_removes_attachments_thumbnails_and_ocr_plaintext_and_backups_sk
     )
 
     with _client(tmp_path, monkeypatch) as client:
-        provider_id = _create_opted_profile(client, capabilities_to_enable=("vision", "ocr"))
+        provider_id = _create_profile(client)
         conv_id = _create_conv(client, session_id, provider_id, VISION_MODEL)
         img_id = client.post(
             f"/api/conversations/{conv_id}/attachments",
@@ -916,7 +906,7 @@ def test_v2_vision_recovery_fallback_keeps_image_undelivered(
     png = _png_bytes()
     params = {"session_id": session_id, "worldline": "steins_gate"}
     with _client(tmp_path, monkeypatch) as client:
-        provider_id = _create_opted_profile(client, capabilities_to_enable=("vision",))
+        provider_id = _create_profile(client)
         conv_id = _create_conv(client, session_id, provider_id, VISION_MODEL)
         upload = client.post(
             f"/api/conversations/{conv_id}/attachments",
@@ -969,3 +959,31 @@ def test_v2_vision_recovery_fallback_keeps_image_undelivered(
         followup_payload = json.dumps(chat_requests[-1]["messages"], ensure_ascii=False)
         assert base64.b64encode(png).decode("ascii") not in followup_payload
         assert "[图片附件（未确认送达，原图未发送）：photo.png]" in followup_payload
+
+
+def test_a_built_in_model_that_sees_images_gets_the_image(isolated_provider_credentials, tmp_path, monkeypatch):
+    requests, ocr_requests = [], []
+    _install_fake_providers(monkeypatch, chat_requests=requests, ocr_requests=ocr_requests)
+    session_id = "built-in-vision"
+    params = {"session_id": session_id, "worldline": "steins_gate"}
+    png = _png_bytes()
+    with _client(tmp_path, monkeypatch) as client:
+        cid = _create_conv(client, session_id, "deepseek", "deepseek-flash")
+        ids = []
+        for name, mime, data in (("board.png", "image/png", png), ("paper.pdf", "application/pdf", _pdf_bytes(1))):
+            uploaded = client.post(f"/api/conversations/{cid}/attachments", params={**params, "name": name},
+                                   content=data, headers={"content-type": mime})
+            assert uploaded.status_code == 201, uploaded.text
+            ids.append(uploaded.json()["id"])
+        with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
+            ws.send_json({
+                "type": "auth", "conversation_mode": "history", "conversation_id": cid,
+                "worldline": "steins_gate", "client": "desktop", "provider_id": "deepseek",
+                "model": "deepseek-flash", "enable_tts": False,
+            })
+            assert ws.receive_json()["type"] == "session.ready"
+            ws.send_json({"type": "chat.send", "conversation_id": cid, "content": "看看这张图和这份文件",
+                          "attachment_ids": ids})
+            _ws_recv_until(ws, {"turn.completed"})
+    assert base64.b64encode(png).decode("ascii") in json.dumps(requests[-1]["messages"])
+    assert len(ocr_requests) == 1

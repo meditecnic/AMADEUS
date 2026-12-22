@@ -536,25 +536,14 @@
     },
     "capability_entry": {
       "type": "object",
-      "required": ["state", "gate", "sends_to", "reason", "opt_in"],
+      "required": ["state", "sends_to", "reason"],
       "properties": {
         "state": { "type": "string", "enum": ["ready", "via", "off", "unavailable"] },
-        "gate": { "type": "string", "enum": ["verified", "unverified", "not_applicable"] },
         "sends_to": {
           "type": "array",
           "items": { "type": "string", "minLength": 1 }
         },
-        "reason": { "type": ["string", "null"] },
-        "opt_in": {
-          "type": "object",
-          "description": "required: a compatible endpoint or aggregator (a custom profile) offers this ability without a passed gate, so it stays off (reason opt_in_required) until the user turns it on with PATCH /api/capabilities/opt-in. The choice is kept per provider, endpoint address, model and ability; a new address asks again.",
-          "required": ["required", "enabled"],
-          "properties": {
-            "required": { "type": "boolean" },
-            "enabled": { "type": "boolean" }
-          },
-          "additionalProperties": false
-        }
+        "reason": { "type": ["string", "null"] }
       },
       "additionalProperties": false
     },
@@ -3376,30 +3365,6 @@
           }
         },
         "error_statuses": [422]
-      },
-      "PATCH /api/capabilities/opt-in": {
-        "method": "PATCH",
-        "path": "/api/capabilities/opt-in",
-        "frontend_used": true,
-        "request_body": {
-          "type": "object",
-          "required": ["provider_id", "model", "capability", "enabled"],
-          "properties": {
-            "provider_id": { "type": "string", "minLength": 1 },
-            "model": { "type": "string", "minLength": 1 },
-            "capability": { "type": "string", "enum": ["vision", "ocr", "web_search", "web_fetch"] },
-            "enabled": { "type": "boolean" }
-          },
-          "additionalProperties": false
-        },
-        "responses": {
-          "200": {
-            "content_type": "application/json",
-            "schema": { "$ref": "#/definitions/capability_manifest" }
-          }
-        },
-        "error_statuses": [404, 409, 422],
-        "error_codes": ["provider_not_found", "opt_in_not_required"]
       },
       "POST /api/conversations/{conversation_id}/attachments": {
         "method": "POST",

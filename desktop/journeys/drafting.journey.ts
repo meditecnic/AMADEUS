@@ -221,7 +221,7 @@ test.describe('drafting', () => {
     await expect(page.getByRole('button', { name: '模型', exact: true })).toContainText('Mock Vision');
     await app.openSystemPage(/^连接/);
     await expect(region).toHaveAccessibleName(/Mock Vision/);
-    await expect(ability('看图')).toContainText('未验证');
+    await expect(ability('看图')).toContainText('能用');
   });
 
   test('an image the model cannot see holds the line, with the switch to a model that can, one step away', async ({ page, app }) => {

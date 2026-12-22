@@ -13,9 +13,9 @@ Verifies four guarantees with zero private-attribute coupling:
    reading cannot slip past), and every declared server_to_client frame type
    for both /ws/chat (26/26) and /ws/voice (23/23, including shared-session v2
    passthrough) is emitted live and enforced by exact set-equality assertions.
-4. All 70/70 frontend-called HTTP endpoints are executed live against the real
+4. All 69/69 frontend-called HTTP endpoints are executed live against the real
    FastAPI app with strict media-type, header, and schema validation, enforced
-   by an exact 70/70 coverage set-equality assertion plus live checks of key
+   by an exact 69/69 coverage set-equality assertion plus live checks of key
    frontend-handled error branches (206/416/404, 409 data_unavailable, 422).
 """
 
@@ -905,7 +905,7 @@ def test_ws_voice_all_contract_server_frames_emitted_and_validated(contract_clie
 
 
 # ---------------------------------------------------------------------------
-# 5. Live HTTP contract validation across ALL 70/70 frontend API endpoints
+# 5. Live HTTP contract validation across ALL 69/69 frontend API endpoints
 # ---------------------------------------------------------------------------
 
 def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[str]) -> None:
@@ -1162,31 +1162,6 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     r = app_client.patch(f"/api/providers/custom-profiles/{profile['provider_id']}", json=patch_profile)
     assert r.status_code == 200
     _assert_http(r, "PATCH", "/api/providers/custom-profiles/{provider_id}", observed_http)
-
-    opt_in = {"provider_id": profile["provider_id"], "model": "local-model", "capability": "vision", "enabled": True}
-    validate_http_request("PATCH", "/api/capabilities/opt-in", opt_in)
-    for refused, status, code in (
-        ({**opt_in, "provider_id": "deepseek", "model": "deepseek-chat"}, 409, "opt_in_not_required"),
-        ({**opt_in, "provider_id": "custom:missing"}, 404, "provider_not_found"),
-    ):
-        r = app_client.patch("/api/capabilities/opt-in", json=refused)
-        assert r.status_code == status
-        assert _assert_http(r, "PATCH", "/api/capabilities/opt-in")["detail"]["code"] == code
-    r = app_client.patch("/api/capabilities/opt-in", json={**opt_in, "capability": "voice_input"})
-    assert r.status_code == 422
-    _assert_http(r, "PATCH", "/api/capabilities/opt-in")
-
-    # Simulated-judge integration check for 200 opt-in contract until [623] wires a real judge.
-    from app.services import capabilities
-
-    async def ungated_vision(context):
-        return capabilities.entry("ready")
-
-    monkeypatch.setitem(capabilities.JUDGES, "vision", ungated_vision)
-    r = app_client.patch("/api/capabilities/opt-in", json=opt_in)
-    assert r.status_code == 200
-    assert _assert_http(r, "PATCH", "/api/capabilities/opt-in", observed_http)["capabilities"]["vision"]["opt_in"] == {
-        "required": True, "enabled": True}
 
     r = app_client.delete(f"/api/providers/custom-profiles/{profile['provider_id']}")
     assert r.status_code == 200
@@ -1760,7 +1735,7 @@ def test_http_all_frontend_endpoints_conform_to_contract(isolated_provider_crede
         shutil.rmtree(move_src, ignore_errors=True)
         loc_file.unlink(missing_ok=True)
 
-    # Exact 70/70 frontend HTTP endpoint coverage gate.
+    # Exact 69/69 frontend HTTP endpoint coverage gate.
     expected_http = {
         key for key, spec in load_contract()["http"]["endpoints"].items() if spec.get("availability") != "planned"
     }

@@ -64,7 +64,7 @@ export function createVoiceInput(now: () => number = Date.now, options: VoiceInp
   const capability = () => {
     const model = read().local_model;
     const entry = (state: 'ready' | 'via' | 'unavailable', reason: string | null, sendsTo: string[] = []) =>
-      ({ state, gate: 'not_applicable' as const, sends_to: sendsTo, reason, opt_in: { required: false, enabled: false } });
+      ({ state, sends_to: sendsTo, reason });
     if (localUsable()) return entry('ready', null);
     if (fallbackActive()) return entry('via', 'local_model_absent', ['deepseek']);
     if (model.runtime === 'missing') return entry('unavailable', 'speech_runtime_missing');

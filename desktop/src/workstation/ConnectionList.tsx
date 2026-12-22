@@ -8,7 +8,7 @@ export type ConnectionLamp = 'ok' | 'manual' | 'idle' | 'checking' | 'bad' | 'ke
 const LAMP_LABEL: Record<ConnectionLamp, string> = {
   ok: '可用',
   manual: '手动启用',
-  idle: '未测试',
+  idle: '已接入',
   checking: '测试中',
   bad: '测试失败',
   key: '缺密钥',

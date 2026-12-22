@@ -102,8 +102,8 @@ async def build_attachment_history(
         return PreparedAttachmentHistory(history=[dict(row) for row in plain_history])
 
     manifest = await capabilities.capability_manifest(provider_id, model_id)
-    vision_allowed = capabilities.is_capability_allowed(manifest["capabilities"].get("vision"))
-    ocr_allowed = capabilities.is_capability_allowed(manifest["capabilities"].get("ocr"))
+    vision_allowed = capabilities.is_capability_allowed(manifest["capabilities"]["vision"])
+    ocr_allowed = capabilities.is_capability_allowed(manifest["capabilities"]["ocr"])
     current_ids = frozenset(current_attachment_ids)
 
     image_message_ids = [
@@ -146,10 +146,10 @@ async def build_attachment_history(
                     if is_current_item:
                         raise CapabilityNotAllowedError(
                             "vision_not_allowed",
-                            "当前模型或端点尚未放行看图能力，图片未发送。",
+                            "当前模型看不了图片，图片未发送。",
                         )
                     vision_degraded = True
-                    data_blocks.append(f"[图片附件（当前模型或端点未放行看图，原图未发送）：{name}]")
+                    data_blocks.append(f"[图片附件（当前模型看不了图片，原图未发送）：{name}]")
                 elif mid in kept_image_ids:
                     raw = await asyncio.to_thread(attachments.read_bytes, item["file_path"])
                     if raw is None:
@@ -175,7 +175,7 @@ async def build_attachment_history(
                     if not ocr_allowed:
                         raise CapabilityNotAllowedError(
                             "ocr_not_allowed",
-                            "当前模型或端点尚未放行读文件能力，文档未发送。",
+                            "还没填 DeepSeek 的密钥，读不了文档，文档未发送。",
                         )
                     if cached is None:
                         if on_ocr_start is not None and not ocr_notified:
@@ -199,7 +199,7 @@ async def build_attachment_history(
                     if ocr_allowed:
                         data_blocks.append(_wrap_text_attachment(item, cached, source="ocr"))
                     else:
-                        data_blocks.append(f"[文档附件（当前端点未放行读文件，内容未发送）：{name}]")
+                        data_blocks.append(f"[文档附件（还没填 DeepSeek 的密钥，内容未发送）：{name}]")
                 else:
                     data_blocks.append(f"[文档附件（此前识别未完成，未重试）：{name}]")
 

@@ -20,7 +20,7 @@ import {
 const LAMP_TEXT: Record<ConnectionLamp, string> = {
   ok: '可用',
   manual: '手动启用',
-  idle: '未测试',
+  idle: '已接入',
   checking: '测试中',
   bad: '测试没通过',
   key: '缺密钥',
