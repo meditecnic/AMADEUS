@@ -112,26 +112,9 @@ export const voiceInputSettings = () => ({
 const VISION_MODELS = /gemini|gpt-4|gpt-5|gpt-6|claude|vl|vision|deepseek-flash|deepseek-v4-flash/i;
 
 /** GET /api/capabilities: the mock's guess from the model name; the backend reads the models.dev snapshot. */
-export const OPT_IN_CAPABILITIES = ['vision', 'ocr', 'web_search', 'web_fetch'] as const;
-
-/** `compatible`: a custom profile, whose ungated abilities stay off until `chosen` turns them on (as the backend). */
-export function capabilityManifest(providerId: string, modelId: string, search: typeof searchSettings,
-  optIn: { compatible: boolean; chosen: (capability: string) => boolean } = { compatible: false, chosen: () => false }) {
-  const manifest = guessedManifest(providerId, modelId, search);
-  for (const name of OPT_IN_CAPABILITIES) {
-    const found = manifest.capabilities[name];
-    if (!optIn.compatible || found.gate !== 'unverified' || (found.state !== 'ready' && found.state !== 'via')) continue;
-    const enabled = optIn.chosen(name);
-    found.opt_in = { required: true, enabled };
-    if (!enabled) { found.state = 'off'; found.reason = 'opt_in_required'; }
-  }
-  return manifest;
-}
-
-function guessedManifest(providerId: string, modelId: string, search: typeof searchSettings) {
-  const entry = (state: 'ready' | 'via' | 'off' | 'unavailable', reason: string | null, sendsTo: string[] = [],
-    gate: 'verified' | 'unverified' | 'not_applicable' = 'unverified') =>
-    ({ state, gate, sends_to: sendsTo, reason: reason as string | null, opt_in: { required: false, enabled: false } });
+export function capabilityManifest(providerId: string, modelId: string, search: typeof searchSettings) {
+  const entry = (state: 'ready' | 'via' | 'off' | 'unavailable', reason: string | null, sendsTo: string[] = []) =>
+    ({ state, sends_to: sendsTo, reason: reason as string | null });
   const vision = VISION_MODELS.test(modelId);
   const keyed: string[] = search.order.filter((id) => search.providers[id].configured && id !== 'gemini_native');
   const after = [
@@ -140,8 +123,8 @@ function guessedManifest(providerId: string, modelId: string, search: typeof sea
   ];
   const searchVia = [...keyed, ...after];
   const fetchVia = [...keyed.filter((id) => id === 'tinyfish' || id === 'tavily'), ...after];
-  const lookup = (via: string[]) => (!search.enabled ? entry('off', 'search_disabled', [], 'not_applicable')
-    : via.length ? entry('ready', null, via, 'not_applicable') : entry('off', 'no_search_key', [], 'not_applicable'));
+  const lookup = (via: string[]) => (!search.enabled ? entry('off', 'search_disabled')
+    : via.length ? entry('ready', null, via) : entry('off', 'no_search_key'));
   return {
     provider_id: providerId,
     model: modelId,
@@ -151,8 +134,8 @@ function guessedManifest(providerId: string, modelId: string, search: typeof sea
       ocr: vision ? entry('off', 'model_reads_images') : entry('via', null, ['deepseek']),
       web_search: lookup(searchVia),
       web_fetch: lookup(fetchVia),
-      voice_input: entry('off', 'model_absent', [], 'not_applicable'),
-      sheets: entry('ready', null, [], 'not_applicable'),
+      voice_input: entry('off', 'model_absent'),
+      sheets: entry('ready', null),
     },
   };
 }

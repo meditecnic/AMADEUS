@@ -1,9 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
-import { PresenceModal } from '../design-system/PresenceModal';
+import { useEffect } from 'react';
 import { AbilityGlyph, type AbilityGlyphKind } from './composer/glyphs';
-import { ConfirmDialog } from './ConfirmDialog';
-import { ApiError } from './dataApi';
 import { useSystemMenuRefreshKey } from './SystemMenu';
 import { Tip } from './Tip';
 import { CAPABILITY_NAMES, revalidateCapabilities, useCapabilities, type CapabilityHint, type CapabilityName } from './capabilities';
@@ -19,58 +15,18 @@ function destinationLabel(hint: CapabilityHint): string {
   return rest.length ? `${first} +${rest.length}` : first;
 }
 
-const RISK = '这项能力没有在这个服务上验证过。兼容端点和聚合平台可能把图片、文件或搜索词转给别家处理，可能悄悄丢掉内容、答非所问，也可能按次另外计费。打开后由你自己承担这些风险，随时可以再关上。';
-
-const OPT_IN_ERRORS: Record<string, string> = {
-  unreachable: '连不上本地服务。',
-  provider_not_found: '这个服务已经不在了。',
-  opt_in_not_required: '这项能力现在不用手动打开了。',
-};
-
-function OnSheet({ anchor, children }: { anchor: React.RefObject<HTMLElement | null>; children: ReactNode }) {
-  const root = anchor.current?.closest<HTMLElement>('.ws2');
-  return root ? createPortal(children, root) : <>{children}</>;
-}
-
-export function CapabilityGroup({ providerId, modelId, providerName, modelName, baseUrl, locked = false }: {
+export function CapabilityGroup({ providerId, modelId, providerName, modelName }: {
   providerId: string;
   modelId: string;
   providerName: string;
   modelName: string;
-  baseUrl?: string | null;
-  locked?: boolean;
 }) {
-  const anchor = useRef<HTMLElement>(null);
   const capabilities = useCapabilities(providerId, modelId);
   const refreshKey = useSystemMenuRefreshKey('connections');
-  const [asking, setAsking] = useState<CapabilityHint | null>(null);
-  const [busy, setBusy] = useState<CapabilityName | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const riskId = useId();
-
   useEffect(() => { if (refreshKey) revalidateCapabilities(); }, [refreshKey]);
-  useEffect(() => { setAsking(null); setError(null); }, [providerId, modelId, baseUrl]);
-  useEffect(() => { if (!capabilities.manifest) setAsking(null); }, [capabilities.manifest]);
-
-  const turn = async (hint: CapabilityHint, enabled: boolean) => {
-    if (busy || !capabilities.manifest) return;
-    setBusy(hint.name);
-    setError(null);
-    try {
-      await capabilities.setOptIn(hint.name, enabled);
-      setAsking(null);
-    } catch (failure) {
-      const code = failure instanceof ApiError ? failure.code : null;
-      setError((code && OPT_IN_ERRORS[code]) ?? (enabled ? `没能打开${hint.label}。` : `没能关上${hint.label}。`));
-    } finally {
-      setBusy(null);
-    }
-  };
-
   const hints = CAPABILITY_NAMES.map(capabilities.hint);
-  const switchable = hints.some((hint) => hint.optIn.required);
   return (
-    <section className="ws2-m-sec ws2-caps-group" aria-label={`当前模型能做什么：${providerName} · ${modelName}`} ref={anchor}>
+    <section className="ws2-m-sec ws2-caps-group" aria-label={`当前模型能做什么：${providerName} · ${modelName}`}>
       <div className="ws2-m-group" aria-hidden="true">
         能力
         <span className="aside">{providerName} · {modelName}</span>
@@ -84,21 +40,6 @@ export function CapabilityGroup({ providerId, modelId, providerName, modelName, 
                 <b>{hint.label}</b>
                 <span className="ws2-vh">{hint.text}</span>
                 <small aria-hidden="true">{destinationLabel(hint)}</small>
-                {hint.optIn.required ? (
-                  <button
-                    type="button"
-                    className={`ws2-led${hint.optIn.enabled ? ' on' : ''}`}
-                    aria-pressed={hint.optIn.enabled}
-                    aria-label={`自行打开${hint.label}`}
-                    aria-describedby={riskId}
-                    disabled={locked || busy !== null}
-                    onClick={() => {
-                      setError(null);
-                      if (hint.optIn.enabled) void turn(hint, false);
-                      else setAsking(hint);
-                    }}
-                  ><i />开启</button>
-                ) : null}
               </li>
             </Tip>
           ))}
@@ -111,33 +52,6 @@ export function CapabilityGroup({ providerId, modelId, providerName, modelName, 
       ) : (
         <p className="ws2-m-note">正在读取…</p>
       )}
-      {error && !asking ? <p className="ws2-m-note is-bad" role="alert">{error}</p> : null}
-      {switchable && (
-        <p className="ws2-m-note" id={riskId}>
-          {`灰着的能力还没验证过。${providerName} 是兼容端点或聚合平台，可以自行打开，打开前会说明风险。`}
-        </p>
-      )}
-      <PresenceModal value={capabilities.manifest ? asking : null}>
-        {(current, { leaving, done }) => (
-          <OnSheet anchor={anchor}>
-            <ConfirmDialog
-              title={`在「${providerName}」上打开${current.label}？`}
-              confirmLabel="仍然打开"
-              leaving={leaving}
-              onExited={done}
-              busy={busy !== null}
-              error={error}
-              onConfirm={() => { void turn(current, true); }}
-              onCancel={() => { if (!busy) { setAsking(null); setError(null); } }}
-            >
-              <p>{modelName} · {current.label}</p>
-              <p>{current.sendsTo.length ? `这项能力会把内容发往：${current.sendsTo.join('、')}。` : `这项能力会把内容发往「${providerName}」。`}</p>
-              <p>{RISK}</p>
-              <p className="ws2-dialog-hint">只对这个服务地址上的这个模型生效；换了地址会再问一次。</p>
-            </ConfirmDialog>
-          </OnSheet>
-        )}
-      </PresenceModal>
     </section>
   );
 }

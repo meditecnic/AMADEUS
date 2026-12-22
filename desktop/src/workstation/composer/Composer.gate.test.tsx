@@ -27,7 +27,7 @@ function makeTray(items: TrayItem[]): Tray {
 }
 
 describe('Composer capability gate', () => {
-  it('blocks OCR document send and explains why when OCR is unverified or disabled', () => {
+  it('blocks OCR document send and explains why when no DeepSeek key is set', () => {
     const onOpenConnections = vi.fn();
     const tray = makeTray([{
       id: 'att-pdf',
@@ -46,8 +46,8 @@ describe('Composer capability gate', () => {
       ocr: {
         usable: false,
         via: false,
-        reasonText: '未验证 · 发往 DeepSeek',
-        sendsTo: ['DeepSeek'],
+        reasonText: '还没填 DeepSeek 的密钥',
+        sendsTo: [],
         providerName: 'DeepSeek',
         confirmed: false,
         onConfirmChange: vi.fn(),
@@ -70,7 +70,7 @@ describe('Composer capability gate', () => {
 
     const status = screen.getByRole('status');
     expect(status.textContent).toContain('当前无法读取文档');
-    expect(status.textContent).toContain('未验证 · 发往 DeepSeek');
+    expect(status.textContent).toContain('还没填 DeepSeek 的密钥');
     fireEvent.click(screen.getByRole('button', { name: '打开连接设置' }));
     expect(onOpenConnections).toHaveBeenCalledTimes(1);
   });
@@ -97,7 +97,7 @@ describe('Composer capability gate', () => {
         ocr: {
           usable: true,
           via: true,
-          reasonText: '未验证 · 已自行打开 · 经 DeepSeek 处理',
+          reasonText: '经 DeepSeek 处理',
           sendsTo: ['DeepSeek'],
           providerName: 'OpenRouter 兼容端点',
           confirmed,
@@ -131,7 +131,7 @@ describe('Composer capability gate', () => {
     expect(sendButton.disabled).toBe(false);
   });
 
-  it('explains why images are blocked when vision is unverified and offers connection settings', () => {
+  it('explains why images are blocked when the model reads text only and offers connection settings', () => {
     const onOpenConnections = vi.fn();
     const tray = makeTray([{
       id: 'att-img',
@@ -144,16 +144,15 @@ describe('Composer capability gate', () => {
     const preview: ComposerPreview = {
       tray,
       abilities: { vision: false, web: 'unsupported' },
-      modelName: 'DeepSeek Flash',
+      modelName: 'DeepSeek V4 Pro',
       visionModel: null,
       visionHint: {
         name: 'vision',
         label: '看图',
         usable: false,
-        tone: 'unverified',
-        text: '未验证 · 发往 DeepSeek',
-        optIn: { required: false, enabled: false },
-        sendsTo: ['DeepSeek'],
+        tone: 'off',
+        text: '这个模型只读文字',
+        sendsTo: [],
       },
       onOpenConnections,
       onSwitchModel: vi.fn(),
@@ -171,7 +170,7 @@ describe('Composer capability gate', () => {
       />,
     );
 
-    expect(screen.getByRole('status').textContent).toContain('未验证 · 发往 DeepSeek');
+    expect(screen.getByRole('status').textContent).toContain('这个模型只读文字');
     fireEvent.click(screen.getByRole('button', { name: '打开连接设置' }));
     expect(onOpenConnections).toHaveBeenCalledTimes(1);
   });
