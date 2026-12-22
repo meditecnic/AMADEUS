@@ -108,10 +108,17 @@ _HAN_RUN_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]+")
 # Marks where quoted Chinese starts and ends. GPT-SoVITS splits languages on it exactly as on a zero-width space, but a
 # GBK console can print it.
 _LANGUAGE_BOUNDARY = "‖"
-# GPT-SoVITS (cut5) speaks a line piece by piece, cutting after these. A piece whose first boundary has only marks before
-# it, as in 「‖摆烂‖」って, gives those marks a Chinese segment of their own with no word in it, and the line comes back as 400.
+# GPT-SoVITS (cut5) cuts after these, and LangSegmenter turns CJK brackets/quotes or spaces touching `‖` into a
+# wordless Chinese segment whose empty BERT tensor crashes with HTTP 400. Quotes have no sound, so we drop them around
+# marked Chinese spans, clear silent brackets/spaces adjacent to `‖`, and trim dangling `‖` at cut edges.
 _CUTS = ",.;?!、，。？！：…"
-_MARKS_BEFORE_BOUNDARY_RE = re.compile(rf"(^|[{_CUTS}])[^\w{_CUTS}{_LANGUAGE_BOUNDARY}]*{_LANGUAGE_BOUNDARY}")
+_SILENT_MARKS_RE = re.compile(r"[「」『』【】《》〈〉\"'“”‘’]")
+_BOUNDARY_LEFT_NOISE_RE = re.compile(rf"[「」『』【】《》〈〉． ]+{_LANGUAGE_BOUNDARY}")
+_BOUNDARY_RIGHT_NOISE_RE = re.compile(rf"{_LANGUAGE_BOUNDARY}[「」『』【】《》〈〉 ]+")
+_MULTI_BOUNDARY_RE = re.compile(rf"{_LANGUAGE_BOUNDARY}{{2,}}")
+_EDGE_BOUNDARY_RE = re.compile(
+    rf"(?:(^|[{_CUTS}]){_LANGUAGE_BOUNDARY}+|{_LANGUAGE_BOUNDARY}+([{_CUTS}]|$))"
+)
 _CONSOLE_SUBSTITUTES = {"〜": "～", "・": "·", "−": "-", "\u2011": "-", "〟": "”"}
 _KATAKANA_DOTS_RE = re.compile("・{2,}")
 
@@ -251,17 +258,29 @@ def tts_speech_surface(text: str, quoted_source: str | None = None) -> tuple[str
             if marked == inner:
                 continue
             parts.append(render_tts_pronunciation_surface(text[cursor:match.start()]))
-            parts.append(f"{quote[0]}{marked}{quote[-1]}")
+            parts.append(marked)
         else:
             parts.append(render_tts_pronunciation_surface(text[cursor:match.start()]))
-            # Auto detection needs a boundary to classify a short Chinese quote.
-            parts.append(f"{quote[0]}{_LANGUAGE_BOUNDARY}{inner}{_LANGUAGE_BOUNDARY}{quote[-1]}")
+            # Auto detection needs a boundary to classify a short Chinese quote; drop the silent quotes around it.
+            parts.append(f"{_LANGUAGE_BOUNDARY}{inner}{_LANGUAGE_BOUNDARY}")
         cursor = match.end()
         mixed = True
     if not mixed:
         return console_safe(render_tts_pronunciation_surface(text)), "ja"
     parts.append(render_tts_pronunciation_surface(text[cursor:]))
-    return _MARKS_BEFORE_BOUNDARY_RE.sub(r"\1", console_safe("".join(parts))), "auto"
+    surface = console_safe("".join(parts))
+    surface = _BOUNDARY_LEFT_NOISE_RE.sub(_LANGUAGE_BOUNDARY, surface)
+    surface = _BOUNDARY_RIGHT_NOISE_RE.sub(_LANGUAGE_BOUNDARY, surface)
+    surface = _MULTI_BOUNDARY_RE.sub(_LANGUAGE_BOUNDARY, surface)
+    surface = _EDGE_BOUNDARY_RE.sub(lambda m: m.group(1) or m.group(2) or "", surface)
+    return surface, "auto"
+
+
+def _conservative_fallback_text(text: str) -> str:
+    """Plain Japanese-safe surface with all language boundaries and silent quotes/brackets stripped."""
+    plain = console_safe(render_tts_pronunciation_surface(text))
+    plain = _SILENT_MARKS_RE.sub("", plain.replace(_LANGUAGE_BOUNDARY, ""))
+    return re.sub(r"\s{2,}", " ", plain).strip()
 
 
 class TTSQueueManager:
@@ -309,11 +328,31 @@ class TTSQueueManager:
             self.sovits_url = discovered_url
         return self.sovits_url
 
+    async def _post_tts(
+        self, client: httpx.AsyncClient, url: str, payload: dict[str, object]
+    ) -> httpx.Response:
+        try:
+            return await client.post(url, json=payload)
+        except asyncio.CancelledError:
+            raise
+        except (httpx.TimeoutException, asyncio.TimeoutError) as exc:
+            raise TTSServiceError(
+                AudioErrorCode.TIMEOUT,
+                retryable=True,
+                diagnostic="sidecar_timeout",
+            ) from exc
+        except (httpx.RequestError, OSError) as exc:
+            raise TTSServiceError(
+                AudioErrorCode.SERVICE_UNAVAILABLE,
+                retryable=True,
+                diagnostic="sidecar_network_error",
+            ) from exc
+
     async def _async_tts_call(
         self, text: str, ref_config: dict, sovits_url: str | None = None,
         quoted_source: str | None = None,
     ) -> bytes:
-        """Call the GPT-SoVITS V2Pro JSON contract exactly once."""
+        """Call the GPT-SoVITS V2Pro JSON contract, retrying once conservatively on HTTP 400."""
         speech_text, text_lang = tts_speech_surface(text, quoted_source)
         payload = {
             # Pronunciation lexicon applies only to the sidecar-bound target
@@ -330,26 +369,24 @@ class TTSQueueManager:
         base_url = sovits_url or self.sovits_url or "http://localhost:9880"
         url = self._tts_url(base_url)
         client = await self.init_client()
-        try:
-            response = await client.post(url, json=payload)
-        except asyncio.CancelledError:
-            raise
-        except (httpx.TimeoutException, asyncio.TimeoutError) as exc:
-            raise TTSServiceError(
-                AudioErrorCode.TIMEOUT,
-                retryable=True,
-                diagnostic="sidecar_timeout",
-            ) from exc
-        except (httpx.RequestError, OSError) as exc:
-            raise TTSServiceError(
-                AudioErrorCode.SERVICE_UNAVAILABLE,
-                retryable=True,
-                diagnostic="sidecar_network_error",
-            ) from exc
+        response = await self._post_tts(client, url, payload)
 
         status = response.status_code
         if status == 200:
             return response.content
+
+        if status == 400:
+            fallback_text = _conservative_fallback_text(text)
+            if fallback_text and (fallback_text, "ja") != (speech_text, text_lang):
+                fallback_payload = {
+                    **payload,
+                    "text": fallback_text,
+                    "text_lang": "ja",
+                }
+                response = await self._post_tts(client, url, fallback_payload)
+                status = response.status_code
+                if status == 200:
+                    return response.content
 
         body = str(getattr(response, "text", "")).lower()
         if status in {400, 422}:

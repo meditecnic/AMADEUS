@@ -553,7 +553,7 @@ def test_pr107_quoted_chinese_tts_segmentation_and_japanese_counterexamples():
         quoted_source="今天想在职场摸鱼",
     )
     assert mixed_lang == "auto"
-    assert mixed_text == "职场摸鱼‖してる」なんて言わないで。"
+    assert mixed_text == "职场摸鱼‖してるなんて言わないで。"
 
     # 2. Pure simplified Chinese inside quotes with Japanese outer frame -> auto + zero-width boundaries.
     quoted_text, quoted_lang = tts_speech_surface(

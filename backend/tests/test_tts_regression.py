@@ -246,7 +246,12 @@ async def test_http_payload_text_uses_pronunciation_surface_direct_call():
         ("ふふ、上出来じゃない♪", None, "ふふ、上出来じゃない"),
         ("べ、別に嬉しくなんかないわよ♡", None, "べ、別に嬉しくなんかないわよ"),
         ("えっと・・・それは違うと思う。", None, "えっと…それは違うと思う。"),
-        ("その「摆烂」って言い方、好きじゃないわ。", "今天好想摆烂", "その「‖摆烂‖」って言い方、好きじゃないわ。"),
+        ("その「摆烂」って言い方、好きじゃないわ。", "今天好想摆烂", "その‖摆烂‖って言い方、好きじゃないわ。"),
+        ("「将功补过」って、甘いわね。", "算不算将功补过", "将功补过‖って、甘いわね。"),
+        ("そうね、「将功补过」って言うけど、まだ足りないわ。", "算不算将功补过", "そうね、将功补过‖って言うけど、まだ足りないわ。"),
+        ("それってまさに「将功补过」。", "算不算将功补过", "それってまさに‖将功补过。"),
+        ("「摸鱼する」のはほどほどにしなさいよ。", "下午摸鱼", "摸鱼‖するのはほどほどにしなさいよ。"),
+        ("「全部が菜鸡互啄」って言い切るのは乱暴よ。", "会不会全是菜鸡互啄啊", "全部が‖菜鸡互啄‖って言い切るのは乱暴よ。"),
     ],
 )
 async def test_a_line_is_spoken_when_the_voice_service_prints_to_a_gbk_console(line, user, heard):
@@ -291,9 +296,112 @@ async def test_quoted_chinese_from_user_uses_one_mixed_language_request():
         await tts.synthesize_async(spoken, "neutral", quoted_source=user)
         payload = client.post.await_args.kwargs["json"]
         assert payload["text_lang"] == "auto"
-        assert f"「‖{quoted}‖」" in payload["text"]
+        assert f"‖{quoted}‖" in payload["text"]
+        assert "「" not in payload["text"] and "」" not in payload["text"]
 
     await tts.synthesize_async("その「了解」は余計よ。", "neutral", quoted_source="今日は了解した")
     payload = client.post.await_args.kwargs["json"]
     assert payload["text_lang"] == "ja"
+    assert payload["text"] == "その「了解」は余計よ。"
     assert "‖" not in payload["text"]
+
+
+@pytest.mark.asyncio
+async def test_http_400_retries_once_with_plain_japanese_fallback():
+    """If GPT-SoVITS still answers 400, retry once with markers/quotes stripped and text_lang='ja'."""
+    seen: list[dict] = []
+
+    def sidecar(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append({"text": body["text"], "text_lang": body["text_lang"]})
+        if len(seen) == 1:
+            return httpx.Response(
+                400,
+                json={"message": "tts failed", "Exception": "torch.cat(): expected a non-empty list of Tensors"},
+            )
+        return httpx.Response(200, content=b"RIFF....FALLBACK")
+
+    tts = TTSQueueManager()
+    tts.emotion_ref_map = {"neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "参照プロンプト"}}
+    tts.client = httpx.AsyncClient(transport=httpx.MockTransport(sidecar))
+    try:
+        audio = await tts.synthesize_async(
+            "「将功补过」って、甘いわね。",
+            "neutral",
+            sovits_url="http://127.0.0.1:9880",
+            quoted_source="算不算将功补过",
+        )
+    finally:
+        await tts.close_client()
+
+    assert audio == b"RIFF....FALLBACK"
+    assert seen == [
+        {"text": "将功补过‖って、甘いわね。", "text_lang": "auto"},
+        {"text": "将功补过って、甘いわね。", "text_lang": "ja"},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_http_400_fallback_retries_at_most_once_when_both_fail():
+    seen: list[dict] = []
+
+    def sidecar(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        seen.append({"text": body["text"], "text_lang": body["text_lang"]})
+        return httpx.Response(400, json={"message": "tts failed", "Exception": "bad input"})
+
+    tts = TTSQueueManager()
+    tts.emotion_ref_map = {"neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "参照プロンプト"}}
+    tts.client = httpx.AsyncClient(transport=httpx.MockTransport(sidecar))
+    try:
+        with pytest.raises(TTSServiceError) as exc:
+            await tts.synthesize_async(
+                "その「摆烂」はやめて。",
+                "neutral",
+                sovits_url="http://127.0.0.1:9880",
+                quoted_source="今天好想摆烂",
+            )
+    finally:
+        await tts.close_client()
+
+    assert exc.value.code is AudioErrorCode.SYNTHESIS_FAILED
+    assert len(seen) == 2
+    assert seen[0]["text_lang"] == "auto"
+    assert seen[1] == {"text": "その摆烂はやめて。", "text_lang": "ja"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "expected_code"),
+    [
+        (httpx.ConnectError("service down"), AudioErrorCode.SERVICE_UNAVAILABLE),
+        (httpx.ReadTimeout("timed out"), AudioErrorCode.TIMEOUT),
+        (httpx.Response(500, text="server error"), AudioErrorCode.SERVICE_UNAVAILABLE),
+    ],
+)
+async def test_non_400_failures_do_not_trigger_conservative_retry(failure, expected_code):
+    calls = 0
+
+    def sidecar(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    tts = TTSQueueManager()
+    tts.emotion_ref_map = {"neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "参照プロンプト"}}
+    tts.client = httpx.AsyncClient(transport=httpx.MockTransport(sidecar))
+    try:
+        with pytest.raises(TTSServiceError) as exc:
+            await tts.synthesize_async(
+                "「将功补过」って、甘いわね。",
+                "neutral",
+                sovits_url="http://127.0.0.1:9880",
+                quoted_source="算不算将功补过",
+            )
+    finally:
+        await tts.close_client()
+
+    assert exc.value.code is expected_code
+    assert calls == 1
