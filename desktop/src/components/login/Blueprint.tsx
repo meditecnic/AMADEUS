@@ -135,41 +135,52 @@ const Probe = memo(function Probe({ spin }: { spin: boolean }) {
   const F = PROBE_FIXED;
   const [gx1, gy1, gx2, gy2] = first.sweep;
   return (
-    <g className="bp-probe">
-      <defs>
-        {/* The sun on the cells: a soft band, brightest in the middle and falling away either side, that slides along
-            the span as the probe turns (its ends set every frame); the whole array lifts a little with it. */}
-        <linearGradient ref={glintRef} id="bp-glint" gradientUnits="userSpaceOnUse" x1={gx1} y1={gy1} x2={gx2} y2={gy2}>
-          <stop offset="0" stopColor="#fff8ec" stopOpacity=".035" />
-          <stop offset=".18" stopColor="#fff8ec" stopOpacity=".07" />
-          <stop offset=".34" stopColor="#fff8ec" stopOpacity=".16" />
-          <stop offset=".5" stopColor="#fffdf7" stopOpacity=".3" />
-          <stop offset=".66" stopColor="#fff8ec" stopOpacity=".16" />
-          <stop offset=".82" stopColor="#fff8ec" stopOpacity=".07" />
-          <stop offset="1" stopColor="#fff8ec" stopOpacity=".035" />
-        </linearGradient>
-      </defs>
-      <g mask="url(#bp-clear)">
-        <g className="bp-drift" style={{ transformOrigin: `${PROBE_AT.x}px ${PROBE_AT.y}px` }}>
-          <path ref={at('faces')} className="face" d={first.faces} />
-          <path ref={at('shade')} className="shade" d={first.shade} />
-          <path className="cl" d={F.axis} />
-          <path ref={at('axis')} className="cl" d={first.axis} />
-          <path ref={at('hidden')} className="dash" d={first.hidden} />
-          <path ref={at('fine')} className="fine" d={first.fine} />
-          <path className="fine" d={F.rings} />
-          <path ref={at('body')} className="ln" pathLength={1} style={dly(300)} d={first.body} />
-          <path ref={at('wings')} className="ln" pathLength={1} style={dly(420)} d={first.wings} />
-          {/* once a turn the cells come round to the sun and flash */}
-          <path ref={at('cells')} className="glint" d={first.cells} style={{ opacity: first.glint }} />
-          <path className="ln" pathLength={1} style={dly(380)} d={F.mast + F.dish} />
-          <path className="ln" pathLength={1} style={dly(440)} d={F.rim} />
-          <path ref={at('struts')} className="ln" pathLength={1} style={dly(640)} d={first.struts} />
-          <path className="ln" pathLength={1} style={dly(700)} d={F.feed} />
-          <path className="ln" pathLength={1} style={dly(560)} d={F.nozzle} />
+    <div className="bp-probe-wrap" aria-hidden="true">
+      <svg className="bp-plate bp-layer" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          {/* The sheet's grid, projected onto the model's faces as on a lit drafting model. */}
+          <pattern id="bp-mesh" width="16" height="16" patternUnits="userSpaceOnUse">
+            <rect width="16" height="16" fill="rgba(241, 240, 235, .03)" />
+            <path d="M16 0H0V16" fill="none" stroke="rgba(241, 240, 235, .13)" strokeWidth=".8" />
+          </pattern>
+          {/* Faces turned from the light are hatched, as a draftsman shades a solid. */}
+          <pattern id="bp-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(-38)">
+            <path d="M0 0V5" fill="none" stroke="rgba(241, 240, 235, .15)" strokeWidth=".7" />
+          </pattern>
+          {/* The sun on the cells: a soft band, brightest in the middle and falling away either side, that slides along
+              the span as the probe turns (its ends set every frame); the whole array lifts a little with it. */}
+          <linearGradient ref={glintRef} id="bp-glint" gradientUnits="userSpaceOnUse" x1={gx1} y1={gy1} x2={gx2} y2={gy2}>
+            <stop offset="0" stopColor="#fff8ec" stopOpacity=".035" />
+            <stop offset=".18" stopColor="#fff8ec" stopOpacity=".07" />
+            <stop offset=".34" stopColor="#fff8ec" stopOpacity=".16" />
+            <stop offset=".5" stopColor="#fffdf7" stopOpacity=".3" />
+            <stop offset=".66" stopColor="#fff8ec" stopOpacity=".16" />
+            <stop offset=".82" stopColor="#fff8ec" stopOpacity=".07" />
+            <stop offset="1" stopColor="#fff8ec" stopOpacity=".035" />
+          </linearGradient>
+        </defs>
+        <g className="bp-probe">
+          <g className="bp-drift" style={{ transformOrigin: `${PROBE_AT.x}px ${PROBE_AT.y}px` }}>
+            <path ref={at('faces')} className="face" d={first.faces} />
+            <path ref={at('shade')} className="shade" d={first.shade} />
+            <path className="cl" d={F.axis} />
+            <path ref={at('axis')} className="cl" d={first.axis} />
+            <path ref={at('hidden')} className="dash" d={first.hidden} />
+            <path ref={at('fine')} className="fine" d={first.fine} />
+            <path className="fine" d={F.rings} />
+            <path ref={at('body')} className="ln" pathLength={1} style={dly(300)} d={first.body} />
+            <path ref={at('wings')} className="ln" pathLength={1} style={dly(420)} d={first.wings} />
+            {/* once a turn the cells come round to the sun and flash */}
+            <path ref={at('cells')} className="glint" d={first.cells} style={{ opacity: first.glint }} />
+            <path className="ln" pathLength={1} style={dly(380)} d={F.mast + F.dish} />
+            <path className="ln" pathLength={1} style={dly(440)} d={F.rim} />
+            <path ref={at('struts')} className="ln" pathLength={1} style={dly(640)} d={first.struts} />
+            <path className="ln" pathLength={1} style={dly(700)} d={F.feed} />
+            <path className="ln" pathLength={1} style={dly(560)} d={F.nozzle} />
+          </g>
         </g>
-      </g>
-    </g>
+      </svg>
+    </div>
   );
 });
 
@@ -215,105 +226,99 @@ export const Blueprint = forwardRef<BlueprintHandle, { reduced: boolean; busy: b
 
   const gearRef = (i: number) => (el: SVGGElement | null) => { gears.current[i] = el; };
 
+  const ARM_R = PC.r + 18;
   return (
-    <svg className="bp-plate" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <defs>
-        {/* The sheet's grid, projected onto the model's faces as on a lit drafting model. */}
-        <pattern id="bp-mesh" width="16" height="16" patternUnits="userSpaceOnUse">
-          <rect width="16" height="16" fill="rgba(241, 240, 235, .03)" />
-          <path d="M16 0H0V16" fill="none" stroke="rgba(241, 240, 235, .13)" strokeWidth=".8" />
-        </pattern>
-        {/* Faces turned from the light are hatched, as a draftsman shades a solid. */}
-        <pattern id="bp-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(-38)">
-          <path d="M0 0V5" fill="none" stroke="rgba(241, 240, 235, .15)" strokeWidth=".7" />
-        </pattern>
-        {/* The satellite gives way around the wordmark and the fields: it stays behind them, never through them. */}
-        <radialGradient id="bp-clear-g" cx="960" cy="560" r="560" gradientUnits="userSpaceOnUse" gradientTransform="translate(960 560) scale(1 .5) translate(-960 -560)">
-          <stop offset="0" stopColor="#fff" stopOpacity=".22" />
-          <stop offset=".62" stopColor="#fff" stopOpacity=".4" />
-          <stop offset="1" stopColor="#fff" stopOpacity="1" />
-        </radialGradient>
-        <mask id="bp-clear" maskUnits="userSpaceOnUse" x="-200" y="-200" width="2320" height="1480">
-          <rect x="-200" y="-200" width="2320" height="1480" fill="url(#bp-clear-g)" />
-        </mask>
-      </defs>
+    <div className="bp-stack" aria-hidden="true">
+      <svg className="bp-plate bp-layer" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        {/* centre lines and construction */}
+        <path className="cl" d="M0 540H1920M960 0V1080" />
+        <g className="bp-cons">
+          <path className="dash" d={`M${PC.x} ${PC.y}L${G3.cx} ${G3.cy}`} />
+          <path className="dash" d={`M${G1.cx} ${G1.cy}L${PROBE_AT.x} ${PROBE_AT.y}`} />
+        </g>
+        <g className="bp-marks">
+          {[[720, 980], [1210, 120]].map(([x, y], i) => (
+            <path key={i} className="ln" pathLength={1} style={dly(700 + i * 70)} d={`M${x - 9} ${y}h18M${x} ${y - 9}v18`} />
+          ))}
+        </g>
 
-      {/* centre lines and construction */}
-      <path className="cl" d="M0 540H1920M960 0V1080" />
-      <g className="bp-cons">
-        <path className="dash" d={`M${PC.x} ${PC.y}L${G3.cx} ${G3.cy}`} />
-        <path className="dash" d={`M${G1.cx} ${G1.cy}L${PROBE_AT.x} ${PROBE_AT.y}`} />
-      </g>
-      <g className="bp-marks">
-        {[[720, 980], [1210, 120]].map(([x, y], i) => (
-          <path key={i} className="ln" pathLength={1} style={dly(700 + i * 70)} d={`M${x - 9} ${y}h18M${x} ${y - 9}v18`} />
-        ))}
-      </g>
+        {/* protractor static markings */}
+        <g className="bp-pro" transform={`translate(${PC.x} ${PC.y})`}>
+          <circle className="ln" pathLength={1} style={dly(160)} r={PC.r} transform="rotate(-90)" />
+          <circle className="ln" pathLength={1} style={dly(260)} r={PC.r - 22} transform="rotate(-90)" />
+          <circle className="fine" r={PC.r - 48} />
+          <path className="tk" d={PTICKS} />
+          <circle className="dash" r={PC.r * 0.62} />
+          <path className="fine" d={PTICKS_IN} />
+          <circle className="ln" pathLength={1} style={dly(420)} r={34} />
+          <circle className="fine" r={26} />
+          <path className="ln" pathLength={1} style={dly(300)} d={`M${-PC.r - 46} 0H${PC.r + 46}M0 ${-PC.r - 46}V${PC.r + 46}`} />
+          {PLABELS.map((a) => {
+            const [x, y] = polar(PC.r + 17, a - 90).split(' ').map(Number);
+            return <text key={a} className="lab" x={x} y={y} textAnchor="middle" dominantBaseline="middle">{a}</text>;
+          })}
+        </g>
+
+        {/* drive train static pitch circles and centre linkage */}
+        <g className="bp-train">
+          <circle className="dash" cx={G1.cx} cy={G1.cy} r={G1.r} />
+          <circle className="dash" cx={G2.cx} cy={G2.cy} r={G2.r} />
+          <circle className="dash" cx={G3.cx} cy={G3.cy} r={G3.r} />
+          <path className="ln" pathLength={1} style={dly(900)} d={`M${G1.cx} ${G1.cy}L${G2.cx} ${G2.cy}L${G3.cx} ${G3.cy}`} />
+        </g>
+      </svg>
 
       <Probe spin={!reduced} />
 
-      {/* protractor and the compass that keeps drawing it */}
-      <g className="bp-pro" transform={`translate(${PC.x} ${PC.y})`}>
-        <circle className="ln" pathLength={1} style={dly(160)} r={PC.r} transform="rotate(-90)" />
-        <circle className="ln" pathLength={1} style={dly(260)} r={PC.r - 22} transform="rotate(-90)" />
-        <circle className="fine" r={PC.r - 48} />
-        <path className="tk" d={PTICKS} />
-        <circle className="dash" r={PC.r * 0.62} />
-        <path className="fine" d={PTICKS_IN} />
-        <circle className="ln" pathLength={1} style={dly(420)} r={34} />
-        <circle className="fine" r={26} />
-        <path className="ln" pathLength={1} style={dly(300)} d={`M${-PC.r - 46} 0H${PC.r + 46}M0 ${-PC.r - 46}V${PC.r + 46}`} />
-        {PLABELS.map((a) => {
-          const [x, y] = polar(PC.r + 17, a - 90).split(' ').map(Number);
-          return <text key={a} className="lab" x={x} y={y} textAnchor="middle" dominantBaseline="middle">{a}</text>;
-        })}
-        <g className="bp-arm">
+      <div
+        className="bp-arm-layer"
+        style={{ '--ux': PC.x, '--uy': PC.y, '--r': ARM_R } as CSSProperties}
+      >
+        <svg className="bp-plate bp-arm" viewBox={`${-ARM_R} ${-ARM_R} ${ARM_R * 2} ${ARM_R * 2}`} aria-hidden="true">
           <path d={arc(PC.r, -34, -1)} className="trail t1" />
           <path d={arc(PC.r, -14, -1)} className="trail t2" />
           <path d={`M0 0L${polar(PC.r + 10, 0)}`} className="leg" />
           <circle cx={PC.r} cy={0} r={3.2} className="tip" />
           <circle r={5} className="pivot" />
-        </g>
-      </g>
+        </svg>
+      </div>
 
       {/* drive train */}
-      <g className="bp-train">
-        <circle className="dash" cx={G1.cx} cy={G1.cy} r={G1.r} />
-        <circle className="dash" cx={G2.cx} cy={G2.cy} r={G2.r} />
-        <circle className="dash" cx={G3.cx} cy={G3.cy} r={G3.r} />
-        <path className="ln" pathLength={1} style={dly(900)} d={`M${G1.cx} ${G1.cy}L${G2.cx} ${G2.cy}L${G3.cx} ${G3.cy}`} />
-        <g ref={gearRef(0)} className="bp-gear">
-          <path className="ln" pathLength={1} style={dly(320)} d={OUT1} />
-          <path className="fine" d={BEVEL1} />
-          <circle className="ln" pathLength={1} style={dly(520)} r={132} />
-          <circle className="fine" r={126} />
-          <path className="ln" pathLength={1} style={dly(700)} d={SPOKES1} />
-          <circle className="ln" pathLength={1} style={dly(760)} r={30} />
-          <circle className="fine" r={25} />
-          <path className="fine" d={SCREWS1} />
-          <circle className="ln" pathLength={1} style={dly(800)} r={12} />
-          <path className="ln" pathLength={1} style={dly(820)} d="M-7 -12h14v6h-14z" />
+      <svg className="bp-plate bp-layer" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <g className="bp-train">
+          <g ref={gearRef(0)} className="bp-gear">
+            <path className="ln" pathLength={1} style={dly(320)} d={OUT1} />
+            <path className="fine" d={BEVEL1} />
+            <circle className="ln" pathLength={1} style={dly(520)} r={132} />
+            <circle className="fine" r={126} />
+            <path className="ln" pathLength={1} style={dly(700)} d={SPOKES1} />
+            <circle className="ln" pathLength={1} style={dly(760)} r={30} />
+            <circle className="fine" r={25} />
+            <path className="fine" d={SCREWS1} />
+            <circle className="ln" pathLength={1} style={dly(800)} r={12} />
+            <path className="ln" pathLength={1} style={dly(820)} d="M-7 -12h14v6h-14z" />
+          </g>
+          <g ref={gearRef(1)} className="bp-gear">
+            <path className="ln" pathLength={1} style={dly(480)} d={OUT2} />
+            <path className="fine" d={BEVEL2} />
+            <circle className="ln" pathLength={1} style={dly(640)} r={72} />
+            <circle className="fine" r={67} />
+            {HOLES2.map(([x, y], i) => <circle key={i} className="ln" pathLength={1} style={dly(760 + i * 40)} cx={x} cy={y} r={15} />)}
+            {HOLES2.map(([x, y], i) => <circle key={`i${i}`} className="fine" cx={x} cy={y} r={12.5} />)}
+            <circle className="ln" pathLength={1} style={dly(860)} r={11} />
+            <circle className="fine" r={18} />
+          </g>
+          <g ref={gearRef(2)} className="bp-gear">
+            <path className="ln" pathLength={1} style={dly(620)} d={OUT3} />
+            <path className="fine" d={BEVEL3} />
+            <circle className="ln" pathLength={1} style={dly(780)} r={34} />
+            <circle className="fine" r={30} />
+            <circle className="ln" pathLength={1} style={dly(900)} r={8} />
+            <path className="fine" d={SCREWS2} />
+            <path className="ln" pathLength={1} style={dly(940)} d="M0 -30V-12M0 12V30M-30 0H-12M12 0H30" />
+          </g>
         </g>
-        <g ref={gearRef(1)} className="bp-gear">
-          <path className="ln" pathLength={1} style={dly(480)} d={OUT2} />
-          <path className="fine" d={BEVEL2} />
-          <circle className="ln" pathLength={1} style={dly(640)} r={72} />
-          <circle className="fine" r={67} />
-          {HOLES2.map(([x, y], i) => <circle key={i} className="ln" pathLength={1} style={dly(760 + i * 40)} cx={x} cy={y} r={15} />)}
-          {HOLES2.map(([x, y], i) => <circle key={`i${i}`} className="fine" cx={x} cy={y} r={12.5} />)}
-          <circle className="ln" pathLength={1} style={dly(860)} r={11} />
-          <circle className="fine" r={18} />
-        </g>
-        <g ref={gearRef(2)} className="bp-gear">
-          <path className="ln" pathLength={1} style={dly(620)} d={OUT3} />
-          <path className="fine" d={BEVEL3} />
-          <circle className="ln" pathLength={1} style={dly(780)} r={34} />
-          <circle className="fine" r={30} />
-          <circle className="ln" pathLength={1} style={dly(900)} r={8} />
-          <path className="fine" d={SCREWS2} />
-          <path className="ln" pathLength={1} style={dly(940)} d="M0 -30V-12M0 12V30M-30 0H-12M12 0H30" />
-        </g>
-      </g>
-    </svg>
+      </svg>
+    </div>
   );
 });

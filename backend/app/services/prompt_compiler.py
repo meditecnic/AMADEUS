@@ -122,6 +122,10 @@ DIARIES_GUIDANCE = (
 DIARY_MAX_ITEMS = 3
 SUMMARY_HEADER = "【これまでの流れ】"
 SEARCH_NOT_RUN = "【今回のネット検索：未実施】"
+SEARCH_OPEN = (
+    "【今回のネット検索：まだ】この返答ではツールでネットを調べられる。調べてと頼まれた時、URLの中身を聞かれた時、"
+    "今の情報が要る時は、「調べられない」と断らず、返事を書く前にツールを呼ぶ。雑談では呼ばない。"
+)
 SELF_INITIAL_REGISTER_REMINDER = (
     "【口調維持】相手から口調を崩すよう頼まれた場合を除き、"
     "まだ打ち解ける前の現実の利用者に対して、"
@@ -209,6 +213,7 @@ def render_tail_reminder(
     now_local: datetime | None = None,
     previous_user_at: datetime | None = None,
     searched: bool = False,
+    can_look_up: bool = False,
     supplement: str = "",
     familiarity: str | None = None,
 ) -> str:
@@ -236,7 +241,7 @@ def render_tail_reminder(
         else ""
     )
     return "\n".join(part for part in (
-        clock, "" if searched else SEARCH_NOT_RUN, supplement, register, REPLY_FORMAT,
+        clock, "" if searched else SEARCH_OPEN if can_look_up else SEARCH_NOT_RUN, supplement, register, REPLY_FORMAT,
     ) if part)
 
 

@@ -15,6 +15,7 @@ import unittest
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "packaging/windows"))
 import install_smoke as smoke  # noqa: E402
+from backend_stub import write_backend_stub  # noqa: E402
 
 
 def _find_makensis() -> Path | None:
@@ -209,6 +210,7 @@ SectionEnd
             identity_root = (work / "localappdata" / "com.amadeus.nsis.test").resolve()
             install_dir = (work / "program" / "Amadeus Test").resolve()
             exe = self._compile_harness(work, identity_root, install_dir)
+            write_backend_stub(_find_makensis(), install_dir)
 
             # 1. Fresh silent /S install without /DATADIR= -> writes NO data-location.json
             res_default = subprocess.run([str(exe), "/S"], timeout=30)

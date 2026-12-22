@@ -93,6 +93,7 @@ export interface TranscriptPaneProps {
   isThinking: boolean;
   isSynthesizing: boolean;
   activeTool: string | null | undefined;
+  activeQuery: string | null | undefined;
   activeNotice: string | null | undefined;
   reducedMotion: boolean;
   paused: boolean;
@@ -151,6 +152,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     isThinking,
     isSynthesizing,
     activeTool,
+    activeQuery,
     activeNotice,
     reducedMotion,
     paused,
@@ -390,6 +392,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
                     canPin={canPinSheet}
                     freshSheets={freshSheets}
                     act={msg.streaming && isThinking && operationLabel ? actOf(activeTool, isThinking) ?? 'thinking' : null}
+                    actDetail={activeQuery}
                     activityBusy={activityBusy}
                     voicing={Boolean(msg.streaming && isSynthesizing && !isThinking)}
                     canStopVoice={msg.id === lastAssistantId && !showRunningNotice

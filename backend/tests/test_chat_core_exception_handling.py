@@ -42,30 +42,6 @@ class _Rendered:
         return "rendered"
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [
-        "not json",
-        "[1, 2]",  # valid JSON, not an object -> AttributeError
-        '"plain string"',
-        None,  # TypeError
-        # Short explicit id: the 200k-char value would otherwise become the
-        # node ID, and PYTEST_CURRENT_TEST overflows Windows' 32767-char limit.
-        pytest.param("[" * 100_000 + "]" * 100_000, id="deep-nesting"),  # RecursionError
-    ],
-)
-async def test_tool_call_bad_arguments_still_fall_back_to_raw_text(raw, monkeypatch):
-    queries = []
-
-    async def fake_search(self, query):
-        queries.append(query)
-        return _Rendered()
-
-    monkeypatch.setattr(type(search_service), "search", fake_search)
-    assert await execute_tool_call("web_search", raw) == "rendered"
-    assert queries == [raw]
-
-
 async def test_tool_call_json_object_uses_query_field(monkeypatch):
     queries = []
 

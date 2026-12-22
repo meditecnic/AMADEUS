@@ -62,6 +62,8 @@ def is_commandcode(base_url: str | None) -> bool:
 
 def supports_custom_reasoning(base_url: str) -> bool:
     target = catalog_endpoint(base_url)
+    if not target.lower().startswith("https://"):
+        return False
     return any(endpoint == target and model.provider.startswith(_DIRECT_EFFORT)
                for (endpoint, _), model in current_catalog().endpoints.items())
 
@@ -771,7 +773,7 @@ class ModelCatalog:
             native=True, default=default, request_mode=mode,
             options=tuple((level, _OFF_LABELS.get(level, level.upper())) for level in levels),
             aliases=tuple((alias, value) for alias, value in aliases.items() if value in levels and alias not in levels),
-            disable_with_tools=vendor == "deepseek" or (
+            disable_with_tools=(
                 vendor == "openai" and is_user_custom_provider(provider_id)
                 and request_id in _CHAT_TOOLS_WITHOUT_REASONING and "none" in levels
             ),

@@ -587,7 +587,7 @@ def test_vision_upload_send_reopen_history_cap_and_non_vision_degradation(
             assert any("shot-3.png" in str(m.get("content")) for m in degraded_req if m["role"] == "user")
 
 
-def test_ocr_user_role_usage_memory_isolation_and_no_outbound_search(
+def test_ocr_text_is_user_data_counted_once_and_searches_nothing_by_itself(
     isolated_provider_credentials, tmp_path, monkeypatch,
 ):
     session_id = "ocr-isolation"
@@ -680,11 +680,6 @@ def test_ocr_user_role_usage_memory_isolation_and_no_outbound_search(
         assert "MARS_DIESEL_42" in user_blob
 
         assert search_requests == []
-        sent_tool_names = [
-            (tool.get("function") or {}).get("name")
-            for tool in (first_req.get("tools") or [])
-        ]
-        assert "web_search" not in sent_tool_names
 
         usage = client.get("/api/data/usage", params={"range": "all", "tz": 0})
         assert usage.status_code == 200

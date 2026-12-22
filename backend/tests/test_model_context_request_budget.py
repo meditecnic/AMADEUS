@@ -3,6 +3,7 @@
 import pytest
 
 from test_request_budget import (  # noqa: F401
+    CALLS,
     CURRENT,
     SYSTEM,
     WEB,
@@ -93,14 +94,13 @@ def test_effective_budget(window, catalog_output, request_output, expected, sour
     (None, "deepseek", "first"),
     (None, "custom", "first"),
     (8192, "deepseek", "first"),
-    (8192, "deepseek", "forced"),
-    (8192, "deepseek", "web_second"),
+    (8192, "deepseek", "web"),
     (8192, "deepseek", "recall"),
     (8192, "deepseek", "refresh"),
     (8192, "custom", "first"),
 ], ids=[
     "deepseek-first-unknown", "custom-first-unknown",
-    "deepseek-first-8k", "deepseek-forced-8k", "deepseek-web_second-8k",
+    "deepseek-first-8k", "deepseek-web-8k",
     "deepseek-recall-8k", "deepseek-refresh-8k", "custom-first-8k",
 ])
 async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, window, provider, kind):
@@ -131,7 +131,7 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
     session.model = model
     session.history = history()
     original = deepcopy(session.history)
-    captured, prepared = [], []
+    captured = []
     recalled = memory(300)
 
     class FixedDatetime(datetime):
@@ -144,11 +144,8 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
 
     async def handler(request):
         captured.append(json.loads(request.content))
-        if len(captured) == 1 and kind in {"web_second", "recall", "refresh"}:
-            if kind == "web_second":
-                session.turn_execution.web_results.extend(WEB)
-            delta = {"tool_calls": [{"index": 0, "id": "budget202", "type": "function",
-                                     "function": {"name": "web_search", "arguments": "{}"}}]}
+        if len(captured) == 1 and kind in CALLS:
+            delta = {"tool_calls": [{"index": 0, "id": "budget202", "type": "function", "function": CALLS[kind]}]}
         elif len(captured) == 2 and kind == "refresh":
             delta = {"content": "私はAIアシスタントです。"}
         else:
@@ -165,37 +162,24 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
     if provider == "deepseek":
         patch_pipeline(monkeypatch, "deepseek_service", adapter)
     patch_pipeline(monkeypatch, "provider_registry", registry)
-    patch_pipeline(monkeypatch, "model_catalog", catalog)
-    monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: kind == "forced")
-    if kind in {"web_second", "recall", "refresh"}:
-        monkeypatch.setattr(type(catalog), "uses_native_reasoning", staticmethod(lambda *_args: False))
+    monkeypatch.setattr(orchestrator, "model_catalog", catalog)
+    monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: True)
     monkeypatch.setattr("datetime.datetime", FixedDatetime)
     patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value=SYSTEM))
-    patch_pipeline(monkeypatch, "should_force_search", lambda text: kind == "forced")
-    patch_pipeline(monkeypatch, "execute_tool_call", AsyncMock(return_value=WEB[0][1]))
+    patch_pipeline(monkeypatch, "execute_tool_call", AsyncMock(return_value=WEB))
     monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 1000)
     patch_pipeline(monkeypatch, "translate_with_provider", AsyncMock(return_value="翻译"))
     monkeypatch.setattr("app.services.memory_v11.jobs.enqueue_memory_job", AsyncMock())
-    monkeypatch.setattr(orchestrator, "apply_v11_tool_batch", AsyncMock(return_value=orchestrator.ToolBatchOutcome(
-        status="ok", recall_result=recalled if kind in {"recall", "refresh"} else None,
-    )))
-    refresh = AsyncMock(return_value=recalled)
-    monkeypatch.setattr(orchestrator, "refresh_candidates_for_send", refresh)
-    prepare = orchestrator.prepare_second_round_payload
-
-    def prepare_capture(*args, **kwargs):
-        payload = prepare(*args, **kwargs)
-        prepared.append((payload, kwargs))
-        return payload
-
-    monkeypatch.setattr(orchestrator, "prepare_second_round_payload", prepare_capture)
+    monkeypatch.setattr(orchestrator, "execute_recall", AsyncMock(return_value=recalled))
+    recheck = AsyncMock(return_value=recalled)
+    monkeypatch.setattr(orchestrator, "recheck_recall", recheck)
     suppress_auto_title(monkeypatch)
     with caplog.at_level("INFO", logger=chat_ws.__name__):
         await processor_loop(session, CURRENT, asyncio.Queue(), 0)
     if session.background_tasks:
         await asyncio.gather(*session.background_tasks)
 
-    assert len(captured) == (3 if kind == "refresh" else 2 if kind in {"web_second", "recall"} else 1)
+    assert len(captured) == (3 if kind == "refresh" else 2 if kind in CALLS else 1)
     assert f"budget={budget}" in caplog.text
     assert f"source={'config' if window is None else 'context_window'}" in caplog.text
     assert session.history[:-2] == original[:-1]
@@ -204,18 +188,13 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
         assert orchestrator.request_envelope_tokens(messages, "", "", lambda rows, *_: rows) <= budget
         assert SYSTEM in messages[0]["content"]
         assert any(CURRENT in row["content"] for row in messages if row["role"] == "user")
-        kept = [row for row in messages if row in original[:-1]]
+        said = [{key: value for key, value in row.items() if key != "reasoning_content"} for row in messages]
+        kept = [row for row in said if row in original[:-1]]
         assert kept == original[len(original) - 1 - len(kept):-1]
         assert "max_tokens" not in request  # Metadata reserves output without changing output controls.
-    if kind in {"forced", "web_second"}:
-        assert any(WEB[0][1] in row["content"] for row in captured[-1]["messages"])
+    results = [row["content"] for request in captured[1:] for row in request["messages"] if row["role"] == "tool"]
+    if kind == "web":
+        assert len(results) == 1 and WEB in results[0]
     if kind in {"recall", "refresh"}:
-        assert len(prepared) == (3 if kind == "refresh" else 2)
-        for payload, kwargs in prepared:
-            assert payload.result.records == recalled.records
-            assert orchestrator.request_envelope_tokens(
-                payload.history, kwargs["system_prompt"], "", kwargs["message_builder"],
-            ) <= budget
-        for request in captured[1:]:
-            assert any(recalled.block in row["content"] for row in request["messages"])
-        assert refresh.await_count == (2 if kind == "refresh" else 1)
+        assert results == [recalled.block] * (2 if kind == "refresh" else 1)
+        assert recheck.await_count == len(results)

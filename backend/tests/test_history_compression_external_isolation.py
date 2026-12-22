@@ -30,9 +30,9 @@ PAGE_URL = "https://example.org/compression-o2-card-terms"
 USER_FACT = "大阪"
 
 
-def _sse(content: str) -> httpx.Response:
+def _sse(content: str | None, call: dict | None = None) -> httpx.Response:
     chunk = {
-        "choices": [{"delta": {"content": content}}],
+        "choices": [{"delta": {"content": content, **({"tool_calls": [call]} if call else {})}}],
         "usage": {"prompt_tokens": 40, "completion_tokens": 20, "total_tokens": 60},
     }
     return httpx.Response(
@@ -40,6 +40,11 @@ def _sse(content: str) -> httpx.Response:
         content=f"data: {json.dumps(chunk, ensure_ascii=False)}\n\ndata: [DONE]\n\n".encode(),
         headers={"content-type": "text/event-stream"},
     )
+
+
+def _call(name: str, **arguments) -> dict:
+    return {"index": 0, "id": f"call_{name}", "type": "function",
+            "function": {"name": name, "arguments": json.dumps(arguments, ensure_ascii=False)}}
 
 
 def _reciting_reply(raw_request: str) -> str:
@@ -68,6 +73,7 @@ def fake_wire(monkeypatch):
         "stream_requests": [],
         "compression_requests": [],
         "lookups": [],
+        "calls": [],
         "compression_mode": "careless",
     }
 
@@ -93,6 +99,8 @@ def fake_wire(monkeypatch):
             raw = json.dumps(request_json, ensure_ascii=False)
             if request_json.get("stream"):
                 state["stream_requests"].append(request_json)
+                if state["calls"]:
+                    return _sse(None, state["calls"].pop(0))
                 return _sse(_reciting_reply(raw))
             messages = request_json.get("messages") or []
             system = str(messages[0].get("content") if messages else "")
@@ -232,8 +240,10 @@ def test_external_material_never_enters_working_summary_or_system_prompt(
         first_turn = ("帮我把这份会员卡说明的原文念一遍。", [attachment_id])
     elif source_kind == "web_fetch":
         first_turn = (f"读一下这个网页 {PAGE_URL} 念给我听", None)
+        fake_wire["calls"].append(_call("web_fetch", url=PAGE_URL))
     else:
         first_turn = ("联网搜一下压缩隔离会员卡积分清零规则", None)
+        fake_wire["calls"].append(_call("web_search", query="会员卡 积分 清零"))
 
     _talk(
         app_client,

@@ -17,7 +17,7 @@ from app.services.model_catalog import is_commandcode, model_catalog
 from app.services.model_usage import usage_call
 from app.services.model_headers import model_headers
 from app.services.model_response import visible_model_stream, visible_model_text
-from app.services.provider_wire import chat_text, shape_chat_tools
+from app.services.provider_wire import chat_replay, chat_text, shape_chat_tools, with_reasoning_content
 from app.services.llm_interface import LLMInterface, build_stream_messages, content_text, fold_tail_reminder
 
 
@@ -180,10 +180,10 @@ class OpenAICompatibleAdapter(LLMInterface):
             effort = control.options[0][0]
         elif control.disable_with_tools and "tools" in payload:
             effort = control.normalize("disabled")
-            if effort == "disabled" and payload.get("tool_choice") == "auto":
-                payload.pop("tool_choice")
         else:
             effort = control.normalize(reasoning_effort)
+        if provider == "deepseek" and "tools" in payload and effort != "disabled":
+            payload["messages"] = with_reasoning_content(payload["messages"])
         if control.request_mode == "thinking_and_effort":
             apply_thinking_and_effort(payload, effort)
             if provider.startswith("minimax") and effort == "enabled":
@@ -282,8 +282,9 @@ class OpenAICompatibleAdapter(LLMInterface):
                     delta = choices[0].get("delta", {})
                     content = chat_text(delta.get("content")) or None
                     tool_calls = delta.get("tool_calls")
-                    if content or tool_calls:
-                        yield {"content": content, "tool_calls": tool_calls}
+                    replay = chat_replay(delta)
+                    if content or tool_calls or replay:
+                        yield {"content": content, "tool_calls": tool_calls, **({"replay": replay} if replay else {})}
 
     async def _complete_text(
         self,
@@ -488,8 +489,15 @@ class OpenAIResponsesAdapter(LLMInterface):
         for message in messages:
             if message.get("role") == "system":
                 continue
+            if message.get("response_items"):
+                inputs.extend(message["response_items"])
+                continue
             raw_content = message.get("content")
-            if isinstance(raw_content, list):
+            if message.get("role") == "tool":
+                inputs.append({
+                    "type": "function_call_output", "call_id": message["tool_call_id"], "output": str(raw_content or ""),
+                })
+            elif isinstance(raw_content, list):
                 converted_parts = []
                 for part in raw_content:
                     if not isinstance(part, dict):
@@ -589,6 +597,8 @@ class OpenAIResponsesAdapter(LLMInterface):
                     event_type = event.get("type")
                     if event_type == "response.output_text.delta" and event.get("delta"):
                         yield {"content": event["delta"], "tool_calls": None}
+                    elif event_type == "response.output_item.done" and event.get("item"):
+                        yield {"content": None, "tool_calls": None, "replay": {"response_items": [event["item"]]}}
                     elif event_type == "response.output_item.added":
                         item = event.get("item", {})
                         if item.get("type") == "function_call":
@@ -769,7 +779,20 @@ class GeminiAdapter(LLMInterface):
             if role == "system":
                 system_parts.append(str(raw_content))
                 continue
-            if isinstance(raw_content, list):
+            if role == "tool":
+                response = {"name": message["name"], "response": {"result": str(raw_content or "")}}
+                if not str(message["tool_call_id"]).startswith("gemini-"):
+                    response["id"] = message["tool_call_id"]
+                part = {"functionResponse": response}
+                # Results of calls made together answer them in one message.
+                if contents and "functionResponse" in contents[-1]["parts"][-1]:
+                    contents[-1]["parts"].append(part)
+                else:
+                    contents.append({"role": "user", "parts": [part]})
+                continue
+            if message.get("gemini_parts"):
+                parts = message["gemini_parts"]
+            elif isinstance(raw_content, list):
                 parts = []
                 for part in raw_content:
                     if not isinstance(part, dict):
@@ -805,7 +828,8 @@ class GeminiAdapter(LLMInterface):
                 {
                     "name": function.get("name"),
                     "description": function.get("description", ""),
-                    "parameters": function.get("parameters", {"type": "object"}),
+                    # `parameters` takes an OpenAPI subset that refuses additionalProperties.
+                    "parametersJsonSchema": function.get("parameters", {"type": "object"}),
                 }
             )
         return [{"functionDeclarations": declarations}]
@@ -853,6 +877,8 @@ class GeminiAdapter(LLMInterface):
             payload["generationConfig"]["thinkingConfig"] = self._thinking_config(effort)
         if tools is not None and model_catalog.supports_tools(self.provider_id, effective_model):
             payload["tools"] = self._tools(tools)
+            if tool_choice == "none":
+                payload["toolConfig"] = {"functionCallingConfig": {"mode": "NONE"}}
         async with usage_call(self.provider_id, effective_model) as usage, _adapter_client(self) as (client, request_options):
             async with client.stream(
                 "POST",
@@ -884,8 +910,7 @@ class GeminiAdapter(LLMInterface):
                     if parts:
                         chunk = coalesce_gemini_parts(parts, stream_seq=event_seq)
                         event_seq += 1
-                        if chunk["content"] or chunk["tool_calls"]:
-                            yield chunk
+                        yield {**chunk, "replay": {"gemini_parts": parts}}
 
     @staticmethod
     def _response_text(payload: dict) -> str:

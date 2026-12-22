@@ -9,6 +9,23 @@ from app import models
 from app.services.chat_turn_queue import ChatTurn, ChatTurnQueue
 
 
+_V2_DELIVERY_TYPES = frozenset(
+    {
+        "turn.started",
+        "segment.ready",
+        "segment.audio",
+        "segment.audio_error",
+        "turn.translation_repaired",
+        "turn.completed",
+        "memory.referenced",
+        "turn.cancelled",
+    }
+)
+
+
+_V2_TERMINAL_TYPES = frozenset({"turn.completed", "turn.cancelled"})
+
+
 class SessionState:
     def __init__(self, session_id: str):
         self.session_id = session_id

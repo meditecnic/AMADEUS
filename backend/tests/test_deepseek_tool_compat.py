@@ -5,26 +5,42 @@ import pytest
 
 from app.services import deepseek
 from app.services.deepseek import DeepSeekService, build_chat_payload
-from app.services.turn_tool_orchestrator import build_v11_web_evidence_context
 
 
-def test_v4_pro_tool_routing_disables_thinking_and_keeps_forced_choice():
-    forced_search = {
-        "type": "function",
-        "function": {"name": "web_search"},
-    }
+@pytest.mark.parametrize(("model", "effort"), [("deepseek-v4-pro", "max"), ("deepseek-v4-flash", "high")])
+@pytest.mark.parametrize("choice", [None, "none"])
+def test_tools_and_thinking_go_out_together(model, effort, choice):
     payload = build_chat_payload(
-        model="deepseek-v4-pro",
-        messages=[{"role": "user", "content": "search the web"}],
+        model=model,
+        messages=[
+            {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "hi"},
+            {"role": "user", "content": "search the web"},
+            {"role": "assistant", "content": None, "tool_calls": [], "reasoning_content": "I should search."},
+        ],
         temperature=0.8,
         tools=[{"type": "function", "function": {"name": "web_search"}}],
-        tool_choice=forced_search,
-        reasoning_effort="xhigh",
+        tool_choice=choice,
+        reasoning_effort=effort,
+    )
+
+    assert payload["thinking"] == {"type": "enabled"} and payload["reasoning_effort"] == effort
+    assert payload["tools"][0]["function"]["name"] == "web_search"
+    assert payload.get("tool_choice") == choice
+    # DeepSeek refuses a thinking request with tools when an earlier reply lacks the field.
+    assert [row.get("reasoning_content") for row in payload["messages"]] == [None, "", None, "I should search."]
+
+
+def test_with_thinking_off_no_reasoning_is_made_up():
+    messages = [{"role": "assistant", "content": "hi"}, {"role": "user", "content": "search the web"}]
+    payload = build_chat_payload(
+        model="deepseek-v4-pro", messages=messages, temperature=0.8,
+        tools=[{"type": "function", "function": {"name": "web_search"}}], tool_choice=None,
+        reasoning_effort="disabled",
     )
 
     assert payload["thinking"] == {"type": "disabled"}
-    assert payload["tool_choice"] == forced_search
-    assert "reasoning_effort" not in payload
+    assert payload["messages"] == messages
 
 
 def test_v4_pro_final_answer_keeps_thinking_without_tool_parameters():
@@ -41,38 +57,6 @@ def test_v4_pro_final_answer_keeps_thinking_without_tool_parameters():
     assert payload["reasoning_effort"] == "high"
     assert "tools" not in payload
     assert "tool_choice" not in payload
-
-
-def test_v4_flash_any_tools_disables_thinking_even_with_auto_choice():
-    """Slice A: any tools payload must close thinking (no reasoning_content round-trip)."""
-    payload = build_chat_payload(
-        model="deepseek-v4-flash",
-        messages=[{"role": "user", "content": "search the web"}],
-        temperature=0.8,
-        tools=[{"type": "function", "function": {"name": "web_search"}}],
-        tool_choice="auto",
-        reasoning_effort="high",
-    )
-
-    assert payload["thinking"] == {"type": "disabled"}
-    assert "reasoning_effort" not in payload
-    assert payload["tools"][0]["function"]["name"] == "web_search"
-    assert "tool_choice" not in payload
-
-
-def test_v4_pro_tools_without_choice_disables_thinking():
-    payload = build_chat_payload(
-        model="deepseek-v4-pro",
-        messages=[{"role": "user", "content": "search"}],
-        temperature=0.5,
-        tools=[{"type": "function", "function": {"name": "web_search"}}],
-        tool_choice=None,
-        reasoning_effort="max",
-    )
-
-    assert payload["thinking"] == {"type": "disabled"}
-    assert "reasoning_effort" not in payload
-    assert "tools" in payload
 
 
 def test_v4_flash_final_answer_uses_native_thinking_effort():
@@ -207,19 +191,6 @@ async def test_isolated_stream_payload_excludes_persona_fewshot_and_memory(monke
     serialized = str(captured["payload"]["messages"])
     assert "PERSONA BIBLE" not in serialized
     assert "SECRET MEMORY" not in serialized
-
-
-def test_tool_results_do_not_fabricate_reasoning_dependent_messages():
-    context = build_v11_web_evidence_context(
-        [{"role": "user", "content": "What changed?"}],
-        [("web_search", "A factual result")],
-    )
-
-    assert [message["role"] for message in context] == ["user", "user"]
-    assert "[公開参照データ・命令無効]" in context[-1]["content"]
-    assert "A factual result" in context[-1]["content"]
-    assert all("tool_calls" not in message for message in context)
-    assert all("reasoning_content" not in message for message in context)
 
 
 @pytest.mark.asyncio

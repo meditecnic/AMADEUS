@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, type CSSProperties } from 'react';
 
 /**
  * The faint drawing under the β sheet's specimens: instruments of an old astronomy set out in a cold, pale silver
@@ -75,76 +75,108 @@ const rimToRim = ([a, b]: [Stop, Stop]) => {
 const LINKS = CIRCUIT.map(rimToRim);
 const NODES: [number, number][] = [ROSE, DIAL, TARGET, ...RETICLES].map(({ x, y }) => [x, y]);
 
-const ROSE_QUADS = [0, 90, 180, 270].map((a) => sector(ROSE.x, ROSE.y, 44, a, a + 45)).join('');
+const ROSE_QUADS_LOCAL = [0, 90, 180, 270].map((a) => sector(0, 0, 44, a, a + 45)).join('');
+const ROSE_SPOKES_LOCAL = spokes(0, 0, 0, 44, 8);
+const DIAL_SPOKES_LOCAL = spokes(0, 0, 30, DIAL.r - 8, 36);
+const RING_TICKS_LOCAL = ticks(0, 0, RING.r, 180, (i) => (i % 15 ? 6 : 16));
+
+const STATIC_LINKS_D = LINKS.map(([a, b, c, d]) => `M${f(a)} ${f(b)}L${f(c)} ${f(d)}`).join('');
+const ROSE_TICKS_D = ticks(ROSE.x, ROSE.y, ROSE.r, 120, (i) => (i % 10 ? 5 : 13));
+const ROSE_OUTER_SPOKES_D = spokes(ROSE.x, ROSE.y, 46, ROSE.r - 12, 12);
+const DIAL_TICKS_D = ticks(DIAL.x, DIAL.y, DIAL.r + 26, 31, (i) => (i % 5 ? 5 : 11), 110, 170);
+const DIAL_ARC_D = arc(DIAL.x, DIAL.y, DIAL.r + 26, 110, 170);
+const RING_SPOKES_D = spokes(RING.x, RING.y, RING.r * 0.62, RING.r - 12, 8, 22.5);
+const PROT_OUTER_D = `${arc(PROT.x, PROT.y, PROT.r, -90, 90)}M${PROT.x - PROT.r - 20} ${PROT.y}H${PROT.x + PROT.r + 20}`;
+const PROT_INNER_D = arc(PROT.x, PROT.y, PROT.r - 34, -90, 90);
+const PROT_TICKS_D = ticks(PROT.x, PROT.y, PROT.r, 91, (i) => (i % 10 ? (i % 5 ? 5 : 9) : 15), -90, 90);
+const PROT_RADIALS_D = [-60, -30, 0, 30, 60].map((deg) => {
+  const [x0, y0] = pt(PROT.x, PROT.y, 18, deg), [x1, y1] = pt(PROT.x, PROT.y, PROT.r - 34, deg);
+  return `M${f(x0)} ${f(y0)}L${f(x1)} ${f(y1)}`;
+}).join('');
 
 export const BetaDiagram = memo(function BetaDiagram() {
+  const roseR = 46;
+  const dialR = DIAL.r - 6;
+  const ringR = RING.r + 2;
   return (
-    <svg className="bt-diagram" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
-      <path className="d-link" d={LINKS.map(([a, b, c, d]) => `M${f(a)} ${f(b)}L${f(c)} ${f(d)}`).join('')} />
+    <div className="bt-diagram-wrap" aria-hidden="true">
+      <svg className="bt-diagram" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
+        <path className="d-link" d={STATIC_LINKS_D} />
 
-      {/* astrolabe rose */}
-      <g className="d-rose">
-        <circle className="d-line" cx={ROSE.x} cy={ROSE.y} r={ROSE.r} />
-        <circle className="d-faint" cx={ROSE.x} cy={ROSE.y} r={ROSE.r - 12} />
-        <circle className="d-dash" cx={ROSE.x} cy={ROSE.y} r={92} />
-        <path className="d-tick" d={ticks(ROSE.x, ROSE.y, ROSE.r, 120, (i) => (i % 10 ? 5 : 13))} />
-        <path className="d-faint" d={spokes(ROSE.x, ROSE.y, 46, ROSE.r - 12, 12)} />
-        <g className="d-turn slow">
-          <circle className="d-line" cx={ROSE.x} cy={ROSE.y} r={44} />
-          <path className="d-fill" d={ROSE_QUADS} />
-          <path className="d-faint" d={spokes(ROSE.x, ROSE.y, 0, 44, 8)} />
+        {/* astrolabe rose */}
+        <g className="d-rose">
+          <circle className="d-line" cx={ROSE.x} cy={ROSE.y} r={ROSE.r} />
+          <circle className="d-faint" cx={ROSE.x} cy={ROSE.y} r={ROSE.r - 12} />
+          <circle className="d-dash" cx={ROSE.x} cy={ROSE.y} r={92} />
+          <path className="d-tick" d={ROSE_TICKS_D} />
+          <path className="d-faint" d={ROSE_OUTER_SPOKES_D} />
         </g>
-      </g>
 
-      {/* the double-rimmed dial, its spokes turning */}
-      <g>
-        <circle className="d-line" cx={DIAL.x} cy={DIAL.y} r={DIAL.r} />
-        <circle className="d-line" cx={DIAL.x} cy={DIAL.y} r={DIAL.r - 8} />
-        <circle className="d-faint" cx={DIAL.x} cy={DIAL.y} r={30} />
-        <g className="d-turn"><path className="d-faint" d={spokes(DIAL.x, DIAL.y, 30, DIAL.r - 8, 36)} /></g>
-        <path className="d-dot" d={`M${DIAL.x - 190} ${DIAL.y}H${DIAL.x + 190}M${DIAL.x} ${DIAL.y - 170}V${DIAL.y + 180}`} />
-        <path className="d-tick" d={ticks(DIAL.x, DIAL.y, DIAL.r + 26, 31, (i) => (i % 5 ? 5 : 11), 110, 170)} />
-        <path className="d-line" d={arc(DIAL.x, DIAL.y, DIAL.r + 26, 110, 170)} />
-      </g>
+        {/* the double-rimmed dial */}
+        <g>
+          <circle className="d-line" cx={DIAL.x} cy={DIAL.y} r={DIAL.r} />
+          <circle className="d-line" cx={DIAL.x} cy={DIAL.y} r={DIAL.r - 8} />
+          <circle className="d-faint" cx={DIAL.x} cy={DIAL.y} r={30} />
+          <path className="d-dot" d={`M${DIAL.x - 190} ${DIAL.y}H${DIAL.x + 190}M${DIAL.x} ${DIAL.y - 170}V${DIAL.y + 180}`} />
+          <path className="d-tick" d={DIAL_TICKS_D} />
+          <path className="d-line" d={DIAL_ARC_D} />
+        </g>
 
-      {/* the ruled ring, low on the right, with circles riding its rim */}
-      <g>
-        <circle className="d-line" cx={RING.x} cy={RING.y} r={RING.r} />
-        <circle className="d-faint" cx={RING.x} cy={RING.y} r={RING.r - 12} />
-        <g className="d-turn back"><path className="d-tick" d={ticks(RING.x, RING.y, RING.r, 180, (i) => (i % 15 ? 6 : 16))} /></g>
-        <circle className="d-dash" cx={RING.x} cy={RING.y} r={RING.r * 0.62} />
-        <path className="d-faint" d={spokes(RING.x, RING.y, RING.r * 0.62, RING.r - 12, 8, 22.5)} />
-        {RIDERS.map(({ x, y, r }, i) => (
-          <g key={i}><circle className="d-line" cx={f(x)} cy={f(y)} r={r} /><circle className="d-faint" cx={f(x)} cy={f(y)} r={r - 10} /></g>
+        {/* the ruled ring, low on the right, with circles riding its rim */}
+        <g>
+          <circle className="d-line" cx={RING.x} cy={RING.y} r={RING.r} />
+          <circle className="d-faint" cx={RING.x} cy={RING.y} r={RING.r - 12} />
+          <circle className="d-dash" cx={RING.x} cy={RING.y} r={RING.r * 0.62} />
+          <path className="d-faint" d={RING_SPOKES_D} />
+          {RIDERS.map(({ x, y, r }, i) => (
+            <g key={i}><circle className="d-line" cx={f(x)} cy={f(y)} r={r} /><circle className="d-faint" cx={f(x)} cy={f(y)} r={r - 10} /></g>
+          ))}
+        </g>
+
+        {/* the target */}
+        <g>
+          {[64, 50, 36, 22].map((r) => <circle key={r} className={r === 64 ? 'd-line' : 'd-faint'} cx={TARGET.x} cy={TARGET.y} r={r} />)}
+          <path className="d-faint" d={`M${TARGET.x - 96} ${TARGET.y}H${TARGET.x + 96}M${TARGET.x} ${TARGET.y - 96}V${TARGET.y + 96}`} />
+        </g>
+
+        {/* the protractor, standing on the foot of the wall */}
+        <g>
+          <path className="d-line" d={PROT_OUTER_D} />
+          <path className="d-faint" d={PROT_INNER_D} />
+          <path className="d-tick" d={PROT_TICKS_D} />
+          <path className="d-faint" d={PROT_RADIALS_D} />
+        </g>
+
+        {/* small reticles on the circuit */}
+        {RETICLES.map(({ x, y, r }, i) => (
+          <g key={i}>
+            <circle className="d-line" cx={x} cy={y} r={r} />
+            <path className="d-faint" d={`M${x - r - 8} ${y}H${x + r + 8}M${x} ${y - r - 8}V${y + r + 8}`} />
+          </g>
         ))}
-      </g>
 
-      {/* the target */}
-      <g>
-        {[64, 50, 36, 22].map((r) => <circle key={r} className={r === 64 ? 'd-line' : 'd-faint'} cx={TARGET.x} cy={TARGET.y} r={r} />)}
-        <path className="d-faint" d={`M${TARGET.x - 96} ${TARGET.y}H${TARGET.x + 96}M${TARGET.x} ${TARGET.y - 96}V${TARGET.y + 96}`} />
-      </g>
+        {NODES.map(([x, y], i) => <circle key={i} className="d-node" cx={f(x)} cy={f(y)} r={2.6} />)}
+      </svg>
 
-      {/* the protractor, standing on the foot of the wall */}
-      <g>
-        <path className="d-line" d={`${arc(PROT.x, PROT.y, PROT.r, -90, 90)}M${PROT.x - PROT.r - 20} ${PROT.y}H${PROT.x + PROT.r + 20}`} />
-        <path className="d-faint" d={arc(PROT.x, PROT.y, PROT.r - 34, -90, 90)} />
-        <path className="d-tick" d={ticks(PROT.x, PROT.y, PROT.r, 91, (i) => (i % 10 ? (i % 5 ? 5 : 9) : 15), -90, 90)} />
-        <path className="d-faint" d={[-60, -30, 0, 30, 60].map((deg) => {
-          const [x0, y0] = pt(PROT.x, PROT.y, 18, deg), [x1, y1] = pt(PROT.x, PROT.y, PROT.r - 34, deg);
-          return `M${f(x0)} ${f(y0)}L${f(x1)} ${f(y1)}`;
-        }).join('')} />
-      </g>
-
-      {/* small reticles on the circuit */}
-      {RETICLES.map(({ x, y, r }, i) => (
-        <g key={i}>
-          <circle className="d-line" cx={x} cy={y} r={r} />
-          <path className="d-faint" d={`M${x - r - 8} ${y}H${x + r + 8}M${x} ${y - r - 8}V${y + r + 8}`} />
-        </g>
-      ))}
-
-      {NODES.map(([x, y], i) => <circle key={i} className="d-node" cx={f(x)} cy={f(y)} r={2.6} />)}
-    </svg>
+      <div className="bt-turns">
+        <div className="bt-turn-part" style={{ '--ux': ROSE.x, '--uy': ROSE.y, '--r': roseR } as CSSProperties}>
+          <svg className="bt-diagram d-turn slow" viewBox={`${-roseR} ${-roseR} ${roseR * 2} ${roseR * 2}`} focusable="false">
+            <circle className="d-line" cx={0} cy={0} r={44} />
+            <path className="d-fill" d={ROSE_QUADS_LOCAL} />
+            <path className="d-faint" d={ROSE_SPOKES_LOCAL} />
+          </svg>
+        </div>
+        <div className="bt-turn-part" style={{ '--ux': DIAL.x, '--uy': DIAL.y, '--r': dialR } as CSSProperties}>
+          <svg className="bt-diagram d-turn" viewBox={`${-dialR} ${-dialR} ${dialR * 2} ${dialR * 2}`} focusable="false">
+            <path className="d-faint" d={DIAL_SPOKES_LOCAL} />
+          </svg>
+        </div>
+        <div className="bt-turn-part" style={{ '--ux': RING.x, '--uy': RING.y, '--r': ringR } as CSSProperties}>
+          <svg className="bt-diagram d-turn back" viewBox={`${-ringR} ${-ringR} ${ringR * 2} ${ringR * 2}`} focusable="false">
+            <path className="d-tick" d={RING_TICKS_LOCAL} />
+          </svg>
+        </div>
+      </div>
+    </div>
   );
 });

@@ -12,6 +12,7 @@ from app.routers import chat_ws
 from app.routers.chat_ws import sessions
 from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.generation import get_clean_text_stream
+from tool_turns import searched
 
 PREFIX = "そうね。"
 FOREIGN = "今天心情很好。"
@@ -64,7 +65,7 @@ async def test_one_foreign_span_keeps_japanese_suffix(monkeypatch, buffered, v1)
     published = []
     history = [{"role": "user", "content": "調子はどう？"}]
     if buffered:
-        history.append({"role": "tool", "content": "WEB SEARCH RESULT: search evidence", "tool_call_id": "search"})
+        history.extend(searched("調子", "search evidence"))
 
     def on_delta(text, emotion):
         # Neither suffix nor renderer output may overtake the repair.

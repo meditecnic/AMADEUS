@@ -164,7 +164,7 @@ describe('App data availability routing', () => {
 
     const { container } = render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'mock-login' }));
-    expect(screen.getByTestId('workstation')).toBeInTheDocument();
+    expect(await screen.findByTestId('workstation')).toBeInTheDocument();
     expect(workstationCleanupMock).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'mock-logout' }));

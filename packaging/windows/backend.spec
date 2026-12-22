@@ -11,7 +11,7 @@ from bundle_support import collect_inputs, record_analysis
 datas, binaries, hiddenimports, excludes = collect_inputs(config)
 a = Analysis(
     [str(Path(config["packaging"]) / "backend_entry.py")],
-    pathex=[str(Path(config["repo"]) / "backend")],
+    pathex=[str(Path(config["repo"]) / "backend"), str(Path(config["packaging"]))],
     binaries=binaries, datas=datas, hiddenimports=hiddenimports,
     excludes=excludes, noarchive=False,
 )

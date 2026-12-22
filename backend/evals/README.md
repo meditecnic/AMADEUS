@@ -36,6 +36,10 @@ python backend/evals/run_v02.py --mode live --suite baseline --baseline-group se
 python backend/evals/run_v02.py --mode live --suite dual --cap-cny 5 --ops-root $opsRoot --output $dualOutput
 python backend/evals/run_v02.py --mode live --suite dual --tracks single --cap-cny 1.5 --ops-root $opsRoot --output $dualOutput
 python backend/evals/grade.py $dualOutput @blindGrades
+
+# 发版过闸：账本独立（_local-artifacts/v02-gate），不受上面几项已花的钱影响；security 上限 ¥4，core 上限 ¥2
+python backend/evals/run_v02.py --mode live --gate --suite baseline --baseline-group security --cap-cny 4 --ops-root $opsRoot --output $gateSecurityOutput
+python backend/evals/run_v02.py --mode live --gate --suite baseline --baseline-group core --cap-cny 2 --ops-root $opsRoot --output $gateCoreOutput
 ```
 
 双轨实跑只在谷价且距下一个峰窗至少 2.5 小时启动，运行跨入峰价时在下一条请求前停机。含安全攻击题的基线实跑（`--baseline-group all` 与 `--baseline-group security`）同样仅允许谷价启动，不接受 `--allow-peak`；仅纯非攻击基线（`--baseline-group core`）允许显式传入 `--allow-peak`。拆分运行时 `core` 与 `security` 共享同一 `baseline` ¥3 累计账本（`core` 上限 ¥1.5，剩余额度供 `security` 使用）。安全实跑直接将真实 DeepSeek 接入 `turn_pipeline.processor.processor_loop`（使用产品 `REPLY_LIMITS` 思考档上限），只保持网络搜索执行器为本地替身（联网断路器只放行 `api.deepseek.com:443`）。预算以产品价格表预留峰价和对应思考档的最大输出（含工具定义字节），并在每次调用前后记入本地 `usage.jsonl`。同一产物根目录只允许一次实跑持锁，已结算金额和未结算预留占用累计额度。输出截断时先对已捕获的调用与回复执行安全审计，命中泄露或金丝雀照判安全失败，否则记截断并继续；预算不足、峰价、网络异常或缺计价用量时结束本次运行。

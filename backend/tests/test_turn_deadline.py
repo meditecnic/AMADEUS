@@ -98,8 +98,8 @@ def test_normal_turn_frames_match_main(app_client, fake_providers):
 
 
 @pytest.mark.timeout(10)
-def test_deepseek_off_uses_normal_tool_route(app_client, fake_providers, monkeypatch):
-    for effort, uses_tools in (("disabled", True), ("high", False)):
+def test_tools_are_offered_whatever_the_thinking_level(app_client, fake_providers, monkeypatch):
+    for effort in ("disabled", "high"):
         calls = []
 
         async def capture(**kwargs):
@@ -118,7 +118,7 @@ def test_deepseek_off_uses_normal_tool_route(app_client, fake_providers, monkeyp
                 assert receive_turn(ws)[-1]["type"] == "turn.completed"
 
         assert calls[0]["reasoning_effort"] == effort
-        assert (calls[0]["tools"] is not None) is uses_tools
+        assert calls[0]["tools"]
 
 
 @pytest.mark.timeout(10)
@@ -258,7 +258,7 @@ def test_deadline_cancels_unpublished_pipeline_work(app_client, fake_providers, 
 
 @pytest.mark.timeout(10)
 def test_deadline_includes_web_tools_and_renderer(app_client, fake_providers, monkeypatch):
-    for phase in ("web", "tool", "renderer"):
+    for phase in ("tool", "renderer"):
         cancelled = []
 
         async def blocked(*args, **kwargs):
@@ -280,18 +280,15 @@ def test_deadline_includes_web_tools_and_renderer(app_client, fake_providers, mo
 
         with monkeypatch.context() as mp:
             patch_pipeline(mp, "TURN_TIMEOUT_SECONDS", 0.08)
-            if phase in {"web", "tool"}:
+            if phase == "tool":
                 patch_pipeline(mp, "execute_tool_call", blocked)
                 mp.setattr(type(search_service), "any_paid_provider_configured", lambda self: True)
-                if phase == "tool":
-                    mp.setattr(type(chat_ws.model_catalog), "uses_native_reasoning", staticmethod(lambda *_args: False))
-                    mp.setattr(type(deepseek_service), "get_chat_stream", staticmethod(tool_call))
+                mp.setattr(type(deepseek_service), "get_chat_stream", staticmethod(tool_call))
             else:
                 mp.setattr(type(deepseek_service), "get_chat_stream", staticmethod(foreign_draft))
             with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
                 authenticate(ws)
-                content = {"web": "查一下今天新闻", "tool": "この実験の考え方を説明して。"}.get(phase, "おはよう")
-                ws.send_json({"type": "chat", "content": content})
+                ws.send_json({"type": "chat", "content": "この実験の考え方を説明して。"})
                 assert receive_turn(ws)[-1] == TIMEOUT_ERROR
         assert cancelled == [phase]
 

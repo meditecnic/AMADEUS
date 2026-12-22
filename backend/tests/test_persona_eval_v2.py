@@ -313,7 +313,7 @@ async def test_real_product_envelopes_and_meter_with_mock_http(monkeypatch, mode
     prompt = outbound[0]["messages"][0]["content"]
     assert "【わたしについて】" in prompt and "評価用記憶" in prompt
     assert "【これまでの流れ】" in prompt and "【今の時刻と前回から】" not in prompt
-    wire = "\n".join(message["content"] for message in outbound[0]["messages"])
+    wire = "\n".join(message["content"] or "" for message in outbound[0]["messages"])
     assert wire.count("【今の時刻と前回から】") == 1
     assert "2026-11-16 (月) 18:00 UTC+09:00" in wire and "前回から約3日ぶり" in wire
     assert "【今回のネット検索：実施（検索語：何時か確認したい。）】" in wire
@@ -323,9 +323,9 @@ async def test_real_product_envelopes_and_meter_with_mock_http(monkeypatch, mode
     assert outbound[0]["thinking"] == {"type": "enabled"} and outbound[0]["reasoning_effort"] == "max"
     assert outbound[0]["max_tokens"] == limit
     assert result["provider_input_tokens"] == 8500
-    # Web evidence rides in the user turn as data, never in a system message.
-    assert outbound[0]["messages"][1]["role"] == "user"
-    assert outbound[0]["messages"][1]["content"].startswith("何時か確認したい。\n\n【今回のネット検索：実施")
+    # Web evidence comes back in the tool role, never in a system message.
+    assert [m["role"] for m in outbound[0]["messages"][1:4]] == ["user", "assistant", "tool"]
+    assert outbound[0]["messages"][3]["content"].startswith("【今回のネット検索：実施")
     assert not any("資料の出典" in m["content"] for m in outbound[0]["messages"] if m["role"] == "system")
     assert await runtime.translate("静かね。", "disabled", {"emotion_tag": "sad"}) == "很安静。"
     assert outbound[1]["thinking"] == {"type": "disabled"} and "reasoning_effort" not in outbound[1]

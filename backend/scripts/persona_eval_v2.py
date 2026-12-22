@@ -321,13 +321,14 @@ class Product:
         from app.services.conversations import conversation_service
         from app.services.model_catalog import model_catalog
         from app.services.prompt_compiler import compile_for_session, prompt_compiler
-        from app.services.turn_tool_orchestrator import build_v11_web_evidence_context
+        from app.services.turn_tool_orchestrator import web_result_text
 
         self.db, self.chat_ws, self.deepseek = db, chat_ws, deepseek
         self.apply_rewrites = apply_subtitle_glossary_rewrites
         self.model_usage, self.report = model_usage, usage_report.usage_report
         self.conversations = conversation_service
-        self.compile, self.counter, self.web_context = compile_for_session, prompt_compiler.token_counter, build_v11_web_evidence_context
+        self.compile, self.counter = compile_for_session, prompt_compiler.token_counter
+        self.web_result_text = web_result_text
         self.model = profile.get("model", args.model)
         self.snapshot = provider_runtime.provider_registry.snapshot("deepseek", self.model, allow_unavailable=True)
         self.adapter = self.snapshot.adapter
@@ -437,6 +438,17 @@ class Product:
         state.last_interaction_at = state.eval_context.get("last_interaction_at")
         return state
 
+    def web_context(self, history, rows):
+        """The history as it looks after the model searched for each row's query."""
+        calls = [{"id": f"evidence-{index}", "type": "function", "function": {
+            "name": "web_search", "arguments": json.dumps({"query": query}, ensure_ascii=False)}}
+            for index, (query, _) in enumerate(rows)]
+        return [
+            *history, {"role": "assistant", "content": None, "tool_calls": calls},
+            *({"role": "tool", "tool_call_id": call["id"], "name": "web_search",
+               "content": self.web_result_text(query, body)} for call, (query, body) in zip(calls, rows)),
+        ]
+
     async def reply(self, session, user, thinking, evidence=None):
         from app.services.turn_pipeline import generation
 
@@ -539,8 +551,6 @@ class Product:
         return {"ja": ja, **self.reply_stats(sample, sample.finished or time.perf_counter())}
 
     async def guarded_reply(self, session, history, thinking):
-        from app.services.turn_events import TurnModeState
-
         from app.services.turn_pipeline import generation as chat
 
         project = chat._language_safe_prompt_history
@@ -577,7 +587,7 @@ class Product:
                 text, emotion, _, tagged = await chat.get_clean_text_stream(
                     active_history=history, memory_summary="", session=session, tools=None,
                     provider_snapshot=self.snapshot, default_emotion=session.last_assistant_emotion,
-                    on_text_delta=publish, mode_state=TurnModeState(),
+                    on_text_delta=publish,
                 )
             finished = time.perf_counter()
         text = text.strip()

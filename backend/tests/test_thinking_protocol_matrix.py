@@ -360,7 +360,7 @@ async def test_every_catalog_tier_matches_wire_protocol(outbound, provider, url,
     if spec in (DEEPSEEK_FLASH, DEEPSEEK_PRO):
         await stream(adapter, model, "max", tools=TOOLS, tool_choice="auto")
         assert captured[-1][1]["tools"] == TOOLS
-        assert_fields(captured[-1][1], mode, "disabled", 0.75)
+        assert_fields(captured[-1][1], mode, "max", None)
 
     captured.clear()
     await adapter.complete_json(MESSAGES, api_key="test-key", model=model)

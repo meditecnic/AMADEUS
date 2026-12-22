@@ -68,29 +68,37 @@ async def lifespan(app: FastAPI):
         deepseek_service.api_key = ""
     from app.services.data_startup import initialize
     from app.services.backups import weekly_backup_if_due
+    from app.services.public_model_catalog import current_catalog
+    catalog_load = asyncio.create_task(asyncio.to_thread(current_catalog))
     data_ready, had_databases = await initialize()
     if not data_ready:
+        catalog_load.cancel()
+        await asyncio.gather(catalog_load, return_exceptions=True)
         logging.getLogger(__name__).error("Data unavailable; recovery API remains available")
         try:
             yield
         finally:
             await close_model_http_clients()
         return
+    from app.db import checkpoint_all_databases, get_data_root
     from app.services.conversation_erasure import cancel_settles, recover_erasures
     from app.services.attachments import sweep_orphans
     from app.services.conversation_slots import registry as conversation_slots
+    from app.services.voice_cache import cleanup_orphan_voice_cache
 
     conversation_slots.clear()
+    data_root = get_data_root()
     for worldline in ('steins_gate', 'beta'):
-        await recover_erasures(worldline)
-        await sweep_orphans(worldline)
-    from app.db import checkpoint_all_databases
-    await checkpoint_all_databases()
-    from app.services.voice_cache import cleanup_orphan_voice_cache
-    await cleanup_orphan_voice_cache()
+        if had_databases:
+            await recover_erasures(worldline)
+        if had_databases or (data_root / 'worldlines' / worldline / 'attachments').exists():
+            await sweep_orphans(worldline)
+    if had_databases:
+        await checkpoint_all_databases()
+    if had_databases or (data_root / 'voice_cache').exists():
+        await cleanup_orphan_voice_cache()
     from app.services.provider_runtime import restore_custom_provider_configuration
-    from app.services.public_model_catalog import current_catalog
-    await asyncio.to_thread(current_catalog)
+    await catalog_load
     await restore_custom_provider_configuration()
     soul_engine.load_profiles()
     await asyncio.to_thread(diagnostic_runtime.start)

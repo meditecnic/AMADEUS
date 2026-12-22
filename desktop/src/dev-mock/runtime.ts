@@ -652,7 +652,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         : lookup?.sheet ? [{ tool: 'web_search', ms: 400 }] : []);
       acts.forEach((act, i) => {
         const say = () => {
-          if (running() && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking', ...(act.tool ? { tool: act.tool } : {}) });
+          if (running() && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking', ...(act.tool ? { tool: act.tool } : {}), ...(act.query ? { query: act.query } : {}) });
         };
         if (i === 0 && elapsed === 0) say(); else schedule(elapsed, say);
         elapsed += act.ms;

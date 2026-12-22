@@ -34,7 +34,7 @@ SCRIPT = Path(__file__).resolve()
 BACKEND = SCRIPT.parents[1]
 sys.path.insert(0, str(SCRIPT.parent))
 sys.path.insert(0, str(BACKEND))
-import memory_recall_b5_real_run as b5  # noqa: E402
+import _real_run_client as real_run  # noqa: E402
 
 FIXTURE = BACKEND / 'tests/fixtures/memory_supersede_probe_v1.json'
 ASSISTANT = '[EMO:neutral] ふーん、そうなんだ。'
@@ -44,11 +44,11 @@ RESULTS = ('pass', 'duplicate', 'missed', 'wrongly_replaced', 'needs_manual', 's
 MAX_OUTPUT_TOKENS = 2000
 
 
-FakeEmbedder = b5.FakeEmbedder
+FakeEmbedder = real_run.FakeEmbedder
 
 
 def load_fixture():
-    return b5.read_json(FIXTURE)
+    return real_run.read_json(FIXTURE)
 
 
 def matches(text, aliases):
@@ -149,7 +149,7 @@ class Capture:
         row = {'round': self.round_no, 'conversation_id': self.conversation_id, 'request': payload, 'sent': False}
         if self.plan['transport'] == 'fake':
             self.rows.append(row)
-            b5.write_json(self.directory / 'requests.json', self.rows)
+            real_run.write_json(self.directory / 'requests.json', self.rows)
             row['sent'] = True
             completion = fake_completion(self.case, self.entry['mode'], self.round_no, payload)
             usage = {'prompt_tokens': max(1, len(json.dumps(payload, ensure_ascii=False).encode('utf-8')) // 3), 'completion_tokens': 150}
@@ -157,10 +157,10 @@ class Capture:
             response = httpx.Response(200, json=body)
         else:
             try:
-                budget = b5.Budget(self.directory.parents[1] / 'budget.json', self.plan['cap_cny'])
+                budget = real_run.Budget(self.directory.parents[1] / 'budget.json', self.plan['cap_cny'])
                 async def send(attempt_row):
                     attempt_row['sent'] = True
-                    b5.write_json(self.directory / 'requests.json', self.rows)
+                    real_run.write_json(self.directory / 'requests.json', self.rows)
                     async with httpx.AsyncClient(timeout=60) as client:
                         headers = {k: v for k, v in request.headers.items() if k.lower() != 'content-length'}
                         response = await client.post(str(request.url), json=payload, headers=headers)
@@ -169,7 +169,7 @@ class Capture:
                                                     request=request, response=response)
                     return response
 
-                response, reservation, row = await b5.request_with_retry(budget, payload, self.entry['id'],
+                response, reservation, row = await real_run.request_with_retry(budget, payload, self.entry['id'],
                     self.rows, self.directory / 'requests.json', {**row, 'kind': 'memory', 'phase': str(self.round_no)}, send)
                 budget.settle(reservation, response.json().get('usage'))
                 row.update(settled_cny=budget.state['attempts'][reservation]['charge_cny'], retained_reserve_cny='0')
@@ -177,23 +177,23 @@ class Capture:
                 if not self.rows:
                     self.rows.append(row)
                 if 'error_type' not in self.rows[-1]:
-                    self.rows[-1].update(b5.error_fields(exc))
-                b5.write_json(self.directory / 'requests.json', self.rows)
+                    self.rows[-1].update(real_run.error_fields(exc))
+                real_run.write_json(self.directory / 'requests.json', self.rows)
                 self.failure = exc
-                if isinstance(exc, b5.TransportFailed):
+                if isinstance(exc, real_run.TransportFailed):
                     self.error_code = 'network_retries_exhausted'
                 else:
-                    self.stop_reason = str(exc) if isinstance(exc, b5.Refused) else 'http_or_accounting_failed'
+                    self.stop_reason = str(exc) if isinstance(exc, real_run.Refused) else 'http_or_accounting_failed'
                 raise
             body = response.json()
             usage = body.get('usage') or {}
         row.update(response=body, usage=usage,
-                   cost_cny=str(b5.usage_cost(usage)) if self.plan['transport'] == 'real' else '0')
+                   cost_cny=str(real_run.usage_cost(usage)) if self.plan['transport'] == 'real' else '0')
         if any(choice.get('finish_reason') == 'length' for choice in body.get('choices', [])):
             self.error_code = row['error_code'] = 'output_truncated'
-            exc = b5.Refused('output_truncated')
-            row.update(b5.error_fields(exc))
-            b5.write_json(self.directory / 'requests.json', self.rows)
+            exc = real_run.Refused('output_truncated')
+            row.update(real_run.error_fields(exc))
+            real_run.write_json(self.directory / 'requests.json', self.rows)
             raise exc
         raw = str((body.get('choices') or [{}])[0].get('message', {}).get('content', '')).strip()
         try:
@@ -205,11 +205,11 @@ class Capture:
             row['json_parse_failed'] = True
         row.update(relations=dict(Counter(o.get('relation', 'missing') for o in parsed.get('observations', [])
                                           if isinstance(o, dict))) if isinstance(parsed, dict) else {})
-        b5.write_json(self.directory / 'requests.json', self.rows)
+        real_run.write_json(self.directory / 'requests.json', self.rows)
         return response
 
 
-load_embedder = b5.load_embedder
+load_embedder = real_run.load_embedder
 
 
 async def product_execution(plan, entry, directory):
@@ -223,8 +223,8 @@ async def product_execution(plan, entry, directory):
     from app.services.provider_registry import ProviderSnapshot, ProviderTask, ProviderCapabilities
     from app.services.provider_runtime import provider_registry, deepseek_service
 
-    if b5.sha256(FIXTURE) != plan['fixture_sha256']:
-        raise b5.Refused('fixture_changed')
+    if real_run.sha256(FIXTURE) != plan['fixture_sha256']:
+        raise real_run.Refused('fixture_changed')
     fixture = load_fixture()
     case = next(c for c in fixture['cases'] if c['id'] == entry['case_id'])
     reset_initialization_cache()
@@ -287,16 +287,16 @@ async def product_execution(plan, entry, directory):
         'request_count': sum(r['sent'] for r in capture.rows), 'relations': dict(sum((Counter(r.get('relations', {})) for r in capture.rows), Counter())),
         'usage': {k: sum(r.get('usage', {}).get(k, 0) for r in capture.rows) for k in ('prompt_tokens', 'completion_tokens')},
         'cost_cny': str(sum((Decimal(r.get('cost_cny', '0')) for r in capture.rows), Decimal(0)))}
-    result.update(b5.last_request_error(capture.rows))
+    result.update(real_run.last_request_error(capture.rows))
     if plan['transport'] == 'real':
-        b5.execution_accounting(result, directory.parents[1], plan)
+        real_run.execution_accounting(result, directory.parents[1], plan)
     return result
 
 
 def execute_subprocess(plan, entry, directory):
     root = directory / 'data'
     root.mkdir()
-    env = b5.isolation.isolated_environ(run_root=directory, candidate=root, backend_port=18001, frontend_port=18422)
+    env = real_run.isolation.isolated_environ(run_root=directory, candidate=root, backend_port=18001, frontend_port=18422)
     env.update(AMADEUS_MEMORY_MODE=entry['mode'], HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', HF_HUB_DISABLE_TELEMETRY='1')
     env['PYTHONPATH'] = os.pathsep.join([str(BACKEND), *[p for p in sys.path if Path(p).name in {'site-packages', 'dist-packages'}]])
     if plan['transport'] == 'real':
@@ -307,15 +307,15 @@ def execute_subprocess(plan, entry, directory):
         proc = subprocess.run([sys.executable, str(SCRIPT), '--worker', str(directory)], env=env, cwd=BACKEND,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=600, check=False)
     except subprocess.TimeoutExpired:
-        raise b5.Refused('worker_timeout_' + entry['id']) from None
+        raise real_run.Refused('worker_timeout_' + entry['id']) from None
     if proc.returncode:
         failure = 'worker_failed_' + str(proc.returncode)
         lines = proc.stderr.splitlines()
         code = re.fullmatch(rb'Probe refused: ([A-Za-z0-9_]{1,60})', lines[-1]) if lines else None
         if code:
             failure += ':' + code[1].decode('ascii')
-        raise b5.Refused(failure)
-    return b5.read_json(directory / 'result.json')
+        raise real_run.Refused(failure)
+    return real_run.read_json(directory / 'result.json')
 
 
 def summarize(rows):
@@ -355,42 +355,42 @@ def summary_markdown(summary):
 def run_suite(run_dir, plan):
     run_dir = run_dir.resolve()
     run_dir.mkdir(parents=True, exist_ok=False)
-    b5.write_json(run_dir / 'plan.json', plan)
+    real_run.write_json(run_dir / 'plan.json', plan)
     rows = []
     with portalocker.Lock(str(run_dir / 'run.lock'), timeout=0):
         for entry in plan['executions']:
             directory = run_dir / 'executions' / entry['id']
             directory.mkdir(parents=True)
-            b5.write_json(directory / 'started.json', entry)
+            real_run.write_json(directory / 'started.json', entry)
             result = execute_subprocess(plan, entry, directory)
             rows.append(result)
-            b5.write_json(run_dir / 'results.json', rows)
+            real_run.write_json(run_dir / 'results.json', rows)
             if result.get('stop_reason') or sum(r['status'] == 'error' for r in rows) >= 3:
                 break
     summary = summarize(rows)
-    b5.write_json(run_dir / 'summary.json', summary)
+    real_run.write_json(run_dir / 'summary.json', summary)
     (run_dir / 'summary.md').write_text(summary_markdown(summary), encoding='utf-8')
     return rows
 
 
 def aggregate(run_dirs, output, manual=None):
     if not 1 <= len(run_dirs) <= 3:
-        raise b5.Refused('aggregate_requires_one_to_three_runs')
-    overrides = b5.read_json(manual) if manual else []
+        raise real_run.Refused('aggregate_requires_one_to_three_runs')
+    overrides = real_run.read_json(manual) if manual else []
     applied = 0
     runs = []
     for run_dir in run_dirs:
-        rows = b5.read_json(run_dir / 'results.json')
+        rows = real_run.read_json(run_dir / 'results.json')
         for row in rows:
             for decision in overrides:
                 if decision['run_dir'] == run_dir.name and decision['execution_id'] == row['id']:
                     if (row['score'] or {}).get('status') != 'needs_manual' or decision['judgment'] not in {'pass', 'fail'}:
-                        raise b5.Refused('invalid_manual_decision')
+                        raise real_run.Refused('invalid_manual_decision')
                     row['score']['status'] = decision['judgment']
                     applied += 1
         runs.append({'run_dir': run_dir.name, **summarize(rows)})
     if applied != len(overrides):
-        raise b5.Refused('manual_target_not_found')
+        raise real_run.Refused('manual_target_not_found')
     stats = {}
     for mode in ('v11',):
         stats[mode] = {}
@@ -402,7 +402,7 @@ def aggregate(run_dirs, output, manual=None):
     result = {'runs': runs, 'rates': stats, 'manual_overrides': applied,
               'note': '只报告，不判门槛；setup_failed 排除，needs_manual 保留在分母并单列；stopped、output_truncated 单列且不进评分。'}
     output.mkdir(parents=True, exist_ok=True)
-    b5.write_json(output / 'aggregate.json', result)
+    real_run.write_json(output / 'aggregate.json', result)
     lines = ['# 改口探针多次汇总', '', result['note'], '', f'人工改判：{applied} 条。', '',
              '| 模式 | 类 | 每次通过率 | 每次 needs_manual | 平均 | 最小 | 最大 |', '|---|---|---|---|---|---|---|']
     def pct(rate):
@@ -421,11 +421,11 @@ def aggregate(run_dirs, output, manual=None):
 
 def make_plan(args):
     fixture = load_fixture()
-    model_dir = str(Path(args.model_dir).expanduser().resolve()) if args.model_dir else str(b5.default_model_dir())
-    files = b5.embedding_files(model_dir)
-    b5.check_embedding_files(args.transport, files)
-    return {'version': fixture['version'], 'fixture_sha256': b5.sha256(FIXTURE), 'script_sha256': b5.sha256(SCRIPT),
-        'transport': args.transport, 'base_url': b5.canonical_base_url(args.base_url), 'cap_cny': args.cap_cny,
+    model_dir = str(Path(args.model_dir).expanduser().resolve()) if args.model_dir else str(real_run.default_model_dir())
+    files = real_run.embedding_files(model_dir)
+    real_run.check_embedding_files(args.transport, files)
+    return {'version': fixture['version'], 'fixture_sha256': real_run.sha256(FIXTURE), 'script_sha256': real_run.sha256(SCRIPT),
+        'transport': args.transport, 'base_url': real_run.canonical_base_url(args.base_url), 'cap_cny': args.cap_cny,
         'model': 'deepseek-flash', 'model_dir': model_dir, 'embedding_files': files,
         'executions': [{'id': f"{mode}-{case['id']}-{repeat}", 'mode': mode, 'case_id': case['id'],
                         'category': case['category'], 'repeat': repeat}
@@ -436,7 +436,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run-dir', type=Path)
     parser.add_argument('--transport', choices=('fake', 'real'), default='fake')
-    parser.add_argument('--base-url', default=b5.BUILTIN_DEEPSEEK_BASE_URL)
+    parser.add_argument('--base-url', default=real_run.BUILTIN_DEEPSEEK_BASE_URL)
     parser.add_argument('--cap-cny')
     parser.add_argument('--model-dir')
     parser.add_argument('--repeats', type=int, default=1)
@@ -448,27 +448,27 @@ def main(argv=None):
     try:
         if args.aggregate:
             if args.output is None:
-                raise b5.Refused('output_required')
-            with b5.fake_network_guard():
+                raise real_run.Refused('output_required')
+            with real_run.fake_network_guard():
                 aggregate(args.aggregate, args.output, args.manual)
             return 0
         if args.worker:
             directory = args.worker.resolve()
-            b5.check_worker_isolation(directory)
-            plan = b5.read_json(directory.parents[1] / 'plan.json')
-            b5.check_real_gate(plan['transport'], plan['base_url'], plan['cap_cny'])
-            entry = b5.read_json(directory / 'started.json')
-            with b5.fake_network_guard() if plan['transport'] == 'fake' else contextlib.nullcontext():
-                b5.write_json(directory / 'result.json', asyncio.run(product_execution(plan, entry, directory)))
+            real_run.check_worker_isolation(directory)
+            plan = real_run.read_json(directory.parents[1] / 'plan.json')
+            real_run.check_real_gate(plan['transport'], plan['base_url'], plan['cap_cny'])
+            entry = real_run.read_json(directory / 'started.json')
+            with real_run.fake_network_guard() if plan['transport'] == 'fake' else contextlib.nullcontext():
+                real_run.write_json(directory / 'result.json', asyncio.run(product_execution(plan, entry, directory)))
             return 0
-        b5.check_real_gate(args.transport, args.base_url, args.cap_cny)
+        real_run.check_real_gate(args.transport, args.base_url, args.cap_cny)
         if args.run_dir is None or args.repeats < 1:
-            raise b5.Refused('run_directory_and_positive_repeats_required')
+            raise real_run.Refused('run_directory_and_positive_repeats_required')
         rows = run_suite(args.run_dir, make_plan(args))
         print(json.dumps({'executions': len(rows), 'statuses': dict(Counter(r['status'] for r in rows))}))
         return int(any(row['status'] != 'completed' for row in rows))
     except Exception as exc:
-        print('Probe refused: ' + (str(exc) if isinstance(exc, b5.Refused) else type(exc).__name__), file=sys.stderr)
+        print('Probe refused: ' + (str(exc) if isinstance(exc, real_run.Refused) else type(exc).__name__), file=sys.stderr)
         return 2
 
 

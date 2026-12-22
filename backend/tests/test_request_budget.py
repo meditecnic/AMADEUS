@@ -14,23 +14,27 @@ from app.services.turn_pipeline.processor import processor_loop
 from app.db import init_db, reset_initialization_cache
 from app import config
 from app.routers import chat_ws
-from app.services.llm_interface import TAIL_REMINDER_HEADER, build_stream_messages, is_web_evidence
+from app.services.llm_interface import TAIL_REMINDER_HEADER, build_stream_messages
 from app.services.memory_v11.recall import RecallGroup, RecallResult, serialize_ranked_result
-from app.services.prompt_compiler import render_tail_reminder
 from app.services.turn_tool_orchestrator import (
-    MEMORY_SECOND_TURN_NOTE,
-    ToolBatchOutcome,
-    prepare_second_round_payload,
     request_envelope_tokens,
-    web_evidence_message,
+    shorten_tool_results,
+    trim_request_history,
+    web_result_text,
 )
 from foreground_gates import create_selected
+from tool_turns import searched, tool_exchange
 from app.services.turn_pipeline.session_state import SessionState
 
 BUDGET = 32000
 CURRENT = "今の質問をそのまま残して。"
 SYSTEM = "PERSONA BIBLE v1\nシステム原文\nWORKING CONTEXT\n圧縮摘要"
-WEB = [("web_search", "証拠の原文" + "e" * 3200)]
+WEB = "証拠の原文" + "e" * 3200
+CALLS = {
+    "web": {"name": "web_search", "arguments": '{"query":"条件"}'},
+    "recall": {"name": "recall_memory", "arguments": '{"needs":["好み"]}'},
+    "refresh": {"name": "recall_memory", "arguments": '{"needs":["好み"]}'},
+}
 
 
 @pytest.fixture
@@ -128,7 +132,7 @@ def tokens(messages):
     return request_envelope_tokens(messages, "", "", lambda rows, *_: rows)
 
 
-@pytest.mark.parametrize("kind", ["first", "short", "forced", "web_second", "recall", "refresh"])
+@pytest.mark.parametrize("kind", ["first", "short", "web", "recall", "refresh"])
 async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kind):
     import app.services.turn_tool_orchestrator as orchestrator
 
@@ -139,26 +143,14 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
     sent_envelopes = []
     suppress_auto_title(monkeypatch)
     patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value=SYSTEM))
-    patch_pipeline(monkeypatch, "should_force_search", lambda text: kind == "forced")
-    monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: kind == "forced")
-    if kind in {"web_second", "recall", "refresh"}:
-        monkeypatch.setattr(type(chat_ws.model_catalog), "uses_native_reasoning", staticmethod(lambda *_args: False))
-    patch_pipeline(monkeypatch, "execute_tool_call", AsyncMock(return_value=WEB[0][1]))
+    monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: True)
+    patch_pipeline(monkeypatch, "execute_tool_call", AsyncMock(return_value=WEB))
     monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 1000)
     monkeypatch.setattr("app.services.memory_v11.jobs.enqueue_memory_job", AsyncMock())
-    recalled = memory()
-    if kind == "refresh":
-        # Fill the closed-tools envelope up to the budget. A leak retry adds
-        # its own system instruction and must re-budget Memory as well.
-        effective = SYSTEM
-        tail = {"role": "system", "content": render_tail_reminder()}
-        empty_memory = {"role": "system", "content": memory(0).block + "\n" + MEMORY_SECOND_TURN_NOTE}
-        base = tokens(envelope([original[-1], empty_memory, tail], effective))
-        recalled = memory((BUDGET - base) // 2)
-    monkeypatch.setattr(orchestrator, "apply_v11_tool_batch", AsyncMock(return_value=ToolBatchOutcome(
-        status="ok", recall_result=recalled if kind in {"recall", "refresh"} else None,
-    )))
-    monkeypatch.setattr(orchestrator, "refresh_candidates_for_send", AsyncMock(return_value=recalled))
+    # On its own the refreshed recall fills the whole budget, so part of it has to give way.
+    recalled = memory(BUDGET // 2 if kind == "refresh" else 600)
+    monkeypatch.setattr(orchestrator, "execute_recall", AsyncMock(return_value=recalled))
+    monkeypatch.setattr(orchestrator, "recheck_recall", AsyncMock(return_value=recalled))
 
     async def capture(self, **kwargs):
         rows = kwargs["active_history"]
@@ -168,11 +160,9 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
         assert session.history[:-1] == original[:-1]
         captures.append(deepcopy(rows))
         sent_envelopes.append(envelope(rows, kwargs["system_prompt"]))
-        if len(captures) == 1 and kind in {"web_second", "recall", "refresh"}:
-            if kind == "web_second":
-                session.turn_execution.web_results.extend(WEB)
-            yield {"content": None, "tool_calls": [{"index": 0, "id": "budget182",
-                   "type": "function", "function": {"name": "web_search", "arguments": "{}"}}]}
+        if len(captures) == 1 and kind in CALLS:
+            yield {"content": None, "tool_calls": [
+                {"index": 0, "id": "budget182", "type": "function", "function": CALLS[kind]}]}
             return
         if kind == "refresh" and len(captures) == 2:
             yield {"content": "私はAIアシスタントです。", "tool_calls": None}
@@ -191,12 +181,12 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
         messages = envelope(rows)
         assert tokens(messages) <= BUDGET
         assert rows[0]["role"] == "user"
-        users = [row for row in rows if row["role"] == "user" and not is_web_evidence(row)]
+        users = [row for row in rows if row["role"] == "user"]
         assert users[-1]["content"] == original[-1]["content"]
         old_kept = [row for row in rows if row in original[:-1]]
         assert old_kept == original[len(original) - 1 - len(old_kept):-1]
         assert SYSTEM in messages[0]["content"]
-        assert sum(TAIL_REMINDER_HEADER in row["content"] for row in messages) == 1
+        assert sum(TAIL_REMINDER_HEADER in (row["content"] or "") for row in messages) == 1
     if kind == "short":
         baseline = deepcopy(original)
         assert captures[0][:-1] == baseline
@@ -205,39 +195,38 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
     else:
         assert getattr(session.turn_execution, "dropped_history_messages", 0) > 0
         assert "budget=32000" in caplog.text
-    if kind in {"forced", "web_second"}:
-        evidence = [(CURRENT.rstrip("。"), WEB[0][1])] if kind == "forced" else WEB
-        assert web_evidence_message(evidence) in captures[-1]
-    if kind in {"recall", "refresh"}:
-        assert {"role": "system", "content": recalled.block + "\n" + MEMORY_SECOND_TURN_NOTE} in captures[1]
+    results = [row["content"] for row in captures[-1] if row["role"] == "tool"]
+    if kind == "web":
+        assert results == [web_result_text("条件", WEB)]
+    if kind == "recall":
+        assert results == [recalled.block]
     if kind == "refresh":
         assert len(captures) == 3
-        assert recalled.block not in "".join(row["content"] for row in captures[-1])
+        assert len(results) == 1 and len(results[0]) < len(recalled.block)
 
 
-def test_memory_yields_only_after_all_old_history():
-    old = history()
-    recalled = memory(3000)
-    full = old + [{"role": "system", "content": recalled.block + "\n" + MEMORY_SECOND_TURN_NOTE}]
-    assert tokens(envelope(full)) > BUDGET
-    payload = prepare_second_round_payload(old, recalled, system_prompt=SYSTEM)
-    assert payload.status == "ok"
-    assert payload.result.records == recalled.records
-    assert tokens(envelope(payload.history)) <= BUDGET
-    assert old == history()
-    tight = prepare_second_round_payload(old, recalled, input_budget=5000, system_prompt=SYSTEM)
-    assert tight.history[0] == old[-1]
-    assert len([row for row in tight.history if row["role"] != "system"]) == 1
-    assert len(tight.result.records) < len(recalled.records)
-    assert tokens(envelope(tight.history)) <= 5000
+def test_results_yield_only_after_all_old_history_and_the_oldest_first():
+    old, current = history()[:-1], history()[-1:]
+    turn = [*current, *tool_exchange("recall_memory", "{}", memory(3000).block, "a"), *searched("条件", WEB)]
+
+    def trimmed(budget):
+        kept, dropped = trim_request_history(
+            old, turn, SYSTEM, "", deepseek_service.build_persona_messages, budget,
+        )
+        return shorten_tool_results(kept, tokens(envelope(kept)) - budget), dropped
+
+    roomy, dropped = trimmed(BUDGET)
+    assert 0 < dropped < len(old) and roomy[-len(turn):] == turn
+    tight, dropped = trimmed(5000)
+    assert dropped == len(old) and tokens(envelope(tight)) <= 5000
+    assert len(tight[2]["content"]) < len(turn[2]["content"])
+    assert [tight[0], tight[-1]] == [turn[0], turn[-1]]
 
 
-def test_current_content_over_budget_preserves_evidence():
-    current = [{"role": "user", "content": _sized_text(33000, "あ" * 10)}]
-    payload = prepare_second_round_payload(current, memory(), WEB, system_prompt=SYSTEM)
-    assert payload.reason == "input_budget"
-    assert payload.history[0] == current[0]
-    assert web_evidence_message(WEB) in payload.history
+def test_what_goes_back_to_the_provider_counts_toward_the_budget():
+    bare = tool_exchange("web_search", "{}", "result")
+    carried = [{**bare[0], "reasoning_content": _sized_text(2000)}, bare[1]]
+    assert tokens(carried) - tokens(bare) >= 2000
 
 
 async def test_current_content_over_budget_logs_warning(isolated_store, monkeypatch, caplog):
@@ -248,7 +237,6 @@ async def test_current_content_over_budget_logs_warning(isolated_store, monkeypa
     patch_pipeline(monkeypatch, "translate_with_provider", AsyncMock(return_value="翻译"))
     monkeypatch.setattr("app.services.memory_v11.jobs.enqueue_memory_job", AsyncMock())
     patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value=SYSTEM))
-    patch_pipeline(monkeypatch, "should_force_search", lambda text: False)
     captures = []
 
     async def capture(self, **kwargs):
@@ -267,6 +255,7 @@ def test_custom_message_builder_envelope_is_counted():
     def builder(rows, summary, system):
         return [{"role": "system", "content": _sized_text(6000, "人")}] + rows
 
-    payload = prepare_second_round_payload(history(), memory(), system_prompt=SYSTEM, message_builder=builder)
-    assert tokens(envelope(payload.history, builder=builder)) <= BUDGET
-    assert payload.history[0]["role"] == "user"
+    rows = history()
+    kept, _ = trim_request_history(rows[:-1], rows[-1:], SYSTEM, "", builder, BUDGET)
+    assert tokens(envelope(kept, builder=builder)) <= BUDGET
+    assert kept[0]["role"] == "user"

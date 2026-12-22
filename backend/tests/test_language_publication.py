@@ -27,7 +27,7 @@ from app.services.provider_registry import (
     ProviderSnapshot,
     ProviderTask,
 )
-from app.services.turn_tool_orchestrator import build_v11_web_evidence_context
+from tool_turns import searched
 
 _EMO_HISTORY_PREFIX = re.compile(r"^\[(?:E?MO)[:=][a-zA-Z0-9_]{1,24}\]\s*", re.IGNORECASE)
 
@@ -354,10 +354,10 @@ async def test_search_turn_buffers_foreign_tail_and_respects_leak_priority():
     session = SessionState("search-buffer-renderer")
     session.api_key = "test-key"
     session.system_prompt = "日本語で答えること。"
-    history = build_v11_web_evidence_context(
-        [{"role": "user", "content": "请你web search一下尼古喵喵这部动画作品"}],
-        [("web_search", "[source: tavily]\nNo clear match for that title.")],
-    )
+    history = [
+        {"role": "user", "content": "请你web search一下尼古喵喵这部动画作品"},
+        *searched("尼古喵喵 动画", "[source: tavily]\nNo clear match for that title."),
+    ]
     published: list[str] = []
     with pipeline_patch("deepseek_service", provider):
         text, _, _, _ = await get_clean_text_stream(

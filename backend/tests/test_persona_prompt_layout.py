@@ -38,7 +38,7 @@ from app.services.provider_adapters import (
 )
 from app.services.provider_runtime import deepseek_service
 from app.services.soul_engine import soul_engine
-from app.services.turn_tool_orchestrator import prepare_second_round_payload
+from tool_turns import searched, tool_exchange
 from foreground_gates import create_selected
 from app.services.turn_pipeline.session_state import SessionState
 
@@ -188,13 +188,12 @@ async def test_second_round_with_tool_evidence_sends_history_once(isolated_store
     captured: list[dict] = []
     session = _session()
     session.system_prompt = await compile_for_session(session, CURRENT)
-    payload = prepare_second_round_payload(
-        session.history,
-        unavailable_result("no_ranked_items"),
-        [("web_search", "WEB BODY 温度")],
-        system_prompt=session.system_prompt,
-    )
-    await _send(session, _provider("deepseek_service", captured, monkeypatch), payload.history)
+    rows = [
+        *session.history,
+        *tool_exchange("recall_memory", "{}", unavailable_result("no_ranked_items").block),
+        *searched("温度", "WEB BODY 温度"),
+    ]
+    await _send(session, _provider("deepseek_service", captured, monkeypatch), rows)
 
     sent = _sent(captured[0])
     texts = [text for _role, text in sent]
@@ -519,21 +518,11 @@ async def test_second_round_request_budget_keeps_history_and_current_turn(
                 session = _session()
                 session.history = list(history)
                 session.system_prompt = await compile_for_session(session, CURRENT)
-                payload = prepare_second_round_payload(
-                    history,
-                    unavailable_result("no_ranked_items"),
-                    [("web_search", "WEB BODY 温度")] if with_web else None,
-                    system_prompt=session.system_prompt,
-                )
+                rows = [*history, *tool_exchange("recall_memory", "{}", unavailable_result("no_ranked_items").block)]
+                if with_web:
+                    rows += searched("温度", "WEB BODY 温度")
 
-                assert payload.reason == ""
-                assert payload.history[: len(history)] == history
-                assert len(payload.history) == len(history) + 1 + int(with_web)
-                assert payload.history[-1]["role"] == "system"
-                assert ("WEB BODY 温度" in json.dumps(payload.history, ensure_ascii=False)) == with_web
-                assert sum(row["content"].count(CURRENT) for row in payload.history) == 1
-
-                await _send(session, _provider(adapter, captured, mp), payload.history)
+                await _send(session, _provider(adapter, captured, mp), rows)
                 sent = _sent(captured[0])
                 assert sum(text.count(CURRENT) for _role, text in sent) == 1
                 assert sum(text.count(TAIL_REMINDER_HEADER) for _role, text in sent) == 1
@@ -542,12 +531,11 @@ async def test_second_round_request_budget_keeps_history_and_current_turn(
                 assert not any("WEB BODY" in text for role, text in sent if role == "system")
                 if adapter == "deepseek_service":
                     assert sent[-1] == ("system", reminder)
-                    assert sent[-3][0] == "user" and sent[-3][1].startswith(CURRENT)
-                    assert ("WEB BODY 温度" in sent[-3][1]) == with_web
+                    assert sent[-2][0] == "tool" and ("WEB BODY 温度" in sent[-2][1]) == with_web
                 else:
                     user_text = next(text for role, text in sent if role == "user" and CURRENT in text)
                     assert user_text.startswith(CURRENT + "\n\n") and user_text.endswith(reminder)
-                    assert sent[-1][0] == "system" and TAIL_REMINDER_HEADER not in sent[-1][1]
+                    assert sent[-1][0] == "tool" and TAIL_REMINDER_HEADER not in sent[-1][1]
 
 
 @pytest.mark.asyncio

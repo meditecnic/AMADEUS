@@ -14,6 +14,7 @@ import time
 
 from build_backend import VENV_NAME
 from bundle_support import digest, sanitized_build_environment, verify_frontend_assets, write_json
+from model_bundle import stage_nsis_backend
 from vc_runtime import redist_inventory, VC_NAME
 
 HERE = Path(__file__).resolve().parent
@@ -147,9 +148,21 @@ def main() -> int:
     execute("source-materials", [str(python), str(HERE / "source_materials.py"), "--work-dir", str(work / "materials"),
                                  "--version", selected["version"]])
     execute("npm-ci", [npm, "ci", "--no-audit", "--no-fund"], REPO / "desktop")
+    tick_pack = time.monotonic()
+    backend_nsis = run / "backend-nsis"
+    model_bundle_meta = stage_nsis_backend(backend, backend_nsis)
+    write_json(run / "model-bundle.json", model_bundle_meta)
+    stages.append({
+        "name": "pack-model",
+        "command": ["stage_nsis_backend", str(backend), str(backend_nsis)],
+        "elapsed_seconds": round(time.monotonic() - tick_pack, 3),
+        "exit_code": 0,
+        "log": str(run / "model-bundle.json"),
+    })
+    write_json(run / "stages.json", stages)
     frontend = run / "frontend-dist"
     resources = {key: None for key in config["bundle"]["resources"]}
-    resources.update({str(backend): "backend/", str(licenses): "licenses/"})
+    resources.update({str(backend_nsis): "backend/", str(licenses): "licenses/"})
     # Avoid parsing a Windows drive as a URL: https://github.com/tauri-apps/tauri/issues/14005
     signing = bool(os.environ.get("TAURI_SIGNING_PRIVATE_KEY"))
     merge = {**selected, "bundle": {"resources": resources, "createUpdaterArtifacts": signing},

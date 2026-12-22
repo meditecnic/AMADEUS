@@ -191,7 +191,28 @@ async def serve(shutdown: threading.Event, port: int) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-check", action="store_true")
+    parser.add_argument("--unpack-model", action="store_true")
+    parser.add_argument("--progress-hwnd", type=int, default=0)
+    parser.add_argument("--status-hwnd", type=int, default=0)
+    parser.add_argument("--progress-start", type=int, default=0)
+    parser.add_argument("--progress-end", type=int, default=30000)
     args = parser.parse_args()
+    if args.unpack_model:
+        try:
+            from model_bundle import unpack_bundled_model
+
+            result = unpack_bundled_model(
+                Path(sys.executable).parent,
+                progress_hwnd=args.progress_hwnd,
+                status_hwnd=args.status_hwnd,
+                progress_start=args.progress_start,
+                progress_end=args.progress_end,
+            )
+            lifecycle_log("MODEL_UNPACK_OK " + json.dumps(result, ensure_ascii=False))
+            return 0
+        except Exception as error:
+            lifecycle_log(f"MODEL_UNPACK_FAILED {type(error).__name__}: {error}", file=sys.stderr)
+            return 1
     if not os.environ.get("AMADEUS_LOCAL_API_TOKEN", "").strip():
         print("AMADEUS_LOCAL_API_TOKEN required for the packaged backend", file=sys.stderr, flush=True)
         return 1

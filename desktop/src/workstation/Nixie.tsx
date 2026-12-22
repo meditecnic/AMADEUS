@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { useReducedMotion } from '../design-system/useReducedMotion';
-import { CATHODE_SVG } from '../worldline-engine';
+import { CATHODE_SVG } from '../worldline-engine/engine/glyphs';
 
 export const DIVERGENCE: Record<'steins_gate' | 'beta', string> = {
   steins_gate: '1.048596',

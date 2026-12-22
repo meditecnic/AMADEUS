@@ -20,7 +20,7 @@ import { SEARCH_SERVICE_IDS, routeLookup } from '../workstation/stage2/searchPoo
 
 export type Sentence = { ja: string; zh: string; emotion: string; delayMs: number };
 /** `acts`: what she does before her first line, in order (status frames naming a tool; none for plain thinking). */
-export type Script = { sentences: Sentence[]; searchMs: number; acts?: Array<{ tool?: string; ms: number }> };
+export type Script = { sentences: Sentence[]; searchMs: number; acts?: Array<{ tool?: string; query?: string; ms: number }> };
 
 type Kept = { extras: TurnExtras; done: boolean };
 
@@ -89,7 +89,7 @@ export function createStage2Store(seed: Record<string, Record<string, TurnExtras
     if (route.kind !== 'none') {
       const via = route.kind === 'service' ? route.service.label : route.kind === 'keyless' ? 'Tavily 免密钥' : '模型自带搜索';
       sheets = [sourcesSheet(no, content, via)];
-      script = { searchMs: 1800, acts: [{ tool: 'web_search', ms: 1500 }, { tool: 'web_fetch', ms: 1300 }, { ms: 700 }], sentences: [
+      script = { searchMs: 1800, acts: [{ tool: 'web_search', query: content, ms: 1500 }, { tool: 'web_fetch', query: 'https://example.com/notes', ms: 1300 }, { ms: 700 }], sentences: [
         s('調べてきたわ。出典はこの下に。', '查过了，出处在这句下面。', 'intellectual', 500),
         s('一次資料に近いものを選んだけど、日付には気をつけて。', '尽量挑了接近一手的资料，不过要留意日期。', 'neutral', 1100),
         s('二つ目の記事は、数字が少し古いわ。', '第二篇的数字有点旧了。', 'annoyed', 1100),

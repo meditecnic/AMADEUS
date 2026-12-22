@@ -95,13 +95,16 @@ export function createFlow(still: HTMLCanvasElement, live: HTMLCanvasElement, re
 
   let W = 0, H = 0;
   let cols: Column[] = [];
+  let nearCols: Column[] = [];
   let quiet: Quiet[] = [];
   let speed = 1, target = 1;
   /** typing: the rain runs quicker until this time */
   let surgeUntil = 0;
   let stallUntil = 0, redUntil = 0;
-  let now = 0, raf = 0, last = 0, drawn = 0, flipAt = 0;
-  let residueDirty = true;
+  let now = 0, raf = 0, last = 0, drawn = 0, flipAt = 0, pendingDt = 0;
+  let residueCol = 0;
+  const RESIDUE_COLS_PER_FRAME = 14;
+  const dirtyCells: Array<[Column, number]> = [];
 
   /** How much of the rain a point of the sheet carries: all of it everywhere, about a fifth over the word and the
    *  form in the middle, a fifth behind the verse in the lower right and a quarter behind the equations, fading in at
@@ -153,7 +156,11 @@ export function createFlow(still: HTMLCanvasElement, live: HTMLCanvasElement, re
       cols.push(col);
       x += size * (near ? 2.7 : 2.5) + rnd() * 10;
     }
-    residueDirty = true;
+    nearCols = cols.filter((c) => c.near);
+    S.setTransform(1, 0, 0, 1, 0, 0);
+    S.clearRect(0, 0, still.width, still.height);
+    residueCol = 0;
+    dirtyCells.length = 0;
     draw();
   };
 
@@ -162,10 +169,19 @@ export function createFlow(still: HTMLCanvasElement, live: HTMLCanvasElement, re
     speed += (goal - speed) * Math.min(1, dt * (goal > speed ? 5 : 1.6));
     const k = now < stallUntil ? 0 : speed;
     for (const c of cols) {
-      for (const d of c.drops) d.head += d.v * dt * (d.key ? 1 : k);
-      c.drops = c.drops.filter((d) => d.head - d.len < c.rows + 2);
+      let writeIdx = 0;
+      let nonKeyCount = 0;
+      for (let i = 0; i < c.drops.length; i++) {
+        const d = c.drops[i];
+        d.head += d.v * dt * (d.key ? 1 : k);
+        if (d.head - d.len < c.rows + 2) {
+          c.drops[writeIdx++] = d;
+          if (!d.key) nonKeyCount++;
+        }
+      }
+      c.drops.length = writeIdx;
       c.rest -= dt * k;
-      if (c.rest <= 0 && c.drops.filter((d) => !d.key).length < 2) {
+      if (c.rest <= 0 && nonKeyCount < 2) {
         c.drops.push(drop(c, -rnd() * 4));
         c.rest = (c.near ? 1.5 : 2.5) + rnd() * 7;
       }
@@ -181,27 +197,42 @@ export function createFlow(still: HTMLCanvasElement, live: HTMLCanvasElement, re
       /* the residue changes now and then, a few bits at a time */
       flipAt = now + 700;
       for (let i = 0; i < 6; i++) {
-        const c = cols[Math.floor(rnd() * cols.length)];
-        c.bits[Math.floor(rnd() * c.rows)] ^= 1;
+        const colIdx = Math.floor(rnd() * cols.length);
+        const c = cols[colIdx];
+        const r = Math.floor(rnd() * c.rows);
+        c.bits[r] ^= 1;
+        if (colIdx < residueCol) dirtyCells.push([c, r]);
       }
-      residueDirty = true;
     }
   };
 
   const draw = () => {
     if (!W) return;
     const red = now < redUntil;
-    if (residueDirty) {
-      residueDirty = false;
+    if (residueCol < cols.length) {
       S.setTransform(1, 0, 0, 1, 0, 0);
-      S.clearRect(0, 0, still.width, still.height);
-      for (const c of cols) {
+      const end = reduced ? cols.length : Math.min(cols.length, residueCol + RESIDUE_COLS_PER_FRAME);
+      for (; residueCol < end; residueCol++) {
+        const c = cols[residueCol];
         for (let r = 0; r < c.rows; r++) {
           const y = (r + 0.5) * c.lh;
           stamp(S, c.bits[r], 'faint', c.size, c.x, y, 0.06 * c.a * c.w[r]);
         }
       }
       S.globalAlpha = 1;
+    }
+    if (dirtyCells.length) {
+      S.setTransform(1, 0, 0, 1, 0, 0);
+      for (const [c, r] of dirtyCells) {
+        const y = (r + 0.5) * c.lh;
+        const sp = sprite(c.bits[r], 'faint', c.size);
+        const sx = Math.round(c.x * dpr - sp.width / 2);
+        const sy = Math.round(y * dpr - sp.height / 2);
+        S.clearRect(sx, sy, sp.width, sp.height);
+        stamp(S, c.bits[r], 'faint', c.size, c.x, y, 0.06 * c.a * c.w[r]);
+      }
+      S.globalAlpha = 1;
+      dirtyCells.length = 0;
     }
     L.setTransform(1, 0, 0, 1, 0, 0);
     L.clearRect(0, 0, live.width, live.height);
@@ -230,10 +261,13 @@ export function createFlow(still: HTMLCanvasElement, live: HTMLCanvasElement, re
     const dt = Math.min(0.1, (t - last) / 1000);
     last = t;
     if (document.hidden) return;
-    now += dt * 1000;
-    advance(dt);
+    pendingDt += dt;
     if (t - drawn < 1000 / FPS - 2) return;
     drawn = t;
+    const stepDt = Math.min(0.1, pendingDt);
+    pendingDt = 0;
+    now += stepDt * 1000;
+    advance(stepDt);
     draw();
   };
   if (!reduced && typeof requestAnimationFrame === 'function') raf = requestAnimationFrame(frame);
@@ -242,10 +276,8 @@ export function createFlow(still: HTMLCanvasElement, live: HTMLCanvasElement, re
     layout,
     busy: (on) => { target = on ? 3.4 : 1; },
     key: () => {
-      if (reduced) return;
-      const near = cols.filter((c) => c.near);
-      if (!near.length) return;
-      const c = near[Math.floor(rnd() * near.length)];
+      if (reduced || !nearCols.length) return;
+      const c = nearCols[Math.floor(rnd() * nearCols.length)];
       c.drops.push(drop(c, -1, true));
       surgeUntil = now + 650;
     },

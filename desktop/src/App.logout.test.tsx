@@ -149,7 +149,7 @@ describe('App + Workstation real logout teardown (P2)', () => {
     // Flush startup probe -> SalieriLogin renders.
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     fireEvent.click(screen.getByRole('button', { name: 'enter-workstation' }));
-    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => { await vi.dynamicImportSettled(); await Promise.resolve(); await Promise.resolve(); });
 
     expect(FakeWebSocket.instances).toHaveLength(1);
     const socket = FakeWebSocket.instances[0];
@@ -275,7 +275,7 @@ describe('App + Workstation real logout teardown (P2)', () => {
     render(<App />);
     await act(async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
     fireEvent.click(screen.getByRole('button', { name: 'enter-workstation' }));
-    await act(async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); });
+    await act(async () => { await vi.dynamicImportSettled(); for (let i = 0; i < 8; i += 1) await Promise.resolve(); });
 
     expect(FakeWebSocket.instances).toHaveLength(1);
     const socket = FakeWebSocket.instances[0];
@@ -423,7 +423,7 @@ describe('App + Workstation real logout teardown (P2)', () => {
     render(<App />);
     await act(async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
     fireEvent.click(screen.getByRole('button', { name: 'enter-workstation' }));
-    await act(async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); });
+    await act(async () => { await vi.dynamicImportSettled(); for (let i = 0; i < 8; i += 1) await Promise.resolve(); });
 
     expect(FakeWebSocket.instances).toHaveLength(1);
     const socket1 = FakeWebSocket.instances[0];
@@ -550,7 +550,7 @@ describe('App + Workstation real logout teardown (P2)', () => {
     render(<App />);
     await act(async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
     fireEvent.click(screen.getByRole('button', { name: 'enter-workstation' }));
-    await act(async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); });
+    await act(async () => { await vi.dynamicImportSettled(); for (let i = 0; i < 8; i += 1) await Promise.resolve(); });
 
     expect(FakeWebSocket.instances).toHaveLength(1);
     expect(credPosted).toBe(true);
@@ -615,7 +615,7 @@ describe('App + Workstation real logout teardown (P2)', () => {
     render(<App />);
     await act(async () => { for (let i = 0; i < 6; i += 1) await Promise.resolve(); });
     fireEvent.click(screen.getByRole('button', { name: 'enter-workstation' }));
-    await act(async () => { for (let i = 0; i < 8; i += 1) await Promise.resolve(); });
+    await act(async () => { await vi.dynamicImportSettled(); for (let i = 0; i < 8; i += 1) await Promise.resolve(); });
 
     const socket = FakeWebSocket.instances[0];
     act(() => {

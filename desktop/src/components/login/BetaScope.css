@@ -5,6 +5,20 @@
 .bt { position: absolute; inset: 0; pointer-events: none; overflow: hidden; --u: min(1vw, 1.6vh); }
 
 /* ---------- the drawing under everything ---------- */
+.bt-diagram-wrap { position: absolute; inset: 0; container-type: size; }
+.bt-turns {
+  position: absolute; inset: 0;
+  --s: max(calc(100cqw / 1920), calc(100cqh / 1080));
+  --ox: calc((100cqw - 1920 * var(--s)) / 2);
+  --oy: calc((100cqh - 1080 * var(--s)) / 2);
+}
+.bt-turn-part {
+  position: absolute;
+  left: calc(var(--ox) + (var(--ux) - var(--r)) * var(--s));
+  top: calc(var(--oy) + (var(--uy) - var(--r)) * var(--s));
+  width: calc(var(--r) * 2 * var(--s));
+  height: calc(var(--r) * 2 * var(--s));
+}
 .bt-diagram { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; stroke-linecap: round; }
 .bt-diagram :is(path, circle) { vector-effect: non-scaling-stroke; }
 .bt-diagram .d-line { stroke: rgba(198, 206, 214, .32); stroke-width: 1; }
@@ -16,9 +30,9 @@
 .bt-diagram .d-span { stroke: rgba(198, 206, 214, .1); stroke-width: 1; }
 .bt-diagram .d-fill { fill: rgba(198, 206, 214, .12); stroke: none; }
 .bt-diagram .d-node { fill: rgba(226, 232, 238, .82); stroke: none; filter: drop-shadow(0 0 5px rgba(190, 206, 222, .6)); }
-.bt-diagram .d-turn { transform-box: fill-box; transform-origin: center; animation: bt-turn 240s linear infinite; }
-.bt-diagram .d-turn.slow { animation-duration: 160s; }
-.bt-diagram .d-turn.back { animation-duration: 360s; animation-direction: reverse; }
+.bt-diagram.d-turn, .bt-diagram .d-turn { transform-origin: center; animation: bt-turn 240s linear infinite; will-change: transform; }
+.bt-diagram.d-turn.slow, .bt-diagram .d-turn.slow { animation-duration: 160s; }
+.bt-diagram.d-turn.back, .bt-diagram .d-turn.back { animation-duration: 360s; animation-direction: reverse; }
 @keyframes bt-turn { to { transform: rotate(360deg); } }
 
 /* ---------- the rain of bits (betaFlow.ts): a still residue and the moving light ---------- */
@@ -31,8 +45,8 @@
 .bt-pins { position: absolute; inset: 0; mix-blend-mode: lighten; }
 /* a little parallax with the pointer (SalieriLogin sets --px, --py): the projections stand off the wall, the
    drawing is on it */
-.bt-diagram, .bt-pins, .bt-eqs { transition: transform 1.1s cubic-bezier(.2, .8, .2, 1); }
-.bt-diagram { transform: translate3d(calc(var(--px, 0) * -4px), calc(var(--py, 0) * -3px), 0); }
+.bt-diagram-wrap, .bt-pins, .bt-eqs { transition: transform 1.1s cubic-bezier(.2, .8, .2, 1); }
+.bt-diagram-wrap { transform: translate3d(calc(var(--px, 0) * -4px), calc(var(--py, 0) * -3px), 0); }
 .bt-pins { transform: translate3d(calc(var(--px, 0) * -14px), calc(var(--py, 0) * -10px), 0); }
 /* Split at the edges as the wordmark is, orange up and to the right, teal down and to the left, with a soft bloom. */
 .bt-pin {
@@ -48,17 +62,20 @@
 }
 .bt-pin i {
   --raster: repeating-linear-gradient(calc(180deg - var(--r)), rgba(4, 8, 9, .4) 0 1px, transparent 1px 3px);
-  --wear-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='360'%3E%3Cfilter id='w' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.016 .021' numOctaves='4' seed='5' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 .93  0 0 0 0 .8  0 0 0 4.2 -2.3'/%3E%3C/filter%3E%3Crect width='520' height='360' filter='url(%23w)'/%3E%3C/svg%3E");
+  --wear-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='180'%3E%3Cfilter id='w' x='0' y='0' width='1' height='1'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.032 .042' numOctaves='4' seed='5' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1  0 0 0 0 .93  0 0 0 0 .8  0 0 0 4.2 -2.3'/%3E%3C/filter%3E%3Crect width='260' height='180' filter='url(%23w)'/%3E%3C/svg%3E");
   background: var(--raster), var(--wear-img) var(--wear) / 170% 170%,
     radial-gradient(ellipse 50% 64% at 50% 46%, #f0d3a8 0%, #e0a86a 22%, #c98545 50%, #a5652f 80%, #7c4620 100%);
 }
 .bt-pin.dim i { background: var(--raster), linear-gradient(180deg, #bd8248, #93592c); }
 /* the refresh scan: a band of light down the print, now and then on its own clock */
-.bt-pin b {
-  background: linear-gradient(180deg, transparent 38%, rgba(255, 236, 206, .5) 48%, rgba(255, 246, 228, .85) 50%, rgba(255, 236, 206, .2) 54%, transparent 64%) 0 100% / 100% 300% no-repeat;
+.bt-pin b { overflow: hidden; }
+.bt-pin b::after {
+  content: ''; position: absolute; left: 0; right: 0; top: -200%; height: 300%;
+  background: linear-gradient(180deg, transparent 38%, rgba(255, 236, 206, .5) 48%, rgba(255, 246, 228, .85) 50%, rgba(255, 236, 206, .2) 54%, transparent 64%);
+  will-change: transform;
   animation: bt-scan var(--scan) linear var(--at) infinite;
 }
-@keyframes bt-scan { 0%, 88% { background-position-y: 100%; } 100% { background-position-y: 0%; } }
+@keyframes bt-scan { 0%, 88% { transform: translate3d(0, 0, 0); } 100% { transform: translate3d(0, 66.6667%, 0); } }
 
 /* ---------- the equations (BetaFormulas.tsx) ---------- */
 /* Set as text, inline: fractions and radicals are small inline boxes on the math axis. A dark halo under the ink
