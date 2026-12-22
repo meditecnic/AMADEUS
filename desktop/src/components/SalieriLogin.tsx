@@ -1,4 +1,5 @@
 import { apiFetch, isPackagedTauri } from '../apiBase';
+import { packLists } from '../assetPack';
 import React, { useState, useEffect, useRef } from 'react';
 import './SalieriLogin.css';
 import { audioService } from '../services/AudioService';
@@ -37,6 +38,9 @@ interface SalieriLoginProps {
 
 /** Longest the pen waits for the workstation behind the terminal to be drawn before sweeping anyway. */
 const STAGE_WAIT = 1400;
+const LOGIN_BGM = '/audio/bgm/Messenger main theme.ogg';
+/** Steins;Gate's own login track, where the user's pack has it. */
+const SG_LOGIN_BGM = '/audio/bgm/GATE OF PHENOGRAM.ogg';
 /** The key's tick is drawn before the workstation starts mounting behind the terminal, so nothing heavy lands on it. */
 const OK_BEAT = 380;
 /** After the handover, the key starts to go this long before the pen sweeps. */
@@ -286,12 +290,13 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
   }, []);
 
   // Login-screen BGM. After a successful login the workstation owns the channel, so leaving must not silence it.
-  useEffect(() => {
-    audioService.playBGM('/audio/bgm/Messenger main theme.ogg');
-    return () => {
-      if (!succeededRef.current) audioService.stopBGM();
-    };
+  useEffect(() => () => {
+    if (!succeededRef.current) audioService.stopBGM();
   }, []);
+  useEffect(() => {
+    const ownTrack = worldline === 'steins_gate' && packLists(SG_LOGIN_BGM);
+    audioService.playBGM(ownTrack ? SG_LOGIN_BGM : LOGIN_BGM);
+  }, [worldline]);
 
   // USER ID 打字机自动录入（等输入栏画出来后开始）；每个字符让齿轮走一齿。写完后把光标交给密码栏。
   useEffect(() => {
