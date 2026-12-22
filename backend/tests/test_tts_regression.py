@@ -283,10 +283,14 @@ async def test_a_line_is_spoken_when_the_voice_service_prints_to_a_gbk_console(l
 @pytest.mark.parametrize(
     ("line", "heard"),
     [
-        ("変動率は 1.048596、誤差は 0.3% 以内ね。", "変動率は 1点048596、誤差は 0点3パーセント 以内ね。"),
+        ("変動率は 1.048596、誤差は 0.3% 以内ね。", "変動率は1点048596、誤差はれい点3パーセント以内ね。"),
         ("総額は1,200,000円、室温は25 ℃よ。", "総額は1200000円、室温は25度よ。"),
         ("選択肢は1,2,3の三つ。バージョンは2.0.1よ。", "選択肢は1,2,3の三つ。バージョンは2点0点1よ。"),
-        ("CERN の LHC なら、説明がつくわ。", "セルン の エルエイチシー なら、説明がつくわ。"),
+        ("CERN の LHC なら、説明がつくわ。", "セルンのエルエイチシーなら、説明がつくわ。"),
+        ("私はAIよ。DNA と GPU の話ね。", "私はエーアイよ。ディーエヌエーとジーピーユーの話ね。"),
+        ("NASAのPDFは、LAN経由で読めるわ。", "ナサのピーディーエフは、ラン経由で読めるわ。"),
+        ("OpenAI API も Python も使うし、答えは NO よ。", "OpenAI APIもPythonも使うし、答えはNOよ。"),
+        ("10.5度と 0.05、v2.0.1 ね。うん そうよ。", "10点5度とれい点05、v2点0点1ね。うん そうよ。"),
     ],
 )
 async def test_numbers_units_and_abbreviations_reach_the_voice_as_words(line, heard):
@@ -298,6 +302,22 @@ async def test_numbers_units_and_abbreviations_reach_the_voice_as_words(line, he
     await tts.synthesize_async(line, "neutral")
 
     assert tts.client.post.await_args.kwargs["json"]["text"] == heard
+
+
+@pytest.mark.asyncio
+async def test_only_the_neutral_clip_is_spoken_at_the_steadier_temperature():
+    tts = TTSQueueManager()
+    tts.emotion_ref_map = {
+        "neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "参照プロンプト"},
+        "happy": {"ref_audio_path": "/fake/happy.wav", "prompt_text": "参照プロンプト"},
+    }
+    tts.client = _fake_http_client(MagicMock(status_code=200, content=b"RIFF....WAVE"))
+    sent = {}
+    for emotion in ("neutral", "happy", "sad"):  # no sad clip: spoken with the neutral one
+        await tts.synthesize_async("ええ、そうね。", emotion)
+        sent[emotion] = tts.client.post.await_args.kwargs["json"]["temperature"]
+
+    assert sent == {"neutral": 0.3, "happy": 0.6, "sad": 0.3}
 
 
 @pytest.mark.asyncio

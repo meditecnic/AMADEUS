@@ -629,17 +629,39 @@ def _pronunciation_rules() -> tuple[re.Pattern[str], dict[str, str]]:
     return re.compile("|".join(parts)), spoken_by_key
 
 
+# GPT-SoVITS reads the two sides of a space as separate phrases, so the spaces typed around numbers and Latin names go.
+_JAPANESE = r"[\u3040-\u30ff\u3400-\u9fff々、。]"
+_PADDING_RE = re.compile(rf"(?<={_JAPANESE})[ ]+(?=[A-Za-z0-9])|(?<=[A-Za-z0-9%％℃])[ ]+(?={_JAPANESE})")
+
 # GPT-SoVITS pauses at the point in 0.3, breaks the line at the comma in 1,000, and skips the units in silence.
 _THOUSANDS_COMMA_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _DECIMAL_POINT_RE = re.compile(r"(?<=\d)[.．](?=\d)")
+_ZERO_POINT_RE = re.compile(r"(?<![\d点])0点(?=\d)")
 _UNIT_READINGS = {"%": "パーセント", "％": "パーセント", "℃": "度", "°C": "度"}
 
 
 def _speak_numbers(text: str) -> str:
     text = _DECIMAL_POINT_RE.sub("点", _THOUSANDS_COMMA_RE.sub("", text))
+    text = _ZERO_POINT_RE.sub("れい点", text)
     for unit, spoken in _UNIT_READINGS.items():
         text = re.sub(rf"(?<=\d)\s*{unit}", spoken, text)
     return text
+
+
+# The English voice slurs AI and DNA; Japanese says such names letter by letter. Capitals beside another Latin word are
+# left to the English voice. Abbreviations said as a word (NASA) are in the lexicon.
+_LETTER_READINGS = dict(zip(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "エー ビー シー ディー イー エフ ジー エイチ アイ ジェー ケー エル エム エヌ オー ピー キュー アール エス ティー "
+    "ユー ブイ ダブリュー エックス ワイ ゼット".split(),
+))
+_ABBREVIATION_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?<![A-Za-z][ \-])(?!(?:YES|NO|GO|STOP)\b)[A-Z]{2,4}(?![A-Za-z])(?![ \-][A-Za-z])", re.ASCII
+)
+
+
+def _spell_abbreviations(text: str) -> str:
+    return _ABBREVIATION_RE.sub(lambda match: "".join(_LETTER_READINGS[letter] for letter in match[0]), text)
 
 
 def render_tts_pronunciation_surface(text: str) -> str:
@@ -657,7 +679,7 @@ def render_tts_pronunciation_surface(text: str) -> str:
         token = match.group(0)
         return spoken_by_key.get(token) or spoken_by_key.get(token.casefold(), token)
 
-    return _speak_numbers(pattern.sub(_replace, text))
+    return _speak_numbers(_spell_abbreviations(pattern.sub(_replace, _PADDING_RE.sub("", text))))
 
 
 @dataclass(frozen=True, slots=True)
