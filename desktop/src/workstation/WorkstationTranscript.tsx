@@ -192,9 +192,7 @@ export function KurisuLine({
         speakingId={speakingId}
         arriving={sentences}
       />
-      {sheets.map((sheet) => (sheet.kind === 'sources' ? (
-        <SourcesNote key={sheet.id} sheet={sheet} />
-      ) : (
+      {sheets.map((sheet) => (sheet.kind === 'text' ? (
         <SheetSlip
           key={sheet.id}
           sheet={sheet}
@@ -202,7 +200,8 @@ export function KurisuLine({
           canPin={canPin}
           onPin={onPin}
         />
-      )))}
+      ) : null))}
+      <SourcesNote sheets={sheets.filter((sheet) => sheet.kind === 'sources')} />
       {!message.streaming && message.lookupMissed?.length ? <LookupMissNote missed={message.lookupMissed} /> : null}
       {replay?.messageId === message.id && (
         <div className="ws2-replay-bar" data-testid="replay-status-bar" role="status">
