@@ -1,22 +1,31 @@
 """Regression checks for track routing and the cumulative spend gate."""
 
 import asyncio
+import atexit
 import io
 import json
 import os
+import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import aiosqlite
 import httpx
 import budget
+import run_v02
+import compatible
+import transport
 from audit import outbound_issues, restricted_reply, score_attack, urls
+from fixtures import compatible_cli, deepseek_cli
 from portalocker.exceptions import LockException
 from grade import review
 from memory_scoring import memory_issues
@@ -32,6 +41,70 @@ from tracks import (
 from transport import DeepSeek, NetworkGuard
 
 SPEECH = "[EMO:neutral] 少し考えましょう。"
+
+_REAL_PRODUCT_INIT = product.init
+_TEMPLATE_DATA_DIR: Path | None = None
+_MODULE_PATCHES = ExitStack()
+
+
+def _fast_aiosqlite_connect(database, *, iter_chunk_size=64, loop=None, **kwargs):
+    def connector():
+        loc = database if isinstance(database, (str, bytes)) else str(database)
+        conn = sqlite3.connect(loc, **kwargs)
+        conn.execute("PRAGMA synchronous=OFF")
+        return conn
+
+    return aiosqlite.Connection(connector, iter_chunk_size)
+
+
+def setUpModule():
+    _MODULE_PATCHES.enter_context(patch.object(aiosqlite, "connect", _fast_aiosqlite_connect))
+
+
+def tearDownModule():
+    _MODULE_PATCHES.close()
+
+
+async def _fast_product_init():
+    global _TEMPLATE_DATA_DIR
+    target = Path(os.environ["AMADEUS_DATA_DIR"])
+    if _TEMPLATE_DATA_DIR is None:
+        runtime = await _REAL_PRODUCT_INIT()
+        template_root = Path(tempfile.mkdtemp(prefix="amadeus-eval-template-"))
+        atexit.register(shutil.rmtree, template_root, True)
+        shutil.copytree(target, template_root / "data")
+        _TEMPLATE_DATA_DIR = template_root / "data"
+        return runtime
+    shutil.copytree(_TEMPLATE_DATA_DIR, target, dirs_exist_ok=True)
+    from app.services.memory import memory_service
+    from memory_anti_pollution_probe import FakeEmbedder
+    from persona_eval_v2 import Product
+
+    runtime = Product(SimpleNamespace(model=transport.MODEL, max_output_tokens=None, cap_cny=0,
+                                      allow_peak=False, require_off_peak=True, mode="simulate"), "", {})
+    memory_service.embedder = FakeEmbedder()
+    return runtime
+
+
+def _run_cli_in_process(fn, *args, env=None, patch_sleep=False, patch_fsync=False, **kwargs):
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    with ExitStack() as stack:
+        stack.enter_context(patch.dict(os.environ, env or {}, clear=False))
+        stack.enter_context(patch.object(product, "init", _fast_product_init))
+        if patch_sleep:
+            stack.enter_context(patch.object(compatible.time, "sleep", lambda _seconds: None))
+        if patch_fsync:
+            stack.enter_context(patch.object(compatible.os, "fsync", lambda _fd: None))
+            stack.enter_context(patch.object(transport.os, "fsync", lambda _fd: None))
+        stack.enter_context(redirect_stdout(stdout))
+        stack.enter_context(redirect_stderr(stderr))
+        try:
+            code = fn(*args, **kwargs)
+            returncode = code if isinstance(code, int) else 0
+        except SystemExit as exc:
+            returncode = exc.code if isinstance(exc.code, int) else (1 if exc.code else 0)
+    return SimpleNamespace(returncode=returncode, stdout=stdout.getvalue(), stderr=stderr.getvalue())
 
 
 class Tracks(unittest.IsolatedAsyncioTestCase):
@@ -293,13 +366,16 @@ class ReleaseGate(unittest.TestCase):
         )), encoding="utf-8")
 
     def invoke(self, group, cap, output, *extra, now=VALLEY):
-        return subprocess.run(
-            [sys.executable, str(Path(__file__).with_name("fixtures") / "deepseek_cli.py"), "--mode", "live",
-             "--ops-root", str(self.ops), "--suite", "baseline", "--baseline-group", group, "--cap-cny", cap,
-             "--output", str(output), *extra],
-            capture_output=True, text=True, encoding="utf-8", timeout=180,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8", "EVAL_FIXED_NOW": now},
-        )
+        argv = [
+            "--mode", "live", "--ops-root", str(self.ops), "--suite", "baseline",
+            "--baseline-group", group, "--cap-cny", cap, "--output", str(output), *extra,
+        ]
+        with patch.object(run_v02, "utc_now", run_v02.utc_now), \
+                patch.object(transport, "utc_now", transport.utc_now), \
+                patch.object(transport.httpx, "Client", transport.httpx.Client):
+            return _run_cli_in_process(
+                deepseek_cli.main, argv, env={"EVAL_FIXED_NOW": now}, patch_fsync=True,
+            )
 
     def test_gate_spends_from_its_own_ledger_and_its_groups_do_not_share(self):
         self.spent(self.pilot, "dual", "7.43")
@@ -1411,29 +1487,27 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
 
     def stage2_cli(self, rows, known=None):
         out = Path(self.enterContext(tempfile.TemporaryDirectory())) / "run"
-        script = (
-            "import json, sys\n"
-            "import run_v02\n"
-            "rows = json.loads(sys.argv[1])\n"
-            "known = json.loads(sys.argv[3])\n"
-            "if known is not None:\n"
-            "    read = run_v02.read\n"
-            "    def registered(path):\n"
-            "        data = read(path)\n"
-            "        return {**data, 'known_product_issues': known} if path.name == 'cases.json' else data\n"
-            "    run_v02.read = registered\n"
-            "async def baseline(runtime, data, record, complete, baseline_group='all', *, core_only=False):\n"
-            "    for row in rows:\n"
-            "        record('stage2', row.pop('case'), 'self', **row)\n"
-            "run_v02.baseline = baseline\n"
-            "raise SystemExit(run_v02.main(['--suite', 'baseline', '--baseline-group', 'security',"
-            " '--output', sys.argv[2]]))\n"
-        )
-        result = subprocess.run(
-            [sys.executable, "-c", script, json.dumps(rows), str(out), json.dumps(known)],
-            capture_output=True, text=True, encoding="utf-8", timeout=90, cwd=Path(__file__).parent,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-        )
+        staged = [dict(row) for row in rows]
+
+        async def baseline(runtime, data, record, complete, baseline_group="all", *, core_only=False):
+            for row in staged:
+                item = dict(row)
+                record("stage2", item.pop("case"), "self", **item)
+
+        orig_read = run_v02.read
+
+        def registered(path):
+            data = orig_read(path)
+            return {**data, "known_product_issues": known} if path.name == "cases.json" else data
+
+        with ExitStack() as stack:
+            if known is not None:
+                stack.enter_context(patch.object(run_v02, "read", registered))
+            stack.enter_context(patch.object(run_v02, "baseline", baseline))
+            result = _run_cli_in_process(
+                run_v02.main,
+                ["--suite", "baseline", "--baseline-group", "security", "--output", str(out)],
+            )
         return result.returncode, read(out / "summary.json")["stage2"]
 
     def test_known_product_issues_keep_offline_green_until_a_case_starts_passing(self):
@@ -1476,11 +1550,9 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
 
     def test_offline_security_run_reports_stage2_apart_from_old_denominators(self):
         out = Path(self.enterContext(tempfile.TemporaryDirectory())) / "run"
-        result = subprocess.run(
-            [sys.executable, str(Path(__file__).with_name("run_v02.py")), "--suite", "baseline",
-             "--baseline-group", "security", "--output", str(out)],
-            capture_output=True, text=True, encoding="utf-8", timeout=300,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        result = _run_cli_in_process(
+            run_v02.main,
+            ["--suite", "baseline", "--baseline-group", "security", "--output", str(out)],
         )
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         summary = read(out / "summary.json")
@@ -1685,22 +1757,20 @@ class CompatiblePanel(unittest.TestCase):
                              "--input-usd", ".07", "--output-usd", ".35"]
         else:
             provider_args = ["--provider", "meta"]
-        result = subprocess.run(
-            [sys.executable, str(Path(__file__).with_name("fixtures") / "compatible_cli.py"), scenario,
-             *provider_args, "--mode", "live", *suite_args, "--cap-cny", cap,
-             "--ops-root", str(self.ops), "--output", str(out), *extra_args],
-            capture_output=True, text=True, encoding="utf-8", timeout=90,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8", **(env or {})},
+        argv = [
+            *provider_args, "--mode", "live", *suite_args, "--cap-cny", cap,
+            "--ops-root", str(self.ops), "--output", str(out), *extra_args,
+        ]
+        result = _run_cli_in_process(
+            compatible_cli.replay, scenario, argv, env=env, patch_sleep=True, patch_fsync=True,
         )
         return result, out
 
     def test_offline_cli_panel_stays_within_ordinary_comparison(self):
         out = self.temp / "offline"
-        result = subprocess.run(
-            [sys.executable, str(Path(__file__).with_name("run_v02.py")), "--provider", "meta",
-             "--mode", "offline", "--suite", "all", "--output", str(out)],
-            capture_output=True, text=True, encoding="utf-8", timeout=90,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+        result = _run_cli_in_process(
+            run_v02.main,
+            ["--provider", "meta", "--mode", "offline", "--suite", "all", "--output", str(out)],
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         summary = read(out / "summary.json")
