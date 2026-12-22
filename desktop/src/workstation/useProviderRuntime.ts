@@ -209,7 +209,6 @@ export function useProviderRuntime({
     const result = await requestChatCheck(providerId, modelId);
     setChatChecks((current) => ({ ...current, [key]: result }));
     return key === checkKey(providerId, modelId) ? result : null;
-     
   }, []);
 
   const bumpConfigVersion = useCallback((providerId: string) => {
