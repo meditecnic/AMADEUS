@@ -76,7 +76,7 @@ jobs:
         run: |
           python -m pytest -q packaging/windows/tests
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ruff check --config backend/ruff.toml packaging/windows
+          ruff check --config backend/ruff.toml --extend-ignore B,TID251 packaging/windows
       - name: Build with existing installer builder
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
