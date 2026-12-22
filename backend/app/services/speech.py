@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import tarfile
 import threading
 import wave
@@ -83,6 +84,9 @@ class SpeechService:
 
     def __init__(self):
         self._model = None
+        self._vad = None
+        self._vad_key: tuple[str, float, int, int, int] | None = None
+        self._vad_window_size = 512
         self._pending: set[asyncio.Task] = set()
         self._lock = threading.RLock()
         self._model_override = os.getenv('SENSEVOICE_MODEL', '')
@@ -130,6 +134,11 @@ class SpeechService:
         override = os.getenv('AMADEUS_VAD_MODEL', '')
         return Path(override).expanduser() if override else self._cache_dir / 'silero_vad.onnx'
 
+    def _clear_vad(self) -> None:
+        self._vad = None
+        self._vad_key = None
+        self._vad_window_size = 512
+
     def _silero_has_speech(self, pcm: bytes, sample_rate: int, threshold: float) -> bool:
         if not pcm or sample_rate != 16000:
             return self.pcm_has_speech(pcm)
@@ -138,16 +147,31 @@ class SpeechService:
 
         with self._lock:
             path = self._vad_path()
-            if not path.is_file():
+            try:
+                info = path.stat()
+            except OSError:
+                self._clear_vad()
+                raise FileNotFoundError(f'Silero VAD model not found: {path}') from None
+            if not stat.S_ISREG(info.st_mode):
+                self._clear_vad()
                 raise FileNotFoundError(f'Silero VAD model not found: {path}')
-            config = sherpa_onnx.VadModelConfig()
-            config.silero_vad.model = str(path)
-            config.silero_vad.threshold = threshold
-            config.silero_vad.min_speech_duration = 0.0
-            config.sample_rate = sample_rate
-            vad = sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=1)
+            key = (str(path), threshold, sample_rate, info.st_mtime_ns, info.st_size)
+            if self._vad is None or self._vad_key != key:
+                self._clear_vad()
+                config = sherpa_onnx.VadModelConfig()
+                config.silero_vad.model = str(path)
+                config.silero_vad.threshold = threshold
+                config.silero_vad.min_speech_duration = 0.0
+                config.sample_rate = sample_rate
+                self._vad = sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=1)
+                self._vad_key = key
+                self._vad_window_size = config.silero_vad.window_size
+            vad = self._vad
+            size = self._vad_window_size
+            reset = getattr(vad, 'reset', None)
+            if reset is not None:
+                reset()
             values = np.frombuffer(pcm[:len(pcm) - len(pcm) % 2], dtype='<i2').astype(np.float32) / 32768.0
-            size = config.silero_vad.window_size
             for offset in range(0, len(values), size):
                 frame = values[offset:offset + size]
                 if len(frame) < size:
