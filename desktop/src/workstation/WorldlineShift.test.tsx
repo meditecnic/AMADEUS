@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { T } from '../worldline-engine';
 import { WorldlineShift, SHIFT_TIMING, SKIP_HINT_INTROS, SKIP_HINT_STORE } from './WorldlineShift';
 import { ShiftTransaction } from './shiftTransaction';
 import { acquireShiftStage, prewarmShiftStage, resetShiftStageForTests, shiftStageReady } from './shiftStage';
@@ -198,17 +199,18 @@ describe('worldline shift presentation', () => {
     expect(shiftStageReady()).toBe(false);
   });
 
-  it('natural GPU end holds the locked frame, hands back, and keeps the stage warm for the next shift', async () => {
+  it('natural GPU end opens on the workstation straight out of the white, and keeps the stage warm for the next shift', async () => {
     await warmStage();
     const { transaction, commit, container, done, unmount } = await setup();
     const el = container.querySelector('.worldline-shift') as HTMLElement;
     await act(async () => { transaction.accept('request', 'beta', 'success'); });
-    await settle(10600);
+    await settle(T.WHITE_END * 1000 - 50);
     expect(commit).toHaveBeenCalledOnce();
+    expect(el.dataset.state).toBe('running');
+    expect(done).not.toHaveBeenCalled();
+    // No beat on the settled instrument between the white and the workstation.
+    await settle(100);
     expect(el.dataset.state).toBe('settled');
-    expect(el.dataset.exit).toBeUndefined();
-    await settle(SHIFT_TIMING.hold + 20);
-    expect(el.dataset.exit).toBe('');
     expect(done).not.toHaveBeenCalled();
     await settle(SHIFT_TIMING.exit);
     expect(done).toHaveBeenCalledOnce();

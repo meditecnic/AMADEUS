@@ -11,20 +11,22 @@ import './ShiftSignal.css';
  * once and only its opacity moves, so the compositor plays it without the main thread.
  */
 
-/** Whole effect, ms. `depart` ends with the takeover; `settle` starts with the hand-over (SHIFT_TIMING.exit). */
-export const SIGNAL_MS = { depart: 420, settle: { steins_gate: 680, beta: 780 } } as const;
+/** Whole effect, ms. `depart` ends with the takeover; `settle` starts under the white, as it lifts (SHIFT_TIMING.exit). */
+export const SIGNAL_MS = { depart: 420, settle: { steins_gate: 740, beta: 840 } } as const;
 
 type Window = { at: number; ms: number };
 /** Colour split: over the whole picture going in, only at its two sides after landing. */
 type Split = Window & { px: number };
 /** A line of the picture out of place. */
 type Slip = Window & { top: number; h: number; px: number };
-/** A flat block of colour. x/top in %, w/h in px. */
-type Block = Window & { x: number; top: number; w: number; h: number; ink: Ink };
-/** A hair-thin vertical discharge. x/top in %, length in px. */
-type Arc = Window & { x: number; top: number; len: number; ink: Ink; shape: number };
-type Ink = 'cool' | 'warm' | 'pale';
-type Score = { splits: Split[]; slips: Slip[]; blocks: Block[]; arcs: Arc[] };
+/** A small piece of the picture not back in its place yet. x/top in %, w/h in px. */
+type Patch = Window & { x: number; top: number; w: number; h: number; px: number };
+/** A small flat block, thin enough to see the page through (`a`). x/top in %, w/h in px. */
+type Block = Window & { x: number; top: number; w: number; h: number; ink: Ink; a: number };
+/** A hair-thin, broken vertical line. All in % of the picture. */
+type Arc = Window & { x: number; top: number; len: number; ink: Ink; shape: number; a: number };
+type Ink = 'cool' | 'warm' | 'pale' | 'deep';
+type Score = { splits: Split[]; slips: Slip[]; patches: Patch[]; blocks: Block[]; arcs: Arc[] };
 
 /** Rising: single lines slip first, then wider ones further, while the bands (shiftBands) begin to take it. */
 const DEPART: Score = {
@@ -44,86 +46,93 @@ const DEPART: Score = {
     { top: 84, h: 10, px: -72, at: 240, ms: 180 },
     { top: 18, h: 6, px: 72, at: 272, ms: 148 },
   ],
+  patches: [],
   blocks: [
-    { x: 8, top: 46.4, w: 96, h: 6, ink: 'cool', at: 48, ms: 48 },
-    { x: 71, top: 61, w: 54, h: 7, ink: 'warm', at: 96, ms: 48 },
-    { x: 38, top: 34, w: 128, h: 5, ink: 'pale', at: 144, ms: 32 },
-    { x: 84, top: 25, w: 72, h: 4, ink: 'cool', at: 176, ms: 48 },
-    { x: 19, top: 81, w: 110, h: 6, ink: 'warm', at: 208, ms: 48 },
+    { x: 8, top: 46.4, w: 34, h: 6, ink: 'cool', a: .5, at: 48, ms: 64 },
+    { x: 71, top: 61, w: 22, h: 5, ink: 'warm', a: .45, at: 80, ms: 80 },
+    { x: 38, top: 34, w: 46, h: 4, ink: 'pale', a: .4, at: 128, ms: 64 },
+    { x: 84, top: 25, w: 28, h: 7, ink: 'deep', a: .5, at: 160, ms: 80 },
+    { x: 19, top: 81, w: 40, h: 5, ink: 'warm', a: .4, at: 192, ms: 80 },
   ],
   arcs: [
-    { x: 63.4, top: 12, len: 210, ink: 'cool', shape: 0, at: 112, ms: 48 },
-    { x: 27.8, top: 48, len: 260, ink: 'warm', shape: 1, at: 192, ms: 64 },
+    { x: 63.4, top: 4, len: 56, ink: 'cool', shape: 0, a: .55, at: 96, ms: 96 },
+    { x: 27.8, top: 40, len: 60, ink: 'warm', shape: 1, a: .45, at: 176, ms: 112 },
   ],
 };
 
-/** SG relocks like a clock: hard steps, cool, over sooner. */
+/** SG relocks like a clock: cool, in clean steps, over sooner. */
 const SETTLE_SG: Score = {
   splits: [
-    { px: 4, at: 0, ms: 330 },
-    { px: 2.5, at: 330, ms: 110 },
-    { px: 1.5, at: 440, ms: 110 },
-    { px: .75, at: 550, ms: 130 },
+    { px: 3, at: 0, ms: 330 },
+    { px: 2, at: 330, ms: 130 },
+    { px: 1, at: 460, ms: 130 },
+    { px: .5, at: 590, ms: 150 },
   ],
-  slips: [
-    { top: 30, h: 2.2, px: 14, at: 240, ms: 80 },
-    { top: 66, h: 1.4, px: -14, at: 304, ms: 64 },
-    { top: 18, h: .9, px: 5, at: 384, ms: 64 },
-    { top: 74, h: .7, px: -5, at: 480, ms: 48 },
+  slips: [],
+  patches: [
+    { x: 11.5, top: 27, w: 74, h: 9, px: 5, at: 0, ms: 420 },
+    { x: 68, top: 17.5, w: 118, h: 6, px: -9, at: 0, ms: 360 },
+    { x: 85.5, top: 58, w: 62, h: 13, px: 5, at: 80, ms: 440 },
+    { x: 31, top: 77, w: 96, h: 5, px: -9, at: 160, ms: 300 },
+    { x: 60.5, top: 44, w: 44, h: 8, px: 5, at: 260, ms: 330 },
   ],
   blocks: [
-    { x: 6, top: 30.4, w: 88, h: 6, ink: 'cool', at: 256, ms: 64 },
-    { x: 57, top: 19, w: 40, h: 3, ink: 'pale', at: 272, ms: 48 },
-    { x: 81, top: 66.8, w: 74, h: 8, ink: 'cool', at: 304, ms: 64 },
-    { x: 24, top: 71, w: 26, h: 7, ink: 'warm', at: 336, ms: 48 },
-    { x: 91, top: 40, w: 46, h: 5, ink: 'cool', at: 368, ms: 64 },
-    { x: 13, top: 55, w: 60, h: 2, ink: 'pale', at: 416, ms: 48 },
-    { x: 66, top: 83, w: 34, h: 3, ink: 'cool', at: 464, ms: 48 },
-    { x: 3, top: 78, w: 22, h: 2, ink: 'warm', at: 528, ms: 48 },
-    { x: 87, top: 22, w: 18, h: 2, ink: 'cool', at: 592, ms: 40 },
+    { x: 7.2, top: 33, w: 26, h: 6, ink: 'cool', a: .34, at: 40, ms: 420 },
+    { x: 19.4, top: 71.5, w: 14, h: 5, ink: 'pale', a: .26, at: 0, ms: 380 },
+    { x: 38.6, top: 11.8, w: 34, h: 4, ink: 'cool', a: .28, at: 90, ms: 330 },
+    { x: 57.3, top: 86.4, w: 18, h: 7, ink: 'deep', a: .4, at: 0, ms: 460 },
+    { x: 71.8, top: 31.2, w: 11, h: 4, ink: 'warm', a: .32, at: 120, ms: 300 },
+    { x: 79.1, top: 73.6, w: 38, h: 9, ink: 'cool', a: .2, at: 60, ms: 470 },
+    { x: 92.4, top: 46.3, w: 16, h: 5, ink: 'pale', a: .24, at: 170, ms: 360 },
+    { x: 26.8, top: 52.7, w: 9, h: 3, ink: 'warm', a: .36, at: 220, ms: 280 },
+    { x: 66.2, top: 62.9, w: 22, h: 3, ink: 'deep', a: .36, at: 260, ms: 330 },
+    { x: 3.9, top: 88.2, w: 20, h: 4, ink: 'cool', a: .24, at: 300, ms: 340 },
   ],
   arcs: [
-    { x: 21.2, top: 14, len: 240, ink: 'cool', shape: 1, at: 272, ms: 48 },
-    { x: 77.6, top: 52, len: 190, ink: 'warm', shape: 0, at: 336, ms: 48 },
-    { x: 77.6, top: 52, len: 190, ink: 'cool', shape: 2, at: 400, ms: 32 },
-    { x: 95.2, top: 30, len: 120, ink: 'cool', shape: 2, at: 496, ms: 40 },
+    { x: 21.7, top: 0, len: 62, ink: 'cool', shape: 0, a: .5, at: 0, ms: 400 },
+    { x: 63.3, top: 38, len: 62, ink: 'warm', shape: 1, a: .34, at: 70, ms: 350 },
+    { x: 88.6, top: 6, len: 48, ink: 'cool', shape: 2, a: .4, at: 200, ms: 400 },
   ],
 };
 
-/** β settles like a tube: fewer strikes, warm, each one leaving a little afterglow (ShiftSignal.css). */
+/** β settles like a tube: warm, and every mark sinks away instead of being cut (ShiftSignal.css). */
 const SETTLE_BETA: Score = {
   splits: [
-    { px: 4, at: 0, ms: 340 },
-    { px: 2.5, at: 340, ms: 140 },
-    { px: 1.5, at: 480, ms: 140 },
-    { px: .75, at: 620, ms: 160 },
+    { px: 3, at: 0, ms: 340 },
+    { px: 2, at: 340, ms: 160 },
+    { px: 1, at: 500, ms: 160 },
+    { px: .5, at: 660, ms: 180 },
   ],
-  slips: [
-    { top: 58, h: 3, px: -14, at: 240, ms: 96 },
-    { top: 24, h: 1.6, px: 14, at: 320, ms: 80 },
-    { top: 70, h: 1, px: 5, at: 432, ms: 80 },
+  slips: [],
+  patches: [
+    { x: 76, top: 24, w: 104, h: 7, px: -9, at: 0, ms: 460 },
+    { x: 8, top: 48.5, w: 66, h: 12, px: 5, at: 40, ms: 480 },
+    { x: 54, top: 70, w: 82, h: 5, px: -9, at: 140, ms: 420 },
+    { x: 89, top: 66, w: 52, h: 9, px: 5, at: 240, ms: 440 },
   ],
   blocks: [
-    { x: 74, top: 58.8, w: 84, h: 7, ink: 'warm', at: 256, ms: 150 },
-    { x: 10, top: 25, w: 58, h: 5, ink: 'warm', at: 304, ms: 150 },
-    { x: 46, top: 76, w: 28, h: 7, ink: 'cool', at: 336, ms: 110 },
-    { x: 90, top: 34, w: 44, h: 4, ink: 'pale', at: 384, ms: 140 },
-    { x: 4, top: 64, w: 84, h: 2, ink: 'warm', at: 448, ms: 150 },
-    { x: 61, top: 14, w: 28, h: 3, ink: 'warm', at: 528, ms: 130 },
-    { x: 84, top: 80, w: 20, h: 2, ink: 'cool', at: 608, ms: 110 },
+    { x: 12.6, top: 24.8, w: 22, h: 6, ink: 'warm', a: .36, at: 0, ms: 560 },
+    { x: 29.3, top: 82.1, w: 32, h: 4, ink: 'pale', a: .2, at: 60, ms: 520 },
+    { x: 43.7, top: 16.4, w: 12, h: 5, ink: 'deep', a: .4, at: 0, ms: 600 },
+    { x: 61.9, top: 55.2, w: 17, h: 4, ink: 'warm', a: .34, at: 110, ms: 520 },
+    { x: 74.5, top: 78.8, w: 40, h: 8, ink: 'warm', a: .2, at: 40, ms: 640 },
+    { x: 83.2, top: 12.9, w: 14, h: 3, ink: 'cool', a: .34, at: 160, ms: 460 },
+    { x: 94.1, top: 39.5, w: 24, h: 6, ink: 'deep', a: .34, at: 200, ms: 540 },
+    { x: 5.4, top: 66.7, w: 10, h: 4, ink: 'cool', a: .3, at: 260, ms: 440 },
+    { x: 35.8, top: 61.3, w: 19, h: 3, ink: 'warm', a: .3, at: 320, ms: 480 },
   ],
   arcs: [
-    { x: 24.6, top: 44, len: 250, ink: 'warm', shape: 0, at: 272, ms: 140 },
-    { x: 69.2, top: 10, len: 170, ink: 'cool', shape: 1, at: 368, ms: 100 },
-    { x: 93.8, top: 48, len: 130, ink: 'warm', shape: 2, at: 512, ms: 140 },
+    { x: 56.4, top: 30, len: 70, ink: 'warm', shape: 1, a: .42, at: 0, ms: 560 },
+    { x: 70.8, top: 0, len: 54, ink: 'cool', shape: 2, a: .34, at: 90, ms: 500 },
+    { x: 95.3, top: 34, len: 50, ink: 'warm', shape: 0, a: .36, at: 260, ms: 540 },
   ],
 };
 
-/** Hand-placed kinks, x 0-10 over y 0-100. */
+/** Broken hairlines, x in px (they never lean more than one), y 0-100. */
 const ARC_PATHS = [
-  'M5 0V17L6.6 19 4.2 23V41L6 43V58M5.4 61 3.8 66V83L5.8 86V100',
-  'M4 0 5.4 9V30L3.6 33 6.4 37V52L5 55V74M4.6 78 6 82V100',
-  'M6 0V26L4.4 29 5.6 35V63M5 67 6.4 71 4.6 75V100',
+  'M1.5 0V19M1.5 21V24M2.5 24V31M1.5 44V72M1.5 74V75M1.5 86V100',
+  'M2.5 0V8M2.5 13V37M1.5 37V41M2.5 58V61M2.5 63V90M2.5 97V100',
+  'M1.5 0V3M1.5 9V34M2.5 34V46M2.5 49V50M1.5 68V93',
 ];
 
 const css = (vars: Record<string, string | number>) => vars as CSSProperties;
@@ -138,7 +147,7 @@ export function ShiftSignal({ mode, line }: {
   const score = mode === 'depart' ? DEPART : line === 'beta' ? SETTLE_BETA : SETTLE_SG;
   const splitId = (px: number) => `${id}split${px}`;
   const slipId = (px: number) => `${id}slip${px}`;
-  const slips = [...new Set(score.slips.map(s => s.px))];
+  const slips = [...new Set([...score.slips, ...score.patches].map(s => s.px))];
   return (
     <div className="shift-signal" data-signal={mode} data-line={line} aria-hidden="true">
       <svg width="0" height="0">
@@ -167,12 +176,15 @@ export function ShiftSignal({ mode, line }: {
       {score.slips.map((s, i) => (
         <i key={i} className="sig sig-slip" style={{ ...play(s), top: `${s.top}%`, height: `${s.h}%`, backdropFilter: `url("#${slipId(s.px)}")` }} />
       ))}
+      {score.patches.map((p, i) => (
+        <i key={i} className="sig sig-patch" style={{ ...play(p), left: `${p.x}%`, top: `${p.top}%`, width: p.w, height: p.h, backdropFilter: `url("#${slipId(p.px)}")` }} />
+      ))}
       {score.blocks.map((b, i) => (
-        <i key={i} className="sig sig-block" data-ink={b.ink} style={{ ...play(b), left: `${b.x}%`, top: `${b.top}%`, width: b.w, height: b.h, ...css({ '--a': 1 - .6 * i / score.blocks.length }) }} />
+        <i key={i} className="sig sig-block" data-ink={b.ink} style={{ ...play(b), left: `${b.x}%`, top: `${b.top}%`, width: b.w, height: b.h, ...css({ '--a': b.a }) }} />
       ))}
       {score.arcs.map((a, i) => (
-        <svg key={i} className="sig sig-arc" data-ink={a.ink} viewBox="0 0 10 100" preserveAspectRatio="none"
-          style={{ ...play(a), left: `${a.x}%`, top: `${a.top}%`, height: a.len, ...css({ '--a': 1 - .5 * i / score.arcs.length }) }}>
+        <svg key={i} className="sig sig-arc" data-ink={a.ink} viewBox="0 0 4 100" preserveAspectRatio="none"
+          style={{ ...play(a), left: `${a.x}%`, top: `${a.top}%`, height: `${a.len}%`, ...css({ '--a': a.a }) }}>
           <path d={ARC_PATHS[a.shape]} />
         </svg>
       ))}

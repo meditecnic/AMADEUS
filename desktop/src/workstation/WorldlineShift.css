@@ -2,7 +2,7 @@
   position: absolute; inset: 0; z-index: 60; overflow: hidden; container-type: size;
   color: var(--ws-ink); cursor: pointer;
 }
-/* Everything that replaces the workstation; bands of it come and go at the two ends (shiftBands). The root itself
+/* Everything that replaces the workstation; it arrives in bands (shiftBands). The root itself
    stays unpainted and unfiltered so the workstation shows between them. */
 .shift-picture {
   position: absolute; inset: 0; display: grid; place-content: center; text-align: center; background: var(--ws-bg);
@@ -23,8 +23,12 @@
 .shift-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Skip: a short dip to dark hides the cut. */
 .shift-veil { position: absolute; inset: 0; background: #070606; opacity: 0; pointer-events: none; transition: opacity .26s ease-out; }
-/* Bright paper is dimmed as it breaks up over a dark workstation. */
-.worldline-shift[data-exit]:not([data-state='failed'], [data-dip]) .shift-veil { opacity: .45; transition: opacity .22s ease-in; }
+/* The show's last frame is white; from here the white is a plain sheet, letterbox included, cooling to the light of
+   the line it opens on. */
+.worldline-shift[data-exit][data-white] .shift-veil { opacity: 1; transition: none; animation: shift-cool .3s linear both; }
+.worldline-shift[data-to='steins_gate'] { --shift-cooled: #6fb4dc; }
+.worldline-shift[data-to='beta'] { --shift-cooled: #d9713a; }
+@keyframes shift-cool { from { background: #fff; } to { background: var(--shift-cooled); } }
 .worldline-shift[data-dip='in'] .shift-veil { opacity: 1; transition: opacity .14s ease-in; }
 .shift-fallback small { font: 12px var(--ws-mono); letter-spacing: .2em; color: var(--ws-ink-2); }
 .shift-fallback .shift-target { font: 12px var(--ws-mono); letter-spacing: .12em; color: var(--ws-ink-2); font-variant-numeric: tabular-nums; }

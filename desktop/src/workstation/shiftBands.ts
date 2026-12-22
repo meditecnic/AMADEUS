@@ -1,7 +1,6 @@
 /**
- * How the picture and the workstation change places at both ends of a shift: in horizontal bands, like a
- * signal losing its line. The same rows serve both ends. Going in, they are taken from the instrument's
- * height outwards; coming back they are given up in the reverse order, so the reading leaves last.
+ * How the show takes the workstation: in horizontal bands, like a signal losing its line, from the instrument's
+ * height outwards.
  */
 
 /** [top %, bottom %, when it is taken (0-1), the side it comes in from] */
@@ -17,7 +16,7 @@ const ROWS: readonly Row[] = [
 /** A row crosses the screen in this share of the change: a part of it first, then all of it. */
 const CROSS = .14;
 const PART = [38, 71];
-/** Going in, the workstation is left to falter on its own for this share first. */
+/** The workstation is left to falter on its own for this share first. */
 const LEAD = .14;
 
 function clipAt(t: number): string {
@@ -33,12 +32,15 @@ function clipAt(t: number): string {
   return `polygon(${points.join(', ')})`;
 }
 
-/** Keyframes that take the picture in (`in`) or give it up (`out`), held still between steps of `step` ms. */
-export function bandFrames(way: 'in' | 'out', duration: number, step = 32): Keyframe[] {
-  const count = Math.round(duration / step);
+/** The picture is held still between steps this long, ms. */
+const STEP = 32;
+
+/** Keyframes that take the workstation, over `duration` ms. */
+export function bandFrames(duration: number): Keyframe[] {
+  const count = Math.round(duration / STEP);
   return Array.from({ length: count + 1 }, (_, i) => ({
     offset: i / count,
-    clipPath: clipAt(way === 'in' ? (i / count - LEAD) / (1 - LEAD) : 1 - i / count - .001),
+    clipPath: clipAt((i / count - LEAD) / (1 - LEAD)),
     easing: 'steps(1, end)',
   }));
 }
