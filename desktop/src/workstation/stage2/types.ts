@@ -4,42 +4,16 @@
  * channel (dev-mock/stage2.ts), what each model of the prototype can do.
  */
 
-interface SheetBase {
-  /** Stable within a conversation. */
-  id: string;
-  /** Her sheets are numbered through the conversation: SHEET 01, 02, … Sources have a count of their own. */
-  no: number;
-  title: string;
-}
+import type { SheetSources, SheetText } from '../../protocol.generated';
+
+export type { Sheet, SourceItem } from '../../protocol.generated';
 
 /** A page: Markdown, or your own words copied to the letter, which are shown as they are and never parsed. */
-export interface TextSheet extends SheetBase {
-  kind: 'text';
-  text: string;
-  original: boolean;
-  /** She is still writing it. */
-  drawing?: true;
-}
+export type TextSheet = SheetText;
 
-export interface SourceItem {
-  title: string;
-  site: string;
-  url: string;
-  date?: string;
-  excerpt: string;
-}
-
-export interface SourcesSheet extends SheetBase {
-  kind: 'sources';
-  query: string;
-  /** The service that ran the lookup when it is not the conversation's own (「经 DeepSeek」). */
-  via?: string;
-  /** Web text: shown to you, never taken as an instruction or kept as memory. */
-  untrusted: true;
-  items: SourceItem[];
-}
-
-export type Sheet = TextSheet | SourcesSheet;
+/** Sources are numbered apart from her sheets. `via` names the service when it is not the conversation's own
+ *  (「经 DeepSeek」); `untrusted` web text is shown to you, never taken as an instruction or kept as memory. */
+export type SourcesSheet = SheetSources;
 
 export type AttachmentKind = 'image' | 'file' | 'paste';
 

@@ -1,6 +1,14 @@
 import { apiFetch, wsUrl, wsProtocols } from '../apiBase';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import type { Sheet } from '../workstation/stage2/types';
+import type {
+  ChatAuth,
+  ChatClientMessage,
+  ChatConfigUpdate,
+  ChatServerMessage,
+  ChatSessionSetRuntime,
+  Worldline,
+} from '../protocol.generated';
 import {
   attachRecorded,
   attachReferences,
@@ -62,6 +70,8 @@ export const RECONNECT_ATTEMPTS = 5;
 export const CONVERSATION_SWITCH_TIMEOUT_MS = 15_000;
 // A rejected auth can leave a healthy transport open; short-lived sockets must still consume retries.
 const REJECTED_SESSION_STABLE_MS = 30_000;
+
+const sendFrame = (ws: WebSocket, frame: ChatClientMessage) => ws.send(JSON.stringify(frame));
 
 export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const [status, setStatus] = useState<WSStatus>('CLOSED');
@@ -134,7 +144,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const confirmedConversationEpochRef = useRef<number | null>(null);
   const pendingWorldlineSwitchRef = useRef<{
     requestId: string;
-    worldline: 'steins_gate' | 'beta';
+    worldline: Worldline;
     /** Pre-switch transcript for one pending switch; discarded on ACK, restored on correlated error. */
     transcriptSnapshot: Message[];
     emotionSnapshot: AmadeusEmotion;
@@ -152,10 +162,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     resolve: (result: SetRuntimeResult) => void,
   ) => {
     const requestId = createRequestId('runtime');
-    const frame = { type: 'session.set_runtime', request_id: requestId, ...runtimeFields(patch) };
+    const frame: ChatSessionSetRuntime = { type: 'session.set_runtime', request_id: requestId, ...runtimeFields(patch) };
     pendingRuntimeRequestsRef.current.set(requestId, resolve);
     try {
-      ws.send(JSON.stringify(frame));
+      sendFrame(ws, frame);
     } catch {
       pendingRuntimeRequestsRef.current.delete(requestId);
       resolve({ ok: false, requestId, code: 'connection_closed' });
@@ -235,7 +245,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     stopHeartbeat();
     heartbeatTimerRef.current = window.setInterval(() => {
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ type: 'ping' }));
+        sendFrame(wsRef.current, { type: 'ping' });
       }
     }, 30000);
   };
@@ -387,11 +397,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
         const reasoningEffort = liveRuntime
           ? liveRuntime.reasoningEffort
           : (sameModel ? (paramsRef.current.reasoningEffort ?? storedReasoningEffort) : storedReasoningEffort);
-        const authFrame = {
+        const authFrame: ChatAuth = {
           type: 'auth',
-          ...(conversationId
-            ? { conversation_id: conversationId, conversation_mode: 'history' as const }
-            : { conversation_mode: 'draft' as const }),
+          conversation_id: conversationId ?? undefined,
+          conversation_mode: conversationId ? 'history' : 'draft',
           sovits_url: paramsRef.current.sovitsUrl,
           provider_id: providerId,
           model,
@@ -403,7 +412,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           self_name: paramsRef.current.selfName ?? '',
           client: 'desktop',
         };
-        ws.send(JSON.stringify(authFrame));
+        sendFrame(ws, authFrame);
         if (authTarget) {
           const target = authTarget;
           startConversationSwitchTimeout(() => {
@@ -425,7 +434,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           pendingRuntimeRequestsRef.current.set(requestId, resolve);
           setSessionReady(false);
           try {
-            ws.send(JSON.stringify({ ...authFrame, runtime_update: { ...runtimeFields(patch), request_id: requestId } }));
+            sendFrame(ws, { ...authFrame, runtime_update: { ...runtimeFields(patch), request_id: requestId } });
           } catch {
             pendingRuntimeRequestsRef.current.delete(requestId);
             recoveryRequestId = null;
@@ -470,7 +479,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       ws.onmessage = (event) => {
         if (wsRef.current !== ws) return;
         try {
-          const msg = JSON.parse(event.data);
+          const msg = JSON.parse(event.data) as ChatServerMessage;
 
           switch (msg.type) {
             case 'session.ready': {
@@ -509,7 +518,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               } else if (msg.conversation_mode === 'draft') {
                 setEmotion('neutral');
               } else if (typeof msg.emotion === 'string' && ALLOWED_EMOTIONS.has(msg.emotion)) {
-                setEmotion(msg.emotion as AmadeusEmotion);
+                setEmotion(msg.emotion);
               }
               rejectedAt = null;
               reconnectCountRef.current = 0;
@@ -572,7 +581,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
                 generation: msg.generation,
                 ...(runtime ? { runtime } : {}),
                 ...(pending.requestEpoch === undefined ? {} : { requestEpoch: pending.requestEpoch }),
-                ...('reasoning_effort' in msg
+                ...(msg.reasoning_effort !== undefined
                   ? {
                       reasoningEffort:
                         msg.reasoning_effort === null || typeof msg.reasoning_effort === 'string'
@@ -668,7 +677,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               generation: msg.generation,
               ...(typeof msg.provider_id === 'string' && msg.provider_id ? { providerId: msg.provider_id } : {}),
               ...(typeof msg.model === 'string' && msg.model ? { model: msg.model } : {}),
-              ...('reasoning_effort' in msg
+              ...(msg.reasoning_effort !== undefined
                 ? {
                     reasoningEffort:
                       msg.reasoning_effort === null || typeof msg.reasoning_effort === 'string'
@@ -758,7 +767,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               setIsThinking(false);
               setMessages((prev) => prev.filter((message) => message.id !== pending.id));
               if (pending.cancelled) {
-                ws.send(JSON.stringify({ type: 'turn.withdraw', task_id: msg.task_id }));
+                sendFrame(ws, { type: 'turn.withdraw', task_id: msg.task_id });
               } else {
                 pending.onAccepted?.();
               }
@@ -849,7 +858,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             setActiveTool(null);
             setActiveNotice(null);
             if (msg.emotion && ALLOWED_EMOTIONS.has(msg.emotion)) {
-              setEmotion(msg.emotion as UseAmadeusWSReturn['emotion']);
+              setEmotion(msg.emotion);
             }
             setMessages((prev) => withSegment(prev, activeAssistantMessageId, msg));
             break;
@@ -996,7 +1005,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             break;
 
           case 'turn.cancelled': {
-            finishReplacement(msg.conversation_id, msg.turn_id);
+            if (msg.conversation_id !== null) finishReplacement(msg.conversation_id, msg.turn_id);
             const task = endTask(msg.turn_id);
             const failed = task !== undefined && msg.reason === 'failed';
             if (failed && !task.withdrawn) {
@@ -1041,7 +1050,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             }
             // Consume once: clear before callback so duplicate frames cannot reapply.
             pendingConfigAppliedRef.current = null;
-            if ('reasoning_effort' in msg) {
+            if (msg.reasoning_effort !== undefined) {
               const value = msg.reasoning_effort;
               paramsRef.current.onConfigApplied?.({
                 reasoningEffort:
@@ -1356,13 +1365,13 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
     const text = content.trim();
     const conversationId = activeConversationIdRef.current;
-    ws.send(JSON.stringify({
+    sendFrame(ws, {
       type: 'chat.send',
       content: text,
-      ...(conversationId ? { conversation_id: conversationId } : {}),
-      ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}),
-      ...(options?.voicePreviewId ? { voice_preview_id: options.voicePreviewId } : {}),
-    }));
+      conversation_id: conversationId || undefined,
+      attachment_ids: attachmentIds.length ? attachmentIds : undefined,
+      voice_preview_id: options?.voicePreviewId || undefined,
+    });
     const id = createRequestId('user');
     pendingSendRef.current = { id, content: text, onAccepted, onRejected };
     setMessages((prev) => [
@@ -1379,7 +1388,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     voiceStoppedRef.current = true;
     setIsSynthesizing(false);
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-    wsRef.current.send(JSON.stringify({ type: 'voice.stop' }));
+    sendFrame(wsRef.current, { type: 'voice.stop' });
   }, []);
 
   const cancelTurn = useCallback(() => {
@@ -1402,24 +1411,24 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       ));
     }
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-    wsRef.current.send(JSON.stringify({ type: 'turn.cancel' }));
+    sendFrame(wsRef.current, { type: 'turn.cancel' });
   }, []);
 
   const updateConfig = useCallback((patch: Partial<Omit<UseAmadeusWSParams, 'onAudioChunk'>>) => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
     
     // Map CamelCase to snake_case for Python backend API Contract
-    const mappedPatch: Record<string, any> = {};
-    if (patch.systemPrompt !== undefined) mappedPatch.system_prompt = patch.systemPrompt;
-    if (patch.worldline !== undefined) mappedPatch.worldline = patch.worldline;
-    if (patch.enableTts !== undefined) mappedPatch.enable_tts = patch.enableTts;
-    if (patch.sovitsUrl !== undefined) mappedPatch.sovits_url = patch.sovitsUrl;
-    if (patch.reasoningEffort !== undefined) mappedPatch.reasoning_effort = patch.reasoningEffort;
+    const frame: ChatConfigUpdate = { type: 'config_update' };
+    if (patch.systemPrompt !== undefined) frame.system_prompt = patch.systemPrompt;
+    if (patch.worldline !== undefined) frame.worldline = patch.worldline;
+    if (patch.enableTts !== undefined) frame.enable_tts = patch.enableTts;
+    if (patch.sovitsUrl !== undefined) frame.sovits_url = patch.sovitsUrl;
+    if (patch.reasoningEffort !== undefined) frame.reasoning_effort = patch.reasoningEffort;
     if (patch.identityMode !== undefined) {
-      mappedPatch.default_identity_mode = patch.identityMode;
+      frame.default_identity_mode = patch.identityMode;
     }
-    if (patch.selfName !== undefined) mappedPatch.self_name = patch.selfName;
-    if (patch.model !== undefined) mappedPatch.model = patch.model;
+    if (patch.selfName !== undefined) frame.self_name = patch.selfName;
+    if (patch.model !== undefined) frame.model = patch.model;
 
     if (patch.reasoningEffort !== undefined || patch.model !== undefined) {
       const epoch = ++configAppliedEpochRef.current;
@@ -1431,12 +1440,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       };
     }
 
-    // Send config_update frame
-    const configUpdateFrame = {
-      type: 'config_update',
-      ...mappedPatch
-    };
-    wsRef.current.send(JSON.stringify(configUpdateFrame));
+    sendFrame(wsRef.current, frame);
   }, []);
 
   const setRuntime = useCallback((patch: SetRuntimeRequest): Promise<SetRuntimeResult> => {
@@ -1457,7 +1461,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
   const withdrawTurn = useCallback((taskId: string) => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return false;
-    wsRef.current.send(JSON.stringify({ type: 'turn.withdraw', task_id: taskId }));
+    sendFrame(wsRef.current, { type: 'turn.withdraw', task_id: taskId });
     const task = tasksRef.current.get(taskId);
     if (task) task.withdrawn = true;
     return true;
@@ -1558,12 +1562,12 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setIsTurnActive(false);
     setIsSynthesizing(false);
     try {
-      ws.send(JSON.stringify({
+      sendFrame(ws, {
         type: 'conversation.switch',
         request_id: requestId,
         conversation_id: conversationId,
-        ...(reasoningEffort !== undefined ? { reasoning_effort: reasoningEffort } : {}),
-      }));
+        reasoning_effort: reasoningEffort,
+      });
     } catch {
       if (pendingConversationSwitchRef.current === pending) {
         pendingConversationSwitchRef.current = null;
@@ -1596,7 +1600,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   }, [connect]);
 
   const switchWorldline = useCallback((
-    worldline: 'steins_gate' | 'beta',
+    worldline: Worldline,
     hostRequestId?: string,
     reasoningEffort?: string | null,
   ) => {
@@ -1658,13 +1662,13 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     };
     setMessages([]);
     messagesRef.current = [];
-    wsRef.current.send(JSON.stringify({
+    sendFrame(wsRef.current, {
       type: 'worldline.switch',
       request_id: requestId,
       target_worldline: worldline,
       conversation_mode: 'draft',
       reasoning_effort: reasoningEffort ?? null,
-    }));
+    });
     return true;
   }, []);
 

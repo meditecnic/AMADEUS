@@ -1,11 +1,18 @@
 import type { MemoryChange, MemoryRefs } from '../../memory-space/chatMarkers';
+import type {
+  ChatConversationTurnState,
+  ChatSessionRuntimeUpdated,
+  Emotion,
+  IdentityMode,
+  Worldline,
+} from '../../protocol.generated';
 import type { AttachmentRecord } from '../../workstation/composer/attachmentApi';
 import type { SentAttachment, Sheet } from '../../workstation/stage2/types';
 
 /** Client-only selection intent. requestEpoch is never sent over the wire. */
 export interface PendingConversationTarget {
   conversationId: string;
-  worldline: 'steins_gate' | 'beta';
+  worldline: Worldline;
   requestEpoch: number;
   history: Message[];
   providerId: string;
@@ -19,14 +26,14 @@ export interface UseAmadeusWSParams {
   conversationId?: string | null;
   pendingConversation?: PendingConversationTarget | null;
   systemPrompt: string;
-  worldline: 'steins_gate' | 'beta';
+  worldline: Worldline;
   enableTts: boolean;
   sovitsUrl: string;
   providerId?: string;
   model: string;
   reasoningEffort: string | null;
   /** Settings default for draft materialize / new conversation (never inferred). */
-  identityMode?: 'okabe' | 'self';
+  identityMode?: IdentityMode;
   /** Slice B: app-level self-mode call name (empty = unset); resent on every auth. */
   selfName?: string;
   onAudioChunk?: (sentenceId: number, base64Data: string) => void;
@@ -34,14 +41,14 @@ export interface UseAmadeusWSParams {
   onSessionReady?: (details: {
     conversationMode?: 'draft' | 'history';
     conversationId?: string | null;
-    worldline?: 'steins_gate' | 'beta';
+    worldline?: Worldline;
     generation?: number;
     requestEpoch?: number;
     runtime?: SessionRuntime;
   }) => boolean | void;
   onConversationSwitched?: (details: {
     conversationId: string;
-    worldline?: 'steins_gate' | 'beta';
+    worldline?: Worldline;
     generation?: number;
     requestEpoch?: number;
     reasoningEffort?: string | null;
@@ -56,7 +63,7 @@ export interface UseAmadeusWSParams {
     phase?: 'switch' | 'auth';
   }) => boolean | void;
   onWorldlineSwitched?: (details: {
-    worldline: 'steins_gate' | 'beta';
+    worldline: Worldline;
     requestId?: string;
     generation?: number;
     providerId?: string;
@@ -64,7 +71,7 @@ export interface UseAmadeusWSParams {
     reasoningEffort?: string | null;
   }) => void;
   onWorldlineSwitchError?: (details: {
-    worldline: 'steins_gate' | 'beta';
+    worldline: Worldline;
     requestId?: string;
     code: string;
     message?: string;
@@ -100,7 +107,7 @@ export interface Message {
   content: string;
   translation?: string;
   translationScope?: 'turn';
-  emotion?: 'neutral' | 'tsundere' | 'embarrassed' | 'intellectual' | 'happy' | 'surprised' | 'annoyed' | 'disappointed' | 'sad';
+  emotion?: Emotion;
   turnId?: string;
   segments?: Array<{ id: number; ja: string; zh: string; translationError?: string }>;
   streaming?: boolean;
@@ -134,9 +141,7 @@ export interface HistoryMessageRow {
   attachments?: AttachmentRecord[];
 }
 
-export interface ConversationTurnState {
-  running: boolean;
-  queued: string[];
+export interface ConversationTurnState extends Pick<ChatConversationTurnState, 'running' | 'queued'> {
   queuedTexts?: Record<string, string>;
 }
 
@@ -155,7 +160,7 @@ export interface SessionRuntime {
 
 export interface SetRuntimeRequest {
   readOnly?: true;
-  worldline?: 'steins_gate' | 'beta';
+  worldline?: Worldline;
   conversationId?: string | null;
   providerId?: string;
   model?: string;
@@ -169,7 +174,7 @@ export type SetRuntimeResult =
       providerId: string;
       model: string;
       reasoningEffort: string | null;
-      effective: 'immediate' | 'next_turn';
+      effective: ChatSessionRuntimeUpdated['effective'];
     }
   | {
       ok: false;
@@ -192,7 +197,7 @@ export interface UseAmadeusWSReturn {
   /** What the lookup under way sends out: the search words, or the address of the page. */
   activeQuery: string | null;
   activeNotice: string | null;
-  emotion: 'neutral' | 'tsundere' | 'embarrassed' | 'intellectual' | 'happy' | 'surprised' | 'annoyed' | 'disappointed' | 'sad';
+  emotion: Emotion;
   conversationTurns: Readonly<Record<string, ConversationTurnState>>;
   regenerate?: (messageId: number) => Promise<void>;
   regenerating?: boolean;
@@ -232,7 +237,7 @@ export interface UseAmadeusWSReturn {
     reasoningEffort?: string | null,
   ) => boolean;
   switchWorldline: (
-    worldline: 'steins_gate' | 'beta',
+    worldline: Worldline,
     requestId?: string,
     reasoningEffort?: string | null,
   ) => boolean;

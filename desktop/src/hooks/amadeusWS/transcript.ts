@@ -1,4 +1,5 @@
 import { ALLOWED_EMOTIONS, parseLeadingEmotion, stripHistoryEmotionTags } from '../../workstation/emotion';
+import type { ChatSegmentReady } from '../../protocol.generated';
 import type { Sheet, TextSheet } from '../../workstation/stage2/types';
 import type { HistoryMessageRow, LookupMiss, Message } from './types';
 
@@ -87,16 +88,8 @@ export function withReplyStarted(
   ];
 }
 
-export interface SegmentFrame {
-  segment_id: number;
-  ja?: string;
-  zh?: string;
-  translation_error?: string | null;
-  emotion?: string;
-}
-
 /** segment.ready: the sentence takes its place by id, and the reply's text is the sentences in order. */
-export function withSegment(messages: Message[], replyId: string, frame: SegmentFrame): Message[] {
+export function withSegment(messages: Message[], replyId: string, frame: ChatSegmentReady): Message[] {
   return messages.map((message) => {
     if (message.id !== replyId) return message;
     const segments = [...(message.segments || [])];
@@ -116,7 +109,7 @@ export function withSegment(messages: Message[], replyId: string, frame: Segment
       content: segments.map((segment) => segment.ja).join(''),
       translation: segments.map((segment) => segment.zh).join(''),
       emotion: frame.emotion && ALLOWED_EMOTIONS.has(frame.emotion)
-        ? frame.emotion as Message['emotion']
+        ? frame.emotion
         : message.emotion,
     };
   });
