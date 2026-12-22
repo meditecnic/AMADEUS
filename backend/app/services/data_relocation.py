@@ -94,7 +94,7 @@ async def drain(request_task):
     pending = [finished for task, finished in _tasks.items() if task is not current]
     if pending:
         await asyncio.gather(*pending, return_exceptions=True)
-    from app.routers.chat_ws import active_chat_tasks, sessions
+    from app.services.chat_sessions import active_chat_tasks, sessions
     active = active_chat_tasks()
     if active:
         await asyncio.gather(*active, return_exceptions=True)

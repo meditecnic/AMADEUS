@@ -10,6 +10,7 @@ from app.services.provider_runtime import deepseek_service
 from app.services.search import search_service
 from app.db import init_db, reset_initialization_cache
 from app.routers import chat_ws
+from app.services import chat_sessions
 from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.routing import execute_tool_call
 from app.services.turn_pipeline import processor
@@ -31,14 +32,14 @@ from tool_turns import searched
 def _clean_sessions():
     """Ensure each test starts with an empty sessions dict (in-place).
 
-    IMPORTANT: use .clear() — never reassign chat_ws.sessions = {}.
+    IMPORTANT: use .clear() — never reassign chat_sessions.sessions = {}.
     Reassignment replaces the module-level dict object, breaking other
     test modules that captured the original reference via
-    ``from app.routers.chat_ws import sessions``.
+    ``from app.services.chat_sessions import sessions``.
     """
-    chat_ws.sessions.clear()
+    chat_sessions.sessions.clear()
     yield
-    chat_ws.sessions.clear()
+    chat_sessions.sessions.clear()
 
 
 def _mock_search_http(monkeypatch, handler):

@@ -9,6 +9,7 @@ from starlette.datastructures import Headers
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
 from app.routers import chat_ws
+from app.services import chat_sessions
 
 
 @pytest.mark.parametrize('disconnected', [True, False])
@@ -30,7 +31,7 @@ async def test_reader_stops_after_disconnected_receive(monkeypatch, disconnected
         await chat_ws.websocket_chat_endpoint(ws)
         assert ws.receive_json.await_count == 1
     finally:
-        chat_ws.sessions.pop(ws.query_params['session_id'], None)
+        chat_sessions.sessions.pop(ws.query_params['session_id'], None)
 
 
 async def test_bad_json_reports_error_and_keeps_reading(monkeypatch):
@@ -77,4 +78,4 @@ async def test_bad_json_reports_error_and_keeps_reading(monkeypatch):
             'message': '未认证。请打开设置并配置您的 API Key。',
         }
     finally:
-        chat_ws.sessions.pop(ws.query_params['session_id'], None)
+        chat_sessions.sessions.pop(ws.query_params['session_id'], None)

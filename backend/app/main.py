@@ -11,6 +11,7 @@ from pydantic import BaseModel, SecretStr
 from typing import Optional
 from app import config
 from app.routers import asset_pack, asset_pack_manage, auth, capabilities, chat_ws, conversations, data, data_location, diagnostics, history, providers, system_api, voice_output, voice_ws
+from app.services.chat_sessions import close_chat_sessions
 from app.services.tts_queue import tts_manager
 from app.services.tts_sidecar import sidecar_supervisor
 from app.services.search import search_service
@@ -154,7 +155,7 @@ async def lifespan(app: FastAPI):
             weekly_backup_stop.set()
             sidecar_warmup.cancel()
             cancel_settles()
-            await chat_ws.close_chat_sessions()
+            await close_chat_sessions()
             if weekly_backup is not None:
                 await weekly_backup
             print("Amadeus Backend shutting down, cleaning resources...")

@@ -37,8 +37,8 @@ class MoveRequest(LocationRequest):
 async def move_location(request: MoveRequest):
     import asyncio
     from app import db
-    from app.routers.chat_ws import has_chat_work
-    from app.routers.conversations import erasures_running
+    from app.services.chat_sessions import has_chat_work
+    from app.services.erasure_runs import erasures_running
     from app.services import backups, data_relocation, data_startup
     from app.services.conversation_erasure import settles_pending
 

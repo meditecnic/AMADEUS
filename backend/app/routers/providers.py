@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from contextlib import aclosing
+from contextlib import aclosing, contextmanager
 from dataclasses import replace
 from typing import Any
 
@@ -31,11 +31,17 @@ from app.services.model_catalog import (
     is_user_custom_provider,
     model_catalog,
 )
+from app.services.model_discovery import (
+    DiscoveryFailed,
+    DiscoveryRefused,
+    discover_models,
+    reconciled_models,
+    snapshot_with_model_discovery,
+)
 from app.services.provider_adapters import ProviderRequestError
 from app.services.provider_registry import (
     ProviderAdapter,
     ProviderDefinition,
-    ProviderSnapshot,
     ProviderTask,
 )
 from app.services.public_model_catalog import refresh_catalog
@@ -429,7 +435,8 @@ async def _connect_provider(body: ProviderConnect):
         models: list[str] = []
         models_listed = True
         try:
-            result = await _discover_models(provider_id, refresh=True, allow_stale=False)
+            with _discovery_errors(provider_id):
+                result = await discover_models(provider_id, refresh=True, allow_stale=False)
         except HTTPException as exc:
             code = exc.detail.get("code") if isinstance(exc.detail, dict) else None
             if code not in {"model_list_not_found", "model_discovery_unsupported"}:
@@ -780,59 +787,17 @@ def _request_failure(
     return HTTPException(status_code=status, detail=detail)
 
 
-async def _discover_models(provider_id: str, *, refresh: bool, allow_stale: bool = True):
-    snapshot = _definition(provider_id)
-    if (
-        ProviderTask.MODELS not in snapshot.capabilities.tasks
-        or not snapshot.capabilities.model_discovery
-    ):
-        raise HTTPException(
-            status_code=400,
-            detail={"code": "model_discovery_unsupported"},
-        )
-    secret = credential_store.get(provider_id)
-    if snapshot.credential_required and not secret:
-        raise HTTPException(
-            status_code=409,
-            detail={"code": "credential_missing"},
-        )
-    method = getattr(snapshot.adapter, "list_models", None)
-    if method is None:
-        raise HTTPException(
-            status_code=500,
-            detail={"code": "adapter_contract_error"},
-        )
-
-    async def load() -> list[str | dict[str, Any]]:
-        models = await method(api_key=secret)
-        # A response from an in-flight discovery must not repopulate the old
-        # model list after a connection changes credential or address.
-        ensure_current_configuration()
-        return models
-
-    def ensure_current_configuration() -> None:
-        if (
-            credential_store.get(provider_id) != secret
-            or (snapshot.base_url_configurable and _definition(provider_id).adapter is not snapshot.adapter)
-        ):
-            raise HTTPException(409, detail={"code": "configuration_changed"})
-
+@contextmanager
+def _discovery_errors(provider_id: str):
+    """Answer a provider that is unknown, was not asked or did not answer."""
+    _definition(provider_id)
     try:
-        result = await provider_model_cache.get(
-            provider_id,
-            load,
-            refresh=refresh,
-        )
-        ensure_current_configuration()
-        return result
-    except HTTPException:
-        raise
-    except Exception as exc:
-        ensure_current_configuration()
-        stale = provider_model_cache.peek(provider_id)
-        if allow_stale and stale is not None:
-            return stale
-        raise _request_failure(exc, listing=True) from exc
+        yield
+    except DiscoveryRefused as exc:
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code}) from exc
+    except DiscoveryFailed as exc:
+        assert isinstance(exc.__cause__, Exception)
+        raise _request_failure(exc.__cause__, listing=True) from exc.__cause__
 
 
 @router.post("/model-catalog/refresh")
@@ -859,14 +824,8 @@ async def refresh_public_model_catalog():
 
 @router.get("/{provider_id}/models")
 async def list_provider_models(provider_id: str, refresh: bool = False):
-    result = await _discover_models(provider_id, refresh=refresh)
-    snapshot = _definition(provider_id)
-    catalog = model_catalog.reconcile(
-        provider_id,
-        result.models,
-        result.metadata,
-        base_url=str(snapshot.adapter.base_url) if snapshot.base_url_configurable else None,
-    )
+    with _discovery_errors(provider_id):
+        result, catalog = await reconciled_models(provider_id, refresh=refresh)
     id_only = bool(catalog) and all(
         row.get("display_source") == "request_id" for row in catalog
     )
@@ -891,28 +850,13 @@ async def list_provider_models(provider_id: str, refresh: bool = False):
 
 @router.post("/{provider_id}/test")
 async def test_provider(provider_id: str):
-    result = await _discover_models(provider_id, refresh=True)
+    with _discovery_errors(provider_id):
+        result = await discover_models(provider_id, refresh=True)
     return {
         "provider_id": provider_id,
         "ok": True,
         "model_count": len(result.models),
     }
-
-
-async def snapshot_with_model_discovery(provider_id: str, model_id: str | None) -> ProviderSnapshot:
-    # A saved catalog-external built-in model may be used before the menu has loaded.
-    try:
-        return provider_registry.snapshot(provider_id, model_id)
-    except ModelUnavailableError:
-        snapshot = provider_registry.snapshot(provider_id, model_id, allow_unavailable=True)
-        if not model_catalog.needs_discovery(provider_id, snapshot.model_id):
-            raise
-    try:
-        await list_provider_models(provider_id)
-    except HTTPException:
-        # Fall through to the catalog's availability check on discovery failure.
-        pass
-    return provider_registry.snapshot(provider_id, model_id)
 
 
 @router.post("/{provider_id}/chat-check")

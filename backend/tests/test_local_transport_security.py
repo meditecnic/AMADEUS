@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from app.main import app
-from app.routers.chat_ws import sessions
+from app.services.chat_sessions import sessions
 from app.services.tts_sidecar import sidecar_supervisor
 from app.services.tts_queue import TTSQueueManager, TTSServiceError
 

@@ -19,6 +19,7 @@ from app.services.turn_pipeline.model_request import turn_tail_message
 from app import config, models
 from app.db import init_db, reset_initialization_cache
 from app.routers import chat_ws
+from app.services import chat_sessions
 from app.services import deepseek
 from app.services.conversations import conversation_service
 from app.services.llm_interface import TAIL_REMINDER_HEADER
@@ -223,12 +224,12 @@ async def test_tail_reminder_is_never_stored(isolated_store, monkeypatch):
             return "先从温度开始。"
 
     patch_pipeline(monkeypatch, "deepseek_service", Provider())
-    chat_ws.sessions[owner] = session
+    chat_sessions.sessions[owner] = session
     try:
         session.append_message({"role": "user", "content": CURRENT})
         await processor_loop(session, CURRENT, asyncio.Queue(), session.current_epoch)
     finally:
-        chat_ws.sessions.pop(owner, None)
+        chat_sessions.sessions.pop(owner, None)
 
     assert captures and captures[0]["active_history"][-1]["content"].startswith(TAIL_REMINDER_HEADER)
     stored = await models.get_session_messages(owner, conversation_id=session.conversation_id)

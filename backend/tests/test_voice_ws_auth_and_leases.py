@@ -5,6 +5,7 @@ import pytest
 from starlette.websockets import WebSocket, WebSocketState
 
 from app.routers import chat_ws, voice_ws
+from app.services import chat_sessions
 from app.services import data_relocation, data_startup
 from app.services.session_manager import SessionCoordinator
 
@@ -13,7 +14,7 @@ from app.services.session_manager import SessionCoordinator
 async def test_replaced_voice_late_frame_exits_and_keeps_new_lease(monkeypatch):
     coordinator = SessionCoordinator()
     monkeypatch.setattr(voice_ws, "session_coordinator", coordinator)
-    monkeypatch.setattr(chat_ws, "sessions", {})
+    monkeypatch.setattr(chat_sessions, "sessions", {})
 
     async def accept(socket):
         await socket.accept()

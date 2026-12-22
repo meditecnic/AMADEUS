@@ -10,7 +10,7 @@ from pipeline_patch import patch_pipeline
 from app.security.guard import contains_leak
 from app.routers import chat_ws
 from app.services import tts_queue
-from app.routers.chat_ws import sessions
+from app.services.chat_sessions import sessions
 from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.generation import get_clean_text_stream
 from tool_turns import searched

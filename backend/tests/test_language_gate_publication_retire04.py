@@ -524,7 +524,7 @@ async def test_p1_collapse_garbage_never_calls_renderer():
 
 def test_p1_v2_ws_neutral_label_no_invalid_language_audio_error(app_client):
     """Real processor→pipeline→WS: labels never toast as invalid_language."""
-    from app.routers.chat_ws import sessions
+    from app.services.chat_sessions import sessions
 
     class _RecordingTTS:
         def __init__(self):

@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app.routers.chat_ws import sessions
+from app.services.chat_sessions import sessions
 from app.services.prompt_compiler import compile_for_session
 
 SELF_NAME_MARKER = "ユーザーの呼び名"

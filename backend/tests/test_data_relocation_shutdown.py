@@ -10,6 +10,7 @@ from pipeline_patch import patch_pipeline
 from app.services.provider_runtime import deepseek_service
 from app import main, models
 from app.routers import chat_ws
+from app.services import chat_sessions
 from app.services import data_relocation
 from app.services.conversations import conversation_service
 from app.services.memory_v11 import jobs
@@ -32,7 +33,7 @@ def fake_providers(monkeypatch):
 
 @pytest.mark.timeout(8)
 async def test_lifespan_shutdown_cancels_open_chat_and_slow_turn(monkeypatch, fake_providers):
-    monkeypatch.setattr(chat_ws, 'sessions', {})
+    monkeypatch.setattr(chat_sessions, 'sessions', {})
     before = asyncio.all_tasks()
     slow_started, stream_closed = asyncio.Event(), asyncio.Event()
     handler_cancelled, handler_finished = asyncio.Event(), asyncio.Event()
@@ -85,7 +86,7 @@ async def test_lifespan_shutdown_cancels_open_chat_and_slow_turn(monkeypatch, fa
             assert (await frame())['type'] == 'session.ready'
             await send_frame({'type': 'chat.send', 'content': 'hello'})
             await asyncio.wait_for(slow_started.wait(), 2)
-            session = chat_ws.sessions[session_id]
+            session = chat_sessions.sessions[session_id]
             turn = session.turn_queue.active()
             assert turn is not None and turn.state.is_busy
             # Server shutdown cancels the still-open connection before exiting lifespan.

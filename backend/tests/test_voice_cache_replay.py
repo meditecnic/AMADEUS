@@ -21,6 +21,7 @@ from pipeline_patch import patch_pipeline
 from app import db, models
 from app.domain.segments import AudioErrorCode, Segment, SegmentPipeline, TurnIdentity
 from app.routers import chat_ws
+from app.services import chat_sessions
 from app.services import backups, conversation_erasure, voice_cache
 from app.services.conversation_erasure import (
     history_erasure_cursor,
@@ -463,7 +464,7 @@ def test_chat_ws_archives_only_fully_sent_audio(app_client, isolated_provider_cr
                     else:
                         pytest.fail("turn did not complete")
             finally:
-                chat_ws.sessions.pop(owner, None)
+                chat_sessions.sessions.pop(owner, None)
 
             expected = [data for _, data in sorted(emitted, key=lambda item: item[0])]
             if mode != "fully_sent":
@@ -693,7 +694,7 @@ def test_ws_history_saved_follows_interruption_notice_persistence(
                     finally:
                         release_notice.set()
             finally:
-                chat_ws.sessions.pop(owner, None)
+                chat_sessions.sessions.pop(owner, None)
 
 
 @pytest.mark.asyncio

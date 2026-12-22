@@ -6,6 +6,7 @@ import pytest
 
 from app import main, models
 from app.routers import chat_ws
+from app.services import chat_sessions
 from app.services.chat_turn_queue import Box, ChatTurn
 from app.services.conversation_slots import registry
 from app.services.conversations import conversation_service
@@ -57,7 +58,7 @@ def _install_fast_shutdown_clock(monkeypatch):
 
 
 async def test_lifespan_drains_all_sessions_before_closing_services(monkeypatch):
-    monkeypatch.setattr(chat_ws, "sessions", {})
+    monkeypatch.setattr(chat_sessions, "sessions", {})
     stopped = []
     original_stop = jobs.stop_background_worker
 
@@ -87,7 +88,7 @@ async def test_lifespan_drains_all_sessions_before_closing_services(monkeypatch)
                     model_id=config.DEEPSEEK_MODEL,
                 )
                 sessions.append((session, selected["id"]))
-                chat_ws.sessions[session.session_id] = session
+                chat_sessions.sessions[session.session_id] = session
 
                 async def save_after_cancel(current=session, conversation_id=selected["id"]):
                     try:
@@ -127,7 +128,7 @@ async def test_lifespan_drains_all_sessions_before_closing_services(monkeypatch)
 async def test_shutdown_has_one_global_grace_and_cancels_timed_out_tasks(
     monkeypatch, active_cleanup_delay
 ):
-    monkeypatch.setattr(chat_ws, "sessions", {})
+    monkeypatch.setattr(chat_sessions, "sessions", {})
     clock = _install_fast_shutdown_clock(monkeypatch)
     tasks = []
     streams = []
@@ -152,7 +153,7 @@ async def test_shutdown_has_one_global_grace_and_cancels_timed_out_tasks(
     turns = []
     for index in range(3):
         session = ChatSession(str(uuid4()))
-        chat_ws.sessions[session.session_id] = session
+        chat_sessions.sessions[session.session_id] = session
         tasks.append(_attach_background_task(session, blocked(index)))
         stream = AsyncMock()
         turns.append(_attach_turn(session, active_turn() if index == 2 else finished_turn(), str(uuid4())))
@@ -162,7 +163,7 @@ async def test_shutdown_has_one_global_grace_and_cancels_timed_out_tasks(
     tasks.append(turns[-1].task)
     await asyncio.sleep(0)
     try:
-        await asyncio.wait_for(chat_ws.close_chat_sessions(), 5.0)
+        await asyncio.wait_for(chat_sessions.close_chat_sessions(), 5.0)
         # Active wait + single shared background grace across all 3 sessions (never 3x 1.0s).
         bg_wait = clock["timeouts"][1]
         assert bg_wait <= 1.01 - active_cleanup_delay + 0.05
@@ -180,7 +181,7 @@ async def test_shutdown_has_one_global_grace_and_cancels_timed_out_tasks(
 @pytest.mark.timeout(3)
 async def test_shutdown_does_not_wait_forever_for_cancellation_cleanup(monkeypatch):
     session = ChatSession(str(uuid4()))
-    monkeypatch.setattr(chat_ws, "sessions", {session.session_id: session})
+    monkeypatch.setattr(chat_sessions, "sessions", {session.session_id: session})
     _install_fast_shutdown_clock(monkeypatch)
     release = asyncio.Event()
 
@@ -193,7 +194,7 @@ async def test_shutdown_does_not_wait_forever_for_cancellation_cleanup(monkeypat
     task = _attach_background_task(session, slow_cancel())
     await asyncio.sleep(0)
     try:
-        await asyncio.wait_for(chat_ws.close_chat_sessions(), 5.0)
+        await asyncio.wait_for(chat_sessions.close_chat_sessions(), 5.0)
         assert task.cancelling()
     finally:
         release.set()

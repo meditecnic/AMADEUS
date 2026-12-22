@@ -40,7 +40,7 @@ def test_app_startup_serves_v11_memory_status(app_client):
 async def test_turn_enqueues_v11_job_without_legacy_extraction(isolated_store, monkeypatch):
     import app.services.memory_v11.jobs as jobs
     from app.routers import chat_ws
-    from app.routers.chat_ws import sessions
+    from app.services.chat_sessions import sessions
     from app.services.turn_pipeline.session_state import SessionState
     from app.services.turn_pipeline.processor import processor_loop
     from app.services.conversations import conversation_service

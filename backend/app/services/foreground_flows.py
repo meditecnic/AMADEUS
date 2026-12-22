@@ -296,7 +296,7 @@ class RuntimeScope:
 
 
 async def prepare_claim(session: ChatSession, data: dict, scope: RuntimeScope) -> Claim:
-    from app.routers.providers import snapshot_with_model_discovery
+    from app.services.model_discovery import snapshot_with_model_discovery
 
     runtime_update = data.get("runtime_update")
     requested_worldline = data.get("worldline", session.worldline)

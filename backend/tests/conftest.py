@@ -591,6 +591,7 @@ def isolated_provider_credentials(monkeypatch):
     monkeypatch.setattr(chat_turn_queue, "credential_store", store)
     monkeypatch.setattr(session_runtime, "credential_store", store)
     monkeypatch.setattr(providers, "credential_store", store)
+    monkeypatch.setattr("app.services.model_discovery.credential_store", store)
     monkeypatch.setattr(system_api, "credential_store", store)
     monkeypatch.setattr(search, "credential_store", store)
     providers.provider_model_cache.clear()

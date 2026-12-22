@@ -16,6 +16,7 @@ import pytest
 from app.services.turn_pipeline.processor import processor_loop
 from app.db import init_db, reset_initialization_cache, validate_schema
 from app.routers import chat_ws
+from app.services import chat_sessions
 from app.services.conversations import conversation_service
 from app.services.memory import EmbeddingAdapter, memory_service
 from app.services.memory_v11 import jobs, recall, repository
@@ -105,7 +106,7 @@ async def test_chat_turn_enqueues_v11_job_and_next_turn_receives_resident_fact(i
 
     monkeypatch.setattr(memory_service, "embedder", OfflineDeterministicEmbedder())
     session = await _new_session(owner)
-    chat_ws.sessions[owner] = session
+    chat_sessions.sessions[owner] = session
     try:
         events = await _run_turn(session, "我最喜欢喝大吉岭红茶")
         assert any(e.get("type") == "status" and e.get("state") == "done" for e in events)
@@ -142,7 +143,7 @@ async def test_chat_turn_enqueues_v11_job_and_next_turn_receives_resident_fact(i
         assert any(e.get("type") == "status" and e.get("state") == "done" for e in events2)
         assert "大吉岭红茶" in capture[-1]["system_prompt"]
     finally:
-        chat_ws.sessions.pop(owner, None)
+        chat_sessions.sessions.pop(owner, None)
 
 
 @pytest.mark.asyncio
@@ -176,11 +177,11 @@ async def test_broken_embedder_keeps_chat_and_degraded_lexical_recall_alive(isol
     capture: list[dict] = []
     _install_fake_chat_provider(monkeypatch, capture)
     session = await _new_session(owner)
-    chat_ws.sessions[owner] = session
+    chat_sessions.sessions[owner] = session
     try:
         events = await _run_turn(session, "我平时喜欢喝咖啡吗？")
         assert any(e.get("type") == "status" and e.get("state") == "done" for e in events)
         assert not any(e.get("type") == "error" for e in events)
         assert len(capture) == 1
     finally:
-        chat_ws.sessions.pop(owner, None)
+        chat_sessions.sessions.pop(owner, None)
