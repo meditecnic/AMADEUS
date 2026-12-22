@@ -445,7 +445,7 @@ def test_recovery_replays_only_history(isolated_client):
 
 
 def test_truncate_conflicts_and_scope(isolated_client):
-    from app.routers.chat_ws import sessions
+    from app.services.chat_sessions import sessions
     from app.services.turn_pipeline.session_state import SessionState
     from app.services.conversations import conversation_service
 
@@ -530,6 +530,7 @@ def test_streaming_reply_across_memory_or_history_erasure(
     isolated_client, isolated_provider_credentials, monkeypatch, operation,
 ):
     from app.routers import chat_ws
+    from app.services import chat_sessions
     from app.services.conversation_erasure import request_erasure
     from app.services.memory_v11 import jobs
     from test_emotion_per_conversation import _ScriptedDeepSeek, _SilentTTS
@@ -611,7 +612,7 @@ def test_streaming_reply_across_memory_or_history_erasure(
         else:
             assert history.json() == []
     finally:
-        chat_ws.sessions.pop(owner, None)
+        chat_sessions.sessions.pop(owner, None)
 
 
 def test_truncate_succeeds_when_retitle_raises(isolated_client, monkeypatch):
@@ -635,6 +636,7 @@ def test_websocket_send_waits_for_truncate_and_uses_the_reloaded_prompt(
     isolated_client, isolated_provider_credentials, monkeypatch,
 ):
     from app.routers import chat_ws, conversations
+    from app.services import chat_sessions
     from app.services.conversations import conversation_service
     from app.services.memory_v11 import jobs
     from test_emotion_per_conversation import _ScriptedDeepSeek, _SilentTTS
@@ -714,8 +716,8 @@ def test_websocket_send_waits_for_truncate_and_uses_the_reloaded_prompt(
         with client.websocket_connect(f"/ws/chat?session_id={owner}") as ws:
             assert auth(ws, cid)["emotion"] == "neutral"
     finally:
-        chat_ws.sessions.pop(owner, None)
-        chat_ws.sessions.pop(other_owner, None)
+        chat_sessions.sessions.pop(owner, None)
+        chat_sessions.sessions.pop(other_owner, None)
 
 
 def test_truncate_does_not_reuse_fact_version_numbers(isolated_client):

@@ -37,7 +37,7 @@ async def get_backups():
 
 @router.post("/backups")
 async def create_backup():
-    from app.routers.chat_ws import has_chat_work
+    from app.services.chat_sessions import has_chat_work
 
     if has_chat_work():
         raise HTTPException(409, detail={"code": "conversation_active"})

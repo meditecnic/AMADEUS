@@ -183,7 +183,7 @@ def test_http_rejection_prevents_database_network_and_process_effects(token_clie
 
 
 def test_ws_requires_token_before_session_or_database(token_client, local_token, monkeypatch):
-    from app.routers.chat_ws import sessions
+    from app.services.chat_sessions import sessions
 
     offered_protocols = {
         'missing': [],

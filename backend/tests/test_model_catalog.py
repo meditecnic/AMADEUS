@@ -362,6 +362,7 @@ def test_websocket_auth_accepts_catalog_value_and_drops_unknown_control(
     monkeypatch,
 ):
     from app.routers import chat_ws
+    from app.services import chat_sessions
 
     store = InMemoryCredentialStore()
     store.set("openai", "test-openai-secret")
@@ -381,7 +382,7 @@ def test_websocket_auth_accepts_catalog_value_and_drops_unknown_control(
         websocket.send_json({"type": "auth"})
         assert websocket.receive_json()["type"] == "session.ready"
         assert websocket.receive_json()["type"] == "error"
-    assert chat_ws.sessions["q41-openai"].reasoning_effort == "max"
+    assert chat_sessions.sessions["q41-openai"].reasoning_effort == "max"
 
     with app_client.websocket_connect("/ws/chat?session_id=q41-custom") as websocket:
         websocket.send_json(
@@ -397,12 +398,13 @@ def test_websocket_auth_accepts_catalog_value_and_drops_unknown_control(
         websocket.send_json({"type": "auth"})
         assert websocket.receive_json()["type"] == "session.ready"
         assert websocket.receive_json()["type"] == "error"
-    assert chat_ws.sessions["q41-custom"].reasoning_effort is None
+    assert chat_sessions.sessions["q41-custom"].reasoning_effort is None
 
 
 def test_config_update_echoes_normalized_reasoning_effort(app_client, monkeypatch):
     """P1-2: alias inputs must surface as the effective catalog value."""
     from app.routers import chat_ws
+    from app.services import chat_sessions
 
     store = InMemoryCredentialStore()
     store.set("deepseek", "test-deepseek-secret")
@@ -433,7 +435,7 @@ def test_config_update_echoes_normalized_reasoning_effort(app_client, monkeypatc
             "type": "config_applied",
             "reasoning_effort": "high",
         }
-    assert chat_ws.sessions["q41-effort-echo"].reasoning_effort == "high"
+    assert chat_sessions.sessions["q41-effort-echo"].reasoning_effort == "high"
 
 
 def test_config_update_accepts_catalog_model_and_rejects_unknown(
@@ -480,6 +482,7 @@ def test_websocket_blocks_model_that_disappeared_before_any_provider_call(
     monkeypatch,
 ):
     from app.routers import chat_ws
+    from app.services import chat_sessions
 
     session_id = "q41-disappeared-model"
     store = InMemoryCredentialStore()
@@ -520,7 +523,7 @@ def test_websocket_blocks_model_that_disappeared_before_any_provider_call(
             assert frame["type"] == "error"
             assert frame["code"] == "model_unavailable"
             assert frame["recoverable"] is True
-            assert chat_ws.sessions[session_id].turn_queue.active() is None
+            assert chat_sessions.sessions[session_id].turn_queue.active() is None
     finally:
         model_catalog.clear_discovery("deepseek")
 
@@ -530,6 +533,7 @@ def test_websocket_flash_defaults_to_high_without_overwriting_saved_low(
     monkeypatch,
 ):
     from app.routers import chat_ws
+    from app.services import chat_sessions
 
     store = InMemoryCredentialStore()
     store.set("deepseek", "test-deepseek-secret")
@@ -555,4 +559,4 @@ def test_websocket_flash_defaults_to_high_without_overwriting_saved_low(
         with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as websocket:
             websocket.send_json(auth_frame)
             assert websocket.receive_json()["type"] == "session.ready"
-        assert chat_ws.sessions[session_id].reasoning_effort == expected
+        assert chat_sessions.sessions[session_id].reasoning_effort == expected

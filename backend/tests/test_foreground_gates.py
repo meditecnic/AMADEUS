@@ -259,6 +259,7 @@ def test_c10_a_move_refuses_while_an_erasure_can_still_write(env, order, outlive
     from uuid import uuid4
 
     from app.routers import chat_ws
+    from app.services import chat_sessions
     from app.services import backups, data_location, data_relocation
 
     a = env.conv()
@@ -273,7 +274,7 @@ def test_c10_a_move_refuses_while_an_erasure_can_still_write(env, order, outlive
         chat.expect("turn.completed", conversation_id=a)
     # A move is refused while a finished turn is still tidying up; only the erasure may refuse it here.
     deadline = time.monotonic() + WAIT
-    while chat_ws.has_chat_work():
+    while chat_sessions.has_chat_work():
         assert time.monotonic() < deadline, "the chat never settled"
         time.sleep(0.01)
     failing = len(conversation_erasure._HISTORY_RETRY_DELAYS) + 1
@@ -1642,6 +1643,7 @@ def test_a2_queued_turn_that_starts_while_the_switch_prepares_loses_the_front_at
 @pytest.mark.parametrize("release", ["before_finalize", "after_finalize"])
 def test_a3_reply_released_around_the_switch_finalize_is_not_delivered(env, release):
     from app.routers import chat_ws
+    from app.services import chat_sessions
 
     b, c = env.conv(), env.conv()
     held = env.provider.hold("B の質問")
@@ -1800,6 +1802,7 @@ def test_b2_auth_waits_for_a_held_switch_then_its_first_turn_runs_in_front(env, 
 def test_b3_an_old_switch_finishing_after_a_new_auth_touches_nothing_of_the_new_owner(env):
     """B3: the old worldline switch committed and waits in its finalize while a new connection claims."""
     from app.routers import chat_ws
+    from app.services import chat_sessions
 
     a = env.conv()
     beta = env.conv(BETA)
@@ -1900,12 +1903,12 @@ def test_b6_failed_worldline_switch_changes_nothing(env, entry):
 
 
 def test_b6_failed_catalog_probe_at_auth_changes_nothing(env):
-    from app.routers import providers
+    from app.services import model_discovery
     from app.services.model_catalog import ModelUnavailableError
 
     a = env.conv()
     before = stored(env)
-    env.fault(providers, "snapshot_with_model_discovery", ModelUnavailableError("model_unavailable"))
+    env.fault(model_discovery, "snapshot_with_model_discovery", ModelUnavailableError("model_unavailable"))
     with ExitStack() as stack:
         chat = env.chat(stack)
         chat.send({"type": "auth", "client": "desktop", "conversation_id": a,
@@ -1944,7 +1947,7 @@ def test_b7_http_switch_waits_for_a_runtime_write_and_each_conversation_keeps_it
 
 def test_b8_runtime_update_at_auth_is_written_after_the_claim_and_retried(env):
     """B8: a retried auth carries runtime_update; a failed probe leaves the row, a failed row write gives no ready."""
-    from app.routers import providers
+    from app.services import model_discovery
     from app.services.model_catalog import ModelUnavailableError
 
     a = env.conv()
@@ -1954,10 +1957,10 @@ def test_b8_runtime_update_at_auth_is_written_after_the_claim_and_retried(env):
     update = {"request_id": "u1", "model": "deepseek-v4-pro", "worldline": SG, "conversation_id": a}
     with ExitStack() as stack:
         chat = env.chat(stack)
-        env.fault(providers, "snapshot_with_model_discovery", ModelUnavailableError("model_unavailable"))
+        env.fault(model_discovery, "snapshot_with_model_discovery", ModelUnavailableError("model_unavailable"))
         chat.send(frame)
         assert chat.expect("error").get("code") == "model_unavailable"
-        env.fault(providers, "snapshot_with_model_discovery", ModelUnavailableError("model_unavailable"))
+        env.fault(model_discovery, "snapshot_with_model_discovery", ModelUnavailableError("model_unavailable"))
         chat.send({**frame, "runtime_update": update})
         assert chat.expect("error").get("code") == "model_unavailable"
         assert {row["id"]: row for row in env.listing()}[a]["model_id"] == original
@@ -1975,7 +1978,7 @@ def test_b8_runtime_update_at_auth_is_written_after_the_claim_and_retried(env):
 
 def test_b8_a_held_runtime_update_cannot_change_the_next_owners_first_turn(env):
     """[613] P1-2: connection 2's auth writes B's model; connection 3 takes B over while that write is held."""
-    from app.routers import providers
+    from app.services import model_discovery
     from app.services.model_catalog import ModelUnavailableError
 
     a, b = env.conv(), env.conv()
@@ -1986,7 +1989,7 @@ def test_b8_a_held_runtime_update_cannot_change_the_next_owners_first_turn(env):
         one = env.chat(stack)
         auth(one, a, tts=False)
         two = env.chat(stack)
-        env.fault(providers, "snapshot_with_model_discovery", ModelUnavailableError("model_unavailable"))
+        env.fault(model_discovery, "snapshot_with_model_discovery", ModelUnavailableError("model_unavailable"))
         two.send(frame)
         assert two.expect("error").get("code") == "model_unavailable"
         held = env.gate(conversation_service, "update", lambda cid, *_a, **_k: cid == b)

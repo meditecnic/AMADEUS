@@ -12,6 +12,7 @@ import pytest
 from pipeline_patch import patch_pipeline
 from app.services.turn_pipeline.generation import get_clean_text_stream
 from app.routers import chat_ws, providers
+from app.services import chat_sessions
 from app.services import commandcode_levels, deepseek
 from app.services.model_catalog import ModelCatalog, model_catalog
 from app.services.provider_adapters import GeminiAdapter, OpenAICompatibleAdapter, OpenAIResponsesAdapter
@@ -523,7 +524,7 @@ def test_custom_profile_uses_same_endpoint_for_listing_and_websocket(app_client,
             "reasoning_effort": "none",
         })
         assert ws.receive_json()["type"] == "session.ready"
-        assert chat_ws.sessions[session_id].reasoning_effort == "low"
+        assert chat_sessions.sessions[session_id].reasoning_effort == "low"
         ws.send_json({"type": "config_update", "reasoning_effort": "xhigh"})
         assert ws.receive_json() == {"type": "config_applied", "reasoning_effort": "max"}
 

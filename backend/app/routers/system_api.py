@@ -127,7 +127,7 @@ async def _credential_result(provider: str) -> dict:
 
 @router.post("/api/worldline/switch")
 async def switch_worldline(request: SwitchRequest):
-    from app.routers.chat_ws import chat_session
+    from app.services.chat_sessions import chat_session
     from app.services.foreground_flows import runtime_locked
     from app.services.foreground_flows import switch_worldline as switch
 
@@ -150,7 +150,7 @@ async def switch_worldline(request: SwitchRequest):
 
 @router.get("/api/worldline/current")
 async def current_worldline(session_id: str = Query("default")):
-    from app.routers.chat_ws import sessions
+    from app.services.chat_sessions import sessions
     from app.services.foreground import stored_foreground
 
     session = sessions.get(session_id)

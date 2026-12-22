@@ -8,6 +8,7 @@ import pytest
 
 from pipeline_patch import patch_pipeline
 from app.routers import chat_ws
+from app.services import chat_sessions
 from test_chat_ws_turn_queue import receive
 
 
@@ -44,7 +45,7 @@ def test_accepts_8000_code_points(app_client, monkeypatch):
                     assert frame["type"] != "error", frame
                     if frame["type"] == "session.ready":
                         break
-                session = chat_ws.sessions[session_id]
+                session = chat_sessions.sessions[session_id]
                 ws.send_json({"type": "chat.send", "content": content})
                 frames = receive(ws, "test.processed")
                 turn = session.turn_queue.active()
@@ -55,7 +56,7 @@ def test_accepts_8000_code_points(app_client, monkeypatch):
                 processor.assert_awaited_once()
                 assert processor.call_args.args[1] == content.strip()
         finally:
-            chat_ws.sessions.pop(session_id, None)
+            chat_sessions.sessions.pop(session_id, None)
 
 
 @pytest.mark.timeout(15)
@@ -75,7 +76,7 @@ def test_rejects_over_8000_without_starting_a_turn(app_client, monkeypatch):
                     assert frame["type"] != "error", frame
                     if frame["type"] == "session.ready":
                         break
-                session = chat_ws.sessions[session_id]
+                session = chat_sessions.sessions[session_id]
                 ws.send_json({"type": "chat.send", "content": content})
                 assert ws.receive_json() == {
                     "type": "error",
@@ -93,4 +94,4 @@ def test_rejects_over_8000_without_starting_a_turn(app_client, monkeypatch):
                 processor.assert_awaited_once()
                 assert session.turn_queue.active().state.history[-1]["content"] == "短消息"
         finally:
-            chat_ws.sessions.pop(session_id, None)
+            chat_sessions.sessions.pop(session_id, None)

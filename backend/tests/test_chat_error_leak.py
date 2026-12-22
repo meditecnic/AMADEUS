@@ -17,6 +17,7 @@ from app.services.turn_pipeline.processor import process_queued_turn
 from app import models
 from app.db import init_db
 from app.routers import chat_ws
+from app.services import chat_sessions
 from app.services import tts_queue
 from app.services.conversations import conversation_service
 from app.services.provider_adapters import ProviderRequestError
@@ -163,7 +164,7 @@ async def test_malformed_frame_hides_exception_and_reader_survives(monkeypatch, 
     )
     monkeypatch.setattr(chat_ws.asyncio, "Queue", RecordingQueue)
     await chat_ws.websocket_chat_endpoint(websocket)
-    chat_ws.sessions.pop(websocket.query_params["session_id"])
+    chat_sessions.sessions.pop(websocket.query_params["session_id"])
     assert queued[0] == {"type": "error", "message": "数据格式无效"}
     assert len(queued) == 2
     assert queued[1] == {
@@ -194,7 +195,7 @@ async def test_reader_boundary_hides_exception(monkeypatch, capsys):
     )
     monkeypatch.setattr(chat_ws.asyncio, "Queue", RecordingQueue)
     await chat_ws.websocket_chat_endpoint(websocket)
-    chat_ws.sessions.pop(websocket.query_params["session_id"])
+    chat_sessions.sessions.pop(websocket.query_params["session_id"])
     assert queued == [{"type": "error", "message": "Server error"}]
     _assert_logged(capsys, "[Reader Exception]")
 

@@ -728,7 +728,7 @@ async def processor_loop(
         await turn.delivery.finish(session, final_emotion)
         lifecycle.stop_deadline()
         if session.turn and session.turn.replacement:
-            from app.routers.conversations import commit_replacement
+            from app.services.erasure_runs import commit_replacement
 
             if turn.delivery.full_ja_text.strip():
                 await commit_replacement(turn, requests.handed_over(), lifecycle.report_history_saved)

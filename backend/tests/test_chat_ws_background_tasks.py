@@ -23,7 +23,8 @@ from app import config
 from app.routers import chat_ws
 from app.services.conversation_slots import registry
 from app.services.turn_pipeline import history_compression
-from app.routers.chat_ws import sessions, websocket_chat_endpoint
+from app.routers.chat_ws import websocket_chat_endpoint
+from app.services.chat_sessions import sessions
 from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.processor import processor_loop
 from app.services.deepseek import build_stream_messages

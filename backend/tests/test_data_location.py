@@ -322,9 +322,10 @@ async def test_barrier_drains_http_and_idle_websocket(data_root, relocation_stat
 @pytest.mark.timeout(10)
 def test_successful_move_stays_blocked_until_restart(data_root, managed, tmp_path_factory, monkeypatch, relocation_state):
     from app.routers import chat_ws
+    from app.services import chat_sessions
     from concurrent.futures import ThreadPoolExecutor
 
-    monkeypatch.setattr(chat_ws, 'sessions', {})
+    monkeypatch.setattr(chat_sessions, 'sessions', {})
     target = tmp_path_factory.mktemp('success') / 'new'
     with TestClient(app, base_url='http://localhost') as client:
         with client.websocket_connect('/ws/chat', headers={'origin': 'http://localhost:1420', 'host': 'localhost'}) as existing:
@@ -581,9 +582,10 @@ async def test_move_waits_for_cancelled_requests_sqlite_thread(data_root, manage
     import threading
     import httpx
     from app.routers import chat_ws
+    from app.services import chat_sessions
     from test_backups import make_database, value_at
 
-    monkeypatch.setattr(chat_ws, 'sessions', {})
+    monkeypatch.setattr(chat_sessions, 'sessions', {})
     database = make_database(data_root)
     target = tmp_path_factory.mktemp('cancelled-write') / 'new'
     write_started, release_write, write_finished = threading.Event(), threading.Event(), threading.Event()

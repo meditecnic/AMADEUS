@@ -45,6 +45,7 @@ def disable_custom_discovery(monkeypatch) -> None:
 def connect(app_client, monkeypatch):
     store = TrackingCredentialStore()
     monkeypatch.setattr(providers, "credential_store", store)
+    monkeypatch.setattr("app.services.model_discovery.credential_store", store)
     monkeypatch.setattr(OpenAICompatibleAdapter, "list_models", AsyncMock(return_value=["chosen", "other"]))
 
     async def stream(*args, **kwargs):

@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from pipeline_patch import pipeline_patch
 from app.db import reset_initialization_cache
 from app.main import app
-from app.routers.chat_ws import sessions
+from app.services.chat_sessions import sessions
 from app.services.turn_pipeline import processor
 
 

@@ -17,7 +17,3 @@ ignore = ["B008", "B905"]
 "scripts/**" = ["B", "TID251"]
 "app/main.py" = ["TID251"]
 "app/routers/**" = ["TID251"]
-# These reach back into the chat router; the turn engine rewrite removes them.
-"app/services/data_relocation.py" = ["TID251"]
-"app/services/foreground_flows.py" = ["TID251"]
-"app/services/turn_pipeline/processor.py" = ["TID251"]

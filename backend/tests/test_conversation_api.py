@@ -86,6 +86,7 @@ def test_conversation_uses_explicit_model_when_provider_default_is_unavailable(a
     registry = ProviderRegistry(model_catalog=model_catalog)
     registry.register(replace(definition, default_model="missing-default-model"), adapter)
     monkeypatch.setattr(providers, "provider_registry", registry)
+    monkeypatch.setattr("app.services.model_discovery.provider_registry", registry)
 
     async def discover(*, api_key):
         return ["deepseek-flash"]

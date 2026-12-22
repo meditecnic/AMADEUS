@@ -15,7 +15,7 @@ from app.db import init_db, reset_initialization_cache
 from app.domain import subtitle_glossary_rewrite as rewrite_mod
 from app.domain.segments import Segment, SegmentPipeline, TurnIdentity
 from app.domain.subtitle_glossary_rewrite import apply_subtitle_glossary_rewrites
-from app.routers.chat_ws import sessions
+from app.services.chat_sessions import sessions
 from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.translation import repair_turn_translation
 from app.services.turn_pipeline.translation import translate_with_provider

@@ -5,7 +5,7 @@ import pytest
 
 from pipeline_patch import pipeline_patch
 from app import models
-from app.routers.chat_ws import sessions
+from app.services.chat_sessions import sessions
 
 
 class _ScriptedDeepSeek:

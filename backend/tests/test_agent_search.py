@@ -8,7 +8,7 @@ from app.domain.segments import clean_text_for_tts
 @pytest_asyncio.fixture(autouse=True)
 async def setup_test_db(tmp_path, monkeypatch):
     from app.db import init_db
-    from app.routers.chat_ws import sessions
+    from app.services.chat_sessions import sessions
     db_file = tmp_path / "test_amadeus_search.db"
     monkeypatch.setenv("AMADEUS_DB_PATH", str(db_file))
     await init_db()

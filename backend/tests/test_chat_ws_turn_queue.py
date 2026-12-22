@@ -13,6 +13,7 @@ import pytest
 from pipeline_patch import patch_pipeline
 from app import db, models
 from app.routers import chat_ws
+from app.services import chat_sessions
 from app.services import tts_queue, voice_cache
 from app.services.chat_turn_queue import ChatTurnQueue
 from app.services.conversations import ConversationNotFound, conversation_service
@@ -107,7 +108,7 @@ def chat(app_client, monkeypatch):
     monkeypatch.setattr(jobs, "enqueue_memory_job", extraction)
     owner = f"queue-{uuid4()}"
     yield app_client, owner, provider, voice, title, extraction
-    chat_ws.sessions.pop(owner, None)
+    chat_sessions.sessions.pop(owner, None)
 
 
 def conv(client, owner, worldline=SG, **fields):
@@ -227,7 +228,7 @@ def test_runtime_provider_switch_keeps_other_conversations_running_and_queued(ch
                 for cid in (running, queued):
                     assert history(client, owner, cid, worldline)[-1]["content"].endswith(REPLY)
         finally:
-            chat_ws.sessions.pop(owner, None)
+            chat_sessions.sessions.pop(owner, None)
 
 
 def test_runtime_errors_preserve_history_and_socket_state(chat):
@@ -282,7 +283,7 @@ def test_replacement_auth_keeps_its_runtime_during_old_socket_write(chat, monkey
         old = auth(old_socket.enter_context(client.websocket_connect(url)), original)
         new = sockets.enter_context(client.websocket_connect(url))
         sockets.callback(client.portal.call, finish_write.set)
-        lock = chat_ws.sessions[owner].runtime_lock
+        lock = chat_sessions.sessions[owner].runtime_lock
         acquire = lock.acquire
 
         async def observe_lock_wait():
@@ -356,7 +357,7 @@ def test_runtime_during_reply_rejects_provider_and_applies_model_to_next_turn(
                 second.finish.set()
                 receive(ws, "turn.history_saved" if leave_conversation else "turn.completed", conversation_id=cid)
         finally:
-            chat_ws.sessions.pop(owner, None)
+            chat_sessions.sessions.pop(owner, None)
 
         assert (first.model, first.key, first.reasoning_effort) == ("deepseek-flash", "old-stub", "low")
         assert (second.model, second.key, second.reasoning_effort) == ("deepseek-v4-pro", "new-stub", "high")
@@ -814,7 +815,7 @@ def test_erase_cancels_target_running_and_queued_turns(chat):
                         "SELECT COUNT(*) FROM messages WHERE conversation_id = ?", (a,)
                     ).fetchone() == (0,)
         finally:
-            chat_ws.sessions.pop(owner, None)
+            chat_sessions.sessions.pop(owner, None)
 
 
 def test_running_turn_freezes_model_and_credentials_until_translation_finishes(
@@ -1017,7 +1018,7 @@ def test_erasing_visible_conversation_keeps_other_queued_turn(chat, monkeypatch)
                         erasure.result(timeout=7)
                     assert [row["role"] for row in history(client, owner, queued, worldline)] == ["user", "assistant"]
         finally:
-            chat_ws.sessions.pop(owner, None)
+            chat_sessions.sessions.pop(owner, None)
 
 
 def test_queued_head_can_be_stopped_during_snapshot(chat, monkeypatch):
@@ -1068,7 +1069,7 @@ def test_queued_head_can_be_stopped_during_snapshot(chat, monkeypatch):
                     assert not later.started.is_set()
                     assert history(client, owner, b) == []
         finally:
-            chat_ws.sessions.pop(owner, None)
+            chat_sessions.sessions.pop(owner, None)
 
 
 def test_turn_starting_in_background_uses_target_identity_and_stays_silent(chat):
@@ -1192,7 +1193,7 @@ def test_replacing_or_closing_socket_clears_every_box(chat):
             assert not queued_c.started.is_set() and not queued_d.started.is_set()
             assert history(client, owner, c) == [] and history(client, owner, d) == []
         finally:
-            chat_ws.sessions.pop(owner, None)
+            chat_sessions.sessions.pop(owner, None)
 
 
 def test_deleting_one_box_conversation_leaves_the_other_box_running(chat):

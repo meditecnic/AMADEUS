@@ -13,6 +13,7 @@ from app.services.search import search_service
 from app.services.turn_pipeline.translation import repair_turn_translation
 from app import models
 from app.routers import chat_ws
+from app.services import chat_sessions
 from app.services.conversations import conversation_service
 from app.services.provider_adapters import ProviderStallError
 from app.services.memory_v11 import jobs
@@ -157,7 +158,7 @@ def test_deadline_cancels_stream_preserves_text_and_allows_next_chat(
                 assert bool(ready) == partial
                 if partial:
                     assert ready[0]["ja"] == REPLY
-                session = chat_ws.sessions[session_id]
+                session = chat_sessions.sessions[session_id]
                 assert closed == [True]
                 # A new turn on the same socket also flushes any late frames from the old one.
                 ws.send_json({"type": "chat.send", "content": "もう一度"})
@@ -351,7 +352,7 @@ def test_disconnect_during_slow_pipeline_cancel_persists_abort(
         ws.send_json({"type": "chat.send", "content": "おはよう"})
         try:
             assert translation_started.wait(2)
-            session = chat_ws.sessions[session_id]
+            session = chat_sessions.sessions[session_id]
             ws.close()
             assert translation_cancelled.wait(2)
             assert abort_saved.wait(2), "abort must persist while pipeline cleanup is blocked"
@@ -390,7 +391,7 @@ def test_deadline_stops_before_saving_completed_reply(app_client, fake_providers
         assert frames[-1]["type"] == "turn.completed"
         assert not any(f["type"] == "turn.cancelled" or f.get("code") == "upstream_timeout"
                        for f in frames)
-        session = chat_ws.sessions[session_id]
+        session = chat_sessions.sessions[session_id]
         history = app_client.get(
             f"/api/conversations/{session.conversation_id}/messages",
             params={"session_id": session_id},

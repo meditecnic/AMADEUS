@@ -8,6 +8,7 @@ import pytest
 from pipeline_patch import patch_pipeline
 from app import models
 from app.routers import chat_ws
+from app.services import chat_sessions
 from app.services import prompt_compiler
 from app.services.memory_v11 import diaries
 from test_chat_ws_turn_queue import BETA, SG, auth, conv, history, receive, select, shift, submit
@@ -121,7 +122,7 @@ def test_background_history_trim_recompiles_its_own_diaries_and_leaves_foregroun
         select(ws, b)
         submit(ws, "こちらの話を続けよう")
         assert foreground.started.wait(5)
-        view = chat_ws.sessions[owner]
+        view = chat_sessions.sessions[owner]
         front_state = view.turn_queue.active().state
         front_prompt = (front_state.system_prompt, front_state.turn_compiled_prompt)
         proceed.set()

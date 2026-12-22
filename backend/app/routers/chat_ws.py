@@ -24,6 +24,7 @@ from app.services.foreground_flows import (
     update_runtime,
 )
 from app.services.session_manager import session_coordinator
+from app.services.chat_sessions import chat_session
 from app.services.chat_turn_queue import SEND_FAILED, SEND_NOT_FOUND
 from app.services.turn_pipeline.session_state import (
     ChatSession,
@@ -38,9 +39,6 @@ from app.services.turn_pipeline.session_runtime import (
     queued_effort,
     set_runtime,
 )
-from app.services.turn_pipeline.background_tasks import (
-    _log_background_task_failure,
-)
 
 from app.services.diagnostics import diagnostic_runtime
 
@@ -52,87 +50,15 @@ MAX_USER_MESSAGE_LENGTH = 8000
 
 def _send_error(code: str, message: str) -> dict:
     return {"type": "error", "code": code, "recoverable": True, "message": message}
+
+
 SEND_MISMATCH = _send_error("send_conversation_mismatch", "这条消息属于另一个会话，没有发出。")
 SEND_NOT_READY = _send_error("send_not_ready", "连接还没准备好，请稍后再发。")
 SEND_TOO_LONG = _send_error("send_too_long", "消息太长了，请分几次发（上限 8000 字）。")
 SEND_INVALID_ATTACHMENTS = _send_error("send_invalid", "附件无效或已发送，请重新添加后再试。")
-
 SEND_OBSOLETE_FIELD = _send_error("send_invalid", "禁止使用已废弃的 'message' 字段")
 SEND_MISSING_CONTENT = _send_error("send_invalid", "聊天消息中缺失 'content' 字段")
 SEND_EMPTY = _send_error("send_invalid", "发送的内容不能为空")
-
-
-sessions: dict[str, ChatSession] = {}
-
-
-def chat_session(session_id: str) -> ChatSession:
-    session = sessions.get(session_id)
-    if session is None:
-        session = sessions[session_id] = ChatSession(session_id)
-    return session
-
-
-async def close_chat_sessions() -> None:
-    """Drain turn writes before service shutdown, within the desktop exit budget."""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + 1.0
-    current_sessions = list(sessions.values())
-    active = set(active_chat_tasks())
-    for session in current_sessions:
-        try:
-            await asyncio.wait_for(session.foreground.shutdown(), 0.25)
-        except TimeoutError:
-            logger.warning("[Shutdown] the foreground of session %s did not settle", session.session_id)
-    for task in active:
-        task.cancel()
-    for entry in registry.entries():
-        entry.cancel()
-    if active:
-        await asyncio.wait(active, timeout=0.25)
-
-    background = {task for session in current_sessions
-                  for task in session.background_tasks if not task.done()}
-    if background:
-        await asyncio.wait(background, timeout=max(0.0, deadline - loop.time()))
-    pending = {task for task in active | background if not task.done()}
-    for task in pending:
-        task.cancel()
-
-    async def close_stream(stream):
-        try:
-            await stream.aclose()
-        except Exception as exc:
-            logger.warning("[Shutdown] stream close failed (%s)", type(exc).__name__)
-
-    closing = set()
-    for session in current_sessions:
-        for turn in session.turn_queue.turns():
-            if turn.state is None:
-                continue
-            for stream in turn.state.active_streams:
-                closing.add(asyncio.create_task(close_stream(stream)))
-            turn.state.active_streams.clear()
-    waiting = pending | closing
-    if waiting:
-        done, remaining = await asyncio.wait(
-            waiting, timeout=max(0.0, deadline - loop.time()),
-        )
-        for task in done:
-            if not task.cancelled():
-                task.exception()
-        for task in remaining:
-            # Asyncio cannot force a task that suppresses cancellation to finish.
-            # Do not let its cleanup hold up the process shutdown indefinitely.
-            task.cancel()
-            task.add_done_callback(_log_background_task_failure)
-
-
-def active_chat_tasks() -> list[asyncio.Task]:
-    return registry.active_tasks()
-
-
-def has_chat_work() -> bool:
-    return registry.has_work()
 
 
 def _current_content(turn) -> bool:

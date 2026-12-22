@@ -21,7 +21,8 @@ from app.models import (
     save_memory_summary,
     get_latest_summary
 )
-from app.routers.chat_ws import sessions, websocket_chat_endpoint
+from app.routers.chat_ws import websocket_chat_endpoint
+from app.services.chat_sessions import sessions
 
 # Define MockWebSocket for websocket tests
 class MockWebSocket:
