@@ -107,6 +107,7 @@ async def get_clean_text_stream(
     provider_snapshot: ProviderSnapshot | None = None,
     before_send=None,
     reply_message: dict | None = None,
+    on_tool_calls=None,
 ):
     """
     Get one reply with leak retries, publishing its text as it comes.
@@ -341,6 +342,8 @@ async def get_clean_text_stream(
                     _add_replay(replay, chunk.get("replay"))
                     if tool_calls and tools is not None:
                         merged_tool_calls = assembler.ingest(list(tool_calls), seq=event_seq)
+                        if on_tool_calls is not None:
+                            await on_tool_calls(merged_tool_calls)
 
                     if content:
                         raw_parts.append(content)

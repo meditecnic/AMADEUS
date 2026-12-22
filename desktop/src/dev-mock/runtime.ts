@@ -16,11 +16,13 @@ import { createMemoryStore, handleMemory } from './memory';
 import { createProviderStore, handleProviders, modelsFor } from './providers';
 import { scenarios, selectScenario, type Scenario } from './scenarios';
 import { createStage2Store, type Script } from './stage2';
+import type { Sheet } from '../workstation/stage2/types';
 import { createVoiceInput, type VoiceInputOptions } from './voice';
 import { draftingGemini, draftingSeed } from './drafting-fixture';
 
 export type Frame = Record<string, unknown>;
 const RECORDED_DELAY_MS = 1500;
+const DRAWING_STEPS = 12;
 type HistoryMessage = {
   id?: number;
   turn_id?: string;
@@ -28,7 +30,7 @@ type HistoryMessage = {
   content: string;
   translation?: string;
   attachments?: MockAttachment[];
-  sheets?: unknown[];
+  sheets?: Sheet[];
 };
 type Conversation = {
   id: string; title: string; title_source: string; is_default: boolean; is_pinned: boolean;
@@ -48,11 +50,14 @@ type MockTurn = {
   reported?: boolean;
   /** [511] drafting: her reply, picked when the line arrived (dev-mock/stage2.ts). */
   script?: Script;
+  /** When the sheets of the script are all drawn. */
+  drawn?: boolean;
 };
 const ok = (body: unknown, status = 200): Reply => ({ status, body });
 const fail = (status: number, code: string): Reply => ok({ detail: { code } }, status);
 const worldlineOf = (value: unknown) => value === 'beta' ? 'beta' : 'steins_gate';
 const MAX_USER_MESSAGE_LENGTH = 8000;
+const withSheets = (sheets: Sheet[]) => (sheets.length ? { sheets } : {});
 const summary = ({ messages: _messages, ...conversation }: Conversation) => ({ ...conversation });
 
 /** Synthesize a tiny valid silent PCM WAV (mono 16-bit) as base64 for dev-mock replay. */
@@ -179,6 +184,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         messages: structuredClone(row.messages).map((msg: HistoryMessage) => ({
           ...msg,
           id: msg.id ?? ++clientState.nextMessageId,
+          ...(msg.role === 'assistant' ? withSheets(clientState.stage2.sheetsOf(row.id, msg.turn_id)) : {}),
         })),
       }));
       scopes.set(key, rows);
@@ -650,11 +656,22 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       if (lookup?.reason && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking', tool: 'web_search', reason: lookup.reason });
       const acts = turn.script?.acts ?? (turn.script?.searchMs ? [{ tool: 'web_search', ms: turn.script.searchMs }]
         : lookup?.sheet ? [{ tool: 'web_search', ms: 400 }] : []);
+      const pages = (turn.script?.sheets ?? []).filter((sheet) => sheet.kind === 'text');
+      const draw = (part: number) => {
+        if (!running() || original) return;
+        turn.drawn = part >= 1;
+        if (turn.hidden) return;
+        emit({ type: 'turn.sheets', ...scope(turn), sheets: pages.map((sheet) => (part < 1
+          ? { ...sheet, text: sheet.text.slice(0, Math.ceil(sheet.text.length * part)), drawing: true } : sheet)) });
+      };
       acts.forEach((act, i) => {
         const say = () => {
           if (running() && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking', ...(act.tool ? { tool: act.tool } : {}), ...(act.query ? { query: act.query } : {}) });
         };
         if (i === 0 && elapsed === 0) say(); else schedule(elapsed, say);
+        if (act.tool === 'draw_sheet') {
+          for (let step = 1; step <= DRAWING_STEPS; step += 1) schedule(elapsed + (act.ms * step) / DRAWING_STEPS, () => draw(step / DRAWING_STEPS));
+        }
         elapsed += act.ms;
       });
       if (acts.length) {
@@ -677,7 +694,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       schedule(elapsed + scenario.dialogue.completionDelayMs, () => {
         if (!running()) return;
         assistant.id = ++clientState.nextMessageId;
-        if (lookup?.sheet) assistant.sheets = [lookup.sheet];
+        const sheets = lookup?.sheet ? [lookup.sheet as Sheet] : turn.script?.sheets ?? [];
+        Object.assign(assistant, withSheets(sheets));
         if (turn.replacing) {
           clientState.replayCache.delete(`${turn.conversation.id}:${turn.replacing.id}`);
           turn.conversation.messages.pop();
@@ -689,9 +707,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         } else {
           if (memory.referenced) emit({ type: 'memory.referenced', ...scope(turn), items: memory.referenced });
           clientState.replayCache.set(`${turn.conversation.id}:${assistant.id}`, 'original');
-          emit({ type: 'turn.completed', ...scope(turn), segment_count: sentences.length, ...(lookup?.sheet ? { sheets: [lookup.sheet] } : {}) });
+          emit({ type: 'turn.completed', ...scope(turn), segment_count: sentences.length, ...withSheets(sheets) });
         }
-        if (turn.script) clientState.stage2.settle(turn.conversation.id, turn.id, true);
         remove(turn);
         if (!original && memory.recorded) {
           schedule(RECORDED_DELAY_MS, () => {
@@ -962,14 +979,15 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           remove(turn);
           return;
         }
+        const { stage2 } = state(name, client);
         turn.conversation.messages.push({
+          ...withSheets(turn.script ? stage2.stopped(turn.conversation.id, turn.id, Boolean(turn.drawn)).filter((sheet) => sheet.kind === 'text') : []),
           id: ++state(name, client).nextMessageId, turn_id: turn.id, role: 'assistant',
           content: '[EMO:disappointed] この質問は途中で止まった。もう一度送って。',
           translation: '这一问中断了，没有收到回复。请再发一次。',
         });
         turn.conversation.last_active_at = new Date().toISOString();
         emit({ type: 'turn.history_saved', ...scope(turn) });
-        if (turn.script) state(name, client).stage2.settle(turn.conversation.id, turn.id, false);
         remove(turn);
       } else if (frame.type === 'turn.withdraw') {
         for (const lane of lanes.values()) {

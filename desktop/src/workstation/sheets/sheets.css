@@ -34,36 +34,8 @@
 
 .ws2 .ws2-sheet-scroll { overflow-x: auto; overflow-y: hidden; outline: none; }
 .ws2 .ws2-sheet-scroll:focus-visible { outline: 1.5px solid var(--ws-accent); outline-offset: -2px; }
-.ws2 .ws2-code {
-  margin: 0; padding: 10px 0 12px; display: grid; grid-template-columns: var(--ln, 3ch) max-content; column-gap: 14px;
-  font-family: var(--ws-mono); font-size: 12.5px; line-height: 1.62; color: var(--ws-ink-2); tab-size: 4;
-}
-.ws2 .ws2-code code { display: contents; }
-.ws2 .ws2-code .ln { text-align: right; color: var(--ws-ink-3); opacity: .6; user-select: none; font-variant-numeric: tabular-nums; }
-.ws2 .ws2-code .tx { white-space: pre; padding-right: 16px; }
-.ws2 .ws2-code.is-wrap { grid-template-columns: var(--ln, 3ch) minmax(0, 1fr); }
-.ws2 .ws2-code.is-wrap .tx { white-space: pre-wrap; overflow-wrap: anywhere; }
-.ws2 .ws2-sheet-plain { padding: 10px 14px 12px; display: block; }
-
-.ws2 .ws2-sheet-table { border-collapse: collapse; min-width: 100%; font-family: var(--ws-sans); font-size: 12.5px; line-height: 1.5; color: var(--ws-ink-2); }
-.ws2 .ws2-sheet-table :is(th, td) { padding: 6px 14px 6px 0; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--ws-line); }
-.ws2 .ws2-sheet-table thead th { padding-top: 8px; font-weight: 400; font-size: 11px; letter-spacing: .12em; color: var(--ws-ink-3); border-bottom-color: var(--sheet-edge); }
-.ws2 .ws2-sheet-table tbody th { font-weight: 500; color: var(--ws-ink); }
-.ws2 .ws2-sheet-table .is-num { text-align: right; font-family: var(--ws-mono); font-size: 12px; font-variant-numeric: tabular-nums; }
-.ws2 .ws2-sheet-table thead .is-num { font-family: var(--ws-sans); font-size: 11px; }
-.ws2 .ws2-sheet-table :is(th, td):first-child { padding-left: 14px; }
-.ws2 .ws2-sheet-note { margin: 8px 14px 4px; font-size: 11.5px; line-height: 1.6; color: var(--ws-ink-3); }
-
-.ws2 .ws2-sources { margin: 0; padding: 6px 14px 8px; list-style: none; display: grid; gap: 10px; }
-.ws2 .ws2-sources li { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 8px; }
-.ws2 .ws2-sources .n { grid-row: span 3; padding-top: 2px; font-family: var(--ws-mono); font-size: 10px; color: var(--ws-ink-3); }
-.ws2 .ws2-sources a {
-  color: var(--ws-ink); font-size: 13.5px; line-height: 1.5; text-decoration: underline; text-decoration-color: var(--ws-line-2);
-  text-underline-offset: 4px; overflow-wrap: anywhere;
-}
-.ws2 .ws2-sources a:is(:hover, :focus-visible) { text-decoration-color: var(--log-pencil); outline: none; }
-.ws2 .ws2-sources .where { font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .04em; color: var(--ws-ink-3); }
-.ws2 .ws2-sources p { margin: 4px 0 0; font-size: 12.5px; line-height: 1.7; color: var(--ws-ink-2); }
+.ws2 .ws2-sheet-plain { margin: 0; padding: 12px 14px 14px; font-family: var(--ws-sans); font-size: 13.5px; line-height: 1.75; color: var(--ws-ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ws2 .ws2-desk .ws2-sheet-plain { font-size: 14px; }
 
 /* ---------- the slip under her line ---------- */
 
@@ -88,14 +60,10 @@
 .ws2[data-wl='beta'] .ws2-slip-no b { color: rgba(240, 170, 110, .6); text-shadow: none; }
 .ws2 .ws2-slip-title { flex: 1 1 auto; min-width: 0; margin: 0; padding: 8px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ws-serif-cjk); font-weight: 500; font-size: 13.5px; letter-spacing: .06em; color: var(--ws-ink); }
 .ws2 .ws2-slip-meta { flex: none; font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .06em; color: var(--ws-ink-3); }
-.ws2 .ws2-slip-via { flex: none; font-size: 10.5px; color: var(--ws-ink-3); }
 .ws2 .ws2-slip-body { position: relative; border-top: 1px solid var(--ws-line); }
-.ws2 .ws2-slip.is-code .ws2-slip-body { padding-left: 12px; }
-/* more below: the last line fades into the frame */
-.ws2 .ws2-slip.is-math .ws2-slip-body.is-cut { max-height: 176px; overflow: hidden; }
 /* A height, not a max-height: Streamdown shrinks a diagram to fit the nearest max-height above it, and folded the
    slip should show the top of the diagram at its own size, not all of it shrunk to a strip. */
-.ws2 .ws2-slip.is-diagram .ws2-slip-body.is-cut { height: 176px; overflow: hidden; }
+.ws2 .ws2-slip-body.is-cut { height: 176px; overflow: hidden; }
 .ws2 .ws2-slip-body.is-cut { -webkit-mask: linear-gradient(#000 calc(100% - 34px), transparent); mask: linear-gradient(#000 calc(100% - 34px), transparent); }
 .ws2 .ws2-slip.is-open .ws2-slip-body { max-height: min(62vh, 560px); overflow-y: auto; }
 .ws2 .ws2-slip.is-open .ws2-sheet-scroll { overflow-y: visible; }
@@ -108,6 +76,7 @@
 }
 .ws2 .ws2-slip-keys button:is(:hover, :focus-visible) { color: var(--ws-ink); text-decoration-color: var(--log-pencil); outline: none; }
 .ws2 .ws2-slip-keys button:focus-visible { outline: 1.5px solid var(--ws-accent); outline-offset: 0; }
+.ws2 .ws2-slip-keys button:disabled { opacity: .4; cursor: default; }
 .ws2 .ws2-slip-keys .is-pin { margin-left: auto; }
 .ws2 .ws2-slip-keys .is-pin svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 1.3; }
 /* laid on the desk: the key stays pressed in pencil, and the slip keeps a pencil bar on its left */
@@ -177,6 +146,7 @@
   height: 28px; padding: 0 12px; border: 0; border-radius: 0; background: none; cursor: pointer;
   font-size: 12px; letter-spacing: .14em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2);
 }
+.ws2 .ws2-desk-copy:disabled { opacity: .4; cursor: default; }
 .ws2 :is(.ws2-desk-copy, .ws2-desk-wrap, .ws2-desk-icon):is(:hover, :focus-visible) { color: var(--ws-ink); background: rgba(255, 255, 255, .06); outline: none; }
 /* 换行 pressed: inked, with the pencil under it, as 弹出 is while its sheet is out */
 .ws2 .ws2-desk-wrap[aria-pressed='true'] { color: var(--ws-ink); box-shadow: inset 0 0 0 1px var(--ws-line-2), inset 0 -2px 0 var(--log-pencil); }
@@ -188,10 +158,6 @@
 
 .ws2 .ws2-desk-body { flex: 1 1 auto; min-height: 0; overflow: auto; margin: 0 10px; border-top: 1px solid var(--ws-line); }
 .ws2 .ws2-desk-body .ws2-sheet-scroll { overflow: visible; }
-.ws2 .ws2-desk.is-code .ws2-desk-body { padding-left: 8px; }
-.ws2 .ws2-desk .ws2-code { font-size: 13px; }
-.ws2 .ws2-desk .ws2-sheet-table { font-size: 13px; }
-.ws2 .ws2-desk-body .ws2-sheet-note { margin-bottom: 10px; }
 .ws2 .ws2-desk-pages { flex: none; display: flex; align-items: center; gap: 2px; padding: 6px 14px 8px; border-top: 1px solid var(--ws-line); }
 .ws2 .ws2-desk-pages::before { content: 'SHEETS'; margin-right: 10px; font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .24em; color: var(--ws-ink-3); }
 .ws2 .ws2-desk-pages button {

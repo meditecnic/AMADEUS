@@ -10,7 +10,7 @@ import { DIVERGENCE } from './Nixie';
 import { SheetSlip } from './sheets/SheetSlip';
 import { LookupMissNote } from './sheets/LookupMissNote';
 import { SourcesNote } from './sheets/SourcesNote';
-import type { Sheet, TurnExtras } from './stage2/types';
+import type { Sheet, TextSheet, TurnExtras } from './stage2/types';
 
 type Worldline = 'steins_gate' | 'beta';
 
@@ -133,7 +133,7 @@ export function UserLine({
 
 export function KurisuLine({
   message, messages, replay, disabled, worldline, arriving, sentences, speakingId, sheets, pinnedSheetId, canPin,
-  freshSheets, act, actDetail, activityBusy, voicing, canStopVoice, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
+  act, actDetail, activityBusy, voicing, canStopVoice, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
   onTruncateRequest, onOpenMemory,
 }: {
   message: Message;
@@ -148,14 +148,13 @@ export function KurisuLine({
   sheets: Sheet[];
   pinnedSheetId: string | undefined;
   canPin: boolean;
-  freshSheets: ReadonlySet<string>;
   /** What she is doing on this reply right now, said under it while it streams. */
   act: Act | null;
   actDetail?: string | null;
   activityBusy: boolean;
   voicing: boolean;
   canStopVoice: boolean;
-  onPin: (sheet: Sheet, from: HTMLElement) => void;
+  onPin: (sheet: TextSheet, from: HTMLElement) => void;
   onRegenerate?: (message: Message) => void;
   onReplay: (message: Message) => void;
   onStopReplay: () => void;
@@ -201,7 +200,6 @@ export function KurisuLine({
           sheet={sheet}
           pinned={pinnedSheetId === sheet.id}
           canPin={canPin}
-          arriving={freshSheets.has(sheet.id)}
           onPin={onPin}
         />
       )))}

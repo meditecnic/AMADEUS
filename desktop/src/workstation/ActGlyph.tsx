@@ -14,8 +14,8 @@ import './actGlyph.css';
  *   makes the matrix finer.
  *
  * Every act stands for something she is really doing (U 12-09: no state without a signal behind it). Tool names from
- * the backend are free strings (contract: ws_status_frame.tool); today it sends web_search, web_fetch and
- * recall_memory; draft_sheet comes later. Only the known ones are mapped; an unknown tool reads as thinking, and a raw tool
+ * the backend are free strings (contract: ws_status_frame.tool); it sends web_search, web_fetch,
+ * recall_memory and draw_sheet. Only the known ones are mapped; an unknown tool reads as thinking, and a raw tool
  * name is never shown (Q14).
  */
 
@@ -33,7 +33,7 @@ const TOOLS: Record<string, Act> = {
   web_search: 'searching',
   web_fetch: 'reading',
   recall_memory: 'recalling',
-  draft_sheet: 'writing',
+  draw_sheet: 'writing',
 };
 
 /** The act a known tool stands for; null for none or an unknown one. */

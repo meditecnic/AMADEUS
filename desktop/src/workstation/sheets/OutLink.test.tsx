@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SourcesSheet, TableSheet } from '../stage2/types';
+import type { SourcesSheet, TextSheet } from '../stage2/types';
 import { SheetBody } from './SheetBody';
 import { SourcesNote } from './SourcesNote';
 
@@ -41,20 +41,10 @@ describe('links out of what she looked up', () => {
     expect(openExternal).toHaveBeenCalledWith('https://news.example/a');
   });
 
-  it('the sources sheet in the window keeps the same rule', () => {
-    render(<SheetBody sheet={sources} />);
-    expect(screen.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['https://news.example/a']);
-    expect(screen.getByText('藏着脚本的来源').closest('a')).toBeNull();
-  });
-
   it('a drawn sheet shows no image and links only to http(s), opened outside', async () => {
-    const table: TableSheet = {
-      kind: 'table', id: 't1', no: 2, title: '链接', columns: ['名', '地址'],
-      rows: [
-        ['好', '[正常](https://ok.example/page)'],
-        ['坏', '[脚本](javascript:alert(1))'],
-        ['图', '![追踪像素](https://tracker.example/p.png)'],
-      ],
+    const table: TextSheet = {
+      kind: 'text', id: 't1', no: 2, title: '链接', original: false,
+      text: '| 名 | 地址 |\n|---|---|\n| 好 | [正常](https://ok.example/page) |\n| 坏 | [脚本](javascript:alert(1)) |\n| 图 | ![追踪像素](https://tracker.example/p.png) |',
     };
     render(<SheetBody sheet={table} />);
     await screen.findByRole('link', { name: '正常' }, { timeout: 5000 });

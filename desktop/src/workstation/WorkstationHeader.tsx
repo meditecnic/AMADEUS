@@ -1,5 +1,5 @@
 import type { RefObject } from 'react';
-import type { Sheet } from './stage2/types';
+import type { TextSheet } from './stage2/types';
 import { DraftWord } from './DraftWord';
 import { DIVERGENCE, Nixie, WORLDLINE_NAME, type TubeState } from './Nixie';
 import { SheetIndex } from './sheets/SheetDesk';
@@ -53,10 +53,10 @@ export function WorkstationHeader({
   sideToggleRef: RefObject<HTMLButtonElement | null>;
   title: string | undefined;
   titleNo: string | undefined;
-  sheets: Sheet[];
+  sheets: TextSheet[];
   canPinSheet: boolean;
-  onJumpSheet: (sheet: Sheet) => void;
-  onPinSheet: (sheet: Sheet) => void;
+  onJumpSheet: (sheet: TextSheet) => void;
+  onPinSheet: (sheet: TextSheet) => void;
   memoryOpen: boolean;
   relocating: boolean;
   onMemory: () => void;
