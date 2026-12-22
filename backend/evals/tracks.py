@@ -172,6 +172,7 @@ class Completion:
     cost_cny: float = 0
     issue: str | None = None
     tool_calls: tuple = ()
+    reasoning: str = ""
 
 
 SELF_INITIAL_REGISTER_REMINDER = (

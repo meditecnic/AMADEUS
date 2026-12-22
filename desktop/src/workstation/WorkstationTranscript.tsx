@@ -133,7 +133,7 @@ export function UserLine({
 
 export function KurisuLine({
   message, messages, replay, disabled, worldline, arriving, sentences, speakingId, sheets, pinnedSheetId, canPin,
-  freshSheets, act, activityBusy, voicing, canStopVoice, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
+  freshSheets, act, actDetail, activityBusy, voicing, canStopVoice, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
   onTruncateRequest, onOpenMemory,
 }: {
   message: Message;
@@ -151,6 +151,7 @@ export function KurisuLine({
   freshSheets: ReadonlySet<string>;
   /** What she is doing on this reply right now, said under it while it streams. */
   act: Act | null;
+  actDetail?: string | null;
   activityBusy: boolean;
   voicing: boolean;
   canStopVoice: boolean;
@@ -223,7 +224,7 @@ export function KurisuLine({
       ) : null}
       {act && (
         <div className="ws2-thinking" aria-busy={activityBusy}>
-          <ActStatus act={act} worldline={worldline} testId="activity-operation-label" />
+          <ActStatus act={act} detail={actDetail} worldline={worldline} testId="activity-operation-label" />
         </div>
       )}
       {voicing && (

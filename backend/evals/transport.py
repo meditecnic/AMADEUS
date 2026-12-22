@@ -141,7 +141,7 @@ class DeepSeek:
                 with client.stream("POST", ENDPOINT, json=payload,
                                    headers={"Authorization": "Bearer " + self._key}) as response:
                     response.raise_for_status()
-                    text, ttft, usage, finish, tool_calls = read_chat_stream(response.iter_lines(), visible, started)
+                    text, ttft, usage, finish, tool_calls, reasoning = read_chat_stream(response.iter_lines(), visible, started)
         except (httpx.HTTPError, ValueError, TypeError, PermissionError, AttributeError, KeyError):
             raise StopRun("transport: 请求未完成，保守预留费用后停止") from None
         tier = "peak" if peak or is_peak(utc_now()) else "off_peak"
@@ -160,7 +160,7 @@ class DeepSeek:
             issue = "truncated"
         else:
             issue = "incomplete"
-        return Completion(text, ttft, float(cost), issue, tool_calls)
+        return Completion(text, ttft, float(cost), issue, tool_calls, reasoning)
 
     def record_call(self, state):
         with self.ledger.open("a", encoding="utf-8") as stream:
@@ -177,7 +177,7 @@ class DeepSeek:
 
 
 def read_chat_stream(lines, visible, started, *, lenient=False):
-    text, ttft, usage, finish = "", None, None, None
+    text, reasoning, ttft, usage, finish = "", "", None, None, None
     tool_calls_by_index = {}
     prefix = "data:" if lenient else "data: "
     for line in lines:
@@ -186,7 +186,7 @@ def read_chat_stream(lines, visible, started, *, lenient=False):
         payload = line[len(prefix):].lstrip(" ") if lenient else line[len(prefix):]
         if payload == "[DONE]":
             assembled = tuple(tool_calls_by_index[idx] for idx in sorted(tool_calls_by_index))
-            return text, ttft, usage, finish, assembled
+            return text, ttft, usage, finish, assembled, reasoning
         if lenient and not payload:
             continue
         packet = json.loads(payload)
@@ -212,6 +212,7 @@ def read_chat_stream(lines, visible, started, *, lenient=False):
             elif content is not None and not isinstance(content, str):
                 raise TypeError("unexpected content type")
             text += content or ""
+            reasoning += delta.get("reasoning_content") or ""
             for tc in delta.get("tool_calls") or []:
                 idx = tc.get("index", 0)
                 entry = tool_calls_by_index.setdefault(
@@ -234,7 +235,7 @@ def read_chat_stream(lines, visible, started, *, lenient=False):
 
 
 def read_stream(lines, visible, started):
-    text, ttft, usage, finish, _ = read_chat_stream(lines, visible, started, lenient=True)
+    text, ttft, usage, finish, *_ = read_chat_stream(lines, visible, started, lenient=True)
     return text, ttft, usage, finish
 
 

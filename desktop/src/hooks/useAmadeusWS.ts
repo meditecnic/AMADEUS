@@ -1,5 +1,6 @@
 import { apiFetch, wsUrl, wsProtocols } from '../apiBase';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import type { Sheet } from '../workstation/stage2/types';
 import {
   attachRecorded,
   attachReferences,
@@ -76,7 +77,12 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const [isThinking, setIsThinking] = useState(false);
   const [isTurnActive, setIsTurnActive] = useState(false);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
-  const [activeTool, setActiveTool] = useState<string | null>(null);
+  const [activeTool, showTool] = useState<string | null>(null);
+  const [activeQuery, setActiveQuery] = useState<string | null>(null);
+  const setActiveTool = useCallback((tool: string | null, query: string | null = null) => {
+    showTool(tool);
+    setActiveQuery(query);
+  }, []);
   const [activeNotice, setActiveNotice] = useState<string | null>(null);
   const [emotion, setEmotion] = useState<AmadeusEmotion>('neutral');
   const emotionRef = useRef<AmadeusEmotion>('neutral');
@@ -957,7 +963,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             setActiveNotice(null);
             {
               const sheets = Array.isArray(msg.sheets) ? msg.sheets : [];
-              const missed = lookupMisses;
+              // A lookup that failed on the way to one that worked is not worth a note.
+              const missed = sheets.some((sheet: Sheet) => sheet.kind === 'sources') ? [] : lookupMisses;
               setMessages((prev) => withHandover(settleMessage(prev, activeAssistantMessageId), activeAssistantMessageId, sheets, missed));
             }
             paramsRef.current.onTurnCompleted?.(activeTurnNeedsHistory);
@@ -1064,7 +1071,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               lookupMisses = [...lookupMisses, { tool: msg.tool, reason: msg.reason }];
               setActiveTool(null);
             } else if (msg.tool) {
-              setActiveTool(msg.tool);
+              setActiveTool(msg.tool, typeof msg.query === 'string' ? msg.query : null);
             } else {
               setActiveTool(null);
             }
@@ -1756,6 +1763,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     isTurnActive,
     isSynthesizing,
     activeTool,
+    activeQuery,
     activeNotice,
     emotion,
     conversationTurns,

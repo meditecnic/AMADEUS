@@ -5,6 +5,7 @@ import asyncio
 import httpx
 from fastapi.testclient import TestClient
 
+from app.services.model_catalog import model_catalog
 from app.main import app
 from app.services.search import search_service
 from tests.contract_validator import validate_http_response
@@ -34,6 +35,16 @@ def test_web_search_capability_follows_the_search_pool(isolated_provider_credent
                          "opt_in": {"required": False, "enabled": False}}
         client.patch("/api/search/settings", json={"enabled": False})
         assert web()["reason"] == "search_disabled"
+
+
+def test_a_model_without_tools_cannot_look_things_up(isolated_provider_credentials, tmp_path, monkeypatch):
+    monkeypatch.setattr(type(model_catalog), "supports_tools", lambda *_: False)
+    with _client(tmp_path, monkeypatch) as client:
+        client.put("/api/search/credential", json={"provider": "tinyfish", "api_key": "tf-placeholder"})
+        r = client.get("/api/capabilities", params={"provider_id": "deepseek", "model": "deepseek-chat"})
+        for name in ("web_search", "web_fetch"):
+            found = r.json()["capabilities"][name]
+            assert (found["state"], found["reason"]) == ("off", "model_no_tools")
 
 
 def test_unopened_abilities_say_so(isolated_provider_credentials, tmp_path, monkeypatch):

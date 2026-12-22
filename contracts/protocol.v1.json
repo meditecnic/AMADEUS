@@ -167,6 +167,7 @@
         "tts": { "$ref": "#/definitions/status_tts" },
         "notice": { "type": "string" },
         "tool": { "type": "string" },
+        "query": { "type": "string", "description": "What a web lookup sends out: the search words, or the address of the page." },
         "reason": { "type": "string" }
       },
       "additionalProperties": false

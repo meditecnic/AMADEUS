@@ -9,7 +9,7 @@ from app.services.model_usage import usage_call
 from app.services.model_headers import model_headers
 from app.services.model_response import visible_model_text
 from app.services.persona_bible import persona_bible
-from app.services.provider_wire import chat_text, shape_chat_tools
+from app.services.provider_wire import chat_replay, chat_text, shape_chat_tools, with_reasoning_content
 from app.services.provider_adapters import (
     ProviderRequestError,
     apply_thinking_and_effort,
@@ -36,14 +36,6 @@ def build_chat_payload(
     reasoning_effort: Optional[str],
     max_output_tokens: Optional[int] = None,
 ) -> dict:
-    """Build a DeepSeek request; never combine V4 thinking with tools.
-
-    Amadeus tool architecture injects tool results as untrusted system evidence
-    and never round-trips assistant reasoning_content. DeepSeek thinking mode
-    with tools requires that field on the next turn, so any tools-bearing
-    request must disable thinking. Final answer requests (no tools) restore the
-    user-selected reasoning_effort.
-    """
     payload = {
         "model": model,
         "messages": messages,
@@ -54,19 +46,14 @@ def build_chat_payload(
         payload["max_tokens"] = max_output_tokens
 
     effort = model_catalog.normalize_control("deepseek", model, reasoning_effort)
-    has_tools = tools is not None and model_catalog.supports_tools("deepseek", model)
-    forced_tool_choice = (
-        has_tools
-        and tool_choice is not None
-        and tool_choice != "auto"
-    )
     if effort is not None:
-        apply_thinking_and_effort(payload, "disabled" if has_tools else effort)
-
-    if has_tools:
+        apply_thinking_and_effort(payload, effort)
+    if tools is not None and model_catalog.supports_tools("deepseek", model):
         payload["tools"] = shape_chat_tools(tools, "deepseek")
-        if tool_choice is not None and (effort is None or forced_tool_choice):
+        if tool_choice is not None:
             payload["tool_choice"] = tool_choice
+        if effort != "disabled":
+            payload["messages"] = with_reasoning_content(messages)
 
     return payload
 
@@ -221,11 +208,9 @@ class DeepSeekService(LLMInterface):
                                 delta = chunk_data["choices"][0].get("delta", {})
                                 content = chat_text(delta.get("content")) or None
                                 tool_calls = delta.get("tool_calls")
-                                if content or tool_calls:
-                                    yield {
-                                        "content": content,
-                                        "tool_calls": tool_calls
-                                    }
+                                replay = chat_replay(delta)
+                                if content or tool_calls or replay:
+                                    yield {"content": content, "tool_calls": tool_calls, **({"replay": replay} if replay else {})}
                         except json.JSONDecodeError:
                             continue
 

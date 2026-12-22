@@ -77,6 +77,28 @@ describe('what a reply hands over about its lookups', () => {
     hook.unmount();
   });
 
+  it('shows what a lookup sends out for as long as it runs', () => {
+    const hook = setup();
+    const status = { type: 'status', dsk: 'thinking', state: 'thinking' };
+    act(() => hook.socket.emit({ ...status, tool: 'web_search', query: '曼彻斯特 天气' }));
+    expect(hook.result.current).toMatchObject({ activeTool: 'web_search', activeQuery: '曼彻斯特 天气' });
+    act(() => hook.socket.emit(status));
+    expect(hook.result.current).toMatchObject({ activeTool: null, activeQuery: null });
+    hook.unmount();
+  });
+
+  it('says nothing about a failed lookup once another one brought sources', () => {
+    const hook = setup();
+    act(() => {
+      hook.socket.emit({ type: 'status', dsk: 'thinking', state: 'thinking', tool: 'web_search', reason: 'lookup_failed' });
+      hook.socket.emit({ type: 'segment.ready', ...turn, segment_id: 0, ja: '調べたわ。', zh: '查过了。', emotion: 'neutral' });
+      hook.socket.emit({ type: 'turn.completed', ...turn, segment_count: 1, sheets: [sources] });
+    });
+    expect(reply(hook)?.sheets).toEqual([sources]);
+    expect(reply(hook)?.lookupMissed).toBeUndefined();
+    hook.unmount();
+  });
+
   it('a lookup that could not run is not shown as something she is doing, and is said under the finished reply', () => {
     const hook = setup();
     act(() => hook.socket.emit({ type: 'status', dsk: 'thinking', state: 'thinking', tool: 'web_search', reason: 'add_search_key' }));

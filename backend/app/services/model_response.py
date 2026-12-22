@@ -126,7 +126,7 @@ def _resolved_chunks(pending: list[_Chunk], paired: bool, rest: str) -> Iterator
 
     for index, chunk in enumerate(pending):
         content = rest if index == len(pending) - 1 else ""
-        if content or chunk.get("tool_calls"):
+        if content or chunk.get("tool_calls") or chunk.get("replay"):
             yield {**chunk, "content": content or None}
 
 

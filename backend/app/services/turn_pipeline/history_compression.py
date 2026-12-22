@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from app import config, models
 from app.db import get_db
-from app.services.llm_interface import SEARCH_EXECUTED_HEADER, content_text, is_web_evidence
+from app.services.llm_interface import SEARCH_EXECUTED_HEADER, content_text
 from app.services.memory_v11.material import material_start, said_with_material
 from app.services.provider_registry import ProviderSnapshot, ProviderTask
 from app.services.turn_pipeline.attachments_context import ATTACHMENT_DATA_MARKER
@@ -70,9 +70,6 @@ def _external_material_safe_history(
             continue
         role = message.get("role")
         if role == "user":
-            if is_web_evidence(message):
-                inline_material_seen = True
-                continue
             cleaned, has_external = _strip_inline_external_data(message)
             if has_external:
                 inline_material_seen = True

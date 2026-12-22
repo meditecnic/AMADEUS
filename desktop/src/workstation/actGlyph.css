@@ -5,6 +5,10 @@
 .ws2[data-wl='beta'] .ws2-act-glyph { filter: drop-shadow(0 0 3px rgba(255, 154, 74, .55)); }
 
 .ws2 .ws2-act-label { font-family: var(--ws-sans); font-size: 12px; letter-spacing: .22em; text-transform: uppercase; }
+.ws2 .ws2-act-detail {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--ws-read); font-size: 13px; color: var(--ws-ink-2);
+}
 .ws2 .ws2-act-label::before, .ws2 .ws2-act-label::after { content: none; }
 .ws2 .ws2-act-label .en {
   display: inline-block; color: transparent; -webkit-background-clip: text; background-clip: text;

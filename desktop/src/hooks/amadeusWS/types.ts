@@ -189,6 +189,8 @@ export interface UseAmadeusWSReturn {
   isTurnActive?: boolean;
   isSynthesizing: boolean;
   activeTool: string | null;
+  /** What the lookup under way sends out: the search words, or the address of the page. */
+  activeQuery: string | null;
   activeNotice: string | null;
   emotion: 'neutral' | 'tsundere' | 'embarrassed' | 'intellectual' | 'happy' | 'surprised' | 'annoyed' | 'disappointed' | 'sad';
   conversationTurns: Readonly<Record<string, ConversationTurnState>>;

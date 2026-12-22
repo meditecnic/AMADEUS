@@ -451,6 +451,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     isTurnActive,
     isSynthesizing,
     activeTool,
+    activeQuery,
     activeNotice,
     emotion,
     conversationTurns,
@@ -1095,6 +1096,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           isThinking={isThinking}
           isSynthesizing={isSynthesizing}
           activeTool={activeTool}
+          activeQuery={activeQuery}
           activeNotice={activeNotice}
           reducedMotion={reducedMotion}
           paused={Boolean(shift && !shift.committed)}

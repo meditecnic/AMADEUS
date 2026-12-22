@@ -7,9 +7,9 @@ from app.db import DEFAULT_IDENTITY_MODE
 # Header of the per-request reply reminder that chat appends after the last
 # user message. It is never persisted; adapters find it by this header.
 TAIL_REMINDER_HEADER = "【今の時刻と前回から】"
-# Header of the request-only web evidence block. The block is external,
-# untrusted data: it travels in the user role and never as a system message.
 SEARCH_EXECUTED_HEADER = "【今回のネット検索：実施（検索語："
+# What a provider needs back, unchanged, on the message whose tool calls are being answered.
+REPLAY_FIELDS = ("reasoning_content", "reasoning", "reasoning_details", "response_items", "gemini_parts")
 
 
 def content_text(content: Any) -> str:
@@ -44,43 +44,13 @@ def is_tail_reminder(message) -> bool:
 
 
 def is_web_evidence(message) -> bool:
-    """True for the request-only web evidence block.
-
-    The block uses the user role but is not the person's words, so code that
-    looks for the person's latest message must skip it.
-    """
+    """True for a lookup's result: outside text that is only ever sent in the tool role."""
     return (
         isinstance(message, dict)
-        and message.get("role") == "user"
+        and message.get("role") == "tool"
         and isinstance(message.get("content"), str)
         and message["content"].startswith(SEARCH_EXECUTED_HEADER)
     )
-
-
-def fold_web_evidence(messages: list) -> list:
-    """Attach each web evidence block to the user message it answers.
-
-    The block keeps the user role. Folding it into the preceding user message
-    avoids two user messages in a row, which some providers and chat templates
-    reject. A block without a user message before it, or with an assistant
-    reply in between, stays a separate user message.
-    """
-    folded: list = []
-    owner: int | None = None
-    for message in messages:
-        if is_web_evidence(message) and owner is not None:
-            target = folded[owner]
-            folded[owner] = {
-                **target,
-                "content": _append_content_text(target.get("content"), message["content"]),
-            }
-            continue
-        if isinstance(message, dict) and message.get("role") == "user" and not is_web_evidence(message):
-            owner = len(folded)
-        elif isinstance(message, dict) and message.get("role") == "assistant":
-            owner = None
-        folded.append(message)
-    return folded
 
 
 def fold_tail_reminder(messages: list[dict]) -> list[dict]:
@@ -122,7 +92,7 @@ def build_stream_messages(
     """
 
     if not isolated:
-        return fold_web_evidence(message_builder(active_history, memory_summary, system_prompt))
+        return message_builder(active_history, memory_summary, system_prompt)
     messages: list[dict] = []
     if system_prompt:
         messages.append({"role": "system", "content": system_prompt})
@@ -148,7 +118,7 @@ class LLMInterface(ABC):
         isolated: bool = False,
         max_output_tokens: Optional[int] = None,
     ) -> AsyncGenerator[dict, None]:
-        """Yield chunks from the LLM chat completion stream."""
+        """Yield chunks: visible `content`, `tool_calls` deltas, and `replay` (see REPLAY_FIELDS)."""
         ...
 
     @abstractmethod

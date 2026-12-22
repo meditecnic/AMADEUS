@@ -1021,7 +1021,7 @@ async def test_7_injection_dedupes_by_sent_message_ids_and_summary_and_drops_del
     assert sup_fact["fact_id"] in session.turn_compiled_prompt.supplement_fact_ids
     base_tok = pc_mod.prompt_compiler.token_counter(probe_compiled)
     sup_tok = pc_mod.prompt_compiler.token_counter(session.turn_compiled_prompt.supplement_text)
-    monkeypatch.setattr(pc_mod.prompt_compiler, "input_budget", base_tok + sup_tok + 25)
+    monkeypatch.setattr(pc_mod.prompt_compiler, "input_budget", base_tok + sup_tok + 120)
     monkeypatch.setattr(
         type(provider_registry),
         "snapshot",
