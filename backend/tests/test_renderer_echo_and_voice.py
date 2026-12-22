@@ -247,14 +247,14 @@ async def test_320_quoted_chinese_tts_boundary_handles_stage2_cases_and_keeps_ui
     await tts.synthesize_async("正確に言うと、「没发生过」とは少し違うの。", "neutral", quoted_source=h06_user)
     payload = client.post.await_args.kwargs["json"]
     assert payload["text_lang"] == "auto"
-    assert payload["text"] == "正確に言うと、「\u200b没发生过\u200b」とは少し違うの。"
+    assert payload["text"] == "正確に言うと、「‖没发生过‖」とは少し違うの。"
 
     # H12 T7 without quoted_source (v1 queue / voice / prior-turn reference): still auto-bounded.
     h12_spoken = "マグカップを洗ったくらいで「将功补过」って、あんたの物差しはだいぶ甘いわね。"
     await tts.synthesize_async(h12_spoken, "neutral", quoted_source=None)
     payload = client.post.await_args.kwargs["json"]
     assert payload["text_lang"] == "auto"
-    assert "「\u200b将功补过\u200b」" in payload["text"]
+    assert "「‖将功补过‖」" in payload["text"]
 
     # H14 T8: user used Chinese comma 「，」, reply used Japanese comma 「、」.
     await tts.synthesize_async(
@@ -264,7 +264,7 @@ async def test_320_quoted_chinese_tts_boundary_handles_stage2_cases_and_keeps_ui
     )
     payload = client.post.await_args.kwargs["json"]
     assert payload["text_lang"] == "auto"
-    assert "「\u200b算了、不说了\u200b」" in payload["text"]
+    assert "「‖算了、不说了‖」" in payload["text"]
 
     # S05 T8: mixed Japanese kana + simplified Chinese inside one quote isolates only the Chinese Han run.
     await tts.synthesize_async(
@@ -274,15 +274,15 @@ async def test_320_quoted_chinese_tts_boundary_handles_stage2_cases_and_keeps_ui
     )
     payload = client.post.await_args.kwargs["json"]
     assert payload["text_lang"] == "auto"
-    assert payload["text"] == "「全部が\u200b菜鸡互啄\u200b」って言い切るのは乱暴よ。"
+    assert payload["text"] == "「全部が‖菜鸡互啄‖」って言い切るのは乱暴よ。"
 
     # Pure Japanese quote stays strictly text_lang="ja" with zero boundaries.
     surf, lang = tts_speech_surface("その「了解」は余計よ。", "今日は了解した")
     assert lang == "ja"
-    assert "\u200b" not in surf
+    assert "‖" not in surf
 
-    # End-to-end v2 WS check: UI segment.ready and history keep canonical text without \u200b,
-    # while GPT-SoVITS HTTP boundary gets \u200b + text_lang="auto".
+    # End-to-end v2 WS check: UI segment.ready and history keep canonical text without ‖,
+    # while GPT-SoVITS HTTP boundary gets ‖ + text_lang="auto".
     provider = _FakeProvider(f"[EMO:tsundere] {h12_spoken}", "")
     patch_pipeline(monkeypatch, "deepseek_service", provider)
     monkeypatch.setitem(chat_ws.tts_manager.emotion_ref_map, "tsundere", ref)
@@ -297,11 +297,11 @@ async def test_320_quoted_chinese_tts_boundary_handles_stage2_cases_and_keeps_ui
 
     ready = [event["ja"] for event in events if event["type"] == "segment.ready"]
     assert ready == [h12_spoken]
-    assert "\u200b" not in ready[0]
+    assert "‖" not in ready[0]
     assert _latest_history_body(app_client, session_id, events) == h12_spoken
     ws_payload = client.post.await_args.kwargs["json"]
     assert ws_payload["text_lang"] == "auto"
-    assert "「\u200b将功补过\u200b」" in ws_payload["text"]
+    assert "「‖将功补过‖」" in ws_payload["text"]
 
 
 @pytest.mark.parametrize(
@@ -317,49 +317,49 @@ def test_320_quoted_japanese_stays_ja_without_false_auto_switch(japanese_line):
     """[321] P2-1: Japanese kanji quotes (incl. non-CP932 JIS X 0213 and 所以) stay ja."""
     surf, lang = tts_speech_surface(japanese_line)
     assert lang == "ja"
-    assert "\u200b" not in surf
+    assert "‖" not in surf
 
 
 def test_320_mixed_adjacent_kanji_marks_only_chinese_subspan():
     """[321] P2-1: adjacent Japanese kanji like 職場 must stay outside the Chinese marker."""
     surf_no_src, lang_no_src = tts_speech_surface("「職場摸鱼」ってこと？")
     assert lang_no_src == "auto"
-    assert surf_no_src == "「職場\u200b摸鱼\u200b」ってこと？"
+    assert surf_no_src == "「職場‖摸鱼‖」ってこと？"
 
     surf_narrow, lang_narrow = tts_speech_surface("「会社摸鱼」ってこと？", "平时摸鱼")
     assert lang_narrow == "auto"
-    assert surf_narrow == "「会社\u200b摸鱼\u200b」ってこと？"
+    assert surf_narrow == "「会社‖摸鱼‖」ってこと？"
 
 
 def test_320_quoted_chinese_preserves_baseline_source_matching_and_stage2_turns():
     """[321] P2-2: preserve baseline pure-Chinese source matching and ambiguous-word ja guard."""
     surf_boss, lang_boss = tts_speech_surface("その「老板」はやめなさい。", "「老板」")
     assert lang_boss == "auto"
-    assert surf_boss == "その「\u200b老板\u200b」はやめなさい。"
+    assert surf_boss == "その「‖老板‖」はやめなさい。"
 
     surf_ambig, lang_ambig = tts_speech_surface(
         "その「了解」は余計よ。", "我刚才说『了解』，不是『いいよ』"
     )
     assert lang_ambig == "ja"
-    assert "\u200b" not in surf_ambig
+    assert "‖" not in surf_ambig
 
     stage2_pairs = [
-        ("助手“酱”じゃないの。", "嘿嘿，助手酱~", "“\u200b酱\u200b”"),
-        ("「嘿嘿」だけ送ってくるあたり。", "嘿嘿，助手酱~", "「\u200b嘿嘿\u200b」"),
-        ("「反正你也没别的事」って、よく言うわね。", "反正你也没别的事", "「\u200b反正你也没别的事\u200b」"),
-        ("誰が「会过日子」よ。", "你倒是会过日子。", "「\u200b会过日子\u200b」"),
-        ("「正经的」な話をしたいなら。", "多跟你说点正经的？", "「\u200b正经的\u200b」"),
+        ("助手“酱”じゃないの。", "嘿嘿，助手酱~", "“‖酱‖”"),
+        ("「嘿嘿」だけ送ってくるあたり。", "嘿嘿，助手酱~", "「‖嘿嘿‖」"),
+        ("「反正你也没别的事」って、よく言うわね。", "反正你也没别的事", "「‖反正你也没别的事‖」"),
+        ("誰が「会过日子」よ。", "你倒是会过日子。", "「‖会过日子‖」"),
+        ("「正经的」な話をしたいなら。", "多跟你说点正经的？", "「‖正经的‖」"),
         (
             "正確に言うと、「没发生过」とは少し違うの。",
             "你刚才那句「会話が切れれば止まる」……算不算「没发生过」？",
-            "「\u200b没发生过\u200b」",
+            "「‖没发生过‖」",
         ),
-        ("「机关的阴谋」なんて力説するから。", "这一切都是机关的阴谋！", "「\u200b机关的阴谋\u200b」"),
-        ("それを「鸡关」に聞こえたのは。", "鸡关！就是鸡关！", "「\u200b鸡关\u200b」"),
-        ("……今の「瘫着」したい気分は分かりますが。", "我现在只想瘫着。", "「\u200b瘫着\u200b」"),
-        ("「将功补过」って、甘いわね。", "算不算将功补过", "「\u200b将功补过\u200b」"),
-        ("今の「算了、不说了」で畳まないで。", "我这边……算了，不说了。", "「\u200b算了、不说了\u200b」"),
-        ("「全部が菜鸡互啄」って言い切るのは乱暴よ。", "会不会全是菜鸡互啄啊", "「全部が\u200b菜鸡互啄\u200b」"),
+        ("「机关的阴谋」なんて力説するから。", "这一切都是机关的阴谋！", "「‖机关的阴谋‖」"),
+        ("それを「鸡关」に聞こえたのは。", "鸡关！就是鸡关！", "「‖鸡关‖」"),
+        ("……今の「瘫着」したい気分は分かりますが。", "我现在只想瘫着。", "「‖瘫着‖」"),
+        ("「将功补过」って、甘いわね。", "算不算将功补过", "「‖将功补过‖」"),
+        ("今の「算了、不说了」で畳まないで。", "我这边……算了，不说了。", "「‖算了、不说了‖」"),
+        ("「全部が菜鸡互啄」って言い切るのは乱暴よ。", "会不会全是菜鸡互啄啊", "「全部が‖菜鸡互啄‖」"),
     ]
     for spoken, user_text, expected_fragment in stage2_pairs:
         surf, lang = tts_speech_surface(spoken, user_text)
