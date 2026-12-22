@@ -104,6 +104,9 @@ _local-artifacts/
 ui问题/
 docs/*
 !docs/engineering/
+!docs/development.md
+!docs/how-it-works.md
+!docs/voice.md
 CONTEXT.md
 node_modules/
 data/
