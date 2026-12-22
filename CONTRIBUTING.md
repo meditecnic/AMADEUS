@@ -29,6 +29,7 @@ Frontend (from `desktop/`):
 ```sh
 npm ci
 npx tsc
+npm run lint
 npm test -- --maxWorkers=2
 npm run build
 ```

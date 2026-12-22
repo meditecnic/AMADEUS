@@ -155,6 +155,7 @@ jobs:
       - name: Audit production dependencies
         continue-on-error: true
         run: npm audit --omit=dev --audit-level=high
+      - run: npm run lint
       - run: npm run build
       - id: tests
         run: npm test -- --maxWorkers=2 --reporter=default --reporter=junit --outputFile.junit="$env:RUNNER_TEMP\junit-frontend.xml"

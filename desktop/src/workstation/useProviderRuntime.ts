@@ -209,7 +209,7 @@ export function useProviderRuntime({
     const result = await requestChatCheck(providerId, modelId);
     setChatChecks((current) => ({ ...current, [key]: result }));
     return key === checkKey(providerId, modelId) ? result : null;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, []);
 
   const bumpConfigVersion = useCallback((providerId: string) => {
