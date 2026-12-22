@@ -669,7 +669,7 @@ async def test_openai_gpt62_responses_retains_functions_and_uses_low_effort_for_
     assert auxiliary["reasoning"] == {"effort": "low"}
 
 
-async def test_newly_discovered_builtin_model_sends_text_without_unverified_tools_or_effort():
+async def test_newly_discovered_builtin_model_gets_the_tools_but_no_guessed_effort():
     payloads = []
 
     def handler(request):
@@ -694,7 +694,8 @@ async def test_newly_discovered_builtin_model_sends_text_without_unverified_tool
 
     assert chunks[0]["content"] == "OK"
     (payload,) = payloads
-    assert not {"tools", "tool_choice", "thinking", "reasoning_effort"} & payload.keys()
+    assert [tool["function"]["name"] for tool in payload["tools"]] == ["lookup"]
+    assert not {"thinking", "reasoning_effort"} & payload.keys()
 
 
 @pytest.mark.parametrize("compatible", [False, True])
