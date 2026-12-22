@@ -27,6 +27,7 @@ from app.services.memory_v11.recall import (
 )
 from app.services.model_catalog import model_catalog
 from app.services.provider_registry import ProviderSnapshot
+from app.services.public_model_catalog import current_catalog
 
 
 # After web search / tool evidence, models often mirror Chinese user input or
@@ -124,13 +125,16 @@ def remember_without_tools(provider: Any) -> None:
     _WITHOUT_TOOLS.add(_model_key(provider))
 
 
-def remember_small_window(provider: Any, sent_tokens: int) -> bool:
-    """A long request was refused by a model whose window is not known: from now on it gets shorter ones."""
-    key = _model_key(provider)
-    if _known_window(provider) or key in _SMALL_WINDOW or sent_tokens <= config.SMALL_WINDOW_INPUT_BUDGET:
-        return False
-    _SMALL_WINDOW.add(key)
-    return True
+def may_be_too_long(provider: Any, sent_tokens: int) -> bool:
+    """A refused request may have been too long only when it was long and nobody knows the model's window."""
+    return (
+        not _known_window(provider) and _model_key(provider) not in _SMALL_WINDOW
+        and sent_tokens > config.SMALL_WINDOW_INPUT_BUDGET
+    )
+
+
+def set_small_window(provider: Any, small: bool) -> None:
+    (_SMALL_WINDOW.add if small else _SMALL_WINDOW.discard)(_model_key(provider))
 
 
 def turn_tools(provider: Any, *, web: bool, recall: bool) -> list | None:
@@ -297,14 +301,16 @@ def _known_window(provider_snapshot: ProviderSnapshot | None) -> int | None:
 
 
 def effective_request_budget(provider_snapshot: ProviderSnapshot | None = None) -> tuple[int, str]:
-    window = _known_window(provider_snapshot)
-    if window is None:
-        if provider_snapshot is not None and _model_key(provider_snapshot) in _SMALL_WINDOW:
+    window, source = _known_window(provider_snapshot), "context_window"
+    if window is None and provider_snapshot is not None:
+        if _model_key(provider_snapshot) in _SMALL_WINDOW:
             return min(config.REQUEST_INPUT_BUDGET, config.SMALL_WINDOW_INPUT_BUDGET), "refused"
+        window, source = current_catalog().window_by_name(provider_snapshot.model_id), "model_name"
+    if provider_snapshot is None or window is None:
         return config.REQUEST_INPUT_BUDGET, "config"
     # Many models list an output limit as large as the whole window; a reply never needs that much of it.
     reserve = min(provider_snapshot.max_output_tokens or 4096, window // 4)
-    return max(2048, min(config.REQUEST_INPUT_BUDGET, window - reserve - 1024)), "context_window"
+    return max(2048, min(config.REQUEST_INPUT_BUDGET, window - reserve - 1024)), source
 
 
 def trim_request_history(

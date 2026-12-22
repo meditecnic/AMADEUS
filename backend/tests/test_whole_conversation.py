@@ -29,23 +29,17 @@ RELAY = "https://relay.example/v1"
 DOCUMENT = "第1400条 この条文を後で聞く。" + "a" * 240_000
 
 
-@pytest.mark.parametrize(("model", "window"), [
-    ("gpt-4o", 128_000), ("openai/GPT-4o:free", 128_000), ("no-such-model", None),
-])
-def test_a_relay_nobody_lists_gets_the_window_its_model_has_elsewhere(model, window):
-    assert model_catalog.public_model("custom:relay", model, base_url=RELAY)["context_window"] == window
-
-
 @pytest.fixture
 def relay(isolated_store, monkeypatch):  # noqa: F811
-    """A relay with a model nobody lists: `ask(session, limit)` runs one turn; requests above `limit` characters get a 400."""
+    """A relay nobody lists: `ask(session, question)` runs one turn; it answers 400 to requests above
+    `characters`, and to any that offers tools once `ask.takes_tools` is off."""
     sent: list[str] = []
     limit = {"characters": 10**9}
 
     async def handler(request):
         body = request.content.decode()
         sent.append(body)
-        if len(body) > limit["characters"]:
+        if len(body) > limit["characters"] or (not ask.takes_tools and "tools" in json.loads(body)):
             return httpx.Response(400, json={"error": {"message": "too long"}})
         chunk = json.dumps({"choices": [{"delta": {"content": "確認したわ。"}}]}, ensure_ascii=False)
         return httpx.Response(200, content=f"data: {chunk}\n\ndata: [DONE]\n\n".encode())
@@ -66,9 +60,9 @@ def relay(isolated_store, monkeypatch):  # noqa: F811
     monkeypatch.setattr("app.services.memory_v11.jobs.enqueue_memory_job", AsyncMock())
     suppress_auto_title(monkeypatch)
 
-    async def ask(session, question, characters=10**9):
+    async def ask(session, question, characters=10**9, model=name):
         limit["characters"] = characters
-        session.provider_id, session.model = "custom:relay", name
+        session.provider_id, session.model = "custom:relay", model
         session.append_message({"role": "user", "content": question})
         frames: asyncio.Queue = asyncio.Queue()
         await processor_loop(session, question, frames, 0)
@@ -77,6 +71,7 @@ def relay(isolated_store, monkeypatch):  # noqa: F811
         return [frames.get_nowait()[1] for _ in range(frames.qsize())]
 
     ask.sent = sent
+    ask.takes_tools = True
     return ask
 
 
@@ -97,6 +92,38 @@ async def test_a_long_document_is_still_there_for_the_next_question(relay):
     frames = await relay(session, "1400条は？")
     assert DOCUMENT in relay.sent[0]
     assert _notices(frames) == []
+
+
+@pytest.mark.parametrize(("model", "whole"), [
+    ("moonshotai/Kimi-K2.6:free", True),  # 256k with most hosts, 64k with one
+    ("qwen3-32b", False),
+])
+async def test_a_known_model_behind_a_relay_gets_what_most_hosts_give_it(relay, model, whole):
+    session = await new_session()
+    session.history = _with_document()
+    await relay(session, "1400条は？", model=model)
+    assert (DOCUMENT in relay.sent[0]) is whole and len(relay.sent) == 1
+
+
+async def test_a_model_that_only_refuses_tools_keeps_the_long_document(relay):
+    session = await new_session()
+    session.history = _with_document()
+    relay.takes_tools = False
+    frames = await relay(session, "1400条は？")
+    assert DOCUMENT in relay.sent[-1] and frames[-1]["type"] != "error"
+    assert _notices(frames) == []
+    before = len(relay.sent)
+    await relay(session, "続けて。")
+    assert len(relay.sent) == before + 1 and DOCUMENT in relay.sent[-1]
+
+
+async def test_a_model_that_takes_neither_tools_nor_length_still_answers(relay):
+    session = await new_session()
+    session.history = _with_document()
+    relay.takes_tools = False
+    frames = await relay(session, "1400条は？", characters=130_000)
+    assert frames[-1]["type"] != "error" and DOCUMENT not in relay.sent[-1]
+    assert _notices(frames) == ["history_trimmed"]
 
 
 async def test_a_model_that_refuses_a_long_request_gets_a_shorter_one_from_then_on(relay):

@@ -32,8 +32,8 @@ ASSETS_DIR = Path(os.getenv("ASSETS_DIR", str(backend_dir.parent / "desktop" / "
 REQUEST_INPUT_BUDGET = int(os.getenv("REQUEST_INPUT_BUDGET", "128000"))
 SMALL_WINDOW_INPUT_BUDGET = 32000
 # Past the first size the older part of a conversation becomes a summary, down to the second.
-HISTORY_COMPRESS_TOKENS = int(os.getenv("HISTORY_COMPRESS_TOKENS", "24000"))
-HISTORY_KEEP_TOKENS = 12000
+HISTORY_COMPRESS_TOKENS = int(os.getenv("HISTORY_COMPRESS_TOKENS", "16000"))
+HISTORY_KEEP_TOKENS = 8000
 
 PROMPTS_DIR = backend_dir / "prompts"
 CHARACTERS_DIR = backend_dir / "characters"

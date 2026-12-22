@@ -11,6 +11,7 @@ import gzip
 import json
 import logging
 from pathlib import Path
+from statistics import median_low
 from tempfile import NamedTemporaryFile
 import zlib
 
@@ -105,7 +106,7 @@ class PublicCatalog:
         self.models: dict[tuple[str, str], PublicModel] = {}
         self.endpoints: dict[tuple[str, str], PublicModel] = {}
         self.endpoint_providers: dict[str, set[str]] = {}
-        self.smallest_windows: dict[str, int] = {}
+        self.windows: dict[str, list[int]] = {}
         self.indexed_providers: set[str] = set()
         self.invalid_providers: set[str] = set()
         self.skipped_rows = 0
@@ -128,8 +129,7 @@ class PublicCatalog:
                 for protocol, endpoint, result in projections:
                     self.models[f"{provider}/{model_id}", protocol] = result
                     if result.context:
-                        name = _bare_name(model_id)
-                        self.smallest_windows[name] = min(result.context, self.smallest_windows.get(name, result.context))
+                        self.windows.setdefault(_bare_name(model_id), []).append(result.context)
                     if protocol == "chat-completions" and isinstance(endpoint, str):
                         key = catalog_endpoint(endpoint.rstrip("/")), model_id
                         if key not in self.endpoints or self.endpoints[key].provider.endswith("-coding-plan"):
@@ -183,8 +183,9 @@ class PublicCatalog:
             yield protocol, actual.get("base_url"), result
 
     def window_by_name(self, model_id: str) -> int | None:
-        """The smallest window any listed host gives a model of this name, for hosts that are not listed."""
-        return self.smallest_windows.get(_bare_name(model_id))
+        """The window most listed hosts give a model of this name, for a host that is not listed."""
+        windows = self.windows.get(_bare_name(model_id))
+        return median_low(windows) if windows else None
 
     def lookup(self, provider_id: str, model_id: str, base_url: str | None) -> PublicModel | None:
         if provider_id in BUILTINS:
