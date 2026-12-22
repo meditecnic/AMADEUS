@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from typing import Any
 
@@ -14,7 +15,8 @@ _SPEAK = (
     "相手の画面にもう見えているので、中身を読み上げない。画面を閉じて耳だけで聞いても通じるように、"
     "自然な日本語の話し言葉で二〜四文だけ話す。並べ立てず、一番引っかかった一点を自分で選んで切り込む。"
     "一文に数値を三つ以上並べない。コマンド名・記号・変数名は口に出さない。"
-    "通貨の「元」を「円」に変えず、中国語のままの単語を混ぜない。"
+    "通貨の「元」を「円」に変えない。相手や図面の中国語の言葉をそのまま口にせず、日本で普通に言う言葉に直す"
+    "（例：报价单は見積書、快递は宅配便、方案甲はA案）。人や会社の名前で直せないものは「一つ目の会社」のように言う。"
 )
 NOT_DRAWN_HEADER = "【図面：出せなかった】"
 _NOT_DRAWN = {
@@ -22,6 +24,10 @@ _NOT_DRAWN = {
     "empty": "中身が空だった。content か copy のどちらかを入れて、もう一度出す。",
     "passage_not_found": "その書き出しと末尾の文章が、相手の発言の中に見つからなかった。原文どおりの文字で、もう一度指定する。",
 }
+
+
+# A passage named without its last stop or bracket still ends with it.
+_CLOSING = re.compile(r"[。！？!?.」』）)】”’\"]+")
 
 
 class SheetRefused(ValueError):
@@ -34,7 +40,9 @@ def copied_passage(first: str, last: str, said: list[str]) -> str:
         start = text.find(first)
         end = text.find(last, start) if start >= 0 else -1
         if end >= 0:
-            return text[start:end + len(last)]
+            end += len(last)
+            closing = _CLOSING.match(text, end)
+            return text[start:closing.end() if closing else end]
     raise SheetRefused("passage_not_found")
 
 

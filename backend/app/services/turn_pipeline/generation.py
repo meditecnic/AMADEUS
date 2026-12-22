@@ -7,7 +7,7 @@ from app.domain.segments import (
     Segment,
     is_ignorable_non_speech_segment,
 )
-from app.agent_tools import DRAW_SHEET_TOOL_NAME, tools_offer
+from app.agent_tools import DRAW_SHEET_TOOL_NAME, is_broken_call, tools_offer
 from app.security.guard import contains_leak
 from app.services.llm_interface import REPLAY_FIELDS, is_web_evidence
 from app.services.prompt_compiler import render_tail_reminder
@@ -207,6 +207,10 @@ async def get_clean_text_stream(
             if is_ignorable_non_speech_segment(segment.text):
                 if language_tail_parts and not language_span_closed:
                     rejected_language_parts.append(segment.text)
+                return
+            if tools and is_broken_call(segment.text):
+                publication_rejected = True
+                publication_rejection_reason = "collapse"
                 return
             if contains_leak(segment.text):
                 publication_rejected = True

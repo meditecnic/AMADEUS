@@ -1,4 +1,5 @@
 # backend/app/agent_tools.py
+import re
 
 RECALL_MEMORY_TOOL_NAME = "recall_memory"
 
@@ -154,6 +155,17 @@ RECALL_MEMORY_TOOL = {
         },
     },
 }
+
+
+_BROKEN_CALL = re.compile(
+    r"</?[^<>\s]{0,12}?(?:web_search|web_fetch|recall_memory|draw_sheet|(?:tool|function)[_▁]calls?|invoke)(?![A-Za-z0-9_])",
+    re.IGNORECASE,
+)
+
+
+def is_broken_call(text: str) -> bool:
+    """True when a model wrote a tool call into its reply as text instead of making it."""
+    return bool(_BROKEN_CALL.search(text))
 
 
 def tools_offer(tools, *names: str) -> bool:
