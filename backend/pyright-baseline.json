@@ -32,7 +32,6 @@
   "app/services/prompt_compiler.py": 4,
   "app/services/search.py": 9,
   "app/services/speech.py": 1,
-  "app/services/turn_pipeline/generation.py": 7,
   "app/services/turn_pipeline/history_compression.py": 1,
   "app/services/turn_pipeline/lifecycle.py": 2,
   "app/services/turn_pipeline/processor.py": 20,

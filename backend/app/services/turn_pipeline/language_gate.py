@@ -10,11 +10,12 @@ from app.domain.japanese_response_renderer import (
 )
 from app.domain.segments import IncrementalJapaneseSegmenter, is_ignorable_non_speech_segment
 from app.security.guard import contains_leak
-from app.services.llm_interface import content_text, is_web_evidence
+from app.services.llm_interface import is_web_evidence
 from app.services.turn_pipeline.attachments_context import ATTACHMENT_DATA_MARKER
 from app.services.model_catalog import model_catalog
 from app.services.provider_adapters import ProviderStallError
 from app.services.provider_registry import ProviderSnapshot
+from app.services.turn_pipeline.model_request import open_stream
 from app.services.turn_pipeline.session_state import EMO_TAG_PATTERN, SessionState
 
 
@@ -118,8 +119,6 @@ async def _render_foreign_speech_to_japanese(
     into a repair call caused language mirroring in live DeepSeek runs.
     """
 
-    import inspect
-
     source = str(source_text or "").strip()
     if not source:
         return None
@@ -146,23 +145,11 @@ async def _render_foreign_speech_to_japanese(
             "reasoning_effort": _renderer_reasoning_effort(control),
             "isolated": True,
         }
-        signature = inspect.signature(provider.get_chat_stream)
-        accepts_kwargs = any(
-            parameter.kind == inspect.Parameter.VAR_KEYWORD
-            for parameter in signature.parameters.values()
-        )
-        if not accepts_kwargs:
-            stream_kwargs = {
-                key: value
-                for key, value in stream_kwargs.items()
-                if key in signature.parameters
-            }
-
         raw_parts: list[str] = []
         blocked_tool = False
         stream_gen = None
         try:
-            stream_gen = provider.get_chat_stream(**stream_kwargs)
+            stream_gen = open_stream(provider, stream_kwargs)
             session.active_streams.add(stream_gen)
             async with aclosing(stream_gen) as stream:
                 async for chunk in stream:
@@ -219,24 +206,4 @@ def _history_has_external_evidence(active_history: list) -> bool:
         content = str(raw_content or "")
         if is_web_evidence(message) or ATTACHMENT_DATA_MARKER in content:
             return True
-    return False
-
-
-def _latest_user_message_requires_japanese_reply(active_history: list) -> bool:
-    """True when the latest user turn is not already plausible Japanese."""
-
-    from app.domain.segments import is_plausible_japanese_tts_source
-
-    for message in reversed(active_history or []):
-        if not isinstance(message, dict):
-            continue
-        if message.get("role") != "user":
-            continue
-        raw = content_text(message.get("content"))
-        if ATTACHMENT_DATA_MARKER in raw:
-            raw = raw.split(ATTACHMENT_DATA_MARKER, 1)[0]
-        content = raw.strip()
-        if not content:
-            return isinstance(message.get("content"), list) or ATTACHMENT_DATA_MARKER in content_text(message.get("content"))
-        return not is_plausible_japanese_tts_source(content)
     return False

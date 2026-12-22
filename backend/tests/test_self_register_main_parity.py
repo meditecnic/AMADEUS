@@ -14,7 +14,7 @@ from datetime import datetime
 
 import pytest
 
-from app.services.turn_pipeline.generation import turn_tail_message
+from app.services.turn_pipeline.model_request import turn_tail_message
 from app.db import init_db, reset_initialization_cache
 from app.security.prompt import SYSTEM_PROMPT_BASE, get_rendered_system_prompt
 from app.services.prompt_compiler import compile_for_session

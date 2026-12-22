@@ -72,7 +72,7 @@ def clock_from_messages(messages):
 
 
 async def messages_for(runtime, identity, turns, worldline=WORLD, context=None, evidence=None):
-    from app.services.turn_pipeline import generation
+    from app.services.turn_pipeline import model_request
 
     context = context or {}
     session = await runtime.session(worldline, identity, context=context)
@@ -95,12 +95,12 @@ async def messages_for(runtime, identity, turns, worldline=WORLD, context=None, 
     with familiarity:
         session.system_prompt = await runtime.compile(session, user, provider=runtime.snapshot)
     history = [{key: row[key] for key in ("role", "content")} for row in session.history]
-    prompt = generation._request_system_prompt(session, history, None, 0)
+    prompt = model_request.request_system_prompt(session, history, None, 0)
     if context.get("memory_note"):
         prompt += "\n【過去の対話から取得した記憶】\n" + context["memory_note"]
     if evidence:
         history = runtime.web_context(history, [(user, evidence)])
-    history.append(generation.turn_tail_message(session, history))
+    history.append(model_request.turn_tail_message(session, history))
     return [{"role": "system", "content": prompt}, *history]
 
 

@@ -15,7 +15,7 @@ import pytest
 from pipeline_patch import patch_pipeline
 from app.services.turn_pipeline.processor import processor_loop
 from app.services.turn_pipeline.generation import get_clean_text_stream
-from app.services.turn_pipeline.generation import turn_tail_message
+from app.services.turn_pipeline.model_request import turn_tail_message
 from app import config, models
 from app.db import init_db, reset_initialization_cache
 from app.routers import chat_ws
