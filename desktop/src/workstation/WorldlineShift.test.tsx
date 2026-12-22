@@ -86,7 +86,7 @@ describe('worldline shift presentation', () => {
     await act(async () => { transaction.accept('request', 'beta', 'success'); });
     expect(container.querySelector('[data-shift-reading]')?.textContent).toBe('1.129848');
     expect(commit).toHaveBeenCalledTimes(1);
-    await settle(200 + SHIFT_TIMING.skipExit - 40);
+    await settle(200 + SHIFT_TIMING.exit - 40);
     expect(done).not.toHaveBeenCalled();
     await settle(60);
     expect(done).toHaveBeenCalledTimes(1);
@@ -104,8 +104,8 @@ describe('worldline shift presentation', () => {
     await act(async () => { transaction.accept('request', 'beta', 'success'); });
     expect(commit).toHaveBeenCalledOnce();
     expect(screen.getByRole('img', { name: 'World line divergence 1.129848%' })).toBeTruthy();
-    // Not a user skip: the tubes get their tuning time before the dissolve.
-    await settle(SHIFT_TIMING.cssHold + SHIFT_TIMING.cssExit - 50);
+    // Not a user skip: the tubes get their tuning time before the hand-over.
+    await settle(SHIFT_TIMING.cssHold + SHIFT_TIMING.exit - 50);
     expect(done).not.toHaveBeenCalled();
     await settle(80);
     expect(done).toHaveBeenCalledOnce();
@@ -146,7 +146,7 @@ describe('worldline shift presentation', () => {
     expect(covered).toHaveBeenCalledOnce();
   });
 
-  it('a natural GPU end dissolves only the overlay; the shared canvas is never animated', async () => {
+  it('a natural GPU end hands back without ever animating the shared canvas', async () => {
     await warmStage();
     const calls: { target: Element; frames: Keyframe[] }[] = [];
     Element.prototype.animate = vi.fn(function (this: Element, frames: Keyframe[]) {
@@ -154,12 +154,12 @@ describe('worldline shift presentation', () => {
       return { cancel: vi.fn(), finish: vi.fn(), onfinish: null } as unknown as Animation;
     }) as unknown as Element['animate'];
     const { transaction, done, container } = await setup();
-    const el = container.querySelector('.worldline-shift') as HTMLElement;
     const canvas = graphics.instances[0].canvas;
+    expect(container.contains(canvas)).toBe(true);
     await act(async () => { transaction.accept('request', 'beta', 'success'); });
     await settle(14000);
     expect(done).toHaveBeenCalledOnce();
-    expect(calls.some(c => c.target === el && c.frames.some(f => f.opacity === 0))).toBe(true);
+    expect(calls.length).toBeGreaterThan(0);
     expect(calls.filter(c => c.target === canvas)).toHaveLength(0);
     delete (Element.prototype as { animate?: unknown }).animate;
   });
@@ -190,7 +190,7 @@ describe('worldline shift presentation', () => {
     expect(container.querySelector('[data-locked="true"]')).toBeTruthy();
     await lose(graphics.instances[0]);
     expect(container.querySelector('[data-renderer="css"][data-fallback="context-lost"]')).toBeTruthy();
-    await settle(SHIFT_TIMING.cssHold + SHIFT_TIMING.cssExit + 40);
+    await settle(SHIFT_TIMING.cssHold + SHIFT_TIMING.exit + 40);
     expect(done).toHaveBeenCalledOnce();
     expect(commit).toHaveBeenCalledOnce();
     expect(send).toHaveBeenCalledOnce();
@@ -198,12 +198,10 @@ describe('worldline shift presentation', () => {
     expect(shiftStageReady()).toBe(false);
   });
 
-  it('natural GPU end holds the locked frame, dissolves, and keeps the stage warm for the next shift', async () => {
+  it('natural GPU end holds the locked frame, hands back, and keeps the stage warm for the next shift', async () => {
     await warmStage();
     const { transaction, commit, container, done, unmount } = await setup();
     const el = container.querySelector('.worldline-shift') as HTMLElement;
-    const animate = vi.fn();
-    el.animate = animate;
     await act(async () => { transaction.accept('request', 'beta', 'success'); });
     await settle(10600);
     expect(commit).toHaveBeenCalledOnce();
@@ -211,7 +209,6 @@ describe('worldline shift presentation', () => {
     expect(el.dataset.exit).toBeUndefined();
     await settle(SHIFT_TIMING.hold + 20);
     expect(el.dataset.exit).toBe('');
-    expect(animate).toHaveBeenCalledWith([{ opacity: 1 }, { opacity: 0 }], expect.objectContaining({ duration: SHIFT_TIMING.exit }));
     expect(done).not.toHaveBeenCalled();
     await settle(SHIFT_TIMING.exit);
     expect(done).toHaveBeenCalledOnce();
@@ -237,9 +234,9 @@ describe('worldline shift presentation', () => {
     await settle(SHIFT_TIMING.dipIn + 10);
     expect(commit).toHaveBeenCalledOnce();
     expect(el.dataset.locked).toBe('true');
-    // Already dark: straight dissolve, no lift back to the picture.
+    // Already dark: straight hand-over, no lift back to the picture.
     expect(el.dataset.dip).toBe('in');
-    await settle(SHIFT_TIMING.skipExit + 20);
+    await settle(SHIFT_TIMING.exit + 20);
     expect(done).toHaveBeenCalledOnce();
     expect(commit).toHaveBeenCalledOnce();
   });

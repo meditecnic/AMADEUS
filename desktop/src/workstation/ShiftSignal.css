@@ -1,0 +1,24 @@
+/* Signal faults at the two ends of a worldline shift (ShiftSignal.tsx). Nothing here takes a pointer. */
+.shift-signal { position: absolute; inset: 0; z-index: 61; overflow: hidden; pointer-events: none; }
+.worldline-shift > .shift-signal { z-index: auto; }
+.shift-signal > .sig { position: absolute; display: block; opacity: 0; animation: sig-hold 1ms steps(1, end); }
+.sig-split { inset: 0; }
+/* After landing only the sides are still out of register: the reading column and the header's meter are already clear. */
+.shift-signal[data-signal='settle'] > .sig-split {
+  mask-image: linear-gradient(90deg, #000, rgba(0, 0, 0, .6) 12%, transparent 24%, transparent 85%, rgba(0, 0, 0, .8) 91%, #000);
+}
+.sig-slip { left: 0; right: 0; }
+.shift-signal > .sig-arc { width: 10px; overflow: visible; }
+.sig-arc path { fill: none; stroke: currentColor; stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.shift-signal [data-ink='cool'] { color: #8fdcff; }
+.shift-signal [data-ink='warm'] { color: #ff9a55; }
+.shift-signal [data-ink='pale'] { color: #ecebe7; }
+.sig-block { background: currentColor; }
+.sig-block, .sig-arc { --peak: calc(var(--a, 1) * .85); }
+.shift-signal > :is(.sig-block, .sig-arc) { animation-name: sig-strike; }
+/* β: a strike fades like phosphor instead of being cut. */
+.shift-signal[data-signal='settle'][data-line='beta'] > :is(.sig-block, .sig-arc) { animation-name: sig-afterglow; animation-timing-function: cubic-bezier(.3, 0, .6, 1); }
+@keyframes sig-hold { from, to { opacity: 1; } }
+@keyframes sig-strike { from, to { opacity: var(--peak); } }
+@keyframes sig-afterglow { from, 25% { opacity: var(--peak); } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .shift-signal { display: none; } }

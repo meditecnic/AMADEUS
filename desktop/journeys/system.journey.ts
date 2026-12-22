@@ -39,6 +39,77 @@ test.describe('worldline shift', () => {
     await expect(page.getByRole('button', { name: '模型', exact: true })).toBeDisabled();
     await expect(page.getByRole('button', { name: /^世界线 STEINS;GATE/ })).toBeVisible();
   });
+
+  test('streaming: with reduced motion the shift cuts straight over, with nothing moving on either side', async ({ page, app }) => {
+    await app.enter('streaming');
+    await page.getByRole('button', { name: /^世界线 STEINS;GATE/ }).click();
+    const beta = page.getByRole('button', { name: '跃迁至 β' });
+    await expect(beta).toBeVisible();
+    await page.evaluate(() => {
+      const seen = new Set<string>();
+      const known = new Set(document.getAnimations());
+      const look = () => {
+        for (const a of document.getAnimations()) {
+          if (known.has(a)) continue;
+          known.add(a);
+          const effect = a.effect as KeyframeEffect;
+          const props = [...new Set(effect.getKeyframes().flatMap((frame) => Object.keys(frame)))]
+            .filter((prop) => ['transform', 'translate', 'scale', 'rotate', 'clipPath', 'filter', 'backdropFilter', 'opacity'].includes(prop));
+          // Colours may ease; of the rest, reduced motion keeps only a plain fade of at most 120 ms.
+          const ms = Number(effect.getComputedTiming().endTime);
+          if (props.some((prop) => prop !== 'opacity') || (props.length && ms > 120)) seen.add(`${effect.target?.getAttribute('class')} ${props.join()} ${ms}`);
+        }
+        requestAnimationFrame(look);
+      };
+      look();
+      (window as unknown as { __moved: Set<string> }).__moved = seen;
+    });
+    await beta.click();
+    await expect(page.getByRole('button', { name: /^世界线 β/ })).toBeVisible();
+    await expect(page.getByRole('status', { name: '世界线跃迁：β' })).toHaveCount(0);
+    // As long as the landing would play with motion on.
+    await page.waitForTimeout(900);
+    expect(await page.evaluate(() => [...(window as unknown as { __moved: Set<string> }).__moved])).toEqual([]);
+  });
+
+  test.describe('with motion', () => {
+    test.use({ reducedMotion: 'no-preference' });
+    // Chromium's note on a software GPU being read back for the recording.
+    test.beforeEach(({ console }) => console.allow(/GL Driver Message .*GPU stall due to ReadPixels/));
+
+    for (const { from, to, target, session } of [
+      { from: 'steins_gate', to: 'β', target: '世界线 β', session: '观测笔记' },
+      { from: 'beta', to: 'STEINS;GATE', target: '世界线 STEINS;GATE', session: '实验记录' },
+    ] as const) {
+      test(`streaming: the shift to ${to} lands, and the composer takes text at once`, async ({ page, app }) => {
+        await app.enter('streaming', { worldline: from });
+        await page.getByRole('button', { name: /^世界线 / }).click();
+        await page.getByRole('button', { name: `跃迁至 ${to}` }).click();
+        const shift = page.getByRole('status', { name: `世界线跃迁：${to}` });
+        await expect(shift).toBeVisible();
+        await expect(shift).toHaveCount(0, { timeout: 40_000 });
+        // Whatever is still settling neither covers the composer nor holds it back.
+        await app.composer().click({ timeout: 1000 });
+        await page.keyboard.type('到了');
+        await expect(app.composer()).toHaveValue('到了');
+        await expect(page.getByRole('button', { name: new RegExp(`^${target}`) })).toBeVisible();
+        await expect(app.session(session)).toBeVisible();
+      });
+    }
+
+    test('shift-failure: a refused shift comes back to the source worldline', async ({ page, app }) => {
+      await app.enter('shift-failure');
+      await page.getByRole('button', { name: /^世界线 STEINS;GATE/ }).click();
+      await page.getByRole('button', { name: '跃迁至 β' }).click();
+      const shift = page.getByRole('status', { name: '世界线跃迁：β' });
+      await expect(shift).toBeVisible();
+      await expect(shift).toHaveCount(0, { timeout: 40_000 });
+      await expect(page.getByRole('status').filter({ hasText: '世界线切换失败，已留在原来的世界线。请稍后再试。' })).toBeVisible();
+      await expect(page.getByRole('button', { name: /^世界线 STEINS;GATE/ })).toBeVisible();
+      await expect(app.session('实验记录')).toBeVisible();
+      await expect(app.composer()).toBeEnabled();
+    });
+  });
 });
 
 test.describe('system pages', () => {
