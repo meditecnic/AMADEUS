@@ -113,3 +113,43 @@ async def test_gemini_gets_its_signed_parts_back_and_all_results_in_one_message(
     assert [answer["response"]["result"][-8:] for answer in answers] == ["result 0", "result 1"]
     assert body["toolConfig"] == {"functionCallingConfig": {"mode": "NONE"}}
     assert "result 0" not in json.dumps(body["systemInstruction"])
+    [declared] = body["tools"][0]["functionDeclarations"]
+    # `parameters` knows only an OpenAPI subset: additionalProperties there makes Gemini refuse the whole request.
+    assert "parameters" not in declared
+    assert declared["parametersJsonSchema"] == TOOLS[0]["function"]["parameters"]
+
+
+def _delta(call_id, query, **fields) -> dict:
+    return {**({"id": call_id} if call_id else {}), "type": "function",
+            "function": {"name": "web_search", "arguments": json.dumps({"query": query})}, **fields}
+
+
+@pytest.mark.parametrize("chunks", [
+    pytest.param([[_delta("same", "a", index=0), _delta("same", "b", index=1)]], id="one_id_for_both"),
+    pytest.param([[_delta("c1", "a")], [_delta("c2", "b")]], id="no_index"),
+    pytest.param([[_delta("c1", "a", index=0)], [_delta("c2", "b", index=0)]], id="same_index"),
+])
+async def test_calls_made_together_stay_apart(chunks):
+    body = await _round_trip(OpenAICompatibleAdapter, "muse-30b", [
+        {"choices": [{"delta": {"tool_calls": calls}}]} for calls in chunks])
+
+    called, *answers = body["messages"][-3:]
+    assert [json.loads(call["function"]["arguments"])["query"] for call in called["tool_calls"]] == ["a", "b"]
+    ids = [call["id"] for call in called["tool_calls"]]
+    assert len(set(ids)) == 2 and ids == [answer["tool_call_id"] for answer in answers]
+
+
+@pytest.mark.parametrize("numbered", [{"index": 0}, {}])
+async def test_a_call_sent_in_pieces_is_one_call_and_keeps_a_late_signature(numbered):
+    signature = {"google": {"thought_signature": "sig"}}
+    pieces = [
+        {"id": "c1", "type": "function", "function": {"name": "web_search", "arguments": '{"query":'}},
+        {"function": {"arguments": '"q"}'}},
+        {"extra_content": signature},
+    ]
+    body = await _round_trip(OpenAICompatibleAdapter, "muse-30b", [
+        {"choices": [{"delta": {"tool_calls": [{**numbered, **piece}]}}]} for piece in pieces])
+
+    [call] = body["messages"][-2]["tool_calls"]
+    assert call == {"id": "c1", "type": "function", "extra_content": signature,
+                    "function": {"name": "web_search", "arguments": '{"query":"q"}'}}

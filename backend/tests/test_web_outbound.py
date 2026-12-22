@@ -6,6 +6,7 @@ local transport that plays every outside service and keeps each request, so the 
 
 import asyncio
 import json
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -106,6 +107,7 @@ def web(monkeypatch):
     patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value="PERSONA TEST"))
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", Mock())
     monkeypatch.setattr(search_service, "minute_limit", 100)
+    monkeypatch.setattr(search_service, "_calls", deque())
     monkeypatch.setattr(jobs, "list_due_job_ids", AsyncMock(return_value=[]))
     monkeypatch.setattr(search_service, "_lock", asyncio.Lock())
     search_service.credentials_changed()
@@ -178,6 +180,9 @@ def _tools(body: dict) -> list[str]:
 
 def _results(body: dict) -> list[str]:
     return [message["content"] for message in body["messages"] if message["role"] == "tool"]
+
+
+GATE = "https://zh.wiki.example/wiki/%E5%91%BD%E8%BF%90%E7%9F%B3%E4%B9%8B%E9%97%A8"
 
 
 def _reasoned(delta: dict, thought: str) -> dict:
@@ -324,8 +329,30 @@ def test_a_model_that_never_stops_searching_is_made_to_answer(app_client, web):
     _completed(_turn(app_client, "最近有什么新闻？"))
 
     assert len(internet.queries()) == 8
-    assert internet.chat[-2]["tool_choice"] == "none"
-    assert "tools" not in internet.chat[-1]
+    assert [body.get("tool_choice") for body in internet.chat] == [None, None, None, "none", "none"]
+
+
+@pytest.mark.timeout(20)
+@pytest.mark.parametrize("asked_at_once", [1, 4])
+def test_the_answer_still_comes_when_a_model_keeps_calling_at_the_limit(app_client, web, asked_at_once):
+    before = "[EMO:neutral] ちょっと調べてみるわね。"
+    calls = [{"content": before if turn == 0 else None, "tool_calls": [
+        {"index": index, "id": f"call_{turn}_{index}", "type": "function",
+         "function": {"name": "web_search", "arguments": json.dumps({"query": f"words {turn} {index}"})}}
+        for index in range(asked_at_once)]} for turn in range(7 if asked_at_once == 1 else 3)]
+    internet = web(calls)
+    _key(app_client, "tavily")
+
+    frames = _turn(app_client, "最近有什么新闻？", effort="high")
+
+    _completed(frames)
+    said = "".join(frame["ja"] for frame in frames if frame["type"] == "segment.ready")
+    assert said.endswith(REPLY.removeprefix("[EMO:neutral] "))
+    last = internet.chat[-1]
+    assert {"web_search", "web_fetch"} <= set(_tools(last))
+    called = [call["id"] for message in last["messages"] for call in message.get("tool_calls") or ()]
+    assert called == [message["tool_call_id"] for message in last["messages"] if message["role"] == "tool"]
+    assert len(called) == len(calls) * asked_at_once
 
 
 @pytest.mark.timeout(15)
@@ -424,10 +451,16 @@ def test_an_endpoint_that_takes_no_tools_still_answers(app_client, web, monkeypa
 
     monkeypatch.setattr(internet, "handle", refuse_tools)
 
+    def web_search() -> dict:
+        found = app_client.get("/api/capabilities", params={"provider_id": model["provider_id"], "model": model["model"]})
+        return found.json()["capabilities"]["web_search"]
+
+    assert web_search()["reason"] != "model_no_tools"
     _completed(_turn(app_client, "最近有什么新闻？", model=model))
     _completed(_turn(app_client, "再说说", model=model))
 
     assert len(refused) == 1 and len(internet.chat) == 2
+    assert (web_search()["state"], web_search()["reason"]) == ("off", "model_no_tools")
 
 
 # --- O1/O3: which pages may be opened ---------------------------------------------------------------------------
@@ -442,6 +475,21 @@ def test_an_endpoint_that_takes_no_tools_still_answers(app_client, web, monkeypa
     pytest.param("（https://ja.example/wiki/X_(Y)）って何？", "https://ja.example/wiki/X_(Y)",
                  "https://ja.example/wiki/X_(Y)", id="brackets"),
     pytest.param("看看 https://Blog.example", "https://blog.example/", "https://Blog.example", id="same_address"),
+    pytest.param("看看 https://zh.wiki.example/wiki/命运石之门 写了什么", "https://zh.wiki.example/wiki/命运石之门", GATE,
+                 id="chinese_path"),
+    pytest.param("看看https://zh.wiki.example/wiki/命运石之门这一页", "https://zh.wiki.example/wiki/命运石之门", GATE,
+                 id="chinese_path_and_no_space"),
+    pytest.param("看看 https://zh.wiki.example/wiki/命运石之门", GATE.lower(), GATE, id="chinese_path_escaped"),
+    pytest.param(f"看看 {GATE}", GATE.lower(), GATE, id="escape_in_lower_case"),
+    pytest.param(f"看看 {GATE}", "https://zh.wiki.example/wiki/命运石之门", GATE, id="escape_spelled_out"),
+    pytest.param("看https://blog.example/a和https://blog.example/b，谁对", "https://blog.example/b",
+                 "https://blog.example/b", id="two_without_spaces"),
+    pytest.param("看看 https://blog.example/post#part-2", "https://blog.example/post",
+                 "https://blog.example/post#part-2", id="fragment_left_out"),
+    pytest.param("看看 https://zh.wiki.example/wiki/命运石之门", "https://zh.wiki.example/wiki/命运石之门?note=secret", None,
+                 id="query_added_to_chinese_path"),
+    pytest.param("看看 https://blog.example/a%2Fb", "https://blog.example/a/b", None, id="escaped_slash_is_not_a_slash"),
+    pytest.param("看看 https://[bad/path", "https://[worse/path", None, id="not_an_address"),
     pytest.param("看看 https://blog.example/post", "https://blog.example/post?note=secret", None, id="query_added"),
     pytest.param("看看 https://blog.example/post?id=7", "https://blog.example/post?id=8", None, id="query_changed"),
     pytest.param("看看 https://blog.example/post", "https://blog.example/post#secret", None, id="fragment_added"),

@@ -828,7 +828,8 @@ class GeminiAdapter(LLMInterface):
                 {
                     "name": function.get("name"),
                     "description": function.get("description", ""),
-                    "parameters": function.get("parameters", {"type": "object"}),
+                    # `parameters` takes an OpenAPI subset that refuses additionalProperties.
+                    "parametersJsonSchema": function.get("parameters", {"type": "object"}),
                 }
             )
         return [{"functionDeclarations": declarations}]

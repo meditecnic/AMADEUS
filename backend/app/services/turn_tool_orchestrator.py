@@ -111,6 +111,10 @@ def provider_tool_capable(provider: Any) -> bool:
     return key not in _WITHOUT_TOOLS and model_catalog.supports_tools(provider_id, model_id, base_url or None)
 
 
+def refused_tools(provider_id: str, model_id: str, base_url: str | None) -> bool:
+    return any(key[:2] == (provider_id, model_id) and base_url in (None, key[2]) for key in _WITHOUT_TOOLS)
+
+
 def remember_without_tools(provider: Any) -> None:
     _WITHOUT_TOOLS.add(_model_key(provider))
 

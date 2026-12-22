@@ -9,7 +9,7 @@ from typing import Any
 
 @dataclass(slots=True)
 class ToolCallAssembler:
-    """Stream-local index/id/alias map. One call per index or aliased id."""
+    """Stream-local index/id/alias map. One call per index, or per id when the stream sends no index."""
 
     calls: dict[str, dict[str, Any]] = field(default_factory=dict)
     index_to_id: dict[int, str] = field(default_factory=dict)
@@ -39,35 +39,27 @@ class ToolCallAssembler:
                 slot["function"]["arguments"] += function["arguments"]
             if call.get("type"):
                 slot["type"] = call["type"]
+            if call.get("extra_content"):
+                slot["extra_content"] = {**slot.get("extra_content", {}), **call["extra_content"]}
         return self.calls
 
     def _resolve_id(self, call: dict[str, Any], offset: int, seq: int) -> str:
-        raw_index = call.get("index")
         try:
-            index = int(offset if raw_index is None else raw_index)
-        except (TypeError, ValueError):
-            index = offset
-        names = []
-        for key in ("id", "call_id", "item_id"):
-            value = call.get(key)
-            if value is not None and str(value).strip() != "":
-                names.append(str(value).strip())
-        if index in self.index_to_id:
-            stable = self.index_to_id[index]
-            for name in names:
-                self.aliases[name] = stable
-            return stable
+            index, numbered = int(call["index"]), True
+        except (KeyError, TypeError, ValueError):
+            index, numbered = offset, False
+        names = [str(call[key]).strip() for key in ("id", "call_id", "item_id") if str(call.get(key) or "").strip()]
+        known = next((self.aliases[name] for name in names if name in self.aliases), None)
+        stable = self.index_to_id.get(index) if numbered or not names else known
+        # Some endpoints number every call 0: a named call under an id not seen yet is another one.
+        if stable is None or (names and known is None and (call.get("function") or {}).get("name")):
+            stable = names[0] if names else f"turn-{seq}-{offset}"
+            if stable in self.calls:
+                # Two calls under one id would be answered as one.
+                stable = f"{stable}-{len(self.calls)}"
+            self.index_to_id[index] = stable
         for name in names:
-            mapped = self.aliases.get(name) or (name if name in self.calls else None)
-            if mapped:
-                self.index_to_id[index] = mapped
-                for extra in names:
-                    self.aliases[extra] = mapped
-                return mapped
-        stable = names[0] if names else f"turn-{seq}-{offset}"
-        self.index_to_id[index] = stable
-        for name in names:
-            self.aliases[name] = stable
+            self.aliases.setdefault(name, stable)
         return stable
 
 

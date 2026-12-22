@@ -18,6 +18,7 @@ from app.services.model_catalog import is_user_custom_provider, model_catalog
 from app.services.provider_runtime import deepseek_service
 from app.services.search import search_service
 from app.services.speech import speech_service
+from app.services.turn_tool_orchestrator import refused_tools
 
 ABILITIES = ("vision", "ocr", "web_search", "web_fetch", "voice_input", "sheets")
 OPT_IN_ABILITIES = ("vision", "ocr", "web_search", "web_fetch")
@@ -170,7 +171,8 @@ async def capability_manifest(provider_id: str, model: str) -> dict[str, Any]:
         "source": "models_dev" if found else "unknown",
     }
     context = AbilityContext(provider_id, model, supports, is_user_custom_provider(provider_id),
-                             takes_tools=model_catalog.supports_tools(provider_id, model, endpoint or None))
+                             takes_tools=model_catalog.supports_tools(provider_id, model, endpoint or None)
+                             and not refused_tools(provider_id, model, endpoint or None))
     chosen = await capability_opt_ins(provider_id, endpoint, model) if context.compatible else {}
     capabilities = {}
     for name in ABILITIES:

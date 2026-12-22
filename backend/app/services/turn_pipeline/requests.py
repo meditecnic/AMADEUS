@@ -10,6 +10,7 @@ from app.services.turn_pipeline.attachments_context import (
 from app.services.web_outbound import WEB_TOOL_NAMES, LookupFailed, TurnOutbound
 
 MAX_TOOL_ROUNDS = 6
+CLOSING_RETRIES = 2
 # What endpoints answer when a model or its host does not take tools.
 _TOOLS_REFUSED = {400, 404, 422}
 
@@ -67,19 +68,20 @@ class TurnRequests:
 
     async def generate(self):
         said, emotion, tagged = "", self.turn.session.last_assistant_emotion, False
-        for round_number in range(MAX_TOOL_ROUNDS + 1):
-            closing = round_number == MAX_TOOL_ROUNDS or self.outbound.spent
+        rounds = closing_rounds = 0
+        while True:
+            closing = rounds >= MAX_TOOL_ROUNDS or self.outbound.spent
+            closing_rounds += closing
             text, emotion, calls, found, message = await self.ask(emotion, closing)
             said, tagged = said + text, tagged or found
-            if not calls:
+            if not calls or closing_rounds > CLOSING_RETRIES:
                 break
             if closing:
-                if not said.strip():
-                    self.tools = None
-                    said, emotion, _, tagged, _ = await self.ask(emotion, False)
-                break
+                # Some models cannot be told not to call: they hear that the limit is reached and answer then.
+                self.outbound.close()
             self.called.append(message)
             self.called.extend(await self.run_calls(message["tool_calls"]))
+            rounds += 1
             await self.send_status()
         return said, emotion, tagged
 
@@ -133,7 +135,7 @@ class TurnRequests:
         try:
             if arguments is None:
                 raise LookupFailed("bad_arguments")
-            target = self.outbound.target(name, arguments)
+            target = self.outbound.reserve(name, arguments)
             await self.send_status(**orchestrator.tool_status_payload(name), query=target)
             return {"content": orchestrator.web_result_text(target, await self.outbound.run(name, target))}
         except LookupFailed as exc:
