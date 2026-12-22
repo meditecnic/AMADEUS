@@ -1122,7 +1122,7 @@ it('dispatch67 item 1: a failed DELETE does not cancel the pending HTTP entry', 
   expect(openErrorToast()).toBeNull();
 });
 
-it('dispatch67 item 2: self first-send keeps playback and input when transport closes after confirmation', async () => {
+it('a self first line whose transport closes after confirmation waits on screen and keeps playback', async () => {
   localStorage.setItem('amadeus_pc_identity_mode', 'self');
   playback.playing = true;
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
@@ -1145,7 +1145,9 @@ it('dispatch67 item 2: self first-send keeps playback and input when transport c
   });
   expect(active()).toBe('new');
   expect(rows.find(row => row.id === 'new')?.identity_mode).toBe('self');
-  expect(screen.getByLabelText('输入消息')).toHaveValue('self 保留输入');
+  expect(screen.getByLabelText('输入消息')).toHaveValue('');
+  expect(screen.getByText('self 保留输入')).toBeInTheDocument();
+  expect(screen.getByText('正在发送…')).toBeInTheDocument();
   expect(audioPlayer.stopAll).not.toHaveBeenCalled();
   expect(FakeWebSocket.instances.flatMap(sentTypes)).not.toContain('voice.stop');
   expect(FakeWebSocket.instances.flatMap(sentTypes)).not.toContain('chat.send');

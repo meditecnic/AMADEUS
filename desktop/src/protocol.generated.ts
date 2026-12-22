@@ -126,6 +126,7 @@ export interface ChatSend {
   type: 'chat.send';
   content: string;
   conversation_id?: string;
+  worldline?: Worldline;
   attachment_ids?: string[];
   voice_preview_id?: string;
 }

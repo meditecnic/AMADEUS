@@ -379,45 +379,51 @@ describe('[651] a send keeps what was there when Send was pressed', () => {
     expect(trayNames()).toEqual([]);
   });
 
-  it('switching conversation while the file uploads sends nothing there and leaves both drafts where they were', async () => {
+  it('switching conversation while the file uploads still sends the line to its own conversation', async () => {
     await mountReady();
     await sendFromBlankWithNotes('甲：请看这份笔记');
+    expect(input().value).toBe('');
+    expect(trayNames()).toEqual([]);
     await openHistory('conv-b');
     fireEvent.change(input(), { target: { value: 'B 私稿' } });
     await finishUpload(0, json(attachmentRecord('att-1'), 201));
 
-    expect(allSends()).toEqual([]);
+    expect(allSends()).toEqual([{
+      type: 'chat.send', content: '甲：请看这份笔记', conversation_id: 'created-1', worldline: 'steins_gate', attachment_ids: ['att-1'],
+    }]);
     expect(input().value).toBe('B 私稿');
-    expect(trayNames()).toEqual([]);
-    expect(screen.getByRole('alert')).toHaveTextContent('没有发出去');
+    expect(screen.queryByText('甲：请看这份笔记')).toBeNull();
+  });
 
+  it('a line its conversation refuses after switching away goes back to that conversation', async () => {
+    await mountReady();
+    await sendFromBlankWithNotes('甲：请看这份笔记');
+    await openHistory('conv-b');
+    await finishUpload(0, json(attachmentRecord('att-1'), 201));
+    act(() => { latest().emit({ type: 'error', code: 'send_failed', recoverable: true, message: '发送失败' }); });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('没有发出去');
+    expect(input().value).toBe('');
     await openHistory('created-1');
     expect(input().value).toBe('甲：请看这份笔记');
     expect(trayNames().join('')).toContain('notes.txt');
-    await pressSend();
-    expect(uploads).toHaveLength(1);
-    expect(allSends()).toEqual([
-      { type: 'chat.send', content: '甲：请看这份笔记', conversation_id: 'created-1', attachment_ids: ['att-1'] },
-    ]);
-
-    await openHistory('conv-b');
-    expect(input().value).toBe('B 私稿');
   });
 
-  it('switching world line while the file uploads sends nothing on the new line', async () => {
+  it('switching world line while the file uploads sends the line to the world line it was written on', async () => {
     const view = await mountReady();
     await sendFromBlankWithNotes('甲：请看这份笔记');
     view.rerender(<Workstation worldline="beta" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     await flush(50);
-    await act(async () => { latest().open(); });
-    await flush(50);
     fireEvent.change(input(), { target: { value: 'β 线的草稿' } });
     await finishUpload(0, json(attachmentRecord('att-1'), 201));
+    await act(async () => { latest().open(); });
+    await flush(50);
 
-    expect(allSends()).toEqual([]);
+    expect(allSends()).toEqual([{
+      type: 'chat.send', content: '甲：请看这份笔记', conversation_id: 'created-1', worldline: 'steins_gate', attachment_ids: ['att-1'],
+    }]);
     expect(input().value).toBe('β 线的草稿');
     expect(trayNames()).toEqual([]);
-    expect(screen.getByRole('alert')).toHaveTextContent('没有发出去');
   });
 
   it('logging out while the file uploads sends nothing afterwards', async () => {
@@ -467,7 +473,7 @@ describe('[651] a send keeps what was there when Send was pressed', () => {
     ]);
   });
 
-  it('switching world line while the new conversation is being created leaves the draft and file on the original line', async () => {
+  it('switching world line while the new conversation is being created still sends the line on the original one', async () => {
     creationHeld = deferred<void>();
     const view = await mountReady();
     fireEvent.change(input(), { target: { value: 'SG 空白页草稿' } });
@@ -479,18 +485,14 @@ describe('[651] a send keeps what was there when Send was pressed', () => {
     await flush(50);
     await act(async () => { creationHeld!.resolve(); });
     await flush(300);
+    expect(uploads.map((upload) => upload.conversationId)).toEqual(['created-1']);
+    await finishUpload(0, json(attachmentRecord('att-1'), 201));
 
-    expect(allSends()).toEqual([]);
-    expect(uploads).toEqual([]);
+    expect(allSends()).toEqual([{
+      type: 'chat.send', content: 'SG 空白页草稿', conversation_id: 'created-1', worldline: 'steins_gate', attachment_ids: ['att-1'],
+    }]);
     expect(input().value).toBe('');
     expect(trayNames()).toEqual([]);
-
-    view.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    await flush(50);
-    await act(async () => { latest().open(); });
-    await flush(50);
-    expect(input().value).toBe('SG 空白页草稿');
-    expect(trayNames().join('')).toContain('notes.txt');
   });
 });
 
@@ -537,7 +539,7 @@ async function speak(text: string, previewId: string) {
   expect(input().value).toBe(text);
 }
 
-describe('[654] a send that left its conversation stays unsent, even after coming back', () => {
+describe('[654] a line on its way out stays apart from what is written next', () => {
   beforeEach(() => {
     setTranscriber(socketTranscriber);
     installMicrophone();
@@ -547,62 +549,35 @@ describe('[654] a send that left its conversation stays unsent, even after comin
     Reflect.deleteProperty(navigator, 'mediaDevices');
   });
 
-  it('coming back before the upload finishes sends nothing, and what the user then changed is what goes out', async () => {
+  it('coming back before the upload finishes sends the old line once and leaves the new one to the user', async () => {
     await mountReady();
     await sendFromBlankWithNotes('甲：原计划发送');
     await openHistory('conv-b');
     await openHistory('created-1');
-    expect(input().value).toBe('甲：原计划发送');
-    expect(trayNames().join('')).toContain('notes.txt');
-    fireEvent.click(screen.getByRole('button', { name: '移除 notes.txt' }));
-    fireEvent.change(input(), { target: { value: '改主意了不发旧话' } });
+    expect(input().value).toBe('');
+    fireEvent.change(input(), { target: { value: '接着写的下一句' } });
     await finishUpload(0, json(attachmentRecord('att-1'), 201));
 
-    expect(allSends()).toEqual([]);
-    expect(input().value).toBe('改主意了不发旧话');
+    expect(allSends()).toMatchObject([{ content: '甲：原计划发送', conversation_id: 'created-1', attachment_ids: ['att-1'] }]);
+    expect(input().value).toBe('接着写的下一句');
     expect(trayNames()).toEqual([]);
-    expect(screen.getByRole('alert')).toHaveTextContent('没有发出去');
-
-    await pressSend();
-    expect(allSends()).toHaveLength(1);
-    expect(allSends()[0]).toMatchObject({ type: 'chat.send', content: '改主意了不发旧话', conversation_id: 'created-1' });
-    expect(allSends()[0]).not.toHaveProperty('attachment_ids');
   });
 
-  it('a spoken line left unsent keeps its preview in its own conversation and nowhere else', async () => {
+  it('a spoken line keeps its preview when it goes out from another conversation, and nothing else gets it', async () => {
     await mountReady();
     await speak('甲：语音说的这句', 'vp-1');
     await attachNotes();
     await pressSend();
-    expect(uploads).toHaveLength(1);
     await openHistory('conv-b');
     await finishUpload(0, json(attachmentRecord('att-1'), 201));
-    expect(allSends()).toEqual([]);
+    expect(allSends()).toMatchObject([{
+      content: '甲：语音说的这句', conversation_id: 'created-1', attachment_ids: ['att-1'], voice_preview_id: 'vp-1',
+    }]);
 
-    await openHistory('created-1');
-    expect(input().value).toBe('甲：语音说的这句');
-    await pressSend();
-    expect(allSends()).toEqual([
-      {
-        type: 'chat.send',
-        content: '甲：语音说的这句',
-        conversation_id: 'created-1',
-        attachment_ids: ['att-1'],
-        voice_preview_id: 'vp-1',
-      },
-    ]);
-
-    await flush(300);
-    fireEvent.keyDown(screen.getByRole('button', { name: '会话操作 新会话 1' }), { key: 'Enter' });
-    fireEvent.click(screen.getByRole('menuitem', { name: '删除 新会话 1' }));
-    fireEvent.click(screen.getByRole('button', { name: '删除会话' }));
-    await flush(100);
-    await act(async () => { latest().open(); });
-    await flush(50);
     fireEvent.change(input(), { target: { value: '全新手打的一句话' } });
     await pressSend();
     expect(allSends()).toHaveLength(2);
-    expect(allSends()[1]).toMatchObject({ type: 'chat.send', content: '全新手打的一句话' });
+    expect(allSends()[1]).toMatchObject({ content: '全新手打的一句话', conversation_id: 'conv-b' });
     expect(allSends()[1]).not.toHaveProperty('voice_preview_id');
   });
 });

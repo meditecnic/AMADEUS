@@ -1008,11 +1008,13 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         }
         const wanted = typeof frame.conversation_id === 'string' ? frame.conversation_id : null;
         const removed = conversationId !== null && !currentRows().some(row => row.id === conversationId);
-        if (removed && wanted === conversationId) {
+        const sendWorldline = wanted !== null && frame.worldline !== undefined ? worldlineOf(frame.worldline) : worldline;
+        const targetRows = conversations(name, client, session, sendWorldline);
+        if (wanted !== null && !targetRows.some(row => row.id === wanted)) {
           emit({ type: 'error', code: 'send_conversation_not_found', recoverable: true, message: '请求的会话不存在或不属于当前世界线。' });
           return;
         }
-        if (removed || (wanted !== null ? wanted !== conversationId : !confirmed)) {
+        if (wanted === null && (removed || !confirmed)) {
           emit({ type: 'error', code: 'send_conversation_mismatch', recoverable: true, message: '这条消息属于另一个会话，没有发出。' });
           return;
         }
@@ -1020,7 +1022,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           emit({ type: 'error', code: 'send_too_long', recoverable: true, message: '消息太长了，请分几次发（上限 8000 字）。' });
           return;
         }
-        if (conversationId && state(name, client).sealedConversations.has(conversationId)) {
+        const targetId = wanted ?? conversationId;
+        if (targetId && state(name, client).sealedConversations.has(targetId)) {
           emit({ type: 'error', code: 'send_erasure_pending', recoverable: true, message: '这个会话正在清除，请稍后再试。' });
           return;
         }
@@ -1028,7 +1031,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           emit({ type: 'error', code: 'send_failed', message: scenario.chatError, recoverable: true });
           return;
         }
-        let conversation = currentRows().find(row => row.id === conversationId);
+        let conversation = targetRows.find(row => row.id === targetId);
         if (!conversation) {
           if (attachmentIds.length) {
             emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '附件无效或未绑定到当前会话。' });
@@ -1050,7 +1053,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         }
         const turn: MockTurn = {
           id: `mock-turn-${++counter}`,
-          worldline,
+          worldline: sendWorldline,
           conversation,
           content: trimmed,
           ...(attachmentIds.length ? { attachmentIds } : {}),
@@ -1067,7 +1070,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           });
         }
         lane.push(turn);
-        emit({ type: 'turn.accepted', task_id: turn.id, conversation_id: conversation.id, worldline, queued });
+        emit({ type: 'turn.accepted', task_id: turn.id, conversation_id: conversation.id, worldline: sendWorldline, queued });
         if (queued) {
           publish(turn);
         } else if (scenario.startDelayTrigger && turn.content.includes(scenario.startDelayTrigger) && (scenario.startDelayMs ?? 0) > 0) {

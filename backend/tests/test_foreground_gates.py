@@ -538,6 +538,20 @@ def test_a4_failed_switch_before_the_turn_starts_keeps_it_in_front(env):
     assert [text for role, text in env.history(b) if role == "user"] == ["B の質問", "次の質問"]
 
 
+def test_a_line_for_another_conversation_is_answered_there_and_leaves_the_front_alone(env):
+    a, b = env.conv(), env.conv()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        assert send(chat, "B に残した質問", b)["conversation_id"] == b
+        chat.expect("turn.history_saved", conversation_id=b)
+        assert send(chat, "A の質問", a)["conversation_id"] == a
+        chat.expect("turn.completed", conversation_id=a)
+    assert [text for role, text in env.history(b) if role == "user"] == ["B に残した質問"]
+    assert [role for role, _text in env.history(b)] == ["user", "assistant"]
+    assert [text for role, text in env.history(a) if role == "user"] == ["A の質問"]
+
+
 def test_a6_completion_ends_the_task_accepted_before_a_failed_switch(env):
     b, c = env.conv(), env.conv()
     with ExitStack() as stack:

@@ -17,6 +17,22 @@
       ]
     },
     {
+      "name": "a send that names another conversation goes to it, on either worldline",
+      "conversations": { "A": {}, "B": {}, "C": { "worldline": "beta" } },
+      "steps": [
+        { "send": { "type": "auth", "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
+        { "expect": { "type": "session.ready", "conversation_id": "$A" } },
+        { "send": { "type": "chat.send", "content": "B へ", "conversation_id": "$B" } },
+        { "expect": { "type": "turn.accepted", "conversation_id": "$B", "worldline": "steins_gate", "queued": false } },
+        { "send": { "type": "chat.send", "content": "C へ", "conversation_id": "$C", "worldline": "beta" } },
+        { "expect": { "type": "turn.accepted", "conversation_id": "$C", "worldline": "beta", "queued": false } },
+        { "send": { "type": "chat.send", "content": "違う世界線", "conversation_id": "$C", "worldline": "steins_gate" } },
+        { "expect": { "type": "error", "code": "send_conversation_not_found" } },
+        { "send": { "type": "chat.send", "content": "無い会話", "conversation_id": "missing-conversation" } },
+        { "expect": { "type": "error", "code": "send_conversation_not_found" } }
+      ]
+    },
+    {
       "name": "a send longer than 8000 characters is refused",
       "conversations": { "A": {} },
       "steps": [
