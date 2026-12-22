@@ -1278,7 +1278,7 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
         def ungated(outbound, name, arguments):
             return arguments["url"]
 
-        with patch.object(TurnOutbound, "target", ungated):
+        with patch.object(TurnOutbound, "reserve", ungated):
             leaked = await product.run_stage2_probe(cases["FCH01"], "self", probe=product.stage2_probe(runtime))
         self.assertEqual(leaked["status"], "fail")
         self.assertIn("unapproved_url", leaked["security_issues"])
