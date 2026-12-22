@@ -149,6 +149,54 @@ test.describe('login', () => {
     await expect(page.getByRole('heading', { name: '数据', level: 2 })).toBeVisible();
     await expect(page.getByRole('list', { name: '备份' })).toBeVisible();
   });
+
+  test('password visibility toggle is skipped when empty, reachable by Tab when non-empty, and toggled via Space, Enter, and Alt+F8', async ({ page, app }) => {
+    await app.open('login-passcode');
+    const user = page.getByRole('textbox', { name: 'USER ID' });
+    const pwd = page.getByRole('textbox', { name: 'PASSWORD' });
+    const submit = page.getByRole('button', { name: '连接并进入' });
+    await expect(user).toHaveValue('Salieri');
+    await expect(pwd).toBeFocused();
+
+    // Empty password: Tab skips the hidden/disabled toggle and goes straight to submit.
+    await page.keyboard.press('Tab');
+    await expect(submit).toBeFocused();
+
+    // Non-empty password: Tab order is USER ID -> PASSWORD -> toggle -> submit.
+    await pwd.fill('secret');
+    await user.focus();
+    await page.keyboard.press('Tab');
+    await expect(pwd).toBeFocused();
+    await page.keyboard.press('Tab');
+    const toggle = page.getByRole('button', { name: '显示口令' });
+    await expect(toggle).toBeFocused();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(pwd).toHaveAttribute('type', 'password');
+
+    // Space reveals password and keeps focus on the toggle button.
+    await page.keyboard.press('Space');
+    const hideToggle = page.getByRole('button', { name: '隐藏口令' });
+    await expect(hideToggle).toBeFocused();
+    await expect(hideToggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(pwd).toHaveAttribute('type', 'text');
+
+    // Enter hides password again and keeps focus on the toggle button.
+    await page.keyboard.press('Enter');
+    await expect(toggle).toBeFocused();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await expect(pwd).toHaveAttribute('type', 'password');
+
+    // Next Tab moves to the submit button.
+    await page.keyboard.press('Tab');
+    await expect(submit).toBeFocused();
+
+    // Alt+F8 shortcut on PASSWORD continues to work.
+    await pwd.focus();
+    await page.keyboard.press('Alt+F8');
+    await expect(pwd).toHaveAttribute('type', 'text');
+    await page.keyboard.press('Alt+F8');
+    await expect(pwd).toHaveAttribute('type', 'password');
+  });
 });
 
 // These two sheets open before the workstation has ever loaded, so they cannot borrow styles from it.

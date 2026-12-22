@@ -376,4 +376,74 @@ describe('MemorySpace with the archive', () => {
     expect(screen.queryByTestId('reading-dom')).toBeNull();
     await act(async () => { await Promise.resolve(); });
   });
+
+  it('ignores CJK IME composing Enter and Escape across all Memory Space inputs without submitting, cancelling, or exiting', async () => {
+    serve('normal');
+    const { onClose } = mount();
+    await plateReady();
+
+    fireEvent.click(screen.getByRole('tab', { name: '档案 INDEX' }));
+    await screen.findByTestId('archive-view');
+
+    // 1. Search input: composing Escape must not exit Memory Space.
+    const searchInput = screen.getByRole('textbox', { name: '搜索档案' });
+    fireEvent.change(searchInput, { target: { value: 'shi' } });
+    fireEvent.keyDown(searchInput, { key: 'Escape', isComposing: true });
+    fireEvent.keyDown(searchInput, { key: 'Escape', keyCode: 229 });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // 2. Create-topic input: composing Enter must not submit; composing Escape must not cancel or exit.
+    fireEvent.click(screen.getByRole('button', { name: '+ 新建主题' }));
+    const createInput = screen.getByRole('textbox', { name: '新主题名称' });
+    fireEvent.change(createInput, { target: { value: 'shiyan' } });
+    fireEvent.keyDown(createInput, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(createInput, { key: 'Enter', keyCode: 229 });
+    expect(calls.some((call) => call.startsWith('POST /api/memory/topics'))).toBe(false);
+    expect(screen.getByRole('textbox', { name: '新主题名称' })).toHaveValue('shiyan');
+
+    fireEvent.keyDown(createInput, { key: 'Escape', isComposing: true });
+    fireEvent.keyDown(createInput, { key: 'Escape', keyCode: 229 });
+    expect(screen.getByRole('textbox', { name: '新主题名称' })).toHaveValue('shiyan');
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Non-composing Escape cancels create-topic without closing Memory Space.
+    fireEvent.keyDown(createInput, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: '新主题名称' })).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+
+    // 3. Rename-topic input: open via topic filter, then test composing Enter/Escape and non-composing Escape.
+    fireEvent.click(screen.getByRole('button', { name: '主题筛选' }));
+    const topicOptions = screen.getAllByRole('option');
+    fireEvent.click(topicOptions[1]);
+    fireEvent.click(await screen.findByRole('button', { name: '重命名该主题' }));
+    const renameInput = screen.getByRole('textbox', { name: '主题新名称' });
+    fireEvent.change(renameInput, { target: { value: 'xinming' } });
+    fireEvent.keyDown(renameInput, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(renameInput, { key: 'Enter', keyCode: 229 });
+    expect(calls.some((call) => call.startsWith('PATCH /api/memory/topics/'))).toBe(false);
+    expect(screen.getByRole('textbox', { name: '主题新名称' })).toHaveValue('xinming');
+
+    fireEvent.keyDown(renameInput, { key: 'Escape', isComposing: true });
+    fireEvent.keyDown(renameInput, { key: 'Escape', keyCode: 229 });
+    expect(screen.getByRole('textbox', { name: '主题新名称' })).toHaveValue('xinming');
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Non-composing Escape cancels rename without closing Memory Space.
+    fireEvent.keyDown(renameInput, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: '主题新名称' })).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+
+    // 4. Record editor textarea: composing Escape must not close editor or Memory Space.
+    fireEvent.change(searchInput, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: '主题筛选' }));
+    fireEvent.click(screen.getAllByRole('option')[0]);
+    fireEvent.click((await screen.findAllByText('小黑三岁了。'))[0]);
+    fireEvent.click(await screen.findByTestId('archive-edit-fact'));
+    const editor = await screen.findByRole('textbox', { name: '纠正后的文本' });
+    fireEvent.change(editor, { target: { value: 'caogao' } });
+    fireEvent.keyDown(editor, { key: 'Escape', isComposing: true });
+    fireEvent.keyDown(editor, { key: 'Escape', keyCode: 229 });
+    expect(screen.getByRole('textbox', { name: '纠正后的文本' })).toHaveValue('caogao');
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

@@ -355,7 +355,7 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
   // Reduced motion: a short opacity fade only, with a fallback in case transitionend never arrives.
   useEffect(() => {
     if (!exiting || !reduced) return;
-    const id = window.setTimeout(() => cue('gone'), 400);
+    const id = window.setTimeout(() => cue('gone'), 180);
     return () => window.clearTimeout(id);
   }, [exiting, reduced]);
 
@@ -640,14 +640,14 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
               <button
                 type="button"
                 className={`sl-peek${password ? ' is-shown' : ''}${peek ? ' is-open' : ''}`}
-                tabIndex={-1}
+                tabIndex={password ? 0 : -1}
                 aria-label={peek ? '隐藏口令' : '显示口令'}
                 aria-pressed={peek}
                 aria-hidden={!password || undefined}
                 title={peek ? '隐藏口令（Alt+F8）' : '显示口令（Alt+F8）'}
                 disabled={isAuthenticating || !password}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => { setPeek((v) => !v); pwdRef.current?.focus(); }}
+                onClick={(e) => { setPeek((v) => !v); if (e.detail > 0) pwdRef.current?.focus(); }}
               >
                 <Peek open={peek} />
               </button>

@@ -459,6 +459,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
       if (event.key === 'Escape') { unwind(true); return; }
       if (event.key === '/' && memorySpaceShortcut(event) === 'search' && !(event.target as HTMLElement | null)?.isContentEditable) {
         event.preventDefault();
