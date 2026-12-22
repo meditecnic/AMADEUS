@@ -19,8 +19,8 @@ LEXICON_PATH = (
 
 # Contract minimum: characters and aliases.
 REQUIRED_CHARACTER_READINGS = {
-    "牧瀬紅莉栖": "マキセクリス",
-    "牧瀬": "マキセ",
+    "牧瀬紅莉栖": "まきせクリス",
+    "牧瀬": "まきせ",
     "紅莉栖": "クリス",
     "岡部倫太郎": "オカベリンタロウ",
     "岡部": "オカベ",
@@ -46,6 +46,8 @@ REQUIRED_SYSTEM_READINGS = {
     "未来ガジェット研究所": "ミライガジェットケンキュウジョ",
     "Dメール": "ディーメール",
     "SERN": "セルン",
+    "CERN": "セルン",
+    "LHC": "エルエイチシー",
     "@ちゃんねる": "アットチャンネル",
     "@ch": "アットチャンネル",
     "栗悟飯とカメハメ波": "クリゴハントカメハメハ",
@@ -57,7 +59,7 @@ COMBINED_SENTENCE = (
     "牧瀬紅莉栖、鳳凰院凶真と岡部倫太郎。Amadeusと未来ガジェット研究所について話す。"
 )
 COMBINED_EXPECTED = (
-    "マキセクリス、ホウオウインキョウマとオカベリンタロウ。"
+    "まきせクリス、ホウオウインキョウマとオカベリンタロウ。"
     "アマデウスとミライガジェットケンキュウジョについて話す。"
 )
 
@@ -94,17 +96,17 @@ def test_no_duplicate_surfaces_even_case_insensitive():
     assert len(folded) == len(set(folded))
 
 
-def test_entries_have_valid_kind_evidence_and_katakana_spoken():
+def test_entries_have_valid_kind_evidence_and_kana_spoken():
     import re
 
-    katakana_only = re.compile(r"^[\u30a1-\u30f4\u30fc]+$")
+    kana_only = re.compile(r"^[\u3041-\u3096\u30a1-\u30f4\u30fc]+$")
     for entry in _load_entries():
         assert entry["kind"] in ALLOWED_KINDS, entry["surface"]
         assert isinstance(entry["evidence"], str) and entry["evidence"].strip()
-        assert katakana_only.match(entry["spoken"]), (
-            f"spoken must be pure katakana: {entry['surface']} -> {entry['spoken']}"
+        assert kana_only.match(entry["spoken"]), (
+            f"spoken must be pure kana: {entry['surface']} -> {entry['spoken']}"
         )
-        # No pointless identity entries (already-katakana surfaces).
+        # No pointless identity entries (already-kana surfaces).
         assert entry["surface"] != entry["spoken"]
 
 
@@ -113,12 +115,12 @@ def test_entries_have_valid_kind_evidence_and_katakana_spoken():
 # ---------------------------------------------------------------------------
 
 def test_longest_surface_wins_over_partial_aliases():
-    assert render_tts_pronunciation_surface("牧瀬紅莉栖") == "マキセクリス"
-    assert render_tts_pronunciation_surface("牧瀬") == "マキセ"
+    assert render_tts_pronunciation_surface("牧瀬紅莉栖") == "まきせクリス"
+    assert render_tts_pronunciation_surface("牧瀬") == "まきせ"
     assert render_tts_pronunciation_surface("鳳凰院凶真") == "ホウオウインキョウマ"
     assert render_tts_pronunciation_surface("鳳凰院") == "ホウオウイン"
     # The full-name reading must not be assembled from partial replacements.
-    assert "マキセ紅莉栖" not in render_tts_pronunciation_surface("牧瀬紅莉栖")
+    assert "まきせ紅莉栖" not in render_tts_pronunciation_surface("牧瀬紅莉栖")
 
 
 def test_idempotent_for_every_entry_and_combined_sentence():

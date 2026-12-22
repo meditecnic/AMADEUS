@@ -205,7 +205,7 @@ def test_emotion_ref_map_startup_warning_and_embarrassed_prompt_binding(tmp_path
 # ---------------------------------------------------------------------------
 
 LEXICON_SOURCE_SENTENCE = "牧瀬紅莉栖、鳳凰院凶真と岡部倫太郎。Amadeusと未来ガジェット研究所について話す。"
-LEXICON_SPOKEN_TOKENS = ("マキセクリス", "ホウオウインキョウマ", "オカベリンタロウ", "アマデウス", "ミライガジェットケンキュウジョ")
+LEXICON_SPOKEN_TOKENS = ("まきせクリス", "ホウオウインキョウマ", "オカベリンタロウ", "アマデウス", "ミライガジェットケンキュウジョ")
 LEXICON_CANONICAL_TOKENS = ("牧瀬紅莉栖", "鳳凰院凶真", "岡部倫太郎", "Amadeus", "未来ガジェット研究所")
 
 
@@ -272,6 +272,27 @@ async def test_a_line_is_spoken_when_the_voice_service_prints_to_a_gbk_console(l
 
     assert audio == b"RIFF....WAVE"
     assert printed == [heard]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("line", "heard"),
+    [
+        ("変動率は 1.048596、誤差は 0.3% 以内ね。", "変動率は 1点048596、誤差は 0点3パーセント 以内ね。"),
+        ("総額は1,200,000円、室温は25 ℃よ。", "総額は1200000円、室温は25度よ。"),
+        ("選択肢は1,2,3の三つ。バージョンは2.0.1よ。", "選択肢は1,2,3の三つ。バージョンは2点0点1よ。"),
+        ("CERN の LHC なら、説明がつくわ。", "セルン の エルエイチシー なら、説明がつくわ。"),
+    ],
+)
+async def test_numbers_units_and_abbreviations_reach_the_voice_as_words(line, heard):
+    """The voice paused at a decimal point, broke a line at a thousands comma and left %, ℃ unsaid."""
+    tts = TTSQueueManager()
+    tts.emotion_ref_map = {"neutral": {"ref_audio_path": "/fake/neutral.wav", "prompt_text": "参照プロンプト"}}
+    tts.client = _fake_http_client(MagicMock(status_code=200, content=b"RIFF....WAVE"))
+
+    await tts.synthesize_async(line, "neutral")
+
+    assert tts.client.post.await_args.kwargs["json"]["text"] == heard
 
 
 @pytest.mark.asyncio
