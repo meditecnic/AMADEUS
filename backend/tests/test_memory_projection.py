@@ -213,33 +213,3 @@ def test_projection_unavailable_store_returns_503_without_leaking_internals(clie
     res = _get(client, session_id="s-503", worldline="steins_gate", identity_mode="self", view="overview")
     assert res.status_code == 503
     assert sentinel not in res.text
-
-
-def test_experience_pin_column_backfilled_by_public_init_db(tmp_path, monkeypatch):
-    monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
-    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
-    reset_initialization_cache()
-    mem_path = tmp_path / "worldlines" / "sg" / "memory.sqlite3"
-    mem_path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(mem_path) as conn:
-        conn.executescript(
-            """
-            CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            INSERT INTO schema_meta VALUES('schema_version', '11');
-            CREATE TABLE experiences (
-                experience_id TEXT PRIMARY KEY, session_id TEXT, conversation_id TEXT,
-                identity_mode TEXT, observation_id TEXT, display_text TEXT,
-                semantic_json TEXT, semantic_fingerprint TEXT, confidence REAL,
-                status TEXT, expires_at TEXT, created_at TEXT, updated_at TEXT, deleted_at TEXT
-            );
-            INSERT INTO experiences VALUES(
-                'exp-old','s','c','self','obs','old','{}','fp',0.5,'active',NULL,'t','t',NULL
-            );
-            """
-        )
-    asyncio.run(init_db())
-    with sqlite3.connect(mem_path) as conn:
-        cols = {row[1] for row in conn.execute("PRAGMA table_info(experiences)")}
-        assert "is_pinned" in cols
-        assert conn.execute("SELECT is_pinned FROM experiences WHERE experience_id='exp-old'").fetchone()[0] == 0
-    reset_initialization_cache()

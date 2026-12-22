@@ -28,20 +28,31 @@ def _schema_version(path):
 async def test_upgrade_snapshot_precedes_every_schema_write(data_root):
     path = make_database(data_root)
     with closing(sqlite3.connect(path)) as connection:
-        connection.execute("UPDATE schema_meta SET value='11' WHERE key='schema_version'")
+        connection.execute("UPDATE schema_meta SET value='17' WHERE key='schema_version'")
         connection.commit()
     await db.init_db()
     items = backups.list_backups()
     assert len(items) == 1 and items[0]['reason'] == 'pre-upgrade'
     snapshot = data_root / 'backups' / items[0]['id'] / 'control.sqlite3'
-    assert _schema_version(snapshot) == 11
+    assert _schema_version(snapshot) == 17
     assert _schema_version(path) == db.SCHEMA_VERSION
+
+
+async def test_database_older_than_the_first_release_is_refused_and_left_as_it_was(data_root):
+    path = make_database(data_root)
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("UPDATE schema_meta SET value='16'")
+        connection.commit()
+    before = path.read_bytes()
+    with pytest.raises(RuntimeError, match='predates v0.1.0'):
+        await db.init_db()
+    assert path.read_bytes() == before
 
 
 async def test_failed_upgrade_backup_prevents_migration(data_root, monkeypatch):
     path = make_database(data_root)
     with closing(sqlite3.connect(path)) as connection:
-        connection.execute("UPDATE schema_meta SET value='11'")
+        connection.execute("UPDATE schema_meta SET value='17'")
         connection.commit()
     before = path.read_bytes()
 
@@ -52,7 +63,7 @@ async def test_failed_upgrade_backup_prevents_migration(data_root, monkeypatch):
     with pytest.raises(backups.BackupError, match='No space'):
         await db.init_db()
     assert path.read_bytes() == before
-    assert _schema_version(path) == 11
+    assert _schema_version(path) == 17
     assert backups.list_backups() == []
 
 

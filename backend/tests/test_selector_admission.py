@@ -107,33 +107,6 @@ def test_invalid_admission_patch_has_no_configuration_side_effect(app_client, bo
     assert listed_profile(app_client, provider_id) == before
 
 
-def test_existing_control_profiles_migrate_once_to_admitted(tmp_path):
-    path = tmp_path / "control.sqlite3"
-    with sqlite3.connect(path) as connection:
-        connection.executescript("""
-            CREATE TABLE schema_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-            INSERT INTO schema_meta VALUES('schema_version', '11');
-            CREATE TABLE provider_configurations (
-                provider_id TEXT PRIMARY KEY, base_url TEXT NOT NULL,
-                default_model TEXT NOT NULL, display_name TEXT NOT NULL DEFAULT '',
-                enabled INTEGER NOT NULL DEFAULT 1, created_at_utc TEXT NOT NULL DEFAULT '',
-                updated_at_utc TEXT NOT NULL);
-            INSERT INTO provider_configurations VALUES('custom:old', 'http://127.0.0.1:1/v1', 'm', 'Old', 1, 'old', 'old');
-            INSERT INTO provider_configurations VALUES('custom:disabled', 'http://127.0.0.1:1/v1', 'm', 'Disabled', 0, 'old', 'old');
-        """)
-    db.reset_initialization_cache()
-    asyncio.run(db.init_db())
-    with sqlite3.connect(path) as connection:
-        assert connection.execute("SELECT selector_admission FROM provider_configurations").fetchall() == [("admitted",), ("admitted",)]
-        connection.execute("UPDATE provider_configurations SET selector_admission='pending' WHERE provider_id='custom:old'")
-    db.reset_initialization_cache()
-    asyncio.run(db.init_db())
-    with sqlite3.connect(path) as connection:
-        assert connection.execute("SELECT selector_admission, enabled FROM provider_configurations WHERE provider_id='custom:old'").fetchone() == ("pending", 1)
-        with pytest.raises(sqlite3.IntegrityError):
-            connection.execute("UPDATE provider_configurations SET selector_admission='checked'")
-
-
 def test_existing_admitted_profile_accepts_browser_state_migration(app_client):
     created = create_profile(app_client)
     assert admit(app_client, created, "admitted").status_code == 200
