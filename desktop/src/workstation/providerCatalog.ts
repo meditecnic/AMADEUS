@@ -1,5 +1,5 @@
 /*
- * Who AMADEUS can talk through, for someone who has never set one up (U 11-09: 做得更多更全，对小白友好). Each entry
+ * Who AMADEUS can talk through, for someone who has never set one up (做得更多更全，对小白友好). Each entry
  * says what the service is in one line, where to get a key, and the address to use, so connecting is "paste the key".
  *
  * The four built-in providers have their own adapters in the backend; everything else speaks the OpenAI-compatible
@@ -7,9 +7,9 @@
  * (MIT, github.com/anomalyco/models.dev) and each service's own docs. Until the backend serves that catalog itself,
  * this list is what the page offers; "其他 OpenAI 兼容服务" covers anything not on it.
  *
- * Monthly plans (U 11-10: 用户可能也会用些 token plan) are listed with what their terms say about use outside the
+ * Monthly plans (用户可能也会用些 token plan) are listed with what their terms say about use outside the
  * vendor's tools, read from the vendor's own pages on 2026-11-10. Plans whose terms limit them to the vendor's listed
- * tools (智谱 GLM、阿里云百炼、火山方舟 Coding Plan) are left out (U 11-10: 条款不允许的就不用写在里面了); their
+ * tools (智谱 GLM、阿里云百炼、火山方舟 Coding Plan) are left out (条款不允许的就不用写在里面了); their
  * pay-as-you-go entries are in the list.
  */
 

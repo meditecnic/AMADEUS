@@ -1,7 +1,7 @@
 /*
  * What v0.2 Stage 2 carries beside a turn: the drafting sheets she hands over and the sources of a lookup
  * (contracts/protocol.v1.json, definitions `sheet` and `source_item`), what you attached, and, on the dev-mock's side
- * channel ([511], dev-mock/stage2.ts), what each model of the prototype can do.
+ * channel (dev-mock/stage2.ts), what each model of the prototype can do.
  */
 
 interface SheetBase {
@@ -88,7 +88,7 @@ export interface ComposeRequest {
 }
 
 /*
- * The lookup pool (U 12-09): several search services with free allowances, tried in the order you set. Each one's
+ * The lookup pool: several search services with free allowances, tried in the order you set. Each one's
  * allowance renews by the day or the month; one that has run out is passed over until it renews. When every free
  * allowance is spent, her model's own search may take over (it costs per lookup, so only if you allow it); with no key
  * at all, Tavily's keyless mode stands in at a limited rate. Draft fields for the Stage 2 contract
@@ -126,7 +126,7 @@ export interface SearchPool {
   /** When the free pool has nothing left: DeepSeek's own search, charged per lookup. Absent without a DeepSeek key. */
   deepseek_fallback?: boolean;
   /** With no key saved anywhere: Tavily's keyless mode, at a limited rate. Off until you turn it on: the search words
-   *  go to Tavily, which may keep them (U 12-09). */
+   *  go to Tavily, which may keep them. */
   keyless_fallback: boolean;
 }
 

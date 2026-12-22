@@ -1,7 +1,7 @@
 import type { SearchPool, Stage2Source, Stage2State, TurnExtras } from '../workstation/stage2/types';
 
 /*
- * The page's end of the [511] side channel (dev-mock/stage2.ts). Loaded only by workstation/stage2/source.ts behind
+ * The page's end of the Stage 2 side channel (dev-mock/stage2.ts). Loaded only by workstation/stage2/source.ts behind
  * `import.meta.env.DEV`, so `npm run build` drops it with the branch; the cookies the scenario bridge writes pick the
  * scenario and the client, as for every other mock request.
  */

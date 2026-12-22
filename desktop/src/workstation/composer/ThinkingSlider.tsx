@@ -11,7 +11,7 @@ export interface ThinkingStop { value: string; label: string }
 const PAD = 13;
 
 /**
- * The detents (U 12-09: "对应的挡位再做一点吸附的效果"). While dragged, the knob is held by the nearest level and lets go
+ * The detents ("对应的挡位再做一点吸附的效果"). While dragged, the knob is held by the nearest level and lets go
  * only past the middle between two, where it jumps across: the pointer's offset from a level is compressed near it
  * and stretched near the middle. The mapping stays continuous, so the knob never teleports under the hand.
  */

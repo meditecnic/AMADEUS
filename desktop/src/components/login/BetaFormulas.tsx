@@ -7,7 +7,7 @@ import '@fontsource/eb-garamond/greek-400-italic.css';
  * serif (EB Garamond) rather than drawn as pictures. Each has a reason to be on this worldline's sheet:
  *  - the Lorentz transformation: time is not the same for everyone, the first step towards sending anything back;
  *  - the Lorenz system, whose attractor is the butterfly of the butterfly effect (and whose third constant is β).
- * Only these two (U 12-08: the sheet was too crowded). They are written in left to right as the sheet comes up.
+ * Only these two (the sheet was too crowded). They are written in left to right as the sheet comes up.
  * Reduced motion: written already.
  */
 

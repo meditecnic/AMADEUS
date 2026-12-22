@@ -3,8 +3,8 @@ import { useReducedMotion } from '../design-system/useReducedMotion';
 import './actGlyph.css';
 
 /*
- * What she is doing while a reply is under way, as one small globe that moves differently for each act (U 12-09:
- * "思考时的状态就是包括工具调用…可以做多种形态", English words are fine). The idea of one mark with many motions comes
+ * What she is doing while a reply is under way, as one small globe that moves differently for each act
+ * ("思考时的状态就是包括工具调用…可以做多种形态", English words are fine). The idea of one mark with many motions comes
  * from a third-party demo; the marks are ours:
  *
  * - SG draws a chalk globe on the slate — meridians and parallels — and acts on its lines: it turns while thinking,
@@ -13,7 +13,7 @@ import './actGlyph.css';
  * - β lights the same globe as an amber dot matrix and plays each act as a field over its cells; a long think also
  *   makes the matrix finer.
  *
- * Every act stands for something she is really doing (U 12-09: no state without a signal behind it). Tool names from
+ * Every act stands for something she is really doing (no state without a signal behind it). Tool names from
  * the backend are free strings (contract: ws_status_frame.tool); it sends web_search, web_fetch,
  * recall_memory and draw_sheet. Only the known ones are mapped; an unknown tool reads as thinking, and a raw tool
  * name is never shown (Q14).

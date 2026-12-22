@@ -1,4 +1,4 @@
-/* Salieri login — a drafting sheet ([480] direction B).
+/* Salieri login — a drafting sheet.
  * Steins;Gate (.wl-sg): black paper ruled in a fine grid, a satellite, a drive train and a protractor drawn on it,
  * open to the edges, and a pen that drafts the AMADEUS wordmark at the centre: construction lines, outline, then ink.
  * β (.wl-beta): a specimen sheet on a damp teal wall, open to the edges as well: a faint drawing of old instruments,
@@ -439,7 +439,7 @@
 .sl-root:is(.handover, .exiting):not(.reduced) .sl-msg-line { animation: sl-out .2s ease forwards; }
 .sl-root.exiting:not(.reduced) .sl-dim { animation: sl-out .2s ease forwards; }
 .sl-root.exiting:not(.reduced) .sl-go { animation: sl-go-out .3s ease-in .3s forwards; }
-/* The dial stays where the eye already is (U 11-10: a glide to the centre line read as a stutter) and goes from there. */
+/* The dial stays where the eye already is (a glide to the centre line read as a stutter) and goes from there. */
 .sl-root.handover.exiting:not(.reduced) .sl-go { animation: sl-go-out .28s ease-in forwards; }
 .sl-root.handover:not(.reduced) .sl-go .trail { opacity: 1; transition-delay: .36s; }
 /* One animation only: a second transform animation on the same box keeps the compositor from running either. The
@@ -514,14 +514,14 @@
   --fr-b: rgba(64, 214, 206, .62);
   --fx: 11px;
   --amber: #ffcf96;
-  /* the word a little smaller than on the Steins;Gate sheet, the fields longer (U 12-08: they were cramped) */
+  /* the word a little smaller than on the Steins;Gate sheet, the fields longer (they were cramped) */
   --ww: clamp(420px, min(40vw, 70vh), 860px);
   --field: clamp(350px, calc(var(--ww) * .72), 580px);
 }
 .wl-beta .sl-backdrop { background: #050707; }
 .sl-root.wl-beta.handover .sl-backdrop, .sl-root.wl-beta.exiting .sl-backdrop { background: rgb(5 7 7 / .996); }
 /* The wall: the repository's generated plaster (beta-wall.webp), the same wall as the β workbench's and set to the
-   same muted slate as it shows there, a little darker (U 12-08), so that entering the workbench is no drop; its
+   same muted slate as it shows there, a little darker, so that entering the workbench is no drop; its
    grain on top; then banks of smoke over it, drawn here from noise. All of it still. */
 .sl-texture.is-wall {
   opacity: .58; mix-blend-mode: normal;
@@ -567,7 +567,7 @@
 .wl-beta .sl-dim i:first-child::after { left: -4px; }
 .wl-beta .sl-dim i:last-child::after { right: -4px; }
 
-/* The form in the wordmark's light too (U 12-08): labels in a small mono, split orange and teal at the edges like the
+/* The form in the wordmark's light too: labels in a small mono, split orange and teal at the edges like the
    word; focused, the nameplate lights as a translucent tab with a raster instead of inking solid. The fields are
    half frames, longer than on the Steins;Gate sheet: a rule along the foot and two short sides fading upwards, open
    at the top, over a smoked fill; focused, the frame lights and a sweep of light crosses the field once. */

@@ -4,7 +4,7 @@ import type { ComposeRequest, SearchPool, SearchPoolChange, SearchService, Searc
 import { SEARCH_SERVICE_IDS, routeLookup } from '../workstation/stage2/searchPool';
 
 /*
- * The [511] prototype's side channel: attachments and the web switch as the prototype's composer has them.
+ * The Stage 2 prototype's side channel: attachments and the web switch as the prototype's composer has them.
  * It never touches /ws/chat or /api/*: the turn itself, with the sheets she draws, still goes out and comes back as
  * contract frames (runtime.ts), and what goes beside your line travels on /__mock/stage2/* (vite-plugin-mock.ts, served by `vite` only, never by a build):
  *

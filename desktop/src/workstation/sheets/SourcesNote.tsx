@@ -4,7 +4,7 @@ import { OutLink } from './OutLink';
 import './sources.css';
 
 /**
- * What she looked up for a reply, said as a footnote under it (U 12-09, decision 2A: no web switch on the composer;
+ * What she looked up for a reply, said as a footnote under it (no web switch on the composer;
  * with a search service set up she decides for herself, and afterwards the reply says「查了 N 个来源」). Folded it is
  * one quiet line beside the memory marks; unfolded, the sources in the order she read them: title, site, date and
  * the line she took from it. Links open outside the app, and only http(s) ones are links (OutLink).

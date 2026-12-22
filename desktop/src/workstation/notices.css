@@ -27,10 +27,10 @@
   position: absolute; top: 8px; z-index: 20; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none;
   /* The stack keeps 30px of air round its notices for their shadows (it scrolls, so it would clip them). */
   right: calc(var(--ws-stage) - 6px); padding: 0 30px 26px;
-  /* [405] Never narrower than a sentence: at 1240 wide with the list open the space left of the stage is only ~43px,
+  /* Never narrower than a sentence: at 1240 wide with the list open the space left of the stage is only ~43px,
    * so the floor wins and the notice may cover the date for a moment, never the brand or the composer. */
   max-width: max(min(300px, calc(100vw - 32px)), calc(100vw - var(--ws-side) - var(--ws-stage) - 300px));
-  /* [397] Up to seven channels can stand at once: the stack stops above the composer's band and scrolls past that. */
+  /* Up to seven channels can stand at once: the stack stops above the composer's band and scrolls past that. */
   max-height: calc(100vh - 8px - 26px - 240px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
 }
 .ws2 .ws2-toasts .audio-error-toast {

@@ -7,14 +7,14 @@ import { BetaSpecimens, type SpecimensHandle } from './BetaSpecimens';
 import './BetaScope.css';
 
 /**
- * The β sheet ([480] direction B): open to the window's
+ * The β sheet: open to the window's
  * edges like the Steins;Gate sheet, on the β workstation's slate wall. In layers, back to front: a faint drawing of
  * old astronomical instruments in pale silver (BetaDiagram); the rain of ones and zeros over all of it (betaFlow);
  * butterflies, the butterfly effect's own animal, projected about the word and the form in the wordmark's
  * holographic light (BetaSpecimens); and equations written among them in amber (BetaFormulas). The word and the
  * form stand in the middle.
  * Typing quickens the rain and sends a drop down it with each key (the β counterpart of the Steins;Gate escapement);
- * the butterflies keep to their own slow scans (U 12-08). Checking speeds the rain up, a refused password stalls it
+ * the butterflies keep to their own slow scans. Checking speeds the rain up, a refused password stalls it
  * red and throws the butterflies out of register for a moment, and once accepted they brighten. Everything here is drawn by this code or is the repository's own texture.
  */
 export const BetaScope = memo(forwardRef<BlueprintHandle, {
