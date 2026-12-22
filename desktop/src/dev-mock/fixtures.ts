@@ -73,7 +73,8 @@ const LOOKUP_ASKED = /搜一下|查一下|搜索一下|调查一下|\bsearch\b|\
 export function mockLookup(content: string, search: typeof searchSettings, turnId: string) {
   if (!search.enabled || !LOOKUP_ASKED.test(content)) return null;
   const keyed = search.order.find((id) => id !== 'gemini_native' && search.providers[id].configured);
-  const via = keyed ? search.providers[keyed].label : search.deepseek_search_fallback.enabled ? 'DeepSeek' : null;
+  const via = keyed ? search.providers[keyed].label
+    : search.keyless_fallback.enabled ? 'Tavily' : search.deepseek_search_fallback.enabled ? 'DeepSeek' : null;
   if (!via) {
     const reason = search.deepseek_search_fallback.visible ? 'enable_deepseek_search' : 'add_search_key';
     return { reason, sheet: null };

@@ -16,6 +16,9 @@ export type LookupRoute =
   | { kind: 'paid' }
   | { kind: 'none' };
 
+export const KEYLESS_SENDS = '搜索词会发给 Tavily，Tavily 可能保留这些搜索词，用于改进服务和训练模型。';
+export const DEEPSEEK_SENDS = '搜索词和要读的网址会发给 DeepSeek，用你的 DeepSeek 密钥按次计费。';
+
 export const hasAllowance = (service: SearchService) => service.used < service.quota && !service.spent_until;
 
 export function routeLookup(pool: SearchPool): LookupRoute {
@@ -27,4 +30,11 @@ export function routeLookup(pool: SearchPool): LookupRoute {
   if (pool.deepseek_fallback) return { kind: 'deepseek' };
   if (pool.paid_fallback && pool.paid_open !== false) return { kind: 'paid' };
   return { kind: 'none' };
+}
+
+/** Sources that would work at once if they were turned on, unless a service with a key can take the lookup. */
+export function sourcesToOpen(pool: SearchPool): Array<'keyless' | 'deepseek'> {
+  if (!pool.enabled || routeLookup(pool).kind === 'service') return [];
+  const keyed = Object.values(pool.services).some((service) => service.configured);
+  return [...(keyed || pool.keyless_fallback ? [] : ['keyless' as const]), ...(pool.deepseek_fallback === false ? ['deepseek' as const] : [])];
 }
