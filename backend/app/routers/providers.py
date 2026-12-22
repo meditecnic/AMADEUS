@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, SecretStr
 
 from app.db import (
+    ProviderConfiguration,
     SelectorAdmission,
     restore_provider_configuration,
     provider_visible_models,
@@ -31,7 +32,12 @@ from app.services.model_catalog import (
     model_catalog,
 )
 from app.services.provider_adapters import ProviderRequestError
-from app.services.provider_registry import ProviderSnapshot, ProviderTask
+from app.services.provider_registry import (
+    ProviderAdapter,
+    ProviderDefinition,
+    ProviderSnapshot,
+    ProviderTask,
+)
 from app.services.public_model_catalog import refresh_catalog
 from app.services.provider_runtime import (
     configure_custom_provider,
@@ -81,6 +87,13 @@ class CustomProfileUpdate(BaseModel):
 def _definition(provider_id: str):
     try:
         return provider_registry.snapshot(provider_id, allow_unavailable=True)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+def _entry(provider_id: str) -> tuple[ProviderDefinition, ProviderAdapter]:
+    try:
+        return provider_registry.entry(provider_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -144,8 +157,11 @@ def _clear_runtime_surfaces(provider_id: str) -> None:
 
 
 async def _activate_custom_profile(
-    settings: dict[str, str], *, initial_admission: SelectorAdmission = "admitted",
-) -> dict[str, object]:
+    settings: dict[str, str],
+    *,
+    initial_admission: SelectorAdmission = "admitted",
+    catalog_id: str | None = None,
+) -> ProviderConfiguration:
     """Fail-closed two-phase: durable disabled → register runtime → durable enabled.
 
     On any failure after the first durable write, the row remains disabled and
@@ -160,7 +176,7 @@ async def _activate_custom_profile(
         display_name=settings["display_name"],
         enabled=False,
         initial_admission=initial_admission,
-        catalog_id=settings.get("catalog_id"),
+        catalog_id=catalog_id,
     )
     try:
         configure_custom_provider(
@@ -284,7 +300,7 @@ async def update_provider_settings(provider_id: str, body: ProviderSettings):
             "visible_models": await provider_visible_models(provider_id, body.visible_models)}
 
 
-def _custom_profile_response(saved: dict[str, object]) -> dict[str, object]:
+def _custom_profile_response(saved: ProviderConfiguration) -> dict[str, object]:
     return {
         "provider_id": saved["provider_id"],
         "catalog_id": saved.get("catalog_id"),
@@ -330,6 +346,8 @@ async def _connect_provider(body: ProviderConnect):
         body.provider_id and not (is_builtin_id or is_custom_id)
     ):
         raise HTTPException(422, detail={"code": "invalid_provider_configuration", "step": "save"})
+    builtin_definition: ProviderDefinition | None = None
+    builtin_adapter: ProviderAdapter | None = None
     try:
         if body.base_url:
             base_url = normalize_custom_base_url(body.base_url)
@@ -349,7 +367,8 @@ async def _connect_provider(body: ProviderConnect):
             base_url = str(existing["base_url"])
         else:
             provider_id = str(body.provider_id)
-            base_url = str(_definition(provider_id).adapter.base_url)
+            builtin_definition, builtin_adapter = _entry(provider_id)
+            base_url = str(builtin_adapter.base_url)
             existing = await get_provider_configuration(provider_id)
         definitions = {definition.id: definition for definition in provider_registry.list_definitions()}
         old_definition = definitions.get(provider_id)
@@ -360,34 +379,40 @@ async def _connect_provider(body: ProviderConnect):
     except ValueError as exc:
         raise HTTPException(422, detail={"code": "invalid_provider_configuration", "step": "save"}) from exc
     except Exception as exc:
-        failure = _request_failure(exc)
-        failure.detail["step"] = "save"
-        raise failure from exc
+        raise _request_failure(exc, step="save") from exc
 
     step = "save"
     try:
         keep_selection = body.model_id is None and existing is not None and bool(existing["default_model"])
-        model = str(existing["default_model"]) if keep_selection else (body.model_id or "").strip()
-        if is_builtin_id and existing is None and body.model_id is None:
-            model = old_definition.default_model
+        model = (
+            str(existing["default_model"])
+            if keep_selection and existing is not None
+            else (body.model_id or "").strip()
+        )
+        if builtin_definition is not None and existing is None and body.model_id is None:
+            model = builtin_definition.default_model
         if body.model_id is not None and not model:
             raise HTTPException(422, detail={"code": "model_id_required"})
-        if is_custom_profile_id(provider_id):
+        if builtin_definition is None or builtin_adapter is None:
             settings = prepare_custom_provider_settings(
                 provider_id=provider_id, base_url=base_url, default_model=model,
-                display_name=body.display_name or (existing or {}).get("display_name"),
+                display_name=body.display_name or (existing["display_name"] if existing is not None else None),
             )
-            settings["catalog_id"] = (
-                body.catalog_id if body.catalog_id is not None else (existing or {}).get("catalog_id")
+            catalog_id = (
+                body.catalog_id
+                if body.catalog_id is not None
+                else (existing.get("catalog_id") if existing is not None else None)
             )
-            saved = await _activate_custom_profile(settings, initial_admission="pending")
+            saved = await _activate_custom_profile(
+                settings, initial_admission="pending", catalog_id=catalog_id,
+            )
         else:
             saved = await save_provider_configuration(
                 provider_id, base_url=base_url, default_model=model,
-                display_name=body.display_name or old_definition.display_name,
+                display_name=body.display_name or builtin_definition.display_name,
                 initial_admission="pending", catalog_id=body.catalog_id,
             )
-            provider_registry.replace(replace(old_definition, default_model=model), old_adapter)
+            provider_registry.replace(replace(builtin_definition, default_model=model), builtin_adapter)
         # Replacing a key without selecting a model preserves the old admission.
         if not keep_selection:
             saved = await update_provider_selector_admission(provider_id, "pending", saved["configuration_version"])
@@ -448,7 +473,7 @@ async def _connect_provider(body: ProviderConnect):
                     credential_store.delete(provider_id)
                 else:
                     credential_store.set(provider_id, old_key)
-            if old_definition:
+            if old_definition is not None and old_adapter is not None:
                 provider_registry.upsert(old_definition, old_adapter)
             provider_model_cache.clear(provider_id)
             model_catalog.clear_discovery(provider_id)
@@ -473,8 +498,9 @@ async def create_custom_profile(body: CustomProfileCreate):
             detail={"code": "invalid_provider_configuration", "message": str(exc)},
         ) from exc
     try:
-        settings["catalog_id"] = body.catalog_id
-        saved = await _activate_custom_profile(settings, initial_admission="pending")
+        saved = await _activate_custom_profile(
+            settings, initial_admission="pending", catalog_id=body.catalog_id,
+        )
     except Exception as exc:
         # Type only: provider/DB error text can contain request data or paths.
         logger.warning("Custom provider creation failed (%s)", type(exc).__name__)
@@ -723,7 +749,9 @@ async def delete_provider_credential(provider_id: str):
     return {"provider_id": provider_id, "configured": False}
 
 
-def _request_failure(exc: Exception, *, listing: bool = False) -> HTTPException:
+def _request_failure(
+    exc: Exception, *, listing: bool = False, step: str | None = None
+) -> HTTPException:
     """Map upstream failures to fixed, credential-free UI reasons.
 
     While listing models, an HTTP 404 from the service means it has no model list (the address answered);
@@ -746,7 +774,10 @@ def _request_failure(exc: Exception, *, listing: bool = False) -> HTTPException:
         status, code = 402, "insufficient_balance"
     else:
         status, code = 502, "provider_unavailable"
-    return HTTPException(status_code=status, detail={"code": code})
+    detail: dict[str, str] = {"code": code}
+    if step is not None:
+        detail["step"] = step
+    return HTTPException(status_code=status, detail=detail)
 
 
 async def _discover_models(provider_id: str, *, refresh: bool, allow_stale: bool = True):

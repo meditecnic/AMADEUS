@@ -698,17 +698,18 @@ class ModelCatalog:
         fallback = known.thinking_control if known else None
         meta = self.metadata_for(provider_id, model_id, base_url)
         listed = commandcode_levels.LEVELS.get(request_id) if is_commandcode(base_url) else None
-        if listed == ():
-            return None
-        if listed is None and (meta is None or not meta.text_chat):
-            return fallback
         if listed is not None:
+            if not listed:
+                return None
             mode = "openai_reasoning_effort"
             commandcode = True
             levels = [level for level in listed if level != "off"]
             toggle = "off" in listed
             default = meta.default if meta else None
+            vendor = "commandcode"
         else:
+            if meta is None or not meta.text_chat:
+                return fallback
             if fallback is None and meta.provider == "deepseek":
                 local = self._models.get(("deepseek", request_id))
                 fallback = local.thinking_control if local else None
@@ -732,7 +733,7 @@ class ModelCatalog:
                 commandcode or mode == "thinking_and_effort"
                 or (mode == "gemini_thinking_level" and meta.budget is not None)
             )
-        vendor = "commandcode" if commandcode else meta.provider
+            vendor = "commandcode" if commandcode else meta.provider
         aliases = dict(fallback.aliases) if fallback else {}
         if toggle:
             aliases.setdefault("none", "disabled")
@@ -747,7 +748,7 @@ class ModelCatalog:
             default = "enabled"
         if fallback and fallback.default in levels:
             default = fallback.default
-        if default not in levels:
+        if not isinstance(default, str) or default not in levels:
             default = next((level for level in ("medium", "high", *levels) if level in levels), levels[0])
         if "none" in levels:
             aliases.setdefault("disabled", "none")

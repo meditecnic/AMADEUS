@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useAmadeusWS, type UseAmadeusWSParams } from './useAmadeusWS';
 
-/* A reply's sources (turn.completed `sheets`) and the lookups it asked for that could not run (status `reason`). */
+/* The sheets she draws (`turn.sheets`), a reply's sources (turn.completed `sheets`) and the lookups it asked for that could not run (status `reason`). */
 
 class FakeWebSocket {
   static OPEN = 1;
@@ -51,6 +51,9 @@ function setup() {
   return { ...hook, socket };
 }
 
+const page = { id: 'p1', no: 1, title: '清单', kind: 'text', text: '- 一\n- 二', original: false };
+const half = { ...page, text: '- 一', drawing: true };
+
 const reply = (hook: ReturnType<typeof setup>) => hook.result.current.messages.find((m) => m.role === 'assistant');
 
 describe('what a reply hands over about its lookups', () => {
@@ -74,6 +77,30 @@ describe('what a reply hands over about its lookups', () => {
     });
     expect(reply(hook)?.sheets).toEqual([sources]);
     expect(reply(hook)?.lookupMissed).toBeUndefined();
+    hook.unmount();
+  });
+
+  it('shows a sheet while she writes it, and keeps the finished one', () => {
+    const hook = setup();
+    act(() => hook.socket.emit({ type: 'turn.sheets', ...turn, sheets: [half] }));
+    expect(reply(hook)?.sheets).toEqual([half]);
+    act(() => hook.socket.emit({ type: 'turn.sheets', ...turn, turn_id: 'another', sheets: [] }));
+    expect(reply(hook)?.sheets).toEqual([half]);
+    act(() => {
+      hook.socket.emit({ type: 'segment.ready', ...turn, segment_id: 0, ja: '書いたわ。', zh: '写好了。', emotion: 'neutral' });
+      hook.socket.emit({ type: 'turn.completed', ...turn, segment_count: 1, sheets: [page, sources] });
+    });
+    expect(reply(hook)?.sheets).toEqual([page, sources]);
+    hook.unmount();
+  });
+
+  it('a stopped reply keeps the sheets she had finished and drops the one she had not', () => {
+    const hook = setup();
+    act(() => {
+      hook.socket.emit({ type: 'turn.sheets', ...turn, sheets: [page, { ...half, id: 'p2', no: 2 }] });
+      hook.socket.emit({ type: 'turn.history_saved', ...turn });
+    });
+    expect(reply(hook)?.sheets).toEqual([page]);
     hook.unmount();
   });
 

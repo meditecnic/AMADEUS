@@ -406,6 +406,7 @@ class TurnState:
         self.turn_api_key = None
         self.turn_identity_mode = None
         self.active_history = []
+        self.drawn: list[dict] = []
         self.compiled_prompt = None
         self.pending_user = None
 
@@ -596,7 +597,7 @@ class TurnState:
                 except Exception as exc:
                     logger.warning("[VoiceCache] archive failed (%s); chat continues", type(exc).__name__)
 
-    async def persist(self, final_emotion, outbound, turn_record, turn_deadline, report_history_saved):
+    async def persist(self, final_emotion, handed_over, turn_record, turn_deadline, report_history_saved):
         session, user_msg = self.session, self.user_msg
         send_queue, epoch, delivery = self.send_queue, self.epoch, self.delivery
         if session.conversation_id == self.conversation_id:
@@ -614,10 +615,10 @@ class TurnState:
                             translation=delivery.history_translation or None,
                             delivered_image_ids=() if delivery.used_recovery_fallback else self.current_image_ids,
                         )
-                        if self.assistant_message_id is not None and outbound.lookups:
+                        if self.assistant_message_id is not None:
                             delivery.turn_sheets = await sheets.store(
                                 self.turn_worldline, session.session_id, self.conversation_id,
-                                int(self.assistant_message_id), outbound.sources(),
+                                int(self.assistant_message_id), handed_over,
                             )
                 if self.assistant_message_id is None:
                     self.interrupted_history_settled = True
@@ -770,11 +771,11 @@ async def processor_loop(
             from app.routers.conversations import commit_replacement
 
             if turn.delivery.full_ja_text.strip():
-                await commit_replacement(turn, requests.outbound, lifecycle.report_history_saved)
+                await commit_replacement(turn, requests.handed_over(), lifecycle.report_history_saved)
                 if turn.assistant_message_id:
                     await turn.archive_voice()
             return
         await turn.persist(
-            final_emotion, requests.outbound, requests.turn_record,
+            final_emotion, requests.handed_over(), requests.turn_record,
             lifecycle.turn_deadline, lifecycle.report_history_saved,
         )

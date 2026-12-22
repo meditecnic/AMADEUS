@@ -134,7 +134,7 @@ async def request_erasure(*, session_id: str, identity_mode: str, worldline: str
     return {**await _finish_erasure(request, worldline, progress), **counts}
 
 
-async def replace_reply(turn, outbound, progress):
+async def replace_reply(turn, handed_over, progress):
     session = turn.session
     target = session.turn.replacement
     worldline = turn.turn_worldline
@@ -156,7 +156,7 @@ async def replace_reply(turn, outbound, progress):
             """INSERT INTO staged_replies(request_id,user_id,reply_id,content,translation,sheets,image_ids)
                VALUES(?,?,?,?,?,?,?)""",
             (request["request_id"], target.user_id, target.reply_id, turn.delivery.history_content,
-             turn.delivery.history_translation or None, json.dumps(outbound.sources() if outbound.lookups else []),
+             turn.delivery.history_translation or None, json.dumps(handed_over),
              json.dumps(turn.current_image_ids)),
         )
         await db.commit()

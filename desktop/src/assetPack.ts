@@ -98,6 +98,11 @@ export function hasPackFile(path: string): boolean {
   return present(path);
 }
 
+/** Whether the pack names this file. For an optional one, which a pack without a file list may well lack. */
+export function packLists(path: string): boolean {
+  return available && Boolean(listed?.has(normalize(path)));
+}
+
 /** Pack-relative path (a leading slash is ignored) → URL, or null when the pack is absent or lacks that file. */
 export function packAsset(path: string): string | null {
   if (!present(path)) return null;

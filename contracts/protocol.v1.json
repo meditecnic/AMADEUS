@@ -492,72 +492,6 @@
       },
       "additionalProperties": false
     },
-    "sheet_code": {
-      "type": "object",
-      "required": ["id", "no", "title", "kind", "language", "text"],
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "no": { "type": "integer", "minimum": 1 },
-        "title": { "type": "string" },
-        "kind": { "type": "string", "const": "code" },
-        "language": { "type": "string" },
-        "text": { "type": "string" }
-      },
-      "additionalProperties": false
-    },
-    "sheet_table": {
-      "type": "object",
-      "required": ["id", "no", "title", "kind", "columns", "rows"],
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "no": { "type": "integer", "minimum": 1 },
-        "title": { "type": "string" },
-        "kind": { "type": "string", "const": "table" },
-        "columns": {
-          "type": "array",
-          "items": { "type": "string" }
-        },
-        "rows": {
-          "type": "array",
-          "items": {
-            "type": "array",
-            "items": { "type": "string" }
-          }
-        },
-        "align": {
-          "type": "array",
-          "items": { "type": "string", "enum": ["left", "right"] }
-        },
-        "note": { "type": "string" }
-      },
-      "additionalProperties": false
-    },
-    "sheet_math": {
-      "type": "object",
-      "required": ["id", "no", "title", "kind", "tex"],
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "no": { "type": "integer", "minimum": 1 },
-        "title": { "type": "string" },
-        "kind": { "type": "string", "const": "math" },
-        "tex": { "type": "string" },
-        "note": { "type": "string" }
-      },
-      "additionalProperties": false
-    },
-    "sheet_diagram": {
-      "type": "object",
-      "required": ["id", "no", "title", "kind", "syntax", "source"],
-      "properties": {
-        "id": { "type": "string", "minLength": 1 },
-        "no": { "type": "integer", "minimum": 1 },
-        "title": { "type": "string" },
-        "kind": { "type": "string", "const": "diagram" },
-        "syntax": { "type": "string", "const": "mermaid" },
-        "source": { "type": "string" }
-      },
-      "additionalProperties": false
-    },
     "source_item": {
       "type": "object",
       "required": ["title", "site", "url", "excerpt"],
@@ -588,12 +522,24 @@
       },
       "additionalProperties": false
     },
+    "sheet_text": {
+      "type": "object",
+      "description": "A page she wrote, in Markdown; or, with original, the user's own words copied exactly, shown as they are and never parsed. drawing marks one still being written (turn.sheets only).",
+      "required": ["id", "no", "title", "kind", "text", "original"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "no": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string" },
+        "kind": { "type": "string", "const": "text" },
+        "text": { "type": "string" },
+        "original": { "type": "boolean" },
+        "drawing": { "type": "boolean", "const": true }
+      },
+      "additionalProperties": false
+    },
     "sheet": {
       "oneOf": [
-        { "$ref": "#/definitions/sheet_code" },
-        { "$ref": "#/definitions/sheet_table" },
-        { "$ref": "#/definitions/sheet_math" },
-        { "$ref": "#/definitions/sheet_diagram" },
+        { "$ref": "#/definitions/sheet_text" },
         { "$ref": "#/definitions/sheet_sources" }
       ]
     },
@@ -1288,6 +1234,20 @@
             "conversation_id": { "type": "string", "minLength": 1 },
             "turn_id": { "type": "string", "minLength": 1 },
             "generation": { "type": "integer", "minimum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "turn.sheets": {
+          "tier": "v2",
+          "type": "object",
+          "description": "Every sheet the running reply has drawn so far, sent again as they grow. Each frame replaces the one before; turn.completed carries the final list.",
+          "required": ["type", "conversation_id", "turn_id", "generation", "sheets"],
+          "properties": {
+            "type": { "type": "string", "const": "turn.sheets" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "sheets": { "type": "array", "items": { "$ref": "#/definitions/sheet_text" } }
           },
           "additionalProperties": false
         },

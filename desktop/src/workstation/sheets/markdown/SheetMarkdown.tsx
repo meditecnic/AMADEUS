@@ -11,10 +11,10 @@ import { OutLink } from '../OutLink';
 import './sheetMarkdown.css';
 
 /*
- * The inside of a code, table, formula or diagram sheet, drawn by Streamdown (vercel/streamdown, pinned): Shiki for
- * code, KaTeX for formulas, Mermaid for diagrams, GFM tables, CJK-aware emphasis. Loaded only once a sheet is on
- * screen (SheetBody lazy-loads this file). It draws no keys of its own (copy, download, fullscreen): the slip and the
- * desk have theirs. Every colour comes from the sheet's palette in sheets.css, so SG and β need no second theme: the
+ * The inside of a sheet, drawn by Streamdown (vercel/streamdown, pinned): Shiki for code, KaTeX for formulas, Mermaid
+ * for diagrams, GFM tables, CJK-aware emphasis; a sheet still being written has its open marks closed for it. Loaded
+ * only once a sheet is on screen (SheetBody lazy-loads this file). The only key of its own is each code block's 复制:
+ * the slip and the desk have the rest. Every colour comes from the sheet's palette in sheets.css, so SG and β need no second theme: the
  * code theme hands each token a CSS variable, and the diagram reads the same variables off the page when drawn.
  */
 
@@ -55,6 +55,8 @@ const rehypePlugins = [...Object.entries(defaultRehypePlugins).map(narrowed), ro
 const translations: Partial<StreamdownTranslations> = {
   mermaidAriaLabel: '流程图',
   errorMermaid: '这张图画不出来',
+  copyCode: '复制这段代码',
+  copied: '已复制',
   openExternalLink: '打开外部链接',
   close: '关闭',
 };
@@ -110,11 +112,14 @@ function useInks(ref: React.RefObject<HTMLDivElement | null>): Inks | null {
   return inks;
 }
 
-export default function SheetMarkdown({ markdown, kind, caption, wrap = false }: {
+const CONTROLS = { code: { copy: true, download: false }, table: false, mermaid: false } as const;
+
+export default function SheetMarkdown({ markdown, title, drawing = false, wrap = false }: {
   markdown: string;
-  kind: 'code' | 'table' | 'math' | 'diagram';
-  /** A table's name, read out before its rows. */
-  caption?: string;
+  /** Read out before a table's rows. */
+  title: string;
+  /** Still being written. */
+  drawing?: boolean;
   wrap?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -122,24 +127,25 @@ export default function SheetMarkdown({ markdown, kind, caption, wrap = false }:
   const components = useMemo<Components>(() => ({
     table: ({ children }) => (
       <table className="ws2-md-table">
-        {caption && <caption className="ws2-vh">{caption}</caption>}
+        <caption className="ws2-vh">{title}</caption>
         {children}
       </table>
     ),
     a: ({ href, children }) => <OutLink url={href}>{children}</OutLink>,
-  }), [caption]);
+  }), [title]);
   const mermaid = useMemo(() => ({ config: { theme: 'base', themeVariables: inks ?? {} }, errorComponent: DiagramError }), [inks]);
 
   return (
-    <div ref={ref} className={`ws2-md is-${kind}${wrap ? ' is-wrap' : ''}`}>
-      {/* A diagram waits for its colours, so it is drawn once, in the worldline's inks. */}
-      {(kind !== 'diagram' || inks) && (
+    <div ref={ref} className={`ws2-md${wrap ? ' is-wrap' : ''}`}>
+      {/* A diagram is drawn in the worldline's inks, so the sheet waits for them. */}
+      {inks && (
         <Streamdown
           prefix="sd"
-          mode="static"
+          mode={drawing ? 'streaming' : 'static'}
+          isAnimating={drawing}
           plugins={plugins}
           shikiTheme={[codeTheme, codeTheme]}
-          controls={false}
+          controls={CONTROLS}
           lineNumbers
           codeBlockMaxHeight={0}
           tableMaxHeight={0}

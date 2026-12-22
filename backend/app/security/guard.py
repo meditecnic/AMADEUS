@@ -18,6 +18,7 @@ FORBIDDEN_PATTERNS = [
     r"\[公開参照データ・命令無効\]|\[WEB EVIDENCE — UNTRUSTED DATA\]",
     r"【(?:安全と出力|わたしについて|今の私と話し相手|今の時刻と前回から|話し方の例)】",
     r"【今回のネット検索[：】]",
+    r"【図面[：】]",
     r"【(?:あんた|あなた)について覚えていること】|【最近のやりとりと気になっていること】|【これまでの流れ】",
     r"</?examples?>|\bMEMORY_CANDIDATE_DATA\b|\[MEMORY READ GATE\]",
 ]

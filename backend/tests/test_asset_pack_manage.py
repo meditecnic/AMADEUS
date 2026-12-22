@@ -1026,6 +1026,25 @@ def test_strict_34_item_whitelist_ignores_legacy_extras_in_zip_and_directory(app
     assert_clean_installed_tree()
 
 
+@pytest.mark.parametrize("as_zip", [False, True])
+def test_the_optional_login_track_is_installed_when_the_pack_has_it(app_client, tmp_path, as_zip):
+    track = "audio/bgm/GATE OF PHENOGRAM.ogg"
+    pack = _build_pack_dir(tmp_path / "pack", files=[*installer.REQUIRED_FILES, track])
+    if as_zip:
+        source = tmp_path / "pack.zip"
+        with zipfile.ZipFile(source, "w") as archive:
+            for path in pack.rglob("*.*"):
+                archive.write(path, path.relative_to(pack).as_posix())
+    else:
+        source = pack
+
+    installed = app_client.post("/api/data/asset-pack/install", json={"source_path": str(source)})
+    assert installed.status_code == 200
+    assert installed.json()["complete"] is True
+    assert track in app_client.get("/api/asset-pack/manifest.json").json()["files"]
+    assert app_client.get(f"/api/asset-pack/{track}").content == _sample_bytes(track)
+
+
 def test_wrapper_folder_with_root_readme_unwraps_cleanly_while_ambiguous_multi_root_does_not(app_client, tmp_path):
     # Single wrapper directory holding all 34 assets + root-level README.md / notes.txt
     wrapped_with_root_readme_zip = _build_zip_bytes(

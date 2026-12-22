@@ -135,6 +135,9 @@ def contract_client(isolated_provider_credentials, tmp_path, monkeypatch):
     assert not validator.violations, f"Outbound ASGI WS contract violations: {validator.violations}"
 
 
+DRAWING_REQUEST = "列个清单"
+
+
 class _StubDeepSeek:
     """Deterministic external LLM stub (transport boundary only)."""
 
@@ -164,6 +167,11 @@ class _StubDeepSeek:
             await asyncio.to_thread(self.release.wait, 10.0)
         if self.fail_chat:
             raise RuntimeError("stubbed llm failure")
+        rows = [row for row in active_history if row["role"] != "system"]
+        if rows[-1].get("content") == DRAWING_REQUEST:
+            yield {"content": None, "tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": {
+                "name": "draw_sheet", "arguments": json.dumps({"title": "清单", "content": "- 一"})}}]}
+            return
         yield {"content": self.reply, "tool_calls": None}
 
     async def translate_to_zh(self, text, **kwargs):
@@ -608,6 +616,12 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
         assert any(f["type"] == "status" and f["state"] == "thinking" for f in turn_frames)
         assert any(f["type"] == "status" and f["state"] == "done" for f in turn_frames)
         conv_id = next(f["conversation_id"] for f in turn_frames if f["type"] == "turn.started")
+
+        # A sheet: turn.sheets while it is drawn, then with the finished turn.
+        _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": DRAWING_REQUEST, "conversation_id": conv_id})
+        drawn_frames = _recv_until(ws, "/ws/chat", {"turn.completed"})
+        assert any(f["type"] == "turn.sheets" for f in drawn_frames)
+        assert [sheet["text"] for sheet in drawn_frames[-1]["sheets"]] == ["- 一"]
 
         # Stage 2 chat.send fields: another conversation, or unknown attachments.
         for extra, code in (
@@ -1904,9 +1918,9 @@ def test_contract_validator_cross_language_boundary_samples():
 
     # 4. oneOf: a sheet matches exactly one kind; a sources sheet must carry untrusted=true.
     sheet = {"$ref": "#/definitions/sheet"}
-    validate_schema({"id": "s1", "no": 1, "title": "t", "kind": "math", "tex": "x"}, sheet, definitions)
+    validate_schema({"id": "s1", "no": 1, "title": "t", "kind": "text", "text": "x", "original": False}, sheet, definitions)
     with pytest.raises(ContractViolationError):
-        validate_schema({"id": "s1", "no": 1, "title": "t", "kind": "math"}, sheet, definitions)
+        validate_schema({"id": "s1", "no": 1, "title": "t", "kind": "text"}, sheet, definitions)
     with pytest.raises(ContractViolationError):
         validate_schema(
             {"id": "s2", "no": 2, "title": "t", "kind": "sources", "query": "q", "untrusted": False, "items": []},

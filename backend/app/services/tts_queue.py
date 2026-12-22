@@ -1,4 +1,4 @@
-﻿import io
+import io
 import os
 import wave
 import struct
@@ -209,10 +209,12 @@ def _mark_mixed_chinese_runs(inner: str, quoted_source: str | None) -> str:
 
 def tts_speech_surface(text: str, quoted_source: str | None = None) -> tuple[str, str]:
     """Give quoted Chinese words a speech-only language boundary for GPT-SoVITS."""
-    source_is_pure_chinese = bool(
+    pure_chinese_source = (
         quoted_source
+        if quoted_source
         and _HAN_RE.search(quoted_source)
         and not _KANA_RE.search(quoted_source)
+        else None
     )
 
     parts = []
@@ -226,9 +228,9 @@ def tts_speech_surface(text: str, quoted_source: str | None = None) -> tuple[str
         has_kana = bool(_KANA_RE.search(inner))
         has_simplified_zh = any(_is_simplified_chinese_only_han(ch) for ch in inner)
         quoted_from_chinese = (
-            source_is_pure_chinese
+            pure_chinese_source is not None
             and not has_kana
-            and inner.strip() in quoted_source
+            and inner.strip() in pure_chinese_source
         )
         if not has_simplified_zh and not quoted_from_chinese:
             continue
@@ -312,7 +314,7 @@ class TTSQueueManager:
         self._foreground_idle = asyncio.Event()
         self._foreground_idle.set()
         self._replay_lock = asyncio.Lock()
-        self.client = None                     # Async client managed by lifespan
+        self.client: httpx.AsyncClient | None = None  # Async client managed by lifespan
         self.is_online = True                  # Kept for backward compatibility
 
         self.emotion_ref_map = EMOTION_REF_MAP
@@ -328,7 +330,7 @@ class TTSQueueManager:
         """The emotion's own clip, or the neutral one: a missing clip should cost the mood, not the line."""
         return self.emotion_ref_map.get(emotion) or self.emotion_ref_map.get("neutral")
 
-    async def init_client(self):
+    async def init_client(self) -> httpx.AsyncClient:
         """Initialize the HTTPX AsyncClient if it's closed or not created yet."""
         if self.client is None or self.client.is_closed:
             # GPT-SoVITS is a loopback-only sidecar.  In environments with an
@@ -336,6 +338,7 @@ class TTSQueueManager:
             # 127.0.0.1 through that proxy and turn a healthy local API into a
             # misleading 502 response.
             self.client = httpx.AsyncClient(timeout=self.timeout, trust_env=False)
+        return self.client
 
     async def close_client(self):
         """Close the HTTPX AsyncClient."""
@@ -355,7 +358,7 @@ class TTSQueueManager:
         return self.sovits_url
 
     async def _async_tts_call(
-        self, text: str, ref_config: dict, sovits_url: str = None,
+        self, text: str, ref_config: dict, sovits_url: str | None = None,
         quoted_source: str | None = None,
     ) -> bytes:
         """Call the GPT-SoVITS V2Pro JSON contract exactly once."""
@@ -374,8 +377,9 @@ class TTSQueueManager:
 
         base_url = sovits_url or self.sovits_url or "http://localhost:9880"
         url = self._tts_url(base_url)
+        client = await self.init_client()
         try:
-            response = await self.client.post(url, json=payload)
+            response = await client.post(url, json=payload)
         except asyncio.CancelledError:
             raise
         except (httpx.TimeoutException, asyncio.TimeoutError) as exc:
@@ -468,7 +472,7 @@ class TTSQueueManager:
                 self._foreground_idle.set()
 
     async def synthesize_replay_async(
-        self, text: str, emotion_tag: str, sovits_url: str = None,
+        self, text: str, emotion_tag: str, sovits_url: str | None = None,
     ) -> bytes:
         """Synthesize one replay utterance behind any active foreground speech."""
         prepared = prepare_tts_text(text)
@@ -533,7 +537,7 @@ class TTSQueueManager:
             ) from exc
 
     async def stream_pcm(
-        self, text: str, emotion_tag: str, sovits_url: str = None,
+        self, text: str, emotion_tag: str, sovits_url: str | None = None,
         quoted_source: str | None = None,
     ):
         """Yield (audio_format, pcm_chunk) from GPT-SoVITS streaming_mode=2."""
@@ -545,7 +549,7 @@ class TTSQueueManager:
         ref_config = self.reference_for(emotion_tag)
         if ref_config is None:
             raise TTSServiceError(AudioErrorCode.NO_REFERENCE)
-        await self.init_client()
+        client = await self.init_client()
         sovits_url = await self._ensure_sidecar_url(sovits_url)
         speech_text, text_lang = tts_speech_surface(prepared.text, quoted_source)
         payload = {
@@ -562,7 +566,7 @@ class TTSQueueManager:
         demuxer = WavStreamDemuxer()
         url = self._tts_url(sovits_url or self.sovits_url or "http://127.0.0.1:9880")
         async with self.semaphore:
-            async with self.client.stream("POST", url, json=payload, timeout=self.timeout) as response:
+            async with client.stream("POST", url, json=payload, timeout=self.timeout) as response:
                 response.raise_for_status()
                 async for chunk in response.aiter_bytes():
                     for pcm in demuxer.feed(chunk):
@@ -631,7 +635,7 @@ class TTSQueueManager:
                     print(f"[TTS Dispatch] callback error seq={self._next_send_seq[session_id]}: {type(e).__name__}", flush=True)
             self._next_send_seq[session_id] = self._next_send_seq.get(session_id, 0) + 1
 
-    async def synthesize_and_queue(self, session_id: str, text: str, emotion_tag: str, sovits_url: str = None) -> int:
+    async def synthesize_and_queue(self, session_id: str, text: str, emotion_tag: str, sovits_url: str | None = None) -> int:
         """提交合成任务，立即返回序号。完成后自动有序投递。失败时投递 silent payload。"""
         seq = self._next_seq(session_id)
         task = asyncio.create_task(self._synthesize_worker(session_id, seq, text, emotion_tag, sovits_url))
@@ -639,7 +643,7 @@ class TTSQueueManager:
         task.add_done_callback(lambda t: self._pending_tasks.get(session_id, []).remove(t) if t in self._pending_tasks.get(session_id, []) else None)
         return seq
 
-    async def _synthesize_worker(self, session_id: str, seq: int, text: str, emotion_tag: str, sovits_url: str = None):
+    async def _synthesize_worker(self, session_id: str, seq: int, text: str, emotion_tag: str, sovits_url: str | None = None):
         prepared = prepare_tts_text(text)
         if prepared.error is not None:
             await self._ordered_dispatch(session_id, seq, {
