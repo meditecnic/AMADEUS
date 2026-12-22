@@ -3,30 +3,13 @@
 /* After landing they belong to the workstation: just under the overlay (60), so they come through its white with the page. */
 .shift-signal[data-signal='settle'] { z-index: 59; }
 .shift-signal > .sig { position: absolute; display: block; opacity: 0; animation: sig-hold 1ms steps(1, end); }
-.sig-split { inset: 0; }
-/* After landing only the sides are still out of register: the reading column and the header's meter are already clear,
-   and only what shows is filtered. */
-.sig-split[data-part='left'] { right: 76%; mask-image: linear-gradient(90deg, #000, rgba(0, 0, 0, .6) 50%, transparent); }
-.sig-split[data-part='right'] { left: 85%; mask-image: linear-gradient(270deg, #000, rgba(0, 0, 0, .8) 60%, transparent); }
-/* A tear comes out of the page and goes back into it. */
-.shift-signal[data-signal='settle'] > .sig-tear { mask-image: linear-gradient(90deg, transparent, #000 14%, #000 82%, transparent); }
-/* SG: a block that will not decode drops out in two steps. */
-.shift-signal > .sig-macro { --a: .62; animation-name: sig-lit, sig-drop; animation-timing-function: steps(1, end); }
-/* β: it sinks. */
-.shift-signal[data-signal='settle'][data-line='beta'] > .sig-macro { animation-name: sig-lit, sig-sink; animation-timing-function: steps(1, end), ease-in-out; }
-.shift-signal [data-hue='cyan'] { color: #1fe0ff; }
-.shift-signal [data-hue='orange'] { color: #ff7a2b; }
-.shift-signal > .sig-hair { width: 4px; overflow: visible; transform-origin: top; animation-name: sig-waver, sig-draw-back; animation-timing-function: steps(1, end), cubic-bezier(.6, 0, .3, 1); }
-.sig-hair path { fill: none; stroke: currentColor; stroke-width: 1px; vector-effect: non-scaling-stroke; }
-.sig-hair .glow { stroke-width: 5px; opacity: .18; }
+.sig-piece[data-kind='gone'] { background: #050607; }
+/* β: a piece leaves a little of itself behind before it goes. */
+.shift-signal[data-signal='settle'][data-line='beta'] > :is(.sig-piece, .sig-strike) { animation-name: sig-linger; }
+.shift-signal > .sig-strike { width: 4px; overflow: visible; }
+.sig-strike path { fill: none; stroke: currentColor; stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.sig-strike[data-hue='cyan'] { color: rgba(98, 208, 226, .6); }
+.sig-strike[data-hue='orange'] { color: rgba(240, 138, 75, .55); }
 @keyframes sig-hold { from, to { opacity: 1; } }
-@keyframes sig-lit { from, to { opacity: var(--a); } }
-@keyframes sig-drop { 0% { opacity: calc(var(--a) * .55); } 50%, 100% { opacity: calc(var(--a) * .25); } }
-@keyframes sig-sink { from { opacity: var(--a); } to { opacity: 0; } }
-@keyframes sig-waver {
-  0%, 100% { opacity: var(--a); }
-  58% { opacity: calc(var(--a) * .45); }
-  66% { opacity: var(--a); }
-}
-@keyframes sig-draw-back { from { opacity: var(--a); transform: none; } to { opacity: 0; transform: scaleY(0); } }
+@keyframes sig-linger { 0% { opacity: 1; } 70%, 100% { opacity: .4; } }
 @media (prefers-reduced-motion: reduce) { .shift-signal { display: none; } }

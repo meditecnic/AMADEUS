@@ -1,128 +1,142 @@
 import type { Worldline } from './shiftTransaction';
 
 /**
- * What is wrong with the picture at the two ends of a shift, and when each part of it is put right. Pure data for
- * ShiftSignal, placed by hand. Nothing is laid over the page: every fault but the hairlines is the page itself, read
- * wrongly, so its colours are whatever the page's own channels throw when they come apart.
+ * What goes wrong with the picture at the two ends of a shift. Pure data for ShiftSignal.
+ *
+ * A bad signal does not hold a pose: it chatters. Small pieces of the page are misread for a few frames each, here and
+ * there, in uneven bursts with quiet between them, and it dies out. No two landings are the same. But for the
+ * hairlines nothing brings a colour of its own: a piece is the page out of place with its channels apart, the page
+ * overdriven, the page in the coarse squares of a lost block, or nothing at all.
  */
 
 /** On screen from `at` for `ms`, both in ms from the start of the effect. */
 export type Span = { at: number; ms: number };
-/** The whole picture, or its two sides, with the channels `apart` px. */
-type Split = Span & { apart: number };
-/** A tear: a line of the picture `shift` px out of place with its channels `apart` px. All else in %. */
-type Tear = Span & { x: number; w: number; top: number; h: number; shift: number; apart: number };
-/** A row of macroblocks that did not decode, on the edge of a tear: the page in `CELL` px squares, its colour gone
- *  one way. x in %, `edge` is the tear's edge in % and the row stands `over` or under it. */
-type Macro = Span & { x: number; edge: number; over?: boolean; cols: number; hue: Hue; out: number };
-/** A broken hairline, drawn back to its upper end in `out` ms. x/top/len in %. */
-type Hair = Span & { x: number; top: number; len: number; hue: Hue; a: number; shape: number; out: number };
-export type Hue = 'cyan' | 'magenta' | 'yellow' | 'green' | 'blue' | 'orange';
-type Faults = { splits: Split[]; tears: Tear[]; macros: Macro[]; hairs: Hair[] };
+/** One misread piece. x/w in %, `y` in % of the page below the header (the meter up there is left alone), h in px. A block
+ *  comes in whole squares: `w` of them, one high. */
+type Place = { x: number; y: number; w: number; h: number };
+type Piece = Span & Place & ({ kind: 'tear'; shift: number; apart: number } | { kind: 'over' | 'burnt' | 'block' | 'gone' });
+/** A hair-thin vertical discharge. x/top/len in %. */
+type Strike = Span & { x: number; top: number; len: number; hue: 'cyan' | 'orange'; shape: number };
+/** A stretch of the picture, header and all, `shift` px out with its channels `apart` px. x/w/top/h in %. */
+type Slip = Span & { x: number; w: number; top: number; h: number; shift: number; apart: number };
+export type Faults = { slips: Slip[]; pieces: Piece[]; strikes: Strike[] };
 
+/** Side of a lost block's squares, px. */
 export const CELL = 12;
+const FRAME = 1000 / 60;
+/** How far a torn piece is thrown, and its channels with it: few values, as each is a filter of its own. */
+const THROWS: readonly (readonly [shift: number, apart: number])[] = [[-42, 13], [28, 10], [-16, 7], [9, 5], [-4, 3]];
 
-/** One tear finding its place: thrown far, then short, then only its colours are out. */
-function relock(place: Pick<Tear, 'x' | 'w' | 'top' | 'h'>, steps: [shift: number, apart: number, until: number][], from = 0): Tear[] {
-  let at = from;
-  return steps.map(([shift, apart, until]) => {
-    const tear = { ...place, shift, apart, at, ms: until - at };
-    at = until;
-    return tear;
-  });
+type Burst = { from: number; to: number; count: number };
+type Range = readonly [low: number, high: number];
+type Spot = { x: Range; y: Range };
+const pick = <T,>(from: readonly T[]): T => from[Math.floor(Math.random() * from.length)];
+const between = (low: number, high: number) => low + (high - low) * Math.random();
+const frames = (n: number) => Math.round(n * FRAME);
+/** Draws without repeats until the bag is empty, so no landing comes out all of one kind or all in one place. */
+function bag<T>(all: readonly T[]): () => T {
+  let left: T[] = [];
+  return () => {
+    if (!left.length) left = [...all];
+    return left.splice(Math.floor(Math.random() * left.length), 1)[0];
+  };
 }
-const line = (top: number, h: number, shift: number, apart: number, at: number, ms: number): Tear => ({ x: 0, w: 100, top, h, shift, apart, at, ms });
 
-/** Rising: single lines slip first, then wider ones further, while the bands (shiftBands) begin to take the page. */
-const DEPART: Faults = {
-  splits: [
-    { apart: 1.5, at: 0, ms: 96 },
-    { apart: 4, at: 96, ms: 112 },
-    { apart: 8, at: 208, ms: 212 },
-  ],
-  tears: [
-    line(47, 1.6, 14, 6, 16, 64),
-    line(21, 2.4, -14, 6, 64, 64),
-    line(62, 5, 14, 6, 80, 80),
-    line(33, 7, -38, 12, 128, 64),
-    line(78, 4, 38, 12, 144, 96),
-    line(9, 8, 38, 12, 192, 96),
-    line(52, 9, -72, 12, 192, 80),
-    line(84, 10, -72, 12, 240, 180),
-    line(18, 6, 72, 12, 272, 148),
-  ],
-  macros: [
-    { x: 9, edge: 67, cols: 7, hue: 'cyan', at: 80, ms: 80, out: 48 },
-    { x: 70, edge: 33, over: true, cols: 9, hue: 'magenta', at: 128, ms: 80, out: 48 },
-    { x: 42, edge: 82, cols: 5, hue: 'yellow', at: 160, ms: 96, out: 48 },
-  ],
-  hairs: [
-    { x: 63.4, top: 4, len: 56, hue: 'cyan', a: .7, shape: 0, at: 96, ms: 96, out: 60 },
-    { x: 27.8, top: 40, len: 60, hue: 'orange', a: .6, shape: 1, at: 176, ms: 112, out: 60 },
-  ],
-};
+/** Middles of pieces, in % as `Place`: over her side with its drawings, over the reading column, or anywhere. */
+const HERS: Spot = { x: [58, 98], y: [4, 74] };
+const COLUMN: Spot = { x: [18, 58], y: [22, 58] };
+const ANYWHERE: Spot = { x: [2, 98], y: [1, 96] };
+const SPOTS = [HERS, HERS, HERS, HERS, COLUMN, COLUMN, ANYWHERE, ANYWHERE, ANYWHERE];
+const KINDS = ['tear', 'tear', 'tear', 'tear', 'tear', 'tear', 'over', 'over', 'over', 'burnt', 'block', 'block', 'gone', 'gone', 'line'] as const;
 
-/** SG: every part snaps into place and is gone. */
-const SETTLE_SG: Faults = {
-  splits: [
-    { apart: 3, at: 0, ms: 480 },
-    { apart: 2, at: 480, ms: 180 },
-    { apart: 1, at: 660, ms: 200 },
-    { apart: .5, at: 860, ms: 220 },
-  ],
-  tears: [
-    ...relock({ x: 40, w: 60, top: 53.2, h: 2.6 }, [[-34, 12, 400], [10, 7, 700], [2, 3, 980]]),
-    ...relock({ x: 64, w: 36, top: 20.6, h: 2 }, [[26, 12, 500], [-10, 7, 820], [2, 3, 1080]]),
-    ...relock({ x: 60, w: 32, top: 63, h: 1.2 }, [[26, 12, 440], [-10, 7, 760]]),
-    ...relock({ x: 17.7, w: 40, top: 31.4, h: 1 }, [[-10, 7, 420], [2, 3, 640]]),
-  ],
-  macros: [
-    { x: 61.6, edge: 55.8, cols: 8, hue: 'cyan', at: 0, ms: 820, out: 160 },
-    { x: 66.2, edge: 53.2, over: true, cols: 3, hue: 'magenta', at: 0, ms: 640, out: 160 },
-    { x: 88.4, edge: 55.8, cols: 4, hue: 'yellow', at: 0, ms: 720, out: 160 },
-    { x: 73.6, edge: 22.6, cols: 5, hue: 'blue', at: 0, ms: 900, out: 160 },
-    { x: 87.2, edge: 20.6, over: true, cols: 6, hue: 'magenta', at: 0, ms: 760, out: 160 },
-    { x: 79.4, edge: 64.2, cols: 3, hue: 'green', at: 0, ms: 560, out: 140 },
-  ],
-  hairs: [
-    { x: 18.9, top: 9, len: 74, hue: 'cyan', a: .62, shape: 0, at: 0, ms: 640, out: 260 },
-    { x: 74.2, top: 9, len: 66, hue: 'orange', a: .5, shape: 1, at: 0, ms: 860, out: 280 },
-  ],
-};
+/** `pace` stretches how long a piece stays (β is slower). */
+function chatter(bursts: readonly Burst[], pace: number): Piece[] {
+  const pieces: Piece[] = [];
+  const nextKind = bag(KINDS);
+  const nextSpot = bag(SPOTS);
+  bursts.forEach(({ from, to, count }) => {
+    for (let i = 0; i < count; i++) {
+      const at = Math.round(between(from, to));
+      const life = frames(pick([2, 2, 3, 3, 4, 6]) * pace);
+      const kind = nextKind();
+      const spot = nextSpot();
+      const y = between(...spot.y);
+      const x = between(...spot.x);
+      if (kind === 'tear') {
+        const w = between(7, 34);
+        const place = { x: x - w * between(.25, .75), y, w, h: Math.round(between(4, Math.random() < .3 ? 28 : 13)) };
+        // A torn piece rarely finds its place at once: it is thrown, then thrown again, nearer.
+        let start = at;
+        let reach = Math.floor(Math.random() * 3);
+        for (let step = Math.random() < .55 ? 2 : 1; step >= 0 && reach < THROWS.length; step--) {
+          const [shift, apart] = THROWS[reach];
+          pieces.push({ kind, ...place, shift, apart, at: start, ms: life });
+          start += life;
+          reach += 1 + Math.floor(Math.random() * 2);
+        }
+        continue;
+      }
+      const w = kind === 'line' ? between(16, 36) : between(1.6, 9);
+      const piece = { kind: kind === 'line' ? 'gone' : kind, x: x - w / 2, y, w, h: kind === 'line' ? 2 : Math.round(between(4, 12)) } as const;
+      pieces.push({ ...piece, at, ms: life });
+      // Some come back once, a little to the side.
+      if (Math.random() < .3) pieces.push({ ...piece, x: piece.x + between(-2.5, 2.5), at: at + life + frames(pick([1, 2, 4])), ms: frames(2) });
+    }
+  });
+  return pieces;
+}
 
-/** β: the same faults, slower, each sinking away. */
-const SETTLE_BETA: Faults = {
-  splits: [
-    { apart: 3, at: 0, ms: 520 },
-    { apart: 2, at: 520, ms: 220 },
-    { apart: 1, at: 740, ms: 240 },
-    { apart: .5, at: 980, ms: 280 },
-  ],
-  tears: [
-    ...relock({ x: 56, w: 44, top: 53.4, h: 2.8 }, [[34, 12, 460], [-10, 7, 800], [-2, 3, 1120]]),
-    ...relock({ x: 70, w: 30, top: 15.4, h: 2.2 }, [[-26, 12, 540], [10, 7, 920], [-2, 3, 1200]]),
-    ...relock({ x: 36, w: 40, top: 47.8, h: 1.2 }, [[-26, 12, 380], [10, 7, 680], [-2, 3, 920]]),
-    ...relock({ x: 17.7, w: 36, top: 37.7, h: 1 }, [[10, 7, 460], [-2, 3, 720]]),
-  ],
-  macros: [
-    { x: 60.4, edge: 56.2, cols: 7, hue: 'orange', at: 0, ms: 800, out: 360 },
-    { x: 64.6, edge: 53.4, over: true, cols: 4, hue: 'cyan', at: 0, ms: 620, out: 320 },
-    { x: 86.8, edge: 56.2, cols: 5, hue: 'magenta', at: 0, ms: 700, out: 340 },
-    { x: 79.2, edge: 17.6, cols: 6, hue: 'yellow', at: 0, ms: 860, out: 360 },
-    { x: 91, edge: 15.4, over: true, cols: 3, hue: 'cyan', at: 0, ms: 700, out: 320 },
-    { x: 57.8, edge: 49, cols: 3, hue: 'green', at: 0, ms: 540, out: 300 },
-  ],
-  hairs: [
-    { x: 71.4, top: 9, len: 62, hue: 'orange', a: .56, shape: 1, at: 0, ms: 720, out: 400 },
-    { x: 19.4, top: 9, len: 70, hue: 'cyan', a: .54, shape: 2, at: 0, ms: 880, out: 420 },
-  ],
-};
+/** A stretch of one side falls out of register and catches again, less each time. The meter and the reading column stay clear. */
+function flutter(until: number): Slip[] {
+  const slips: Slip[] = [];
+  let at = 0;
+  while (at < until) {
+    const left = 1 - at / until;
+    const ms = frames(pick([2, 3, 3, 5, 7]));
+    const apart = Math.round(left * 4 * (.4 + .6 * Math.random()));
+    const side = pick([{ x: 0, w: 24 }, { x: 85, w: 15 }]);
+    // The top of the page and the bottom are where the sides have their lettering.
+    const h = between(20, 38);
+    if (apart > 0) slips.push({ ...side, top: Math.random() < .5 ? 0 : 100 - h, h, shift: 0, apart, at, ms });
+    at += ms + (Math.random() < .4 ? frames(pick([2, 3, 6])) : 0);
+  }
+  return slips;
+}
 
-export const faultsOf = (mode: 'depart' | 'settle', worldline: Worldline): Faults => (
-  mode === 'depart' ? DEPART : worldline === 'beta' ? SETTLE_BETA : SETTLE_SG
-);
-
-const endOf = (f: Faults) => Math.max(...[...f.splits, ...f.tears].map(s => s.at + s.ms), ...[...f.macros, ...f.hairs].map(s => s.at + s.ms + s.out));
+function strike(at: number, hue: Strike['hue']): Strike[] {
+  const line = { x: between(4, 96), top: between(7, 40), len: between(26, 56), hue, shape: Math.floor(Math.random() * 3) };
+  return [{ ...line, at, ms: frames(3) }, { ...line, at: at + frames(5), ms: frames(2) }];
+}
 
 /** Whole effect, ms. `depart` ends with the takeover; `settle` starts under the white, as it lifts (SHIFT_TIMING.exit). */
-export const SIGNAL_MS = { depart: 420, settle: { steins_gate: endOf(SETTLE_SG), beta: endOf(SETTLE_BETA) } } as const;
+export const SIGNAL_MS = { depart: 420, settle: { steins_gate: 1300, beta: 1600 } } as const;
+
+/** Going in: the whole picture loses register and lines slip, then wider ones further, while the bands (shiftBands) begin to take the page. */
+function depart(): Faults {
+  const slip = (top: number, h: number, shift: number, apart: number, at: number, ms: number): Slip => ({ x: 0, w: 100, top, h, shift, apart, at, ms });
+  return {
+    slips: [
+      slip(0, 100, 0, 1, 16, 64), slip(0, 100, 0, 3, 96, 80), slip(0, 100, 0, 2, 176, 48), slip(0, 100, 0, 6, 224, 196),
+      slip(47, 1.6, 9, 5, 16, 48), slip(21, 2.4, -16, 7, 64, 48), slip(62, 5, 9, 5, 96, 48), slip(33, 7, -42, 13, 128, 48),
+      slip(78, 4, 28, 10, 160, 64), slip(9, 8, 28, 10, 208, 64), slip(52, 9, -42, 13, 208, 80), slip(84, 10, -42, 13, 256, 164), slip(18, 6, 28, 10, 288, 132),
+    ],
+    pieces: chatter([{ from: 20, to: 150, count: 5 }, { from: 150, to: 340, count: 10 }], 1),
+    strikes: strike(120, 'cyan'),
+  };
+}
+
+function settle(line: Worldline): Faults {
+  const pace = line === 'beta' ? 1.3 : 1;
+  const wide = SIGNAL_MS.settle[line] / SIGNAL_MS.settle.steins_gate;
+  const burst = (from: number, to: number, count: number): Burst => ({ from: from * wide, to: to * wide, count });
+  return {
+    slips: flutter(900 * wide),
+    // Thick at first, a breath, a second fit, a longer breath, one last twitch.
+    pieces: chatter([burst(60, 380, 13), burst(500, 680, 8), burst(880, 960, 4), burst(1130, 1150, 1)], pace),
+    strikes: [...strike(260 * wide, line === 'beta' ? 'orange' : 'cyan'), ...strike(580 * wide, line === 'beta' ? 'cyan' : 'orange')],
+  };
+}
+
+export function faultsOf(mode: 'depart' | 'settle', line: Worldline): Faults {
+  return mode === 'depart' ? depart() : settle(line);
+}
