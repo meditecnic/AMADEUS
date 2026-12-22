@@ -42,6 +42,8 @@ from app.services.turn_pipeline.requests import TurnRequests
 from app.services.turn_pipeline.routing import execute_tool_call
 from app.services.turn_pipeline.session_state import (
     SessionState,
+    _V2_DELIVERY_TYPES,
+    _V2_TERMINAL_TYPES,
     get_session_allowed_emotions,
 )
 from app.services.turn_pipeline.translation import (
@@ -56,23 +58,6 @@ from app.services.turn_pipeline.tts_delivery import (
 
 # Normal turns finish far sooner; one provider read already allows 120 seconds.
 TURN_TIMEOUT_SECONDS = 300.0
-
-
-_V2_DELIVERY_TYPES = frozenset(
-    {
-        "turn.started",
-        "segment.ready",
-        "segment.audio",
-        "segment.audio_error",
-        "turn.translation_repaired",
-        "turn.completed",
-        "memory.referenced",
-        "turn.cancelled",
-    }
-)
-
-
-_V2_TERMINAL_TYPES = frozenset({"turn.completed", "turn.cancelled"})
 
 
 async def _previous_user_interaction(session: SessionState, before_id=None) -> datetime | None:

@@ -19,10 +19,6 @@ from xml.parsers import expat
 import zipfile
 import zlib
 
-from PIL import Image, ImageOps, UnidentifiedImageError
-from pypdf import PdfReader
-from pypdf.errors import PdfReadError
-
 from app.db import get_data_root, get_db, normalize_worldline
 
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -191,6 +187,8 @@ def sanitize_name(raw_name: str | None) -> str:
 
 
 def _make_webp_thumbnail(data: bytes, expected_mime: str) -> bytes:
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
     prev_limit = Image.MAX_IMAGE_PIXELS
     Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
     try:
@@ -221,6 +219,9 @@ def _make_webp_thumbnail(data: bytes, expected_mime: str) -> bytes:
 def _count_pdf_pages(data: bytes) -> int:
     if b"%PDF-" not in data[:1024]:
         raise AttachmentError(422, "invalid_attachment_content", "不是有效的 PDF 文件。")
+    from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
+
     try:
         reader = PdfReader(io.BytesIO(data), strict=True)
         if reader.is_encrypted:

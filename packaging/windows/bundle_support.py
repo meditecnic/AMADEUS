@@ -67,6 +67,7 @@ def collect_inputs(config: dict) -> tuple[list, list, list, list]:
     datas.append((config["hf_cache"], "hf_cache"))
     binaries = []
     hidden = [
+        "compression.zstd", "model_bundle",
         "uvicorn.logging", "uvicorn.loops.asyncio", "uvicorn.protocols.http.h11_impl",
         "uvicorn.protocols.websockets.websockets_impl", "uvicorn.lifespan.on",
         "sherpa_onnx.lib._sherpa_onnx",

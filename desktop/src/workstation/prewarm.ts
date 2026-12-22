@@ -25,12 +25,21 @@ function sources(worldline: 'steins_gate' | 'beta'): string[] {
 export function prewarmWorkstation(worldline: 'steins_gate' | 'beta', delay = 900): () => void {
   if (started) return () => {};
   let cancelled = false;
+  let lastActive = -Infinity;
+  const markActive = () => { lastActive = performance.now(); };
+  window.addEventListener('keydown', markActive, true);
+  window.addEventListener('input', markActive, true);
+  window.addEventListener('pointerdown', markActive, true);
   const queue = sources(worldline);
   const idle = (fn: () => void) => (typeof window.requestIdleCallback === 'function'
     ? window.requestIdleCallback(fn, { timeout: 600 })
     : window.setTimeout(fn, 16));
   const next = () => {
     if (cancelled) return;
+    if (performance.now() - lastActive < 1800) {
+      window.setTimeout(() => idle(next), 300);
+      return;
+    }
     const src = queue.shift();
     if (!src) return;
     const img = new Image();
@@ -42,5 +51,11 @@ export function prewarmWorkstation(worldline: 'steins_gate' | 'beta', delay = 90
     else { img.onload = done; img.onerror = done; }
   };
   const timer = window.setTimeout(() => { started = true; idle(next); }, delay);
-  return () => { cancelled = true; window.clearTimeout(timer); };
+  return () => {
+    cancelled = true;
+    window.clearTimeout(timer);
+    window.removeEventListener('keydown', markActive, true);
+    window.removeEventListener('input', markActive, true);
+    window.removeEventListener('pointerdown', markActive, true);
+  };
 }

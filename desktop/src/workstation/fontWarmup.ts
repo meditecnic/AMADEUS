@@ -15,7 +15,6 @@ const BATCH = 6;
 
 /** Faces the workstation is known to draw on its first screen. Only used until it has reported its own. */
 const SEED: [font: string, text: string][] = [
-  ['400 16px "LXGW Neo XiHei"', '这个会话还是空的'],
   ['500 16px "Noto Serif JP"', '牧瀬紅莉栖'],
   ['400 16px "Noto Serif SC"', '这个会话还是空的世界线'],
   ['400 16px "Noto Sans SC"', '世界线会话记忆设置连接发送'],
@@ -25,6 +24,7 @@ const SEED: [font: string, text: string][] = [
   ['400 16px "EB Garamond"', 'Amadeus'],
   ['500 16px "EB Garamond"', 'Amadeus'],
   ['italic 400 16px "EB Garamond"', 'Amadeus'],
+  ['400 16px "LXGW Neo XiHei"', '这个会话还是空的'],
 ];
 
 function hash(text: string): string {
@@ -75,23 +75,40 @@ export function warmWorkstationFonts(delay = 400): () => void {
   const all = faces();
   if (!all.length) return () => {};
   let cancelled = false;
+  let lastActive = -Infinity;
+  const markActive = () => { lastActive = performance.now(); };
+  window.addEventListener('keydown', markActive, true);
+  window.addEventListener('input', markActive, true);
+  window.addEventListener('pointerdown', markActive, true);
+  const waitCalm = async () => {
+    while (!cancelled && performance.now() - lastActive < 1800) {
+      await new Promise<void>(resolve => window.setTimeout(resolve, 250));
+    }
+    if (!cancelled) await idle();
+  };
   const run = async () => {
     const wanted = new Set(stored());
     if (wanted.size) {
       const pending = all.filter(f => f.status === 'unloaded' && wanted.has(fontFaceKey(f)));
       for (let i = 0; i < pending.length && !cancelled; i += BATCH) {
-        await idle();
+        await waitCalm();
         if (cancelled) return;
         await Promise.allSettled(pending.slice(i, i + BATCH).map(f => f.load()));
       }
       return;
     }
     for (const [font, text] of SEED) {
-      await idle();
+      await waitCalm();
       if (cancelled) return;
       await document.fonts.load(font, text).catch(() => []);
     }
   };
   const timer = window.setTimeout(() => { void run(); }, delay);
-  return () => { cancelled = true; window.clearTimeout(timer); };
+  return () => {
+    cancelled = true;
+    window.clearTimeout(timer);
+    window.removeEventListener('keydown', markActive, true);
+    window.removeEventListener('input', markActive, true);
+    window.removeEventListener('pointerdown', markActive, true);
+  };
 }

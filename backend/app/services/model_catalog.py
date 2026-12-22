@@ -62,6 +62,8 @@ def is_commandcode(base_url: str | None) -> bool:
 
 def supports_custom_reasoning(base_url: str) -> bool:
     target = catalog_endpoint(base_url)
+    if not target.lower().startswith("https://"):
+        return False
     return any(endpoint == target and model.provider.startswith(_DIRECT_EFFORT)
                for (endpoint, _), model in current_catalog().endpoints.items())
 

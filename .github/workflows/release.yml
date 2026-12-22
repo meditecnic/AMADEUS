@@ -82,6 +82,11 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: python packaging/windows/build_installer.py --work-dir $env:BUILD_WORK --embedding-source "$env:RUNNER_TEMP/jina-snapshot/$env:JINA_REVISION" --vc-redist $env:VC_REDIST
+      - name: Compiled installer hook tests
+        # They need makensis, which the build above downloads; before it they are skipped.
+        run: |
+          if (-not (Test-Path "$env:LOCALAPPDATA/tauri/NSIS/makensis.exe")) { throw 'makensis.exe is missing, the hook tests would be skipped' }
+          python -m pytest -q packaging/windows/tests/test_model_bundle.py packaging/windows/tests/test_nsis_data_location.py
       - name: Frozen service and self-check refuse missing data directory
         run: |
           $result = Get-Content "$env:BUILD_WORK/installer-result.json" -Raw | ConvertFrom-Json

@@ -49,6 +49,7 @@
         "silent": true
       },
       "nsis": {
+        "compression": "none",
         "installMode": "currentUser",
         "installerHooks": "windows/hooks.nsh",
         "languages": [

@@ -55,7 +55,7 @@ describe('fontsourceWoff2OnlyPlugin', () => {
     expect(stripWoffFontFallbacks(input)).toBe(input);
   });
 
-  it('transforms only @fontsource stylesheets via the Vite pre-hook', () => {
+  it('transforms @fontsource and katex stylesheets via the Vite pre-hook and strips .woff and .ttf fallbacks', () => {
     const plugin = fontsourceWoff2OnlyPlugin();
     expect(plugin.enforce).toBe('pre');
     const transform = typeof plugin.transform === 'function' ? plugin.transform : plugin.transform?.handler;
@@ -63,6 +63,9 @@ describe('fontsourceWoff2OnlyPlugin', () => {
     const css = "src: url(./a.woff2) format('woff2'), url(./a.woff) format('woff');";
     const transformed = transform!.call({} as never, css, '/node_modules/@fontsource/eb-garamond/latin-400.css');
     expect(transformed).toEqual({ code: "src: url(./a.woff2) format('woff2');", map: null });
+    const katexCss = 'src:url(fonts/KaTeX_Main-Regular.woff2) format("woff2"),url(fonts/KaTeX_Main-Regular.woff) format("woff"),url(fonts/KaTeX_Main-Regular.ttf) format("truetype");';
+    const katexOut = transform!.call({} as never, katexCss, '/node_modules/katex/dist/katex.min.css');
+    expect(katexOut).toEqual({ code: 'src:url(fonts/KaTeX_Main-Regular.woff2) format("woff2");', map: null });
     expect(transform!.call({} as never, css, '/src/App.css')).toBeNull();
   });
 });

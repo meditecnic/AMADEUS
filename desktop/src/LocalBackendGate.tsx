@@ -1,15 +1,16 @@
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { initializeLocalBackend } from './apiBase';
 import { useDelayedLoading } from './design-system/useDelayedLoading';
 import { useExitPresence } from './design-system/useExitPresence';
 import { useReducedMotion } from './design-system/useReducedMotion';
 import './LocalBackendGate.css';
-import { Atmosphere } from './workstation/Atmosphere';
 import { StartupWheels, ThinkingMark } from './workstation/PresenceIndicator';
 import { Stamp } from './workstation/Stamp';
 import { sanitizeDiagnosticsText } from './security/sanitizeDiagnostics';
 import { ISSUES_URL, openExternal } from './workstation/shell';
+
+const LazyAtmosphere = lazy(() => import('./workstation/Atmosphere').then((m) => ({ default: m.Atmosphere })));
 
 export { sanitizeDiagnosticsText };
 
@@ -490,7 +491,9 @@ export function LocalBackendGate({ children }: { children: ReactNode }) {
 
   return (
     <div className="ws2 ws2-recovery ws2-gate" data-wl="beta">
-      <Atmosphere worldline="beta" still />
+      <Suspense fallback={null}>
+        <LazyAtmosphere worldline="beta" still />
+      </Suspense>
       <div className="ws2-recovery-scroll">
         <article className="ws2-recovery-sheet ws2-gate-sheet" role="alert">
           <Stamp sub="诊断模式">FAULT</Stamp>

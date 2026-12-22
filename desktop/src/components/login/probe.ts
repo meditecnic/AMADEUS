@@ -48,38 +48,75 @@ function view(yawDeg: number) {
   return { proj, line, facing, lit, rot };
 }
 type View = ReturnType<typeof view>;
+const RING_TRIG = new Map<number, { c: Float64Array; s: Float64Array }>();
+function ringTrig(n: number) {
+  let entry = RING_TRIG.get(n);
+  if (!entry) {
+    const c = new Float64Array(n + 1);
+    const s = new Float64Array(n + 1);
+    for (let i = 0; i <= n; i++) {
+      const a = (2 * Math.PI * i) / n;
+      c[i] = Math.cos(a);
+      s[i] = Math.sin(a);
+    }
+    entry = { c, s };
+    RING_TRIG.set(n, entry);
+  }
+  return entry;
+}
+
 const ring = (f: (t: number) => V3, n = 48, from = 0, to = 360) =>
   Array.from({ length: n + 1 }, (_, i) => f((from + ((to - from) * i) / n) * DEG));
 
 /**
  * A cylinder (or a cone frustum: r0 at a, r1 at b) seen from here: its two end rings and the two lines along its
- * silhouette. Works for any axis; the silhouette is found as the furthest points of each ring across the axis.
+ * silhouette. Works for any axis; the silhouette angles are solved analytically from the projected ring basis.
  */
 function cylinder(v: View, a: V3, b: V3, r0: number, r1 = r0, n = 28) {
   const ax = norm([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
   const ref: V3 = Math.abs(ax[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
   const u = norm([ax[1] * ref[2] - ax[2] * ref[1], ax[2] * ref[0] - ax[0] * ref[2], ax[0] * ref[1] - ax[1] * ref[0]]);
   const w: V3 = [ax[1] * u[2] - ax[2] * u[1], ax[2] * u[0] - ax[0] * u[2], ax[0] * u[1] - ax[1] * u[0]];
-  const at = (c: V3, r: number) => (t: number): V3 => [
-    c[0] + r * (Math.cos(t) * u[0] + Math.sin(t) * w[0]),
-    c[1] + r * (Math.cos(t) * u[1] + Math.sin(t) * w[1]),
-    c[2] + r * (Math.cos(t) * u[2] + Math.sin(t) * w[2]),
-  ];
   const pa = v.proj(a), pb = v.proj(b);
   let dx = pb[0] - pa[0], dy = pb[1] - pa[1];
   const l = Math.hypot(dx, dy);
   if (l < 1e-3) { dx = 1; dy = 0; } else { dx /= l; dy /= l; }
-  const across = (p: P2) => (p[0] - pa[0]) * -dy + (p[1] - pa[1]) * dx;
-  const side = (s: number) => {
-    let best = 0, bv = -Infinity;
-    for (let i = 0; i < 72; i++) {
-      const t = i * 5 * DEG;
-      const val = s * across(v.proj(at(a, r0)(t)));
-      if (val > bv) { bv = val; best = t; }
+
+  const ru = v.rot(u), rw = v.rot(w);
+  const A = ru[0] * -dy - ru[1] * dx;
+  const B = rw[0] * -dy - rw[1] * dx;
+  const tPos = Math.atan2(B, A);
+  const cp0 = Math.cos(tPos), sp0 = Math.sin(tPos);
+
+  const ringPath = (c: V3, r: number) => {
+    const { c: cs, s: sn } = ringTrig(n);
+    let out = '';
+    for (let i = 0; i <= n; i++) {
+      const ct = cs[i], st = sn[i];
+      const p = v.proj([
+        c[0] + r * (ct * u[0] + st * w[0]),
+        c[1] + r * (ct * u[1] + st * w[1]),
+        c[2] + r * (ct * u[2] + st * w[2]),
+      ]);
+      out += `${i ? 'L' : 'M'}${fmt(p)}`;
     }
-    return v.line([at(a, r0)(best), at(b, r1)(best)]);
+    return `${out}Z`;
   };
-  return v.line(ring(at(a, r0), n), true) + v.line(ring(at(b, r1), n), true) + side(1) + side(-1);
+  const edge = (sgn: number) => {
+    const ct = sgn * cp0, st = sgn * sp0;
+    const p0 = v.proj([
+      a[0] + r0 * (ct * u[0] + st * w[0]),
+      a[1] + r0 * (ct * u[1] + st * w[1]),
+      a[2] + r0 * (ct * u[2] + st * w[2]),
+    ]);
+    const p1 = v.proj([
+      b[0] + r1 * (ct * u[0] + st * w[0]),
+      b[1] + r1 * (ct * u[1] + st * w[1]),
+      b[2] + r1 * (ct * u[2] + st * w[2]),
+    ]);
+    return `M${fmt(p0)}L${fmt(p1)}`;
+  };
+  return ringPath(a, r0) + ringPath(b, r1) + edge(1) + edge(-1);
 }
 
 /* ---- model ---- */
@@ -190,6 +227,18 @@ const FACES: { n: V3; c: V3[] }[] = ([0, 1, 2] as const).flatMap((ax) => [-1, 1]
  * catch fades in and out (a Gaussian of the turn, σ ≈ 11°, so about two seconds either side), and the bright band
  * slides along the span: the arrays are not quite flat, so the reflection crosses them panel by panel.
  */
+const DISH_RIBS: V3[][] = Array.from({ length: 16 }, (_, k) =>
+  Array.from({ length: 9 }, (_, i) => dishAt(DR * (0.12 + (0.88 * i) / 8), (k * 22.5 + 11.25) * DEG)),
+);
+const FEED_LEGS: [V3, V3][] = [45, 135, 225, 315].map((a) => [dishAt(DR * 0.98, a * DEG), [0, FEED - 5, 0]]);
+const WHIP_RING: V3[] = ring((t) => [-(BW - 8) + 2.2 * Math.cos(t), -BH - DECK - 30, BD - 8 + 2.2 * Math.sin(t)], 12);
+const BUS_SEAMS: [V3, V3, V3][] = ([-30, 4, 34] as const).flatMap((y): [V3, V3, V3][] => [
+  [[-BW, y, BD], [BW, y, BD], [0, 0, 1]],
+  [[BW, y, BD], [BW, y, -BD], [1, 0, 0]],
+  [[BW, y, -BD], [-BW, y, -BD], [0, 0, -1]],
+  [[-BW, y, -BD], [-BW, y, BD], [-1, 0, 0]],
+]);
+
 const GLINT_YAW = PROBE_YAW0 + 55;
 const GLINT_SIGMA = 11;
 const GLINT_TRAVEL = 26;
@@ -215,15 +264,7 @@ export function probeFrame(yawDeg: number): ProbeFrame {
 
   let fine = '';
   /* blanket seams round the bus; the hidden half of each is dashed */
-  for (const y of [-30, 4, 34]) {
-    const segs: [V3, V3, V3][] = [
-      [[-BW, y, BD], [BW, y, BD], [0, 0, 1]],
-      [[BW, y, BD], [BW, y, -BD], [1, 0, 0]],
-      [[BW, y, -BD], [-BW, y, -BD], [0, 0, -1]],
-      [[-BW, y, -BD], [-BW, y, BD], [-1, 0, 0]],
-    ];
-    for (const [a, b, n] of segs) if (facing(n)) fine += line([a, b]);
-  }
+  for (const [a, b, n] of BUS_SEAMS) if (facing(n)) fine += line([a, b]);
   for (const s of [-1, 1]) {
     /* broad faces: a radiator, framed, with its louvres */
     if (facing([0, 0, s])) {
@@ -254,11 +295,11 @@ export function probeFrame(yawDeg: number): ProbeFrame {
   }
   const whip = line([[-(BW - 8), -BH - DECK, BD - 8], [-(BW - 8), -BH - DECK - 30, BD - 8]]);
   if (facing([-1, 0, 0]) || facing([0, 0, 1])) struts += whip; else hidden += whip;
-  fine += line(ring((t) => [-(BW - 8) + 2.2 * Math.cos(t), -BH - DECK - 30, BD - 8 + 2.2 * Math.sin(t)], 12), true);
+  fine += line(WHIP_RING, true);
 
   /* the dish: ribs from the hub to the rim, and the four legs of the feed */
-  for (let k = 0; k < 16; k++) fine += line(Array.from({ length: 9 }, (_, i) => dishAt(DR * (0.12 + (0.88 * i) / 8), (k * 22.5 + 11.25) * DEG)));
-  struts += [45, 135, 225, 315].map((a) => line([dishAt(DR * 0.98, a * DEG), [0, FEED - 5, 0]])).join('');
+  for (const rib of DISH_RIBS) fine += line(rib);
+  for (const leg of FEED_LEGS) struts += line(leg);
 
   /* the wings: drive, yoke, then four panels each, with their cells in front and their bracing behind */
   let wings = '';

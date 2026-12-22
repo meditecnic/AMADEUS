@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useRef, type CSSProperties } from 'react';
+import { forwardRef, memo, useImperativeHandle, useRef, type CSSProperties } from 'react';
 import { WORD_CAP, WORD_GLYPHS, WORD_INK } from './wordmarkGlyphs';
 
 /** User space of the wordmark: glyph units, baseline at y = 0, room above for the tag. */
@@ -14,7 +14,7 @@ export interface WordmarkHandle {
 
 const at = (x: number) => PEN.start + (PEN.dur * (x - PEN.from)) / (PEN.to - PEN.from);
 
-export const Wordmark = forwardRef<WordmarkHandle, { className?: string }>(function Wordmark({ className = '' }, ref) {
+export const Wordmark = memo(forwardRef<WordmarkHandle, { className?: string }>(function Wordmark({ className = '' }, ref) {
   const svgRef = useRef<SVGSVGElement>(null);
   useImperativeHandle(ref, () => ({
     el: () => svgRef.current,
@@ -60,4 +60,4 @@ export const Wordmark = forwardRef<WordmarkHandle, { className?: string }>(funct
       </g>
     </svg>
   );
-});
+}));

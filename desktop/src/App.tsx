@@ -1,12 +1,15 @@
-import { startTransition, useCallback, useEffect, useState } from 'react';
+import { lazy, startTransition, Suspense, useCallback, useEffect, useState } from 'react';
 import { SalieriLogin, type EntranceCue } from './components/SalieriLogin';
-import { Workstation, type EntrancePhase } from './components/Workstation';
+import type { EntrancePhase } from './components/Workstation';
 import { loadAssetPack } from './assetPack';
-import { DataRecovery } from './workstation/DataRecovery';
 import { dataStatus, type DataStatus } from './workstation/dataApi';
 import { useDelayedLoading } from './design-system/useDelayedLoading';
 import { useReducedMotion } from './design-system/useReducedMotion';
 /* App.css is imported once from main.tsx (tokens.css → App.css) — sole cascade owner. */
+
+const loadWorkstation = () => import('./components/Workstation').then((m) => ({ default: m.Workstation }));
+const LazyWorkstation = lazy(loadWorkstation);
+const LazyDataRecovery = lazy(() => import('./workstation/DataRecovery').then((m) => ({ default: m.DataRecovery })));
 
 type AppStep = 'probe' | 'login' | 'workstation' | 'recovery';
 /** Upper bound for the whole entrance; only reached if animation events never arrive. */
@@ -14,18 +17,20 @@ const ENTRANCE_FALLBACK_MS = 12000;
 /** The workstation is drawn ahead under the login once the login has drawn itself in (its intro runs 3.4 s). */
 const AHEAD_AFTER_MS = 3600;
 const AHEAD_AFTER_REDUCED_MS = 400;
-/** ...and not while a key went down this recently. */
-const TYPING_PAUSE_MS = 500;
+/** ...and not while a key, text input or click happened this recently. */
+const TYPING_PAUSE_MS = 1500;
 
 function App() {
   const [step, setStep] = useState<AppStep>('probe');
   const [fault, setFault] = useState<DataStatus | null>(null);
+  const [backendVerified, setBackendVerified] = useState(false);
   useEffect(() => {
     let cancelled = false;
     // A database that failed its startup check (the backend then answers only its data routes)
     // opens on the recovery sheet instead.
     void Promise.all([loadAssetPack(), dataStatus().catch(() => null)]).then(([, data]) => {
       if (cancelled) return;
+      if (data !== null) setBackendVerified(true);
       if (data?.available === false || data?.status === 'corrupt') {
         setFault(data);
         setStep('recovery');
@@ -63,24 +68,39 @@ function App() {
   const handlePrepared = useCallback(() => setPrepared(true), []);
   useEffect(() => {
     if (step !== 'login' || aheadMounted) return undefined;
+    let cancelled = false;
     let idle = 0;
     let timer = 0;
     // Drawing it holds the page for a moment (longer on the first run after an install, while the GPU builds its
-    // shaders): never under the user's fingers, so it waits for a pause in the typing.
-    let lastKey = 0;
-    const onKey = () => { lastKey = performance.now(); };
-    window.addEventListener('keydown', onKey, true);
+    // shaders): never under the user's fingers, so it waits for a pause in typing or clicks.
+    let lastActivity = 0;
+    const onActivity = () => { lastActivity = performance.now(); };
+    window.addEventListener('keydown', onActivity, true);
+    window.addEventListener('input', onActivity, true);
+    window.addEventListener('pointerdown', onActivity, true);
     const attempt = () => {
-      const typing = performance.now() - lastKey < TYPING_PAUSE_MS;
-      if (typing) { timer = window.setTimeout(attempt, TYPING_PAUSE_MS); return; }
-      // A transition: React builds it in slices between the login's frames; a login that comes first wins.
-      const mount = () => startTransition(() => setAheadMounted(true));
+      if (cancelled) return;
+      const active = performance.now() - lastActivity < TYPING_PAUSE_MS;
+      if (active) { timer = window.setTimeout(attempt, TYPING_PAUSE_MS); return; }
+      const mount = () => {
+        void loadWorkstation().then(() => {
+          if (cancelled) return;
+          if (performance.now() - lastActivity < TYPING_PAUSE_MS) {
+            timer = window.setTimeout(attempt, TYPING_PAUSE_MS);
+            return;
+          }
+          startTransition(() => setAheadMounted(true));
+        }).catch(() => undefined);
+      };
       if (typeof window.requestIdleCallback === 'function') idle = window.requestIdleCallback(mount, { timeout: 1500 });
       else mount();
     };
     timer = window.setTimeout(attempt, reducedMotion ? AHEAD_AFTER_REDUCED_MS : AHEAD_AFTER_MS);
     return () => {
-      window.removeEventListener('keydown', onKey, true);
+      cancelled = true;
+      window.removeEventListener('keydown', onActivity, true);
+      window.removeEventListener('input', onActivity, true);
+      window.removeEventListener('pointerdown', onActivity, true);
       window.clearTimeout(timer);
       if (idle) window.cancelIdleCallback(idle);
     };
@@ -168,22 +188,26 @@ function App() {
           data-motion-surface="app-ready"
           data-reduced-fade="in"
         >
-          <DataRecovery status={fault} worldline={worldline} />
+          <Suspense fallback={null}>
+            <LazyDataRecovery status={fault} worldline={worldline} />
+          </Suspense>
         </div>
       )}
 
       {(step === 'workstation' || (step === 'login' && aheadMounted)) && (
-        <Workstation
-          key={ahead}
-          worldline={worldline}
-          onWorldlineChange={setWorldline}
-          onLogout={handleLogout}
-          entrance={step === 'workstation' ? entrance : 'locked'}
-          onEntranceSettled={handleEntranceSettled}
-          onStageReady={handleStageReady}
-          onPrepared={handlePrepared}
-          easterEgg={easterEgg}
-        />
+        <Suspense fallback={null}>
+          <LazyWorkstation
+            key={ahead}
+            worldline={worldline}
+            onWorldlineChange={setWorldline}
+            onLogout={handleLogout}
+            entrance={step === 'workstation' ? entrance : 'locked'}
+            onEntranceSettled={handleEntranceSettled}
+            onStageReady={handleStageReady}
+            onPrepared={handlePrepared}
+            easterEgg={easterEgg}
+          />
+        </Suspense>
       )}
 
       {(step === 'login' || loginOverlay) && (
@@ -198,6 +222,7 @@ function App() {
             onEntranceCue={handleEntranceCue}
             stageReady={stageReady}
             stagePrepared={prepared && aheadMounted}
+            backendVerified={backendVerified}
           />
         </div>
       )}

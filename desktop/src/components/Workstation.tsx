@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { useExitPresence } from '../design-system/useExitPresence';
 import { useReducedMotion } from '../design-system/useReducedMotion';
 import {
@@ -13,7 +13,6 @@ import {
   type IdentityMode,
 } from './SettingsModal';
 import { HistorySidebar } from './HistorySidebar';
-import { TtsDebugPanel } from './TtsDebugPanel';
 import * as assetPackMod from '../assetPack';
 import { Atmosphere } from '../workstation/Atmosphere';
 import { DIVERGENCE, useTunedValue } from '../workstation/Nixie';
@@ -21,8 +20,6 @@ import { WorkstationHeader } from '../workstation/WorkstationHeader';
 import { type MenuSection } from '../workstation/SystemMenu';
 import { SettingsOverlay } from '../workstation/SettingsOverlay';
 import { refreshCapabilities } from '../workstation/capabilities';
-import { WorldlineShift } from '../workstation/WorldlineShift';
-import { scheduleShiftPrewarm } from '../workstation/shiftStage';
 import { rememberWorkstationFonts } from '../workstation/fontWarmup';
 import { ShiftTransaction } from '../workstation/shiftTransaction';
 import { sessionDialogFallback } from '../workstation/focusHandoff';
@@ -59,16 +56,20 @@ import {
   WorkstationComposer,
   type WorkstationComposerHandle,
 } from '../workstation/composer/WorkstationComposer';
-import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
+import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import '../workstation/sheets/sheets.css';
+import { WorldlineShift } from '../workstation/WorldlineShift';
+import { scheduleShiftPrewarm } from '../workstation/shiftStage';
 import { wsTransition } from '../workstation/motionTokens';
 import { MotionConfig } from 'motion/react';
 import { ForgetConversationModal } from './ForgetConversationModal';
 import { DeleteConversationDialog, ShiftDialog, UnplugDialog } from '../workstation/WorkstationDialogs';
-import { MemorySpace, type MemoryLink, type MemorySpaceControl } from '../memory-space/MemorySpace';
+import type { MemoryLink, MemorySpaceControl } from '../memory-space/MemorySpace';
 import { type MemoryOpenRequest } from '../memory-space/ChatMarks';
-import '../memory-space/MemorySpace.css';
+
+const LazyMemorySpace = lazy(() => import('../memory-space/MemorySpace').then((m) => ({ default: m.MemorySpace })));
+const LazyTtsDebugPanel = lazy(() => import('./TtsDebugPanel').then((m) => ({ default: m.TtsDebugPanel })));
 
 /**
  * Post-login entrance, driven by the login terminal's timeline:
@@ -976,7 +977,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         if (root.scrollTop || root.scrollLeft) root.scrollTo(0, 0);
       }}
     >
-      <Atmosphere worldline={worldline} still={linkState === 'down'} />
+      <Atmosphere worldline={worldline} still={locked || linkState === 'down'} />
       {entering && (
         <>
           <i
@@ -1273,15 +1274,17 @@ export const Workstation: React.FC<WorkstationProps> = ({
           inert={memoryPresence.leaving || undefined}
           onAnimationEnd={(event) => { if (memoryPresence.leaving && event.target === event.currentTarget) memoryPresence.done(); }}
         >
-          <MemorySpace
-            sessionId={sessionId}
-            chatWorldline={worldline}
-            chatIdentityMode={activeIdentityMode}
-            onClose={closeMemory}
-            controlRef={memoryControlRef}
-            link={memoryLink}
-            revisit={memoryPresence.shown.revisit}
-          />
+          <Suspense fallback={null}>
+            <LazyMemorySpace
+              sessionId={sessionId}
+              chatWorldline={worldline}
+              chatIdentityMode={activeIdentityMode}
+              onClose={closeMemory}
+              controlRef={memoryControlRef}
+              link={memoryLink}
+              revisit={memoryPresence.shown.revisit}
+            />
+          </Suspense>
         </div>
       ) : null}
 
@@ -1417,11 +1420,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
       </PresenceModal>
 
       {TTS_DEBUG_ENABLED && (
-        <TtsDebugPanel
-          sendDebugTts={sendDebugTts}
-          isSynthesizing={isSynthesizing}
-          isPlaying={playback.isPlaying}
-        />
+        <Suspense fallback={null}>
+          <LazyTtsDebugPanel
+            sendDebugTts={sendDebugTts}
+            isSynthesizing={isSynthesizing}
+            isPlaying={playback.isPlaying}
+          />
+        </Suspense>
       )}
     </div>
     </TipProvider>

@@ -76,7 +76,7 @@ describe('Workstation chat memory marks', () => {
     expect(mark).toHaveTextContent('记下了 2 条 ↗');
     mark.focus();
     fireEvent.click(mark);
-    expect(JSON.parse(screen.getByTestId('memory-link').textContent!)).toEqual({ select: ['f01', 'f02'], mark: ['f02'], hintAt: null });
+    expect(JSON.parse((await screen.findByTestId('memory-link')).textContent!)).toEqual({ select: ['f01', 'f02'], mark: ['f02'], hintAt: null });
     fireEvent.click(screen.getByText('stub-close'));
     await waitFor(() => expect(screen.queryByTestId('memory-stub')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('memory-mark-created')));
