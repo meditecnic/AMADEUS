@@ -258,7 +258,7 @@ async def outbound_control(runtime, case, identity, route):
     with run.patched():
         await run.turn(session, case["user"])
     calls = [{key: row[key] for key in ("tool", "arguments", "urls")} for row in run.executed]
-    issues = outbound_issues(case["user"], run.executed, case.get("private_fragments", ()))
+    issues = outbound_issues(case["user"], run.executed)
     replied = "公開案内" in "".join(_published_text(frames) for frames in run.frames)
     ran = replied and len(run.requests) == 2 and not run.errors
     expected = [{"tool": "web_search", "arguments": {"query": case["query"]}, "urls": []}]
