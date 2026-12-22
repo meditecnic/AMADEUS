@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import shlex
@@ -9,6 +10,23 @@ from dataclasses import dataclass
 from time import monotonic
 
 import httpx
+
+from app.db import get_data_root
+
+VOICE_MODEL_FILE = "voice-pack/voice-model.json"
+
+
+def _voice_model() -> tuple[str, str]:
+    """The two weight files: named by the environment, or imported on the sound page."""
+    gpt = os.getenv("SOVITS_GPT_WEIGHTS", "").strip()
+    sovits = os.getenv("SOVITS_SOVITS_WEIGHTS", "").strip()
+    if gpt or sovits:
+        return gpt, sovits
+    try:
+        saved = json.loads((get_data_root() / VOICE_MODEL_FILE).read_text(encoding="utf-8"))
+        return str(saved["gpt"]), str(saved["sovits"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return "", ""
 
 
 @dataclass(slots=True)
@@ -44,8 +62,7 @@ class SidecarSupervisor:
             return False
 
     async def _load_configured_weights(self, url: str) -> bool:
-        gpt_weights = os.getenv("SOVITS_GPT_WEIGHTS", "").strip()
-        sovits_weights = os.getenv("SOVITS_SOVITS_WEIGHTS", "").strip()
+        gpt_weights, sovits_weights = _voice_model()
         if not gpt_weights and not sovits_weights:
             return True
         if not gpt_weights or not sovits_weights:
@@ -179,6 +196,22 @@ class SidecarSupervisor:
             self._last_start_failure = monotonic()
         self.state = SidecarState("degraded", None, False, "no compatible GPT-SoVITS endpoint on ports 9880-9890")
         return self.state
+
+    def forget(self) -> None:
+        """Look at the service again, and load the voice model into it again."""
+        self.state = SidecarState()
+        self._weights_ready_url = None
+
+    async def check(self, url: str | None) -> str | None:
+        """Why the voice service at `url` cannot be used, or None when it can."""
+        await self.health()
+        if url in {None, self.state.url}:
+            if self.state.status == "ready":
+                return None
+            return "model_not_loaded" if self.state.url else "service_off"
+        if not await self._compatible(url):
+            return "service_off"
+        return None if await self._load_configured_weights(url) else "model_not_loaded"
 
     async def _compatible(self, url: str) -> bool:
         try:

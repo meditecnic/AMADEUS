@@ -111,6 +111,7 @@ KNOWN_AUDIO_ERROR_CODES = frozenset(
         "rate_limited",
         "service_unavailable",
         "synthesis_failed",
+        "no_reference",
     }
 )
 STOP_REASON_CODES = frozenset(

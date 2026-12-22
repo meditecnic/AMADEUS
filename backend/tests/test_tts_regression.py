@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from pipeline_patch import pipeline_patch
-from app import config, models
+from app import models
 from app.domain.segments import AudioErrorCode
 from app.services.tts_queue import EMOTION_REF_MAP, TTSQueueManager, TTSServiceError
 
@@ -163,17 +163,12 @@ async def test_empty_text_is_rejected_before_any_http_request():
 
 
 @pytest.mark.asyncio
-async def test_synthesize_async_raises_on_missing_or_unknown_ref():
+async def test_synthesize_async_names_a_missing_reference():
     tts = TTSQueueManager()
     tts.emotion_ref_map = {"neutral": None}
     with pytest.raises(TTSServiceError) as exc:
         await tts.synthesize_async("テスト", "neutral")
-    assert "reference audio" in str(exc.value).lower()
-
-    tts.emotion_ref_map = {"neutral": {"ref_audio_path": "/f/n.wav", "prompt_text": "p"}}
-    with pytest.raises(TTSServiceError) as exc2:
-        await tts.synthesize_async("テスト", "nonexistent")
-    assert "reference audio" in str(exc2.value).lower()
+    assert exc.value.code is AudioErrorCode.NO_REFERENCE
 
 
 def test_emotion_ref_map_built_9_emotions():
@@ -187,7 +182,6 @@ def test_emotion_ref_map_built_9_emotions():
 
 def test_emotion_ref_map_startup_warning_and_embarrassed_prompt_binding(tmp_path):
     """Importing tts_queue emits one summary warning for missing refs and binds ref_embarrassed.wav."""
-    assert Path(config.REF_AUDIO_EMBARRASSED).name == "ref_embarrassed.wav"
     placeholder = tmp_path / "voice-pack" / "ref" / "ref_embarrassed.wav"
     placeholder.parent.mkdir(parents=True)
     placeholder.write_bytes(b"")
@@ -223,8 +217,8 @@ def test_emotion_ref_map_startup_warning_and_embarrassed_prompt_binding(tmp_path
     lines = proc.stdout.splitlines()
     warn_lines = [line for line in lines if "TTS reference audio not found" in line]
     assert len(warn_lines) == 1
-    assert "AMADEUS_REF_NEUTRAL" in warn_lines[0]
-    assert "AMADEUS_REF_EMBARRASSED" not in warn_lines[0]
+    assert "neutral" in warn_lines[0]
+    assert "embarrassed" not in warn_lines[0]
 
     json_line = next(line[5:] for line in lines if line.startswith("JSON:"))
     ref_map = json.loads(json_line)

@@ -1,4 +1,5 @@
 ﻿import io
+import os
 import wave
 import struct
 import re
@@ -6,6 +7,7 @@ import unicodedata
 import httpx
 import asyncio
 from app import config
+from app.db import get_data_root
 from app.security.local_transport import sovits_tts_url
 from app.domain.segments import (
     AudioErrorCode,
@@ -38,43 +40,53 @@ class TTSServiceError(Exception):
         self.diagnostic = diagnostic
         super().__init__(safe_message)
 
-def _build_emotion_ref_map():
-    """Build 9-emotion reference audio map from config, validating file existence.
+# What each recommended reference clip says. A clip imported with a .txt beside it says that instead.
+REFERENCE_LINES = {
+    "neutral": "あなたに会いに来たの、岡部倫太郎さん。あ、じゃなくて…",
+    "tsundere": "別に、確信があって言ったわけじゃない。単に…",
+    "embarrassed": "別に確信があって言ったわけじゃない。単に…",
+    "intellectual": "超重力による無限圧縮、およびカーブラックホール内の特異点通過に耐えられなかったと思われる。",
+    "happy": "大好きな鳳凰院凶真からお前は男だったと言われて…",
+    "surprised": "そうなのかな… 携帯の電波なんて…",
+    "annoyed": "私は、あんたの言葉が冗談なのか本気なのか見極められるほど付き合いが長くない。",
+    "disappointed": "まったく… ノルアドレナリンが過剰分泌されてる気分よ。",
+    "sad": "あんたが死んだら、まゆりも助けられなくなると思いなさい。",
+}
+
+
+def reference_path(emotion: str) -> Path:
+    chosen = os.getenv(f"AMADEUS_REF_{emotion.upper()}", "").strip()
+    if chosen and Path(chosen).is_file():
+        return Path(chosen)
+    return get_data_root() / "voice-pack" / "ref" / f"ref_{emotion}.wav"
+
+
+def build_reference_map() -> dict[str, dict[str, str] | None]:
+    """The reference clip and its words for every emotion; None where there is no clip.
 
     Reference clips are RMS-normalized (≈0.15, -16.5 dBFS) and peak-limited
     (-1 dBFS) for consistent TTS output, except the embarrassed clip which uses
     the original unprocessed recording for natural synthesis of short utterances.
     """
-    entries = [
-        ("neutral", config.REF_AUDIO_NEUTRAL, "あなたに会いに来たの、岡部倫太郎さん。あ、じゃなくて…"),
-        ("tsundere", config.REF_AUDIO_TSUNDERE, "別に、確信があって言ったわけじゃない。単に…"),
-        ("embarrassed", config.REF_AUDIO_EMBARRASSED, "別に確信があって言ったわけじゃない。単に…"),
-        ("intellectual", config.REF_AUDIO_INTELLECTUAL, "超重力による無限圧縮、およびカーブラックホール内の特異点通過に耐えられなかったと思われる。"),
-        ("happy", config.REF_AUDIO_HAPPY, "大好きな鳳凰院凶真からお前は男だったと言われて…"),
-        ("surprised", config.REF_AUDIO_SURPRISED, "そうなのかな… 携帯の電波なんて…"),
-        ("annoyed", config.REF_AUDIO_ANNOYED, "私は、あんたの言葉が冗談なのか本気なのか見極められるほど付き合いが長くない。"),
-        ("disappointed", config.REF_AUDIO_DISAPPOINTED, "まったく… ノルアドレナリンが過剰分泌されてる気分よ。"),
-        ("sad", config.REF_AUDIO_SAD, "あんたが死んだら、まゆりも助けられなくなると思いなさい。"),
-    ]
-    ref_map = {}
-    missing = []
-    for emotion, path, prompt_text in entries:
-        if not Path(path).exists():
-            missing.append(f"AMADEUS_REF_{emotion.upper()}")
+    ref_map: dict[str, dict[str, str] | None] = {}
+    for emotion, line in REFERENCE_LINES.items():
+        path = reference_path(emotion)
+        if not path.is_file():
             ref_map[emotion] = None
-        else:
-            ref_map[emotion] = {
-                "ref_audio_path": path,
-                "prompt_text": prompt_text,
-            }
+            continue
+        words = path.with_suffix(".txt")
+        try:
+            line = words.read_text(encoding="utf-8").strip() or line
+        except (OSError, UnicodeDecodeError):
+            pass
+        ref_map[emotion] = {"ref_audio_path": str(path), "prompt_text": line}
+    missing = [emotion for emotion, ref in ref_map.items() if ref is None]
     if missing:
-        print(
-            "[WARN] TTS reference audio not found. Set these variables to valid WAV file paths: "
-            + ", ".join(missing)
-        )
+        print("[WARN] TTS reference audio not found: " + ", ".join(missing))
     return ref_map
 
-EMOTION_REF_MAP = _build_emotion_ref_map()
+
+EMOTION_REF_MAP = build_reference_map()
 
 # Production V2Pro settings recovered from the embarrassed-emotion tuning
 # matrix. In particular, repetition_penalty=1.5 prevents the model from
@@ -112,7 +124,7 @@ def _in_gbk(text: str) -> bool:
         return False
 
 
-def _console_safe(text: str) -> str:
+def console_safe(text: str) -> str:
     """Keep to what GBK can encode.
 
     GPT-SoVITS prints the text before it speaks. On a Chinese Windows its console is GBK, where one ♪, 〜 or ・ raises
@@ -245,9 +257,9 @@ def tts_speech_surface(text: str, quoted_source: str | None = None) -> tuple[str
         cursor = match.end()
         mixed = True
     if not mixed:
-        return _console_safe(render_tts_pronunciation_surface(text)), "ja"
+        return console_safe(render_tts_pronunciation_surface(text)), "ja"
     parts.append(render_tts_pronunciation_surface(text[cursor:]))
-    return _console_safe("".join(parts)), "auto"
+    return console_safe("".join(parts)), "auto"
 
 
 def _peak_limit_wav(audio_bytes: bytes, threshold: int = 32000, target_peak: int = 30000) -> bytes:
@@ -311,6 +323,10 @@ class TTSQueueManager:
         self._send_callback: Dict[str, Optional[Callable]] = {}
         self._next_send_seq: Dict[str, int] = {}
         self._sequence_counter: Dict[str, int] = {}
+
+    def reference_for(self, emotion: str) -> dict[str, str] | None:
+        """The emotion's own clip, or the neutral one: a missing clip should cost the mood, not the line."""
+        return self.emotion_ref_map.get(emotion) or self.emotion_ref_map.get("neutral")
 
     async def init_client(self):
         """Initialize the HTTPX AsyncClient if it's closed or not created yet."""
@@ -428,9 +444,9 @@ class TTSQueueManager:
         if prepared.error is not None:
             raise TTSServiceError(prepared.error)
 
-        ref_config = self.emotion_ref_map.get(emotion_tag)
+        ref_config = self.reference_for(emotion_tag)
         if ref_config is None:
-            raise TTSServiceError(f"No valid reference audio configured for emotion '{emotion_tag}' — check AMADEUS_REF_{emotion_tag.upper()} env var")
+            raise TTSServiceError(AudioErrorCode.NO_REFERENCE)
 
         await self.init_client()
         sovits_url = await self._ensure_sidecar_url(sovits_url)
@@ -459,13 +475,9 @@ class TTSQueueManager:
         if prepared.error is not None:
             raise TTSServiceError(prepared.error)
 
-        ref_config = self.emotion_ref_map.get(emotion_tag)
+        ref_config = self.reference_for(emotion_tag)
         if ref_config is None:
-            raise TTSServiceError(
-                AudioErrorCode.SERVICE_UNAVAILABLE,
-                f"No valid reference audio configured for emotion '{emotion_tag}'",
-                diagnostic=f"no_ref:{emotion_tag}",
-            )
+            raise TTSServiceError(AudioErrorCode.NO_REFERENCE)
 
         await self.init_client()
         sovits_url = await self._ensure_sidecar_url(sovits_url)
@@ -530,9 +542,9 @@ class TTSQueueManager:
         if prepared.error is not None:
             raise TTSServiceError(prepared.error)
 
-        ref_config = self.emotion_ref_map.get(emotion_tag)
+        ref_config = self.reference_for(emotion_tag)
         if ref_config is None:
-            raise TTSServiceError(f"No valid reference audio configured for emotion '{emotion_tag}'")
+            raise TTSServiceError(AudioErrorCode.NO_REFERENCE)
         await self.init_client()
         sovits_url = await self._ensure_sidecar_url(sovits_url)
         speech_text, text_lang = tts_speech_surface(prepared.text, quoted_source)
@@ -637,7 +649,7 @@ class TTSQueueManager:
                 "emotion": emotion_tag,
             })
             return
-        ref_config = self.emotion_ref_map.get(emotion_tag)
+        ref_config = self.reference_for(emotion_tag)
         if ref_config is None:
             await self._ordered_dispatch(session_id, seq, {"audio": None, "error": f"no_ref:{emotion_tag}", "text": text, "emotion": emotion_tag})
             return

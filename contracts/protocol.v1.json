@@ -73,6 +73,7 @@
         "rate_limited",
         "service_unavailable",
         "synthesis_failed",
+        "no_reference",
         "transient_error",
         "service_error"
       ]
