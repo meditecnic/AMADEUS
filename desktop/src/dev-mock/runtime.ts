@@ -363,6 +363,12 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       }
       return fail(405, 'method_not_allowed');
     }
+    if (path === '/api/conversations/move-runtime' && method === 'POST') {
+      const using = (['steins_gate', 'beta'] as const).flatMap((line) => conversations(name, client, session, line))
+        .filter(row => row.provider_id === body.from_provider_id);
+      for (const row of using) Object.assign(row, { provider_id: String(body.provider_id), model_id: String(body.model_id ?? model.id) });
+      return ok({ moved: using.length });
+    }
     const replayMatch = path.match(/^\/api\/conversations\/([^/]+)\/messages\/(\d+)\/replay$/);
     if (replayMatch && method === 'POST') {
       const conversation = rows.find(row => row.id === replayMatch[1]);

@@ -272,3 +272,31 @@ def test_removed_default_conversation_history_returns_404(app_client, monkeypatc
     )
     response = app_client.get("/api/history/removed-default")
     assert response.status_code == 404
+
+
+def test_the_conversations_of_a_removed_connection_move_to_the_chosen_model_on_both_worldlines(app_client):
+    session_id = _session("move-runtime")
+
+    def create(worldline, provider_id, model_id):
+        return app_client.post("/api/conversations", json={
+            "session_id": session_id, "worldline": worldline, "provider_id": provider_id, "model_id": model_id,
+        }).json()["id"]
+
+    def runtimes(worldline):
+        rows = app_client.get("/api/conversations", params={"session_id": session_id, "worldline": worldline}).json()
+        return {row["id"]: (row["provider_id"], row["model_id"]) for row in rows}
+
+    old_sg = create("steins_gate", "openai", "gpt-5.6-luna")
+    old_beta = create("beta", "openai", "gpt-5.6-luna")
+    other = create("steins_gate", "deepseek", "deepseek-v4-flash")
+    body = {"session_id": session_id, "from_provider_id": "openai", "provider_id": "gemini", "model_id": "gemini-3.5-flash"}
+
+    refused = app_client.post("/api/conversations/move-runtime", json={**body, "provider_id": "no-such-provider"})
+    assert refused.status_code == 422
+    assert runtimes("beta")[old_beta] == ("openai", "gpt-5.6-luna")
+
+    moved = app_client.post("/api/conversations/move-runtime", json=body)
+    assert moved.json() == {"moved": 2}
+    assert runtimes("steins_gate")[old_sg] == ("gemini", "gemini-3.5-flash")
+    assert runtimes("steins_gate")[other] == ("deepseek", "deepseek-v4-flash")
+    assert runtimes("beta")[old_beta] == ("gemini", "gemini-3.5-flash")

@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import uuid
 from datetime import datetime, timezone
+from collections.abc import Mapping
 from itertools import chain, repeat
 from typing import NotRequired, TypedDict
 
+from app import config
 from app.db import (
     DEFAULT_IDENTITY_MODE,
     DEFAULT_DB_BUDGET_SECONDS,
@@ -26,6 +29,7 @@ from app.services.conversation_erasure import ErasureProgress, history_erasure_c
 logger = logging.getLogger(__name__)
 DEFAULT_CONVERSATION_TITLE = "Default Conversation"
 NEW_CONVERSATION_TITLE = "New Conversation"
+RECENT_RUNTIME_SECONDS = 0.5
 
 
 class ConversationNotFound(LookupError):
@@ -124,6 +128,51 @@ class ConversationService:
         finally:
             await db.close()
         return await self.require_owned(conversation_id, session_id, wl)
+
+    async def runtime_of(self, record: Mapping[str, object] | None, session_id: str) -> tuple[str, str]:
+        """The model a conversation talks to: its own, else the one the person used last in either world line."""
+        if record is not None and record.get("provider_id"):
+            return str(record["provider_id"]), str(record.get("model_id") or config.DEEPSEEK_MODEL)
+        from app.services.model_catalog import ModelUnavailableError
+        from app.services.provider_runtime import provider_registry
+
+        used: list[tuple[str, str, str]] = []
+        for worldline in ("steins_gate", "beta"):
+            try:
+                db = await get_db(worldline, "history", budget=RECENT_RUNTIME_SECONDS)
+                try:
+                    rows = await (await db.execute(
+                        """SELECT MAX(last_active_at),provider_id,model_id FROM conversations
+                           WHERE session_id=? AND provider_id IS NOT NULL AND model_id IS NOT NULL
+                           GROUP BY provider_id,model_id""", (session_id,),
+                    )).fetchall()
+                finally:
+                    await db.close()
+            except sqlite3.OperationalError:
+                continue  # A switch must not wait for the other world line's database.
+            used.extend((str(row[0]), str(row[1]), str(row[2])) for row in rows)
+        for _at, provider_id, model_id in sorted(used, reverse=True):
+            try:
+                provider_registry.snapshot(provider_id, model_id)
+            except (KeyError, ModelUnavailableError):
+                continue
+            return provider_id, model_id
+        return "deepseek", config.DEEPSEEK_MODEL
+
+    async def move_runtime(self, session_id: str, from_provider_id: str, provider_id: str, model_id: str) -> int:
+        moved = 0
+        for worldline in ("steins_gate", "beta"):
+            db = await get_db(worldline, "history")
+            try:
+                cursor = await db.execute(
+                    "UPDATE conversations SET provider_id=?,model_id=?,updated_at=? WHERE session_id=? AND provider_id=?",
+                    (provider_id, model_id, _utc_now(), session_id, from_provider_id),
+                )
+                await db.commit()
+                moved += cursor.rowcount
+            finally:
+                await db.close()
+        return moved
 
     async def get_or_create_default(self, session_id: str, worldline: str) -> ConversationRecord:
         wl = normalize_worldline(worldline)
@@ -407,7 +456,7 @@ class ConversationService:
         if not rows:
             return
         try:
-            provider = provider_registry.snapshot(record["provider_id"] or "deepseek", record["model_id"])
+            provider = provider_registry.snapshot(*await self.runtime_of(record, session_id))
         except (KeyError, ModelUnavailableError):
             return
         key = credential_store.get(provider.provider_id)

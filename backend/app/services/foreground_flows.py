@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
@@ -87,17 +86,13 @@ def owned_by(connection_id: str | None, inner=None):
     return check
 
 
-def record_runtime(record: Mapping[str, object]) -> tuple[str, str]:
-    return str(record.get("provider_id") or "deepseek"), str(record.get("model_id") or config.DEEPSEEK_MODEL)
-
-
 async def switch_conversation(session: ChatSession, connection_id: str, conversation_id: str,
                               data: dict) -> tuple[Foreground, Foreground, str]:
     worldline = session.worldline
     if registry.sealed(worldline, session.session_id, conversation_id):
         raise ConversationNotFound(conversation_id)
     record = await conversation_service.require_owned(conversation_id, session.session_id, worldline)
-    provider_id, model = record_runtime(record)
+    provider_id, model = await conversation_service.runtime_of(record, session.session_id)
     effort = normalize_effort(provider_id, model, data.get("reasoning_effort", session.reasoning_effort))
     emotion = await conversation_emotion(session, worldline, conversation_id)
     identity = normalize_identity_mode(record.get("identity_mode"))
@@ -120,14 +115,13 @@ async def worldline_target(session: ChatSession, worldline: str, mode: str, data
     if selected is not None and registry.sealed(worldline, session.session_id, str(selected["id"])):
         selected = None
     if mode == "history" and selected is not None:
-        provider_id, model = record_runtime(selected)
+        provider_id, model = await conversation_service.runtime_of(selected, session.session_id)
         identity = normalize_identity_mode(selected.get("identity_mode"))
         conversation_id = str(selected["id"])
     else:
         mode = "draft"
         conversation_id = None
-        provider_id = str((selected or {}).get("provider_id") or "deepseek")
-        model = str((selected or {}).get("model_id") or config.DEEPSEEK_MODEL)
+        provider_id, model = await conversation_service.runtime_of(selected, session.session_id)
         identity = normalize_identity_mode(session.default_identity_mode)
     effort = normalize_effort(provider_id, model, data.get("reasoning_effort", session.reasoning_effort))
     emotion = await conversation_emotion(session, worldline, conversation_id)
@@ -335,12 +329,14 @@ async def prepare_claim(session: ChatSession, data: dict, scope: RuntimeScope) -
     if record is not None:
         mode, conversation_id = "history", str(record["id"])
         identity = normalize_identity_mode(record.get("identity_mode"))
-        provider_id, model = record_runtime(record)
+        provider_id, model = await conversation_service.runtime_of(record, session.session_id)
     else:
         mode, conversation_id = "draft", None
         identity = normalize_identity_mode(default_identity)
-        provider_id = str((selected or {}).get("provider_id") or current.draft_provider_id or "deepseek")
-        model = str((selected or {}).get("model_id") or current.draft_model or config.DEEPSEEK_MODEL)
+        if current.draft_provider_id and not (selected or {}).get("provider_id"):
+            provider_id, model = current.draft_provider_id, current.draft_model or config.DEEPSEEK_MODEL
+        else:
+            provider_id, model = await conversation_service.runtime_of(selected, session.session_id)
     scope.expected = (current.owner, current.generation, worldline, conversation_id)
 
     if mode == "draft" and runtime_update is None:

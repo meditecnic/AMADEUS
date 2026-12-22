@@ -75,6 +75,18 @@ export const updateProfile = (id: string, change: { display_name?: string; base_
 export const removeProfile = (id: string) =>
   call<unknown>(`/api/providers/custom-profiles/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
+export async function countConversations(sessionId: string, providerId: string): Promise<number> {
+  const lists = await Promise.all((['steins_gate', 'beta'] as const).map((worldline) => (
+    call<{ provider_id: string | null }[]>(`/api/conversations?session_id=${encodeURIComponent(sessionId)}&worldline=${worldline}`)
+  )));
+  return lists.flat().filter((row) => row.provider_id === providerId).length;
+}
+
+export const moveConversations = (sessionId: string, from: string, providerId: string, modelId: string) =>
+  call<{ moved: number }>('/api/conversations/move-runtime', json('POST', {
+    session_id: sessionId, from_provider_id: from, provider_id: providerId, model_id: modelId,
+  }));
+
 export const saveKey = (providerId: string, key: string) =>
   call<unknown>(`/api/providers/${encodeURIComponent(providerId)}/credentials`, json('POST', { api_key: key }));
 

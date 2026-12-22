@@ -41,7 +41,7 @@ async def foreground_runtime(session: "ChatSession") -> tuple[str, str]:
         record = await conversation_service.require_owned(
             current.conversation_id, session.session_id, current.worldline,
         )
-        return str(record.get("provider_id") or "deepseek"), str(record.get("model_id") or config.DEEPSEEK_MODEL)
+        return await conversation_service.runtime_of(record, session.session_id)
     return current.draft_provider_id or "deepseek", current.draft_model or config.DEEPSEEK_MODEL
 
 

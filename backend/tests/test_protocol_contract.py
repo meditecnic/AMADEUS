@@ -963,6 +963,12 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     assert r.status_code == 200
     _assert_http(r, "GET", "/api/conversations", observed_http)
 
+    move_body = {"session_id": "http-contract", "from_provider_id": "openai", "provider_id": "deepseek", "model_id": None}
+    validate_http_request("POST", "/api/conversations/move-runtime", move_body)
+    r = app_client.post("/api/conversations/move-runtime", json=move_body)
+    assert r.status_code == 200, r.text
+    _assert_http(r, "POST", "/api/conversations/move-runtime", observed_http)
+
     patch_body = {"title": "契约测试会话", "is_pinned": True}
     validate_http_request("PATCH", "/api/conversations/{conversation_id}", patch_body)
     r = app_client.patch(

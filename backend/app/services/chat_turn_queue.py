@@ -415,10 +415,14 @@ class ChatTurnQueue:
         state.conversation_mode = "history"
         state.identity_mode = turn.identity_mode
         state.slot_entry = turn.entry
-        provider_id = turn.replacement.provider_id if turn.replacement else record.get("provider_id")
-        model_id = turn.replacement.model_id if turn.replacement else record.get("model_id")
-        state.provider_id = provider_id or state.provider_id
-        state.model = model_id or state.model
+        chosen = {"provider_id": turn.replacement.provider_id, "model_id": turn.replacement.model_id} if turn.replacement else record
+        state.provider_id, state.model = await conversation_service.runtime_of(chosen, self.view.session_id)
+        if not record.get("provider_id"):
+            # Talking in it settles its model: what was said here does not follow a later choice to another service.
+            await conversation_service.update(
+                turn.conversation_id, self.view.session_id, turn.worldline,
+                {"provider_id": state.provider_id, "model_id": state.model},
+            )
         state.reasoning_effort = turn.reasoning_effort
         state.api_key = credential_store.get(state.provider_id) or ""
         state.system_prompt = render_system_prompt(

@@ -15,6 +15,7 @@ import {
   normalizeCustomBaseUrl,
   type ConnectionActions,
   type ConnectionConfirmRequest,
+  type ModelChoice,
 } from './ConnectionSheet';
 
 const LAMP_TEXT: Record<ConnectionLamp, string> = {
@@ -114,6 +115,7 @@ function ConnectedRow({
   onAdmit,
   onReload,
   onConfigChanged,
+  moveConversations,
 }: ConnectionActions & {
   row: ProviderMetadata;
   open: boolean;
@@ -176,6 +178,14 @@ function ConnectedRow({
       setBusy(false);
     }
   };
+
+  const leave = (to: ModelChoice | undefined, work: () => Promise<unknown>) => act(async () => {
+    if (to) {
+      await moveConversations?.(row.id, to);
+      if (active) onUse(to.providerId, to.modelId);
+    }
+    await work();
+  });
 
   const list = Array.isArray(models) ? models : [];
   const kept = shelf[row.id];
@@ -272,7 +282,7 @@ function ConnectedRow({
                         kind: 'clear',
                         row,
                         active,
-                        run: () => act(() => clearKey(row.id)),
+                        run: (to) => leave(to, () => clearKey(row.id)),
                       })}
                     >
                       清除
@@ -430,7 +440,7 @@ function ConnectedRow({
                     kind: 'remove',
                     row,
                     active,
-                    run: () => act(() => removeProfile(row.id)),
+                    run: (to) => leave(to, () => removeProfile(row.id)),
                   })}
                   disabled={relocating || (active && locked)}
                 >

@@ -1288,6 +1288,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         relocation={dataRelocation}
         onRelocationChange={setDataRelocation}
         markDataRelocating={markDataRelocating}
+        onConversationsMoved={conv.scheduleConversationRefresh}
         flagIfRelocating={flagIfRelocating}
         worldline={worldline}
         onWorldlineChange={onWorldlineChange}
