@@ -14,7 +14,7 @@ Windows 10/11（64 位）· 约 360 MB · 自备一个大模型的 API 密钥，
 
 | β 世界线 | 记忆图谱 |
 |---|---|
-| ![β 世界线的聊天界面](assets/screenshots/beta-chat.webp) | ![按主题和时间排开的记忆图谱](assets/screenshots/memory.webp) |
+| ![β 世界线的聊天界面](assets/screenshots/beta-chat.webp) | ![立体记忆图谱：每圈一个月，同主题的记忆连成线](assets/screenshots/memory.webp) |
 
 *画面是正在做的 v0.2，用的是测试数据；没装素材包，舞台上是自制的占位画面。*
 
