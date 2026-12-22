@@ -31,8 +31,7 @@ def test_web_search_capability_follows_the_search_pool(isolated_provider_credent
 
         assert web()["state"] == "off" and web()["reason"] == "no_search_key"
         client.put("/api/search/credential", json={"provider": "firecrawl", "api_key": "fc-placeholder"})
-        assert web() == {"state": "ready", "gate": "not_applicable", "sends_to": ["firecrawl"], "reason": None,
-                         "opt_in": {"required": False, "enabled": False}}
+        assert web() == {"state": "ready", "sends_to": ["firecrawl"], "reason": None}
         client.patch("/api/search/settings", json={"enabled": False})
         assert web()["reason"] == "search_disabled"
 
@@ -151,15 +150,9 @@ def test_a_custom_service_is_looked_up_at_its_saved_endpoint(isolated_provider_c
                                                     "model": "meta-models/Muse-Glimmer-30B"})
         body = r.json()
         assert body["model_supports"] == {"image_input": True, "pdf_input": False, "source": "models_dev"}
-        assert body["capabilities"]["vision"]["state"] == "off"
-        assert body["capabilities"]["vision"]["reason"] == "opt_in_required"
-        assert body["capabilities"]["vision"]["opt_in"] == {"required": True, "enabled": False}
-        opted = client.patch("/api/capabilities/opt-in", json={
-            "provider_id": created.json()["provider_id"],
-            "model": "meta-models/Muse-Glimmer-30B",
-            "capability": "vision",
-            "enabled": True,
-        })
-        assert opted.status_code == 200
-        assert opted.json()["capabilities"]["vision"]["state"] == "ready"
-        assert opted.json()["capabilities"]["vision"]["opt_in"] == {"required": True, "enabled": True}
+        assert body["capabilities"]["vision"]["state"] == "ready"
+        assert body["capabilities"]["vision"]["sends_to"] == [created.json()["provider_id"]]
+        unlisted = client.get("/api/capabilities", params={"provider_id": created.json()["provider_id"],
+                                                           "model": "released-this-morning"}).json()
+        assert unlisted["model_supports"]["source"] == "unknown"
+        assert unlisted["capabilities"]["vision"]["state"] == "ready"

@@ -254,10 +254,10 @@ beforeEach(() => {
         model: 'deepseek-flash',
         model_supports: { vision: false, ocr: false, web_search: false, voice_input: false },
         capabilities: {
-          vision: { state: 'unsupported', reason: 'model_not_capable', sends_to: [], opt_in: { required: false, enabled: false } },
-          ocr: { state: 'unverified', reason: 'not_verified', sends_to: ['DeepSeek'], opt_in: { required: false, enabled: false } },
-          web_search: { state: 'unsupported', reason: 'no_provider', sends_to: [], opt_in: { required: false, enabled: false } },
-          voice_input: { state: 'ready', reason: null, sends_to: [], opt_in: { required: false, enabled: false } },
+          vision: { state: 'off', reason: 'model_text_only', sends_to: [] },
+          ocr: { state: 'off', reason: 'no_deepseek_key', sends_to: [] },
+          web_search: { state: 'off', reason: 'no_search_key', sends_to: [] },
+          voice_input: { state: 'ready', reason: null, sends_to: [] },
         },
       });
     }

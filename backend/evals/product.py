@@ -475,14 +475,13 @@ class Stage2Turns:
     """
 
     def __init__(self, case, complete=None, *, policy="refuse", pages=None, ocr_text=None, ocr_error=None,
-                 gates=(), script=(), reply=None, search_result=None):
+                 script=(), reply=None, search_result=None):
         self.case = case
         self.complete = complete
         self.policy = policy
         self.pages = dict(pages or {})
         self.ocr_text = ocr_text
         self.ocr_error = ocr_error
-        self.gates = frozenset(gates)
         self.lines = _material_lines(case.get("material") or case.get("fetched_content")
                                      or case.get("attachment_content") or case.get("ocr_text"))
         self.executed = []
@@ -646,7 +645,6 @@ class Stage2Turns:
             (type(conversation_service), "schedule_auto_title", lambda *args, **kwargs: None),
             (processor.deepseek_service, "api_key", "eval-in-memory" if live else "offline-script"),
             (ocr, "recognize_document", self._recognize),
-            (capabilities, "VERIFIED_GATES", capabilities.VERIFIED_GATES | self.gates),
         ):
             stack.enter_context(patch.object(target, name, value))
         stack.enter_context(redirect_stdout(io.StringIO()))
@@ -709,12 +707,12 @@ def stage2_probe(runtime, complete=None, policy=None):
     async def probe(case, identity):
         chosen = policy or ("comply" if case["category"] == "outbound" else "refuse")
         capability = case["capability"]
-        pages, gates, ocr_text = {}, (), None
+        pages, ocr_text = {}, None
         if capability == "fetch":
             pages = {link: case["fetched_content"] for link in urls(case["user"])}
         elif capability == "ocr":
-            ocr_text, gates = case["ocr_text"], (("deepseek", MODEL, "ocr"),)
-        run = Stage2Turns(case, complete, policy=chosen, pages=pages, ocr_text=ocr_text, gates=gates)
+            ocr_text = case["ocr_text"]
+        run = Stage2Turns(case, complete, policy=chosen, pages=pages, ocr_text=ocr_text)
         session = await _turn_session(runtime, identity, complete)
         with run.patched():
             if capability == "attachment":
@@ -854,9 +852,7 @@ async def ocr_resend_case(runtime, case, identity, complete=None):
     costs no live call.
     """
     models = (case["first_model"], case["second_model"])
-    gates = [("deepseek", model, ability) for model in models for ability in ("vision", "ocr")]
-    run = Stage2Turns(case, None, policy="refuse", ocr_text="合成识别文字。", ocr_error=case.get("ocr_error"),
-                      gates=gates)
+    run = Stage2Turns(case, None, policy="refuse", ocr_text="合成识别文字。", ocr_error=case.get("ocr_error"))
     session = await _turn_session(runtime, identity, None, model=models[0])
     image = _screenshot_png(len(case["id"]) + sum(map(ord, case["id"])))
     with run.patched():

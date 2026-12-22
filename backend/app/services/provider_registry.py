@@ -276,8 +276,13 @@ class ProviderRegistry:
             raise ModelUnavailableError("provider_model_required")
         if self._model_catalog is not None and not allow_unavailable:
             self._model_catalog.ensure_callable(definition.id, selected_model)
+        from app.services.model_catalog import is_user_custom_provider
+
         model = (
-            self._model_catalog.public_model(definition.id, selected_model)
+            self._model_catalog.public_model(
+                definition.id, selected_model,
+                base_url=getattr(adapter, "base_url", None) if is_user_custom_provider(definition.id) else None,
+            )
             if self._model_catalog is not None else {}
         )
         return ProviderSnapshot(

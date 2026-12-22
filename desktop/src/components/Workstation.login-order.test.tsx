@@ -190,14 +190,14 @@ function capabilityManifest(deepseekConfigured: boolean) {
     model: 'deepseek-flash',
     model_supports: { image_input: false, pdf_input: false, source: 'models_dev' },
     capabilities: {
-      vision: { state: 'off', gate: 'not_applicable', sends_to: [], reason: 'model_text_only', opt_in: { required: false, enabled: false } },
+      vision: { state: 'off', sends_to: [], reason: 'model_text_only' },
       ocr: deepseekConfigured
-        ? { state: 'ready', gate: 'verified', sends_to: ['deepseek'], reason: null, opt_in: { required: false, enabled: false } }
-        : { state: 'off', gate: 'not_applicable', sends_to: [], reason: 'no_deepseek_key', opt_in: { required: false, enabled: false } },
-      web_search: { state: 'off', gate: 'not_applicable', sends_to: [], reason: 'no_search_key', opt_in: { required: false, enabled: false } },
-      web_fetch: { state: 'off', gate: 'not_applicable', sends_to: [], reason: 'no_search_key', opt_in: { required: false, enabled: false } },
-      voice_input: { state: 'off', gate: 'not_applicable', sends_to: [], reason: 'model_absent', opt_in: { required: false, enabled: false } },
-      sheets: { state: 'ready', gate: 'verified', sends_to: [], reason: null, opt_in: { required: false, enabled: false } },
+        ? { state: 'ready', sends_to: ['deepseek'], reason: null }
+        : { state: 'off', sends_to: [], reason: 'no_deepseek_key' },
+      web_search: { state: 'off', sends_to: [], reason: 'no_search_key' },
+      web_fetch: { state: 'off', sends_to: [], reason: 'no_search_key' },
+      voice_input: { state: 'off', sends_to: [], reason: 'model_absent' },
+      sheets: { state: 'ready', sends_to: [], reason: null },
     },
   };
 }

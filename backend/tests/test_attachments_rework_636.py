@@ -144,7 +144,7 @@ def _patch_httpx(monkeypatch, handler) -> None:
     monkeypatch.setattr(deepseek_service, "base_url", "http://fake-deepseek.local")
 
 
-def test_rule2_capability_gate_blocks_unverified_ocr_and_unopted_compatible_history_images(
+def test_rule2_no_ocr_without_a_deepseek_key_and_no_history_image_for_a_text_only_model(
     isolated_provider_credentials, tmp_path, monkeypatch,
 ):
     chat_requests: list[dict] = []
@@ -175,9 +175,16 @@ def test_rule2_capability_gate_blocks_unverified_ocr_and_unopted_compatible_hist
     _patch_httpx(monkeypatch, handler)
     session_id = "rule2-cap-gate"
     with _client(tmp_path, monkeypatch) as client:
-        conv_builtin = _create_conv(client, session_id, "deepseek", "deepseek-v4-pro")
+        vision_provider = _create_custom_profile(
+            client,
+            display_name="Vision",
+            base_url="https://api.modular.com/v1",
+            default_model="meta-models/Muse-Glimmer-30B",
+        )
+        isolated_provider_credentials.delete("deepseek")
+        conv_pdf = _create_conv(client, session_id, vision_provider, "meta-models/Muse-Glimmer-30B")
         pdf_id = client.post(
-            f"/api/conversations/{conv_builtin}/attachments",
+            f"/api/conversations/{conv_pdf}/attachments",
             params={"session_id": session_id, "worldline": "steins_gate", "name": "paper.pdf"},
             content=_pdf_bytes(1),
             headers={"content-type": "application/pdf"},
@@ -186,48 +193,27 @@ def test_rule2_capability_gate_blocks_unverified_ocr_and_unopted_compatible_hist
             ws.send_json({
                 "type": "auth",
                 "conversation_mode": "history",
-                "conversation_id": conv_builtin,
+                "conversation_id": conv_pdf,
                 "worldline": "steins_gate",
                 "client": "desktop",
-                "provider_id": "deepseek",
-                "model": "deepseek-v4-pro",
+                "provider_id": vision_provider,
+                "model": "meta-models/Muse-Glimmer-30B",
                 "enable_tts": False,
             })
             assert ws.receive_json()["type"] == "session.ready"
             ws.send_json({
                 "type": "chat.send",
-                "conversation_id": conv_builtin,
+                "conversation_id": conv_pdf,
                 "content": "读一下这份 PDF",
                 "attachment_ids": [pdf_id],
             })
             frames = _ws_recv_until(ws, {"error", "turn.completed"})
-            assert any(f.get("type") == "error" for f in frames)
+            assert [f["code"] for f in frames if f["type"] == "error"] == ["ocr_not_allowed"]
         assert ocr_requests == []
         assert chat_requests == []
 
-        opted_provider = _create_custom_profile(
-            client,
-            display_name="Opted Vision",
-            base_url="https://api.modular.com/v1",
-            default_model="meta-models/Muse-Glimmer-30B",
-        )
-        assert client.patch(
-            "/api/capabilities/opt-in",
-            json={
-                "provider_id": opted_provider,
-                "model": "meta-models/Muse-Glimmer-30B",
-                "capability": "vision",
-                "enabled": True,
-            },
-        ).status_code == 200
-        unopted_provider = _create_custom_profile(
-            client,
-            display_name="Unopted Vision",
-            base_url="https://api.kimi.com/coding/v1",
-            default_model="kimi-for-coding",
-        )
-
-        conv_img = _create_conv(client, session_id, opted_provider, "meta-models/Muse-Glimmer-30B")
+        isolated_provider_credentials.set("deepseek", "sk-ds-test")
+        conv_img = _create_conv(client, session_id, vision_provider, "meta-models/Muse-Glimmer-30B")
         img_id = client.post(
             f"/api/conversations/{conv_img}/attachments",
             params={"session_id": session_id, "worldline": "steins_gate", "name": "diagram.png"},
@@ -242,7 +228,7 @@ def test_rule2_capability_gate_blocks_unverified_ocr_and_unopted_compatible_hist
                 "conversation_id": conv_img,
                 "worldline": "steins_gate",
                 "client": "desktop",
-                "provider_id": opted_provider,
+                "provider_id": vision_provider,
                 "model": "meta-models/Muse-Glimmer-30B",
                 "enable_tts": False,
             })
@@ -262,9 +248,9 @@ def test_rule2_capability_gate_blocks_unverified_ocr_and_unopted_compatible_hist
 
             ws.send_json({
                 "type": "session.set_runtime",
-                "request_id": "switch-unopted",
-                "provider_id": unopted_provider,
-                "model": "kimi-for-coding",
+                "request_id": "switch-text-only",
+                "provider_id": "deepseek",
+                "model": "deepseek-v4-pro",
                 "worldline": "steins_gate",
                 "conversation_id": conv_img,
             })
@@ -320,10 +306,6 @@ def test_rule3_ocr_called_at_most_once_never_retried_on_followup_and_overpage_st
             base_url="http://fake-deepseek.local/v1",
             default_model="deepseek-v4-pro",
         )
-        assert client.patch(
-            "/api/capabilities/opt-in",
-            json={"provider_id": provider_id, "model": "deepseek-v4-pro", "capability": "ocr", "enabled": True},
-        ).status_code == 200
         conv_id = _create_conv(client, session_id, provider_id, "deepseek-v4-pro")
         pdf_id = client.post(
             f"/api/conversations/{conv_id}/attachments",

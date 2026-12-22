@@ -37,6 +37,12 @@ CALLS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def budget(monkeypatch):
+    """A ceiling small enough for these conversations to reach."""
+    monkeypatch.setattr("app.config.REQUEST_INPUT_BUDGET", BUDGET)
+
+
 @pytest.fixture
 async def isolated_store(tmp_path, monkeypatch):
     monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)

@@ -27,7 +27,9 @@ if not re.fullmatch(r"\d+", _frontend_port, flags=re.ASCII) or not 1 <= int(_fro
     raise ValueError("AMADEUS_FRONTEND_PORT must be an integer between 1 and 65535")
 FRONTEND_PORT = int(_frontend_port)
 ASSETS_DIR = Path(os.getenv("ASSETS_DIR", str(backend_dir.parent / "desktop" / "public" / "assets")))
-REQUEST_INPUT_BUDGET = int(os.getenv("REQUEST_INPUT_BUDGET", "32000"))
+# The most one request may carry when the model's window is known to hold it: a 50-page document and the talk about it.
+REQUEST_INPUT_BUDGET = int(os.getenv("REQUEST_INPUT_BUDGET", "128000"))
+UNKNOWN_WINDOW_INPUT_BUDGET = 32000
 HISTORY_COMPRESS_THRESHOLD = int(os.getenv("HISTORY_COMPRESS_THRESHOLD", "24"))
 HISTORY_RAW_KEEP_MESSAGES = 36
 

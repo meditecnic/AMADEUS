@@ -60,8 +60,6 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
           modelId={props.activeModelId}
           providerName={activeRow.display_name}
           modelName={activeRow.catalog?.find((entry) => entry.id === props.activeModelId)?.display_name ?? props.activeModelId}
-          baseUrl={activeRow.base_url}
-          locked={props.relocating}
         />
       ) : null}
       <AddProviderSection

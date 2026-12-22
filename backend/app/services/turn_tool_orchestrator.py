@@ -279,18 +279,12 @@ def split_current_turn(history: list) -> tuple[list, list]:
     return history[:current], history[current:]
 
 
-def effective_request_budget(
-    provider_snapshot: ProviderSnapshot | None = None,
-    request_max_output_tokens: int | None = None,
-) -> tuple[int, str]:
+def effective_request_budget(provider_snapshot: ProviderSnapshot | None = None) -> tuple[int, str]:
     window = provider_snapshot.context_window if provider_snapshot is not None else None
     if type(window) is not int or window <= 0:
-        return config.REQUEST_INPUT_BUDGET, "config"
-    reserve = request_max_output_tokens
-    if reserve is None:
-        reserve = provider_snapshot.max_output_tokens
-    if reserve is None:
-        reserve = min(4096, window // 4)
+        return min(config.REQUEST_INPUT_BUDGET, config.UNKNOWN_WINDOW_INPUT_BUDGET), "config"
+    # Many models list an output limit as large as the whole window; a reply never needs that much of it.
+    reserve = min(provider_snapshot.max_output_tokens or 4096, window // 4)
     return max(2048, min(config.REQUEST_INPUT_BUDGET, window - reserve - 1024)), "context_window"
 
 

@@ -39,7 +39,7 @@ const ZIP_MAGIC = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]);
 
 /**
  * Only the deprecated legacy singleton custom-provider route is unimplemented in dev-mock;
- * every other endpoint declared in contracts/protocol.v1.json (69/70) is exercised below.
+ * every other endpoint declared in contracts/protocol.v1.json (68/69) is exercised below.
  */
 const UNIMPLEMENTED_IN_DEV_MOCK = new Set(['PATCH /api/providers/custom/configuration']);
 
@@ -361,11 +361,6 @@ function exerciseScenario(
       body: { display_name: 'Mock Moonshot Updated' },
       validateRequest: true,
     });
-    const optedIn = callRest('PATCH', '/api/capabilities/opt-in', '/api/capabilities/opt-in', {
-      body: { provider_id: pid, model: 'kimi-k3.1-pro', capability: 'ocr', enabled: true },
-      validateRequest: true,
-    });
-    expect((optedIn.body as { capabilities: { ocr: { opt_in: unknown } } }).capabilities.ocr.opt_in).toEqual({ required: true, enabled: true });
     callRest('DELETE', '/api/providers/custom-profiles/{provider_id}', `/api/providers/custom-profiles/${pid}`);
   }
   callRest('GET', '/api/search/settings', '/api/search/settings');
@@ -380,10 +375,6 @@ function exerciseScenario(
   callRest('DELETE', '/api/search/credential', '/api/search/credential?provider=tavily');
   const capQuery = 'provider_id=deepseek&model=deepseek-chat';
   callRest('GET', '/api/capabilities', `/api/capabilities?${capQuery}`);
-  callRest('PATCH', '/api/capabilities/opt-in', '/api/capabilities/opt-in', {
-    body: { provider_id: 'deepseek', model: 'deepseek-chat', capability: 'ocr', enabled: true },
-    validateRequest: true,
-  });
   callRest('GET', '/api/voice/input', '/api/voice/input');
   callRest('PATCH', '/api/voice/input', '/api/voice/input', {
     body: { deepseek_asr_fallback: true },
@@ -1100,7 +1091,7 @@ describe('dev-mock 30-scenario contract validation against contracts/protocol.v1
     expect(frames.length).toBeGreaterThan(0);
   });
 
-  it('achieves complete 2xx HTTP endpoint (69/70) and /ws/chat frame coverage across all 30 scenarios', () => {
+  it('achieves complete 2xx HTTP endpoint (68/69) and /ws/chat frame coverage across all 30 scenarios', () => {
     const observedHttpSuccess = new Set<string>();
     const observedWsS2c = new Set<string>();
     for (const name of ALL_SCENARIO_NAMES) {
@@ -1190,33 +1181,6 @@ describe('dev-mock 30-scenario contract validation against contracts/protocol.v1
       .toMatchObject({ deepseek_search_fallback: { enabled: true } });
     const closed = call('PATCH', '/api/search/settings', { model_native_paid_fallback: true });
     expect([closed.status, closed.body]).toEqual([501, { detail: { code: 'not_open' } }]);
-    mock.dispose();
-  });
-
-  it('keeps a compatible endpoint\'s ungated ability off until it is turned on, per address, and refuses a built-in', () => {
-    const mock = createMockRuntime();
-    const call = (method: string, pathAndQuery: string, body: Frame = {}) => {
-      const [pathOnly] = pathAndQuery.split('?');
-      if (Object.keys(body).length) validateHttpRequest(CONTRACT, method, pathOnly, body);
-      const wire = wireSerialize(mock.rest(new URL(pathAndQuery, BASE_URL), method, body));
-      validateHttpResponse(CONTRACT, method, pathOnly, wire.status, wire.body, { contentType: wire.contentType, headers: wire.headers });
-      return wire;
-    };
-    type Ocr = { capabilities: { ocr: { state: string; reason: string | null; opt_in: { required: boolean; enabled: boolean } } } };
-    const pid = (call('POST', '/api/providers/custom-profiles', {
-      display_name: 'Aggregator', base_url: 'https://openrouter.ai/api/v1', default_model: 'qwen/qwen4-max',
-    }).body as { provider_id: string }).provider_id;
-    const ocr = () => (call('GET', `/api/capabilities?provider_id=${encodeURIComponent(pid)}&model=qwen%2Fqwen4-max`).body as Ocr).capabilities.ocr;
-    const turn = (enabled: boolean, providerId = pid) => call('PATCH', '/api/capabilities/opt-in',
-      { provider_id: providerId, model: 'qwen/qwen4-max', capability: 'ocr', enabled });
-
-    expect(ocr()).toMatchObject({ state: 'off', reason: 'opt_in_required', opt_in: { required: true, enabled: false } });
-    expect((turn(true).body as Ocr).capabilities.ocr).toMatchObject({ state: 'via', opt_in: { required: true, enabled: true } });
-    expect(ocr().opt_in.enabled).toBe(true);
-    expect(mock.rest(new URL(`/api/providers/custom-profiles/${pid}`, BASE_URL), 'PATCH', { base_url: 'https://opencode.ai/zen/go/v1' }).status).toBe(200);
-    expect(ocr()).toMatchObject({ state: 'off', opt_in: { required: true, enabled: false } });
-    expect(turn(true, 'deepseek').body).toEqual({ detail: { code: 'opt_in_not_required' } });
-    expect(turn(true, 'custom:missing').status).toBe(404);
     mock.dispose();
   });
 

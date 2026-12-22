@@ -68,26 +68,28 @@ def test_snapshot_without_catalog_has_no_limits():
     assert snapshot.max_output_tokens is None
 
 
-@pytest.mark.parametrize(("window", "catalog_output", "request_output", "expected", "source"), [
-    (None, 1024, 1024, 32000, "config"),
-    (0, None, None, 32000, "config"),
-    (-1, None, None, 32000, "config"),
-    ("8192", None, None, 32000, "config"),
-    (True, None, None, 32000, "config"),
-    (8192.0, None, None, 32000, "config"),
-    (8192, 4096, 1024, 6144, "context_window"),
-    (8192, 1024, None, 6144, "context_window"),
-    (8192, None, None, 5120, "context_window"),
-    (200000, None, None, 32000, "context_window"),
-    (1000, None, None, 2048, "context_window"),
+@pytest.mark.parametrize(("window", "catalog_output", "expected", "source"), [
+    (None, 1024, 32000, "config"),
+    (0, None, 32000, "config"),
+    (-1, None, 32000, "config"),
+    ("8192", None, 32000, "config"),
+    (True, None, 32000, "config"),
+    (8192.0, None, 32000, "config"),
+    (8192, 1024, 6144, "context_window"),
+    (8192, 8192, 5120, "context_window"),
+    (8192, None, 5120, "context_window"),
+    (131072, 131072, 97280, "context_window"),
+    (1048576, 1048576, 128000, "context_window"),
+    (200000, None, 128000, "context_window"),
+    (1000, None, 2048, "context_window"),
 ])
-def test_effective_budget(window, catalog_output, request_output, expected, source):
+def test_effective_budget(window, catalog_output, expected, source):
     from dataclasses import replace
     from app.services.turn_tool_orchestrator import effective_request_budget
 
     registry, _ = registry_with_model()
     snapshot = replace(registry.snapshot("custom"), context_window=window, max_output_tokens=catalog_output)
-    assert effective_request_budget(snapshot, request_output) == (expected, source)
+    assert effective_request_budget(snapshot) == (expected, source)
 
 
 @pytest.mark.parametrize(("window", "provider", "kind"), [
@@ -123,8 +125,8 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
     registry, catalog = registry_with_model(provider, model, limits)
     if window is None:
         public_model = catalog.public_model
-        monkeypatch.setattr(catalog, "public_model", lambda *args: {
-            **public_model(*args), "context_window": None, "max_output_tokens": None,
+        monkeypatch.setattr(catalog, "public_model", lambda *args, **options: {
+            **public_model(*args, **options), "context_window": None, "max_output_tokens": None,
         })
     session = await new_session()
     session.provider_id = provider
