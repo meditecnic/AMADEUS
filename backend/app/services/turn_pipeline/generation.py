@@ -7,6 +7,7 @@ from app.domain.segments import (
     Segment,
     is_ignorable_non_speech_segment,
 )
+from app.agent_tools import tools_offer
 from app.security.guard import contains_leak
 from app.services.llm_interface import REPLAY_FIELDS, is_web_evidence
 from app.services.prompt_compiler import render_tail_reminder
@@ -28,6 +29,7 @@ from app.services.turn_pipeline.session_state import (
     get_session_allowed_emotions,
 )
 from app.services.turn_tool_orchestrator import (
+    LOOKUP_FAILED_HEADER,
     _ANSWER_LANGUAGE_HARD_REQUIREMENT,
     effective_request_budget,
     provider_message_builder,
@@ -36,6 +38,7 @@ from app.services.turn_tool_orchestrator import (
     split_current_turn,
     trim_request_history,
 )
+from app.services.web_outbound import WEB_TOOL_NAMES
 
 
 def _request_system_prompt(session, prompt_history, tools, attempt):
@@ -57,7 +60,7 @@ def _request_system_prompt(session, prompt_history, tools, attempt):
     return _with_memory_recall_read_gate(eff_system_prompt, tools)
 
 
-def turn_tail_message(session, history: list) -> dict[str, str]:
+def turn_tail_message(session, history: list, tools: list | None = None) -> dict[str, str]:
     compiled = getattr(session, "turn_compiled_prompt", None)
     compiled_inputs = compiled.inputs if compiled is not None else None
     mode = (
@@ -67,6 +70,8 @@ def turn_tail_message(session, history: list) -> dict[str, str]:
     )
     familiarity = compiled_inputs.familiarity if compiled_inputs is not None else None
     searched = any(is_web_evidence(row) for row in history)
+    failed = any(row.get("role") == "tool" and str(row.get("content")).startswith(LOOKUP_FAILED_HEADER)
+                 for row in history)
     return {
         "role": "system",
         "content": render_tail_reminder(
@@ -74,6 +79,7 @@ def turn_tail_message(session, history: list) -> dict[str, str]:
             now_local=getattr(session, "turn_now_local", None),
             previous_user_at=getattr(session, "turn_previous_user_at", None),
             searched=searched,
+            can_look_up=tools_offer(tools, *WEB_TOOL_NAMES) and not failed,
             supplement=compiled.supplement_text if compiled is not None else "",
             familiarity=familiarity,
         ),
@@ -240,7 +246,7 @@ async def get_clean_text_stream(
         builder = provider_message_builder(provider)
         budget, budget_source = effective_request_budget(provider_snapshot)
         old, current = split_current_turn(prompt_history)
-        tail_reminder = turn_tail_message(session, prompt_history)
+        tail_reminder = turn_tail_message(session, prompt_history, tools)
         bounded, dropped = trim_request_history(
             old, [*current, tail_reminder], eff_system_prompt, memory_summary,
             builder, budget,
@@ -261,7 +267,7 @@ async def get_clean_text_stream(
                 )
                 session.system_prompt = await recompile_session_diaries(session, sent_ids)
                 re_eff = _request_system_prompt(session, prompt_history, tools, attempt)
-                re_tail = turn_tail_message(session, prompt_history)
+                re_tail = turn_tail_message(session, prompt_history, tools)
                 re_bounded, re_dropped = trim_request_history(
                     old[dropped:], [*current, re_tail], re_eff, memory_summary, builder, budget,
                 )

@@ -342,6 +342,19 @@ def test_with_search_turned_off_the_model_gets_no_web_tools(app_client, web):
 
 
 @pytest.mark.timeout(15)
+def test_she_is_told_she_can_look_things_up_only_while_she_can(app_client, web):
+    cannot, can = "【今回のネット検索：未実施】", "【今回のネット検索：まだ】"
+    internet = web([_call("web_search", query="the words"), {"content": REPLY}, {"content": REPLY}])
+    _key(app_client, "tinyfish")
+    _turn(app_client, "查一下天气")
+    _settings(app_client, enabled=False)
+    _turn(app_client, "查一下天气")
+
+    tails = [body["messages"][-1]["content"] for body in internet.chat]
+    assert [(can in tail, cannot in tail) for tail in tails] == [(True, False), (False, False), (False, True)]
+
+
+@pytest.mark.timeout(15)
 def test_every_lookup_shows_the_person_what_goes_out(app_client, web):
     link = "https://blog.example/post"
     internet = web([_call("web_search", query="the words"), _call("web_fetch", url=link), {"content": REPLY}])

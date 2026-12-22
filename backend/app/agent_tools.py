@@ -112,11 +112,10 @@ RECALL_MEMORY_TOOL = {
 }
 
 
-def tools_include_recall_memory(tools) -> bool:
-    """True when this exact request's tool list actually offers recall_memory."""
+def tools_offer(tools, *names: str) -> bool:
+    """True when this exact request's tool list offers one of the named tools."""
+    return any(isinstance(tool, dict) and (tool.get("function") or {}).get("name") in names for tool in tools or ())
 
-    for tool in tools or ():
-        function = tool.get("function") if isinstance(tool, dict) else None
-        if isinstance(function, dict) and function.get("name") == RECALL_MEMORY_TOOL_NAME:
-            return True
-    return False
+
+def tools_include_recall_memory(tools) -> bool:
+    return tools_offer(tools, RECALL_MEMORY_TOOL_NAME)
