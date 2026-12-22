@@ -39,7 +39,7 @@
   "app/services/ocr.py": 2,
   "app/services/prompt_compiler.py": 4,
   "app/services/provider_runtime.py": 8,
-  "app/services/search.py": 10,
+  "app/services/search.py": 9,
   "app/services/speech.py": 1,
   "app/services/tts_queue.py": 14,
   "app/services/turn_pipeline/generation.py": 9,

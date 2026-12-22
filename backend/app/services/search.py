@@ -8,9 +8,7 @@ from collections.abc import Collection
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import hashlib
-import logging
 import os
-import re
 import time
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -20,8 +18,6 @@ import httpx
 from app.db import get_db
 from app.services.credentials import credential_store
 from app.services.model_usage import record_lookup
-
-logger = logging.getLogger(__name__)
 
 SearchProviderId = Literal["tinyfish", "exa", "tavily", "firecrawl"]
 
@@ -110,12 +106,6 @@ _USAGE_NAME: dict[tuple[str, str], str] = {
     ("firecrawl", "search"): "Firecrawl Search",
     ("deepseek", "search"): "DeepSeek Search", ("deepseek", "fetch"): "DeepSeek Fetch",
 }
-
-INJECTION_PATTERNS = re.compile(
-    r"(ignore\s+previous|system\s+prompt|prompt\s+leak|output\s+the\s+above|"
-    r"you\s+are\s+now|developer\s+mode)",
-    re.I,
-)
 
 _SEARCH_FAILURE_MESSAGES = {
     "empty_query": "Web Search 没有收到有效查询。",
@@ -791,102 +781,3 @@ class SearchService:
 
 
 search_service = SearchService()
-
-
-_WEATHER_KEYWORDS = re.compile(
-    r"天气|天気|weather|temperature|forecast|气温|気温|降水|下雨|rain|snow",
-    re.I,
-)
-
-
-def _extract_city(query: str) -> str:
-    city = query
-    for pattern in (
-        r"今天|明天|后天|今日|明日|现在|当前|怎么样|如何",
-        r"weather|temperature|forecast|today|tomorrow|now|current",
-        r"天气|天気|气温|気温|降水|下雨|下雪|rain|snow",
-        r"\d{4}[年/\-]\d{0,2}[月/\-]?\d{0,2}日?",
-    ):
-        city = re.sub(pattern, "", city, flags=re.I)
-    city = re.sub(r"[的の，。？！?,.!\s_-]", "", city).strip()
-    return city or "Akihabara"
-
-
-def _legacy_weather(query: str) -> str:
-    city = _extract_city(query)
-    try:
-        response = httpx.get(f"http://wttr.in/{city}?format=j1", timeout=5.0)
-        if response.status_code == 200:
-            payload = response.json()
-            current = payload.get("current_condition", [{}])[0]
-            description = (current.get("weatherDesc") or [{}])[0].get("value", "?")
-            lines = [
-                f"地点: {city}",
-                f"当前实况: {description}, {current.get('temp_C', '?')}°C",
-                "三天天气预报:",
-            ]
-            labels = ("今天", "明天", "后天")
-            for index, day in enumerate(payload.get("weather", [])[:3]):
-                hourly = day.get("hourly") or []
-                selected = (
-                    hourly[4] if len(hourly) > 4
-                    else (hourly[len(hourly) // 2] if hourly else {})
-                )
-                day_description = (selected.get("weatherDesc") or [{}])[0].get("value", "?")
-                lines.append(
-                    f" - {day.get('date','')} ({labels[index]}): "
-                    f"{day_description}, {day.get('mintempC','?')}°C ~ {day.get('maxtempC','?')}°C"
-                )
-            return "\n".join(lines)
-    except Exception as exc:
-        # Broad on purpose: best-effort lookup. HTTP/network errors, invalid
-        # URLs, bad JSON, payload-shape errors and outbound transport guards
-        # (which raise RuntimeError) must all fall back to the DDG search.
-        logger.warning(
-            "[Search] legacy weather lookup failed (%s); falling back to DDG",
-            type(exc).__name__,
-        )
-    return _legacy_ddg(f"{city} weather")
-
-
-# Legacy sync web_search() helper only; chat path never uses DDG.
-# Kept as a module attribute so tests can patch app.services.search.DDGS
-# without importing ddgs (and its primp/lxml/fake_useragent tree) at startup.
-DDGS: Any = None
-
-
-def _get_ddgs_class() -> Any:
-    if DDGS is not None:
-        return DDGS
-    try:
-        from ddgs import DDGS as ddgs_cls
-    except ImportError:  # pragma: no cover - compatibility for an old install
-        from duckduckgo_search import DDGS as ddgs_cls
-    return ddgs_cls
-
-
-def _legacy_ddg(query: str) -> str:
-    try:
-        with _get_ddgs_class()() as ddgs:
-            results = list(ddgs.text(query, max_results=5))
-        if not results:
-            return f'No search results found for the query: "{query}".'
-        return "\n\n".join(
-            f"Title: {row.get('title','')}\nContent: {row.get('body','')}"
-            for row in results
-        )
-    except Exception as exc:
-        # Broad on purpose: legacy helper contract returns an error string
-        # for any DDG failure instead of raising.
-        return f'Search error: {exc}. No search results found for the query: "{query}".'
-
-
-def web_search(query: str) -> str:
-    """Legacy synchronous API retained for scripts/tests; chat uses SearchService."""
-    if not query or not query.strip():
-        return "No query provided."
-    if INJECTION_PATTERNS.search(query):
-        return "Error: Query contained forbidden injection patterns."
-    if _WEATHER_KEYWORDS.search(query):
-        return _legacy_weather(query)
-    return _legacy_ddg(query)
