@@ -3,8 +3,8 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { PencilRing } from '../TitleStrip';
 import { Tip, useOverlayRoot } from '../Tip';
 import { keepImeEscape } from '../menus';
-import type { Sheet } from '../stage2/types';
-import { SheetBody, pad2, sheetMeta, sheetText } from './SheetBody';
+import type { TextSheet } from '../stage2/types';
+import { SheetBody, hasCode, pad2, sheetMeta, sheetText } from './SheetBody';
 import { useSheetWindow } from './useSheetWindow';
 
 /*
@@ -37,11 +37,11 @@ function fromSlip(el: HTMLElement, slip: DOMRect, beta: boolean) {
 }
 
 export function SheetDesk({ sheet, sheets, closing = false, onSelect, onClose }: {
-  sheet: Sheet;
-  sheets: Sheet[];
+  sheet: TextSheet;
+  sheets: TextSheet[];
   /** Being put away: it goes back into its slip, then unmounts. */
   closing?: boolean;
-  onSelect: (sheet: Sheet) => void;
+  onSelect: (sheet: TextSheet) => void;
   onClose: () => void;
 }) {
   const headId = useId();
@@ -100,7 +100,7 @@ export function SheetDesk({ sheet, sheets, closing = false, onSelect, onClose }:
   return (
     <aside
       ref={ref}
-      className={`ws2-desk is-${sheet.kind}${win.max ? ' is-max' : ''}${win.moving ? ` is-${win.moving}` : ''}`}
+      className={`ws2-desk${win.max ? ' is-max' : ''}${win.moving ? ` is-${win.moving}` : ''}`}
       aria-labelledby={headId}
       data-desk=""
       style={rect
@@ -113,9 +113,9 @@ export function SheetDesk({ sheet, sheets, closing = false, onSelect, onClose }:
         <h2 id={headId} ref={titleRef} className="ws2-desk-title" tabIndex={-1}>
           <span className="ws2-vh">图纸 {no}：</span>{sheet.title}
         </h2>
-        <span className="ws2-desk-meta">{sheetMeta(sheet)}{sheet.kind === 'sources' && sheet.via ? ` · 经 ${sheet.via}` : ''}</span>
+        <span className="ws2-desk-meta">{sheetMeta(sheet)}</span>
         <span className="ws2-desk-keys">
-          {sheet.kind === 'code' && (
+          {hasCode(sheet) && (
             <button type="button" className="ws2-desk-wrap" aria-label="自动换行" aria-pressed={wrap} onClick={() => setWrap((on) => !on)}>
               换行
             </button>
@@ -124,6 +124,7 @@ export function SheetDesk({ sheet, sheets, closing = false, onSelect, onClose }:
             type="button"
             className="ws2-desk-copy"
             aria-label={`复制图纸 ${no}`}
+            disabled={sheet.drawing}
             onClick={() => { void navigator.clipboard?.writeText(sheetText(sheet)).catch(() => undefined); setCopied(true); }}
           >
             {copied ? '已复制' : '复制'}
@@ -169,10 +170,10 @@ export function SheetDesk({ sheet, sheets, closing = false, onSelect, onClose }:
 /** 图纸 N ▾ beside the conversation's title, only once it has a sheet: each sheet by number, to go to its slip in the
  *  log or to open it in its own window. */
 export function SheetIndex({ sheets, canPin, onJump, onPin }: {
-  sheets: Sheet[];
+  sheets: TextSheet[];
   canPin: boolean;
-  onJump: (sheet: Sheet) => void;
-  onPin: (sheet: Sheet) => void;
+  onJump: (sheet: TextSheet) => void;
+  onPin: (sheet: TextSheet) => void;
 }) {
   const container = useOverlayRoot();
   // A chosen row moves the focus (to the slip, or the window) once the menu has closed, instead of back to 图纸 N.

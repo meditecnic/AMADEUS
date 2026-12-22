@@ -4,8 +4,36 @@
  * (--sheet-kw, --sheet-str, --sheet-num, --sheet-com, --sheet-node …), so SG and β share every rule below.
  */
 
-.ws2 .ws2-md { color: var(--ws-ink-2); }
+.ws2 .ws2-md { padding: 12px 14px 14px; font-family: var(--ws-sans); font-size: 13.5px; line-height: 1.75; color: var(--ws-ink-2); }
+.ws2 .ws2-desk .ws2-md { font-size: 14px; }
 .ws2 .ws2-md > div > * { margin: 0; }
+.ws2 .ws2-md p { margin: 0; }
+.ws2 .ws2-md li > p + p { margin-top: 6px; }
+
+/* ---------- headings, lists, quotes ---------- */
+
+.ws2 .ws2-md :is(h1, h2, h3, h4, h5, h6) { margin: 0; font-family: var(--ws-serif-cjk); font-weight: 500; line-height: 1.5; letter-spacing: .04em; color: var(--ws-ink); }
+.ws2 .ws2-md :is(h1, h2) { padding-bottom: 4px; border-bottom: 1px solid var(--sheet-edge); font-size: 1.16em; }
+.ws2 .ws2-md h3 { font-size: 1.06em; }
+.ws2 .ws2-md :is(h4, h5, h6) { font-size: 1em; }
+.ws2 .ws2-md :is(ul, ol) { margin: 0; padding: 0 0 0 1.7em; }
+.ws2 .ws2-md ul { list-style: square; }
+.ws2 .ws2-md ol { list-style: decimal; }
+.ws2 .ws2-md li { padding-left: 2px; }
+.ws2 .ws2-md li + li, .ws2 .ws2-md li > :is(ul, ol) { margin-top: 4px; }
+.ws2 .ws2-md li::marker { color: var(--ws-ink-3); font-family: var(--ws-mono); font-size: .88em; }
+.ws2 .ws2-md li:has(> input[type='checkbox'], > p > input[type='checkbox']) { margin-left: -1.7em; list-style: none; }
+.ws2 .ws2-md input[type='checkbox'] {
+  appearance: none; width: 12px; height: 12px; margin: 0 9px 0 0; vertical-align: -1px; border: 1px solid var(--ws-ink-3); border-radius: 0;
+}
+.ws2 .ws2-md input[type='checkbox']:checked { border-color: var(--log-pencil); background: linear-gradient(var(--log-pencil), var(--log-pencil)) center / 6px 6px no-repeat; }
+.ws2 .ws2-md blockquote { margin: 0; padding: 0 0 0 12px; border-left: 2px solid var(--sheet-edge); color: var(--ws-ink-3); }
+.ws2 .ws2-md hr { height: 0; border: 0; border-top: 1px dashed var(--sheet-edge); }
+/* the space between blocks, after every rule above that sets a block's own margin */
+.ws2 .ws2-md > div > * + * { margin-top: 12px; }
+.ws2 .ws2-md > div > * + :is(h1, h2) { margin-top: 20px; }
+.ws2 .ws2-md > div > * + :is(h3, h4, h5, h6) { margin-top: 16px; }
+.ws2 .ws2-md > div > :is(h1, h2) + * { margin-top: 8px; }
 
 /* ---------- code: the same margin of line numbers as before, now with Shiki's tokens ---------- */
 
@@ -22,30 +50,40 @@
   --shiki-token-punctuation: var(--ws-ink-3);
   --shiki-token-link: var(--ws-accent);
 }
-.ws2 .ws2-md [data-streamdown='code-block-header'],
-.ws2 .ws2-md [data-streamdown='code-block-actions'] { display: none; }
+.ws2 .ws2-md [data-streamdown='code-block-header'] { display: none; }
+.ws2 .ws2-md [data-streamdown='code-block'] { position: relative; box-shadow: inset 0 0 0 1px var(--ws-line); }
+.ws2 .ws2-md [data-streamdown='code-block'] > div:has(> [data-streamdown='code-block-actions']) { position: absolute; z-index: 1; top: 4px; right: 4px; }
+.ws2 .ws2-md [data-streamdown='code-block-copy-button'] {
+  display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; background: var(--sheet-node); cursor: pointer; color: var(--ws-ink-3); opacity: 0;
+}
+.ws2 .ws2-md [data-streamdown='code-block']:is(:hover, :focus-within) [data-streamdown='code-block-copy-button'] { opacity: 1; }
+.ws2 .ws2-md [data-streamdown='code-block-copy-button']:is(:hover, :focus-visible) { color: var(--ws-ink); outline: none; box-shadow: inset 0 0 0 1px var(--sheet-edge); }
+.ws2 .ws2-md [data-streamdown='code-block-actions'] output { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.ws2 .ws2-md [data-streamdown='code-block-body'] { overflow-x: auto; }
 .ws2 .ws2-md [data-streamdown='code-block-body'] pre {
   margin: 0; padding: 10px 0 12px; background: none;
   font-family: var(--ws-mono); font-size: 12.5px; line-height: 1.62; tab-size: 4;
 }
 .ws2 .ws2-md [data-streamdown='code-block-body'] code { display: block; counter-reset: line; }
 .ws2 .ws2-md [data-streamdown='code-block-body'] code > span {
-  display: block; position: relative; min-height: 1.62em; padding: 0 16px 0 calc(var(--ln, 3ch) + 14px); white-space: pre;
+  display: block; position: relative; min-height: 1.62em; padding: 0 16px 0 calc(3ch + 14px); white-space: pre;
   counter-increment: line;
 }
 .ws2 .ws2-md [data-streamdown='code-block-body'] code > span::before {
-  content: counter(line); position: absolute; left: 0; width: var(--ln, 3ch); text-align: right;
+  content: counter(line); position: absolute; left: 0; width: 3ch; text-align: right;
   color: var(--ws-ink-3); opacity: .6; user-select: none; font-variant-numeric: tabular-nums;
 }
 .ws2 .ws2-md [data-streamdown='code-block-body'] code span[style] { color: var(--sdm-c, inherit); }
 .ws2 .ws2-md.is-wrap [data-streamdown='code-block-body'] code > span { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ws2 .ws2-desk .ws2-md [data-streamdown='code-block-body'] pre { font-size: 13px; }
 
-/* ---------- tables: as the hand-set table was, cells may now carry bold, links and `code` ---------- */
+/* ---------- tables: cells may carry bold, links and `code` ---------- */
 
+.ws2 .ws2-md [data-streamdown='table-wrapper'], .ws2 .ws2-md div:has(> .ws2-md-table) { overflow-x: auto; }
 .ws2 .ws2-md-table { border-collapse: collapse; min-width: 100%; font-family: var(--ws-sans); font-size: 12.5px; line-height: 1.5; color: var(--ws-ink-2); }
-.ws2 .ws2-md-table :is(th, td) { padding: 6px 14px 6px 0; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--ws-line); }
-.ws2 .ws2-md-table :is(th, td):first-child { padding-left: 14px; }
+.ws2 .ws2-md-table :is(th, td) { padding: 6px 14px 6px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--ws-line); }
+.ws2 .ws2-md-table :is(th, td):first-child { padding-left: 2px; }
+.ws2 .ws2-md-table :is(th, td) { max-width: 26em; white-space: normal; min-width: 4em; }
 .ws2 .ws2-md-table thead th { padding-top: 8px; font-weight: 400; font-size: 11px; letter-spacing: .12em; color: var(--ws-ink-3); border-bottom-color: var(--sheet-edge); }
 .ws2 .ws2-md-table tbody th { font-weight: 500; color: var(--ws-ink); }
 .ws2 .ws2-md-table :is(th, td)[style*='right'] { text-align: right; }
@@ -63,18 +101,13 @@
 }
 .ws2 .ws2-md a[data-streamdown='link']:is(:hover, :focus-visible) { text-decoration-color: var(--log-pencil, var(--ws-accent)); outline: none; }
 
-/* ---------- formulas: one per display block, a dashed rule between ---------- */
+/* ---------- formulas ---------- */
 
-.ws2 .ws2-md.is-math { padding: 6px 14px 4px; }
 .ws2 .ws2-md .katex { color: var(--ws-ink); font-size: 1.12em; }
-.ws2 .ws2-md .katex-display { margin: 0; padding: 12px 0; overflow-x: auto; overflow-y: hidden; }
-.ws2 .ws2-md .katex-display + .katex-display,
-.ws2 .ws2-md p + p .katex-display { border-top: 1px dashed var(--sheet-edge); }
-.ws2 .ws2-md.is-math > div > * + * { border-top: 1px dashed var(--sheet-edge); }
+.ws2 .ws2-md .katex-display { margin: 0; padding: 6px 0; overflow-x: auto; overflow-y: hidden; }
 
 /* ---------- diagrams ---------- */
 
-.ws2 .ws2-md.is-diagram { padding: 12px 14px; }
 .ws2 .ws2-md [data-streamdown='mermaid-block'] { display: grid; justify-items: center; }
 .ws2 .ws2-md [data-streamdown='mermaid-block'] > div:first-child:not([data-streamdown]) { display: none; }
 .ws2 .ws2-md [data-streamdown='mermaid'] { display: grid; justify-items: center; width: 100%; }

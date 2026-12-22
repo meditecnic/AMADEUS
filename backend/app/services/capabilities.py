@@ -115,7 +115,9 @@ async def _voice_input(context: AbilityContext) -> dict[str, Any]:
 
 
 async def _sheets(context: AbilityContext) -> dict[str, Any]:
-    return entry("unavailable", "not_open")
+    if not context.takes_tools:
+        return entry("off", "model_no_tools", gate="not_applicable")
+    return entry("ready", gate="not_applicable", sends_to=[context.provider_id])
 
 
 JUDGES: dict[str, Judge] = {

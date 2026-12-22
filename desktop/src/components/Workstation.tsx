@@ -47,7 +47,6 @@ import {
 import { useMessageTruncate } from '../workstation/useMessageTruncate';
 import {
   filterVisibleMessages,
-  sheetsOfMessage,
   TranscriptPane,
   type TranscriptPaneHandle,
 } from '../workstation/TranscriptPane';
@@ -666,15 +665,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
     credentialConfigured: providerRuntime.credentialConfigured,
     sessionState,
   });
-  // [511] v0.2 Stage 2 preview (workstation/stage2): drafting sheets and the lookup pool stay on the dev-mock
-  // side channel; attachments and vision capabilities run on the live backend API in all builds.
+  // [511] v0.2 Stage 2 preview (workstation/stage2): the lookup pool stays on the dev-mock side channel;
+  // sheets, attachments and vision capabilities run on the live backend API in all builds.
   const stage2 = useStage2(
     activeConversationId,
     visibleMessages.map((msg) => `${msg.turnId ?? ''}${msg.streaming ? '~' : ''}`).join(','),
   );
-  const conversationSheets = stage2.enabled
-    ? visibleMessages.flatMap((msg) => sheetsOfMessage(msg, stage2.turns)).filter((sheet) => sheet.kind !== 'sources')
-    : [];
+  const conversationSheets = visibleMessages.flatMap((msg) => msg.sheets ?? []).filter((sheet) => sheet.kind !== 'sources');
   // Drawn ahead under the login it shows what it will show the moment it is unlocked: connecting.
   const sessionConnecting = locked || status === 'CONNECTING' || (status === 'READY' && sessionState === 'unknown');
   // Between automatic attempts the socket is closed but the app is still trying; once they run out only the user can.
@@ -1087,8 +1084,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
           visibleMessages={visibleMessages}
           messages={messages}
           stage2Turns={stage2.turns}
-          stage2LoadedFor={stage2.loadedFor}
-          conversationSheetIds={conversationSheets.map((sheet) => sheet.id)}
           pinnedSheetId={desk.sheet?.id}
           canPinSheet={desk.canPin}
           onPinSheet={desk.pin}

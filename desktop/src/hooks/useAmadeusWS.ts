@@ -19,6 +19,7 @@ import {
   settleStreaming,
   truncatedFrom,
   withAbortNotice,
+  withDrawnSheets,
   withHistoryIds,
   withLastTranslation,
   withReplyStarted,
@@ -898,6 +899,15 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             }
             break;
           }
+
+          case 'turn.sheets':
+            if (
+              msg.turn_id !== activeTurnIdRef.current ||
+              msg.generation !== activeGenerationRef.current
+            ) break;
+            startWatchdog();
+            setMessages((prev) => withDrawnSheets(prev, activeAssistantMessageId, msg.sheets));
+            break;
 
           case 'turn.heartbeat':
             // B1 liveness only: proves the turn/connection is alive during

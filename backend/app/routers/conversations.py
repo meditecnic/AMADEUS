@@ -641,7 +641,7 @@ async def regenerate_reply(conversation_id: str, request: RegenerateRequest, ses
         return {"turn_id": turn.id}
 
 
-async def commit_replacement(turn, outbound, report_saved):
+async def commit_replacement(turn, handed_over, report_saved):
     from app.services.conversation_erasure import history_erasure_cursor, replace_reply
 
     session = turn.session
@@ -657,7 +657,7 @@ async def commit_replacement(turn, outbound, report_saved):
             slot.seals.add(checking)
 
     async def work(_record, progress):
-        return await replace_reply(turn, outbound, progress)
+        return await replace_reply(turn, handed_over, progress)
 
     async def settled():
         await _settle_foreground(conversation_id, session_id, worldline, deleted=None, neighbor=None)

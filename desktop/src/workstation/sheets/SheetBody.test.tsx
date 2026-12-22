@@ -1,59 +1,66 @@
-import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
-import type { CodeSheet, MathSheet, TableSheet } from '../stage2/types';
-import { SheetBody, sheetMeta, sheetText } from './SheetBody';
+import { cleanup, render, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { TextSheet } from '../stage2/types';
+import { SheetBody, fitsSlip, sheetMeta, sheetText } from './SheetBody';
 
 /*
  * [511] What a sheet shows once it is drawn (Streamdown, loaded on first use): formulas as real mathematics a screen
- * reader can speak, tables whose cells keep their bold and code, code whose folded head stops where the slip does.
+ * reader can speak, tables whose rows are named, half-written marks closed for her; and what 复制 takes from it.
  */
 
-const code: CodeSheet = {
-  kind: 'code', id: 's1', no: 1, title: '找出跳变', language: 'Python',
-  text: 'import re\nimport sys\n\ndef jumps(rows):\n    return [r for r in rows if r]\n',
-};
+const page = (text: string, more: Partial<TextSheet> = {}): TextSheet => ({
+  kind: 'text', id: 's1', no: 1, title: '两台候选', text, original: false, ...more,
+});
+afterEach(cleanup);
+const body = () => screen.getByRole('group', { name: '图纸内容：两台候选' });
 
-const table: TableSheet = {
-  kind: 'table', id: 's2', no: 2, title: '两台候选', columns: ['候选', '功耗', '结论'], align: ['left', 'right', 'left'],
-  rows: [['A', '31 W', '够用'], ['B', '38 W', '**首选**，用 `HDR` 模式']],
-};
-
-const math: MathSheet = {
-  kind: 'math', id: 's3', no: 3, title: '跳变的判据',
-  tex: '\\left| x_t - x_{t-1} \\right| \\ge \\varepsilon\n\n\\sigma_k = \\sqrt{\\frac{1}{k-1}\\sum_{i=1}^{k}(x_i-\\bar{x}_k)^2}',
-  note: 'k 取最近 30 个读数。',
-};
-
-describe('[511] SheetBody drawn by Streamdown', () => {
-  it('sets each formula of a math sheet as mathematics, and says how many there are', async () => {
-    render(<SheetBody sheet={math} />);
-    const group = screen.getByRole('group', { name: '公式：跳变的判据' });
-    expect(await within(group).findAllByRole('math')).toHaveLength(2);
-    expect(screen.getByText('k 取最近 30 个读数。')).toBeInTheDocument();
-    expect(sheetMeta(math)).toBe('公式 · 2 条');
-    expect(sheetText(math)).toBe(math.tex);
-  });
-
-  it('names a table by its title and each row by its first cell, and keeps the bold and code inside its cells', async () => {
-    render(<SheetBody sheet={table} />);
-    const grid = await screen.findByRole('table', { name: '两台候选' });
+describe('[511] a sheet drawn by Streamdown', () => {
+  it('names a table by the sheet and each row by its first cell, and keeps the bold and code inside its cells', async () => {
+    render(<SheetBody sheet={page('| 候选 | 功耗 | 结论 |\n|:--|--:|:--|\n| A | 31 W | 够用 |\n| B | 38 W | **首选**，用 `HDR` 模式 |')} />);
+    const grid = await screen.findByRole('table', { name: '两台候选' }, { timeout: 5000 });
     expect(within(grid).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['候选', '功耗', '结论']);
-    // Each row is named by its first cell, so a number is read out with the row it belongs to.
     expect(within(grid).getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual(['A', 'B']);
-    const verdict = within(grid).getByText('首选');
-    expect(verdict.closest('td')?.textContent).toBe('首选，用 HDR 模式');
-    expect(within(grid).queryByText(/\*\*/)).toBeNull();
+    expect(within(grid).getByText('首选').closest('td')?.textContent).toBe('首选，用 HDR 模式');
   });
 
-  it('shows the whole of the code in the sheet window and only its head on a folded slip', async () => {
-    const { unmount } = render(<SheetBody sheet={code} />);
-    const full = screen.getByRole('group', { name: '代码：找出跳变' });
-    expect(await within(full).findByText(/return \[r for r in rows if r\]/)).toBeInTheDocument();
-    unmount();
+  it('sets headings, a checklist and formulas, and gives a block of code its own 复制', async () => {
+    render(<SheetBody sheet={page('## 判据\n\n- [x] 校准\n- [ ] 读数\n\n$$\n\\sigma_k > 3\n$$\n\n```python\nprint(1)\n```')} />);
+    expect(await screen.findByRole('heading', { name: '判据' })).toBeInTheDocument();
+    expect(screen.getAllByRole('checkbox').map((box) => (box as HTMLInputElement).checked)).toEqual([true, false]);
+    expect(screen.getAllByRole('math')).toHaveLength(1);
+    expect(await screen.findByRole('button', { name: '复制这段代码' })).toBeInTheDocument();
+  });
 
-    render(<SheetBody sheet={code} limit={2} />);
-    const head = screen.getByRole('group', { name: '代码：找出跳变' });
-    expect(await within(head).findByText(/import sys/)).toBeInTheDocument();
-    expect(within(head).queryByText(/def jumps/)).toBeNull();
+  it('closes the marks of a line she is still writing', async () => {
+    render(<SheetBody sheet={page('先**校准五分', { drawing: true })} />);
+    expect((await screen.findByText('校准五分')).textContent).toBe('校准五分');
+    expect(body().textContent).toBe('先校准五分');
+  });
+
+  it('shows the words you asked to keep exactly as they are', () => {
+    const words = '# 不是标题\n\n**别**加粗，  两个空格';
+    render(<SheetBody sheet={page(words, { original: true })} />);
+    expect(body().textContent).toBe(words);
+    expect(screen.queryByRole('heading')).toBeNull();
+  });
+});
+
+describe('what the tag and 复制 say about a sheet', () => {
+  it('counts what is on it, and says when it is the original or still being written', () => {
+    expect(sheetMeta(page('一二 三'))).toBe('3 字');
+    expect(sheetMeta(page('一二', { original: true }))).toBe('原文 · 2 字');
+    expect(sheetMeta(page('一二', { drawing: true }))).toBe('正在写');
+  });
+
+  it('copies only the code of a sheet that is one block of it, and the text as written otherwise', () => {
+    expect(sheetText(page('```python\nprint(1)\n```\n'))).toBe('print(1)');
+    for (const text of ['```\na\n```\n\n```\nb\n```', '先看：\n```\na\n```', '- 一']) expect(sheetText(page(text))).toBe(text);
+    expect(sheetText(page('```\na\n```', { original: true }))).toBe('```\na\n```');
+  });
+
+  it('folds a long sheet and any diagram', () => {
+    expect(fitsSlip(page('一\n二'))).toBe(true);
+    expect(fitsSlip(page('一\n二\n三\n四\n五\n六\n七'))).toBe(false);
+    expect(fitsSlip(page('```mermaid\nflowchart TD\n  A --> B\n```'))).toBe(false);
   });
 });

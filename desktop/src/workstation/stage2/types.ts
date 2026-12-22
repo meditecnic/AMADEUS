@@ -1,48 +1,24 @@
 /*
- * What v0.2 Stage 2 will carry beside a turn: the drafting sheets she hands over (code, a table, formulas, a diagram,
- * the sources of a lookup), what you attached, and whether the turn could look things up. The sheet shapes match
- * contracts/protocol.v1.json (definitions `sheet`, `source_item`); the dev-mock prototype ([511]) still feeds them over
- * its own side channel (dev-mock/stage2.ts) until the backend sends them.
+ * What v0.2 Stage 2 carries beside a turn: the drafting sheets she hands over and the sources of a lookup
+ * (contracts/protocol.v1.json, definitions `sheet` and `source_item`), what you attached, and, on the dev-mock's side
+ * channel ([511], dev-mock/stage2.ts), what each model of the prototype can do.
  */
-
-export type SheetKind = 'code' | 'table' | 'math' | 'diagram' | 'sources';
 
 interface SheetBase {
   /** Stable within a conversation. */
   id: string;
-  /** Her sheets are numbered through the conversation: SHEET 01, 02, … */
+  /** Her sheets are numbered through the conversation: SHEET 01, 02, … Sources have a count of their own. */
   no: number;
   title: string;
 }
 
-export interface CodeSheet extends SheetBase {
-  kind: 'code';
-  /** As written on the tag: Python, TypeScript, Shell … */
-  language: string;
+/** A page: Markdown, or your own words copied to the letter, which are shown as they are and never parsed. */
+export interface TextSheet extends SheetBase {
+  kind: 'text';
   text: string;
-}
-
-export interface TableSheet extends SheetBase {
-  kind: 'table';
-  columns: string[];
-  rows: string[][];
-  /** Per column; numbers line up on the right. */
-  align?: Array<'left' | 'right'>;
-  note?: string;
-}
-
-/** Display formulas, LaTeX; a blank line between two starts the next one. */
-export interface MathSheet extends SheetBase {
-  kind: 'math';
-  tex: string;
-  note?: string;
-}
-
-/** A diagram in Mermaid's text form (flowchart, sequence …), drawn on the sheet. */
-export interface DiagramSheet extends SheetBase {
-  kind: 'diagram';
-  syntax: 'mermaid';
-  source: string;
+  original: boolean;
+  /** She is still writing it. */
+  drawing?: true;
 }
 
 export interface SourceItem {
@@ -63,7 +39,7 @@ export interface SourcesSheet extends SheetBase {
   items: SourceItem[];
 }
 
-export type Sheet = CodeSheet | TableSheet | MathSheet | DiagramSheet | SourcesSheet;
+export type Sheet = TextSheet | SourcesSheet;
 
 export type AttachmentKind = 'image' | 'file' | 'paste';
 
@@ -88,8 +64,6 @@ export interface TurnExtras {
   attachments: SentAttachment[];
   /** The turn was allowed to look things up. */
   web: boolean;
-  /** Only once her reply is complete; a stopped reply hands over nothing. */
-  sheets: Sheet[];
 }
 
 /** Web lookup for a model: ready, done by another service (named), or not available. */
