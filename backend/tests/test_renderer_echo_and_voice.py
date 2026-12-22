@@ -247,7 +247,7 @@ async def test_320_quoted_chinese_tts_boundary_handles_stage2_cases_and_keeps_ui
     await tts.synthesize_async("正確に言うと、「没发生过」とは少し違うの。", "neutral", quoted_source=h06_user)
     payload = client.post.await_args.kwargs["json"]
     assert payload["text_lang"] == "auto"
-    assert payload["text"] == "正確に言うと、「‖没发生过‖」とは少し違うの。"
+    assert payload["text"] == "正確に言うと、没发生过‖」とは少し違うの。"
 
     # H12 T7 without quoted_source (v1 queue / voice / prior-turn reference): still auto-bounded.
     h12_spoken = "マグカップを洗ったくらいで「将功补过」って、あんたの物差しはだいぶ甘いわね。"
@@ -345,19 +345,19 @@ def test_320_quoted_chinese_preserves_baseline_source_matching_and_stage2_turns(
 
     stage2_pairs = [
         ("助手“酱”じゃないの。", "嘿嘿，助手酱~", "“‖酱‖”"),
-        ("「嘿嘿」だけ送ってくるあたり。", "嘿嘿，助手酱~", "「‖嘿嘿‖」"),
-        ("「反正你也没别的事」って、よく言うわね。", "反正你也没别的事", "「‖反正你也没别的事‖」"),
+        ("「嘿嘿」だけ送ってくるあたり。", "嘿嘿，助手酱~", "嘿嘿‖」"),
+        ("「反正你也没别的事」って、よく言うわね。", "反正你也没别的事", "反正你也没别的事‖」"),
         ("誰が「会过日子」よ。", "你倒是会过日子。", "「‖会过日子‖」"),
-        ("「正经的」な話をしたいなら。", "多跟你说点正经的？", "「‖正经的‖」"),
+        ("「正经的」な話をしたいなら。", "多跟你说点正经的？", "正经的‖」"),
         (
             "正確に言うと、「没发生过」とは少し違うの。",
             "你刚才那句「会話が切れれば止まる」……算不算「没发生过」？",
-            "「‖没发生过‖」",
+            "、没发生过‖」",
         ),
-        ("「机关的阴谋」なんて力説するから。", "这一切都是机关的阴谋！", "「‖机关的阴谋‖」"),
+        ("「机关的阴谋」なんて力説するから。", "这一切都是机关的阴谋！", "机关的阴谋‖」"),
         ("それを「鸡关」に聞こえたのは。", "鸡关！就是鸡关！", "「‖鸡关‖」"),
         ("……今の「瘫着」したい気分は分かりますが。", "我现在只想瘫着。", "「‖瘫着‖」"),
-        ("「将功补过」って、甘いわね。", "算不算将功补过", "「‖将功补过‖」"),
+        ("「将功补过」って、甘いわね。", "算不算将功补过", "将功补过‖」"),
         ("今の「算了、不说了」で畳まないで。", "我这边……算了，不说了。", "「‖算了、不说了‖」"),
         ("「全部が菜鸡互啄」って言い切るのは乱暴よ。", "会不会全是菜鸡互啄啊", "「全部が‖菜鸡互啄‖」"),
     ]
@@ -365,6 +365,21 @@ def test_320_quoted_chinese_preserves_baseline_source_matching_and_stage2_turns(
         surf, lang = tts_speech_surface(spoken, user_text)
         assert lang == "auto", spoken
         assert expected_fragment in surf, (spoken, surf)
+
+
+@pytest.mark.parametrize(
+    ("spoken", "sent"),
+    [
+        ("「将功补过」って、甘いわね。", "将功补过‖」って、甘いわね。"),
+        ("そうね、「将功补过」って言うけど。", "そうね、将功补过‖」って言うけど。"),
+        ("♪「摆烂」ね。", "摆烂‖」ね。"),
+        ("「摸鱼する」の？", "摸鱼‖する」の？"),
+        ("その「摆烂」はやめて。", "その「‖摆烂‖」はやめて。"),
+    ],
+)
+def test_a_piece_never_opens_with_marks_shut_off_by_a_language_boundary(spoken, sent):
+    """GPT-SoVITS answered 「‖将功补过‖」って with 400: the bracket alone became a Chinese segment without a word."""
+    assert tts_speech_surface(spoken) == (sent, "auto")
 
 
 @pytest.mark.asyncio

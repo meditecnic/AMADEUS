@@ -108,6 +108,10 @@ _HAN_RUN_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]+")
 # Marks where quoted Chinese starts and ends. GPT-SoVITS splits languages on it exactly as on a zero-width space, but a
 # GBK console can print it.
 _LANGUAGE_BOUNDARY = "‖"
+# GPT-SoVITS (cut5) speaks a line piece by piece, cutting after these. A piece whose first boundary has only marks before
+# it, as in 「‖摆烂‖」って, gives those marks a Chinese segment of their own with no word in it, and the line comes back as 400.
+_CUTS = ",.;?!、，。？！：…"
+_MARKS_BEFORE_BOUNDARY_RE = re.compile(rf"(^|[{_CUTS}])[^\w{_CUTS}{_LANGUAGE_BOUNDARY}]*{_LANGUAGE_BOUNDARY}")
 _CONSOLE_SUBSTITUTES = {"〜": "～", "・": "·", "−": "-", "\u2011": "-", "〟": "”"}
 _KATAKANA_DOTS_RE = re.compile("・{2,}")
 
@@ -257,7 +261,7 @@ def tts_speech_surface(text: str, quoted_source: str | None = None) -> tuple[str
     if not mixed:
         return console_safe(render_tts_pronunciation_surface(text)), "ja"
     parts.append(render_tts_pronunciation_surface(text[cursor:]))
-    return console_safe("".join(parts)), "auto"
+    return _MARKS_BEFORE_BOUNDARY_RE.sub(r"\1", console_safe("".join(parts))), "auto"
 
 
 class TTSQueueManager:

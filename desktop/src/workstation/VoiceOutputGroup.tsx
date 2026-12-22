@@ -83,7 +83,7 @@ export function VoiceOutputGroup({ address, onAddress, volume, voiceOn, relocati
 }) {
   const [status, setStatus] = useState<VoiceStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<'check' | 'import' | 'sample' | null>(null);
+  const [busy, setBusy] = useState<'check' | 'load' | 'import' | 'sample' | null>(null);
   const [importNote, setImportNote] = useState<Note | null>(null);
   const [sampleNote, setSampleNote] = useState<Note | null>(null);
   const [typedAddress, setTypedAddress] = useState(address);
@@ -92,9 +92,9 @@ export function VoiceOutputGroup({ address, onAddress, volume, voiceOn, relocati
   const addressId = useId();
   const folderId = useId();
 
-  const check = useCallback(async () => {
+  const check = useCallback(async (step: 'check' | 'load' = 'check') => {
     const run = ++latestCheck.current;
-    setBusy('check');
+    setBusy(step);
     try {
       const next = await (await call(`?sovits_url=${encodeURIComponent(address)}`)).json() as VoiceStatus;
       if (run !== latestCheck.current) return;
@@ -103,7 +103,7 @@ export function VoiceOutputGroup({ address, onAddress, volume, voiceOn, relocati
     } catch (error) {
       if (run === latestCheck.current) setStatusError((error as Error).message);
     } finally {
-      if (run === latestCheck.current) setBusy((now) => (now === 'check' ? null : now));
+      if (run === latestCheck.current) setBusy((now) => (now === step ? null : now));
     }
   }, [address]);
 
@@ -124,9 +124,10 @@ export function VoiceOutputGroup({ address, onAddress, volume, voiceOn, relocati
     setImportNote(null);
     setSampleNote(null);
     try {
-      setImportNote(importedText(await (await call('/import', { source_path: folder })).json() as Imported));
+      const imported = await (await call('/import', { source_path: folder })).json() as Imported;
+      setImportNote(importedText(imported));
       setTypedFolder('');
-      await check();
+      await check(imported.model === 'found' ? 'load' : 'check');
     } catch (error) {
       setImportNote({ tone: 'bad', text: (error as Error).message });
     } finally {
@@ -158,7 +159,7 @@ export function VoiceOutputGroup({ address, onAddress, volume, voiceOn, relocati
   const total = status ? Object.keys(status.references).length : 0;
   const ready = status ? Object.values(status.references).filter(Boolean).length : 0;
   const locked = busy !== null || relocating;
-  const service = !status || busy === 'check' ? null : status.service;
+  const service = !status || busy === 'check' || busy === 'load' ? null : status.service;
 
   return (
     <section className="ws2-m-sec ws2-voice-out" aria-label="语音合成">
@@ -172,7 +173,7 @@ export function VoiceOutputGroup({ address, onAddress, volume, voiceOn, relocati
         <div className="ws2-m-label">
           <b>1 语音服务</b>
           <small role="status" className={statusError || (voiceOn && service && service !== 'ready') ? 'is-bad' : service === 'ready' ? 'is-done' : undefined}>
-            {statusError ?? (service === null ? '正在检查…' : service === 'ready' ? '已连上' : FAILURES[service])}
+            {statusError ?? (busy === 'load' ? '正在加载声音模型，第一次会久一些…' : service === null ? '正在检查…' : service === 'ready' ? '已连上' : FAILURES[service])}
           </small>
           <label className="ws2-voice-out-field" htmlFor={addressId}>
             <span>地址</span>
