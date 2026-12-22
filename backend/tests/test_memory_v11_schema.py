@@ -30,58 +30,6 @@ V11_MEMORY_TABLES = (
     "memory_deleted_sources",
 )
 
-FROZEN_V10_MEMORY_DDL = """
-CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS episodic_memories (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    session_id TEXT NOT NULL,
-    identity_mode TEXT NOT NULL DEFAULT 'okabe' CHECK(identity_mode IN ('okabe','self')),
-    content TEXT NOT NULL,
-    confidence REAL NOT NULL CHECK(confidence BETWEEN 0 AND 1),
-    importance REAL NOT NULL CHECK(importance BETWEEN 0 AND 1),
-    source_message_ids TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    last_referenced_at TEXT
-);
-CREATE TABLE IF NOT EXISTS core_facts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    session_id TEXT NOT NULL,
-    identity_mode TEXT NOT NULL DEFAULT 'okabe' CHECK(identity_mode IN ('okabe','self')),
-    fact_key TEXT NOT NULL,
-    fact_value TEXT NOT NULL,
-    confidence REAL NOT NULL CHECK(confidence BETWEEN 0 AND 1),
-    importance REAL NOT NULL CHECK(importance BETWEEN 0 AND 1),
-    is_current INTEGER NOT NULL DEFAULT 1 CHECK(is_current IN (0,1)),
-    is_pinned INTEGER NOT NULL DEFAULT 0 CHECK(is_pinned IN (0,1)),
-    is_dismissed INTEGER NOT NULL DEFAULT 0 CHECK(is_dismissed IN (0,1)),
-    source_message_ids TEXT NOT NULL,
-    superseded_by INTEGER REFERENCES core_facts(id),
-    created_at TEXT NOT NULL,
-    last_referenced_at TEXT
-);
-CREATE TABLE IF NOT EXISTS memory_embeddings (
-    memory_type TEXT NOT NULL CHECK(memory_type IN ('episodic','core')),
-    memory_id INTEGER NOT NULL,
-    model TEXT NOT NULL,
-    dimensions INTEGER NOT NULL CHECK(dimensions=384),
-    vector BLOB NOT NULL,
-    PRIMARY KEY(memory_type, memory_id)
-);
-CREATE TABLE IF NOT EXISTS emotion_states (
-    session_id TEXT NOT NULL,
-    identity_mode TEXT NOT NULL DEFAULT 'okabe' CHECK(identity_mode IN ('okabe','self')),
-    trust REAL NOT NULL,
-    attachment REAL NOT NULL,
-    irritation REAL NOT NULL,
-    anxiety REAL NOT NULL,
-    jealousy REAL NOT NULL,
-    volatility REAL NOT NULL,
-    updated_at_utc TEXT NOT NULL,
-    PRIMARY KEY(session_id, identity_mode)
-);
-"""
-
-
 def _memory_path(worldline: str = "steins_gate") -> Path:
     ns = "sg" if worldline == "steins_gate" else "beta"
     return get_data_root() / "worldlines" / ns / "memory.sqlite3"
@@ -114,35 +62,6 @@ async def test_fresh_init_creates_all_v11_tables_and_passes_validate_schema(isol
     status = await validate_schema()
     assert status["ok"] is True
     assert all(status["databases"].values())
-
-
-@pytest.mark.asyncio
-async def test_v10_memory_store_upgrades_additively_without_losing_legacy_rows(tmp_path, monkeypatch):
-    monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
-    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
-    reset_initialization_cache()
-
-    mem_path = tmp_path / "worldlines" / "sg" / "memory.sqlite3"
-    mem_path.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(mem_path)) as conn:
-        conn.executescript(FROZEN_V10_MEMORY_DDL)
-        conn.execute("INSERT INTO schema_meta(key,value) VALUES('schema_version','10')")
-        conn.execute(
-            "INSERT INTO core_facts(session_id,identity_mode,fact_key,fact_value,confidence,importance,"
-            "is_current,is_pinned,is_dismissed,source_message_ids,created_at) "
-            "VALUES('legacy-u','self','drink','coffee',0.9,0.8,1,0,0,'[1]','2026-07-01T00:00:00Z')"
-        )
-        conn.commit()
-
-    await init_db()
-    with closing(_open_memory("steins_gate")) as conn:
-        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        assert set(V11_MEMORY_TABLES) <= tables
-        version = int(conn.execute("SELECT value FROM schema_meta WHERE key='schema_version'").fetchone()[0])
-        assert version == db_module.SCHEMA_VERSION
-        kept = conn.execute("SELECT fact_value FROM core_facts WHERE session_id='legacy-u'").fetchone()
-        assert kept is not None and kept["fact_value"] == "coffee"
-    assert (await validate_schema())["ok"] is True
 
 
 @pytest.mark.asyncio

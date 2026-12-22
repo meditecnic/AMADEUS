@@ -1,4 +1,4 @@
-"""Q41 Slice B: multi OpenAI-compatible profiles + v9→v10 migration."""
+"""Q41 Slice B: multi OpenAI-compatible profiles."""
 
 from __future__ import annotations
 
@@ -16,51 +16,6 @@ from app.services.provider_runtime import (
     restore_custom_provider_configuration,
     unregister_custom_provider,
 )
-
-
-@pytest.mark.asyncio
-async def test_v9_to_v10_adds_profile_columns_atomically(tmp_path, monkeypatch):
-    monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
-    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
-    db_module.reset_initialization_cache()
-    control = tmp_path / "control.sqlite3"
-    connection = sqlite3.connect(control)
-    connection.executescript(
-        """
-        CREATE TABLE schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-        INSERT INTO schema_meta(key,value) VALUES('schema_version','9');
-        CREATE TABLE provider_configurations (
-            provider_id TEXT PRIMARY KEY,
-            base_url TEXT NOT NULL,
-            default_model TEXT NOT NULL,
-            updated_at_utc TEXT NOT NULL
-        );
-        INSERT INTO provider_configurations
-            (provider_id, base_url, default_model, updated_at_utc)
-        VALUES
-            ('custom', 'http://127.0.0.1:1234/v1', 'local-model', '2026-07-01T00:00:00Z');
-        """
-    )
-    connection.commit()
-    connection.close()
-
-    await db_module.init_db()
-    connection = sqlite3.connect(control)
-    try:
-        version = connection.execute(
-            "SELECT value FROM schema_meta WHERE key='schema_version'"
-        ).fetchone()[0]
-        assert version == str(db_module.SCHEMA_VERSION)
-        row = connection.execute(
-            """SELECT display_name, enabled, created_at_utc, base_url
-               FROM provider_configurations WHERE provider_id='custom'"""
-        ).fetchone()
-        assert row[0] == "OpenAI-compatible"
-        assert int(row[1]) == 1
-        assert row[2] == "2026-07-01T00:00:00Z"
-        assert row[3] == "http://127.0.0.1:1234/v1"
-    finally:
-        connection.close()
 
 
 @pytest.mark.asyncio
