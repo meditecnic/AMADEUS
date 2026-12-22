@@ -72,6 +72,8 @@ class ConversationForget(BaseModel):
 class ConversationTruncate(BaseModel):
     from_message_id: int = Field(gt=0, strict=True)
     expected_last_message_id: int = Field(gt=0, strict=True)
+    # The first line taken back is sent again: its attachments come back as drafts for it.
+    keep_attachments: bool = False
 
 
 def _not_found(exc: ConversationNotFound) -> HTTPException:
@@ -266,16 +268,27 @@ async def forget_conversation(
 async def truncate_conversation(
     conversation_id: str, request: ConversationTruncate, session_id: str, worldline: str = "steins_gate",
 ):
+    from app.services import attachments
+
     wl = normalize_worldline(worldline)
     stored = {}
 
     async def work(record, progress):
         stored["record"] = record
-        return await request_erasure(
-            session_id=session_id, identity_mode=record["identity_mode"], worldline=wl,
-            conversation_id=conversation_id, action="forget", forget_long_term=True,
-            cutoff=(request.from_message_id, request.expected_last_message_id), progress=progress,
-        )
+        kept = await attachments.copy_as_drafts(
+            wl, session_id, conversation_id, request.from_message_id,
+        ) if request.keep_attachments else []
+        try:
+            counts = await request_erasure(
+                session_id=session_id, identity_mode=record["identity_mode"], worldline=wl,
+                conversation_id=conversation_id, action="forget", forget_long_term=True,
+                cutoff=(request.from_message_id, request.expected_last_message_id), progress=progress,
+            )
+        except TruncateError:
+            for item in kept:
+                await attachments.discard(wl, session_id, conversation_id, item["id"])
+            raise
+        return {**counts, "attachments": kept}
 
     try:
         counts = await _erase(conversation_id, session_id, wl, work, require_idle=True)

@@ -83,6 +83,18 @@ export function bindMockAttachments(
   return bound;
 }
 
+export function copyMockAttachments(
+  store: { attachments: Map<string, StoredMockAttachment[]> },
+  conversationId: string,
+  messageId: number,
+): MockAttachment[] {
+  const list = store.attachments.get(conversationId) ?? [];
+  const copies = list.filter((item) => item.messageId === messageId)
+    .map((item) => ({ ...toPublicAttachment(item), id: `mock-attachment-copy-${++sequence}` }));
+  list.push(...copies);
+  return copies;
+}
+
 export function eraseMockAttachments(
   store: { attachments: Map<string, StoredMockAttachment[]> },
   conversationId: string,

@@ -114,6 +114,16 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   }>());
   const replacements = useRef(new Map<string, { turnId?: string }>());
   const [regenerating, setRegenerating] = useState<string[]>([]);
+  const restoreUnsentTask = useCallback((task: {
+    worldline: string; conversationId: string; content: string; onRejected?: () => void; restored?: true;
+  }) => {
+    if (task.restored) return;
+    task.restored = true;
+    if (task.onRejected) task.onRejected();
+    else paramsRef.current.onUnsent?.({
+      worldline: task.worldline, conversationId: task.conversationId, content: task.content,
+    });
+  }, []);
   const finishReplacement = (cid: string, id?: string) => {
     const pending = replacements.current.get(cid);
     if (!pending || (id && pending.turnId && id !== pending.turnId) || (id && tasksRef.current.has(id))) return false;
@@ -456,16 +466,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           reconnectCountRef.current = 0;
           connect();
         }, 0);
-      };
-      const restoreUnsentTask = (task: {
-        worldline: string; conversationId: string; content: string; onRejected?: () => void; restored?: true;
-      }) => {
-        if (task.restored) return;
-        task.restored = true;
-        if (task.onRejected) task.onRejected();
-        else paramsRef.current.onUnsent?.({
-          worldline: task.worldline, conversationId: task.conversationId, content: task.content,
-        });
       };
       const endTask = (turnId: string) => {
         const task = tasksRef.current.get(turnId);
@@ -1489,13 +1489,19 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     });
   }, [sendRuntimeFrame]);
 
-  const withdrawTurn = useCallback((taskId: string) => {
+  const withdrawTurn = useCallback((taskId: string, text?: string) => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return false;
     sendFrame(wsRef.current, { type: 'turn.withdraw', task_id: taskId });
     const task = tasksRef.current.get(taskId);
-    if (task) task.withdrawn = true;
+    const conversationId = activeConversationIdRef.current;
+    if (task) {
+      task.withdrawn = true;
+      restoreUnsentTask(task);
+    } else if (text && conversationId) {
+      paramsRef.current.onUnsent?.({ worldline: paramsRef.current.worldline, conversationId, content: text });
+    }
     return true;
-  }, []);
+  }, [restoreUnsentTask]);
 
   /** Local-only: drop the visible transcript after the selected conversation was deleted.
    *  The caller reconnects without a conversation id so the server opens an empty draft. */

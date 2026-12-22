@@ -364,7 +364,7 @@ class TurnState:
         self.send_queue = send_queue
         self.epoch = epoch
         self.attachment_ids = attachment_ids
-        self.current_image_ids = []
+        self.offered_image_ids: list[str] = []
         self.delivery = TurnDelivery()
         self.conversation_id = None
         self.expected_erasure = 0
@@ -582,7 +582,7 @@ class TurnState:
                             session.session_id, "assistant", delivery.history_content, worldline=self.turn_worldline,
                             turn_id=self.turn_id, revision=session.revision, conversation_id=self.conversation_id,
                             translation=delivery.history_translation or None,
-                            delivered_image_ids=() if delivery.used_recovery_fallback else self.current_image_ids,
+                            delivered_image_ids=() if delivery.used_recovery_fallback else self.offered_image_ids,
                         )
                         if self.assistant_message_id is not None:
                             delivery.turn_sheets = await sheets.store(

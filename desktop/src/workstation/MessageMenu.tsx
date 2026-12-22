@@ -16,7 +16,13 @@ export interface TruncateTarget {
   expectedLastMessageId: number;
   deletedTurns: number;
   deletedAttachments?: number;
+  /** An edited line takes its own attachments along. */
+  keptAttachments?: number;
 }
+
+const heldFiles = (line?: { attachments?: ReadonlyArray<{ available?: boolean }> }) => (
+  line?.attachments?.filter((item) => item.available !== false).length ?? 0
+);
 export interface ReplayStatus {
   messageId: string;
   phase: 'loading' | 'playing';
@@ -43,24 +49,25 @@ export function resolveTruncateTarget(messages: readonly Message[], targetId: st
   const deletedTurns = cutSlice
     .filter((msg) => !msg.systemError && msg.role === 'user' && Boolean(msg.dbId || msg.turnId))
     .length;
+  const keptAttachments = mode === 'edit' ? heldFiles(target) : 0;
   const deletedAttachments = cutSlice.reduce(
-    (sum, msg) => (!msg.systemError && Boolean(msg.dbId || msg.turnId) ? sum + (msg.attachments?.length ?? 0) : sum),
-    0,
+    (sum, msg) => (!msg.systemError && Boolean(msg.dbId || msg.turnId) ? sum + heldFiles(msg) : sum),
+    -keptAttachments,
   );
   return deletedTurns > 0
-    ? { mode, message: target, fromMessageId, expectedLastMessageId, deletedTurns, deletedAttachments }
+    ? { mode, message: target, fromMessageId, expectedLastMessageId, deletedTurns, deletedAttachments, keptAttachments }
     : null;
 }
 
 /** Recompute the truncation point, last id, and deleted turn count directly from persisted history rows. */
 export function resolveTruncateFromHistory(
-  rows: ReadonlyArray<{ id?: number; role: string; attachments?: ReadonlyArray<unknown> }>,
+  rows: ReadonlyArray<{ id?: number; role: string; attachments?: ReadonlyArray<{ available?: boolean }> }>,
   target: TruncateTarget,
 ): TruncateTarget | null {
   const targetDbId = target.message.dbId;
   if (!targetDbId) return null;
   const persisted = rows
-    .filter((row): row is { id: number; role: string; attachments?: ReadonlyArray<unknown> } => typeof row.id === 'number' && row.id > 0)
+    .filter((row): row is { id: number; role: string; attachments?: ReadonlyArray<{ available?: boolean }> } => typeof row.id === 'number' && row.id > 0)
     .sort((a, b) => a.id - b.id);
   if (!persisted.length) return null;
   const targetRow = persisted.find((row) => row.id === targetDbId);
@@ -72,7 +79,8 @@ export function resolveTruncateFromHistory(
   const expectedLastMessageId = persisted[persisted.length - 1].id;
   const affectedRows = persisted.filter((row) => row.id >= fromRow.id);
   const deletedTurns = affectedRows.filter((row) => row.role === 'user').length;
-  const deletedAttachments = affectedRows.reduce((sum, row) => sum + (row.attachments?.length ?? 0), 0);
+  const keptAttachments = target.mode === 'edit' ? heldFiles(fromRow) : 0;
+  const deletedAttachments = affectedRows.reduce((sum, row) => sum + heldFiles(row), -keptAttachments);
   return deletedTurns > 0
     ? {
         mode: target.mode,
@@ -81,6 +89,7 @@ export function resolveTruncateFromHistory(
         expectedLastMessageId,
         deletedTurns,
         deletedAttachments,
+        keptAttachments,
       }
     : null;
 }
@@ -177,12 +186,6 @@ function MessageMenuItems({
   const canRegenerate = last?.id === message.id && previous?.role === 'user';
   const isThisReplaying = replay?.messageId === message.id;
   const unpersistedTitle = !message.dbId ? '这条消息尚未写入记录，暂不可操作' : undefined;
-  const isAttachmentOnly = !isAssistant && !message.content.trim() && (message.attachments?.length ?? 0) > 0;
-  const editDisabledTitle = !message.dbId
-    ? unpersistedTitle
-    : isAttachmentOnly
-      ? '仅含附件的消息不支持改句重发，如需撤回请使用「回到这里」或重新上传附件'
-      : undefined;
   const rollbackTarget = resolveTruncateTarget(messages, message.id, 'rollback');
   const editTarget = isAssistant ? null : resolveTruncateTarget(messages, message.id, 'edit');
   const jaText = (message.segments?.length ? message.segments.map((s) => s.ja).join('') : message.content).trim();
@@ -214,8 +217,8 @@ function MessageMenuItems({
       <>
         <DropdownMenu.Item className="ws2-menu-item" disabled={!message.content.trim()} onSelect={() => onCopy(message.content, '已复制')}>复制</DropdownMenu.Item>
         <DropdownMenu.Separator className="ws2-menu-sep" />
-        <DropdownMenu.Item className="ws2-menu-item danger" disabled={!editTarget || isAttachmentOnly}
-          title={editDisabledTitle}
+        <DropdownMenu.Item className="ws2-menu-item danger" disabled={!editTarget}
+          title={unpersistedTitle}
           onSelect={() => openTruncate(editTarget)}>改这句重发…</DropdownMenu.Item>
         <DropdownMenu.Item className="ws2-menu-item danger" disabled={!rollbackTarget}
           title={!rollbackTarget ? unpersistedTitle : undefined}
@@ -233,8 +236,7 @@ export function TruncateConfirmDialog({
   onConfirm: (editedText?: string) => void; onCancel: () => void;
 }) {
   const isEdit = target.mode === 'edit';
-  const targetHasAttachments = (target.message.attachments?.length ?? 0) > 0;
-  const deletedAttachments = target.deletedAttachments ?? (isEdit ? (target.message.attachments?.length ?? 0) : 0);
+  const { deletedAttachments = 0, keptAttachments = 0 } = target;
   const [draft, setDraft] = useState(target.message.content);
   const [localError, setLocalError] = useState<string | null>(null);
   useEffect(() => { setDraft(target.message.content); setLocalError(null); }, [target.mode, target.message.id]);
@@ -251,7 +253,7 @@ export function TruncateConfirmDialog({
       onConfirm={() => {
         if (busy) return;
         const trimmed = draft.trim();
-        if (isEdit && !trimmed) { setLocalError('发送内容不能为空。'); return; }
+        if (isEdit && !trimmed && !keptAttachments) { setLocalError('发送内容不能为空。'); return; }
         setLocalError(null);
         onConfirm(isEdit ? trimmed : undefined);
       }}
@@ -271,10 +273,10 @@ export function TruncateConfirmDialog({
         <p>将删除之后的 {target.deletedTurns} 轮对话，只保留到这一轮为止。</p>
       )}
       <p>她会忘掉只在这 {target.deletedTurns} 轮里说过的事，相关的手记与摘要也会同步清除。</p>
+      {keptAttachments > 0 && <p>这句带的 {keptAttachments} 个附件会跟着一起重发。</p>}
       {deletedAttachments > 0 && (
         <p>
-          这 {target.deletedTurns} 轮中的 {deletedAttachments} 个附件文件会被永久删除（备份不含附件文件，无法从备份恢复）
-          {isEdit && targetHasAttachments ? '；重发时只会发送改写后的文字，不会携带原附件。' : '。'}
+          这 {target.deletedTurns} 轮中的 {deletedAttachments} 个附件文件会被永久删除（备份不含附件文件，无法从备份恢复）。
         </p>
       )}
       <p className="ws2-dialog-hint">你置顶、手动确认或手动修改过的记忆会保留。此操作无法撤销。</p>

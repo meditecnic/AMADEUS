@@ -2,7 +2,7 @@ import asyncio
 import time
 
 from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
-from app.services import sheets
+from app.services import attachments, sheets
 from app.services import turn_tool_orchestrator as orchestrator
 from app.services.provider_adapters import ProviderRequestError
 from app.services.turn_pipeline.attachments_context import (
@@ -17,6 +17,8 @@ CLOSING_RETRIES = 2
 DRAWING_INTERVAL = 0.1
 # What endpoints answer when a model or its host does not take tools.
 _TOOLS_REFUSED = {400, 404, 422}
+# What they answer when it is the request itself they will not take; the same pictures would be turned down again.
+_REQUEST_REFUSED = {400, 413, 415, 422, 500}
 
 
 def _words(content) -> str:
@@ -68,7 +70,8 @@ class TurnRequests:
         if prepared_attachments.vision_degraded:
             await self.send_status(notice=VISION_DEGRADED_NOTICE, reason="vision_degraded")
         self.model_history = prepared_attachments.history
-        self.turn.current_image_ids = prepared_attachments.current_image_ids
+        self.turn.offered_image_ids = prepared_attachments.offered_image_ids
+        await self.note_offered(self.provider.provider_id)
         self.turn_record = orchestrator.TurnExecutionRecord(
             snapshot=orchestrator.snapshot_from_session(self.turn.session, self.provider),
             injected_fact_ids=self.turn.session.turn_injected_fact_ids,
@@ -81,7 +84,21 @@ class TurnRequests:
             recall=compiled is not None and not compiled.resident_complete,
         )
 
+    async def note_offered(self, provider_id: str | None) -> None:
+        if self.turn.offered_image_ids:
+            await attachments.offer(
+                self.turn.turn_worldline, self.turn.conversation_id, self.turn.offered_image_ids, provider_id,
+            )
+
     async def generate(self):
+        try:
+            return await self.answer()
+        except ProviderRequestError as exc:
+            if exc.status_code in _REQUEST_REFUSED:
+                await self.note_offered(None)
+            raise
+
+    async def answer(self):
         said, emotion, tagged = "", self.turn.session.last_assistant_emotion, False
         rounds = closing_rounds = 0
         while True:

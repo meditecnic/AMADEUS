@@ -301,6 +301,36 @@ async def store(worldline: str, session_id: str, conversation_id: str, *, kind: 
     return describe(row)
 
 
+async def offer(worldline: str, conversation_id: str, attachment_ids: Sequence[str], provider_id: str | None) -> None:
+    """Note whose request carries these pictures, so a turn that ends early can bring them again to the same provider.
+    None takes the note back: that provider turned the request down."""
+    db = await get_db(worldline, "history")
+    try:
+        await db.execute(
+            """UPDATE attachments SET offered_to=?
+               WHERE conversation_id=? AND id IN (SELECT value FROM json_each(?))""",
+            (provider_id, conversation_id, json.dumps(list(attachment_ids))),
+        )
+        await db.commit()
+    finally:
+        await db.close()
+
+
+async def copy_as_drafts(worldline: str, session_id: str, conversation_id: str, message_id: int) -> list[dict]:
+    """The files of a sent line, once more, for a line sent in its place."""
+    copies = []
+    for row in (await raw_for_messages(worldline, conversation_id, [message_id])).get(message_id, []):
+        data = await asyncio.to_thread(read_bytes, row["file_path"])
+        if data is None:
+            continue
+        thumbnail = await asyncio.to_thread(read_bytes, row["thumbnail_path"]) if row["thumbnail_path"] else None
+        copies.append(await store(
+            worldline, session_id, conversation_id, kind=row["kind"], name=row["name"], mime=row["mime"], data=data,
+            pages=row["pages"], chars=row["chars"], thumbnail=thumbnail, original_size=row["size"],
+        ))
+    return copies
+
+
 async def get_attachment(worldline: str, session_id: str, conversation_id: str, attachment_id: str) -> dict | None:
     db = await get_db(worldline, "history")
     try:

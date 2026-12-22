@@ -127,6 +127,14 @@ export function uploadedItem(item: TrayItem, record: AttachmentRecord): TrayItem
   };
 }
 
+/** An attachment the server already holds, put on the tray again. */
+export function storedItem(record: AttachmentRecord): TrayItem {
+  return uploadedItem({
+    id: `tray-${++serial}`, kind: record.kind, name: record.name, size: record.size, phase: 'ready',
+    ...(record.kind === 'file' ? { ext: extOf(record.name) } : {}),
+  }, record);
+}
+
 export function toSentAttachment(item: TrayItem): SentAttachment {
   return {
     ...(item.attachmentId ? { id: item.attachmentId } : {}),
