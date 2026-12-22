@@ -117,8 +117,6 @@ export function SettingsOverlay({
     webSearchApiKey: string;
     webSearchProvider: WebSearchProviderId;
     systemPrompt: string;
-    enableTts: boolean;
-    sovitsUrl: string;
     enableBgm: boolean;
     bgmVolume: number;
     enableSfx: boolean;
@@ -194,8 +192,6 @@ export function SettingsOverlay({
       setApiKey('');
       onSystemPromptChange(newSettings.systemPrompt);
       playback.applySettingsAudio({
-        enableTts: newSettings.enableTts,
-        sovitsUrl: newSettings.sovitsUrl,
         enableBgm: newSettings.enableBgm,
         bgmVolume: newSettings.bgmVolume,
         enableSfx: newSettings.enableSfx,
@@ -235,8 +231,6 @@ export function SettingsOverlay({
         reconnect();
       } else {
         const configPatch: Parameters<typeof updateConfig>[0] = {
-          enableTts: newSettings.enableTts,
-          sovitsUrl: newSettings.sovitsUrl,
           identityMode: nextIdentityMode,
           selfName: newSettings.selfName,
         };
@@ -294,7 +288,18 @@ export function SettingsOverlay({
         },
         pool: stage2Pool,
       }}
-      sound={playback.soundPanelProps}
+      sound={{
+        ...playback.soundPanelProps,
+        voiceOn: playback.enableTts && !playback.voiceMuted,
+        onVoiceOn: (on) => { playback.setVoice({ enableTts: on }); updateConfig({ enableTts: on }); },
+      }}
+      voiceOutput={{
+        address: playback.sovitsUrl,
+        onAddress: (sovitsUrl) => { playback.setVoice({ sovitsUrl }); updateConfig({ sovitsUrl }); },
+        volume: playback.voiceVolume,
+        voiceOn: playback.enableTts && !playback.voiceMuted,
+        relocating,
+      }}
       usage={{
         conversationId: activeConversationId,
         providerName: (id) => providerRuntime.providers.find((row) => row.id === id)?.display_name ?? id,
@@ -304,8 +309,8 @@ export function SettingsOverlay({
       settings={(
         <SettingsModal
           variant="embedded"
-          tab={section === 'sound' ? 'voice' : 'basic'}
-          active={section === 'sound' || section === 'character'}
+          tab="basic"
+          active={section === 'character'}
           isOpen={open}
           onClose={onClose}
           worldline={worldline}
@@ -320,8 +325,6 @@ export function SettingsOverlay({
           webSearchProviders={searchSettings.providers}
           onSelectWebSearchProvider={searchSettings.selectProvider}
           systemPrompt={systemPrompt}
-          enableTts={playback.enableTts}
-          sovitsUrl={playback.sovitsUrl}
           enableBgm={playback.enableBgm}
           bgmVolume={playback.bgmVolume}
           enableSfx={playback.enableSfx}
@@ -383,8 +386,6 @@ export function SettingsOverlay({
                 webSearchApiKey: '',
                 webSearchProvider: searchSettings.activeProvider,
                 systemPrompt,
-                enableTts: playback.enableTts,
-                sovitsUrl: playback.sovitsUrl,
                 enableBgm: playback.enableBgm,
                 bgmVolume: playback.bgmVolume,
                 enableSfx: playback.enableSfx,

@@ -323,6 +323,16 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       return ok(manifestFor(current, providerId, modelId));
     }
     const voice = state(name, client).voice;
+    if (path === '/api/voice/output' && method === 'GET') return ok(voice.output.read());
+    if (path === '/api/voice/output/import' && method === 'POST') {
+      const result = voice.output.importFolder(String(body.source_path ?? ''));
+      return result.status === 200 ? ok(result.body) : fail(result.status, result.code);
+    }
+    if (path === '/api/voice/output/sample' && method === 'POST') {
+      if (!voice.output.read().references.neutral) return fail(409, 'no_reference');
+      const raw = Uint8Array.from(atob(makeMockSilentWavBase64(0.4, 8000)), (char) => char.charCodeAt(0));
+      return { status: 200, body: null, raw, headers: { 'Content-Type': 'audio/wav' } };
+    }
     if (path === '/api/voice/input') {
       if (method === 'GET') return ok(voice.read());
       if (method !== 'PATCH') return fail(405, 'method_not_allowed');

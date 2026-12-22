@@ -32,6 +32,8 @@ class AudioErrorCode(StrEnum):
     RATE_LIMITED = "rate_limited"
     SERVICE_UNAVAILABLE = "service_unavailable"
     SYNTHESIS_FAILED = "synthesis_failed"
+    # No reference clip has been imported, so nothing can be spoken.
+    NO_REFERENCE = "no_reference"
 
 
 # Intentional UI-only skips: no segment.audio_error (desktop toasts any reason

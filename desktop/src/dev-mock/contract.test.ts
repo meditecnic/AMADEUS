@@ -390,6 +390,12 @@ function exerciseScenario(
     validateRequest: true,
   });
   callRest('POST', '/api/voice/input/model/download', '/api/voice/input/model/download');
+  callRest('GET', '/api/voice/output', '/api/voice/output');
+  callRest('POST', '/api/voice/output/import', '/api/voice/output/import', {
+    body: { source_path: 'D:\\kurisu-voice' },
+    validateRequest: true,
+  });
+  callRest('POST', '/api/voice/output/sample', '/api/voice/output/sample', { validateRequest: true });
 
   // --- 5. Worldlines & Conversations ---
   const convQuery = 'session_id=contract-session&worldline=steins_gate';

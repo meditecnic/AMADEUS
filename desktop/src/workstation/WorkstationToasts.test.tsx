@@ -67,7 +67,7 @@ describe('WorkstationToasts', () => {
 
   it('keeps the voice error and its note apart when both are up', () => {
     toasts({ audioError: 'service_unavailable', audioInfo: { code: 'tts_absent' } });
-    expect(screen.getByTestId('audio-error-toast')).toHaveTextContent('语音服务暂时不可用，这一轮只显示文字。');
+    expect(screen.getByTestId('audio-error-toast')).toHaveTextContent('语音服务没连上，这一轮只显示文字。到「声音」里看看缺什么。');
     expect(screen.getByTestId('audio-info-toast')).toHaveTextContent('未检测到语音服务，自动朗读已关闭');
   });
 

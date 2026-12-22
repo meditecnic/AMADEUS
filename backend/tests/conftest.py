@@ -18,9 +18,8 @@ from fastapi.testclient import TestClient
 # User-directory isolation (audit P0).
 #
 # Some paths are resolved at import time (for example
-# app.config.DEFAULT_REF_AUDIO_DIR calls get_data_root() while the module is
-# imported, and app.config loads
-# backend/.env on import). Test modules import app code during collection,
+# app.services.tts_queue looks up the reference clips while it is imported, and
+# app.config loads backend/.env on import). Test modules import app code during collection,
 # before any fixture runs, so the environment is prepared here, when pytest
 # imports this conftest and before any test module (and therefore any app
 # module) is imported.

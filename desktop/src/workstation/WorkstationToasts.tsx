@@ -170,9 +170,10 @@ export function WorkstationToasts({
             <div className="ws2-toast-body">
               <Tip label={`TTS · ${err}`} side="top" align="start">
                 <span className="audio-error-msg" data-code={err}>
-                  {(err === 'service_error' || err === 'service_unavailable') && '语音服务暂时不可用，这一轮只显示文字。'}
+                  {(err === 'service_error' || err === 'service_unavailable') && '语音服务没连上，这一轮只显示文字。到「声音」里看看缺什么。'}
+                  {err === 'no_reference' && '还没有参考录音，读不出声。到「声音」里导入。'}
                   {err === 'unknown' && '语音出了点问题，这一轮只显示文字。'}
-                  {!['service_error', 'service_unavailable', 'unknown'].includes(err) && '语音未能播放，这一轮只显示文字。'}
+                  {!['service_error', 'service_unavailable', 'no_reference', 'unknown'].includes(err) && '语音未能播放，这一轮只显示文字。'}
                 </span>
               </Tip>
             </div>
