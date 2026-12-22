@@ -14,7 +14,7 @@ Windows 10/11 x64 · about 360 MB · bring an API key for a model provider, or a
 
 | β worldline | Memory graph |
 |---|---|
-| ![The chat window on the β worldline](assets/screenshots/beta-chat.webp) | ![The memory graph in 3D: one ring per month, memories on one topic joined by a line](assets/screenshots/memory.webp) |
+| ![The chat window on the β worldline](assets/screenshots/beta-chat.webp) | ![The memory graph in 3D: one ring per month, memories on one topic joined by a line](assets/screenshots/memory-cone.webp) |
 
 *Shown: v0.2 in progress, with test data. No asset pack is installed, so the stage shows the placeholder art made for this project.*
 

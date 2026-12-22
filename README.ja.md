@@ -16,7 +16,7 @@ Windows 10/11（64 ビット）・約 360 MB・モデルサービスの API キ�
 
 | β 世界線 | 記憶グラフ |
 |---|---|
-| ![β 世界線の会話画面](assets/screenshots/beta-chat.webp) | ![立体の記憶グラフ。一周が一か月で、同じテーマの記憶が線でつながる](assets/screenshots/memory.webp) |
+| ![β 世界線の会話画面](assets/screenshots/beta-chat.webp) | ![立体の記憶グラフ。一周が一か月で、同じテーマの記憶が線でつながる](assets/screenshots/memory-cone.webp) |
 
 *画面は開発中の v0.2 で、内容はテストデータ。素材パックは入れていないので、背景は自作の仮の絵。*
 
