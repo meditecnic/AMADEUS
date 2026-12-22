@@ -3687,7 +3687,6 @@
     "legacy_backend_endpoints": [
       "GET /api/conversations/{conversation_id}",
       "GET /api/history/{session_id}",
-      "GET /api/memory/graph/projection",
       "POST /api/providers/{provider_id}/test",
       "GET /api/settings",
       "POST /api/settings",

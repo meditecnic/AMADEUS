@@ -19,7 +19,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 
 from app.db import get_db
-from app.services.memory_v11.projection import _is_expired
+from app.services.memory_v11.visible import _is_expired
 
 logger = logging.getLogger(__name__)
 _subscribers: dict[tuple[str, str], set[Callable]] = {}
